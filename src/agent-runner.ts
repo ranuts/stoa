@@ -41,7 +41,7 @@ import type {
   ToolCallRecord,
   WebSource,
 } from "./types";
-import { buildWebGroundingContext, isDirectStructuredQuery, rewriteSearchQuery } from "./web";
+import { buildWebGroundingContext, rewriteSearchQuery } from "./web";
 
 export interface AgentTurnContext {
   sessionId: string;
@@ -129,7 +129,7 @@ export async function executeAssistantTurn(ctx: AgentTurnContext): Promise<strin
       });
       if (rewritten) {
         let shouldSearch = true;
-        if (!isDirectStructuredQuery(rewritten) && !isChromeMcpConnected()) {
+        if (!isChromeMcpConnected()) {
           const decision = await ctx.requestWebSetup(rewritten);
           if (decision === "connect-chrome") {
             const ok = await ctx.connectChromeMcp();
@@ -149,7 +149,7 @@ export async function executeAssistantTurn(ctx: AgentTurnContext): Promise<strin
         }
         if (shouldSearch) {
           ctx.showNotice(
-            ctx.locale === "zh" ? `正在联网检索：${rewritten}` : `Searching: ${rewritten}`,
+            ctx.locale === "zh" ? `正在通过 Chrome 检索：${rewritten}` : `Searching in Chrome: ${rewritten}`,
           );
           const grounded = await buildWebGroundingContext(
             rewritten,
@@ -166,20 +166,8 @@ export async function executeAssistantTurn(ctx: AgentTurnContext): Promise<strin
             }));
             ctx.showNotice(
               ctx.locale === "zh"
-                ? grounded.provider === "weather"
-                  ? "已获取实时气象数据"
-                  : grounded.provider === "market"
-                    ? "已获取实时股市行情"
-                    : grounded.provider === "chrome"
-                      ? `已通过本地 Chrome 检索 ${grounded.sources.length} 条结果`
-                      : `已通过百科接口检索 ${grounded.sources.length} 条参考`
-                : grounded.provider === "weather"
-                  ? "Live weather grounded"
-                  : grounded.provider === "market"
-                    ? "Live market quotes grounded"
-                    : grounded.provider === "chrome"
-                      ? `Searched via Local Chrome (${grounded.sources.length} results)`
-                      : `Grounded via Wikipedia (${grounded.sources.length} references)`,
+                ? `已通过本地 Chrome 检索 ${grounded.sources.length} 条结果`
+                : `Searched via Local Chrome (${grounded.sources.length} results)`,
             );
           }
         }

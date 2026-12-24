@@ -80,7 +80,7 @@ brew install --cask --no-quarantine https://raw.githubusercontent.com/chaxus/sto
   - 自动扫描 Stoa / LM Studio / Ollama / HuggingFace / `llama.cpp` 本地缓存，支持手动导入任意 `.gguf`、断点续传进度条与取消、实时进程 RSS 显存监控及硬件适配守卫。
 - **主动联网增强 + 可搜索 Connectors / MCP 目录**
   - 内置可搜索连接器目录：一键直连 **本地 Google Chrome (`chrome-devtools-mcp --autoConnect`)**、**Context7 实时官方文档 MCP**、自定义 Streamable HTTP MCP、**本地 OpenAI 网关 (`:11435`)** 及 Keychain 加密云端 API；
-  - 联网前自动由模型改写查询意图，支持实时气象/股市快通道与真实 Chrome 搜索优先，回答顶部展示可点击来源卡片。
+  - 仅通过官方 **本地 Chrome (`chrome-devtools-mcp`)** 与你配置的 MCP 进行联网检索，内置相关性门控与 Human-in-the-Loop 配置引导（未配置可一键连接或切换纯本地离线模式），回答顶部展示可点击来源卡片。
 - **本地工作区、右侧 Artifacts 视窗与自主 Agent**
   - 一键绑定本地目录（`⌘O`），展开右侧统一停靠栏（`文件 | 产物` 双标签、Maple Mono 实时代码预览、一键 `@` 挂载 RAG、`Finder / Term / Code` 快速打开、原生 `另存…` 导出产物）；
   - 最多 8 步自主工具调用循环（含重复调用守卫、超大输出落盘、按行切片读文件、`read_chrome_tab`、Shell / AppleScript / 打开应用），配合可折叠工具时间线卡片与三级权限策略（`弹窗审批 / 仅只读 / 自动放行`）。

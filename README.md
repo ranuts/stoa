@@ -80,7 +80,7 @@ Because mobile OS sandboxes restrict spawning desktop `llama-server` binaries, b
   - External GGUF discovery (Stoa / LM Studio / Ollama / HuggingFace / `llama.cpp`), custom local `.gguf` import, resumable `curl -C -` downloads with progress & cancel, live process RSS memory monitor, and Hardware Fit Guard.
 - **Proactive Web Grounding & Connectors / MCP Directory**
   - Searchable **Connectors & MCP Directory** supporting one-click **Local Chrome (`chrome-devtools-mcp --autoConnect`)**, **Context7 Docs MCP**, custom Streamable HTTP MCP servers, **Local AI Gateway (`:11435`)**, and Keychain-encrypted Cloud APIs.
-  - LLM-rewritten live web grounding with real-time weather/market fast-paths, Chrome-first search when connected, and clickable source citation chips.
+  - Official **Local Chrome (`chrome-devtools-mcp`)** search grounding with post-retrieval relevance filtering, Human-in-the-Loop setup prompt (or instant Local-Only mode), and clickable source citation chips.
 - **Local Workspace, Right Artifacts Dock & Autonomous Agent**
   - Bind any local folder (`⌘O`) to open the **Right Workspace & Artifacts Dock** (`Files | Artifact` tabs, live Maple Mono code preview, 1-click `@` RAG mount, `Finder / Term / Code` open buttons, and `FileDialog.saveFile` export).
   - N-step autonomous tool loop (up to 8 steps) with `RepeatCallGuard`, oversized output spill, line-sliced file reading, `read_chrome_tab`, macOS automation (`run_shell`, `run_applescript`, `open_app_or_url`), collapsible tool timeline cards, and tiered permission policies (`Ask / Read-Only / Auto`).
