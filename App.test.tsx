@@ -294,8 +294,8 @@ test("renders ultra-minimal Stoa workbench and 2-column macOS Settings modal", a
 
   // Switch to Integrations tab
   await app.press("Integrations");
-  expect(app.texts()).toContain("Local AI Gateway (:11435)");
-  expect(app.texts()).toContain("MCP Host (Streamable HTTP)");
+  expect(app.texts()).toContain("Local AI Gateway");
+  expect(app.texts()).toContain("MCP Server");
 
   // Switch to Advanced tab and verify grouped form controls
   await app.press("Advanced");
