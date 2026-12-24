@@ -144,7 +144,7 @@ export async function connectChromeMcp(onExit?: () => void): Promise<StdioMcpCon
   }
 
   const shellCmd = `PATH="${extraPath}:$PATH" "${args[0]}" --autoConnect --no-usage-statistics`;
-  const proc = spawn("sh", ["-c", shellCmd], { lines: true });
+  const proc = spawn("sh", ["-c", shellCmd], { lines: true, stdin: "pipe" });
   activeProc = proc;
 
   proc.on("stdout", (line) => {

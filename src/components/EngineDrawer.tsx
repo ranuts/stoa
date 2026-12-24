@@ -196,6 +196,7 @@ function SwitchRow(p: {
 export function EngineDrawer(props: SettingsModalProps) {
   const showMoreModels = signal<boolean>(false);
   const expandedConnector = signal<"chrome" | "gateway" | "mcp" | "cloud" | null>(null);
+  const connectorSearch = signal("");
   const newSkillCmd = signal("");
   const newSkillPrompt = signal("");
   const newMemoryText = signal("");
@@ -826,289 +827,315 @@ export function EngineDrawer(props: SettingsModalProps) {
             </View>
           </If>
 
-          {/* TAB 3: INTEGRATIONS (Apple System Settings inset-grouped connectors with progressive disclosure) */}
+          {/* TAB 3: CONNECTORS & MCP DIRECTORY (Searchable 1-click connector catalog) */}
           <If when={props.activeTab() === "integrations"}>
-            <View class="flex-col gap-4">
-              <View>
-                <Text class="text-[15px] font-medium text-foreground">
-                  {zh() ? "连接与扩展" : "Integrations"}
-                </Text>
-                <Text class="text-[12px] text-muted-foreground mt-0.5">
-                  {zh()
-                    ? "连接浏览器、MCP 工具、本地网关与云端模型服务。"
-                    : "Connect your browser, MCP tools, local gateway, and cloud APIs."}
-                </Text>
+            <View class="flex-col gap-3.5">
+              <View class="flex-row items-center justify-between gap-2">
+                <View>
+                  <Text class="text-[15px] font-medium text-foreground">
+                    {zh() ? "连接器与 MCP 目录" : "Connectors & MCP Directory"}
+                  </Text>
+                  <Text class="text-[11.5px] text-muted-foreground mt-0.5">
+                    {zh()
+                      ? "搜索并一键连接浏览器、实时文档、开发工具与自定义 MCP。"
+                      : "Search and connect browser, live docs, dev tools, and custom MCPs."}
+                  </Text>
+                </View>
+                <View
+                  role="button"
+                  class="px-2.5 py-1.5 rounded-[8px] bg-secondary border border-border hover:bg-muted/80 active:scale-[0.96] flex-row items-center gap-1 transition-all duration-150"
+                  onPress={() =>
+                    expandedConnector.set(expandedConnector() === "mcp" ? null : "mcp")
+                  }
+                >
+                  <Icon name="plus" size={12} tone="foreground" />
+                  <Text class="text-[11.5px] font-medium text-foreground">
+                    {zh() ? "自定义 MCP" : "Custom MCP"}
+                  </Text>
+                </View>
               </View>
 
-              <View class="rounded-[14px] bg-card border border-border overflow-hidden">
-                {/* 1. Local Chrome DevTools MCP */}
-                <If when={props.desktop}>
-                  <View class="border-b border-border">
-                    <View class="px-4 py-3 flex-row items-center justify-between gap-3">
-                      <View
-                        role="button"
-                        class="flex-row items-center gap-3 flex-1 min-w-0"
-                        onPress={() =>
-                          expandedConnector.set(expandedConnector() === "chrome" ? null : "chrome")
-                        }
-                      >
-                        <View class="w-8 h-8 rounded-[8px] bg-secondary border border-border items-center justify-center">
-                          <Icon
-                            name="cpu"
-                            size={15}
-                            tone={props.chromeMcpConn() ? "accent" : "foreground"}
-                          />
-                        </View>
-                        <View class="flex-1 min-w-0">
-                          <Text class="text-[13px] font-medium text-foreground">
-                            {zh() ? "Google Chrome" : "Google Chrome"}
-                          </Text>
-                          <Text class="text-[11.5px] text-muted-foreground" style={{ numberOfLines: 1 }}>
-                            {props.chromeMcpConn()
-                              ? zh()
-                                ? `已连接 · ${props.chromeMcpConn()?.tools.length ?? 0} 个浏览器工具`
-                                : `Connected · ${props.chromeMcpConn()?.tools.length ?? 0} browser tools`
-                              : zh()
-                                ? "通过本地已打开的 Chrome 真实搜索与读网页"
-                                : "Search and read pages via your open Chrome"}
-                          </Text>
-                        </View>
-                      </View>
-                      <Switch
-                        checked={Boolean(props.chromeMcpConn())}
-                        onChange={() => props.onToggleChromeMcp()}
-                        accessibilityLabel="Google Chrome MCP"
-                        trackClass="w-9 h-5 rounded-full bg-muted checked:bg-primary p-0.5 transition-colors"
-                        thumbClass="w-4 h-4 rounded-full bg-background shadow-sm checked:translate-x-4 transition-transform"
-                      />
-                    </View>
-                    <If when={expandedConnector() === "chrome"}>
-                      <View class="px-4 pb-3 pt-2 bg-secondary/50 border-t border-border flex-row items-center justify-between gap-2">
-                        <Text class="text-[11px] text-muted-foreground flex-1">
-                          {zh()
-                            ? "需在 Chrome 地址栏打开远程调试开关"
-                            : "Enable remote debugging in Chrome"}
-                        </Text>
-                        <View
-                          role="button"
-                          class="px-2.5 py-1 rounded-[8px] bg-card border border-border hover:bg-muted/80"
-                          onPress={() => {
-                            void Clipboard.writeText("chrome://inspect/#remote-debugging").then(() =>
-                              props.onNotice(
-                                zh()
-                                  ? "已复制 chrome://inspect/#remote-debugging"
-                                  : "Copied chrome://inspect/#remote-debugging",
-                              ),
-                            );
-                          }}
-                        >
-                          <Text class="text-[11px] text-foreground">
-                            {zh() ? "复制开启地址" : "Copy URL"}
-                          </Text>
-                        </View>
-                      </View>
-                    </If>
-                  </View>
-
-                  {/* 2. Local AI Gateway (:11435) */}
-                  <View class="border-b border-border">
-                    <View class="px-4 py-3 flex-row items-center justify-between gap-3">
-                      <View
-                        role="button"
-                        class="flex-row items-center gap-3 flex-1 min-w-0"
-                        onPress={() =>
-                          expandedConnector.set(
-                            expandedConnector() === "gateway" ? null : "gateway",
-                          )
-                        }
-                      >
-                        <View class="w-8 h-8 rounded-[8px] bg-secondary border border-border items-center justify-center">
-                          <Icon
-                            name="terminal"
-                            size={15}
-                            tone={props.gatewayRunning() ? "accent" : "foreground"}
-                          />
-                        </View>
-                        <View class="flex-1 min-w-0">
-                          <Text class="text-[13px] font-medium text-foreground">
-                            {zh() ? "本地 OpenAI 网关" : "Local AI Gateway"}
-                          </Text>
-                          <Text class="text-[11.5px] text-muted-foreground" style={{ numberOfLines: 1 }}>
-                            {props.gatewayRunning()
-                              ? `${DEFAULT_GATEWAY_URL}`
-                              : zh()
-                                ? "供 Cursor、VS Code、Zed 共享本地/云端路由"
-                                : "Share local routing with Cursor, VS Code, or Zed"}
-                          </Text>
-                        </View>
-                      </View>
-                      <Switch
-                        checked={props.gatewayRunning()}
-                        onChange={() => props.onToggleGateway()}
-                        accessibilityLabel="Local AI Gateway"
-                        trackClass="w-9 h-5 rounded-full bg-muted checked:bg-primary p-0.5 transition-colors"
-                        thumbClass="w-4 h-4 rounded-full bg-background shadow-sm checked:translate-x-4 transition-transform"
-                      />
-                    </View>
-                    <If when={expandedConnector() === "gateway"}>
-                      <View class="px-4 pb-3 pt-2 bg-secondary/50 border-t border-border flex-row items-center justify-between gap-2">
-                        <Text class="text-[11px] text-muted-foreground flex-1">
-                          {DEFAULT_GATEWAY_URL}
-                        </Text>
-                        <View
-                          role="button"
-                          class="px-2.5 py-1 rounded-[8px] bg-card border border-border hover:bg-muted/80"
-                          onPress={() => {
-                            void Clipboard.writeText(DEFAULT_GATEWAY_URL).then(() =>
-                              props.onNotice(`Copied ${DEFAULT_GATEWAY_URL}`),
-                            );
-                          }}
-                        >
-                          <Text class="text-[11px] text-foreground">{props.t().copy}</Text>
-                        </View>
-                      </View>
-                    </If>
+              {/* Live Search Bar */}
+              <View class="px-3 py-1.5 rounded-[10px] bg-card border border-border flex-row items-center gap-2">
+                <Icon name="search" size={13} tone="muted" />
+                <Input
+                  class="flex-1 text-[12.5px] text-foreground bg-transparent border-0"
+                  placeholder={zh() ? "搜索连接器、MCP（如 Chrome、Context7、GitHub）…" : "Search connectors & MCPs (Chrome, Context7, GitHub)…"}
+                  value={connectorSearch()}
+                  onChange={(e) => connectorSearch.set(e.value)}
+                />
+                <If when={Boolean(connectorSearch())}>
+                  <View role="button" onPress={() => connectorSearch.set("")}>
+                    <Text class="text-[12px] text-muted-foreground">×</Text>
                   </View>
                 </If>
+              </View>
 
-                {/* 3. Custom MCP Server (Streamable HTTP) */}
-                <View class="border-b border-border">
-                  <View
-                    role="button"
-                    class="px-4 py-3 flex-row items-center justify-between gap-3 hover:bg-muted/40 transition-colors"
-                    onPress={() =>
-                      expandedConnector.set(expandedConnector() === "mcp" ? null : "mcp")
-                    }
-                  >
-                    <View class="flex-row items-center gap-3 flex-1 min-w-0">
-                      <View class="w-8 h-8 rounded-[8px] bg-secondary border border-border items-center justify-center">
-                        <Icon
-                          name="plug"
-                          size={15}
-                          tone={props.mcpConn() ? "accent" : "foreground"}
-                        />
-                      </View>
-                      <View class="flex-1 min-w-0">
-                        <Text class="text-[13px] font-medium text-foreground">
-                          {zh() ? "MCP 服务器" : "MCP Server"}
-                        </Text>
-                        <Text class="text-[11.5px] text-muted-foreground" style={{ numberOfLines: 1 }}>
-                          {props.mcpConn()
-                            ? `${props.mcpConn()?.serverName} · ${props.mcpConn()?.tools.length} tools`
-                            : zh()
-                              ? "连接任意 Streamable HTTP MCP 扩展"
-                              : "Connect any Streamable HTTP MCP endpoint"}
-                        </Text>
-                      </View>
-                    </View>
-                    <Text class="text-[11.5px] text-muted-foreground">
-                      {expandedConnector() === "mcp"
-                        ? zh()
-                          ? "收起"
-                          : "Close"
-                        : zh()
-                          ? "配置"
-                          : "Configure"}
+              {/* Inline Custom MCP / Cloud Setup Panel (when expanded) */}
+              <If when={expandedConnector() === "mcp"}>
+                <View class="rounded-[12px] bg-secondary/70 border border-border p-3.5 flex-col gap-2">
+                  <View class="flex-row items-center justify-between">
+                    <Text class="text-[12.5px] font-medium text-foreground">
+                      {zh() ? "连接自定义 Streamable HTTP MCP" : "Connect Custom Streamable HTTP MCP"}
                     </Text>
+                    <View role="button" onPress={() => expandedConnector.set(null)}>
+                      <Text class="text-[12px] text-muted-foreground">×</Text>
+                    </View>
                   </View>
-                  <If when={expandedConnector() === "mcp"}>
-                    <View class="px-4 pb-3.5 pt-2.5 bg-secondary/50 border-t border-border flex-row gap-2">
-                      <Input
-                        class="flex-1 px-3 py-1.5 rounded-[8px] bg-background border border-border text-[12px] text-foreground"
-                        placeholder="http://127.0.0.1:3001/mcp"
-                        value={props.mcpUrl()}
-                        onChange={(e) => props.onMcpUrlChange(e.value)}
-                      />
+                  <View class="flex-row gap-2">
+                    <Input
+                      class="flex-1 px-3 py-1.5 rounded-[8px] bg-background border border-border text-[12px] text-foreground"
+                      placeholder="https://mcp.context7.com/mcp"
+                      value={props.mcpUrl()}
+                      onChange={(e) => props.onMcpUrlChange(e.value)}
+                    />
+                    <View
+                      role="button"
+                      class="px-3 py-1.5 rounded-[8px] bg-primary justify-center active:scale-[0.96]"
+                      onPress={props.onConnectMcp}
+                    >
+                      <Text class="text-[11.5px] font-medium text-primary-foreground">
+                        {props.t().connect}
+                      </Text>
+                    </View>
+                  </View>
+                </View>
+              </If>
+
+              <If when={expandedConnector() === "cloud"}>
+                <View class="rounded-[12px] bg-secondary/70 border border-border p-3.5 flex-col gap-2">
+                  <View class="flex-row items-center justify-between">
+                    <Text class="text-[12.5px] font-medium text-foreground">
+                      {zh() ? "配置云端模型 API（系统 Keychain 加密）" : "Cloud Model API (OS Keychain)"}
+                    </Text>
+                    <View role="button" onPress={() => expandedConnector.set(null)}>
+                      <Text class="text-[12px] text-muted-foreground">×</Text>
+                    </View>
+                  </View>
+                  <Input
+                    class="w-full px-3 py-1.5 rounded-[8px] bg-background border border-border text-[12px] text-foreground"
+                    placeholder="https://api.openai.com"
+                    value={props.cloudConfig().baseUrl}
+                    onChange={(e) => props.onCloudConfigChange({ baseUrl: e.value })}
+                  />
+                  <View class="flex-row gap-2">
+                    <Input
+                      class="flex-1 px-3 py-1.5 rounded-[8px] bg-background border border-border text-[12px] text-foreground"
+                      placeholder="gpt-4o-mini / deepseek-chat"
+                      value={props.cloudConfig().model}
+                      onChange={(e) => props.onCloudConfigChange({ model: e.value })}
+                    />
+                    <Input
+                      class="flex-1 px-3 py-1.5 rounded-[8px] bg-background border border-border text-[12px] text-foreground"
+                      placeholder="sk-..."
+                      masked
+                      value={props.cloudConfig().apiKey}
+                      onChange={(e) => props.onCloudConfigChange({ apiKey: e.value })}
+                    />
+                  </View>
+                </View>
+              </If>
+
+              {/* Searchable Connector Catalog Grid */}
+              <View class="flex-col gap-2">
+                <Each
+                  of={[
+                    {
+                      id: "chrome",
+                      icon: "cpu" as IconName,
+                      name: "Google Chrome",
+                      badge: "MCP · Local",
+                      descZh: "直连已打开的 Chrome 进行真实 Google 搜索与页面读取",
+                      descEn: "Live Google search & DOM inspection via your open Chrome",
+                      connected: Boolean(props.chromeMcpConn()),
+                      statusText: props.chromeMcpConn()
+                        ? `${props.chromeMcpConn()?.tools.length ?? 0} tools`
+                        : "",
+                      actionLabel: props.chromeMcpConn()
+                        ? zh()
+                          ? "断开"
+                          : "Disconnect"
+                        : zh()
+                          ? "连接"
+                          : "Connect",
+                      onAction: () => props.onToggleChromeMcp(),
+                      helperLabel: "chrome://inspect/#remote-debugging",
+                      onHelper: () => {
+                        void Clipboard.writeText("chrome://inspect/#remote-debugging").then(() =>
+                          props.onNotice(
+                            zh()
+                              ? "已复制调试地址，请在 Chrome 地址栏打开"
+                              : "Copied chrome://inspect/#remote-debugging",
+                          ),
+                        );
+                      },
+                    },
+                    {
+                      id: "context7",
+                      icon: "book-open" as IconName,
+                      name: "Context7 Docs",
+                      badge: "MCP · HTTP",
+                      descZh: "实时查询最新开源库与框架官方文档（免 Key 一键直连）",
+                      descEn: "Up-to-date official docs for libraries & frameworks (zero key)",
+                      connected:
+                        Boolean(props.mcpConn()) &&
+                        props.mcpUrl().includes("context7.com"),
+                      statusText:
+                        props.mcpConn() && props.mcpUrl().includes("context7.com")
+                          ? `${props.mcpConn()?.tools.length ?? 0} tools`
+                          : "",
+                      actionLabel:
+                        props.mcpConn() && props.mcpUrl().includes("context7.com")
+                          ? zh()
+                            ? "已连接"
+                            : "Connected"
+                          : zh()
+                            ? "一键连接"
+                            : "Connect",
+                      onAction: () => {
+                        props.onMcpUrlChange("https://mcp.context7.com/mcp");
+                        setTimeout(() => props.onConnectMcp(), 20);
+                      },
+                      helperLabel: "",
+                      onHelper: () => {},
+                    },
+                    {
+                      id: "gateway",
+                      icon: "terminal" as IconName,
+                      name: zh() ? "Local AI Gateway" : "Local AI Gateway",
+                      badge: "OpenAI :11435",
+                      descZh: "把 Stoa 本地/云端路由共享给 Cursor、VS Code 与 Zed",
+                      descEn: "Share Stoa local/cloud routing with Cursor, VS Code & Zed",
+                      connected: props.gatewayRunning(),
+                      statusText: props.gatewayRunning() ? ":11435" : "",
+                      actionLabel: props.gatewayRunning()
+                        ? zh()
+                          ? "停止"
+                          : "Stop"
+                        : zh()
+                          ? "启动"
+                          : "Start",
+                      onAction: () => props.onToggleGateway(),
+                      helperLabel: props.gatewayRunning() ? DEFAULT_GATEWAY_URL : "",
+                      onHelper: () => {
+                        void Clipboard.writeText(DEFAULT_GATEWAY_URL).then(() =>
+                          props.onNotice(`Copied ${DEFAULT_GATEWAY_URL}`),
+                        );
+                      },
+                    },
+                    {
+                      id: "mcp-custom",
+                      icon: "plug" as IconName,
+                      name: zh() ? "MCP Server" : "MCP Server",
+                      badge: "Streamable HTTP",
+                      descZh: "连接公司内网或任意自定义 Streamable HTTP MCP 服务",
+                      descEn: "Connect internal or custom Streamable HTTP MCP servers",
+                      connected:
+                        Boolean(props.mcpConn()) &&
+                        !props.mcpUrl().includes("context7.com"),
+                      statusText: props.mcpConn()?.serverName ?? "",
+                      actionLabel: zh() ? "配置" : "Configure",
+                      onAction: () =>
+                        expandedConnector.set(expandedConnector() === "mcp" ? null : "mcp"),
+                      helperLabel: "",
+                      onHelper: () => {},
+                    },
+                    {
+                      id: "cloud",
+                      icon: "sparkles" as IconName,
+                      name: zh() ? "Cloud Model API" : "Cloud Model API",
+                      badge: "Keychain",
+                      descZh: "接入 OpenAI / DeepSeek / OpenRouter 作为云端兜底",
+                      descEn: "Connect OpenAI / DeepSeek / OpenRouter stored in Keychain",
+                      connected: Boolean(props.cloudConfig().apiKey),
+                      statusText: props.cloudConfig().apiKey ? props.cloudConfig().model : "",
+                      actionLabel: zh() ? "配置" : "Configure",
+                      onAction: () =>
+                        expandedConnector.set(expandedConnector() === "cloud" ? null : "cloud"),
+                      helperLabel: "",
+                      onHelper: () => {},
+                    },
+                  ].filter((item) => {
+                    const q = connectorSearch().trim().toLowerCase();
+                    if (!q) return true;
+                    return (
+                      item.name.toLowerCase().includes(q) ||
+                      item.badge.toLowerCase().includes(q) ||
+                      item.descZh.toLowerCase().includes(q) ||
+                      item.descEn.toLowerCase().includes(q)
+                    );
+                  })}
+                >
+                  {(item) => (
+                    <View class="rounded-[12px] bg-card border border-border px-3.5 py-3 flex-row items-center justify-between gap-3 hover:border-foreground/20 transition-colors">
+                      <View class="flex-row items-center gap-3 flex-1 min-w-0">
+                        <View class="w-9 h-9 rounded-[10px] bg-secondary border border-border items-center justify-center">
+                          <Icon
+                            name={item().icon}
+                            size={16}
+                            tone={item().connected ? "accent" : "foreground"}
+                          />
+                        </View>
+                        <View class="flex-1 min-w-0">
+                          <View class="flex-row items-center gap-1.5">
+                            <Text class="text-[13px] font-medium text-foreground">
+                              {item().name}
+                            </Text>
+                            <View class="px-1.5 py-0.5 rounded-[6px] bg-secondary border border-border">
+                              <Text class="text-[10px] text-muted-foreground">
+                                {item().badge}
+                              </Text>
+                            </View>
+                            <If when={item().connected}>
+                              <View
+                                class="w-1.5 h-1.5 rounded-full"
+                                style={{ backgroundColor: "#28a948" }}
+                              />
+                            </If>
+                          </View>
+                          <Text
+                            class="text-[11.5px] text-muted-foreground mt-0.5"
+                            style={{ numberOfLines: 1 }}
+                          >
+                            {item().statusText
+                              ? `${item().statusText} · ${zh() ? item().descZh : item().descEn}`
+                              : zh()
+                                ? item().descZh
+                                : item().descEn}
+                          </Text>
+                          <If when={Boolean(item().helperLabel)}>
+                            <View
+                              role="button"
+                              class="mt-1 self-start"
+                              onPress={item().onHelper}
+                            >
+                              <Text class="text-[10.5px] text-accent">
+                                {item().helperLabel} ↗
+                              </Text>
+                            </View>
+                          </If>
+                        </View>
+                      </View>
                       <View
                         role="button"
-                        class="px-3 py-1.5 rounded-[8px] bg-primary justify-center active:scale-[0.96]"
-                        onPress={props.onConnectMcp}
+                        class={`px-3 py-1.5 rounded-[8px] border active:scale-[0.96] transition-all duration-150 ${
+                          item().connected
+                            ? "bg-secondary border-border hover:bg-muted/80"
+                            : "bg-primary border-primary hover:opacity-90"
+                        }`}
+                        onPress={item().onAction}
                       >
-                        <Text class="text-[11.5px] font-medium text-primary-foreground">
-                          {props.t().connect}
+                        <Text
+                          class={`text-[11.5px] font-medium ${
+                            item().connected ? "text-foreground" : "text-primary-foreground"
+                          }`}
+                        >
+                          {item().actionLabel}
                         </Text>
                       </View>
                     </View>
-                  </If>
-                </View>
-
-                {/* 4. Cloud API Provider (Keychain encrypted) */}
-                <View>
-                  <View
-                    role="button"
-                    class="px-4 py-3 flex-row items-center justify-between gap-3 hover:bg-muted/40 transition-colors"
-                    onPress={() =>
-                      expandedConnector.set(expandedConnector() === "cloud" ? null : "cloud")
-                    }
-                  >
-                    <View class="flex-row items-center gap-3 flex-1 min-w-0">
-                      <View class="w-8 h-8 rounded-[8px] bg-secondary border border-border items-center justify-center">
-                        <Icon
-                          name="sparkles"
-                          size={15}
-                          tone={props.cloudConfig().apiKey ? "accent" : "foreground"}
-                        />
-                      </View>
-                      <View class="flex-1 min-w-0">
-                        <Text class="text-[13px] font-medium text-foreground">
-                          {zh() ? "云端模型 API" : "Cloud Model API"}
-                        </Text>
-                        <Text class="text-[11.5px] text-muted-foreground" style={{ numberOfLines: 1 }}>
-                          {props.cloudConfig().apiKey
-                            ? `${props.cloudConfig().model} · Keychain`
-                            : zh()
-                              ? "可选 OpenAI 兼容接口（密钥存于系统 Keychain）"
-                              : "Optional OpenAI-compatible API (stored in Keychain)"}
-                        </Text>
-                      </View>
-                    </View>
-                    <Text class="text-[11.5px] text-muted-foreground">
-                      {expandedConnector() === "cloud"
-                        ? zh()
-                          ? "收起"
-                          : "Close"
-                        : zh()
-                          ? "配置"
-                          : "Configure"}
-                    </Text>
-                  </View>
-                  <If when={expandedConnector() === "cloud"}>
-                    <View class="px-4 pb-3.5 pt-2.5 bg-secondary/50 border-t border-border flex-col gap-2">
-                      <View>
-                        <Text class="text-[11px] text-muted-foreground mb-1">
-                          {props.t().cloudBaseUrl}
-                        </Text>
-                        <Input
-                          class="w-full px-3 py-1.5 rounded-[8px] bg-background border border-border text-[12px] text-foreground"
-                          value={props.cloudConfig().baseUrl}
-                          onChange={(e) => props.onCloudConfigChange({ baseUrl: e.value })}
-                        />
-                      </View>
-                      <View>
-                        <Text class="text-[11px] text-muted-foreground mb-1">
-                          {props.t().cloudModel}
-                        </Text>
-                        <Input
-                          class="w-full px-3 py-1.5 rounded-[8px] bg-background border border-border text-[12px] text-foreground"
-                          value={props.cloudConfig().model}
-                          onChange={(e) => props.onCloudConfigChange({ model: e.value })}
-                        />
-                      </View>
-                      <View>
-                        <Text class="text-[11px] text-muted-foreground mb-1">
-                          {props.t().cloudApiKey}
-                        </Text>
-                        <Input
-                          class="w-full px-3 py-1.5 rounded-[8px] bg-background border border-border text-[12px] text-foreground"
-                          placeholder="sk-..."
-                          masked
-                          value={props.cloudConfig().apiKey}
-                          onChange={(e) => props.onCloudConfigChange({ apiKey: e.value })}
-                        />
-                      </View>
-                    </View>
-                  </If>
-                </View>
+                  )}
+                </Each>
               </View>
             </View>
           </If>
