@@ -56,6 +56,8 @@ export function handleGlobalKeyDown(
   if (e.key === "Escape") {
     if (store.pendingApproval()) {
       store.pendingApproval()?.resolve("deny");
+    } else if (store.pendingWebSetup()) {
+      store.pendingWebSetup()?.resolve("local-only");
     } else if (store.searchOpen()) {
       store.searchOpen.set(false);
     } else if (store.plusMenuOpen()) {

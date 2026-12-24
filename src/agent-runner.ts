@@ -1,6 +1,7 @@
 import { streamChat } from "./client";
 import { formatApprovalDetail } from "./components/ApprovalModal";
 import type { StreamingOverlay } from "./components/MessageList";
+import type { WebSetupDecision } from "./components/WebSetupModal";
 import {
   CURATED_TOOLS,
   executeLocalTool,
@@ -40,7 +41,7 @@ import type {
   ToolCallRecord,
   WebSource,
 } from "./types";
-import { buildWebGroundingContext, rewriteSearchQuery } from "./web";
+import { buildWebGroundingContext, isDirectStructuredQuery, rewriteSearchQuery } from "./web";
 
 export interface AgentTurnContext {
   sessionId: string;
@@ -80,6 +81,10 @@ export interface AgentTurnContext {
   setStreamingOverlay: (v: StreamingOverlay | null) => void;
   updateSession: (id: string, fn: (s: Session) => Session) => void;
   requestToolApproval: (req: ApprovalRequest) => Promise<ApprovalDecision>;
+  requestWebSetup: (query: string) => Promise<WebSetupDecision>;
+  connectChromeMcp: () => Promise<boolean>;
+  openIntegrationsSettings: () => void;
+  disableWebSearch: () => void;
   showNotice: (msg: string) => void;
 }
 
@@ -123,39 +128,60 @@ export async function executeAssistantTurn(ctx: AgentTurnContext): Promise<strin
         hasWorkspace: Boolean(ctx.workspaceDir),
       });
       if (rewritten) {
-        ctx.showNotice(
-          ctx.locale === "zh" ? `正在联网检索：${rewritten}` : `Searching: ${rewritten}`,
-        );
-        const grounded = await buildWebGroundingContext(
-          rewritten,
-          isChromeMcpConnected() ? searchInConnectedChrome : undefined,
-        );
-        if (grounded.contextBlock) {
-          groundedSources = grounded.sources;
-          promptToSend = `${grounded.contextBlock}\n\nUser request:\n${promptToSend}`;
-          ctx.updateSession(sessionId, (s) => ({
-            ...s,
-            messages: s.messages.map((m) =>
-              m.id === assistantMsg.id ? { ...m, sources: groundedSources } : m,
-            ),
-          }));
+        let shouldSearch = true;
+        if (!isDirectStructuredQuery(rewritten) && !isChromeMcpConnected()) {
+          const decision = await ctx.requestWebSetup(rewritten);
+          if (decision === "connect-chrome") {
+            const ok = await ctx.connectChromeMcp();
+            if (!ok) shouldSearch = false;
+          } else if (decision === "open-settings") {
+            ctx.openIntegrationsSettings();
+            shouldSearch = false;
+          } else {
+            ctx.disableWebSearch();
+            ctx.showNotice(
+              ctx.locale === "zh"
+                ? "已切换为纯本地离线模式（不再联网）"
+                : "Switched to Local-Only mode (web search disabled)",
+            );
+            shouldSearch = false;
+          }
+        }
+        if (shouldSearch) {
           ctx.showNotice(
-            ctx.locale === "zh"
-              ? grounded.provider === "weather"
-                ? "已获取实时气象数据"
-                : grounded.provider === "market"
-                  ? "已获取实时股市行情"
-                  : grounded.provider === "chrome"
-                    ? `已通过本地 Chrome 检索 ${grounded.sources.length} 条结果`
-                    : `已通过百科接口检索 ${grounded.sources.length} 条参考`
-              : grounded.provider === "weather"
-                ? "Live weather grounded"
-                : grounded.provider === "market"
-                  ? "Live market quotes grounded"
-                  : grounded.provider === "chrome"
-                    ? `Searched via Local Chrome (${grounded.sources.length} results)`
-                    : `Grounded via Wikipedia (${grounded.sources.length} references)`,
+            ctx.locale === "zh" ? `正在联网检索：${rewritten}` : `Searching: ${rewritten}`,
           );
+          const grounded = await buildWebGroundingContext(
+            rewritten,
+            isChromeMcpConnected() ? searchInConnectedChrome : undefined,
+          );
+          if (grounded.contextBlock) {
+            groundedSources = grounded.sources;
+            promptToSend = `${grounded.contextBlock}\n\nUser request:\n${promptToSend}`;
+            ctx.updateSession(sessionId, (s) => ({
+              ...s,
+              messages: s.messages.map((m) =>
+                m.id === assistantMsg.id ? { ...m, sources: groundedSources } : m,
+              ),
+            }));
+            ctx.showNotice(
+              ctx.locale === "zh"
+                ? grounded.provider === "weather"
+                  ? "已获取实时气象数据"
+                  : grounded.provider === "market"
+                    ? "已获取实时股市行情"
+                    : grounded.provider === "chrome"
+                      ? `已通过本地 Chrome 检索 ${grounded.sources.length} 条结果`
+                      : `已通过百科接口检索 ${grounded.sources.length} 条参考`
+                : grounded.provider === "weather"
+                  ? "Live weather grounded"
+                  : grounded.provider === "market"
+                    ? "Live market quotes grounded"
+                    : grounded.provider === "chrome"
+                      ? `Searched via Local Chrome (${grounded.sources.length} results)`
+                      : `Grounded via Wikipedia (${grounded.sources.length} references)`,
+            );
+          }
         }
       }
     } catch {

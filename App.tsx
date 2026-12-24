@@ -13,6 +13,7 @@ import { MessageList } from "./src/components/MessageList";
 import { ScheduledPage } from "./src/components/ScheduledPage";
 import { Sidebar } from "./src/components/Sidebar";
 import { TopBar } from "./src/components/TopBar";
+import { WebSetupModal, type WebSetupDecision } from "./src/components/WebSetupModal";
 import { WelcomeStage } from "./src/components/WelcomeStage";
 import { WorkspacePanel } from "./src/components/WorkspacePanel";
 import { createEngineActions } from "./src/controllers/engine-actions";
@@ -94,6 +95,18 @@ function App() {
     });
   }
 
+  function requestWebSetup(query: string): Promise<WebSetupDecision> {
+    return new Promise<WebSetupDecision>((resolve) => {
+      store.pendingWebSetup.set({
+        query,
+        resolve: (decision) => {
+          store.pendingWebSetup.set(null);
+          resolve(decision);
+        },
+      });
+    });
+  }
+
   const actions = createEngineActions({
     desktop,
     store,
@@ -163,6 +176,13 @@ function App() {
         setStreamingOverlay: (v) => store.streamingOverlay.set(v),
         updateSession,
         requestToolApproval,
+        requestWebSetup,
+        connectChromeMcp: async () => {
+          await actions.handleToggleChromeMcp();
+          return Boolean(store.chromeMcpConn());
+        },
+        openIntegrationsSettings: () => openDrawer("integrations"),
+        disableWebSearch: () => store.webSearchEnabled.set(false),
         showNotice,
       });
     } finally {
@@ -1055,6 +1075,10 @@ function App() {
 
       <If when={Boolean(store.pendingApproval())}>
         <ApprovalModal t={store.t} pending={store.pendingApproval} />
+      </If>
+
+      <If when={Boolean(store.pendingWebSetup())}>
+        <WebSetupModal locale={store.locale} pending={store.pendingWebSetup} />
       </If>
     </View>
   );

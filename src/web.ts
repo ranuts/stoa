@@ -335,10 +335,20 @@ export async function rewriteSearchQuery(opts: {
   }
 }
 
+export function isDirectStructuredQuery(query: string): boolean {
+  const t = query.trim();
+  const isWeather = /(天气|气温|温度|下雨|下雪|weather|forecast|temperature)/i.test(t);
+  const isMarket =
+    /(股市|大盘|A股|上证|深证|创业板|港股|恒生|美股|纳斯达克|标普|道琼斯|行情|stock market|s&p|nasdaq)/i.test(
+      t,
+    );
+  return isWeather || isMarket;
+}
+
 /**
  * Industry-standard proactive Search-Then-Inject grounding for local models:
  * takes a rewritten standalone query, runs live weather / market fast-paths
- * or multi-provider web search, and formats verified facts with today's date.
+ * or connected official Chrome MCP search, and formats verified facts with today's date.
  */
 export async function buildWebGroundingContext(
   rewrittenQuery: string,
