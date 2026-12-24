@@ -89,15 +89,6 @@ export function filterRelevantResults(
 }
 
 /**
- * Fallback stub for `web_search` tool calls when Chrome MCP is not connected.
- * Stoa intentionally avoids brittle HTML/RSS scrapers; live web search runs
- * through official Local Chrome (DevTools MCP) or user-configured MCP servers.
- */
-export async function webSearch(_query: string, _limit = 5): Promise<WebSearchResult[]> {
-  return [];
-}
-
-/**
  * Uses the active local/cloud LLM (tiny non-thinking 48-token call) to decide
  * whether a prompt needs live web search ("NONE" for local workspace, coding,
  * or self-contained edits) and rewrite follow-ups into a standalone query.

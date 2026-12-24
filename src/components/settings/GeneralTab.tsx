@@ -298,6 +298,38 @@ export function GeneralTab(props: SettingsModalProps) {
         </View>
       </View>
 
+      {/* Section 4: Keyboard Shortcuts Cheat Sheet */}
+      <View class="flex-col gap-1.5">
+        <SectionLabel title={L("shortcuts.title")} />
+        <View class="rounded-xl bg-card border border-border/80 px-4 py-2 flex-col">
+          {(
+            [
+              ["shortcuts.newThread", "⌘N"],
+              ["shortcuts.search", "⌘K"],
+              ["shortcuts.focusInput", "⌘L / ⌘/"],
+              ["shortcuts.settings", "⌘,"],
+              ["shortcuts.models", "⌘⇧M"],
+              ["shortcuts.toggleSidebar", "⌘\\"],
+              ["shortcuts.copyLastReply", "⌘⇧C"],
+              ["shortcuts.deleteThread", "⌘⌫"],
+              ["shortcuts.toggleThinking", "⌘T"],
+              ["shortcuts.toggleWeb", "⌘⇧W"],
+            ] as const
+          ).map(([key, combo], idx) => (
+            <View
+              class={`py-1.5 flex-row items-center justify-between ${
+                idx > 0 ? "border-t border-border/60" : ""
+              }`}
+            >
+              <Text class="text-[12px] text-foreground">{L(key)}</Text>
+              <Text class="text-[11px] font-medium text-muted-foreground px-1.5 py-0.5 rounded-[5px] bg-secondary">
+                {combo}
+              </Text>
+            </View>
+          ))}
+        </View>
+      </View>
+
       {/* Quiet Version & Update Footer */}
       <View class="px-1 pt-1 flex-row items-center justify-between">
         <Text class="text-[11px] text-muted-foreground/75">Stoa v0.1.3</Text>

@@ -57,10 +57,14 @@ export function ComposerPopovers(props: ComposerProps) {
           class={`absolute ${anchorClass()} left-0 right-0 rounded-[14px] bg-card border border-border shadow-xl p-1 flex-col`}
         >
           <Each of={props.atMentionMatches()}>
-            {(item) => (
+            {(item, i) => (
               <View
                 role="button"
-                class="px-3 py-1.5 rounded-[8px] hover:bg-muted/80 active:bg-muted flex-row items-center justify-between gap-2"
+                class={`px-3 py-1.5 rounded-[8px] flex-row items-center justify-between gap-2 transition-colors ${
+                  (props.mentionSelectedIdx?.() ?? 0) === i()
+                    ? "bg-muted"
+                    : "hover:bg-muted/80 active:bg-muted"
+                }`}
                 onPress={() => props.onInsertAtMention(item())}
               >
                 <View class="flex-row items-center gap-2">
@@ -82,10 +86,14 @@ export function ComposerPopovers(props: ComposerProps) {
           class={`absolute ${anchorClass()} left-0 right-0 rounded-[14px] bg-card border border-border shadow-xl p-1 flex-col`}
         >
           <Each of={props.slashMatches()}>
-            {(cmd) => (
+            {(cmd, i) => (
               <View
                 role="button"
-                class="px-3 py-2 rounded-[8px] hover:bg-muted/80 active:bg-muted flex-row items-center justify-between gap-3 transition-colors"
+                class={`px-3 py-2 rounded-[8px] flex-row items-center justify-between gap-3 transition-colors ${
+                  (props.slashSelectedIdx?.() ?? 0) === i()
+                    ? "bg-muted"
+                    : "hover:bg-muted/80 active:bg-muted"
+                }`}
                 onPress={() => props.onExecuteSlash(cmd())}
               >
                 <View class="flex-row items-center gap-2.5">

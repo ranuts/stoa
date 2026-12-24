@@ -19,6 +19,11 @@ import { WebSetupModal, type WebSetupDecision } from "./src/components/WebSetupM
 import { WelcomeStage } from "./src/components/WelcomeStage";
 import { WorkspacePanel } from "./src/components/WorkspacePanel";
 import { createEngineActions } from "./src/controllers/engine-actions";
+import {
+  batchDeleteSessionsByIds,
+  deleteSessionById,
+  handleDroppedFileUris,
+} from "./src/controllers/session-actions";
 import { handleGlobalKeyDown, registerGlobalKeymap } from "./src/controllers/shortcuts";
 import { dispatchSlashCommand } from "./src/controllers/slash-actions";
 import { registerDesktopBridge } from "./src/desktop-bridge";
@@ -585,6 +590,10 @@ function App() {
       openDrawer,
       chooseWorkspaceDir: () => void actions.handleChooseWorkspaceDir(),
       focusComposer,
+      deleteActiveSession: () => {
+        deleteSessionById(store, store.activeSession().id);
+        showNotice(tr(store.locale(), "notices.deletedThread"));
+      },
       showNotice,
       abortGeneration: () => activeAbort?.abort(),
     });
@@ -812,6 +821,24 @@ function App() {
       canSend={store.canSend}
       showDisclaimer={() => !store.isEmptyThread()}
       focusNonce={composerFocusNonce}
+      startingModelId={store.busyModelId}
+      contextPercent={() => {
+        const cap =
+          store.contextMode() === "64k-q4" ? 65536 : store.contextMode() === "16k" ? 16384 : 32768;
+        const chars = store
+          .activeSession()
+          .messages.reduce((sum, m) => sum + m.content.length + (m.reasoning?.length ?? 0), 0);
+        const estTok = Math.ceil(chars / 3.2);
+        return Math.min(100, Math.round((estTok / cap) * 100));
+      }}
+      onCompactContext={() => {
+        const s = store.activeSession();
+        if (s.messages.length > 4) {
+          const compacted = compactConversationHistory(s.messages, 2400, 3);
+          updateSession(s.id, (cur) => ({ ...cur, messages: compacted, updatedAt: Date.now() }));
+          showNotice(tr(store.locale(), "notices.compactedHistory", { count: compacted.length }));
+        }
+      }}
       onSend={() => void sendPrompt()}
       onStop={() => activeAbort?.abort()}
     />
@@ -834,34 +861,12 @@ function App() {
       onFileDragLeave={() => store.isFileDragOver.set(false)}
       onFileDrop={(e) => {
         store.isFileDragOver.set(false);
-        void (async () => {
-          const mounted: AttachedDocument[] = [];
-          const droppedImages: ImageAttachment[] = [];
-          for (const uri of e.uris ?? []) {
-            const clean = uri.startsWith("file://")
-              ? decodeURIComponent(uri.replace(/^file:\/\//, ""))
-              : uri;
-            if (clean.toLowerCase().endsWith(".gguf")) {
-              await actions.handleImportLocalGgufPath(clean);
-              continue;
-            }
-            if (isImageFilePath(clean)) {
-              const img = await loadImageFromPath(clean);
-              if (img) droppedImages.push(img);
-              continue;
-            }
-            const doc = await mountFileFromPath(clean);
-            if (doc) mounted.push(doc);
-          }
-          if (droppedImages.length > 0) {
-            store.pendingImages.update((list) => [...list, ...droppedImages]);
-            showNotice(tr(store.locale(), "notices.droppedImages", { count: droppedImages.length }));
-          }
-          if (mounted.length > 0) {
-            store.attachedDocs.update((list) => [...list, ...mounted]);
-            showNotice(tr(store.locale(), "notices.droppedFiles", { count: mounted.length }));
-          }
-        })();
+        void handleDroppedFileUris({
+          uris: e.uris ?? [],
+          store,
+          onImportGguf: actions.handleImportLocalGgufPath,
+          showNotice,
+        });
       }}
     >
       <If when={store.sidebarOpen()}>
@@ -879,26 +884,8 @@ function App() {
             store.activeSessionId.set(id);
             store.mainView.set("chat");
           }}
-          onDeleteSession={(id) => {
-            const next = store.sessions().filter((s) => s.id !== id);
-            if (next.length === 0) return;
-            store.sessions.set(next);
-            if (store.activeSessionId() === id) store.activeSessionId.set(next[0].id);
-          }}
-          onBatchDeleteSessions={(ids) => {
-            const removeSet = new Set(ids);
-            const remaining = store.sessions().filter((s) => !removeSet.has(s.id));
-            if (remaining.length === 0) {
-              const fresh = makeSession(store.t().newThread);
-              store.sessions.set([fresh]);
-              store.activeSessionId.set(fresh.id);
-              return;
-            }
-            store.sessions.set(remaining);
-            if (removeSet.has(store.activeSessionId())) {
-              store.activeSessionId.set(remaining[0].id);
-            }
-          }}
+          onDeleteSession={(id) => deleteSessionById(store, id)}
+          onBatchDeleteSessions={(ids) => batchDeleteSessionsByIds(store, ids)}
           onRenameSession={(id, title) =>
             updateSession(id, (s) => ({ ...s, title, updatedAt: Date.now() }))
           }

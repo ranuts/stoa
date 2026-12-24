@@ -1,0 +1,210 @@
+import { Text, View, signal } from "nsh";
+import { hasUndoableBackup, undoFileWrite } from "../hitl";
+import { tr, type I18nKey, type Locale } from "../i18n";
+import { getMonoFontFamily } from "../theme";
+import type { ToolCallRecord } from "../types";
+import { Icon, type IconName } from "./Icon";
+
+function describeToolCall(
+  tc: ToolCallRecord,
+  locale: Locale,
+): { icon: IconName; verb: string; summary: string } {
+  const L = (k: I18nKey) => tr(locale, k);
+  let parsed: Record<string, unknown> = {};
+  try {
+    const raw = JSON.parse(tc.args || "{}");
+    if (raw && typeof raw === "object") parsed = raw as Record<string, unknown>;
+  } catch {
+    // non-JSON fallback
+  }
+  const str = (k: string) => (typeof parsed[k] === "string" ? String(parsed[k]).trim() : "");
+  const shortPath = (p: string) => {
+    const parts = p.split(/[/\\]/).filter(Boolean);
+    return parts.length > 2 ? `…/${parts.slice(-2).join("/")}` : p;
+  };
+
+  switch (tc.name) {
+    case "web_search":
+      return { icon: "search", verb: L("tools.webSearch"), summary: str("query") };
+    case "fetch_url":
+      return {
+        icon: "book-open",
+        verb: L("tools.fetchUrl"),
+        summary: str("url").replace(/^https?:\/\//i, ""),
+      };
+    case "read_text_file":
+      return { icon: "book-open", verb: L("tools.readFile"), summary: shortPath(str("path")) };
+    case "write_text_file":
+      return { icon: "pen-line", verb: L("tools.writeFile"), summary: shortPath(str("path")) };
+    case "edit_file":
+      return { icon: "pen-line", verb: L("tools.editFile"), summary: shortPath(str("path")) };
+    case "list_directory":
+      return { icon: "folder", verb: L("tools.listDir"), summary: shortPath(str("path") || ".") };
+    case "run_shell":
+      return { icon: "terminal", verb: L("tools.runShell"), summary: str("command") };
+    case "calculate":
+      return { icon: "sparkles", verb: L("tools.calculate"), summary: str("expression") };
+    case "get_system_info":
+      return { icon: "cpu", verb: L("tools.systemInfo"), summary: "" };
+    case "read_clipboard":
+      return { icon: "copy", verb: L("tools.readClipboard"), summary: "" };
+    case "read_chrome_tab":
+      return { icon: "book-open", verb: L("tools.readChromeTab"), summary: "" };
+    case "open_app_or_url":
+      return { icon: "plug", verb: L("tools.openTarget"), summary: str("target") };
+    case "update_plan":
+      return { icon: "sliders", verb: L("tools.updatePlan"), summary: "" };
+    default: {
+      const cleanName = tc.name.replace(/^(?:chrome|mcp)__/, "").replace(/_/g, " ");
+      const firstVal = Object.values(parsed).find((v) => typeof v === "string" && v.trim());
+      return {
+        icon: tc.name.startsWith("chrome__") || tc.name.startsWith("mcp__") ? "plug" : "terminal",
+        verb: cleanName,
+        summary: typeof firstVal === "string" ? firstVal.trim() : "",
+      };
+    }
+  }
+}
+
+function summarizeToolGroup(tools: ToolCallRecord[], locale: Locale, running: boolean): string {
+  const count = tools.length;
+  const allWeb = tools.every((t) => t.name === "web_search" || t.name === "fetch_url");
+  if (running) {
+    return allWeb
+      ? tr(locale, "tools.searchingWeb", { count })
+      : tr(locale, "tools.runningTools", { count });
+  }
+  return allWeb
+    ? tr(locale, "tools.searchedWeb", { count })
+    : tr(locale, "tools.completedSteps", { count });
+}
+
+export interface ToolActivityTimelineProps {
+  messageId: string;
+  tools: () => ToolCallRecord[];
+  locale: () => Locale;
+  running: () => boolean;
+  onNotice: (msg: string) => void;
+}
+
+/**
+ * Grouped collapsible activity timeline for assistant tool executions.
+ * Automatically expanded while streaming and quietly collapsed once complete.
+ */
+export function ToolActivityTimeline(props: ToolActivityTimelineProps) {
+  const groupOverride = signal<boolean | null>(null);
+  const expandedTools = signal<Record<string, boolean>>({});
+  const undoneTools = signal<Record<string, boolean>>({});
+
+  const groupOpen = () => {
+    const ov = groupOverride();
+    return ov !== null ? ov : props.running();
+  };
+
+  const monoFont = () => {
+    const fam = getMonoFontFamily();
+    return fam ? { fontFamily: fam } : {};
+  };
+
+  return (
+    <View class="mb-3 flex-col">
+      <View
+        role="button"
+        class="self-start px-2.5 py-1 rounded-[8px] hover:bg-muted/60 active:scale-[0.98] flex-row items-center gap-2 transition-all duration-150"
+        onPress={() => groupOverride.set(!groupOpen())}
+      >
+        <View
+          class="w-1.5 h-1.5 rounded-full"
+          style={{ backgroundColor: props.running() ? "#28a948" : "#8a8a94" }}
+        />
+        <Text class="text-[12px] font-medium text-muted-foreground">
+          {summarizeToolGroup(props.tools(), props.locale(), props.running())}
+        </Text>
+        <Icon name={groupOpen() ? "chevron-down" : "chevron-right"} size={12} tone="muted" />
+      </View>
+
+      <If when={groupOpen()}>
+        <View class="mt-1.5 ml-2 pl-3 border-l border-border/80 flex-col gap-1">
+          <Each of={props.tools()}>
+            {(tc) => {
+              const open = () => Boolean(expandedTools()[tc().id]);
+              const desc = () => describeToolCall(tc(), props.locale());
+              return (
+                <View class="flex-col">
+                  <View
+                    role="button"
+                    class="px-2 py-1 rounded-[7px] hover:bg-muted/50 flex-row items-center justify-between gap-2 transition-colors"
+                    onPress={() =>
+                      expandedTools.update((prev) => ({
+                        ...prev,
+                        [tc().id]: !prev[tc().id],
+                      }))
+                    }
+                  >
+                    <View class="flex-row items-center gap-2 flex-1 min-w-0">
+                      <Icon name={desc().icon} size={12} tone="muted" />
+                      <Text class="text-[12px] font-medium text-foreground">{desc().verb}</Text>
+                      <If when={Boolean(desc().summary)}>
+                        <Text
+                          class="text-[12px] text-muted-foreground flex-1"
+                          style={{ numberOfLines: 1 }}
+                        >
+                          {desc().summary}
+                        </Text>
+                      </If>
+                    </View>
+                    <View class="flex-row items-center gap-1.5">
+                      <If
+                        when={
+                          (tc().name === "write_text_file" || tc().name === "edit_file") &&
+                          hasUndoableBackup(tc().id) &&
+                          !undoneTools()[tc().id]
+                        }
+                      >
+                        <View
+                          role="button"
+                          accessibilityLabel="Undo file write"
+                          class="px-2 py-0.5 rounded-[6px] bg-card border border-border hover:bg-muted focus-visible:ring-2 focus-visible:ring-ring"
+                          onPress={() => {
+                            void undoFileWrite(tc().id).then((res) => {
+                              if (res.ok) {
+                                undoneTools.update((prev) => ({
+                                  ...prev,
+                                  [tc().id]: true,
+                                }));
+                              }
+                              props.onNotice(res.message);
+                            });
+                          }}
+                        >
+                          <Text class="text-[10.5px] font-medium text-foreground">
+                            {tr(props.locale(), "common.undo")}
+                          </Text>
+                        </View>
+                      </If>
+                      <Icon
+                        name={open() ? "chevron-down" : "chevron-right"}
+                        size={11}
+                        tone="muted"
+                      />
+                    </View>
+                  </View>
+                  <If when={open()}>
+                    <View class="mx-2 mb-1.5 mt-0.5 px-2.5 py-2 rounded-[8px] bg-secondary/70 border border-border/70">
+                      <Text
+                        class="text-[11.5px] leading-[17px] text-muted-foreground"
+                        style={monoFont()}
+                      >
+                        {(tc().result ?? "").slice(0, 1200)}
+                      </Text>
+                    </View>
+                  </If>
+                </View>
+              );
+            }}
+          </Each>
+        </View>
+      </If>
+    </View>
+  );
+}

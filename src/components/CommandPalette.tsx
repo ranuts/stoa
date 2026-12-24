@@ -1,4 +1,4 @@
-import { Scroll, Text, View, signal } from "nsh";
+import { cleanup, effect, keymap, Scroll, Text, View, signal } from "nsh";
 import { Input } from "nsh/base";
 import { tr, type I18nKey, type Locale, type UiStrings } from "../i18n";
 import type { Session } from "../types";
@@ -119,6 +119,29 @@ export function CommandPalette(props: CommandPaletteProps) {
       props.onClose();
     }
   };
+
+  effect(() => {
+    const offDown = keymap.bind(
+      "down",
+      () => {
+        const total = totalCount();
+        if (total > 0) selectedIdx.set((selectedIdx() + 1) % total);
+      },
+      { when: "always", overFocused: true },
+    );
+    const offUp = keymap.bind(
+      "up",
+      () => {
+        const total = totalCount();
+        if (total > 0) selectedIdx.set((selectedIdx() - 1 + total) % total);
+      },
+      { when: "always", overFocused: true },
+    );
+    cleanup(() => {
+      offDown();
+      offUp();
+    });
+  });
 
   return (
     <View

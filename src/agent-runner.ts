@@ -19,7 +19,7 @@ import {
   buildWriteFileDiffPreview,
   captureWriteBackup,
 } from "./hitl";
-import type { Locale } from "./i18n";
+import { tr, type Locale } from "./i18n";
 import { callMcpTool, mcpToolsToOpenAI, type McpServerConnection } from "./mcp";
 import {
   callChromeMcpTool,
@@ -162,18 +162,12 @@ export async function executeAssistantTurn(ctx: AgentTurnContext): Promise<strin
             shouldSearch = false;
           } else {
             ctx.disableWebSearch();
-            ctx.showNotice(
-              ctx.locale === "zh"
-                ? "已切换为纯本地离线模式（不再联网）"
-                : "Switched to Local-Only mode (web search disabled)",
-            );
+            ctx.showNotice(tr(ctx.locale, "notices.localOnlyMode"));
             shouldSearch = false;
           }
         }
         if (shouldSearch) {
-          ctx.showNotice(
-            ctx.locale === "zh" ? `正在通过 Chrome 检索：${rewritten}` : `Searching in Chrome: ${rewritten}`,
-          );
+          ctx.showNotice(tr(ctx.locale, "notices.searchingChrome", { query: rewritten }));
           const grounded = await buildWebGroundingContext(
             rewritten,
             isChromeMcpConnected() ? searchInConnectedChrome : undefined,
@@ -188,9 +182,7 @@ export async function executeAssistantTurn(ctx: AgentTurnContext): Promise<strin
               ),
             }));
             ctx.showNotice(
-              ctx.locale === "zh"
-                ? `已通过本地 Chrome 检索 ${grounded.sources.length} 条结果`
-                : `Searched via Local Chrome (${grounded.sources.length} results)`,
+              tr(ctx.locale, "notices.searchedChrome", { count: grounded.sources.length }),
             );
           }
         }
@@ -218,11 +210,7 @@ export async function executeAssistantTurn(ctx: AgentTurnContext): Promise<strin
     const masked = maskSecretsForCloud(promptToSend);
     if (masked.maskedCount > 0) {
       promptToSend = masked.text;
-      ctx.showNotice(
-        ctx.locale === "zh"
-          ? `已自动脱敏 ${masked.maskedCount} 处敏感密钥后再发送至云端`
-          : `Masked ${masked.maskedCount} secret(s) before Cloud send`,
-      );
+      ctx.showNotice(tr(ctx.locale, "notices.maskedSecrets", { count: masked.maskedCount }));
     }
   }
 
@@ -311,11 +299,7 @@ export async function executeAssistantTurn(ctx: AgentTurnContext): Promise<strin
     } catch (firstErr) {
       const firstMsg = firstErr instanceof Error ? firstErr.message : String(firstErr);
       if (isContextOverflowError(firstMsg) && messagesForApi.length > 2) {
-        ctx.showNotice(
-          ctx.locale === "zh"
-            ? "上下文超限，已自动压缩历史并重试…"
-            : "Context overflow — auto-compacting history and retrying…",
-        );
+        ctx.showNotice(tr(ctx.locale, "notices.contextOverflowRetry"));
         const compacted = compactConversationHistory(messagesForApi, 2000, 2);
         ctx.updateSession(sessionId, (s) => ({
           ...s,

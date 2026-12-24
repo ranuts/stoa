@@ -1,4 +1,4 @@
-import { effect, Image, Text, View, type InputRef } from "nsh";
+import { cleanup, effect, Image, keymap, signal, Text, View, type InputRef } from "nsh";
 import { Input } from "nsh/base";
 import type { CloudProviderId } from "../cloud-presets";
 import type { SlashCommand } from "../commands";
@@ -78,6 +78,11 @@ export interface ComposerProps {
   showDisclaimer?: () => boolean;
   popoverPlacement?: "up" | "down";
   focusNonce?: () => number;
+  startingModelId?: () => string | null;
+  contextPercent?: () => number;
+  onCompactContext?: () => void;
+  slashSelectedIdx?: () => number;
+  mentionSelectedIdx?: () => number;
   onSend: () => void;
   onStop: () => void;
 }
@@ -85,6 +90,8 @@ export interface ComposerProps {
 export function Composer(props: ComposerProps) {
   const L = (k: I18nKey, p?: Record<string, string | number>) => tr(props.locale(), k, p);
   let inputRef: InputRef | undefined;
+  const slashIdx = signal(0);
+  const mentionIdx = signal(0);
 
   effect(() => {
     const n = props.focusNonce?.() ?? 0;
@@ -95,6 +102,66 @@ export function Composer(props: ComposerProps) {
     }
   });
 
+  // Keyboard ↑/↓/Tab navigation for inline `/` slash commands & `@` file mentions
+  effect(() => {
+    const sLen = props.slashMatches().length;
+    const mLen = props.atMentionMatches().length;
+    if (slashIdx() >= sLen) slashIdx.set(0);
+    if (mentionIdx() >= mLen) mentionIdx.set(0);
+    if (sLen === 0 && mLen === 0) return;
+
+    const offDown = keymap.bind(
+      "down",
+      () => {
+        if (mLen > 0) mentionIdx.set((mentionIdx() + 1) % mLen);
+        else if (sLen > 0) slashIdx.set((slashIdx() + 1) % sLen);
+      },
+      { when: "always", overFocused: true },
+    );
+    const offUp = keymap.bind(
+      "up",
+      () => {
+        if (mLen > 0) mentionIdx.set((mentionIdx() - 1 + mLen) % mLen);
+        else if (sLen > 0) slashIdx.set((slashIdx() - 1 + sLen) % sLen);
+      },
+      { when: "always", overFocused: true },
+    );
+    const offTab = keymap.bind(
+      "tab",
+      () => {
+        const mentions = props.atMentionMatches();
+        if (mentions.length > 0) {
+          props.onInsertAtMention(mentions[mentionIdx()] ?? mentions[0]);
+          return;
+        }
+        const slashes = props.slashMatches();
+        if (slashes.length > 0) {
+          props.onExecuteSlash(slashes[slashIdx()] ?? slashes[0]);
+        }
+      },
+      { when: "always", overFocused: true },
+    );
+    cleanup(() => {
+      offDown();
+      offUp();
+      offTab();
+    });
+  });
+
+  const handleInputSubmit = () => {
+    const mentions = props.atMentionMatches();
+    if (mentions.length > 0) {
+      props.onInsertAtMention(mentions[mentionIdx()] ?? mentions[0]);
+      return;
+    }
+    const slashes = props.slashMatches();
+    if (slashes.length > 0) {
+      props.onExecuteSlash(slashes[slashIdx()] ?? slashes[0]);
+      return;
+    }
+    props.onSend();
+  };
+
   const permissionLabel = () => {
     const mode = props.permissionMode();
     if (mode === "ask") return L("composer.permAsk");
@@ -104,6 +171,25 @@ export function Composer(props: ComposerProps) {
 
   return (
     <View class="max-w-[680px] w-full self-center flex-col gap-2 relative">
+      {/* Context >= 75% Gentle One-Click Compact Banner */}
+      <If when={(props.contextPercent?.() ?? 0) >= 75 && Boolean(props.onCompactContext)}>
+        <View class="rounded-[12px] bg-secondary border border-border px-3 py-1.5 flex-row items-center justify-between gap-2">
+          <View class="flex-row items-center gap-2">
+            <View class="w-1.5 h-1.5 rounded-full" style={{ backgroundColor: "#d97706" }} />
+            <Text class="text-[11.5px] text-muted-foreground">
+              {L("tools.contextHighHint", { pct: props.contextPercent?.() ?? 75 })}
+            </Text>
+          </View>
+          <View
+            role="button"
+            class="px-2.5 py-0.5 rounded-[7px] bg-card border border-border hover:bg-muted active:scale-[0.96] transition-all"
+            onPress={props.onCompactContext}
+          >
+            <Text class="text-[11px] font-medium text-foreground">{L("tools.compactNow")}</Text>
+          </View>
+        </View>
+      </If>
+
       {/* Queued Follow-Up Bar */}
       <If when={props.queuedPrompts().length > 0}>
         <View class="rounded-[12px] bg-secondary border border-border px-3 py-2 flex-row items-center justify-between gap-2">
@@ -146,7 +232,11 @@ export function Composer(props: ComposerProps) {
         />
       </If>
 
-      <ComposerPopovers {...props} />
+      <ComposerPopovers
+        {...props}
+        slashSelectedIdx={slashIdx}
+        mentionSelectedIdx={mentionIdx}
+      />
 
       {/* Sculptural Floating Composer Card */}
       <View class="w-full rounded-[24px] bg-card border border-border/75 shadow-lg px-4 pt-3.5 pb-2.5">
@@ -227,7 +317,7 @@ export function Composer(props: ComposerProps) {
           }
           value={props.draft()}
           onChange={(e) => props.onDraftChange(e.value)}
-          onSubmit={props.onSend}
+          onSubmit={handleInputSubmit}
         />
 
         {/* Ghost-First Bottom Bar: [+] [Model ▾] [Permission ▾] ———— [Send] */}
@@ -263,10 +353,11 @@ export function Composer(props: ComposerProps) {
               <View
                 class="w-1.5 h-1.5 rounded-full"
                 style={{
-                  backgroundColor:
-                    (props.routeTarget() === "local" && props.status().state === "online") ||
-                    (props.routeTarget() === "cloud" &&
-                      Boolean(props.cloudConfig().apiKey.trim()))
+                  backgroundColor: props.startingModelId?.()
+                    ? "#d97706"
+                    : (props.routeTarget() === "local" && props.status().state === "online") ||
+                        (props.routeTarget() === "cloud" &&
+                          Boolean(props.cloudConfig().apiKey.trim()))
                       ? "#28a948"
                       : "#8a8a94",
                 }}
@@ -274,6 +365,9 @@ export function Composer(props: ComposerProps) {
               <Text class="text-[12.5px] font-medium text-foreground">
                 {props.currentModelDisplay()}
               </Text>
+              <If when={Boolean(props.startingModelId?.())}>
+                <Text class="text-[11px] text-muted-foreground">· {L("tools.loadingModel")}</Text>
+              </If>
               <If when={props.enableThinking()}>
                 <Text class="text-[11.5px] text-accent">· {props.t().thinkingOn}</Text>
               </If>

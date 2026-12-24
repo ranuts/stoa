@@ -1,5 +1,6 @@
-import { keymap } from "nsh";
+import { Clipboard, keymap } from "nsh";
 import type { SettingsTab } from "../components/EngineDrawer";
+import { tr } from "../i18n";
 import { openOrCreateEmptyThread, type AppStore } from "../store/useAppStore";
 
 export interface GlobalShortcutContext {
@@ -7,6 +8,7 @@ export interface GlobalShortcutContext {
   openDrawer: (tab: SettingsTab) => void;
   chooseWorkspaceDir: () => void;
   focusComposer: () => void;
+  deleteActiveSession?: () => void;
   showNotice: (msg: string) => void;
   abortGeneration: () => void;
 }
@@ -110,6 +112,31 @@ export function registerGlobalKeymap(ctx: GlobalShortcutContext): () => void {
       ctx.showNotice(store.webSearchEnabled() ? "Web Search: ON" : "Web Search: OFF");
     },
     { when: "always", overFocused: true },
+  );
+  safeBind(
+    "mod+shift+c",
+    () => {
+      const msgs = store.activeSession().messages;
+      for (let i = msgs.length - 1; i >= 0; i--) {
+        if (msgs[i].role === "assistant" && msgs[i].content.trim()) {
+          void Clipboard.writeText(msgs[i].content).then(() => {
+            ctx.showNotice(tr(store.locale(), "notices.copiedLastReply"));
+          });
+          return;
+        }
+      }
+    },
+    { when: "always", overFocused: true },
+  );
+  safeBind(
+    "mod+backspace",
+    () => {
+      if (ctx.deleteActiveSession) {
+        ctx.deleteActiveSession();
+        ctx.focusComposer();
+      }
+    },
+    { when: "notEditing" },
   );
   safeBind("escape", () => dismissTopOverlayOrAbort(ctx), { when: "always", overFocused: true });
 
