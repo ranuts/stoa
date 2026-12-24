@@ -1,7 +1,7 @@
 import { cleanup, Clipboard, computed, effect, Image, mount, Scroll, signal, Text, View } from "nsh";
 import { Input } from "nsh/base";
 import { GlobalShortcut, Tray, Window } from "nsh/desktop";
-import { checkServerHealth, streamChat } from "./src/client";
+import { checkServerHealth, restoreKvSlot, saveKvSlot, streamChat } from "./src/client";
 import {
   scanCachedModels,
   startManagedEngine,
@@ -29,10 +29,13 @@ import {
 } from "./src/platform";
 import { DEFAULT_BASE_URL, PRESETS, QUICK_PROMPTS } from "./src/presets";
 import { QuickAskPanel } from "./src/QuickAsk";
+import { applyLocalRagIfLong, compactConversationHistory } from "./src/rag";
+import { recommendRoute } from "./src/router";
 import { loadPersistedState, savePersistedState } from "./src/storage";
 import type {
   ChatMessage,
   CloudConfig,
+  EngineBackend,
   ImageAttachment,
   RouteTarget,
   ServerStatus,
@@ -79,6 +82,7 @@ function App() {
 
   const baseUrl = signal<string>(DEFAULT_BASE_URL);
   const routeTarget = signal<RouteTarget>("local");
+  const engineBackend = signal<EngineBackend>("llama.cpp");
   const cloudConfig = signal<CloudConfig>({
     baseUrl: "https://api.openai.com",
     apiKey: "",
@@ -91,6 +95,8 @@ function App() {
   const contextMode = signal<ContextMode>("16k");
   const cpuMoeOffload = signal<boolean>(false);
   const draftSpecEnabled = signal<boolean>(false);
+  const autoRoute = signal<boolean>(true);
+  const localRag = signal<boolean>(true);
   const strictJson = signal<boolean>(false);
   const toolsEnabled = signal<boolean>(false);
   const maxTokens = signal<number>(PRESETS[0].maxTokens);
@@ -184,6 +190,7 @@ function App() {
       activeSessionId.set(saved.activeSessionId);
       baseUrl.set(saved.settings.baseUrl);
       routeTarget.set(saved.settings.routeTarget);
+      engineBackend.set(saved.settings.engineBackend);
       cloudConfig.set(saved.settings.cloud);
       applyPreset(saved.settings.activePresetId);
       enableThinking.set(saved.settings.enableThinking);
@@ -191,6 +198,8 @@ function App() {
       contextMode.set(saved.settings.contextMode);
       cpuMoeOffload.set(saved.settings.cpuMoeOffload);
       draftSpecEnabled.set(saved.settings.draftSpecEnabled);
+      autoRoute.set(saved.settings.autoRoute);
+      localRag.set(saved.settings.localRag);
       strictJson.set(saved.settings.strictJson);
       toolsEnabled.set(saved.settings.toolsEnabled);
     }
@@ -208,6 +217,7 @@ function App() {
       settings: {
         baseUrl: baseUrl(),
         routeTarget: routeTarget(),
+        engineBackend: engineBackend(),
         cloud: cloudConfig(),
         activePresetId: activePresetId(),
         enableThinking: enableThinking(),
@@ -215,6 +225,8 @@ function App() {
         contextMode: contextMode(),
         cpuMoeOffload: cpuMoeOffload(),
         draftSpecEnabled: draftSpecEnabled(),
+        autoRoute: autoRoute(),
+        localRag: localRag(),
         strictJson: strictJson(),
         toolsEnabled: toolsEnabled(),
       },
@@ -282,9 +294,31 @@ function App() {
     return "16K";
   }
 
+  function slotFileName(): string {
+    const safeId = activeSession().id.replace(/[^a-zA-Z0-9_-]/g, "_");
+    return `stoa-${safeId}.bin`;
+  }
+
+  async function handleSaveKvSlot() {
+    const file = slotFileName();
+    const ok = await saveKvSlot(baseUrl(), file);
+    engineLog.set(ok ? `Saved KV slot to disk (${file})` : "KV slot save unavailable (start llama-server first)");
+  }
+
+  async function handleRestoreKvSlot() {
+    const file = slotFileName();
+    const ok = await restoreKvSlot(baseUrl(), file);
+    engineLog.set(ok ? `Restored KV slot from disk (${file})` : "No saved KV slot found for this thread");
+  }
+
   async function launchModel(model: ModelSpec) {
     if (engineBusy()) return;
     if (streaming()) stopStream();
+
+    // Auto-save current thread KV slot to SSD before switching models
+    if (runningModelId() && engineBackend() === "llama.cpp") {
+      await saveKvSlot(baseUrl(), slotFileName());
+    }
 
     engineBusy.set(true);
     applyPreset(model.defaultPresetId);
@@ -293,12 +327,13 @@ function App() {
     engineLog.set(
       autoMoeOffload
         ? `Starting ${model.name} with --cpu-moe…`
-        : `Starting ${model.name}…`,
+        : `Starting ${model.name} (${engineBackend()})…`,
     );
 
     try {
       await startManagedEngine({
         model,
+        backend: engineBackend(),
         port: parsePort(baseUrl()),
         contextMode: contextMode(),
         ngramSpec: true,
@@ -505,16 +540,39 @@ function App() {
   }
 
   async function sendPrompt(overrideText?: string) {
-    const text = (overrideText ?? draft()).trim();
+    const rawText = (overrideText ?? draft()).trim();
     const imgs = overrideText ? [] : pendingImages();
-    if ((!text && imgs.length === 0) || streaming()) return;
+    if ((!rawText && imgs.length === 0) || streaming()) return;
+
+    // 1. Zero-latency heuristic Auto-Router (Thinking budget + model/route hint)
+    if (autoRoute()) {
+      const advice = recommendRoute(rawText, imgs.length > 0);
+      enableThinking.set(advice.enableThinking);
+      maxTokens.set(advice.maxTokens);
+      if (
+        (advice.suggestedRoute === "cloud" && routeTarget() !== "cloud") ||
+        (advice.suggestedModelId && runningModelId() && advice.suggestedModelId !== runningModelId())
+      ) {
+        engineLog.set(`Auto-Route tip: ${advice.reason}`);
+      }
+    }
+
+    // 2. Local zero-RAM RAG for massive pasted documents (> 4500 chars)
+    let effectivePrompt = rawText || "Describe this image concisely.";
+    if (localRag() && rawText.length > 4500) {
+      const rag = applyLocalRagIfLong(rawText);
+      if (rag.compacted) {
+        effectivePrompt = rag.prompt;
+        engineLog.set(`Local RAG kept ${rag.keptChunks}/${rag.totalChunks} chunks to slash Prefill`);
+      }
+    }
 
     const sessionId = activeSession().id;
     const isFirstTurn = activeMessages().length === 0;
     const userMsg: ChatMessage = {
       id: nextId("u"),
       role: "user",
-      content: text || "Describe this image concisely.",
+      content: effectivePrompt,
       images: imgs.length > 0 ? imgs : undefined,
     };
     const assistantId = nextId("a");
@@ -530,14 +588,16 @@ function App() {
         s.id === sessionId
           ? {
               ...s,
-              title: isFirstTurn ? (text || "Image OCR").slice(0, 26) : s.title,
+              title: isFirstTurn ? (rawText || "Image OCR").slice(0, 26) : s.title,
               messages: [...s.messages, userMsg, assistantMsg],
             }
           : s,
       ),
     );
 
-    const historyForRequest = [...activeMessages().slice(0, -1)];
+    // 3. Rolling conversation compaction so long multi-turn threads stay inside KV budget
+    const rawHistory = [...activeMessages().slice(0, -1)];
+    const historyForRequest = localRag() ? compactConversationHistory(rawHistory) : rawHistory;
     await runCompletion(sessionId, historyForRequest, assistantId);
   }
 
@@ -909,6 +969,52 @@ function App() {
           <View class="flex-row gap-1.5">
             <View
               role="button"
+              onPress={() => autoRoute.update((v) => !v)}
+              class="flex-1 items-center rounded-md border px-2 py-1"
+              style={{
+                borderColor: autoRoute() ? "#2f855a" : "rgba(128,128,128,0.3)",
+                backgroundColor: autoRoute() ? "rgba(47,133,90,0.14)" : "transparent",
+              }}
+            >
+              <Text class="text-[11px] font-medium text-foreground">
+                {autoRoute() ? "Auto-Route: ON" : "Auto-Route: OFF"}
+              </Text>
+            </View>
+            <View
+              role="button"
+              onPress={() => localRag.update((v) => !v)}
+              class="flex-1 items-center rounded-md border px-2 py-1"
+              style={{
+                borderColor: localRag() ? "#2f855a" : "rgba(128,128,128,0.3)",
+                backgroundColor: localRag() ? "rgba(47,133,90,0.14)" : "transparent",
+              }}
+            >
+              <Text class="text-[11px] font-medium text-foreground">
+                {localRag() ? "Local RAG: ON" : "Local RAG: OFF"}
+              </Text>
+            </View>
+          </View>
+          <If when={platform === "macos"}>
+            <View
+              role="button"
+              onPress={() =>
+                engineBackend.update((b) => (b === "llama.cpp" ? "mlx" : "llama.cpp"))
+              }
+              class="items-center rounded-md border px-2 py-1"
+              style={{
+                borderColor: engineBackend() === "mlx" ? "#4f7da0" : "rgba(128,128,128,0.3)",
+                backgroundColor:
+                  engineBackend() === "mlx" ? "rgba(79,125,160,0.16)" : "transparent",
+              }}
+            >
+              <Text class="text-[11px] font-medium text-foreground">
+                Engine: {engineBackend()}
+              </Text>
+            </View>
+          </If>
+          <View class="flex-row gap-1.5">
+            <View
+              role="button"
               onPress={() => draftSpecEnabled.update((v) => !v)}
               class="flex-1 items-center rounded-md border px-2 py-1"
               style={{
@@ -980,13 +1086,29 @@ function App() {
               max {maxTokens()} · {contextLabel(contextMode())}
             </Text>
           </View>
-          <View class="flex-row items-center gap-3">
+          <View class="flex-row items-center gap-2">
             <If when={lastMetrics()}>
               {(m) => (
                 <Text class="text-xs font-medium" style={{ color: "#2f855a" }}>
                   {formatMetrics(m())}
                 </Text>
               )}
+            </If>
+            <If when={desktop && routeTarget() === "local"}>
+              <View
+                role="button"
+                onPress={() => void handleSaveKvSlot()}
+                class="rounded-md border border-border px-2 py-1"
+              >
+                <Text class="text-[11px] text-muted-foreground">Save KV</Text>
+              </View>
+              <View
+                role="button"
+                onPress={() => void handleRestoreKvSlot()}
+                class="rounded-md border border-border px-2 py-1"
+              >
+                <Text class="text-[11px] text-muted-foreground">Load KV</Text>
+              </View>
             </If>
             <If when={desktop}>
               <View

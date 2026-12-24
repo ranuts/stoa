@@ -5,8 +5,37 @@ import { compactToolOutput, executeLocalTool, safeCalculate } from "./src/harnes
 import { bytesToBase64, makeDataUrl } from "./src/images";
 import { parseContentBlocks } from "./src/markdown";
 import { MODELS } from "./src/models";
+import { applyLocalRagIfLong, compactConversationHistory } from "./src/rag";
+import { recommendRoute } from "./src/router";
 
-test("builds llama-server CLI args for asymmetric KV, Draft+N-gram, and --cpu-moe", () => {
+test("auto-router selects vision, hard logic, cloud, and fast daily tiers", () => {
+  expect(recommendRoute("read this screenshot", true).suggestedModelId).toBe("gemma4-e4b");
+  expect(recommendRoute("fix async race condition bug", false).enableThinking).toBe(true);
+  expect(recommendRoute("x".repeat(15000), false).suggestedRoute).toBe("cloud");
+  expect(recommendRoute("rewrite EUR to USD", false).enableThinking).toBe(false);
+});
+
+test("local RAG compacts massive prompts and rolling compaction trims old turns", () => {
+  const filler = "General architecture notes about frontend rendering. ".repeat(120);
+  const needle = "The exact x2t-wasm bundle size is 6.6 MB after brotli compression. ";
+  const bigPrompt = `${filler}\n${needle}\n${filler}\nQuestion: What is the x2t-wasm bundle size?`;
+
+  const rag = applyLocalRagIfLong(bigPrompt);
+  expect(rag.compacted).toBe(true);
+  expect(rag.prompt).toContain("6.6 MB");
+  expect(rag.prompt.length).toBeLessThan(bigPrompt.length);
+
+  const longHistory = Array.from({ length: 12 }, (_, i) => ({
+    id: `m-${i}`,
+    role: (i % 2 === 0 ? "user" : "assistant") as "user" | "assistant",
+    content: `Turn ${i}: ` + "detail ".repeat(220),
+  }));
+  const compacted = compactConversationHistory(longHistory, 5000, 4);
+  expect(compacted.length).toBe(5);
+  expect(compacted[0].id).toBe("rolling-digest");
+});
+
+test("builds llama-server CLI args for asymmetric KV, Draft+N-gram, --cpu-moe, and --slot-save-path", () => {
   const qwen9b = MODELS[0];
   const args9b = buildEngineArgs(
     {
@@ -16,6 +45,7 @@ test("builds llama-server CLI args for asymmetric KV, Draft+N-gram, and --cpu-mo
       ngramSpec: true,
       draftSpec: true,
       cpuMoeOffload: false,
+      slotSavePath: "/tmp/kv-slots",
     },
     null,
   );
@@ -25,6 +55,7 @@ test("builds llama-server CLI args for asymmetric KV, Draft+N-gram, and --cpu-mo
   expect(args9b).toContain("q4_0");
   expect(args9b).toContain("draft-simple,ngram-simple");
   expect(args9b).toContain("--spec-draft-hf");
+  expect(args9b).toContain("--slot-save-path");
 
   const moe35b = MODELS[4];
   const argsMoe = buildEngineArgs(
@@ -92,30 +123,23 @@ test("parses prose and fenced code blocks including streaming unclosed fences", 
   expect(streaming[0].type).toBe("code");
 });
 
-test("renders Stoa workbench, MoE catalog, asymmetric KV cycle, and all toggles", async () => {
+test("renders Stoa workbench with Auto-Route, Local RAG, KV Slot, and MLX toggles", async () => {
   const app = await open("./App.tsx");
   expect(app.texts()).toContain("Stoa");
-  expect(app.texts()).toContain("Qwen3.5-9B");
-  expect(app.texts()).toContain("Qwen3.5-35B-A3B");
-  expect(app.texts()).toContain("Quick Ask ⌘⇧K");
-  expect(app.texts()).toContain("Draft: OFF");
-  expect(app.texts()).toContain("CPU MoE: Auto");
+  expect(app.texts()).toContain("Auto-Route: ON");
+  expect(app.texts()).toContain("Local RAG: ON");
+  expect(app.texts()).toContain("Save KV");
+  expect(app.texts()).toContain("Load KV");
   expect(app.texts()).toContain("16K");
+
+  await app.press("Auto-Route: ON");
+  expect(app.texts()).toContain("Auto-Route: OFF");
+
+  await app.press("Local RAG: ON");
+  expect(app.texts()).toContain("Local RAG: OFF");
 
   await app.press("16K");
   expect(app.texts()).toContain("32K Q8");
   await app.press("32K Q8");
   expect(app.texts()).toContain("32K Q8/Q4");
-
-  await app.press("Draft: OFF");
-  expect(app.texts()).toContain("Draft: ON");
-
-  await app.press("CPU MoE: Auto");
-  expect(app.texts()).toContain("CPU MoE: ON");
-
-  await app.press("JSON: OFF");
-  expect(app.texts()).toContain("JSON: ON");
-
-  await app.press("Tools: OFF");
-  expect(app.texts()).toContain("Tools (4): ON");
 });

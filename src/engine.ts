@@ -5,6 +5,7 @@ import { checkServerHealth } from "./client";
 import type { ContextMode } from "./fit";
 import type { ModelSpec } from "./models";
 import { detectPlatform, isDesktopPlatform } from "./platform";
+import type { EngineBackend } from "./types";
 
 export interface LocalModelPaths {
   modelPath: string;
@@ -13,11 +14,13 @@ export interface LocalModelPaths {
 
 export interface EngineLaunchOptions {
   model: ModelSpec;
+  backend: EngineBackend;
   port: number;
   contextMode: ContextMode;
   ngramSpec: boolean;
   draftSpec: boolean;
   cpuMoeOffload: boolean;
+  slotSavePath?: string;
   onLog: (line: string) => void;
   onExit: (code: number | null) => void;
 }
@@ -130,7 +133,10 @@ async function resolveLlamaServerBinary(): Promise<string> {
 }
 
 export function buildEngineArgs(
-  opts: Pick<EngineLaunchOptions, "model" | "port" | "contextMode" | "ngramSpec" | "draftSpec" | "cpuMoeOffload">,
+  opts: Pick<
+    EngineLaunchOptions,
+    "model" | "port" | "contextMode" | "ngramSpec" | "draftSpec" | "cpuMoeOffload" | "slotSavePath"
+  >,
   local: LocalModelPaths | null,
 ): string[] {
   const args: string[] = [];
@@ -155,6 +161,10 @@ export function buildEngineArgs(
     "-ngl",
     "99",
   );
+
+  if (opts.slotSavePath) {
+    args.push("--slot-save-path", opts.slotSavePath);
+  }
 
   if (opts.contextMode === "32k-q8") {
     args.push("-c", "32768", "-ctk", "q8_0", "-ctv", "q8_0");
@@ -214,28 +224,54 @@ export function getManagedModelId(): string | null {
 
 export async function startManagedEngine(opts: EngineLaunchOptions): Promise<void> {
   if (!isDesktopPlatform()) {
-    throw new Error("Local llama-server process spawning is available on macOS, Windows, and Linux desktops. On mobile, connect to your LAN llama-server or switch to Cloud.");
+    throw new Error("Local engine spawning is available on macOS, Windows, and Linux desktops. On mobile, connect to your LAN server or switch to Cloud.");
   }
   stopManagedEngine();
 
-  const local = await findLocalModel(opts.model);
-  if (local) {
-    opts.onLog(`Using cached ${opts.model.name} (${opts.model.quant})`);
-  } else {
-    opts.onLog(`Downloading ${opts.model.hfRepo}:${opts.model.quant}…`);
-  }
-
-  const args = buildEngineArgs(opts, local);
-  const assetBin =
-    detectPlatform() === "windows" ? "asset:/bin/llama-server.exe" : "asset:/bin/llama-server";
-
-  // Prefer bundled asset binary when packaged, fall back to installed binary.
   let child: ChildProcess;
-  try {
-    child = spawn(assetBin, args, { lines: true });
-  } catch {
-    const bin = await resolveLlamaServerBinary();
-    child = spawn(bin, args, { lines: true });
+
+  if (opts.backend === "mlx" && detectPlatform() === "macos") {
+    opts.onLog(`Starting Apple MLX server for ${opts.model.name}…`);
+    const mlxArgs = [
+      "--model",
+      opts.model.hfRepo,
+      "--host",
+      "127.0.0.1",
+      "--port",
+      String(opts.port),
+    ];
+    child = spawn("mlx_lm.server", mlxArgs, { lines: true });
+  } else {
+    let slotDir = opts.slotSavePath;
+    if (!slotDir && process.dataDir) {
+      slotDir = `${process.dataDir}/kv-slots`;
+    }
+    if (slotDir) {
+      try {
+        await fs.mkdir(slotDir, { recursive: true });
+      } catch {
+        slotDir = undefined;
+      }
+    }
+
+    const local = await findLocalModel(opts.model);
+    if (local) {
+      opts.onLog(`Using cached ${opts.model.name} (${opts.model.quant})`);
+    } else {
+      opts.onLog(`Downloading ${opts.model.hfRepo}:${opts.model.quant}…`);
+    }
+
+    const args = buildEngineArgs({ ...opts, slotSavePath: slotDir }, local);
+    const assetBin =
+      detectPlatform() === "windows" ? "asset:/bin/llama-server.exe" : "asset:/bin/llama-server";
+
+    // Prefer bundled asset binary when packaged, fall back to installed binary.
+    try {
+      child = spawn(assetBin, args, { lines: true });
+    } catch {
+      const bin = await resolveLlamaServerBinary();
+      child = spawn(bin, args, { lines: true });
+    }
   }
 
   activeChild = child;

@@ -1,11 +1,12 @@
 import * as fs from "fs/promises";
 import process from "process";
 import type { ContextMode } from "./fit";
-import type { CloudConfig, RouteTarget, Session } from "./types";
+import type { CloudConfig, EngineBackend, RouteTarget, Session } from "./types";
 
 export interface PersistedSettings {
   baseUrl: string;
   routeTarget: RouteTarget;
+  engineBackend: EngineBackend;
   cloud: CloudConfig;
   activePresetId: string;
   enableThinking: boolean;
@@ -13,6 +14,8 @@ export interface PersistedSettings {
   contextMode: ContextMode;
   cpuMoeOffload: boolean;
   draftSpecEnabled: boolean;
+  autoRoute: boolean;
+  localRag: boolean;
   strictJson: boolean;
   toolsEnabled: boolean;
 }
@@ -45,6 +48,7 @@ export async function loadPersistedState(): Promise<PersistedState | null> {
       settings: {
         baseUrl: parsed.settings.baseUrl ?? "http://127.0.0.1:8080",
         routeTarget: parsed.settings.routeTarget ?? "local",
+        engineBackend: parsed.settings.engineBackend ?? "llama.cpp",
         cloud: parsed.settings.cloud ?? {
           baseUrl: "https://api.openai.com",
           apiKey: "",
@@ -56,6 +60,8 @@ export async function loadPersistedState(): Promise<PersistedState | null> {
         contextMode: parsed.settings.contextMode ?? legacyCtx,
         cpuMoeOffload: Boolean(parsed.settings.cpuMoeOffload),
         draftSpecEnabled: Boolean(parsed.settings.draftSpecEnabled),
+        autoRoute: parsed.settings.autoRoute ?? true,
+        localRag: parsed.settings.localRag ?? true,
         strictJson: Boolean(parsed.settings.strictJson),
         toolsEnabled: Boolean(parsed.settings.toolsEnabled),
       },

@@ -1,5 +1,6 @@
 export type Role = "user" | "assistant";
 export type RouteTarget = "local" | "cloud";
+export type EngineBackend = "llama.cpp" | "mlx";
 
 export interface CloudConfig {
   baseUrl: string;

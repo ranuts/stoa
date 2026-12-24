@@ -12,6 +12,34 @@ function buildChatUrl(baseUrl: string): string {
   return `${clean}/v1/chat/completions`;
 }
 
+export async function saveKvSlot(baseUrl: string, filename: string): Promise<boolean> {
+  const url = normalizeBaseUrl(baseUrl);
+  try {
+    const res = await fetch(`${url}/slots/0?action=save`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ filename }),
+    });
+    return res.ok;
+  } catch {
+    return false;
+  }
+}
+
+export async function restoreKvSlot(baseUrl: string, filename: string): Promise<boolean> {
+  const url = normalizeBaseUrl(baseUrl);
+  try {
+    const res = await fetch(`${url}/slots/0?action=restore`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ filename }),
+    });
+    return res.ok;
+  } catch {
+    return false;
+  }
+}
+
 export async function checkServerHealth(baseUrl: string): Promise<ServerStatus> {
   const url = normalizeBaseUrl(baseUrl);
   try {
