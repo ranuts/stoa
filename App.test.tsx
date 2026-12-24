@@ -1,7 +1,24 @@
 import { expect, open, test } from "nsh/test";
 import { buildHardwareProfile, evaluateModelFit } from "./src/fit";
+import { compactToolOutput, executeLocalTool, safeCalculate } from "./src/harness";
 import { bytesToBase64, makeDataUrl } from "./src/images";
 import { parseContentBlocks } from "./src/markdown";
+
+test("evaluates safe math, compacts long tool output, and executes curated tools", async () => {
+  expect(safeCalculate("(200 * 0.75) / 6")).toBe(25);
+  expect(safeCalculate("2^10 + 24")).toBe(1048);
+
+  const big = "A".repeat(4000);
+  const compacted = compactToolOutput(big, 1000);
+  expect(compacted.length).toBeLessThan(1100);
+  expect(compacted).toContain("compacted");
+
+  const calcJson = await executeLocalTool("calculate", JSON.stringify({ expression: "3 * 7 + 1" }));
+  expect(calcJson).toContain('"result":22');
+
+  const sysJson = await executeLocalTool("get_system_info", "{}");
+  expect(sysJson).toContain('"platform"');
+});
 
 test("evaluates Hardware Fit Guard across 16 GB and 32 GB machines", () => {
   const mac16 = buildHardwareProfile(16, true);
@@ -38,7 +55,7 @@ test("parses prose and fenced code blocks including streaming unclosed fences", 
   expect(streaming[0].type).toBe("code");
 });
 
-test("renders Stoa workbench, Local/Cloud routing, Fit Guard, and runtime toggles", async () => {
+test("renders Stoa workbench, Harness toggles, Local/Cloud routing, and Fit Guard", async () => {
   const app = await open("./App.tsx");
   expect(app.texts()).toContain("Stoa");
   expect(app.texts()).toContain("Local");
@@ -50,7 +67,15 @@ test("renders Stoa workbench, Local/Cloud routing, Fit Guard, and runtime toggle
   expect(app.texts()).toContain("Paste");
   expect(app.texts()).toContain("Thinking: OFF");
   expect(app.texts()).toContain("KV Cache: ON");
+  expect(app.texts()).toContain("JSON: OFF");
+  expect(app.texts()).toContain("Tools: OFF");
   expect(app.texts()).toContain("16K");
+
+  await app.press("JSON: OFF");
+  expect(app.texts()).toContain("JSON: ON");
+
+  await app.press("Tools: OFF");
+  expect(app.texts()).toContain("Tools (4): ON");
 
   await app.press("Cloud");
   expect(app.texts()).toContain("CLOUD FALLBACK (OPENAI-COMPAT)");

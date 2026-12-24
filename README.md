@@ -11,6 +11,9 @@ Stoa is designed around two principles: **native lightweight footprint** (AppKit
   - Auto-discovers already-cached `.gguf` weights (app data dir, `~/Library/Caches/llama.cpp`, `~/.cache/huggingface/hub/`).
   - One-click launch or switch between `Qwen3.5-9B (Q6_K)`, `Gemma4-12B-QAT (Q4_K_M)`, and `Gemma4-E4B (Q6_K)` (auto-downloads via `-hf` when missing, cleanly stops the previous process so models never compete for RAM).
   - Auto-enables `--jinja`, Flash Attention (`-fa on`), GPU offload (`-ngl 99`), `16K` / `32K Q8` KV cache, and `--spec-type ngram-simple`.
+- **P3 Lightweight Harness (GBNF + Curated Tools)**:
+  - One-click `JSON: ON` toggle injects `response_format: { type: "json_object" }` (GBNF grammar masking on `llama-server`) for 0% JSON syntax errors
+  - Curated 4-tool local harness (`get_system_info`, safe `calculate`, read-only `list_directory`, auto-compacted `read_text_file`) with 4-hop tool-calling loop and `<= 2,400`-char output compaction so 16K contexts never flood
 - **P2 Hybrid Routing & Hardware Fit Guard**:
   - One-click `Local` / `Cloud` route switcher supporting any OpenAI-compatible cloud endpoint (OpenAI, OpenRouter, DeepSeek, etc.) with masked API key persisted locally
   - Automatic macOS RAM detection (`sysctl -n hw.memsize`) with live `Fits` / `Tight` / `Swap Risk` badges on every model card (dynamically recalculating when switching between `16K` and `32K Q8` KV cache)
@@ -30,7 +33,7 @@ Stoa is designed around two principles: **native lightweight footprint** (AppKit
 | **P0** | Daily-driver core UX | Collapsible Thinking cards, fenced code cards with one-click Copy, Regenerate, thread delete, local JSON persistence | Done |
 | **P1** | Multimodal & quick entry | Pick/paste images & screenshot OCR (OpenAI `image_url`), macOS menu bar `Tray` + global `⌘⇧K` Quick Ask floating `<Window>` | Done |
 | **P2** | Hybrid routing & Fit Guard | One-click `Local` / `Cloud` OpenAI-compatible fallback routing + macOS RAM Fit Guard (`Fits / Tight / Swap Risk`) | Done |
-| **P3** | Lightweight Harness | Built-in GBNF / `json_schema` structured-output toggle, curated 3–8 MCP tool panel with output compaction | Planned |
+| **P3** | Lightweight Harness | Built-in GBNF `json_object` structured-output toggle + curated 4-tool local loop with automatic output compaction | Done |
 
 ## Development
 

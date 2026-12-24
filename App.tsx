@@ -14,6 +14,7 @@ import {
   evaluateModelFit,
   type HardwareProfile,
 } from "./src/fit";
+import { CURATED_TOOLS, executeLocalTool } from "./src/harness";
 import { pasteClipboardImage, pickLocalImages } from "./src/images";
 import { parseContentBlocks } from "./src/markdown";
 import { MODELS, type ModelSpec } from "./src/models";
@@ -73,6 +74,8 @@ function App() {
   const enableThinking = signal<boolean>(PRESETS[0].enableThinking);
   const cachePrompt = signal<boolean>(PRESETS[0].cachePrompt);
   const longContext32k = signal<boolean>(false);
+  const strictJson = signal<boolean>(false);
+  const toolsEnabled = signal<boolean>(false);
   const maxTokens = signal<number>(PRESETS[0].maxTokens);
   const temperature = signal<number>(PRESETS[0].temperature);
   const systemPrompt = signal<string>(PRESETS[0].systemPrompt);
@@ -167,6 +170,8 @@ function App() {
       enableThinking.set(saved.settings.enableThinking);
       cachePrompt.set(saved.settings.cachePrompt);
       longContext32k.set(saved.settings.longContext32k);
+      strictJson.set(saved.settings.strictJson);
+      toolsEnabled.set(saved.settings.toolsEnabled);
     }
     const hw = await detectHardwareProfile();
     hardware.set(hw);
@@ -187,6 +192,8 @@ function App() {
         enableThinking: enableThinking(),
         cachePrompt: cachePrompt(),
         longContext32k: longContext32k(),
+        strictJson: strictJson(),
+        toolsEnabled: toolsEnabled(),
       },
     };
     if (saveTimer) clearTimeout(saveTimer);
@@ -336,37 +343,82 @@ function App() {
     try {
       const route = routeTarget();
       const cloud = cloudConfig();
-      const metrics = await streamChat({
-        route,
-        baseUrl: route === "cloud" ? cloud.baseUrl : baseUrl(),
-        apiKey: route === "cloud" ? cloud.apiKey : undefined,
-        modelId: route === "cloud" ? cloud.model : undefined,
-        systemPrompt: systemPrompt(),
-        history: historyForRequest,
-        enableThinking: enableThinking(),
-        cachePrompt: cachePrompt(),
-        maxTokens: maxTokens(),
-        temperature: temperature(),
-        signal: controller.signal,
-        onDelta: ({ content, reasoning }) => {
+      const useTools = toolsEnabled();
+      const useJson = strictJson() && !useTools;
+      const extraMessages: Array<Record<string, unknown>> = [];
+      let finalMetrics: TurnMetrics | null = null;
+
+      for (let hop = 0; hop < 4; hop++) {
+        const result = await streamChat({
+          route,
+          baseUrl: route === "cloud" ? cloud.baseUrl : baseUrl(),
+          apiKey: route === "cloud" ? cloud.apiKey : undefined,
+          modelId: route === "cloud" ? cloud.model : undefined,
+          systemPrompt: useJson
+            ? `${systemPrompt()} Respond strictly with valid JSON.`
+            : systemPrompt(),
+          history: historyForRequest,
+          extraMessages,
+          enableThinking: enableThinking(),
+          cachePrompt: cachePrompt(),
+          strictJson: useJson,
+          tools: useTools ? CURATED_TOOLS : undefined,
+          maxTokens: maxTokens(),
+          temperature: temperature(),
+          signal: controller.signal,
+          onDelta: ({ content, reasoning }) => {
+            updateSessionMessages(sessionId, (msgs) =>
+              msgs.map((m) =>
+                m.id === assistantId
+                  ? {
+                      ...m,
+                      content: content ? m.content + content : m.content,
+                      reasoning: reasoning ? (m.reasoning ?? "") + reasoning : m.reasoning,
+                    }
+                  : m,
+              ),
+            );
+          },
+        });
+
+        finalMetrics = result.metrics;
+        if (!useTools || result.toolCalls.length === 0) break;
+
+        // Execute curated local tools and feed compacted results back to the model.
+        extraMessages.push({
+          role: "assistant",
+          content: null,
+          tool_calls: result.toolCalls.map((tc) => ({
+            id: tc.id,
+            type: "function",
+            function: { name: tc.name, arguments: tc.args || "{}" },
+          })),
+        });
+
+        for (const tc of result.toolCalls) {
+          const toolResult = await executeLocalTool(tc.name, tc.args);
+          const record = { ...tc, result: toolResult };
           updateSessionMessages(sessionId, (msgs) =>
             msgs.map((m) =>
               m.id === assistantId
-                ? {
-                    ...m,
-                    content: content ? m.content + content : m.content,
-                    reasoning: reasoning ? (m.reasoning ?? "") + reasoning : m.reasoning,
-                  }
+                ? { ...m, toolCalls: [...(m.toolCalls ?? []), record] }
                 : m,
             ),
           );
-        },
-      });
+          extraMessages.push({
+            role: "tool",
+            tool_call_id: tc.id,
+            content: toolResult,
+          });
+        }
+      }
 
-      lastMetrics.set(metrics);
-      updateSessionMessages(sessionId, (msgs) =>
-        msgs.map((m) => (m.id === assistantId ? { ...m, metrics } : m)),
-      );
+      if (finalMetrics) {
+        lastMetrics.set(finalMetrics);
+        updateSessionMessages(sessionId, (msgs) =>
+          msgs.map((m) => (m.id === assistantId ? { ...m, metrics: finalMetrics! } : m)),
+        );
+      }
       if (serverStatus().state !== "online") {
         void refreshHealth();
       }
@@ -748,6 +800,34 @@ function App() {
               </Text>
             </View>
           </View>
+          <View class="flex-row gap-1.5">
+            <View
+              role="button"
+              onPress={() => strictJson.update((v) => !v)}
+              class="flex-1 items-center rounded-md border px-2 py-1"
+              style={{
+                borderColor: strictJson() ? "#4f7da0" : "rgba(128,128,128,0.3)",
+                backgroundColor: strictJson() ? "rgba(79,125,160,0.16)" : "transparent",
+              }}
+            >
+              <Text class="text-[11px] font-medium text-foreground">
+                {strictJson() ? "JSON: ON" : "JSON: OFF"}
+              </Text>
+            </View>
+            <View
+              role="button"
+              onPress={() => toolsEnabled.update((v) => !v)}
+              class="flex-1 items-center rounded-md border px-2 py-1"
+              style={{
+                borderColor: toolsEnabled() ? "#2f855a" : "rgba(128,128,128,0.3)",
+                backgroundColor: toolsEnabled() ? "rgba(47,133,90,0.14)" : "transparent",
+              }}
+            >
+              <Text class="text-[11px] font-medium text-foreground">
+                {toolsEnabled() ? "Tools (4): ON" : "Tools: OFF"}
+              </Text>
+            </View>
+          </View>
           <View class="flex-row gap-1.5 items-center">
             <View
               role="button"
@@ -863,6 +943,32 @@ function App() {
                           <If when={isTraceOpen()}>
                             <Text class="text-xs text-muted-foreground">{msg().reasoning}</Text>
                           </If>
+                        </View>
+                      </If>
+
+                      {/* Tool Calls Trace */}
+                      <If when={Boolean(msg().toolCalls && msg().toolCalls!.length > 0)}>
+                        <View class="rounded-md border border-border bg-muted/30 px-3 py-2 max-w-[700px] gap-1.5">
+                          <Text class="text-[11px] font-semibold text-muted-foreground">
+                            Local Tools ({msg().toolCalls?.length ?? 0})
+                          </Text>
+                          <Each of={msg().toolCalls ?? []}>
+                            {(tc) => (
+                              <View class="gap-0.5">
+                                <Text class="text-[11px] font-mono text-foreground">
+                                  {tc().name}({tc().args})
+                                </Text>
+                                <If when={Boolean(tc().result)}>
+                                  <Text
+                                    class="text-[11px] text-muted-foreground"
+                                    style={{ numberOfLines: 3 }}
+                                  >
+                                    {tc().result}
+                                  </Text>
+                                </If>
+                              </View>
+                            )}
+                          </Each>
                         </View>
                       </If>
 

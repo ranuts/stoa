@@ -1,4 +1,5 @@
-import type { ChatMessage, RouteTarget, ServerStatus, TurnMetrics } from "./types";
+import type { OpenAIToolDef } from "./harness";
+import type { ChatMessage, RouteTarget, ServerStatus, ToolCallRecord, TurnMetrics } from "./types";
 
 function normalizeBaseUrl(raw: string, fallback = "http://127.0.0.1:8080"): string {
   return raw.trim().replace(/\/+$/, "") || fallback;
@@ -61,12 +62,20 @@ export interface StreamChatParams {
   modelId?: string;
   systemPrompt: string;
   history: ChatMessage[];
+  extraMessages?: Array<Record<string, unknown>>;
   enableThinking: boolean;
   cachePrompt: boolean;
+  strictJson?: boolean;
+  tools?: OpenAIToolDef[];
   maxTokens: number;
   temperature: number;
   signal: AbortSignal;
   onDelta: (patch: { content?: string; reasoning?: string }) => void;
+}
+
+export interface StreamChatResult {
+  metrics: TurnMetrics;
+  toolCalls: ToolCallRecord[];
 }
 
 interface LlamaTimings {
@@ -83,10 +92,7 @@ type OpenAIContentPart =
   | { type: "text"; text: string }
   | { type: "image_url"; image_url: { url: string } };
 
-function toOpenAIMessage(m: ChatMessage): {
-  role: string;
-  content: string | OpenAIContentPart[];
-} {
+function toOpenAIMessage(m: ChatMessage): Record<string, unknown> {
   if (m.role === "user" && m.images && m.images.length > 0) {
     const parts: OpenAIContentPart[] = [];
     if (m.content) {
@@ -100,13 +106,14 @@ function toOpenAIMessage(m: ChatMessage): {
   return { role: m.role, content: m.content };
 }
 
-export async function streamChat(params: StreamChatParams): Promise<TurnMetrics> {
+export async function streamChat(params: StreamChatParams): Promise<StreamChatResult> {
   const endpoint = buildChatUrl(params.baseUrl);
   const t0 = Date.now();
 
-  const messages = [
+  const messages: Array<Record<string, unknown>> = [
     { role: "system", content: params.systemPrompt },
     ...params.history.filter((m) => !m.error).map(toOpenAIMessage),
+    ...(params.extraMessages ?? []),
   ];
 
   const headers: Record<string, string> = { "Content-Type": "application/json" };
@@ -127,6 +134,15 @@ export async function streamChat(params: StreamChatParams): Promise<TurnMetrics>
     payload.chat_template_kwargs = { enable_thinking: params.enableThinking };
   }
 
+  if (params.strictJson) {
+    payload.response_format = { type: "json_object" };
+  }
+
+  if (params.tools && params.tools.length > 0) {
+    payload.tools = params.tools;
+    payload.tool_choice = "auto";
+  }
+
   const response = await fetch(endpoint, {
     method: "POST",
     headers,
@@ -141,6 +157,7 @@ export async function streamChat(params: StreamChatParams): Promise<TurnMetrics>
   }
 
   let timings: LlamaTimings | undefined;
+  const toolAcc = new Map<number, { id: string; name: string; args: string }>();
 
   if (response.body) {
     const reader = response.body.getReader();
@@ -167,6 +184,11 @@ export async function streamChat(params: StreamChatParams): Promise<TurnMetrics>
               delta?: {
                 content?: string;
                 reasoning_content?: string;
+                tool_calls?: Array<{
+                  index?: number;
+                  id?: string;
+                  function?: { name?: string; arguments?: string };
+                }>;
               };
             }>;
             timings?: LlamaTimings;
@@ -177,6 +199,20 @@ export async function streamChat(params: StreamChatParams): Promise<TurnMetrics>
               content: delta.content,
               reasoning: delta.reasoning_content,
             });
+          }
+          if (delta?.tool_calls) {
+            for (const tc of delta.tool_calls) {
+              const idx = tc.index ?? 0;
+              const prev = toolAcc.get(idx) ?? {
+                id: tc.id || `call_${idx}`,
+                name: "",
+                args: "",
+              };
+              if (tc.id) prev.id = tc.id;
+              if (tc.function?.name) prev.name += tc.function.name;
+              if (tc.function?.arguments) prev.args += tc.function.arguments;
+              toolAcc.set(idx, prev);
+            }
           }
           if (chunk.timings) {
             timings = chunk.timings;
@@ -189,7 +225,14 @@ export async function streamChat(params: StreamChatParams): Promise<TurnMetrics>
   } else {
     const json = (await response.json()) as {
       choices?: Array<{
-        message?: { content?: string; reasoning_content?: string };
+        message?: {
+          content?: string;
+          reasoning_content?: string;
+          tool_calls?: Array<{
+            id?: string;
+            function?: { name?: string; arguments?: string };
+          }>;
+        };
       }>;
       timings?: LlamaTimings;
     };
@@ -200,17 +243,34 @@ export async function streamChat(params: StreamChatParams): Promise<TurnMetrics>
         reasoning: msg.reasoning_content,
       });
     }
+    if (msg?.tool_calls) {
+      msg.tool_calls.forEach((tc, idx) => {
+        toolAcc.set(idx, {
+          id: tc.id || `call_${idx}`,
+          name: tc.function?.name ?? "",
+          args: tc.function?.arguments ?? "",
+        });
+      });
+    }
     timings = json.timings;
   }
 
+  const toolCalls: ToolCallRecord[] = Array.from(toolAcc.entries())
+    .sort(([a], [b]) => a - b)
+    .map(([, tc]) => ({ id: tc.id, name: tc.name, args: tc.args }))
+    .filter((tc) => Boolean(tc.name));
+
   return {
-    wallMs: Date.now() - t0,
-    promptMs: timings?.prompt_ms,
-    promptN: timings?.prompt_n,
-    cacheN: timings?.cache_n,
-    predictedN: timings?.predicted_n,
-    predTps: timings?.predicted_per_second,
-    draftN: timings?.draft_n,
-    draftAccepted: timings?.draft_n_accepted,
+    metrics: {
+      wallMs: Date.now() - t0,
+      promptMs: timings?.prompt_ms,
+      promptN: timings?.prompt_n,
+      cacheN: timings?.cache_n,
+      predictedN: timings?.predicted_n,
+      predTps: timings?.predicted_per_second,
+      draftN: timings?.draft_n,
+      draftAccepted: timings?.draft_n_accepted,
+    },
+    toolCalls,
   };
 }

@@ -14,6 +14,13 @@ export interface ImageAttachment {
   dataUrl: string;
 }
 
+export interface ToolCallRecord {
+  id: string;
+  name: string;
+  args: string;
+  result?: string;
+}
+
 export interface TurnMetrics {
   wallMs: number;
   promptMs?: number;
@@ -31,6 +38,7 @@ export interface ChatMessage {
   content: string;
   images?: ImageAttachment[];
   reasoning?: string;
+  toolCalls?: ToolCallRecord[];
   metrics?: TurnMetrics;
   error?: string;
 }

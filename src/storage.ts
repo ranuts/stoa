@@ -10,6 +10,8 @@ export interface PersistedSettings {
   enableThinking: boolean;
   cachePrompt: boolean;
   longContext32k: boolean;
+  strictJson: boolean;
+  toolsEnabled: boolean;
 }
 
 export interface PersistedState {
@@ -46,6 +48,8 @@ export async function loadPersistedState(): Promise<PersistedState | null> {
         enableThinking: Boolean(parsed.settings.enableThinking),
         cachePrompt: parsed.settings.cachePrompt ?? true,
         longContext32k: Boolean(parsed.settings.longContext32k),
+        strictJson: Boolean(parsed.settings.strictJson),
+        toolsEnabled: Boolean(parsed.settings.toolsEnabled),
       },
     };
   } catch {

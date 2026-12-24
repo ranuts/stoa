@@ -64,7 +64,7 @@ export function QuickAskPanel(props: QuickAskProps) {
     try {
       const route = props.route();
       const cloud = props.cloud();
-      const m = await streamChat({
+      const result = await streamChat({
         route,
         baseUrl: route === "cloud" ? cloud.baseUrl : props.baseUrl(),
         apiKey: route === "cloud" ? cloud.apiKey : undefined,
@@ -87,7 +87,7 @@ export function QuickAskPanel(props: QuickAskProps) {
           if (content) answer.update((prev) => prev + content);
         },
       });
-      metrics.set(m);
+      metrics.set(result.metrics);
     } catch (err) {
       if (!(err instanceof Error && err.name === "AbortError")) {
         error.set(err instanceof Error ? err.message : String(err));
