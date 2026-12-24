@@ -48,7 +48,8 @@
     "close": "Close",
     "closeEsc": "Close (Esc)",
     "reply": "Reply",
-    "browse": "Browse…"
+    "browse": "Browse…",
+    "download": "Download"
   },
   "welcome": {
     "title": "What can I help you with?",
@@ -72,7 +73,10 @@
     "renameThread": "Rename",
     "deleteThread": "Delete",
     "scheduled": "Scheduled",
-    "settings": "Settings"
+    "settings": "Settings",
+    "multiSelect": "Select Multiple",
+    "selectAll": "Select All",
+    "deleteSelected": "Delete ({{count}})"
   },
   "composer": {
     "placeholderLocal": "Ask anything locally…",

@@ -1,4 +1,4 @@
-import { Text, View } from "nsh";
+import { signal, Text, View } from "nsh";
 import type { UiStrings } from "../i18n";
 import { getMonoFontFamily } from "../theme";
 import { Icon } from "./Icon";
@@ -20,10 +20,12 @@ export interface TopBarProps {
   onOpenModels: () => void;
   onOpenAdvanced: () => void;
   onToggleWorkspacePanel: () => void;
+  onExportMarkdown?: () => void;
   onOpenSettings: () => void;
 }
 
 export function TopBar(props: TopBarProps) {
+  const exported = signal(false);
   return (
     <View class="px-5 pt-10 pb-2 flex-row items-center justify-between gap-2">
       <View class="flex-1 min-w-0 flex-row items-center gap-2">
@@ -98,6 +100,32 @@ export function TopBar(props: TopBarProps) {
               size={14}
               tone={props.workspacePanelOpen() ? "foreground" : "muted"}
             />
+          </View>
+        </If>
+
+        <If when={!props.isEmptyThread() && Boolean(props.onExportMarkdown)}>
+          <View
+            role="button"
+            accessibilityLabel={props.t().exportMd}
+            class={`px-2 py-1 rounded-[7px] flex-row items-center gap-1 active:scale-[0.94] transition-all duration-150 ${
+              exported() ? "bg-primary/10" : "hover:bg-muted/60"
+            }`}
+            onPress={() => {
+              props.onExportMarkdown?.();
+              exported.set(true);
+              setTimeout(() => exported.set(false), 1600);
+            }}
+          >
+            <If when={exported()} else={<Icon name="copy" size={13} tone="muted" />}>
+              <Text class="text-[11px] font-semibold text-accent">✓</Text>
+            </If>
+            <Text
+              class={`text-[11px] ${
+                exported() ? "text-accent font-medium" : "text-muted-foreground/85"
+              }`}
+            >
+              {exported() ? props.t().copied : props.t().exportMd}
+            </Text>
           </View>
         </If>
 

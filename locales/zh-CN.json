@@ -48,7 +48,8 @@
     "close": "关闭",
     "closeEsc": "关闭 (Esc)",
     "reply": "回复",
-    "browse": "选择文件…"
+    "browse": "选择文件…",
+    "download": "下载"
   },
   "welcome": {
     "title": "今天想聊点什么？",
@@ -72,7 +73,10 @@
     "renameThread": "重命名",
     "deleteThread": "删除会话",
     "scheduled": "定时任务",
-    "settings": "设置"
+    "settings": "设置",
+    "multiSelect": "多选",
+    "selectAll": "全选",
+    "deleteSelected": "删除 ({{count}})"
   },
   "composer": {
     "placeholderLocal": "输入问题，完全本地运行…",

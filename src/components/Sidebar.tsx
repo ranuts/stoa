@@ -2,18 +2,20 @@ import { Image, Scroll, Text, View, signal } from "nsh";
 import { Input } from "nsh/base";
 import { Menu, isAvailable as isDesktop } from "nsh/desktop";
 import appIcon from "../../assets/icon.png";
-import type { UiStrings } from "../i18n";
+import { tr, type I18nKey, type Locale, type UiStrings } from "../i18n";
 import type { Session } from "../types";
 import { Icon } from "./Icon";
 
 export interface SidebarProps {
   t: () => UiStrings;
+  locale?: () => Locale;
   sessions: () => Session[];
   activeSessionId: () => string;
   onOpenSearch: () => void;
   onNewThread: () => void;
   onSelectSession: (id: string) => void;
   onDeleteSession: (id: string) => void;
+  onBatchDeleteSessions?: (ids: string[]) => void;
   onRenameSession: (id: string, title: string) => void;
   onTogglePinSession: (id: string) => void;
   onExportSession: (id: string) => void;
@@ -64,31 +66,30 @@ function groupSessionsByDate(sessions: Session[], t: UiStrings): SessionGroup[] 
 export function Sidebar(props: SidebarProps) {
   const renamingId = signal<string | null>(null);
   const renameDraft = signal("");
-  const confirmDeleteId = signal<string | null>(null);
+  const multiSelect = signal<boolean>(false);
+  const selectedIds = signal<Record<string, boolean>>({});
+  const L = (k: I18nKey, p?: Record<string, string | number>) =>
+    tr(props.locale?.() ?? "en", k, p);
 
-  const requestDelete = (id: string) => {
-    if (confirmDeleteId() === id) {
-      confirmDeleteId.set(null);
-      props.onDeleteSession(id);
-    } else {
-      confirmDeleteId.set(id);
-      setTimeout(() => {
-        if (confirmDeleteId() === id) confirmDeleteId.set(null);
-      }, 3000);
-    }
+  const selectedCount = () =>
+    Object.values(selectedIds()).filter(Boolean).length;
+
+  const toggleSelectId = (id: string) => {
+    selectedIds.update((prev) => ({ ...prev, [id]: !prev[id] }));
+  };
+
+  const exitMultiSelect = () => {
+    multiSelect.set(false);
+    selectedIds.set({});
   };
 
   const groups = () => groupSessionsByDate(props.sessions(), props.t());
 
-  const openThreadMenu = (s: Session, e: { pagePosition?: { x: number; y: number } }) => {
+  const openThreadMenu = (s: Session, pos?: { x: number; y: number }) => {
     if (!isDesktop) return;
     const t = props.t();
     void Menu.popup(
       [
-        {
-          label: s.pinned ? t.unpinThread : t.pinThread,
-          onSelect: () => props.onTogglePinSession(s.id),
-        },
         {
           label: t.renameThread,
           onSelect: () => {
@@ -97,9 +98,22 @@ export function Sidebar(props: SidebarProps) {
           },
         },
         {
+          label: s.pinned ? t.unpinThread : t.pinThread,
+          onSelect: () => props.onTogglePinSession(s.id),
+        },
+        {
           label: t.exportMd,
           onSelect: () => props.onExportSession(s.id),
         },
+        props.sessions().length > 1
+          ? {
+              label: L("sidebar.multiSelect"),
+              onSelect: () => {
+                multiSelect.set(true);
+                selectedIds.set({ [s.id]: true });
+              },
+            }
+          : false,
         props.sessions().length > 1 ? { type: "separator" as const } : false,
         props.sessions().length > 1
           ? {
@@ -108,7 +122,7 @@ export function Sidebar(props: SidebarProps) {
             }
           : false,
       ],
-      e.pagePosition,
+      pos,
     );
   };
 
@@ -198,12 +212,32 @@ export function Sidebar(props: SidebarProps) {
                       else={
                         <View
                           role="button"
-                          class={`px-2.5 py-1.5 mb-0.5 rounded-[9px] flex-row items-center justify-between transition-all duration-150 active:scale-[0.98] focus-visible:ring-2 focus-visible:ring-ring ${
-                            active() ? "bg-card shadow-xs" : "hover:bg-card/60"
+                          class={`px-2.5 py-1.5 mb-0.5 rounded-[9px] flex-row items-center justify-between gap-1.5 transition-all duration-150 active:scale-[0.98] focus-visible:ring-2 focus-visible:ring-ring ${
+                            multiSelect() && selectedIds()[s().id]
+                              ? "bg-primary/10"
+                              : active()
+                                ? "bg-card shadow-xs"
+                                : "hover:bg-card/60"
                           }`}
-                          onPress={() => props.onSelectSession(s().id)}
-                          onContextMenu={(e) => openThreadMenu(s(), e)}
+                          onPress={() => {
+                            if (multiSelect()) toggleSelectId(s().id);
+                            else props.onSelectSession(s().id);
+                          }}
+                          onContextMenu={(e) => openThreadMenu(s(), e.pagePosition)}
                         >
+                          <If when={multiSelect()}>
+                            <View
+                              class={`w-3.5 h-3.5 rounded-[4px] border items-center justify-center ${
+                                selectedIds()[s().id]
+                                  ? "bg-primary border-primary"
+                                  : "border-muted-foreground/50 bg-background"
+                              }`}
+                            >
+                              <If when={Boolean(selectedIds()[s().id])}>
+                                <Text class="text-[9px] font-bold text-primary-foreground">✓</Text>
+                              </If>
+                            </View>
+                          </If>
                           <Text
                             class={`flex-1 text-[13px] ${
                               active() ? "font-medium text-foreground" : "text-muted-foreground"
@@ -212,34 +246,20 @@ export function Sidebar(props: SidebarProps) {
                           >
                             {s().title}
                           </Text>
-                          <If when={props.sessions().length > 1 && (active() || confirmDeleteId() === s().id)}>
+                          <If when={!multiSelect() && active()}>
                             <View
                               role="button"
-                              accessibilityLabel={
-                                confirmDeleteId() === s().id
-                                  ? props.t().deleteThread
-                                  : `Confirm ${props.t().deleteThread}`
+                              accessibilityLabel="Thread actions"
+                              class="px-1.5 py-0.5 rounded-md opacity-60 hover:opacity-100 hover:bg-muted/80 active:scale-[0.92] transition-all"
+                              onPress={(e) =>
+                                openThreadMenu(
+                                  s(),
+                                  (e as unknown as { pagePosition?: { x: number; y: number } })
+                                    ?.pagePosition,
+                                )
                               }
-                              class={`px-1.5 py-0.5 rounded-md transition-all ${
-                                confirmDeleteId() === s().id
-                                  ? "bg-destructive/15 opacity-100"
-                                  : "opacity-40 hover:opacity-100"
-                              }`}
-                              onPress={() => requestDelete(s().id)}
                             >
-                              <Text
-                                class={`text-[11px] font-medium ${
-                                  confirmDeleteId() === s().id
-                                    ? "text-destructive"
-                                    : "text-muted-foreground"
-                                }`}
-                              >
-                                {confirmDeleteId() === s().id
-                                  ? props.t().newThread === "新对话"
-                                    ? "删除?"
-                                    : "Del?"
-                                  : "×"}
-                              </Text>
+                              <Text class="text-[12px] font-medium text-muted-foreground">···</Text>
                             </View>
                           </If>
                         </View>
@@ -277,20 +297,72 @@ export function Sidebar(props: SidebarProps) {
         </Each>
       </Scroll>
 
-      {/* Ultra-Clean Bottom Footer: Settings Only */}
+      {/* Bottom Footer: Multi-Select Action Bar OR Settings */}
       <View class="p-2.5 border-t border-border/60">
-        <View
-          role="button"
-          accessibilityLabel="Settings"
-          class="px-2.5 py-2 rounded-[9px] hover:bg-muted/70 active:scale-[0.98] flex-row items-center justify-between transition-all duration-150"
-          onPress={props.onOpenSettings}
+        <If
+          when={multiSelect()}
+          else={
+            <View
+              role="button"
+              accessibilityLabel="Settings"
+              class="px-2.5 py-2 rounded-[9px] hover:bg-muted/70 active:scale-[0.98] flex-row items-center justify-between transition-all duration-150"
+              onPress={props.onOpenSettings}
+            >
+              <View class="flex-row items-center gap-2.5">
+                <Icon name="settings" size={14} tone="muted" />
+                <Text class="text-[13px] text-muted-foreground">{props.t().settingsLabel}</Text>
+              </View>
+              <Text class="text-[11px] text-muted-foreground/70">⌘,</Text>
+            </View>
+          }
         >
-          <View class="flex-row items-center gap-2.5">
-            <Icon name="settings" size={14} tone="muted" />
-            <Text class="text-[13px] text-muted-foreground">{props.t().settingsLabel}</Text>
+          <View class="flex-col gap-1.5">
+            <View class="flex-row items-center justify-between gap-1.5">
+              <View
+                role="button"
+                class="flex-1 py-1.5 rounded-[8px] bg-card border border-border/80 hover:bg-muted/70 items-center"
+                onPress={() => {
+                  const all: Record<string, boolean> = {};
+                  for (const item of props.sessions()) all[item.id] = true;
+                  selectedIds.set(all);
+                }}
+              >
+                <Text class="text-[11.5px] font-medium text-foreground">
+                  {L("sidebar.selectAll")}
+                </Text>
+              </View>
+              <View
+                role="button"
+                class="flex-1 py-1.5 rounded-[8px] bg-card border border-border/80 hover:bg-muted/70 items-center"
+                onPress={exitMultiSelect}
+              >
+                <Text class="text-[11.5px] text-muted-foreground">{props.t().cancel}</Text>
+              </View>
+            </View>
+            <View
+              role="button"
+              class={`w-full py-1.5 rounded-[8px] items-center active:scale-[0.97] transition-all ${
+                selectedCount() > 0 ? "bg-destructive" : "bg-muted"
+              }`}
+              onPress={() => {
+                const ids = Object.entries(selectedIds())
+                  .filter(([, v]) => v)
+                  .map(([k]) => k);
+                if (ids.length === 0) return;
+                props.onBatchDeleteSessions?.(ids);
+                exitMultiSelect();
+              }}
+            >
+              <Text
+                class={`text-[12px] font-medium ${
+                  selectedCount() > 0 ? "text-destructive-foreground" : "text-muted-foreground"
+                }`}
+              >
+                {L("sidebar.deleteSelected", { count: selectedCount() })}
+              </Text>
+            </View>
           </View>
-          <Text class="text-[11px] text-muted-foreground/70">⌘,</Text>
-        </View>
+        </If>
       </View>
     </View>
   );

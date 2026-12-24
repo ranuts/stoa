@@ -1,4 +1,6 @@
+import * as fs from "fs/promises";
 import { Clipboard, colorScheme, openUrl, signal, Text, View } from "nsh";
+import { FileDialog, isAvailable as isDesktop } from "nsh/desktop";
 import type { UiStrings } from "../i18n";
 import { parseInlineRuns, type ContentBlock, type InlineRun } from "../markdown";
 import { syntaxColor, tokenizeCode } from "../syntax";
@@ -125,6 +127,24 @@ export function MarkdownBlocks(props: MarkdownBlocksProps) {
     });
   };
 
+  const triggerCodeDownload = (key: string, lang: string, content: string) => {
+    if (!isDesktop) return;
+    const ext = lang && /^[a-z0-9_+-]+$/i.test(lang) ? lang.toLowerCase() : "txt";
+    void (async () => {
+      try {
+        const dest = await FileDialog.saveFile({ title: `snippet.${ext}` });
+        if (!dest) return;
+        await fs.writeFile(dest, content);
+        copiedBlockKey.set(key);
+        setTimeout(() => {
+          if (copiedBlockKey() === key) copiedBlockKey.set(null);
+        }, 1600);
+      } catch {
+        // cancelled
+      }
+    })();
+  };
+
   return (
     <View class="flex-col gap-3">
       <Each of={props.blocks()}>
@@ -182,6 +202,34 @@ export function MarkdownBlocks(props: MarkdownBlocksProps) {
                       >
                         <Icon name="book-open" size={12} tone="muted" />
                         <Text class="text-[11px] text-muted-foreground">Artifact</Text>
+                      </View>
+                    </If>
+                    <If when={isDesktop}>
+                      <View
+                        role="button"
+                        accessibilityLabel="Download code"
+                        class={`px-1.5 py-0.5 rounded-[6px] flex-row items-center gap-1 active:scale-[0.94] transition-all duration-150 ${
+                          copiedBlockKey() === `dl-${blockIdx()}`
+                            ? "bg-primary/10"
+                            : "hover:bg-muted/80"
+                        }`}
+                        onPress={() =>
+                          triggerCodeDownload(`dl-${blockIdx()}`, b.lang || "txt", b.content)
+                        }
+                      >
+                        <Text
+                          class={`text-[11px] transition-colors ${
+                            copiedBlockKey() === `dl-${blockIdx()}`
+                              ? "text-accent font-medium"
+                              : "text-muted-foreground"
+                          }`}
+                        >
+                          {copiedBlockKey() === `dl-${blockIdx()}`
+                            ? "✓"
+                            : props.t().copy === "复制"
+                              ? "下载"
+                              : "Save"}
+                        </Text>
                       </View>
                     </If>
                     <View

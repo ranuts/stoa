@@ -847,6 +847,7 @@ function App() {
       <If when={store.sidebarOpen()}>
         <Sidebar
           t={store.t}
+          locale={store.locale}
           sessions={store.sessions}
           activeSessionId={store.activeSessionId}
           onOpenSearch={() => store.searchOpen.set(true)}
@@ -862,6 +863,20 @@ function App() {
             if (next.length === 0) return;
             store.sessions.set(next);
             if (store.activeSessionId() === id) store.activeSessionId.set(next[0].id);
+          }}
+          onBatchDeleteSessions={(ids) => {
+            const removeSet = new Set(ids);
+            const remaining = store.sessions().filter((s) => !removeSet.has(s.id));
+            if (remaining.length === 0) {
+              const fresh = makeSession(store.t().newThread);
+              store.sessions.set([fresh]);
+              store.activeSessionId.set(fresh.id);
+              return;
+            }
+            store.sessions.set(remaining);
+            if (removeSet.has(store.activeSessionId())) {
+              store.activeSessionId.set(remaining[0].id);
+            }
           }}
           onRenameSession={(id, title) =>
             updateSession(id, (s) => ({ ...s, title, updatedAt: Date.now() }))
@@ -907,6 +922,7 @@ function App() {
             }
           }}
           onToggleWorkspacePanel={() => store.workspacePanelOpen.update((v) => !v)}
+          onExportMarkdown={() => void actions.handleExportSession()}
           onOpenSettings={() => openDrawer("general")}
         />
 
