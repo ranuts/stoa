@@ -262,22 +262,82 @@ export async function fetchLiveMarketSummary(): Promise<WebSearchResult | null> 
 }
 
 /**
+ * Uses the active local/cloud LLM (tiny non-thinking 48-token call, ~250ms) to:
+ * 1. Decide whether the latest message actually needs live web search ("NONE" for
+ *    greetings, coding, or self-contained edits so web search never pollutes them).
+ * 2. Rewrite contextual follow-ups like "现在再查一次" or "成都" into a clean,
+ *    standalone search query using the previous turns.
+ */
+export async function rewriteSearchQuery(opts: {
+  baseUrl: string;
+  apiKey?: string;
+  modelId?: string;
+  recentTurns: Array<{ role: string; content: string }>;
+  userText: string;
+}): Promise<string | null> {
+  try {
+    const contextLines = opts.recentTurns
+      .slice(-4)
+      .map((m) => `${m.role === "user" ? "User" : "Assistant"}: ${m.content.replace(/\s+/g, " ").slice(0, 120)}`)
+      .join("\n");
+    const prompt =
+      `Today is ${new Date().toISOString().slice(0, 10)}.\n` +
+      `Given the conversation below and the user's latest message, output ONLY a concise standalone web search query (<= 12 words, same language as user) to fetch live/current facts. ` +
+      `If the user's message does NOT need live web data (e.g. greeting, translation, pure coding, writing), output NONE.\n\n` +
+      (contextLines ? `Recent conversation:\n${contextLines}\n\n` : "") +
+      `Latest user message: ${opts.userText}\nSearch query:`;
+
+    const headers: Record<string, string> = { "Content-Type": "application/json" };
+    if (opts.apiKey) headers.Authorization = `Bearer ${opts.apiKey}`;
+    const res = await fetchWithTimeout(
+      `${opts.baseUrl.replace(/\/+$/, "")}/v1/chat/completions`,
+      {
+        method: "POST",
+        headers,
+        body: JSON.stringify({
+          model: opts.modelId || "local",
+          messages: [{ role: "user", content: prompt }],
+          max_tokens: 48,
+          temperature: 0,
+          stream: false,
+          chat_template_kwargs: { enable_thinking: false },
+        }),
+      },
+      4500,
+    );
+    if (!res.ok) return opts.userText;
+    const data = (await res.json()) as {
+      choices?: Array<{ message?: { content?: string } }>;
+    };
+    const raw = (data.choices?.[0]?.message?.content ?? "")
+      .replace(/<think>[\s\S]*?<\/think>/gi, "")
+      .replace(/^["'`\s]+|["'`\s]+$/g, "")
+      .split(/\r?\n/)[0]
+      .trim();
+    if (!raw) return opts.userText;
+    if (/^NONE\b/i.test(raw)) return null;
+    return raw.slice(0, 100);
+  } catch {
+    return opts.userText;
+  }
+}
+
+/**
  * Industry-standard proactive Search-Then-Inject grounding for local models:
- * resolves ultra-short follow-ups (e.g. "成都") using recent turn context,
- * runs live weather / market fast-paths or multi-provider web search, and
- * formats verified facts with today's date so 4B–12B models never hallucinate.
+ * takes a rewritten standalone query, runs live weather / market fast-paths
+ * or multi-provider web search, and formats verified facts with today's date.
  */
 export async function buildWebGroundingContext(
-  userText: string,
-  recentContext = "",
+  rewrittenQuery: string,
 ): Promise<WebGroundingOutcome> {
-  const trimmed = userText.trim();
-  const isShortFollowUp = trimmed.length <= 4;
-  const intentSource = isShortFollowUp ? `${recentContext} ${trimmed}` : trimmed;
+  const trimmed = rewrittenQuery.trim();
+  if (!trimmed) {
+    return { query: "", contextBlock: "", sources: [], provider: "none" };
+  }
 
-  const isWeather = /(天气|气温|温度|下雨|下雪|weather|forecast|temperature)/i.test(intentSource);
+  const isWeather = /(天气|气温|温度|下雨|下雪|weather|forecast|temperature)/i.test(trimmed);
   if (isWeather) {
-    const wx = await fetchLiveWeather(trimmed.length <= 16 ? trimmed : intentSource);
+    const wx = await fetchLiveWeather(trimmed);
     if (wx) {
       return {
         query: trimmed,
@@ -291,7 +351,7 @@ export async function buildWebGroundingContext(
     }
   }
 
-  const isMarket = /(股市|大盘|A股|上证|深证|创业板|港股|恒生|美股|纳斯达克|标普|道琼斯|stock market|s&p|nasdaq)/i.test(intentSource);
+  const isMarket = /(股市|大盘|A股|上证|深证|创业板|港股|恒生|美股|纳斯达克|标普|道琼斯|行情|stock market|s&p|nasdaq)/i.test(trimmed);
   if (isMarket) {
     const mkt = await fetchLiveMarketSummary();
     if (mkt) {
@@ -307,10 +367,7 @@ export async function buildWebGroundingContext(
     }
   }
 
-  const effectiveQuery =
-    isShortFollowUp && recentContext
-      ? `${trimmed} ${recentContext.slice(0, 24)}`.trim()
-      : trimmed;
+  const effectiveQuery = trimmed;
 
   const hits = await webSearch(effectiveQuery, 5);
   if (hits.length === 0) {

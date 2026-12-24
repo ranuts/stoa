@@ -56,6 +56,12 @@ export function MessageList(props: MessageListProps) {
           if (r.type === "bold") {
             return <Text class="font-semibold text-foreground">{r.text}</Text>;
           }
+          if (r.type === "italic") {
+            return <Text class="text-muted-foreground">{r.text}</Text>;
+          }
+          if (r.type === "link") {
+            return <Text class="text-accent">{r.text}</Text>;
+          }
           if (r.type === "code") {
             return (
               <Text class="text-[13px] text-accent" style={monoFont()}>

@@ -1,7 +1,9 @@
 export type InlineRun =
   | { type: "text"; text: string }
   | { type: "bold"; text: string }
-  | { type: "code"; text: string };
+  | { type: "italic"; text: string }
+  | { type: "code"; text: string }
+  | { type: "link"; text: string; url: string };
 
 export type ContentBlock =
   | { type: "text"; content: string; runs?: InlineRun[] }
@@ -17,7 +19,7 @@ export type ContentBlock =
  */
 export function parseInlineRuns(input: string): InlineRun[] {
   const runs: InlineRun[] = [];
-  const re = /(\*\*[^*\n]+?\*\*|`[^`\n]+?`)/g;
+  const re = /(\*\*[^*\n]+?\*\*|\*[^*\n]+?\*|`[^`\n]+?`|\[[^\]\n]+?\]\(https?:\/\/[^)\s]+\))/g;
   let lastIndex = 0;
   let match: RegExpExecArray | null;
 
@@ -28,8 +30,14 @@ export function parseInlineRuns(input: string): InlineRun[] {
     const token = match[0];
     if (token.startsWith("**") && token.endsWith("**")) {
       runs.push({ type: "bold", text: token.slice(2, -2) });
+    } else if (token.startsWith("*") && token.endsWith("*")) {
+      runs.push({ type: "italic", text: token.slice(1, -1) });
     } else if (token.startsWith("`") && token.endsWith("`")) {
       runs.push({ type: "code", text: token.slice(1, -1) });
+    } else if (token.startsWith("[")) {
+      const lm = token.match(/^\[([^\]]+)\]\(([^)]+)\)$/);
+      if (lm) runs.push({ type: "link", text: lm[1], url: lm[2] });
+      else runs.push({ type: "text", text: token });
     }
     lastIndex = match.index + token.length;
   }

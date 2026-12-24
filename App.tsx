@@ -106,7 +106,7 @@ import type {
   Session,
 } from "./src/types";
 import { recordAndTranscribeOffline, speakOffline, stopSpeaking } from "./src/voice";
-import { buildWebGroundingContext } from "./src/web";
+import { buildWebGroundingContext, rewriteSearchQuery } from "./src/web";
 
 let seq = 1;
 const nextId = (prefix: string) => `${prefix}-${Date.now().toString(36)}-${seq++}`;
@@ -592,31 +592,41 @@ function App() {
       }
     }
 
-    // Proactive Search-Then-Inject Web Grounding so 4B–12B local models always receive verified live data
+    // Proactive Search-Then-Inject Web Grounding with LLM Query Rewrite (Perplexity-grade)
     if (webSearchEnabled()) {
       try {
-        const prevMsgs = session.messages
-          .slice(-4)
-          .filter((m) => m.content.trim().length > 0)
-          .map((m) => m.content.slice(0, 80))
-          .join(" ");
-        showNotice(locale() === "zh" ? "正在实时联网检索…" : "Searching live web…");
-        const grounded = await buildWebGroundingContext(userText, prevMsgs);
-        if (grounded.contextBlock) {
-          promptToSend = `${grounded.contextBlock}\n\nUser request:\n${promptToSend}`;
+        showNotice(locale() === "zh" ? "正在分析检索意图…" : "Analyzing search intent…");
+        const queryBaseUrl = routeTarget() === "cloud" ? cloudConfig().baseUrl : baseUrl();
+        const queryApiKey = routeTarget() === "cloud" ? cloudConfig().apiKey : undefined;
+        const queryModelId = routeTarget() === "cloud" ? cloudConfig().model : undefined;
+        const rewritten = await rewriteSearchQuery({
+          baseUrl: queryBaseUrl,
+          apiKey: queryApiKey,
+          modelId: queryModelId,
+          recentTurns: session.messages.slice(-5, -1).filter((m) => m.content.trim().length > 0),
+          userText,
+        });
+        if (rewritten) {
           showNotice(
-            locale() === "zh"
-              ? grounded.provider === "weather"
-                ? "已获取实时气象数据"
-                : grounded.provider === "market"
-                  ? "已获取实时股市行情"
-                  : `已联网检索 ${grounded.sources.length} 条结果`
-              : grounded.provider === "weather"
-                ? "Live weather grounded"
-                : grounded.provider === "market"
-                  ? "Live market quotes grounded"
-                  : `Grounded with ${grounded.sources.length} web results`,
+            locale() === "zh" ? `正在联网检索：${rewritten}` : `Searching: ${rewritten}`,
           );
+          const grounded = await buildWebGroundingContext(rewritten);
+          if (grounded.contextBlock) {
+            promptToSend = `${grounded.contextBlock}\n\nUser request:\n${promptToSend}`;
+            showNotice(
+              locale() === "zh"
+                ? grounded.provider === "weather"
+                  ? "已获取实时气象数据"
+                  : grounded.provider === "market"
+                    ? "已获取实时股市行情"
+                    : `已联网检索 ${grounded.sources.length} 条结果`
+                : grounded.provider === "weather"
+                  ? "Live weather grounded"
+                  : grounded.provider === "market"
+                    ? "Live market quotes grounded"
+                    : `Grounded with ${grounded.sources.length} web results`,
+            );
+          }
         }
       } catch {
         // Offline or network timeout — proceed with local inference seamlessly
