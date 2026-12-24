@@ -16,9 +16,8 @@ export interface SidebarProps {
   onRenameSession: (id: string, title: string) => void;
   onTogglePinSession: (id: string) => void;
   onExportSession: (id: string) => void;
-  memoryCount: () => number;
+  mainView: () => "chat" | "scheduled";
   scheduledCount: () => number;
-  onOpenMemory: () => void;
   onOpenScheduled: () => void;
   onOpenSettings: () => void;
 }
@@ -207,43 +206,39 @@ export function Sidebar(props: SidebarProps) {
         </Each>
       </Scroll>
 
-      {/* Bottom Navigation: Memory, Scheduled Tasks, Settings */}
+      {/* Clean Bottom Navigation: Scheduled Tasks & Settings */}
       <View class="p-2.5 border-t border-border flex-col gap-0.5">
         <View
           role="button"
-          class="px-2.5 py-1.5 rounded-[10px] hover:bg-muted/60 active:scale-[0.98] flex-row items-center justify-between transition-all duration-150"
-          onPress={props.onOpenMemory}
-        >
-          <View class="flex-row items-center gap-2">
-            <Icon name="sparkles" size={14} tone="muted" />
-            <Text class="text-[12.5px] text-muted-foreground">
-              {props.t().newThread === "新对话" ? "长期记忆" : "Memory"}
-            </Text>
-          </View>
-          <If when={props.memoryCount() > 0}>
-            <Text class="text-[11px] text-muted-foreground">{props.memoryCount()}</Text>
-          </If>
-        </View>
-
-        <View
-          role="button"
-          class="px-2.5 py-1.5 rounded-[10px] hover:bg-muted/60 active:scale-[0.98] flex-row items-center justify-between transition-all duration-150"
+          class={`px-2.5 py-2 rounded-[10px] active:scale-[0.98] flex-row items-center justify-between transition-all duration-150 ${
+            props.mainView() === "scheduled" ? "bg-muted" : "hover:bg-muted/60"
+          }`}
           onPress={props.onOpenScheduled}
         >
           <View class="flex-row items-center gap-2">
-            <Icon name="sliders" size={14} tone="muted" />
-            <Text class="text-[12.5px] text-muted-foreground">
+            <Icon
+              name="sliders"
+              size={14}
+              tone={props.mainView() === "scheduled" ? "foreground" : "muted"}
+            />
+            <Text
+              class={`text-[12.5px] ${
+                props.mainView() === "scheduled"
+                  ? "font-medium text-foreground"
+                  : "text-muted-foreground"
+              }`}
+            >
               {props.t().newThread === "新对话" ? "定时任务" : "Scheduled"}
             </Text>
           </View>
           <If when={props.scheduledCount() > 0}>
-            <Text class="text-[11px] text-accent">{props.scheduledCount()}</Text>
+            <Text class="text-[11px] font-medium text-accent">{props.scheduledCount()}</Text>
           </If>
         </View>
 
         <View
           role="button"
-          class="px-2.5 py-1.5 rounded-[10px] hover:bg-muted/60 active:scale-[0.98] flex-row items-center justify-between transition-all duration-150"
+          class="px-2.5 py-2 rounded-[10px] hover:bg-muted/60 active:scale-[0.98] flex-row items-center justify-between transition-all duration-150"
           onPress={props.onOpenSettings}
         >
           <View class="flex-row items-center gap-2">

@@ -29,8 +29,8 @@ import {
 import { CommandPalette } from "./src/components/CommandPalette";
 import { EngineDrawer, type SettingsTab } from "./src/components/EngineDrawer";
 import { Icon } from "./src/components/Icon";
-import { MemoryAndScheduleModal, type HubTab } from "./src/components/MemoryAndScheduleModal";
 import { MessageList, type StreamingOverlay } from "./src/components/MessageList";
+import { ScheduledPage } from "./src/components/ScheduledPage";
 import { Sidebar } from "./src/components/Sidebar";
 import { WorkspacePanel, type RightDockTab } from "./src/components/WorkspacePanel";
 import {
@@ -151,8 +151,7 @@ function App() {
   const searchOpen = signal<boolean>(false);
   const plusMenuOpen = signal<boolean>(false);
   const modelMenuOpen = signal<boolean>(false);
-  const hubOpen = signal<boolean>(false);
-  const hubTab = signal<HubTab>("memory");
+  const mainView = signal<"chat" | "scheduled">("chat");
   const rightDockTab = signal<RightDockTab>("files");
   const activeArtifact = signal<ArtifactItem | null>(null);
   const memories = signal<MemoryItem[]>([]);
@@ -2087,8 +2086,6 @@ function App() {
             plusMenuOpen.set(false);
           } else if (modelMenuOpen()) {
             modelMenuOpen.set(false);
-          } else if (hubOpen()) {
-            hubOpen.set(false);
           } else if (drawerOpen()) {
             drawerOpen.set(false);
           } else if (isGenerating()) {
@@ -2130,8 +2127,12 @@ function App() {
             const s = makeSession();
             sessions.set([s, ...sessions()]);
             activeSessionId.set(s.id);
+            mainView.set("chat");
           }}
-          onSelectSession={(id) => activeSessionId.set(id)}
+          onSelectSession={(id) => {
+            activeSessionId.set(id);
+            mainView.set("chat");
+          }}
           onDeleteSession={(id) => {
             const next = sessions().filter((s) => s.id !== id);
             if (next.length === 0) return;
@@ -2145,16 +2146,11 @@ function App() {
             updateSession(id, (s) => ({ ...s, pinned: !s.pinned }));
           }}
           onExportSession={(id) => void handleExportSession(id)}
-          memoryCount={() => memories().filter((m) => m.enabled).length}
+          mainView={mainView}
           scheduledCount={() => scheduledTasks().filter((tk) => tk.enabled).length}
-          onOpenMemory={() => {
-            hubTab.set("memory");
-            hubOpen.set(true);
-          }}
-          onOpenScheduled={() => {
-            hubTab.set("scheduled");
-            hubOpen.set(true);
-          }}
+          onOpenScheduled={() =>
+            mainView.set(mainView() === "scheduled" ? "chat" : "scheduled")
+          }
           onOpenSettings={() => openDrawer("general")}
         />
       </If>
@@ -2258,72 +2254,110 @@ function App() {
         </View>
 
         <If
-          when={isEmptyThread()}
+          when={mainView() === "scheduled"}
           else={
-            <View class="flex-1 flex-col">
-              <MessageList
-                t={t}
-                messages={() => activeSession().messages}
-                streamingOverlay={streamingOverlay}
-                isGenerating={isGenerating}
-                progressDots={progressDots}
-                expandedThinking={expandedThinking}
-                onToggleThinkingCard={(id) =>
-                  expandedThinking.update((prev) => ({ ...prev, [id]: !prev[id] }))
-                }
-                onSpeak={(text) => {
-                  if (!speakOffline(text)) showNotice("Offline TTS unavailable on this platform");
-                }}
-                onEditAndBranch={handleEditAndBranch}
-                onRegenerate={(id) => void handleRegenerate(id)}
-                onQuickPrompt={(p) => void sendPrompt(p)}
-                onOpenArtifact={(art) => {
-                  activeArtifact.set(art);
-                  rightDockTab.set("artifact");
-                  workspacePanelOpen.set(true);
-                }}
-                onCopied={showNotice}
-              />
-              <View class="px-6 pb-5 pt-2">{renderComposer()}</View>
-            </View>
+            <If
+              when={isEmptyThread()}
+              else={
+                <View class="flex-1 flex-col">
+                  <MessageList
+                    t={t}
+                    messages={() => activeSession().messages}
+                    streamingOverlay={streamingOverlay}
+                    isGenerating={isGenerating}
+                    progressDots={progressDots}
+                    expandedThinking={expandedThinking}
+                    onToggleThinkingCard={(id) =>
+                      expandedThinking.update((prev) => ({ ...prev, [id]: !prev[id] }))
+                    }
+                    onSpeak={(text) => {
+                      if (!speakOffline(text)) showNotice("Offline TTS unavailable on this platform");
+                    }}
+                    onEditAndBranch={handleEditAndBranch}
+                    onRegenerate={(id) => void handleRegenerate(id)}
+                    onQuickPrompt={(p) => void sendPrompt(p)}
+                    onOpenArtifact={(art) => {
+                      activeArtifact.set(art);
+                      rightDockTab.set("artifact");
+                      workspacePanelOpen.set(true);
+                    }}
+                    onCopied={showNotice}
+                  />
+                  <View class="px-6 pb-5 pt-2">{renderComposer()}</View>
+                </View>
+              }
+            >
+              {/* Optically Centered Home Stage */}
+              <View class="flex-1 items-center justify-center px-6 pb-16">
+                <View class="w-full max-w-[680px] items-center">
+                  <Image src={appIcon} class="w-[46px] h-[46px] rounded-[12px] mb-4" />
+                  <Text class="text-[24px] font-medium text-foreground mb-1.5">
+                    {t().welcomeTitle}
+                  </Text>
+                  <Text class="text-[13px] text-muted-foreground mb-7">
+                    {t().welcomeSub}
+                  </Text>
+
+                  {renderComposer()}
+
+                  {/* Feather-light R8 Starter Controls with Lucide monochrome icons */}
+                  <View class="flex-row flex-wrap items-center justify-center gap-2 mt-4">
+                    <Each of={t().starterChips}>
+                      {(chip) => (
+                        <View
+                          role="button"
+                          class="px-3 py-1.5 rounded-[10px] bg-secondary border border-border hover:bg-muted/80 hover:border-foreground/20 active:scale-[0.97] flex-row items-center gap-1.5 transition-all duration-150"
+                          onPress={() => {
+                            if (chip().prompt.endsWith("\n\n")) {
+                              draft.set(chip().prompt);
+                            } else {
+                              void sendPrompt(chip().prompt);
+                            }
+                          }}
+                        >
+                          <Icon name={chip().icon} size={13} tone="muted" />
+                          <Text class="text-[12px] text-foreground">{chip().label}</Text>
+                        </View>
+                      )}
+                    </Each>
+                  </View>
+                </View>
+              </View>
+            </If>
           }
         >
-          {/* Optically Centered Home Stage */}
-          <View class="flex-1 items-center justify-center px-6 pb-16">
-            <View class="w-full max-w-[680px] items-center">
-              <Image src={appIcon} class="w-[46px] h-[46px] rounded-[12px] mb-4" />
-              <Text class="text-[24px] font-medium text-foreground mb-1.5">
-                {t().welcomeTitle}
-              </Text>
-              <Text class="text-[13px] text-muted-foreground mb-7">
-                {t().welcomeSub}
-              </Text>
-
-              {renderComposer()}
-
-              {/* Feather-light R8 Starter Controls with Lucide monochrome icons */}
-              <View class="flex-row flex-wrap items-center justify-center gap-2 mt-4">
-                <Each of={t().starterChips}>
-                  {(chip) => (
-                    <View
-                      role="button"
-                      class="px-3 py-1.5 rounded-[10px] bg-secondary border border-border hover:bg-muted/80 hover:border-foreground/20 active:scale-[0.97] flex-row items-center gap-1.5 transition-all duration-150"
-                      onPress={() => {
-                        if (chip().prompt.endsWith("\n\n")) {
-                          draft.set(chip().prompt);
-                        } else {
-                          void sendPrompt(chip().prompt);
-                        }
-                      }}
-                    >
-                      <Icon name={chip().icon} size={13} tone="muted" />
-                      <Text class="text-[12px] text-foreground">{chip().label}</Text>
-                    </View>
-                  )}
-                </Each>
-              </View>
-            </View>
-          </View>
+          <ScheduledPage
+            locale={locale}
+            tasks={scheduledTasks}
+            onAddTask={(title, prompt, intervalMins) => {
+              scheduledTasks.update((list) => [
+                { id: nextId("task"), title, prompt, intervalMins, enabled: true },
+                ...list,
+              ]);
+              showNotice(locale() === "zh" ? `已添加定时任务：${title}` : `Added task: ${title}`);
+            }}
+            onToggleTask={(id) =>
+              scheduledTasks.update((list) =>
+                list.map((tk) => (tk.id === id ? { ...tk, enabled: !tk.enabled } : tk)),
+              )
+            }
+            onRunTaskNow={(tk) => {
+              scheduledTasks.update((list) =>
+                list.map((item) =>
+                  item.id === tk.id ? { ...item, lastRunAt: Date.now() } : item,
+                ),
+              );
+              const s = makeSession(`[Task] ${tk.title}`);
+              sessions.set([s, ...sessions()]);
+              activeSessionId.set(s.id);
+              mainView.set("chat");
+              void sendPrompt(tk.prompt);
+            }}
+            onDeleteTask={(id) =>
+              scheduledTasks.update((list) => list.filter((tk) => tk.id !== id))
+            }
+            onBackToChat={() => mainView.set("chat")}
+          />
         </If>
 
         {/* Floating Overlay Toast */}
@@ -2366,54 +2400,6 @@ function App() {
           }}
           onNotice={showNotice}
           onClose={() => workspacePanelOpen.set(false)}
-        />
-      </If>
-
-      {/* Memory & Scheduled Tasks Modal */}
-      <If when={hubOpen()}>
-        <MemoryAndScheduleModal
-          locale={locale}
-          activeTab={hubTab}
-          onSelectTab={(tab) => hubTab.set(tab)}
-          memories={memories}
-          onAddMemory={(content) =>
-            memories.update((list) => [
-              { id: nextId("mem"), content, enabled: true, createdAt: Date.now() },
-              ...list,
-            ])
-          }
-          onToggleMemory={(id) =>
-            memories.update((list) =>
-              list.map((m) => (m.id === id ? { ...m, enabled: !m.enabled } : m)),
-            )
-          }
-          onDeleteMemory={(id) => memories.update((list) => list.filter((m) => m.id !== id))}
-          tasks={scheduledTasks}
-          onAddTask={(title, prompt, intervalMins) =>
-            scheduledTasks.update((list) => [
-              { id: nextId("task"), title, prompt, intervalMins, enabled: true },
-              ...list,
-            ])
-          }
-          onToggleTask={(id) =>
-            scheduledTasks.update((list) =>
-              list.map((tk) => (tk.id === id ? { ...tk, enabled: !tk.enabled } : tk)),
-            )
-          }
-          onRunTaskNow={(tk) => {
-            hubOpen.set(false);
-            scheduledTasks.update((list) =>
-              list.map((item) => (item.id === tk.id ? { ...item, lastRunAt: Date.now() } : item)),
-            );
-            const s = makeSession(`[Task] ${tk.title}`);
-            sessions.set([s, ...sessions()]);
-            activeSessionId.set(s.id);
-            void sendPrompt(tk.prompt);
-          }}
-          onDeleteTask={(id) =>
-            scheduledTasks.update((list) => list.filter((tk) => tk.id !== id))
-          }
-          onClose={() => hubOpen.set(false)}
         />
       </If>
 
@@ -2486,6 +2472,19 @@ function App() {
           onDeleteCustomSkill={(id) =>
             customSkills.update((list) => list.filter((i) => i.id !== id))
           }
+          memories={memories}
+          onAddMemory={(content) =>
+            memories.update((list) => [
+              { id: nextId("mem"), content, enabled: true, createdAt: Date.now() },
+              ...list,
+            ])
+          }
+          onToggleMemory={(id) =>
+            memories.update((list) =>
+              list.map((m) => (m.id === id ? { ...m, enabled: !m.enabled } : m)),
+            )
+          }
+          onDeleteMemory={(id) => memories.update((list) => list.filter((m) => m.id !== id))}
           engineBackend={engineBackend}
           onToggleBackend={() =>
             engineBackend.set(engineBackend() === "llama.cpp" ? "mlx" : "llama.cpp")
