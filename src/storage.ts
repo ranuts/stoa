@@ -8,12 +8,15 @@ export interface PersistedSettings {
   baseUrl: string;
   routeTarget: RouteTarget;
   engineBackend: EngineBackend;
-  cloud: CloudConfig;
+  cloud: Omit<CloudConfig, "apiKey">;
+  mcpUrl: string;
   activePresetId: string;
   enableThinking: boolean;
   cachePrompt: boolean;
   contextMode: ContextMode;
   cpuMoeOffload: boolean;
+  ecoMode: boolean;
+  idleUnloadMins: number;
   specMode: SpecMode;
   autoRoute: boolean;
   localRag: boolean;
@@ -54,16 +57,18 @@ export async function loadPersistedState(): Promise<PersistedState | null> {
         baseUrl: parsed.settings.baseUrl ?? "http://127.0.0.1:8080",
         routeTarget: parsed.settings.routeTarget ?? "local",
         engineBackend: parsed.settings.engineBackend ?? "llama.cpp",
-        cloud: parsed.settings.cloud ?? {
-          baseUrl: "https://api.openai.com",
-          apiKey: "",
-          model: "gpt-4o-mini",
+        cloud: {
+          baseUrl: parsed.settings.cloud?.baseUrl ?? "https://api.openai.com",
+          model: parsed.settings.cloud?.model ?? "gpt-4o-mini",
         },
+        mcpUrl: parsed.settings.mcpUrl ?? "",
         activePresetId: parsed.settings.activePresetId ?? "fast-9b",
         enableThinking: Boolean(parsed.settings.enableThinking),
         cachePrompt: parsed.settings.cachePrompt ?? true,
         contextMode: parsed.settings.contextMode ?? legacyCtx,
         cpuMoeOffload: Boolean(parsed.settings.cpuMoeOffload),
+        ecoMode: Boolean(parsed.settings.ecoMode),
+        idleUnloadMins: parsed.settings.idleUnloadMins ?? 10,
         specMode: parsed.settings.specMode ?? legacySpec,
         autoRoute: parsed.settings.autoRoute ?? true,
         localRag: parsed.settings.localRag ?? true,

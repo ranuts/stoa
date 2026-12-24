@@ -4,6 +4,7 @@ import { buildHardwareProfile, evaluateModelFit, wiredLimitCommand } from "./src
 import { compactToolOutput, executeLocalTool, safeCalculate } from "./src/harness";
 import { bytesToBase64, makeDataUrl } from "./src/images";
 import { parseContentBlocks } from "./src/markdown";
+import { mcpToolsToOpenAI } from "./src/mcp";
 import { MODELS } from "./src/models";
 import { applyLocalRagIfLong, compactConversationHistory } from "./src/rag";
 import { recommendRoute } from "./src/router";
@@ -63,11 +64,19 @@ test("builds llama-server CLI args for 64K Q4, Draft, native MTP, --cpu-moe, and
       contextMode: "64k-q4",
       specMode: "mtp",
       cpuMoeOffload: false,
+      ecoMode: true,
     },
     null,
   );
   expect(argsMtp).toContain("65536");
   expect(argsMtp).toContain("draft-mtp,ngram-simple");
+  expect(argsMtp).toContain("-b");
+  expect(argsMtp).toContain("512");
+
+  const mcpOpenAi = mcpToolsToOpenAI([
+    { name: "query_db", description: "Run read-only SQL", inputSchema: { type: "object" } },
+  ]);
+  expect(mcpOpenAi[0].function.name).toBe("mcp__query_db");
 
   const moe35b = MODELS[MODELS.length - 1];
   const argsMoe = buildEngineArgs(
@@ -160,4 +169,10 @@ test("renders Stoa workbench with Auto-Route, Local RAG, KV Slot, and MLX toggle
   expect(app.texts()).toContain("Spec: Draft");
   await app.press("Spec: Draft");
   expect(app.texts()).toContain("Spec: MTP");
+
+  await app.press("Eco: OFF");
+  expect(app.texts()).toContain("Eco: ON");
+
+  await app.press("Idle: 10m");
+  expect(app.texts()).toContain("Idle: OFF");
 });

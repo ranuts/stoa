@@ -19,7 +19,14 @@ import {
 } from "./src/fit";
 import { CURATED_TOOLS, executeLocalTool } from "./src/harness";
 import { pasteClipboardImage, pickLocalImages } from "./src/images";
+import { loadCloudApiKeySecure, saveCloudApiKeySecure } from "./src/keychain";
 import { parseContentBlocks } from "./src/markdown";
+import {
+  callMcpTool,
+  connectMcpServer,
+  mcpToolsToOpenAI,
+  type McpServerConnection,
+} from "./src/mcp";
 import { MODELS, type ModelSpec } from "./src/models";
 import {
   detectPlatform,
@@ -33,6 +40,7 @@ import { QuickAskPanel } from "./src/QuickAsk";
 import { applyLocalRagIfLong, compactConversationHistory } from "./src/rag";
 import { recommendRoute } from "./src/router";
 import { loadPersistedState, savePersistedState } from "./src/storage";
+import { speakOffline, stopSpeaking } from "./src/voice";
 import type {
   ChatMessage,
   CloudConfig,
@@ -95,11 +103,15 @@ function App() {
   const cachePrompt = signal<boolean>(PRESETS[0].cachePrompt);
   const contextMode = signal<ContextMode>("16k");
   const cpuMoeOffload = signal<boolean>(false);
+  const ecoMode = signal<boolean>(false);
+  const idleUnloadMins = signal<number>(10);
   const specMode = signal<SpecMode>("ngram");
   const autoRoute = signal<boolean>(true);
   const localRag = signal<boolean>(true);
   const strictJson = signal<boolean>(false);
   const toolsEnabled = signal<boolean>(false);
+  const mcpUrl = signal<string>("");
+  const mcpConn = signal<McpServerConnection | null>(null);
   const maxTokens = signal<number>(PRESETS[0].maxTokens);
   const temperature = signal<number>(PRESETS[0].temperature);
   const systemPrompt = signal<string>(PRESETS[0].systemPrompt);
@@ -126,11 +138,32 @@ function App() {
   let abortController: AbortController | null = null;
   let saveTimer: ReturnType<typeof setTimeout> | null = null;
   let copyTimer: ReturnType<typeof setTimeout> | null = null;
+  let keyTimer: ReturnType<typeof setTimeout> | null = null;
+  let lastActivityAt = Date.now();
+
+  const idleTimer = setInterval(() => {
+    const mins = idleUnloadMins();
+    if (!desktop || mins <= 0 || !runningModelId() || streaming() || engineBusy()) return;
+    if (Date.now() - lastActivityAt >= mins * 60_000) {
+      void (async () => {
+        if (engineBackend() === "llama.cpp") {
+          await saveKvSlot(baseUrl(), slotFileName());
+        }
+        stopManagedEngine();
+        runningModelId.set(null);
+        engineLog.set(`Auto-unloaded after ${mins}m idle (KV saved to SSD).`);
+        void refreshHealth();
+      })();
+    }
+  }, 60_000);
 
   cleanup(() => {
     abortController?.abort();
+    clearInterval(idleTimer);
     if (saveTimer) clearTimeout(saveTimer);
     if (copyTimer) clearTimeout(copyTimer);
+    if (keyTimer) clearTimeout(keyTimer);
+    stopSpeaking();
     try {
       GlobalShortcut.unregisterAll();
       Tray.set(null);
@@ -192,12 +225,20 @@ function App() {
       baseUrl.set(saved.settings.baseUrl);
       routeTarget.set(saved.settings.routeTarget);
       engineBackend.set(saved.settings.engineBackend);
-      cloudConfig.set(saved.settings.cloud);
+      const secureKey = await loadCloudApiKeySecure();
+      cloudConfig.set({
+        baseUrl: saved.settings.cloud.baseUrl,
+        model: saved.settings.cloud.model,
+        apiKey: secureKey,
+      });
+      mcpUrl.set(saved.settings.mcpUrl);
       applyPreset(saved.settings.activePresetId);
       enableThinking.set(saved.settings.enableThinking);
       cachePrompt.set(saved.settings.cachePrompt);
       contextMode.set(saved.settings.contextMode);
       cpuMoeOffload.set(saved.settings.cpuMoeOffload);
+      ecoMode.set(saved.settings.ecoMode);
+      idleUnloadMins.set(saved.settings.idleUnloadMins);
       specMode.set(saved.settings.specMode);
       autoRoute.set(saved.settings.autoRoute);
       localRag.set(saved.settings.localRag);
@@ -209,9 +250,10 @@ function App() {
     hydrated.set(true);
   })();
 
-  // Persist changes (debounced, skips while mid-stream to avoid disk churn)
+  // Persist changes (debounced; Cloud API key stored in macOS Keychain, never plaintext JSON)
   effect(() => {
     if (!hydrated() || streaming()) return;
+    const c = cloudConfig();
     const snapshot = {
       sessions: sessions(),
       activeSessionId: activeSessionId(),
@@ -219,12 +261,15 @@ function App() {
         baseUrl: baseUrl(),
         routeTarget: routeTarget(),
         engineBackend: engineBackend(),
-        cloud: cloudConfig(),
+        cloud: { baseUrl: c.baseUrl, model: c.model },
+        mcpUrl: mcpUrl(),
         activePresetId: activePresetId(),
         enableThinking: enableThinking(),
         cachePrompt: cachePrompt(),
         contextMode: contextMode(),
         cpuMoeOffload: cpuMoeOffload(),
+        ecoMode: ecoMode(),
+        idleUnloadMins: idleUnloadMins(),
         specMode: specMode(),
         autoRoute: autoRoute(),
         localRag: localRag(),
@@ -237,6 +282,32 @@ function App() {
       void savePersistedState(snapshot);
     }, 300);
   });
+
+  function updateCloudApiKey(nextKey: string) {
+    cloudConfig.update((c) => ({ ...c, apiKey: nextKey }));
+    if (keyTimer) clearTimeout(keyTimer);
+    keyTimer = setTimeout(() => {
+      void saveCloudApiKeySecure(nextKey);
+    }, 400);
+  }
+
+  async function handleConnectMcp() {
+    const url = mcpUrl().trim();
+    if (!url) {
+      mcpConn.set(null);
+      engineLog.set("Disconnected MCP server.");
+      return;
+    }
+    try {
+      const conn = await connectMcpServer(url);
+      mcpConn.set(conn);
+      toolsEnabled.set(true);
+      engineLog.set(`MCP connected: ${conn.serverName} (${conn.tools.length} tools)`);
+    } catch (err) {
+      mcpConn.set(null);
+      engineLog.set(`MCP failed: ${err instanceof Error ? err.message : String(err)}`);
+    }
+  }
 
   async function refreshHealth() {
     serverStatus.set({
@@ -359,6 +430,7 @@ function App() {
         contextMode: contextMode(),
         specMode: specMode(),
         cpuMoeOffload: autoMoeOffload,
+        ecoMode: ecoMode(),
         onLog: (line) => engineLog.set(line),
         onExit: (code) => {
           if (runningModelId() === model.id) {
@@ -438,9 +510,14 @@ function App() {
     streaming.set(true);
 
     try {
+      lastActivityAt = Date.now();
       const route = routeTarget();
       const cloud = cloudConfig();
       const useTools = toolsEnabled();
+      const activeMcp = mcpConn();
+      const combinedTools = useTools
+        ? [...CURATED_TOOLS, ...(activeMcp ? mcpToolsToOpenAI(activeMcp.tools) : [])]
+        : undefined;
       const useJson = strictJson() && !useTools;
       const extraMessages: Array<Record<string, unknown>> = [];
       let finalMetrics: TurnMetrics | null = null;
@@ -459,7 +536,7 @@ function App() {
           enableThinking: enableThinking(),
           cachePrompt: cachePrompt(),
           strictJson: useJson,
-          tools: useTools ? CURATED_TOOLS : undefined,
+          tools: combinedTools,
           maxTokens: maxTokens(),
           temperature: temperature(),
           signal: controller.signal,
@@ -493,7 +570,10 @@ function App() {
         });
 
         for (const tc of result.toolCalls) {
-          const toolResult = await executeLocalTool(tc.name, tc.args);
+          const toolResult =
+            tc.name.startsWith("mcp__") && activeMcp
+              ? await callMcpTool(activeMcp.url, tc.name, tc.args)
+              : await executeLocalTool(tc.name, tc.args);
           const record = { ...tc, result: toolResult };
           updateSessionMessages(sessionId, (msgs) =>
             msgs.map((m) =>
@@ -740,9 +820,9 @@ function App() {
                 />
                 <Input
                   value={cloudConfig().apiKey}
-                  onChange={(e) => cloudConfig.update((c) => ({ ...c, apiKey: e.value }))}
+                  onChange={(e) => updateCloudApiKey(e.value)}
                   masked
-                  placeholder="API Key (stored locally)"
+                  placeholder="API Key (stored in macOS Keychain)"
                   class="rounded border border-border bg-background px-2 py-1 text-xs text-foreground"
                 />
               </View>
@@ -982,7 +1062,55 @@ function App() {
               }}
             >
               <Text class="text-[11px] font-medium text-foreground">
-                {toolsEnabled() ? "Tools (4): ON" : "Tools: OFF"}
+                {toolsEnabled()
+                  ? `Tools (${4 + (mcpConn()?.tools.length ?? 0)}): ON`
+                  : "Tools: OFF"}
+              </Text>
+            </View>
+          </View>
+          <If when={toolsEnabled()}>
+            <View class="flex-row gap-1 items-center">
+              <Input
+                value={mcpUrl()}
+                onChange={(e) => mcpUrl.set(e.value)}
+                onSubmit={() => void handleConnectMcp()}
+                placeholder="MCP HTTP URL (optional)"
+                class="flex-1 rounded border border-border bg-background px-2 py-1 text-[11px] text-foreground"
+              />
+              <View
+                role="button"
+                onPress={() => void handleConnectMcp()}
+                class="rounded border border-border px-2 py-1"
+              >
+                <Text class="text-[10px] font-medium text-foreground">MCP</Text>
+              </View>
+            </View>
+          </If>
+          <View class="flex-row gap-1.5">
+            <View
+              role="button"
+              onPress={() => ecoMode.update((v) => !v)}
+              class="flex-1 items-center rounded-md border px-2 py-1"
+              style={{
+                borderColor: ecoMode() ? "#2f855a" : "rgba(128,128,128,0.3)",
+                backgroundColor: ecoMode() ? "rgba(47,133,90,0.14)" : "transparent",
+              }}
+            >
+              <Text class="text-[11px] font-medium text-foreground">
+                {ecoMode() ? "Eco: ON" : "Eco: OFF"}
+              </Text>
+            </View>
+            <View
+              role="button"
+              onPress={() => idleUnloadMins.update((m) => (m > 0 ? 0 : 10))}
+              class="flex-1 items-center rounded-md border px-2 py-1"
+              style={{
+                borderColor: idleUnloadMins() > 0 ? "#2f855a" : "rgba(128,128,128,0.3)",
+                backgroundColor: idleUnloadMins() > 0 ? "rgba(47,133,90,0.14)" : "transparent",
+              }}
+            >
+              <Text class="text-[11px] font-medium text-foreground">
+                {idleUnloadMins() > 0 ? `Idle: ${idleUnloadMins()}m` : "Idle: OFF"}
               </Text>
             </View>
           </View>
@@ -1332,6 +1460,14 @@ function App() {
                                 {copiedKey() === msg().id ? "Copied" : "Copy"}
                               </Text>
                             </View>
+                            <If when={platform === "macos"}>
+                              <View
+                                role="button"
+                                onPress={() => speakOffline(msg().content)}
+                              >
+                                <Text class="text-[11px] text-muted-foreground">Speak</Text>
+                              </View>
+                            </If>
                           </If>
                           <View
                             role="button"

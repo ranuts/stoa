@@ -21,6 +21,7 @@ export interface EngineLaunchOptions {
   contextMode: ContextMode;
   specMode: SpecMode;
   cpuMoeOffload: boolean;
+  ecoMode?: boolean;
   slotSavePath?: string;
   onLog: (line: string) => void;
   onExit: (code: number | null) => void;
@@ -136,7 +137,7 @@ async function resolveLlamaServerBinary(): Promise<string> {
 export function buildEngineArgs(
   opts: Pick<
     EngineLaunchOptions,
-    "model" | "port" | "contextMode" | "specMode" | "cpuMoeOffload" | "slotSavePath"
+    "model" | "port" | "contextMode" | "specMode" | "cpuMoeOffload" | "ecoMode" | "slotSavePath"
   >,
   local: LocalModelPaths | null,
 ): string[] {
@@ -175,6 +176,10 @@ export function buildEngineArgs(
     args.push("-c", "65536", "-ctk", "q4_0", "-ctv", "q4_0");
   } else {
     args.push("-c", "16384");
+  }
+
+  if (opts.ecoMode) {
+    args.push("-b", "512", "-ub", "256");
   }
 
   if (opts.model.isMoe && opts.cpuMoeOffload) {

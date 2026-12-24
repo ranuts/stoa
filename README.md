@@ -14,9 +14,10 @@ Stoa is designed around two principles: **native lightweight footprint** (AppKit
   - Dual Apple Silicon engine switch (`llama.cpp` + `Apple MLX` via `mlx_lm.server` for 32 GB+ Macs).
   - Zero-latency heuristic **Auto-Router** (image -> 4B, hard debugging/math -> Thinking ON 4096, >14K chars -> Cloud) + zero-RAM **Local RAG & Rolling Compaction** (`src/rag.ts`) to slash cold Prefill on massive documents.
   - One-click copyable macOS GPU wired-memory unlock command (`sudo sysctl iogpu.wired_limit_mb=...`) calculated safely with 3 GB OS headroom.
-- **P3 Lightweight Harness (GBNF + Curated Tools)**:
+- **P3 Lightweight Harness, MCP Host, Power & Security**:
   - One-click `JSON: ON` toggle injects `response_format: { type: "json_object" }` (GBNF grammar masking on `llama-server`) for 0% JSON syntax errors
-  - Curated 4-tool local harness (`get_system_info`, safe `calculate`, read-only `list_directory`, auto-compacted `read_text_file`) with 4-hop tool-calling loop and `<= 2,400`-char output compaction so 16K contexts never flood
+  - Curated 4-tool local harness + standard Streamable HTTP **MCP Host** (`initialize` / `tools/list` / `tools/call`, capped at <= 8 active tools total) with `<= 2,400`-char output compaction
+  - **Idle Auto-Unload** (`10m` default: auto-saves KV slot to SSD and stops `llama-server` to free RAM) + **Eco Mode** (`-b 512 -ub 256` for cooler/quieter battery use) + **Offline TTS** (`/usr/bin/say` on macOS) + **macOS Keychain** storage for Cloud API keys (never written in plaintext JSON)
 - **P2 Hybrid Routing & Hardware Fit Guard**:
   - One-click `Local` / `Cloud` route switcher supporting any OpenAI-compatible cloud endpoint (OpenAI, OpenRouter, DeepSeek, etc.) with masked API key persisted locally
   - Automatic macOS RAM detection (`sysctl -n hw.memsize`) with live `Fits` / `Tight` / `Swap Risk` badges on every model card (dynamically recalculating when switching between `16K` and `32K Q8` KV cache)
