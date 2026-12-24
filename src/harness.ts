@@ -25,6 +25,7 @@ export interface ApprovalRequest {
 export function isMutatingTool(name: string): boolean {
   return (
     name === "write_text_file" ||
+    name === "edit_file" ||
     name === "run_shell" ||
     name === "run_applescript" ||
     name === "open_app_or_url"
@@ -358,6 +359,54 @@ export const CURATED_TOOLS: OpenAIToolDef[] = [
   {
     type: "function",
     function: {
+      name: "edit_file",
+      description:
+        "Precisely replace an exact text snippet inside an existing local file (safer and more compact than rewriting the whole file; requires user approval).",
+      parameters: {
+        type: "object",
+        properties: {
+          path: { type: "string", description: "File path relative to workspace or absolute" },
+          old_str: { type: "string", description: "Exact existing text to locate and replace" },
+          new_str: { type: "string", description: "Replacement text" },
+          replace_all: {
+            type: "boolean",
+            description: "Replace all occurrences instead of the first match (default false)",
+          },
+        },
+        required: ["path", "old_str", "new_str"],
+        additionalProperties: false,
+      },
+    },
+  },
+  {
+    type: "function",
+    function: {
+      name: "update_plan",
+      description:
+        "Update the visible step-by-step task checklist shown to the user during multi-step tasks.",
+      parameters: {
+        type: "object",
+        properties: {
+          steps: {
+            type: "array",
+            items: {
+              type: "object",
+              properties: {
+                title: { type: "string" },
+                status: { type: "string", enum: ["pending", "in_progress", "done"] },
+              },
+              required: ["title", "status"],
+            },
+          },
+        },
+        required: ["steps"],
+        additionalProperties: false,
+      },
+    },
+  },
+  {
+    type: "function",
+    function: {
       name: "open_app_or_url",
       description: "Open a macOS application, local file, or https URL via `open` (requires user approval).",
       parameters: {
@@ -546,6 +595,25 @@ export async function executeLocalTool(
         const content = String(args.content ?? "");
         await fs.writeFile(filePath, content);
         return JSON.stringify({ ok: true, path: filePath, bytes: content.length });
+      }
+
+      case "edit_file": {
+        const filePath = resolveToolPath(String(args.path ?? ""), workspaceDir);
+        if (!filePath) return "Error: path is required";
+        const oldStr = String(args.old_str ?? "");
+        const newStr = String(args.new_str ?? "");
+        if (!oldStr) return "Error: old_str must be non-empty";
+        const current = await fs.readFile(filePath, "utf8");
+        if (!current.includes(oldStr)) {
+          return `Error: old_str not found in ${filePath}. Read the file first to copy exact lines.`;
+        }
+        const replaceAll = Boolean(args.replace_all);
+        const updated = replaceAll
+          ? current.split(oldStr).join(newStr)
+          : current.replace(oldStr, newStr);
+        const count = replaceAll ? current.split(oldStr).length - 1 : 1;
+        await fs.writeFile(filePath, updated);
+        return JSON.stringify({ ok: true, path: filePath, replacements: count });
       }
 
       case "run_shell": {

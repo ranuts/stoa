@@ -42,6 +42,8 @@ import type {
   CloudConfig,
   ImageAttachment,
   MemoryItem,
+  MessageVersion,
+  PlanStep,
   RouteTarget,
   Session,
   ToolCallRecord,
@@ -56,6 +58,7 @@ export interface AgentTurnContext {
   images: ImageAttachment[];
   abortSignal: AbortSignal;
   nextId: (prefix: string) => string;
+  previousVersions?: MessageVersion[];
 
   // Read current reactive state
   locale: Locale;
@@ -312,6 +315,7 @@ export async function executeAssistantTurn(ctx: AgentTurnContext): Promise<strin
     const guard = new RepeatCallGuard();
     const extraMessages: Array<Record<string, unknown>> = [];
     const executedTools: ToolCallRecord[] = [];
+    let latestPlan: PlanStep[] | undefined;
     let currentRes = res;
     let step = 0;
 
@@ -333,6 +337,29 @@ export async function executeAssistantTurn(ctx: AgentTurnContext): Promise<strin
         let output: string;
         if (check.repeated && check.advisory) {
           output = check.advisory;
+        } else if (tc.name === "update_plan") {
+          try {
+            const parsed = JSON.parse(tc.args) as { steps?: Array<{ title?: string; status?: string }> };
+            const validSteps: PlanStep[] = (parsed.steps ?? [])
+              .filter((s) => typeof s?.title === "string" && s.title.trim())
+              .slice(0, 12)
+              .map((s) => ({
+                title: String(s.title).trim(),
+                status:
+                  s.status === "done" || s.status === "in_progress" ? s.status : "pending",
+              }));
+            latestPlan = validSteps;
+            ctx.updateSession(sessionId, (s) => ({
+              ...s,
+              messages: s.messages.map((m) =>
+                m.id === assistantMsg.id ? { ...m, plan: validSteps } : m,
+              ),
+            }));
+            const doneCount = validSteps.filter((s) => s.status === "done").length;
+            output = JSON.stringify({ ok: true, total: validSteps.length, done: doneCount });
+          } catch {
+            output = "Error: invalid steps JSON for update_plan";
+          }
         } else if (tc.name === "ask_user") {
           let question = "Please clarify how you would like me to proceed.";
           let options: string[] = [];
@@ -359,7 +386,7 @@ export async function executeAssistantTurn(ctx: AgentTurnContext): Promise<strin
               const risk = assessToolRisk(tc.name, tc.args, ctx.workspaceDir || undefined);
               const scope = approvalScopeKey(tc.name, tc.args, ctx.workspaceDir || undefined);
               const diffDetail =
-                tc.name === "write_text_file"
+                tc.name === "write_text_file" || tc.name === "edit_file"
                   ? await buildWriteFileDiffPreview(tc.args, ctx.workspaceDir || undefined)
                   : null;
               const outcome = await ctx.requestToolApproval({
@@ -371,7 +398,9 @@ export async function executeAssistantTurn(ctx: AgentTurnContext): Promise<strin
                       ? "Run AppleScript"
                       : tc.name === "open_app_or_url"
                         ? "Open app or URL"
-                        : "Write local file",
+                        : tc.name === "edit_file"
+                          ? "Edit local file"
+                          : "Write local file",
                 detail: diffDetail ?? formatApprovalDetail(tc.name, tc.args),
                 riskLevel: risk.level,
                 riskReason: risk.reason,
@@ -390,7 +419,7 @@ export async function executeAssistantTurn(ctx: AgentTurnContext): Promise<strin
                   ? `User denied "${tc.name}" with feedback: "${denialFeedback}". Adjust your approach based on this guidance.`
                   : `User denied execution of "${tc.name}". Continue without running this tool.`;
           } else {
-            if (tc.name === "write_text_file") {
+            if (tc.name === "write_text_file" || tc.name === "edit_file") {
               await captureWriteBackup(tcId, tc.args, ctx.workspaceDir || undefined);
             }
             const isMcp = tc.name.startsWith("mcp__") && ctx.mcpConn !== null;
@@ -430,17 +459,31 @@ export async function executeAssistantTurn(ctx: AgentTurnContext): Promise<strin
     ctx.updateSession(sessionId, (s) => ({
       ...s,
       updatedAt: Date.now(),
-      messages: s.messages.map((m) =>
-        m.id === assistantMsg.id
-          ? {
-              ...m,
-              content: streamedContent,
-              reasoning: streamedReasoning || undefined,
-              toolCalls: executedTools.length > 0 ? executedTools : m.toolCalls,
-              metrics: currentRes.metrics,
-            }
-          : m,
-      ),
+      messages: s.messages.map((m) => {
+        if (m.id !== assistantMsg.id) return m;
+        const finalTools = executedTools.length > 0 ? executedTools : m.toolCalls;
+        const finalPlan = latestPlan ?? m.plan;
+        const nextVersion: MessageVersion = {
+          content: streamedContent,
+          reasoning: streamedReasoning || undefined,
+          toolCalls: finalTools,
+          sources: m.sources,
+          metrics: currentRes.metrics,
+          plan: finalPlan,
+        };
+        const prevVersions = ctx.previousVersions ?? [];
+        const allVersions = prevVersions.length > 0 ? [...prevVersions, nextVersion] : undefined;
+        return {
+          ...m,
+          content: streamedContent,
+          reasoning: streamedReasoning || undefined,
+          toolCalls: finalTools,
+          metrics: currentRes.metrics,
+          plan: finalPlan,
+          versions: allVersions,
+          activeVersionIndex: allVersions ? allVersions.length - 1 : undefined,
+        };
+      }),
     }));
   } catch (err) {
     const msg = err instanceof Error ? err.message : String(err);

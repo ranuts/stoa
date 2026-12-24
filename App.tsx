@@ -56,7 +56,7 @@ import {
 } from "./src/store/useAppStore";
 import { syncSystemBars } from "./src/system-bar";
 import { applyThemePreference } from "./src/theme";
-import type { ChatMessage, ImageAttachment, Session } from "./src/types";
+import type { ChatMessage, ImageAttachment, MessageVersion, Session } from "./src/types";
 
 const mainWindowOpen = signal<boolean>(true);
 
@@ -161,6 +161,7 @@ function App() {
     sessionId: string,
     userText: string,
     images: ImageAttachment[],
+    previousVersions?: MessageVersion[],
   ) {
     lastActivityAt = Date.now();
     const session = store.sessions().find((s) => s.id === sessionId);
@@ -177,6 +178,7 @@ function App() {
         images,
         abortSignal: activeAbort.signal,
         nextId,
+        previousVersions,
         locale: store.locale(),
         routeTarget: store.routeTarget(),
         baseUrl: store.baseUrl(),
@@ -318,9 +320,46 @@ function App() {
     const idx = cur.messages.findIndex((m) => m.id === assistantMsgId);
     if (idx <= 0) return;
     const prevUser = cur.messages[idx - 1];
+    const oldAssistant = cur.messages[idx];
     if (prevUser.role !== "user") return;
+    const priorVersions: MessageVersion[] =
+      oldAssistant.versions && oldAssistant.versions.length > 0
+        ? oldAssistant.versions
+        : oldAssistant.content
+          ? [
+              {
+                content: oldAssistant.content,
+                reasoning: oldAssistant.reasoning,
+                toolCalls: oldAssistant.toolCalls,
+                sources: oldAssistant.sources,
+                metrics: oldAssistant.metrics,
+                plan: oldAssistant.plan,
+              },
+            ]
+          : [];
     updateSession(cur.id, (s) => ({ ...s, messages: s.messages.slice(0, idx) }));
-    await runAssistantTurn(cur.id, prevUser.content, prevUser.images ?? []);
+    await runAssistantTurn(cur.id, prevUser.content, prevUser.images ?? [], priorVersions);
+  }
+
+  function handleSwitchVersion(msgId: string, versionIndex: number) {
+    const cur = store.activeSession();
+    updateSession(cur.id, (s) => ({
+      ...s,
+      messages: s.messages.map((m) => {
+        if (m.id !== msgId || !m.versions || !m.versions[versionIndex]) return m;
+        const v = m.versions[versionIndex];
+        return {
+          ...m,
+          content: v.content,
+          reasoning: v.reasoning,
+          toolCalls: v.toolCalls,
+          sources: v.sources,
+          metrics: v.metrics,
+          plan: v.plan,
+          activeVersionIndex: versionIndex,
+        };
+      }),
+    }));
   }
 
   // Hydrate persisted state + hardware + Keychain + Auto-Start on launch
@@ -867,6 +906,7 @@ function App() {
                     }
                     onEditAndBranch={actions.handleEditAndBranch}
                     onRegenerate={(id) => void handleRegenerate(id)}
+                    onSwitchVersion={handleSwitchVersion}
                     onQuickPrompt={(p) => void sendPrompt(p)}
                     onOpenArtifact={(art) => {
                       store.activeArtifact.set(art);

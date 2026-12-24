@@ -61,6 +61,20 @@ export interface TurnMetrics {
   draftAccepted?: number;
 }
 
+export interface PlanStep {
+  title: string;
+  status: "pending" | "in_progress" | "done";
+}
+
+export interface MessageVersion {
+  content: string;
+  reasoning?: string;
+  toolCalls?: ToolCallRecord[];
+  sources?: WebSource[];
+  metrics?: TurnMetrics;
+  plan?: PlanStep[];
+}
+
 export interface ChatMessage {
   id: string;
   role: Role;
@@ -70,6 +84,9 @@ export interface ChatMessage {
   toolCalls?: ToolCallRecord[];
   sources?: WebSource[];
   metrics?: TurnMetrics;
+  plan?: PlanStep[];
+  versions?: MessageVersion[];
+  activeVersionIndex?: number;
   error?: string;
 }
 

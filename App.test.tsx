@@ -431,6 +431,10 @@ test("guards workspace queries from web search, caches streaming blocks, formats
   expect(diff).toContain("- b");
   expect(diff).toContain("+ B");
   expect(CURATED_TOOLS.some((t) => t.function.name === "ask_user")).toBe(true);
+  expect(CURATED_TOOLS.some((t) => t.function.name === "edit_file")).toBe(true);
+  expect(CURATED_TOOLS.some((t) => t.function.name === "update_plan")).toBe(true);
+  expect(isMutatingTool("edit_file")).toBe(true);
+  expect(assessToolRisk("edit_file", JSON.stringify({ path: "../escape.ts", old_str: "a", new_str: "b" }), "/tmp/ws").level).toBe("high");
 
   // Local GGUF matching must NEVER cross-match different models sharing a quant suffix
   const gemma12b = MODELS.find((m) => m.id === "gemma4-12b")!;

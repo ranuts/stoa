@@ -35,10 +35,10 @@ export function approvalScopeKey(
       }
       return { key: null, label: "" };
     }
-    if (toolName === "write_text_file") {
+    if (toolName === "write_text_file" || toolName === "edit_file") {
       const p = String(parsed.path ?? "").trim();
       const dir = p ? path.dirname(p) : ".";
-      return { key: `write_text_file:${dir}`, label: dir === "." ? "workspace" : dir };
+      return { key: `file_write:${dir}`, label: dir === "." ? "workspace" : dir };
     }
   } catch {
     // fall through
@@ -63,7 +63,7 @@ export function assessToolRisk(
         return { level: "high", reason: "Destructive or privileged shell command" };
       }
     }
-    if (toolName === "write_text_file" && workspaceDir) {
+    if ((toolName === "write_text_file" || toolName === "edit_file") && workspaceDir) {
       const target = String(parsed.path ?? "");
       if (target) {
         const resolvedRoot = path.resolve(workspaceDir);
@@ -122,8 +122,12 @@ export async function buildWriteFileDiffPreview(
   try {
     const parsed = JSON.parse(rawArgs) as Record<string, unknown>;
     const rawPath = String(parsed.path ?? "").trim();
-    const newContent = String(parsed.content ?? "");
     if (!rawPath) return null;
+    if (typeof parsed.old_str === "string" && typeof parsed.new_str === "string") {
+      const diff = buildLineDiff(parsed.old_str, parsed.new_str, 18);
+      return `Edit: ${rawPath}\n\n${diff}`;
+    }
+    const newContent = String(parsed.content ?? "");
     const fullPath = workspaceDir ? path.resolve(workspaceDir, rawPath) : rawPath;
     const lines = newContent.split(/\r?\n/).length;
     try {

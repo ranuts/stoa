@@ -1,4 +1,4 @@
-import { Clipboard, colorScheme, openUrl, Text, View } from "nsh";
+import { Clipboard, colorScheme, openUrl, signal, Text, View } from "nsh";
 import type { UiStrings } from "../i18n";
 import { parseInlineRuns, type ContentBlock, type InlineRun } from "../markdown";
 import { syntaxColor, tokenizeCode } from "../syntax";
@@ -7,11 +7,20 @@ import type { ArtifactItem } from "../types";
 import { Icon } from "./Icon";
 
 const TAIL_OPACITIES = [0.86, 0.72, 0.56, 0.40, 0.24];
+const FOLD_LINE_THRESHOLD = 32;
+const FOLD_PREVIEW_LINES = 14;
 
 const monoFont = () => {
   const fam = getMonoFontFamily();
   return fam ? { fontFamily: fam } : {};
 };
+
+function tableToMarkdown(headers: string[], rows: string[][]): string {
+  const head = `| ${headers.join(" | ")} |`;
+  const sep = `| ${headers.map(() => "---").join(" | ")} |`;
+  const body = rows.map((r) => `| ${r.join(" | ")} |`).join("\n");
+  return body ? `${head}\n${sep}\n${body}` : `${head}\n${sep}`;
+}
 
 function renderFadedText(text: string, fadeTail: boolean) {
   if (!fadeTail || text.length === 0) return <Text>{text}</Text>;
@@ -97,6 +106,7 @@ export interface MarkdownBlocksProps {
 
 export function MarkdownBlocks(props: MarkdownBlocksProps) {
   const isDark = () => colorScheme() === "dark";
+  const foldedBlocks = signal<Record<number, boolean>>({});
 
   return (
     <View class="flex-col gap-3">
@@ -106,14 +116,40 @@ export function MarkdownBlocks(props: MarkdownBlocksProps) {
           const isActiveTailBlock =
             props.isStreaming() && blockIdx() === props.blocks().length - 1;
           if (b.type === "code") {
-            const tokens = tokenizeCode(b.content, b.lang);
+            const lines = b.content.split("\n");
+            const isLong = lines.length > FOLD_LINE_THRESHOLD;
+            const isFolded = () =>
+              isLong && (foldedBlocks()[blockIdx()] ?? !isActiveTailBlock);
+            const displayCode = () =>
+              isFolded()
+                ? `${lines.slice(0, FOLD_PREVIEW_LINES).join("\n")}\n… (${lines.length - FOLD_PREVIEW_LINES} more lines)`
+                : b.content;
+            const tokens = () => tokenizeCode(displayCode(), b.lang);
             return (
-              <View class="rounded-[16px] bg-secondary border border-border">
+              <View class="rounded-[16px] bg-secondary border border-border overflow-hidden">
                 <View class="px-3.5 py-2 border-b border-border flex-row items-center justify-between">
                   <Text class="text-[11px] text-muted-foreground" style={monoFont()}>
                     {b.lang || "code"}
+                    {isLong ? ` · ${lines.length}L` : ""}
                   </Text>
                   <View class="flex-row items-center gap-3" selectable={false}>
+                    <If when={isLong}>
+                      <View
+                        role="button"
+                        accessibilityLabel={isFolded() ? "Expand code" : "Collapse code"}
+                        class="hover:opacity-80 active:scale-[0.95] transition-all duration-150"
+                        onPress={() =>
+                          foldedBlocks.update((prev) => ({
+                            ...prev,
+                            [blockIdx()]: !isFolded(),
+                          }))
+                        }
+                      >
+                        <Text class="text-[11px] text-muted-foreground">
+                          {isFolded() ? props.t().show : props.t().hide}
+                        </Text>
+                      </View>
+                    </If>
                     <If when={Boolean(props.onOpenArtifact)}>
                       <View
                         role="button"
@@ -148,7 +184,7 @@ export function MarkdownBlocks(props: MarkdownBlocksProps) {
                 </View>
                 <View class="p-3.5">
                   <Text class="text-[13px] leading-[20px]" style={monoFont()}>
-                    <Each of={tokens}>
+                    <Each of={tokens()}>
                       {(tok) => (
                         <Text style={{ color: syntaxColor(tok().kind, isDark()) }}>
                           {tok().text}
@@ -163,6 +199,27 @@ export function MarkdownBlocks(props: MarkdownBlocksProps) {
           if (b.type === "table") {
             return (
               <View class="rounded-[16px] bg-card border border-border overflow-hidden">
+                <View
+                  class="px-3 py-1.5 bg-secondary/70 border-b border-border flex-row items-center justify-between"
+                  selectable={false}
+                >
+                  <Text class="text-[10.5px] text-muted-foreground" style={monoFont()}>
+                    {b.rows.length} × {b.headers.length}
+                  </Text>
+                  <View
+                    role="button"
+                    accessibilityLabel="Copy table"
+                    class="flex-row items-center gap-1 hover:opacity-80 active:scale-[0.95]"
+                    onPress={() => {
+                      void Clipboard.writeText(tableToMarkdown(b.headers, b.rows)).then(() =>
+                        props.onCopied(props.t().copied),
+                      );
+                    }}
+                  >
+                    <Icon name="copy" size={11} tone="muted" />
+                    <Text class="text-[11px] text-muted-foreground">{props.t().copy}</Text>
+                  </View>
+                </View>
                 <View class="flex-row bg-secondary border-b border-border">
                   <Each of={b.headers}>
                     {(hdr) => (
@@ -176,8 +233,8 @@ export function MarkdownBlocks(props: MarkdownBlocksProps) {
                   {(row, rowIdx) => (
                     <View
                       class={`flex-row ${
-                        rowIdx() < b.rows.length - 1 ? "border-b border-border" : ""
-                      }`}
+                        rowIdx() % 2 === 1 ? "bg-secondary/25" : ""
+                      } ${rowIdx() < b.rows.length - 1 ? "border-b border-border" : ""}`}
                     >
                       <Each of={row()}>
                         {(cell) => (

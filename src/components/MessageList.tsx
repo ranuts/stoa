@@ -26,6 +26,7 @@ export interface MessageListProps {
   onToggleThinkingCard: (msgId: string) => void;
   onEditAndBranch: (msgId: string, editedContent?: string) => void;
   onRegenerate: (msgId: string) => void;
+  onSwitchVersion?: (msgId: string, versionIndex: number) => void;
   onQuickPrompt: (prompt: string) => void;
   onOpenArtifact?: (artifact: ArtifactItem) => void;
   onCopied: (label: string) => void;
@@ -203,6 +204,51 @@ export function MessageList(props: MessageListProps) {
                         </View>
                       </If>
 
+                      {/* Live Agent Task Plan Checklist */}
+                      <If when={!isUser() && Boolean(msg().plan && msg().plan!.length > 0)}>
+                        <View class="mb-3 rounded-[14px] bg-secondary border border-border px-3.5 py-2.5 flex-col gap-1.5">
+                          <View class="flex-row items-center justify-between">
+                            <Text class="text-[11.5px] font-medium text-foreground">
+                              {currentLocale() === "zh" ? "任务进度" : "Task Plan"}
+                            </Text>
+                            <Text class="text-[11px] text-muted-foreground" style={monoFont()}>
+                              {(msg().plan ?? []).filter((s) => s.status === "done").length} /{" "}
+                              {(msg().plan ?? []).length}
+                            </Text>
+                          </View>
+                          <Each of={msg().plan ?? []}>
+                            {(step) => (
+                              <View class="flex-row items-center gap-2">
+                                <Text
+                                  class={`text-[11.5px] ${
+                                    step().status === "done"
+                                      ? "text-accent font-semibold"
+                                      : step().status === "in_progress"
+                                        ? "text-foreground font-semibold"
+                                        : "text-muted-foreground"
+                                  }`}
+                                >
+                                  {step().status === "done"
+                                    ? "✓"
+                                    : step().status === "in_progress"
+                                      ? "●"
+                                      : "○"}
+                                </Text>
+                                <Text
+                                  class={`text-[12px] flex-1 ${
+                                    step().status === "done"
+                                      ? "text-muted-foreground"
+                                      : "text-foreground"
+                                  }`}
+                                >
+                                  {step().title}
+                                </Text>
+                              </View>
+                            )}
+                          </Each>
+                        </View>
+                      </If>
+
                       {/* Collapsible Tool Execution Timeline Cards */}
                       <If when={!isUser() && Boolean(msg().toolCalls && msg().toolCalls!.length > 0)}>
                         <View class="mb-3 flex-col gap-1.5">
@@ -239,7 +285,8 @@ export function MessageList(props: MessageListProps) {
                                     <View class="flex-row items-center gap-2">
                                       <If
                                         when={
-                                          tc().name === "write_text_file" &&
+                                          (tc().name === "write_text_file" ||
+                                            tc().name === "edit_file") &&
                                           hasUndoableBackup(tc().id) &&
                                           !undoneTools()[tc().id]
                                         }
@@ -416,6 +463,40 @@ export function MessageList(props: MessageListProps) {
                           <Text class="text-[11px] text-muted-foreground">
                             {props.t().editBranch}
                           </Text>
+                        </View>
+                      </If>
+
+                      {/* Inline Version Switcher (< 1 / 2 >) when regenerated */}
+                      <If when={!isUser() && (msg().versions?.length ?? 0) > 1}>
+                        <View class="flex-row items-center gap-1 ml-1 px-1.5 py-0.5 rounded-[6px] bg-secondary border border-border">
+                          <View
+                            role="button"
+                            accessibilityLabel="Previous version"
+                            class="px-1 hover:opacity-80"
+                            onPress={() => {
+                              const total = msg().versions?.length ?? 1;
+                              const cur = msg().activeVersionIndex ?? total - 1;
+                              props.onSwitchVersion?.(msg().id, (cur - 1 + total) % total);
+                            }}
+                          >
+                            <Text class="text-[11px] text-muted-foreground">‹</Text>
+                          </View>
+                          <Text class="text-[10.5px] text-muted-foreground" style={monoFont()}>
+                            {(msg().activeVersionIndex ?? (msg().versions?.length ?? 1) - 1) + 1} /{" "}
+                            {msg().versions?.length ?? 1}
+                          </Text>
+                          <View
+                            role="button"
+                            accessibilityLabel="Next version"
+                            class="px-1 hover:opacity-80"
+                            onPress={() => {
+                              const total = msg().versions?.length ?? 1;
+                              const cur = msg().activeVersionIndex ?? total - 1;
+                              props.onSwitchVersion?.(msg().id, (cur + 1) % total);
+                            }}
+                          >
+                            <Text class="text-[11px] text-muted-foreground">›</Text>
+                          </View>
                         </View>
                       </If>
                     </View>
