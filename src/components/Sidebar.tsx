@@ -109,10 +109,9 @@ export function Sidebar(props: SidebarProps) {
         <Text class="text-[14px] font-medium text-foreground">Stoa</Text>
         <View
           role="button"
-          class="px-2.5 py-1.5 rounded-[10px] bg-muted hover:bg-muted/80 active:scale-[0.96] flex-row items-center gap-1.5 transition-all duration-150 focus-visible:ring-2 focus-visible:ring-ring"
+          class="px-2.5 py-1.5 rounded-[10px] bg-muted hover:bg-muted/80 active:scale-[0.96] transition-all duration-150 focus-visible:ring-2 focus-visible:ring-ring"
           onPress={props.onNewThread}
         >
-          <Icon name="plus" size={13} tone="foreground" />
           <Text class="text-[12px] font-medium text-foreground">{props.t().newThread}</Text>
         </View>
       </View>
@@ -220,22 +219,15 @@ export function Sidebar(props: SidebarProps) {
           }`}
           onPress={props.onOpenScheduled}
         >
-          <View class="flex-row items-center gap-2">
-            <Icon
-              name="sliders"
-              size={14}
-              tone={props.mainView() === "scheduled" ? "foreground" : "muted"}
-            />
-            <Text
-              class={`text-[12.5px] ${
-                props.mainView() === "scheduled"
-                  ? "font-medium text-foreground"
-                  : "text-muted-foreground"
-              }`}
-            >
-              {props.t().newThread === "新对话" ? "定时任务" : "Scheduled"}
-            </Text>
-          </View>
+          <Text
+            class={`text-[12.5px] ${
+              props.mainView() === "scheduled"
+                ? "font-medium text-foreground"
+                : "text-muted-foreground"
+            }`}
+          >
+            {props.t().newThread === "新对话" ? "定时任务" : "Scheduled"}
+          </Text>
           <If when={props.scheduledCount() > 0}>
             <Text class="text-[11px] font-medium text-accent">{props.scheduledCount()}</Text>
           </If>
@@ -246,10 +238,7 @@ export function Sidebar(props: SidebarProps) {
           class="px-2.5 py-2 rounded-[10px] hover:bg-muted/60 active:scale-[0.98] flex-row items-center justify-between transition-all duration-150"
           onPress={props.onOpenSettings}
         >
-          <View class="flex-row items-center gap-2">
-            <Icon name="settings" size={14} tone="muted" />
-            <Text class="text-[12.5px] text-muted-foreground">{props.t().settingsLabel}</Text>
-          </View>
+          <Text class="text-[12.5px] text-muted-foreground">{props.t().settingsLabel}</Text>
           <Text class="text-[11px] text-muted-foreground">⌘,</Text>
         </View>
       </View>

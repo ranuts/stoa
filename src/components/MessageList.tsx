@@ -23,7 +23,6 @@ export interface MessageListProps {
   progressDots: () => string;
   expandedThinking: () => Record<string, boolean>;
   onToggleThinkingCard: (msgId: string) => void;
-  onSpeak: (text: string) => void;
   onEditAndBranch: (msgId: string, editedContent?: string) => void;
   onRegenerate: (msgId: string) => void;
   onQuickPrompt: (prompt: string) => void;
@@ -373,52 +372,37 @@ export function MessageList(props: MessageListProps) {
                     <View class="flex-row items-center gap-3.5">
                       <View
                         role="button"
-                        class="flex-row items-center gap-1 hover:opacity-80 active:scale-[0.95] transition-all duration-150"
+                        class="hover:opacity-80 active:scale-[0.95] transition-all duration-150"
                         onPress={() => {
                           void Clipboard.writeText(msg().content).then(() =>
                             props.onCopied(props.t().copied),
                           );
                         }}
                       >
-                        <Icon name="copy" size={12} tone="muted" />
                         <Text class="text-[11px] text-muted-foreground">{props.t().copy}</Text>
                       </View>
                       <If
                         when={isUser()}
                         else={
-                          <View class="flex-row items-center gap-3.5">
-                            <View
-                              role="button"
-                              class="flex-row items-center gap-1 hover:opacity-80"
-                              onPress={() => props.onSpeak(msg().content)}
-                            >
-                              <Icon name="volume-2" size={12} tone="muted" />
-                              <Text class="text-[11px] text-muted-foreground">
-                                {props.t().speak}
-                              </Text>
-                            </View>
-                            <View
-                              role="button"
-                              class="flex-row items-center gap-1 hover:opacity-80"
-                              onPress={() => props.onRegenerate(msg().id)}
-                            >
-                              <Icon name="rotate-ccw" size={12} tone="muted" />
-                              <Text class="text-[11px] text-muted-foreground">
-                                {props.t().regenerate}
-                              </Text>
-                            </View>
+                          <View
+                            role="button"
+                            class="hover:opacity-80"
+                            onPress={() => props.onRegenerate(msg().id)}
+                          >
+                            <Text class="text-[11px] text-muted-foreground">
+                              {props.t().regenerate}
+                            </Text>
                           </View>
                         }
                       >
                         <View
                           role="button"
-                          class="flex-row items-center gap-1 hover:opacity-80"
+                          class="hover:opacity-80"
                           onPress={() => {
                             editingMsgId.set(msg().id);
                             editingDraft.set(msg().content);
                           }}
                         >
-                          <Icon name="git-branch" size={12} tone="muted" />
                           <Text class="text-[11px] text-muted-foreground">
                             {props.t().editBranch}
                           </Text>

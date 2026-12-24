@@ -46,7 +46,6 @@ import {
 import { syncSystemBars } from "./src/system-bar";
 import { applyThemePreference } from "./src/theme";
 import type { ChatMessage, ImageAttachment, Session } from "./src/types";
-import { speakOffline } from "./src/voice";
 
 const mainWindowOpen = signal<boolean>(true);
 
@@ -796,9 +795,6 @@ function App() {
                     onToggleThinkingCard={(id) =>
                       store.expandedThinking.update((prev) => ({ ...prev, [id]: !prev[id] }))
                     }
-                    onSpeak={(text) => {
-                      if (!speakOffline(text)) showNotice("Offline TTS unavailable on this platform");
-                    }}
                     onEditAndBranch={actions.handleEditAndBranch}
                     onRegenerate={(id) => void handleRegenerate(id)}
                     onQuickPrompt={(p) => void sendPrompt(p)}

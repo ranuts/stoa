@@ -190,7 +190,7 @@ export function ComposerPopovers(props: ComposerProps) {
 
       {/* Compact `+` Attachments & Modes Popover */}
       <If when={props.plusMenuOpen()}>
-        <View class="absolute bottom-full left-0 mb-2 w-[240px] rounded-[16px] bg-card border border-border shadow-xl p-1.5 flex-col gap-0.5">
+        <View class="absolute bottom-full left-0 mb-2 w-[224px] rounded-[16px] bg-card border border-border shadow-xl p-1.5 flex-col gap-0.5">
           <If when={props.desktop}>
             <View
               role="button"
@@ -200,16 +200,13 @@ export function ComposerPopovers(props: ComposerProps) {
                 props.onChooseWorkspaceDir();
               }}
             >
-              <View class="flex-row items-center gap-2.5 flex-1 min-w-0">
-                <Icon name="folder" size={14} tone={props.workspaceDir() ? "accent" : "muted"} />
-                <Text class="text-[13px] text-foreground" style={{ numberOfLines: 1 }}>
-                  {props.workspaceDir()
-                    ? props.workspaceDir().split(/[/\\]/).pop() ?? props.workspaceDir()
-                    : zh()
-                      ? "打开本地目录 (⌘O)"
-                      : "Open Folder (⌘O)"}
-                </Text>
-              </View>
+              <Text class="text-[13px] text-foreground flex-1" style={{ numberOfLines: 1 }}>
+                {props.workspaceDir()
+                  ? props.workspaceDir().split(/[/\\]/).pop() ?? props.workspaceDir()
+                  : zh()
+                    ? "打开本地目录 (⌘O)"
+                    : "Open Folder (⌘O)"}
+              </Text>
               <If when={Boolean(props.workspaceDir())}>
                 <Text class="text-[11px] text-accent">{props.workspaceFiles().length}</Text>
               </If>
@@ -217,39 +214,36 @@ export function ComposerPopovers(props: ComposerProps) {
           </If>
           <View
             role="button"
-            class="px-3 py-2 rounded-[10px] hover:bg-muted/80 flex-row items-center gap-2.5 transition-colors"
+            class="px-3 py-2 rounded-[10px] hover:bg-muted/80 transition-colors"
             onPress={() => {
               props.onClosePlusMenu();
               props.onPickDocs();
             }}
           >
-            <Icon name="paperclip" size={14} tone="muted" />
             <Text class="text-[13px] text-foreground">
               {zh() ? "添加文件 (PDF / 代码)" : "Attach Files"}
             </Text>
           </View>
           <View
             role="button"
-            class="px-3 py-2 rounded-[10px] hover:bg-muted/80 flex-row items-center gap-2.5 transition-colors"
+            class="px-3 py-2 rounded-[10px] hover:bg-muted/80 transition-colors"
             onPress={() => {
               props.onClosePlusMenu();
               props.onPickImages();
             }}
           >
-            <Icon name="image" size={14} tone="muted" />
             <Text class="text-[13px] text-foreground">
               {zh() ? "添加图片 (识图)" : "Attach Images"}
             </Text>
           </View>
           <View
             role="button"
-            class="px-3 py-2 rounded-[10px] hover:bg-muted/80 flex-row items-center gap-2.5 transition-colors"
+            class="px-3 py-2 rounded-[10px] hover:bg-muted/80 transition-colors"
             onPress={() => {
               props.onClosePlusMenu();
               props.onPasteImage();
             }}
           >
-            <Icon name="copy" size={14} tone="muted" />
             <Text class="text-[13px] text-foreground">
               {zh() ? "粘贴剪贴板截图" : "Paste Screenshot"}
             </Text>
@@ -260,14 +254,7 @@ export function ComposerPopovers(props: ComposerProps) {
             class="px-3 py-2 rounded-[10px] hover:bg-muted/80 flex-row items-center justify-between transition-colors"
             onPress={props.onToggleThinking}
           >
-            <View class="flex-row items-center gap-2.5">
-              <Icon
-                name="sparkles"
-                size={14}
-                tone={props.enableThinking() ? "accent" : "muted"}
-              />
-              <Text class="text-[13px] text-foreground">{props.t().thinkingOn}</Text>
-            </View>
+            <Text class="text-[13px] text-foreground">{props.t().thinkingOn}</Text>
             <Text
               class={`text-[11.5px] font-medium ${
                 props.enableThinking() ? "text-accent" : "text-muted-foreground"
@@ -281,12 +268,9 @@ export function ComposerPopovers(props: ComposerProps) {
             class="px-3 py-2 rounded-[10px] hover:bg-muted/80 flex-row items-center justify-between transition-colors"
             onPress={props.onToggleWebSearch}
           >
-            <View class="flex-row items-center gap-2.5">
-              <Icon name="plug" size={14} tone={props.webSearchEnabled() ? "accent" : "muted"} />
-              <Text class="text-[13px] text-foreground">
-                {zh() ? "官方联网检索" : "Web Search"}
-              </Text>
-            </View>
+            <Text class="text-[13px] text-foreground">
+              {zh() ? "官方联网检索" : "Web Search"}
+            </Text>
             <Text
               class={`text-[11.5px] font-medium ${
                 props.webSearchEnabled() ? "text-accent" : "text-muted-foreground"

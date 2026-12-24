@@ -4,7 +4,6 @@ import { parseInlineRuns, type ContentBlock, type InlineRun } from "../markdown"
 import { syntaxColor, tokenizeCode } from "../syntax";
 import { getMonoFontFamily } from "../theme";
 import type { ArtifactItem } from "../types";
-import { Icon } from "./Icon";
 
 const TAIL_OPACITIES = [0.86, 0.72, 0.56, 0.40, 0.24];
 
@@ -118,7 +117,7 @@ export function MarkdownBlocks(props: MarkdownBlocksProps) {
                       <View
                         role="button"
                         accessibilityLabel="Open in Artifacts"
-                        class="flex-row items-center gap-1 hover:opacity-80 active:scale-[0.95] transition-all duration-150"
+                        class="hover:opacity-80 active:scale-[0.95] transition-all duration-150"
                         onPress={() =>
                           props.onOpenArtifact?.({
                             title: `${b.lang || "snippet"}.${b.lang || "txt"}`,
@@ -127,21 +126,19 @@ export function MarkdownBlocks(props: MarkdownBlocksProps) {
                           })
                         }
                       >
-                        <Icon name="book-open" size={12} tone="muted" />
                         <Text class="text-[11px] text-muted-foreground">Artifact</Text>
                       </View>
                     </If>
                     <View
                       role="button"
                       accessibilityLabel="Copy code"
-                      class="flex-row items-center gap-1 hover:opacity-80 active:scale-[0.95] transition-all duration-150"
+                      class="hover:opacity-80 active:scale-[0.95] transition-all duration-150"
                       onPress={() => {
                         void Clipboard.writeText(b.content).then(() =>
                           props.onCopied(props.t().copied),
                         );
                       }}
                     >
-                      <Icon name="copy" size={12} tone="muted" />
                       <Text class="text-[11px] text-muted-foreground">{props.t().copy}</Text>
                     </View>
                   </View>
