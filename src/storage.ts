@@ -1,5 +1,6 @@
 import * as fs from "fs/promises";
 import process from "process";
+import type { SpecMode } from "./engine";
 import type { ContextMode } from "./fit";
 import type { CloudConfig, EngineBackend, RouteTarget, Session } from "./types";
 
@@ -13,7 +14,7 @@ export interface PersistedSettings {
   cachePrompt: boolean;
   contextMode: ContextMode;
   cpuMoeOffload: boolean;
-  draftSpecEnabled: boolean;
+  specMode: SpecMode;
   autoRoute: boolean;
   localRag: boolean;
   strictJson: boolean;
@@ -37,11 +38,15 @@ export async function loadPersistedState(): Promise<PersistedState | null> {
   try {
     const raw = await fs.readFile(path, "utf8");
     const parsed = JSON.parse(raw) as Partial<PersistedState> & {
-      settings?: Partial<PersistedSettings> & { longContext32k?: boolean };
+      settings?: Partial<PersistedSettings> & {
+        longContext32k?: boolean;
+        draftSpecEnabled?: boolean;
+      };
     };
     if (!Array.isArray(parsed.sessions) || parsed.sessions.length === 0) return null;
     if (!parsed.settings) return null;
     const legacyCtx: ContextMode = parsed.settings.longContext32k ? "32k-q8" : "16k";
+    const legacySpec: SpecMode = parsed.settings.draftSpecEnabled ? "draft" : "ngram";
     return {
       sessions: parsed.sessions,
       activeSessionId: parsed.activeSessionId ?? parsed.sessions[0].id,
@@ -59,7 +64,7 @@ export async function loadPersistedState(): Promise<PersistedState | null> {
         cachePrompt: parsed.settings.cachePrompt ?? true,
         contextMode: parsed.settings.contextMode ?? legacyCtx,
         cpuMoeOffload: Boolean(parsed.settings.cpuMoeOffload),
-        draftSpecEnabled: Boolean(parsed.settings.draftSpecEnabled),
+        specMode: parsed.settings.specMode ?? legacySpec,
         autoRoute: parsed.settings.autoRoute ?? true,
         localRag: parsed.settings.localRag ?? true,
         strictJson: Boolean(parsed.settings.strictJson),

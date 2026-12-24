@@ -10,7 +10,7 @@ Stoa is designed around two principles: **native lightweight footprint** (AppKit
 - **Built-in `llama-server` Process Manager**:
   - Auto-discovers already-cached `.gguf` weights (app data dir, `~/Library/Caches/llama.cpp`, `~/.cache/huggingface/hub/`).
   - One-click launch or switch between `Qwen3.5-9B (Q6_K)`, `Gemma4-12B-QAT (Q4_K_M)`, and `Gemma4-E4B (Q6_K)` (auto-downloads via `-hf` when missing, cleanly stops the previous process so models never compete for RAM).
-  - Auto-enables `--jinja`, Flash Attention (`-fa on`), GPU offload (`-ngl 99`), `16K` / `32K Q8` / asymmetric `32K Q8/Q4` KV cache (`-ctk q8_0 -ctv q4_0`), `--spec-type ngram-simple`, optional Draft speculative decoding (`--spec-draft-hf`), automatic `--cpu-moe` expert offload for 32 GB+ Sparse MoE models (`Gemma4-26B-A4B`, `Qwen3.5-35B-A3B`), and SSD KV slot persistence (`--slot-save-path` + `Save KV` / `Load KV` across model switches).
+  - Auto-enables `--jinja`, Flash Attention (`-fa on`), GPU offload (`-ngl 99`), `16K` / `32K Q8` / `32K Q8/Q4` / `64K Q4` KV cache, 3-mode speculative decoding (`N-gram` / `Draft` / native `MTP`), curated specialist models (`Ministral-3-14B`, `Devstral-24B`, `Gemma4-26B-A4B`, `Qwen3.5-35B-A3B` with `--cpu-moe`), and SSD KV slot persistence (`--slot-save-path`).
   - Dual Apple Silicon engine switch (`llama.cpp` + `Apple MLX` via `mlx_lm.server` for 32 GB+ Macs).
   - Zero-latency heuristic **Auto-Router** (image -> 4B, hard debugging/math -> Thinking ON 4096, >14K chars -> Cloud) + zero-RAM **Local RAG & Rolling Compaction** (`src/rag.ts`) to slash cold Prefill on massive documents.
   - One-click copyable macOS GPU wired-memory unlock command (`sudo sysctl iogpu.wired_limit_mb=...`) calculated safely with 3 GB OS headroom.

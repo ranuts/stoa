@@ -7,6 +7,8 @@ import type { ModelSpec } from "./models";
 import { detectPlatform, isDesktopPlatform } from "./platform";
 import type { EngineBackend } from "./types";
 
+export type SpecMode = "ngram" | "draft" | "mtp";
+
 export interface LocalModelPaths {
   modelPath: string;
   mmprojPath?: string;
@@ -17,8 +19,7 @@ export interface EngineLaunchOptions {
   backend: EngineBackend;
   port: number;
   contextMode: ContextMode;
-  ngramSpec: boolean;
-  draftSpec: boolean;
+  specMode: SpecMode;
   cpuMoeOffload: boolean;
   slotSavePath?: string;
   onLog: (line: string) => void;
@@ -135,7 +136,7 @@ async function resolveLlamaServerBinary(): Promise<string> {
 export function buildEngineArgs(
   opts: Pick<
     EngineLaunchOptions,
-    "model" | "port" | "contextMode" | "ngramSpec" | "draftSpec" | "cpuMoeOffload" | "slotSavePath"
+    "model" | "port" | "contextMode" | "specMode" | "cpuMoeOffload" | "slotSavePath"
   >,
   local: LocalModelPaths | null,
 ): string[] {
@@ -170,6 +171,8 @@ export function buildEngineArgs(
     args.push("-c", "32768", "-ctk", "q8_0", "-ctv", "q8_0");
   } else if (opts.contextMode === "32k-q8q4") {
     args.push("-c", "32768", "-ctk", "q8_0", "-ctv", "q4_0");
+  } else if (opts.contextMode === "64k-q4") {
+    args.push("-c", "65536", "-ctk", "q4_0", "-ctv", "q4_0");
   } else {
     args.push("-c", "16384");
   }
@@ -178,21 +181,27 @@ export function buildEngineArgs(
     args.push("--cpu-moe");
   }
 
-  const useDraft = opts.draftSpec && Boolean(opts.model.draftHfRepo);
-  if (useDraft && opts.ngramSpec) {
+  if (opts.specMode === "mtp") {
     args.push(
       "--spec-type",
-      "draft-simple,ngram-simple",
-      "--spec-draft-hf",
-      opts.model.draftHfRepo!,
+      "draft-mtp,ngram-simple",
       "--spec-ngram-simple-size-n",
       "6",
       "--spec-ngram-simple-size-m",
       "32",
     );
-  } else if (useDraft) {
-    args.push("--spec-type", "draft-simple", "--spec-draft-hf", opts.model.draftHfRepo!);
-  } else if (opts.ngramSpec) {
+  } else if (opts.specMode === "draft" && opts.model.draftHfRepo) {
+    args.push(
+      "--spec-type",
+      "draft-simple,ngram-simple",
+      "--spec-draft-hf",
+      opts.model.draftHfRepo,
+      "--spec-ngram-simple-size-n",
+      "6",
+      "--spec-ngram-simple-size-m",
+      "32",
+    );
+  } else {
     args.push(
       "--spec-type",
       "ngram-simple",

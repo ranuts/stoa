@@ -7,6 +7,7 @@ import {
   startManagedEngine,
   stopManagedEngine,
   type LocalModelPaths,
+  type SpecMode,
 } from "./src/engine";
 import {
   buildHardwareProfile,
@@ -94,7 +95,7 @@ function App() {
   const cachePrompt = signal<boolean>(PRESETS[0].cachePrompt);
   const contextMode = signal<ContextMode>("16k");
   const cpuMoeOffload = signal<boolean>(false);
-  const draftSpecEnabled = signal<boolean>(false);
+  const specMode = signal<SpecMode>("ngram");
   const autoRoute = signal<boolean>(true);
   const localRag = signal<boolean>(true);
   const strictJson = signal<boolean>(false);
@@ -197,7 +198,7 @@ function App() {
       cachePrompt.set(saved.settings.cachePrompt);
       contextMode.set(saved.settings.contextMode);
       cpuMoeOffload.set(saved.settings.cpuMoeOffload);
-      draftSpecEnabled.set(saved.settings.draftSpecEnabled);
+      specMode.set(saved.settings.specMode);
       autoRoute.set(saved.settings.autoRoute);
       localRag.set(saved.settings.localRag);
       strictJson.set(saved.settings.strictJson);
@@ -224,7 +225,7 @@ function App() {
         cachePrompt: cachePrompt(),
         contextMode: contextMode(),
         cpuMoeOffload: cpuMoeOffload(),
-        draftSpecEnabled: draftSpecEnabled(),
+        specMode: specMode(),
         autoRoute: autoRoute(),
         localRag: localRag(),
         strictJson: strictJson(),
@@ -285,13 +286,33 @@ function App() {
 
   function cycleContextMode() {
     const cur = contextMode();
-    contextMode.set(cur === "16k" ? "32k-q8" : cur === "32k-q8" ? "32k-q8q4" : "16k");
+    contextMode.set(
+      cur === "16k"
+        ? "32k-q8"
+        : cur === "32k-q8"
+          ? "32k-q8q4"
+          : cur === "32k-q8q4"
+            ? "64k-q4"
+            : "16k",
+    );
   }
 
   function contextLabel(mode: ContextMode): string {
     if (mode === "32k-q8") return "32K Q8";
     if (mode === "32k-q8q4") return "32K Q8/Q4";
+    if (mode === "64k-q4") return "64K Q4";
     return "16K";
+  }
+
+  function cycleSpecMode() {
+    const cur = specMode();
+    specMode.set(cur === "ngram" ? "draft" : cur === "draft" ? "mtp" : "ngram");
+  }
+
+  function specLabel(mode: SpecMode): string {
+    if (mode === "draft") return "Spec: Draft";
+    if (mode === "mtp") return "Spec: MTP";
+    return "Spec: N-gram";
   }
 
   function slotFileName(): string {
@@ -336,8 +357,7 @@ function App() {
         backend: engineBackend(),
         port: parsePort(baseUrl()),
         contextMode: contextMode(),
-        ngramSpec: true,
-        draftSpec: draftSpecEnabled(),
+        specMode: specMode(),
         cpuMoeOffload: autoMoeOffload,
         onLog: (line) => engineLog.set(line),
         onExit: (code) => {
@@ -759,7 +779,7 @@ function App() {
                           model().rssGb,
                           contextMode(),
                           hardware().usableBudgetGb,
-                          draftSpecEnabled() && model().draftHfRepo ? 0.7 : 0,
+                          specMode() === "draft" && model().draftHfRepo ? 0.7 : 0,
                         );
                       return (
                         <View
@@ -1015,15 +1035,16 @@ function App() {
           <View class="flex-row gap-1.5">
             <View
               role="button"
-              onPress={() => draftSpecEnabled.update((v) => !v)}
+              onPress={cycleSpecMode}
               class="flex-1 items-center rounded-md border px-2 py-1"
               style={{
-                borderColor: draftSpecEnabled() ? "#4f7da0" : "rgba(128,128,128,0.3)",
-                backgroundColor: draftSpecEnabled() ? "rgba(79,125,160,0.16)" : "transparent",
+                borderColor: specMode() !== "ngram" ? "#4f7da0" : "rgba(128,128,128,0.3)",
+                backgroundColor:
+                  specMode() !== "ngram" ? "rgba(79,125,160,0.16)" : "transparent",
               }}
             >
               <Text class="text-[11px] font-medium text-foreground">
-                {draftSpecEnabled() ? "Draft: ON" : "Draft: OFF"}
+                {specLabel(specMode())}
               </Text>
             </View>
             <View

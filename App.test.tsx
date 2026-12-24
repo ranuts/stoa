@@ -35,15 +35,14 @@ test("local RAG compacts massive prompts and rolling compaction trims old turns"
   expect(compacted[0].id).toBe("rolling-digest");
 });
 
-test("builds llama-server CLI args for asymmetric KV, Draft+N-gram, --cpu-moe, and --slot-save-path", () => {
+test("builds llama-server CLI args for 64K Q4, Draft, native MTP, --cpu-moe, and --slot-save-path", () => {
   const qwen9b = MODELS[0];
   const args9b = buildEngineArgs(
     {
       model: qwen9b,
       port: 8080,
       contextMode: "32k-q8q4",
-      ngramSpec: true,
-      draftSpec: true,
+      specMode: "draft",
       cpuMoeOffload: false,
       slotSavePath: "/tmp/kv-slots",
     },
@@ -57,14 +56,26 @@ test("builds llama-server CLI args for asymmetric KV, Draft+N-gram, --cpu-moe, a
   expect(args9b).toContain("--spec-draft-hf");
   expect(args9b).toContain("--slot-save-path");
 
-  const moe35b = MODELS[4];
+  const argsMtp = buildEngineArgs(
+    {
+      model: qwen9b,
+      port: 8080,
+      contextMode: "64k-q4",
+      specMode: "mtp",
+      cpuMoeOffload: false,
+    },
+    null,
+  );
+  expect(argsMtp).toContain("65536");
+  expect(argsMtp).toContain("draft-mtp,ngram-simple");
+
+  const moe35b = MODELS[MODELS.length - 1];
   const argsMoe = buildEngineArgs(
     {
       model: moe35b,
       port: 8080,
       contextMode: "16k",
-      ngramSpec: true,
-      draftSpec: false,
+      specMode: "ngram",
       cpuMoeOffload: true,
     },
     null,
@@ -142,4 +153,11 @@ test("renders Stoa workbench with Auto-Route, Local RAG, KV Slot, and MLX toggle
   expect(app.texts()).toContain("32K Q8");
   await app.press("32K Q8");
   expect(app.texts()).toContain("32K Q8/Q4");
+  await app.press("32K Q8/Q4");
+  expect(app.texts()).toContain("64K Q4");
+
+  await app.press("Spec: N-gram");
+  expect(app.texts()).toContain("Spec: Draft");
+  await app.press("Spec: Draft");
+  expect(app.texts()).toContain("Spec: MTP");
 });

@@ -3,7 +3,7 @@ import { run } from "process";
 import { detectPlatform } from "./platform";
 
 export type FitStatus = "fits" | "tight" | "swap";
-export type ContextMode = "16k" | "32k-q8" | "32k-q8q4";
+export type ContextMode = "16k" | "32k-q8" | "32k-q8q4" | "64k-q4";
 
 export interface HardwareProfile {
   totalRamGb: number;
@@ -22,6 +22,7 @@ const EXTRA_GB_BY_CTX: Record<ContextMode, number> = {
   "16k": 0,
   "32k-q8": 1.27,
   "32k-q8q4": 0.95,
+  "64k-q4": 1.45,
 };
 
 export function buildHardwareProfile(totalRamGb: number, detected: boolean): HardwareProfile {
