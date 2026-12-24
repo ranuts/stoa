@@ -48,6 +48,7 @@ jobs:
         with:
           name: stoa-${{ matrix.target }}
           path: |
+            .nsh/out/**
             .nsh/dist/**
             dist/**
           if-no-files-found: warn

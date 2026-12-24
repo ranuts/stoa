@@ -2,5 +2,6 @@
   "name": "Stoa",
   "id": "com.chaxus.stoa",
   "version": "0.1.0",
-  "build": 1
+  "build": 1,
+  "icon": "assets/icon.png"
 }

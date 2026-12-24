@@ -1,0 +1,49 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1024" height="1024" viewBox="0 0 1024 1024">
+  <defs>
+    <linearGradient id="bg" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0%" stop-color="#171C28" />
+      <stop offset="100%" stop-color="#0C0F16" />
+    </linearGradient>
+    <radialGradient id="glow" cx="50%" cy="24%" r="62%">
+      <stop offset="0%" stop-color="#7AA2F7" stop-opacity="0.22" />
+      <stop offset="100%" stop-color="#7AA2F7" stop-opacity="0" />
+    </radialGradient>
+    <linearGradient id="pillarAccent" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0%" stop-color="#93B8FF" />
+      <stop offset="100%" stop-color="#5A86E5" />
+    </linearGradient>
+    <linearGradient id="stone" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0%" stop-color="#F6F8FC" />
+      <stop offset="100%" stop-color="#CBD5E6" />
+    </linearGradient>
+  </defs>
+
+  <!-- Full-bleed dark slate canvas (macOS applies squircle mask) -->
+  <rect width="1024" height="1024" fill="url(#bg)" />
+  <rect width="1024" height="1024" fill="url(#glow)" />
+
+  <!-- Subtle architectural hairline frame -->
+  <rect
+    x="104"
+    y="104"
+    width="816"
+    height="816"
+    rx="176"
+    fill="none"
+    stroke="#FFFFFF"
+    stroke-opacity="0.06"
+    stroke-width="3"
+  />
+
+  <!-- Stoa Portico Emblem (centered with generous ~24% breathing room) -->
+  <!-- Top Architrave / Lintel -->
+  <rect x="248" y="278" width="528" height="68" rx="34" fill="url(#stone)" />
+
+  <!-- Three Minimalist Colonnade Pillars -->
+  <rect x="292" y="396" width="84" height="264" rx="28" fill="url(#stone)" />
+  <rect x="470" y="396" width="84" height="264" rx="28" fill="url(#pillarAccent)" />
+  <rect x="648" y="396" width="84" height="264" rx="28" fill="url(#stone)" />
+
+  <!-- Grounding Stylobate / Base Bar -->
+  <rect x="248" y="704" width="528" height="44" rx="22" fill="#9AA5B8" fill-opacity="0.45" />
+</svg>

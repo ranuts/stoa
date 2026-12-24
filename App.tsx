@@ -140,6 +140,7 @@ function App() {
 
   let activeAbort: AbortController | null = null;
   let lastActivityAt = Date.now();
+  let idleUnloadedModelId: string | null = null;
 
   const activeSession = computed(
     () => sessions().find((s) => s.id === activeSessionId()) ?? sessions()[0],
@@ -375,24 +376,66 @@ function App() {
       });
 
       if (res.toolCalls && res.toolCalls.length > 0) {
-        const toolResults: string[] = [];
+        const extraMessages: Array<Record<string, unknown>> = [
+          {
+            role: "assistant",
+            content: null,
+            tool_calls: res.toolCalls.map((tc) => ({
+              id: tc.id,
+              type: "function",
+              function: { name: tc.name, arguments: tc.args },
+            })),
+          },
+        ];
+
         for (const tc of res.toolCalls) {
           const isMcp = tc.name.startsWith("mcp__") && conn !== null;
           const output = isMcp
             ? await callMcpTool(conn.url, tc.name, tc.args)
             : await executeLocalTool(tc.name, tc.args);
-          toolResults.push(`[Tool ${tc.name}]: ${output}`);
+          extraMessages.push({
+            role: "tool",
+            tool_call_id: tc.id,
+            name: tc.name,
+            content: output,
+          });
         }
+
+        // Second round-trip: feed tool outputs back to the model for a grounded final answer
+        const followUp = await streamChat({
+          route: effectiveRoute,
+          baseUrl: targetBaseUrl,
+          apiKey,
+          modelId,
+          history: messagesForApi,
+          extraMessages,
+          systemPrompt: systemPrompt(),
+          enableThinking: enableThinking(),
+          cachePrompt: cachePrompt(),
+          strictJson: strictJson(),
+          maxTokens: maxTokens(),
+          temperature: temperature(),
+          signal: activeAbort.signal,
+          onDelta: (delta) => {
+            updateSession(sessionId, (s) => ({
+              ...s,
+              messages: s.messages.map((m) =>
+                m.id === assistantMsg.id
+                  ? {
+                      ...m,
+                      content: m.content + (delta.content ?? ""),
+                      reasoning: (m.reasoning ?? "") + (delta.reasoning ?? ""),
+                    }
+                  : m,
+              ),
+            }));
+          },
+        });
+
         updateSession(sessionId, (s) => ({
           ...s,
           messages: s.messages.map((m) =>
-            m.id === assistantMsg.id
-              ? {
-                  ...m,
-                  content: `${m.content}\n\n${toolResults.join("\n\n")}`.trim(),
-                  metrics: res.metrics,
-                }
-              : m,
+            m.id === assistantMsg.id ? { ...m, metrics: followUp.metrics } : m,
           ),
         }));
       } else {
@@ -421,6 +464,18 @@ function App() {
   async function sendPrompt(overrideText?: string) {
     const text = (overrideText ?? draft()).trim();
     if (!text || isGenerating()) return;
+
+    // Auto-wake engine & restore SSD KV slot if previously unloaded by Idle Auto-Unload
+    if (desktop && routeTarget() === "local" && !runningModelId() && idleUnloadedModelId) {
+      const spec = MODELS.find((m) => m.id === idleUnloadedModelId);
+      idleUnloadedModelId = null;
+      if (spec) {
+        showNotice(`Waking ${spec.name} and restoring KV slot…`);
+        await handleStartModel(spec);
+        await restoreKvSlot(baseUrl(), `stoa-${spec.id}.bin`).catch(() => undefined);
+      }
+    }
+
     const imgs = pendingImages();
     if (!overrideText) draft.set("");
     pendingImages.set([]);
@@ -535,9 +590,11 @@ function App() {
     const id = setInterval(() => {
       if (runningModelId() && !isGenerating() && Date.now() - lastActivityAt >= mins * 60_000) {
         void (async () => {
-          await saveKvSlot(baseUrl(), `stoa-${runningModelId()}.bin`).catch(() => undefined);
+          const unloadedId = runningModelId();
+          await saveKvSlot(baseUrl(), `stoa-${unloadedId}.bin`).catch(() => undefined);
+          idleUnloadedModelId = unloadedId;
           handleStopEngine();
-          showNotice(`Idle ${mins}m: saved KV to SSD & freed RAM`);
+          showNotice(`Idle ${mins}m: saved KV to SSD & freed RAM (auto-wakes on next prompt)`);
         })();
       }
     }, 30_000);
