@@ -31,11 +31,11 @@ export function EngineDrawer(props: SettingsModalProps) {
         style={{ backgroundColor: "rgba(0, 0, 0, 0.28)" }}
         onPress={props.onClose}
       />
-      <View class="w-[720px] max-w-full h-[540px] max-h-full rounded-[24px] bg-background shadow-2xl border border-border flex-row overflow-hidden">
-        {/* Left Navigation Column */}
-        <View class="w-[176px] bg-secondary border-r border-border p-3 flex-col justify-between">
-          <View class="flex-col gap-1">
-            <Text class="px-2.5 pt-1.5 pb-2.5 text-[14px] font-medium text-foreground">
+      <View class="w-[720px] max-w-full h-[540px] max-h-full rounded-[22px] bg-background shadow-2xl border border-border/75 flex-row overflow-hidden">
+        {/* Left Navigation Column (macOS Sequoia Settings Style) */}
+        <View class="w-[168px] bg-secondary/75 border-r border-border/65 p-3 flex-col justify-between">
+          <View class="flex-col gap-0.5">
+            <Text class="px-2.5 pt-1.5 pb-2.5 text-[13.5px] font-semibold text-foreground tracking-tight">
               {props.t().settingsLabel}
             </Text>
             <Each of={NAV_ITEMS}>
@@ -44,8 +44,8 @@ export function EngineDrawer(props: SettingsModalProps) {
                 return (
                   <View
                     role="button"
-                    class={`px-2.5 py-2 rounded-[10px] flex-row items-center gap-2.5 transition-all duration-150 active:scale-[0.98] focus-visible:ring-2 focus-visible:ring-ring ${
-                      selected() ? "bg-muted" : "hover:bg-muted/60"
+                    class={`px-2.5 py-2 rounded-[9px] flex-row items-center gap-2.5 transition-all duration-150 active:scale-[0.98] focus-visible:ring-2 focus-visible:ring-ring ${
+                      selected() ? "bg-card shadow-xs" : "hover:bg-card/55"
                     }`}
                     onPress={() => props.onSelectTab(item().id)}
                   >
@@ -69,7 +69,7 @@ export function EngineDrawer(props: SettingsModalProps) {
 
           <View
             role="button"
-            class="px-3 py-1.5 rounded-[8px] bg-muted items-center focus-visible:ring-2 focus-visible:ring-ring"
+            class="px-3 py-1.5 rounded-[9px] bg-card/80 border border-border/70 hover:bg-card active:scale-[0.97] items-center transition-all duration-150 focus-visible:ring-2 focus-visible:ring-ring"
             onPress={props.onClose}
           >
             <Text class="text-[12px] font-medium text-foreground">{props.t().done}</Text>

@@ -135,8 +135,8 @@ export function Composer(props: ComposerProps) {
 
       <ComposerPopovers {...props} />
 
-      {/* Minimalist Composer Card */}
-      <View class="w-full rounded-[22px] bg-card border border-border/80 shadow-md px-4 pt-3.5 pb-2.5">
+      {/* Sculptural Floating Composer Card */}
+      <View class="w-full rounded-[24px] bg-card border border-border/75 shadow-lg px-4 pt-3.5 pb-2.5">
         {/* Bound Folder / Attached Docs / Images Row (only shown when non-empty) */}
         <If
           when={
@@ -285,12 +285,12 @@ export function Composer(props: ComposerProps) {
             accessibilityLabel={
               props.isGenerating() ? L("composer.stopGeneration") : L("composer.sendMessage")
             }
-            class={`w-8 h-8 rounded-full items-center justify-center transition-all duration-150 active:scale-[0.92] focus-visible:ring-2 focus-visible:ring-ring ${
+            class={`w-8 h-8 rounded-full items-center justify-center transition-all duration-150 active:scale-[0.90] focus-visible:ring-2 focus-visible:ring-ring ${
               props.isGenerating()
-                ? "bg-destructive hover:opacity-90"
+                ? "bg-destructive shadow-sm hover:opacity-90"
                 : props.canSend()
-                  ? "bg-primary hover:opacity-90"
-                  : "bg-muted"
+                  ? "bg-primary shadow-sm hover:scale-[1.04]"
+                  : "bg-muted/60"
             }`}
             onPress={() => {
               if (props.isGenerating()) props.onStop();

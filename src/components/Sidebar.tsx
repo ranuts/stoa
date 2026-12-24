@@ -113,7 +113,7 @@ export function Sidebar(props: SidebarProps) {
   };
 
   return (
-    <View class="w-[236px] bg-secondary/75 border-r border-border/70 flex-col">
+    <View class="w-[228px] bg-secondary/55 border-r border-border/60 flex-col">
       {/* macOS Traffic-Light Clearance + Brand Mark */}
       <View class="px-3.5 pt-10 pb-2.5 flex-row items-center gap-2">
         <Image src={appIcon} class="w-[18px] h-[18px] rounded-[5px]" />
@@ -124,19 +124,19 @@ export function Sidebar(props: SidebarProps) {
       <View class="px-2.5 pb-2.5 flex-col gap-0.5">
         <View
           role="button"
-          class="px-2.5 py-2 rounded-[9px] hover:bg-muted/70 active:scale-[0.98] flex-row items-center justify-between transition-all duration-150 focus-visible:ring-2 focus-visible:ring-ring"
+          class="px-2.5 py-2 rounded-[9px] hover:bg-card/70 active:scale-[0.98] flex-row items-center justify-between transition-all duration-150 focus-visible:ring-2 focus-visible:ring-ring"
           onPress={props.onNewThread}
         >
           <View class="flex-row items-center gap-2.5">
             <Icon name="pen-line" size={14} tone="foreground" />
             <Text class="text-[13px] font-medium text-foreground">{props.t().newThread}</Text>
           </View>
-          <Text class="text-[11px] text-muted-foreground/70">⌘N</Text>
+          <Text class="text-[11px] text-muted-foreground/60">⌘N</Text>
         </View>
 
         <View
           role="button"
-          class="px-2.5 py-2 rounded-[9px] hover:bg-muted/70 active:scale-[0.98] flex-row items-center justify-between transition-all duration-150 focus-visible:ring-2 focus-visible:ring-ring"
+          class="px-2.5 py-2 rounded-[9px] hover:bg-card/70 active:scale-[0.98] flex-row items-center justify-between transition-all duration-150 focus-visible:ring-2 focus-visible:ring-ring"
           onPress={props.onOpenSearch}
         >
           <View class="flex-row items-center gap-2.5 flex-1 min-w-0">
@@ -145,13 +145,13 @@ export function Sidebar(props: SidebarProps) {
               {props.t().searchThreads}
             </Text>
           </View>
-          <Text class="text-[11px] text-muted-foreground/70">⌘K</Text>
+          <Text class="text-[11px] text-muted-foreground/60">⌘K</Text>
         </View>
 
         <View
           role="button"
           class={`px-2.5 py-2 rounded-[9px] active:scale-[0.98] flex-row items-center justify-between transition-all duration-150 focus-visible:ring-2 focus-visible:ring-ring ${
-            props.mainView() === "scheduled" ? "bg-muted" : "hover:bg-muted/70"
+            props.mainView() === "scheduled" ? "bg-card shadow-xs" : "hover:bg-card/70"
           }`}
           onPress={props.onOpenScheduled}
         >
@@ -199,7 +199,7 @@ export function Sidebar(props: SidebarProps) {
                         <View
                           role="button"
                           class={`px-2.5 py-1.5 mb-0.5 rounded-[9px] flex-row items-center justify-between transition-all duration-150 active:scale-[0.98] focus-visible:ring-2 focus-visible:ring-ring ${
-                            active() ? "bg-muted/90" : "hover:bg-muted/55"
+                            active() ? "bg-card shadow-xs" : "hover:bg-card/60"
                           }`}
                           onPress={() => props.onSelectSession(s().id)}
                           onContextMenu={(e) => openThreadMenu(s(), e)}
@@ -212,7 +212,7 @@ export function Sidebar(props: SidebarProps) {
                           >
                             {s().title}
                           </Text>
-                          <If when={props.sessions().length > 1}>
+                          <If when={props.sessions().length > 1 && (active() || confirmDeleteId() === s().id)}>
                             <View
                               role="button"
                               accessibilityLabel={
@@ -223,7 +223,7 @@ export function Sidebar(props: SidebarProps) {
                               class={`px-1.5 py-0.5 rounded-md transition-all ${
                                 confirmDeleteId() === s().id
                                   ? "bg-destructive/15 opacity-100"
-                                  : "opacity-35 hover:opacity-100"
+                                  : "opacity-40 hover:opacity-100"
                               }`}
                               onPress={() => requestDelete(s().id)}
                             >

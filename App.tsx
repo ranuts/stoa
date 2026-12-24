@@ -995,8 +995,8 @@ function App() {
         </If>
 
         <If when={Boolean(store.notice())}>
-          <View class="absolute top-14 self-center px-3.5 py-2 rounded-[10px] bg-card border border-border shadow-md">
-            <Text class="text-[12px] text-foreground">{store.notice()}</Text>
+          <View class="absolute top-12 self-center px-4 py-1.5 rounded-full bg-card border border-border/70 shadow-lg">
+            <Text class="text-[12px] font-medium text-foreground">{store.notice()}</Text>
           </View>
         </If>
       </View>
