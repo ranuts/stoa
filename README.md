@@ -11,6 +11,9 @@ Stoa is designed around two principles: **native lightweight footprint** (AppKit
   - Auto-discovers already-cached `.gguf` weights (app data dir, `~/Library/Caches/llama.cpp`, `~/.cache/huggingface/hub/`).
   - One-click launch or switch between `Qwen3.5-9B (Q6_K)`, `Gemma4-12B-QAT (Q4_K_M)`, and `Gemma4-E4B (Q6_K)` (auto-downloads via `-hf` when missing, cleanly stops the previous process so models never compete for RAM).
   - Auto-enables `--jinja`, Flash Attention (`-fa on`), GPU offload (`-ngl 99`), `16K` / `32K Q8` KV cache, and `--spec-type ngram-simple`.
+- **P1 Multimodal & Quick Entry**:
+  - Pick local images (`+ Img`) or paste screenshots from macOS clipboard (`Paste`) and send OpenAI `image_url` data URIs straight to `llama-server` (`mmproj`) for 2.7s offline OCR
+  - macOS Menu Bar `Tray` integration + global `⌘⇧K` (`mod+shift+k`) floating **Quick Ask** panel (`kind="panel"`, `level="floating"`, `closeOnEscape`) with image paste and one-click Copy
 - **P0 Daily-Driver UX**:
   - Collapsible `Thinking Trace` cards (collapsed by default so reasoning never floods the viewport)
   - Fenced code block cards with language labels and one-click native `Copy` (`Clipboard.writeText`)
@@ -22,7 +25,7 @@ Stoa is designed around two principles: **native lightweight footprint** (AppKit
 | Phase | Focus | Planned Capabilities | Status |
 | --- | --- | --- | --- |
 | **P0** | Daily-driver core UX | Collapsible Thinking cards, fenced code cards with one-click Copy, Regenerate, thread delete, local JSON persistence | Done |
-| **P1** | Multimodal & quick entry | Drag/paste image & screenshot OCR (routing to 4B), macOS menu bar tray + global Quick Ask floating `<Window>` | Planned |
+| **P1** | Multimodal & quick entry | Pick/paste images & screenshot OCR (OpenAI `image_url`), macOS menu bar `Tray` + global `⌘⇧K` Quick Ask floating `<Window>` | Done |
 | **P2** | Hybrid routing & Fit Guard | Optional cloud OpenAI-compatible fallback endpoints alongside local models, live RAM Fit Guard (`Fits / Near Swap`) | Planned |
 | **P3** | Lightweight Harness | Built-in GBNF / `json_schema` structured-output toggle, curated 3–8 MCP tool panel with output compaction | Planned |
 

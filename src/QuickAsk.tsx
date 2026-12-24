@@ -1,0 +1,241 @@
+import { Clipboard, Image, Scroll, signal, Text, View } from "nsh";
+import { Input } from "nsh/base";
+import { Window } from "nsh/desktop";
+import { streamChat } from "./client";
+import { pasteClipboardImage, pickLocalImages } from "./images";
+import type { ImageAttachment, TurnMetrics } from "./types";
+
+export interface QuickAskProps {
+  open: () => boolean;
+  onClose: () => void;
+  baseUrl: () => string;
+  modelName: () => string;
+}
+
+export function QuickAskPanel(props: QuickAskProps) {
+  const prompt = signal<string>("");
+  const attachments = signal<ImageAttachment[]>([]);
+  const answer = signal<string>("");
+  const error = signal<string>("");
+  const running = signal<boolean>(false);
+  const metrics = signal<TurnMetrics | null>(null);
+  const copied = signal<boolean>(false);
+
+  let controller: AbortController | null = null;
+
+  function stop() {
+    controller?.abort();
+    controller = null;
+    running.set(false);
+  }
+
+  async function handlePasteImage() {
+    const img = await pasteClipboardImage();
+    if (img) {
+      attachments.update((list) => [...list, img]);
+      if (!prompt().trim()) {
+        prompt.set("Describe this screenshot and extract key text concisely.");
+      }
+    }
+  }
+
+  async function handlePickImage() {
+    const picked = await pickLocalImages();
+    if (picked.length > 0) {
+      attachments.update((list) => [...list, ...picked]);
+    }
+  }
+
+  async function runQuickAsk() {
+    const text = prompt().trim();
+    const imgs = attachments();
+    if ((!text && imgs.length === 0) || running()) return;
+
+    answer.set("");
+    error.set("");
+    metrics.set(null);
+    copied.set(false);
+    const ac = new AbortController();
+    controller = ac;
+    running.set(true);
+
+    try {
+      const m = await streamChat({
+        baseUrl: props.baseUrl(),
+        systemPrompt: "Answer concisely and directly. No filler.",
+        history: [
+          {
+            id: "qa-user",
+            role: "user",
+            content: text || "Describe this image concisely.",
+            images: imgs.length > 0 ? imgs : undefined,
+          },
+        ],
+        enableThinking: false,
+        cachePrompt: true,
+        maxTokens: 1024,
+        temperature: 0.3,
+        signal: ac.signal,
+        onDelta: ({ content }) => {
+          if (content) answer.update((prev) => prev + content);
+        },
+      });
+      metrics.set(m);
+    } catch (err) {
+      if (!(err instanceof Error && err.name === "AbortError")) {
+        error.set(err instanceof Error ? err.message : String(err));
+      }
+    } finally {
+      if (controller === ac) controller = null;
+      running.set(false);
+    }
+  }
+
+  async function copyAnswer() {
+    if (!answer()) return;
+    try {
+      await Clipboard.writeText(answer());
+      copied.set(true);
+      setTimeout(() => copied.set(false), 1500);
+    } catch {
+      // ignore
+    }
+  }
+
+  return (
+    <Window
+      id="quick-ask"
+      kind="panel"
+      level="floating"
+      title="Stoa Quick Ask"
+      open={props.open()}
+      closeOnEscape={true}
+      defaultSize={{ width: 640, height: 420 }}
+      defaultPosition="center"
+      onOpenChange={(e) => {
+        if (!e.open) {
+          stop();
+          props.onClose();
+        }
+      }}
+    >
+      <View class="flex-1 bg-background p-4 gap-3">
+        <View class="flex-row items-center justify-between">
+          <View class="flex-row items-center gap-2">
+            <Text class="text-sm font-semibold text-foreground">Stoa Quick Ask</Text>
+            <Text class="text-xs text-muted-foreground">{props.modelName()}</Text>
+          </View>
+          <View class="flex-row items-center gap-2">
+            <View
+              role="button"
+              onPress={() => void handlePasteImage()}
+              class="rounded-md border border-border px-2 py-1"
+            >
+              <Text class="text-xs text-foreground">Paste Image</Text>
+            </View>
+            <View
+              role="button"
+              onPress={() => void handlePickImage()}
+              class="rounded-md border border-border px-2 py-1"
+            >
+              <Text class="text-xs text-foreground">+ Image</Text>
+            </View>
+          </View>
+        </View>
+
+        <If when={attachments().length > 0}>
+          <View class="flex-row gap-2 flex-wrap">
+            <Each of={attachments()}>
+              {(img) => (
+                <View class="flex-row items-center gap-1.5 rounded-md border border-border bg-muted/30 p-1">
+                  <Image src={img().dataUrl} class="w-10 h-10 rounded" />
+                  <View
+                    role="button"
+                    onPress={() =>
+                      attachments.update((list) => list.filter((x) => x.id !== img().id))
+                    }
+                    class="px-1"
+                  >
+                    <Text class="text-xs text-muted-foreground">×</Text>
+                  </View>
+                </View>
+              )}
+            </Each>
+          </View>
+        </If>
+
+        <View class="flex-row items-center gap-2">
+          <Input
+            value={prompt()}
+            onChange={(e) => prompt.set(e.value)}
+            onSubmit={() => void runQuickAsk()}
+            autoFocus
+            placeholder="Ask anything or paste a screenshot… (Return to run, Esc to close)"
+            class="flex-1 rounded-lg border border-border bg-background px-3 py-2 text-sm text-foreground"
+          />
+          <If
+            when={running()}
+            else={
+              <View
+                role="button"
+                onPress={() => void runQuickAsk()}
+                class="rounded-lg bg-primary px-3.5 py-2"
+              >
+                <Text class="text-xs font-medium text-primary-foreground">Ask</Text>
+              </View>
+            }
+          >
+            <View
+              role="button"
+              onPress={stop}
+              class="rounded-lg px-3.5 py-2"
+              style={{ backgroundColor: "#c94a4a" }}
+            >
+              <Text class="text-xs font-medium" style={{ color: "#ffffff" }}>
+                Stop
+              </Text>
+            </View>
+          </If>
+        </View>
+
+        <Scroll class="flex-1 rounded-lg border border-border bg-muted/20">
+          <View class="p-3 gap-2">
+            <If when={Boolean(answer())}>
+              <Text class="text-sm text-foreground">{answer()}</Text>
+            </If>
+            <If when={Boolean(error())}>
+              <Text class="text-xs" style={{ color: "#c94a4a" }}>
+                {error()}
+              </Text>
+            </If>
+            <If when={!answer() && !error()}>
+              <Text class="text-xs text-muted-foreground">
+                Tip: Press ⌘⇧K from any app to open Quick Ask. Paste a screenshot for 2.7s offline OCR with Gemma4-E4B.
+              </Text>
+            </If>
+          </View>
+        </Scroll>
+
+        <View class="flex-row items-center justify-between">
+          <Text class="text-xs text-muted-foreground">
+            {metrics()
+              ? `${(metrics()!.predTps ?? 0).toFixed(1)} tok/s · ${(metrics()!.wallMs / 1000).toFixed(2)}s`
+              : "Thinking OFF · KV Cache ON"}
+          </Text>
+          <View class="flex-row items-center gap-3">
+            <If when={Boolean(answer())}>
+              <View role="button" onPress={() => void copyAnswer()}>
+                <Text class="text-xs font-medium" style={{ color: "#4f7da0" }}>
+                  {copied() ? "Copied" : "Copy"}
+                </Text>
+              </View>
+            </If>
+            <View role="button" onPress={props.onClose}>
+              <Text class="text-xs text-muted-foreground">Close (Esc)</Text>
+            </View>
+          </View>
+        </View>
+      </View>
+    </Window>
+  );
+}

@@ -1,5 +1,12 @@
 import { expect, open, test } from "nsh/test";
+import { bytesToBase64, makeDataUrl } from "./src/images";
 import { parseContentBlocks } from "./src/markdown";
+
+test("encodes bytes to base64 data URLs for multimodal requests", () => {
+  const bytes = new Uint8Array([72, 105, 33]); // "Hi!"
+  expect(bytesToBase64(bytes)).toBe("SGkh");
+  expect(makeDataUrl(bytes, "image/png")).toBe("data:image/png;base64,SGkh");
+});
 
 test("parses prose and fenced code blocks including streaming unclosed fences", () => {
   const sample = "Here is the fix:\n```ts\nconst x = 1;\n```\nDone.";
@@ -18,11 +25,14 @@ test("parses prose and fenced code blocks including streaming unclosed fences", 
   expect(streaming[0].type).toBe("code");
 });
 
-test("renders Stoa workbench, model catalog, and runtime toggles", async () => {
+test("renders Stoa workbench, multimodal controls, and runtime toggles", async () => {
   const app = await open("./App.tsx");
   expect(app.texts()).toContain("Stoa");
   expect(app.texts()).toContain("Qwen3.5-9B");
   expect(app.texts()).toContain("Gemma4-12B-QAT");
+  expect(app.texts()).toContain("Quick Ask ⌘⇧K");
+  expect(app.texts()).toContain("+ Img");
+  expect(app.texts()).toContain("Paste");
   expect(app.texts()).toContain("Thinking: OFF");
   expect(app.texts()).toContain("KV Cache: ON");
   expect(app.texts()).toContain("16K");

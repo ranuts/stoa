@@ -69,15 +69,34 @@ interface LlamaTimings {
   draft_n_accepted?: number;
 }
 
+type OpenAIContentPart =
+  | { type: "text"; text: string }
+  | { type: "image_url"; image_url: { url: string } };
+
+function toOpenAIMessage(m: ChatMessage): {
+  role: string;
+  content: string | OpenAIContentPart[];
+} {
+  if (m.role === "user" && m.images && m.images.length > 0) {
+    const parts: OpenAIContentPart[] = [];
+    if (m.content) {
+      parts.push({ type: "text", text: m.content });
+    }
+    for (const img of m.images) {
+      parts.push({ type: "image_url", image_url: { url: img.dataUrl } });
+    }
+    return { role: m.role, content: parts };
+  }
+  return { role: m.role, content: m.content };
+}
+
 export async function streamChat(params: StreamChatParams): Promise<TurnMetrics> {
   const url = normalizeBaseUrl(params.baseUrl);
   const t0 = Date.now();
 
   const messages = [
     { role: "system", content: params.systemPrompt },
-    ...params.history
-      .filter((m) => !m.error)
-      .map((m) => ({ role: m.role, content: m.content })),
+    ...params.history.filter((m) => !m.error).map(toOpenAIMessage),
   ];
 
   const response = await fetch(`${url}/v1/chat/completions`, {

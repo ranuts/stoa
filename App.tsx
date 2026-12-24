@@ -1,6 +1,6 @@
-import { cleanup, Clipboard, computed, effect, mount, Scroll, signal, Text, View } from "nsh";
+import { cleanup, Clipboard, computed, effect, Image, mount, Scroll, signal, Text, View } from "nsh";
 import { Input } from "nsh/base";
-import { Window } from "nsh/desktop";
+import { GlobalShortcut, Tray, Window } from "nsh/desktop";
 import { checkServerHealth, streamChat } from "./src/client";
 import {
   scanCachedModels,
@@ -8,11 +8,13 @@ import {
   stopManagedEngine,
   type LocalModelPaths,
 } from "./src/engine";
+import { pasteClipboardImage, pickLocalImages } from "./src/images";
 import { parseContentBlocks } from "./src/markdown";
 import { MODELS, type ModelSpec } from "./src/models";
 import { DEFAULT_BASE_URL, PRESETS, QUICK_PROMPTS } from "./src/presets";
+import { QuickAskPanel } from "./src/QuickAsk";
 import { loadPersistedState, savePersistedState } from "./src/storage";
-import type { ChatMessage, ServerStatus, Session, TurnMetrics } from "./src/types";
+import type { ChatMessage, ImageAttachment, ServerStatus, Session, TurnMetrics } from "./src/types";
 
 let seq = 1;
 const nextId = (prefix: string) => `${prefix}-${Date.now().toString(36)}-${seq++}`;
@@ -60,6 +62,8 @@ function App() {
   const engineLog = signal<string>("Select a model to launch locally.");
 
   const draft = signal<string>("");
+  const pendingImages = signal<ImageAttachment[]>([]);
+  const quickAskOpen = signal<boolean>(false);
   const streaming = signal<boolean>(false);
   const expandedReasoning = signal<Record<string, boolean>>({});
   const copiedKey = signal<string | null>(null);
@@ -79,7 +83,49 @@ function App() {
     abortController?.abort();
     if (saveTimer) clearTimeout(saveTimer);
     if (copyTimer) clearTimeout(copyTimer);
+    try {
+      GlobalShortcut.unregisterAll();
+      Tray.set(null);
+    } catch {
+      // ignore in headless/non-desktop environments
+    }
     stopManagedEngine();
+  });
+
+  // Register global Quick Ask shortcut (⌘⇧K on macOS) and macOS menu bar tray
+  void GlobalShortcut.register("mod+shift+k", () => {
+    quickAskOpen.update((v) => !v);
+  }).catch(() => false);
+
+  effect(() => {
+    const status = serverStatus();
+    const label = status.state === "online" ? `Stoa · ${status.modelName}` : "Stoa";
+    try {
+      Tray.set({
+        title: [{ text: "Stoa" }],
+        tooltip: label,
+        onClick: () => quickAskOpen.update((v) => !v),
+        menu: [
+          {
+            label: "Quick Ask (⌘⇧K)",
+            onSelect: () => quickAskOpen.set(true),
+          },
+          {
+            label: "Show Main Window",
+            onSelect: () => {
+              Window.get("main")?.focus();
+            },
+          },
+          {
+            label: "Stop Local Engine",
+            disabled: !runningModelId(),
+            onSelect: () => stopLocalServer(),
+          },
+        ],
+      });
+    } catch {
+      // Tray unavailable in headless test runner
+    }
   });
 
   const activeSession = computed(
@@ -318,24 +364,47 @@ function App() {
     }
   }
 
+  async function attachPickedImages() {
+    const picked = await pickLocalImages();
+    if (picked.length > 0) {
+      pendingImages.update((list) => [...list, ...picked]);
+    }
+  }
+
+  async function attachClipboardImage() {
+    const img = await pasteClipboardImage();
+    if (img) {
+      pendingImages.update((list) => [...list, img]);
+    }
+  }
+
   async function sendPrompt(overrideText?: string) {
     const text = (overrideText ?? draft()).trim();
-    if (!text || streaming()) return;
+    const imgs = overrideText ? [] : pendingImages();
+    if ((!text && imgs.length === 0) || streaming()) return;
 
     const sessionId = activeSession().id;
     const isFirstTurn = activeMessages().length === 0;
-    const userMsg: ChatMessage = { id: nextId("u"), role: "user", content: text };
+    const userMsg: ChatMessage = {
+      id: nextId("u"),
+      role: "user",
+      content: text || "Describe this image concisely.",
+      images: imgs.length > 0 ? imgs : undefined,
+    };
     const assistantId = nextId("a");
     const assistantMsg: ChatMessage = { id: assistantId, role: "assistant", content: "", reasoning: "" };
 
-    if (!overrideText) draft.set("");
+    if (!overrideText) {
+      draft.set("");
+      pendingImages.set([]);
+    }
 
     sessions.update((list) =>
       list.map((s) =>
         s.id === sessionId
           ? {
               ...s,
-              title: isFirstTurn ? text.slice(0, 26) : s.title,
+              title: isFirstTurn ? (text || "Image OCR").slice(0, 26) : s.title,
               messages: [...s.messages, userMsg, assistantMsg],
             }
           : s,
@@ -594,20 +663,31 @@ function App() {
       {/* Main Chat Pane */}
       <View class="flex-1 bg-background">
         {/* Top Telemetry Bar */}
-        <View class="flex-row items-center justify-between border-b border-border px-4 py-2.5">
-          <View class="flex-row items-center gap-2">
-            <Text class="text-sm font-semibold text-foreground">{activeSession().title}</Text>
-            <Text class="text-xs text-muted-foreground">
-              max {maxTokens()} · temp {temperature().toFixed(1)} · {longContext32k() ? "32K" : "16K"}
+        <View class="flex-row items-center justify-between border-b border-border px-4 py-2.5 gap-2">
+          <View class="flex-row items-center gap-2 flex-1 min-w-0">
+            <Text class="text-sm font-semibold text-foreground" style={{ numberOfLines: 1 }}>
+              {activeSession().title}
+            </Text>
+            <Text class="text-xs text-muted-foreground" style={{ numberOfLines: 1 }}>
+              max {maxTokens()} · {longContext32k() ? "32K" : "16K"}
             </Text>
           </View>
-          <If when={lastMetrics()}>
-            {(m) => (
-              <Text class="text-xs font-medium" style={{ color: "#2f855a" }}>
-                {formatMetrics(m())}
-              </Text>
-            )}
-          </If>
+          <View class="flex-row items-center gap-3">
+            <If when={lastMetrics()}>
+              {(m) => (
+                <Text class="text-xs font-medium" style={{ color: "#2f855a" }}>
+                  {formatMetrics(m())}
+                </Text>
+              )}
+            </If>
+            <View
+              role="button"
+              onPress={() => quickAskOpen.update((v) => !v)}
+              class="rounded-md border border-border px-2 py-1"
+            >
+              <Text class="text-xs text-foreground">Quick Ask ⌘⇧K</Text>
+            </View>
+          </View>
         </View>
 
         {/* Messages Area */}
@@ -738,9 +818,16 @@ function App() {
                         }
                       >
                         <View
-                          class="rounded-xl px-3.5 py-2.5 max-w-[700px]"
+                          class="rounded-xl px-3.5 py-2.5 max-w-[700px] gap-2"
                           style={{ backgroundColor: "#4f7da0" }}
                         >
+                          <If when={Boolean(msg().images && msg().images!.length > 0)}>
+                            <View class="flex-row gap-2 flex-wrap">
+                              <Each of={msg().images ?? []}>
+                                {(img) => <Image src={img().dataUrl} class="w-24 h-24 rounded-md" />}
+                              </Each>
+                            </View>
+                          </If>
                           <Text class="text-sm" style={{ color: "#ffffff" }}>
                             {msg().content}
                           </Text>
@@ -785,14 +872,53 @@ function App() {
 
         {/* Bottom Composer */}
         <View class="border-t border-border p-3 gap-2">
+          <If when={pendingImages().length > 0}>
+            <View class="flex-row gap-2 flex-wrap">
+              <Each of={pendingImages()}>
+                {(img) => (
+                  <View class="flex-row items-center gap-1.5 rounded-md border border-border bg-muted/30 p-1">
+                    <Image src={img().dataUrl} class="w-10 h-10 rounded" />
+                    <Text class="text-[11px] text-muted-foreground" style={{ numberOfLines: 1 }}>
+                      {img().name}
+                    </Text>
+                    <View
+                      role="button"
+                      onPress={() =>
+                        pendingImages.update((list) => list.filter((x) => x.id !== img().id))
+                      }
+                      class="px-1"
+                    >
+                      <Text class="text-xs text-muted-foreground">×</Text>
+                    </View>
+                  </View>
+                )}
+              </Each>
+            </View>
+          </If>
           <View class="flex-row items-end gap-2">
+            <View class="flex-row gap-1">
+              <View
+                role="button"
+                onPress={() => void attachPickedImages()}
+                class="rounded-lg border border-border px-2.5 py-2.5 active:bg-muted/50"
+              >
+                <Text class="text-xs font-medium text-foreground">+ Img</Text>
+              </View>
+              <View
+                role="button"
+                onPress={() => void attachClipboardImage()}
+                class="rounded-lg border border-border px-2.5 py-2.5 active:bg-muted/50"
+              >
+                <Text class="text-xs font-medium text-foreground">Paste</Text>
+              </View>
+            </View>
             <Input
               value={draft()}
               onChange={(e) => draft.set(e.value)}
               onSubmit={() => void sendPrompt()}
               multiline
               submitBehavior="submit"
-              placeholder="Ask your local model… (Return to send, Shift+Return for newline)"
+              placeholder="Ask your local model or attach an image… (Return to send, Shift+Return for newline)"
               class="flex-1 min-h-[44px] max-h-[140px] rounded-lg border border-border bg-background px-3 py-2 text-sm text-foreground"
             />
             <If
@@ -821,6 +947,12 @@ function App() {
           </View>
         </View>
       </View>
+      <QuickAskPanel
+        open={quickAskOpen}
+        onClose={() => quickAskOpen.set(false)}
+        baseUrl={baseUrl}
+        modelName={() => serverStatus().modelName}
+      />
     </View>
   );
 }

@@ -1,5 +1,12 @@
 export type Role = "user" | "assistant";
 
+export interface ImageAttachment {
+  id: string;
+  name: string;
+  mimeType: string;
+  dataUrl: string;
+}
+
 export interface TurnMetrics {
   wallMs: number;
   promptMs?: number;
@@ -15,6 +22,7 @@ export interface ChatMessage {
   id: string;
   role: Role;
   content: string;
+  images?: ImageAttachment[];
   reasoning?: string;
   metrics?: TurnMetrics;
   error?: string;
