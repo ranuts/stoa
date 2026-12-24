@@ -121,10 +121,15 @@ export function Sidebar(props: SidebarProps) {
       <View class="px-3 pb-2.5">
         <View
           role="button"
-          class="w-full h-[32px] px-3 rounded-[10px] bg-background/70 hover:bg-background hover:border-foreground/20 active:scale-[0.98] border border-border flex-row items-center justify-between transition-all duration-150"
+          class="w-full h-[32px] px-2.5 rounded-[10px] bg-background/70 hover:bg-background hover:border-foreground/20 active:scale-[0.98] border border-border flex-row items-center justify-between gap-2 transition-all duration-150"
           onPress={props.onOpenSearch}
         >
-          <Text class="text-[12.5px] text-muted-foreground">{props.t().searchThreads}</Text>
+          <View class="flex-row items-center gap-2 flex-1 min-w-0">
+            <Icon name="search" size={13} tone="muted" />
+            <Text class="text-[12.5px] text-muted-foreground" style={{ numberOfLines: 1 }}>
+              {props.t().searchThreads}
+            </Text>
+          </View>
           <Text class="text-[11px] text-muted-foreground">⌘K</Text>
         </View>
       </View>

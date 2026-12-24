@@ -14,6 +14,7 @@ import penLine from "../../assets/icons/pen-line.svg";
 import plug from "../../assets/icons/plug.svg";
 import plus from "../../assets/icons/plus.svg";
 import rotateCcw from "../../assets/icons/rotate-ccw.svg";
+import search from "../../assets/icons/search.svg";
 import settings from "../../assets/icons/settings.svg";
 import sliders from "../../assets/icons/sliders.svg";
 import sparkles from "../../assets/icons/sparkles.svg";
@@ -39,6 +40,7 @@ const ICON_MAP = {
   copy,
   "volume-2": volume2,
   "rotate-ccw": rotateCcw,
+  search,
   "git-branch": gitBranch,
   "pen-line": penLine,
   terminal,

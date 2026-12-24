@@ -53,11 +53,18 @@ export function CommandPalette(props: CommandPaletteProps) {
   const zh = () => props.locale() === "zh";
   const hits = () => findHits(props.sessions(), query());
 
-  const quickActions: Array<{ id: string; icon: IconName; label: string; run: () => void }> = [
+  const quickActions: Array<{
+    id: string;
+    icon: IconName;
+    label: string;
+    shortcut: string;
+    run: () => void;
+  }> = [
     {
       id: "new",
       icon: "plus",
       label: zh() ? "新建对话" : "New Thread",
+      shortcut: "⌘N",
       run: () => {
         props.onNewThread();
         props.onClose();
@@ -67,6 +74,7 @@ export function CommandPalette(props: CommandPaletteProps) {
       id: "models",
       icon: "cpu",
       label: zh() ? "切换本地 / 云端模型" : "Switch Local / Cloud Model",
+      shortcut: "⌘M",
       run: () => {
         props.onClose();
         props.onOpenModels();
@@ -76,6 +84,7 @@ export function CommandPalette(props: CommandPaletteProps) {
       id: "web",
       icon: "plug",
       label: zh() ? "切换实时联网搜索" : "Toggle Live Web Search",
+      shortcut: "⌘⇧W",
       run: () => {
         props.onToggleWeb();
         props.onClose();
@@ -85,6 +94,7 @@ export function CommandPalette(props: CommandPaletteProps) {
       id: "settings",
       icon: "settings",
       label: zh() ? "打开偏好设置" : "Open Settings",
+      shortcut: "⌘,",
       run: () => {
         props.onClose();
         props.onOpenSettings();
@@ -94,7 +104,7 @@ export function CommandPalette(props: CommandPaletteProps) {
 
   return (
     <View
-      class="absolute inset-0 items-center pt-[92px] px-6"
+      class="absolute inset-0 items-center justify-center p-6"
       onKeyDown={(e) => {
         if (e.key === "Escape") {
           if (query().trim()) query.set("");
@@ -108,13 +118,17 @@ export function CommandPalette(props: CommandPaletteProps) {
         style={{ backgroundColor: "rgba(0, 0, 0, 0.28)" }}
         onPress={props.onClose}
       />
-      <View class="w-[540px] max-w-full max-h-[460px] rounded-[16px] bg-background border border-border shadow-2xl overflow-hidden flex-col">
-        {/* Top Search Input */}
-        <View class="px-4 py-3 border-b border-border flex-row items-center gap-2.5">
-          <Icon name="book-open" size={15} tone="muted" />
+      <View class="w-[560px] max-w-full h-[420px] max-h-full rounded-[16px] bg-background border border-border shadow-2xl overflow-hidden flex-col">
+        {/* Top Spotlight-style Search Input */}
+        <View class="px-4 py-3.5 border-b border-border flex-row items-center gap-2.5">
+          <Icon name="search" size={16} tone="muted" />
           <Input
             class="flex-1 text-[14px] text-foreground bg-transparent border-0"
-            placeholder={zh() ? "搜索历史会话、消息正文或快捷操作…" : "Search threads, message text, or actions…"}
+            placeholder={
+              zh()
+                ? "搜索历史会话、消息正文或快捷操作…"
+                : "Search threads, message text, or actions…"
+            }
             value={query()}
             onChange={(e) => query.set(e.value)}
             onSubmit={() => {
@@ -125,21 +139,22 @@ export function CommandPalette(props: CommandPaletteProps) {
               }
             }}
           />
-          <If when={Boolean(query())}>
-            <View
-              role="button"
-              class="px-2 py-0.5 rounded-[6px] bg-muted"
-              onPress={() => query.set("")}
-            >
-              <Text class="text-[11px] text-muted-foreground">Esc</Text>
-            </View>
-          </If>
+          <View
+            role="button"
+            class="px-2 py-0.5 rounded-[6px] bg-muted hover:bg-muted/80"
+            onPress={() => {
+              if (query().trim()) query.set("");
+              else props.onClose();
+            }}
+          >
+            <Text class="text-[11px] text-muted-foreground">Esc</Text>
+          </View>
         </View>
 
-        <Scroll class="flex-1 p-2">
+        <Scroll class="flex-1 p-2.5">
           {/* Quick Actions (when query is empty) */}
           <If when={!query().trim()}>
-            <View class="mb-2">
+            <View class="mb-3">
               <Text class="px-2.5 py-1 text-[11px] font-medium text-muted-foreground">
                 {zh() ? "快捷操作" : "Quick Actions"}
               </Text>
@@ -147,11 +162,14 @@ export function CommandPalette(props: CommandPaletteProps) {
                 {(act) => (
                   <View
                     role="button"
-                    class="px-3 py-2 rounded-[10px] hover:bg-muted/70 active:bg-muted flex-row items-center gap-2.5 transition-colors"
+                    class="px-3 py-2 rounded-[10px] hover:bg-muted/80 active:scale-[0.99] flex-row items-center justify-between gap-2.5 transition-all duration-150"
                     onPress={act().run}
                   >
-                    <Icon name={act().icon} size={14} tone="muted" />
-                    <Text class="text-[13px] text-foreground">{act().label}</Text>
+                    <View class="flex-row items-center gap-2.5">
+                      <Icon name={act().icon} size={14} tone="muted" />
+                      <Text class="text-[13px] text-foreground">{act().label}</Text>
+                    </View>
+                    <Text class="text-[11px] text-muted-foreground">{act().shortcut}</Text>
                   </View>
                 )}
               </Each>
@@ -172,7 +190,7 @@ export function CommandPalette(props: CommandPaletteProps) {
             <If
               when={hits().length > 0}
               else={
-                <View class="px-3 py-6 items-center">
+                <View class="px-3 py-8 items-center">
                   <Text class="text-[12.5px] text-muted-foreground">
                     {zh() ? "未找到匹配的会话或消息内容" : "No matching threads or messages"}
                   </Text>
@@ -185,7 +203,7 @@ export function CommandPalette(props: CommandPaletteProps) {
                   return (
                     <View
                       role="button"
-                      class={`px-3 py-2 mb-0.5 rounded-[10px] flex-col gap-0.5 transition-colors ${
+                      class={`px-3 py-2 mb-0.5 rounded-[10px] flex-col gap-0.5 active:scale-[0.99] transition-all duration-150 ${
                         isCurrent() ? "bg-muted" : "hover:bg-muted/70"
                       }`}
                       onPress={() => {
