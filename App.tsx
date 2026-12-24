@@ -12,6 +12,8 @@ import {
   buildHardwareProfile,
   detectHardwareProfile,
   evaluateModelFit,
+  wiredLimitCommand,
+  type ContextMode,
   type HardwareProfile,
 } from "./src/fit";
 import { CURATED_TOOLS, executeLocalTool } from "./src/harness";
@@ -73,7 +75,9 @@ function App() {
   const activePresetId = signal<string>(PRESETS[0].id);
   const enableThinking = signal<boolean>(PRESETS[0].enableThinking);
   const cachePrompt = signal<boolean>(PRESETS[0].cachePrompt);
-  const longContext32k = signal<boolean>(false);
+  const contextMode = signal<ContextMode>("16k");
+  const cpuMoeOffload = signal<boolean>(false);
+  const draftSpecEnabled = signal<boolean>(false);
   const strictJson = signal<boolean>(false);
   const toolsEnabled = signal<boolean>(false);
   const maxTokens = signal<number>(PRESETS[0].maxTokens);
@@ -169,7 +173,9 @@ function App() {
       applyPreset(saved.settings.activePresetId);
       enableThinking.set(saved.settings.enableThinking);
       cachePrompt.set(saved.settings.cachePrompt);
-      longContext32k.set(saved.settings.longContext32k);
+      contextMode.set(saved.settings.contextMode);
+      cpuMoeOffload.set(saved.settings.cpuMoeOffload);
+      draftSpecEnabled.set(saved.settings.draftSpecEnabled);
       strictJson.set(saved.settings.strictJson);
       toolsEnabled.set(saved.settings.toolsEnabled);
     }
@@ -191,7 +197,9 @@ function App() {
         activePresetId: activePresetId(),
         enableThinking: enableThinking(),
         cachePrompt: cachePrompt(),
-        longContext32k: longContext32k(),
+        contextMode: contextMode(),
+        cpuMoeOffload: cpuMoeOffload(),
+        draftSpecEnabled: draftSpecEnabled(),
         strictJson: strictJson(),
         toolsEnabled: toolsEnabled(),
       },
@@ -248,20 +256,39 @@ function App() {
     expandedReasoning.update((map) => ({ ...map, [messageId]: !map[messageId] }));
   }
 
+  function cycleContextMode() {
+    const cur = contextMode();
+    contextMode.set(cur === "16k" ? "32k-q8" : cur === "32k-q8" ? "32k-q8q4" : "16k");
+  }
+
+  function contextLabel(mode: ContextMode): string {
+    if (mode === "32k-q8") return "32K Q8";
+    if (mode === "32k-q8q4") return "32K Q8/Q4";
+    return "16K";
+  }
+
   async function launchModel(model: ModelSpec) {
     if (engineBusy()) return;
     if (streaming()) stopStream();
 
     engineBusy.set(true);
     applyPreset(model.defaultPresetId);
-    engineLog.set(`Starting ${model.name}…`);
+    const fit = evaluateModelFit(model.rssGb, contextMode(), hardware().usableBudgetGb);
+    const autoMoeOffload = Boolean(model.isMoe && (cpuMoeOffload() || fit.status === "swap"));
+    engineLog.set(
+      autoMoeOffload
+        ? `Starting ${model.name} with --cpu-moe…`
+        : `Starting ${model.name}…`,
+    );
 
     try {
       await startManagedEngine({
         model,
         port: parsePort(baseUrl()),
-        longContext32k: longContext32k(),
+        contextMode: contextMode(),
         ngramSpec: true,
+        draftSpec: draftSpecEnabled(),
+        cpuMoeOffload: autoMoeOffload,
         onLog: (line) => engineLog.set(line),
         onExit: (code) => {
           if (runningModelId() === model.id) {
@@ -639,7 +666,12 @@ function App() {
                     const isRunning = () => runningModelId() === model().id;
                     const isCached = () => Boolean(cachedModels()[model().id]);
                     const fit = () =>
-                      evaluateModelFit(model().rssGb, longContext32k(), hardware().usableBudgetGb);
+                      evaluateModelFit(
+                        model().rssGb,
+                        contextMode(),
+                        hardware().usableBudgetGb,
+                        draftSpecEnabled() && model().draftHfRepo ? 0.7 : 0,
+                      );
                     return (
                       <View
                         role="button"
@@ -700,6 +732,17 @@ function App() {
               <Text class="text-[10px] text-muted-foreground" style={{ numberOfLines: 2 }}>
                 {engineLog()}
               </Text>
+              <View
+                role="button"
+                onPress={() => void copyText("wired-limit", wiredLimitCommand(hardware()))}
+                class="rounded border border-border bg-background px-2 py-1"
+              >
+                <Text class="text-[10px] text-muted-foreground" style={{ numberOfLines: 1 }}>
+                  {copiedKey() === "wired-limit"
+                    ? "Copied macOS GPU unlock command!"
+                    : `macOS +2 GB GPU: ${wiredLimitCommand(hardware())}`}
+                </Text>
+              </View>
             </View>
 
             {/* Presets */}
@@ -828,18 +871,47 @@ function App() {
               </Text>
             </View>
           </View>
-          <View class="flex-row gap-1.5 items-center">
+          <View class="flex-row gap-1.5">
             <View
               role="button"
-              onPress={() => longContext32k.update((v) => !v)}
-              class="rounded-md border px-2 py-1"
+              onPress={() => draftSpecEnabled.update((v) => !v)}
+              class="flex-1 items-center rounded-md border px-2 py-1"
               style={{
-                borderColor: longContext32k() ? "#4f7da0" : "rgba(128,128,128,0.3)",
-                backgroundColor: longContext32k() ? "rgba(79,125,160,0.16)" : "transparent",
+                borderColor: draftSpecEnabled() ? "#4f7da0" : "rgba(128,128,128,0.3)",
+                backgroundColor: draftSpecEnabled() ? "rgba(79,125,160,0.16)" : "transparent",
               }}
             >
               <Text class="text-[11px] font-medium text-foreground">
-                {longContext32k() ? "32K Q8" : "16K"}
+                {draftSpecEnabled() ? "Draft: ON" : "Draft: OFF"}
+              </Text>
+            </View>
+            <View
+              role="button"
+              onPress={() => cpuMoeOffload.update((v) => !v)}
+              class="flex-1 items-center rounded-md border px-2 py-1"
+              style={{
+                borderColor: cpuMoeOffload() ? "#4f7da0" : "rgba(128,128,128,0.3)",
+                backgroundColor: cpuMoeOffload() ? "rgba(79,125,160,0.16)" : "transparent",
+              }}
+            >
+              <Text class="text-[11px] font-medium text-foreground">
+                {cpuMoeOffload() ? "CPU MoE: ON" : "CPU MoE: Auto"}
+              </Text>
+            </View>
+          </View>
+          <View class="flex-row gap-1.5 items-center">
+            <View
+              role="button"
+              onPress={cycleContextMode}
+              class="rounded-md border px-2 py-1"
+              style={{
+                borderColor: contextMode() !== "16k" ? "#4f7da0" : "rgba(128,128,128,0.3)",
+                backgroundColor:
+                  contextMode() !== "16k" ? "rgba(79,125,160,0.16)" : "transparent",
+              }}
+            >
+              <Text class="text-[11px] font-medium text-foreground">
+                {contextLabel(contextMode())}
               </Text>
             </View>
             <Input
@@ -862,7 +934,7 @@ function App() {
               {activeSession().title}
             </Text>
             <Text class="text-xs text-muted-foreground" style={{ numberOfLines: 1 }}>
-              max {maxTokens()} · {longContext32k() ? "32K" : "16K"}
+              max {maxTokens()} · {contextLabel(contextMode())}
             </Text>
           </View>
           <View class="flex-row items-center gap-3">

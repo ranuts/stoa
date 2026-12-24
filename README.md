@@ -10,7 +10,8 @@ Stoa is designed around two principles: **native lightweight footprint** (AppKit
 - **Built-in `llama-server` Process Manager**:
   - Auto-discovers already-cached `.gguf` weights (app data dir, `~/Library/Caches/llama.cpp`, `~/.cache/huggingface/hub/`).
   - One-click launch or switch between `Qwen3.5-9B (Q6_K)`, `Gemma4-12B-QAT (Q4_K_M)`, and `Gemma4-E4B (Q6_K)` (auto-downloads via `-hf` when missing, cleanly stops the previous process so models never compete for RAM).
-  - Auto-enables `--jinja`, Flash Attention (`-fa on`), GPU offload (`-ngl 99`), `16K` / `32K Q8` KV cache, and `--spec-type ngram-simple`.
+  - Auto-enables `--jinja`, Flash Attention (`-fa on`), GPU offload (`-ngl 99`), `16K` / `32K Q8` / asymmetric `32K Q8/Q4` KV cache (`-ctk q8_0 -ctv q4_0`), `--spec-type ngram-simple`, optional Draft speculative decoding (`--spec-draft-hf`), and automatic `--cpu-moe` expert offload for 32 GB+ Sparse MoE models (`Gemma4-26B-A4B`, `Qwen3.5-35B-A3B`).
+  - One-click copyable macOS GPU wired-memory unlock command (`sudo sysctl iogpu.wired_limit_mb=...`) calculated safely with 3 GB OS headroom.
 - **P3 Lightweight Harness (GBNF + Curated Tools)**:
   - One-click `JSON: ON` toggle injects `response_format: { type: "json_object" }` (GBNF grammar masking on `llama-server`) for 0% JSON syntax errors
   - Curated 4-tool local harness (`get_system_info`, safe `calculate`, read-only `list_directory`, auto-compacted `read_text_file`) with 4-hop tool-calling loop and `<= 2,400`-char output compaction so 16K contexts never flood

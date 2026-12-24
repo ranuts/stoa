@@ -2,6 +2,7 @@ import * as fs from "fs/promises";
 import os from "os";
 import process, { type ChildProcess, spawn } from "process";
 import { checkServerHealth } from "./client";
+import type { ContextMode } from "./fit";
 import type { ModelSpec } from "./models";
 
 export interface LocalModelPaths {
@@ -12,8 +13,10 @@ export interface LocalModelPaths {
 export interface EngineLaunchOptions {
   model: ModelSpec;
   port: number;
-  longContext32k: boolean;
+  contextMode: ContextMode;
   ngramSpec: boolean;
+  draftSpec: boolean;
+  cpuMoeOffload: boolean;
   onLog: (line: string) => void;
   onExit: (code: number | null) => void;
 }
@@ -109,6 +112,73 @@ async function resolveLlamaServerBinary(): Promise<string> {
   return "llama-server";
 }
 
+export function buildEngineArgs(
+  opts: Pick<EngineLaunchOptions, "model" | "port" | "contextMode" | "ngramSpec" | "draftSpec" | "cpuMoeOffload">,
+  local: LocalModelPaths | null,
+): string[] {
+  const args: string[] = [];
+
+  if (local) {
+    args.push("-m", local.modelPath);
+    if (local.mmprojPath) {
+      args.push("--mmproj", local.mmprojPath);
+    }
+  } else {
+    args.push("-hf", `${opts.model.hfRepo}:${opts.model.quant}`);
+  }
+
+  args.push(
+    "--host",
+    "127.0.0.1",
+    "--port",
+    String(opts.port),
+    "--jinja",
+    "-fa",
+    "on",
+    "-ngl",
+    "99",
+  );
+
+  if (opts.contextMode === "32k-q8") {
+    args.push("-c", "32768", "-ctk", "q8_0", "-ctv", "q8_0");
+  } else if (opts.contextMode === "32k-q8q4") {
+    args.push("-c", "32768", "-ctk", "q8_0", "-ctv", "q4_0");
+  } else {
+    args.push("-c", "16384");
+  }
+
+  if (opts.model.isMoe && opts.cpuMoeOffload) {
+    args.push("--cpu-moe");
+  }
+
+  const useDraft = opts.draftSpec && Boolean(opts.model.draftHfRepo);
+  if (useDraft && opts.ngramSpec) {
+    args.push(
+      "--spec-type",
+      "draft-simple,ngram-simple",
+      "--spec-draft-hf",
+      opts.model.draftHfRepo!,
+      "--spec-ngram-simple-size-n",
+      "6",
+      "--spec-ngram-simple-size-m",
+      "32",
+    );
+  } else if (useDraft) {
+    args.push("--spec-type", "draft-simple", "--spec-draft-hf", opts.model.draftHfRepo!);
+  } else if (opts.ngramSpec) {
+    args.push(
+      "--spec-type",
+      "ngram-simple",
+      "--spec-ngram-simple-size-n",
+      "6",
+      "--spec-ngram-simple-size-m",
+      "32",
+    );
+  }
+
+  return args;
+}
+
 export function stopManagedEngine(): void {
   if (activeChild) {
     try {
@@ -129,47 +199,13 @@ export async function startManagedEngine(opts: EngineLaunchOptions): Promise<voi
   stopManagedEngine();
 
   const local = await findLocalModel(opts.model);
-  const args: string[] = [];
-
   if (local) {
     opts.onLog(`Using cached ${opts.model.name} (${opts.model.quant})`);
-    args.push("-m", local.modelPath);
-    if (local.mmprojPath) {
-      args.push("--mmproj", local.mmprojPath);
-    }
   } else {
     opts.onLog(`Downloading ${opts.model.hfRepo}:${opts.model.quant}…`);
-    args.push("-hf", `${opts.model.hfRepo}:${opts.model.quant}`);
   }
 
-  args.push(
-    "--host",
-    "127.0.0.1",
-    "--port",
-    String(opts.port),
-    "--jinja",
-    "-fa",
-    "on",
-    "-ngl",
-    "99",
-  );
-
-  if (opts.longContext32k) {
-    args.push("-c", "32768", "-ctk", "q8_0", "-ctv", "q8_0");
-  } else {
-    args.push("-c", "16384");
-  }
-
-  if (opts.ngramSpec) {
-    args.push(
-      "--spec-type",
-      "ngram-simple",
-      "--spec-ngram-simple-size-n",
-      "6",
-      "--spec-ngram-simple-size-m",
-      "32",
-    );
-  }
+  const args = buildEngineArgs(opts, local);
 
   // Prefer bundled asset binary when packaged, fall back to installed binary.
   let child: ChildProcess;

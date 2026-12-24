@@ -1,5 +1,6 @@
 import * as fs from "fs/promises";
 import process from "process";
+import type { ContextMode } from "./fit";
 import type { CloudConfig, RouteTarget, Session } from "./types";
 
 export interface PersistedSettings {
@@ -9,7 +10,9 @@ export interface PersistedSettings {
   activePresetId: string;
   enableThinking: boolean;
   cachePrompt: boolean;
-  longContext32k: boolean;
+  contextMode: ContextMode;
+  cpuMoeOffload: boolean;
+  draftSpecEnabled: boolean;
   strictJson: boolean;
   toolsEnabled: boolean;
 }
@@ -30,9 +33,12 @@ export async function loadPersistedState(): Promise<PersistedState | null> {
   if (!path) return null;
   try {
     const raw = await fs.readFile(path, "utf8");
-    const parsed = JSON.parse(raw) as Partial<PersistedState>;
+    const parsed = JSON.parse(raw) as Partial<PersistedState> & {
+      settings?: Partial<PersistedSettings> & { longContext32k?: boolean };
+    };
     if (!Array.isArray(parsed.sessions) || parsed.sessions.length === 0) return null;
     if (!parsed.settings) return null;
+    const legacyCtx: ContextMode = parsed.settings.longContext32k ? "32k-q8" : "16k";
     return {
       sessions: parsed.sessions,
       activeSessionId: parsed.activeSessionId ?? parsed.sessions[0].id,
@@ -47,7 +53,9 @@ export async function loadPersistedState(): Promise<PersistedState | null> {
         activePresetId: parsed.settings.activePresetId ?? "fast-9b",
         enableThinking: Boolean(parsed.settings.enableThinking),
         cachePrompt: parsed.settings.cachePrompt ?? true,
-        longContext32k: Boolean(parsed.settings.longContext32k),
+        contextMode: parsed.settings.contextMode ?? legacyCtx,
+        cpuMoeOffload: Boolean(parsed.settings.cpuMoeOffload),
+        draftSpecEnabled: Boolean(parsed.settings.draftSpecEnabled),
         strictJson: Boolean(parsed.settings.strictJson),
         toolsEnabled: Boolean(parsed.settings.toolsEnabled),
       },

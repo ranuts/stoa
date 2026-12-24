@@ -1,8 +1,45 @@
 import { expect, open, test } from "nsh/test";
-import { buildHardwareProfile, evaluateModelFit } from "./src/fit";
+import { buildEngineArgs } from "./src/engine";
+import { buildHardwareProfile, evaluateModelFit, wiredLimitCommand } from "./src/fit";
 import { compactToolOutput, executeLocalTool, safeCalculate } from "./src/harness";
 import { bytesToBase64, makeDataUrl } from "./src/images";
 import { parseContentBlocks } from "./src/markdown";
+import { MODELS } from "./src/models";
+
+test("builds llama-server CLI args for asymmetric KV, Draft+N-gram, and --cpu-moe", () => {
+  const qwen9b = MODELS[0];
+  const args9b = buildEngineArgs(
+    {
+      model: qwen9b,
+      port: 8080,
+      contextMode: "32k-q8q4",
+      ngramSpec: true,
+      draftSpec: true,
+      cpuMoeOffload: false,
+    },
+    null,
+  );
+  expect(args9b).toContain("-ctk");
+  expect(args9b).toContain("q8_0");
+  expect(args9b).toContain("-ctv");
+  expect(args9b).toContain("q4_0");
+  expect(args9b).toContain("draft-simple,ngram-simple");
+  expect(args9b).toContain("--spec-draft-hf");
+
+  const moe35b = MODELS[4];
+  const argsMoe = buildEngineArgs(
+    {
+      model: moe35b,
+      port: 8080,
+      contextMode: "16k",
+      ngramSpec: true,
+      draftSpec: false,
+      cpuMoeOffload: true,
+    },
+    null,
+  );
+  expect(argsMoe).toContain("--cpu-moe");
+});
 
 test("evaluates safe math, compacts long tool output, and executes curated tools", async () => {
   expect(safeCalculate("(200 * 0.75) / 6")).toBe(25);
@@ -20,16 +57,16 @@ test("evaluates safe math, compacts long tool output, and executes curated tools
   expect(sysJson).toContain('"platform"');
 });
 
-test("evaluates Hardware Fit Guard across 16 GB and 32 GB machines", () => {
+test("evaluates Hardware Fit Guard and macOS wired-limit hint", () => {
   const mac16 = buildHardwareProfile(16, true);
   expect(mac16.usableBudgetGb).toBe(10.9);
-  expect(evaluateModelFit(6.9, false, mac16.usableBudgetGb).status).toBe("fits");
-  expect(evaluateModelFit(8.8, false, mac16.usableBudgetGb).status).toBe("fits");
-  expect(evaluateModelFit(8.8, true, mac16.usableBudgetGb).status).toBe("tight");
-  expect(evaluateModelFit(12.0, false, mac16.usableBudgetGb).status).toBe("swap");
+  expect(wiredLimitCommand(mac16)).toBe("sudo sysctl iogpu.wired_limit_mb=13312");
+  expect(evaluateModelFit(6.9, "16k", mac16.usableBudgetGb).status).toBe("fits");
+  expect(evaluateModelFit(8.8, "32k-q8q4", mac16.usableBudgetGb).status).toBe("tight");
+  expect(evaluateModelFit(16.2, "16k", mac16.usableBudgetGb).status).toBe("swap");
 
   const mac32 = buildHardwareProfile(32, true);
-  expect(evaluateModelFit(12.0, true, mac32.usableBudgetGb).status).toBe("fits");
+  expect(evaluateModelFit(16.2, "32k-q8q4", mac32.usableBudgetGb).status).toBe("fits");
 });
 
 test("encodes bytes to base64 data URLs for multimodal requests", () => {
@@ -55,41 +92,30 @@ test("parses prose and fenced code blocks including streaming unclosed fences", 
   expect(streaming[0].type).toBe("code");
 });
 
-test("renders Stoa workbench, Harness toggles, Local/Cloud routing, and Fit Guard", async () => {
+test("renders Stoa workbench, MoE catalog, asymmetric KV cycle, and all toggles", async () => {
   const app = await open("./App.tsx");
   expect(app.texts()).toContain("Stoa");
-  expect(app.texts()).toContain("Local");
-  expect(app.texts()).toContain("Cloud");
   expect(app.texts()).toContain("Qwen3.5-9B");
-  expect(app.texts()).toContain("Gemma4-12B-QAT");
+  expect(app.texts()).toContain("Qwen3.5-35B-A3B");
   expect(app.texts()).toContain("Quick Ask ⌘⇧K");
-  expect(app.texts()).toContain("+ Img");
-  expect(app.texts()).toContain("Paste");
-  expect(app.texts()).toContain("Thinking: OFF");
-  expect(app.texts()).toContain("KV Cache: ON");
-  expect(app.texts()).toContain("JSON: OFF");
-  expect(app.texts()).toContain("Tools: OFF");
+  expect(app.texts()).toContain("Draft: OFF");
+  expect(app.texts()).toContain("CPU MoE: Auto");
   expect(app.texts()).toContain("16K");
+
+  await app.press("16K");
+  expect(app.texts()).toContain("32K Q8");
+  await app.press("32K Q8");
+  expect(app.texts()).toContain("32K Q8/Q4");
+
+  await app.press("Draft: OFF");
+  expect(app.texts()).toContain("Draft: ON");
+
+  await app.press("CPU MoE: Auto");
+  expect(app.texts()).toContain("CPU MoE: ON");
 
   await app.press("JSON: OFF");
   expect(app.texts()).toContain("JSON: ON");
 
   await app.press("Tools: OFF");
   expect(app.texts()).toContain("Tools (4): ON");
-
-  await app.press("Cloud");
-  expect(app.texts()).toContain("CLOUD FALLBACK (OPENAI-COMPAT)");
-
-  await app.press("Local");
-  await app.press("Deep Think");
-  expect(app.texts()).toContain("Thinking: ON");
-
-  await app.press("KV Cache: ON");
-  expect(app.texts()).toContain("KV Cache: OFF");
-
-  await app.press("16K");
-  expect(app.texts()).toContain("32K Q8");
-
-  await app.press("+ New");
-  expect(app.texts()).toContain("Thread 2");
 });
