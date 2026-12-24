@@ -1,7 +1,14 @@
-import type { ChatMessage, ServerStatus, TurnMetrics } from "./types";
+import type { ChatMessage, RouteTarget, ServerStatus, TurnMetrics } from "./types";
 
-function normalizeBaseUrl(raw: string): string {
-  return raw.trim().replace(/\/+$/, "") || "http://127.0.0.1:8080";
+function normalizeBaseUrl(raw: string, fallback = "http://127.0.0.1:8080"): string {
+  return raw.trim().replace(/\/+$/, "") || fallback;
+}
+
+function buildChatUrl(baseUrl: string): string {
+  const clean = normalizeBaseUrl(baseUrl);
+  if (clean.endsWith("/v1")) return `${clean}/chat/completions`;
+  if (clean.endsWith("/chat/completions")) return clean;
+  return `${clean}/v1/chat/completions`;
 }
 
 export async function checkServerHealth(baseUrl: string): Promise<ServerStatus> {
@@ -48,7 +55,10 @@ export async function checkServerHealth(baseUrl: string): Promise<ServerStatus> 
 }
 
 export interface StreamChatParams {
+  route: RouteTarget;
   baseUrl: string;
+  apiKey?: string;
+  modelId?: string;
   systemPrompt: string;
   history: ChatMessage[];
   enableThinking: boolean;
@@ -91,7 +101,7 @@ function toOpenAIMessage(m: ChatMessage): {
 }
 
 export async function streamChat(params: StreamChatParams): Promise<TurnMetrics> {
-  const url = normalizeBaseUrl(params.baseUrl);
+  const endpoint = buildChatUrl(params.baseUrl);
   const t0 = Date.now();
 
   const messages = [
@@ -99,24 +109,35 @@ export async function streamChat(params: StreamChatParams): Promise<TurnMetrics>
     ...params.history.filter((m) => !m.error).map(toOpenAIMessage),
   ];
 
-  const response = await fetch(`${url}/v1/chat/completions`, {
+  const headers: Record<string, string> = { "Content-Type": "application/json" };
+  if (params.route === "cloud" && params.apiKey?.trim()) {
+    headers.Authorization = `Bearer ${params.apiKey.trim()}`;
+  }
+
+  const payload: Record<string, unknown> = {
+    model: params.route === "cloud" ? params.modelId?.trim() || "gpt-4o-mini" : "local",
+    stream: true,
+    temperature: params.temperature,
+    max_tokens: params.maxTokens,
+    messages,
+  };
+
+  if (params.route === "local") {
+    payload.cache_prompt = params.cachePrompt;
+    payload.chat_template_kwargs = { enable_thinking: params.enableThinking };
+  }
+
+  const response = await fetch(endpoint, {
     method: "POST",
-    headers: { "Content-Type": "application/json" },
+    headers,
     signal: params.signal,
-    body: JSON.stringify({
-      model: "local",
-      stream: true,
-      cache_prompt: params.cachePrompt,
-      temperature: params.temperature,
-      max_tokens: params.maxTokens,
-      chat_template_kwargs: { enable_thinking: params.enableThinking },
-      messages,
-    }),
+    body: JSON.stringify(payload),
   });
 
   if (!response.ok) {
     const body = await response.text().catch(() => "");
-    throw new Error(`llama-server HTTP ${response.status}${body ? `: ${body.slice(0, 120)}` : ""}`);
+    const prefix = params.route === "cloud" ? "Cloud API" : "llama-server";
+    throw new Error(`${prefix} HTTP ${response.status}${body ? `: ${body.slice(0, 120)}` : ""}`);
   }
 
   let timings: LlamaTimings | undefined;

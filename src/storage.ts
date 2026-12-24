@@ -1,9 +1,11 @@
 import * as fs from "fs/promises";
 import process from "process";
-import type { Session } from "./types";
+import type { CloudConfig, RouteTarget, Session } from "./types";
 
 export interface PersistedSettings {
   baseUrl: string;
+  routeTarget: RouteTarget;
+  cloud: CloudConfig;
   activePresetId: string;
   enableThinking: boolean;
   cachePrompt: boolean;
@@ -32,7 +34,19 @@ export async function loadPersistedState(): Promise<PersistedState | null> {
     return {
       sessions: parsed.sessions,
       activeSessionId: parsed.activeSessionId ?? parsed.sessions[0].id,
-      settings: parsed.settings,
+      settings: {
+        baseUrl: parsed.settings.baseUrl ?? "http://127.0.0.1:8080",
+        routeTarget: parsed.settings.routeTarget ?? "local",
+        cloud: parsed.settings.cloud ?? {
+          baseUrl: "https://api.openai.com",
+          apiKey: "",
+          model: "gpt-4o-mini",
+        },
+        activePresetId: parsed.settings.activePresetId ?? "fast-9b",
+        enableThinking: Boolean(parsed.settings.enableThinking),
+        cachePrompt: parsed.settings.cachePrompt ?? true,
+        longContext32k: Boolean(parsed.settings.longContext32k),
+      },
     };
   } catch {
     return null;

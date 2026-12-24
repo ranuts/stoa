@@ -3,12 +3,14 @@ import { Input } from "nsh/base";
 import { Window } from "nsh/desktop";
 import { streamChat } from "./client";
 import { pasteClipboardImage, pickLocalImages } from "./images";
-import type { ImageAttachment, TurnMetrics } from "./types";
+import type { CloudConfig, ImageAttachment, RouteTarget, TurnMetrics } from "./types";
 
 export interface QuickAskProps {
   open: () => boolean;
   onClose: () => void;
+  route: () => RouteTarget;
   baseUrl: () => string;
+  cloud: () => CloudConfig;
   modelName: () => string;
 }
 
@@ -60,8 +62,13 @@ export function QuickAskPanel(props: QuickAskProps) {
     running.set(true);
 
     try {
+      const route = props.route();
+      const cloud = props.cloud();
       const m = await streamChat({
-        baseUrl: props.baseUrl(),
+        route,
+        baseUrl: route === "cloud" ? cloud.baseUrl : props.baseUrl(),
+        apiKey: route === "cloud" ? cloud.apiKey : undefined,
+        modelId: route === "cloud" ? cloud.model : undefined,
         systemPrompt: "Answer concisely and directly. No filler.",
         history: [
           {

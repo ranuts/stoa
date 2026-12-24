@@ -1,6 +1,19 @@
 import { expect, open, test } from "nsh/test";
+import { buildHardwareProfile, evaluateModelFit } from "./src/fit";
 import { bytesToBase64, makeDataUrl } from "./src/images";
 import { parseContentBlocks } from "./src/markdown";
+
+test("evaluates Hardware Fit Guard across 16 GB and 32 GB machines", () => {
+  const mac16 = buildHardwareProfile(16, true);
+  expect(mac16.usableBudgetGb).toBe(10.9);
+  expect(evaluateModelFit(6.9, false, mac16.usableBudgetGb).status).toBe("fits");
+  expect(evaluateModelFit(8.8, false, mac16.usableBudgetGb).status).toBe("fits");
+  expect(evaluateModelFit(8.8, true, mac16.usableBudgetGb).status).toBe("tight");
+  expect(evaluateModelFit(12.0, false, mac16.usableBudgetGb).status).toBe("swap");
+
+  const mac32 = buildHardwareProfile(32, true);
+  expect(evaluateModelFit(12.0, true, mac32.usableBudgetGb).status).toBe("fits");
+});
 
 test("encodes bytes to base64 data URLs for multimodal requests", () => {
   const bytes = new Uint8Array([72, 105, 33]); // "Hi!"
@@ -25,9 +38,11 @@ test("parses prose and fenced code blocks including streaming unclosed fences", 
   expect(streaming[0].type).toBe("code");
 });
 
-test("renders Stoa workbench, multimodal controls, and runtime toggles", async () => {
+test("renders Stoa workbench, Local/Cloud routing, Fit Guard, and runtime toggles", async () => {
   const app = await open("./App.tsx");
   expect(app.texts()).toContain("Stoa");
+  expect(app.texts()).toContain("Local");
+  expect(app.texts()).toContain("Cloud");
   expect(app.texts()).toContain("Qwen3.5-9B");
   expect(app.texts()).toContain("Gemma4-12B-QAT");
   expect(app.texts()).toContain("Quick Ask ⌘⇧K");
@@ -37,6 +52,10 @@ test("renders Stoa workbench, multimodal controls, and runtime toggles", async (
   expect(app.texts()).toContain("KV Cache: ON");
   expect(app.texts()).toContain("16K");
 
+  await app.press("Cloud");
+  expect(app.texts()).toContain("CLOUD FALLBACK (OPENAI-COMPAT)");
+
+  await app.press("Local");
   await app.press("Deep Think");
   expect(app.texts()).toContain("Thinking: ON");
 

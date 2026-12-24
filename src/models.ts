@@ -3,6 +3,7 @@ export interface ModelSpec {
   name: string;
   quant: string;
   sizeLabel: string;
+  rssGb: number;
   hfRepo: string;
   hfFileHint: string;
   defaultPresetId: string;
@@ -15,6 +16,7 @@ export const MODELS: ModelSpec[] = [
     name: "Qwen3.5-9B",
     quant: "Q6_K",
     sizeLabel: "6.9 GB",
+    rssGb: 6.9,
     hfRepo: "HauhauCS/Qwen3.5-9B-Uncensored-HauhauCS-Aggressive",
     hfFileHint: "Qwen3.5-9B-Uncensored-HauhauCS-Aggressive-Q6_K.gguf",
     defaultPresetId: "fast-9b",
@@ -25,6 +27,7 @@ export const MODELS: ModelSpec[] = [
     name: "Gemma4-12B-QAT",
     quant: "Q4_K_M",
     sizeLabel: "8.8 GB",
+    rssGb: 8.8,
     hfRepo: "HauhauCS/Gemma4-12B-QAT-Uncensored-HauhauCS-Balanced",
     hfFileHint: "Gemma4-12B-QAT-Uncensored-HauhauCS-Balanced-Q4_K_M.gguf",
     defaultPresetId: "logic-12b",
@@ -35,6 +38,7 @@ export const MODELS: ModelSpec[] = [
     name: "Gemma4-E4B",
     quant: "Q6_K",
     sizeLabel: "4.4 GB",
+    rssGb: 4.4,
     hfRepo: "llmfan46/gemma-4-E4B-it-ultra-uncensored-heretic-GGUF",
     hfFileHint: "Q6_K.gguf",
     defaultPresetId: "vision-4b",

@@ -8,13 +8,27 @@ import {
   stopManagedEngine,
   type LocalModelPaths,
 } from "./src/engine";
+import {
+  buildHardwareProfile,
+  detectHardwareProfile,
+  evaluateModelFit,
+  type HardwareProfile,
+} from "./src/fit";
 import { pasteClipboardImage, pickLocalImages } from "./src/images";
 import { parseContentBlocks } from "./src/markdown";
 import { MODELS, type ModelSpec } from "./src/models";
 import { DEFAULT_BASE_URL, PRESETS, QUICK_PROMPTS } from "./src/presets";
 import { QuickAskPanel } from "./src/QuickAsk";
 import { loadPersistedState, savePersistedState } from "./src/storage";
-import type { ChatMessage, ImageAttachment, ServerStatus, Session, TurnMetrics } from "./src/types";
+import type {
+  ChatMessage,
+  CloudConfig,
+  ImageAttachment,
+  RouteTarget,
+  ServerStatus,
+  Session,
+  TurnMetrics,
+} from "./src/types";
 
 let seq = 1;
 const nextId = (prefix: string) => `${prefix}-${Date.now().toString(36)}-${seq++}`;
@@ -48,6 +62,13 @@ function App() {
   const activeSessionId = signal<string>(firstSession.id);
 
   const baseUrl = signal<string>(DEFAULT_BASE_URL);
+  const routeTarget = signal<RouteTarget>("local");
+  const cloudConfig = signal<CloudConfig>({
+    baseUrl: "https://api.openai.com",
+    apiKey: "",
+    model: "gpt-4o-mini",
+  });
+  const hardware = signal<HardwareProfile>(buildHardwareProfile(16, false));
   const activePresetId = signal<string>(PRESETS[0].id);
   const enableThinking = signal<boolean>(PRESETS[0].enableThinking);
   const cachePrompt = signal<boolean>(PRESETS[0].cachePrompt);
@@ -140,11 +161,15 @@ function App() {
       sessions.set(saved.sessions);
       activeSessionId.set(saved.activeSessionId);
       baseUrl.set(saved.settings.baseUrl);
+      routeTarget.set(saved.settings.routeTarget);
+      cloudConfig.set(saved.settings.cloud);
       applyPreset(saved.settings.activePresetId);
       enableThinking.set(saved.settings.enableThinking);
       cachePrompt.set(saved.settings.cachePrompt);
       longContext32k.set(saved.settings.longContext32k);
     }
+    const hw = await detectHardwareProfile();
+    hardware.set(hw);
     hydrated.set(true);
   })();
 
@@ -156,6 +181,8 @@ function App() {
       activeSessionId: activeSessionId(),
       settings: {
         baseUrl: baseUrl(),
+        routeTarget: routeTarget(),
+        cloud: cloudConfig(),
         activePresetId: activePresetId(),
         enableThinking: enableThinking(),
         cachePrompt: cachePrompt(),
@@ -307,8 +334,13 @@ function App() {
     streaming.set(true);
 
     try {
+      const route = routeTarget();
+      const cloud = cloudConfig();
       const metrics = await streamChat({
-        baseUrl: baseUrl(),
+        route,
+        baseUrl: route === "cloud" ? cloud.baseUrl : baseUrl(),
+        apiKey: route === "cloud" ? cloud.apiKey : undefined,
+        modelId: route === "cloud" ? cloud.model : undefined,
         systemPrompt: systemPrompt(),
         history: historyForRequest,
         enableThinking: enableThinking(),
@@ -485,18 +517,84 @@ function App() {
               </View>
             </View>
 
-            {/* Managed Local Models */}
+            {/* Route Switcher: Local vs Cloud */}
+            <View class="flex-row gap-1.5">
+              <View
+                role="button"
+                onPress={() => routeTarget.set("local")}
+                class="flex-1 items-center rounded-md border px-2 py-1.5"
+                style={{
+                  borderColor: routeTarget() === "local" ? "#2f855a" : "rgba(128,128,128,0.25)",
+                  backgroundColor:
+                    routeTarget() === "local" ? "rgba(47,133,90,0.14)" : "transparent",
+                }}
+              >
+                <Text class="text-xs font-semibold text-foreground">Local</Text>
+              </View>
+              <View
+                role="button"
+                onPress={() => routeTarget.set("cloud")}
+                class="flex-1 items-center rounded-md border px-2 py-1.5"
+                style={{
+                  borderColor: routeTarget() === "cloud" ? "#4f7da0" : "rgba(128,128,128,0.25)",
+                  backgroundColor:
+                    routeTarget() === "cloud" ? "rgba(79,125,160,0.16)" : "transparent",
+                }}
+              >
+                <Text class="text-xs font-semibold text-foreground">Cloud</Text>
+              </View>
+            </View>
+
+            {/* Cloud API Fallback Config (shown when Cloud route active) */}
+            <If when={routeTarget() === "cloud"}>
+              <View class="rounded-md border border-border bg-background p-2.5 gap-1.5">
+                <Text class="text-[11px] font-semibold text-muted-foreground">
+                  CLOUD FALLBACK (OPENAI-COMPAT)
+                </Text>
+                <Input
+                  value={cloudConfig().baseUrl}
+                  onChange={(e) => cloudConfig.update((c) => ({ ...c, baseUrl: e.value }))}
+                  placeholder="https://api.openai.com"
+                  class="rounded border border-border bg-background px-2 py-1 text-xs text-foreground"
+                />
+                <Input
+                  value={cloudConfig().model}
+                  onChange={(e) => cloudConfig.update((c) => ({ ...c, model: e.value }))}
+                  placeholder="gpt-4o-mini / deepseek-chat"
+                  class="rounded border border-border bg-background px-2 py-1 text-xs text-foreground"
+                />
+                <Input
+                  value={cloudConfig().apiKey}
+                  onChange={(e) => cloudConfig.update((c) => ({ ...c, apiKey: e.value }))}
+                  masked
+                  placeholder="API Key (stored locally)"
+                  class="rounded border border-border bg-background px-2 py-1 text-xs text-foreground"
+                />
+              </View>
+            </If>
+
+            {/* Managed Local Models + Hardware Fit Guard */}
             <View class="gap-1.5">
-              <Text class="text-xs font-semibold text-muted-foreground">LOCAL MODELS</Text>
+              <View class="flex-row items-center justify-between">
+                <Text class="text-xs font-semibold text-muted-foreground">LOCAL MODELS</Text>
+                <Text class="text-[10px] text-muted-foreground">
+                  {hardware().totalRamGb} GB RAM · ~{hardware().usableBudgetGb} GB safe
+                </Text>
+              </View>
               <View class="gap-1">
                 <Each of={MODELS}>
                   {(model) => {
                     const isRunning = () => runningModelId() === model().id;
                     const isCached = () => Boolean(cachedModels()[model().id]);
+                    const fit = () =>
+                      evaluateModelFit(model().rssGb, longContext32k(), hardware().usableBudgetGb);
                     return (
                       <View
                         role="button"
-                        onPress={() => void launchModel(model())}
+                        onPress={() => {
+                          routeTarget.set("local");
+                          void launchModel(model());
+                        }}
                         class="rounded-md border px-2.5 py-1.5 gap-0.5"
                         style={{
                           borderColor: isRunning() ? "#2f855a" : "rgba(128,128,128,0.25)",
@@ -524,9 +622,24 @@ function App() {
                                 : `Download · ${model().sizeLabel}`}
                           </Text>
                         </View>
-                        <Text class="text-[11px] text-muted-foreground" style={{ numberOfLines: 1 }}>
-                          {model().description}
-                        </Text>
+                        <View class="flex-row items-center justify-between gap-1">
+                          <Text class="text-[10px] text-muted-foreground flex-1" style={{ numberOfLines: 1 }}>
+                            {model().description}
+                          </Text>
+                          <Text
+                            class="text-[10px] font-medium"
+                            style={{
+                              color:
+                                fit().status === "fits"
+                                  ? "#2f855a"
+                                  : fit().status === "tight"
+                                    ? "#d97706"
+                                    : "#c94a4a",
+                            }}
+                          >
+                            {fit().label}
+                          </Text>
+                        </View>
                       </View>
                     );
                   }}
@@ -950,8 +1063,14 @@ function App() {
       <QuickAskPanel
         open={quickAskOpen}
         onClose={() => quickAskOpen.set(false)}
+        route={routeTarget}
         baseUrl={baseUrl}
-        modelName={() => serverStatus().modelName}
+        cloud={cloudConfig}
+        modelName={() =>
+          routeTarget() === "cloud"
+            ? `Cloud · ${cloudConfig().model}`
+            : serverStatus().modelName
+        }
       />
     </View>
   );

@@ -1,4 +1,11 @@
 export type Role = "user" | "assistant";
+export type RouteTarget = "local" | "cloud";
+
+export interface CloudConfig {
+  baseUrl: string;
+  apiKey: string;
+  model: string;
+}
 
 export interface ImageAttachment {
   id: string;
