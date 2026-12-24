@@ -8,7 +8,7 @@ export interface WebGroundingOutcome {
   query: string;
   contextBlock: string;
   sources: WebSearchResult[];
-  provider: "weather" | "bing" | "ddg" | "none";
+  provider: "weather" | "market" | "bing" | "ddg" | "none";
 }
 
 function decodeHtmlEntities(raw: string): string {
@@ -219,22 +219,65 @@ export async function webSearch(query: string, limit = 5): Promise<WebSearchResu
   }
 }
 
+const MARKET_INDICES: Array<{ code: string; label: string }> = [
+  { code: "s_sh000001", label: "上证指数" },
+  { code: "s_sz399001", label: "深证成指" },
+  { code: "s_sz399006", label: "创业板指" },
+  { code: "s_hkHSI", label: "恒生指数" },
+  { code: "s_usIXIC", label: "纳斯达克" },
+  { code: "s_usINX", label: "标普500" },
+];
+
+/**
+ * Fast-path real-time A-share, HK, and US market index quotes via Tencent Finance
+ * (zero API key, pure ASCII numeric fields, sub-second response).
+ */
+export async function fetchLiveMarketSummary(): Promise<WebSearchResult | null> {
+  try {
+    const codes = MARKET_INDICES.map((m) => m.code).join(",");
+    const res = await fetchWithTimeout(`https://qt.gtimg.cn/q=${codes}`, {}, 5000);
+    if (!res.ok) return null;
+    const raw = await res.text();
+    const lines: string[] = [];
+    for (const idx of MARKET_INDICES) {
+      const m = raw.match(new RegExp(`v_${idx.code}="([^"]+)"`));
+      if (!m) continue;
+      const parts = m[1].split("~");
+      const price = parts[3];
+      const change = parts[4];
+      const pct = parts[5];
+      if (!price || price === "0.00") continue;
+      const sign = Number(change) > 0 ? "+" : "";
+      lines.push(`${idx.label}: ${price} (${sign}${change}, ${sign}${pct}%)`);
+    }
+    if (lines.length === 0) return null;
+    return {
+      title: `实时主要股指行情 (${new Date().toLocaleString()})`,
+      url: "https://gu.qq.com",
+      snippet: lines.join("；"),
+    };
+  } catch {
+    return null;
+  }
+}
+
 /**
  * Industry-standard proactive Search-Then-Inject grounding for local models:
- * resolves short follow-up replies (e.g. "成都") using recent turn context,
- * runs live weather or multi-provider web search, and formats verified facts
- * with today's date so 4B–12B local models never hallucinate live data.
+ * resolves ultra-short follow-ups (e.g. "成都") using recent turn context,
+ * runs live weather / market fast-paths or multi-provider web search, and
+ * formats verified facts with today's date so 4B–12B models never hallucinate.
  */
 export async function buildWebGroundingContext(
   userText: string,
   recentContext = "",
 ): Promise<WebGroundingOutcome> {
   const trimmed = userText.trim();
-  const combinedForIntent = `${recentContext} ${trimmed}`;
-  const isWeather = /(天气|气温|温度|下雨|下雪|weather|forecast|temperature)/i.test(combinedForIntent);
+  const isShortFollowUp = trimmed.length <= 4;
+  const intentSource = isShortFollowUp ? `${recentContext} ${trimmed}` : trimmed;
 
+  const isWeather = /(天气|气温|温度|下雨|下雪|weather|forecast|temperature)/i.test(intentSource);
   if (isWeather) {
-    const wx = await fetchLiveWeather(trimmed.length <= 16 ? trimmed : combinedForIntent);
+    const wx = await fetchLiveWeather(trimmed.length <= 16 ? trimmed : intentSource);
     if (wx) {
       return {
         query: trimmed,
@@ -248,9 +291,25 @@ export async function buildWebGroundingContext(
     }
   }
 
+  const isMarket = /(股市|大盘|A股|上证|深证|创业板|港股|恒生|美股|纳斯达克|标普|道琼斯|stock market|s&p|nasdaq)/i.test(intentSource);
+  if (isMarket) {
+    const mkt = await fetchLiveMarketSummary();
+    if (mkt) {
+      return {
+        query: trimmed,
+        sources: [mkt],
+        provider: "market",
+        contextBlock:
+          `[Live Market Data · ${new Date().toLocaleString()}]\n` +
+          `1. ${mkt.title}\n   ${mkt.snippet}\n   Source: ${mkt.url}\n\n` +
+          `Present these exact verified index figures clearly (e.g. as a concise table). Do NOT fabricate additional numbers.`,
+      };
+    }
+  }
+
   const effectiveQuery =
-    trimmed.length <= 12 && recentContext
-      ? `${trimmed} ${recentContext.slice(0, 40)}`.trim()
+    isShortFollowUp && recentContext
+      ? `${trimmed} ${recentContext.slice(0, 24)}`.trim()
       : trimmed;
 
   const hits = await webSearch(effectiveQuery, 5);

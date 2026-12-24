@@ -608,10 +608,14 @@ function App() {
             locale() === "zh"
               ? grounded.provider === "weather"
                 ? "已获取实时气象数据"
-                : `已联网检索 ${grounded.sources.length} 条结果`
+                : grounded.provider === "market"
+                  ? "已获取实时股市行情"
+                  : `已联网检索 ${grounded.sources.length} 条结果`
               : grounded.provider === "weather"
                 ? "Live weather grounded"
-                : `Grounded with ${grounded.sources.length} web results`,
+                : grounded.provider === "market"
+                  ? "Live market quotes grounded"
+                  : `Grounded with ${grounded.sources.length} web results`,
           );
         }
       } catch {
