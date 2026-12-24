@@ -1,6 +1,7 @@
 import * as fs from "fs/promises";
 import os from "os";
 import process, { spawn } from "process";
+import { fetchWebPage, webSearch } from "./web";
 
 export const MAX_AGENT_STEPS = 8;
 
@@ -13,7 +14,12 @@ export interface ApprovalRequest {
 }
 
 export function isMutatingTool(name: string): boolean {
-  return name === "write_text_file" || name === "run_shell";
+  return (
+    name === "write_text_file" ||
+    name === "run_shell" ||
+    name === "run_applescript" ||
+    name === "open_app_or_url"
+  );
 }
 
 export interface OpenAIToolDef {
@@ -167,6 +173,40 @@ export function safeCalculate(expression: string): number {
  * Curated 4-tool local harness (capped well below the 8-tool reliability limit
  * for 9B/12B local models).
  */
+export const WEB_TOOLS: OpenAIToolDef[] = [
+  {
+    type: "function",
+    function: {
+      name: "web_search",
+      description: "Search the live web for current facts, news, weather, or docs. Returns titles, URLs, and snippets.",
+      parameters: {
+        type: "object",
+        properties: {
+          query: { type: "string", description: "Search query string" },
+          limit: { type: "number", description: "Max results (default 5, max 8)" },
+        },
+        required: ["query"],
+        additionalProperties: false,
+      },
+    },
+  },
+  {
+    type: "function",
+    function: {
+      name: "fetch_url",
+      description: "Fetch and extract readable text from an http/https webpage URL.",
+      parameters: {
+        type: "object",
+        properties: {
+          url: { type: "string", description: "Full http:// or https:// URL" },
+        },
+        required: ["url"],
+        additionalProperties: false,
+      },
+    },
+  },
+];
+
 export const CURATED_TOOLS: OpenAIToolDef[] = [
   {
     type: "function",
@@ -210,15 +250,25 @@ export const CURATED_TOOLS: OpenAIToolDef[] = [
     type: "function",
     function: {
       name: "read_text_file",
-      description: "Read a UTF-8 text file (read-only, auto-compacted to fit local context).",
+      description: "Read a UTF-8 text file with optional 1-based startLine/endLine slicing to save context tokens.",
       parameters: {
         type: "object",
         properties: {
           path: { type: "string", description: "Absolute or workspace-relative file path" },
+          startLine: { type: "number", description: "Optional 1-based start line" },
+          endLine: { type: "number", description: "Optional 1-based end line (inclusive)" },
         },
         required: ["path"],
         additionalProperties: false,
       },
+    },
+  },
+  {
+    type: "function",
+    function: {
+      name: "read_clipboard",
+      description: "Read the current plain text in the macOS system clipboard (read-only).",
+      parameters: { type: "object", properties: {}, additionalProperties: false },
     },
   },
   {
@@ -248,6 +298,36 @@ export const CURATED_TOOLS: OpenAIToolDef[] = [
           command: { type: "string", description: "Shell command to execute" },
         },
         required: ["command"],
+        additionalProperties: false,
+      },
+    },
+  },
+  {
+    type: "function",
+    function: {
+      name: "run_applescript",
+      description: "Execute macOS AppleScript to automate Notes, Reminders, Calendar, Finder, or system actions (requires user approval).",
+      parameters: {
+        type: "object",
+        properties: {
+          script: { type: "string", description: "AppleScript source code" },
+        },
+        required: ["script"],
+        additionalProperties: false,
+      },
+    },
+  },
+  {
+    type: "function",
+    function: {
+      name: "open_app_or_url",
+      description: "Open a macOS application, local file, or https URL via `open` (requires user approval).",
+      parameters: {
+        type: "object",
+        properties: {
+          target: { type: "string", description: "Application name (e.g. Safari), file path, or https:// URL" },
+        },
+        required: ["target"],
         additionalProperties: false,
       },
     },
@@ -318,7 +398,82 @@ export async function executeLocalTool(
         const filePath = resolveToolPath(String(args.path ?? ""), workspaceDir);
         if (!filePath) return "Error: path is required";
         const content = await fs.readFile(filePath, "utf8");
+        const startLine = typeof args.startLine === "number" ? Math.max(1, Math.floor(args.startLine)) : undefined;
+        const endLine = typeof args.endLine === "number" ? Math.max(1, Math.floor(args.endLine)) : undefined;
+        if (startLine !== undefined || endLine !== undefined) {
+          const lines = content.split(/\r?\n/);
+          const from = (startLine ?? 1) - 1;
+          const to = endLine ?? lines.length;
+          const slice = lines
+            .slice(from, to)
+            .map((l, idx) => `${from + idx + 1}: ${l}`)
+            .join("\n");
+          return compactToolOutput(
+            `[Lines ${from + 1}-${Math.min(to, lines.length)} of ${lines.length}]\n${slice}`,
+          );
+        }
         return compactToolOutput(content);
+      }
+
+      case "read_clipboard": {
+        const out = await new Promise<string>((resolve) => {
+          let buf = "";
+          const child = spawn("/usr/bin/pbpaste", [], { lines: true });
+          child.on("stdout", (line) => {
+            buf += `${line}\n`;
+          });
+          child.on("exit", () => resolve(buf.trim()));
+        });
+        return compactToolOutput(out || "(clipboard is empty)");
+      }
+
+      case "web_search": {
+        const query = String(args.query ?? "").trim();
+        if (!query) return "Error: query is required";
+        const limit = typeof args.limit === "number" ? Math.min(8, Math.max(1, Math.floor(args.limit))) : 5;
+        const hits = await webSearch(query, limit);
+        if (hits.length === 0) return `No web results found for "${query}".`;
+        const formatted = hits
+          .map((h, i) => `${i + 1}. **${h.title}**\n   URL: ${h.url}\n   ${h.snippet}`)
+          .join("\n\n");
+        return compactToolOutput(formatted);
+      }
+
+      case "fetch_url": {
+        const url = String(args.url ?? "").trim();
+        if (!url) return "Error: url is required";
+        const text = await fetchWebPage(url);
+        return compactToolOutput(text || "(empty page)");
+      }
+
+      case "run_applescript": {
+        const script = String(args.script ?? "").trim();
+        if (!script) return "Error: script is required";
+        const output = await new Promise<string>((resolve) => {
+          let buf = "";
+          const child = spawn("/usr/bin/osascript", ["-e", script], { lines: true });
+          child.on("stdout", (line) => {
+            buf += `${line}\n`;
+          });
+          child.on("stderr", (line) => {
+            buf += `${line}\n`;
+          });
+          child.on("exit", (res) => {
+            resolve(`${buf.trim()}\n[exit ${res.code ?? -1}]`.trim());
+          });
+        });
+        return compactToolOutput(output);
+      }
+
+      case "open_app_or_url": {
+        const target = String(args.target ?? "").trim();
+        if (!target) return "Error: target is required";
+        const openArgs = /^https?:\/\//i.test(target) || target.startsWith("/") ? [target] : ["-a", target];
+        const code = await new Promise<number | null>((resolve) => {
+          const child = spawn("/usr/bin/open", openArgs, { lines: true });
+          child.on("exit", (res) => resolve(res.code ?? null));
+        });
+        return JSON.stringify({ ok: code === 0, target, exitCode: code });
       }
 
       case "write_text_file": {

@@ -1,5 +1,6 @@
 import { Clipboard, Scroll, signal, Text, View } from "nsh";
 import { Input, Switch } from "nsh/base";
+import type { CustomSkill } from "../commands";
 import type { DiscoveredGguf, DownloadProgress, LocalModelPaths, SpecMode } from "../engine";
 import { evaluateModelFit, wiredLimitCommand, type ContextMode, type HardwareProfile } from "../fit";
 import { DEFAULT_GATEWAY_URL } from "../gateway";
@@ -50,6 +51,13 @@ export interface SettingsModalProps {
   workspaceDir: () => string;
   onChooseWorkspaceDir: () => void;
   onClearWorkspaceDir: () => void;
+  autoStartModel: () => boolean;
+  onToggleAutoStartModel: () => void;
+  backgroundMode: () => boolean;
+  onToggleBackgroundMode: () => void;
+  customSkills: () => CustomSkill[];
+  onAddCustomSkill: (skill: CustomSkill) => void;
+  onDeleteCustomSkill: (id: string) => void;
   engineBackend: () => EngineBackend;
   onToggleBackend: () => void;
   contextMode: () => ContextMode;
@@ -178,6 +186,8 @@ function SwitchRow(p: {
 
 export function EngineDrawer(props: SettingsModalProps) {
   const showMoreModels = signal<boolean>(false);
+  const newSkillCmd = signal("");
+  const newSkillPrompt = signal("");
   const zh = () => props.locale() === "zh";
 
   const navItems: Array<{ id: SettingsTab; icon: IconName; en: string; zh: string }> = [
@@ -383,6 +393,22 @@ export function EngineDrawer(props: SettingsModalProps) {
                   </View>
                 </View>
 
+                <SwitchRow
+                  label={props.t().autoStartLabel}
+                  desc={props.t().autoStartDesc}
+                  checked={props.autoStartModel()}
+                  onToggle={props.onToggleAutoStartModel}
+                />
+
+                <If when={props.desktop}>
+                  <SwitchRow
+                    label={props.t().backgroundModeLabel}
+                    desc={props.t().backgroundModeDesc}
+                    checked={props.backgroundMode()}
+                    onToggle={props.onToggleBackgroundMode}
+                  />
+                </If>
+
                 <FormRow
                   label={zh() ? "空闲自动卸载释放内存" : "Idle Auto-Unload"}
                   desc={zh() ? "空闲超时后自动保存 KV 到 SSD 并停服" : "Save KV to SSD & free RAM when idle"}
@@ -479,6 +505,72 @@ export function EngineDrawer(props: SettingsModalProps) {
                   </View>
                 </View>
               </If>
+
+              {/* Custom / Skills Library (Google Chrome Skills pattern) */}
+              <View class="rounded-xl bg-card border border-border p-4 flex-col gap-2.5">
+                <Text class="text-[13px] font-medium text-foreground">
+                  {props.t().customSkillsTitle}
+                </Text>
+                <View class="flex-col gap-1.5">
+                  <Each of={props.customSkills()}>
+                    {(sk) => (
+                      <View class="px-2.5 py-1.5 rounded-[8px] bg-secondary border border-border flex-row items-center justify-between gap-2">
+                        <View class="flex-1 min-w-0">
+                          <Text class="text-[12px] font-medium text-foreground">
+                            {sk().command} · {sk().label}
+                          </Text>
+                          <Text class="text-[11px] text-muted-foreground" style={{ numberOfLines: 1 }}>
+                            {sk().prompt}
+                          </Text>
+                        </View>
+                        <View
+                          role="button"
+                          class="px-1.5 py-0.5"
+                          onPress={() => props.onDeleteCustomSkill(sk().id)}
+                        >
+                          <Text class="text-[12px] text-muted-foreground">×</Text>
+                        </View>
+                      </View>
+                    )}
+                  </Each>
+                </View>
+                <View class="flex-row gap-1.5 pt-1">
+                  <Input
+                    class="w-[100px] px-2.5 py-1.5 rounded-lg bg-background border border-border text-[12px] text-foreground"
+                    placeholder="/polish"
+                    value={newSkillCmd()}
+                    onChange={(e) => newSkillCmd.set(e.value)}
+                  />
+                  <Input
+                    class="flex-1 px-2.5 py-1.5 rounded-lg bg-background border border-border text-[12px] text-foreground"
+                    placeholder={zh() ? "输入复用的 Prompt 模板…" : "Reusable prompt template…"}
+                    value={newSkillPrompt()}
+                    onChange={(e) => newSkillPrompt.set(e.value)}
+                  />
+                  <View
+                    role="button"
+                    class="px-3 py-1.5 rounded-lg bg-primary justify-center"
+                    onPress={() => {
+                      const rawCmd = newSkillCmd().trim().replace(/\s+/g, "-").toLowerCase();
+                      const prompt = newSkillPrompt().trim();
+                      if (!rawCmd || !prompt) return;
+                      const cmd = rawCmd.startsWith("/") ? rawCmd : `/${rawCmd}`;
+                      props.onAddCustomSkill({
+                        id: `skill-${Date.now().toString(36)}`,
+                        command: cmd,
+                        label: cmd.slice(1),
+                        prompt: `${prompt}\n\n`,
+                      });
+                      newSkillCmd.set("");
+                      newSkillPrompt.set("");
+                    }}
+                  >
+                    <Text class="text-[11.5px] font-medium text-primary-foreground">
+                      {props.t().addSkill}
+                    </Text>
+                  </View>
+                </View>
+              </View>
             </View>
           </If>
 

@@ -12,6 +12,7 @@
     }
   ],
   "capabilities": {
+    "application": true,
     "homeDir": true,
     "clipboard": true,
     "picker": true,
@@ -52,7 +53,13 @@
         "textutil",
         "/usr/bin/mdls",
         "/usr/bin/python3",
-        "python3"
+        "python3",
+        "/usr/bin/osascript",
+        "osascript",
+        "/usr/bin/open",
+        "open",
+        "/usr/bin/pbpaste",
+        "/usr/bin/pbcopy"
       ]
     }
   },

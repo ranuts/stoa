@@ -20,9 +20,11 @@ import { checkServerHealth, restoreKvSlot, saveKvSlot, streamChat } from "./src/
 import {
   commandDesc,
   commandLabel,
+  DEFAULT_CUSTOM_SKILLS,
   matchSlashCommands,
   resolveExactSlashCommand,
-  type SlashCommandId,
+  type CustomSkill,
+  type SlashCommand,
 } from "./src/commands";
 import { EngineDrawer, type SettingsTab } from "./src/components/EngineDrawer";
 import { Icon } from "./src/components/Icon";
@@ -55,6 +57,7 @@ import {
   MAX_AGENT_STEPS,
   RepeatCallGuard,
   spillAndCompactToolOutput,
+  WEB_TOOLS,
   type ApprovalDecision,
   type ApprovalRequest,
 } from "./src/harness";
@@ -105,6 +108,7 @@ import { recordAndTranscribeOffline, speakOffline, stopSpeaking } from "./src/vo
 
 let seq = 1;
 const nextId = (prefix: string) => `${prefix}-${Date.now().toString(36)}-${seq++}`;
+const mainWindowOpen = signal<boolean>(true);
 
 function makeSession(title = "New Thread"): Session {
   return { id: nextId("session"), title, messages: [], updatedAt: Date.now() };
@@ -146,14 +150,19 @@ function App() {
   const enableThinking = signal<boolean>(PRESETS[0].enableThinking);
   const cachePrompt = signal<boolean>(PRESETS[0].cachePrompt);
   const contextMode = signal<ContextMode>("16k");
-  const cpuMoeOffload = signal<boolean>(false);
+  const cpuMoeOffload = signal<boolean>(true);
   const ecoMode = signal<boolean>(false);
   const idleUnloadMins = signal<number>(10);
   const specMode = signal<SpecMode>("ngram");
   const autoRoute = signal<boolean>(true);
   const localRag = signal<boolean>(true);
   const strictJson = signal<boolean>(false);
-  const toolsEnabled = signal<boolean>(false);
+  const toolsEnabled = signal<boolean>(true);
+  const webSearchEnabled = signal<boolean>(true);
+  const autoStartModel = signal<boolean>(true);
+  const backgroundMode = signal<boolean>(true);
+  const lastModelId = signal<string>("");
+  const customSkills = signal<CustomSkill[]>(DEFAULT_CUSTOM_SKILLS);
   const mcpUrl = signal<string>("");
   const mcpConn = signal<McpServerConnection | null>(null);
   const gatewayRunning = signal<boolean>(isGatewayRunning());
@@ -364,6 +373,7 @@ function App() {
         },
       });
       runningModelId.set(model.id);
+      lastModelId.set(model.id);
       lastActivityAt = Date.now();
       await refreshHealth();
       await refreshModelsAndGgufs();
@@ -476,20 +486,34 @@ function App() {
     }
   }
 
-  function executeSlashCommand(id: SlashCommandId) {
+  function executeSlashCommand(cmd: SlashCommand, trailingText = "") {
+    if (cmd.skillPrompt) {
+      if (trailingText.trim()) {
+        draft.set("");
+        void sendPrompt(`${cmd.skillPrompt}${trailingText.trim()}`);
+      } else {
+        draft.set(cmd.skillPrompt);
+      }
+      return;
+    }
     draft.set("");
-    if (id === "new") {
+    if (cmd.id === "new") {
       const s = makeSession();
       sessions.set([s, ...sessions()]);
       activeSessionId.set(s.id);
       return;
     }
-    if (id === "clear") {
+    if (cmd.id === "web") {
+      webSearchEnabled.update((v) => !v);
+      showNotice(webSearchEnabled() ? "Web Search: ON" : "Web Search: OFF");
+      return;
+    }
+    if (cmd.id === "clear") {
       updateSession(activeSession().id, (s) => ({ ...s, messages: [] }));
       showNotice(locale() === "zh" ? "已清空当前会话" : "Cleared thread");
       return;
     }
-    if (id === "compact") {
+    if (cmd.id === "compact") {
       const cur = activeSession();
       const compacted = compactConversationHistory(cur.messages, 1000, 4);
       updateSession(cur.id, (s) => ({ ...s, messages: compacted }));
@@ -500,20 +524,20 @@ function App() {
       );
       return;
     }
-    if (id === "thinking") {
+    if (cmd.id === "thinking") {
       enableThinking.update((v) => !v);
       showNotice(enableThinking() ? "Thinking: ON" : "Thinking: OFF");
       return;
     }
-    if (id === "models") {
+    if (cmd.id === "models") {
       openDrawer("models");
       return;
     }
-    if (id === "export") {
+    if (cmd.id === "export") {
       void handleExportSession();
       return;
     }
-    if (id === "stop") {
+    if (cmd.id === "stop") {
       handleStopEngine();
     }
   }
@@ -576,6 +600,7 @@ function App() {
 
     const conn = mcpConn();
     const openAiTools = [
+      ...(webSearchEnabled() ? WEB_TOOLS : []),
       ...(toolsEnabled() ? CURATED_TOOLS : []),
       ...(conn ? mcpToolsToOpenAI(conn.tools) : []),
     ];
@@ -754,10 +779,11 @@ function App() {
       return;
     }
 
-    // Dispatch inline `/` slash commands (DSH ui-commands pattern)
-    const slash = resolveExactSlashCommand(text);
+    // Dispatch inline `/` slash commands & custom Skills (Google Chrome Skills pattern)
+    const slash = resolveExactSlashCommand(text, customSkills());
     if (slash) {
-      executeSlashCommand(slash.id);
+      const trailing = text.slice(slash.command.length).trim();
+      executeSlashCommand(slash, trailing);
       return;
     }
 
@@ -883,6 +909,11 @@ function App() {
         if (Array.isArray(s.customModels) && s.customModels.length > 0) {
           customModels.set(s.customModels);
         }
+        if (s.lastModelId) lastModelId.set(s.lastModelId);
+        if (s.autoStartModel !== undefined) autoStartModel.set(s.autoStartModel);
+        if (s.backgroundMode !== undefined) backgroundMode.set(s.backgroundMode);
+        if (s.webSearchEnabled !== undefined) webSearchEnabled.set(s.webSearchEnabled);
+        if (Array.isArray(s.customSkills)) customSkills.set(s.customSkills);
         enableThinking.set(s.enableThinking);
         cachePrompt.set(s.cachePrompt);
         contextMode.set(s.contextMode);
@@ -899,6 +930,25 @@ function App() {
       }
       hydrated.set(true);
       await Promise.all([refreshHealth(), refreshModelsAndGgufs()]);
+
+      // Seamless Auto-Start: warm up last used (or first cached) local model automatically
+      if (desktop && autoStartModel() && routeTarget() === "local" && status().state !== "online") {
+        const cached = cachedModels();
+        const catalog = allModels();
+        const preferred =
+          (lastModelId() ? catalog.find((m) => m.id === lastModelId() && Boolean(cached[m.id])) : undefined) ??
+          catalog.find((m) => Boolean(cached[m.id]));
+        if (preferred) {
+          showNotice(
+            locale() === "zh"
+              ? `正在后台自动预热 ${preferred.name}…`
+              : `Auto-warming ${preferred.name} in background…`,
+          );
+          void handleStartModel(preferred).then(() => {
+            void restoreKvSlot(baseUrl(), `stoa-${preferred.id}.bin`).catch(() => undefined);
+          });
+        }
+      }
     })();
   });
 
@@ -923,6 +973,11 @@ function App() {
         customSystemPrompt: customSystemPrompt(),
         workspaceDir: workspaceDir(),
         customModels: customModels(),
+        lastModelId: lastModelId(),
+        autoStartModel: autoStartModel(),
+        backgroundMode: backgroundMode(),
+        webSearchEnabled: webSearchEnabled(),
+        customSkills: customSkills(),
         enableThinking: enableThinking(),
         cachePrompt: cachePrompt(),
         contextMode: contextMode(),
@@ -968,6 +1023,23 @@ function App() {
     poll();
     const id = setInterval(poll, 5000);
     cleanup(() => clearInterval(id));
+  });
+
+  // Background sleep: when hidden to menu bar for 2m, save KV to SSD and reclaim RAM
+  effect(() => {
+    if (!desktop || mainWindowOpen() || !backgroundMode()) return;
+    const timer = setTimeout(() => {
+      if (!mainWindowOpen() && runningModelId() && !isGenerating()) {
+        const unloadedId = runningModelId();
+        void saveKvSlot(baseUrl(), `stoa-${unloadedId}.bin`)
+          .catch(() => undefined)
+          .finally(() => {
+            idleUnloadedModelId = unloadedId;
+            handleStopEngine();
+          });
+      }
+    }, 120_000);
+    cleanup(() => clearTimeout(timer));
   });
 
   // Idle Auto-Unload timer
@@ -1040,6 +1112,16 @@ function App() {
     });
   });
 
+  // Background Menu Bar mode (`quitMode: "explicit"`) + Dock reopen auto-wake
+  effect(() => {
+    if (!desktop) return;
+    try {
+      Application.setQuitMode(backgroundMode() ? "explicit" : "platform");
+    } catch {
+      // ignore in headless test runner
+    }
+  });
+
   // Global Shortcut, URL Scheme (stoa://), Finder Open Files, Notifications + clean shutdown
   effect(() => {
     if (!desktop) return;
@@ -1047,6 +1129,25 @@ function App() {
     let unsubUrl: (() => void) | undefined;
     let unsubFiles: (() => void) | undefined;
     let unsubNotif: (() => void) | undefined;
+    let unsubReopen: (() => void) | undefined;
+
+    try {
+      unsubReopen = Application.on("reopen", () => {
+        mainWindowOpen.set(true);
+        Window.get("main")?.focus();
+        if (idleUnloadedModelId && autoStartModel() && !runningModelId()) {
+          const spec = allModels().find((m) => m.id === idleUnloadedModelId);
+          idleUnloadedModelId = null;
+          if (spec) {
+            void handleStartModel(spec).then(() => {
+              void restoreKvSlot(baseUrl(), `stoa-${spec.id}.bin`).catch(() => undefined);
+            });
+          }
+        }
+      });
+    } catch {
+      // ignore in headless test runner
+    }
 
     try {
       void GlobalShortcut.register(shortcut, () => {
@@ -1109,6 +1210,7 @@ function App() {
       unsubUrl?.();
       unsubFiles?.();
       unsubNotif?.();
+      unsubReopen?.();
       try {
         void GlobalShortcut.unregister(shortcut);
       } catch {
@@ -1148,7 +1250,7 @@ function App() {
     return `${tokStr} / ${maxK}`;
   });
 
-  const slashMatches = computed(() => matchSlashCommands(draft()));
+  const slashMatches = computed(() => matchSlashCommands(draft(), customSkills()));
 
   // `@` inline file mention matcher (DSH ui-reference pattern)
   const atMentionMatches = computed(() => {
@@ -1251,7 +1353,7 @@ function App() {
               <View
                 role="button"
                 class="px-3 py-2 rounded-[8px] hover:bg-muted/80 active:bg-muted flex-row items-center justify-between gap-3 transition-colors"
-                onPress={() => executeSlashCommand(cmd().id)}
+                onPress={() => executeSlashCommand(cmd())}
               >
                 <View class="flex-row items-center gap-2.5">
                   <Icon name={cmd().icon} size={13} tone="muted" />
@@ -1376,6 +1478,29 @@ function App() {
               }`}
             >
               {enableThinking() ? t().thinkingOn : t().thinkingOff}
+            </Text>
+          </View>
+
+          <View
+            role="button"
+            class={`px-2.5 py-1.5 rounded-[8px] border flex-row items-center gap-1.5 transition-colors ${
+              webSearchEnabled()
+                ? "bg-primary border-primary hover:opacity-90"
+                : "bg-transparent border-border hover:bg-muted/60"
+            }`}
+            onPress={() => webSearchEnabled.update((v) => !v)}
+          >
+            <Icon
+              name="plug"
+              size={13}
+              tone={webSearchEnabled() ? "primary-foreground" : "muted"}
+            />
+            <Text
+              class={`text-[12px] font-medium ${
+                webSearchEnabled() ? "text-primary-foreground" : "text-muted-foreground"
+              }`}
+            >
+              {t().webSearch}
             </Text>
           </View>
         </View>
@@ -1711,6 +1836,17 @@ function App() {
             workspaceDir.set("");
             workspaceFiles.set([]);
           }}
+          autoStartModel={autoStartModel}
+          onToggleAutoStartModel={() => autoStartModel.update((v) => !v)}
+          backgroundMode={backgroundMode}
+          onToggleBackgroundMode={() => backgroundMode.update((v) => !v)}
+          customSkills={customSkills}
+          onAddCustomSkill={(sk) =>
+            customSkills.update((list) => [...list.filter((i) => i.command !== sk.command), sk])
+          }
+          onDeleteCustomSkill={(id) =>
+            customSkills.update((list) => list.filter((i) => i.id !== id))
+          }
           engineBackend={engineBackend}
           onToggleBackend={() =>
             engineBackend.set(engineBackend() === "llama.cpp" ? "mlx" : "llama.cpp")
@@ -1862,6 +1998,10 @@ mount(() =>
   isDesktopPlatform() ? (
     <Window
       id="main"
+      open={mainWindowOpen()}
+      onClosePress={() => {
+        mainWindowOpen.set(false);
+      }}
       title="Stoa — Local LLM Workbench"
       titleBar={{ style: "hidden", height: 48 }}
       backdrop="sidebar"

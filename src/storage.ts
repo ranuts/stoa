@@ -1,5 +1,6 @@
 import * as fs from "fs/promises";
 import process from "process";
+import type { CustomSkill } from "./commands";
 import type { SpecMode } from "./engine";
 import type { ContextMode } from "./fit";
 import type { Locale } from "./i18n";
@@ -19,6 +20,11 @@ export interface PersistedSettings {
   customSystemPrompt?: string;
   workspaceDir?: string;
   customModels?: ModelSpec[];
+  lastModelId?: string;
+  autoStartModel?: boolean;
+  backgroundMode?: boolean;
+  webSearchEnabled?: boolean;
+  customSkills?: CustomSkill[];
   enableThinking: boolean;
   cachePrompt: boolean;
   contextMode: ContextMode;
@@ -52,11 +58,6 @@ interface PersistedIndex {
   settings: PersistedSettings;
 }
 
-function legacyStateFilePath(): string | null {
-  if (!process.dataDir) return null;
-  return `${process.dataDir}/stoa-state.json`;
-}
-
 function indexFilePath(): string | null {
   if (!process.dataDir) return null;
   return `${process.dataDir}/index.json`;
@@ -71,11 +72,7 @@ function safeThreadFile(id: string): string {
   return `${id.replace(/[^a-zA-Z0-9_-]/g, "_")}.jsonl`;
 }
 
-function normalizeSettings(
-  raw?: Partial<PersistedSettings> & { longContext32k?: boolean; draftSpecEnabled?: boolean },
-): PersistedSettings {
-  const legacyCtx: ContextMode = raw?.longContext32k ? "32k-q8" : "16k";
-  const legacySpec: SpecMode = raw?.draftSpecEnabled ? "draft" : "ngram";
+function normalizeSettings(raw?: Partial<PersistedSettings>): PersistedSettings {
   return {
     locale: raw?.locale,
     themePref: raw?.themePref,
@@ -91,17 +88,22 @@ function normalizeSettings(
     customSystemPrompt: raw?.customSystemPrompt ?? "",
     workspaceDir: raw?.workspaceDir ?? "",
     customModels: Array.isArray(raw?.customModels) ? raw.customModels : [],
+    lastModelId: raw?.lastModelId ?? "",
+    autoStartModel: raw?.autoStartModel ?? true,
+    backgroundMode: raw?.backgroundMode ?? true,
+    webSearchEnabled: raw?.webSearchEnabled ?? true,
+    customSkills: Array.isArray(raw?.customSkills) ? raw.customSkills : undefined,
     enableThinking: Boolean(raw?.enableThinking),
     cachePrompt: raw?.cachePrompt ?? true,
-    contextMode: raw?.contextMode ?? legacyCtx,
-    cpuMoeOffload: Boolean(raw?.cpuMoeOffload),
+    contextMode: raw?.contextMode ?? "16k",
+    cpuMoeOffload: raw?.cpuMoeOffload ?? true,
     ecoMode: Boolean(raw?.ecoMode),
     idleUnloadMins: raw?.idleUnloadMins ?? 10,
-    specMode: raw?.specMode ?? legacySpec,
+    specMode: raw?.specMode ?? "ngram",
     autoRoute: raw?.autoRoute ?? true,
     localRag: raw?.localRag ?? true,
     strictJson: Boolean(raw?.strictJson),
-    toolsEnabled: Boolean(raw?.toolsEnabled),
+    toolsEnabled: raw?.toolsEnabled ?? true,
   };
 }
 
@@ -127,52 +129,29 @@ async function loadThreadMessages(dir: string, id: string): Promise<ChatMessage[
 export async function loadPersistedState(): Promise<PersistedState | null> {
   const idxPath = indexFilePath();
   const tDir = threadsDirPath();
-  if (idxPath && tDir) {
-    try {
-      const raw = await fs.readFile(idxPath, "utf8");
-      const parsed = JSON.parse(raw) as Partial<PersistedIndex>;
-      if (Array.isArray(parsed.threads) && parsed.threads.length > 0 && parsed.settings) {
-        const sessions: Session[] = [];
-        for (const meta of parsed.threads) {
-          const messages = await loadThreadMessages(tDir, meta.id);
-          sessions.push({
-            id: meta.id,
-            title: meta.title,
-            updatedAt: meta.updatedAt,
-            pinned: meta.pinned,
-            messages,
-          });
-        }
-        return {
-          sessions,
-          activeSessionId: parsed.activeSessionId ?? sessions[0].id,
-          settings: normalizeSettings(parsed.settings),
-        };
-      }
-    } catch {
-      // Fall through to legacy single-file migration
-    }
-  }
-
-  const legacyPath = legacyStateFilePath();
-  if (!legacyPath) return null;
+  if (!idxPath || !tDir) return null;
   try {
-    const raw = await fs.readFile(legacyPath, "utf8");
-    const parsed = JSON.parse(raw) as Partial<PersistedState> & {
-      settings?: Partial<PersistedSettings> & {
-        longContext32k?: boolean;
-        draftSpecEnabled?: boolean;
-      };
-    };
-    if (!Array.isArray(parsed.sessions) || parsed.sessions.length === 0) return null;
-    if (!parsed.settings) return null;
-    const migrated: PersistedState = {
-      sessions: parsed.sessions,
-      activeSessionId: parsed.activeSessionId ?? parsed.sessions[0].id,
+    const raw = await fs.readFile(idxPath, "utf8");
+    const parsed = JSON.parse(raw) as Partial<PersistedIndex>;
+    if (!Array.isArray(parsed.threads) || parsed.threads.length === 0 || !parsed.settings) {
+      return null;
+    }
+    const sessions: Session[] = [];
+    for (const meta of parsed.threads) {
+      const messages = await loadThreadMessages(tDir, meta.id);
+      sessions.push({
+        id: meta.id,
+        title: meta.title,
+        updatedAt: meta.updatedAt,
+        pinned: meta.pinned,
+        messages,
+      });
+    }
+    return {
+      sessions,
+      activeSessionId: parsed.activeSessionId ?? sessions[0].id,
       settings: normalizeSettings(parsed.settings),
     };
-    await savePersistedState(migrated);
-    return migrated;
   } catch {
     return null;
   }

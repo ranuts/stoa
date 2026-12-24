@@ -6,19 +6,49 @@ export type SlashCommandId =
   | "clear"
   | "compact"
   | "thinking"
+  | "web"
   | "models"
   | "export"
   | "stop";
 
+export interface CustomSkill {
+  id: string;
+  command: string;
+  label: string;
+  prompt: string;
+}
+
 export interface SlashCommand {
-  id: SlashCommandId;
+  id: string;
   command: string;
   icon: IconName;
   labelEn: string;
   labelZh: string;
   descEn: string;
   descZh: string;
+  skillPrompt?: string;
 }
+
+export const DEFAULT_CUSTOM_SKILLS: CustomSkill[] = [
+  {
+    id: "skill-summarize",
+    command: "/summarize",
+    label: "Summarize Key Points",
+    prompt: "Summarize the following content into 5 crisp bullet points with key takeaways and action items:\n\n",
+  },
+  {
+    id: "skill-translate",
+    command: "/translate",
+    label: "Bilingual Polish",
+    prompt: "Translate the following between English and Chinese naturally, preserving technical terms and concise tone:\n\n",
+  },
+  {
+    id: "skill-review",
+    command: "/review",
+    label: "Code Review",
+    prompt: "Review the following code for bugs, edge cases, race conditions, and performance issues. Give minimal, concrete fixes:\n\n",
+  },
+];
 
 export const SLASH_COMMANDS: SlashCommand[] = [
   {
@@ -29,6 +59,15 @@ export const SLASH_COMMANDS: SlashCommand[] = [
     labelZh: "新建对话",
     descEn: "Start a clean conversation",
     descZh: "开启一段全新对话",
+  },
+  {
+    id: "web",
+    command: "/web",
+    icon: "plug",
+    labelEn: "Toggle Web Search",
+    labelZh: "切换联网搜索",
+    descEn: "Enable or disable live web search & URL fetch",
+    descZh: "开启或关闭本地模型实时联网与网页抓取",
   },
   {
     id: "compact",
@@ -86,18 +125,40 @@ export const SLASH_COMMANDS: SlashCommand[] = [
   },
 ];
 
-export function matchSlashCommands(draft: string): SlashCommand[] {
-  const trimmed = draft.trimStart();
-  if (!trimmed.startsWith("/") || trimmed.includes("\n")) return [];
-  const token = trimmed.split(/\s+/)[0].toLowerCase();
-  if (trimmed.includes(" ")) return [];
-  return SLASH_COMMANDS.filter((c) => c.command.startsWith(token));
+function allSlashItems(customSkills: CustomSkill[] = []): SlashCommand[] {
+  const skillItems: SlashCommand[] = customSkills.map((sk) => ({
+    id: sk.id,
+    command: sk.command.startsWith("/") ? sk.command.toLowerCase() : `/${sk.command.toLowerCase()}`,
+    icon: "pen-line",
+    labelEn: sk.label,
+    labelZh: sk.label,
+    descEn: sk.prompt.replace(/\s+/g, " ").slice(0, 48),
+    descZh: sk.prompt.replace(/\s+/g, " ").slice(0, 48),
+    skillPrompt: sk.prompt,
+  }));
+  return [...SLASH_COMMANDS, ...skillItems];
 }
 
-export function resolveExactSlashCommand(draft: string): SlashCommand | null {
-  const trimmed = draft.trim().toLowerCase();
+export function matchSlashCommands(draft: string, customSkills: CustomSkill[] = []): SlashCommand[] {
+  const trimmed = draft.trimStart();
+  if (!trimmed.startsWith("/") || trimmed.includes("\n")) return [];
+  if (trimmed.includes(" ")) return [];
+  const token = trimmed.split(/\s+/)[0].toLowerCase();
+  return allSlashItems(customSkills).filter((c) => c.command.startsWith(token));
+}
+
+export function resolveExactSlashCommand(
+  draft: string,
+  customSkills: CustomSkill[] = [],
+): SlashCommand | null {
+  const trimmed = draft.trim();
   if (!trimmed.startsWith("/")) return null;
-  return SLASH_COMMANDS.find((c) => c.command === trimmed) ?? null;
+  const firstToken = trimmed.split(/\s+/)[0].toLowerCase();
+  const rest = trimmed.slice(firstToken.length).trim();
+  const hit = allSlashItems(customSkills).find((c) => c.command === firstToken);
+  if (!hit) return null;
+  if (!hit.skillPrompt && rest.length > 0) return null;
+  return hit;
 }
 
 export function commandLabel(cmd: SlashCommand, locale: Locale): string {

@@ -116,6 +116,13 @@ export interface UiStrings {
   allowSession: string;
   deny: string;
   dropFilesHint: string;
+  webSearch: string;
+  autoStartLabel: string;
+  autoStartDesc: string;
+  backgroundModeLabel: string;
+  backgroundModeDesc: string;
+  customSkillsTitle: string;
+  addSkill: string;
 }
 
 const EN: UiStrings = {
@@ -250,6 +257,13 @@ const EN: UiStrings = {
   allowSession: "Allow Session",
   deny: "Deny",
   dropFilesHint: "Drop files to attach to Local RAG",
+  webSearch: "Web",
+  autoStartLabel: "Auto-Start & Seamless Wake",
+  autoStartDesc: "Warm up last cached model on launch, unload when idle, auto-wake on next prompt",
+  backgroundModeLabel: "Keep Alive in Menu Bar",
+  backgroundModeDesc: "Closing the window hides Stoa to the menu bar for instant ⌘⇧K & Gateway access",
+  customSkillsTitle: "Custom / Skills",
+  addSkill: "Add Skill",
 };
 
 const ZH: UiStrings = {
@@ -384,6 +398,13 @@ const ZH: UiStrings = {
   allowSession: "本会话允许",
   deny: "拒绝",
   dropFilesHint: "松开即可挂载到本地 RAG 上下文",
+  webSearch: "联网",
+  autoStartLabel: "无感自动启停模型",
+  autoStartDesc: "启动自动预热上次模型，空闲/后台自动存 KV 释放内存，再发消息自动秒启恢复",
+  backgroundModeLabel: "后台常驻菜单栏",
+  backgroundModeDesc: "关闭窗口后退居顶部菜单栏不退出，随时响应 ⌘⇧K 与本地网关",
+  customSkillsTitle: "自定义 / 技能模板 (Skills)",
+  addSkill: "添加技能",
 };
 
 export function getStrings(locale: Locale): UiStrings {

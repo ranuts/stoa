@@ -1,5 +1,5 @@
 import { expect, open, test } from "nsh/test";
-import { matchSlashCommands, resolveExactSlashCommand } from "./src/commands";
+import { DEFAULT_CUSTOM_SKILLS, matchSlashCommands, resolveExactSlashCommand } from "./src/commands";
 import { buildEngineArgs, buildResumableDownloadArgs } from "./src/engine";
 import { buildHardwareProfile, evaluateModelFit, wiredLimitCommand } from "./src/fit";
 import { compactToolOutput, executeLocalTool, RepeatCallGuard, safeCalculate } from "./src/harness";
@@ -7,7 +7,7 @@ import { bytesToBase64, makeDataUrl } from "./src/images";
 import { parseContentBlocks } from "./src/markdown";
 import { mcpToolsToOpenAI } from "./src/mcp";
 import { createCustomModelSpec, MODELS } from "./src/models";
-import { isMutatingTool } from "./src/harness";
+import { isMutatingTool, WEB_TOOLS } from "./src/harness";
 import { searchSessionsFullText } from "./src/storage";
 import { tokenizeCode } from "./src/syntax";
 import {
@@ -336,4 +336,8 @@ test("supports syntax highlighting, custom GGUF specs, full-text search, and mut
   expect(isMutatingTool("read_text_file")).toBe(false);
   expect(isMutatingTool("write_text_file")).toBe(true);
   expect(isMutatingTool("run_shell")).toBe(true);
+  expect(isMutatingTool("run_applescript")).toBe(true);
+  expect(WEB_TOOLS.map((t) => t.function.name)).toEqual(["web_search", "fetch_url"]);
+  expect(matchSlashCommands("/sum", DEFAULT_CUSTOM_SKILLS).some((c) => c.command === "/summarize")).toBe(true);
+  expect(resolveExactSlashCommand("/summarize hello", DEFAULT_CUSTOM_SKILLS)?.command).toBe("/summarize");
 });
