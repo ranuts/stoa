@@ -1,6 +1,6 @@
 import * as fs from "fs/promises";
 import os from "os";
-import { openUrl } from "nsh";
+import { spawn } from "process";
 import { isDesktopPlatform } from "./platform";
 
 export type PermissionId = "chrome_data" | "files_folders" | "automation";
@@ -96,8 +96,12 @@ export async function checkSystemPermissions(
 }
 
 export async function openSystemPermissionSettings(url: string): Promise<void> {
+  if (!isDesktopPlatform()) return;
   try {
-    await openUrl(url);
+    await new Promise<void>((resolve) => {
+      const child = spawn("/usr/bin/open", [url]);
+      child.on("exit", () => resolve());
+    });
   } catch {
     // ignore on headless / unsupported platforms
   }
