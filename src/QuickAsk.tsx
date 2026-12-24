@@ -2,12 +2,13 @@ import { Clipboard, Image, Scroll, signal, Text, View } from "nsh";
 import { Input } from "nsh/base";
 import { Window } from "nsh/desktop";
 import { streamChat } from "./client";
-import type { UiStrings } from "./i18n";
+import type { Locale, UiStrings } from "./i18n";
 import { pasteClipboardImage, pickLocalImages } from "./images";
 import type { CloudConfig, ImageAttachment, RouteTarget, TurnMetrics } from "./types";
 
 export interface QuickAskProps {
   t: () => UiStrings;
+  locale?: () => Locale;
   open: () => boolean;
   onClose: () => void;
   route: () => RouteTarget;
@@ -24,6 +25,7 @@ export function QuickAskPanel(props: QuickAskProps) {
   const running = signal<boolean>(false);
   const metrics = signal<TurnMetrics | null>(null);
   const copied = signal<boolean>(false);
+  const zh = () => (props.locale?.() ?? "en") === "zh";
 
   let controller: AbortController | null = null;
 
@@ -38,7 +40,11 @@ export function QuickAskPanel(props: QuickAskProps) {
     if (img) {
       attachments.update((list) => [...list, img]);
       if (!prompt().trim()) {
-        prompt.set("Describe this screenshot and extract key text concisely.");
+        prompt.set(
+          zh()
+            ? "请简洁描述这张截图并提取关键文字信息。"
+            : "Describe this screenshot and extract key text concisely.",
+        );
       }
     }
   }
@@ -182,7 +188,11 @@ export function QuickAskPanel(props: QuickAskProps) {
             onChange={(e) => prompt.set(e.value)}
             onSubmit={() => void runQuickAsk()}
             autoFocus
-            placeholder="Ask anything or paste a screenshot… (Return to run, Esc to close)"
+            placeholder={
+              zh()
+                ? "输入问题或粘贴截图…（回车发送，Esc 关闭）"
+                : "Ask anything or paste a screenshot… (Return to run, Esc to close)"
+            }
             class="flex-1 rounded-lg border border-border bg-background px-3 py-2 text-sm text-foreground"
           />
           <If
@@ -193,18 +203,20 @@ export function QuickAskPanel(props: QuickAskProps) {
                 onPress={() => void runQuickAsk()}
                 class="rounded-lg bg-primary px-3.5 py-2"
               >
-                <Text class="text-xs font-medium text-primary-foreground">Ask</Text>
+                <Text class="text-xs font-medium text-primary-foreground">
+                  {props.t().quickAskSend}
+                </Text>
               </View>
             }
           >
             <View
               role="button"
-              accessibilityLabel="Stop generation"
+              accessibilityLabel={zh() ? "停止生成" : "Stop generation"}
               onPress={stop}
               class="rounded-lg bg-destructive px-3.5 py-2"
             >
               <Text class="text-xs font-medium text-destructive-foreground">
-                Stop
+                {props.t().stop}
               </Text>
             </View>
           </If>
@@ -222,7 +234,9 @@ export function QuickAskPanel(props: QuickAskProps) {
             </If>
             <If when={!answer() && !error()}>
               <Text class="text-xs text-muted-foreground">
-                Tip: Press ⌘⇧K from any app to open Quick Ask. Paste a screenshot for 2.7s offline OCR with Gemma4-E4B.
+                {zh()
+                  ? "提示：在任意应用中按 ⌘⇧K 随时唤起快捷提问，支持直接粘贴剪贴板截图离线识图。"
+                  : "Tip: Press ⌘⇧K from any app to open Quick Ask. Paste a screenshot for instant offline vision."}
               </Text>
             </If>
           </View>
@@ -231,19 +245,25 @@ export function QuickAskPanel(props: QuickAskProps) {
         <View class="flex-row items-center justify-between">
           <Text class="text-xs text-muted-foreground">
             {metrics()
-              ? `${(metrics()!.predTps ?? 0).toFixed(1)} tok/s · ${(metrics()!.wallMs / 1000).toFixed(2)}s`
-              : "Thinking OFF · KV Cache ON"}
+              ? zh()
+                ? `${(metrics()!.predTps ?? 0).toFixed(1)} 字/秒 · ${(metrics()!.wallMs / 1000).toFixed(2)}s`
+                : `${(metrics()!.predTps ?? 0).toFixed(1)} tok/s · ${(metrics()!.wallMs / 1000).toFixed(2)}s`
+              : zh()
+                ? "极速直出 · KV 缓存已开启"
+                : "Fast Reply · KV Cache ON"}
           </Text>
           <View class="flex-row items-center gap-3">
             <If when={Boolean(answer())}>
               <View role="button" accessibilityLabel="Copy answer" onPress={() => void copyAnswer()}>
                 <Text class="text-xs font-medium text-accent">
-                  {copied() ? "Copied" : "Copy"}
+                  {copied() ? props.t().copied : props.t().copy}
                 </Text>
               </View>
             </If>
             <View role="button" onPress={props.onClose}>
-              <Text class="text-xs text-muted-foreground">Close (Esc)</Text>
+              <Text class="text-xs text-muted-foreground">
+                {zh() ? "关闭 (Esc)" : "Close (Esc)"}
+              </Text>
             </View>
           </View>
         </View>

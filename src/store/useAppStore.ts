@@ -130,7 +130,6 @@ export function createAppStore(mobile: boolean) {
   const progressStep = signal<number>(0);
   const progressDots = computed(() => ".".repeat((progressStep() % 3) + 1));
   const canSend = computed(() => draft().trim().length > 0 || pendingImages().length > 0);
-  const isRecordingVoice = signal<boolean>(false);
   const quickAskOpen = signal<boolean>(false);
   const expandedThinking = signal<Record<string, boolean>>({});
   const hydrated = signal<boolean>(false);
@@ -252,7 +251,6 @@ export function createAppStore(mobile: boolean) {
     progressStep,
     progressDots,
     canSend,
-    isRecordingVoice,
     quickAskOpen,
     expandedThinking,
     hydrated,

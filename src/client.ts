@@ -134,7 +134,172 @@ function toOpenAIMessage(m: ChatMessage): Record<string, unknown> {
   return { role: m.role, content: m.content };
 }
 
+export function isAnthropicEndpoint(baseUrl: string): boolean {
+  return baseUrl.trim().toLowerCase().includes("anthropic.com");
+}
+
+function buildAnthropicMessagesUrl(baseUrl: string): string {
+  const clean = normalizeBaseUrl(baseUrl, "https://api.anthropic.com/v1");
+  if (clean.endsWith("/messages")) return clean;
+  if (clean.endsWith("/v1")) return `${clean}/messages`;
+  return `${clean}/v1/messages`;
+}
+
+function parseDataUrlBase64(dataUrl: string): { mediaType: string; data: string } | null {
+  const m = dataUrl.match(/^data:([^;]+);base64,(.+)$/);
+  if (!m) return null;
+  return { mediaType: m[1], data: m[2] };
+}
+
+async function streamAnthropicChat(params: StreamChatParams): Promise<StreamChatResult> {
+  const endpoint = buildAnthropicMessagesUrl(params.baseUrl);
+  const t0 = Date.now();
+
+  const messages: Array<Record<string, unknown>> = [];
+  for (const m of params.history.filter((msg) => !msg.error)) {
+    if (m.role === "user" && m.images && m.images.length > 0) {
+      const blocks: Array<Record<string, unknown>> = [];
+      for (const img of m.images) {
+        const parsed = parseDataUrlBase64(img.dataUrl);
+        if (parsed) {
+          blocks.push({
+            type: "image",
+            source: { type: "base64", media_type: parsed.mediaType, data: parsed.data },
+          });
+        }
+      }
+      if (m.content) blocks.push({ type: "text", text: m.content });
+      messages.push({ role: "user", content: blocks });
+    } else if (m.role === "user" || m.role === "assistant") {
+      messages.push({ role: m.role, content: m.content });
+    }
+  }
+
+  // Fold any tool-result extraMessages as user text blocks for multi-step compatibility
+  for (const extra of params.extraMessages ?? []) {
+    if (extra.role === "tool" && typeof extra.content === "string") {
+      messages.push({
+        role: "user",
+        content: `[Tool Result (${String(extra.tool_call_id ?? "")})]\n${extra.content}`,
+      });
+    } else if (extra.role === "assistant" && typeof extra.content === "string" && extra.content) {
+      messages.push({ role: "assistant", content: extra.content });
+    }
+  }
+
+  const payload: Record<string, unknown> = {
+    model: params.modelId?.trim() || "claude-sonnet-4-20250514",
+    max_tokens: params.maxTokens,
+    temperature: params.temperature,
+    system: params.systemPrompt,
+    stream: true,
+    messages,
+  };
+
+  if (params.tools && params.tools.length > 0) {
+    payload.tools = params.tools.map((t) => ({
+      name: t.function.name,
+      description: t.function.description,
+      input_schema: t.function.parameters,
+    }));
+  }
+
+  const response = await fetch(endpoint, {
+    method: "POST",
+    headers: {
+      "Content-Type": "application/json",
+      "x-api-key": (params.apiKey ?? "").trim(),
+      "anthropic-version": "2023-06-01",
+    },
+    signal: params.signal,
+    body: JSON.stringify(payload),
+  });
+
+  if (!response.ok) {
+    const body = await response.text().catch(() => "");
+    throw new Error(`Anthropic API HTTP ${response.status}${body ? `: ${body.slice(0, 120)}` : ""}`);
+  }
+
+  const toolAcc = new Map<number, { id: string; name: string; args: string }>();
+  let outputTokens = 0;
+
+  if (response.body) {
+    const reader = response.body.getReader();
+    const decoder = new TextDecoder();
+    let buffer = "";
+
+    while (true) {
+      const { value, done } = await reader.read();
+      if (done) break;
+      buffer += decoder.decode(value, { stream: true });
+      const lines = buffer.split("\n");
+      buffer = lines.pop() ?? "";
+
+      for (const rawLine of lines) {
+        const line = rawLine.trim();
+        if (!line.startsWith("data:")) continue;
+        const data = line.slice(5).trim();
+        if (!data) continue;
+        try {
+          const ev = JSON.parse(data) as {
+            type?: string;
+            index?: number;
+            content_block?: { type?: string; id?: string; name?: string };
+            delta?: {
+              type?: string;
+              text?: string;
+              thinking?: string;
+              partial_json?: string;
+            };
+            usage?: { output_tokens?: number };
+          };
+          if (ev.type === "content_block_start" && ev.content_block?.type === "tool_use") {
+            const idx = ev.index ?? toolAcc.size;
+            toolAcc.set(idx, {
+              id: ev.content_block.id || `call_${idx}`,
+              name: ev.content_block.name ?? "",
+              args: "",
+            });
+          } else if (ev.type === "content_block_delta" && ev.delta) {
+            if (ev.delta.type === "text_delta" && ev.delta.text) {
+              params.onDelta({ content: ev.delta.text });
+            } else if (ev.delta.type === "thinking_delta" && ev.delta.thinking) {
+              params.onDelta({ reasoning: ev.delta.thinking });
+            } else if (ev.delta.type === "input_json_delta" && ev.delta.partial_json) {
+              const idx = ev.index ?? 0;
+              const prev = toolAcc.get(idx);
+              if (prev) prev.args += ev.delta.partial_json;
+            }
+          } else if (ev.type === "message_delta" && ev.usage?.output_tokens) {
+            outputTokens = ev.usage.output_tokens;
+          }
+        } catch {
+          // ignore keepalive / partial chunks
+        }
+      }
+    }
+  }
+
+  const wallMs = Date.now() - t0;
+  const toolCalls: ToolCallRecord[] = Array.from(toolAcc.entries())
+    .sort(([a], [b]) => a - b)
+    .map(([, tc]) => ({ id: tc.id, name: tc.name, args: tc.args || "{}" }))
+    .filter((tc) => Boolean(tc.name));
+
+  return {
+    metrics: {
+      wallMs,
+      predictedN: outputTokens || undefined,
+      predTps: outputTokens > 0 && wallMs > 0 ? outputTokens / (wallMs / 1000) : undefined,
+    },
+    toolCalls,
+  };
+}
+
 export async function streamChat(params: StreamChatParams): Promise<StreamChatResult> {
+  if (params.route === "cloud" && isAnthropicEndpoint(params.baseUrl)) {
+    return await streamAnthropicChat(params);
+  }
   const endpoint = buildChatUrl(params.baseUrl);
   const t0 = Date.now();
 

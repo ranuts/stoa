@@ -30,8 +30,8 @@ import {
   filterSessions,
   forkSessionAtMessage,
 } from "./src/session-utils";
+import { isAnthropicEndpoint } from "./src/client";
 import { parseStoaUrl } from "./src/url-handler";
-import { cleanTextForSpeech } from "./src/voice";
 import { filterRelevantResults, rewriteSearchQuery } from "./src/web";
 
 test("auto-router selects vision, hard logic, cloud, and fast daily tiers", () => {
@@ -108,7 +108,7 @@ test("session utilities support search, Markdown export, and edit-and-branch", (
   expect(branched?.draftText).toBe("Compare Q8_0 vs Q4_0 KV cache.");
 });
 
-test("builds llama-server CLI args, resumable download args, and speech cleanup", () => {
+test("builds llama-server CLI args, resumable download args, and Anthropic detection", () => {
   const qwen9b = MODELS[0];
   const args9b = buildEngineArgs(
     {
@@ -134,9 +134,9 @@ test("builds llama-server CLI args, resumable download args, and speech cleanup"
   expect(dl.args).toContain("-");
   expect(dl.url).toContain(qwen9b.hfRepo);
 
-  expect(cleanTextForSpeech("Hello **world** ```ts\nconst x=1;\n``` `ok`")).toBe(
-    "Hello world code block ok",
-  );
+  expect(isAnthropicEndpoint("https://api.anthropic.com/v1")).toBe(true);
+  expect(isAnthropicEndpoint("https://api.deepseek.com")).toBe(false);
+  expect(isAnthropicEndpoint("https://openrouter.ai/api/v1")).toBe(false);
 
   expect(parseStoaUrl("stoa://ask?q=Explain%20KV%20quantization")).toEqual({
     action: "ask",

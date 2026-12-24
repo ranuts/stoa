@@ -35,15 +35,12 @@ export interface UiStrings {
   docBtn: string;
   imgBtn: string;
   pasteBtn: string;
-  micBtn: string;
-  listening: string;
   thinkingOn: string;
   thinkingOff: string;
   send: string;
   stop: string;
   copy: string;
   copied: string;
-  speak: string;
   regenerate: string;
   editBranch: string;
   hide: string;
@@ -142,15 +139,12 @@ const EN: UiStrings = {
   docBtn: "File",
   imgBtn: "Image",
   pasteBtn: "Paste",
-  micBtn: "Mic",
-  listening: "Listening…",
   thinkingOn: "Thinking",
   thinkingOff: "Thinking",
   send: "Send",
   stop: "Stop",
   copy: "Copy",
   copied: "Copied",
-  speak: "Speak",
   regenerate: "Regenerate",
   editBranch: "Branch",
   hide: "Hide",
@@ -284,15 +278,12 @@ const ZH: UiStrings = {
   docBtn: "文件",
   imgBtn: "图片",
   pasteBtn: "粘贴图",
-  micBtn: "语音",
-  listening: "聆听中…",
   thinkingOn: "深度思考",
   thinkingOff: "深度思考",
   send: "发送",
   stop: "停止",
   copy: "复制",
   copied: "已复制",
-  speak: "朗读",
   regenerate: "重新生成",
   editBranch: "分叉",
   hide: "收起",

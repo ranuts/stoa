@@ -6,7 +6,6 @@ import { disconnectChromeMcp } from "./mcp-stdio";
 import { mountFileFromPath, type AttachedDocument } from "./rag";
 import { clearSystemBars } from "./system-bar";
 import { parseStoaUrl } from "./url-handler";
-import { stopSpeaking } from "./voice";
 
 export interface DesktopBridgeHandlers {
   onReopen: () => void;
@@ -104,7 +103,6 @@ export function registerDesktopBridge(handlers: DesktopBridgeHandlers): () => vo
       // ignore
     }
     clearSystemBars();
-    stopSpeaking();
     disconnectChromeMcp();
     stopLocalGateway();
     stopManagedEngine();

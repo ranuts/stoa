@@ -92,17 +92,19 @@ export async function fetchProviderModels(
   apiKey: string,
 ): Promise<{ ok: boolean; models: string[]; error?: string }> {
   const clean = baseUrl.trim().replace(/\/+$/, "");
+  const isAnthropic = clean.toLowerCase().includes("anthropic.com");
   const endpoint = clean.endsWith("/v1") ? `${clean}/models` : `${clean}/v1/models`;
   const ctrl = new AbortController();
   const timer = setTimeout(() => ctrl.abort(), 8000);
   try {
-    const res = await fetch(endpoint, {
-      headers: {
-        Authorization: `Bearer ${apiKey.trim()}`,
-        Accept: "application/json",
-      },
-      signal: ctrl.signal,
-    });
+    const headers: Record<string, string> = { Accept: "application/json" };
+    if (isAnthropic) {
+      headers["x-api-key"] = apiKey.trim();
+      headers["anthropic-version"] = "2023-06-01";
+    } else if (apiKey.trim()) {
+      headers.Authorization = `Bearer ${apiKey.trim()}`;
+    }
+    const res = await fetch(endpoint, { headers, signal: ctrl.signal });
     if (!res.ok) {
       return { ok: false, models: [], error: `HTTP ${res.status}` };
     }

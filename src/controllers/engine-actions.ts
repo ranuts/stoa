@@ -17,7 +17,6 @@ import { PRESETS } from "../presets";
 import { exportSessionToMarkdown, forkSessionAtMessage } from "../session-utils";
 import { nextId, parsePort, type AppStore } from "../store/useAppStore";
 import type { Session } from "../types";
-import { recordAndTranscribeOffline } from "../voice";
 
 export interface EngineActionHooks {
   desktop: boolean;
@@ -265,23 +264,6 @@ export function createEngineActions(hooks: EngineActionHooks) {
     }
   }
 
-  async function handleVoiceInput() {
-    if (store.isRecordingVoice()) return;
-    store.isRecordingVoice.set(true);
-    showNotice("Listening offline (5s)…");
-    try {
-      const res = await recordAndTranscribeOffline(5);
-      if (res.ok && res.transcript) {
-        store.draft.set(store.draft() ? `${store.draft()} ${res.transcript}` : res.transcript);
-        showNotice("Voice transcribed locally");
-      } else {
-        showNotice(res.error ?? "Offline STT unavailable");
-      }
-    } finally {
-      store.isRecordingVoice.set(false);
-    }
-  }
-
   return {
     notifyIfBackground,
     handleSelectPreset,
@@ -299,6 +281,5 @@ export function createEngineActions(hooks: EngineActionHooks) {
     handleToggleChromeMcp,
     handleExportSession,
     handleEditAndBranch,
-    handleVoiceInput,
   };
 }

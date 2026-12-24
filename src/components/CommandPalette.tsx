@@ -54,13 +54,13 @@ export function CommandPalette(props: CommandPaletteProps) {
   const zh = () => props.locale() === "zh";
   const hits = () => findHits(props.sessions(), query());
 
-  const quickActions: Array<{
+  const quickActions = (): Array<{
     id: string;
     icon: IconName;
     label: string;
     shortcut: string;
     run: () => void;
-  }> = [
+  }> => [
     {
       id: "new",
       icon: "plus",
@@ -103,14 +103,14 @@ export function CommandPalette(props: CommandPaletteProps) {
     },
   ];
 
-  const actionOffset = () => (!query().trim() ? quickActions.length : 0);
+  const actionOffset = () => (!query().trim() ? quickActions().length : 0);
   const totalCount = () => actionOffset() + hits().length;
 
   const activateSelected = () => {
     const idx = selectedIdx();
     const offset = actionOffset();
     if (offset > 0 && idx < offset) {
-      quickActions[idx]?.run();
+      quickActions()[idx]?.run();
       return;
     }
     const targetHit = hits()[idx - offset] ?? hits()[0];
@@ -190,7 +190,7 @@ export function CommandPalette(props: CommandPaletteProps) {
               <Text class="px-2.5 py-1 text-[11px] font-medium text-muted-foreground">
                 {zh() ? "快捷操作" : "Quick Actions"}
               </Text>
-              <Each of={quickActions}>
+              <Each of={quickActions()}>
                 {(act, idx) => (
                   <View
                     role="button"

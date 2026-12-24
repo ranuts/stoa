@@ -1178,6 +1178,7 @@ function App() {
       <If when={desktop}>
         <QuickAskPanel
           t={store.t}
+          locale={store.locale}
           open={store.quickAskOpen}
           onClose={() => store.quickAskOpen.set(false)}
           route={store.routeTarget}

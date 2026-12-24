@@ -31,7 +31,7 @@ export function EngineDrawer(props: SettingsModalProps) {
         style={{ backgroundColor: "rgba(0, 0, 0, 0.28)" }}
         onPress={props.onClose}
       />
-      <View class="w-[680px] max-w-full h-[500px] max-h-full rounded-[24px] bg-background shadow-2xl border border-border flex-row overflow-hidden">
+      <View class="w-[720px] max-w-full h-[540px] max-h-full rounded-[24px] bg-background shadow-2xl border border-border flex-row overflow-hidden">
         {/* Left Navigation Column */}
         <View class="w-[176px] bg-secondary border-r border-border p-3 flex-col justify-between">
           <View class="flex-col gap-1">
