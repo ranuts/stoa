@@ -75,14 +75,16 @@ export async function checkSystemPermissions(
     }
   }
 
-  // 2. Files & Folders (workspace or Desktop)
+  // 2. Files & Folders — only probe an explicitly bound workspaceDir (never touch ~/Desktop unprompted!)
   let filesStatus: PermissionState = "unknown";
-  const probeDir = workspaceDir?.trim() || `${home}/Desktop`;
-  try {
-    await fs.readdir(probeDir);
-    filesStatus = "granted";
-  } catch (err) {
-    filesStatus = isPermissionDeniedError(err) ? "denied" : "unknown";
+  const boundDir = workspaceDir?.trim();
+  if (boundDir) {
+    try {
+      await fs.readdir(boundDir);
+      filesStatus = "granted";
+    } catch (err) {
+      filesStatus = isPermissionDeniedError(err) ? "denied" : "unknown";
+    }
   }
 
   // 3. Automation (Apple Events / Chrome tab reader — macOS prompts on first use)
