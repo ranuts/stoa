@@ -62,7 +62,9 @@
         "/usr/bin/open",
         "open",
         "/usr/bin/pbpaste",
-        "/usr/bin/pbcopy"
+        "/usr/bin/pbcopy",
+        "chrome-devtools-mcp",
+        "npx"
       ]
     }
   },

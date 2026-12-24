@@ -6,6 +6,7 @@ import { evaluateModelFit, wiredLimitCommand, type ContextMode, type HardwarePro
 import { DEFAULT_GATEWAY_URL } from "../gateway";
 import type { Locale, UiStrings } from "../i18n";
 import type { McpServerConnection } from "../mcp";
+import type { StdioMcpConnection } from "../mcp-stdio";
 import { MODELS, type ModelSpec } from "../models";
 import { PRESETS } from "../presets";
 import type { ThemePreference } from "../theme";
@@ -88,6 +89,8 @@ export interface SettingsModalProps {
   onMcpUrlChange: (v: string) => void;
   mcpConn: () => McpServerConnection | null;
   onConnectMcp: () => void;
+  chromeMcpConn: () => StdioMcpConnection | null;
+  onToggleChromeMcp: () => void;
   gatewayRunning: () => boolean;
   onToggleGateway: () => void;
   baseUrl: () => string;
@@ -706,6 +709,59 @@ export function EngineDrawer(props: SettingsModalProps) {
               </Text>
 
               <If when={props.desktop}>
+                <View class="rounded-xl bg-card border border-border p-4">
+                  <View class="flex-row items-center justify-between mb-1.5">
+                    <Text class="text-[13px] font-medium text-foreground">
+                      {zh() ? "本地 Chrome 浏览器 (DevTools MCP)" : "Local Chrome (DevTools MCP)"}
+                    </Text>
+                    <View
+                      role="button"
+                      class={`px-3 py-1 rounded-lg active:scale-[0.96] transition-all duration-150 ${
+                        props.chromeMcpConn() ? "bg-primary" : "bg-muted"
+                      }`}
+                      onPress={props.onToggleChromeMcp}
+                    >
+                      <Text
+                        class={`text-[11px] font-medium ${
+                          props.chromeMcpConn() ? "text-primary-foreground" : "text-foreground"
+                        }`}
+                      >
+                        {props.chromeMcpConn()
+                          ? zh()
+                            ? "已连接"
+                            : "Connected"
+                          : props.t().connect}
+                      </Text>
+                    </View>
+                  </View>
+                  <Text class="text-[11px] text-muted-foreground mb-2">
+                    {props.chromeMcpConn()
+                      ? zh()
+                        ? `已接管本地 Chrome（${props.chromeMcpConn()?.tools.length ?? 0} 个工具）· 联网搜索优先走真实 Chrome`
+                        : `Connected (${props.chromeMcpConn()?.tools.length ?? 0} tools) · Web search prioritizes your live Chrome`
+                      : zh()
+                        ? "直连你已打开的 Chrome 进行真实 Google 搜索与网页读取（需在 Chrome 开启远程调试）。"
+                        : "Search and read pages directly inside your open Chrome (requires Chrome remote debugging)."}
+                  </Text>
+                  <View
+                    role="button"
+                    class="px-3 py-1.5 rounded-lg bg-muted self-start"
+                    onPress={() => {
+                      void Clipboard.writeText("chrome://inspect/#remote-debugging").then(() =>
+                        props.onNotice(
+                          zh()
+                            ? "已复制 chrome://inspect/#remote-debugging，请粘贴到 Chrome 地址栏开启"
+                            : "Copied chrome://inspect/#remote-debugging",
+                        ),
+                      );
+                    }}
+                  >
+                    <Text class="text-[11px] text-foreground">
+                      chrome://inspect/#remote-debugging · Copy
+                    </Text>
+                  </View>
+                </View>
+
                 <View class="rounded-xl bg-card border border-border p-4">
                   <View class="flex-row items-center justify-between mb-1.5">
                     <Text class="text-[13px] font-medium text-foreground">

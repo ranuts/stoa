@@ -8,7 +8,7 @@ export interface WebGroundingOutcome {
   query: string;
   contextBlock: string;
   sources: WebSearchResult[];
-  provider: "weather" | "market" | "bing" | "ddg" | "none";
+  provider: "weather" | "market" | "chrome" | "bing" | "ddg" | "none";
 }
 
 function decodeHtmlEntities(raw: string): string {
@@ -350,6 +350,7 @@ export async function rewriteSearchQuery(opts: {
  */
 export async function buildWebGroundingContext(
   rewrittenQuery: string,
+  chromeSearch?: (query: string) => Promise<WebSearchResult[]>,
 ): Promise<WebGroundingOutcome> {
   const trimmed = rewrittenQuery.trim();
   if (!trimmed) {
@@ -389,6 +390,29 @@ export async function buildWebGroundingContext(
   }
 
   const effectiveQuery = trimmed;
+
+  // Prefer live search inside the user's open Chrome via chrome-devtools-mcp when connected
+  if (chromeSearch) {
+    try {
+      const chromeHits = await chromeSearch(effectiveQuery);
+      if (chromeHits.length > 0) {
+        const formatted = chromeHits
+          .map((h, i) => `${i + 1}. **${h.title}**\n   ${h.snippet}\n   URL: ${h.url}`)
+          .join("\n\n");
+        return {
+          query: effectiveQuery,
+          sources: chromeHits,
+          provider: "chrome",
+          contextBlock:
+            `[Live Chrome Browser Search · ${new Date().toLocaleString()} · Query: "${effectiveQuery}"]\n\n` +
+            `${formatted}\n\n` +
+            `Answer strictly grounded in these live Chrome search results and cite relevant source links.`,
+        };
+      }
+    } catch {
+      // Fallback to Bing RSS / DuckDuckGo
+    }
+  }
 
   const hits = await webSearch(effectiveQuery, 5);
   if (hits.length === 0) {

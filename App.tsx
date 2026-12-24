@@ -73,6 +73,15 @@ import {
   mcpToolsToOpenAI,
   type McpServerConnection,
 } from "./src/mcp";
+import {
+  callChromeMcpTool,
+  chromeMcpToolsToOpenAI,
+  connectChromeMcp,
+  disconnectChromeMcp,
+  isChromeMcpConnected,
+  searchInConnectedChrome,
+  type StdioMcpConnection,
+} from "./src/mcp-stdio";
 import { createCustomModelSpec, MODELS, type ModelSpec } from "./src/models";
 import {
   detectPlatform,
@@ -185,6 +194,7 @@ function App() {
   const customSkills = signal<CustomSkill[]>(DEFAULT_CUSTOM_SKILLS);
   const mcpUrl = signal<string>("");
   const mcpConn = signal<McpServerConnection | null>(null);
+  const chromeMcpConn = signal<StdioMcpConnection | null>(null);
   const gatewayRunning = signal<boolean>(isGatewayRunning());
   const maxTokens = signal<number>(PRESETS[0].maxTokens);
   const temperature = signal<number>(PRESETS[0].temperature);
@@ -485,6 +495,29 @@ function App() {
     }
   }
 
+  async function handleToggleChromeMcp() {
+    if (chromeMcpConn()) {
+      disconnectChromeMcp();
+      chromeMcpConn.set(null);
+      showNotice(locale() === "zh" ? "已断开本地 Chrome MCP" : "Disconnected Chrome MCP");
+      return;
+    }
+    showNotice(locale() === "zh" ? "正在连接本地 Chrome…" : "Connecting to local Chrome…");
+    try {
+      const conn = await connectChromeMcp(() => chromeMcpConn.set(null));
+      chromeMcpConn.set(conn);
+      showNotice(
+        locale() === "zh"
+          ? `已连接本地 Chrome（${conn.tools.length} 个工具）`
+          : `Connected to Local Chrome (${conn.tools.length} tools)`,
+      );
+    } catch (err) {
+      showNotice(
+        `Chrome MCP: ${err instanceof Error ? err.message : String(err)}`,
+      );
+    }
+  }
+
   async function handleExportSession(sessionId?: string) {
     const target = sessionId
       ? sessions().find((s) => s.id === sessionId) ?? activeSession()
@@ -630,7 +663,10 @@ function App() {
           showNotice(
             locale() === "zh" ? `正在联网检索：${rewritten}` : `Searching: ${rewritten}`,
           );
-          const grounded = await buildWebGroundingContext(rewritten);
+          const grounded = await buildWebGroundingContext(
+            rewritten,
+            isChromeMcpConnected() ? searchInConnectedChrome : undefined,
+          );
           if (grounded.contextBlock) {
             groundedSources = grounded.sources;
             promptToSend = `${grounded.contextBlock}\n\nUser request:\n${promptToSend}`;
@@ -646,12 +682,16 @@ function App() {
                   ? "已获取实时气象数据"
                   : grounded.provider === "market"
                     ? "已获取实时股市行情"
-                    : `已联网检索 ${grounded.sources.length} 条结果`
+                    : grounded.provider === "chrome"
+                      ? `已通过本地 Chrome 检索 ${grounded.sources.length} 条结果`
+                      : `已联网检索 ${grounded.sources.length} 条结果`
                 : grounded.provider === "weather"
                   ? "Live weather grounded"
                   : grounded.provider === "market"
                     ? "Live market quotes grounded"
-                    : `Grounded with ${grounded.sources.length} web results`,
+                    : grounded.provider === "chrome"
+                      ? `Searched via Local Chrome (${grounded.sources.length} results)`
+                      : `Grounded with ${grounded.sources.length} web results`,
             );
           }
         }
@@ -690,10 +730,12 @@ function App() {
     ];
 
     const conn = mcpConn();
+    const chromeConn = chromeMcpConn();
     const openAiTools = [
       ...(webSearchEnabled() ? WEB_TOOLS : []),
       ...(toolsEnabled() ? CURATED_TOOLS : []),
       ...(conn ? mcpToolsToOpenAI(conn.tools) : []),
+      ...(chromeConn ? chromeMcpToolsToOpenAI(chromeConn.tools) : []),
     ];
 
     const targetBaseUrl = effectiveRoute === "cloud" ? cloudConfig().baseUrl : baseUrl();
@@ -854,9 +896,12 @@ function App() {
                   : `User denied execution of "${tc.name}". Continue without running this tool.`;
             } else {
               const isMcp = tc.name.startsWith("mcp__") && conn !== null;
+              const isChrome = tc.name.startsWith("chrome__") && chromeConn !== null;
               const rawOut = isMcp
                 ? await callMcpTool(conn.url, tc.name, tc.args)
-                : await executeLocalTool(tc.name, tc.args, workspaceDir() || undefined);
+                : isChrome
+                  ? await callChromeMcpTool(tc.name, tc.args)
+                  : await executeLocalTool(tc.name, tc.args, workspaceDir() || undefined);
               output = await spillAndCompactToolOutput(tc.name, rawOut);
             }
           }
@@ -1425,6 +1470,7 @@ function App() {
       }
       clearSystemBars();
       stopSpeaking();
+      disconnectChromeMcp();
       stopLocalGateway();
       stopManagedEngine();
     });
@@ -1754,6 +1800,30 @@ function App() {
               {webSearchEnabled() ? "ON" : "OFF"}
             </Text>
           </View>
+          <If when={desktop}>
+            <View
+              role="button"
+              class="px-3 py-2 rounded-[10px] hover:bg-muted/80 flex-row items-center justify-between transition-colors"
+              onPress={() => {
+                plusMenuOpen.set(false);
+                void handleToggleChromeMcp();
+              }}
+            >
+              <View class="flex-row items-center gap-2.5">
+                <Icon name="cpu" size={14} tone={chromeMcpConn() ? "accent" : "muted"} />
+                <Text class="text-[13px] text-foreground">
+                  {locale() === "zh" ? "连接本地 Chrome (MCP)" : "Local Chrome (MCP)"}
+                </Text>
+              </View>
+              <Text
+                class={`text-[11.5px] font-medium ${
+                  chromeMcpConn() ? "text-accent" : "text-muted-foreground"
+                }`}
+              >
+                {chromeMcpConn() ? "ON" : "OFF"}
+              </Text>
+            </View>
+          </If>
           <View
             role="button"
             class="px-3 py-2 rounded-[10px] hover:bg-muted/80 flex-row items-center justify-between transition-colors"
@@ -2463,6 +2533,8 @@ function App() {
           onMcpUrlChange={(v) => mcpUrl.set(v)}
           mcpConn={mcpConn}
           onConnectMcp={() => void handleConnectMcp()}
+          chromeMcpConn={chromeMcpConn}
+          onToggleChromeMcp={() => void handleToggleChromeMcp()}
           gatewayRunning={gatewayRunning}
           onToggleGateway={() => void handleToggleGateway()}
           baseUrl={baseUrl}

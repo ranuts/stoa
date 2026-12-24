@@ -274,6 +274,14 @@ export const CURATED_TOOLS: OpenAIToolDef[] = [
   {
     type: "function",
     function: {
+      name: "read_chrome_tab",
+      description: "Read the title, URL, and page text of the currently active tab in Google Chrome on macOS (read-only).",
+      parameters: { type: "object", properties: {}, additionalProperties: false },
+    },
+  },
+  {
+    type: "function",
+    function: {
       name: "write_text_file",
       description: "Write UTF-8 text to a file (requires user approval before execution).",
       parameters: {
@@ -425,6 +433,32 @@ export async function executeLocalTool(
           child.on("exit", () => resolve(buf.trim()));
         });
         return compactToolOutput(out || "(clipboard is empty)");
+      }
+
+      case "read_chrome_tab": {
+        const tabMeta = await new Promise<string>((resolve) => {
+          let buf = "";
+          const child = spawn(
+            "/usr/bin/osascript",
+            ["-e", 'tell application "Google Chrome" to get (title of active tab of front window) & " ||| " & (URL of active tab of front window)'],
+            { lines: true },
+          );
+          child.on("stdout", (line) => {
+            buf += line;
+          });
+          child.on("exit", () => resolve(buf.trim()));
+        });
+        const [title, url] = tabMeta.split(" ||| ");
+        if (!url || !/^https?:\/\//i.test(url)) {
+          return JSON.stringify({ title: title || "(no active web tab)", url: url || "" });
+        }
+        let pageText = "";
+        try {
+          pageText = await fetchWebPage(url, 4000);
+        } catch {
+          pageText = "(could not fetch page HTML directly — connect Chrome MCP in Settings to inspect logged-in pages)";
+        }
+        return compactToolOutput(`Title: ${title}\nURL: ${url}\n\n${pageText}`);
       }
 
       case "web_search": {
