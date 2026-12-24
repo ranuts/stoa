@@ -1,6 +1,19 @@
-import { cleanup, Clipboard, computed, effect, Image, mount, signal, Text, View } from "nsh";
+import * as fs from "fs/promises";
+import {
+  cleanup,
+  Clipboard,
+  computed,
+  effect,
+  Image,
+  mount,
+  Notifications,
+  signal,
+  Text,
+  UrlScheme,
+  View,
+} from "nsh";
 import { Input } from "nsh/base";
-import { GlobalShortcut, Window } from "nsh/desktop";
+import { Application, GlobalShortcut, Window } from "nsh/desktop";
 import { promptForUpdate } from "nsh/updater";
 import { checkServerHealth, restoreKvSlot, saveKvSlot, streamChat } from "./src/client";
 import { EngineDrawer, type DrawerTab } from "./src/components/EngineDrawer";
@@ -54,6 +67,7 @@ import { recommendRoute } from "./src/router";
 import { exportSessionToMarkdown, forkSessionAtMessage } from "./src/session-utils";
 import { loadPersistedState, savePersistedState } from "./src/storage";
 import { clearSystemBars, syncSystemBars } from "./src/system-bar";
+import { parseStoaUrl } from "./src/url-handler";
 import {
   applyThemePreference,
   initTypography,
@@ -175,6 +189,18 @@ function App() {
     }, 3500);
   }
 
+  function notifyIfBackground(title: string, body: string) {
+    if (!desktop) return;
+    try {
+      const focused = Window.get("main")?.state()?.focused ?? true;
+      if (!focused) {
+        void Notifications.show({ id: nextId("notif"), title, body: body.slice(0, 160) });
+      }
+    } catch {
+      // Notifications unavailable in headless test runner
+    }
+  }
+
   function openDrawer(tab: DrawerTab) {
     if (drawerOpen() && drawerTab() === tab) {
       drawerOpen.set(false);
@@ -246,6 +272,7 @@ function App() {
       await downloadModelResumable(model, (line) => engineLog.set(line));
       await refreshModelsAndGgufs();
       showNotice(`Downloaded ${model.name}`);
+      notifyIfBackground("Stoa · Model Ready", `${model.name} (${model.quant}) finished downloading.`);
     } catch (err) {
       engineLog.set(err instanceof Error ? err.message : String(err));
     }
@@ -488,6 +515,10 @@ function App() {
       isGenerating.set(false);
       activeAbort = null;
       lastActivityAt = Date.now();
+      const latest = sessions().find((s) => s.id === sessionId)?.messages.slice(-1)[0];
+      if (latest && latest.role === "assistant" && latest.content) {
+        notifyIfBackground("Stoa · Reply Ready", latest.content);
+      }
     }
   }
 
@@ -702,10 +733,14 @@ function App() {
     });
   });
 
-  // Global Shortcut + clean shutdown
+  // Global Shortcut, URL Scheme (stoa://), Finder Open Files, Notifications + clean shutdown
   effect(() => {
     if (!desktop) return;
     const shortcut = "mod+shift+k";
+    let unsubUrl: (() => void) | undefined;
+    let unsubFiles: (() => void) | undefined;
+    let unsubNotif: (() => void) | undefined;
+
     try {
       void GlobalShortcut.register(shortcut, () => {
         quickAskOpen.update((v) => !v);
@@ -713,7 +748,68 @@ function App() {
     } catch {
       // ignore in headless test runner
     }
+    try {
+      unsubUrl = UrlScheme.on("open", (e) => {
+        const parsed = parseStoaUrl(e.url);
+        if (parsed.action === "quick-ask") {
+          quickAskOpen.set(true);
+        } else if (parsed.action === "new") {
+          const s = makeSession();
+          sessions.set([s, ...sessions()]);
+          activeSessionId.set(s.id);
+          Window.get("main")?.focus();
+        } else if (parsed.action === "ask") {
+          Window.get("main")?.focus();
+          if (parsed.query) {
+            void sendPrompt(parsed.query);
+          }
+        }
+      });
+    } catch {
+      // ignore in headless test runner
+    }
+    try {
+      unsubFiles = Application.on("openFiles", (e) => {
+        void (async () => {
+          const mounted: AttachedDocument[] = [];
+          for (const filePath of e.paths) {
+            try {
+              const raw = await fs.readFile(filePath, "utf8");
+              const text = raw.replace(/\u0000/g, "").trim();
+              if (!text) continue;
+              const name = filePath.split("/").pop() ?? filePath;
+              mounted.push({
+                id: nextId("doc"),
+                name,
+                text,
+                chars: text.length,
+              });
+            } catch {
+              // ignore unreadable or binary files
+            }
+          }
+          if (mounted.length > 0) {
+            attachedDocs.update((list) => [...list, ...mounted]);
+            Window.get("main")?.focus();
+            showNotice(`Mounted ${mounted.length} file(s) from Finder for Local RAG`);
+          }
+        })();
+      });
+    } catch {
+      // ignore in headless test runner
+    }
+    try {
+      unsubNotif = Notifications.on("press", () => {
+        Window.get("main")?.focus();
+      });
+    } catch {
+      // ignore in headless test runner
+    }
+
     cleanup(() => {
+      unsubUrl?.();
+      unsubFiles?.();
+      unsubNotif?.();
       try {
         void GlobalShortcut.unregister(shortcut);
       } catch {
@@ -1170,6 +1266,9 @@ mount(() =>
     <Window
       id="main"
       title="Stoa — Local LLM Workbench"
+      titleBar={{ style: "hidden", height: 48 }}
+      backdrop="sidebar"
+      restoreBounds={true}
       defaultSize={{ width: 1120, height: 760 }}
       defaultPosition="center"
     >

@@ -27,9 +27,9 @@ export function Sidebar(props: SidebarProps) {
   const filtered = () => filterSessions(props.sessions(), props.searchQuery());
 
   return (
-    <View class="w-[244px] bg-secondary border-r border-border flex-col">
-      {/* Header */}
-      <View class="px-4 pt-4 pb-3 flex-row items-center justify-between">
+    <View class="w-[244px] bg-secondary/80 border-r border-border flex-col">
+      {/* Header (extra top breathing room for macOS hidden titlebar traffic lights) */}
+      <View class="px-4 pt-11 pb-3 flex-row items-center justify-between">
         <Text class="text-[15px] font-semibold text-foreground">Stoa</Text>
         <View
           role="button"

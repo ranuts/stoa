@@ -4,6 +4,13 @@
   "version": "0.1.0",
   "build": 1,
   "icon": "assets/icon.png",
+  "schemes": ["stoa"],
+  "fileTypes": [
+    {
+      "name": "Stoa Document",
+      "extensions": ["md", "txt", "json", "ts", "tsx", "js", "py", "rs", "go", "log", "csv"]
+    }
+  ],
   "theme": {
     "cssVars": {
       "theme": {

@@ -119,6 +119,8 @@ export function QuickAskPanel(props: QuickAskProps) {
       title={props.t().quickAskTitle}
       open={props.open()}
       closeOnEscape={true}
+      backdrop="hud"
+      titleBar={{ style: "hidden", height: 40 }}
       defaultSize={{ width: 640, height: 420 }}
       defaultPosition="center"
       onOpenChange={(e) => {
@@ -128,7 +130,7 @@ export function QuickAskPanel(props: QuickAskProps) {
         }
       }}
     >
-      <View class="flex-1 bg-background p-4 gap-3">
+      <View class="flex-1 bg-background/85 pt-9 px-4 pb-4 gap-3">
         <View class="flex-row items-center justify-between">
           <View class="flex-row items-center gap-2">
             <Text class="text-sm font-semibold text-foreground">{props.t().quickAskTitle}</Text>

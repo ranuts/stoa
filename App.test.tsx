@@ -17,6 +17,7 @@ import {
   filterSessions,
   forkSessionAtMessage,
 } from "./src/session-utils";
+import { parseStoaUrl } from "./src/url-handler";
 import { cleanTextForSpeech } from "./src/voice";
 
 test("auto-router selects vision, hard logic, cloud, and fast daily tiers", () => {
@@ -122,6 +123,13 @@ test("builds llama-server CLI args, resumable download args, and speech cleanup"
   expect(cleanTextForSpeech("Hello **world** ```ts\nconst x=1;\n``` `ok`")).toBe(
     "Hello world code block ok",
   );
+
+  expect(parseStoaUrl("stoa://ask?q=Explain%20KV%20quantization")).toEqual({
+    action: "ask",
+    query: "Explain KV quantization",
+  });
+  expect(parseStoaUrl("stoa://quick-ask")).toEqual({ action: "quick-ask", query: undefined });
+  expect(parseStoaUrl("stoa://new")).toEqual({ action: "new" });
 
   const argsMtp = buildEngineArgs(
     {
