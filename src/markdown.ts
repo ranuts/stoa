@@ -19,7 +19,8 @@ export type ContentBlock =
  */
 export function parseInlineRuns(input: string): InlineRun[] {
   const runs: InlineRun[] = [];
-  const re = /(\*\*[^*\n]+?\*\*|\*[^*\n]+?\*|`[^`\n]+?`|\[[^\]\n]+?\]\(https?:\/\/[^)\s]+\))/g;
+  const re =
+    /(\*\*[^*\n]+?\*\*|\*[^*\n]+?\*|`[^`\n]+?`|\[[^\]\n]+?\]\(https?:\/\/[^)\s]+\)|https?:\/\/[^\s)<>\]"']+)/g;
   let lastIndex = 0;
   let match: RegExpExecArray | null;
 
@@ -38,6 +39,11 @@ export function parseInlineRuns(input: string): InlineRun[] {
       const lm = token.match(/^\[([^\]]+)\]\(([^)]+)\)$/);
       if (lm) runs.push({ type: "link", text: lm[1], url: lm[2] });
       else runs.push({ type: "text", text: token });
+    } else if (/^https?:\/\//.test(token)) {
+      const cleaned = token.replace(/[.,;!?。，；！？]+$/, "");
+      const trailing = token.slice(cleaned.length);
+      runs.push({ type: "link", text: cleaned, url: cleaned });
+      if (trailing) runs.push({ type: "text", text: trailing });
     }
     lastIndex = match.index + token.length;
   }

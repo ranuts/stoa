@@ -24,6 +24,7 @@ export interface PersistedSettings {
   autoStartModel?: boolean;
   backgroundMode?: boolean;
   webSearchEnabled?: boolean;
+  permissionMode?: "ask" | "readonly" | "auto";
   customSkills?: CustomSkill[];
   enableThinking: boolean;
   cachePrompt: boolean;
@@ -92,6 +93,7 @@ function normalizeSettings(raw?: Partial<PersistedSettings>): PersistedSettings 
     autoStartModel: raw?.autoStartModel ?? true,
     backgroundMode: raw?.backgroundMode ?? true,
     webSearchEnabled: raw?.webSearchEnabled ?? true,
+    permissionMode: raw?.permissionMode ?? "ask",
     customSkills: Array.isArray(raw?.customSkills) ? raw.customSkills : undefined,
     enableThinking: Boolean(raw?.enableThinking),
     cachePrompt: raw?.cachePrompt ?? true,

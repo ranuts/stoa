@@ -31,6 +31,7 @@ import { EngineDrawer, type SettingsTab } from "./src/components/EngineDrawer";
 import { Icon } from "./src/components/Icon";
 import { MessageList, type StreamingOverlay } from "./src/components/MessageList";
 import { Sidebar } from "./src/components/Sidebar";
+import { WorkspacePanel } from "./src/components/WorkspacePanel";
 import {
   cancelActiveDownload,
   discoverExternalGgufs,
@@ -105,6 +106,7 @@ import type {
   RouteTarget,
   ServerStatus,
   Session,
+  ToolCallRecord,
 } from "./src/types";
 import { recordAndTranscribeOffline, speakOffline, stopSpeaking } from "./src/voice";
 import { buildWebGroundingContext, rewriteSearchQuery } from "./src/web";
@@ -163,6 +165,8 @@ function App() {
   const strictJson = signal<boolean>(false);
   const toolsEnabled = signal<boolean>(true);
   const webSearchEnabled = signal<boolean>(true);
+  const permissionMode = signal<"ask" | "readonly" | "auto">("ask");
+  const workspacePanelOpen = signal<boolean>(false);
   const autoStartModel = signal<boolean>(true);
   const backgroundMode = signal<boolean>(true);
   const lastModelId = signal<string>("");
@@ -278,6 +282,7 @@ function App() {
       const picked = await FileDialog.openFolder({ title: t().workspaceFolder });
       if (!picked) return;
       workspaceDir.set(picked);
+      workspacePanelOpen.set(true);
       await refreshWorkspaceFiles(picked);
       showNotice(`${t().workspaceFolder}: ${picked.split(/[/\\]/).pop() ?? picked}`);
     } catch {
@@ -753,6 +758,7 @@ function App() {
       // Autonomous N-step Agent Loop (up to MAX_AGENT_STEPS with RepeatCallGuard, Spill & Approval)
       const guard = new RepeatCallGuard();
       const extraMessages: Array<Record<string, unknown>> = [];
+      const executedTools: ToolCallRecord[] = [];
       let currentRes = res;
       let step = 0;
 
@@ -776,18 +782,30 @@ function App() {
           } else {
             let approved = true;
             if (isMutatingTool(tc.name)) {
-              const decision = await requestToolApproval({
-                toolName: tc.name,
-                summary:
-                  tc.name === "run_shell"
-                    ? `Run shell command`
-                    : `Write local file`,
-                detail: tc.args.slice(0, 600),
-              });
-              approved = decision !== "deny";
+              const mode = permissionMode();
+              if (mode === "readonly") {
+                approved = false;
+              } else if (mode === "ask") {
+                const decision = await requestToolApproval({
+                  toolName: tc.name,
+                  summary:
+                    tc.name === "run_shell"
+                      ? "Run shell command"
+                      : tc.name === "run_applescript"
+                        ? "Run AppleScript"
+                        : tc.name === "open_app_or_url"
+                          ? "Open app or URL"
+                          : "Write local file",
+                  detail: tc.args.slice(0, 600),
+                });
+                approved = decision !== "deny";
+              }
             }
             if (!approved) {
-              output = `User denied execution of "${tc.name}". Continue without running this tool.`;
+              output =
+                permissionMode() === "readonly"
+                  ? `Blocked: Stoa is in Read-Only permission mode ("${tc.name}" denied).`
+                  : `User denied execution of "${tc.name}". Continue without running this tool.`;
             } else {
               const isMcp = tc.name.startsWith("mcp__") && conn !== null;
               const rawOut = isMcp
@@ -796,6 +814,18 @@ function App() {
               output = await spillAndCompactToolOutput(tc.name, rawOut);
             }
           }
+          executedTools.push({
+            id: tc.id || nextId("tc"),
+            name: tc.name,
+            args: tc.args,
+            result: output,
+          });
+          updateSession(sessionId, (s) => ({
+            ...s,
+            messages: s.messages.map((m) =>
+              m.id === assistantMsg.id ? { ...m, toolCalls: [...executedTools] } : m,
+            ),
+          }));
           extraMessages.push({
             role: "tool",
             tool_call_id: tc.id,
@@ -817,6 +847,7 @@ function App() {
                 ...m,
                 content: streamedContent,
                 reasoning: streamedReasoning || undefined,
+                toolCalls: executedTools.length > 0 ? executedTools : m.toolCalls,
                 metrics: currentRes.metrics,
               }
             : m,
@@ -1016,6 +1047,7 @@ function App() {
         if (s.autoStartModel !== undefined) autoStartModel.set(s.autoStartModel);
         if (s.backgroundMode !== undefined) backgroundMode.set(s.backgroundMode);
         if (s.webSearchEnabled !== undefined) webSearchEnabled.set(s.webSearchEnabled);
+        if (s.permissionMode) permissionMode.set(s.permissionMode);
         if (Array.isArray(s.customSkills)) customSkills.set(s.customSkills);
         enableThinking.set(s.enableThinking);
         cachePrompt.set(s.cachePrompt);
@@ -1080,6 +1112,7 @@ function App() {
         autoStartModel: autoStartModel(),
         backgroundMode: backgroundMode(),
         webSearchEnabled: webSearchEnabled(),
+        permissionMode: permissionMode(),
         customSkills: customSkills(),
         enableThinking: enableThinking(),
         cachePrompt: cachePrompt(),
@@ -1961,6 +1994,24 @@ function App() {
               </View>
             </If>
 
+            <If when={desktop && Boolean(workspaceDir())}>
+              <View
+                role="button"
+                class={`w-7 h-7 rounded-[8px] border items-center justify-center transition-all duration-150 active:scale-[0.93] ${
+                  workspacePanelOpen()
+                    ? "bg-primary border-primary"
+                    : "bg-secondary border-border hover:bg-muted/70"
+                }`}
+                onPress={() => workspacePanelOpen.update((v) => !v)}
+              >
+                <Icon
+                  name="folder"
+                  size={14}
+                  tone={workspacePanelOpen() ? "primary-foreground" : "muted"}
+                />
+              </View>
+            </If>
+
             <View
               role="button"
               accessibilityLabel="Settings"
@@ -2052,6 +2103,37 @@ function App() {
         </If>
       </View>
 
+      {/* Right Workspace File Inspector & Preview Dock */}
+      <If when={desktop && workspacePanelOpen() && Boolean(workspaceDir())}>
+        <WorkspacePanel
+          locale={locale}
+          rootDir={workspaceDir}
+          onChooseFolder={() => void handleChooseWorkspaceDir()}
+          onAttachFile={(fullPath) => {
+            void mountFileFromPath(fullPath).then((doc) => {
+              if (doc) {
+                attachedDocs.update((list) =>
+                  list.some((d) => d.name === doc.name) ? list : [...list, doc],
+                );
+                showNotice(`Mounted ${doc.name} for Local RAG`);
+              }
+            });
+          }}
+          onInsertMention={(fileName, fullPath) => {
+            draft.set(draft() ? `${draft()} @${fileName} ` : `@${fileName} `);
+            void mountFileFromPath(fullPath).then((doc) => {
+              if (doc) {
+                attachedDocs.update((list) =>
+                  list.some((d) => d.name === doc.name) ? list : [...list, doc],
+                );
+                showNotice(`Mounted @${doc.name} for Local RAG`);
+              }
+            });
+          }}
+          onClose={() => workspacePanelOpen.set(false)}
+        />
+      </If>
+
       {/* 2-Column macOS System Settings Sheet */}
       <If when={drawerOpen()}>
         <EngineDrawer
@@ -2109,6 +2191,11 @@ function App() {
           onToggleAutoStartModel={() => autoStartModel.update((v) => !v)}
           backgroundMode={backgroundMode}
           onToggleBackgroundMode={() => backgroundMode.update((v) => !v)}
+          permissionMode={permissionMode}
+          onCyclePermissionMode={() => {
+            const order: Array<"ask" | "readonly" | "auto"> = ["ask", "readonly", "auto"];
+            permissionMode.set(order[(order.indexOf(permissionMode()) + 1) % order.length]);
+          }}
           customSkills={customSkills}
           onAddCustomSkill={(sk) =>
             customSkills.update((list) => [...list.filter((i) => i.command !== sk.command), sk])

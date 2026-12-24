@@ -1,4 +1,4 @@
-import { Clipboard, Image, List, Text, View, colorScheme, signal, type ListRef } from "nsh";
+import { Clipboard, Image, List, Text, View, colorScheme, openUrl, signal, type ListRef } from "nsh";
 import { Input } from "nsh/base";
 import type { UiStrings } from "../i18n";
 import { parseContentBlocks, parseInlineRuns, type InlineRun } from "../markdown";
@@ -47,6 +47,7 @@ export function MessageList(props: MessageListProps) {
   const showJumpBottom = signal(false);
   const editingMsgId = signal<string | null>(null);
   const editingDraft = signal("");
+  const expandedTools = signal<Record<string, boolean>>({});
 
   const monoFont = () => {
     const fam = getMonoFontFamily();
@@ -100,7 +101,19 @@ export function MessageList(props: MessageListProps) {
             );
           }
           if (r.type === "link") {
-            return <Text class="text-accent">{r.text}</Text>;
+            const targetUrl = r.url;
+            return (
+              <Text
+                class="text-accent underline"
+                onPress={() => {
+                  if (targetUrl && targetUrl !== "https://pending") {
+                    void openUrl(targetUrl).catch(() => undefined);
+                  }
+                }}
+              >
+                {r.text}
+              </Text>
+            );
           }
           if (r.type === "code") {
             return (
@@ -199,6 +212,60 @@ export function MessageList(props: MessageListProps) {
                               </Text>
                             </View>
                           </If>
+                        </View>
+                      </If>
+
+                      {/* Collapsible Tool Execution Timeline Cards */}
+                      <If when={!isUser() && Boolean(msg().toolCalls && msg().toolCalls!.length > 0)}>
+                        <View class="mb-3 flex-col gap-1.5">
+                          <Each of={msg().toolCalls ?? []}>
+                            {(tc) => {
+                              const open = () => Boolean(expandedTools()[tc().id]);
+                              return (
+                                <View class="rounded-[12px] bg-secondary border border-border overflow-hidden">
+                                  <View
+                                    role="button"
+                                    class="px-3 py-2 flex-row items-center justify-between gap-2 hover:bg-muted/60 transition-colors"
+                                    onPress={() =>
+                                      expandedTools.update((prev) => ({
+                                        ...prev,
+                                        [tc().id]: !prev[tc().id],
+                                      }))
+                                    }
+                                  >
+                                    <View class="flex-row items-center gap-2 flex-1 min-w-0">
+                                      <Icon name="terminal" size={12} tone="accent" />
+                                      <Text
+                                        class="text-[12px] font-medium text-foreground"
+                                        style={monoFont()}
+                                      >
+                                        {tc().name}
+                                      </Text>
+                                      <Text
+                                        class="text-[11px] text-muted-foreground flex-1"
+                                        style={{ numberOfLines: 1 }}
+                                      >
+                                        {tc().args}
+                                      </Text>
+                                    </View>
+                                    <Text class="text-[11px] text-muted-foreground">
+                                      {open() ? props.t().hide : props.t().show}
+                                    </Text>
+                                  </View>
+                                  <If when={open()}>
+                                    <View class="px-3 pb-2.5 pt-2 border-t border-border bg-background/60">
+                                      <Text
+                                        class="text-[11.5px] leading-[18px] text-muted-foreground"
+                                        style={monoFont()}
+                                      >
+                                        {(tc().result ?? "").slice(0, 1200)}
+                                      </Text>
+                                    </View>
+                                  </If>
+                                </View>
+                              );
+                            }}
+                          </Each>
                         </View>
                       </If>
 

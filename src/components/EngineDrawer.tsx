@@ -55,6 +55,8 @@ export interface SettingsModalProps {
   onToggleAutoStartModel: () => void;
   backgroundMode: () => boolean;
   onToggleBackgroundMode: () => void;
+  permissionMode: () => "ask" | "readonly" | "auto";
+  onCyclePermissionMode: () => void;
   customSkills: () => CustomSkill[];
   onAddCustomSkill: (skill: CustomSkill) => void;
   onDeleteCustomSkill: (id: string) => void;
@@ -854,6 +856,29 @@ export function EngineDrawer(props: SettingsModalProps) {
                   label={zh() ? "本地工具调用" : "Local Tools"}
                   checked={props.toolsEnabled()}
                   onToggle={props.onToggleTools}
+                />
+                <FormRow
+                  label={zh() ? "工具执行权限策略" : "Tool Permission Policy"}
+                  desc={
+                    zh()
+                      ? "询问：写文件/命令弹窗审批 · 只读：禁止写入 · 自动：工作区内免确认"
+                      : "Ask: confirm writes/shell · Read-Only: block mutations · Auto: hands-free"
+                  }
+                  value={
+                    props.permissionMode() === "ask"
+                      ? zh()
+                        ? "弹窗审批"
+                        : "Ask"
+                      : props.permissionMode() === "readonly"
+                        ? zh()
+                          ? "仅只读"
+                          : "Read-Only"
+                        : zh()
+                          ? "自动放行"
+                          : "Auto"
+                  }
+                  active={props.permissionMode() !== "readonly"}
+                  onPress={props.onCyclePermissionMode}
                 />
                 <SwitchRow
                   label={zh() ? "严格 JSON 输出 (GBNF)" : "Strict JSON (GBNF)"}
