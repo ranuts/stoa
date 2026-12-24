@@ -1,3 +1,5 @@
+import { parseContentBlocks, type ContentBlock } from "./markdown";
+
 /**
  * Auto-heals incomplete trailing Markdown syntax during active token streaming
  * so users never see raw `**`, `` ` ``, or half-typed `[label](url` flicker
@@ -6,24 +8,18 @@
 export function remendStreamingMarkdown(raw: string): string {
   if (!raw) return raw;
 
-  // Do not alter inside an unclosed fenced code block
   const fenceCount = (raw.match(/```/g) ?? []).length;
   if (fenceCount % 2 === 1) {
     return raw;
   }
 
   let out = raw;
-
-  // 1. Hide incomplete trailing Markdown link URL tail: `[label](https://...` -> `[label](https://placeholder)`
   out = out.replace(/\[([^\]\n]+)\]\([^)\n]*$/, "[$1](https://pending)");
 
-  // 2. Hide incomplete trailing link bracket without closing `]` if very short? Leave normal `[` alone.
-  // 3. Auto-close dangling inline code backtick on the last line
   const lastNewline = out.lastIndexOf("\n");
   const head = lastNewline >= 0 ? out.slice(0, lastNewline + 1) : "";
   let tail = lastNewline >= 0 ? out.slice(lastNewline + 1) : out;
 
-  // Suppress half-typed GFM table separator line (e.g. `| :--- | :--`) until newline completes it
   if (/^\|[\s:|-]*$/.test(tail.trim()) && tail.trim().length > 1) {
     return head.trimEnd();
   }
@@ -33,7 +29,6 @@ export function remendStreamingMarkdown(raw: string): string {
     tail += "`";
   }
 
-  // 4. Auto-close dangling `**bold` on the active line (ignore bare trailing `**`)
   const boldMarkers = (tail.match(/\*\*/g) ?? []).length;
   if (boldMarkers % 2 === 1) {
     if (tail.endsWith("**")) {
@@ -48,6 +43,56 @@ export function remendStreamingMarkdown(raw: string): string {
   return head + tail;
 }
 
+/**
+ * Block-cached streaming Markdown parser: freezes and caches completed blocks
+ * above the last `\n\n` boundary (outside code fences) so each streaming commit
+ * only re-parses the single open tail block instead of the entire message.
+ */
+const prefixBlockCache = new Map<string, ContentBlock[]>();
+
+export function parseStreamingBlocksCached(raw: string): ContentBlock[] {
+  if (!raw) return [];
+  const healed = remendStreamingMarkdown(raw);
+
+  // Locate the last top-level `\n\n` boundary outside fenced code blocks
+  let inFence = false;
+  let splitIdx = -1;
+  let i = 0;
+  while (i < healed.length) {
+    if (healed.startsWith("```", i) && (i === 0 || healed[i - 1] === "\n")) {
+      inFence = !inFence;
+      i += 3;
+      continue;
+    }
+    if (!inFence && healed[i] === "\n" && healed[i + 1] === "\n") {
+      splitIdx = i + 2;
+      i += 2;
+      continue;
+    }
+    i++;
+  }
+
+  if (splitIdx <= 0) {
+    return parseContentBlocks(healed);
+  }
+
+  const completedPrefix = healed.slice(0, splitIdx);
+  const openTail = healed.slice(splitIdx);
+
+  let prefixBlocks = prefixBlockCache.get(completedPrefix);
+  if (!prefixBlocks) {
+    prefixBlocks = parseContentBlocks(completedPrefix);
+    if (prefixBlockCache.size > 40) {
+      const firstKey = prefixBlockCache.keys().next().value;
+      if (firstKey !== undefined) prefixBlockCache.delete(firstKey);
+    }
+    prefixBlockCache.set(completedPrefix, prefixBlocks);
+  }
+
+  if (!openTail.trim()) return prefixBlocks;
+  return [...prefixBlocks, ...parseContentBlocks(openTail)];
+}
+
 export interface StreamPacer {
   push: (content: string, reasoning?: string) => void;
   flushAll: () => void;
@@ -55,30 +100,29 @@ export interface StreamPacer {
 }
 
 /**
- * Adaptive 60fps (16ms) token pacer that smooths irregular N-gram / SSE token
- * bursts into a continuous, liquid typewriter flow without lagging behind.
+ * Adaptive EMA-rate token pacer with a 120ms target buffer cushion and ~40ms
+ * commit cadence: absorbs irregular local N-gram bursts so the UI never freezes
+ * between bursts, scales smoothly on long tail blocks, and drains cleanly.
  */
 export function createStreamPacer(
   onEmit: (contentDelta: string, reasoningDelta: string) => void,
-  frameMs = 16,
+  commitMs = 40,
 ): StreamPacer {
+  const TARGET_BUFFER_MS = 120;
+  const MIN_CPS = 20;
+  const MAX_CPS = 95;
+  const EMA_ALPHA = 0.2;
+
   let contentBuf = "";
   let reasoningBuf = "";
   let timer: ReturnType<typeof setInterval> | null = null;
+  let emaCps = 38;
+  let lastPushAt = 0;
+  let carryChars = 0;
 
-  const takeSlice = (buf: string): [string, string] => {
-    if (!buf) return ["", ""];
-    // Adaptive step: 1-2 chars when steady, smoothly accelerates on large bursts
-    const step =
-      buf.length <= 6
-        ? 1
-        : buf.length <= 18
-          ? 2
-          : buf.length <= 48
-            ? Math.ceil(buf.length / 8)
-            : Math.ceil(buf.length / 4);
-    // Keep UTF-16 surrogate pairs intact (emoji / rare CJK)
-    let end = Math.min(buf.length, step);
+  const takeCount = (buf: string, count: number): [string, string] => {
+    if (!buf || count <= 0) return ["", buf];
+    let end = Math.min(buf.length, count);
     const code = buf.charCodeAt(end - 1);
     if (code >= 0xd800 && code <= 0xdbff && end < buf.length) {
       end += 1;
@@ -98,10 +142,36 @@ export function createStreamPacer(
       stopTimer();
       return;
     }
-    const [cOut, cRest] = takeSlice(contentBuf);
-    const [rOut, rRest] = takeSlice(reasoningBuf);
-    contentBuf = cRest;
-    reasoningBuf = rRest;
+    const now = Date.now();
+    const idleMs = lastPushAt > 0 ? now - lastPushAt : 0;
+    const totalPending = contentBuf.length + reasoningBuf.length;
+    const targetBufChars = (emaCps * TARGET_BUFFER_MS) / 1000;
+
+    // Speed up smoothly when buffer exceeds 120ms cushion or input has paused to drain
+    let desiredCps = emaCps;
+    if (idleMs > 240) {
+      desiredCps = Math.max(emaCps * 1.8, 72);
+    } else if (totalPending > targetBufChars) {
+      const excessRatio = (totalPending - targetBufChars) / Math.max(12, targetBufChars);
+      desiredCps = Math.min(MAX_CPS, emaCps * (1 + excessRatio * 0.9));
+    } else {
+      desiredCps = Math.max(MIN_CPS, emaCps * 0.85);
+    }
+
+    carryChars += (desiredCps * commitMs) / 1000;
+    const emitBudget = Math.max(1, Math.floor(carryChars));
+    carryChars = Math.max(0, carryChars - emitBudget);
+
+    let cOut = "";
+    let rOut = "";
+    if (reasoningBuf) {
+      [rOut, reasoningBuf] = takeCount(reasoningBuf, emitBudget);
+    }
+    const rem = Math.max(1, emitBudget - rOut.length);
+    if (contentBuf) {
+      [cOut, contentBuf] = takeCount(contentBuf, rem);
+    }
+
     if (cOut || rOut) {
       onEmit(cOut, rOut);
     }
@@ -112,14 +182,24 @@ export function createStreamPacer(
 
   return {
     push(content: string, reasoning = "") {
+      const added = content.length + reasoning.length;
+      if (added === 0) return;
+      const now = Date.now();
+      if (lastPushAt > 0) {
+        const dtSec = Math.max(0.02, (now - lastPushAt) / 1000);
+        const instantCps = Math.min(MAX_CPS, Math.max(MIN_CPS, added / dtSec));
+        emaCps = emaCps * (1 - EMA_ALPHA) + instantCps * EMA_ALPHA;
+      }
+      lastPushAt = now;
       if (content) contentBuf += content;
       if (reasoning) reasoningBuf += reasoning;
-      if (timer === null && (contentBuf || reasoningBuf)) {
-        timer = setInterval(tick, frameMs);
+      if (timer === null) {
+        timer = setInterval(tick, commitMs);
       }
     },
     flushAll() {
       stopTimer();
+      carryChars = 0;
       if (contentBuf || reasoningBuf) {
         const c = contentBuf;
         const r = reasoningBuf;
@@ -130,6 +210,7 @@ export function createStreamPacer(
     },
     stop() {
       stopTimer();
+      carryChars = 0;
       contentBuf = "";
       reasoningBuf = "";
     },

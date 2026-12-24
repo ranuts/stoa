@@ -2,15 +2,22 @@ import { Clipboard, Image, List, Text, View, colorScheme, signal, type ListRef }
 import { Input } from "nsh/base";
 import type { UiStrings } from "../i18n";
 import { parseContentBlocks, parseInlineRuns, type InlineRun } from "../markdown";
-import { remendStreamingMarkdown } from "../stream-smooth";
+import { parseStreamingBlocksCached } from "../stream-smooth";
 import { syntaxColor, tokenizeCode } from "../syntax";
 import { getMonoFontFamily } from "../theme";
 import type { ChatMessage, TurnMetrics } from "../types";
 import { Icon } from "./Icon";
 
+export interface StreamingOverlay {
+  msgId: string;
+  content: string;
+  reasoning: string;
+}
+
 export interface MessageListProps {
   t: () => UiStrings;
   messages: () => ChatMessage[];
+  streamingOverlay?: () => StreamingOverlay | null;
   isGenerating: () => boolean;
   progressDots: () => string;
   expandedThinking: () => Record<string, boolean>;
@@ -96,15 +103,20 @@ export function MessageList(props: MessageListProps) {
       >
         {(msg, msgIdx) => {
           const isUser = () => msg().role === "user";
+          const liveOverlay = () => {
+            const ov = props.streamingOverlay?.();
+            return ov && ov.msgId === msg().id ? ov : null;
+          };
+          const liveContent = () => liveOverlay()?.content ?? msg().content;
+          const liveReasoning = () => liveOverlay()?.reasoning ?? msg().reasoning ?? "";
           const isStreamingThis = () =>
             !isUser() &&
             props.isGenerating() &&
             msgIdx() === props.messages().length - 1;
-          const displayContent = () =>
+          const blocks = () =>
             isStreamingThis()
-              ? remendStreamingMarkdown(msg().content)
-              : msg().content;
-          const blocks = () => parseContentBlocks(displayContent());
+              ? parseStreamingBlocksCached(liveContent())
+              : parseContentBlocks(liveContent());
           const showThink = () => Boolean(props.expandedThinking()[msg().id]);
           const isEditing = () => editingMsgId() === msg().id;
           const isDark = () => colorScheme() === "dark";
@@ -131,7 +143,7 @@ export function MessageList(props: MessageListProps) {
                       </If>
 
                       {/* Quiet Collapsible Thinking Disclosure (R16) */}
-                      <If when={!isUser() && Boolean(msg().reasoning)}>
+                      <If when={!isUser() && Boolean(liveReasoning())}>
                         <View class="mb-3 rounded-[16px] bg-secondary border border-border">
                           <View
                             role="button"
@@ -141,7 +153,7 @@ export function MessageList(props: MessageListProps) {
                             <View class="flex-row items-center gap-1.5">
                               <Icon name="sparkles" size={13} tone="muted" />
                               <Text class="text-[12px] font-medium text-muted-foreground">
-                                Thinking · {msg().reasoning?.length ?? 0} chars
+                                Thinking · {liveReasoning().length} chars
                               </Text>
                             </View>
                             <Text class="text-[11px] text-muted-foreground">
@@ -151,7 +163,7 @@ export function MessageList(props: MessageListProps) {
                           <If when={showThink()}>
                             <View class="px-3.5 pb-3 border-t border-border">
                               <Text class="text-[12px] leading-[19px] text-muted-foreground mt-2">
-                                {msg().reasoning ?? ""}
+                                {liveReasoning()}
                               </Text>
                             </View>
                           </If>
@@ -163,8 +175,8 @@ export function MessageList(props: MessageListProps) {
                         when={
                           !isUser() &&
                           !props.isGenerating() &&
-                          !msg().content &&
-                          !msg().reasoning
+                          !liveContent() &&
+                          !liveReasoning()
                         }
                       >
                         <View
@@ -184,8 +196,8 @@ export function MessageList(props: MessageListProps) {
                         when={
                           !isUser() &&
                           props.isGenerating() &&
-                          !msg().content &&
-                          !msg().reasoning
+                          !liveContent() &&
+                          !liveReasoning()
                         }
                       >
                         <View class="flex-row items-center gap-2 py-1">
@@ -324,7 +336,7 @@ export function MessageList(props: MessageListProps) {
                             return renderInline(b.runs ?? parseInlineRuns(b.content));
                           }}
                         </Each>
-                        <If when={isStreamingThis() && Boolean(msg().content)}>
+                        <If when={isStreamingThis() && Boolean(liveContent())}>
                           <View class="flex-row items-center gap-1.5 pt-0.5">
                             <View
                               class="w-1.5 h-3.5 rounded-[2px] bg-accent opacity-80"
@@ -368,8 +380,8 @@ export function MessageList(props: MessageListProps) {
                   </View>
                 </If>
 
-                {/* Quiet Footer Actions (only after content exists) */}
-                <If when={!isEditing() && (isUser() || Boolean(msg().content))}>
+                {/* Quiet Footer Actions (only after content exists & settled) */}
+                <If when={!isEditing() && (isUser() || (!isStreamingThis() && Boolean(liveContent())))}>
                   <View
                     class={`flex-row items-center mt-2 gap-3 opacity-60 hover:opacity-100 transition-opacity duration-150 ${
                       isUser() ? "justify-end px-1" : "justify-between"

@@ -29,7 +29,7 @@ import {
 import { CommandPalette } from "./src/components/CommandPalette";
 import { EngineDrawer, type SettingsTab } from "./src/components/EngineDrawer";
 import { Icon } from "./src/components/Icon";
-import { MessageList } from "./src/components/MessageList";
+import { MessageList, type StreamingOverlay } from "./src/components/MessageList";
 import { Sidebar } from "./src/components/Sidebar";
 import {
   cancelActiveDownload,
@@ -197,6 +197,7 @@ function App() {
   const pendingImages = signal<ImageAttachment[]>([]);
   const attachedDocs = signal<AttachedDocument[]>([]);
   const isGenerating = signal<boolean>(false);
+  const streamingOverlay = signal<StreamingOverlay | null>(null);
   const progressStep = signal<number>(0);
   const progressDots = computed(() => ".".repeat((progressStep() % 3) + 1));
   const canSend = computed(() => draft().trim().length > 0 || pendingImages().length > 0);
@@ -676,21 +677,19 @@ function App() {
 
     const effectiveSystem = customSystemPrompt().trim() || systemPrompt();
 
+    let streamedContent = "";
+    let streamedReasoning = "";
+    streamingOverlay.set({ msgId: assistantMsg.id, content: "", reasoning: "" });
+
     const pacer = createStreamPacer((contentDelta, reasoningDelta) => {
-      updateSession(sessionId, (s) => ({
-        ...s,
-        updatedAt: Date.now(),
-        messages: s.messages.map((m) =>
-          m.id === assistantMsg.id
-            ? {
-                ...m,
-                content: m.content + contentDelta,
-                reasoning: (m.reasoning ?? "") + reasoningDelta,
-              }
-            : m,
-        ),
-      }));
-    }, 16);
+      streamedContent += contentDelta;
+      streamedReasoning += reasoningDelta;
+      streamingOverlay.set({
+        msgId: assistantMsg.id,
+        content: streamedContent,
+        reasoning: streamedReasoning,
+      });
+    }, 40);
 
     const invokeStream = async (
       hist: ChatMessage[],
@@ -813,7 +812,14 @@ function App() {
         ...s,
         updatedAt: Date.now(),
         messages: s.messages.map((m) =>
-          m.id === assistantMsg.id ? { ...m, metrics: currentRes.metrics } : m,
+          m.id === assistantMsg.id
+            ? {
+                ...m,
+                content: streamedContent,
+                reasoning: streamedReasoning || undefined,
+                metrics: currentRes.metrics,
+              }
+            : m,
         ),
       }));
     } catch (err) {
@@ -821,11 +827,32 @@ function App() {
       updateSession(sessionId, (s) => ({
         ...s,
         messages: s.messages.map((m) =>
-          m.id === assistantMsg.id ? { ...m, content: m.content || `Error: ${msg}` } : m,
+          m.id === assistantMsg.id
+            ? {
+                ...m,
+                content: streamedContent || `Error: ${msg}`,
+                reasoning: streamedReasoning || undefined,
+              }
+            : m,
         ),
       }));
     } finally {
       pacer.flushAll();
+      if (streamedContent || streamedReasoning) {
+        updateSession(sessionId, (s) => ({
+          ...s,
+          messages: s.messages.map((m) =>
+            m.id === assistantMsg.id
+              ? {
+                  ...m,
+                  content: m.content || streamedContent,
+                  reasoning: m.reasoning || streamedReasoning || undefined,
+                }
+              : m,
+          ),
+        }));
+      }
+      streamingOverlay.set(null);
       isGenerating.set(false);
       activeAbort = null;
       lastActivityAt = Date.now();
@@ -1892,6 +1919,7 @@ function App() {
               <MessageList
                 t={t}
                 messages={() => activeSession().messages}
+                streamingOverlay={streamingOverlay}
                 isGenerating={isGenerating}
                 progressDots={progressDots}
                 expandedThinking={expandedThinking}
