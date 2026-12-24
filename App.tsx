@@ -70,7 +70,7 @@ import { exportSessionToMarkdown, forkSessionAtMessage } from "./src/session-uti
 import { loadPersistedState, savePersistedState } from "./src/storage";
 import { clearSystemBars, syncSystemBars } from "./src/system-bar";
 import { parseStoaUrl } from "./src/url-handler";
-import { applyThemePreference, type ThemePreference } from "./src/theme";
+import { applyThemePreference, getMonoFontFamily, type ThemePreference } from "./src/theme";
 import type {
   ChatMessage,
   CloudConfig,
@@ -869,6 +869,17 @@ function App() {
 
   const isEmptyThread = computed(() => activeSession().messages.length === 0);
 
+  // Subtle Context Occupancy indicator (inspired by DeepSeek Harness context-occupancy.ts)
+  const contextOccupancyLabel = computed(() => {
+    const msgs = activeSession().messages;
+    if (msgs.length === 0) return "";
+    const chars = msgs.reduce((sum, m) => sum + m.content.length + (m.reasoning?.length ?? 0), 0);
+    const estTokens = Math.max(1, Math.round(chars / 2.2));
+    const maxK = contextMode() === "64k-q4" ? "64K" : contextMode() === "16k" ? "16K" : "32K";
+    const tokStr = estTokens >= 1000 ? `${(estTokens / 1000).toFixed(1)}k` : `${estTokens}`;
+    return `${tokStr} / ${maxK}`;
+  });
+
   const renderComposer = () => (
     <View class="max-w-[680px] w-full self-center rounded-[24px] bg-card border border-border shadow-md px-4 pt-3.5 pb-3">
       <If when={attachedDocs().length > 0 || pendingImages().length > 0}>
@@ -911,7 +922,9 @@ function App() {
       </If>
 
       <Input
-        class="w-full py-1 bg-transparent text-[14px] text-foreground"
+        multiline
+        submitBehavior="submit"
+        class="w-full min-h-[36px] max-h-[150px] py-1 bg-transparent text-[14px] text-foreground"
         placeholder={t().composerPlaceholder}
         value={draft()}
         onChange={(e) => draft.set(e.value)}
@@ -919,11 +932,11 @@ function App() {
       />
 
       <View class="flex-row items-center justify-between pt-3">
-        {/* Compact R8 controls (DSH ui-radius.md — no capsule spam) */}
+        {/* Compact R8 controls (DSH ui-radius.md — tactile hover + press feedback) */}
         <View class="flex-row items-center gap-1.5">
           <View
             role="button"
-            class="px-2.5 py-1.5 rounded-[8px] bg-muted/80 flex-row items-center gap-1.5"
+            class="px-2.5 py-1.5 rounded-[8px] bg-muted/70 hover:bg-muted active:opacity-80 flex-row items-center gap-1.5 transition-colors"
             onPress={() => {
               void pickLocalDocuments().then((picked) => {
                 if (picked.length > 0) {
@@ -939,7 +952,7 @@ function App() {
 
           <View
             role="button"
-            class="px-2.5 py-1.5 rounded-[8px] bg-muted/80 flex-row items-center gap-1.5"
+            class="px-2.5 py-1.5 rounded-[8px] bg-muted/70 hover:bg-muted active:opacity-80 flex-row items-center gap-1.5 transition-colors"
             onPress={() => {
               void pickLocalImages().then((picked) => {
                 if (picked.length > 0) pendingImages.update((list) => [...list, ...picked]);
@@ -952,10 +965,10 @@ function App() {
 
           <View
             role="button"
-            class={`px-2.5 py-1.5 rounded-[8px] border flex-row items-center gap-1.5 ${
+            class={`px-2.5 py-1.5 rounded-[8px] border flex-row items-center gap-1.5 transition-colors ${
               enableThinking()
-                ? "bg-primary border-primary"
-                : "bg-transparent border-border"
+                ? "bg-primary border-primary hover:opacity-90"
+                : "bg-transparent border-border hover:bg-muted/60"
             }`}
             onPress={() => enableThinking.update((v) => !v)}
           >
@@ -978,8 +991,10 @@ function App() {
           <If when={desktop}>
             <View
               role="button"
-              class={`w-8 h-8 rounded-full items-center justify-center ${
-                isRecordingVoice() ? "bg-destructive" : "bg-muted/80"
+              class={`w-8 h-8 rounded-full items-center justify-center transition-colors ${
+                isRecordingVoice()
+                  ? "bg-destructive"
+                  : "bg-muted/70 hover:bg-muted active:opacity-80"
               }`}
               onPress={() => void handleVoiceInput()}
             >
@@ -993,11 +1008,11 @@ function App() {
 
           <View
             role="button"
-            class={`w-8 h-8 rounded-full items-center justify-center ${
+            class={`w-8 h-8 rounded-full items-center justify-center transition-colors ${
               isGenerating()
-                ? "bg-destructive"
+                ? "bg-destructive hover:opacity-90"
                 : canSend()
-                  ? "bg-primary"
+                  ? "bg-primary hover:opacity-90 active:opacity-80"
                   : "bg-muted"
             }`}
             onPress={() => {
@@ -1085,21 +1100,38 @@ function App() {
             </If>
           </View>
 
-          <View
-            role="button"
-            accessibilityLabel="Settings"
-            class={`w-7 h-7 rounded-[8px] border items-center justify-center ${
-              drawerOpen() && drawerTab() !== "models"
-                ? "bg-primary border-primary"
-                : "bg-secondary border-border"
-            }`}
-            onPress={() => openDrawer("general")}
-          >
-            <Icon
-              name="settings"
-              size={14}
-              tone={drawerOpen() && drawerTab() !== "models" ? "primary-foreground" : "muted"}
-            />
+          <View class="flex-row items-center gap-2">
+            <If when={Boolean(contextOccupancyLabel())}>
+              <View
+                role="button"
+                class="px-2 py-1 rounded-[8px] bg-secondary border border-border hover:bg-muted/70 transition-colors"
+                onPress={() => openDrawer("advanced")}
+              >
+                <Text
+                  class="text-[11px] text-muted-foreground"
+                  style={getMonoFontFamily() ? { fontFamily: getMonoFontFamily() } : {}}
+                >
+                  {contextOccupancyLabel()}
+                </Text>
+              </View>
+            </If>
+
+            <View
+              role="button"
+              accessibilityLabel="Settings"
+              class={`w-7 h-7 rounded-[8px] border items-center justify-center transition-colors ${
+                drawerOpen() && drawerTab() !== "models"
+                  ? "bg-primary border-primary"
+                  : "bg-secondary border-border hover:bg-muted/70"
+              }`}
+              onPress={() => openDrawer("general")}
+            >
+              <Icon
+                name="settings"
+                size={14}
+                tone={drawerOpen() && drawerTab() !== "models" ? "primary-foreground" : "muted"}
+              />
+            </View>
           </View>
         </View>
 
@@ -1147,7 +1179,7 @@ function App() {
                   {(chip) => (
                     <View
                       role="button"
-                      class="px-3 py-1.5 rounded-[8px] bg-secondary border border-border flex-row items-center gap-1.5"
+                      class="px-3 py-1.5 rounded-[8px] bg-secondary border border-border hover:bg-muted/80 active:opacity-80 flex-row items-center gap-1.5 transition-colors"
                       onPress={() => {
                         if (chip().prompt.endsWith("\n\n")) {
                           draft.set(chip().prompt);

@@ -27,7 +27,7 @@ export function Sidebar(props: SidebarProps) {
         <Text class="text-[14px] font-medium text-foreground">Stoa</Text>
         <View
           role="button"
-          class="px-2.5 py-1.5 rounded-[8px] bg-muted flex-row items-center gap-1.5"
+          class="px-2.5 py-1.5 rounded-[8px] bg-muted hover:bg-muted/80 active:opacity-80 flex-row items-center gap-1.5 transition-colors"
           onPress={props.onNewThread}
         >
           <Icon name="plus" size={13} tone="foreground" />
@@ -53,8 +53,8 @@ export function Sidebar(props: SidebarProps) {
             return (
               <View
                 role="button"
-                class={`px-3 py-2 mb-0.5 rounded-[12px] flex-row items-center justify-between ${
-                  active() ? "bg-muted" : ""
+                class={`px-3 py-2 mb-0.5 rounded-[12px] flex-row items-center justify-between transition-colors ${
+                  active() ? "bg-muted" : "hover:bg-muted/50"
                 }`}
                 onPress={() => props.onSelectSession(s().id)}
               >
@@ -67,7 +67,11 @@ export function Sidebar(props: SidebarProps) {
                   {s().title}
                 </Text>
                 <If when={props.sessions().length > 1}>
-                  <View role="button" class="pl-2" onPress={() => props.onDeleteSession(s().id)}>
+                  <View
+                    role="button"
+                    class="pl-2 opacity-40 hover:opacity-100 transition-opacity"
+                    onPress={() => props.onDeleteSession(s().id)}
+                  >
                     <Text class="text-[13px] text-muted-foreground">×</Text>
                   </View>
                 </If>
@@ -81,7 +85,7 @@ export function Sidebar(props: SidebarProps) {
       <View class="p-3 border-t border-border">
         <View
           role="button"
-          class="px-2.5 py-2 rounded-[10px] flex-row items-center justify-between"
+          class="px-2.5 py-2 rounded-[10px] hover:bg-muted/60 active:bg-muted flex-row items-center justify-between transition-colors"
           onPress={props.onOpenSettings}
         >
           <View class="flex-row items-center gap-2">

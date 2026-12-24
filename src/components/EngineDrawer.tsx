@@ -1,5 +1,5 @@
 import { Clipboard, Scroll, signal, Text, View } from "nsh";
-import { Input } from "nsh/base";
+import { Input, Switch } from "nsh/base";
 import type { DiscoveredGguf, LocalModelPaths, SpecMode } from "../engine";
 import { evaluateModelFit, wiredLimitCommand, type ContextMode, type HardwareProfile } from "../fit";
 import { DEFAULT_GATEWAY_URL } from "../gateway";
@@ -114,8 +114,10 @@ function FormRow(p: {
       </View>
       <View
         role="button"
-        class={`px-3 py-1 rounded-[8px] border ${
-          p.active ? "bg-primary border-primary" : "bg-muted border-border"
+        class={`px-3 py-1 rounded-[8px] border transition-colors ${
+          p.active
+            ? "bg-primary border-primary hover:opacity-90"
+            : "bg-muted border-border hover:bg-muted/80"
         }`}
         onPress={p.onPress}
       >
@@ -127,6 +129,36 @@ function FormRow(p: {
           {p.value}
         </Text>
       </View>
+    </View>
+  );
+}
+
+function SwitchRow(p: {
+  label: string;
+  desc?: string;
+  checked: boolean;
+  last?: boolean;
+  onToggle: () => void;
+}) {
+  return (
+    <View
+      class={`px-4 py-3 flex-row items-center justify-between gap-3 ${
+        p.last ? "" : "border-b border-border"
+      }`}
+    >
+      <View class="flex-1 min-w-0">
+        <Text class="text-[13px] font-medium text-foreground">{p.label}</Text>
+        <If when={Boolean(p.desc)}>
+          <Text class="text-[11px] text-muted-foreground mt-0.5">{p.desc ?? ""}</Text>
+        </If>
+      </View>
+      <Switch
+        checked={p.checked}
+        onChange={() => p.onToggle()}
+        accessibilityLabel={p.label}
+        trackClass="w-9 h-5 rounded-full bg-muted checked:bg-primary p-0.5 transition-colors"
+        thumbClass="w-4 h-4 rounded-full bg-background shadow-sm checked:translate-x-4 transition-transform"
+      />
     </View>
   );
 }
@@ -218,8 +250,8 @@ export function EngineDrawer(props: SettingsModalProps) {
                 return (
                   <View
                     role="button"
-                    class={`px-2.5 py-2 rounded-[10px] flex-row items-center gap-2.5 ${
-                      selected() ? "bg-muted" : ""
+                    class={`px-2.5 py-2 rounded-[10px] flex-row items-center gap-2.5 transition-colors ${
+                      selected() ? "bg-muted" : "hover:bg-muted/50"
                     }`}
                     onPress={() => props.onSelectTab(item().id)}
                   >
@@ -565,42 +597,36 @@ export function EngineDrawer(props: SettingsModalProps) {
                   active
                   onPress={props.onCycleSpecMode}
                 />
-                <FormRow
+                <SwitchRow
                   label={zh() ? "电池静音模式 (Eco)" : "Eco Battery Mode"}
-                  value={props.ecoMode() ? "ON" : "OFF"}
-                  active={props.ecoMode()}
-                  onPress={props.onToggleEcoMode}
+                  checked={props.ecoMode()}
+                  onToggle={props.onToggleEcoMode}
                 />
-                <FormRow
+                <SwitchRow
                   label={zh() ? "MoE 专家 CPU 分流" : "MoE CPU Offload (--cpu-moe)"}
-                  value={props.cpuMoeOffload() ? "ON" : "OFF"}
-                  active={props.cpuMoeOffload()}
-                  onPress={props.onToggleCpuMoe}
+                  checked={props.cpuMoeOffload()}
+                  onToggle={props.onToggleCpuMoe}
                 />
-                <FormRow
+                <SwitchRow
                   label={zh() ? "智能路由 (Auto-Route)" : "Auto-Route"}
-                  value={props.autoRoute() ? "ON" : "OFF"}
-                  active={props.autoRoute()}
-                  onPress={props.onToggleAutoRoute}
+                  checked={props.autoRoute()}
+                  onToggle={props.onToggleAutoRoute}
                 />
-                <FormRow
+                <SwitchRow
                   label={zh() ? "本地文件 RAG" : "Local RAG"}
-                  value={props.localRag() ? "ON" : "OFF"}
-                  active={props.localRag()}
-                  onPress={props.onToggleLocalRag}
+                  checked={props.localRag()}
+                  onToggle={props.onToggleLocalRag}
                 />
-                <FormRow
+                <SwitchRow
                   label={zh() ? "本地工具调用" : "Local Tools"}
-                  value={props.toolsEnabled() ? "ON" : "OFF"}
-                  active={props.toolsEnabled()}
-                  onPress={props.onToggleTools}
+                  checked={props.toolsEnabled()}
+                  onToggle={props.onToggleTools}
                 />
-                <FormRow
+                <SwitchRow
                   label={zh() ? "严格 JSON 输出 (GBNF)" : "Strict JSON (GBNF)"}
-                  value={props.strictJson() ? "ON" : "OFF"}
-                  active={props.strictJson()}
+                  checked={props.strictJson()}
                   last
-                  onPress={props.onToggleStrictJson}
+                  onToggle={props.onToggleStrictJson}
                 />
               </View>
 

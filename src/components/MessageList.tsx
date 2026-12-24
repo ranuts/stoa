@@ -75,13 +75,14 @@ export function MessageList(props: MessageListProps) {
                 const showThink = () => Boolean(props.expandedThinking()[msg().id]);
 
                 return (
-                  <View
-                    class={
-                      isUser()
-                        ? "self-end max-w-[82%] px-4 py-3 rounded-[20px] bg-muted"
-                        : "self-start w-full py-1"
-                    }
-                  >
+                  <View class={isUser() ? "self-end max-w-[82%] flex-col items-end" : "self-start w-full py-1"}>
+                    <View
+                      class={
+                        isUser()
+                          ? "px-4 py-2.5 rounded-[20px] bg-muted"
+                          : "w-full"
+                      }
+                    >
                     {/* Attached Images */}
                     <If when={Boolean(msg().images && msg().images!.length > 0)}>
                       <View class="flex-row flex-wrap gap-2 mb-2.5">
@@ -259,13 +260,18 @@ export function MessageList(props: MessageListProps) {
                         }}
                       </Each>
                     </View>
+                    </View>
 
-                    {/* Quiet Footer Actions (Lucide icons matching muted-foreground) */}
-                    <View class="flex-row items-center justify-between mt-3 gap-3">
+                    {/* Quiet Footer Actions (outside user bubble, DSH / Claude standard) */}
+                    <View
+                      class={`flex-row items-center mt-2 gap-3 opacity-65 hover:opacity-100 transition-opacity ${
+                        isUser() ? "justify-end px-1" : "justify-between"
+                      }`}
+                    >
                       <View class="flex-row items-center gap-3.5">
                         <View
                           role="button"
-                          class="flex-row items-center gap-1"
+                          class="flex-row items-center gap-1 hover:opacity-80"
                           onPress={() => {
                             void Clipboard.writeText(msg().content).then(() =>
                               props.onCopied(props.t().copied),
@@ -281,7 +287,7 @@ export function MessageList(props: MessageListProps) {
                             <View class="flex-row items-center gap-3.5">
                               <View
                                 role="button"
-                                class="flex-row items-center gap-1"
+                                class="flex-row items-center gap-1 hover:opacity-80"
                                 onPress={() => props.onSpeak(msg().content)}
                               >
                                 <Icon name="volume-2" size={12} tone="muted" />
@@ -291,7 +297,7 @@ export function MessageList(props: MessageListProps) {
                               </View>
                               <View
                                 role="button"
-                                class="flex-row items-center gap-1"
+                                class="flex-row items-center gap-1 hover:opacity-80"
                                 onPress={() => props.onRegenerate(msg().id)}
                               >
                                 <Icon name="rotate-ccw" size={12} tone="muted" />
@@ -304,7 +310,7 @@ export function MessageList(props: MessageListProps) {
                         >
                           <View
                             role="button"
-                            class="flex-row items-center gap-1"
+                            class="flex-row items-center gap-1 hover:opacity-80"
                             onPress={() => props.onEditAndBranch(msg().id)}
                           >
                             <Icon name="git-branch" size={12} tone="muted" />
