@@ -144,7 +144,23 @@ export async function connectChromeMcp(onExit?: () => void): Promise<StdioMcpCon
     // ignore
   }
 
-  const shellCmd = `PATH="${extraPath}:$PATH" "${args[0]}" --autoConnect --no-usage-statistics`;
+  // If Stoa itself can read Chrome's DevToolsActivePort, pass --wsEndpoint directly
+  // so the spawned Node child process never hits macOS TCC EPERM reading Chrome's container.
+  let connectArg = "--autoConnect";
+  try {
+    const activePortPath = `${os.homedir()}/Library/Application Support/Google/Chrome/DevToolsActivePort`;
+    const raw = (await fs.readFile(activePortPath, "utf8")).trim();
+    const lines = raw.split("\n").map((l) => l.trim()).filter(Boolean);
+    const port = Number(lines[0]);
+    const wsPath = lines[1];
+    if (Number.isInteger(port) && port > 0 && wsPath && wsPath.startsWith("/")) {
+      connectArg = `--wsEndpoint "ws://127.0.0.1:${port}${wsPath}"`;
+    }
+  } catch {
+    // Fall back to --autoConnect
+  }
+
+  const shellCmd = `PATH="${extraPath}:$PATH" "${args[0]}" ${connectArg} --no-usage-statistics`;
   const proc = spawn("sh", ["-c", shellCmd], { lines: true, stdin: "pipe" });
   activeProc = proc;
 
