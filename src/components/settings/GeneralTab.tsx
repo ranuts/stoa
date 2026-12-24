@@ -44,10 +44,12 @@ export function GeneralTab(props: SettingsModalProps) {
         ? L("permissions.filesTitle")
         : L("permissions.automationTitle");
 
-  const permDesc = (id: SystemPermissionStatus["id"]) =>
-    id === "chrome_data"
-      ? L("permissions.chromeDataDesc")
-      : id === "files_folders"
+  const permDesc = (item: SystemPermissionStatus) =>
+    item.id === "chrome_data"
+      ? item.status === "denied" || item.status === "needs_setup"
+        ? L("permissions.chromeDataDescAction")
+        : L("permissions.chromeDataDesc")
+      : item.id === "files_folders"
         ? L("permissions.filesDesc")
         : L("permissions.automationDesc");
 
@@ -386,39 +388,62 @@ export function GeneralTab(props: SettingsModalProps) {
                         <Text class="text-[12.5px] font-medium text-foreground">
                           {permTitle(item().id)}
                         </Text>
-                        <View class="flex-row items-center gap-1 px-1.5 py-0.5 rounded-md bg-secondary">
-                          <View
-                            class="w-1.5 h-1.5 rounded-full"
-                            style={{ backgroundColor: badge().color }}
-                          />
-                          <Text class="text-[10.5px] font-medium text-muted-foreground">
-                            {badge().text}
-                          </Text>
-                        </View>
+                        <If when={item().status !== "granted"}>
+                          <View class="flex-row items-center gap-1 px-1.5 py-0.5 rounded-md bg-secondary">
+                            <View
+                              class="w-1.5 h-1.5 rounded-full"
+                              style={{ backgroundColor: badge().color }}
+                            />
+                            <Text class="text-[10.5px] font-medium text-muted-foreground">
+                              {badge().text}
+                            </Text>
+                          </View>
+                        </If>
                       </View>
                       <Text class="text-[11px] text-muted-foreground">
-                        {permDesc(item().id)}
+                        {permDesc(item())}
                       </Text>
                     </View>
-                    <View
-                      role="button"
-                      class={`px-2.5 py-1.5 rounded-lg active:scale-[0.96] transition-all ${
-                        item().status === "denied" || item().status === "needs_setup"
-                          ? "bg-primary hover:opacity-90"
-                          : "bg-secondary border border-border hover:bg-muted"
-                      }`}
-                      onPress={() => void openSystemPermissionSettings(item().settingsUrl)}
+                    <If
+                      when={item().status === "granted"}
+                      else={
+                        <View
+                          role="button"
+                          class={`px-2.5 py-1.5 rounded-lg active:scale-[0.96] transition-all ${
+                            item().status === "denied" || item().status === "needs_setup"
+                              ? "bg-primary hover:opacity-90"
+                              : "hover:bg-muted/70"
+                          }`}
+                          onPress={() => void openSystemPermissionSettings(item().settingsUrl)}
+                        >
+                          <Text
+                            class={`text-[11px] font-medium ${
+                              item().status === "denied" || item().status === "needs_setup"
+                                ? "text-primary-foreground"
+                                : "text-muted-foreground"
+                            }`}
+                          >
+                            {item().status === "denied" || item().status === "needs_setup"
+                              ? L("permissions.openSettings")
+                              : L("permissions.manageSettings")}
+                          </Text>
+                        </View>
+                      }
                     >
-                      <Text
-                        class={`text-[11px] font-medium ${
-                          item().status === "denied" || item().status === "needs_setup"
-                            ? "text-primary-foreground"
-                            : "text-foreground"
-                        }`}
+                      <View
+                        role="button"
+                        class="px-2 py-1 rounded-md hover:bg-muted/60 flex-row items-center gap-1.5 transition-colors"
+                        onPress={() => void openSystemPermissionSettings(item().settingsUrl)}
                       >
-                        {L("permissions.openSettings")}
-                      </Text>
-                    </View>
+                        <View
+                          class="w-1.5 h-1.5 rounded-full"
+                          style={{ backgroundColor: "#28a948" }}
+                        />
+                        <Text class="text-[11.5px] font-medium text-muted-foreground">
+                          {L("permissions.granted")}
+                        </Text>
+                      </View>
+                    </If>
                   </View>
                 );
               }}
