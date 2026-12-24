@@ -1,6 +1,6 @@
 import { Scroll, Text, View, signal } from "nsh";
 import { Input, Switch } from "nsh/base";
-import type { Locale } from "../i18n";
+import { tr, type I18nKey, type Locale } from "../i18n";
 import type { ScheduledTask } from "../types";
 import { Icon, type IconName } from "./Icon";
 
@@ -56,32 +56,32 @@ const STARTER_TEMPLATES: Array<{
   },
 ];
 
-function formatInterval(mins: number, zh: boolean): string {
-  if (mins >= 1440) return zh ? "每天" : "Daily";
-  if (mins >= 60) return zh ? `每 ${mins / 60} 小时` : `Every ${mins / 60}h`;
-  return zh ? `每 ${mins} 分钟` : `Every ${mins}m`;
+function formatInterval(mins: number, locale: Locale): string {
+  if (mins >= 1440) return tr(locale, "scheduled.intervalDaily");
+  if (mins >= 60) return tr(locale, "scheduled.intervalHours", { n: mins / 60 });
+  return tr(locale, "scheduled.intervalMins", { n: mins });
 }
 
-function formatLastRun(ts: number | undefined, zh: boolean): string {
-  if (!ts) return zh ? "尚未运行" : "Never run";
+function formatLastRun(ts: number | undefined, locale: Locale): string {
+  if (!ts) return tr(locale, "scheduled.neverRun");
   const d = new Date(ts);
   const hh = String(d.getHours()).padStart(2, "0");
   const mm = String(d.getMinutes()).padStart(2, "0");
-  return zh ? `上次运行 ${hh}:${mm}` : `Last run ${hh}:${mm}`;
+  return tr(locale, "scheduled.lastRun", { time: `${hh}:${mm}` });
 }
 
 export function ScheduledPage(props: ScheduledPageProps) {
-  const zh = () => props.locale() === "zh";
+  const L = (k: I18nKey, p?: Record<string, string | number>) => tr(props.locale(), k, p);
   const creating = signal(false);
   const titleDraft = signal("");
   const promptDraft = signal("");
   const intervalDraft = signal(1440);
 
-  const INTERVAL_OPTIONS = [
-    { mins: 15, zh: "每 15 分钟", en: "15m" },
-    { mins: 60, zh: "每小时", en: "1h" },
-    { mins: 240, zh: "每 4 小时", en: "4h" },
-    { mins: 1440, zh: "每天", en: "Daily" },
+  const INTERVAL_OPTIONS: Array<{ mins: number; key: I18nKey }> = [
+    { mins: 15, key: "scheduled.opt15m" },
+    { mins: 60, key: "scheduled.opt1h" },
+    { mins: 240, key: "scheduled.opt4h" },
+    { mins: 1440, key: "scheduled.optDaily" },
   ];
 
   const submitTask = () => {
@@ -100,14 +100,8 @@ export function ScheduledPage(props: ScheduledPageProps) {
         {/* Editorial Page Header */}
         <View class="flex-row items-end justify-between gap-4">
           <View class="flex-1">
-            <Text class="text-[22px] font-medium text-foreground">
-              {zh() ? "定时任务" : "Scheduled Tasks"}
-            </Text>
-            <Text class="text-[13px] text-muted-foreground mt-1">
-              {zh()
-                ? "在后台按周期自动唤醒本地模型执行指令，完成后推送 macOS 系统通知。"
-                : "Automatically wake your local model on schedule and notify you when results are ready."}
-            </Text>
+            <Text class="text-[22px] font-medium text-foreground">{L("scheduled.title")}</Text>
+            <Text class="text-[13px] text-muted-foreground mt-1">{L("scheduled.subtitle")}</Text>
           </View>
           <View
             role="button"
@@ -116,7 +110,7 @@ export function ScheduledPage(props: ScheduledPageProps) {
           >
             <Icon name="plus" size={14} tone="primary-foreground" />
             <Text class="text-[12.5px] font-medium text-primary-foreground">
-              {zh() ? "新建任务" : "New Task"}
+              {L("scheduled.newTask")}
             </Text>
           </View>
         </View>
@@ -126,7 +120,7 @@ export function ScheduledPage(props: ScheduledPageProps) {
           <View class="rounded-[16px] bg-card border border-border shadow-md p-4 flex-col gap-3">
             <View class="flex-row items-center justify-between">
               <Text class="text-[13.5px] font-medium text-foreground">
-                {zh() ? "创建定时自动化" : "Create Automation"}
+                {L("scheduled.createTitle")}
               </Text>
               <View class="flex-row items-center gap-1">
                 <Each of={INTERVAL_OPTIONS}>
@@ -147,7 +141,7 @@ export function ScheduledPage(props: ScheduledPageProps) {
                             active() ? "text-primary-foreground" : "text-foreground"
                           }`}
                         >
-                          {zh() ? opt().zh : opt().en}
+                          {L(opt().key)}
                         </Text>
                       </View>
                     );
@@ -158,7 +152,7 @@ export function ScheduledPage(props: ScheduledPageProps) {
 
             <Input
               class="w-full px-3 py-2 rounded-[10px] bg-background border border-border text-[13px] text-foreground"
-              placeholder={zh() ? "任务标题，例如：早间行情简报" : "Task title, e.g. Morning Market Brief"}
+              placeholder={L("scheduled.titlePlaceholder")}
               value={titleDraft()}
               onChange={(e) => titleDraft.set(e.value)}
             />
@@ -166,11 +160,7 @@ export function ScheduledPage(props: ScheduledPageProps) {
             <Input
               multiline
               class="w-full min-h-[72px] px-3 py-2 rounded-[10px] bg-background border border-border text-[13px] text-foreground"
-              placeholder={
-                zh()
-                  ? "每次触发时要执行的完整指令…"
-                  : "Instruction to execute whenever this task triggers…"
-              }
+              placeholder={L("scheduled.promptPlaceholder")}
               value={promptDraft()}
               onChange={(e) => promptDraft.set(e.value)}
             />
@@ -181,7 +171,7 @@ export function ScheduledPage(props: ScheduledPageProps) {
                 class="px-3 py-1.5 rounded-[10px] bg-secondary border border-border hover:bg-muted/80"
                 onPress={() => creating.set(false)}
               >
-                <Text class="text-[12px] text-foreground">{zh() ? "取消" : "Cancel"}</Text>
+                <Text class="text-[12px] text-foreground">{L("common.cancel")}</Text>
               </View>
               <View
                 role="button"
@@ -189,7 +179,7 @@ export function ScheduledPage(props: ScheduledPageProps) {
                 onPress={submitTask}
               >
                 <Text class="text-[12px] font-medium text-primary-foreground">
-                  {zh() ? "保存任务" : "Save Task"}
+                  {L("scheduled.saveTask")}
                 </Text>
               </View>
             </View>
@@ -200,7 +190,7 @@ export function ScheduledPage(props: ScheduledPageProps) {
         <If when={props.tasks().length > 0}>
           <View class="flex-col gap-2.5">
             <Text class="text-[11.5px] font-medium text-muted-foreground px-1">
-              {zh() ? `我的任务 (${props.tasks().length})` : `Active Tasks (${props.tasks().length})`}
+              {L("scheduled.activeTasks", { count: props.tasks().length })}
             </Text>
             <Each of={props.tasks()}>
               {(tk) => (
@@ -211,7 +201,7 @@ export function ScheduledPage(props: ScheduledPageProps) {
                         <Text class="text-[14px] font-medium text-foreground">{tk().title}</Text>
                         <View class="px-2 py-0.5 rounded-[6px] bg-secondary border border-border">
                           <Text class="text-[11px] text-muted-foreground">
-                            {formatInterval(tk().intervalMins, zh())}
+                            {formatInterval(tk().intervalMins, props.locale())}
                           </Text>
                         </View>
                       </View>
@@ -232,7 +222,7 @@ export function ScheduledPage(props: ScheduledPageProps) {
 
                   <View class="flex-row items-center justify-between pt-2 border-t border-border">
                     <Text class="text-[11.5px] text-muted-foreground">
-                      {formatLastRun(tk().lastRunAt, zh())}
+                      {formatLastRun(tk().lastRunAt, props.locale())}
                     </Text>
                     <View class="flex-row items-center gap-2">
                       <View
@@ -241,7 +231,7 @@ export function ScheduledPage(props: ScheduledPageProps) {
                         onPress={() => props.onRunTaskNow(tk())}
                       >
                         <Text class="text-[11.5px] font-medium text-foreground">
-                          {zh() ? "立即执行" : "Run now"}
+                          {L("scheduled.runNow")}
                         </Text>
                       </View>
                       <View
@@ -250,7 +240,7 @@ export function ScheduledPage(props: ScheduledPageProps) {
                         onPress={() => props.onDeleteTask(tk().id)}
                       >
                         <Text class="text-[11.5px] text-muted-foreground">
-                          {zh() ? "删除" : "Delete"}
+                          {L("common.delete")}
                         </Text>
                       </View>
                     </View>
@@ -264,42 +254,45 @@ export function ScheduledPage(props: ScheduledPageProps) {
         {/* Curated 1-Click Starter Templates */}
         <View class="flex-col gap-2.5">
           <Text class="text-[11.5px] font-medium text-muted-foreground px-1">
-            {zh() ? "推荐模板 · 一键启用" : "Starter Templates · One-Click Setup"}
+            {L("scheduled.starterHeader")}
           </Text>
           <View class="flex-col gap-2">
             <Each of={STARTER_TEMPLATES}>
-              {(tpl) => (
-                <View
-                  role="button"
-                  class="rounded-[16px] bg-secondary/70 border border-border p-4 flex-row items-center justify-between gap-4 hover:bg-muted/70 hover:border-foreground/20 active:scale-[0.99] transition-all duration-150"
-                  onPress={() =>
-                    props.onAddTask(
-                      zh() ? tpl().titleZh : tpl().titleEn,
-                      zh() ? tpl().promptZh : tpl().promptEn,
-                      tpl().intervalMins,
-                    )
-                  }
-                >
-                  <View class="flex-row items-start gap-3 flex-1 min-w-0">
-                    <View class="w-8 h-8 rounded-[10px] bg-card border border-border items-center justify-center mt-0.5">
-                      <Icon name={tpl().icon} size={15} tone="foreground" />
+              {(tpl) => {
+                const isZh = () => props.locale() === "zh";
+                return (
+                  <View
+                    role="button"
+                    class="rounded-[16px] bg-secondary/70 border border-border p-4 flex-row items-center justify-between gap-4 hover:bg-muted/70 hover:border-foreground/20 active:scale-[0.99] transition-all duration-150"
+                    onPress={() =>
+                      props.onAddTask(
+                        isZh() ? tpl().titleZh : tpl().titleEn,
+                        isZh() ? tpl().promptZh : tpl().promptEn,
+                        tpl().intervalMins,
+                      )
+                    }
+                  >
+                    <View class="flex-row items-start gap-3 flex-1 min-w-0">
+                      <View class="w-8 h-8 rounded-[10px] bg-card border border-border items-center justify-center mt-0.5">
+                        <Icon name={tpl().icon} size={15} tone="foreground" />
+                      </View>
+                      <View class="flex-1 min-w-0">
+                        <Text class="text-[13.5px] font-medium text-foreground">
+                          {isZh() ? tpl().titleZh : tpl().titleEn}
+                        </Text>
+                        <Text class="text-[12px] text-muted-foreground mt-0.5">
+                          {isZh() ? tpl().descZh : tpl().descEn}
+                        </Text>
+                      </View>
                     </View>
-                    <View class="flex-1 min-w-0">
-                      <Text class="text-[13.5px] font-medium text-foreground">
-                        {zh() ? tpl().titleZh : tpl().titleEn}
-                      </Text>
-                      <Text class="text-[12px] text-muted-foreground mt-0.5">
-                        {zh() ? tpl().descZh : tpl().descEn}
+                    <View class="px-2.5 py-1 rounded-[8px] bg-card border border-border">
+                      <Text class="text-[11.5px] font-medium text-foreground">
+                        {L("common.addPlus")}
                       </Text>
                     </View>
                   </View>
-                  <View class="px-2.5 py-1 rounded-[8px] bg-card border border-border">
-                    <Text class="text-[11.5px] font-medium text-foreground">
-                      {zh() ? "+ 添加" : "+ Add"}
-                    </Text>
-                  </View>
-                </View>
-              )}
+                );
+              }}
             </Each>
           </View>
         </View>

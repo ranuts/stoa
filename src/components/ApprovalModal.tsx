@@ -1,7 +1,7 @@
 import { signal, Text, View } from "nsh";
 import { Input } from "nsh/base";
 import type { ApprovalOutcome, ApprovalRequest } from "../harness";
-import type { Locale, UiStrings } from "../i18n";
+import { tr, type I18nKey, type Locale, type UiStrings } from "../i18n";
 import { getMonoFontFamily } from "../theme";
 import { Icon } from "./Icon";
 
@@ -40,7 +40,7 @@ export interface ApprovalModalProps {
 
 export function ApprovalModal(props: ApprovalModalProps) {
   const feedback = signal("");
-  const zh = () => props.locale() === "zh";
+  const L = (k: I18nKey, p?: Record<string, string | number>) => tr(props.locale(), k, p);
   const isHighRisk = () => props.pending()?.req.riskLevel === "high";
   const canAllowSession = () => Boolean(props.pending()?.req.scopeKey) && !isHighRisk();
 
@@ -67,7 +67,7 @@ export function ApprovalModal(props: ApprovalModalProps) {
           <If when={isHighRisk()}>
             <View class="px-2 py-0.5 rounded-[6px] bg-destructive">
               <Text class="text-[11px] font-medium text-destructive-foreground">
-                {zh() ? "高危操作 · 必须单次确认" : "High Risk · Confirm Once"}
+                {L("hitl.highRiskBadge")}
               </Text>
             </View>
           </If>
@@ -89,11 +89,7 @@ export function ApprovalModal(props: ApprovalModalProps) {
 
         <Input
           class="w-full px-3 py-1.5 rounded-[10px] bg-card border border-input text-[12px] text-foreground"
-          placeholder={
-            zh()
-              ? "可选：拒绝时附带修改建议（将直接反馈给模型继续调整）…"
-              : "Optional: add guidance if denying (fed back to the model)…"
-          }
+          placeholder={L("hitl.denyFeedbackPlaceholder")}
           value={feedback()}
           onChange={(e) => feedback.set(e.value)}
           onSubmit={() => finish("deny")}
@@ -106,7 +102,7 @@ export function ApprovalModal(props: ApprovalModalProps) {
             onPress={() => finish("deny")}
           >
             <Text class="text-[12px] text-foreground">
-              {feedback().trim() ? (zh() ? "带反馈拒绝" : "Deny w/ Feedback") : props.t().deny}
+              {feedback().trim() ? L("hitl.denyWithFeedback") : props.t().deny}
             </Text>
           </View>
           <If when={canAllowSession()}>

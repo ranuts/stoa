@@ -1,6 +1,6 @@
 import { Scroll, Text, View, signal } from "nsh";
 import { Input } from "nsh/base";
-import type { Locale, UiStrings } from "../i18n";
+import { tr, type I18nKey, type Locale, type UiStrings } from "../i18n";
 import type { Session } from "../types";
 import { Icon, type IconName } from "./Icon";
 
@@ -51,7 +51,7 @@ function findHits(sessions: Session[], query: string): SearchHit[] {
 export function CommandPalette(props: CommandPaletteProps) {
   const query = signal("");
   const selectedIdx = signal(0);
-  const zh = () => props.locale() === "zh";
+  const L = (k: I18nKey, p?: Record<string, string | number>) => tr(props.locale(), k, p);
   const hits = () => findHits(props.sessions(), query());
 
   const quickActions = (): Array<{
@@ -64,7 +64,7 @@ export function CommandPalette(props: CommandPaletteProps) {
     {
       id: "new",
       icon: "plus",
-      label: zh() ? "新建对话" : "New Thread",
+      label: L("palette.actionNew"),
       shortcut: "⌘N",
       run: () => {
         props.onNewThread();
@@ -74,7 +74,7 @@ export function CommandPalette(props: CommandPaletteProps) {
     {
       id: "models",
       icon: "cpu",
-      label: zh() ? "切换本地 / 云端模型" : "Switch Local / Cloud Model",
+      label: L("palette.actionModels"),
       shortcut: "⌘M",
       run: () => {
         props.onClose();
@@ -84,7 +84,7 @@ export function CommandPalette(props: CommandPaletteProps) {
     {
       id: "web",
       icon: "plug",
-      label: zh() ? "切换实时联网搜索" : "Toggle Live Web Search",
+      label: L("palette.actionWeb"),
       shortcut: "⌘⇧W",
       run: () => {
         props.onToggleWeb();
@@ -94,7 +94,7 @@ export function CommandPalette(props: CommandPaletteProps) {
     {
       id: "settings",
       icon: "settings",
-      label: zh() ? "打开偏好设置" : "Open Settings",
+      label: L("palette.actionSettings"),
       shortcut: "⌘,",
       run: () => {
         props.onClose();
@@ -159,11 +159,7 @@ export function CommandPalette(props: CommandPaletteProps) {
           <Input
             autoFocus
             class="flex-1 text-[14px] text-foreground bg-transparent border-0"
-            placeholder={
-              zh()
-                ? "搜索历史会话、消息正文或快捷操作…"
-                : "Search threads, message text, or actions…"
-            }
+            placeholder={L("palette.placeholder")}
             value={query()}
             onChange={(e) => {
               query.set(e.value);
@@ -188,7 +184,7 @@ export function CommandPalette(props: CommandPaletteProps) {
           <If when={!query().trim()}>
             <View class="mb-3">
               <Text class="px-2.5 py-1 text-[11px] font-medium text-muted-foreground">
-                {zh() ? "快捷操作" : "Quick Actions"}
+                {L("palette.quickActions")}
               </Text>
               <Each of={quickActions()}>
                 {(act, idx) => (
@@ -214,19 +210,15 @@ export function CommandPalette(props: CommandPaletteProps) {
           <View>
             <Text class="px-2.5 py-1 text-[11px] font-medium text-muted-foreground">
               {query().trim()
-                ? zh()
-                  ? `命中会话 (${hits().length})`
-                  : `Matching Threads (${hits().length})`
-                : zh()
-                  ? "最近会话"
-                  : "Recent Threads"}
+                ? L("palette.matchingThreads", { count: hits().length })
+                : L("palette.recentThreads")}
             </Text>
             <If
               when={hits().length > 0}
               else={
                 <View class="px-3 py-8 items-center">
                   <Text class="text-[12.5px] text-muted-foreground">
-                    {zh() ? "未找到匹配的会话或消息内容" : "No matching threads or messages"}
+                    {L("palette.noMatches")}
                   </Text>
                 </View>
               }

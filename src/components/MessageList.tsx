@@ -1,7 +1,7 @@
 import { Clipboard, Image, List, Text, View, openUrl, signal, type ListRef } from "nsh";
 import { Input } from "nsh/base";
 import { hasUndoableBackup, undoFileWrite } from "../hitl";
-import type { Locale, UiStrings } from "../i18n";
+import { tr, type Locale, type UiStrings } from "../i18n";
 import { parseContentBlocks, type ContentBlock } from "../markdown";
 import { parseStreamingBlocksCached } from "../stream-smooth";
 import { getMonoFontFamily } from "../theme";
@@ -48,20 +48,17 @@ function parseCompletedBlocksCached(msgId: string, content: string): ContentBloc
 }
 
 function formatMetrics(m: TurnMetrics, locale: Locale): string {
-  const zh = locale === "zh";
   const parts: string[] = [];
-  if (m.predTps) parts.push(zh ? `${m.predTps.toFixed(1)} 字/秒` : `${m.predTps.toFixed(1)} tok/s`);
+  if (m.predTps) parts.push(tr(locale, "metrics.tokPerSec", { rate: m.predTps.toFixed(1) }));
   if (m.promptMs !== undefined) {
-    parts.push(
-      zh ? `首字 ${(m.promptMs / 1000).toFixed(2)}s` : `prefill ${(m.promptMs / 1000).toFixed(2)}s`,
-    );
+    parts.push(tr(locale, "metrics.prefill", { sec: (m.promptMs / 1000).toFixed(2) }));
   }
-  if (m.cacheN && m.cacheN > 0) parts.push(zh ? `缓存 ${m.cacheN}` : `cache ${m.cacheN} tok`);
+  if (m.cacheN && m.cacheN > 0) parts.push(tr(locale, "metrics.cache", { n: m.cacheN }));
   if (m.draftN && m.draftN > 0 && m.draftAccepted !== undefined) {
     const pct = Math.round((m.draftAccepted / m.draftN) * 100);
-    parts.push(zh ? `加速命中 ${pct}%` : `ngram ${pct}%`);
+    parts.push(tr(locale, "metrics.ngram", { pct }));
   }
-  parts.push(zh ? `共 ${(m.wallMs / 1000).toFixed(2)}s` : `${(m.wallMs / 1000).toFixed(2)}s`);
+  parts.push(tr(locale, "metrics.wall", { sec: (m.wallMs / 1000).toFixed(2) }));
   return parts.join(" · ");
 }
 
@@ -152,9 +149,9 @@ export function MessageList(props: MessageListProps) {
                             <View class="flex-row items-center gap-1.5">
                               <Icon name="sparkles" size={13} tone="muted" />
                               <Text class="text-[12px] font-medium text-muted-foreground">
-                                {currentLocale() === "zh"
-                                  ? `思考过程 · ${liveReasoning().length} 字`
-                                  : `Thinking · ${liveReasoning().length} chars`}
+                                {tr(currentLocale(), "metrics.thinkingChars", {
+                                  count: liveReasoning().length,
+                                })}
                               </Text>
                             </View>
                             <Text class="text-[11px] text-muted-foreground">
@@ -264,7 +261,7 @@ export function MessageList(props: MessageListProps) {
                                           }}
                                         >
                                           <Text class="text-[10.5px] font-medium text-foreground">
-                                            {currentLocale() === "zh" ? "撤销" : "Undo"}
+                                            {tr(currentLocale(), "common.undo")}
                                           </Text>
                                         </View>
                                       </If>

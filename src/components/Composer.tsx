@@ -3,7 +3,7 @@ import { Input } from "nsh/base";
 import type { CloudProviderId } from "../cloud-presets";
 import type { SlashCommand } from "../commands";
 import type { LocalModelPaths } from "../engine";
-import type { Locale, UiStrings } from "../i18n";
+import { tr, type I18nKey, type Locale, type UiStrings } from "../i18n";
 import type { ModelSpec } from "../models";
 import type { AttachedDocument } from "../rag";
 import type { CloudConfig, ImageAttachment, RouteTarget, ServerStatus } from "../types";
@@ -76,13 +76,13 @@ export interface ComposerProps {
 }
 
 export function Composer(props: ComposerProps) {
-  const zh = () => props.locale() === "zh";
+  const L = (k: I18nKey, p?: Record<string, string | number>) => tr(props.locale(), k, p);
 
   const permissionLabel = () => {
     const mode = props.permissionMode();
-    if (mode === "ask") return zh() ? "权限: 询问" : "Ask";
-    if (mode === "readonly") return zh() ? "权限: 只读" : "Read-Only";
-    return zh() ? "权限: 自动" : "Auto";
+    if (mode === "ask") return L("composer.permAsk");
+    if (mode === "readonly") return L("composer.permReadonly");
+    return L("composer.permAuto");
   };
 
   return (
@@ -150,7 +150,7 @@ export function Composer(props: ComposerProps) {
                 </Text>
                 <View
                   role="button"
-                  accessibilityLabel={zh() ? "取消绑定目录" : "Clear folder"}
+                  accessibilityLabel={L("composer.clearFolder")}
                   class="w-5 h-5 rounded items-center justify-center hover:bg-muted"
                   onPress={props.onClearWorkspaceDir}
                 >
@@ -201,10 +201,8 @@ export function Composer(props: ComposerProps) {
           class="w-full min-h-[36px] max-h-[150px] py-1 bg-transparent text-[14px] text-foreground"
           placeholder={
             props.routeTarget() === "cloud"
-              ? zh()
-                ? `向 ${props.currentModelDisplay()} 提问…`
-                : `Ask ${props.currentModelDisplay()}…`
-              : props.t().composerPlaceholder
+              ? L("composer.placeholderCloud", { model: props.currentModelDisplay() })
+              : L("composer.placeholderLocal")
           }
           value={props.draft()}
           onChange={(e) => props.onDraftChange(e.value)}
@@ -216,7 +214,7 @@ export function Composer(props: ComposerProps) {
           <View class="flex-row items-center gap-2">
             <View
               role="button"
-              accessibilityLabel={zh() ? "附件与选项" : "Attachments and options"}
+              accessibilityLabel={L("composer.attachOptions")}
               class={`w-8 h-8 rounded-full border items-center justify-center transition-all duration-150 active:scale-[0.92] focus-visible:ring-2 focus-visible:ring-ring ${
                 props.plusMenuOpen()
                   ? "bg-muted border-foreground/20"
@@ -233,7 +231,7 @@ export function Composer(props: ComposerProps) {
 
             <View
               role="button"
-              accessibilityLabel={zh() ? "切换模型" : "Switch model"}
+              accessibilityLabel={L("composer.switchModel")}
               class="h-8 px-3 rounded-full bg-secondary hover:bg-muted/80 hover:border-foreground/20 active:scale-[0.97] border border-border flex-row items-center gap-1.5 transition-all duration-150 focus-visible:ring-2 focus-visible:ring-ring"
               onPress={() => {
                 props.onClosePlusMenu();
@@ -262,7 +260,7 @@ export function Composer(props: ComposerProps) {
 
             <View
               role="button"
-              accessibilityLabel={zh() ? "选择 Agent 执行权限" : "Choose agent permission mode"}
+              accessibilityLabel={L("composer.choosePermission")}
               class={`h-8 px-2.5 rounded-full active:scale-[0.97] border flex-row items-center gap-1 transition-all duration-150 focus-visible:ring-2 focus-visible:ring-ring ${
                 props.permMenuOpen()
                   ? "bg-muted border-foreground/20"
@@ -281,13 +279,7 @@ export function Composer(props: ComposerProps) {
           <View
             role="button"
             accessibilityLabel={
-              props.isGenerating()
-                ? zh()
-                  ? "停止生成"
-                  : "Stop generation"
-                : zh()
-                  ? "发送消息"
-                  : "Send message"
+              props.isGenerating() ? L("composer.stopGeneration") : L("composer.sendMessage")
             }
             class={`w-8 h-8 rounded-full items-center justify-center transition-all duration-150 active:scale-[0.92] focus-visible:ring-2 focus-visible:ring-ring ${
               props.isGenerating()

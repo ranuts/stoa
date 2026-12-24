@@ -7,6 +7,7 @@ import {
   type CloudProviderPreset,
 } from "../../cloud-presets";
 import { evaluateModelFit, wiredLimitCommand } from "../../fit";
+import { tr, type I18nKey } from "../../i18n";
 import { MODELS, type ModelSpec } from "../../models";
 import { FormRow, type SettingsModalProps } from "./shared";
 
@@ -18,6 +19,7 @@ export function ModelsTab(props: SettingsModalProps) {
   const expandedProviderId = signal<string | null>(null);
   const fetchingProviderId = signal<string | null>(null);
   const customModelDraft = signal<string>("");
+  const L = (k: I18nKey, p?: Record<string, string | number>) => tr(props.locale(), k, p);
   const zh = () => props.locale() === "zh";
 
   const effectiveBaseUrl = (prov: CloudProviderPreset) =>
@@ -28,7 +30,7 @@ export function ModelsTab(props: SettingsModalProps) {
     const url = effectiveBaseUrl(prov);
     const label = zh() && prov.labelZh ? prov.labelZh : prov.label;
     if (!key && !prov.isCustom) {
-      props.onNotice(zh() ? `请先填入 ${label} API Key` : `Enter ${label} API Key first`);
+      props.onNotice(L("models.enterKeyFirst", { provider: label }));
       return;
     }
     fetchingProviderId.set(prov.id);
@@ -36,16 +38,10 @@ export function ModelsTab(props: SettingsModalProps) {
       const res = await fetchProviderModels(url, key);
       if (res.ok && res.models.length > 0) {
         props.onSetProviderModels(prov.id, res.models);
-        props.onNotice(
-          zh()
-            ? `${label} 验证成功，已拉取 ${res.models.length} 个模型`
-            : `${label} verified (${res.models.length} models)`,
-        );
+        props.onNotice(L("models.fetchSuccess", { provider: label, count: res.models.length }));
       } else {
         props.onNotice(
-          zh()
-            ? `${label} 拉取失败（${res.error ?? "请检查地址与 Key"}），可手动添加模型 ID`
-            : `${label} fetch failed (${res.error ?? "check URL & key"}) — you can add model IDs manually`,
+          L("models.fetchFailed", { provider: label, error: res.error ?? "HTTP error" }),
         );
       }
     } finally {
@@ -148,7 +144,7 @@ export function ModelsTab(props: SettingsModalProps) {
             onPress={() => props.onSelectModelsSubTab("local")}
           >
             <Text class="text-[12px] font-medium text-foreground">
-              {zh() ? "本地模型" : "Local Models"}
+              {L("models.localSubTab")}
             </Text>
           </View>
           <View
@@ -159,7 +155,7 @@ export function ModelsTab(props: SettingsModalProps) {
             onPress={() => props.onSelectModelsSubTab("cloud")}
           >
             <Text class="text-[12px] font-medium text-foreground">
-              {zh() ? "云端服务商" : "Cloud Providers"}
+              {L("models.cloudSubTab")}
             </Text>
           </View>
         </View>
@@ -210,12 +206,8 @@ export function ModelsTab(props: SettingsModalProps) {
             <If when={props.desktop}>
               <FormRow
                 label={props.t().importGguf}
-                desc={
-                  zh()
-                    ? "选择磁盘上任意 .gguf 权重文件直接运行"
-                    : "Pick any local .gguf weight file from disk"
-                }
-                value={zh() ? "选择文件…" : "Browse…"}
+                desc={L("models.importGgufDesc")}
+                value={L("common.browse")}
                 last
                 onPress={props.onImportLocalGguf}
               />
@@ -239,27 +231,19 @@ export function ModelsTab(props: SettingsModalProps) {
               <If when={props.desktop}>
                 <FormRow
                   label={props.t().scanGgufs}
-                  value={
-                    zh()
-                      ? `已发现 ${props.externalGgufs().length} 个`
-                      : `${props.externalGgufs().length} found`
-                  }
+                  value={L("models.foundCount", { count: props.externalGgufs().length })}
                   last={!props.isMac || props.hardware().totalRamGb > 24}
                   onPress={props.onScanExternalGgufs}
                 />
               </If>
               <If when={props.isMac && props.hardware().totalRamGb <= 24}>
                 <FormRow
-                  label={zh() ? "macOS 显存上限解锁" : "macOS GPU Wired Limit"}
-                  value={zh() ? "复制命令 ↗" : "Copy cmd ↗"}
+                  label={L("models.wiredLimitLabel")}
+                  value={L("models.copyCmd")}
                   last
                   onPress={() => {
                     void Clipboard.writeText(wiredLimitCommand(props.hardware())).then(() =>
-                      props.onNotice(
-                        zh()
-                          ? "已复制 macOS wired_limit_mb 命令"
-                          : "Copied macOS wired_limit_mb command",
-                      ),
+                      props.onNotice(L("models.copiedWiredLimit")),
                     );
                   }}
                 />
@@ -280,11 +264,7 @@ export function ModelsTab(props: SettingsModalProps) {
       {/* SUB-TAB 2: CLOUD PROVIDERS (Clean Collapsible List + Custom OpenAI-Compatible) */}
       <If when={props.modelsSubTab() === "cloud"}>
         <View class="flex-col gap-3">
-          <Text class="text-[12px] text-muted-foreground">
-            {zh()
-              ? "点击任一服务商展开配置 API Key（系统 Keychain 加密）与接口地址；支持自定义 OpenAI 兼容网关及手动添加模型。"
-              : "Click a provider to configure its API key (OS Keychain) and Base URL. Supports Custom OpenAI-compatible gateways and manual model IDs."}
-          </Text>
+          <Text class="text-[12px] text-muted-foreground">{L("models.cloudIntro")}</Text>
 
           <View class="rounded-xl bg-card border border-border overflow-hidden">
             <Each of={CLOUD_PROVIDERS}>
@@ -359,12 +339,8 @@ export function ModelsTab(props: SettingsModalProps) {
                             }`}
                           >
                             {isConfigured()
-                              ? zh()
-                                ? `已配置 · ${availModels().length}`
-                                : `Ready · ${availModels().length}`
-                              : zh()
-                                ? "未配置"
-                                : "Setup"}
+                              ? L("models.providerReady", { count: availModels().length })
+                              : L("models.providerSetup")}
                           </Text>
                         </View>
                         <Text class="text-[10px] text-muted-foreground">
@@ -379,7 +355,7 @@ export function ModelsTab(props: SettingsModalProps) {
                         {/* API Key + Fetch */}
                         <View class="flex-col gap-1">
                           <Text class="text-[11px] font-medium text-muted-foreground">
-                            API Key {zh() ? "（系统 Keychain 加密）" : "(OS Keychain)"}
+                            {L("models.apiKeyLabel")}
                           </Text>
                           <View class="flex-row items-center gap-2">
                             <Input
@@ -395,13 +371,7 @@ export function ModelsTab(props: SettingsModalProps) {
                               onPress={() => void handleFetchModels(prov())}
                             >
                               <Text class="text-[11.5px] font-medium text-foreground">
-                                {isFetching()
-                                  ? zh()
-                                    ? "拉取中…"
-                                    : "Fetching…"
-                                  : zh()
-                                    ? "验证并拉取"
-                                    : "Fetch"}
+                                {isFetching() ? L("models.fetchingBtn") : L("models.fetchBtn")}
                               </Text>
                             </View>
                           </View>
@@ -411,16 +381,14 @@ export function ModelsTab(props: SettingsModalProps) {
                         <View class="flex-col gap-1">
                           <View class="flex-row items-center justify-between">
                             <Text class="text-[11px] font-medium text-muted-foreground">
-                              {zh() ? "API 接口地址 (Base URL)" : "API Base URL"}
+                              {L("models.baseUrlLabel")}
                             </Text>
                             <If when={Boolean(props.cloudProviderUrls()[prov().id]?.trim())}>
                               <View
                                 role="button"
                                 onPress={() => props.onSaveProviderUrl(prov().id, "")}
                               >
-                                <Text class="text-[10.5px] text-accent">
-                                  {zh() ? "恢复默认" : "Reset"}
-                                </Text>
+                                <Text class="text-[10.5px] text-accent">{L("common.reset")}</Text>
                               </View>
                             </If>
                           </View>
@@ -435,9 +403,7 @@ export function ModelsTab(props: SettingsModalProps) {
                         {/* Model Pills + Manual Model ID Input */}
                         <View class="flex-col gap-1.5">
                           <Text class="text-[11px] font-medium text-muted-foreground">
-                            {zh()
-                              ? "模型列表（点击即可切换使用）"
-                              : "Models (click to activate)"}
+                            {L("models.modelsListLabel")}
                           </Text>
                           <If when={availModels().length > 0}>
                             <View class="flex-row flex-wrap gap-1.5">
@@ -486,11 +452,7 @@ export function ModelsTab(props: SettingsModalProps) {
                           <View class="flex-row items-center gap-2 pt-0.5">
                             <Input
                               class="flex-1 px-2.5 py-1 rounded-[8px] bg-background border border-input text-[11.5px] text-foreground"
-                              placeholder={
-                                zh()
-                                  ? "手动添加模型 ID（如 deepseek-v3 / gpt-4.1）…"
-                                  : "Add model ID manually (e.g. gpt-4.1)…"
-                              }
+                              placeholder={L("models.manualModelPlaceholder")}
                               value={customModelDraft()}
                               onChange={(e) => customModelDraft.set(e.value)}
                               onSubmit={() => handleAddManualModel(prov())}
@@ -501,7 +463,7 @@ export function ModelsTab(props: SettingsModalProps) {
                               onPress={() => handleAddManualModel(prov())}
                             >
                               <Text class="text-[11px] font-medium text-foreground">
-                                {zh() ? "+ 添加" : "+ Add"}
+                                {L("common.addPlus")}
                               </Text>
                             </View>
                           </View>

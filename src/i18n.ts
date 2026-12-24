@@ -1,22 +1,104 @@
 import process from "process";
+import enCatalog from "../locales/en.json";
+import zhCatalog from "../locales/zh-CN.json";
 import type { IconName } from "./components/Icon";
 import type { ThemePreference } from "./theme";
 
-export type Locale = "en" | "zh";
+/**
+ * Declarative locale registry backed by `locales/*.json`.
+ * To add a new language (e.g. Japanese or Traditional Chinese):
+ *   1. Add `locales/ja.json` mirroring `locales/en.json`
+ *   2. Register it in `CATALOGS` and `SUPPORTED_LOCALES` below
+ * Zero component edits required; missing keys automatically fall back to `en`.
+ */
+export const CATALOGS = {
+  en: enCatalog,
+  zh: zhCatalog,
+} as const;
+
+export type Locale = keyof typeof CATALOGS;
+
+export interface LocaleOption {
+  code: Locale;
+  nativeName: string;
+  englishName: string;
+}
+
+export const SUPPORTED_LOCALES: readonly LocaleOption[] = [
+  { code: "en", nativeName: "English", englishName: "English" },
+  { code: "zh", nativeName: "简体中文", englishName: "Simplified Chinese" },
+] as const;
+
+type DotPaths<T, Prefix extends string = ""> = T extends Record<string, unknown>
+  ? {
+      [K in keyof T & string]: T[K] extends Record<string, unknown>
+        ? DotPaths<T[K], `${Prefix}${K}.`>
+        : `${Prefix}${K}`;
+    }[keyof T & string]
+  : never;
+
+export type I18nKey = DotPaths<typeof enCatalog>;
+
+function flattenCatalog(
+  obj: Record<string, unknown>,
+  prefix = "",
+  out: Record<string, string> = {},
+): Record<string, string> {
+  for (const [k, v] of Object.entries(obj)) {
+    const key = prefix ? `${prefix}.${k}` : k;
+    if (v && typeof v === "object" && !Array.isArray(v)) {
+      flattenCatalog(v as Record<string, unknown>, key, out);
+    } else if (typeof v === "string") {
+      out[key] = v;
+    }
+  }
+  return out;
+}
+
+const FLAT_CATALOGS: Record<Locale, Record<string, string>> = {
+  en: flattenCatalog(enCatalog as unknown as Record<string, unknown>),
+  zh: flattenCatalog(zhCatalog as unknown as Record<string, unknown>),
+};
+
+/** Returns sorted leaf keys of a locale catalog (used by automated parity tests). */
+export function getLocaleKeys(locale: Locale): string[] {
+  return Object.keys(FLAT_CATALOGS[locale]).sort();
+}
+
+export function normalizeLocale(raw?: string | null): Locale {
+  const lower = (raw ?? "").trim().toLowerCase();
+  if (lower.startsWith("zh")) return "zh";
+  if (lower in CATALOGS) return lower as Locale;
+  return "en";
+}
 
 export function detectDefaultLocale(): Locale {
-  const lang = (process.env.LANG || process.env.LC_ALL || "").toLowerCase();
-  return lang.startsWith("zh") ? "zh" : "en";
+  return normalizeLocale(process.env.LANG || process.env.LC_ALL || "");
 }
 
 export function toggleLocale(cur: Locale): Locale {
-  return cur === "zh" ? "en" : "zh";
+  const idx = SUPPORTED_LOCALES.findIndex((l) => l.code === cur);
+  return SUPPORTED_LOCALES[(idx + 1) % SUPPORTED_LOCALES.length].code;
 }
 
-export interface QuickPromptItem {
-  icon: string;
-  label: string;
-  prompt: string;
+/**
+ * Type-safe message translator with `{{param}}` interpolation and automatic
+ * fallback to `locales/en.json`.
+ */
+export function tr(
+  locale: Locale,
+  key: I18nKey,
+  params?: Record<string, string | number>,
+): string {
+  const raw = FLAT_CATALOGS[locale]?.[key] ?? FLAT_CATALOGS.en[key] ?? key;
+  if (!params) return raw;
+  return raw.replace(/\{\{(\w+)\}\}/g, (_, name: string) =>
+    params[name] !== undefined ? String(params[name]) : `{{${name}}}`,
+  );
+}
+
+export function createTranslator(locale: Locale) {
+  return (key: I18nKey, params?: Record<string, string | number>) => tr(locale, key, params);
 }
 
 export interface UiStrings {
@@ -54,7 +136,6 @@ export interface UiStrings {
   moreModels: string;
   generalSection: string;
   settingsLabel: string;
-  quickPrompts: QuickPromptItem[];
   quickAskTitle: string;
   quickAskPlaceholder: string;
   quickAskPaste: string;
@@ -87,7 +168,6 @@ export interface UiStrings {
   cloudModel: string;
   cloudApiKey: string;
   checkUpdates: string;
-  copyWiredLimit: string;
   cancel: string;
   saveAndBranch: string;
   groupPinned: string;
@@ -123,284 +203,113 @@ export interface UiStrings {
   aiDisclaimer: string;
 }
 
-const EN: UiStrings = {
-  newThread: "New",
-  local: "Local",
-  cloud: "Cloud",
-  searchThreads: "Search threads…",
-  threads: "Threads",
-  switchLabel: "Switch",
-  themeLabel: (p) => (p === "light" ? "Light" : p === "dark" ? "Dark" : "Auto"),
-  langPill: "中 / EN",
-  models: "Models",
-  engine: "Engine",
-  exportMd: "Export MD",
-  composerPlaceholder: "Ask anything locally…",
-  docBtn: "File",
-  imgBtn: "Image",
-  pasteBtn: "Paste",
-  thinkingOn: "Thinking",
-  thinkingOff: "Thinking",
-  send: "Send",
-  stop: "Stop",
-  copy: "Copy",
-  copied: "Copied",
-  regenerate: "Regenerate",
-  editBranch: "Branch",
-  hide: "Hide",
-  show: "Show",
-  generatingLabel: "Thinking",
-  streamingLabel: "Streaming",
-  welcomeTitle: "What can I help you with?",
-  welcomeSub: "Private local intelligence, ready when you are.",
-  selectModel: "Select model",
-  starterChips: [
-    {
-      icon: "pen-line",
-      label: "Polish writing",
-      prompt: "Rewrite the following paragraph to be clearer, sharper, and more concise:\n\n",
-    },
-    {
-      icon: "terminal",
-      label: "Debug code",
-      prompt: "Help me diagnose a subtle async race condition in TypeScript and suggest a minimal fix.",
-    },
-    {
-      icon: "book-open",
-      label: "Explain concept",
-      prompt: "Explain how KV cache quantization (Q8_0 vs Q4_0) works in local LLM inference in plain terms.",
-    },
-  ],
-  moreModels: "More models (32 GB+)",
-  generalSection: "General",
-  settingsLabel: "Settings",
-  quickPrompts: [
-    {
-      icon: "✎",
-      label: "Contract Edit",
-      prompt:
-        "Replace EUR with USD in this sentence while keeping every other word identical: 'Invoice #4082 for 1,250 EUR is not approved for payout.'",
-    },
-    {
-      icon: "⌘",
-      label: "TS Race Debug",
-      prompt:
-        "Fix the out-of-order async race bug in a TypeScript search input handler where an older slow fetch() resolves after a newer fast fetch(). Keep the fix minimal.",
-    },
-    {
-      icon: "⚡",
-      label: "Spec Decode Check",
-      prompt:
-        "Refactor `fetchWithRetry(url, retries = 3)` in TypeScript to add optional `backoffMs = 200` with exponential backoff, preserving existing behavior.",
-    },
-  ],
-  quickAskTitle: "Stoa Quick Ask",
-  quickAskPlaceholder: "Quick local question or paste screenshot…",
-  quickAskPaste: "Paste Image",
-  quickAskPick: "+ Image",
-  quickAskSend: "Ask ↑",
-  localModelsTitle: "Local Models",
-  engineTuningTitle: "Engine & Tuning",
-  done: "Done",
-  modelsTab: "Models",
-  engineTab: "Engine & Tools",
-  budget: "Budget",
-  scanGgufs: "Scan GGUFs",
-  running: "Running",
-  cachedLocally: "Cached locally",
-  notCached: "Not cached",
-  resumeDl: "Resume DL",
-  starting: "Starting…",
-  start: "Start",
-  inferenceRuntime: "Inference Runtime",
-  routingRagHarness: "Routing, RAG & Harness",
-  saveKv: "Save KV",
-  loadKv: "Load KV",
-  gatewayTitle: "Local AI Gateway (:11435)",
-  gatewayDesc: "Share Stoa routing with Cursor, VS Code, or Zed via OpenAI Base URL.",
-  mcpTitle: "MCP Host (Streamable HTTP)",
-  connect: "Connect",
-  endpointsTitle: "Endpoints & Secret Store",
-  localServerUrl: "Local Server URL",
-  cloudBaseUrl: "Cloud Base URL",
-  cloudModel: "Cloud Model",
-  cloudApiKey: "Cloud API Key (OS Keychain / DPAPI)",
-  checkUpdates: "Check for Stoa Updates…",
-  copyWiredLimit: "Copy macOS iogpu.wired_limit_mb cmd ↗",
-  cancel: "Cancel",
-  saveAndBranch: "Save & Branch",
-  groupPinned: "Pinned",
-  groupToday: "Today",
-  groupYesterday: "Yesterday",
-  groupWeek: "Previous 7 Days",
-  groupEarlier: "Earlier",
-  pinThread: "Pin Thread",
-  unpinThread: "Unpin Thread",
-  renameThread: "Rename",
-  deleteThread: "Delete",
-  importGguf: "Import Local GGUF…",
-  cancelDownload: "Cancel",
-  workspaceFolder: "Workspace Folder",
-  chooseFolder: "Choose…",
-  clearFolder: "Clear",
-  agentPreset: "Agent Preset",
-  customSystemPrompt: "Custom System Prompt (optional override)",
-  queuedLabel: "Queued",
-  steerNow: "Steer now",
-  approvalTitle: "Tool Approval Required",
-  allowOnce: "Allow Once",
-  allowSession: "Allow Session",
-  deny: "Deny",
-  dropFilesHint: "Drop files to attach to Local RAG",
-  webSearch: "Web",
-  autoStartLabel: "Auto-Start & Seamless Wake",
-  autoStartDesc: "Warm up last cached model on launch, unload when idle, auto-wake on next prompt",
-  backgroundModeLabel: "Keep Alive in Menu Bar",
-  backgroundModeDesc: "Closing the window hides Stoa to the menu bar for instant ⌘⇧K & Gateway access",
-  customSkillsTitle: "Custom / Skills",
-  addSkill: "Add Skill",
-  aiDisclaimer: "AI-generated content may contain mistakes. Please verify important information.",
-};
-
-const ZH: UiStrings = {
-  newThread: "新对话",
-  local: "本地",
-  cloud: "云端",
-  searchThreads: "搜索会话…",
-  threads: "会话",
-  switchLabel: "切换模型",
-  themeLabel: (p) => (p === "light" ? "浅色" : p === "dark" ? "深色" : "自动"),
-  langPill: "中 / EN",
-  models: "模型",
-  engine: "引擎",
-  exportMd: "导出 MD",
-  composerPlaceholder: "输入问题，完全本地运行…",
-  docBtn: "文件",
-  imgBtn: "图片",
-  pasteBtn: "粘贴图",
-  thinkingOn: "深度思考",
-  thinkingOff: "深度思考",
-  send: "发送",
-  stop: "停止",
-  copy: "复制",
-  copied: "已复制",
-  regenerate: "重新生成",
-  editBranch: "分叉",
-  hide: "收起",
-  show: "展开",
-  generatingLabel: "正在思考",
-  streamingLabel: "生成中",
-  welcomeTitle: "今天想聊点什么？",
-  welcomeSub: "本地运行 · 私密专注 · 随时响应",
-  selectModel: "选择模型",
-  starterChips: [
-    {
-      icon: "pen-line",
-      label: "润色文字",
-      prompt: "帮我把下面这段文字改得更简洁、自然、有条理：\n\n",
-    },
-    {
-      icon: "terminal",
-      label: "排查代码",
-      prompt: "帮我分析一段 TypeScript 异步请求乱序竞态问题，并给出最小化修复方案。",
-    },
-    {
-      icon: "book-open",
-      label: "原理拆解",
-      prompt: "用通俗易懂的方式讲清楚本地大模型的 KV Cache 量化（Q8_0 与 Q4_0）是如何省显存的。",
-    },
-  ],
-  moreModels: "更多进阶模型 (32 GB+)",
-  generalSection: "通用设置",
-  settingsLabel: "设置",
-  quickPrompts: [
-    {
-      icon: "✎",
-      label: "精准文本改写",
-      prompt:
-        "把下面这句话里的 EUR 改成 USD，其余文字与标点一字不改：「报销单 #4082 金额 1,250 EUR 暂未通过付款审批。」",
-    },
-    {
-      icon: "⌘",
-      label: "TS 异步竞态排错",
-      prompt:
-        "修复 TypeScript 搜索框输入处理中的异步乱序竞态 bug（先发出的慢请求后返回，覆盖了后发出的快请求结果），改动尽量精简。",
-    },
-    {
-      icon: "⚡",
-      label: "投机解码代码重构",
-      prompt:
-        "重构 TypeScript 函数 `fetchWithRetry(url, retries = 3)`，增加可选参数 `backoffMs = 200` 实现指数退避重试，同时保持原有行为兼容。",
-    },
-  ],
-  quickAskTitle: "Stoa 快捷提问",
-  quickAskPlaceholder: "快速本地提问，或粘贴截图直接 OCR…",
-  quickAskPaste: "粘贴截图",
-  quickAskPick: "+ 选图",
-  quickAskSend: "提问 ↑",
-  localModelsTitle: "本地模型",
-  engineTuningTitle: "引擎与调优",
-  done: "完成",
-  modelsTab: "模型",
-  engineTab: "引擎与工具",
-  budget: "可用显存",
-  scanGgufs: "扫描本地 GGUF",
-  running: "运行中",
-  cachedLocally: "已缓存",
-  notCached: "未下载",
-  resumeDl: "断点下载",
-  starting: "启动中…",
-  start: "启动",
-  inferenceRuntime: "推理运行时",
-  routingRagHarness: "路由、RAG 与工具",
-  saveKv: "保存 KV",
-  loadKv: "恢复 KV",
-  gatewayTitle: "本地 AI 网关 (:11435)",
-  gatewayDesc: "提供 OpenAI Base URL，供 Cursor、VS Code、Zed 复用本地/云端路由。",
-  mcpTitle: "MCP Host (Streamable HTTP)",
-  connect: "连接",
-  endpointsTitle: "服务地址与系统密钥库",
-  localServerUrl: "本地服务地址",
-  cloudBaseUrl: "云端 API 地址",
-  cloudModel: "云端模型名",
-  cloudApiKey: "云端 API Key（系统 Keychain / DPAPI 加密）",
-  checkUpdates: "检查 Stoa 更新…",
-  copyWiredLimit: "复制 macOS 显存上限解锁命令 ↗",
-  cancel: "取消",
-  saveAndBranch: "保存并分叉",
-  groupPinned: "置顶",
-  groupToday: "今天",
-  groupYesterday: "昨天",
-  groupWeek: "过去 7 天",
-  groupEarlier: "更早",
-  pinThread: "置顶会话",
-  unpinThread: "取消置顶",
-  renameThread: "重命名",
-  deleteThread: "删除会话",
-  importGguf: "导入本地 GGUF…",
-  cancelDownload: "取消下载",
-  workspaceFolder: "绑定工作区目录",
-  chooseFolder: "选择目录…",
-  clearFolder: "解除",
-  agentPreset: "Agent 角色预设",
-  customSystemPrompt: "自定义 System Prompt（留空则使用当前预设）",
-  queuedLabel: "已排队",
-  steerNow: "立即插队",
-  approvalTitle: "需要人工审批工具执行",
-  allowOnce: "本次允许",
-  allowSession: "本会话允许",
-  deny: "拒绝",
-  dropFilesHint: "松开即可挂载到本地 RAG 上下文",
-  webSearch: "联网",
-  autoStartLabel: "无感自动启停模型",
-  autoStartDesc: "启动自动预热上次模型，空闲/后台自动存 KV 释放内存，再发消息自动秒启恢复",
-  backgroundModeLabel: "后台常驻菜单栏",
-  backgroundModeDesc: "关闭窗口后退居顶部菜单栏不退出，随时响应 ⌘⇧K 与本地网关",
-  customSkillsTitle: "自定义 / 技能模板 (Skills)",
-  addSkill: "添加技能",
-  aiDisclaimer: "AI 生成内容可能存在错误，请核实重要信息。",
-};
-
+/** Builds a structured UiStrings facade backed 100% by `locales/*.json`. */
 export function getStrings(locale: Locale): UiStrings {
-  return locale === "zh" ? ZH : EN;
+  const t = createTranslator(locale);
+  return {
+    newThread: t("common.newThread"),
+    local: t("common.local"),
+    cloud: t("common.cloud"),
+    searchThreads: t("common.searchThreads"),
+    threads: t("common.threads"),
+    switchLabel: t("common.switchLabel"),
+    themeLabel: (p) =>
+      p === "light" ? t("common.themeLight") : p === "dark" ? t("common.themeDark") : t("common.themeAuto"),
+    langPill: t("common.langPill"),
+    models: t("common.models"),
+    engine: t("common.engine"),
+    exportMd: t("common.exportMd"),
+    composerPlaceholder: t("composer.placeholderLocal"),
+    docBtn: t("common.docBtn"),
+    imgBtn: t("common.imgBtn"),
+    pasteBtn: t("common.pasteBtn"),
+    thinkingOn: t("common.thinking"),
+    thinkingOff: t("common.thinking"),
+    send: t("common.send"),
+    stop: t("common.stop"),
+    copy: t("common.copy"),
+    copied: t("common.copied"),
+    regenerate: t("common.regenerate"),
+    editBranch: t("common.editBranch"),
+    hide: t("common.hide"),
+    show: t("common.show"),
+    generatingLabel: t("common.generatingLabel"),
+    streamingLabel: t("common.streamingLabel"),
+    welcomeTitle: t("welcome.title"),
+    welcomeSub: t("welcome.subtitle"),
+    selectModel: t("welcome.selectModel"),
+    starterChips: [
+      { icon: "pen-line", label: t("welcome.starterPolishLabel"), prompt: t("welcome.starterPolishPrompt") },
+      { icon: "terminal", label: t("welcome.starterDebugLabel"), prompt: t("welcome.starterDebugPrompt") },
+      { icon: "book-open", label: t("welcome.starterExplainLabel"), prompt: t("welcome.starterExplainPrompt") },
+    ],
+    moreModels: t("models.moreModels"),
+    generalSection: t("settings.generalSection"),
+    settingsLabel: t("settings.title"),
+    quickAskTitle: t("quickAsk.title"),
+    quickAskPlaceholder: t("quickAsk.placeholder"),
+    quickAskPaste: t("quickAsk.paste"),
+    quickAskPick: t("quickAsk.pick"),
+    quickAskSend: t("quickAsk.send"),
+    localModelsTitle: t("models.localModelsTitle"),
+    engineTuningTitle: t("models.engineTuningTitle"),
+    done: t("common.done"),
+    modelsTab: t("models.modelsTab"),
+    engineTab: t("models.engineTab"),
+    budget: t("models.budget"),
+    scanGgufs: t("models.scanGgufs"),
+    running: t("common.running"),
+    cachedLocally: t("models.cachedLocally"),
+    notCached: t("models.notCached"),
+    resumeDl: t("models.resumeDl"),
+    starting: t("common.starting"),
+    start: t("common.start"),
+    inferenceRuntime: t("advanced.inferenceRuntime"),
+    routingRagHarness: t("advanced.routingRagHarness"),
+    saveKv: t("advanced.saveKv"),
+    loadKv: t("advanced.loadKv"),
+    gatewayTitle: t("connectors.gatewayTitle"),
+    gatewayDesc: t("connectors.gatewayDesc"),
+    mcpTitle: t("connectors.mcpTitle"),
+    connect: t("common.connect"),
+    endpointsTitle: t("connectors.endpointsTitle"),
+    localServerUrl: t("connectors.localServerUrl"),
+    cloudBaseUrl: t("connectors.cloudBaseUrl"),
+    cloudModel: t("connectors.cloudModel"),
+    cloudApiKey: t("connectors.cloudApiKey"),
+    checkUpdates: t("settings.checkUpdatesFull"),
+    cancel: t("common.cancel"),
+    saveAndBranch: t("common.saveAndBranch"),
+    groupPinned: t("sidebar.groupPinned"),
+    groupToday: t("sidebar.groupToday"),
+    groupYesterday: t("sidebar.groupYesterday"),
+    groupWeek: t("sidebar.groupWeek"),
+    groupEarlier: t("sidebar.groupEarlier"),
+    pinThread: t("sidebar.pinThread"),
+    unpinThread: t("sidebar.unpinThread"),
+    renameThread: t("sidebar.renameThread"),
+    deleteThread: t("sidebar.deleteThread"),
+    importGguf: t("models.importGguf"),
+    cancelDownload: t("models.cancelDownload"),
+    workspaceFolder: t("settings.workspaceFolder"),
+    chooseFolder: t("settings.chooseFolder"),
+    clearFolder: t("settings.clearFolder"),
+    agentPreset: t("settings.agentPreset"),
+    customSystemPrompt: t("settings.customSystemPrompt"),
+    queuedLabel: t("composer.queuedLabel"),
+    steerNow: t("composer.steerNow"),
+    approvalTitle: t("hitl.approvalTitle"),
+    allowOnce: t("hitl.allowOnce"),
+    allowSession: t("hitl.allowSession"),
+    deny: t("hitl.deny"),
+    dropFilesHint: t("composer.dropFilesHint"),
+    webSearch: t("composer.webSearch"),
+    autoStartLabel: t("settings.autoStartLabel"),
+    autoStartDesc: t("settings.autoStartDesc"),
+    backgroundModeLabel: t("settings.backgroundModeLabel"),
+    backgroundModeDesc: t("settings.backgroundModeDesc"),
+    customSkillsTitle: t("settings.customSkillsTitle"),
+    addSkill: t("settings.addSkill"),
+    aiDisclaimer: t("composer.aiDisclaimer"),
+  };
 }

@@ -63,6 +63,19 @@ function groupSessionsByDate(sessions: Session[], t: UiStrings): SessionGroup[] 
 export function Sidebar(props: SidebarProps) {
   const renamingId = signal<string | null>(null);
   const renameDraft = signal("");
+  const confirmDeleteId = signal<string | null>(null);
+
+  const requestDelete = (id: string) => {
+    if (confirmDeleteId() === id) {
+      confirmDeleteId.set(null);
+      props.onDeleteSession(id);
+    } else {
+      confirmDeleteId.set(id);
+      setTimeout(() => {
+        if (confirmDeleteId() === id) confirmDeleteId.set(null);
+      }, 3000);
+    }
+  };
 
   const groups = () => groupSessionsByDate(props.sessions(), props.t());
 
@@ -166,10 +179,31 @@ export function Sidebar(props: SidebarProps) {
                           <If when={props.sessions().length > 1}>
                             <View
                               role="button"
-                              class="pl-2 opacity-40 hover:opacity-100 transition-opacity"
-                              onPress={() => props.onDeleteSession(s().id)}
+                              accessibilityLabel={
+                                confirmDeleteId() === s().id
+                                  ? props.t().deleteThread
+                                  : `Confirm ${props.t().deleteThread}`
+                              }
+                              class={`px-1.5 py-0.5 rounded-md transition-all ${
+                                confirmDeleteId() === s().id
+                                  ? "bg-destructive/15 opacity-100"
+                                  : "opacity-40 hover:opacity-100"
+                              }`}
+                              onPress={() => requestDelete(s().id)}
                             >
-                              <Text class="text-[13px] text-muted-foreground">×</Text>
+                              <Text
+                                class={`text-[11px] font-medium ${
+                                  confirmDeleteId() === s().id
+                                    ? "text-destructive"
+                                    : "text-muted-foreground"
+                                }`}
+                              >
+                                {confirmDeleteId() === s().id
+                                  ? props.t().newThread === "新对话"
+                                    ? "删除?"
+                                    : "Del?"
+                                  : "×"}
+                              </Text>
                             </View>
                           </If>
                         </View>

@@ -92,8 +92,13 @@ async function handleRequest(req, res) {
       parsed.model === "cloud";
 
     const useCloud = forceCloud && Boolean(CLOUD_UPSTREAM && CLOUD_KEY);
+    const cloudEndpoint = CLOUD_UPSTREAM.endsWith("/chat/completions")
+      ? CLOUD_UPSTREAM
+      : CLOUD_UPSTREAM.endsWith("/v1")
+        ? \`\${CLOUD_UPSTREAM}/chat/completions\`
+        : \`\${CLOUD_UPSTREAM}/v1/chat/completions\`;
     const targetUrl = useCloud
-      ? \`\${CLOUD_UPSTREAM}/v1/chat/completions\`
+      ? cloudEndpoint
       : \`\${LOCAL_UPSTREAM}/v1/chat/completions\`;
 
     if (useCloud && (parsed.model === "stoa-cloud" || parsed.model === "cloud")) {

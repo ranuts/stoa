@@ -31,6 +31,7 @@ import {
   forkSessionAtMessage,
 } from "./src/session-utils";
 import { isAnthropicEndpoint } from "./src/client";
+import { getLocaleKeys, SUPPORTED_LOCALES, tr } from "./src/i18n";
 import { parseStoaUrl } from "./src/url-handler";
 import { filterRelevantResults, rewriteSearchQuery } from "./src/web";
 
@@ -439,4 +440,13 @@ test("guards workspace queries from web search, caches streaming blocks, formats
   expect(matchesModelFilename(gemmaFile, gemma12b, false)).toBe(true);
   expect(matchesModelFilename(gemmaFile, ministral14b, false)).toBe(false);
   expect(matchesModelFilename(gemmaFile, devstral24b, false)).toBe(false);
+
+  // JSON locale catalogs must stay 100% key-aligned with en.json and support {{var}} interpolation
+  const enKeys = getLocaleKeys("en");
+  expect(enKeys.length).toBeGreaterThan(100);
+  for (const loc of SUPPORTED_LOCALES) {
+    expect(getLocaleKeys(loc.code)).toEqual(enKeys);
+  }
+  expect(tr("en", "models.foundCount", { count: 3 })).toBe("3 found");
+  expect(tr("zh", "models.foundCount", { count: 3 })).toBe("已发现 3 个");
 });

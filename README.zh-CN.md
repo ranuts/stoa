@@ -68,7 +68,7 @@ brew install --cask --no-quarantine https://raw.githubusercontent.com/chaxus/sto
 
 1. **打开 Stoa**：自动检测本机统一内存并推荐最合适的本地模型（16 GB 推荐 `Qwen3.5-9B`，32 GB+ 推荐 `Qwen3.5-35B-A3B`）。
 2. **加载模型（`⌘M`）**：点击任意模型的 **下载并启动**，或直接把本地已有 `.gguf` 文件拖进窗口；Stoa 也会自动扫描复用本机 **Ollama / LM Studio / HuggingFace** 缓存中的模型，无需重复下载。
-3. **开始对话**：直接提问即可；按 `⌘O` 绑定本地代码/文档目录即可分析项目文件，打开 **设置（`⌘,`）→ 连接与扩展** 可一键开启本地 Chrome 实时搜索、Context7 官方文档 MCP 或云端 API 兜底。
+3. **开始对话**：直接提问即可；按 `⌘O` 绑定本地代码/文档目录即可分析项目文件，打开 **设置（`⌘,`）→ 模型 → 云端服务商** 可按需接入 DeepSeek / ChatGPT / Claude / Grok 或自定义 OpenAI 兼容网关，打开 **连接与扩展** 可一键连接本地 Chrome 实时搜索或 Context7 官方文档 MCP。
 
 ## 核心能力
 
@@ -79,15 +79,17 @@ brew install --cask --no-quarantine https://raw.githubusercontent.com/chaxus/sto
   - 默认启用 `32K Q8` KV 量化、Flash Attention、GPU 全卸载、`N-gram` 投机解码（可选 `Draft` / 原生 `MTP`）与稀疏 MoE `--cpu-moe` 分流；
   - 自动扫描 Stoa / LM Studio / Ollama / HuggingFace / `llama.cpp` 本地缓存，支持手动导入任意 `.gguf`、断点续传进度条与取消、实时进程 RSS 显存监控及硬件适配守卫。
 - **主动联网增强 + 可搜索 Connectors / MCP 目录**
-  - 内置可搜索连接器目录：一键直连 **本地 Google Chrome (`chrome-devtools-mcp --autoConnect`)**、**Context7 实时官方文档 MCP**、自定义 Streamable HTTP MCP、**本地 OpenAI 网关 (`:11435`)** 及 Keychain 加密云端 API；
+  - 内置可搜索连接器目录：一键直连 **本地 Google Chrome (`chrome-devtools-mcp --autoConnect`)**、**Context7 实时官方文档 MCP**、自定义 Streamable HTTP MCP 与 **本地 OpenAI 网关 (`:11435`)**；
   - 仅通过官方 **本地 Chrome (`chrome-devtools-mcp`)** 与你配置的 MCP 进行联网检索，内置相关性门控与 Human-in-the-Loop 配置引导（未配置可一键连接或切换纯本地离线模式），回答顶部展示可点击来源卡片。
-- **本地工作区、右侧 Artifacts 视窗与自主 Agent**
+- **云端服务商独立管理（可选本地 + 云端混合）**
+  - 「设置 → 模型 → 云端服务商」提供折叠式列表管理 **DeepSeek / ChatGPT / Claude / Grok** 及 **自定义 OpenAI 兼容服务商**（OpenRouter / 硅基流动 / One-API / vLLM），各服务商独立系统 Keychain 加密密钥、可自定义 Base URL、支持 `GET /v1/models` 一键拉取与手动添加模型 ID，原生兼容 Anthropic Messages API。
+- **本地工作区、右侧 Artifacts 视窗与 L3–L4 人机协同 Agent**
   - 一键绑定本地目录（`⌘O`），展开右侧统一停靠栏（`文件 | 产物` 双标签、Maple Mono 实时代码预览、一键 `@` 挂载 RAG、`Finder / Term / Code` 快速打开、原生 `另存…` 导出产物）；
-  - 最多 8 步自主工具调用循环（含重复调用守卫、超大输出落盘、按行切片读文件、`read_chrome_tab`、Shell / AppleScript / 打开应用），配合可折叠工具时间线卡片与三级权限策略（`弹窗审批 / 仅只读 / 自动放行`）。
+  - 最多 8 步自主工具调用循环（含重复调用守卫、超大输出落盘、按行切片读文件、`read_chrome_tab`、`ask_user` 任务中途反问、Shell / AppleScript / 打开应用），支持细粒度命令/目录审批作用域、拒绝附带纠偏指令、文件写入 Diff 预览 + 一键撤销，以及三档权限选择弹窗（`询问审批 / 仅只读 / 自动执行`）。
 - **原生桌面交互与个性化**
-  - 雕塑感 `2+2` 输入框（`+` 浮层菜单、原地轻量模型切换、目录胶囊、语音与发送）、全局 `⌘K` 命令与全文搜索面板（含正文片段）、侧栏时间分组与右键菜单、自定义 `/` 技能模板；
-  - 全画布 **定时任务** 自动化工作区（内置一键模板）、设置内 **长期记忆** 管理、跨段落鼠标划词复制、可点击外部超链接、代码语法高亮，以及 EMA 120ms 缓冲 + 块缓存的丝滑流式渲染；
-  - `index.json` + `threads/<id>.jsonl` 分文件持久化、云端密钥自动脱敏、离线 TTS/STT、`EN / 简体中文` 与 `ranui` 浅色/深色/自动主题。
+  - 极简输入框（`+` 浮层菜单、原地本地/云端模型切换与精准下载状态标签、三档权限弹窗、生成中排队/立即打断策略、拖入 GGUF/文档/图片直接识图）、全局 `⌘K` 命令与全文搜索面板、侧栏时间分组与两步防误删保护、自定义 `/` 技能模板；
+  - 全画布 **定时任务** 自动化工作区（内置一键模板）、设置内 **长期记忆** 管理、跨段落鼠标划词复制、可点击外部超链接、代码语法高亮，以及 EMA 缓冲 + 块缓存的丝滑流式渲染；
+  - `index.json` + `threads/<id>.jsonl` 分文件持久化、云端密钥自动脱敏、全量中英双语界面与性能指标、`ranui` 浅色/深色/自动主题。
 
 ## 常用快捷键（macOS）
 

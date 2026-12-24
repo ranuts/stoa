@@ -1,5 +1,5 @@
 import { Text, View } from "nsh";
-import type { Locale } from "../i18n";
+import { tr, type I18nKey, type Locale } from "../i18n";
 import { Icon } from "./Icon";
 
 export type WebSetupDecision = "connect-chrome" | "open-settings" | "local-only";
@@ -15,7 +15,7 @@ export interface WebSetupModalProps {
 }
 
 export function WebSetupModal(props: WebSetupModalProps) {
-  const zh = () => props.locale() === "zh";
+  const L = (k: I18nKey, p?: Record<string, string | number>) => tr(props.locale(), k, p);
 
   return (
     <View class="absolute inset-0 items-center justify-center p-6">
@@ -31,21 +31,17 @@ export function WebSetupModal(props: WebSetupModalProps) {
         <View class="flex-row items-center gap-2">
           <Icon name="plug" size={16} tone="accent" />
           <Text class="text-[15px] font-medium text-foreground">
-            {zh() ? "配置官方联网通道" : "Connect Official Web Channel"}
+            {L("hitl.webSetupTitle")}
           </Text>
         </View>
 
         <Text class="text-[13px] leading-[20px] text-muted-foreground">
-          {zh()
-            ? `当前问题「${props.pending()?.query ?? ""}」需要实时全网检索。Stoa 仅使用官方本地 Chrome (DevTools MCP) 或你配置的 MCP 通道，不使用不稳定的网页爬虫。`
-            : `"${props.pending()?.query ?? ""}" requires live web search. Stoa uses official Local Chrome (DevTools MCP) or your configured MCP servers rather than unstable scrapers.`}
+          {L("hitl.webSetupBody", { query: props.pending()?.query ?? "" })}
         </Text>
 
         <View class="p-3 rounded-[12px] bg-secondary border border-border">
           <Text class="text-[12px] leading-[18px] text-muted-foreground">
-            {zh()
-              ? "若暂不配置，Stoa 将自动关闭联网开关，后续仅在本地离线运行与回答。"
-              : "If you prefer not to connect now, Stoa will switch to Local-Only mode and answer offline without web requests."}
+            {L("hitl.webSetupNote")}
           </Text>
         </View>
 
@@ -55,9 +51,7 @@ export function WebSetupModal(props: WebSetupModalProps) {
             class="px-3 py-1.5 rounded-[10px] bg-secondary border border-border hover:bg-muted/80 focus-visible:ring-2 focus-visible:ring-ring"
             onPress={() => props.pending()?.resolve("local-only")}
           >
-            <Text class="text-[12px] text-foreground">
-              {zh() ? "仅本地运行" : "Local-Only"}
-            </Text>
+            <Text class="text-[12px] text-foreground">{L("hitl.webSetupLocalOnly")}</Text>
           </View>
           <View
             role="button"
@@ -65,7 +59,7 @@ export function WebSetupModal(props: WebSetupModalProps) {
             onPress={() => props.pending()?.resolve("open-settings")}
           >
             <Text class="text-[12px] font-medium text-foreground">
-              {zh() ? "去设置配置" : "Open Settings"}
+              {L("hitl.webSetupSettings")}
             </Text>
           </View>
           <View
@@ -74,7 +68,7 @@ export function WebSetupModal(props: WebSetupModalProps) {
             onPress={() => props.pending()?.resolve("connect-chrome")}
           >
             <Text class="text-[12px] font-medium text-primary-foreground">
-              {zh() ? "一键连接 Chrome" : "Connect Chrome"}
+              {L("hitl.webSetupConnect")}
             </Text>
           </View>
         </View>

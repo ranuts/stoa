@@ -1,6 +1,6 @@
 import { signal, Text, View } from "nsh";
 import { Input } from "nsh/base";
-import type { Locale } from "../i18n";
+import { tr, type I18nKey, type Locale } from "../i18n";
 import { Icon } from "./Icon";
 
 export interface PendingAskUserState {
@@ -16,7 +16,7 @@ export interface AskUserModalProps {
 
 export function AskUserModal(props: AskUserModalProps) {
   const customInput = signal("");
-  const zh = () => props.locale() === "zh";
+  const L = (k: I18nKey, p?: Record<string, string | number>) => tr(props.locale(), k, p);
 
   const submitCustom = () => {
     const v = customInput().trim();
@@ -39,7 +39,7 @@ export function AskUserModal(props: AskUserModalProps) {
         <View class="flex-row items-center gap-2">
           <Icon name="sparkles" size={16} tone="accent" />
           <Text class="text-[15px] font-medium text-foreground">
-            {zh() ? "需要你确认一步" : "Input Requested"}
+            {L("hitl.askUserTitle")}
           </Text>
         </View>
 
@@ -70,7 +70,7 @@ export function AskUserModal(props: AskUserModalProps) {
           <Input
             autoFocus
             class="flex-1 px-3 py-1.5 rounded-[10px] bg-card border border-input text-[12.5px] text-foreground"
-            placeholder={zh() ? "或直接输入你的补充说明…" : "Or type a custom answer…"}
+            placeholder={L("hitl.askUserPlaceholder")}
             value={customInput()}
             onChange={(e) => customInput.set(e.value)}
             onSubmit={submitCustom}
@@ -81,7 +81,7 @@ export function AskUserModal(props: AskUserModalProps) {
             onPress={submitCustom}
           >
             <Text class="text-[12px] font-medium text-primary-foreground">
-              {zh() ? "回复" : "Reply"}
+              {L("common.reply")}
             </Text>
           </View>
         </View>

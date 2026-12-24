@@ -1,6 +1,7 @@
 import { Scroll, Text, View } from "nsh";
 import { CLOUD_PROVIDERS, detectCloudProvider, type CloudProviderId } from "../cloud-presets";
 import { commandDesc, commandLabel } from "../commands";
+import { tr, type I18nKey } from "../i18n";
 import { getMonoFontFamily } from "../theme";
 import type { ComposerProps } from "./Composer";
 import { Icon } from "./Icon";
@@ -11,7 +12,7 @@ import { Icon } from "./Icon";
  * labels, and compact `+` attachment/tool popover).
  */
 export function ComposerPopovers(props: ComposerProps) {
-  const zh = () => props.locale() === "zh";
+  const L = (k: I18nKey, p?: Record<string, string | number>) => tr(props.locale(), k, p);
 
   const configuredCloudModels = () => {
     const keys = props.cloudProviderKeys();
@@ -26,7 +27,7 @@ export function ComposerPopovers(props: ComposerProps) {
       for (const m of list.slice(0, 4)) {
         out.push({
           providerId: prov.id,
-          providerLabel: prov.isCustom ? (zh() ? "自定义" : "Custom") : prov.label,
+          providerLabel: prov.isCustom ? L("composer.customProviderBadge") : prov.label,
           model: m,
         });
       }
@@ -36,32 +37,12 @@ export function ComposerPopovers(props: ComposerProps) {
 
   const permissionOptions: Array<{
     id: "ask" | "readonly" | "auto";
-    titleZh: string;
-    titleEn: string;
-    descZh: string;
-    descEn: string;
+    titleKey: I18nKey;
+    descKey: I18nKey;
   }> = [
-    {
-      id: "ask",
-      titleZh: "询问审批",
-      titleEn: "Ask Approval",
-      descZh: "写文件与执行命令前弹窗确认（推荐）",
-      descEn: "Prompt before writing files or running commands",
-    },
-    {
-      id: "readonly",
-      titleZh: "仅只读",
-      titleEn: "Read-Only",
-      descZh: "允许读取与分析，禁止任何写入与命令执行",
-      descEn: "Read & inspect only; block writes and shell",
-    },
-    {
-      id: "auto",
-      titleZh: "自动执行",
-      titleEn: "Auto Execute",
-      descZh: "工作区内免确认，高危命令仍强制拦截",
-      descEn: "Auto-approve in workspace; high-risk still prompts",
-    },
+    { id: "ask", titleKey: "composer.permAskTitle", descKey: "composer.permAskDesc" },
+    { id: "readonly", titleKey: "composer.permReadonlyTitle", descKey: "composer.permReadonlyDesc" },
+    { id: "auto", titleKey: "composer.permAutoTitle", descKey: "composer.permAutoDesc" },
   ];
 
   return (
@@ -81,13 +62,7 @@ export function ComposerPopovers(props: ComposerProps) {
                   <Text class="text-[12px] font-medium text-foreground">@{item().label}</Text>
                 </View>
                 <Text class="text-[11px] text-muted-foreground">
-                  {item().attached
-                    ? zh()
-                      ? "已挂载"
-                      : "RAG"
-                    : zh()
-                      ? "工作区"
-                      : "Workspace"}
+                  {item().attached ? L("composer.mentionRag") : L("composer.mentionWorkspace")}
                 </Text>
               </View>
             )}
@@ -132,7 +107,7 @@ export function ComposerPopovers(props: ComposerProps) {
           <Scroll class="max-h-[340px]">
             <View class="flex-col gap-0.5">
               <Text class="px-2.5 py-1 text-[11px] font-medium text-muted-foreground">
-                {zh() ? "本地模型（离线运行）" : "Local Models (Offline)"}
+                {L("composer.localModelsHeader")}
               </Text>
               <Each of={props.allModels().slice(0, 5)}>
                 {(m) => {
@@ -188,16 +163,10 @@ export function ComposerPopovers(props: ComposerProps) {
                           }`}
                         >
                           {isRun()
-                            ? zh()
-                              ? "运行中"
-                              : "Running"
+                            ? L("common.running")
                             : isCached()
-                              ? zh()
-                                ? "已下载"
-                                : "Downloaded"
-                              : zh()
-                                ? `需下载 · ${m().sizeLabel}`
-                                : `Download · ${m().sizeLabel}`}
+                              ? L("composer.downloaded")
+                              : L("composer.needDownload", { size: m().sizeLabel })}
                         </Text>
                       </View>
                     </View>
@@ -207,7 +176,7 @@ export function ComposerPopovers(props: ComposerProps) {
 
               <View class="h-[1px] bg-border my-1" />
               <Text class="px-2.5 py-0.5 text-[11px] font-medium text-muted-foreground">
-                {zh() ? "云端模型（已配置 Key）" : "Cloud Models (Configured)"}
+                {L("composer.cloudModelsHeader")}
               </Text>
               <If
                 when={configuredCloudModels().length > 0}
@@ -224,7 +193,7 @@ export function ComposerPopovers(props: ComposerProps) {
                       class="text-[12px] text-accent font-medium flex-1"
                       style={{ numberOfLines: 1 }}
                     >
-                      {zh() ? "+ 配置云端服务商 / API Key…" : "+ Configure Cloud Providers…"}
+                      {L("composer.configureCloudCta")}
                     </Text>
                   </View>
                 }
@@ -280,7 +249,7 @@ export function ComposerPopovers(props: ComposerProps) {
                     class="text-[11.5px] text-muted-foreground flex-1"
                     style={{ numberOfLines: 1 }}
                   >
-                    {zh() ? "+ 配置更多云端服务商 / Key…" : "+ Configure Cloud Providers…"}
+                    {L("composer.configureMoreCloudCta")}
                   </Text>
                 </View>
               </If>
@@ -298,7 +267,7 @@ export function ComposerPopovers(props: ComposerProps) {
                   class="text-[12px] text-muted-foreground flex-1"
                   style={{ numberOfLines: 1 }}
                 >
-                  {zh() ? "管理全部模型 / 导入 GGUF…" : "Manage All Models / Import GGUF…"}
+                  {L("composer.manageAllModels")}
                 </Text>
               </View>
             </View>
@@ -310,7 +279,7 @@ export function ComposerPopovers(props: ComposerProps) {
       <If when={props.permMenuOpen()}>
         <View class="absolute bottom-full left-36 mb-2 w-[272px] rounded-[16px] bg-card border border-border shadow-xl p-1.5 flex-col gap-0.5">
           <Text class="px-2.5 py-1 text-[11px] font-medium text-muted-foreground">
-            {zh() ? "Agent 工具执行权限" : "Agent Execution Permission"}
+            {L("composer.permMenuTitle")}
           </Text>
           <Each of={permissionOptions}>
             {(opt) => {
@@ -318,7 +287,7 @@ export function ComposerPopovers(props: ComposerProps) {
               return (
                 <View
                   role="button"
-                  accessibilityLabel={zh() ? opt().titleZh : opt().titleEn}
+                  accessibilityLabel={L(opt().titleKey)}
                   class={`px-2.5 py-2 rounded-[10px] flex-col gap-0.5 transition-colors ${
                     active() ? "bg-muted" : "hover:bg-muted/70"
                   }`}
@@ -329,15 +298,13 @@ export function ComposerPopovers(props: ComposerProps) {
                 >
                   <View class="flex-row items-center justify-between">
                     <Text class="text-[12.5px] font-medium text-foreground">
-                      {zh() ? opt().titleZh : opt().titleEn}
+                      {L(opt().titleKey)}
                     </Text>
                     <If when={active()}>
                       <Text class="text-[11px] font-semibold text-accent">✓</Text>
                     </If>
                   </View>
-                  <Text class="text-[11px] text-muted-foreground">
-                    {zh() ? opt().descZh : opt().descEn}
-                  </Text>
+                  <Text class="text-[11px] text-muted-foreground">{L(opt().descKey)}</Text>
                 </View>
               );
             }}
@@ -362,9 +329,7 @@ export function ComposerPopovers(props: ComposerProps) {
                 <Text class="text-[13px] text-foreground flex-1" style={{ numberOfLines: 1 }}>
                   {props.workspaceDir()
                     ? props.workspaceDir().split(/[/\\]/).pop() ?? props.workspaceDir()
-                    : zh()
-                      ? "打开本地目录 (⌘O)"
-                      : "Open Folder (⌘O)"}
+                    : L("composer.openFolder")}
                 </Text>
               </View>
               <If when={Boolean(props.workspaceDir())}>
@@ -381,9 +346,7 @@ export function ComposerPopovers(props: ComposerProps) {
             }}
           >
             <Icon name="paperclip" size={14} tone="muted" />
-            <Text class="text-[13px] text-foreground">
-              {zh() ? "添加文件 (PDF / 代码)" : "Attach Files"}
-            </Text>
+            <Text class="text-[13px] text-foreground">{L("composer.attachFiles")}</Text>
           </View>
           <View
             role="button"
@@ -394,9 +357,7 @@ export function ComposerPopovers(props: ComposerProps) {
             }}
           >
             <Icon name="image" size={14} tone="muted" />
-            <Text class="text-[13px] text-foreground">
-              {zh() ? "添加图片 (识图)" : "Attach Images"}
-            </Text>
+            <Text class="text-[13px] text-foreground">{L("composer.attachImages")}</Text>
           </View>
           <View
             role="button"
@@ -407,9 +368,7 @@ export function ComposerPopovers(props: ComposerProps) {
             }}
           >
             <Icon name="copy" size={14} tone="muted" />
-            <Text class="text-[13px] text-foreground">
-              {zh() ? "粘贴剪贴板截图" : "Paste Screenshot"}
-            </Text>
+            <Text class="text-[13px] text-foreground">{L("composer.pasteScreenshot")}</Text>
           </View>
           <View class="h-[1px] bg-border my-1" />
           <View
@@ -436,9 +395,7 @@ export function ComposerPopovers(props: ComposerProps) {
           >
             <View class="flex-row items-center gap-2.5">
               <Icon name="plug" size={14} tone={props.webSearchEnabled() ? "accent" : "muted"} />
-              <Text class="text-[13px] text-foreground">
-                {zh() ? "官方联网检索" : "Web Search"}
-              </Text>
+              <Text class="text-[13px] text-foreground">{L("composer.webSearchMenu")}</Text>
             </View>
             <Text
               class={`text-[11.5px] font-medium ${

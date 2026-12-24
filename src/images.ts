@@ -1,3 +1,4 @@
+import * as fs from "fs/promises";
 import { Clipboard, Picker } from "nsh";
 import type { ImageAttachment } from "./types";
 
@@ -63,6 +64,39 @@ export async function pasteClipboardImage(): Promise<ImageAttachment | null> {
       name: "clipboard.png",
       mimeType: mime,
       dataUrl: makeDataUrl(new Uint8Array(buf), mime),
+    };
+  } catch {
+    return null;
+  }
+}
+
+const IMAGE_EXT_MIME: Record<string, string> = {
+  ".png": "image/png",
+  ".jpg": "image/jpeg",
+  ".jpeg": "image/jpeg",
+  ".webp": "image/webp",
+  ".gif": "image/gif",
+};
+
+export function isImageFilePath(filePath: string): boolean {
+  const lower = filePath.toLowerCase();
+  return Object.keys(IMAGE_EXT_MIME).some((ext) => lower.endsWith(ext));
+}
+
+export async function loadImageFromPath(filePath: string): Promise<ImageAttachment | null> {
+  const lower = filePath.toLowerCase();
+  const ext = Object.keys(IMAGE_EXT_MIME).find((e) => lower.endsWith(e));
+  if (!ext) return null;
+  try {
+    const bytes = await fs.readFile(filePath);
+    if (bytes.byteLength === 0 || bytes.byteLength > 12 * 1024 * 1024) return null;
+    const mime = IMAGE_EXT_MIME[ext];
+    const name = filePath.split(/[/\\]/).pop() ?? `image${ext}`;
+    return {
+      id: nextImgId(),
+      name,
+      mimeType: mime,
+      dataUrl: makeDataUrl(bytes, mime),
     };
   } catch {
     return null;

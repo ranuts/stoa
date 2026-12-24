@@ -1,4 +1,5 @@
 import { Scroll, Text, View } from "nsh";
+import { tr, type I18nKey } from "../i18n";
 import { Icon, type IconName } from "./Icon";
 import { AdvancedTab } from "./settings/AdvancedTab";
 import { ConnectorsTab } from "./settings/ConnectorsTab";
@@ -9,16 +10,15 @@ import type { SettingsModalProps, SettingsTab } from "./settings/shared";
 
 export type { SettingsModalProps, SettingsTab } from "./settings/shared";
 
-const NAV_ITEMS: Array<{ id: SettingsTab; icon: IconName; en: string; zh: string }> = [
-  { id: "general", icon: "settings", en: "General", zh: "通用" },
-  { id: "memory", icon: "sparkles", en: "Memory", zh: "长期记忆" },
-  { id: "models", icon: "cpu", en: "Models", zh: "模型" },
-  { id: "integrations", icon: "plug", en: "Integrations", zh: "连接与扩展" },
-  { id: "advanced", icon: "sliders", en: "Advanced", zh: "高级调优" },
+const NAV_ITEMS: Array<{ id: SettingsTab; icon: IconName; labelKey: I18nKey }> = [
+  { id: "general", icon: "settings", labelKey: "settings.tabGeneral" },
+  { id: "memory", icon: "sparkles", labelKey: "settings.tabMemory" },
+  { id: "models", icon: "cpu", labelKey: "settings.tabModels" },
+  { id: "integrations", icon: "plug", labelKey: "settings.tabIntegrations" },
+  { id: "advanced", icon: "sliders", labelKey: "settings.tabAdvanced" },
 ];
 
 export function EngineDrawer(props: SettingsModalProps) {
-  const zh = () => props.locale() === "zh";
 
   return (
     /* Centered macOS System Settings Sheet Overlay (click backdrop to dismiss) */
@@ -59,7 +59,7 @@ export function EngineDrawer(props: SettingsModalProps) {
                         selected() ? "font-medium text-foreground" : "text-muted-foreground"
                       }`}
                     >
-                      {zh() ? item().zh : item().en}
+                      {tr(props.locale(), item().labelKey)}
                     </Text>
                   </View>
                 );

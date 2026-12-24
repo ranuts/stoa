@@ -6,6 +6,7 @@ import {
   type ConnectorCatalogEntry,
 } from "../../connectors";
 import { DEFAULT_GATEWAY_URL } from "../../gateway";
+import { tr, type I18nKey } from "../../i18n";
 import { Icon } from "../Icon";
 import type { SettingsModalProps } from "./shared";
 
@@ -21,6 +22,7 @@ interface ConnectorRuntimeView {
 export function ConnectorsTab(props: SettingsModalProps) {
   const expandedForm = signal<"mcp" | null>(null);
   const connectorSearch = signal("");
+  const L = (k: I18nKey, p?: Record<string, string | number>) => tr(props.locale(), k, p);
   const zh = () => props.locale() === "zh";
 
   const runtimeFor = (entry: ConnectorCatalogEntry): ConnectorRuntimeView => {
@@ -29,17 +31,13 @@ export function ConnectorsTab(props: SettingsModalProps) {
         const conn = props.chromeMcpConn();
         return {
           connected: Boolean(conn),
-          statusText: conn ? (zh() ? `${conn.tools.length} 个工具` : `${conn.tools.length} tools`) : "",
-          actionLabel: conn ? (zh() ? "断开" : "Disconnect") : zh() ? "连接" : "Connect",
+          statusText: conn ? L("connectors.toolsCount", { count: conn.tools.length }) : "",
+          actionLabel: conn ? L("common.disconnect") : L("common.connect"),
           onAction: () => props.onToggleChromeMcp(),
           helperLabel: "chrome://inspect/#remote-debugging",
           onHelper: () => {
             void Clipboard.writeText("chrome://inspect/#remote-debugging").then(() =>
-              props.onNotice(
-                zh()
-                  ? "已复制调试地址，请在 Chrome 地址栏打开"
-                  : "Copied chrome://inspect/#remote-debugging",
-              ),
+              props.onNotice(L("connectors.copiedDebugUrl")),
             );
           },
         };
@@ -49,8 +47,8 @@ export function ConnectorsTab(props: SettingsModalProps) {
         const isC7 = Boolean(conn) && props.mcpUrl().includes("context7.com");
         return {
           connected: isC7,
-          statusText: isC7 ? (zh() ? `${conn?.tools.length ?? 0} 个工具` : `${conn?.tools.length ?? 0} tools`) : "",
-          actionLabel: isC7 ? (zh() ? "已连接" : "Connected") : zh() ? "一键连接" : "Connect",
+          statusText: isC7 ? L("connectors.toolsCount", { count: conn?.tools.length ?? 0 }) : "",
+          actionLabel: isC7 ? L("common.connected") : L("common.connect"),
           onAction: () => {
             props.onMcpUrlChange(entry.defaultMcpUrl ?? "https://mcp.context7.com/mcp");
             setTimeout(() => props.onConnectMcp(), 20);
@@ -64,12 +62,12 @@ export function ConnectorsTab(props: SettingsModalProps) {
         return {
           connected: running,
           statusText: running ? ":11435" : "",
-          actionLabel: running ? (zh() ? "停止" : "Stop") : zh() ? "启动" : "Start",
+          actionLabel: running ? L("common.stop") : L("common.start"),
           onAction: () => props.onToggleGateway(),
           helperLabel: running ? DEFAULT_GATEWAY_URL : "",
           onHelper: () => {
             void Clipboard.writeText(DEFAULT_GATEWAY_URL).then(() =>
-              props.onNotice(`Copied ${DEFAULT_GATEWAY_URL}`),
+              props.onNotice(L("connectors.copiedGatewayUrl", { url: DEFAULT_GATEWAY_URL })),
             );
           },
         };
@@ -80,7 +78,7 @@ export function ConnectorsTab(props: SettingsModalProps) {
         return {
           connected: isCustom,
           statusText: isCustom ? (conn?.serverName ?? "") : "",
-          actionLabel: zh() ? "配置" : "Configure",
+          actionLabel: L("common.configure"),
           onAction: () => expandedForm.set(expandedForm() === "mcp" ? null : "mcp"),
           helperLabel: "",
           onHelper: () => {},
@@ -93,13 +91,9 @@ export function ConnectorsTab(props: SettingsModalProps) {
     <View class="flex-col gap-3.5">
       <View class="flex-row items-center justify-between gap-2">
         <View>
-          <Text class="text-[15px] font-medium text-foreground">
-            {zh() ? "连接器与 MCP 目录" : "Connectors & MCP Directory"}
-          </Text>
+          <Text class="text-[15px] font-medium text-foreground">{L("connectors.title")}</Text>
           <Text class="text-[11.5px] text-muted-foreground mt-0.5">
-            {zh()
-              ? "搜索并一键连接浏览器、实时文档、开发工具与自定义 MCP。"
-              : "Search and connect browser, live docs, dev tools, and custom MCPs."}
+            {L("connectors.subtitle")}
           </Text>
         </View>
         <View
@@ -109,7 +103,7 @@ export function ConnectorsTab(props: SettingsModalProps) {
         >
           <Icon name="plus" size={12} tone="foreground" />
           <Text class="text-[11.5px] font-medium text-foreground">
-            {zh() ? "自定义 MCP" : "Custom MCP"}
+            {L("connectors.customMcpBtn")}
           </Text>
         </View>
       </View>
@@ -119,18 +113,14 @@ export function ConnectorsTab(props: SettingsModalProps) {
         <Icon name="search" size={13} tone="muted" />
         <Input
           class="flex-1 text-[12.5px] text-foreground bg-transparent border-0"
-          placeholder={
-            zh()
-              ? "搜索连接器、MCP（如 Chrome、Context7、Gateway）…"
-              : "Search connectors & MCPs (Chrome, Context7, Gateway)…"
-          }
+          placeholder={L("connectors.searchPlaceholder")}
           value={connectorSearch()}
           onChange={(e) => connectorSearch.set(e.value)}
         />
         <If when={Boolean(connectorSearch())}>
           <View
             role="button"
-            accessibilityLabel={zh() ? "清除搜索" : "Clear search"}
+            accessibilityLabel={L("connectors.clearSearch")}
             class="w-6 h-6 rounded-md items-center justify-center hover:bg-muted"
             onPress={() => connectorSearch.set("")}
           >
@@ -144,11 +134,11 @@ export function ConnectorsTab(props: SettingsModalProps) {
         <View class="rounded-[12px] bg-secondary/70 border border-border p-3.5 flex-col gap-2">
           <View class="flex-row items-center justify-between">
             <Text class="text-[12.5px] font-medium text-foreground">
-              {zh() ? "连接自定义 Streamable HTTP MCP" : "Connect Custom Streamable HTTP MCP"}
+              {L("connectors.customMcpTitle")}
             </Text>
             <View
               role="button"
-              accessibilityLabel={zh() ? "关闭 MCP 配置" : "Close MCP form"}
+              accessibilityLabel={L("connectors.closeForm")}
               class="w-6 h-6 rounded-md items-center justify-center hover:bg-muted"
               onPress={() => expandedForm.set(null)}
             >

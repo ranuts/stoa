@@ -1,75 +1,61 @@
 import { signal, Text, View } from "nsh";
 import { Input } from "nsh/base";
+import { SUPPORTED_LOCALES, tr, type I18nKey } from "../../i18n";
 import { PRESETS } from "../../presets";
 import { FormRow, SwitchRow, type SettingsModalProps } from "./shared";
 
 export function GeneralTab(props: SettingsModalProps) {
   const newSkillCmd = signal("");
   const newSkillPrompt = signal("");
-  const zh = () => props.locale() === "zh";
+  const L = (k: I18nKey, p?: Record<string, string | number>) => tr(props.locale(), k, p);
 
   return (
     <View class="flex-col gap-4">
-      <Text class="text-[15px] font-semibold text-foreground">
-        {zh() ? "通用" : "General"}
-      </Text>
+      <Text class="text-[15px] font-semibold text-foreground">{L("settings.tabGeneral")}</Text>
 
       <View class="rounded-xl bg-card border border-border">
-        {/* Language Row */}
+        {/* Language Row (dynamically rendered from SUPPORTED_LOCALES registry) */}
         <View class="px-4 py-3 border-b border-border flex-row items-center justify-between">
-          <Text class="text-[12.5px] font-medium text-foreground">
-            {zh() ? "界面语言" : "Language"}
-          </Text>
+          <Text class="text-[12.5px] font-medium text-foreground">{L("settings.language")}</Text>
           <View class="p-0.5 rounded-lg bg-muted flex-row">
-            <View
-              role="button"
-              class={`px-2.5 py-1 rounded-md ${props.locale() === "en" ? "bg-card" : ""}`}
-              onPress={() => props.onSetLocale("en")}
-            >
-              <Text class="text-[11px] font-medium text-foreground">English</Text>
-            </View>
-            <View
-              role="button"
-              class={`px-2.5 py-1 rounded-md ${props.locale() === "zh" ? "bg-card" : ""}`}
-              onPress={() => props.onSetLocale("zh")}
-            >
-              <Text class="text-[11px] font-medium text-foreground">简体中文</Text>
-            </View>
+            <Each of={SUPPORTED_LOCALES}>
+              {(loc) => (
+                <View
+                  role="button"
+                  class={`px-2.5 py-1 rounded-md ${props.locale() === loc().code ? "bg-card" : ""}`}
+                  onPress={() => props.onSetLocale(loc().code)}
+                >
+                  <Text class="text-[11px] font-medium text-foreground">{loc().nativeName}</Text>
+                </View>
+              )}
+            </Each>
           </View>
         </View>
 
         {/* Appearance Row */}
         <View class="px-4 py-3 border-b border-border flex-row items-center justify-between">
-          <Text class="text-[12.5px] font-medium text-foreground">
-            {zh() ? "外观主题" : "Appearance"}
-          </Text>
+          <Text class="text-[12.5px] font-medium text-foreground">{L("settings.appearance")}</Text>
           <View class="p-0.5 rounded-lg bg-muted flex-row">
             <View
               role="button"
               class={`px-2.5 py-1 rounded-md ${props.themePref() === "system" ? "bg-card" : ""}`}
               onPress={() => props.onSetTheme("system")}
             >
-              <Text class="text-[11px] font-medium text-foreground">
-                {zh() ? "自动" : "Auto"}
-              </Text>
+              <Text class="text-[11px] font-medium text-foreground">{L("common.themeAuto")}</Text>
             </View>
             <View
               role="button"
               class={`px-2.5 py-1 rounded-md ${props.themePref() === "light" ? "bg-card" : ""}`}
               onPress={() => props.onSetTheme("light")}
             >
-              <Text class="text-[11px] font-medium text-foreground">
-                {zh() ? "浅色" : "Light"}
-              </Text>
+              <Text class="text-[11px] font-medium text-foreground">{L("common.themeLight")}</Text>
             </View>
             <View
               role="button"
               class={`px-2.5 py-1 rounded-md ${props.themePref() === "dark" ? "bg-card" : ""}`}
               onPress={() => props.onSetTheme("dark")}
             >
-              <Text class="text-[11px] font-medium text-foreground">
-                {zh() ? "深色" : "Dark"}
-              </Text>
+              <Text class="text-[11px] font-medium text-foreground">{L("common.themeDark")}</Text>
             </View>
           </View>
         </View>
@@ -94,12 +80,10 @@ export function GeneralTab(props: SettingsModalProps) {
         <View class="px-4 py-3 border-b border-border flex-row items-center justify-between gap-3">
           <View class="flex-1 min-w-0">
             <Text class="text-[13px] font-medium text-foreground">
-              {zh() ? "默认 Agent 执行权限" : "Default Agent Permission"}
+              {L("settings.defaultPermLabel")}
             </Text>
             <Text class="text-[11px] text-muted-foreground mt-0.5">
-              {zh()
-                ? "询问：写文件/命令弹窗审批 · 只读：禁止修改 · 自动：工作区内免确认"
-                : "Ask: confirm mutations · Read-Only: block writes · Auto: workspace hands-free"}
+              {L("settings.defaultPermDesc")}
             </Text>
           </View>
           <View class="p-0.5 rounded-lg bg-muted flex-row">
@@ -109,7 +93,7 @@ export function GeneralTab(props: SettingsModalProps) {
               onPress={() => props.onSetPermissionMode("ask")}
             >
               <Text class="text-[11px] font-medium text-foreground">
-                {zh() ? "询问" : "Ask"}
+                {L("composer.permAsk").replace(/^.*:\s*/, "")}
               </Text>
             </View>
             <View
@@ -118,7 +102,7 @@ export function GeneralTab(props: SettingsModalProps) {
               onPress={() => props.onSetPermissionMode("readonly")}
             >
               <Text class="text-[11px] font-medium text-foreground">
-                {zh() ? "只读" : "Read-Only"}
+                {L("composer.permReadonly").replace(/^.*:\s*/, "")}
               </Text>
             </View>
             <View
@@ -127,7 +111,7 @@ export function GeneralTab(props: SettingsModalProps) {
               onPress={() => props.onSetPermissionMode("auto")}
             >
               <Text class="text-[11px] font-medium text-foreground">
-                {zh() ? "自动" : "Auto"}
+                {L("composer.permAuto").replace(/^.*:\s*/, "")}
               </Text>
             </View>
           </View>
@@ -137,12 +121,10 @@ export function GeneralTab(props: SettingsModalProps) {
         <View class="px-4 py-3 border-b border-border flex-row items-center justify-between gap-3">
           <View class="flex-1 min-w-0">
             <Text class="text-[13px] font-medium text-foreground">
-              {zh() ? "生成中发送新消息" : "While Generating"}
+              {L("settings.midStreamLabel")}
             </Text>
             <Text class="text-[11px] text-muted-foreground mt-0.5">
-              {zh()
-                ? "排队等待：加入队列待当前回复完成 · 立即打断：中止当前回复直接响应"
-                : "Queue: send after current reply · Steer: abort and reply immediately"}
+              {L("settings.midStreamDesc")}
             </Text>
           </View>
           <View class="p-0.5 rounded-lg bg-muted flex-row">
@@ -152,7 +134,7 @@ export function GeneralTab(props: SettingsModalProps) {
               onPress={() => props.onSetMidStreamBehavior("queue")}
             >
               <Text class="text-[11px] font-medium text-foreground">
-                {zh() ? "排队等待" : "Queue"}
+                {L("settings.midStreamQueue")}
               </Text>
             </View>
             <View
@@ -161,37 +143,33 @@ export function GeneralTab(props: SettingsModalProps) {
               onPress={() => props.onSetMidStreamBehavior("steer")}
             >
               <Text class="text-[11px] font-medium text-foreground">
-                {zh() ? "立即打断" : "Steer"}
+                {L("settings.midStreamSteer")}
               </Text>
             </View>
           </View>
         </View>
 
         <FormRow
-          label={zh() ? "空闲自动卸载释放内存" : "Idle Auto-Unload"}
-          desc={zh() ? "空闲超时后自动保存 KV 到 SSD 并停服" : "Save KV to SSD & free RAM when idle"}
+          label={L("settings.idleUnloadLabel")}
+          desc={L("settings.idleUnloadDesc")}
           value={
             props.idleUnloadMins() === 0
-              ? zh()
-                ? "关闭"
-                : "OFF"
-              : zh()
-                ? `${props.idleUnloadMins()} 分钟`
-                : `${props.idleUnloadMins()}m`
+              ? L("common.off")
+              : L("settings.idleUnloadMins", { mins: props.idleUnloadMins() })
           }
           active={props.idleUnloadMins() > 0}
           onPress={props.onCycleIdleUnload}
         />
 
         <FormRow
-          label={zh() ? "导出当前对话" : "Export Thread"}
+          label={L("settings.exportThread")}
           value={props.t().exportMd}
           onPress={props.onExportMarkdown}
         />
 
         <FormRow
-          label={zh() ? "软件更新" : "Software Update"}
-          value={zh() ? "检查更新" : "Check…"}
+          label={L("settings.softwareUpdate")}
+          value={L("settings.checkUpdates")}
           last
           onPress={props.onCheckUpdates}
         />
@@ -242,10 +220,7 @@ export function GeneralTab(props: SettingsModalProps) {
               {props.t().workspaceFolder}
             </Text>
             <Text class="text-[11px] text-muted-foreground mt-0.5" style={{ numberOfLines: 1 }}>
-              {props.workspaceDir() ||
-                (zh()
-                  ? "未绑定（用于相对路径文件读写与终端工具）"
-                  : "None (used for workspace-relative tools & shell)")}
+              {props.workspaceDir() || L("settings.workspaceNone")}
             </Text>
           </View>
           <View class="flex-row items-center gap-1.5">
@@ -288,7 +263,7 @@ export function GeneralTab(props: SettingsModalProps) {
                 </View>
                 <View
                   role="button"
-                  accessibilityLabel={zh() ? "删除技能" : "Delete skill"}
+                  accessibilityLabel={L("settings.deleteSkill")}
                   class="w-6 h-6 rounded-md items-center justify-center hover:bg-muted"
                   onPress={() => props.onDeleteCustomSkill(sk().id)}
                 >
@@ -307,7 +282,7 @@ export function GeneralTab(props: SettingsModalProps) {
           />
           <Input
             class="flex-1 px-2.5 py-1.5 rounded-lg bg-background border border-border text-[12px] text-foreground"
-            placeholder={zh() ? "输入复用的 Prompt 模板…" : "Reusable prompt template…"}
+            placeholder={L("settings.skillPromptPlaceholder")}
             value={newSkillPrompt()}
             onChange={(e) => newSkillPrompt.set(e.value)}
           />

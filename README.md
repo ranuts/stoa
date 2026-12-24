@@ -68,7 +68,7 @@ Because mobile OS sandboxes restrict spawning desktop `llama-server` binaries, b
 
 1. **Launch Stoa** — Hardware Fit Guard automatically detects your RAM and recommends the best local model (`Qwen3.5-9B` for 16 GB, `Qwen3.5-35B-A3B` for 32 GB+).
 2. **Pick or import a model (`⌘M`)** — Click **Download & Start** for a one-click download, drag-and-drop any local `.gguf` file into the window, or let Stoa auto-reuse your existing **Ollama / LM Studio / HuggingFace** GGUF caches.
-3. **Start chatting** — Type a question directly, press `⌘O` to bind a local project folder for code inspection & tools, or open **Settings (`⌘,`) → Integrations** to enable live Chrome search, Context7 docs MCP, or a Cloud API fallback.
+3. **Start chatting** — Type a question directly, press `⌘O` to bind a local project folder for code inspection & tools, open **Settings (`⌘,`) → Models → Cloud Providers** to configure DeepSeek / ChatGPT / Claude / Grok or any Custom OpenAI-compatible endpoint, or open **Settings → Integrations** to connect local Chrome search or Context7 docs MCP.
 
 ## Highlights
 
@@ -79,15 +79,17 @@ Because mobile OS sandboxes restrict spawning desktop `llama-server` binaries, b
   - Defaults to `32K Q8` KV cache (`-c 32768 -ctk q8_0 -ctv q8_0`), Flash Attention (`-fa on`), GPU offload (`-ngl 99`), `N-gram` speculative decoding (plus `Draft` / native `MTP`), and `--cpu-moe` offload for Sparse MoE models.
   - External GGUF discovery (Stoa / LM Studio / Ollama / HuggingFace / `llama.cpp`), custom local `.gguf` import, resumable `curl -C -` downloads with progress & cancel, live process RSS memory monitor, and Hardware Fit Guard.
 - **Proactive Web Grounding & Connectors / MCP Directory**
-  - Searchable **Connectors & MCP Directory** supporting one-click **Local Chrome (`chrome-devtools-mcp --autoConnect`)**, **Context7 Docs MCP**, custom Streamable HTTP MCP servers, **Local AI Gateway (`:11435`)**, and Keychain-encrypted Cloud APIs.
+  - Searchable **Connectors & MCP Directory** supporting one-click **Local Chrome (`chrome-devtools-mcp --autoConnect`)**, **Context7 Docs MCP**, custom Streamable HTTP MCP servers, and **Local AI Gateway (`:11435`)**.
   - Official **Local Chrome (`chrome-devtools-mcp`)** search grounding with post-retrieval relevance filtering, Human-in-the-Loop setup prompt (or instant Local-Only mode), and clickable source citation chips.
-- **Local Workspace, Right Artifacts Dock & Autonomous Agent**
+- **Provider-First Cloud Models (Optional Hybrid)**
+  - Dedicated **Settings → Models → Cloud Providers** collapsible list with independent OS Keychain keys, editable Base URLs, live `GET /v1/models` fetching, manual model IDs, native **Anthropic Messages API** support (`Claude`), plus **DeepSeek**, **ChatGPT (OpenAI)**, **Grok (xAI)**, and **Custom OpenAI-Compatible** gateways (OpenRouter, SiliconFlow, One-API, vLLM).
+- **Local Workspace, Right Artifacts Dock & L3–L4 HITL Agent**
   - Bind any local folder (`⌘O`) to open the **Right Workspace & Artifacts Dock** (`Files | Artifact` tabs, live Maple Mono code preview, 1-click `@` RAG mount, `Finder / Term / Code` open buttons, and `FileDialog.saveFile` export).
-  - N-step autonomous tool loop (up to 8 steps) with `RepeatCallGuard`, oversized output spill, line-sliced file reading, `read_chrome_tab`, macOS automation (`run_shell`, `run_applescript`, `open_app_or_url`), collapsible tool timeline cards, and tiered permission policies (`Ask / Read-Only / Auto`).
+  - N-step autonomous tool loop (up to 8 steps) with `RepeatCallGuard`, oversized output spill, line-sliced file reading, `read_chrome_tab`, `ask_user` mid-task clarification, macOS automation (`run_shell`, `run_applescript`, `open_app_or_url`), fine-grained command/directory approval scopes, feedback-on-deny, file diff preview + 1-click Undo, and a 3-mode Permission selector (`Ask / Read-Only / Auto`).
 - **Flagship Native UX & Personalization**
-  - Sculptural `2+2` Composer (`+` menu, inline Model quick-switcher popover, folder pill, Voice & Send), global `⌘K` Command & Full-Text Search Palette with body snippets, right-click sidebar menus with date grouping, and custom `/` Skills.
+  - Ultra-clean Composer (`+` menu, inline Local/Cloud Model switcher with exact Downloaded/Download badges, 3-option Permission popover, Queue vs Immediate Steer mid-stream behavior, and drag-and-drop GGUF/RAG/Image support), global `⌘K` Command & Full-Text Search Palette, right-click sidebar menus with date grouping & 2-step delete guard, and custom `/` Skills.
   - Full-canvas **Scheduled Tasks** automation page with starter templates, cross-session **Memory** in Settings, native mouse text selection, clickable `openUrl` links, syntax-highlighted code blocks, and EMA-paced block-cached smooth streaming Markdown.
-  - Split `index.json` + `threads/<id>.jsonl` durable storage, Cloud secret masking, offline TTS/STT, and bilingual `EN / 简体中文` + `ranui` Light/Dark/Auto theme.
+  - Split `index.json` + `threads/<id>.jsonl` durable storage, Cloud secret masking, bilingual `EN / 简体中文` metrics & UI, and `ranui` Light/Dark/Auto theme.
 
 ## Keyboard Shortcuts (macOS)
 

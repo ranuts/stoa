@@ -25,7 +25,13 @@ import { registerDesktopBridge } from "./src/desktop-bridge";
 import { cancelActiveDownload, getEngineRssMb, type SpecMode } from "./src/engine";
 import { detectHardwareProfile, type ContextMode } from "./src/fit";
 import type { ApprovalOutcome, ApprovalRequest } from "./src/harness";
-import { pasteClipboardImage, pickLocalImages } from "./src/images";
+import { tr } from "./src/i18n";
+import {
+  isImageFilePath,
+  loadImageFromPath,
+  pasteClipboardImage,
+  pickLocalImages,
+} from "./src/images";
 import {
   loadAllProviderApiKeys,
   loadCloudApiKeySecure,
@@ -234,9 +240,7 @@ function App() {
       if (store.midStreamBehavior() === "steer") {
         store.queuedPrompts.update((q) => [text, ...q]);
         activeAbort?.abort();
-        showNotice(
-          store.locale() === "zh" ? "已打断当前生成，立即发送新消息…" : "Interrupting current reply to send now…",
-        );
+        showNotice(tr(store.locale(), "notices.steeringNow"));
       } else {
         store.queuedPrompts.update((q) => [...q, text]);
         showNotice(`${store.t().queuedLabel} (${store.queuedPrompts().length})`);
@@ -273,22 +277,14 @@ function App() {
         }
 
         if (targetSpec) {
-          showNotice(
-            store.locale() === "zh"
-              ? `本地引擎未启动，正在自动拉起 ${targetSpec.name}…`
-              : `Local engine offline — auto-starting ${targetSpec.name}…`,
-          );
+          showNotice(tr(store.locale(), "notices.autoStarting", { model: targetSpec.name }));
           await actions.handleStartModel(targetSpec);
           if (shouldRestoreKv) {
             await restoreKvSlot(store.baseUrl(), `stoa-${targetSpec.id}.bin`).catch(() => undefined);
           }
         } else {
           openDrawer("models");
-          showNotice(
-            store.locale() === "zh"
-              ? "未检测到已缓存模型，请在右侧「模型」面板点击启动或下载"
-              : "No cached local model found — start or download one in Models",
-          );
+          showNotice(tr(store.locale(), "notices.noCachedLocal"));
           return;
         }
       }
@@ -371,11 +367,7 @@ function App() {
             ? catalog.find((m) => m.id === store.lastModelId() && Boolean(cached[m.id]))
             : undefined) ?? catalog.find((m) => Boolean(cached[m.id]));
         if (preferred) {
-          showNotice(
-            store.locale() === "zh"
-              ? `正在后台自动预热 ${preferred.name}…`
-              : `Auto-warming ${preferred.name} in background…`,
-          );
+          showNotice(tr(store.locale(), "notices.autoWarming", { model: preferred.name }));
           void actions.handleStartModel(preferred).then(() => {
             void restoreKvSlot(store.baseUrl(), `stoa-${preferred.id}.bin`).catch(() => undefined);
           });
@@ -615,17 +607,14 @@ function App() {
   function setPermissionMode(next: "ask" | "readonly" | "auto") {
     store.permissionMode.set(next);
     showNotice(
-      store.locale() === "zh"
-        ? next === "ask"
-          ? "权限已设为「询问审批」：写文件与执行命令前弹窗确认"
+      tr(
+        store.locale(),
+        next === "ask"
+          ? "notices.permAsk"
           : next === "readonly"
-            ? "权限已设为「仅只读」：禁止修改文件与执行命令"
-            : "权限已设为「自动执行」：工作区内免确认（高危仍拦截）"
-        : next === "ask"
-          ? "Permission: Ask before writes & shell"
-          : next === "readonly"
-            ? "Permission: Read-Only (mutations blocked)"
-            : "Permission: Auto in workspace (high-risk still prompts)",
+            ? "notices.permReadonly"
+            : "notices.permAuto",
+      ),
     );
   }
 
@@ -736,7 +725,7 @@ function App() {
       onPasteImage={() => {
         void pasteClipboardImage().then((img) => {
           if (img) store.pendingImages.update((list) => [...list, img]);
-          else showNotice(store.locale() === "zh" ? "剪贴板中未检测到图片" : "No image in clipboard");
+          else showNotice(tr(store.locale(), "notices.noClipboardImage"));
         });
       }}
       onRemoveImage={(id) =>
@@ -771,6 +760,7 @@ function App() {
         store.isFileDragOver.set(false);
         void (async () => {
           const mounted: AttachedDocument[] = [];
+          const droppedImages: ImageAttachment[] = [];
           for (const uri of e.uris ?? []) {
             const clean = uri.startsWith("file://")
               ? decodeURIComponent(uri.replace(/^file:\/\//, ""))
@@ -779,12 +769,21 @@ function App() {
               await actions.handleImportLocalGgufPath(clean);
               continue;
             }
+            if (isImageFilePath(clean)) {
+              const img = await loadImageFromPath(clean);
+              if (img) droppedImages.push(img);
+              continue;
+            }
             const doc = await mountFileFromPath(clean);
             if (doc) mounted.push(doc);
           }
+          if (droppedImages.length > 0) {
+            store.pendingImages.update((list) => [...list, ...droppedImages]);
+            showNotice(tr(store.locale(), "notices.droppedImages", { count: droppedImages.length }));
+          }
           if (mounted.length > 0) {
             store.attachedDocs.update((list) => [...list, ...mounted]);
-            showNotice(`Mounted ${mounted.length} dropped file(s) for Local RAG`);
+            showNotice(tr(store.locale(), "notices.droppedFiles", { count: mounted.length }));
           }
         })();
       }}
@@ -900,9 +899,7 @@ function App() {
                 { id: nextId("task"), title, prompt, intervalMins, enabled: true },
                 ...list,
               ]);
-              showNotice(
-                store.locale() === "zh" ? `已添加定时任务：${title}` : `Added task: ${title}`,
-              );
+              showNotice(tr(store.locale(), "notices.addedTask", { title }));
             }}
             onToggleTask={(id) =>
               store.scheduledTasks.update((list) =>
@@ -1033,13 +1030,10 @@ function App() {
           onSetMidStreamBehavior={(mode) => {
             store.midStreamBehavior.set(mode);
             showNotice(
-              store.locale() === "zh"
-                ? mode === "queue"
-                  ? "生成中发新消息：排队等待当前回复完成"
-                  : "生成中发新消息：立即打断当前回复并发送"
-                : mode === "queue"
-                  ? "Mid-stream messages will queue"
-                  : "Mid-stream messages will interrupt immediately",
+              tr(
+                store.locale(),
+                mode === "queue" ? "notices.midStreamQueue" : "notices.midStreamSteer",
+              ),
             );
           }}
           modelsSubTab={store.modelsSubTab}

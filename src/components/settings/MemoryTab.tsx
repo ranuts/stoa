@@ -1,11 +1,12 @@
 import { signal, Text, View } from "nsh";
 import { Input, Switch } from "nsh/base";
+import { tr, type I18nKey } from "../../i18n";
 import { Icon } from "../Icon";
 import type { SettingsModalProps } from "./shared";
 
 export function MemoryTab(props: SettingsModalProps) {
   const newMemoryText = signal("");
-  const zh = () => props.locale() === "zh";
+  const L = (k: I18nKey, p?: Record<string, string | number>) => tr(props.locale(), k, p);
 
   const commitMemory = () => {
     const v = newMemoryText().trim();
@@ -17,24 +18,14 @@ export function MemoryTab(props: SettingsModalProps) {
   return (
     <View class="flex-col gap-4">
       <View>
-        <Text class="text-[15px] font-medium text-foreground">
-          {zh() ? "长期记忆" : "Memory"}
-        </Text>
-        <Text class="text-[12px] text-muted-foreground mt-1">
-          {zh()
-            ? "已开启的记忆会自动融入每段对话，无需重复交代你的背景与偏好。"
-            : "Enabled memories automatically carry across conversations without repeating context."}
-        </Text>
+        <Text class="text-[15px] font-medium text-foreground">{L("memory.title")}</Text>
+        <Text class="text-[12px] text-muted-foreground mt-1">{L("memory.subtitle")}</Text>
       </View>
 
       <View class="rounded-xl bg-card border border-border p-3 flex-row items-center gap-2">
         <Input
           class="flex-1 text-[12.5px] text-foreground bg-transparent border-0"
-          placeholder={
-            zh()
-              ? "添加一条记忆，如：回答优先给极简 TypeScript 代码…"
-              : "Add a memory, e.g. Prefer concise TypeScript solutions…"
-          }
+          placeholder={L("memory.placeholder")}
           value={newMemoryText()}
           onChange={(e) => newMemoryText.set(e.value)}
           onSubmit={commitMemory}
@@ -44,9 +35,7 @@ export function MemoryTab(props: SettingsModalProps) {
           class="px-3 py-1.5 rounded-[8px] bg-primary active:scale-[0.96] transition-all duration-150"
           onPress={commitMemory}
         >
-          <Text class="text-[11.5px] font-medium text-primary-foreground">
-            {zh() ? "添加" : "Add"}
-          </Text>
+          <Text class="text-[11.5px] font-medium text-primary-foreground">{L("common.add")}</Text>
         </View>
       </View>
 
@@ -56,25 +45,10 @@ export function MemoryTab(props: SettingsModalProps) {
           <View class="rounded-xl bg-secondary/60 border border-border p-5 flex-col items-center gap-2.5">
             <Icon name="sparkles" size={18} tone="muted" />
             <Text class="text-[12.5px] text-muted-foreground text-center">
-              {zh()
-                ? "还没有保存的记忆 · 点下方示例快速添加"
-                : "No memories yet · Click a starter below"}
+              {L("memory.emptyHint")}
             </Text>
             <View class="flex-row flex-wrap justify-center gap-1.5 pt-1">
-              <Each
-                of={
-                  zh()
-                    ? [
-                        "我是全栈工程师，优先给简洁可执行的代码",
-                        "所有回复默认使用中文，技术术语保留英文",
-                        "除非我要求，否则不要写长篇开场白和总结",
-                      ]
-                    : [
-                        "I am a full-stack engineer; prefer concise code",
-                        "Skip filler intros and conclusions",
-                      ]
-                }
-              >
+              <Each of={[L("memory.starter1"), L("memory.starter2")]}>
                 {(sample) => (
                   <View
                     role="button"
@@ -107,7 +81,7 @@ export function MemoryTab(props: SettingsModalProps) {
                   />
                   <View
                     role="button"
-                    accessibilityLabel={zh() ? "删除记忆" : "Delete memory"}
+                    accessibilityLabel={L("memory.deleteMemory")}
                     class="w-6 h-6 rounded-md items-center justify-center opacity-60 hover:opacity-100 hover:bg-muted"
                     onPress={() => props.onDeleteMemory(mem().id)}
                   >
