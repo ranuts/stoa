@@ -53,19 +53,51 @@ export function MessageList(props: MessageListProps) {
     return fam ? { fontFamily: fam } : {};
   };
 
+  const TAIL_OPACITIES = [0.86, 0.72, 0.56, 0.40, 0.24];
+
+  const renderFadedText = (text: string, fadeTail: boolean) => {
+    if (!fadeTail || text.length === 0) return <Text>{text}</Text>;
+    const chars = Array.from(text);
+    const tailLen = Math.min(TAIL_OPACITIES.length, chars.length);
+    const settled = chars.slice(0, chars.length - tailLen).join("");
+    const tailChars = chars.slice(chars.length - tailLen);
+    return (
+      <Text>
+        <If when={settled.length > 0}>
+          <Text>{settled}</Text>
+        </If>
+        <Each of={tailChars}>
+          {(ch, idx) => (
+            <Text style={{ opacity: TAIL_OPACITIES[idx()] ?? 0.25 }}>{ch()}</Text>
+          )}
+        </Each>
+      </Text>
+    );
+  };
+
   const renderInline = (
     runs: InlineRun[],
     baseClass = "text-[14px] leading-[23px] text-foreground",
+    fadeTail = false,
   ) => (
     <Text class={baseClass}>
       <Each of={runs}>
-        {(run) => {
+        {(run, runIdx) => {
           const r = run();
+          const isLastRun = fadeTail && runIdx() === runs.length - 1;
           if (r.type === "bold") {
-            return <Text class="font-semibold text-foreground">{r.text}</Text>;
+            return (
+              <Text class="font-semibold text-foreground">
+                {renderFadedText(r.text, isLastRun)}
+              </Text>
+            );
           }
           if (r.type === "italic") {
-            return <Text class="text-muted-foreground">{r.text}</Text>;
+            return (
+              <Text class="text-muted-foreground">
+                {renderFadedText(r.text, isLastRun)}
+              </Text>
+            );
           }
           if (r.type === "link") {
             return <Text class="text-accent">{r.text}</Text>;
@@ -77,7 +109,7 @@ export function MessageList(props: MessageListProps) {
               </Text>
             );
           }
-          return <Text>{r.text}</Text>;
+          return renderFadedText(r.text, isLastRun);
         }}
       </Each>
     </Text>
@@ -212,8 +244,10 @@ export function MessageList(props: MessageListProps) {
                       {/* Editorial Prose + GFM Tables + Headings + Lists + Highlighted Code Cards (R16) */}
                       <View class="flex-col gap-3">
                         <Each of={blocks()}>
-                          {(block) => {
+                          {(block, blockIdx) => {
                             const b = block();
+                            const isActiveTailBlock =
+                              isStreamingThis() && blockIdx() === blocks().length - 1;
                             if (b.type === "code") {
                               const tokens = tokenizeCode(b.content, b.lang);
                               return (
@@ -333,16 +367,13 @@ export function MessageList(props: MessageListProps) {
                                 </View>
                               );
                             }
-                            return renderInline(b.runs ?? parseInlineRuns(b.content));
+                            return renderInline(
+                              b.runs ?? parseInlineRuns(b.content),
+                              "text-[14px] leading-[23px] text-foreground",
+                              isActiveTailBlock,
+                            );
                           }}
                         </Each>
-                        <If when={isStreamingThis() && Boolean(liveContent())}>
-                          <View class="flex-row items-center gap-1.5 pt-0.5">
-                            <View
-                              class="w-1.5 h-3.5 rounded-[2px] bg-accent opacity-80"
-                            />
-                          </View>
-                        </If>
                       </View>
                     </View>
                   }

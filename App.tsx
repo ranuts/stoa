@@ -1482,6 +1482,32 @@ function App() {
       {/* Sculptural `+` Attachments & Tools Popover (floating overlay — zero layout shift) */}
       <If when={plusMenuOpen()}>
         <View class="absolute bottom-full left-0 mb-2 w-[264px] rounded-[16px] bg-card border border-border shadow-xl p-1.5 flex-col gap-0.5">
+          <If when={desktop}>
+            <View
+              role="button"
+              class="px-3 py-2 rounded-[10px] hover:bg-muted/80 flex-row items-center justify-between gap-2 transition-colors"
+              onPress={() => {
+                plusMenuOpen.set(false);
+                void handleChooseWorkspaceDir();
+              }}
+            >
+              <View class="flex-row items-center gap-2.5 flex-1 min-w-0">
+                <Icon name="folder" size={14} tone={workspaceDir() ? "accent" : "muted"} />
+                <Text class="text-[13px] text-foreground" style={{ numberOfLines: 1 }}>
+                  {workspaceDir()
+                    ? workspaceDir().split(/[/\\]/).pop() ?? workspaceDir()
+                    : locale() === "zh"
+                      ? "打开本地目录 (⌘O)"
+                      : "Open Local Folder (⌘O)"}
+                </Text>
+              </View>
+              <If when={Boolean(workspaceDir())}>
+                <Text class="text-[11px] text-accent">
+                  {workspaceFiles().length} {locale() === "zh" ? "项" : "files"}
+                </Text>
+              </If>
+            </View>
+          </If>
           <View
             role="button"
             class="px-3 py-2 rounded-[10px] hover:bg-muted/80 flex-row items-center gap-2.5 transition-colors"
@@ -1680,6 +1706,44 @@ function App() {
               <Text class="text-[11.5px] text-muted-foreground">· {t().webSearch}</Text>
             </If>
           </View>
+
+          <If when={desktop}>
+            <View
+              role="button"
+              class={`h-8 px-2.5 rounded-full border flex-row items-center gap-1.5 transition-all duration-150 active:scale-[0.97] ${
+                workspaceDir()
+                  ? "bg-secondary border-border hover:bg-muted/80"
+                  : "bg-transparent border-border/70 hover:bg-muted/60"
+              }`}
+              onPress={() => void handleChooseWorkspaceDir()}
+            >
+              <Icon name="folder" size={13} tone={workspaceDir() ? "accent" : "muted"} />
+              <Text
+                class={`text-[12px] max-w-[130px] ${
+                  workspaceDir() ? "font-medium text-foreground" : "text-muted-foreground"
+                }`}
+                style={{ numberOfLines: 1 }}
+              >
+                {workspaceDir()
+                  ? workspaceDir().split(/[/\\]/).pop() ?? workspaceDir()
+                  : locale() === "zh"
+                    ? "选择目录"
+                    : "Folder"}
+              </Text>
+              <If when={Boolean(workspaceDir())}>
+                <View
+                  role="button"
+                  class="pl-0.5 opacity-60 hover:opacity-100"
+                  onPress={() => {
+                    workspaceDir.set("");
+                    workspaceFiles.set([]);
+                  }}
+                >
+                  <Text class="text-[12px] text-muted-foreground">×</Text>
+                </View>
+              </If>
+            </View>
+          </If>
         </View>
 
         <View class="flex-row items-center gap-1.5">
@@ -1753,6 +1817,10 @@ function App() {
         }
         if (mod && key === "m") {
           openDrawer("models");
+          return;
+        }
+        if (mod && key === "o") {
+          void handleChooseWorkspaceDir();
           return;
         }
         if (mod && key === "t") {

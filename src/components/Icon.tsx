@@ -4,6 +4,7 @@ import bookOpen from "../../assets/icons/book-open.svg";
 import chevronDown from "../../assets/icons/chevron-down.svg";
 import copy from "../../assets/icons/copy.svg";
 import cpu from "../../assets/icons/cpu.svg";
+import folder from "../../assets/icons/folder.svg";
 import gitBranch from "../../assets/icons/git-branch.svg";
 import image from "../../assets/icons/image.svg";
 import mic from "../../assets/icons/mic.svg";
@@ -25,6 +26,7 @@ const ICON_MAP = {
   plus,
   settings,
   cpu,
+  folder,
   plug,
   sliders,
   sparkles,
