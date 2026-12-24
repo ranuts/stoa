@@ -2,6 +2,8 @@ import { Image, token } from "nsh";
 import arrowUp from "../../assets/icons/arrow-up.svg";
 import bookOpen from "../../assets/icons/book-open.svg";
 import chevronDown from "../../assets/icons/chevron-down.svg";
+import chevronLeft from "../../assets/icons/chevron-left.svg";
+import chevronRight from "../../assets/icons/chevron-right.svg";
 import copy from "../../assets/icons/copy.svg";
 import cpu from "../../assets/icons/cpu.svg";
 import folder from "../../assets/icons/folder.svg";
@@ -37,6 +39,8 @@ const ICON_MAP = {
   "arrow-up": arrowUp,
   square,
   "chevron-down": chevronDown,
+  "chevron-left": chevronLeft,
+  "chevron-right": chevronRight,
   copy,
   "volume-2": volume2,
   "rotate-ccw": rotateCcw,

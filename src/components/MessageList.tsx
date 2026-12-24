@@ -96,7 +96,11 @@ export function MessageList(props: MessageListProps) {
         each={props.messages()}
         keyExtractor={(m) => m.id}
         initialScrollAtEnd
-        maintainVisibleContentPosition={{ autoscrollToBottomThreshold: 80, animated: true }}
+        maintainVisibleContentPosition={
+          props.isGenerating()
+            ? { autoscrollToBottomThreshold: 80, animated: false }
+            : undefined
+        }
         ref={(r) => {
           listRef = r;
         }}
@@ -502,9 +506,12 @@ export function MessageList(props: MessageListProps) {
                               props.onSwitchVersion?.(msg().id, (cur - 1 + total) % total);
                             }}
                           >
-                            <Text class="text-[11px] text-muted-foreground">‹</Text>
+                            <Icon name="chevron-left" size={12} tone="muted" />
                           </View>
-                          <Text class="text-[10.5px] text-muted-foreground" style={monoFont()}>
+                          <Text
+                            class="text-[10.5px] text-muted-foreground min-w-[34px] text-center"
+                            style={monoFont()}
+                          >
                             {(msg().activeVersionIndex ?? (msg().versions?.length ?? 1) - 1) + 1} /{" "}
                             {msg().versions?.length ?? 1}
                           </Text>
@@ -518,7 +525,7 @@ export function MessageList(props: MessageListProps) {
                               props.onSwitchVersion?.(msg().id, (cur + 1) % total);
                             }}
                           >
-                            <Text class="text-[11px] text-muted-foreground">›</Text>
+                            <Icon name="chevron-right" size={12} tone="muted" />
                           </View>
                         </View>
                       </If>

@@ -923,6 +923,13 @@ function App() {
           }}
           onToggleWorkspacePanel={() => store.workspacePanelOpen.update((v) => !v)}
           onExportMarkdown={() => void actions.handleExportSession()}
+          onRenameSession={(title) =>
+            updateSession(store.activeSession().id, (s) => ({
+              ...s,
+              title,
+              updatedAt: Date.now(),
+            }))
+          }
           onOpenSettings={() => openDrawer("general")}
         />
 

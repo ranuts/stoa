@@ -1,4 +1,5 @@
 import { signal, Text, View } from "nsh";
+import { Input } from "nsh/base";
 import type { UiStrings } from "../i18n";
 import { getMonoFontFamily } from "../theme";
 import { Icon } from "./Icon";
@@ -21,11 +22,23 @@ export interface TopBarProps {
   onOpenAdvanced: () => void;
   onToggleWorkspacePanel: () => void;
   onExportMarkdown?: () => void;
+  onRenameSession?: (title: string) => void;
   onOpenSettings: () => void;
 }
 
 export function TopBar(props: TopBarProps) {
   const exported = signal(false);
+  const editingTitle = signal(false);
+  const titleDraft = signal("");
+  let lastTitleClick = 0;
+
+  const commitTitle = () => {
+    const next = titleDraft().trim();
+    editingTitle.set(false);
+    if (next && next !== props.sessionTitle()) {
+      props.onRenameSession?.(next);
+    }
+  };
   return (
     <View class="px-5 pt-10 pb-2 flex-row items-center justify-between gap-2">
       <View class="flex-1 min-w-0 flex-row items-center gap-2">
@@ -39,9 +52,50 @@ export function TopBar(props: TopBarProps) {
         </View>
 
         <If when={!props.isEmptyThread()}>
-          <Text class="text-[13px] font-medium text-foreground/90 px-1" style={{ numberOfLines: 1 }}>
-            {props.sessionTitle()}
-          </Text>
+          <If
+            when={editingTitle()}
+            else={
+              <View
+                role="button"
+                class="px-1.5 py-0.5 rounded-[6px] hover:bg-muted/60 transition-colors max-w-[420px]"
+                onPress={() => {
+                  const now = Date.now();
+                  if (now - lastTitleClick < 340 && props.onRenameSession) {
+                    lastTitleClick = 0;
+                    titleDraft.set(props.sessionTitle());
+                    editingTitle.set(true);
+                    return;
+                  }
+                  lastTitleClick = now;
+                }}
+              >
+                <Text
+                  class="text-[13px] font-medium text-foreground/90"
+                  style={{ numberOfLines: 1 }}
+                >
+                  {props.sessionTitle()}
+                </Text>
+              </View>
+            }
+          >
+            <View
+              class="px-2 py-0.5 rounded-[8px] bg-card border border-accent flex-row items-center gap-1.5 max-w-[380px] flex-1"
+              onKeyDown={(e) => {
+                if (e.key === "Escape") editingTitle.set(false);
+              }}
+            >
+              <Input
+                autoFocus
+                class="flex-1 text-[13px] font-medium text-foreground bg-transparent border-0"
+                value={titleDraft()}
+                onChange={(e) => titleDraft.set(e.value)}
+                onSubmit={commitTitle}
+              />
+              <View role="button" class="px-1" onPress={commitTitle}>
+                <Text class="text-[11px] font-semibold text-accent">✓</Text>
+              </View>
+            </View>
+          </If>
         </If>
 
         <If when={props.isGenerating()}>

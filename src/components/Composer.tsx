@@ -261,7 +261,7 @@ export function Composer(props: ComposerProps) {
               <If when={props.enableThinking()}>
                 <Text class="text-[11.5px] text-accent">· {props.t().thinkingOn}</Text>
               </If>
-              <Text class="text-[10px] text-muted-foreground/70">▾</Text>
+              <Icon name="chevron-down" size={13} tone="muted" />
             </View>
 
             <View
@@ -277,7 +277,7 @@ export function Composer(props: ComposerProps) {
               }}
             >
               <Text class="text-[12px] text-muted-foreground">{permissionLabel()}</Text>
-              <Text class="text-[10px] text-muted-foreground/60">▾</Text>
+              <Icon name="chevron-down" size={13} tone="muted" />
             </View>
           </View>
 

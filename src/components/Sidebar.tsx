@@ -1,5 +1,5 @@
-import { Image, Scroll, Text, View, signal } from "nsh";
-import { Input } from "nsh/base";
+import { cleanup, effect, Image, Scroll, Text, View, signal } from "nsh";
+import { Input, Tooltip } from "nsh/base";
 import { Menu, isAvailable as isDesktop } from "nsh/desktop";
 import appIcon from "../../assets/icon.png";
 import { tr, type I18nKey, type Locale, type UiStrings } from "../i18n";
@@ -66,10 +66,45 @@ function groupSessionsByDate(sessions: Session[], t: UiStrings): SessionGroup[] 
 export function Sidebar(props: SidebarProps) {
   const renamingId = signal<string | null>(null);
   const renameDraft = signal("");
+  const hoveredId = signal<string | null>(null);
+  const marqueeOffset = signal<number>(0);
   const multiSelect = signal<boolean>(false);
   const selectedIds = signal<Record<string, boolean>>({});
+  let lastClick = { id: "", ts: 0 };
   const L = (k: I18nKey, p?: Record<string, string | number>) =>
     tr(props.locale?.() ?? "en", k, p);
+
+  // Smooth marquee ticker when hovering a long thread title
+  const visualLength = (s: string) =>
+    Array.from(s).reduce((sum, ch) => sum + (ch.charCodeAt(0) > 127 ? 2 : 1), 0);
+
+  effect(() => {
+    const hid = hoveredId();
+    marqueeOffset.set(0);
+    if (!hid) return;
+    const target = props.sessions().find((item) => item.id === hid);
+    if (!target || visualLength(target.title) <= 20) return;
+    const chars = Array.from(`${target.title}   ·   `);
+    let timer: ReturnType<typeof setInterval> | null = null;
+    const startDelay = setTimeout(() => {
+      timer = setInterval(() => {
+        marqueeOffset.update((n) => (n + 1) % chars.length);
+      }, 220);
+    }, 450);
+    cleanup(() => {
+      clearTimeout(startDelay);
+      if (timer) clearInterval(timer);
+    });
+  });
+
+  const displayTitle = (s: Session) => {
+    if (hoveredId() !== s.id || marqueeOffset() === 0 || visualLength(s.title) <= 20) {
+      return s.title;
+    }
+    const looped = Array.from(`${s.title}   ·   `);
+    const idx = marqueeOffset() % looped.length;
+    return [...looped.slice(idx), ...looped.slice(0, idx)].join("");
+  };
 
   const selectedCount = () =>
     Object.values(selectedIds()).filter(Boolean).length;
@@ -212,6 +247,7 @@ export function Sidebar(props: SidebarProps) {
                       else={
                         <View
                           role="button"
+                          tooltip={<Tooltip>{s().title}</Tooltip>}
                           class={`px-2.5 py-1.5 mb-0.5 rounded-[9px] flex-row items-center justify-between gap-1.5 transition-all duration-150 active:scale-[0.98] focus-visible:ring-2 focus-visible:ring-ring ${
                             multiSelect() && selectedIds()[s().id]
                               ? "bg-primary/10"
@@ -219,9 +255,24 @@ export function Sidebar(props: SidebarProps) {
                                 ? "bg-card shadow-xs"
                                 : "hover:bg-card/60"
                           }`}
+                          onMouseEnter={() => hoveredId.set(s().id)}
+                          onMouseLeave={() => {
+                            if (hoveredId() === s().id) hoveredId.set(null);
+                          }}
                           onPress={() => {
-                            if (multiSelect()) toggleSelectId(s().id);
-                            else props.onSelectSession(s().id);
+                            if (multiSelect()) {
+                              toggleSelectId(s().id);
+                              return;
+                            }
+                            const now = Date.now();
+                            if (lastClick.id === s().id && now - lastClick.ts < 340) {
+                              lastClick = { id: "", ts: 0 };
+                              renamingId.set(s().id);
+                              renameDraft.set(s().title);
+                              return;
+                            }
+                            lastClick = { id: s().id, ts: now };
+                            props.onSelectSession(s().id);
                           }}
                           onContextMenu={(e) => openThreadMenu(s(), e.pagePosition)}
                         >
@@ -244,13 +295,13 @@ export function Sidebar(props: SidebarProps) {
                             }`}
                             style={{ numberOfLines: 1 }}
                           >
-                            {s().title}
+                            {displayTitle(s())}
                           </Text>
-                          <If when={!multiSelect() && active()}>
+                          <If when={!multiSelect() && (active() || hoveredId() === s().id)}>
                             <View
                               role="button"
                               accessibilityLabel="Thread actions"
-                              class="px-1.5 py-0.5 rounded-md opacity-60 hover:opacity-100 hover:bg-muted/80 active:scale-[0.92] transition-all"
+                              class="px-1.5 py-0.5 rounded-md opacity-65 hover:opacity-100 hover:bg-muted/80 active:scale-[0.92] transition-all"
                               onPress={(e) =>
                                 openThreadMenu(
                                   s(),
@@ -265,8 +316,14 @@ export function Sidebar(props: SidebarProps) {
                         </View>
                       }
                     >
-                      <View class="px-2 py-1 mb-0.5 rounded-[10px] bg-background border border-accent flex-row items-center gap-1">
+                      <View
+                        class="px-2 py-1 mb-0.5 rounded-[10px] bg-background border border-accent flex-row items-center gap-1"
+                        onKeyDown={(e) => {
+                          if (e.key === "Escape") renamingId.set(null);
+                        }}
+                      >
                         <Input
+                          autoFocus
                           class="flex-1 text-[13px] text-foreground bg-transparent border-0"
                           value={renameDraft()}
                           onChange={(e) => renameDraft.set(e.value)}
