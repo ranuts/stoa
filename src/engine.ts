@@ -4,6 +4,7 @@ import process, { type ChildProcess, spawn } from "process";
 import { checkServerHealth } from "./client";
 import type { ContextMode } from "./fit";
 import type { ModelSpec } from "./models";
+import { detectPlatform, isDesktopPlatform } from "./platform";
 
 export interface LocalModelPaths {
   modelPath: string;
@@ -66,9 +67,21 @@ export async function findLocalModel(model: ModelSpec): Promise<LocalModelPaths 
   }
 
   const home = safeHomedir();
+  const platform = detectPlatform();
   if (home) {
-    candidates.push(`${home}/Library/Application Support/Stoa/models`);
-    candidates.push(`${home}/Library/Caches/llama.cpp`);
+    if (platform === "macos") {
+      candidates.push(`${home}/Library/Application Support/Stoa/models`);
+      candidates.push(`${home}/Library/Caches/llama.cpp`);
+    } else if (platform === "windows") {
+      const localAppData = process.env.LOCALAPPDATA;
+      if (localAppData) {
+        candidates.push(`${localAppData}/Stoa/models`);
+        candidates.push(`${localAppData}/llama.cpp`);
+      }
+    } else if (platform === "linux") {
+      candidates.push(`${home}/.local/share/stoa/models`);
+      candidates.push(`${home}/.cache/llama.cpp`);
+    }
 
     const hfDir = `${home}/.cache/huggingface/hub/models--${model.hfRepo.replace("/", "--")}/snapshots`;
     try {
@@ -98,10 +111,14 @@ export async function scanCachedModels(models: ModelSpec[]): Promise<Record<stri
 }
 
 async function resolveLlamaServerBinary(): Promise<string> {
-  const hostCandidates = [
-    "/opt/homebrew/bin/llama-server",
-    "/usr/local/bin/llama-server",
-  ];
+  const platform = detectPlatform();
+  if (platform === "windows") {
+    return "llama-server.exe";
+  }
+  const hostCandidates =
+    platform === "macos"
+      ? ["/opt/homebrew/bin/llama-server", "/usr/local/bin/llama-server"]
+      : ["/usr/local/bin/llama-server", "/usr/bin/llama-server"];
   for (const bin of hostCandidates) {
     try {
       if (await fs.exists(bin)) return bin;
@@ -196,6 +213,9 @@ export function getManagedModelId(): string | null {
 }
 
 export async function startManagedEngine(opts: EngineLaunchOptions): Promise<void> {
+  if (!isDesktopPlatform()) {
+    throw new Error("Local llama-server process spawning is available on macOS, Windows, and Linux desktops. On mobile, connect to your LAN llama-server or switch to Cloud.");
+  }
   stopManagedEngine();
 
   const local = await findLocalModel(opts.model);
@@ -206,11 +226,13 @@ export async function startManagedEngine(opts: EngineLaunchOptions): Promise<voi
   }
 
   const args = buildEngineArgs(opts, local);
+  const assetBin =
+    detectPlatform() === "windows" ? "asset:/bin/llama-server.exe" : "asset:/bin/llama-server";
 
   // Prefer bundled asset binary when packaged, fall back to installed binary.
   let child: ChildProcess;
   try {
-    child = spawn("asset:/bin/llama-server", args, { lines: true });
+    child = spawn(assetBin, args, { lines: true });
   } catch {
     const bin = await resolveLlamaServerBinary();
     child = spawn(bin, args, { lines: true });

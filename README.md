@@ -46,19 +46,19 @@ nsh test
 nsh run
 ```
 
-## Packaging Self-Contained `Stoa.app`
+## Multi-Platform Support & Packaging
 
-Standard Edition (~60 MB, embeds `llama-server` + dylibs; models download on first click or reuse local cache):
+Built once on [Longbridge NSH](https://github.com/longbridge/nsh), Stoa adapts natively across all 5 platforms:
 
-```bash
-bash scripts/package-macos.sh
-```
+| Platform | Native UI Backend | Inference Mode | Packaging Command |
+| --- | --- | --- | --- |
+| **macOS** | AppKit / CoreText | Built-in `llama-server` (Metal) + Tray + `⌘⇧K` Quick Ask + Cloud | `bash scripts/package.sh macos` (add `--bundle-models` for offline full bundle) |
+| **Windows** | Win32 / DirectWrite | Built-in `llama-server.exe` (CUDA/Vulkan/CPU) + Tray + `Ctrl+⇧K` + Cloud | `pwsh scripts/package-windows.ps1` or `bash scripts/package.sh windows` |
+| **Linux** | GTK 4 / Pango | Built-in `llama-server` + `/proc/meminfo` Fit Guard + `Ctrl+⇧K` + Cloud | `bash scripts/package.sh linux` |
+| **iOS** | UIKit / CoreText | Safe-area responsive drawer + LAN `llama-server` over Wi-Fi + Cloud | `bash scripts/package.sh ios` |
+| **Android** | Native Android Views | Safe-area responsive drawer + LAN `llama-server` over Wi-Fi + Cloud | `bash scripts/package.sh android` |
 
-Full Offline Edition (~16 GB, embeds cached `.gguf` weights inside `Stoa.app/Contents/Resources/models/`):
-
-```bash
-bash scripts/package-macos.sh --bundle-models
-```
+GitHub Actions (`.github/workflows/build-all.yml`) automatically runs `nsh check`, `nsh test`, `nsh build`, and cross-platform packaging for macOS, Linux, and Windows.
 
 ## Changelogs
 

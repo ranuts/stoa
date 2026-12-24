@@ -20,6 +20,13 @@ import { CURATED_TOOLS, executeLocalTool } from "./src/harness";
 import { pasteClipboardImage, pickLocalImages } from "./src/images";
 import { parseContentBlocks } from "./src/markdown";
 import { MODELS, type ModelSpec } from "./src/models";
+import {
+  detectPlatform,
+  isDesktopPlatform,
+  isMobilePlatform,
+  platformDisplayName,
+  quickAskShortcutLabel,
+} from "./src/platform";
 import { DEFAULT_BASE_URL, PRESETS, QUICK_PROMPTS } from "./src/presets";
 import { QuickAskPanel } from "./src/QuickAsk";
 import { loadPersistedState, savePersistedState } from "./src/storage";
@@ -60,9 +67,15 @@ function parsePort(url: string): number {
 }
 
 function App() {
+  const platform = detectPlatform();
+  const desktop = isDesktopPlatform(platform);
+  const mobile = isMobilePlatform(platform);
+  const shortcutLabel = quickAskShortcutLabel(platform);
+
   const firstSession = makeSession("Local Workbench");
   const sessions = signal<Session[]>([firstSession]);
   const activeSessionId = signal<string>(firstSession.id);
+  const sidebarOpen = signal<boolean>(!mobile);
 
   const baseUrl = signal<string>(DEFAULT_BASE_URL);
   const routeTarget = signal<RouteTarget>("local");
@@ -120,41 +133,43 @@ function App() {
     stopManagedEngine();
   });
 
-  // Register global Quick Ask shortcut (⌘⇧K on macOS) and macOS menu bar tray
-  void GlobalShortcut.register("mod+shift+k", () => {
-    quickAskOpen.update((v) => !v);
-  }).catch(() => false);
+  // Register global Quick Ask shortcut (⌘⇧K on macOS, Ctrl+⇧K on Win/Linux) & tray on desktops
+  if (desktop) {
+    void GlobalShortcut.register("mod+shift+k", () => {
+      quickAskOpen.update((v) => !v);
+    }).catch(() => false);
 
-  effect(() => {
-    const status = serverStatus();
-    const label = status.state === "online" ? `Stoa · ${status.modelName}` : "Stoa";
-    try {
-      Tray.set({
-        title: [{ text: "Stoa" }],
-        tooltip: label,
-        onClick: () => quickAskOpen.update((v) => !v),
-        menu: [
-          {
-            label: "Quick Ask (⌘⇧K)",
-            onSelect: () => quickAskOpen.set(true),
-          },
-          {
-            label: "Show Main Window",
-            onSelect: () => {
-              Window.get("main")?.focus();
+    effect(() => {
+      const status = serverStatus();
+      const label = status.state === "online" ? `Stoa · ${status.modelName}` : "Stoa";
+      try {
+        Tray.set({
+          title: [{ text: "Stoa" }],
+          tooltip: label,
+          onClick: () => quickAskOpen.update((v) => !v),
+          menu: [
+            {
+              label: `Quick Ask (${shortcutLabel})`,
+              onSelect: () => quickAskOpen.set(true),
             },
-          },
-          {
-            label: "Stop Local Engine",
-            disabled: !runningModelId(),
-            onSelect: () => stopLocalServer(),
-          },
-        ],
-      });
-    } catch {
-      // Tray unavailable in headless test runner
-    }
-  });
+            {
+              label: "Show Main Window",
+              onSelect: () => {
+                Window.get("main")?.focus();
+              },
+            },
+            {
+              label: "Stop Local Engine",
+              disabled: !runningModelId(),
+              onSelect: () => stopLocalServer(),
+            },
+          ],
+        });
+      } catch {
+        // Tray unavailable in headless test runner
+      }
+    });
+  }
 
   const activeSession = computed(
     () => sessions().find((s) => s.id === activeSessionId()) ?? sessions()[0],
@@ -542,12 +557,13 @@ function App() {
   }
 
   return (
-    <View class="flex-1 flex-row bg-background">
-      {/* Left Sidebar */}
-      <View
-        class="w-[268px] border-r border-border bg-muted/30 p-3 gap-3"
-        style={{ justifyContent: "space-between" }}
-      >
+    <View class="flex-1 flex-row bg-background pt-[env(safe-area-inset-top)] pb-[env(safe-area-inset-bottom)]">
+      {/* Left Sidebar (collapsible drawer on mobile / narrow windows) */}
+      <If when={sidebarOpen()}>
+        <View
+          class="w-[268px] border-r border-border bg-muted/30 p-3 gap-3"
+          style={{ justifyContent: "space-between" }}
+        >
         <Scroll class="flex-1">
           <View class="gap-3">
             {/* Header & Server Status */}
@@ -652,98 +668,117 @@ function App() {
               </View>
             </If>
 
-            {/* Managed Local Models + Hardware Fit Guard */}
-            <View class="gap-1.5">
-              <View class="flex-row items-center justify-between">
-                <Text class="text-xs font-semibold text-muted-foreground">LOCAL MODELS</Text>
-                <Text class="text-[10px] text-muted-foreground">
-                  {hardware().totalRamGb} GB RAM · ~{hardware().usableBudgetGb} GB safe
-                </Text>
-              </View>
-              <View class="gap-1">
-                <Each of={MODELS}>
-                  {(model) => {
-                    const isRunning = () => runningModelId() === model().id;
-                    const isCached = () => Boolean(cachedModels()[model().id]);
-                    const fit = () =>
-                      evaluateModelFit(
-                        model().rssGb,
-                        contextMode(),
-                        hardware().usableBudgetGb,
-                        draftSpecEnabled() && model().draftHfRepo ? 0.7 : 0,
-                      );
-                    return (
-                      <View
-                        role="button"
-                        onPress={() => {
-                          routeTarget.set("local");
-                          void launchModel(model());
-                        }}
-                        class="rounded-md border px-2.5 py-1.5 gap-0.5"
-                        style={{
-                          borderColor: isRunning() ? "#2f855a" : "rgba(128,128,128,0.25)",
-                          backgroundColor: isRunning() ? "rgba(47,133,90,0.12)" : "transparent",
-                        }}
-                      >
-                        <View class="flex-row items-center justify-between">
-                          <Text class="text-xs font-semibold text-foreground">
-                            {model().name}
-                          </Text>
-                          <Text
-                            class="text-[10px] font-medium"
-                            style={{
-                              color: isRunning()
-                                ? "#2f855a"
-                                : isCached()
-                                  ? "#4f7da0"
-                                  : "#888888",
-                            }}
-                          >
-                            {isRunning()
-                              ? "Running"
-                              : isCached()
-                                ? `Cached · ${model().sizeLabel}`
-                                : `Download · ${model().sizeLabel}`}
-                          </Text>
-                        </View>
-                        <View class="flex-row items-center justify-between gap-1">
-                          <Text class="text-[10px] text-muted-foreground flex-1" style={{ numberOfLines: 1 }}>
-                            {model().description}
-                          </Text>
-                          <Text
-                            class="text-[10px] font-medium"
-                            style={{
-                              color:
-                                fit().status === "fits"
+            {/* Managed Local Models + Hardware Fit Guard (Desktop) / LAN & Cloud Guide (Mobile) */}
+            <If
+              when={desktop}
+              else={
+                <View class="rounded-md border border-border bg-background p-2.5 gap-1">
+                  <Text class="text-xs font-semibold text-foreground">
+                    {platformDisplayName(platform)} Remote Mode
+                  </Text>
+                  <Text class="text-[11px] text-muted-foreground">
+                    Point llama-server URL to your Mac/PC on Wi-Fi (e.g. http://192.168.1.x:8080) or switch to Cloud above.
+                  </Text>
+                </View>
+              }
+            >
+              <View class="gap-1.5">
+                <View class="flex-row items-center justify-between">
+                  <Text class="text-xs font-semibold text-muted-foreground">LOCAL MODELS</Text>
+                  <Text class="text-[10px] text-muted-foreground">
+                    {hardware().totalRamGb} GB RAM · ~{hardware().usableBudgetGb} GB safe
+                  </Text>
+                </View>
+                <View class="gap-1">
+                  <Each of={MODELS}>
+                    {(model) => {
+                      const isRunning = () => runningModelId() === model().id;
+                      const isCached = () => Boolean(cachedModels()[model().id]);
+                      const fit = () =>
+                        evaluateModelFit(
+                          model().rssGb,
+                          contextMode(),
+                          hardware().usableBudgetGb,
+                          draftSpecEnabled() && model().draftHfRepo ? 0.7 : 0,
+                        );
+                      return (
+                        <View
+                          role="button"
+                          onPress={() => {
+                            routeTarget.set("local");
+                            void launchModel(model());
+                          }}
+                          class="rounded-md border px-2.5 py-1.5 gap-0.5"
+                          style={{
+                            borderColor: isRunning() ? "#2f855a" : "rgba(128,128,128,0.25)",
+                            backgroundColor: isRunning() ? "rgba(47,133,90,0.12)" : "transparent",
+                          }}
+                        >
+                          <View class="flex-row items-center justify-between">
+                            <Text class="text-xs font-semibold text-foreground">
+                              {model().name}
+                            </Text>
+                            <Text
+                              class="text-[10px] font-medium"
+                              style={{
+                                color: isRunning()
                                   ? "#2f855a"
-                                  : fit().status === "tight"
-                                    ? "#d97706"
-                                    : "#c94a4a",
-                            }}
-                          >
-                            {fit().label}
-                          </Text>
+                                  : isCached()
+                                    ? "#4f7da0"
+                                    : "#888888",
+                              }}
+                            >
+                              {isRunning()
+                                ? "Running"
+                                : isCached()
+                                  ? `Cached · ${model().sizeLabel}`
+                                  : `Download · ${model().sizeLabel}`}
+                            </Text>
+                          </View>
+                          <View class="flex-row items-center justify-between gap-1">
+                            <Text
+                              class="text-[10px] text-muted-foreground flex-1"
+                              style={{ numberOfLines: 1 }}
+                            >
+                              {model().description}
+                            </Text>
+                            <Text
+                              class="text-[10px] font-medium"
+                              style={{
+                                color:
+                                  fit().status === "fits"
+                                    ? "#2f855a"
+                                    : fit().status === "tight"
+                                      ? "#d97706"
+                                      : "#c94a4a",
+                              }}
+                            >
+                              {fit().label}
+                            </Text>
+                          </View>
                         </View>
-                      </View>
-                    );
-                  }}
-                </Each>
-              </View>
-              <Text class="text-[10px] text-muted-foreground" style={{ numberOfLines: 2 }}>
-                {engineLog()}
-              </Text>
-              <View
-                role="button"
-                onPress={() => void copyText("wired-limit", wiredLimitCommand(hardware()))}
-                class="rounded border border-border bg-background px-2 py-1"
-              >
-                <Text class="text-[10px] text-muted-foreground" style={{ numberOfLines: 1 }}>
-                  {copiedKey() === "wired-limit"
-                    ? "Copied macOS GPU unlock command!"
-                    : `macOS +2 GB GPU: ${wiredLimitCommand(hardware())}`}
+                      );
+                    }}
+                  </Each>
+                </View>
+                <Text class="text-[10px] text-muted-foreground" style={{ numberOfLines: 2 }}>
+                  {engineLog()}
                 </Text>
+                <If when={platform === "macos"}>
+                  <View
+                    role="button"
+                    onPress={() => void copyText("wired-limit", wiredLimitCommand(hardware()))}
+                    class="rounded border border-border bg-background px-2 py-1"
+                  >
+                    <Text class="text-[10px] text-muted-foreground" style={{ numberOfLines: 1 }}>
+                      {copiedKey() === "wired-limit"
+                        ? "Copied macOS GPU unlock command!"
+                        : `macOS +2 GB GPU: ${wiredLimitCommand(hardware())}`}
+                    </Text>
+                  </View>
+                </If>
               </View>
-            </View>
+            </If>
 
             {/* Presets */}
             <View class="gap-1.5">
@@ -924,12 +959,20 @@ function App() {
           </View>
         </View>
       </View>
+      </If>
 
       {/* Main Chat Pane */}
       <View class="flex-1 bg-background">
         {/* Top Telemetry Bar */}
         <View class="flex-row items-center justify-between border-b border-border px-4 py-2.5 gap-2">
           <View class="flex-row items-center gap-2 flex-1 min-w-0">
+            <View
+              role="button"
+              onPress={() => sidebarOpen.update((v) => !v)}
+              class="rounded border border-border px-2 py-0.5"
+            >
+              <Text class="text-xs text-foreground">☰</Text>
+            </View>
             <Text class="text-sm font-semibold text-foreground" style={{ numberOfLines: 1 }}>
               {activeSession().title}
             </Text>
@@ -945,13 +988,15 @@ function App() {
                 </Text>
               )}
             </If>
-            <View
-              role="button"
-              onPress={() => quickAskOpen.update((v) => !v)}
-              class="rounded-md border border-border px-2 py-1"
-            >
-              <Text class="text-xs text-foreground">Quick Ask ⌘⇧K</Text>
-            </View>
+            <If when={desktop}>
+              <View
+                role="button"
+                onPress={() => quickAskOpen.update((v) => !v)}
+                class="rounded-md border border-border px-2 py-1"
+              >
+                <Text class="text-xs text-foreground">Quick Ask {shortcutLabel}</Text>
+              </View>
+            </If>
           </View>
         </View>
 
@@ -1238,29 +1283,35 @@ function App() {
           </View>
         </View>
       </View>
-      <QuickAskPanel
-        open={quickAskOpen}
-        onClose={() => quickAskOpen.set(false)}
-        route={routeTarget}
-        baseUrl={baseUrl}
-        cloud={cloudConfig}
-        modelName={() =>
-          routeTarget() === "cloud"
-            ? `Cloud · ${cloudConfig().model}`
-            : serverStatus().modelName
-        }
-      />
+      <If when={desktop}>
+        <QuickAskPanel
+          open={quickAskOpen}
+          onClose={() => quickAskOpen.set(false)}
+          route={routeTarget}
+          baseUrl={baseUrl}
+          cloud={cloudConfig}
+          modelName={() =>
+            routeTarget() === "cloud"
+              ? `Cloud · ${cloudConfig().model}`
+              : serverStatus().modelName
+          }
+        />
+      </If>
     </View>
   );
 }
 
-mount(() => (
-  <Window
-    id="main"
-    title="Stoa — Local LLM Workbench"
-    defaultSize={{ width: 1080, height: 740 }}
-    defaultPosition="center"
-  >
+mount(() =>
+  isDesktopPlatform() ? (
+    <Window
+      id="main"
+      title="Stoa — Local LLM Workbench"
+      defaultSize={{ width: 1080, height: 740 }}
+      defaultPosition="center"
+    >
+      <App />
+    </Window>
+  ) : (
     <App />
-  </Window>
-));
+  ),
+);

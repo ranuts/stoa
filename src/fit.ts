@@ -1,4 +1,6 @@
-import process, { run } from "process";
+import * as fs from "fs/promises";
+import { run } from "process";
+import { detectPlatform } from "./platform";
 
 export type FitStatus = "fits" | "tight" | "swap";
 export type ContextMode = "16k" | "32k-q8" | "32k-q8q4";
@@ -53,21 +55,36 @@ export function evaluateModelFit(
 }
 
 /**
- * Reads physical system memory on macOS via sysctl without shell invocation.
- * Falls back gracefully to a 16 GB baseline in headless tests or other platforms.
+ * Reads physical system memory on macOS (sysctl) or Linux (/proc/meminfo).
+ * Falls back gracefully to a 16 GB baseline on Windows/mobile/headless tests.
  */
 export async function detectHardwareProfile(): Promise<HardwareProfile> {
-  if (process.platform === "macos") {
+  const platform = detectPlatform();
+
+  if (platform === "macos") {
     try {
       const out = await run("/usr/sbin/sysctl", ["-n", "hw.memsize"], { timeoutMs: 2000 });
       const bytes = Number(out.stdout.trim());
       if (Number.isFinite(bytes) && bytes > 0) {
-        const gb = Math.round(bytes / (1024 * 1024 * 1024));
-        return buildHardwareProfile(gb, true);
+        return buildHardwareProfile(Math.round(bytes / (1024 * 1024 * 1024)), true);
+      }
+    } catch {
+      // Fallback below
+    }
+  } else if (platform === "linux") {
+    try {
+      const meminfo = await fs.readFile("/proc/meminfo", "utf8");
+      const match = meminfo.match(/MemTotal:\s+(\d+)\s+kB/);
+      if (match) {
+        const kb = Number(match[1]);
+        if (Number.isFinite(kb) && kb > 0) {
+          return buildHardwareProfile(Math.round(kb / (1024 * 1024)), true);
+        }
       }
     } catch {
       // Fallback below
     }
   }
+
   return buildHardwareProfile(16, false);
 }

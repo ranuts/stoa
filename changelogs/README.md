@@ -4,6 +4,7 @@ Process notes, architecture decisions, and verification logs for `chaxus/stoa`.
 
 | Date | Entry | Summary |
 | --- | --- | --- |
+| 2026-12-24 | [cross-platform-5-targets](2026-12-24-cross-platform-5-targets.md) | Adapt Stoa across macOS, Windows, Linux, iOS, and Android (responsive mobile drawer + safe areas, Linux `/proc/meminfo` Fit Guard, cross-platform binary/cache discovery, unified `scripts/package.sh`, `package-windows.ps1`, and GitHub Actions matrix) |
 | 2026-12-24 | [extreme-tuning-and-macos-bundle](2026-12-24-extreme-tuning-and-macos-bundle.md) | Complete remaining extreme local-LLM levers: asymmetric `32K Q8/Q4` KV cache, 32 GB+ Sparse MoE catalog + `--cpu-moe` offload, optional Draft+N-gram speculative decoding, one-click macOS `iogpu.wired_limit_mb` hint, and verified `Stoa.app` packaging |
 | 2026-12-24 | [p3-harness-gbnf-and-tools](2026-12-24-p3-harness-gbnf-and-tools.md) | Ship P3 Lightweight Harness: GBNF `json_object` structured-output toggle, curated 4-tool local loop (`get_system_info`, safe `calculate`, `list_directory`, `read_text_file`), and automatic output compaction |
 | 2026-12-24 | [p2-hybrid-routing-and-fit-guard](2026-12-24-p2-hybrid-routing-and-fit-guard.md) | Ship P2 hybrid Local/Cloud OpenAI-compatible routing and macOS Hardware Fit Guard (`sysctl -n hw.memsize` + dynamic 16K/32K swap-risk badges) |
