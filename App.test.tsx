@@ -217,54 +217,50 @@ test("parses prose and fenced code blocks including streaming unclosed fences", 
   expect(streaming[0].type).toBe("code");
 });
 
-test("renders ultra-minimal Stoa workbench, Settings drawer (EN/ZH + Theme + Engine), and 3-model picker", async () => {
+test("renders ultra-minimal Stoa workbench and 2-column macOS Settings modal", async () => {
   const app = await open("./App.tsx", { width: 1120, height: 740 });
   expect(app.texts()).toContain("Stoa");
   expect(app.texts()).toContain("⚙");
 
-  // Open Settings drawer via single top-right ⚙ button
+  // Open 2-column macOS Settings sheet via single top-right ⚙ button
   await app.press("⚙");
-  expect(app.texts()).toContain("中 / EN");
 
   // Ensure deterministic English start if host LANG starts with zh
-  if (app.texts().includes("模型")) {
-    await app.press("中 / EN");
+  if (app.texts().includes("通用")) {
+    await app.press("English");
   }
 
-  expect(app.texts()).toContain("What can I help you with?");
-  expect(app.texts()).toContain("◐ Auto");
-  expect(app.texts()).toContain("↗ Export MD");
-  expect(app.texts()).toContain("+ Doc");
-  expect(app.texts()).toContain("✦ Thinking: OFF");
+  expect(app.texts()).toContain("General");
+  expect(app.texts()).toContain("Models");
+  expect(app.texts()).toContain("Integrations");
+  expect(app.texts()).toContain("Advanced");
+  expect(app.texts()).toContain("Idle Auto-Unload");
 
-  // Toggle to Chinese and back to English
-  await app.press("中 / EN");
-  expect(app.texts()).toContain("今天想聊点什么？");
-  expect(app.texts()).toContain("↗ 导出 MD");
-  expect(app.texts()).toContain("✦ 思考: 关");
-  await app.press("中 / EN");
-  expect(app.texts()).toContain("What can I help you with?");
+  // Toggle Language to Chinese and back to English
+  await app.press("简体中文");
+  expect(app.texts()).toContain("界面语言");
+  expect(app.texts()).toContain("外观主题");
+  await app.press("English");
+  expect(app.texts()).toContain("Language");
 
-  // Cycle ranui Light/Dark/Auto theme inside Settings
-  await app.press("◐ Auto");
-  expect(app.texts()).toContain("☀ Light");
-  await app.press("☀ Light");
-  expect(app.texts()).toContain("☾ Dark");
+  // Toggle Appearance segmented control
+  await app.press("Light");
+  await app.press("Dark");
 
-  // Verify Engine & Tools controls inside Settings drawer
-  expect(app.texts()).toContain("Auto-Route: ON");
-  expect(app.texts()).toContain("Local RAG: ON");
-  expect(app.texts()).toContain("Save KV");
-  expect(app.texts()).toContain("Load KV");
+  // Switch to Models tab
+  await app.press("Models");
+  expect(app.texts()).toContain("Qwen3.5-9B");
+  expect(app.texts()).toContain("More models (32 GB+)");
+
+  // Switch to Integrations tab
+  await app.press("Integrations");
   expect(app.texts()).toContain("Local AI Gateway (:11435)");
+  expect(app.texts()).toContain("MCP Host (Streamable HTTP)");
+
+  // Switch to Advanced tab and verify grouped form controls
+  await app.press("Advanced");
+  expect(app.texts()).toContain("Context & KV Quant");
   expect(app.texts()).toContain("16K");
-
-  await app.press("Auto-Route: ON");
-  expect(app.texts()).toContain("Auto-Route: OFF");
-
-  await app.press("Local RAG: ON");
-  expect(app.texts()).toContain("Local RAG: OFF");
-
   await app.press("16K");
   expect(app.texts()).toContain("32K Q8");
   await app.press("32K Q8");
@@ -272,19 +268,8 @@ test("renders ultra-minimal Stoa workbench, Settings drawer (EN/ZH + Theme + Eng
   await app.press("32K Q8/Q4");
   expect(app.texts()).toContain("64K Q4");
 
-  await app.press("Spec: N-gram");
-  expect(app.texts()).toContain("Spec: Draft");
-  await app.press("Spec: Draft");
-  expect(app.texts()).toContain("Spec: MTP");
-
-  await app.press("Eco: OFF");
-  expect(app.texts()).toContain("Eco: ON");
-
-  await app.press("Idle: 10m");
-  expect(app.texts()).toContain("Idle: 30m");
-
-  // Switch to Models tab: shows 3 primary models + collapsible More models (32 GB+)
-  await app.press("Models");
-  expect(app.texts()).toContain("Qwen3.5-9B");
-  expect(app.texts()).toContain("More models (32 GB+)");
+  await app.press("N-gram");
+  expect(app.texts()).toContain("Draft");
+  await app.press("Draft");
+  expect(app.texts()).toContain("MTP");
 });

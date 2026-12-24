@@ -16,7 +16,7 @@ import { Input } from "nsh/base";
 import { Application, GlobalShortcut, Window } from "nsh/desktop";
 import { promptForUpdate } from "nsh/updater";
 import { checkServerHealth, restoreKvSlot, saveKvSlot, streamChat } from "./src/client";
-import { EngineDrawer, type DrawerTab } from "./src/components/EngineDrawer";
+import { EngineDrawer, type SettingsTab } from "./src/components/EngineDrawer";
 import { MessageList } from "./src/components/MessageList";
 import { Sidebar } from "./src/components/Sidebar";
 import {
@@ -68,12 +68,7 @@ import { exportSessionToMarkdown, forkSessionAtMessage } from "./src/session-uti
 import { loadPersistedState, savePersistedState } from "./src/storage";
 import { clearSystemBars, syncSystemBars } from "./src/system-bar";
 import { parseStoaUrl } from "./src/url-handler";
-import {
-  applyThemePreference,
-  initTypography,
-  nextThemePreference,
-  type ThemePreference,
-} from "./src/theme";
+import { applyThemePreference, type ThemePreference } from "./src/theme";
 import type {
   ChatMessage,
   CloudConfig,
@@ -110,7 +105,7 @@ function App() {
   const searchQuery = signal<string>("");
   const sidebarOpen = signal<boolean>(!mobile);
   const drawerOpen = signal<boolean>(false);
-  const drawerTab = signal<DrawerTab>("engine");
+  const drawerTab = signal<SettingsTab>("general");
   const themePref = signal<ThemePreference>("system");
   const locale = signal<Locale>(detectDefaultLocale());
   const t = computed(() => getStrings(locale()));
@@ -201,7 +196,7 @@ function App() {
     }
   }
 
-  function openDrawer(tab: DrawerTab) {
+  function openDrawer(tab: SettingsTab) {
     if (drawerOpen() && drawerTab() === tab) {
       drawerOpen.set(false);
     } else {
@@ -598,10 +593,9 @@ function App() {
     await runAssistantTurn(cur.id, prevUser.content, prevUser.images ?? []);
   }
 
-  // Hydrate persisted state + hardware + Keychain + Maple Mono font on startup
+  // Hydrate persisted state + hardware + Keychain on startup
   effect(() => {
     void (async () => {
-      void initTypography();
       const [persisted, hw, secureKey] = await Promise.all([
         loadPersistedState(),
         detectHardwareProfile(),
@@ -739,7 +733,7 @@ function App() {
       onOpenQuickAsk: () => quickAskOpen.set(true),
       onToggleSidebar: () => sidebarOpen.update((v) => !v),
       onOpenModels: () => openDrawer("models"),
-      onOpenEngine: () => openDrawer("engine"),
+      onOpenEngine: () => openDrawer("general"),
       onSetTheme: (pref) => {
         themePref.set(pref);
         applyThemePreference(pref);
@@ -891,7 +885,7 @@ function App() {
             sessions.set(next);
             if (activeSessionId() === id) activeSessionId.set(next[0].id);
           }}
-          onOpenSettings={() => openDrawer("engine")}
+          onOpenSettings={() => openDrawer("general")}
         />
       </If>
 
@@ -941,15 +935,15 @@ function App() {
           <View
             role="button"
             class={`px-2.5 py-1 rounded-lg border ${
-              drawerOpen() && drawerTab() === "engine"
+              drawerOpen() && drawerTab() !== "models"
                 ? "bg-primary border-primary"
                 : "bg-secondary border-border"
             }`}
-            onPress={() => openDrawer("engine")}
+            onPress={() => openDrawer("general")}
           >
             <Text
               class={`text-[12px] font-medium ${
-                drawerOpen() && drawerTab() === "engine"
+                drawerOpen() && drawerTab() !== "models"
                   ? "text-primary-foreground"
                   : "text-muted-foreground"
               }`}
@@ -1129,22 +1123,22 @@ function App() {
         </View>
       </View>
 
-      {/* Tabbed Models / Settings Right Drawer */}
+      {/* 2-Column macOS System Settings Sheet */}
       <If when={drawerOpen()}>
         <EngineDrawer
           t={t}
+          locale={locale}
           desktop={desktop}
           isMac={platform === "macos"}
           shortcutLabel={shortcutLabel}
           activeTab={drawerTab}
-          onSelectTab={(t) => drawerTab.set(t)}
+          onSelectTab={(tab) => drawerTab.set(tab)}
           themePref={themePref}
-          onCycleTheme={() => {
-            const next = nextThemePreference(themePref());
-            themePref.set(next);
-            applyThemePreference(next);
+          onSetTheme={(pref) => {
+            themePref.set(pref);
+            applyThemePreference(pref);
           }}
-          onToggleLocale={() => locale.set(toggleLocale(locale()))}
+          onSetLocale={(loc) => locale.set(loc)}
           onExportMarkdown={() => void handleExportMarkdown()}
           onOpenQuickAsk={() => quickAskOpen.set(true)}
           routeTarget={routeTarget}

@@ -1,4 +1,5 @@
 import { Menu, Tray, Window, type MenuItem } from "nsh/desktop";
+import trayIcon from "../assets/tray-icon.svg";
 import type { Locale } from "./i18n";
 import type { ThemePreference } from "./theme";
 
@@ -315,7 +316,7 @@ export function syncSystemBars(s: SystemBarState): void {
         ? [{ text: ` ${s.runningModelName}` }]
         : [];
     Tray.set({
-      icon: "asset:/tray-icon.svg",
+      icon: trayIcon,
       tooltip: s.runningModelName ? `Stoa · ${s.runningModelName}` : "Stoa",
       title: titleRuns,
       menu: trayMenu,

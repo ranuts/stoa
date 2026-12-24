@@ -1,26 +1,14 @@
-import { registerFont, setColorScheme } from "nsh";
+import { setColorScheme } from "nsh";
+import mapleMonoFamily from "../assets/fonts/maple-mono.woff2";
 
 export type ThemePreference = "system" | "light" | "dark";
 
-let registeredMonoFamily: string | null = null;
-
 /**
- * Registers the bundled Maple Mono WOFF2 font (matching atlas/chaxus.com) for
- * crisp code blocks and tabular inference telemetry.
+ * Returns the NSH-registered Maple Mono font family (bundled automatically via
+ * static WOFF2 import before the first frame).
  */
-export async function initTypography(): Promise<string | null> {
-  if (registeredMonoFamily) return registeredMonoFamily;
-  try {
-    const res = await registerFont("asset:/fonts/maple-mono.woff2");
-    registeredMonoFamily = res.family;
-    return res.family;
-  } catch {
-    return null;
-  }
-}
-
 export function getMonoFontFamily(): string | undefined {
-  return registeredMonoFamily ?? undefined;
+  return mapleMonoFamily || undefined;
 }
 
 export function applyThemePreference(pref: ThemePreference): void {
