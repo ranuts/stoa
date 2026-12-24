@@ -1,10 +1,12 @@
 import { Clipboard, Image, Scroll, Text, View } from "nsh";
+import type { UiStrings } from "../i18n";
 import { parseContentBlocks } from "../markdown";
 import { QUICK_PROMPTS } from "../presets";
 import { getMonoFontFamily } from "../theme";
 import type { ChatMessage, TurnMetrics } from "../types";
 
 export interface MessageListProps {
+  t: () => UiStrings;
   messages: () => ChatMessage[];
   expandedThinking: () => Record<string, boolean>;
   onToggleThinkingCard: (msgId: string) => void;
@@ -80,7 +82,7 @@ export function MessageList(props: MessageListProps) {
                             Thinking · {msg().reasoning?.length ?? 0} chars
                           </Text>
                           <Text class="text-[10px] text-muted-foreground">
-                            {showThink() ? "Hide" : "Show"}
+                            {showThink() ? props.t().hide : props.t().show}
                           </Text>
                         </View>
                         <If when={showThink()}>
@@ -116,7 +118,9 @@ export function MessageList(props: MessageListProps) {
                                       );
                                     }}
                                   >
-                                    <Text class="text-[11px] text-muted-foreground">Copy</Text>
+                                    <Text class="text-[11px] text-muted-foreground">
+                                      {props.t().copy}
+                                    </Text>
                                   </View>
                                 </View>
                                 <View class="p-3.5">
@@ -150,23 +154,31 @@ export function MessageList(props: MessageListProps) {
                             );
                           }}
                         >
-                          <Text class="text-[11px] text-muted-foreground">Copy</Text>
+                          <Text class="text-[11px] text-muted-foreground">
+                            {props.t().copy}
+                          </Text>
                         </View>
                         <If
                           when={isUser()}
                           else={
                             <View class="flex-row items-center gap-3">
                               <View role="button" onPress={() => props.onSpeak(msg().content)}>
-                                <Text class="text-[11px] text-muted-foreground">Speak</Text>
+                                <Text class="text-[11px] text-muted-foreground">
+                                  {props.t().speak}
+                                </Text>
                               </View>
                               <View role="button" onPress={() => props.onRegenerate(msg().id)}>
-                                <Text class="text-[11px] text-muted-foreground">Regenerate</Text>
+                                <Text class="text-[11px] text-muted-foreground">
+                                  {props.t().regenerate}
+                                </Text>
                               </View>
                             </View>
                           }
                         >
                           <View role="button" onPress={() => props.onEditAndBranch(msg().id)}>
-                            <Text class="text-[11px] text-muted-foreground">Edit & Branch</Text>
+                            <Text class="text-[11px] text-muted-foreground">
+                              {props.t().editBranch}
+                            </Text>
                           </View>
                         </If>
                       </View>
@@ -194,7 +206,7 @@ export function MessageList(props: MessageListProps) {
             Stoa
           </Text>
           <Text class="text-[13px] text-muted-foreground mb-7">
-            Local-first native AI workbench · ranui theme · Maple Mono
+            {props.t().welcomeSub}
           </Text>
           <View class="flex-col gap-2.5 w-full">
             <Each of={QUICK_PROMPTS}>

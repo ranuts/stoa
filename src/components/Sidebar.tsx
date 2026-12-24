@@ -1,10 +1,12 @@
 import { Scroll, Text, View } from "nsh";
 import { Input } from "nsh/base";
 import type { HardwareProfile } from "../fit";
+import type { UiStrings } from "../i18n";
 import { filterSessions } from "../session-utils";
 import type { RouteTarget, ServerStatus, Session } from "../types";
 
 export interface SidebarProps {
+  t: () => UiStrings;
   platformName: string;
   sessions: () => Session[];
   activeSessionId: () => string;
@@ -34,7 +36,7 @@ export function Sidebar(props: SidebarProps) {
           class="px-2.5 py-1 rounded-lg bg-muted"
           onPress={props.onNewThread}
         >
-          <Text class="text-[11px] font-medium text-foreground">+ New</Text>
+          <Text class="text-[11px] font-medium text-foreground">{props.t().newThread}</Text>
         </View>
       </View>
 
@@ -53,7 +55,7 @@ export function Sidebar(props: SidebarProps) {
                 props.routeTarget() === "local" ? "text-foreground" : "text-muted-foreground"
               }`}
             >
-              Local
+              {props.t().local}
             </Text>
           </View>
           <View
@@ -68,7 +70,7 @@ export function Sidebar(props: SidebarProps) {
                 props.routeTarget() === "cloud" ? "text-foreground" : "text-muted-foreground"
               }`}
             >
-              Cloud
+              {props.t().cloud}
             </Text>
           </View>
         </View>
@@ -78,7 +80,7 @@ export function Sidebar(props: SidebarProps) {
       <View class="px-3 pb-2">
         <Input
           class="w-full px-2.5 py-1.5 rounded-lg bg-background border border-border text-[12px] text-foreground"
-          placeholder="Search threads…"
+          placeholder={props.t().searchThreads}
           value={props.searchQuery()}
           onChange={(e) => props.onSearchChange(e.value)}
         />
@@ -87,7 +89,7 @@ export function Sidebar(props: SidebarProps) {
       {/* Calm Thread List */}
       <Scroll class="flex-1 px-2 py-1">
         <Text class="px-2 pb-1.5 text-[10px] font-medium uppercase tracking-wider text-muted-foreground">
-          Threads ({filtered().length})
+          {props.t().threads} ({filtered().length})
         </Text>
 
         <Each of={filtered()}>
@@ -143,7 +145,7 @@ export function Sidebar(props: SidebarProps) {
                 {props.runningModelName()}
               </Text>
               <Text class="text-[10px] text-muted-foreground" style={{ numberOfLines: 1 }}>
-                {props.platformName} · {props.hardware().totalRamGb} GB · Switch
+                {props.platformName} · {props.hardware().totalRamGb} GB · {props.t().switchLabel}
               </Text>
             </View>
           </View>

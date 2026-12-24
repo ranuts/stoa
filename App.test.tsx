@@ -209,21 +209,36 @@ test("parses prose and fenced code blocks including streaming unclosed fences", 
   expect(streaming[0].type).toBe("code");
 });
 
-test("renders Zen Editorial Stoa workbench, ranui Theme toggle, and tabbed Models/Engine drawer", async () => {
+test("renders Zen Editorial Stoa workbench, EN/ZH + Theme toggles, and tabbed Models/Engine drawer", async () => {
   const app = await open("./App.tsx", { width: 1120, height: 740 });
   expect(app.texts()).toContain("Stoa");
-  expect(app.texts()).toContain("Theme: Auto");
+  expect(app.texts()).toContain("中 / EN");
+
+  // Ensure deterministic English start if host LANG starts with zh
+  if (app.texts().includes("模型")) {
+    await app.press("中 / EN");
+  }
+
+  expect(app.texts()).toContain("Auto");
   expect(app.texts()).toContain("Models");
   expect(app.texts()).toContain("Engine (2)");
   expect(app.texts()).toContain("Export MD");
   expect(app.texts()).toContain("+ Doc");
   expect(app.texts()).toContain("Thinking: OFF");
 
+  // Toggle to Chinese and back to English
+  await app.press("中 / EN");
+  expect(app.texts()).toContain("模型");
+  expect(app.texts()).toContain("导出 MD");
+  expect(app.texts()).toContain("思考: 关");
+  await app.press("中 / EN");
+  expect(app.texts()).toContain("Models");
+
   // Cycle ranui Light/Dark/Auto theme
-  await app.press("Theme: Auto");
-  expect(app.texts()).toContain("Theme: Light");
-  await app.press("Theme: Light");
-  expect(app.texts()).toContain("Theme: Dark");
+  await app.press("Auto");
+  expect(app.texts()).toContain("Light");
+  await app.press("Light");
+  expect(app.texts()).toContain("Dark");
 
   // Open Models drawer tab
   await app.press("Models");

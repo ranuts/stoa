@@ -2,9 +2,13 @@ import * as fs from "fs/promises";
 import process from "process";
 import type { SpecMode } from "./engine";
 import type { ContextMode } from "./fit";
+import type { Locale } from "./i18n";
+import type { ThemePreference } from "./theme";
 import type { CloudConfig, EngineBackend, RouteTarget, Session } from "./types";
 
 export interface PersistedSettings {
+  locale?: Locale;
+  themePref?: ThemePreference;
   baseUrl: string;
   routeTarget: RouteTarget;
   engineBackend: EngineBackend;
@@ -54,6 +58,8 @@ export async function loadPersistedState(): Promise<PersistedState | null> {
       sessions: parsed.sessions,
       activeSessionId: parsed.activeSessionId ?? parsed.sessions[0].id,
       settings: {
+        locale: parsed.settings.locale,
+        themePref: parsed.settings.themePref,
         baseUrl: parsed.settings.baseUrl ?? "http://127.0.0.1:8080",
         routeTarget: parsed.settings.routeTarget ?? "local",
         engineBackend: parsed.settings.engineBackend ?? "llama.cpp",

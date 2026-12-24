@@ -24,6 +24,7 @@ import {
 } from "./src/fit";
 import { isGatewayRunning, startLocalGateway, stopLocalGateway } from "./src/gateway";
 import { CURATED_TOOLS, executeLocalTool } from "./src/harness";
+import { detectDefaultLocale, getStrings, toggleLocale, type Locale } from "./src/i18n";
 import { pasteClipboardImage, pickLocalImages } from "./src/images";
 import { loadCloudApiKeySecure, saveCloudApiKeySecure } from "./src/keychain";
 import {
@@ -56,7 +57,6 @@ import {
   applyThemePreference,
   initTypography,
   nextThemePreference,
-  themeLabel,
   type ThemePreference,
 } from "./src/theme";
 import type {
@@ -97,6 +97,8 @@ function App() {
   const drawerOpen = signal<boolean>(false);
   const drawerTab = signal<DrawerTab>("engine");
   const themePref = signal<ThemePreference>("system");
+  const locale = signal<Locale>(detectDefaultLocale());
+  const t = computed(() => getStrings(locale()));
 
   const baseUrl = signal<string>(DEFAULT_BASE_URL);
   const routeTarget = signal<RouteTarget>("local");
@@ -543,6 +545,11 @@ function App() {
           activeSessionId.set(persisted.activeSessionId || persisted.sessions[0].id);
         }
         const s = persisted.settings;
+        if (s.locale) locale.set(s.locale);
+        if (s.themePref) {
+          themePref.set(s.themePref);
+          applyThemePreference(s.themePref);
+        }
         baseUrl.set(s.baseUrl || DEFAULT_BASE_URL);
         routeTarget.set(s.routeTarget);
         engineBackend.set(s.engineBackend);
@@ -579,6 +586,8 @@ function App() {
       sessions: sessions(),
       activeSessionId: activeSessionId(),
       settings: {
+        locale: locale(),
+        themePref: themePref(),
         baseUrl: baseUrl(),
         routeTarget: routeTarget(),
         engineBackend: engineBackend(),
@@ -680,6 +689,7 @@ function App() {
     <View class="flex-1 flex-row bg-background pt-[env(safe-area-inset-top)] pb-[env(safe-area-inset-bottom)]">
       <If when={sidebarOpen()}>
         <Sidebar
+          t={t}
           platformName={platformDisplayName(platform)}
           sessions={sessions}
           activeSessionId={activeSessionId}
@@ -727,6 +737,14 @@ function App() {
             <View
               role="button"
               class="px-2.5 py-1 rounded-lg bg-secondary border border-border"
+              onPress={() => locale.set(toggleLocale(locale()))}
+            >
+              <Text class="text-[11px] text-muted-foreground">{t().langPill}</Text>
+            </View>
+
+            <View
+              role="button"
+              class="px-2.5 py-1 rounded-lg bg-secondary border border-border"
               onPress={() => {
                 const next = nextThemePreference(themePref());
                 themePref.set(next);
@@ -734,7 +752,7 @@ function App() {
               }}
             >
               <Text class="text-[11px] text-muted-foreground">
-                Theme: {themeLabel(themePref())}
+                {t().themeLabel(themePref())}
               </Text>
             </View>
 
@@ -754,7 +772,7 @@ function App() {
                     : "text-foreground"
                 }`}
               >
-                Models
+                {t().models}
               </Text>
             </View>
 
@@ -774,7 +792,7 @@ function App() {
                     : "text-foreground"
                 }`}
               >
-                Engine ({activeSettingsCount()})
+                {t().engine} ({activeSettingsCount()})
               </Text>
             </View>
 
@@ -783,7 +801,7 @@ function App() {
               class="px-2.5 py-1 rounded-lg bg-secondary border border-border"
               onPress={() => void handleExportMarkdown()}
             >
-              <Text class="text-[11px] text-muted-foreground">Export MD</Text>
+              <Text class="text-[11px] text-muted-foreground">{t().exportMd}</Text>
             </View>
 
             <If when={desktop}>
@@ -805,6 +823,7 @@ function App() {
         </If>
 
         <MessageList
+          t={t}
           messages={() => activeSession().messages}
           expandedThinking={expandedThinking}
           onToggleThinkingCard={(id) =>
@@ -862,7 +881,7 @@ function App() {
 
             <Input
               class="w-full py-1.5 bg-transparent text-[14px] text-foreground"
-              placeholder="Ask anything locally…"
+              placeholder={t().composerPlaceholder}
               value={draft()}
               onChange={(e) => draft.set(e.value)}
               onSubmit={() => void sendPrompt()}
@@ -882,7 +901,7 @@ function App() {
                     });
                   }}
                 >
-                  <Text class="text-[11px] text-muted-foreground">+ Doc</Text>
+                  <Text class="text-[11px] text-muted-foreground">{t().docBtn}</Text>
                 </View>
 
                 <View
@@ -894,7 +913,7 @@ function App() {
                     });
                   }}
                 >
-                  <Text class="text-[11px] text-muted-foreground">+ Img</Text>
+                  <Text class="text-[11px] text-muted-foreground">{t().imgBtn}</Text>
                 </View>
 
                 <View
@@ -907,7 +926,7 @@ function App() {
                     });
                   }}
                 >
-                  <Text class="text-[11px] text-muted-foreground">Paste</Text>
+                  <Text class="text-[11px] text-muted-foreground">{t().pasteBtn}</Text>
                 </View>
 
                 <If when={desktop}>
@@ -923,7 +942,7 @@ function App() {
                         isRecordingVoice() ? "text-destructive-foreground" : "text-muted-foreground"
                       }`}
                     >
-                      {isRecordingVoice() ? "Listening…" : "Mic"}
+                      {isRecordingVoice() ? t().listening : t().micBtn}
                     </Text>
                   </View>
                 </If>
@@ -942,7 +961,7 @@ function App() {
                       enableThinking() ? "text-primary-foreground" : "text-muted-foreground"
                     }`}
                   >
-                    Thinking: {enableThinking() ? "ON" : "OFF"}
+                    {enableThinking() ? t().thinkingOn : t().thinkingOff}
                   </Text>
                 </View>
               </View>
@@ -958,7 +977,7 @@ function App() {
                 }}
               >
                 <Text class="text-[12px] font-semibold text-primary-foreground">
-                  {isGenerating() ? "Stop" : "Send ↑"}
+                  {isGenerating() ? t().stop : t().send}
                 </Text>
               </View>
             </View>
@@ -969,6 +988,7 @@ function App() {
       {/* Tabbed Models / Engine Right Drawer */}
       <If when={drawerOpen()}>
         <EngineDrawer
+          t={t}
           desktop={desktop}
           isMac={platform === "macos"}
           activeTab={drawerTab}

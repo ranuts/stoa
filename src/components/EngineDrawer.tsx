@@ -3,6 +3,7 @@ import { Input } from "nsh/base";
 import type { DiscoveredGguf, LocalModelPaths, SpecMode } from "../engine";
 import { evaluateModelFit, wiredLimitCommand, type ContextMode, type HardwareProfile } from "../fit";
 import { DEFAULT_GATEWAY_URL } from "../gateway";
+import type { UiStrings } from "../i18n";
 import type { McpServerConnection } from "../mcp";
 import { MODELS, type ModelSpec } from "../models";
 import type { CloudConfig, EngineBackend } from "../types";
@@ -10,6 +11,7 @@ import type { CloudConfig, EngineBackend } from "../types";
 export type DrawerTab = "models" | "engine";
 
 export interface EngineDrawerProps {
+  t: () => UiStrings;
   desktop: boolean;
   isMac: boolean;
   activeTab: () => DrawerTab;
@@ -103,10 +105,12 @@ export function EngineDrawer(props: EngineDrawerProps) {
       <View class="px-4 pt-3.5 pb-2.5 border-b border-border flex-col gap-2.5">
         <View class="flex-row items-center justify-between">
           <Text class="text-[13px] font-semibold text-foreground">
-            {props.activeTab() === "models" ? "Local Models" : "Engine & Tuning"}
+            {props.activeTab() === "models"
+              ? props.t().localModelsTitle
+              : props.t().engineTuningTitle}
           </Text>
           <View role="button" class="px-2 py-0.5 rounded-md bg-muted" onPress={props.onClose}>
-            <Text class="text-[11px] text-muted-foreground">Done</Text>
+            <Text class="text-[11px] text-muted-foreground">{props.t().done}</Text>
           </View>
         </View>
 
@@ -123,7 +127,7 @@ export function EngineDrawer(props: EngineDrawerProps) {
                 props.activeTab() === "models" ? "text-foreground" : "text-muted-foreground"
               }`}
             >
-              Models ({MODELS.length})
+              {props.t().modelsTab} ({MODELS.length})
             </Text>
           </View>
           <View
@@ -138,7 +142,7 @@ export function EngineDrawer(props: EngineDrawerProps) {
                 props.activeTab() === "engine" ? "text-foreground" : "text-muted-foreground"
               }`}
             >
-              Engine & Tools
+              {props.t().engineTab}
             </Text>
           </View>
         </View>
@@ -150,7 +154,7 @@ export function EngineDrawer(props: EngineDrawerProps) {
           else={
             <View class="flex-col">
               <Text class="text-[10px] font-semibold uppercase tracking-wider text-muted-foreground mb-2">
-                Inference Runtime
+                {props.t().inferenceRuntime}
               </Text>
               <View class="flex-row flex-wrap gap-1.5 mb-4">
                 <If when={props.isMac}>
@@ -188,7 +192,7 @@ export function EngineDrawer(props: EngineDrawerProps) {
               </View>
 
               <Text class="text-[10px] font-semibold uppercase tracking-wider text-muted-foreground mb-2">
-                Routing, RAG & Harness
+                {props.t().routingRagHarness}
               </Text>
               <View class="flex-row flex-wrap gap-1.5 mb-3">
                 <TogglePill
@@ -224,14 +228,14 @@ export function EngineDrawer(props: EngineDrawerProps) {
                   class="flex-1 py-1.5 rounded-lg bg-card border border-border items-center"
                   onPress={props.onSaveKvSlot}
                 >
-                  <Text class="text-[11px] font-medium text-foreground">Save KV</Text>
+                  <Text class="text-[11px] font-medium text-foreground">{props.t().saveKv}</Text>
                 </View>
                 <View
                   role="button"
                   class="flex-1 py-1.5 rounded-lg bg-card border border-border items-center"
                   onPress={props.onRestoreKvSlot}
                 >
-                  <Text class="text-[11px] font-medium text-foreground">Load KV</Text>
+                  <Text class="text-[11px] font-medium text-foreground">{props.t().loadKv}</Text>
                 </View>
               </View>
 
@@ -240,16 +244,16 @@ export function EngineDrawer(props: EngineDrawerProps) {
                 <View class="mb-4 p-3 rounded-xl bg-card border border-border">
                   <View class="flex-row items-center justify-between mb-1.5">
                     <Text class="text-[11.5px] font-semibold text-foreground">
-                      Local AI Gateway (:11435)
+                      {props.t().gatewayTitle}
                     </Text>
                     <TogglePill
-                      label={props.gatewayRunning() ? "Running" : "Start"}
+                      label={props.gatewayRunning() ? props.t().running : props.t().start}
                       active={props.gatewayRunning()}
                       onPress={props.onToggleGateway}
                     />
                   </View>
                   <Text class="text-[10.5px] text-muted-foreground mb-2">
-                    Share Stoa routing with Cursor, VS Code, or Zed via OpenAI Base URL.
+                    {props.t().gatewayDesc}
                   </Text>
                   <View
                     role="button"
@@ -268,7 +272,7 @@ export function EngineDrawer(props: EngineDrawerProps) {
               {/* Streamable HTTP MCP Host */}
               <View class="mb-4 p-3 rounded-xl bg-card border border-border">
                 <Text class="text-[11.5px] font-semibold text-foreground mb-2">
-                  MCP Host (Streamable HTTP)
+                  {props.t().mcpTitle}
                 </Text>
                 <View class="flex-row gap-1.5">
                   <Input
@@ -282,7 +286,9 @@ export function EngineDrawer(props: EngineDrawerProps) {
                     class="px-2.5 py-1.5 rounded-lg bg-primary justify-center"
                     onPress={props.onConnectMcp}
                   >
-                    <Text class="text-[11px] font-medium text-primary-foreground">Connect</Text>
+                    <Text class="text-[11px] font-medium text-primary-foreground">
+                      {props.t().connect}
+                    </Text>
                   </View>
                 </View>
                 <If when={Boolean(props.mcpConn())}>
@@ -295,29 +301,27 @@ export function EngineDrawer(props: EngineDrawerProps) {
               {/* Local & Cloud Endpoints */}
               <View class="mb-4 p-3 rounded-xl bg-card border border-border">
                 <Text class="text-[11.5px] font-semibold text-foreground mb-2">
-                  Endpoints & Secret Store
+                  {props.t().endpointsTitle}
                 </Text>
-                <Text class="text-[10px] text-muted-foreground mb-1">Local Server URL</Text>
+                <Text class="text-[10px] text-muted-foreground mb-1">{props.t().localServerUrl}</Text>
                 <Input
                   class="w-full px-2.5 py-1.5 mb-2 rounded-lg bg-background border border-border text-[11px] text-foreground"
                   value={props.baseUrl()}
                   onChange={(e) => props.onBaseUrlChange(e.value)}
                 />
-                <Text class="text-[10px] text-muted-foreground mb-1">Cloud Base URL</Text>
+                <Text class="text-[10px] text-muted-foreground mb-1">{props.t().cloudBaseUrl}</Text>
                 <Input
                   class="w-full px-2.5 py-1.5 mb-2 rounded-lg bg-background border border-border text-[11px] text-foreground"
                   value={props.cloudConfig().baseUrl}
                   onChange={(e) => props.onCloudConfigChange({ baseUrl: e.value })}
                 />
-                <Text class="text-[10px] text-muted-foreground mb-1">Cloud Model</Text>
+                <Text class="text-[10px] text-muted-foreground mb-1">{props.t().cloudModel}</Text>
                 <Input
                   class="w-full px-2.5 py-1.5 mb-2 rounded-lg bg-background border border-border text-[11px] text-foreground"
                   value={props.cloudConfig().model}
                   onChange={(e) => props.onCloudConfigChange({ model: e.value })}
                 />
-                <Text class="text-[10px] text-muted-foreground mb-1">
-                  Cloud API Key (OS Keychain / DPAPI)
-                </Text>
+                <Text class="text-[10px] text-muted-foreground mb-1">{props.t().cloudApiKey}</Text>
                 <Input
                   class="w-full px-2.5 py-1.5 rounded-lg bg-background border border-border text-[11px] text-foreground"
                   placeholder="sk-..."
@@ -333,7 +337,7 @@ export function EngineDrawer(props: EngineDrawerProps) {
                 onPress={props.onCheckUpdates}
               >
                 <Text class="text-[11px] font-medium text-foreground">
-                  Check for Stoa Updates…
+                  {props.t().checkUpdates}
                 </Text>
               </View>
             </View>
@@ -343,12 +347,12 @@ export function EngineDrawer(props: EngineDrawerProps) {
           <View class="flex-col">
             <View class="flex-row items-center justify-between mb-2.5">
               <Text class="text-[11px] text-muted-foreground">
-                Budget: {props.hardware().usableBudgetGb} GB / {props.hardware().totalRamGb} GB
+                {props.t().budget}: {props.hardware().usableBudgetGb} GB / {props.hardware().totalRamGb} GB
               </Text>
               <If when={props.desktop}>
                 <View role="button" onPress={props.onScanExternalGgufs}>
                   <Text class="text-[11px] font-medium text-foreground">
-                    Scan GGUFs ({props.externalGgufs().length})
+                    {props.t().scanGgufs} ({props.externalGgufs().length})
                   </Text>
                 </View>
               </If>
@@ -389,7 +393,11 @@ export function EngineDrawer(props: EngineDrawerProps) {
                     </Text>
                     <View class="flex-row items-center justify-between mt-2.5 gap-1.5">
                       <Text class="text-[10.5px] text-muted-foreground">
-                        {active() ? "Running" : cached() ? "Cached locally" : "Not cached"}
+                        {active()
+                          ? props.t().running
+                          : cached()
+                            ? props.t().cachedLocally
+                            : props.t().notCached}
                       </Text>
                       <If when={props.desktop}>
                         <View class="flex-row gap-1.5">
@@ -399,7 +407,9 @@ export function EngineDrawer(props: EngineDrawerProps) {
                               class="px-2.5 py-1 rounded-md bg-muted"
                               onPress={() => props.onDownloadModel(m())}
                             >
-                              <Text class="text-[10.5px] text-foreground">Resume DL</Text>
+                              <Text class="text-[10.5px] text-foreground">
+                                {props.t().resumeDl}
+                              </Text>
                             </View>
                           </If>
                           <View
@@ -412,7 +422,11 @@ export function EngineDrawer(props: EngineDrawerProps) {
                             }
                           >
                             <Text class="text-[10.5px] font-medium text-primary-foreground">
-                              {busy() ? "Starting…" : active() ? "Stop" : "Start"}
+                              {busy()
+                                ? props.t().starting
+                                : active()
+                                  ? props.t().stop
+                                  : props.t().start}
                             </Text>
                           </View>
                         </View>
@@ -442,7 +456,7 @@ export function EngineDrawer(props: EngineDrawerProps) {
                 }}
               >
                 <Text class="text-[11px] font-medium text-foreground">
-                  Copy macOS iogpu.wired_limit_mb cmd ↗
+                  {props.t().copyWiredLimit}
                 </Text>
               </View>
             </If>
