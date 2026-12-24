@@ -612,6 +612,7 @@ function App() {
           modelId: queryModelId,
           recentTurns: session.messages.slice(-5, -1).filter((m) => m.content.trim().length > 0),
           userText,
+          hasWorkspace: Boolean(workspaceDir()),
         });
         if (rewritten) {
           showNotice(
@@ -680,7 +681,11 @@ function App() {
     const apiKey = effectiveRoute === "cloud" ? cloudConfig().apiKey : undefined;
     const modelId = effectiveRoute === "cloud" ? cloudConfig().model : undefined;
 
-    const effectiveSystem = customSystemPrompt().trim() || systemPrompt();
+    const wsDir = workspaceDir();
+    const wsContext = wsDir
+      ? `\n\n[Bound Local Workspace]\nDirectory: ${wsDir}\nTop-level entries (${workspaceFiles().length}): ${workspaceFiles().join(", ")}\nYou can inspect files in this workspace using list_directory and read_text_file.`
+      : "";
+    const effectiveSystem = `${customSystemPrompt().trim() || systemPrompt()}${wsContext}`;
 
     let streamedContent = "";
     let streamedReasoning = "";

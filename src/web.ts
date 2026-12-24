@@ -274,7 +274,17 @@ export async function rewriteSearchQuery(opts: {
   modelId?: string;
   recentTurns: Array<{ role: string; content: string }>;
   userText: string;
+  hasWorkspace?: boolean;
 }): Promise<string | null> {
+  // Never web-search local workspace / filesystem / code inspection questions
+  if (
+    /(当前目录|这个目录|目录下|目录里|工作区|本地文件|文件夹|项目里|项目结构|代码库|读一下|列出文件|\bls\b|\bpwd\b|@[\w.-]+)/i.test(
+      opts.userText,
+    )
+  ) {
+    return null;
+  }
+
   try {
     const contextLines = opts.recentTurns
       .slice(-4)
@@ -283,7 +293,7 @@ export async function rewriteSearchQuery(opts: {
     const prompt =
       `Today is ${new Date().toISOString().slice(0, 10)}.\n` +
       `Given the conversation below and the user's latest message, output ONLY a concise standalone web search query (<= 12 words, same language as user) to fetch live/current facts. ` +
-      `If the user's message does NOT need live web data (e.g. greeting, translation, pure coding, writing), output NONE.\n\n` +
+      `If the user's message does NOT need live web data (e.g. greeting, translation, pure coding, writing, or inspecting local files/folders in the user's workspace), output NONE.\n\n` +
       (contextLines ? `Recent conversation:\n${contextLines}\n\n` : "") +
       `Latest user message: ${opts.userText}\nSearch query:`;
 

@@ -172,7 +172,10 @@ export function MessageList(props: MessageListProps) {
                 <If
                   when={isUser() && isEditing()}
                   else={
-                    <View class={isUser() ? "px-4 py-2.5 rounded-[20px] bg-muted" : "w-full"}>
+                    <View
+                      selectable
+                      class={isUser() ? "px-4 py-2.5 rounded-[20px] bg-muted" : "w-full"}
+                    >
                       {/* Attached Images */}
                       <If when={Boolean(msg().images && msg().images!.length > 0)}>
                         <View class="flex-row flex-wrap gap-2 mb-2.5">
