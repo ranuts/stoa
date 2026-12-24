@@ -1,4 +1,5 @@
 import process from "process";
+import type { IconName } from "./components/Icon";
 import type { ThemePreference } from "./theme";
 
 export type Locale = "en" | "zh";
@@ -52,7 +53,7 @@ export interface UiStrings {
   welcomeTitle: string;
   welcomeSub: string;
   selectModel: string;
-  starterChips: Array<{ icon: string; label: string; prompt: string }>;
+  starterChips: Array<{ icon: IconName; label: string; prompt: string }>;
   moreModels: string;
   generalSection: string;
   settingsLabel: string;
@@ -93,32 +94,32 @@ export interface UiStrings {
 }
 
 const EN: UiStrings = {
-  newThread: "+ New",
+  newThread: "New",
   local: "Local",
   cloud: "Cloud",
   searchThreads: "Search threads…",
   threads: "Threads",
   switchLabel: "Switch",
-  themeLabel: (p) => (p === "light" ? "☀ Light" : p === "dark" ? "☾ Dark" : "◐ Auto"),
+  themeLabel: (p) => (p === "light" ? "Light" : p === "dark" ? "Dark" : "Auto"),
   langPill: "中 / EN",
   models: "Models",
   engine: "Engine",
-  exportMd: "↗ Export MD",
+  exportMd: "Export MD",
   composerPlaceholder: "Ask anything locally…",
-  docBtn: "+ Doc",
-  imgBtn: "+ Img",
+  docBtn: "File",
+  imgBtn: "Image",
   pasteBtn: "Paste",
-  micBtn: "◉ Mic",
-  listening: "● Listening…",
-  thinkingOn: "✦ Thinking: ON",
-  thinkingOff: "✦ Thinking: OFF",
-  send: "Send ↑",
-  stop: "■ Stop",
+  micBtn: "Mic",
+  listening: "Listening…",
+  thinkingOn: "Thinking",
+  thinkingOff: "Thinking",
+  send: "Send",
+  stop: "Stop",
   copy: "Copy",
   copied: "Copied",
-  speak: "♪ Speak",
-  regenerate: "↻ Regenerate",
-  editBranch: "✎ Edit & Branch",
+  speak: "Speak",
+  regenerate: "Regenerate",
+  editBranch: "Branch",
   hide: "Hide",
   show: "Show",
   generatingLabel: "Thinking",
@@ -128,17 +129,17 @@ const EN: UiStrings = {
   selectModel: "Select model",
   starterChips: [
     {
-      icon: "✎",
+      icon: "pen-line",
       label: "Polish writing",
       prompt: "Rewrite the following paragraph to be clearer, sharper, and more concise:\n\n",
     },
     {
-      icon: "⌘",
+      icon: "terminal",
       label: "Debug code",
       prompt: "Help me diagnose a subtle async race condition in TypeScript and suggest a minimal fix.",
     },
     {
-      icon: "⚡",
+      icon: "book-open",
       label: "Explain concept",
       prompt: "Explain how KV cache quantization (Q8_0 vs Q4_0) works in local LLM inference in plain terms.",
     },
@@ -202,32 +203,32 @@ const EN: UiStrings = {
 };
 
 const ZH: UiStrings = {
-  newThread: "+ 新对话",
+  newThread: "新对话",
   local: "本地",
   cloud: "云端",
   searchThreads: "搜索会话…",
   threads: "会话",
   switchLabel: "切换模型",
-  themeLabel: (p) => (p === "light" ? "☀ 浅色" : p === "dark" ? "☾ 深色" : "◐ 自动"),
+  themeLabel: (p) => (p === "light" ? "浅色" : p === "dark" ? "深色" : "自动"),
   langPill: "中 / EN",
   models: "模型",
   engine: "引擎",
-  exportMd: "↗ 导出 MD",
+  exportMd: "导出 MD",
   composerPlaceholder: "输入问题，完全本地运行…",
-  docBtn: "+ 文件",
-  imgBtn: "+ 图片",
+  docBtn: "文件",
+  imgBtn: "图片",
   pasteBtn: "粘贴图",
-  micBtn: "◉ 语音",
-  listening: "● 聆听中…",
-  thinkingOn: "✦ 思考: 开",
-  thinkingOff: "✦ 思考: 关",
-  send: "发送 ↑",
-  stop: "■ 停止",
+  micBtn: "语音",
+  listening: "聆听中…",
+  thinkingOn: "深度思考",
+  thinkingOff: "深度思考",
+  send: "发送",
+  stop: "停止",
   copy: "复制",
   copied: "已复制",
-  speak: "♪ 朗读",
-  regenerate: "↻ 重新生成",
-  editBranch: "✎ 编辑分叉",
+  speak: "朗读",
+  regenerate: "重新生成",
+  editBranch: "分叉",
   hide: "收起",
   show: "展开",
   generatingLabel: "正在思考",
@@ -237,17 +238,17 @@ const ZH: UiStrings = {
   selectModel: "选择模型",
   starterChips: [
     {
-      icon: "✎",
+      icon: "pen-line",
       label: "润色文字",
       prompt: "帮我把下面这段文字改得更简洁、自然、有条理：\n\n",
     },
     {
-      icon: "⌘",
+      icon: "terminal",
       label: "排查代码",
       prompt: "帮我分析一段 TypeScript 异步请求乱序竞态问题，并给出最小化修复方案。",
     },
     {
-      icon: "⚡",
+      icon: "book-open",
       label: "原理拆解",
       prompt: "用通俗易懂的方式讲清楚本地大模型的 KV Cache 量化（Q8_0 与 Q4_0）是如何省显存的。",
     },

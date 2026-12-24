@@ -8,6 +8,7 @@ import type { McpServerConnection } from "../mcp";
 import { MODELS, type ModelSpec } from "../models";
 import type { ThemePreference } from "../theme";
 import type { CloudConfig, EngineBackend, RouteTarget } from "../types";
+import { Icon, type IconName } from "./Icon";
 
 export type SettingsTab = "general" | "models" | "integrations" | "advanced";
 
@@ -106,20 +107,20 @@ function FormRow(p: {
       }`}
     >
       <View class="flex-1 min-w-0">
-        <Text class="text-[12.5px] font-medium text-foreground">{p.label}</Text>
+        <Text class="text-[13px] font-medium text-foreground">{p.label}</Text>
         <If when={Boolean(p.desc)}>
           <Text class="text-[11px] text-muted-foreground mt-0.5">{p.desc ?? ""}</Text>
         </If>
       </View>
       <View
         role="button"
-        class={`px-3 py-1 rounded-lg border ${
+        class={`px-3 py-1 rounded-[8px] border ${
           p.active ? "bg-primary border-primary" : "bg-muted border-border"
         }`}
         onPress={p.onPress}
       >
         <Text
-          class={`text-[11px] font-medium ${
+          class={`text-[12px] font-medium ${
             p.active ? "text-primary-foreground" : "text-foreground"
           }`}
         >
@@ -134,11 +135,11 @@ export function EngineDrawer(props: SettingsModalProps) {
   const showMoreModels = signal<boolean>(false);
   const zh = () => props.locale() === "zh";
 
-  const navItems: Array<{ id: SettingsTab; icon: string; en: string; zh: string }> = [
-    { id: "general", icon: "⚙", en: "General", zh: "通用" },
-    { id: "models", icon: "◎", en: "Models", zh: "模型" },
-    { id: "integrations", icon: "⌘", en: "Integrations", zh: "连接与扩展" },
-    { id: "advanced", icon: "⚡", en: "Advanced", zh: "高级调优" },
+  const navItems: Array<{ id: SettingsTab; icon: IconName; en: string; zh: string }> = [
+    { id: "general", icon: "settings", en: "General", zh: "通用" },
+    { id: "models", icon: "cpu", en: "Models", zh: "模型" },
+    { id: "integrations", icon: "plug", en: "Integrations", zh: "连接与扩展" },
+    { id: "advanced", icon: "sliders", en: "Advanced", zh: "高级调优" },
   ];
 
   const renderModelRow = (m: () => ModelSpec) => {
@@ -204,11 +205,11 @@ export function EngineDrawer(props: SettingsModalProps) {
         style={{ backgroundColor: "rgba(0, 0, 0, 0.28)" }}
         onPress={props.onClose}
       />
-      <View class="w-[680px] max-w-full h-[500px] max-h-full rounded-2xl bg-background border border-border shadow-2xl flex-row overflow-hidden">
-        {/* Left Navigation Column (macOS System Settings style) */}
-        <View class="w-[172px] bg-secondary border-r border-border p-3 flex-col justify-between">
+      <View class="w-[680px] max-w-full h-[500px] max-h-full rounded-[24px] bg-background shadow-2xl border border-border flex-row overflow-hidden">
+        {/* Left Navigation Column (macOS System Settings style, Lucide icons) */}
+        <View class="w-[176px] bg-secondary border-r border-border p-3 flex-col justify-between">
           <View class="flex-col gap-1">
-            <Text class="px-2.5 pt-1 pb-2.5 text-[13px] font-semibold text-foreground">
+            <Text class="px-2.5 pt-1.5 pb-2.5 text-[14px] font-medium text-foreground">
               {props.t().settingsLabel}
             </Text>
             <Each of={navItems}>
@@ -217,15 +218,19 @@ export function EngineDrawer(props: SettingsModalProps) {
                 return (
                   <View
                     role="button"
-                    class={`px-2.5 py-2 rounded-lg flex-row items-center gap-2 ${
+                    class={`px-2.5 py-2 rounded-[10px] flex-row items-center gap-2.5 ${
                       selected() ? "bg-muted" : ""
                     }`}
                     onPress={() => props.onSelectTab(item().id)}
                   >
-                    <Text class="text-[12px] text-muted-foreground">{item().icon}</Text>
+                    <Icon
+                      name={item().icon}
+                      size={14}
+                      tone={selected() ? "foreground" : "muted"}
+                    />
                     <Text
-                      class={`text-[12.5px] ${
-                        selected() ? "font-semibold text-foreground" : "text-muted-foreground"
+                      class={`text-[13px] ${
+                        selected() ? "font-medium text-foreground" : "text-muted-foreground"
                       }`}
                     >
                       {zh() ? item().zh : item().en}
@@ -238,10 +243,10 @@ export function EngineDrawer(props: SettingsModalProps) {
 
           <View
             role="button"
-            class="px-3 py-1.5 rounded-lg bg-muted items-center"
+            class="px-3 py-1.5 rounded-[8px] bg-muted items-center"
             onPress={props.onClose}
           >
-            <Text class="text-[11.5px] font-medium text-foreground">{props.t().done}</Text>
+            <Text class="text-[12px] font-medium text-foreground">{props.t().done}</Text>
           </View>
         </View>
 

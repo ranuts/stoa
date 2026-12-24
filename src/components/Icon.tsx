@@ -1,0 +1,73 @@
+import { Image, token } from "nsh";
+import arrowUp from "../../assets/icons/arrow-up.svg";
+import bookOpen from "../../assets/icons/book-open.svg";
+import chevronDown from "../../assets/icons/chevron-down.svg";
+import copy from "../../assets/icons/copy.svg";
+import cpu from "../../assets/icons/cpu.svg";
+import gitBranch from "../../assets/icons/git-branch.svg";
+import image from "../../assets/icons/image.svg";
+import mic from "../../assets/icons/mic.svg";
+import panelLeft from "../../assets/icons/panel-left.svg";
+import paperclip from "../../assets/icons/paperclip.svg";
+import penLine from "../../assets/icons/pen-line.svg";
+import plug from "../../assets/icons/plug.svg";
+import plus from "../../assets/icons/plus.svg";
+import rotateCcw from "../../assets/icons/rotate-ccw.svg";
+import settings from "../../assets/icons/settings.svg";
+import sliders from "../../assets/icons/sliders.svg";
+import sparkles from "../../assets/icons/sparkles.svg";
+import square from "../../assets/icons/square.svg";
+import terminal from "../../assets/icons/terminal.svg";
+import volume2 from "../../assets/icons/volume-2.svg";
+
+const ICON_MAP = {
+  "panel-left": panelLeft,
+  plus,
+  settings,
+  cpu,
+  plug,
+  sliders,
+  sparkles,
+  paperclip,
+  image,
+  mic,
+  "arrow-up": arrowUp,
+  square,
+  "chevron-down": chevronDown,
+  copy,
+  "volume-2": volume2,
+  "rotate-ccw": rotateCcw,
+  "git-branch": gitBranch,
+  "pen-line": penLine,
+  terminal,
+  "book-open": bookOpen,
+} as const;
+
+export type IconName = keyof typeof ICON_MAP;
+export type IconTone = "foreground" | "muted" | "primary-foreground" | "destructive-foreground";
+
+/**
+ * Monochrome Lucide icon component that strictly follows DSH's same-foreground
+ * rule by recoloring SVG templates with the active ranui Light/Dark theme token.
+ */
+export function Icon(props: { name: IconName; size?: number; tone?: IconTone }) {
+  const size = props.size ?? 15;
+  const tone = props.tone ?? "muted";
+  const color = () => {
+    if (tone === "foreground") return String(token("foreground"));
+    if (tone === "primary-foreground") return String(token("primary-foreground"));
+    if (tone === "destructive-foreground") return String(token("destructive-foreground"));
+    return String(token("muted-foreground"));
+  };
+
+  return (
+    <Image
+      src={ICON_MAP[props.name]}
+      style={{
+        width: size,
+        height: size,
+        tintColor: color(),
+      }}
+    />
+  );
+}

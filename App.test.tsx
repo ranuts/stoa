@@ -239,10 +239,9 @@ test("parses prose and fenced code blocks including streaming unclosed fences", 
 test("renders ultra-minimal Stoa workbench and 2-column macOS Settings modal", async () => {
   const app = await open("./App.tsx", { width: 1120, height: 740 });
   expect(app.texts()).toContain("Stoa");
-  expect(app.texts()).toContain("⚙");
 
-  // Open 2-column macOS Settings sheet via single top-right ⚙ button
-  await app.press("⚙");
+  // Open 2-column macOS Settings sheet via Lucide Settings icon button
+  await app.press("label:Settings");
 
   // Ensure deterministic English start if host LANG starts with zh
   if (app.texts().includes("通用")) {

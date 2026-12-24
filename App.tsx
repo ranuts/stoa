@@ -18,6 +18,7 @@ import { promptForUpdate } from "nsh/updater";
 import appIcon from "./assets/icon.png";
 import { checkServerHealth, restoreKvSlot, saveKvSlot, streamChat } from "./src/client";
 import { EngineDrawer, type SettingsTab } from "./src/components/EngineDrawer";
+import { Icon } from "./src/components/Icon";
 import { MessageList } from "./src/components/MessageList";
 import { Sidebar } from "./src/components/Sidebar";
 import {
@@ -869,13 +870,14 @@ function App() {
   const isEmptyThread = computed(() => activeSession().messages.length === 0);
 
   const renderComposer = () => (
-    <View class="max-w-[680px] w-full self-center rounded-[22px] bg-card border border-border shadow-md px-4 pt-3.5 pb-3">
+    <View class="max-w-[680px] w-full self-center rounded-[24px] bg-card border border-border shadow-md px-4 pt-3.5 pb-3">
       <If when={attachedDocs().length > 0 || pendingImages().length > 0}>
         <View class="flex-row flex-wrap gap-1.5 mb-2.5">
           <Each of={attachedDocs()}>
             {(doc) => (
-              <View class="px-2.5 py-1 rounded-full bg-muted flex-row items-center gap-1.5">
-                <Text class="text-[11px] text-foreground">
+              <View class="px-2.5 py-1 rounded-[8px] bg-muted flex-row items-center gap-1.5">
+                <Icon name="paperclip" size={12} tone="muted" />
+                <Text class="text-[12px] text-foreground">
                   {doc().name} ({Math.ceil(doc().chars / 1000)}k)
                 </Text>
                 <View
@@ -884,23 +886,23 @@ function App() {
                     attachedDocs.update((list) => list.filter((d) => d.id !== doc().id))
                   }
                 >
-                  <Text class="text-[11px] text-muted-foreground">×</Text>
+                  <Text class="text-[12px] text-muted-foreground">×</Text>
                 </View>
               </View>
             )}
           </Each>
           <Each of={pendingImages()}>
             {(img) => (
-              <View class="flex-row items-center gap-1.5 px-2 py-1 rounded-full bg-muted">
-                <Image src={img().dataUrl} class="w-[18px] h-[18px] rounded-full" />
-                <Text class="text-[11px] text-foreground">{img().name}</Text>
+              <View class="flex-row items-center gap-1.5 px-2 py-1 rounded-[8px] bg-muted">
+                <Image src={img().dataUrl} class="w-[18px] h-[18px] rounded-[4px]" />
+                <Text class="text-[12px] text-foreground">{img().name}</Text>
                 <View
                   role="button"
                   onPress={() =>
                     pendingImages.update((list) => list.filter((i) => i.id !== img().id))
                   }
                 >
-                  <Text class="text-[11px] text-muted-foreground">×</Text>
+                  <Text class="text-[12px] text-muted-foreground">×</Text>
                 </View>
               </View>
             )}
@@ -909,7 +911,7 @@ function App() {
       </If>
 
       <Input
-        class="w-full py-1 bg-transparent text-[14.5px] text-foreground"
+        class="w-full py-1 bg-transparent text-[14px] text-foreground"
         placeholder={t().composerPlaceholder}
         value={draft()}
         onChange={(e) => draft.set(e.value)}
@@ -917,10 +919,11 @@ function App() {
       />
 
       <View class="flex-row items-center justify-between pt-3">
+        {/* Compact R8 controls (DSH ui-radius.md — no capsule spam) */}
         <View class="flex-row items-center gap-1.5">
           <View
             role="button"
-            class="px-2.5 py-1 rounded-full bg-muted/80"
+            class="px-2.5 py-1.5 rounded-[8px] bg-muted/80 flex-row items-center gap-1.5"
             onPress={() => {
               void pickLocalDocuments().then((picked) => {
                 if (picked.length > 0) {
@@ -930,32 +933,39 @@ function App() {
               });
             }}
           >
-            <Text class="text-[11px] text-muted-foreground">{t().docBtn}</Text>
+            <Icon name="paperclip" size={13} tone="muted" />
+            <Text class="text-[12px] text-muted-foreground">{t().docBtn}</Text>
           </View>
 
           <View
             role="button"
-            class="px-2.5 py-1 rounded-full bg-muted/80"
+            class="px-2.5 py-1.5 rounded-[8px] bg-muted/80 flex-row items-center gap-1.5"
             onPress={() => {
               void pickLocalImages().then((picked) => {
                 if (picked.length > 0) pendingImages.update((list) => [...list, ...picked]);
               });
             }}
           >
-            <Text class="text-[11px] text-muted-foreground">{t().imgBtn}</Text>
+            <Icon name="image" size={13} tone="muted" />
+            <Text class="text-[12px] text-muted-foreground">{t().imgBtn}</Text>
           </View>
 
           <View
             role="button"
-            class={`px-2.5 py-1 rounded-full border ${
+            class={`px-2.5 py-1.5 rounded-[8px] border flex-row items-center gap-1.5 ${
               enableThinking()
                 ? "bg-primary border-primary"
                 : "bg-transparent border-border"
             }`}
             onPress={() => enableThinking.update((v) => !v)}
           >
+            <Icon
+              name="sparkles"
+              size={13}
+              tone={enableThinking() ? "primary-foreground" : "muted"}
+            />
             <Text
-              class={`text-[11px] font-medium ${
+              class={`text-[12px] font-medium ${
                 enableThinking() ? "text-primary-foreground" : "text-muted-foreground"
               }`}
             >
@@ -968,24 +978,22 @@ function App() {
           <If when={desktop}>
             <View
               role="button"
-              class={`px-2.5 py-1.5 rounded-full ${
+              class={`w-8 h-8 rounded-full items-center justify-center ${
                 isRecordingVoice() ? "bg-destructive" : "bg-muted/80"
               }`}
               onPress={() => void handleVoiceInput()}
             >
-              <Text
-                class={`text-[11px] ${
-                  isRecordingVoice() ? "text-destructive-foreground" : "text-muted-foreground"
-                }`}
-              >
-                {isRecordingVoice() ? "●" : "◉"}
-              </Text>
+              <Icon
+                name="mic"
+                size={14}
+                tone={isRecordingVoice() ? "destructive-foreground" : "muted"}
+              />
             </View>
           </If>
 
           <View
             role="button"
-            class={`px-3.5 py-1.5 rounded-full ${
+            class={`w-8 h-8 rounded-full items-center justify-center ${
               isGenerating()
                 ? "bg-destructive"
                 : canSend()
@@ -997,15 +1005,11 @@ function App() {
               else if (canSend()) void sendPrompt();
             }}
           >
-            <Text
-              class={`text-[12px] font-semibold ${
-                isGenerating() || canSend()
-                  ? "text-primary-foreground"
-                  : "text-muted-foreground"
-              }`}
-            >
-              {isGenerating() ? t().stop : t().send}
-            </Text>
+            <Icon
+              name={isGenerating() ? "square" : "arrow-up"}
+              size={14}
+              tone={isGenerating() || canSend() ? "primary-foreground" : "muted"}
+            />
           </View>
         </View>
       </View>
@@ -1038,21 +1042,21 @@ function App() {
       </If>
 
       {/* Main Column */}
-      <View class="flex-1 flex-col min-w-0 bg-background">
-        {/* Ultra-Minimal 1-Row Top Bar (Claude / ChatGPT macOS standard) */}
-        <View class="px-5 pt-3.5 pb-2.5 flex-row items-center justify-between gap-2">
+      <View class="flex-1 flex-col min-w-0 bg-background relative">
+        {/* Shared Top Bar Axis (aligned with Sidebar pt-11, Lucide monochrome icons) */}
+        <View class="px-5 pt-11 pb-3 flex-row items-center justify-between gap-2">
           <View class="flex-1 min-w-0 flex-row items-center gap-2">
             <View
               role="button"
-              class="px-2 py-1 rounded-lg bg-muted"
+              class="w-7 h-7 rounded-[8px] bg-muted/70 items-center justify-center"
               onPress={() => sidebarOpen.update((v) => !v)}
             >
-              <Text class="text-[11px] text-foreground">☰</Text>
+              <Icon name="panel-left" size={14} tone="foreground" />
             </View>
 
             <View
               role="button"
-              class="px-2.5 py-1 rounded-lg flex-row items-center gap-2"
+              class="px-2.5 py-1 rounded-[8px] flex-row items-center gap-1.5"
               onPress={() => openDrawer("models")}
             >
               <View
@@ -1064,15 +1068,16 @@ function App() {
                       : "#8a8a94",
                 }}
               />
-              <Text class="text-[13px] font-semibold text-foreground" style={{ numberOfLines: 1 }}>
-                {currentModelDisplay()} ▾
+              <Text class="text-[13px] font-medium text-foreground" style={{ numberOfLines: 1 }}>
+                {currentModelDisplay()}
               </Text>
+              <Icon name="chevron-down" size={13} tone="muted" />
             </View>
 
             <If when={isGenerating()}>
-              <View class="px-2 py-0.5 rounded-full bg-muted flex-row items-center gap-1.5">
+              <View class="px-2 py-0.5 rounded-[8px] bg-muted flex-row items-center gap-1.5">
                 <View class="w-1.5 h-1.5 rounded-full" style={{ backgroundColor: "#0a6cff" }} />
-                <Text class="text-[10.5px] text-muted-foreground">
+                <Text class="text-[11px] text-muted-foreground">
                   {t().streamingLabel}
                   {progressDots()}
                 </Text>
@@ -1082,30 +1087,21 @@ function App() {
 
           <View
             role="button"
-            class={`px-2.5 py-1 rounded-lg border ${
+            accessibilityLabel="Settings"
+            class={`w-7 h-7 rounded-[8px] border items-center justify-center ${
               drawerOpen() && drawerTab() !== "models"
                 ? "bg-primary border-primary"
                 : "bg-secondary border-border"
             }`}
             onPress={() => openDrawer("general")}
           >
-            <Text
-              class={`text-[12px] font-medium ${
-                drawerOpen() && drawerTab() !== "models"
-                  ? "text-primary-foreground"
-                  : "text-muted-foreground"
-              }`}
-            >
-              ⚙
-            </Text>
+            <Icon
+              name="settings"
+              size={14}
+              tone={drawerOpen() && drawerTab() !== "models" ? "primary-foreground" : "muted"}
+            />
           </View>
         </View>
-
-        <If when={Boolean(notice())}>
-          <View class="px-5 py-1.5 bg-secondary border-b border-border">
-            <Text class="text-[11px] text-foreground">{notice()}</Text>
-          </View>
-        </If>
 
         <If
           when={isEmptyThread()}
@@ -1132,11 +1128,11 @@ function App() {
             </View>
           }
         >
-          {/* Optically Centered Claude / ChatGPT Home Stage */}
+          {/* Optically Centered Home Stage (DSH weight <= 500 + Lucide icons + R8 starter buttons) */}
           <View class="flex-1 items-center justify-center px-6 pb-16">
             <View class="w-full max-w-[680px] items-center">
-              <Image src={appIcon} class="w-[46px] h-[46px] rounded-[13px] mb-4" />
-              <Text class="text-[28px] font-semibold text-foreground mb-1.5">
+              <Image src={appIcon} class="w-[46px] h-[46px] rounded-[12px] mb-4" />
+              <Text class="text-[24px] font-medium text-foreground mb-1.5">
                 {t().welcomeTitle}
               </Text>
               <Text class="text-[13px] text-muted-foreground mb-7">
@@ -1145,13 +1141,13 @@ function App() {
 
               {renderComposer()}
 
-              {/* Feather-light 1-line Starter Chips */}
+              {/* Feather-light R8 Starter Controls with Lucide monochrome icons */}
               <View class="flex-row flex-wrap items-center justify-center gap-2 mt-4">
                 <Each of={t().starterChips}>
                   {(chip) => (
                     <View
                       role="button"
-                      class="px-3.5 py-1.5 rounded-full bg-secondary border border-border flex-row items-center gap-1.5"
+                      class="px-3 py-1.5 rounded-[8px] bg-secondary border border-border flex-row items-center gap-1.5"
                       onPress={() => {
                         if (chip().prompt.endsWith("\n\n")) {
                           draft.set(chip().prompt);
@@ -1160,13 +1156,20 @@ function App() {
                         }
                       }}
                     >
-                      <Text class="text-[11px] text-muted-foreground">{chip().icon}</Text>
+                      <Icon name={chip().icon} size={13} tone="muted" />
                       <Text class="text-[12px] text-foreground">{chip().label}</Text>
                     </View>
                   )}
                 </Each>
               </View>
             </View>
+          </View>
+        </If>
+
+        {/* Floating Overlay Toast (DSH spec: never shifts chat layout) */}
+        <If when={Boolean(notice())}>
+          <View class="absolute top-14 self-center px-3.5 py-2 rounded-[10px] bg-card border border-border shadow-md">
+            <Text class="text-[12px] text-foreground">{notice()}</Text>
           </View>
         </If>
       </View>
