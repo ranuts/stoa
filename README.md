@@ -1,6 +1,8 @@
 # Stoa
 
-Native macOS local LLM workbench built with [Longbridge NSH (Native Shell)](https://github.com/longbridge/nsh) and [`llama.cpp`](https://github.com/ggml-org/llama.cpp).
+English | [简体中文](README.zh-CN.md)
+
+Native cross-platform local LLM workbench built with [Longbridge NSH (Native Shell)](https://github.com/longbridge/nsh) and [`llama.cpp`](https://github.com/ggml-org/llama.cpp).
 
 Stoa is designed around two principles: **native lightweight footprint** (AppKit / CoreText + Rust runtime, zero Electron RAM tax on 16 GB machines) and **first-class local performance controls** (`ngram-simple` zero-VRAM speculative decoding, `cache_prompt` KV prefix reuse, dynamic Thinking budgets, and one-click model switching).
 
@@ -72,3 +74,7 @@ GitHub Actions (`.github/workflows/build-all.yml`) automatically runs `nsh check
 ## Changelogs
 
 See [`changelogs/README.md`](changelogs/README.md) for chronological design decisions, trade-offs, and verification logs.
+
+## License
+
+[MIT](LICENSE) © 2026 chaxus
