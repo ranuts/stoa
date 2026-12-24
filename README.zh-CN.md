@@ -20,7 +20,9 @@ Stoa 围绕两个核心原则设计：**极致轻量的原生自包含壳**（Ap
 
 ## 快速开始（一键安装与使用）
 
-### macOS（Apple Silicon）
+### macOS（Apple Silicon）— 开箱零依赖
+
+> **`Stoa.app` 已内置完整推理引擎**（`llama-server` + Metal GPU / Accelerate / Apple Silicon CPU 全部动态库），**无需安装 Homebrew，也无需单独安装 `llama.cpp`**。首次打开只需下载一次 GGUF 模型权重（或自动复用本机已有的 Ollama / LM Studio / HuggingFace 缓存）。
 
 **方式一：终端一行命令一键安装（推荐）**
 
@@ -97,13 +99,17 @@ nsh run
 
 ## 五端适配与打包分发
 
-| 平台 | 原生渲染后端 | 打包命令 |
-| --- | --- | --- |
-| **macOS** | AppKit / CoreText | `bash scripts/package-macos.sh && bash scripts/package-dmg.sh`（Homebrew Cask：`packaging/homebrew/stoa.rb`） |
-| **Windows** | Win32 / DirectWrite | `pwsh scripts/package-windows.ps1` |
-| **Linux** | GTK 4 / Pango | `bash scripts/package.sh linux` |
-| **iOS** | UIKit / CoreText | `bash scripts/package.sh ios` |
-| **Android** | Native Android Views | `bash scripts/package.sh android` |
+基于 [Longbridge NSH](https://github.com/longbridge/nsh) 一套代码原生编译 5 端：
+
+| 平台 | 原生渲染后端 | 推理引擎打包方式 | 打包命令 |
+| --- | --- | --- | --- |
+| **macOS** | AppKit / CoreText | **完全自包含**（内置 `llama-server` + Metal/Accelerate/CPU 动态库，约 27 MB DMG，免装 Homebrew/`llama.cpp`） | `bash scripts/package-macos.sh && bash scripts/package-dmg.sh` |
+| **Windows** | Win32 / DirectWrite | 若 `PATH` 存在 `llama-server.exe` 则自动打入 `bin/` 与 DLL（产出 `Stoa-windows-x64.zip`）；否则可自行安装 `llama.cpp` 或连云端 API | `pwsh scripts/package-windows.ps1` |
+| **Linux** | GTK 4 / Pango | 若 `PATH` 存在 `llama-server` 则自动打入 `bin/` 与 `.so`（产出 `Stoa-linux-x64.tar.gz`）；否则可自行安装 `llama.cpp` | `bash scripts/package.sh linux` |
+| **iOS** | UIKit / CoreText | 连接局域网桌面端 Stoa（`:11435` 本地网关 / `llama-server`）或云端 API | `bash scripts/package.sh ios` |
+| **Android** | Native Android Views | 连接局域网桌面端 Stoa（`:11435` 本地网关 / `llama-server`）或云端 API | `bash scripts/package.sh android` |
+
+> **Windows / Linux 自包含打包提示**：打包前先从 [`llama.cpp` Releases](https://github.com/ggml-org/llama.cpp/releases) 下载对应平台二进制并加入 `PATH`，打包脚本就会自动将其连同动态库一起打入成品包。**iOS / Android 移动端**可在桌面端「设置 → 连接与扩展」开启 **Local AI Gateway (`:11435`)**，局域网共享电脑本地模型。
 
 ## 变更日志
 

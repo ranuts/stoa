@@ -20,7 +20,9 @@ Stoa is built around two principles: **native lightweight footprint** (AppKit / 
 
 ## Quick Start (One-Click Install)
 
-### macOS (Apple Silicon)
+### macOS (Apple Silicon) — Zero Dependencies
+
+> **Everything is bundled inside `Stoa.app`** (`llama-server` + Metal GPU / Accelerate / Apple Silicon CPU backends). **You do NOT need Homebrew or `llama.cpp` installed.** Only the GGUF model weights are downloaded on first launch (or automatically reused from existing Ollama / LM Studio / HuggingFace caches).
 
 **Option 1 — One-line install (recommended)**
 
@@ -99,13 +101,15 @@ nsh run
 
 Built once on [Longbridge NSH](https://github.com/longbridge/nsh), Stoa packages natively across 5 platforms:
 
-| Platform | Native UI Backend | Packaging Command |
-| --- | --- | --- |
-| **macOS** | AppKit / CoreText | `bash scripts/package-macos.sh && bash scripts/package-dmg.sh` (Homebrew Cask: `packaging/homebrew/stoa.rb`) |
-| **Windows** | Win32 / DirectWrite | `pwsh scripts/package-windows.ps1` |
-| **Linux** | GTK 4 / Pango | `bash scripts/package.sh linux` |
-| **iOS** | UIKit / CoreText | `bash scripts/package.sh ios` |
-| **Android** | Native Android Views | `bash scripts/package.sh android` |
+| Platform | Native UI Backend | Bundled Engine | Packaging Command |
+| --- | --- | --- | --- |
+| **macOS** | AppKit / CoreText | **Self-contained** (`llama-server` + Metal/Accelerate/CPU dylibs embedded in `Stoa.app`, ~27 MB DMG) | `bash scripts/package-macos.sh && bash scripts/package-dmg.sh` |
+| **Windows** | Win32 / DirectWrite | Embeds `llama-server.exe` + DLLs when on `PATH` (`Stoa-windows-x64.zip`); otherwise install `llama.cpp` or use Cloud API | `pwsh scripts/package-windows.ps1` |
+| **Linux** | GTK 4 / Pango | Embeds `llama-server` + `libllama`/`libggml` `.so` when on `PATH` (`Stoa-linux-x64.tar.gz`); otherwise install `llama.cpp` | `bash scripts/package.sh linux` |
+| **iOS** | UIKit / CoreText | Connects to LAN Stoa Desktop (`:11435` Local AI Gateway / `llama-server`) or Cloud API | `bash scripts/package.sh ios` |
+| **Android** | Native Android Views | Connects to LAN Stoa Desktop (`:11435` Local AI Gateway / `llama-server`) or Cloud API | `bash scripts/package.sh android` |
+
+> **Note for Windows / Linux local builds:** Download a prebuilt [`llama.cpp` release](https://github.com/ggml-org/llama.cpp/releases) and add `llama-server` to `PATH` before running the packaging script to produce a self-contained bundle. On **iOS / Android**, enable **Local AI Gateway (`:11435`)** in Stoa Desktop → Settings → Integrations to share your Mac/PC's local models over LAN.
 
 ## Changelogs
 

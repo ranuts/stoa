@@ -310,6 +310,13 @@ export async function scanCachedModels(models: ModelSpec[]): Promise<Record<stri
 async function resolveLlamaServerBinary(): Promise<string> {
   const platform = detectPlatform();
   if (platform === "windows") {
+    for (const candidate of ["./bin/llama-server.exe", "bin\\llama-server.exe"]) {
+      try {
+        if (await fs.exists(candidate)) return candidate;
+      } catch {
+        // ignore
+      }
+    }
     return "llama-server.exe";
   }
   const home = os.homedir();
@@ -321,7 +328,7 @@ async function resolveLlamaServerBinary(): Promise<string> {
           "/opt/homebrew/bin/llama-server",
           "/usr/local/bin/llama-server",
         ]
-      : ["/usr/local/bin/llama-server", "/usr/bin/llama-server"];
+      : ["./bin/llama-server", "/usr/local/bin/llama-server", "/usr/bin/llama-server"];
   for (const bin of hostCandidates) {
     try {
       if (await fs.exists(bin)) return bin;
