@@ -210,11 +210,30 @@ test("parses prose and fenced code blocks including streaming unclosed fences", 
     expect(blocks[1].lang).toBe("ts");
     expect(blocks[1].content).toBe("const x = 1;");
   }
-  expect(blocks[2].content).toBe("Done.");
+  expect(blocks[2].type).toBe("text");
+  if (blocks[2].type === "text") {
+    expect(blocks[2].content).toBe("Done.");
+  }
 
   const streaming = parseContentBlocks("```bash\nllama-server");
   expect(streaming.length).toBe(1);
   expect(streaming[0].type).toBe("code");
+
+  const tableMd = [
+    "## 天气",
+    "| 城市 | 温度 |",
+    "| :--- | :--- |",
+    "| 北京 | **25°C** |",
+    "| 上海 | `22°C` |",
+    "- 第一项",
+    "- 第二项",
+  ].join("\n");
+  const rich = parseContentBlocks(tableMd);
+  expect(rich.map((b) => b.type)).toEqual(["heading", "table", "list"]);
+  if (rich[1].type === "table") {
+    expect(rich[1].headers).toEqual(["城市", "温度"]);
+    expect(rich[1].rows.length).toBe(2);
+  }
 });
 
 test("renders ultra-minimal Stoa workbench and 2-column macOS Settings modal", async () => {

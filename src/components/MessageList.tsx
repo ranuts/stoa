@@ -1,6 +1,6 @@
 import { Clipboard, Image, Scroll, Text, View } from "nsh";
 import type { UiStrings } from "../i18n";
-import { parseContentBlocks } from "../markdown";
+import { parseContentBlocks, parseInlineRuns, type InlineRun } from "../markdown";
 import { getMonoFontFamily } from "../theme";
 import type { ChatMessage, TurnMetrics } from "../types";
 
@@ -36,6 +36,27 @@ export function MessageList(props: MessageListProps) {
     const fam = getMonoFontFamily();
     return fam ? { fontFamily: fam } : {};
   };
+
+  const renderInline = (runs: InlineRun[], baseClass = "text-[14px] leading-[23px] text-foreground") => (
+    <Text class={baseClass}>
+      <Each of={runs}>
+        {(run) => {
+          const r = run();
+          if (r.type === "bold") {
+            return <Text class="font-semibold text-foreground">{r.text}</Text>;
+          }
+          if (r.type === "code") {
+            return (
+              <Text class="text-[12.5px] text-accent" style={monoFont()}>
+                {r.text}
+              </Text>
+            );
+          }
+          return <Text>{r.text}</Text>;
+        }}
+      </Each>
+    </Text>
+  );
 
   return (
     <Scroll class="flex-1 px-6 py-6">
@@ -117,7 +138,7 @@ export function MessageList(props: MessageListProps) {
                       </View>
                     </If>
 
-                    {/* Editorial Prose + Maple Mono Code Cards */}
+                    {/* Editorial Prose + GFM Tables + Headings + Lists + Maple Mono Code Cards */}
                     <View class="flex-col gap-3">
                       <Each of={blocks()}>
                         {(block) => {
@@ -156,11 +177,83 @@ export function MessageList(props: MessageListProps) {
                               </View>
                             );
                           }
-                          return (
-                            <Text class="text-[14px] leading-[23px] text-foreground">
-                              {b.content}
-                            </Text>
-                          );
+                          if (b.type === "table") {
+                            return (
+                              <View class="rounded-xl bg-card border border-border overflow-hidden">
+                                {/* Header Row */}
+                                <View class="flex-row bg-secondary border-b border-border">
+                                  <Each of={b.headers}>
+                                    {(hdr) => (
+                                      <View class="flex-1 px-3 py-2">
+                                        <Text class="text-[12px] font-semibold text-foreground">
+                                          {hdr()}
+                                        </Text>
+                                      </View>
+                                    )}
+                                  </Each>
+                                </View>
+                                {/* Data Rows */}
+                                <Each of={b.rows}>
+                                  {(row, rowIdx) => (
+                                    <View
+                                      class={`flex-row ${
+                                        rowIdx() < b.rows.length - 1 ? "border-b border-border" : ""
+                                      }`}
+                                    >
+                                      <Each of={row()}>
+                                        {(cell) => (
+                                          <View class="flex-1 px-3 py-2">
+                                            {renderInline(
+                                              parseInlineRuns(cell()),
+                                              "text-[12.5px] leading-[18px] text-foreground",
+                                            )}
+                                          </View>
+                                        )}
+                                      </Each>
+                                    </View>
+                                  )}
+                                </Each>
+                              </View>
+                            );
+                          }
+                          if (b.type === "heading") {
+                            const hClass =
+                              b.level === 1
+                                ? "text-[18px] font-semibold text-foreground pt-1"
+                                : b.level === 2
+                                  ? "text-[16px] font-semibold text-foreground pt-1"
+                                  : "text-[14.5px] font-semibold text-foreground";
+                            return renderInline(b.runs, hClass);
+                          }
+                          if (b.type === "quote") {
+                            return (
+                              <View class="border-l-2 border-border pl-3 py-0.5">
+                                {renderInline(
+                                  b.runs,
+                                  "text-[13.5px] leading-[22px] text-muted-foreground",
+                                )}
+                              </View>
+                            );
+                          }
+                          if (b.type === "list") {
+                            return (
+                              <View class="flex-col gap-1.5 pl-1">
+                                <Each of={b.items}>
+                                  {(item, idx) => (
+                                    <View class="flex-row items-start gap-2">
+                                      <Text class="text-[13px] leading-[23px] text-muted-foreground">
+                                        {b.ordered ? `${idx() + 1}.` : "•"}
+                                      </Text>
+                                      <View class="flex-1">
+                                        {renderInline(item())}
+                                      </View>
+                                    </View>
+                                  )}
+                                </Each>
+                              </View>
+                            );
+                          }
+                          return renderInline(b.runs ?? parseInlineRuns(b.content));
                         }}
                       </Each>
                     </View>
