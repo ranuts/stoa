@@ -12,7 +12,7 @@ export interface WelcomeStageProps {
 
 export function WelcomeStage(props: WelcomeStageProps) {
   return (
-    <View class="flex-1 items-center justify-center px-6 pb-20">
+    <View class="flex-1 items-center justify-start pt-[14%] px-6 pb-8">
       <View class="w-full max-w-[680px] items-center">
         <Image src={appIcon} class="w-[36px] h-[36px] rounded-[9px] mb-4" />
         <Text class="text-[26px] font-medium text-foreground mb-7 tracking-tight">

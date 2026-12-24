@@ -13,6 +13,10 @@ import { Icon } from "./Icon";
  */
 export function ComposerPopovers(props: ComposerProps) {
   const L = (k: I18nKey, p?: Record<string, string | number>) => tr(props.locale(), k, p);
+  const anchorClass = () =>
+    props.popoverPlacement === "down" ? "top-full mt-2" : "bottom-full mb-2";
+  const scrollMaxClass = () =>
+    props.popoverPlacement === "down" ? "max-h-[240px]" : "max-h-[300px]";
 
   const configuredCloudModels = () => {
     const keys = props.cloudProviderKeys();
@@ -49,7 +53,9 @@ export function ComposerPopovers(props: ComposerProps) {
     <>
       {/* Inline `@file` Reference Picker */}
       <If when={props.atMentionMatches().length > 0}>
-        <View class="absolute bottom-full left-0 right-0 mb-2 rounded-[14px] bg-card border border-border shadow-xl p-1 flex-col">
+        <View
+          class={`absolute ${anchorClass()} left-0 right-0 rounded-[14px] bg-card border border-border shadow-xl p-1 flex-col`}
+        >
           <Each of={props.atMentionMatches()}>
             {(item) => (
               <View
@@ -72,7 +78,9 @@ export function ComposerPopovers(props: ComposerProps) {
 
       {/* Inline `/` Slash Command Menu */}
       <If when={props.slashMatches().length > 0}>
-        <View class="absolute bottom-full left-0 right-0 mb-2 rounded-[14px] bg-card border border-border shadow-xl p-1 flex-col">
+        <View
+          class={`absolute ${anchorClass()} left-0 right-0 rounded-[14px] bg-card border border-border shadow-xl p-1 flex-col`}
+        >
           <Each of={props.slashMatches()}>
             {(cmd) => (
               <View
@@ -103,8 +111,10 @@ export function ComposerPopovers(props: ComposerProps) {
 
       {/* Inline Quick Model Switcher with clear Running / Ready / Download / Cloud badges */}
       <If when={props.modelMenuOpen()}>
-        <View class="absolute bottom-full left-10 mb-2 w-[312px] rounded-[16px] bg-card border border-border shadow-xl p-1.5 overflow-hidden">
-          <Scroll class="max-h-[340px]">
+        <View
+          class={`absolute ${anchorClass()} left-10 w-[312px] rounded-[16px] bg-card border border-border shadow-xl p-1.5 overflow-hidden`}
+        >
+          <Scroll class={scrollMaxClass()}>
             <View class="flex-col gap-0.5">
               <Text class="px-2.5 py-1 text-[11px] font-medium text-muted-foreground">
                 {L("composer.localModelsHeader")}
@@ -277,7 +287,9 @@ export function ComposerPopovers(props: ComposerProps) {
 
       {/* Permission Mode Selector Popover */}
       <If when={props.permMenuOpen()}>
-        <View class="absolute bottom-full left-36 mb-2 w-[272px] rounded-[16px] bg-card border border-border shadow-xl p-1.5 flex-col gap-0.5">
+        <View
+          class={`absolute ${anchorClass()} left-36 w-[272px] rounded-[16px] bg-card border border-border shadow-xl p-1.5 flex-col gap-0.5`}
+        >
           <Text class="px-2.5 py-1 text-[11px] font-medium text-muted-foreground">
             {L("composer.permMenuTitle")}
           </Text>
@@ -314,7 +326,11 @@ export function ComposerPopovers(props: ComposerProps) {
 
       {/* Compact `+` Attachments & Modes Popover */}
       <If when={props.plusMenuOpen()}>
-        <View class="absolute bottom-full left-0 mb-2 w-[240px] rounded-[16px] bg-card border border-border shadow-xl p-1.5 flex-col gap-0.5">
+        <View
+          class={`absolute ${anchorClass()} left-0 w-[240px] rounded-[16px] bg-card border border-border shadow-xl p-1.5 overflow-hidden`}
+        >
+          <Scroll class={scrollMaxClass()}>
+            <View class="flex-col gap-0.5">
           <If when={props.desktop}>
             <View
               role="button"
@@ -424,6 +440,8 @@ export function ComposerPopovers(props: ComposerProps) {
             <Text class="text-[12.5px] text-muted-foreground">{L("composer.maxTokens")}</Text>
             <Text class="text-[11.5px] font-medium text-foreground">{props.maxTokens()}</Text>
           </View>
+            </View>
+          </Scroll>
         </View>
       </If>
     </>

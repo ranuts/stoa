@@ -1,3 +1,4 @@
+import { keymap } from "nsh";
 import type { SettingsTab } from "../components/EngineDrawer";
 import { openOrCreateEmptyThread, type AppStore } from "../store/useAppStore";
 
@@ -8,6 +9,119 @@ export interface GlobalShortcutContext {
   focusComposer: () => void;
   showNotice: (msg: string) => void;
   abortGeneration: () => void;
+}
+
+export function dismissTopOverlayOrAbort(ctx: GlobalShortcutContext): void {
+  const { store } = ctx;
+  if (store.pendingApproval()) {
+    store.pendingApproval()?.resolve({ decision: "deny" });
+  } else if (store.pendingAskUser()) {
+    store.pendingAskUser()?.resolve("User dismissed the prompt.");
+  } else if (store.pendingWebSetup()) {
+    store.pendingWebSetup()?.resolve("local-only");
+  } else if (store.searchOpen()) {
+    store.searchOpen.set(false);
+    ctx.focusComposer();
+  } else if (store.plusMenuOpen()) {
+    store.plusMenuOpen.set(false);
+  } else if (store.modelMenuOpen()) {
+    store.modelMenuOpen.set(false);
+  } else if (store.permMenuOpen()) {
+    store.permMenuOpen.set(false);
+  } else if (store.drawerOpen()) {
+    store.drawerOpen.set(false);
+  } else if (store.isGenerating()) {
+    ctx.abortGeneration();
+  }
+}
+
+/**
+ * Registers native NSH `keymap` shortcuts (`when: "always"`) so every app
+ * shortcut (`⌘,`, `⌘K`, `⌘N`, `⌘L`, `⌘/`, `Esc`, etc.) works reliably even
+ * while a native `<Input>` holds keyboard focus.
+ */
+export function registerGlobalKeymap(ctx: GlobalShortcutContext): () => void {
+  const { store } = ctx;
+  const unbinds: Array<() => void> = [];
+  const safeBind = (
+    keystroke: string,
+    handler: () => void,
+    opts: { when?: "always" | "notEditing"; overFocused?: boolean } = { when: "always" },
+  ) => {
+    try {
+      unbinds.push(keymap.bind(keystroke, handler, opts));
+    } catch {
+      // Ignore platform-reserved keystrokes on specific OSes
+    }
+  };
+
+  safeBind("mod+,", () => ctx.openDrawer("general"), { when: "always", overFocused: true });
+  safeBind(
+    "mod+k",
+    () => {
+      const next = !store.searchOpen();
+      store.searchOpen.set(next);
+      if (!next) ctx.focusComposer();
+    },
+    { when: "always", overFocused: true },
+  );
+  safeBind(
+    "mod+n",
+    () => {
+      openOrCreateEmptyThread(store);
+      ctx.focusComposer();
+    },
+    { when: "always", overFocused: true },
+  );
+  safeBind(
+    "mod+l",
+    () => {
+      store.mainView.set("chat");
+      ctx.focusComposer();
+    },
+    { when: "always", overFocused: true },
+  );
+  safeBind(
+    "mod+/",
+    () => {
+      store.mainView.set("chat");
+      ctx.focusComposer();
+    },
+    { when: "always", overFocused: true },
+  );
+  safeBind("mod+\\", () => store.sidebarOpen.update((v) => !v), {
+    when: "always",
+    overFocused: true,
+  });
+  safeBind("mod+shift+m", () => ctx.openDrawer("models"), { when: "always", overFocused: true });
+  safeBind("mod+o", () => ctx.chooseWorkspaceDir(), { when: "always", overFocused: true });
+  safeBind(
+    "mod+t",
+    () => {
+      store.enableThinking.update((v) => !v);
+      ctx.showNotice(store.enableThinking() ? "Thinking: ON" : "Thinking: OFF");
+    },
+    { when: "always", overFocused: true },
+  );
+  safeBind(
+    "mod+shift+w",
+    () => {
+      store.webSearchEnabled.update((v) => !v);
+      ctx.showNotice(store.webSearchEnabled() ? "Web Search: ON" : "Web Search: OFF");
+    },
+    { when: "always", overFocused: true },
+  );
+  safeBind("escape", () => dismissTopOverlayOrAbort(ctx), { when: "always", overFocused: true });
+
+  return () => {
+    for (const off of unbinds) {
+      try {
+        off();
+      } catch {
+        // ignore
+      }
+    }
+  };
 }
 
 export function handleGlobalKeyDown(
@@ -36,7 +150,7 @@ export function handleGlobalKeyDown(
     store.sidebarOpen.update((v) => !v);
     return;
   }
-  if (mod && key === ",") {
+  if (mod && (key === "," || key === "comma")) {
     ctx.openDrawer("general");
     return;
   }
@@ -59,24 +173,6 @@ export function handleGlobalKeyDown(
     return;
   }
   if (e.key === "Escape") {
-    if (store.pendingApproval()) {
-      store.pendingApproval()?.resolve({ decision: "deny" });
-    } else if (store.pendingAskUser()) {
-      store.pendingAskUser()?.resolve("User dismissed the prompt.");
-    } else if (store.pendingWebSetup()) {
-      store.pendingWebSetup()?.resolve("local-only");
-    } else if (store.searchOpen()) {
-      store.searchOpen.set(false);
-    } else if (store.plusMenuOpen()) {
-      store.plusMenuOpen.set(false);
-    } else if (store.modelMenuOpen()) {
-      store.modelMenuOpen.set(false);
-    } else if (store.permMenuOpen()) {
-      store.permMenuOpen.set(false);
-    } else if (store.drawerOpen()) {
-      store.drawerOpen.set(false);
-    } else if (store.isGenerating()) {
-      ctx.abortGeneration();
-    }
+    dismissTopOverlayOrAbort(ctx);
   }
 }

@@ -75,7 +75,7 @@ export function CommandPalette(props: CommandPaletteProps) {
       id: "models",
       icon: "cpu",
       label: L("palette.actionModels"),
-      shortcut: "⌘M",
+      shortcut: "⌘⇧M",
       run: () => {
         props.onClose();
         props.onOpenModels();
@@ -125,12 +125,7 @@ export function CommandPalette(props: CommandPaletteProps) {
       class="absolute inset-0 items-center justify-center p-6"
       onKeyDown={(e) => {
         if (e.key === "Escape") {
-          if (query().trim()) {
-            query.set("");
-            selectedIdx.set(0);
-          } else {
-            props.onClose();
-          }
+          props.onClose();
           return;
         }
         const total = totalCount();

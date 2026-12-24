@@ -110,7 +110,7 @@ export function syncSystemBars(s: SystemBarState): void {
         },
         {
           label: zh ? "本地模型面板" : "Local Models Drawer",
-          shortcut: "mod+m",
+          shortcut: "mod+shift+m",
           onSelect: s.onOpenModels,
         },
         {

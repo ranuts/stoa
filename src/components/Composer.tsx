@@ -76,6 +76,7 @@ export interface ComposerProps {
   isGenerating: () => boolean;
   canSend: () => boolean;
   showDisclaimer?: () => boolean;
+  popoverPlacement?: "up" | "down";
   focusNonce?: () => number;
   onSend: () => void;
   onStop: () => void;

@@ -19,7 +19,7 @@ import { WebSetupModal, type WebSetupDecision } from "./src/components/WebSetupM
 import { WelcomeStage } from "./src/components/WelcomeStage";
 import { WorkspacePanel } from "./src/components/WorkspacePanel";
 import { createEngineActions } from "./src/controllers/engine-actions";
-import { handleGlobalKeyDown } from "./src/controllers/shortcuts";
+import { handleGlobalKeyDown, registerGlobalKeymap } from "./src/controllers/shortcuts";
 import { dispatchSlashCommand } from "./src/controllers/slash-actions";
 import { registerDesktopBridge } from "./src/desktop-bridge";
 import { cancelActiveDownload, getEngineRssMb, type SpecMode } from "./src/engine";
@@ -578,6 +578,19 @@ function App() {
     }
   });
 
+  // Native NSH keymap bindings (work reliably even when a native <Input> has focus)
+  effect(() => {
+    const dispose = registerGlobalKeymap({
+      store,
+      openDrawer,
+      chooseWorkspaceDir: () => void actions.handleChooseWorkspaceDir(),
+      focusComposer,
+      showNotice,
+      abortGeneration: () => activeAbort?.abort(),
+    });
+    cleanup(dispose);
+  });
+
   // OS Event Bridge (reopen, global shortcut, stoa://, Finder files, clean shutdown)
   effect(() => {
     if (!desktop) return;
@@ -690,11 +703,12 @@ function App() {
     showNotice(`${label} · ${model}`);
   }
 
-  const renderComposer = () => (
+  const renderComposer = (popoverPlacement: "up" | "down" = "up") => (
     <Composer
       t={store.t}
       locale={store.locale}
       desktop={desktop}
+      popoverPlacement={popoverPlacement}
       draft={store.draft}
       onDraftChange={(v) => store.draft.set(v)}
       queuedPrompts={store.queuedPrompts}
@@ -969,7 +983,7 @@ function App() {
                     }}
                     onCopied={showNotice}
                   />
-                  <View class="px-6 pb-5 pt-2">{renderComposer()}</View>
+                  <View class="px-6 pb-5 pt-2">{renderComposer("up")}</View>
                 </View>
               }
             >
@@ -984,7 +998,7 @@ function App() {
                   }
                 }}
               >
-                {renderComposer()}
+                {renderComposer("down")}
               </WelcomeStage>
             </If>
           }
