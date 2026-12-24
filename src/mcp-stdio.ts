@@ -331,20 +331,48 @@ export async function searchInConnectedChrome(query: string, limit = 5): Promise
     return items;
   }`;
 
-  const tryEngine = async (searchUrl: string): Promise<WebSearchResult[]> => {
+  const extractPageId = (text: string, urlHint?: string): number | null => {
+    const lines = text.split(/\r?\n/);
+    if (urlHint) {
+      for (const line of lines) {
+        if (line.includes(urlHint)) {
+          const m = line.match(/^\s*(\d+)\s*:/);
+          if (m) return Number(m[1]);
+        }
+      }
+    }
+    const selectedLine = lines.find((l) => /\[selected\]/i.test(l));
+    if (selectedLine) {
+      const m = selectedLine.match(/^\s*(\d+)\s*:/);
+      if (m) return Number(m[1]);
+    }
+    const named = text.match(/(?:pageId|page_id|id)["':\s=]+(\d+)/i);
+    if (named) return Number(named[1]);
+    // Fallback: last "<n>: http..." line in list_pages / new_page output
+    for (let i = lines.length - 1; i >= 0; i--) {
+      const m = lines[i].match(/^\s*(\d+)\s*:\s*https?:\/\//i);
+      if (m) return Number(m[1]);
+    }
+    return null;
+  };
+
+  const tryEngine = async (searchUrl: string, hostHint: string): Promise<WebSearchResult[]> => {
     let openedPageId: number | null = null;
     try {
       const newPageOut = await callChromeMcpTool(
         "chrome__new_page",
-        JSON.stringify({ url: searchUrl, timeout: 12000 }),
+        JSON.stringify({ url: searchUrl, background: true, timeout: 12000 }),
       );
-      const idMatch =
-        newPageOut.match(/(?:pageId|id)[:\s=]+(\d+)/i) ?? newPageOut.match(/^(\d+):/m);
-      if (idMatch) openedPageId = Number(idMatch[1]);
+      openedPageId = extractPageId(newPageOut, hostHint);
+      if (openedPageId === null) {
+        const listOut = await callChromeMcpTool("chrome__list_pages", "{}");
+        openedPageId = extractPageId(listOut, hostHint);
+      }
+      if (openedPageId === null) return [];
 
       const evalOut = await callChromeMcpTool(
         "chrome__evaluate_script",
-        JSON.stringify({ function: extractScript }),
+        JSON.stringify({ pageId: openedPageId, function: extractScript }),
       );
       return parseChromeSearchEvalOutput(evalOut);
     } catch {
@@ -360,8 +388,12 @@ export async function searchInConnectedChrome(query: string, limit = 5): Promise
 
   const googleHits = await tryEngine(
     `https://www.google.com/search?q=${encodeURIComponent(q)}&hl=zh-CN`,
+    "google.com/search",
   );
   if (googleHits.length > 0) return googleHits;
 
-  return tryEngine(`https://www.bing.com/search?q=${encodeURIComponent(q)}`);
+  return tryEngine(
+    `https://www.bing.com/search?q=${encodeURIComponent(q)}`,
+    "bing.com/search",
+  );
 }
