@@ -541,7 +541,7 @@ export async function executeAssistantTurn(ctx: AgentTurnContext): Promise<strin
         m.id === assistantMsg.id
           ? {
               ...m,
-              content: streamedContent || `Error: ${msg}`,
+              content: stripLeakedToolCalls(streamedContent) || `Error: ${msg}`,
               reasoning: streamedReasoning || undefined,
             }
           : m,

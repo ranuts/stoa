@@ -1,5 +1,6 @@
-import { Clipboard, Image, List, Text, View, openUrl, signal, type ListRef } from "nsh";
+import { Clipboard, effect, Image, List, Text, View, openUrl, signal, type ListRef } from "nsh";
 import { Input } from "nsh/base";
+import { stripLeakedToolCalls } from "../agent-runner";
 import { tr, type Locale, type UiStrings } from "../i18n";
 import { parseContentBlocks, type ContentBlock } from "../markdown";
 import { parseStreamingBlocksCached } from "../stream-smooth";
@@ -69,6 +70,18 @@ export function MessageList(props: MessageListProps) {
   const editingMsgId = signal<string | null>(null);
   const editingDraft = signal("");
   const copiedMsgId = signal<string | null>(null);
+  let prevMsgCount = 0;
+
+  // Auto-scroll to reveal newly sent user message + generous reply canvas
+  effect(() => {
+    const count = props.messages().length;
+    if (count > prevMsgCount) {
+      setTimeout(() => {
+        listRef?.scrollToEnd({ animated: true });
+      }, 25);
+    }
+    prevMsgCount = count;
+  });
 
   const triggerMsgCopy = (id: string, text: string) => {
     void Clipboard.writeText(text).then(() => {
@@ -114,21 +127,31 @@ export function MessageList(props: MessageListProps) {
             const ov = props.streamingOverlay?.();
             return ov && ov.msgId === msg().id ? ov : null;
           };
-          const liveContent = () => liveOverlay()?.content ?? msg().content;
+          const liveContent = () => {
+            const raw = liveOverlay()?.content ?? msg().content;
+            return isUser() ? raw : stripLeakedToolCalls(raw);
+          };
           const liveReasoning = () => liveOverlay()?.reasoning ?? msg().reasoning ?? "";
+          const isLastMessage = () => msgIdx() === props.messages().length - 1;
           const isStreamingThis = () =>
-            !isUser() &&
-            props.isGenerating() &&
-            msgIdx() === props.messages().length - 1;
+            !isUser() && props.isGenerating() && isLastMessage();
           const blocks = () =>
             isStreamingThis()
               ? parseStreamingBlocksCached(liveContent())
               : parseCompletedBlocksCached(msg().id, liveContent());
           const showThink = () => Boolean(props.expandedThinking()[msg().id]);
           const isEditing = () => editingMsgId() === msg().id;
+          // Push newly sent turn cleanly into view with ample reading canvas below,
+          // matching ChatGPT / Claude / DeepSeek conversation spacing.
+          const needsViewportSpace = () =>
+            !isUser() && isLastMessage() && props.messages().length >= 3;
 
           return (
-            <View class="max-w-[680px] w-full self-center mb-7">
+            <View
+              class={`max-w-[680px] w-full self-center ${
+                needsViewportSpace() ? "mb-4 min-h-[340px]" : "mb-7"
+              }`}
+            >
               <View class={isUser() ? "self-end max-w-[80%] flex-col items-end" : "self-start w-full py-1"}>
                 <If
                   when={isUser() && isEditing()}

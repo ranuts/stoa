@@ -248,56 +248,120 @@ export async function callChromeMcpTool(prefixedName: string, rawArgs: string): 
 }
 
 /**
+ * Parses an array of `WebSearchResult` from `chrome-devtools-mcp`
+ * `evaluate_script` text output (handles both raw JSON arrays and
+ * double-encoded JSON string responses).
+ */
+export function parseChromeSearchEvalOutput(evalOut: string): WebSearchResult[] {
+  if (!evalOut) return [];
+  // 1. Direct JSON array inside markdown/code fence or plain text
+  const arrMatch = evalOut.match(/\[[\s\S]*\]/);
+  if (arrMatch) {
+    try {
+      const parsed = JSON.parse(arrMatch[0]);
+      if (Array.isArray(parsed)) {
+        return parsed.filter((r): r is WebSearchResult => Boolean(r?.title && r?.url));
+      }
+    } catch {
+      // Fall through to double-encoded string check
+    }
+  }
+  // 2. Double-encoded JSON string (e.g. "\"[{\\\"title\\\":...}]\"")
+  const strMatch = evalOut.match(/"\[[\s\S]*\]"/);
+  if (strMatch) {
+    try {
+      const inner = JSON.parse(strMatch[0]);
+      if (typeof inner === "string") {
+        const parsed = JSON.parse(inner);
+        if (Array.isArray(parsed)) {
+          return parsed.filter((r): r is WebSearchResult => Boolean(r?.title && r?.url));
+        }
+      }
+    } catch {
+      // ignore
+    }
+  }
+  return [];
+}
+
+/**
  * Executes a real search inside the user's open Chrome browser via
- * `chrome-devtools-mcp`, extracting rendered Google/Bing search results and
- * closing the temporary tab cleanly afterwards.
+ * `chrome-devtools-mcp`, extracting rendered Google (or Bing fallback) search
+ * results and closing the temporary tab cleanly afterwards.
  */
 export async function searchInConnectedChrome(query: string, limit = 5): Promise<WebSearchResult[]> {
   if (!isChromeMcpConnected()) return [];
   const q = query.trim();
   if (!q) return [];
 
-  let openedPageId: number | null = null;
-  try {
-    const searchUrl = `https://www.google.com/search?q=${encodeURIComponent(q)}&hl=zh-CN`;
-    const newPageOut = await callChromeMcpTool(
-      "chrome__new_page",
-      JSON.stringify({ url: searchUrl, timeout: 10000 }),
-    );
-    const idMatch = newPageOut.match(/(?:pageId|id)[:\s=]+(\d+)/i) ?? newPageOut.match(/^(\d+):/m);
-    if (idMatch) openedPageId = Number(idMatch[1]);
+  const extractScript = `() => {
+    const items = [];
+    const seen = new Set();
+    const pushItem = (title, url, snippet) => {
+      if (!title || !url || !url.startsWith('http') || seen.has(url)) return;
+      if (/google\\.com\\/(search|preferences|policies)|bing\\.com\\/(ck|aclick)/i.test(url)) return;
+      seen.add(url);
+      items.push({
+        title: title.replace(/\\s+/g, ' ').trim(),
+        url,
+        snippet: (snippet || '').replace(/\\s+/g, ' ').trim().slice(0, 240),
+      });
+    };
 
-    const extractScript = `() => {
-      const items = [];
-      const nodes = document.querySelectorAll('div.g, div[data-hveid] h3');
-      const seen = new Set();
-      for (const h3 of document.querySelectorAll('h3')) {
-        const a = h3.closest('a');
-        if (!a || !a.href || !a.href.startsWith('http') || seen.has(a.href)) continue;
-        seen.add(a.href);
-        const container = h3.closest('div.g') || a.parentElement?.parentElement || h3.parentElement;
-        const snippet = (container?.innerText || '').replace(h3.innerText, '').replace(/\\s+/g, ' ').trim().slice(0, 220);
-        items.push({ title: h3.innerText.trim(), url: a.href, snippet });
+    // Google organic results (h3 inside link or link inside h3)
+    for (const h3 of document.querySelectorAll('h3')) {
+      const a = h3.closest('a') || h3.querySelector('a');
+      if (!a || !a.href) continue;
+      const box = h3.closest('div.g, div[data-hveid], div.MjjYud') || a.parentElement?.parentElement;
+      const rawText = (box?.innerText || '').replace(h3.innerText, '');
+      pushItem(h3.innerText, a.href, rawText);
+      if (items.length >= ${limit}) break;
+    }
+
+    // Bing organic results (li.b_algo h2 a)
+    if (items.length === 0) {
+      for (const li of document.querySelectorAll('li.b_algo')) {
+        const a = li.querySelector('h2 a');
+        if (!a || !a.href) continue;
+        const p = li.querySelector('.b_caption p, p');
+        pushItem(a.innerText, a.href, p?.innerText || li.innerText.replace(a.innerText, ''));
         if (items.length >= ${limit}) break;
       }
-      return JSON.stringify(items);
-    }`;
-
-    const evalOut = await callChromeMcpTool(
-      "chrome__evaluate_script",
-      JSON.stringify({ function: extractScript }),
-    );
-    const jsonMatch = evalOut.match(/\[[\s\S]*\]/);
-    if (!jsonMatch) return [];
-    const parsed = JSON.parse(jsonMatch[0]) as WebSearchResult[];
-    return Array.isArray(parsed) ? parsed.filter((r) => r.title && r.url) : [];
-  } catch {
-    return [];
-  } finally {
-    if (openedPageId !== null) {
-      void callChromeMcpTool("chrome__close_page", JSON.stringify({ pageId: openedPageId })).catch(
-        () => undefined,
-      );
     }
-  }
+    return items;
+  }`;
+
+  const tryEngine = async (searchUrl: string): Promise<WebSearchResult[]> => {
+    let openedPageId: number | null = null;
+    try {
+      const newPageOut = await callChromeMcpTool(
+        "chrome__new_page",
+        JSON.stringify({ url: searchUrl, timeout: 12000 }),
+      );
+      const idMatch =
+        newPageOut.match(/(?:pageId|id)[:\s=]+(\d+)/i) ?? newPageOut.match(/^(\d+):/m);
+      if (idMatch) openedPageId = Number(idMatch[1]);
+
+      const evalOut = await callChromeMcpTool(
+        "chrome__evaluate_script",
+        JSON.stringify({ function: extractScript }),
+      );
+      return parseChromeSearchEvalOutput(evalOut);
+    } catch {
+      return [];
+    } finally {
+      if (openedPageId !== null) {
+        void callChromeMcpTool("chrome__close_page", JSON.stringify({ pageId: openedPageId })).catch(
+          () => undefined,
+        );
+      }
+    }
+  };
+
+  const googleHits = await tryEngine(
+    `https://www.google.com/search?q=${encodeURIComponent(q)}&hl=zh-CN`,
+  );
+  if (googleHits.length > 0) return googleHits;
+
+  return tryEngine(`https://www.bing.com/search?q=${encodeURIComponent(q)}`);
 }
