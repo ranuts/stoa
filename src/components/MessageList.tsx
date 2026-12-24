@@ -70,6 +70,16 @@ export function MessageList(props: MessageListProps) {
   const editingDraft = signal("");
   const expandedTools = signal<Record<string, boolean>>({});
   const undoneTools = signal<Record<string, boolean>>({});
+  const copiedMsgId = signal<string | null>(null);
+
+  const triggerMsgCopy = (id: string, text: string) => {
+    void Clipboard.writeText(text).then(() => {
+      copiedMsgId.set(id);
+      setTimeout(() => {
+        if (copiedMsgId() === id) copiedMsgId.set(null);
+      }, 1600);
+    });
+  };
 
   const currentLocale = (): Locale => props.locale?.() ?? "en";
 
@@ -426,15 +436,28 @@ export function MessageList(props: MessageListProps) {
                     <View class="flex-row items-center gap-1.5">
                       <View
                         role="button"
-                        class="px-1.5 py-0.5 rounded-[6px] flex-row items-center gap-1 opacity-70 hover:opacity-100 hover:bg-muted/70 active:scale-[0.96] transition-all duration-150"
-                        onPress={() => {
-                          void Clipboard.writeText(msg().content).then(() =>
-                            props.onCopied(props.t().copied),
-                          );
-                        }}
+                        class={`px-1.5 py-0.5 rounded-[6px] flex-row items-center gap-1 active:scale-[0.94] transition-all duration-150 ${
+                          copiedMsgId() === msg().id
+                            ? "opacity-100 bg-primary/10"
+                            : "opacity-70 hover:opacity-100 hover:bg-muted/70"
+                        }`}
+                        onPress={() => triggerMsgCopy(msg().id, msg().content)}
                       >
-                        <Icon name="copy" size={12} tone="muted" />
-                        <Text class="text-[11px] text-muted-foreground">{props.t().copy}</Text>
+                        <If
+                          when={copiedMsgId() === msg().id}
+                          else={<Icon name="copy" size={12} tone="muted" />}
+                        >
+                          <Text class="text-[11px] font-semibold text-accent">✓</Text>
+                        </If>
+                        <Text
+                          class={`text-[11px] transition-colors ${
+                            copiedMsgId() === msg().id
+                              ? "text-accent font-medium"
+                              : "text-muted-foreground"
+                          }`}
+                        >
+                          {copiedMsgId() === msg().id ? props.t().copied : props.t().copy}
+                        </Text>
                       </View>
                       <If
                         when={isUser()}

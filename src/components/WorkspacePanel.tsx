@@ -43,6 +43,7 @@ export function WorkspacePanel(props: WorkspacePanelProps) {
   const entries = signal<DirEntry[]>([]);
   const previewName = signal<string>("");
   const previewText = signal<string>("");
+  const copiedArtifact = signal<boolean>(false);
 
   const loadDir = async (dir: string) => {
     if (!dir) {
@@ -327,17 +328,29 @@ export function WorkspacePanel(props: WorkspacePanelProps) {
               <View class="flex-row items-center gap-1.5">
                 <View
                   role="button"
-                  class="px-2 py-1 rounded-[6px] bg-muted hover:bg-muted/80 active:scale-[0.95]"
+                  class={`px-2 py-1 rounded-[6px] flex-row items-center gap-1 active:scale-[0.94] transition-all duration-150 ${
+                    copiedArtifact() ? "bg-primary/10" : "bg-muted hover:bg-muted/80"
+                  }`}
                   onPress={() => {
                     const art = props.artifact();
                     if (art) {
-                      void Clipboard.writeText(art.content).then(() =>
-                        props.onNotice(L("workspace.copiedArtifact")),
-                      );
+                      void Clipboard.writeText(art.content).then(() => {
+                        copiedArtifact.set(true);
+                        setTimeout(() => copiedArtifact.set(false), 1600);
+                      });
                     }
                   }}
                 >
-                  <Text class="text-[11px] text-foreground">{L("common.copy")}</Text>
+                  <If when={copiedArtifact()}>
+                    <Text class="text-[11px] font-semibold text-accent">✓</Text>
+                  </If>
+                  <Text
+                    class={`text-[11px] transition-colors ${
+                      copiedArtifact() ? "text-accent font-medium" : "text-foreground"
+                    }`}
+                  >
+                    {copiedArtifact() ? L("common.copied") : L("common.copy")}
+                  </Text>
                 </View>
                 <View
                   role="button"

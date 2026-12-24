@@ -22,7 +22,17 @@ interface ConnectorRuntimeView {
 export function ConnectorsTab(props: SettingsModalProps) {
   const expandedForm = signal<"mcp" | null>(null);
   const connectorSearch = signal("");
+  const copiedHelperId = signal<string | null>(null);
   const L = (k: I18nKey, p?: Record<string, string | number>) => tr(props.locale(), k, p);
+
+  const copyHelper = (id: string, text: string) => {
+    void Clipboard.writeText(text).then(() => {
+      copiedHelperId.set(id);
+      setTimeout(() => {
+        if (copiedHelperId() === id) copiedHelperId.set(null);
+      }, 1600);
+    });
+  };
   const zh = () => props.locale() === "zh";
 
   const runtimeFor = (entry: ConnectorCatalogEntry): ConnectorRuntimeView => {
@@ -35,11 +45,7 @@ export function ConnectorsTab(props: SettingsModalProps) {
           actionLabel: conn ? L("common.disconnect") : L("common.connect"),
           onAction: () => props.onToggleChromeMcp(),
           helperLabel: "chrome://inspect/#remote-debugging",
-          onHelper: () => {
-            void Clipboard.writeText("chrome://inspect/#remote-debugging").then(() =>
-              props.onNotice(L("connectors.copiedDebugUrl")),
-            );
-          },
+          onHelper: () => copyHelper("chrome", "chrome://inspect/#remote-debugging"),
         };
       }
       case "context7": {
@@ -65,11 +71,7 @@ export function ConnectorsTab(props: SettingsModalProps) {
           actionLabel: running ? L("common.stop") : L("common.start"),
           onAction: () => props.onToggleGateway(),
           helperLabel: running ? DEFAULT_GATEWAY_URL : "",
-          onHelper: () => {
-            void Clipboard.writeText(DEFAULT_GATEWAY_URL).then(() =>
-              props.onNotice(L("connectors.copiedGatewayUrl", { url: DEFAULT_GATEWAY_URL })),
-            );
-          },
+          onHelper: () => copyHelper("gateway", DEFAULT_GATEWAY_URL),
         };
       }
       case "mcp-custom": {
@@ -204,8 +206,16 @@ export function ConnectorsTab(props: SettingsModalProps) {
                           : entry().descEn}
                     </Text>
                     <If when={Boolean(rt().helperLabel)}>
-                      <View role="button" class="mt-1 self-start" onPress={() => rt().onHelper()}>
-                        <Text class="text-[10.5px] text-accent">{rt().helperLabel} ↗</Text>
+                      <View
+                        role="button"
+                        class="mt-1 self-start active:scale-[0.97] transition-all duration-150"
+                        onPress={() => rt().onHelper()}
+                      >
+                        <Text class="text-[10.5px] text-accent">
+                          {copiedHelperId() === entry().id
+                            ? `✓ ${L("common.copied")}`
+                            : `${rt().helperLabel} ↗`}
+                        </Text>
                       </View>
                     </If>
                   </View>

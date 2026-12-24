@@ -114,6 +114,16 @@ export interface MarkdownBlocksProps {
 export function MarkdownBlocks(props: MarkdownBlocksProps) {
   const isDark = () => colorScheme() === "dark";
   const foldedBlocks = signal<Record<number, boolean>>({});
+  const copiedBlockKey = signal<string | null>(null);
+
+  const triggerBlockCopy = (key: string, text: string) => {
+    void Clipboard.writeText(text).then(() => {
+      copiedBlockKey.set(key);
+      setTimeout(() => {
+        if (copiedBlockKey() === key) copiedBlockKey.set(null);
+      }, 1600);
+    });
+  };
 
   return (
     <View class="flex-col gap-3">
@@ -177,15 +187,30 @@ export function MarkdownBlocks(props: MarkdownBlocksProps) {
                     <View
                       role="button"
                       accessibilityLabel="Copy code"
-                      class="flex-row items-center gap-1 hover:opacity-80 active:scale-[0.95] transition-all duration-150"
-                      onPress={() => {
-                        void Clipboard.writeText(b.content).then(() =>
-                          props.onCopied(props.t().copied),
-                        );
-                      }}
+                      class={`px-1.5 py-0.5 rounded-[6px] flex-row items-center gap-1 active:scale-[0.94] transition-all duration-150 ${
+                        copiedBlockKey() === `code-${blockIdx()}`
+                          ? "bg-primary/10"
+                          : "hover:bg-muted/80"
+                      }`}
+                      onPress={() => triggerBlockCopy(`code-${blockIdx()}`, b.content)}
                     >
-                      <Icon name="copy" size={12} tone="muted" />
-                      <Text class="text-[11px] text-muted-foreground">{props.t().copy}</Text>
+                      <If
+                        when={copiedBlockKey() === `code-${blockIdx()}`}
+                        else={<Icon name="copy" size={12} tone="muted" />}
+                      >
+                        <Text class="text-[11px] font-semibold text-accent">✓</Text>
+                      </If>
+                      <Text
+                        class={`text-[11px] transition-colors ${
+                          copiedBlockKey() === `code-${blockIdx()}`
+                            ? "text-accent font-medium"
+                            : "text-muted-foreground"
+                        }`}
+                      >
+                        {copiedBlockKey() === `code-${blockIdx()}`
+                          ? props.t().copied
+                          : props.t().copy}
+                      </Text>
                     </View>
                   </View>
                 </View>
@@ -216,15 +241,32 @@ export function MarkdownBlocks(props: MarkdownBlocksProps) {
                   <View
                     role="button"
                     accessibilityLabel="Copy table"
-                    class="flex-row items-center gap-1 hover:opacity-80 active:scale-[0.95]"
-                    onPress={() => {
-                      void Clipboard.writeText(tableToMarkdown(b.headers, b.rows)).then(() =>
-                        props.onCopied(props.t().copied),
-                      );
-                    }}
+                    class={`px-1.5 py-0.5 rounded-[6px] flex-row items-center gap-1 active:scale-[0.94] transition-all duration-150 ${
+                      copiedBlockKey() === `tbl-${blockIdx()}`
+                        ? "bg-primary/10"
+                        : "hover:bg-muted/80"
+                    }`}
+                    onPress={() =>
+                      triggerBlockCopy(`tbl-${blockIdx()}`, tableToMarkdown(b.headers, b.rows))
+                    }
                   >
-                    <Icon name="copy" size={11} tone="muted" />
-                    <Text class="text-[11px] text-muted-foreground">{props.t().copy}</Text>
+                    <If
+                      when={copiedBlockKey() === `tbl-${blockIdx()}`}
+                      else={<Icon name="copy" size={11} tone="muted" />}
+                    >
+                      <Text class="text-[11px] font-semibold text-accent">✓</Text>
+                    </If>
+                    <Text
+                      class={`text-[11px] transition-colors ${
+                        copiedBlockKey() === `tbl-${blockIdx()}`
+                          ? "text-accent font-medium"
+                          : "text-muted-foreground"
+                      }`}
+                    >
+                      {copiedBlockKey() === `tbl-${blockIdx()}`
+                        ? props.t().copied
+                        : props.t().copy}
+                    </Text>
                   </View>
                 </View>
                 <View class="flex-row bg-secondary border-b border-border">
