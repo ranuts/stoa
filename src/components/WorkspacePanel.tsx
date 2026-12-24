@@ -54,21 +54,22 @@ export function WorkspacePanel(props: WorkspacePanelProps) {
       const visible = names
         .filter((n) => !n.startsWith(".") && n !== "node_modules" && n !== "dist" && n !== "target")
         .slice(0, 60);
-      const list: DirEntry[] = [];
-      for (const name of visible) {
-        const fullPath = `${dir.replace(/\/+$/, "")}/${name}`;
-        let isDir = false;
-        try {
-          const st = await fs.stat(fullPath);
-          isDir = Boolean(
-            (st as unknown as { isDirectory?: () => boolean; type?: string }).isDirectory?.() ||
-              (st as unknown as { type?: string }).type === "directory",
-          );
-        } catch {
-          // ignore
-        }
-        list.push({ name, fullPath, isDir });
-      }
+      const list = await Promise.all(
+        visible.map(async (name): Promise<DirEntry> => {
+          const fullPath = `${dir.replace(/\/+$/, "")}/${name}`;
+          let isDir = false;
+          try {
+            const st = await fs.stat(fullPath);
+            isDir = Boolean(
+              (st as unknown as { isDirectory?: () => boolean; type?: string }).isDirectory?.() ||
+                (st as unknown as { type?: string }).type === "directory",
+            );
+          } catch {
+            // ignore
+          }
+          return { name, fullPath, isDir };
+        }),
+      );
       list.sort((a, b) => Number(b.isDir) - Number(a.isDir) || a.name.localeCompare(b.name));
       entries.set(list);
     } catch {

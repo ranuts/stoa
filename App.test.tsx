@@ -1,5 +1,7 @@
 import { expect, open, test } from "nsh/test";
 import { DEFAULT_CUSTOM_SKILLS, matchSlashCommands, resolveExactSlashCommand } from "./src/commands";
+import { formatApprovalDetail } from "./src/components/ApprovalModal";
+import { CONNECTOR_CATALOG, filterConnectorCatalog } from "./src/connectors";
 import { buildEngineArgs, buildResumableDownloadArgs } from "./src/engine";
 import { buildHardwareProfile, evaluateModelFit, wiredLimitCommand } from "./src/fit";
 import { compactToolOutput, executeLocalTool, RepeatCallGuard, safeCalculate } from "./src/harness";
@@ -9,7 +11,11 @@ import { mcpToolsToOpenAI } from "./src/mcp";
 import { createCustomModelSpec, MODELS } from "./src/models";
 import { isMutatingTool, WEB_TOOLS } from "./src/harness";
 import { searchSessionsFullText } from "./src/storage";
-import { createStreamPacer, remendStreamingMarkdown } from "./src/stream-smooth";
+import {
+  createStreamPacer,
+  parseStreamingBlocksCached,
+  remendStreamingMarkdown,
+} from "./src/stream-smooth";
 import { tokenizeCode } from "./src/syntax";
 import {
   applyLocalRagIfLong,
@@ -25,6 +31,7 @@ import {
 } from "./src/session-utils";
 import { parseStoaUrl } from "./src/url-handler";
 import { cleanTextForSpeech } from "./src/voice";
+import { rewriteSearchQuery } from "./src/web";
 
 test("auto-router selects vision, hard logic, cloud, and fast daily tiers", () => {
   expect(recommendRoute("read this screenshot", true).suggestedModelId).toBe("gemma4-e4b");
@@ -353,4 +360,49 @@ test("supports syntax highlighting, custom GGUF specs, full-text search, and mut
   pacer.push("Hello world");
   pacer.flushAll();
   expect(streamed).toBe("Hello world");
+});
+
+test("guards workspace queries from web search, caches streaming blocks, formats approvals, and filters connectors", async () => {
+  // Workspace / local-code prompts must never trigger web search
+  const localPrompts = [
+    "当前项目下有哪些东西",
+    "分析当前目录下有哪些文件",
+    "请帮我读一下 @README.md",
+    "run git status",
+    "Explain TypeScript generics",
+  ];
+  for (const userText of localPrompts) {
+    const q = await rewriteSearchQuery({
+      baseUrl: "http://127.0.0.1:1",
+      recentTurns: [],
+      userText,
+      hasWorkspace: true,
+    });
+    expect(q).toBe(null);
+  }
+
+  // Completed-block prefix caching during streaming
+  const first = parseStreamingBlocksCached("Intro paragraph.\n\n```ts\nconst a = 1;\n```\n\nTail");
+  const second = parseStreamingBlocksCached("Intro paragraph.\n\n```ts\nconst a = 1;\n```\n\nTail extended");
+  expect(first.length).toBe(3);
+  expect(second.length).toBe(3);
+  expect(second[1].type).toBe("code");
+
+  // Human-in-the-loop approval preview formatter
+  expect(formatApprovalDetail("run_shell", JSON.stringify({ command: "npm test" }))).toBe("$ npm test");
+  const writePreview = formatApprovalDetail(
+    "write_text_file",
+    JSON.stringify({ path: "notes.md", content: "line1\nline2" }),
+  );
+  expect(writePreview).toContain("File: notes.md (2 lines");
+  expect(formatApprovalDetail("open_app_or_url", JSON.stringify({ target: "https://example.com" }))).toBe(
+    "open https://example.com",
+  );
+  expect(formatApprovalDetail("write_text_file", "{bad-json")).toBe("{bad-json");
+
+  // Declarative connector catalog filtering
+  expect(filterConnectorCatalog(CONNECTOR_CATALOG, "", true).length).toBe(CONNECTOR_CATALOG.length);
+  expect(filterConnectorCatalog(CONNECTOR_CATALOG, "", false).some((c) => c.id === "chrome")).toBe(false);
+  expect(filterConnectorCatalog(CONNECTOR_CATALOG, "context7", true).map((c) => c.id)).toEqual(["context7"]);
+  expect(filterConnectorCatalog(CONNECTOR_CATALOG, "网关", true).map((c) => c.id)).toEqual(["gateway"]);
 });

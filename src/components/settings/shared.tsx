@@ -1,0 +1,188 @@
+import { Text, View } from "nsh";
+import { Switch } from "nsh/base";
+import type { CustomSkill } from "../../commands";
+import type { DiscoveredGguf, DownloadProgress, LocalModelPaths, SpecMode } from "../../engine";
+import type { ContextMode, HardwareProfile } from "../../fit";
+import type { Locale, UiStrings } from "../../i18n";
+import type { McpServerConnection } from "../../mcp";
+import type { StdioMcpConnection } from "../../mcp-stdio";
+import type { ModelSpec } from "../../models";
+import type { ThemePreference } from "../../theme";
+import type { CloudConfig, EngineBackend, MemoryItem, RouteTarget } from "../../types";
+
+export type SettingsTab = "general" | "memory" | "models" | "integrations" | "advanced";
+
+export interface SettingsModalProps {
+  t: () => UiStrings;
+  locale: () => Locale;
+  desktop: boolean;
+  isMac: boolean;
+  shortcutLabel: string;
+  activeTab: () => SettingsTab;
+  onSelectTab: (tab: SettingsTab) => void;
+  themePref: () => ThemePreference;
+  onSetTheme: (pref: ThemePreference) => void;
+  onSetLocale: (loc: Locale) => void;
+  onExportMarkdown: () => void;
+  onOpenQuickAsk: () => void;
+  routeTarget: () => RouteTarget;
+  onSetRouteTarget: (target: RouteTarget) => void;
+  hardware: () => HardwareProfile;
+  cachedModels: () => Record<string, LocalModelPaths>;
+  externalGgufs: () => DiscoveredGguf[];
+  onScanExternalGgufs: () => void;
+  runningModelId: () => string | null;
+  busyModelId: () => string | null;
+  engineLog: () => string;
+  onStartModel: (model: ModelSpec) => void;
+  onStopEngine: () => void;
+  onDownloadModel: (model: ModelSpec) => void;
+  downloadProgress: () => DownloadProgress | null;
+  onCancelDownload: () => void;
+  customModels: () => ModelSpec[];
+  onImportLocalGguf: () => void;
+  engineRssMb: () => number | null;
+  activePresetId: () => string;
+  onSelectPreset: (presetId: string) => void;
+  customSystemPrompt: () => string;
+  onCustomSystemPromptChange: (v: string) => void;
+  workspaceDir: () => string;
+  onChooseWorkspaceDir: () => void;
+  onClearWorkspaceDir: () => void;
+  autoStartModel: () => boolean;
+  onToggleAutoStartModel: () => void;
+  backgroundMode: () => boolean;
+  onToggleBackgroundMode: () => void;
+  permissionMode: () => "ask" | "readonly" | "auto";
+  onCyclePermissionMode: () => void;
+  customSkills: () => CustomSkill[];
+  onAddCustomSkill: (skill: CustomSkill) => void;
+  onDeleteCustomSkill: (id: string) => void;
+  memories: () => MemoryItem[];
+  onAddMemory: (content: string) => void;
+  onToggleMemory: (id: string) => void;
+  onDeleteMemory: (id: string) => void;
+  engineBackend: () => EngineBackend;
+  onToggleBackend: () => void;
+  contextMode: () => ContextMode;
+  onCycleContextMode: () => void;
+  specMode: () => SpecMode;
+  onCycleSpecMode: () => void;
+  ecoMode: () => boolean;
+  onToggleEcoMode: () => void;
+  idleUnloadMins: () => number;
+  onCycleIdleUnload: () => void;
+  cpuMoeOffload: () => boolean;
+  onToggleCpuMoe: () => void;
+  autoRoute: () => boolean;
+  onToggleAutoRoute: () => void;
+  localRag: () => boolean;
+  onToggleLocalRag: () => void;
+  toolsEnabled: () => boolean;
+  onToggleTools: () => void;
+  strictJson: () => boolean;
+  onToggleStrictJson: () => void;
+  cachePrompt: () => boolean;
+  onToggleCachePrompt: () => void;
+  onSaveKvSlot: () => void;
+  onRestoreKvSlot: () => void;
+  mcpUrl: () => string;
+  onMcpUrlChange: (v: string) => void;
+  mcpConn: () => McpServerConnection | null;
+  onConnectMcp: () => void;
+  chromeMcpConn: () => StdioMcpConnection | null;
+  onToggleChromeMcp: () => void;
+  gatewayRunning: () => boolean;
+  onToggleGateway: () => void;
+  baseUrl: () => string;
+  onBaseUrlChange: (v: string) => void;
+  cloudConfig: () => CloudConfig;
+  onCloudConfigChange: (patch: Partial<CloudConfig>) => void;
+  onCheckUpdates: () => void;
+  onClose: () => void;
+  onNotice: (msg: string) => void;
+}
+
+export const CTX_LABELS: Record<ContextMode, string> = {
+  "16k": "16K",
+  "32k-q8": "32K Q8",
+  "32k-q8q4": "32K Q8/Q4",
+  "64k-q4": "64K Q4",
+};
+
+export const SPEC_LABELS: Record<SpecMode, string> = {
+  ngram: "N-gram",
+  draft: "Draft",
+  mtp: "MTP",
+};
+
+export function FormRow(p: {
+  label: string;
+  desc?: string;
+  value: string;
+  active?: boolean;
+  last?: boolean;
+  onPress: () => void;
+}) {
+  return (
+    <View
+      class={`px-4 py-3 flex-row items-center justify-between gap-3 ${
+        p.last ? "" : "border-b border-border"
+      }`}
+    >
+      <View class="flex-1 min-w-0">
+        <Text class="text-[13px] font-medium text-foreground">{p.label}</Text>
+        <If when={Boolean(p.desc)}>
+          <Text class="text-[11px] text-muted-foreground mt-0.5">{p.desc ?? ""}</Text>
+        </If>
+      </View>
+      <View
+        role="button"
+        class={`px-3 py-1 rounded-[8px] border transition-colors ${
+          p.active
+            ? "bg-primary border-primary hover:opacity-90"
+            : "bg-muted border-border hover:bg-muted/80"
+        }`}
+        onPress={p.onPress}
+      >
+        <Text
+          class={`text-[12px] font-medium ${
+            p.active ? "text-primary-foreground" : "text-foreground"
+          }`}
+        >
+          {p.value}
+        </Text>
+      </View>
+    </View>
+  );
+}
+
+export function SwitchRow(p: {
+  label: string;
+  desc?: string;
+  checked: boolean;
+  last?: boolean;
+  onToggle: () => void;
+}) {
+  return (
+    <View
+      class={`px-4 py-3 flex-row items-center justify-between gap-3 ${
+        p.last ? "" : "border-b border-border"
+      }`}
+    >
+      <View class="flex-1 min-w-0">
+        <Text class="text-[13px] font-medium text-foreground">{p.label}</Text>
+        <If when={Boolean(p.desc)}>
+          <Text class="text-[11px] text-muted-foreground mt-0.5">{p.desc ?? ""}</Text>
+        </If>
+      </View>
+      <Switch
+        checked={p.checked}
+        onChange={() => p.onToggle()}
+        accessibilityLabel={p.label}
+        trackClass="w-9 h-5 rounded-full bg-muted checked:bg-primary p-0.5 transition-colors"
+        thumbClass="w-4 h-4 rounded-full bg-background shadow-sm checked:translate-x-4 transition-transform"
+      />
+    </View>
+  );
+}

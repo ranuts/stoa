@@ -1,7 +1,7 @@
 import { Clipboard, Image, List, Text, View, colorScheme, openUrl, signal, type ListRef } from "nsh";
 import { Input } from "nsh/base";
 import type { UiStrings } from "../i18n";
-import { parseContentBlocks, parseInlineRuns, type InlineRun } from "../markdown";
+import { parseContentBlocks, parseInlineRuns, type ContentBlock, type InlineRun } from "../markdown";
 import { parseStreamingBlocksCached } from "../stream-smooth";
 import { syntaxColor, tokenizeCode } from "../syntax";
 import { getMonoFontFamily } from "../theme";
@@ -28,6 +28,22 @@ export interface MessageListProps {
   onQuickPrompt: (prompt: string) => void;
   onOpenArtifact?: (artifact: ArtifactItem) => void;
   onCopied: (label: string) => void;
+}
+
+const completedBlockCache = new Map<string, ContentBlock[]>();
+
+function parseCompletedBlocksCached(msgId: string, content: string): ContentBlock[] {
+  if (!content) return [];
+  const key = `${msgId}:${content.length}:${content.slice(-24)}`;
+  const hit = completedBlockCache.get(key);
+  if (hit) return hit;
+  const parsed = parseContentBlocks(content);
+  if (completedBlockCache.size > 200) {
+    const oldest = completedBlockCache.keys().next().value;
+    if (oldest !== undefined) completedBlockCache.delete(oldest);
+  }
+  completedBlockCache.set(key, parsed);
+  return parsed;
 }
 
 function formatMetrics(m: TurnMetrics): string {
@@ -162,7 +178,7 @@ export function MessageList(props: MessageListProps) {
           const blocks = () =>
             isStreamingThis()
               ? parseStreamingBlocksCached(liveContent())
-              : parseContentBlocks(liveContent());
+              : parseCompletedBlocksCached(msg().id, liveContent());
           const showThink = () => Boolean(props.expandedThinking()[msg().id]);
           const isEditing = () => editingMsgId() === msg().id;
           const isDark = () => colorScheme() === "dark";

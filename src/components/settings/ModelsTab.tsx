@@ -1,0 +1,202 @@
+import { Clipboard, signal, Text, View } from "nsh";
+import { evaluateModelFit, wiredLimitCommand } from "../../fit";
+import { MODELS, type ModelSpec } from "../../models";
+import { FormRow, type SettingsModalProps } from "./shared";
+
+const PRIMARY_MODELS = MODELS.slice(0, 3);
+const EXTRA_MODELS = MODELS.slice(3);
+
+export function ModelsTab(props: SettingsModalProps) {
+  const showMoreModels = signal<boolean>(false);
+  const zh = () => props.locale() === "zh";
+
+  const renderModelRow = (m: () => ModelSpec) => {
+    const fit = () =>
+      evaluateModelFit(m().rssGb, props.contextMode(), props.hardware().usableBudgetGb);
+    const cached = () => Boolean(props.cachedModels()[m().id]);
+    const active = () => props.routeTarget() === "local" && props.runningModelId() === m().id;
+    const busy = () => props.busyModelId() === m().id;
+
+    return (
+      <View class="px-4 py-3 border-b border-border flex-row items-center justify-between gap-3">
+        <View class="flex-1 min-w-0">
+          <View class="flex-row items-center gap-2">
+            <Text class="text-[13px] font-medium text-foreground">{m().name}</Text>
+            <Text
+              class="text-[10.5px]"
+              style={{
+                color:
+                  fit().status === "fits"
+                    ? "#28a948"
+                    : fit().status === "tight"
+                      ? "#d97706"
+                      : "#d70f2f",
+              }}
+            >
+              {m().quant} · {m().sizeLabel}
+            </Text>
+          </View>
+          <Text class="text-[11px] text-muted-foreground mt-0.5" style={{ numberOfLines: 1 }}>
+            {active()
+              ? props.t().running
+              : cached()
+                ? props.t().cachedLocally
+                : props.t().notCached}{" "}
+            · {m().description}
+          </Text>
+        </View>
+        <If when={props.desktop}>
+          <View class="flex-row items-center gap-1.5">
+            <If when={!cached() && !m().isCustom && !active()}>
+              <View
+                role="button"
+                class="px-2.5 py-1.5 rounded-lg bg-muted hover:bg-muted/80"
+                onPress={() => props.onDownloadModel(m())}
+              >
+                <Text class="text-[11px] font-medium text-foreground">
+                  {props.t().resumeDl}
+                </Text>
+              </View>
+            </If>
+            <View
+              role="button"
+              class={`px-3 py-1.5 rounded-lg ${active() ? "bg-destructive" : "bg-primary"}`}
+              onPress={() => {
+                props.onSetRouteTarget("local");
+                if (active()) props.onStopEngine();
+                else props.onStartModel(m());
+              }}
+            >
+              <Text class="text-[11px] font-medium text-primary-foreground">
+                {busy() ? props.t().starting : active() ? props.t().stop : props.t().start}
+              </Text>
+            </View>
+          </View>
+        </If>
+      </View>
+    );
+  };
+
+  return (
+    <View class="flex-col gap-3">
+      <View class="flex-row items-center justify-between">
+        <Text class="text-[15px] font-semibold text-foreground">
+          {props.t().localModelsTitle}
+        </Text>
+        <View class="flex-row items-center gap-2">
+          <If when={props.engineRssMb() !== null}>
+            <Text class="text-[11px] font-medium text-accent">
+              RSS {((props.engineRssMb() ?? 0) / 1024).toFixed(1)} GB
+            </Text>
+          </If>
+          <Text class="text-[11px] text-muted-foreground">
+            {props.hardware().usableBudgetGb} GB / {props.hardware().totalRamGb} GB RAM
+          </Text>
+        </View>
+      </View>
+
+      {/* Active Download Progress Bar + Cancel */}
+      <If when={Boolean(props.downloadProgress())}>
+        <View class="rounded-xl bg-card border border-border p-3 flex-col gap-2">
+          <View class="flex-row items-center justify-between">
+            <Text class="text-[12px] font-medium text-foreground">
+              {props.downloadProgress()?.modelId} · {props.downloadProgress()?.percent ?? 0}%
+            </Text>
+            <View
+              role="button"
+              class="px-2 py-0.5 rounded-md bg-muted"
+              onPress={props.onCancelDownload}
+            >
+              <Text class="text-[11px] text-foreground">{props.t().cancelDownload}</Text>
+            </View>
+          </View>
+          <View class="h-1.5 w-full rounded-full bg-muted overflow-hidden">
+            <View
+              class="h-full rounded-full bg-accent"
+              style={{ width: `${Math.max(4, props.downloadProgress()?.percent ?? 0)}%` }}
+            />
+          </View>
+        </View>
+      </If>
+
+      <View class="rounded-xl bg-card border border-border">
+        <Each of={PRIMARY_MODELS}>{renderModelRow}</Each>
+        <Each of={props.customModels()}>{renderModelRow}</Each>
+        <If when={props.desktop}>
+          <FormRow
+            label={props.t().importGguf}
+            desc={
+              zh()
+                ? "选择磁盘上任意 .gguf 权重文件直接运行"
+                : "Pick any local .gguf weight file from disk"
+            }
+            value={zh() ? "选择文件…" : "Browse…"}
+            onPress={props.onImportLocalGguf}
+          />
+        </If>
+        <View
+          role="button"
+          class="px-4 py-3 flex-row items-center justify-between"
+          onPress={() => props.onSetRouteTarget("cloud")}
+        >
+          <View>
+            <Text class="text-[13px] font-medium text-foreground">
+              {props.t().cloud} · {props.cloudConfig().model}
+            </Text>
+            <Text class="text-[11px] text-muted-foreground mt-0.5">
+              OpenAI-compatible API
+            </Text>
+          </View>
+          <Text class="text-[11.5px] font-medium text-foreground">
+            {props.routeTarget() === "cloud" ? "✓ Active" : "Use"}
+          </Text>
+        </View>
+      </View>
+
+      <View
+        role="button"
+        class="px-2 py-1 flex-row items-center justify-between"
+        onPress={() => showMoreModels.update((v) => !v)}
+      >
+        <Text class="text-[11.5px] font-medium text-muted-foreground">
+          {props.t().moreModels}
+        </Text>
+        <Text class="text-[10px] text-muted-foreground">{showMoreModels() ? "▲" : "▼"}</Text>
+      </View>
+
+      <If when={showMoreModels()}>
+        <View class="rounded-xl bg-card border border-border">
+          <Each of={EXTRA_MODELS}>{renderModelRow}</Each>
+          <If when={props.desktop}>
+            <FormRow
+              label={props.t().scanGgufs}
+              value={`${props.externalGgufs().length} found`}
+              last={!props.isMac || props.hardware().totalRamGb > 24}
+              onPress={props.onScanExternalGgufs}
+            />
+          </If>
+          <If when={props.isMac && props.hardware().totalRamGb <= 24}>
+            <FormRow
+              label="macOS GPU Wired Limit"
+              value="Copy cmd ↗"
+              last
+              onPress={() => {
+                void Clipboard.writeText(wiredLimitCommand(props.hardware())).then(() =>
+                  props.onNotice("Copied macOS wired_limit_mb command"),
+                );
+              }}
+            />
+          </If>
+        </View>
+      </If>
+
+      <If when={Boolean(props.engineLog())}>
+        <View class="px-3 py-2 rounded-lg bg-muted">
+          <Text class="text-[11px] text-muted-foreground" style={{ numberOfLines: 2 }}>
+            {props.engineLog()}
+          </Text>
+        </View>
+      </If>
+    </View>
+  );
+}

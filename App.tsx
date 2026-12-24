@@ -12,21 +12,20 @@ import {
   UrlScheme,
   View,
 } from "nsh";
-import { Input } from "nsh/base";
 import { Application, FileDialog, GlobalShortcut, Window } from "nsh/desktop";
 import { promptForUpdate } from "nsh/updater";
 import appIcon from "./assets/icon.png";
 import { checkServerHealth, restoreKvSlot, saveKvSlot, streamChat } from "./src/client";
 import {
-  commandDesc,
-  commandLabel,
   DEFAULT_CUSTOM_SKILLS,
   matchSlashCommands,
   resolveExactSlashCommand,
   type CustomSkill,
   type SlashCommand,
 } from "./src/commands";
+import { ApprovalModal, formatApprovalDetail } from "./src/components/ApprovalModal";
 import { CommandPalette } from "./src/components/CommandPalette";
+import { Composer } from "./src/components/Composer";
 import { EngineDrawer, type SettingsTab } from "./src/components/EngineDrawer";
 import { Icon } from "./src/components/Icon";
 import { MessageList, type StreamingOverlay } from "./src/components/MessageList";
@@ -856,23 +855,6 @@ function App() {
               if (mode === "readonly") {
                 approved = false;
               } else if (mode === "ask") {
-                const formatApprovalDetail = (name: string, raw: string) => {
-                  try {
-                    const parsed = JSON.parse(raw) as Record<string, unknown>;
-                    if (name === "run_shell") return `$ ${String(parsed.command ?? "")}`;
-                    if (name === "run_applescript") return String(parsed.script ?? "").slice(0, 600);
-                    if (name === "open_app_or_url") return `open ${String(parsed.target ?? "")}`;
-                    if (name === "write_text_file") {
-                      const p = String(parsed.path ?? "");
-                      const c = String(parsed.content ?? "");
-                      const lines = c.split(/\r?\n/).length;
-                      return `File: ${p} (${lines} lines, ${c.length} bytes)\n\n${c.slice(0, 520)}${c.length > 520 ? "\n…" : ""}`;
-                    }
-                  } catch {
-                    // fallback
-                  }
-                  return raw.slice(0, 600);
-                };
                 const decision = await requestToolApproval({
                   toolName: tc.name,
                   summary:
@@ -1548,491 +1530,86 @@ function App() {
   }
 
   const renderComposer = () => (
-    <View class="max-w-[680px] w-full self-center flex-col gap-2 relative">
-      {/* Queued Follow-Up Bar */}
-      <If when={queuedPrompts().length > 0}>
-        <View class="rounded-[12px] bg-secondary border border-border px-3 py-2 flex-row items-center justify-between gap-2">
-          <Text class="flex-1 text-[12px] text-foreground" style={{ numberOfLines: 1 }}>
-            {t().queuedLabel} ({queuedPrompts().length}): {queuedPrompts()[0]}
-          </Text>
-          <View class="flex-row items-center gap-1.5">
-            <View
-              role="button"
-              class="px-2 py-0.5 rounded-[6px] bg-primary"
-              onPress={handleSteerNow}
-            >
-              <Text class="text-[11px] font-medium text-primary-foreground">{t().steerNow}</Text>
-            </View>
-            <View
-              role="button"
-              class="px-1.5 py-0.5"
-              onPress={() => queuedPrompts.set([])}
-            >
-              <Text class="text-[12px] text-muted-foreground">×</Text>
-            </View>
-          </View>
-        </View>
-      </If>
-
-      {/* Inline `@file` Reference Picker (floating overlay — zero layout shift) */}
-      <If when={atMentionMatches().length > 0}>
-        <View class="absolute bottom-full left-0 right-0 mb-2 rounded-[14px] bg-card border border-border shadow-xl p-1 flex-col">
-          <Each of={atMentionMatches()}>
-            {(item) => (
-              <View
-                role="button"
-                class="px-3 py-1.5 rounded-[8px] hover:bg-muted/80 active:bg-muted flex-row items-center justify-between gap-2"
-                onPress={() => insertAtMention(item())}
-              >
-                <View class="flex-row items-center gap-2">
-                  <Icon name="paperclip" size={12} tone="muted" />
-                  <Text class="text-[12px] font-medium text-foreground">@{item().label}</Text>
-                </View>
-                <Text class="text-[11px] text-muted-foreground">
-                  {item().attached ? "RAG" : "Workspace"}
-                </Text>
-              </View>
-            )}
-          </Each>
-        </View>
-      </If>
-
-      {/* Inline `/` Slash Command Menu (floating overlay — zero layout shift) */}
-      <If when={slashMatches().length > 0}>
-        <View class="absolute bottom-full left-0 right-0 mb-2 rounded-[14px] bg-card border border-border shadow-xl p-1 flex-col">
-          <Each of={slashMatches()}>
-            {(cmd) => (
-              <View
-                role="button"
-                class="px-3 py-2 rounded-[8px] hover:bg-muted/80 active:bg-muted flex-row items-center justify-between gap-3 transition-colors"
-                onPress={() => executeSlashCommand(cmd())}
-              >
-                <View class="flex-row items-center gap-2.5">
-                  <Icon name={cmd().icon} size={13} tone="muted" />
-                  <Text
-                    class="text-[12px] font-medium text-foreground"
-                    style={getMonoFontFamily() ? { fontFamily: getMonoFontFamily() } : {}}
-                  >
-                    {cmd().command}
-                  </Text>
-                  <Text class="text-[12px] text-muted-foreground">
-                    {commandLabel(cmd(), locale())}
-                  </Text>
-                </View>
-                <Text class="text-[11px] text-muted-foreground" style={{ numberOfLines: 1 }}>
-                  {commandDesc(cmd(), locale())}
-                </Text>
-              </View>
-            )}
-          </Each>
-        </View>
-      </If>
-
-      {/* Inline Lightweight Model & Mode Popover (zero heavy Settings dialog) */}
-      <If when={modelMenuOpen()}>
-        <View class="absolute bottom-full left-10 mb-2 w-[280px] rounded-[16px] bg-card border border-border shadow-xl p-1.5 flex-col gap-0.5">
-          <Text class="px-2.5 py-1 text-[11px] font-medium text-muted-foreground">
-            {locale() === "zh" ? "快速切换模型" : "Quick Model Switch"}
-          </Text>
-          <Each of={allModels().slice(0, 5)}>
-            {(m) => {
-              const isRun = () => routeTarget() === "local" && runningModelId() === m().id;
-              const isCached = () => Boolean(cachedModels()[m().id]);
-              return (
-                <View
-                  role="button"
-                  class={`px-2.5 py-2 rounded-[10px] flex-row items-center justify-between gap-2 transition-colors ${
-                    isRun() ? "bg-muted" : "hover:bg-muted/70"
-                  }`}
-                  onPress={() => {
-                    modelMenuOpen.set(false);
-                    routeTarget.set("local");
-                    if (!isRun()) void handleStartModel(m());
-                  }}
-                >
-                  <View class="flex-row items-center gap-2 flex-1 min-w-0">
-                    <View
-                      class="w-1.5 h-1.5 rounded-full"
-                      style={{
-                        backgroundColor: isRun() ? "#28a948" : isCached() ? "#0a6cff" : "#8a8a94",
-                      }}
-                    />
-                    <Text class="text-[12.5px] font-medium text-foreground" style={{ numberOfLines: 1 }}>
-                      {m().name}
-                    </Text>
-                  </View>
-                  <Text class="text-[11px] text-muted-foreground">{m().sizeLabel}</Text>
-                </View>
-              );
-            }}
-          </Each>
-          <View
-            role="button"
-            class={`px-2.5 py-2 rounded-[10px] flex-row items-center justify-between transition-colors ${
-              routeTarget() === "cloud" ? "bg-muted" : "hover:bg-muted/70"
-            }`}
-            onPress={() => {
-              modelMenuOpen.set(false);
-              routeTarget.set("cloud");
-            }}
-          >
-            <Text class="text-[12.5px] text-foreground">
-              {t().cloud} · {cloudConfig().model}
-            </Text>
-            <If when={routeTarget() === "cloud"}>
-              <Text class="text-[11px] text-accent">✓</Text>
-            </If>
-          </View>
-          <View class="h-[1px] bg-border my-1" />
-          <View
-            role="button"
-            class="px-2.5 py-1.5 rounded-[10px] hover:bg-muted/70 flex-row items-center justify-between"
-            onPress={() => {
-              modelMenuOpen.set(false);
-              openDrawer("models");
-            }}
-          >
-            <Text class="text-[12px] text-muted-foreground">
-              {locale() === "zh" ? "管理全部模型 / 导入 GGUF…" : "Manage All Models / Import GGUF…"}
-            </Text>
-          </View>
-        </View>
-      </If>
-
-      {/* Sculptural `+` Attachments & Tools Popover (floating overlay — zero layout shift) */}
-      <If when={plusMenuOpen()}>
-        <View class="absolute bottom-full left-0 mb-2 w-[264px] rounded-[16px] bg-card border border-border shadow-xl p-1.5 flex-col gap-0.5">
-          <If when={desktop}>
-            <View
-              role="button"
-              class="px-3 py-2 rounded-[10px] hover:bg-muted/80 flex-row items-center justify-between gap-2 transition-colors"
-              onPress={() => {
-                plusMenuOpen.set(false);
-                void handleChooseWorkspaceDir();
-              }}
-            >
-              <View class="flex-row items-center gap-2.5 flex-1 min-w-0">
-                <Icon name="folder" size={14} tone={workspaceDir() ? "accent" : "muted"} />
-                <Text class="text-[13px] text-foreground" style={{ numberOfLines: 1 }}>
-                  {workspaceDir()
-                    ? workspaceDir().split(/[/\\]/).pop() ?? workspaceDir()
-                    : locale() === "zh"
-                      ? "打开本地目录 (⌘O)"
-                      : "Open Local Folder (⌘O)"}
-                </Text>
-              </View>
-              <If when={Boolean(workspaceDir())}>
-                <Text class="text-[11px] text-accent">
-                  {workspaceFiles().length} {locale() === "zh" ? "项" : "files"}
-                </Text>
-              </If>
-            </View>
-          </If>
-          <View
-            role="button"
-            class="px-3 py-2 rounded-[10px] hover:bg-muted/80 flex-row items-center gap-2.5 transition-colors"
-            onPress={() => {
-              plusMenuOpen.set(false);
-              void pickLocalDocuments().then((picked) => {
-                if (picked.length > 0) {
-                  attachedDocs.update((list) => [...list, ...picked]);
-                  showNotice(`Mounted ${picked.length} local file(s) for RAG`);
-                }
-              });
-            }}
-          >
-            <Icon name="paperclip" size={14} tone="muted" />
-            <Text class="text-[13px] text-foreground">
-              {locale() === "zh" ? "添加文件 (PDF / DOCX / 代码)" : "Attach Files (PDF / DOCX / Code)"}
-            </Text>
-          </View>
-          <View
-            role="button"
-            class="px-3 py-2 rounded-[10px] hover:bg-muted/80 flex-row items-center gap-2.5 transition-colors"
-            onPress={() => {
-              plusMenuOpen.set(false);
-              void pickLocalImages().then((picked) => {
-                if (picked.length > 0) pendingImages.update((list) => [...list, ...picked]);
-              });
-            }}
-          >
-            <Icon name="image" size={14} tone="muted" />
-            <Text class="text-[13px] text-foreground">
-              {locale() === "zh" ? "添加图片 (离线识图)" : "Attach Images"}
-            </Text>
-          </View>
-          <View
-            role="button"
-            class="px-3 py-2 rounded-[10px] hover:bg-muted/80 flex-row items-center gap-2.5 transition-colors"
-            onPress={() => {
-              plusMenuOpen.set(false);
-              void pasteClipboardImage().then((img) => {
-                if (img) pendingImages.update((list) => [...list, img]);
-                else showNotice(locale() === "zh" ? "剪贴板中未检测到图片" : "No image in clipboard");
-              });
-            }}
-          >
-            <Icon name="copy" size={14} tone="muted" />
-            <Text class="text-[13px] text-foreground">
-              {locale() === "zh" ? "粘贴剪贴板截图" : "Paste Screenshot"}
-            </Text>
-          </View>
-          <View class="h-[1px] bg-border my-1" />
-          <View
-            role="button"
-            class="px-3 py-2 rounded-[10px] hover:bg-muted/80 flex-row items-center justify-between transition-colors"
-            onPress={() => {
-              webSearchEnabled.update((v) => !v);
-            }}
-          >
-            <View class="flex-row items-center gap-2.5">
-              <Icon name="plug" size={14} tone={webSearchEnabled() ? "accent" : "muted"} />
-              <Text class="text-[13px] text-foreground">
-                {locale() === "zh" ? "实时联网搜索" : "Live Web Search"}
-              </Text>
-            </View>
-            <Text
-              class={`text-[11.5px] font-medium ${
-                webSearchEnabled() ? "text-accent" : "text-muted-foreground"
-              }`}
-            >
-              {webSearchEnabled() ? "ON" : "OFF"}
-            </Text>
-          </View>
-          <If when={desktop}>
-            <View
-              role="button"
-              class="px-3 py-2 rounded-[10px] hover:bg-muted/80 flex-row items-center justify-between transition-colors"
-              onPress={() => {
-                plusMenuOpen.set(false);
-                void handleToggleChromeMcp();
-              }}
-            >
-              <View class="flex-row items-center gap-2.5">
-                <Icon name="cpu" size={14} tone={chromeMcpConn() ? "accent" : "muted"} />
-                <Text class="text-[13px] text-foreground">
-                  {locale() === "zh" ? "连接本地 Chrome (MCP)" : "Local Chrome (MCP)"}
-                </Text>
-              </View>
-              <Text
-                class={`text-[11.5px] font-medium ${
-                  chromeMcpConn() ? "text-accent" : "text-muted-foreground"
-                }`}
-              >
-                {chromeMcpConn() ? "ON" : "OFF"}
-              </Text>
-            </View>
-          </If>
-          <View
-            role="button"
-            class="px-3 py-2 rounded-[10px] hover:bg-muted/80 flex-row items-center justify-between transition-colors"
-            onPress={() => {
-              enableThinking.update((v) => !v);
-            }}
-          >
-            <View class="flex-row items-center gap-2.5">
-              <Icon name="sparkles" size={14} tone={enableThinking() ? "accent" : "muted"} />
-              <Text class="text-[13px] text-foreground">{t().thinkingOn}</Text>
-            </View>
-            <Text
-              class={`text-[11.5px] font-medium ${
-                enableThinking() ? "text-accent" : "text-muted-foreground"
-              }`}
-            >
-              {enableThinking() ? "ON" : "OFF"}
-            </Text>
-          </View>
-          <View
-            role="button"
-            class="px-3 py-2 rounded-[10px] hover:bg-muted/80 flex-row items-center gap-2.5 transition-colors"
-            onPress={() => {
-              plusMenuOpen.set(false);
-              draft.set("/");
-            }}
-          >
-            <Icon name="pen-line" size={14} tone="muted" />
-            <Text class="text-[13px] text-foreground">
-              {locale() === "zh" ? "使用 / 快捷技能…" : "Use / Skill…"}
-            </Text>
-          </View>
-        </View>
-      </If>
-
-      <View class="w-full rounded-[20px] bg-card border border-border shadow-md px-4 pt-3.5 pb-3">
-      <If when={attachedDocs().length > 0 || pendingImages().length > 0}>
-        <View class="flex-row flex-wrap gap-1.5 mb-2.5">
-          <Each of={attachedDocs()}>
-            {(doc) => (
-              <View class="px-2.5 py-1 rounded-[8px] bg-muted flex-row items-center gap-1.5">
-                <Icon name="paperclip" size={12} tone="muted" />
-                <Text class="text-[12px] text-foreground">
-                  {doc().name} ({Math.ceil(doc().chars / 1000)}k)
-                </Text>
-                <View
-                  role="button"
-                  onPress={() =>
-                    attachedDocs.update((list) => list.filter((d) => d.id !== doc().id))
-                  }
-                >
-                  <Text class="text-[12px] text-muted-foreground">×</Text>
-                </View>
-              </View>
-            )}
-          </Each>
-          <Each of={pendingImages()}>
-            {(img) => (
-              <View class="flex-row items-center gap-1.5 px-2 py-1 rounded-[8px] bg-muted">
-                <Image src={img().dataUrl} class="w-[18px] h-[18px] rounded-[4px]" />
-                <Text class="text-[12px] text-foreground">{img().name}</Text>
-                <View
-                  role="button"
-                  onPress={() =>
-                    pendingImages.update((list) => list.filter((i) => i.id !== img().id))
-                  }
-                >
-                  <Text class="text-[12px] text-muted-foreground">×</Text>
-                </View>
-              </View>
-            )}
-          </Each>
-        </View>
-      </If>
-
-      <Input
-        multiline
-        submitBehavior="submit"
-        class="w-full min-h-[36px] max-h-[150px] py-1 bg-transparent text-[14px] text-foreground"
-        placeholder={t().composerPlaceholder}
-        value={draft()}
-        onChange={(e) => draft.set(e.value)}
-        onSubmit={() => void sendPrompt()}
-      />
-
-      <View class="flex-row items-center justify-between pt-3">
-        {/* Sculptural 2+2 Composer Bottom Axis: `+` menu + single authoritative Model/Mode capsule */}
-        <View class="flex-row items-center gap-2">
-          <View
-            role="button"
-            class={`w-8 h-8 rounded-full border items-center justify-center transition-all duration-150 active:scale-[0.92] ${
-              plusMenuOpen()
-                ? "bg-muted border-foreground/20"
-                : "bg-muted/70 border-transparent hover:bg-muted"
-            }`}
-            onPress={() => plusMenuOpen.update((v) => !v)}
-          >
-            <Icon name="plus" size={15} tone="foreground" />
-          </View>
-
-          <View
-            role="button"
-            class="h-8 px-3 rounded-full bg-secondary hover:bg-muted/80 hover:border-foreground/20 active:scale-[0.97] border border-border flex-row items-center gap-1.5 transition-all duration-150"
-            onPress={() => {
-              plusMenuOpen.set(false);
-              modelMenuOpen.update((v) => !v);
-            }}
-          >
-            <View
-              class="w-1.5 h-1.5 rounded-full"
-              style={{
-                backgroundColor:
-                  status().state === "online" || routeTarget() === "cloud"
-                    ? "#28a948"
-                    : "#8a8a94",
-              }}
-            />
-            <Text class="text-[12.5px] font-medium text-foreground">
-              {currentModelDisplay()}
-            </Text>
-            <If when={enableThinking()}>
-              <Text class="text-[11.5px] text-accent">· {t().thinkingOn}</Text>
-            </If>
-            <If when={webSearchEnabled()}>
-              <Text class="text-[11.5px] text-muted-foreground">· {t().webSearch}</Text>
-            </If>
-          </View>
-
-          <If when={desktop}>
-            <View
-              role="button"
-              class={`h-8 px-2.5 rounded-full border flex-row items-center gap-1.5 transition-all duration-150 active:scale-[0.97] ${
-                workspaceDir()
-                  ? "bg-secondary border-border hover:bg-muted/80"
-                  : "bg-transparent border-border/70 hover:bg-muted/60"
-              }`}
-              onPress={() => void handleChooseWorkspaceDir()}
-            >
-              <Icon name="folder" size={13} tone={workspaceDir() ? "accent" : "muted"} />
-              <Text
-                class={`text-[12px] max-w-[130px] ${
-                  workspaceDir() ? "font-medium text-foreground" : "text-muted-foreground"
-                }`}
-                style={{ numberOfLines: 1 }}
-              >
-                {workspaceDir()
-                  ? workspaceDir().split(/[/\\]/).pop() ?? workspaceDir()
-                  : locale() === "zh"
-                    ? "选择目录"
-                    : "Folder"}
-              </Text>
-              <If when={Boolean(workspaceDir())}>
-                <View
-                  role="button"
-                  class="pl-0.5 opacity-60 hover:opacity-100"
-                  onPress={() => {
-                    workspaceDir.set("");
-                    workspaceFiles.set([]);
-                  }}
-                >
-                  <Text class="text-[12px] text-muted-foreground">×</Text>
-                </View>
-              </If>
-            </View>
-          </If>
-        </View>
-
-        <View class="flex-row items-center gap-1.5">
-          <If when={desktop}>
-            <View
-              role="button"
-              class={`w-8 h-8 rounded-full items-center justify-center transition-all duration-150 active:scale-[0.92] ${
-                isRecordingVoice()
-                  ? "bg-destructive"
-                  : "bg-muted/70 hover:bg-muted"
-              }`}
-              onPress={() => void handleVoiceInput()}
-            >
-              <Icon
-                name="mic"
-                size={14}
-                tone={isRecordingVoice() ? "destructive-foreground" : "muted"}
-              />
-            </View>
-          </If>
-
-          <View
-            role="button"
-            class={`w-8 h-8 rounded-full items-center justify-center transition-all duration-150 active:scale-[0.92] ${
-              isGenerating()
-                ? "bg-destructive hover:opacity-90"
-                : canSend()
-                  ? "bg-primary hover:opacity-90"
-                  : "bg-muted"
-            }`}
-            onPress={() => {
-              if (isGenerating()) activeAbort?.abort();
-              else if (canSend()) void sendPrompt();
-            }}
-          >
-            <Icon
-              name={isGenerating() ? "square" : "arrow-up"}
-              size={14}
-              tone={isGenerating() || canSend() ? "primary-foreground" : "muted"}
-            />
-          </View>
-        </View>
-      </View>
-      </View>
-    </View>
+    <Composer
+      t={t}
+      locale={locale}
+      desktop={desktop}
+      draft={draft}
+      onDraftChange={(v) => draft.set(v)}
+      queuedPrompts={queuedPrompts}
+      onSteerNow={handleSteerNow}
+      onClearQueue={() => queuedPrompts.set([])}
+      atMentionMatches={atMentionMatches}
+      onInsertAtMention={insertAtMention}
+      slashMatches={slashMatches}
+      onExecuteSlash={executeSlashCommand}
+      modelMenuOpen={modelMenuOpen}
+      onToggleModelMenu={() => modelMenuOpen.update((v) => !v)}
+      onCloseModelMenu={() => modelMenuOpen.set(false)}
+      plusMenuOpen={plusMenuOpen}
+      onTogglePlusMenu={() => plusMenuOpen.update((v) => !v)}
+      onClosePlusMenu={() => plusMenuOpen.set(false)}
+      allModels={allModels}
+      routeTarget={routeTarget}
+      runningModelId={runningModelId}
+      cachedModels={cachedModels}
+      cloudConfig={cloudConfig}
+      status={status}
+      currentModelDisplay={currentModelDisplay}
+      onSelectLocalModel={(m) => {
+        const isRun = routeTarget() === "local" && runningModelId() === m.id;
+        routeTarget.set("local");
+        if (!isRun) void handleStartModel(m);
+      }}
+      onSelectCloudRoute={() => routeTarget.set("cloud")}
+      onOpenModels={() => openDrawer("models")}
+      workspaceDir={workspaceDir}
+      workspaceFiles={workspaceFiles}
+      onChooseWorkspaceDir={() => void handleChooseWorkspaceDir()}
+      onClearWorkspaceDir={() => {
+        workspaceDir.set("");
+        workspaceFiles.set([]);
+      }}
+      attachedDocs={attachedDocs}
+      onPickDocs={() => {
+        void pickLocalDocuments().then((picked) => {
+          if (picked.length > 0) {
+            attachedDocs.update((list) => [...list, ...picked]);
+            showNotice(`Mounted ${picked.length} local file(s) for RAG`);
+          }
+        });
+      }}
+      onRemoveDoc={(id) =>
+        attachedDocs.update((list) => list.filter((d) => d.id !== id))
+      }
+      pendingImages={pendingImages}
+      onPickImages={() => {
+        void pickLocalImages().then((picked) => {
+          if (picked.length > 0) pendingImages.update((list) => [...list, ...picked]);
+        });
+      }}
+      onPasteImage={() => {
+        void pasteClipboardImage().then((img) => {
+          if (img) pendingImages.update((list) => [...list, img]);
+          else showNotice(locale() === "zh" ? "剪贴板中未检测到图片" : "No image in clipboard");
+        });
+      }}
+      onRemoveImage={(id) =>
+        pendingImages.update((list) => list.filter((i) => i.id !== id))
+      }
+      webSearchEnabled={webSearchEnabled}
+      onToggleWebSearch={() => webSearchEnabled.update((v) => !v)}
+      chromeMcpConnected={() => Boolean(chromeMcpConn())}
+      onToggleChromeMcp={() => void handleToggleChromeMcp()}
+      enableThinking={enableThinking}
+      onToggleThinking={() => enableThinking.update((v) => !v)}
+      isRecordingVoice={isRecordingVoice}
+      onVoiceInput={() => void handleVoiceInput()}
+      isGenerating={isGenerating}
+      canSend={canSend}
+      onSend={() => void sendPrompt()}
+      onStop={() => activeAbort?.abort()}
+    />
   );
 
   return (
@@ -2604,54 +2181,7 @@ function App() {
 
       {/* Human-in-the-Loop Tool Approval Modal */}
       <If when={Boolean(pendingApproval())}>
-        <View class="absolute inset-0 items-center justify-center p-6">
-          <View
-            class="absolute inset-0"
-            style={{ backgroundColor: "rgba(0, 0, 0, 0.35)" }}
-          />
-          <View class="w-[460px] max-w-full rounded-[20px] bg-background border border-border shadow-2xl p-5 flex-col gap-3">
-            <View class="flex-row items-center gap-2">
-              <Icon name="terminal" size={16} tone="accent" />
-              <Text class="text-[15px] font-medium text-foreground">{t().approvalTitle}</Text>
-            </View>
-            <Text class="text-[13px] text-muted-foreground">
-              {pendingApproval()?.req.summary} ({pendingApproval()?.req.toolName})
-            </Text>
-            <View class="p-3 rounded-[12px] bg-secondary border border-border">
-              <Text
-                class="text-[12px] text-foreground"
-                style={getMonoFontFamily() ? { fontFamily: getMonoFontFamily() } : {}}
-              >
-                {pendingApproval()?.req.detail ?? ""}
-              </Text>
-            </View>
-            <View class="flex-row justify-end gap-2 pt-1">
-              <View
-                role="button"
-                class="px-3 py-1.5 rounded-[10px] bg-secondary border border-border"
-                onPress={() => pendingApproval()?.resolve("deny")}
-              >
-                <Text class="text-[12px] text-foreground">{t().deny}</Text>
-              </View>
-              <View
-                role="button"
-                class="px-3 py-1.5 rounded-[10px] bg-muted border border-border"
-                onPress={() => pendingApproval()?.resolve("allow-session")}
-              >
-                <Text class="text-[12px] font-medium text-foreground">{t().allowSession}</Text>
-              </View>
-              <View
-                role="button"
-                class="px-3 py-1.5 rounded-[10px] bg-primary"
-                onPress={() => pendingApproval()?.resolve("allow-once")}
-              >
-                <Text class="text-[12px] font-medium text-primary-foreground">
-                  {t().allowOnce}
-                </Text>
-              </View>
-            </View>
-          </View>
-        </View>
+        <ApprovalModal t={t} pending={pendingApproval} />
       </If>
     </View>
   );
