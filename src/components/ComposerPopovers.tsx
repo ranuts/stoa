@@ -1,4 +1,4 @@
-import { Text, View } from "nsh";
+import { Scroll, Text, View } from "nsh";
 import { CLOUD_PROVIDERS, detectCloudProvider, type CloudProviderId } from "../cloud-presets";
 import { commandDesc, commandLabel } from "../commands";
 import { getMonoFontFamily } from "../theme";
@@ -15,13 +15,20 @@ export function ComposerPopovers(props: ComposerProps) {
 
   const configuredCloudModels = () => {
     const keys = props.cloudProviderKeys();
+    const urls = props.cloudProviderUrls();
     const fetched = props.cloudProviderModels();
     const out: Array<{ providerId: CloudProviderId; providerLabel: string; model: string }> = [];
     for (const prov of CLOUD_PROVIDERS) {
-      if (!keys[prov.id]?.trim()) continue;
+      const hasKey = Boolean(keys[prov.id]?.trim());
+      const hasCustom = Boolean(prov.isCustom && urls[prov.id]?.trim());
+      if (!hasKey && !hasCustom) continue;
       const list = fetched[prov.id]?.length ? fetched[prov.id] : prov.models;
       for (const m of list.slice(0, 4)) {
-        out.push({ providerId: prov.id, providerLabel: prov.label, model: m });
+        out.push({
+          providerId: prov.id,
+          providerLabel: prov.isCustom ? (zh() ? "自定义" : "Custom") : prov.label,
+          model: m,
+        });
       }
     }
     return out;
@@ -74,7 +81,13 @@ export function ComposerPopovers(props: ComposerProps) {
                   <Text class="text-[12px] font-medium text-foreground">@{item().label}</Text>
                 </View>
                 <Text class="text-[11px] text-muted-foreground">
-                  {item().attached ? "RAG" : "Workspace"}
+                  {item().attached
+                    ? zh()
+                      ? "已挂载"
+                      : "RAG"
+                    : zh()
+                      ? "工作区"
+                      : "Workspace"}
                 </Text>
               </View>
             )}
@@ -115,159 +128,181 @@ export function ComposerPopovers(props: ComposerProps) {
 
       {/* Inline Quick Model Switcher with clear Running / Ready / Download / Cloud badges */}
       <If when={props.modelMenuOpen()}>
-        <View class="absolute bottom-full left-10 mb-2 w-[310px] rounded-[16px] bg-card border border-border shadow-xl p-1.5 flex-col gap-0.5">
-          <Text class="px-2.5 py-1 text-[11px] font-medium text-muted-foreground">
-            {zh() ? "本地模型（离线运行）" : "Local Models (Offline)"}
-          </Text>
-          <Each of={props.allModels().slice(0, 5)}>
-            {(m) => {
-              const isRun = () =>
-                props.routeTarget() === "local" && props.runningModelId() === m().id;
-              const isCached = () => Boolean(props.cachedModels()[m().id]);
-              return (
-                <View
-                  role="button"
-                  accessibilityLabel={`${m().name} (${isRun() ? "Running" : isCached() ? "Downloaded" : "Download required"})`}
-                  class={`px-2.5 py-2 rounded-[10px] flex-row items-center justify-between gap-2 transition-colors ${
-                    isRun() ? "bg-muted" : "hover:bg-muted/70"
-                  }`}
-                  onPress={() => {
-                    props.onCloseModelMenu();
-                    props.onSelectLocalModel(m());
-                  }}
-                >
-                  <View class="flex-row items-center gap-2 flex-1 min-w-0">
+        <View class="absolute bottom-full left-10 mb-2 w-[312px] rounded-[16px] bg-card border border-border shadow-xl p-1.5 overflow-hidden">
+          <Scroll class="max-h-[340px]">
+            <View class="flex-col gap-0.5">
+              <Text class="px-2.5 py-1 text-[11px] font-medium text-muted-foreground">
+                {zh() ? "本地模型（离线运行）" : "Local Models (Offline)"}
+              </Text>
+              <Each of={props.allModels().slice(0, 5)}>
+                {(m) => {
+                  const isRun = () =>
+                    props.routeTarget() === "local" && props.runningModelId() === m().id;
+                  const isCached = () => Boolean(props.cachedModels()[m().id]);
+                  return (
                     <View
-                      class="w-1.5 h-1.5 rounded-full"
-                      style={{
-                        backgroundColor: isRun() ? "#28a948" : isCached() ? "#0a6cff" : "#8a8a94",
-                      }}
-                    />
-                    <Text class="text-[12.5px] font-medium text-foreground" style={{ numberOfLines: 1 }}>
-                      {m().name}
-                    </Text>
-                  </View>
-                  <View
-                    class={`px-1.5 py-0.5 rounded-[6px] ${
-                      isRun()
-                        ? "bg-primary/10"
-                        : isCached()
-                          ? "bg-secondary border border-border"
-                          : "bg-muted/60"
-                    }`}
-                  >
-                    <Text
-                      class={`text-[10.5px] font-medium ${
-                        isRun()
-                          ? "text-accent"
-                          : isCached()
-                            ? "text-foreground"
-                            : "text-muted-foreground"
+                      role="button"
+                      accessibilityLabel={`${m().name} (${isRun() ? "Running" : isCached() ? "Downloaded" : "Download required"})`}
+                      class={`px-2.5 py-2 rounded-[10px] flex-row items-center justify-between gap-2 transition-colors ${
+                        isRun() ? "bg-muted" : "hover:bg-muted/70"
                       }`}
+                      onPress={() => {
+                        props.onCloseModelMenu();
+                        props.onSelectLocalModel(m());
+                      }}
                     >
-                      {isRun()
-                        ? zh()
-                          ? "运行中"
-                          : "Running"
-                        : isCached()
-                          ? zh()
-                            ? "已下载"
-                            : "Downloaded"
-                          : zh()
-                            ? `需下载 · ${m().sizeLabel}`
-                            : `Download · ${m().sizeLabel}`}
-                    </Text>
-                  </View>
-                </View>
-              );
-            }}
-          </Each>
-
-          <View class="h-[1px] bg-border my-1" />
-          <Text class="px-2.5 py-0.5 text-[11px] font-medium text-muted-foreground">
-            {zh() ? "云端模型（已配置 Key）" : "Cloud Models (Configured)"}
-          </Text>
-          <If
-            when={configuredCloudModels().length > 0}
-            else={
-              <View
-                role="button"
-                class="px-2.5 py-2 rounded-[10px] hover:bg-muted/70 flex-row items-center justify-between gap-2 transition-colors"
-                onPress={() => {
-                  props.onCloseModelMenu();
-                  props.onOpenCloudSetup();
+                      <View class="flex-row items-center gap-2 flex-1 min-w-0">
+                        <View
+                          class="w-1.5 h-1.5 rounded-full"
+                          style={{
+                            backgroundColor: isRun()
+                              ? "#28a948"
+                              : isCached()
+                                ? "#0a6cff"
+                                : "#8a8a94",
+                          }}
+                        />
+                        <Text
+                          class="text-[12.5px] font-medium text-foreground flex-1"
+                          style={{ numberOfLines: 1 }}
+                        >
+                          {m().name}
+                        </Text>
+                      </View>
+                      <View
+                        class={`px-1.5 py-0.5 rounded-[6px] ${
+                          isRun()
+                            ? "bg-primary/10"
+                            : isCached()
+                              ? "bg-secondary border border-border"
+                              : "bg-muted/60"
+                        }`}
+                      >
+                        <Text
+                          class={`text-[10.5px] font-medium ${
+                            isRun()
+                              ? "text-accent"
+                              : isCached()
+                                ? "text-foreground"
+                                : "text-muted-foreground"
+                          }`}
+                        >
+                          {isRun()
+                            ? zh()
+                              ? "运行中"
+                              : "Running"
+                            : isCached()
+                              ? zh()
+                                ? "已下载"
+                                : "Downloaded"
+                              : zh()
+                                ? `需下载 · ${m().sizeLabel}`
+                                : `Download · ${m().sizeLabel}`}
+                        </Text>
+                      </View>
+                    </View>
+                  );
                 }}
-              >
-                <Text class="text-[12px] text-accent font-medium">
-                  {zh()
-                    ? "+ 配置云端服务商 (DeepSeek / ChatGPT / Claude / Grok)…"
-                    : "+ Configure Cloud Providers (DeepSeek / ChatGPT / Claude / Grok)…"}
-                </Text>
-              </View>
-            }
-          >
-            <Each of={configuredCloudModels()}>
-              {(item) => {
-                const isSelected = () =>
-                  props.routeTarget() === "cloud" &&
-                  detectCloudProvider(props.cloudConfig().baseUrl)?.id === item().providerId &&
-                  props.cloudConfig().model === item().model;
-                return (
+              </Each>
+
+              <View class="h-[1px] bg-border my-1" />
+              <Text class="px-2.5 py-0.5 text-[11px] font-medium text-muted-foreground">
+                {zh() ? "云端模型（已配置 Key）" : "Cloud Models (Configured)"}
+              </Text>
+              <If
+                when={configuredCloudModels().length > 0}
+                else={
                   <View
                     role="button"
-                    class={`px-2.5 py-1.5 rounded-[10px] flex-row items-center justify-between gap-2 transition-colors ${
-                      isSelected() ? "bg-muted" : "hover:bg-muted/70"
-                    }`}
+                    class="px-2.5 py-2 rounded-[10px] hover:bg-muted/70 flex-row items-center justify-between gap-2 transition-colors"
                     onPress={() => {
                       props.onCloseModelMenu();
-                      props.onActivateCloudModel(item().providerId, item().model);
+                      props.onOpenCloudSetup();
                     }}
                   >
-                    <View class="flex-row items-center gap-2 flex-1 min-w-0">
-                      <View
-                        class="w-1.5 h-1.5 rounded-full"
-                        style={{ backgroundColor: isSelected() ? "#28a948" : "#0a6cff" }}
-                      />
-                      <Text class="text-[12.5px] font-medium text-foreground" style={{ numberOfLines: 1 }}>
-                        {item().model}
-                      </Text>
-                    </View>
-                    <View class="px-1.5 py-0.5 rounded-[6px] bg-secondary border border-border">
-                      <Text class="text-[10.5px] font-medium text-muted-foreground">
-                        {item().providerLabel}
-                      </Text>
-                    </View>
+                    <Text
+                      class="text-[12px] text-accent font-medium flex-1"
+                      style={{ numberOfLines: 1 }}
+                    >
+                      {zh() ? "+ 配置云端服务商 / API Key…" : "+ Configure Cloud Providers…"}
+                    </Text>
                   </View>
-                );
-              }}
-            </Each>
-            <View
-              role="button"
-              class="px-2.5 py-1.5 rounded-[10px] hover:bg-muted/70 flex-row items-center justify-between"
-              onPress={() => {
-                props.onCloseModelMenu();
-                props.onOpenCloudSetup();
-              }}
-            >
-              <Text class="text-[11.5px] text-muted-foreground">
-                {zh() ? "+ 配置更多云端服务商 / Key…" : "+ Configure Cloud Providers / Keys…"}
-              </Text>
-            </View>
-          </If>
+                }
+              >
+                <Each of={configuredCloudModels()}>
+                  {(item) => {
+                    const isSelected = () =>
+                      props.routeTarget() === "cloud" &&
+                      detectCloudProvider(props.cloudConfig().baseUrl, props.cloudProviderUrls())
+                        ?.id === item().providerId &&
+                      props.cloudConfig().model === item().model;
+                    return (
+                      <View
+                        role="button"
+                        class={`px-2.5 py-1.5 rounded-[10px] flex-row items-center justify-between gap-2 transition-colors ${
+                          isSelected() ? "bg-muted" : "hover:bg-muted/70"
+                        }`}
+                        onPress={() => {
+                          props.onCloseModelMenu();
+                          props.onActivateCloudModel(item().providerId, item().model);
+                        }}
+                      >
+                        <View class="flex-row items-center gap-2 flex-1 min-w-0">
+                          <View
+                            class="w-1.5 h-1.5 rounded-full"
+                            style={{ backgroundColor: isSelected() ? "#28a948" : "#0a6cff" }}
+                          />
+                          <Text
+                            class="text-[12.5px] font-medium text-foreground flex-1"
+                            style={{ numberOfLines: 1 }}
+                          >
+                            {item().model}
+                          </Text>
+                        </View>
+                        <View class="px-1.5 py-0.5 rounded-[6px] bg-secondary border border-border">
+                          <Text class="text-[10.5px] font-medium text-muted-foreground">
+                            {item().providerLabel}
+                          </Text>
+                        </View>
+                      </View>
+                    );
+                  }}
+                </Each>
+                <View
+                  role="button"
+                  class="px-2.5 py-1.5 rounded-[10px] hover:bg-muted/70 flex-row items-center justify-between"
+                  onPress={() => {
+                    props.onCloseModelMenu();
+                    props.onOpenCloudSetup();
+                  }}
+                >
+                  <Text
+                    class="text-[11.5px] text-muted-foreground flex-1"
+                    style={{ numberOfLines: 1 }}
+                  >
+                    {zh() ? "+ 配置更多云端服务商 / Key…" : "+ Configure Cloud Providers…"}
+                  </Text>
+                </View>
+              </If>
 
-          <View class="h-[1px] bg-border my-1" />
-          <View
-            role="button"
-            class="px-2.5 py-1.5 rounded-[10px] hover:bg-muted/70 flex-row items-center justify-between"
-            onPress={() => {
-              props.onCloseModelMenu();
-              props.onOpenModels();
-            }}
-          >
-            <Text class="text-[12px] text-muted-foreground">
-              {zh() ? "管理全部模型 / 导入 GGUF…" : "Manage All Models / Import GGUF…"}
-            </Text>
-          </View>
+              <View class="h-[1px] bg-border my-1" />
+              <View
+                role="button"
+                class="px-2.5 py-1.5 rounded-[10px] hover:bg-muted/70 flex-row items-center justify-between"
+                onPress={() => {
+                  props.onCloseModelMenu();
+                  props.onOpenModels();
+                }}
+              >
+                <Text
+                  class="text-[12px] text-muted-foreground flex-1"
+                  style={{ numberOfLines: 1 }}
+                >
+                  {zh() ? "管理全部模型 / 导入 GGUF…" : "Manage All Models / Import GGUF…"}
+                </Text>
+              </View>
+            </View>
+          </Scroll>
         </View>
       </If>
 

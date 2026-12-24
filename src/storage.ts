@@ -34,6 +34,7 @@ export interface PersistedSettings {
   webSearchEnabled?: boolean;
   permissionMode?: "ask" | "readonly" | "auto";
   midStreamBehavior?: "queue" | "steer";
+  cloudProviderUrls?: Record<string, string>;
   cloudProviderModels?: Record<string, string[]>;
   customSkills?: CustomSkill[];
   memories?: MemoryItem[];

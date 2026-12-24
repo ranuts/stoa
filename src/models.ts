@@ -12,6 +12,7 @@ export interface ModelSpec {
   hfFileHint: string;
   defaultPresetId: string;
   description: string;
+  descZh?: string;
 }
 
 export function createCustomModelSpec(filePath: string, sizeBytes: number): ModelSpec {
@@ -34,6 +35,7 @@ export function createCustomModelSpec(filePath: string, sizeBytes: number): Mode
     hfFileHint: fileName,
     defaultPresetId: "fast-9b",
     description: `Imported local GGUF · ${fileName}`,
+    descZh: `已导入本地 GGUF · ${fileName}`,
   };
 }
 
@@ -49,6 +51,7 @@ export const MODELS: ModelSpec[] = [
     hfFileHint: "Qwen3.5-9B-Uncensored-HauhauCS-Aggressive-Q6_K.gguf",
     defaultPresetId: "fast-9b",
     description: "Daily driver · natural Chinese · 52 tok/s N-gram",
+    descZh: "日常主力 · 中文自然流畅 · N-gram 加速",
   },
   {
     id: "gemma4-12b",
@@ -60,6 +63,7 @@ export const MODELS: ModelSpec[] = [
     hfFileHint: "Gemma4-12B-QAT-Uncensored-HauhauCS-Balanced-Q4_K_M.gguf",
     defaultPresetId: "logic-12b",
     description: "Hard debugging & math · fixes race bugs",
+    descZh: "复杂推理与代码排错 · 逻辑严谨",
   },
   {
     id: "gemma4-e4b",
@@ -68,9 +72,10 @@ export const MODELS: ModelSpec[] = [
     sizeLabel: "4.4 GB",
     rssGb: 4.4,
     hfRepo: "llmfan46/gemma-4-E4B-it-ultra-uncensored-heretic-GGUF",
-    hfFileHint: "Q6_K.gguf",
+    hfFileHint: "gemma-4-E4B-it-Q6_K.gguf",
     defaultPresetId: "vision-4b",
     description: "Fast 31 tok/s · 2.7s offline vision & doc triage",
+    descZh: "轻量极速 · 离线识图与文档速读",
   },
   {
     id: "ministral-3-14b",
@@ -79,9 +84,10 @@ export const MODELS: ModelSpec[] = [
     sizeLabel: "8.9 GB",
     rssGb: 8.9,
     hfRepo: "unsloth/Ministral-3-14B-Instruct-GGUF",
-    hfFileHint: "Q4_K_M.gguf",
+    hfFileHint: "Ministral-3-14B-Instruct-Q4_K_M.gguf",
     defaultPresetId: "logic-12b",
     description: "16 GB specialist · crisp code & reasoning",
+    descZh: "16 GB 进阶首选 · 编程与推理均衡",
   },
   {
     id: "devstral-small-24b",
@@ -90,9 +96,10 @@ export const MODELS: ModelSpec[] = [
     sizeLabel: "14.3 GB",
     rssGb: 14.3,
     hfRepo: "unsloth/Devstral-Small-24B-Instruct-GGUF",
-    hfFileHint: "Q4_K_M.gguf",
+    hfFileHint: "Devstral-Small-24B-Instruct-Q4_K_M.gguf",
     defaultPresetId: "logic-12b",
     description: "32 GB SWE Coding Agent specialist · multi-file diffs",
+    descZh: "32 GB 工程编程专精 · 多文件重构",
   },
   {
     id: "gemma4-26b-moe",
@@ -102,9 +109,10 @@ export const MODELS: ModelSpec[] = [
     rssGb: 16.2,
     isMoe: true,
     hfRepo: "unsloth/gemma-4-26B-A4B-it-GGUF",
-    hfFileHint: "Q4_K_M.gguf",
+    hfFileHint: "gemma-4-26B-A4B-it-Q4_K_M.gguf",
     defaultPresetId: "logic-12b",
     description: "32 GB+ Sparse MoE · 4B active · auto --cpu-moe",
+    descZh: "32 GB+ 稀疏 MoE · 4B 激活 · 自动 CPU 分流",
   },
   {
     id: "qwen3.5-35b-moe",
@@ -114,8 +122,9 @@ export const MODELS: ModelSpec[] = [
     rssGb: 20.5,
     isMoe: true,
     hfRepo: "unsloth/Qwen3.5-35B-A3B-GGUF",
-    hfFileHint: "Q4_K_M.gguf",
+    hfFileHint: "Qwen3.5-35B-A3B-Q4_K_M.gguf",
     defaultPresetId: "fast-9b",
     description: "32–48 GB Sparse MoE · 3B active · 50–100 tok/s",
+    descZh: "32–48 GB 稀疏 MoE · 3B 激活 · 极速生成",
   },
 ];

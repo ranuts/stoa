@@ -73,12 +73,10 @@ export function Sidebar(props: SidebarProps) {
       [
         {
           label: s.pinned ? t.unpinThread : t.pinThread,
-          symbol: s.pinned ? "pin.slash" : "pin",
           onSelect: () => props.onTogglePinSession(s.id),
         },
         {
           label: t.renameThread,
-          symbol: "pencil",
           onSelect: () => {
             renamingId.set(s.id);
             renameDraft.set(s.title);
@@ -86,14 +84,12 @@ export function Sidebar(props: SidebarProps) {
         },
         {
           label: t.exportMd,
-          symbol: "square.and.arrow.up",
           onSelect: () => props.onExportSession(s.id),
         },
         props.sessions().length > 1 ? { type: "separator" as const } : false,
         props.sessions().length > 1
           ? {
               label: t.deleteThread,
-              symbol: "trash",
               onSelect: () => props.onDeleteSession(s.id),
             }
           : false,

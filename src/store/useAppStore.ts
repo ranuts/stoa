@@ -72,6 +72,7 @@ export function createAppStore(mobile: boolean) {
     model: "deepseek-chat",
   });
   const cloudProviderKeys = signal<Record<string, string>>({});
+  const cloudProviderUrls = signal<Record<string, string>>({});
   const cloudProviderModels = signal<Record<string, string[]>>({});
   const hardware = signal<HardwareProfile>(buildHardwareProfile(16, false));
   const activePresetId = signal<string>(PRESETS[0].id);
@@ -199,6 +200,7 @@ export function createAppStore(mobile: boolean) {
     engineBackend,
     cloudConfig,
     cloudProviderKeys,
+    cloudProviderUrls,
     cloudProviderModels,
     hardware,
     activePresetId,
@@ -320,6 +322,7 @@ export function hydrateAppStore(
   if (s.webSearchEnabled !== undefined) store.webSearchEnabled.set(s.webSearchEnabled);
   if (s.permissionMode) store.permissionMode.set(s.permissionMode);
   if (s.midStreamBehavior) store.midStreamBehavior.set(s.midStreamBehavior);
+  if (s.cloudProviderUrls) store.cloudProviderUrls.set(s.cloudProviderUrls);
   if (s.cloudProviderModels) store.cloudProviderModels.set(s.cloudProviderModels);
   if (Array.isArray(s.customSkills)) store.customSkills.set(s.customSkills);
   if (Array.isArray(s.memories)) store.memories.set(s.memories);
@@ -362,6 +365,7 @@ export function snapshotAppStore(store: AppStore): PersistedState {
       webSearchEnabled: store.webSearchEnabled(),
       permissionMode: store.permissionMode(),
       midStreamBehavior: store.midStreamBehavior(),
+      cloudProviderUrls: store.cloudProviderUrls(),
       cloudProviderModels: store.cloudProviderModels(),
       customSkills: store.customSkills(),
       memories: store.memories(),

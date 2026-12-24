@@ -2,7 +2,7 @@ import { expect, open, test } from "nsh/test";
 import { DEFAULT_CUSTOM_SKILLS, matchSlashCommands, resolveExactSlashCommand } from "./src/commands";
 import { formatApprovalDetail } from "./src/components/ApprovalModal";
 import { CONNECTOR_CATALOG, filterConnectorCatalog } from "./src/connectors";
-import { buildEngineArgs, buildResumableDownloadArgs } from "./src/engine";
+import { buildEngineArgs, buildResumableDownloadArgs, matchesModelFilename } from "./src/engine";
 import { buildHardwareProfile, evaluateModelFit, wiredLimitCommand } from "./src/fit";
 import { compactToolOutput, CURATED_TOOLS, executeLocalTool, RepeatCallGuard, safeCalculate } from "./src/harness";
 import { approvalScopeKey, assessToolRisk, buildLineDiff } from "./src/hitl";
@@ -430,4 +430,13 @@ test("guards workspace queries from web search, caches streaming blocks, formats
   expect(diff).toContain("- b");
   expect(diff).toContain("+ B");
   expect(CURATED_TOOLS.some((t) => t.function.name === "ask_user")).toBe(true);
+
+  // Local GGUF matching must NEVER cross-match different models sharing a quant suffix
+  const gemma12b = MODELS.find((m) => m.id === "gemma4-12b")!;
+  const ministral14b = MODELS.find((m) => m.id === "ministral-3-14b")!;
+  const devstral24b = MODELS.find((m) => m.id === "devstral-small-24b")!;
+  const gemmaFile = "Gemma4-12B-QAT-Uncensored-HauhauCS-Balanced-Q4_K_M.gguf";
+  expect(matchesModelFilename(gemmaFile, gemma12b, false)).toBe(true);
+  expect(matchesModelFilename(gemmaFile, ministral14b, false)).toBe(false);
+  expect(matchesModelFilename(gemmaFile, devstral24b, false)).toBe(false);
 });

@@ -1,17 +1,22 @@
-export type CloudProviderId = "deepseek" | "openai" | "claude" | "grok";
+export type CloudProviderId = "deepseek" | "openai" | "claude" | "grok" | "custom";
 
 export interface CloudProviderPreset {
   id: CloudProviderId;
   label: string;
+  labelZh?: string;
+  subtitleZh?: string;
+  subtitleEn?: string;
   baseUrl: string;
   defaultModel: string;
   models: string[];
   keyPlaceholder: string;
+  isCustom?: boolean;
 }
 
 /**
- * Built-in flagship Cloud LLM provider presets (OpenAI-compatible endpoints).
- * Users configure an API key per provider first, then pick or fetch models.
+ * Built-in flagship Cloud LLM provider presets + Custom OpenAI-Compatible endpoint.
+ * Users configure an API key (and optional custom Base URL) per provider first,
+ * then pick, fetch, or manually add model IDs.
  */
 export const CLOUD_PROVIDERS: CloudProviderPreset[] = [
   {
@@ -46,15 +51,37 @@ export const CLOUD_PROVIDERS: CloudProviderPreset[] = [
     models: ["grok-3", "grok-3-mini"],
     keyPlaceholder: "xai-...",
   },
+  {
+    id: "custom",
+    label: "Custom (OpenAI-Compatible)",
+    labelZh: "自定义服务商 (OpenAI 兼容)",
+    subtitleZh: "OpenRouter / 硅基流动 / One-API / Ollama / 内网网关",
+    subtitleEn: "OpenRouter, SiliconFlow, One-API, vLLM, or custom relay",
+    baseUrl: "https://openrouter.ai/api/v1",
+    defaultModel: "",
+    models: [],
+    keyPlaceholder: "sk-...",
+    isCustom: true,
+  },
 ];
 
-export function detectCloudProvider(baseUrl: string): CloudProviderPreset | null {
-  const lower = (baseUrl || "").toLowerCase();
+export function detectCloudProvider(
+  baseUrl: string,
+  customUrls?: Record<string, string>,
+): CloudProviderPreset | null {
+  const lower = (baseUrl || "").trim().replace(/\/+$/, "").toLowerCase();
+  if (!lower) return null;
+  if (customUrls) {
+    for (const p of CLOUD_PROVIDERS) {
+      const ov = customUrls[p.id]?.trim().replace(/\/+$/, "").toLowerCase();
+      if (ov && (lower === ov || lower.startsWith(ov))) return p;
+    }
+  }
   if (lower.includes("deepseek")) return CLOUD_PROVIDERS[0];
   if (lower.includes("openai.com")) return CLOUD_PROVIDERS[1];
   if (lower.includes("anthropic.com")) return CLOUD_PROVIDERS[2];
   if (lower.includes("x.ai")) return CLOUD_PROVIDERS[3];
-  return null;
+  return CLOUD_PROVIDERS[4];
 }
 
 /**

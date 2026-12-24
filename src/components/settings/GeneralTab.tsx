@@ -170,7 +170,15 @@ export function GeneralTab(props: SettingsModalProps) {
         <FormRow
           label={zh() ? "空闲自动卸载释放内存" : "Idle Auto-Unload"}
           desc={zh() ? "空闲超时后自动保存 KV 到 SSD 并停服" : "Save KV to SSD & free RAM when idle"}
-          value={props.idleUnloadMins() === 0 ? "OFF" : `${props.idleUnloadMins()}m`}
+          value={
+            props.idleUnloadMins() === 0
+              ? zh()
+                ? "关闭"
+                : "OFF"
+              : zh()
+                ? `${props.idleUnloadMins()} 分钟`
+                : `${props.idleUnloadMins()}m`
+          }
           active={props.idleUnloadMins() > 0}
           onPress={props.onCycleIdleUnload}
         />

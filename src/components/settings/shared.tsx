@@ -61,6 +61,8 @@ export interface SettingsModalProps {
   onSelectModelsSubTab: (tab: "local" | "cloud") => void;
   cloudProviderKeys: () => Record<string, string>;
   onSaveProviderKey: (providerId: string, apiKey: string) => void;
+  cloudProviderUrls: () => Record<string, string>;
+  onSaveProviderUrl: (providerId: string, baseUrl: string) => void;
   cloudProviderModels: () => Record<string, string[]>;
   onSetProviderModels: (providerId: string, models: string[]) => void;
   onActivateCloudModel: (providerId: string, baseUrl: string, model: string) => void;

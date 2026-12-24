@@ -3,7 +3,7 @@ import { Application, Window } from "nsh/desktop";
 import { promptForUpdate } from "nsh/updater";
 import { executeAssistantTurn } from "./src/agent-runner";
 import { checkServerHealth, restoreKvSlot, saveKvSlot } from "./src/client";
-import { CLOUD_PROVIDERS, type CloudProviderId } from "./src/cloud-presets";
+import { CLOUD_PROVIDERS, detectCloudProvider, type CloudProviderId } from "./src/cloud-presets";
 import { matchSlashCommands, resolveExactSlashCommand, type SlashCommand } from "./src/commands";
 import { ApprovalModal } from "./src/components/ApprovalModal";
 import { AskUserModal } from "./src/components/AskUserModal";
@@ -341,6 +341,20 @@ function App() {
       hydrateAppStore(store, persisted, secureKey, (dir) => {
         void actions.refreshWorkspaceFiles(dir);
       });
+      // Guard against stale persisted cloud route when no API key is configured
+      if (store.routeTarget() === "cloud") {
+        const activeProv = detectCloudProvider(
+          store.cloudConfig().baseUrl,
+          store.cloudProviderUrls(),
+        );
+        const provKey = activeProv ? (providerKeys[activeProv.id] ?? "").trim() : "";
+        const mergedKey = store.cloudConfig().apiKey.trim() || provKey;
+        if (mergedKey) {
+          store.cloudConfig.set({ ...store.cloudConfig(), apiKey: mergedKey });
+        } else if (!activeProv?.isCustom || !store.cloudProviderUrls().custom?.trim()) {
+          store.routeTarget.set("local");
+        }
+      }
       store.hydrated.set(true);
       await Promise.all([actions.refreshHealth(), actions.refreshModelsAndGgufs()]);
 
@@ -615,11 +629,13 @@ function App() {
     );
   }
 
-  function activateCloudModel(providerId: CloudProviderId, model: string) {
+  function activateCloudModel(providerId: CloudProviderId, model: string, explicitBaseUrl?: string) {
     const prov = CLOUD_PROVIDERS.find((p) => p.id === providerId);
     if (!prov) return;
     const key = store.cloudProviderKeys()[providerId]?.trim() ?? "";
-    if (!key) {
+    const resolvedBaseUrl =
+      explicitBaseUrl?.trim() || store.cloudProviderUrls()[providerId]?.trim() || prov.baseUrl;
+    if (!key && !prov.isCustom) {
       store.modelsSubTab.set("cloud");
       openDrawer("models");
       showNotice(
@@ -630,13 +646,14 @@ function App() {
       return;
     }
     store.cloudConfig.set({
-      baseUrl: prov.baseUrl,
+      baseUrl: resolvedBaseUrl,
       apiKey: key,
       model,
     });
     store.routeTarget.set("cloud");
-    void saveCloudApiKeySecure(key);
-    showNotice(`${prov.label} · ${model}`);
+    if (key) void saveCloudApiKeySecure(key);
+    const label = store.locale() === "zh" && prov.labelZh ? prov.labelZh : prov.label;
+    showNotice(`${label} · ${model}`);
   }
 
   const renderComposer = () => (
@@ -670,6 +687,7 @@ function App() {
       cachedModels={store.cachedModels}
       cloudConfig={store.cloudConfig}
       cloudProviderKeys={store.cloudProviderKeys}
+      cloudProviderUrls={store.cloudProviderUrls}
       cloudProviderModels={store.cloudProviderModels}
       status={store.status}
       currentModelDisplay={store.currentModelDisplay}
@@ -1030,13 +1048,38 @@ function App() {
           onSaveProviderKey={(providerId, key) => {
             store.cloudProviderKeys.update((prev) => ({ ...prev, [providerId]: key }));
             void saveCloudApiKeySecure(key, providerId);
+            const activeProv = detectCloudProvider(
+              store.cloudConfig().baseUrl,
+              store.cloudProviderUrls(),
+            );
+            if (store.routeTarget() === "cloud" && activeProv?.id === providerId) {
+              store.cloudConfig.set({ ...store.cloudConfig(), apiKey: key });
+              if (!key.trim() && !activeProv.isCustom) {
+                store.routeTarget.set("local");
+              }
+            }
+          }}
+          cloudProviderUrls={store.cloudProviderUrls}
+          onSaveProviderUrl={(providerId, url) => {
+            store.cloudProviderUrls.update((prev) => ({ ...prev, [providerId]: url }));
+            const activeProv = detectCloudProvider(
+              store.cloudConfig().baseUrl,
+              store.cloudProviderUrls(),
+            );
+            if (store.routeTarget() === "cloud" && activeProv?.id === providerId) {
+              const fallback = CLOUD_PROVIDERS.find((p) => p.id === providerId)?.baseUrl ?? "";
+              store.cloudConfig.set({
+                ...store.cloudConfig(),
+                baseUrl: url.trim() || fallback,
+              });
+            }
           }}
           cloudProviderModels={store.cloudProviderModels}
           onSetProviderModels={(providerId, models) => {
             store.cloudProviderModels.update((prev) => ({ ...prev, [providerId]: models }));
           }}
-          onActivateCloudModel={(providerId, _baseUrl, model) => {
-            activateCloudModel(providerId as CloudProviderId, model);
+          onActivateCloudModel={(providerId, baseUrl, model) => {
+            activateCloudModel(providerId as CloudProviderId, model, baseUrl);
           }}
           customSkills={store.customSkills}
           onAddCustomSkill={(sk) =>

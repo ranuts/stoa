@@ -44,6 +44,7 @@ export interface ComposerProps {
   cachedModels: () => Record<string, LocalModelPaths>;
   cloudConfig: () => CloudConfig;
   cloudProviderKeys: () => Record<string, string>;
+  cloudProviderUrls: () => Record<string, string>;
   cloudProviderModels: () => Record<string, string[]>;
   status: () => ServerStatus;
   currentModelDisplay: () => string;
@@ -198,7 +199,13 @@ export function Composer(props: ComposerProps) {
           multiline
           submitBehavior="submit"
           class="w-full min-h-[36px] max-h-[150px] py-1 bg-transparent text-[14px] text-foreground"
-          placeholder={props.t().composerPlaceholder}
+          placeholder={
+            props.routeTarget() === "cloud"
+              ? zh()
+                ? `向 ${props.currentModelDisplay()} 提问…`
+                : `Ask ${props.currentModelDisplay()}…`
+              : props.t().composerPlaceholder
+          }
           value={props.draft()}
           onChange={(e) => props.onDraftChange(e.value)}
           onSubmit={props.onSend}
@@ -238,7 +245,9 @@ export function Composer(props: ComposerProps) {
                 class="w-1.5 h-1.5 rounded-full"
                 style={{
                   backgroundColor:
-                    props.status().state === "online" || props.routeTarget() === "cloud"
+                    (props.routeTarget() === "local" && props.status().state === "online") ||
+                    (props.routeTarget() === "cloud" &&
+                      Boolean(props.cloudConfig().apiKey.trim()))
                       ? "#28a948"
                       : "#8a8a94",
                 }}

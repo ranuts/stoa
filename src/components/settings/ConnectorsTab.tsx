@@ -29,7 +29,7 @@ export function ConnectorsTab(props: SettingsModalProps) {
         const conn = props.chromeMcpConn();
         return {
           connected: Boolean(conn),
-          statusText: conn ? `${conn.tools.length} tools` : "",
+          statusText: conn ? (zh() ? `${conn.tools.length} 个工具` : `${conn.tools.length} tools`) : "",
           actionLabel: conn ? (zh() ? "断开" : "Disconnect") : zh() ? "连接" : "Connect",
           onAction: () => props.onToggleChromeMcp(),
           helperLabel: "chrome://inspect/#remote-debugging",
@@ -49,7 +49,7 @@ export function ConnectorsTab(props: SettingsModalProps) {
         const isC7 = Boolean(conn) && props.mcpUrl().includes("context7.com");
         return {
           connected: isC7,
-          statusText: isC7 ? `${conn?.tools.length ?? 0} tools` : "",
+          statusText: isC7 ? (zh() ? `${conn?.tools.length ?? 0} 个工具` : `${conn?.tools.length ?? 0} tools`) : "",
           actionLabel: isC7 ? (zh() ? "已连接" : "Connected") : zh() ? "一键连接" : "Connect",
           onAction: () => {
             props.onMcpUrlChange(entry.defaultMcpUrl ?? "https://mcp.context7.com/mcp");

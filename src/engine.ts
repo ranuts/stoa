@@ -209,7 +209,42 @@ export async function downloadModelResumable(
   });
 }
 
-async function findGgufInDir(dir: string, hint: string): Promise<LocalModelPaths | null> {
+function normalizeModelToken(s: string): string {
+  return s.toLowerCase().replace(/[^a-z0-9]/g, "");
+}
+
+/**
+ * Matches a GGUF filename against a ModelSpec without cross-model false positives
+ * (e.g. a shared `Q4_K_M.gguf` suffix must NEVER match a different model family).
+ */
+export function matchesModelFilename(
+  fileName: string,
+  model: ModelSpec,
+  insideOwnHfRepo = false,
+): boolean {
+  const lower = fileName.toLowerCase();
+  if (!lower.endsWith(".gguf") || lower.includes("mmproj")) return false;
+  const hintLower = model.hfFileHint.toLowerCase();
+  if (lower === hintLower) return true;
+  if (insideOwnHfRepo) {
+    return lower.includes(model.quant.toLowerCase()) || lower.includes(hintLower);
+  }
+  // In shared directories, require BOTH model identity (normalized name/id) and quant
+  const normFile = normalizeModelToken(fileName);
+  const normId = normalizeModelToken(model.id.replace(/-moe$/, ""));
+  const normName = normalizeModelToken(model.name.replace(/-qat$/i, ""));
+  const quantLower = model.quant.toLowerCase();
+  const hasModelIdentity =
+    (normId.length >= 6 && normFile.includes(normId)) ||
+    (normName.length >= 6 && normFile.includes(normName));
+  return hasModelIdentity && (quantLower === "gguf" || lower.includes(quantLower));
+}
+
+async function findGgufInDir(
+  dir: string,
+  model: ModelSpec,
+  insideOwnHfRepo = false,
+): Promise<LocalModelPaths | null> {
   try {
     const entries = await fs.readdir(dir);
     let modelPath: string | null = null;
@@ -220,7 +255,7 @@ async function findGgufInDir(dir: string, hint: string): Promise<LocalModelPaths
       const lower = name.toLowerCase();
       if (lower.includes("mmproj")) {
         mmprojPath = `${dir}/${name}`;
-      } else if (name === hint || lower.includes(hint.toLowerCase())) {
+      } else if (matchesModelFilename(name, model, insideOwnHfRepo)) {
         modelPath = `${dir}/${name}`;
       }
     }
@@ -247,51 +282,48 @@ export async function findLocalModel(model: ModelSpec): Promise<LocalModelPaths 
     return null;
   }
 
-  const candidates: string[] = [];
+  const candidates: Array<{ dir: string; ownRepo: boolean }> = [];
 
   if (process.dataDir) {
-    candidates.push(`${process.dataDir}/models`);
+    candidates.push({ dir: `${process.dataDir}/models`, ownRepo: false });
   }
 
   const home = safeHomedir();
   const platform = detectPlatform();
   if (home) {
     if (platform === "macos") {
-      candidates.push(`${home}/Library/Application Support/Stoa/models`);
-      candidates.push(`${home}/Library/Caches/llama.cpp`);
+      candidates.push({ dir: `${home}/Library/Application Support/Stoa/models`, ownRepo: false });
+      candidates.push({ dir: `${home}/Library/Caches/llama.cpp`, ownRepo: false });
     } else if (platform === "windows") {
       const localAppData = process.env.LOCALAPPDATA;
       if (localAppData) {
-        candidates.push(`${localAppData}/Stoa/models`);
-        candidates.push(`${localAppData}/llama.cpp`);
+        candidates.push({ dir: `${localAppData}/Stoa/models`, ownRepo: false });
+        candidates.push({ dir: `${localAppData}/llama.cpp`, ownRepo: false });
       }
     } else if (platform === "linux") {
-      candidates.push(`${home}/.local/share/stoa/models`);
-      candidates.push(`${home}/.cache/llama.cpp`);
+      candidates.push({ dir: `${home}/.local/share/stoa/models`, ownRepo: false });
+      candidates.push({ dir: `${home}/.cache/llama.cpp`, ownRepo: false });
     }
 
     const hfDir = `${home}/.cache/huggingface/hub/models--${model.hfRepo.replace("/", "--")}/snapshots`;
     try {
       const snaps = await fs.readdir(hfDir);
       for (const snap of snaps) {
-        candidates.push(`${hfDir}/${snap}`);
+        candidates.push({ dir: `${hfDir}/${snap}`, ownRepo: true });
       }
     } catch {
       // No HF snapshot cached yet
     }
   }
 
-  for (const dir of candidates) {
-    const found = await findGgufInDir(dir, model.hfFileHint);
+  for (const c of candidates) {
+    const found = await findGgufInDir(c.dir, model, c.ownRepo);
     if (found) return found;
   }
 
   // Fallback: match against LM Studio / external GGUF caches already on disk
   const external = await discoverExternalGgufs();
-  const hintLower = model.hfFileHint.toLowerCase();
-  const hit = external.find(
-    (g) => g.name.toLowerCase() === hintLower || g.name.toLowerCase().includes(hintLower),
-  );
+  const hit = external.find((g) => matchesModelFilename(g.name, model, false));
   if (hit) {
     return { modelPath: hit.path };
   }

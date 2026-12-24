@@ -264,7 +264,7 @@ export function MessageList(props: MessageListProps) {
                                           }}
                                         >
                                           <Text class="text-[10.5px] font-medium text-foreground">
-                                            Undo
+                                            {currentLocale() === "zh" ? "撤销" : "Undo"}
                                           </Text>
                                         </View>
                                       </If>
