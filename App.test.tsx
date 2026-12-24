@@ -31,7 +31,7 @@ import {
 } from "./src/session-utils";
 import { parseStoaUrl } from "./src/url-handler";
 import { cleanTextForSpeech } from "./src/voice";
-import { rewriteSearchQuery } from "./src/web";
+import { filterRelevantResults, rewriteSearchQuery } from "./src/web";
 
 test("auto-router selects vision, hard logic, cloud, and fast daily tiers", () => {
   expect(recommendRoute("read this screenshot", true).suggestedModelId).toBe("gemma4-e4b");
@@ -405,4 +405,13 @@ test("guards workspace queries from web search, caches streaming blocks, formats
   expect(filterConnectorCatalog(CONNECTOR_CATALOG, "", false).some((c) => c.id === "chrome")).toBe(false);
   expect(filterConnectorCatalog(CONNECTOR_CATALOG, "context7", true).map((c) => c.id)).toEqual(["context7"]);
   expect(filterConnectorCatalog(CONNECTOR_CATALOG, "网关", true).map((c) => c.id)).toEqual(["gateway"]);
+
+  // Post-retrieval relevance gate drops poisoned/unrelated results
+  const filtered = filterRelevantResults("天府新区省妇幼怎么样", [
+    { title: "Fix Bluetooth problems in Windows", url: "https://microsoft.com", snippet: "Troubleshoot Bluetooth" },
+    { title: "GPT-6.3 Astra in GitHub", url: "https://github.com", snippet: "OpenAI model pricing" },
+    { title: "四川省妇幼保健院天府院区", url: "https://zh.wikipedia.org", snippet: "位于天府新区，三甲妇幼保健院" },
+  ]);
+  expect(filtered.length).toBe(1);
+  expect(filtered[0].title).toContain("妇幼");
 });

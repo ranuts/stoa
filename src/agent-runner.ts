@@ -147,14 +147,14 @@ export async function executeAssistantTurn(ctx: AgentTurnContext): Promise<strin
                   ? "已获取实时股市行情"
                   : grounded.provider === "chrome"
                     ? `已通过本地 Chrome 检索 ${grounded.sources.length} 条结果`
-                    : `已联网检索 ${grounded.sources.length} 条结果`
+                    : `已通过百科接口检索 ${grounded.sources.length} 条参考`
               : grounded.provider === "weather"
                 ? "Live weather grounded"
                 : grounded.provider === "market"
                   ? "Live market quotes grounded"
                   : grounded.provider === "chrome"
                     ? `Searched via Local Chrome (${grounded.sources.length} results)`
-                    : `Grounded with ${grounded.sources.length} web results`,
+                    : `Grounded via Wikipedia (${grounded.sources.length} references)`,
           );
         }
       }

@@ -8,7 +8,7 @@ export interface WebGroundingOutcome {
   query: string;
   contextBlock: string;
   sources: WebSearchResult[];
-  provider: "weather" | "market" | "chrome" | "bing" | "ddg" | "none";
+  provider: "weather" | "market" | "chrome" | "wiki" | "none";
 }
 
 function decodeHtmlEntities(raw: string): string {
@@ -27,18 +27,6 @@ function stripTags(html: string): string {
   return decodeHtmlEntities(html.replace(/<[^>]+>/g, " "))
     .replace(/\s+/g, " ")
     .trim();
-}
-
-function unwrapDdgUrl(href: string): string {
-  const m = href.match(/uddg=([^&]+)/);
-  if (m) {
-    try {
-      return decodeURIComponent(m[1]);
-    } catch {
-      return href;
-    }
-  }
-  return href.startsWith("//") ? `https:${href}` : href;
 }
 
 const WEATHER_CODE_ZH: Record<number, string> = {
@@ -132,88 +120,92 @@ export async function fetchLiveWeather(cityQuery: string): Promise<WebSearchResu
   }
 }
 
-async function searchBingRss(query: string, limit: number): Promise<WebSearchResult[]> {
-  const mkt = /[\u4e00-\u9fff]/.test(query) ? "&mkt=zh-CN&setlang=zh-Hans" : "";
-  const url = `https://www.bing.com/search?format=rss&q=${encodeURIComponent(query)}${mkt}`;
-  const res = await fetchWithTimeout(
-    url,
-    {
-      headers: {
-        "User-Agent": "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36",
-        Accept: "application/rss+xml,application/xml,text/xml,*/*",
-      },
-    },
-    6000,
-  );
-  if (!res.ok) return [];
-  const xml = await res.text();
-  const items: WebSearchResult[] = [];
-  const itemRe = /<item>([\s\S]*?)<\/item>/gi;
-  let m: RegExpExecArray | null;
-  while ((m = itemRe.exec(xml)) !== null && items.length < limit) {
-    const block = m[1];
-    const title = stripTags((block.match(/<title>([\s\S]*?)<\/title>/i) ?? [])[1] ?? "");
-    const link = stripTags((block.match(/<link>([\s\S]*?)<\/link>/i) ?? [])[1] ?? "");
-    const desc = stripTags((block.match(/<description>([\s\S]*?)<\/description>/i) ?? [])[1] ?? "");
-    if (title && link) {
-      items.push({ title, url: link, snippet: desc });
+const CJK_STOPWORDS = new Set([
+  "怎么", "什么", "如何", "多少", "哪里", "哪些", "这个", "那个", "一下", "可以",
+  "今天", "现在", "今年", "最近", "最新", "怎么样", "好不好", "有没有", "是否",
+]);
+
+function extractRelevanceTerms(query: string): string[] {
+  const terms = new Set<string>();
+  const lower = query.toLowerCase();
+  for (const m of lower.matchAll(/[a-z0-9]{2,}/g)) {
+    terms.add(m[0]);
+  }
+  for (const m of query.matchAll(/[\u4e00-\u9fff]{2,}/g)) {
+    const seg = m[0];
+    for (let i = 0; i < seg.length - 1; i++) {
+      const bg = seg.slice(i, i + 2);
+      if (!CJK_STOPWORDS.has(bg)) terms.add(bg);
     }
   }
-  return items;
-}
-
-async function searchDuckDuckGoHtml(query: string, limit: number): Promise<WebSearchResult[]> {
-  const url = `https://html.duckduckgo.com/html/?q=${encodeURIComponent(query)}`;
-  const res = await fetchWithTimeout(
-    url,
-    {
-      headers: {
-        "User-Agent": "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36",
-        Accept: "text/html,application/xhtml+xml",
-      },
-    },
-    6000,
-  );
-  if (!res.ok) return [];
-  const html = await res.text();
-  const linkRe = /<a[^>]*class="result__a"[^>]*href="([^"]+)"[^>]*>([\s\S]*?)<\/a>/gi;
-  const snippetRe = /<a[^>]*class="result__snippet"[^>]*>([\s\S]*?)<\/a>|<div[^>]*class="result__snippet"[^>]*>([\s\S]*?)<\/div>/gi;
-
-  const links: Array<{ url: string; title: string }> = [];
-  let lm: RegExpExecArray | null;
-  while ((lm = linkRe.exec(html)) !== null && links.length < limit) {
-    links.push({
-      url: unwrapDdgUrl(decodeHtmlEntities(lm[1])),
-      title: stripTags(lm[2]),
-    });
-  }
-  const snippets: string[] = [];
-  let sm: RegExpExecArray | null;
-  while ((sm = snippetRe.exec(html)) !== null && snippets.length < limit) {
-    snippets.push(stripTags(sm[1] ?? sm[2] ?? ""));
-  }
-  return links.map((l, i) => ({
-    title: l.title,
-    url: l.url,
-    snippet: snippets[i] ?? "",
-  }));
+  return Array.from(terms);
 }
 
 /**
- * Multi-provider zero-API-key web search: tries Bing RSS first (reliable
- * globally and on CN networks without CAPTCHA), then falls back to DuckDuckGo.
+ * Post-retrieval relevance gate: drops unrelated or anti-bot poisoned results
+ * before they can enter the LLM prompt.
+ */
+export function filterRelevantResults(
+  query: string,
+  results: WebSearchResult[],
+): WebSearchResult[] {
+  const terms = extractRelevanceTerms(query);
+  if (terms.length === 0) return results;
+  const scored = results
+    .map((r) => {
+      const haystack = `${r.title} ${r.snippet}`.toLowerCase();
+      let hits = 0;
+      for (const term of terms) {
+        if (haystack.includes(term)) hits++;
+      }
+      return { r, hits };
+    })
+    .filter((item) => item.hits > 0)
+    .sort((a, b) => b.hits - a.hits);
+  return scored.map((item) => item.r);
+}
+
+/**
+ * Official MediaWiki JSON API search (zero API key, zero HTML scraping, never poisoned).
+ */
+async function searchWikipediaApi(query: string, limit: number): Promise<WebSearchResult[]> {
+  const isZh = /[\u4e00-\u9fff]/.test(query);
+  const host = isZh ? "zh.wikipedia.org" : "en.wikipedia.org";
+  const cleaned = query
+    .replace(/(怎么样|好不好|评价|攻略|是什么|简介|介绍|吗|\?|？)/g, " ")
+    .replace(/\s+/g, " ")
+    .trim();
+  const q = cleaned || query.trim();
+  if (!q) return [];
+  const url =
+    `https://${host}/w/api.php?action=query&list=search&srsearch=${encodeURIComponent(q)}` +
+    `&srlimit=${limit}&format=json&utf8=1`;
+  const res = await fetchWithTimeout(
+    url,
+    { headers: { "User-Agent": "Stoa/0.1 (local-workbench)" } },
+    6000,
+  );
+  if (!res.ok) return [];
+  const data = (await res.json()) as {
+    query?: { search?: Array<{ title: string; snippet?: string }> };
+  };
+  const items = (data.query?.search ?? []).map((item) => ({
+    title: item.title,
+    url: `https://${host}/wiki/${encodeURIComponent(item.title.replace(/ /g, "_"))}`,
+    snippet: stripTags(item.snippet ?? ""),
+  }));
+  return filterRelevantResults(q, items);
+}
+
+/**
+ * Stable zero-key web search backed by official JSON APIs only (Wikipedia API).
+ * For full general web search (Google/Baidu/Zhihu), connect Local Chrome MCP in Settings.
  */
 export async function webSearch(query: string, limit = 5): Promise<WebSearchResult[]> {
   const q = query.trim();
   if (!q) return [];
   try {
-    const bing = await searchBingRss(q, limit);
-    if (bing.length > 0) return bing;
-  } catch {
-    // fallback to DuckDuckGo
-  }
-  try {
-    return await searchDuckDuckGoHtml(q, limit);
+    return await searchWikipediaApi(q, limit);
   } catch {
     return [];
   }
@@ -289,7 +281,7 @@ export async function rewriteSearchQuery(opts: {
   // Only invoke web search if the prompt plausibly asks for live/external web info
   // (or is a short follow-up after an existing web/weather/market turn)
   const needsLiveSignals =
-    /(天气|气温|股市|大盘|A股|港股|美股|上证|深证|纳斯达克|标普|新闻|最新|今天|现在|今年|价格|汇率|发布|官网|搜索|搜一下|查一下|联网|怎么买|多少钱|排名|比分|weather|stock|news|latest|today|price|search|http)/i;
+    /(天气|气温|股市|大盘|A股|港股|美股|上证|深证|纳斯达克|标普|新闻|最新|今天|现在|今年|价格|汇率|发布|官网|搜索|搜一下|查一下|联网|怎么买|多少钱|排名|比分|怎么样|好不好|评价|攻略|地址|weather|stock|news|latest|today|price|search|http)/i;
   const recentText = opts.recentTurns.slice(-2).map((m) => m.content).join(" ");
   const isShortFollowUp = t.length <= 10 && needsLiveSignals.test(recentText);
   if (!needsLiveSignals.test(t) && !isShortFollowUp) {
@@ -394,7 +386,8 @@ export async function buildWebGroundingContext(
   // Prefer live search inside the user's open Chrome via chrome-devtools-mcp when connected
   if (chromeSearch) {
     try {
-      const chromeHits = await chromeSearch(effectiveQuery);
+      const rawChromeHits = await chromeSearch(effectiveQuery);
+      const chromeHits = filterRelevantResults(effectiveQuery, rawChromeHits);
       if (chromeHits.length > 0) {
         const formatted = chromeHits
           .map((h, i) => `${i + 1}. **${h.title}**\n   ${h.snippet}\n   URL: ${h.url}`)
@@ -410,7 +403,7 @@ export async function buildWebGroundingContext(
         };
       }
     } catch {
-      // Fallback to Bing RSS / DuckDuckGo
+      // Fall back to official Wikipedia JSON API
     }
   }
 
@@ -426,11 +419,11 @@ export async function buildWebGroundingContext(
   return {
     query: effectiveQuery,
     sources: hits,
-    provider: "bing",
+    provider: "wiki",
     contextBlock:
-      `[Live Web Search Results · ${new Date().toLocaleString()} · Query: "${effectiveQuery}"]\n\n` +
+      `[Verified Reference Data · ${new Date().toLocaleString()} · Query: "${effectiveQuery}"]\n\n` +
       `${formatted}\n\n` +
-      `Answer strictly grounded in these live web results and cite relevant source links where helpful.`,
+      `Answer grounded in these verified references and cite relevant links. If the references do not cover a specific aspect (e.g. recent reviews), state that clearly rather than speculating.`,
   };
 }
 
