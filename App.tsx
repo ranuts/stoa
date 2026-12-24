@@ -526,13 +526,47 @@ function App() {
     const text = (overrideText ?? draft()).trim();
     if (!text || isGenerating()) return;
 
-    if (desktop && routeTarget() === "local" && !runningModelId() && idleUnloadedModelId) {
-      const spec = MODELS.find((m) => m.id === idleUnloadedModelId);
-      idleUnloadedModelId = null;
-      if (spec) {
-        showNotice(`Waking ${spec.name} and restoring KV slot…`);
-        await handleStartModel(spec);
-        await restoreKvSlot(baseUrl(), `stoa-${spec.id}.bin`).catch(() => undefined);
+    // Auto-wake or auto-start a cached local model if local server is currently offline
+    if (desktop && routeTarget() === "local") {
+      const currentHealth = await checkServerHealth(baseUrl());
+      status.set(currentHealth);
+      if (currentHealth.state !== "online") {
+        let targetSpec: ModelSpec | undefined;
+        let shouldRestoreKv = false;
+        if (idleUnloadedModelId) {
+          targetSpec = MODELS.find((m) => m.id === idleUnloadedModelId);
+          idleUnloadedModelId = null;
+          shouldRestoreKv = true;
+        } else {
+          // Pick the first cached model on disk (prefers Qwen3.5-9B daily driver)
+          const cached = cachedModels();
+          targetSpec = MODELS.find((m) => Boolean(cached[m.id]));
+          if (!targetSpec) {
+            await refreshModelsAndGgufs();
+            const rescanned = cachedModels();
+            targetSpec = MODELS.find((m) => Boolean(rescanned[m.id]));
+          }
+        }
+
+        if (targetSpec) {
+          showNotice(
+            locale() === "zh"
+              ? `本地引擎未启动，正在自动拉起 ${targetSpec.name}…`
+              : `Local engine offline — auto-starting ${targetSpec.name}…`,
+          );
+          await handleStartModel(targetSpec);
+          if (shouldRestoreKv) {
+            await restoreKvSlot(baseUrl(), `stoa-${targetSpec.id}.bin`).catch(() => undefined);
+          }
+        } else {
+          openDrawer("models");
+          showNotice(
+            locale() === "zh"
+              ? "未检测到已缓存模型，请在右侧「模型」面板点击启动或下载"
+              : "No cached local model found — start or download one in Models",
+          );
+          return;
+        }
       }
     }
 
