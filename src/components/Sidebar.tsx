@@ -169,7 +169,7 @@ export function Sidebar(props: SidebarProps) {
     <View class="w-[228px] bg-secondary/55 border-r border-border/60 flex-col">
       {/* macOS Traffic-Light Clearance + Brand Mark */}
       <View class="px-3.5 pt-10 pb-2.5 flex-row items-center gap-2">
-        <Image src={appIcon} class="w-[18px] h-[18px] rounded-[5px]" />
+        <Image src={appIcon} class="w-5 h-5 rounded-md" />
         <Text class="text-[13.5px] font-semibold text-foreground tracking-tight">Stoa</Text>
       </View>
 
@@ -230,7 +230,7 @@ export function Sidebar(props: SidebarProps) {
         </View>
       </View>
 
-      <View class="mx-3 h-[1px] bg-border/60 mb-1.5" />
+      <View class="mx-3 h-px bg-border/60 mb-1.5" />
 
       {/* Grouped Thread List with Right-Click Context Menu */}
       <Scroll class="flex-1 px-2.5 py-1">
@@ -252,7 +252,7 @@ export function Sidebar(props: SidebarProps) {
                         <View
                           role="button"
                           tooltip={<Tooltip>{s().title}</Tooltip>}
-                          class={`px-2.5 h-[34px] mb-0.5 rounded-[9px] flex-row items-center justify-between gap-1.5 transition-colors duration-150 focus-visible:ring-2 focus-visible:ring-ring ${
+                          class={`px-2.5 h-9 mb-0.5 rounded-lg flex-row items-center justify-between gap-1.5 transition-colors duration-150 focus-visible:ring-2 focus-visible:ring-ring ${
                             multiSelect() && selectedIds()[s().id]
                               ? "bg-primary/10"
                               : active()
@@ -336,7 +336,7 @@ export function Sidebar(props: SidebarProps) {
                       }
                     >
                         <View
-                          class="px-2 h-[34px] mb-0.5 rounded-[9px] bg-background border border-accent flex-row items-center gap-1"
+                          class="px-2 h-9 mb-0.5 rounded-lg bg-background border border-accent flex-row items-center gap-1"
                           onKeyDown={(e) => {
                             if (e.key === "Escape") renamingId.set(null);
                           }}

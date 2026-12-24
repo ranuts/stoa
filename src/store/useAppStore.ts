@@ -106,6 +106,7 @@ export function createAppStore(mobile: boolean) {
   const strictJson = signal<boolean>(false);
   const toolsEnabled = signal<boolean>(true);
   const webSearchEnabled = signal<boolean>(true);
+  const chromeMcpAutoConnect = signal<boolean>(false);
   const permissionMode = signal<"ask" | "readonly" | "auto">("ask");
   const midStreamBehavior = signal<"queue" | "steer">("queue");
   const workspacePanelOpen = signal<boolean>(false);
@@ -233,6 +234,7 @@ export function createAppStore(mobile: boolean) {
     strictJson,
     toolsEnabled,
     webSearchEnabled,
+    chromeMcpAutoConnect,
     permissionMode,
     midStreamBehavior,
     workspacePanelOpen,
@@ -348,6 +350,7 @@ export function hydrateAppStore(
   if (s.autoStartModel !== undefined) store.autoStartModel.set(s.autoStartModel);
   if (s.backgroundMode !== undefined) store.backgroundMode.set(s.backgroundMode);
   if (s.webSearchEnabled !== undefined) store.webSearchEnabled.set(s.webSearchEnabled);
+  if (s.chromeMcpAutoConnect !== undefined) store.chromeMcpAutoConnect.set(s.chromeMcpAutoConnect);
   if (s.permissionMode) store.permissionMode.set(s.permissionMode);
   if (s.midStreamBehavior) store.midStreamBehavior.set(s.midStreamBehavior);
   if (s.cloudProviderUrls) store.cloudProviderUrls.set(s.cloudProviderUrls);
@@ -391,6 +394,7 @@ export function snapshotAppStore(store: AppStore): PersistedState {
       autoStartModel: store.autoStartModel(),
       backgroundMode: store.backgroundMode(),
       webSearchEnabled: store.webSearchEnabled(),
+      chromeMcpAutoConnect: store.chromeMcpAutoConnect(),
       permissionMode: store.permissionMode(),
       midStreamBehavior: store.midStreamBehavior(),
       cloudProviderUrls: store.cloudProviderUrls(),

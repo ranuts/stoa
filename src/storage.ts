@@ -32,6 +32,7 @@ export interface PersistedSettings {
   autoStartModel?: boolean;
   backgroundMode?: boolean;
   webSearchEnabled?: boolean;
+  chromeMcpAutoConnect?: boolean;
   permissionMode?: "ask" | "readonly" | "auto";
   midStreamBehavior?: "queue" | "steer";
   cloudProviderUrls?: Record<string, string>;
@@ -106,6 +107,7 @@ function normalizeSettings(raw?: Partial<PersistedSettings>): PersistedSettings 
     autoStartModel: raw?.autoStartModel ?? true,
     backgroundMode: raw?.backgroundMode ?? true,
     webSearchEnabled: raw?.webSearchEnabled ?? true,
+    chromeMcpAutoConnect: raw?.chromeMcpAutoConnect ?? false,
     permissionMode: raw?.permissionMode ?? "ask",
     customSkills: Array.isArray(raw?.customSkills) ? raw.customSkills : undefined,
     memories: Array.isArray(raw?.memories) ? raw.memories : [],

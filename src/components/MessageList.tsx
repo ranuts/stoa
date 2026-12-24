@@ -70,6 +70,7 @@ export function MessageList(props: MessageListProps) {
   const editingMsgId = signal<string | null>(null);
   const editingDraft = signal("");
   const copiedMsgId = signal<string | null>(null);
+  const viewportHeight = signal<number>(0);
   let prevMsgCount = 0;
 
   // Auto-scroll to reveal newly sent user message + generous reply canvas
@@ -115,7 +116,11 @@ export function MessageList(props: MessageListProps) {
         ref={(r) => {
           listRef = r;
         }}
+        onLayout={(e) => {
+          if (e.bounds?.size?.height) viewportHeight.set(e.bounds.size.height);
+        }}
         onScroll={(e) => {
+          if (e.size?.height) viewportHeight.set(e.size.height);
           const distFromBottom =
             (e.contentSize?.height ?? 0) - ((e.offset?.y ?? 0) + (e.size?.height ?? 0));
           showJumpBottom.set(distFromBottom > 140);
@@ -146,11 +151,16 @@ export function MessageList(props: MessageListProps) {
           const needsViewportSpace = () =>
             !isUser() && isLastMessage() && props.messages().length >= 3;
 
+          const dynamicMinHeight = () => {
+            const vh = viewportHeight();
+            if (vh <= 0) return 200;
+            return Math.max(120, Math.min(Math.round(vh * 0.52), Math.max(120, vh - 180)));
+          };
+
           return (
             <View
-              class={`max-w-[680px] w-full self-center ${
-                needsViewportSpace() ? "mb-4 min-h-[340px]" : "mb-7"
-              }`}
+              class={`max-w-[680px] w-full self-center ${needsViewportSpace() ? "mb-4" : "mb-7"}`}
+              style={needsViewportSpace() ? { minHeight: dynamicMinHeight() } : undefined}
             >
               <View class={isUser() ? "self-end max-w-[80%] flex-col items-end" : "self-start w-full py-1"}>
                 <If
@@ -167,7 +177,7 @@ export function MessageList(props: MessageListProps) {
                             {(img) => (
                               <Image
                                 src={img().dataUrl}
-                                class="w-[132px] h-[96px] rounded-[12px] border border-border"
+                                class="w-32 h-24 rounded-xl border border-border"
                               />
                             )}
                           </Each>
@@ -219,7 +229,7 @@ export function MessageList(props: MessageListProps) {
                               return (
                                 <View
                                   role="button"
-                                  class="px-2.5 py-1 rounded-[8px] bg-secondary border border-border hover:bg-muted/80 active:scale-[0.97] flex-row items-center gap-1.5 max-w-[240px] transition-all duration-150"
+                                  class="px-2.5 py-1 rounded-lg bg-secondary border border-border hover:bg-muted/80 active:scale-[0.97] flex-row items-center gap-1.5 max-w-60 transition-all duration-150"
                                   onPress={() => {
                                     if (src().url) void openUrl(src().url).catch(() => undefined);
                                   }}
@@ -346,9 +356,9 @@ export function MessageList(props: MessageListProps) {
                   }
                 >
                   {/* Inline Message Editor */}
-                  <View class="w-[520px] max-w-full rounded-[16px] bg-card border border-accent p-3 flex-col gap-2">
+                  <View class="w-[520px] max-w-full rounded-2xl bg-card border border-accent p-3 flex-col gap-2">
                     <Input
-                      class="min-h-[60px] max-h-[160px] text-[14px] text-foreground bg-transparent border-0"
+                      class="min-h-16 max-h-40 text-sm text-foreground bg-transparent border-0"
                       multiline
                       value={editingDraft()}
                       onChange={(e) => editingDraft.set(e.value)}
@@ -497,7 +507,7 @@ export function MessageList(props: MessageListProps) {
         <View
           role="button"
           accessibilityLabel="Scroll to latest message"
-          class="absolute bottom-4 right-6 w-[32px] h-[32px] rounded-full bg-card border border-border shadow-md items-center justify-center hover:bg-muted active:scale-[0.95] transition-transform"
+          class="absolute bottom-4 right-6 w-8 h-8 rounded-full bg-card border border-border shadow-md items-center justify-center hover:bg-muted active:scale-[0.95] transition-transform"
           onPress={() => {
             listRef?.scrollToEnd({ animated: true });
             showJumpBottom.set(false);

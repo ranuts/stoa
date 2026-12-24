@@ -199,6 +199,7 @@ function App() {
         localRag: store.localRag(),
         attachedDocs: store.attachedDocs(),
         webSearchEnabled: store.webSearchEnabled(),
+        chromeMcpAutoConnect: store.chromeMcpAutoConnect(),
         autoRoute: store.autoRoute(),
         enableThinking: store.enableThinking(),
         maxTokens: store.maxTokens(),

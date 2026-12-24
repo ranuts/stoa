@@ -68,6 +68,7 @@ export interface AgentTurnContext {
   localRag: boolean;
   attachedDocs: AttachedDocument[];
   webSearchEnabled: boolean;
+  chromeMcpAutoConnect?: boolean;
   autoRoute: boolean;
   enableThinking: boolean;
   maxTokens: number;
@@ -152,6 +153,9 @@ export async function executeAssistantTurn(ctx: AgentTurnContext): Promise<strin
       });
       if (rewritten) {
         let shouldSearch = true;
+        if (!isChromeMcpConnected() && ctx.chromeMcpAutoConnect) {
+          await ctx.connectChromeMcp();
+        }
         if (!isChromeMcpConnected()) {
           const decision = await ctx.requestWebSetup(rewritten);
           if (decision === "connect-chrome") {

@@ -223,6 +223,7 @@ export function createEngineActions(hooks: EngineActionHooks) {
     if (store.chromeMcpConn()) {
       disconnectChromeMcp();
       store.chromeMcpConn.set(null);
+      store.chromeMcpAutoConnect.set(false);
       showNotice(store.locale() === "zh" ? "已断开本地 Chrome MCP" : "Disconnected Chrome MCP");
       return;
     }
@@ -230,6 +231,7 @@ export function createEngineActions(hooks: EngineActionHooks) {
     try {
       const conn = await connectChromeMcp(() => store.chromeMcpConn.set(null));
       store.chromeMcpConn.set(conn);
+      store.chromeMcpAutoConnect.set(true);
       showNotice(
         store.locale() === "zh"
           ? `已连接本地 Chrome（${conn.tools.length} 个工具）`
