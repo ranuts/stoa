@@ -1,0 +1,44 @@
+export type Role = "user" | "assistant";
+
+export interface TurnMetrics {
+  wallMs: number;
+  promptMs?: number;
+  promptN?: number;
+  cacheN?: number;
+  predictedN?: number;
+  predTps?: number;
+  draftN?: number;
+  draftAccepted?: number;
+}
+
+export interface ChatMessage {
+  id: string;
+  role: Role;
+  content: string;
+  reasoning?: string;
+  metrics?: TurnMetrics;
+  error?: string;
+}
+
+export interface PresetProfile {
+  id: string;
+  label: string;
+  subtitle: string;
+  enableThinking: boolean;
+  cachePrompt: boolean;
+  maxTokens: number;
+  temperature: number;
+  systemPrompt: string;
+}
+
+export interface ServerStatus {
+  state: "checking" | "online" | "offline";
+  modelName: string;
+  detail: string;
+}
+
+export interface Session {
+  id: string;
+  title: string;
+  messages: ChatMessage[];
+}
