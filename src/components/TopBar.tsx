@@ -29,7 +29,7 @@ export function TopBar(props: TopBarProps) {
         <View
           role="button"
           accessibilityLabel="Toggle Sidebar"
-          class="w-7 h-7 rounded-[10px] bg-muted/70 hover:bg-muted active:scale-[0.93] items-center justify-center transition-all duration-150"
+          class="w-7 h-7 rounded-[10px] bg-muted/70 hover:bg-muted active:scale-[0.93] items-center justify-center transition-all duration-150 focus-visible:ring-2 focus-visible:ring-ring"
           onPress={props.onToggleSidebar}
         >
           <Icon name="panel-left" size={14} tone="foreground" />
@@ -87,7 +87,7 @@ export function TopBar(props: TopBarProps) {
           <View
             role="button"
             accessibilityLabel="Toggle Workspace Dock"
-            class={`w-7 h-7 rounded-[8px] border items-center justify-center transition-all duration-150 active:scale-[0.93] ${
+            class={`w-7 h-7 rounded-[8px] border items-center justify-center transition-all duration-150 active:scale-[0.93] focus-visible:ring-2 focus-visible:ring-ring ${
               props.workspacePanelOpen()
                 ? "bg-primary border-primary"
                 : "bg-secondary border-border hover:bg-muted/70"
@@ -105,7 +105,7 @@ export function TopBar(props: TopBarProps) {
         <View
           role="button"
           accessibilityLabel="Settings"
-          class={`w-7 h-7 rounded-[8px] border items-center justify-center transition-colors ${
+          class={`w-7 h-7 rounded-[8px] border items-center justify-center transition-colors focus-visible:ring-2 focus-visible:ring-ring ${
             props.settingsActive()
               ? "bg-primary border-primary"
               : "bg-secondary border-border hover:bg-muted/70"

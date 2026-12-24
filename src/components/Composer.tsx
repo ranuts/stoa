@@ -159,7 +159,7 @@ export function Composer(props: ComposerProps) {
             <View
               role="button"
               accessibilityLabel={props.locale() === "zh" ? "附件与工具菜单" : "Attachments and tools"}
-              class={`w-8 h-8 rounded-full border items-center justify-center transition-all duration-150 active:scale-[0.92] ${
+              class={`w-8 h-8 rounded-full border items-center justify-center transition-all duration-150 active:scale-[0.92] focus-visible:ring-2 focus-visible:ring-ring ${
                 props.plusMenuOpen()
                   ? "bg-muted border-foreground/20"
                   : "bg-muted/70 border-transparent hover:bg-muted"
@@ -172,7 +172,7 @@ export function Composer(props: ComposerProps) {
             <View
               role="button"
               accessibilityLabel={props.locale() === "zh" ? "切换模型" : "Switch model"}
-              class="h-8 px-3 rounded-full bg-secondary hover:bg-muted/80 hover:border-foreground/20 active:scale-[0.97] border border-border flex-row items-center gap-1.5 transition-all duration-150"
+              class="h-8 px-3 rounded-full bg-secondary hover:bg-muted/80 hover:border-foreground/20 active:scale-[0.97] border border-border flex-row items-center gap-1.5 transition-all duration-150 focus-visible:ring-2 focus-visible:ring-ring"
               onPress={() => {
                 props.onClosePlusMenu();
                 props.onToggleModelMenu();
@@ -202,7 +202,7 @@ export function Composer(props: ComposerProps) {
               <View
                 role="button"
                 accessibilityLabel={props.locale() === "zh" ? "绑定本地目录" : "Bind local folder"}
-                class={`h-8 px-2.5 rounded-full border flex-row items-center gap-1.5 transition-all duration-150 active:scale-[0.97] ${
+                class={`h-8 px-2.5 rounded-full border flex-row items-center gap-1.5 transition-all duration-150 active:scale-[0.97] focus-visible:ring-2 focus-visible:ring-ring ${
                   props.workspaceDir()
                     ? "bg-secondary border-border hover:bg-muted/80"
                     : "bg-transparent border-border/70 hover:bg-muted/60"
@@ -241,7 +241,7 @@ export function Composer(props: ComposerProps) {
               <View
                 role="button"
                 accessibilityLabel={props.locale() === "zh" ? "语音输入" : "Voice input"}
-                class={`w-8 h-8 rounded-full items-center justify-center transition-all duration-150 active:scale-[0.92] ${
+                class={`w-8 h-8 rounded-full items-center justify-center transition-all duration-150 active:scale-[0.92] focus-visible:ring-2 focus-visible:ring-ring ${
                   props.isRecordingVoice() ? "bg-destructive" : "bg-muted/70 hover:bg-muted"
                 }`}
                 onPress={props.onVoiceInput}
@@ -265,7 +265,7 @@ export function Composer(props: ComposerProps) {
                     ? "发送消息"
                     : "Send message"
               }
-              class={`w-8 h-8 rounded-full items-center justify-center transition-all duration-150 active:scale-[0.92] ${
+              class={`w-8 h-8 rounded-full items-center justify-center transition-all duration-150 active:scale-[0.92] focus-visible:ring-2 focus-visible:ring-ring ${
                 props.isGenerating()
                   ? "bg-destructive hover:opacity-90"
                   : props.canSend()

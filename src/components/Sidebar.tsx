@@ -109,7 +109,7 @@ export function Sidebar(props: SidebarProps) {
         <Text class="text-[14px] font-medium text-foreground">Stoa</Text>
         <View
           role="button"
-          class="px-2.5 py-1.5 rounded-[10px] bg-muted hover:bg-muted/80 active:scale-[0.96] flex-row items-center gap-1.5 transition-all duration-150"
+          class="px-2.5 py-1.5 rounded-[10px] bg-muted hover:bg-muted/80 active:scale-[0.96] flex-row items-center gap-1.5 transition-all duration-150 focus-visible:ring-2 focus-visible:ring-ring"
           onPress={props.onNewThread}
         >
           <Icon name="plus" size={13} tone="foreground" />
@@ -121,7 +121,7 @@ export function Sidebar(props: SidebarProps) {
       <View class="px-3 pb-2.5">
         <View
           role="button"
-          class="w-full h-[32px] px-2.5 rounded-[10px] bg-background/70 hover:bg-background hover:border-foreground/20 active:scale-[0.98] border border-border flex-row items-center justify-between gap-2 transition-all duration-150"
+          class="w-full h-[32px] px-2.5 rounded-[10px] bg-background/70 hover:bg-background hover:border-foreground/20 active:scale-[0.98] border border-border flex-row items-center justify-between gap-2 transition-all duration-150 focus-visible:ring-2 focus-visible:ring-ring"
           onPress={props.onOpenSearch}
         >
           <View class="flex-row items-center gap-2 flex-1 min-w-0">
@@ -153,7 +153,7 @@ export function Sidebar(props: SidebarProps) {
                       else={
                         <View
                           role="button"
-                          class={`px-3 py-2 mb-0.5 rounded-[10px] flex-row items-center justify-between transition-all duration-150 active:scale-[0.98] ${
+                          class={`px-3 py-2 mb-0.5 rounded-[10px] flex-row items-center justify-between transition-all duration-150 active:scale-[0.98] focus-visible:ring-2 focus-visible:ring-ring ${
                             active() ? "bg-muted" : "hover:bg-muted/60"
                           }`}
                           onPress={() => props.onSelectSession(s().id)}

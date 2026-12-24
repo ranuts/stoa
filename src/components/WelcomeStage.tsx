@@ -28,7 +28,7 @@ export function WelcomeStage(props: WelcomeStageProps) {
             {(chip) => (
               <View
                 role="button"
-                class="px-3 py-1.5 rounded-[10px] bg-secondary border border-border hover:bg-muted/80 hover:border-foreground/20 active:scale-[0.97] flex-row items-center gap-1.5 transition-all duration-150"
+                class="px-3 py-1.5 rounded-[10px] bg-secondary border border-border hover:bg-muted/80 hover:border-foreground/20 active:scale-[0.97] flex-row items-center gap-1.5 transition-all duration-150 focus-visible:ring-2 focus-visible:ring-ring"
                 onPress={() => props.onSelectStarter(chip().prompt)}
               >
                 <Icon name={chip().icon} size={13} tone="muted" />

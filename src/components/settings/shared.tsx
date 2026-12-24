@@ -138,7 +138,7 @@ export function FormRow(p: {
       </View>
       <View
         role="button"
-        class={`px-3 py-1 rounded-[8px] border transition-colors ${
+        class={`px-3 py-1 rounded-[8px] border transition-colors focus-visible:ring-2 focus-visible:ring-ring ${
           p.active
             ? "bg-primary border-primary hover:opacity-90"
             : "bg-muted border-border hover:bg-muted/80"

@@ -25,6 +25,7 @@ export function EngineDrawer(props: SettingsModalProps) {
     <View class="absolute inset-0 items-center justify-center p-6">
       <View
         role="button"
+        focusable={false}
         accessibilityLabel="Close Settings"
         class="absolute inset-0"
         style={{ backgroundColor: "rgba(0, 0, 0, 0.28)" }}
@@ -43,7 +44,7 @@ export function EngineDrawer(props: SettingsModalProps) {
                 return (
                   <View
                     role="button"
-                    class={`px-2.5 py-2 rounded-[10px] flex-row items-center gap-2.5 transition-all duration-150 active:scale-[0.98] ${
+                    class={`px-2.5 py-2 rounded-[10px] flex-row items-center gap-2.5 transition-all duration-150 active:scale-[0.98] focus-visible:ring-2 focus-visible:ring-ring ${
                       selected() ? "bg-muted" : "hover:bg-muted/60"
                     }`}
                     onPress={() => props.onSelectTab(item().id)}
@@ -68,7 +69,7 @@ export function EngineDrawer(props: SettingsModalProps) {
 
           <View
             role="button"
-            class="px-3 py-1.5 rounded-[8px] bg-muted items-center"
+            class="px-3 py-1.5 rounded-[8px] bg-muted items-center focus-visible:ring-2 focus-visible:ring-ring"
             onPress={props.onClose}
           >
             <Text class="text-[12px] font-medium text-foreground">{props.t().done}</Text>

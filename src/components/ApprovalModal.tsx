@@ -64,14 +64,14 @@ export function ApprovalModal(props: ApprovalModalProps) {
         <View class="flex-row justify-end gap-2 pt-1">
           <View
             role="button"
-            class="px-3 py-1.5 rounded-[10px] bg-secondary border border-border"
+            class="px-3 py-1.5 rounded-[10px] bg-secondary border border-border focus-visible:ring-2 focus-visible:ring-ring"
             onPress={() => props.pending()?.resolve("deny")}
           >
             <Text class="text-[12px] text-foreground">{props.t().deny}</Text>
           </View>
           <View
             role="button"
-            class="px-3 py-1.5 rounded-[10px] bg-muted border border-border"
+            class="px-3 py-1.5 rounded-[10px] bg-muted border border-border focus-visible:ring-2 focus-visible:ring-ring"
             onPress={() => props.pending()?.resolve("allow-session")}
           >
             <Text class="text-[12px] font-medium text-foreground">
@@ -80,7 +80,7 @@ export function ApprovalModal(props: ApprovalModalProps) {
           </View>
           <View
             role="button"
-            class="px-3 py-1.5 rounded-[10px] bg-primary"
+            class="px-3 py-1.5 rounded-[10px] bg-primary focus-visible:ring-2 focus-visible:ring-ring"
             onPress={() => props.pending()?.resolve("allow-once")}
           >
             <Text class="text-[12px] font-medium text-primary-foreground">

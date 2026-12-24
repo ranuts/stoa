@@ -114,6 +114,7 @@ export function CommandPalette(props: CommandPaletteProps) {
     >
       <View
         role="button"
+        focusable={false}
         accessibilityLabel="Close Command Palette"
         class="absolute inset-0"
         style={{ backgroundColor: "rgba(0, 0, 0, 0.28)" }}
