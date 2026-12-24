@@ -49,7 +49,10 @@ case "$TARGET" in
 
     if [[ -d "$OUT_DIR" ]]; then
       TAR_PATH="$OUT_DIR/Stoa-linux-x64.tar.gz"
-      tar -czf "$TAR_PATH" -C "$OUT_DIR" --exclude="Stoa-linux-x64.tar.gz" .
+      TMP_TAR="/tmp/Stoa-linux-x64.tar.gz"
+      rm -f "$TAR_PATH" "$TMP_TAR"
+      tar -czf "$TMP_TAR" -C "$OUT_DIR" .
+      mv "$TMP_TAR" "$TAR_PATH"
       echo "==> Ready: $TAR_PATH"
     fi
     ;;

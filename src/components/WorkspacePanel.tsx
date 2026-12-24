@@ -2,7 +2,7 @@ import * as fs from "fs/promises";
 import { spawn } from "process";
 import { Clipboard, Scroll, Text, View, colorScheme, effect, signal } from "nsh";
 import { FileDialog, revealPath } from "nsh/desktop";
-import type { Locale } from "../i18n";
+import { tr, type I18nKey, type Locale } from "../i18n";
 import { syntaxColor, tokenizeCode } from "../syntax";
 import { getMonoFontFamily } from "../theme";
 import type { ArtifactItem } from "../types";
@@ -38,7 +38,7 @@ function openExternalApp(appName: string, targetDir: string) {
 }
 
 export function WorkspacePanel(props: WorkspacePanelProps) {
-  const zh = () => props.locale() === "zh";
+  const L = (k: I18nKey, p?: Record<string, string | number>) => tr(props.locale(), k, p);
   const currentDir = signal<string>(props.rootDir());
   const entries = signal<DirEntry[]>([]);
   const previewName = signal<string>("");
@@ -92,7 +92,7 @@ export function WorkspacePanel(props: WorkspacePanelProps) {
       const lines = raw.split(/\r?\n/).slice(0, 50).join("\n");
       previewText.set(lines.slice(0, 2400));
     } catch {
-      previewText.set(zh() ? "（二进制文件或无法预览）" : "(Binary or unreadable file)");
+      previewText.set(L("workspace.binaryPreview"));
     }
   };
 
@@ -116,11 +116,11 @@ export function WorkspacePanel(props: WorkspacePanelProps) {
     if (!art) return;
     try {
       const dest = await FileDialog.saveFile({
-        title: zh() ? `另存 ${art.title}` : `Save ${art.title}`,
+        title: L("workspace.saveTitle", { title: art.title }),
       });
       if (!dest) return;
       await fs.writeFile(dest, art.content);
-      props.onNotice(zh() ? `已保存至 ${dest.split("/").pop()}` : `Saved ${dest.split("/").pop()}`);
+      props.onNotice(L("workspace.savedNotice", { name: dest.split("/").pop() ?? dest }));
     } catch {
       // cancelled
     }
@@ -139,7 +139,7 @@ export function WorkspacePanel(props: WorkspacePanelProps) {
             onPress={() => props.onSelectTab("files")}
           >
             <Text class="text-[11.5px] font-medium text-foreground">
-              {zh() ? "文件" : "Files"}
+              {L("workspace.filesTab")}
             </Text>
           </View>
           <View
@@ -150,14 +150,14 @@ export function WorkspacePanel(props: WorkspacePanelProps) {
             onPress={() => props.onSelectTab("artifact")}
           >
             <Text class="text-[11.5px] font-medium text-foreground">
-              {zh() ? "产物" : "Artifact"}
+              {L("workspace.artifactTab")}
             </Text>
           </View>
         </View>
 
         <View
           role="button"
-          accessibilityLabel={zh() ? "关闭工作区面板" : "Close Workspace Panel"}
+          accessibilityLabel={L("workspace.closePanel")}
           class="w-6 h-6 rounded-[6px] items-center justify-center hover:bg-muted/80"
           onPress={props.onClose}
         >
@@ -175,7 +175,7 @@ export function WorkspacePanel(props: WorkspacePanelProps) {
               <View class="flex-1 items-center justify-center p-6 gap-3">
                 <Icon name="folder" size={22} tone="muted" />
                 <Text class="text-[12.5px] text-muted-foreground text-center">
-                  {zh() ? "绑定一个本地目录即可浏览文件并直接 @ 引用" : "Bind a local folder to browse and @-reference files"}
+                  {L("workspace.emptyHint")}
                 </Text>
                 <View
                   role="button"
@@ -183,7 +183,7 @@ export function WorkspacePanel(props: WorkspacePanelProps) {
                   onPress={props.onChooseFolder}
                 >
                   <Text class="text-[12px] font-medium text-primary-foreground">
-                    {zh() ? "选择本地目录…" : "Choose Folder…"}
+                    {L("workspace.chooseFolder")}
                   </Text>
                 </View>
               </View>
@@ -315,9 +315,7 @@ export function WorkspacePanel(props: WorkspacePanelProps) {
               <View class="flex-1 items-center justify-center p-6 gap-2">
                 <Icon name="book-open" size={20} tone="muted" />
                 <Text class="text-[12.5px] text-muted-foreground text-center">
-                  {zh()
-                    ? "点击聊天中任意代码块右上角的「Artifact」即可在此放大浏览或另存为文件"
-                    : "Click 'Artifact' on any code block in chat to inspect or save it here"}
+                  {L("workspace.artifactEmptyHint")}
                 </Text>
               </View>
             }
@@ -334,12 +332,12 @@ export function WorkspacePanel(props: WorkspacePanelProps) {
                     const art = props.artifact();
                     if (art) {
                       void Clipboard.writeText(art.content).then(() =>
-                        props.onNotice(zh() ? "已复制产物内容" : "Copied artifact"),
+                        props.onNotice(L("workspace.copiedArtifact")),
                       );
                     }
                   }}
                 >
-                  <Text class="text-[11px] text-foreground">{zh() ? "复制" : "Copy"}</Text>
+                  <Text class="text-[11px] text-foreground">{L("common.copy")}</Text>
                 </View>
                 <View
                   role="button"
@@ -347,7 +345,7 @@ export function WorkspacePanel(props: WorkspacePanelProps) {
                   onPress={() => void handleSaveArtifact()}
                 >
                   <Text class="text-[11px] font-medium text-primary-foreground">
-                    {zh() ? "另存…" : "Save…"}
+                    {L("workspace.saveBtn")}
                   </Text>
                 </View>
               </View>

@@ -312,7 +312,11 @@
     "binaryPreview": "(Binary or unreadable file)",
     "saveTitle": "Save {{title}}",
     "savedNotice": "Saved {{name}}",
-    "emptyHint": "Bind a local folder to browse and @-reference files"
+    "emptyHint": "Bind a local folder to browse and @-reference files",
+    "chooseFolder": "Choose Folder…",
+    "artifactEmptyHint": "Click 'Artifact' on any code block in chat to inspect or save it here",
+    "copiedArtifact": "Copied artifact",
+    "saveBtn": "Save…"
   },
   "notices": {
     "steeringNow": "Interrupting current reply to send now…",

@@ -312,7 +312,11 @@
     "binaryPreview": "（二进制文件或无法预览）",
     "saveTitle": "另存 {{title}}",
     "savedNotice": "已保存至 {{name}}",
-    "emptyHint": "绑定一个本地目录即可浏览文件并直接 @ 引用"
+    "emptyHint": "绑定一个本地目录即可浏览文件并直接 @ 引用",
+    "chooseFolder": "选择本地目录…",
+    "artifactEmptyHint": "点击聊天中任意代码块右上角的「Artifact」即可在此放大浏览或另存为文件",
+    "copiedArtifact": "已复制产物内容",
+    "saveBtn": "另存…"
   },
   "notices": {
     "steeringNow": "已打断当前生成，立即发送新消息…",

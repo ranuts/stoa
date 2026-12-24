@@ -1,8 +1,8 @@
 {
   "name": "Stoa",
   "id": "com.chaxus.stoa",
-  "version": "0.1.0",
-  "build": 1,
+  "version": "0.1.3",
+  "build": 3,
   "icon": "assets/icon.png",
   "schemes": ["stoa"],
   "fileTypes": [
@@ -26,7 +26,7 @@
     },
     "fs": {
       "read": ["${homeDir}", "${dataDir}"],
-      "write": ["${dataDir}"]
+      "write": ["${homeDir}", "${dataDir}"]
     },
     "process": {
       "execute": [
@@ -38,7 +38,6 @@
         "llama-server.exe",
         "mlx_lm.server",
         "/usr/bin/security",
-        "/usr/bin/say",
         "/usr/sbin/sysctl",
         "/usr/bin/env",
         "curl",
@@ -47,8 +46,6 @@
         "/opt/homebrew/bin/node",
         "/usr/local/bin/node",
         "/usr/bin/node",
-        "whisper-cli",
-        "/opt/homebrew/bin/whisper-cli",
         "powershell.exe",
         "secret-tool",
         "/bin/ps",
