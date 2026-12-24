@@ -17,7 +17,13 @@ Stoa is designed around two principles: **native lightweight footprint** (AppKit
 - **P3 Lightweight Harness, MCP Host, Power & Security**:
   - One-click `JSON: ON` toggle injects `response_format: { type: "json_object" }` (GBNF grammar masking on `llama-server`) for 0% JSON syntax errors
   - Curated 4-tool local harness + standard Streamable HTTP **MCP Host** (`initialize` / `tools/list` / `tools/call`, capped at <= 8 active tools total) with `<= 2,400`-char output compaction
-  - **Idle Auto-Unload** (`10m` default: auto-saves KV slot to SSD and stops `llama-server` to free RAM) + **Eco Mode** (`-b 512 -ub 256` for cooler/quieter battery use) + **Offline TTS** (`/usr/bin/say` on macOS) + **macOS Keychain** storage for Cloud API keys (never written in plaintext JSON)
+  - **Idle Auto-Unload** (`10m` default: auto-saves KV slot to SSD and stops `llama-server` to free RAM) + **Eco Mode** (`-b 512 -ub 256` for cooler/quieter battery use) + **Offline TTS & STT** (macOS `/usr/bin/say`, Windows `System.Speech`, Linux `espeak-ng`, plus offline `whisper-cli` voice capture) + **Cross-Platform Secret Store** (macOS Keychain, Windows DPAPI, Linux `secret-tool`, never written in plaintext JSON)
+- **Workbench UX, File RAG, Local AI Gateway & Distribution**:
+  - Decluttered main bar + collapsible **Engine & Tuning Drawer** (`src/components/EngineDrawer.tsx`, `Sidebar.tsx`, `MessageList.tsx`)
+  - **File-Mounted Local RAG** (`+ Doc` via native `Picker.pickFiles`), **External GGUF Scanner** (LM Studio / Ollama / HuggingFace / llama.cpp caches) + resumable HTTP Range downloader (`curl -C -`)
+  - **Thread Search**, **Markdown Export** (`Export MD`), and **Edit & Branch** conversation forking (`src/session-utils.ts`)
+  - **Local OpenAI-Compatible AI Gateway** (`scripts/stoa-gateway.mjs`, `http://127.0.0.1:11435/v1`) so Cursor, VS Code, Zed, or Claude Code share Stoa's local/cloud routing
+  - macOS `.dmg` packager with optional Developer ID signing & notarization (`scripts/package-dmg.sh`) + built-in `nsh/updater` update check
 - **P2 Hybrid Routing & Hardware Fit Guard**:
   - One-click `Local` / `Cloud` route switcher supporting any OpenAI-compatible cloud endpoint (OpenAI, OpenRouter, DeepSeek, etc.) with masked API key persisted locally
   - Automatic macOS RAM detection (`sysctl -n hw.memsize`) with live `Fits` / `Tight` / `Swap Risk` badges on every model card (dynamically recalculating when switching between `16K` and `32K Q8` KV cache)

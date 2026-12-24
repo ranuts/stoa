@@ -38,6 +38,115 @@ function safeHomedir(): string | null {
   }
 }
 
+export interface DiscoveredGguf {
+  name: string;
+  path: string;
+  source: "Stoa" | "LM Studio" | "HuggingFace" | "Ollama" | "llama.cpp";
+}
+
+async function walkGgufFiles(dir: string, maxDepth = 3): Promise<string[]> {
+  if (maxDepth < 0) return [];
+  const results: string[] = [];
+  try {
+    const entries = await fs.readdir(dir);
+    for (const name of entries) {
+      const full = `${dir}/${name}`;
+      if (name.endsWith(".gguf")) {
+        results.push(full);
+      } else if (maxDepth > 0 && !name.startsWith(".")) {
+        const nested = await walkGgufFiles(full, maxDepth - 1);
+        for (const n of nested) results.push(n);
+      }
+    }
+  } catch {
+    // Directory missing or unreadable
+  }
+  return results;
+}
+
+/**
+ * Scans Stoa, LM Studio, HuggingFace, Ollama, and llama.cpp caches so existing
+ * multi-GB GGUF weights on disk are reused without re-downloading.
+ */
+export async function discoverExternalGgufs(): Promise<DiscoveredGguf[]> {
+  const home = safeHomedir();
+  if (!home) return [];
+
+  const roots: Array<{ dir: string; source: DiscoveredGguf["source"] }> = [
+    { dir: `${home}/Library/Application Support/Stoa/models`, source: "Stoa" },
+    { dir: `${home}/.lmstudio/models`, source: "LM Studio" },
+    { dir: `${home}/.cache/lm-studio/models`, source: "LM Studio" },
+    { dir: `${home}/.cache/huggingface/hub`, source: "HuggingFace" },
+    { dir: `${home}/Library/Caches/llama.cpp`, source: "llama.cpp" },
+    { dir: `${home}/.cache/llama.cpp`, source: "llama.cpp" },
+    { dir: `${home}/.ollama/models`, source: "Ollama" },
+  ];
+  if (process.dataDir) {
+    roots.unshift({ dir: `${process.dataDir}/models`, source: "Stoa" });
+  }
+
+  const seen = new Set<string>();
+  const out: DiscoveredGguf[] = [];
+  for (const root of roots) {
+    const files = await walkGgufFiles(root.dir, 3);
+    for (const full of files) {
+      const base = full.split("/").pop() ?? full;
+      if (base.toLowerCase().includes("mmproj") || seen.has(full)) continue;
+      seen.add(full);
+      out.push({ name: base, path: full, source: root.source });
+    }
+  }
+  return out;
+}
+
+export function buildResumableDownloadArgs(
+  model: ModelSpec,
+  destPath: string,
+): { url: string; args: string[] } {
+  const url = `https://huggingface.co/${model.hfRepo}/resolve/main/${model.hfFileHint}`;
+  return {
+    url,
+    args: ["-fSL", "-C", "-", "--progress-bar", "-o", destPath, url],
+  };
+}
+
+/**
+ * Downloads a model GGUF into Stoa's local model directory with HTTP Range
+ * resume (`curl -C -`) so interrupted multi-GB transfers never start over.
+ */
+export async function downloadModelResumable(
+  model: ModelSpec,
+  onProgress: (line: string) => void,
+): Promise<string> {
+  if (!isDesktopPlatform()) {
+    throw new Error("Resumable GGUF download is only available on desktop.");
+  }
+  const home = safeHomedir();
+  const dir = process.dataDir
+    ? `${process.dataDir}/models`
+    : `${home ?? "."}/Library/Application Support/Stoa/models`;
+  await fs.mkdir(dir, { recursive: true });
+  const destPath = `${dir}/${model.hfFileHint}`;
+  const { args } = buildResumableDownloadArgs(model, destPath);
+
+  onProgress(`Downloading ${model.name} (resumable)…`);
+  return await new Promise<string>((resolve, reject) => {
+    const child = spawn("curl", args, { lines: true });
+    child.on("stderr", (line) => {
+      const t = line.trim();
+      if (t) onProgress(t.slice(0, 64));
+    });
+    child.on("exit", (res) => {
+      if (res.code === 0) {
+        onProgress(`Downloaded ${model.name}`);
+        resolve(destPath);
+      } else {
+        reject(new Error(`curl exited with code ${res.code ?? -1}`));
+      }
+    });
+  });
+}
+
 async function findGgufInDir(dir: string, hint: string): Promise<LocalModelPaths | null> {
   try {
     const entries = await fs.readdir(dir);
@@ -102,6 +211,16 @@ export async function findLocalModel(model: ModelSpec): Promise<LocalModelPaths 
   for (const dir of candidates) {
     const found = await findGgufInDir(dir, model.hfFileHint);
     if (found) return found;
+  }
+
+  // Fallback: match against LM Studio / external GGUF caches already on disk
+  const external = await discoverExternalGgufs();
+  const hintLower = model.hfFileHint.toLowerCase();
+  const hit = external.find(
+    (g) => g.name.toLowerCase() === hintLower || g.name.toLowerCase().includes(hintLower),
+  );
+  if (hit) {
+    return { modelPath: hit.path };
   }
   return null;
 }

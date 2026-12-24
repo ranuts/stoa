@@ -4,6 +4,7 @@ Process notes, architecture decisions, and verification logs for `chaxus/stoa`.
 
 | Date | Entry | Summary |
 | --- | --- | --- |
+| 2026-12-24 | [ui-refactor-file-rag-gateway-distribution](2026-12-24-ui-refactor-file-rag-gateway-distribution.md) | Refactor `App.tsx` into `Sidebar` / `EngineDrawer` / `MessageList`, add file-mounted Local RAG (`+ Doc`), external GGUF scanner + resumable downloader, thread search / Markdown export / Edit & Branch, offline STT + cross-platform TTS/Keychain, Local OpenAI AI Gateway (`:11435`), `package-dmg.sh`, and `nsh/updater` |
 | 2026-12-24 | [mcp-host-idle-eco-voice-keychain](2026-12-24-mcp-host-idle-eco-voice-keychain.md) | Add Streamable HTTP MCP Host, Idle Auto-Unload (auto-save KV + free RAM), Eco battery mode (`-b 512 -ub 256`), offline macOS TTS (`Speak`), and macOS Keychain storage for Cloud API keys |
 | 2026-12-24 | [frontier-mtp-64k-specialists-and-deferred](2026-12-24-frontier-mtp-64k-specialists-and-deferred.md) | Add native `MTP` speculative mode (`draft-mtp`), `64K Q4` extreme context, `Ministral-3-14B` / `Devstral-24B` specialist catalog, and formally document deferred frontier items (TurboQuant 2–3 bit KV, ANE/NPU heterogeneous offload, native 1.58-bit BitNet) with exact adoption triggers |
 | 2026-12-24 | [kv-slot-rag-autoroute-mlx](2026-12-24-kv-slot-rag-autoroute-mlx.md) | Add SSD KV slot persistence (`Save KV` / `Load KV`), zero-RAM local RAG + rolling history compaction, heuristic Auto-Router, and Apple MLX dual-engine support |

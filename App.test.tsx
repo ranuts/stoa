@@ -1,13 +1,23 @@
 import { expect, open, test } from "nsh/test";
-import { buildEngineArgs } from "./src/engine";
+import { buildEngineArgs, buildResumableDownloadArgs } from "./src/engine";
 import { buildHardwareProfile, evaluateModelFit, wiredLimitCommand } from "./src/fit";
 import { compactToolOutput, executeLocalTool, safeCalculate } from "./src/harness";
 import { bytesToBase64, makeDataUrl } from "./src/images";
 import { parseContentBlocks } from "./src/markdown";
 import { mcpToolsToOpenAI } from "./src/mcp";
 import { MODELS } from "./src/models";
-import { applyLocalRagIfLong, compactConversationHistory } from "./src/rag";
+import {
+  applyLocalRagIfLong,
+  compactConversationHistory,
+  retrieveFromDocuments,
+} from "./src/rag";
 import { recommendRoute } from "./src/router";
+import {
+  exportSessionToMarkdown,
+  filterSessions,
+  forkSessionAtMessage,
+} from "./src/session-utils";
+import { cleanTextForSpeech } from "./src/voice";
 
 test("auto-router selects vision, hard logic, cloud, and fast daily tiers", () => {
   expect(recommendRoute("read this screenshot", true).suggestedModelId).toBe("gemma4-e4b");
@@ -16,7 +26,7 @@ test("auto-router selects vision, hard logic, cloud, and fast daily tiers", () =
   expect(recommendRoute("rewrite EUR to USD", false).enableThinking).toBe(false);
 });
 
-test("local RAG compacts massive prompts and rolling compaction trims old turns", () => {
+test("local RAG compacts massive prompts, queries mounted files, and trims old turns", () => {
   const filler = "General architecture notes about frontend rendering. ".repeat(120);
   const needle = "The exact x2t-wasm bundle size is 6.6 MB after brotli compression. ";
   const bigPrompt = `${filler}\n${needle}\n${filler}\nQuestion: What is the x2t-wasm bundle size?`;
@@ -25,6 +35,17 @@ test("local RAG compacts massive prompts and rolling compaction trims old turns"
   expect(rag.compacted).toBe(true);
   expect(rag.prompt).toContain("6.6 MB");
   expect(rag.prompt.length).toBeLessThan(bigPrompt.length);
+
+  const fileRag = retrieveFromDocuments(
+    [
+      { id: "d1", name: "notes.md", text: `${filler}\n${needle}`, chars: filler.length + needle.length },
+      { id: "d2", name: "other.txt", text: "Unrelated grocery list: apples, bread, milk.", chars: 44 },
+    ],
+    "What is the x2t-wasm bundle size?",
+    2,
+  );
+  expect(fileRag.contextBlock).toContain("[File: notes.md");
+  expect(fileRag.contextBlock).toContain("6.6 MB");
 
   const longHistory = Array.from({ length: 12 }, (_, i) => ({
     id: `m-${i}`,
@@ -36,7 +57,43 @@ test("local RAG compacts massive prompts and rolling compaction trims old turns"
   expect(compacted[0].id).toBe("rolling-digest");
 });
 
-test("builds llama-server CLI args for 64K Q4, Draft, native MTP, --cpu-moe, and --slot-save-path", () => {
+test("session utilities support search, Markdown export, and edit-and-branch", () => {
+  const sessions = [
+    {
+      id: "s1",
+      title: "Metal KV Tuning",
+      messages: [
+        { id: "m1", role: "user" as const, content: "Compare Q8_0 vs Q4_0 KV cache." },
+        {
+          id: "m2",
+          role: "assistant" as const,
+          content: "Q8_0/Q4_0 asymmetric KV saves ~30% memory.",
+          reasoning: "Check bandwidth vs perplexity trade-off.",
+        },
+      ],
+    },
+    {
+      id: "s2",
+      title: "Grocery List",
+      messages: [{ id: "m3", role: "user" as const, content: "Buy coffee beans." }],
+    },
+  ];
+
+  expect(filterSessions(sessions, "asymmetric").length).toBe(1);
+  expect(filterSessions(sessions, "coffee")[0].id).toBe("s2");
+
+  const md = exportSessionToMarkdown(sessions[0]);
+  expect(md).toContain("# Metal KV Tuning");
+  expect(md).toContain("<summary>Thinking</summary>");
+  expect(md).toContain("Q8_0/Q4_0 asymmetric KV");
+
+  const branched = forkSessionAtMessage(sessions[0], "m1", "s1-branch");
+  expect(branched?.forked.id).toBe("s1-branch");
+  expect(branched?.forked.messages.length).toBe(0);
+  expect(branched?.draftText).toBe("Compare Q8_0 vs Q4_0 KV cache.");
+});
+
+test("builds llama-server CLI args, resumable download args, and speech cleanup", () => {
   const qwen9b = MODELS[0];
   const args9b = buildEngineArgs(
     {
@@ -56,6 +113,15 @@ test("builds llama-server CLI args for 64K Q4, Draft, native MTP, --cpu-moe, and
   expect(args9b).toContain("draft-simple,ngram-simple");
   expect(args9b).toContain("--spec-draft-hf");
   expect(args9b).toContain("--slot-save-path");
+
+  const dl = buildResumableDownloadArgs(qwen9b, "/tmp/qwen.gguf");
+  expect(dl.args).toContain("-C");
+  expect(dl.args).toContain("-");
+  expect(dl.url).toContain(qwen9b.hfRepo);
+
+  expect(cleanTextForSpeech("Hello **world** ```ts\nconst x=1;\n``` `ok`")).toBe(
+    "Hello world code block ok",
+  );
 
   const argsMtp = buildEngineArgs(
     {
@@ -143,13 +209,21 @@ test("parses prose and fenced code blocks including streaming unclosed fences", 
   expect(streaming[0].type).toBe("code");
 });
 
-test("renders Stoa workbench with Auto-Route, Local RAG, KV Slot, and MLX toggles", async () => {
-  const app = await open("./App.tsx");
+test("renders decluttered Stoa workbench and Engine & Tuning drawer", async () => {
+  const app = await open("./App.tsx", { width: 1120, height: 740 });
   expect(app.texts()).toContain("Stoa");
+  expect(app.texts()).toContain("Engine (2)");
+  expect(app.texts()).toContain("Export MD");
+  expect(app.texts()).toContain("+ Doc");
+
+  // Open Engine & Tuning Drawer
+  await app.press("Engine (2)");
+  expect(app.texts()).toContain("Engine & Tuning");
   expect(app.texts()).toContain("Auto-Route: ON");
   expect(app.texts()).toContain("Local RAG: ON");
   expect(app.texts()).toContain("Save KV");
   expect(app.texts()).toContain("Load KV");
+  expect(app.texts()).toContain("Local AI Gateway (:11435)");
   expect(app.texts()).toContain("16K");
 
   await app.press("Auto-Route: ON");
@@ -174,5 +248,5 @@ test("renders Stoa workbench with Auto-Route, Local RAG, KV Slot, and MLX toggle
   expect(app.texts()).toContain("Eco: ON");
 
   await app.press("Idle: 10m");
-  expect(app.texts()).toContain("Idle: OFF");
+  expect(app.texts()).toContain("Idle: 30m");
 });

@@ -1,9 +1,18 @@
+import { Picker } from "nsh";
 import type { ChatMessage } from "./types";
 
 export interface TextChunk {
   index: number;
   text: string;
   terms: Set<string>;
+  sourceName?: string;
+}
+
+export interface AttachedDocument {
+  id: string;
+  name: string;
+  text: string;
+  chars: number;
 }
 
 function tokenize(text: string): string[] {
@@ -15,7 +24,12 @@ function tokenize(text: string): string[] {
  * Splits a long document into overlapping chunks (~520 chars each) for
  * zero-RAM local lexical retrieval before Prefill.
  */
-export function chunkDocument(raw: string, chunkSize = 520, overlap = 80): TextChunk[] {
+export function chunkDocument(
+  raw: string,
+  chunkSize = 520,
+  overlap = 80,
+  sourceName?: string,
+): TextChunk[] {
   const clean = raw.trim();
   if (!clean) return [];
   const chunks: TextChunk[] = [];
@@ -30,6 +44,7 @@ export function chunkDocument(raw: string, chunkSize = 520, overlap = 80): TextC
         index: idx++,
         text: slice,
         terms: new Set(tokenize(slice)),
+        sourceName,
       });
     }
     if (end >= clean.length) break;
@@ -38,14 +53,8 @@ export function chunkDocument(raw: string, chunkSize = 520, overlap = 80): TextC
   return chunks;
 }
 
-/**
- * Retrieves the top-K most relevant chunks for `query` using lightweight
- * overlap + inverse-document-frequency scoring (~0.5 ms, 0 MB extra RAM).
- */
-export function retrieveTopChunks(doc: string, query: string, topK = 5): TextChunk[] {
-  const chunks = chunkDocument(doc);
+function scoreChunks(chunks: TextChunk[], query: string, topK: number): TextChunk[] {
   if (chunks.length <= topK) return chunks;
-
   const qTerms = Array.from(new Set(tokenize(query)));
   if (qTerms.length === 0) return chunks.slice(0, topK);
 
@@ -58,7 +67,7 @@ export function retrieveTopChunks(doc: string, query: string, topK = 5): TextChu
     df.set(term, count);
   }
 
-  const scored = chunks.map((chunk) => {
+  const scored = chunks.map((chunk, order) => {
     let score = 0;
     for (const term of qTerms) {
       if (chunk.terms.has(term)) {
@@ -66,14 +75,82 @@ export function retrieveTopChunks(doc: string, query: string, topK = 5): TextChu
         score += idf;
       }
     }
-    return { chunk, score };
+    return { chunk, score, order };
   });
 
   return scored
-    .sort((a, b) => b.score - a.score || a.chunk.index - b.chunk.index)
+    .sort((a, b) => b.score - a.score || a.order - b.order)
     .slice(0, topK)
-    .sort((a, b) => a.chunk.index - b.chunk.index)
+    .sort((a, b) => a.order - b.order)
     .map((s) => s.chunk);
+}
+
+/**
+ * Retrieves the top-K most relevant chunks for `query` using lightweight
+ * overlap + inverse-document-frequency scoring (~0.5 ms, 0 MB extra RAM).
+ */
+export function retrieveTopChunks(doc: string, query: string, topK = 5): TextChunk[] {
+  return scoreChunks(chunkDocument(doc), query, topK);
+}
+
+/**
+ * Retrieves top-K excerpts across one or more mounted local files (.md, .txt,
+ * source code, .json, .csv, .log) with zero extra RAM overhead.
+ */
+export function retrieveFromDocuments(
+  docs: AttachedDocument[],
+  query: string,
+  topK = 5,
+): { contextBlock: string; keptChunks: number; totalChunks: number } {
+  const allChunks: TextChunk[] = [];
+  for (const doc of docs) {
+    const chunks = chunkDocument(doc.text, 520, 80, doc.name);
+    for (const c of chunks) allChunks.push(c);
+  }
+  if (allChunks.length === 0) {
+    return { contextBlock: "", keptChunks: 0, totalChunks: 0 };
+  }
+  const top = scoreChunks(allChunks, query, topK);
+  const body = top
+    .map((c) => `[File: ${c.sourceName ?? "doc"} · Excerpt ${c.index + 1}]\n${c.text}`)
+    .join("\n\n");
+  return {
+    contextBlock: `Relevant excerpts from attached local files (${top.length}/${allChunks.length} chunks):\n\n${body}`,
+    keptChunks: top.length,
+    totalChunks: allChunks.length,
+  };
+}
+
+let docSeq = 1;
+const nextDocId = () => `doc-${Date.now().toString(36)}-${docSeq++}`;
+
+/**
+ * Opens the native file picker so the user can mount local text/code/markdown
+ * documents directly into Stoa's zero-RAM local RAG context.
+ */
+export async function pickLocalDocuments(): Promise<AttachedDocument[]> {
+  try {
+    const picked = await Picker.pickFiles({
+      multiple: true,
+      maxSize: 4 * 1024 * 1024,
+    });
+    const docs: AttachedDocument[] = [];
+    for (const item of picked) {
+      if (item.status !== "read" || !item.file) continue;
+      const raw = await item.file.text();
+      const text = raw.replace(/\u0000/g, "").trim();
+      if (!text) continue;
+      docs.push({
+        id: nextDocId(),
+        name: item.name || item.file.name || "document.txt",
+        text,
+        chars: text.length,
+      });
+    }
+    return docs;
+  } catch {
+    return [];
+  }
 }
 
 /**
@@ -90,7 +167,6 @@ export function applyLocalRagIfLong(prompt: string, thresholdChars = 4500): {
     return { prompt, compacted: false, keptChunks: 1, totalChunks: 1 };
   }
 
-  // Use the last 300 chars (typically the user's question) as the retrieval query.
   const query = prompt.slice(-300);
   const all = chunkDocument(prompt);
   const top = retrieveTopChunks(prompt, query, 5);

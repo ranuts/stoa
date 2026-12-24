@@ -1,26 +1,31 @@
-import { cleanup, Clipboard, computed, effect, Image, mount, Scroll, signal, Text, View } from "nsh";
+import { cleanup, Clipboard, computed, effect, Image, mount, signal, Text, View } from "nsh";
 import { Input } from "nsh/base";
 import { GlobalShortcut, Tray, Window } from "nsh/desktop";
+import { promptForUpdate } from "nsh/updater";
 import { checkServerHealth, restoreKvSlot, saveKvSlot, streamChat } from "./src/client";
+import { EngineDrawer } from "./src/components/EngineDrawer";
+import { MessageList } from "./src/components/MessageList";
+import { Sidebar } from "./src/components/Sidebar";
 import {
+  discoverExternalGgufs,
+  downloadModelResumable,
   scanCachedModels,
   startManagedEngine,
   stopManagedEngine,
+  type DiscoveredGguf,
   type LocalModelPaths,
   type SpecMode,
 } from "./src/engine";
 import {
   buildHardwareProfile,
   detectHardwareProfile,
-  evaluateModelFit,
-  wiredLimitCommand,
   type ContextMode,
   type HardwareProfile,
 } from "./src/fit";
+import { isGatewayRunning, startLocalGateway, stopLocalGateway } from "./src/gateway";
 import { CURATED_TOOLS, executeLocalTool } from "./src/harness";
 import { pasteClipboardImage, pickLocalImages } from "./src/images";
 import { loadCloudApiKeySecure, saveCloudApiKeySecure } from "./src/keychain";
-import { parseContentBlocks } from "./src/markdown";
 import {
   callMcpTool,
   connectMcpServer,
@@ -35,12 +40,18 @@ import {
   platformDisplayName,
   quickAskShortcutLabel,
 } from "./src/platform";
-import { DEFAULT_BASE_URL, PRESETS, QUICK_PROMPTS } from "./src/presets";
+import { DEFAULT_BASE_URL, PRESETS } from "./src/presets";
 import { QuickAskPanel } from "./src/QuickAsk";
-import { applyLocalRagIfLong, compactConversationHistory } from "./src/rag";
+import {
+  applyLocalRagIfLong,
+  compactConversationHistory,
+  pickLocalDocuments,
+  retrieveFromDocuments,
+  type AttachedDocument,
+} from "./src/rag";
 import { recommendRoute } from "./src/router";
+import { exportSessionToMarkdown, forkSessionAtMessage } from "./src/session-utils";
 import { loadPersistedState, savePersistedState } from "./src/storage";
-import { speakOffline, stopSpeaking } from "./src/voice";
 import type {
   ChatMessage,
   CloudConfig,
@@ -49,27 +60,14 @@ import type {
   RouteTarget,
   ServerStatus,
   Session,
-  TurnMetrics,
 } from "./src/types";
+import { recordAndTranscribeOffline, speakOffline, stopSpeaking } from "./src/voice";
 
 let seq = 1;
 const nextId = (prefix: string) => `${prefix}-${Date.now().toString(36)}-${seq++}`;
 
 function makeSession(title = "New Thread"): Session {
   return { id: nextId("session"), title, messages: [] };
-}
-
-function formatMetrics(m: TurnMetrics): string {
-  const parts: string[] = [];
-  if (m.predTps) parts.push(`${m.predTps.toFixed(1)} tok/s`);
-  if (m.promptMs !== undefined) parts.push(`prefill ${(m.promptMs / 1000).toFixed(2)}s`);
-  if (m.cacheN && m.cacheN > 0) parts.push(`cache ${m.cacheN} tok`);
-  if (m.draftN && m.draftN > 0 && m.draftAccepted !== undefined) {
-    const pct = Math.round((m.draftAccepted / m.draftN) * 100);
-    parts.push(`ngram ${pct}%`);
-  }
-  parts.push(`${(m.wallMs / 1000).toFixed(2)}s`);
-  return parts.join(" · ");
 }
 
 function parsePort(url: string): number {
@@ -87,7 +85,9 @@ function App() {
   const firstSession = makeSession("Local Workbench");
   const sessions = signal<Session[]>([firstSession]);
   const activeSessionId = signal<string>(firstSession.id);
+  const searchQuery = signal<string>("");
   const sidebarOpen = signal<boolean>(!mobile);
+  const drawerOpen = signal<boolean>(false);
 
   const baseUrl = signal<string>(DEFAULT_BASE_URL);
   const routeTarget = signal<RouteTarget>("local");
@@ -112,156 +112,401 @@ function App() {
   const toolsEnabled = signal<boolean>(false);
   const mcpUrl = signal<string>("");
   const mcpConn = signal<McpServerConnection | null>(null);
+  const gatewayRunning = signal<boolean>(isGatewayRunning());
   const maxTokens = signal<number>(PRESETS[0].maxTokens);
   const temperature = signal<number>(PRESETS[0].temperature);
   const systemPrompt = signal<string>(PRESETS[0].systemPrompt);
 
   const cachedModels = signal<Record<string, LocalModelPaths>>({});
+  const externalGgufs = signal<DiscoveredGguf[]>([]);
   const runningModelId = signal<string | null>(null);
-  const engineBusy = signal<boolean>(false);
-  const engineLog = signal<string>("Select a model to launch locally.");
+  const busyModelId = signal<string | null>(null);
+  const engineLog = signal<string>("");
+  const status = signal<ServerStatus>({
+    state: "checking",
+    modelName: "Checking…",
+    detail: "",
+  });
+  const notice = signal<string>("");
 
   const draft = signal<string>("");
   const pendingImages = signal<ImageAttachment[]>([]);
+  const attachedDocs = signal<AttachedDocument[]>([]);
+  const isGenerating = signal<boolean>(false);
+  const isRecordingVoice = signal<boolean>(false);
   const quickAskOpen = signal<boolean>(false);
-  const streaming = signal<boolean>(false);
-  const expandedReasoning = signal<Record<string, boolean>>({});
-  const copiedKey = signal<string | null>(null);
-  const lastMetrics = signal<TurnMetrics | null>(null);
+  const expandedThinking = signal<Record<string, boolean>>({});
   const hydrated = signal<boolean>(false);
-  const serverStatus = signal<ServerStatus>({
-    state: "checking",
-    modelName: "Checking…",
-    detail: DEFAULT_BASE_URL,
-  });
 
-  let abortController: AbortController | null = null;
-  let saveTimer: ReturnType<typeof setTimeout> | null = null;
-  let copyTimer: ReturnType<typeof setTimeout> | null = null;
-  let keyTimer: ReturnType<typeof setTimeout> | null = null;
+  let activeAbort: AbortController | null = null;
   let lastActivityAt = Date.now();
-
-  const idleTimer = setInterval(() => {
-    const mins = idleUnloadMins();
-    if (!desktop || mins <= 0 || !runningModelId() || streaming() || engineBusy()) return;
-    if (Date.now() - lastActivityAt >= mins * 60_000) {
-      void (async () => {
-        if (engineBackend() === "llama.cpp") {
-          await saveKvSlot(baseUrl(), slotFileName());
-        }
-        stopManagedEngine();
-        runningModelId.set(null);
-        engineLog.set(`Auto-unloaded after ${mins}m idle (KV saved to SSD).`);
-        void refreshHealth();
-      })();
-    }
-  }, 60_000);
-
-  cleanup(() => {
-    abortController?.abort();
-    clearInterval(idleTimer);
-    if (saveTimer) clearTimeout(saveTimer);
-    if (copyTimer) clearTimeout(copyTimer);
-    if (keyTimer) clearTimeout(keyTimer);
-    stopSpeaking();
-    try {
-      GlobalShortcut.unregisterAll();
-      Tray.set(null);
-    } catch {
-      // ignore in headless/non-desktop environments
-    }
-    stopManagedEngine();
-  });
-
-  // Register global Quick Ask shortcut (⌘⇧K on macOS, Ctrl+⇧K on Win/Linux) & tray on desktops
-  if (desktop) {
-    void GlobalShortcut.register("mod+shift+k", () => {
-      quickAskOpen.update((v) => !v);
-    }).catch(() => false);
-
-    effect(() => {
-      const status = serverStatus();
-      const label = status.state === "online" ? `Stoa · ${status.modelName}` : "Stoa";
-      try {
-        Tray.set({
-          title: [{ text: "Stoa" }],
-          tooltip: label,
-          onClick: () => quickAskOpen.update((v) => !v),
-          menu: [
-            {
-              label: `Quick Ask (${shortcutLabel})`,
-              onSelect: () => quickAskOpen.set(true),
-            },
-            {
-              label: "Show Main Window",
-              onSelect: () => {
-                Window.get("main")?.focus();
-              },
-            },
-            {
-              label: "Stop Local Engine",
-              disabled: !runningModelId(),
-              onSelect: () => stopLocalServer(),
-            },
-          ],
-        });
-      } catch {
-        // Tray unavailable in headless test runner
-      }
-    });
-  }
 
   const activeSession = computed(
     () => sessions().find((s) => s.id === activeSessionId()) ?? sessions()[0],
   );
-  const activeMessages = computed(() => activeSession()?.messages ?? []);
 
-  // Hydrate persisted threads & settings on startup
-  void (async () => {
-    const saved = await loadPersistedState();
-    if (saved) {
-      sessions.set(saved.sessions);
-      activeSessionId.set(saved.activeSessionId);
-      baseUrl.set(saved.settings.baseUrl);
-      routeTarget.set(saved.settings.routeTarget);
-      engineBackend.set(saved.settings.engineBackend);
-      const secureKey = await loadCloudApiKeySecure();
-      cloudConfig.set({
-        baseUrl: saved.settings.cloud.baseUrl,
-        model: saved.settings.cloud.model,
-        apiKey: secureKey,
-      });
-      mcpUrl.set(saved.settings.mcpUrl);
-      applyPreset(saved.settings.activePresetId);
-      enableThinking.set(saved.settings.enableThinking);
-      cachePrompt.set(saved.settings.cachePrompt);
-      contextMode.set(saved.settings.contextMode);
-      cpuMoeOffload.set(saved.settings.cpuMoeOffload);
-      ecoMode.set(saved.settings.ecoMode);
-      idleUnloadMins.set(saved.settings.idleUnloadMins);
-      specMode.set(saved.settings.specMode);
-      autoRoute.set(saved.settings.autoRoute);
-      localRag.set(saved.settings.localRag);
-      strictJson.set(saved.settings.strictJson);
-      toolsEnabled.set(saved.settings.toolsEnabled);
+  function showNotice(msg: string) {
+    notice.set(msg);
+    setTimeout(() => {
+      if (notice() === msg) notice.set("");
+    }, 3500);
+  }
+
+  function updateSession(id: string, fn: (s: Session) => Session) {
+    sessions.set(sessions().map((s) => (s.id === id ? fn(s) : s)));
+  }
+
+  async function refreshHealth() {
+    status.set(await checkServerHealth(baseUrl()));
+  }
+
+  async function refreshModelsAndGgufs() {
+    if (!desktop) return;
+    const [cached, external] = await Promise.all([
+      scanCachedModels(MODELS),
+      discoverExternalGgufs(),
+    ]);
+    cachedModels.set(cached);
+    externalGgufs.set(external);
+  }
+
+  async function handleStartModel(model: ModelSpec) {
+    if (!desktop) {
+      showNotice("Local engine launching is desktop-only.");
+      return;
     }
-    const hw = await detectHardwareProfile();
-    hardware.set(hw);
-    hydrated.set(true);
-  })();
+    busyModelId.set(model.id);
+    engineLog.set(`Starting ${model.name}…`);
+    try {
+      await startManagedEngine({
+        model,
+        backend: engineBackend(),
+        port: parsePort(baseUrl()),
+        contextMode: contextMode(),
+        specMode: specMode(),
+        cpuMoeOffload: cpuMoeOffload(),
+        ecoMode: ecoMode(),
+        onLog: (line) => engineLog.set(line),
+        onExit: () => {
+          if (runningModelId() === model.id) runningModelId.set(null);
+        },
+      });
+      runningModelId.set(model.id);
+      lastActivityAt = Date.now();
+      await refreshHealth();
+      await refreshModelsAndGgufs();
+    } catch (err) {
+      engineLog.set(err instanceof Error ? err.message : String(err));
+    } finally {
+      busyModelId.set(null);
+    }
+  }
 
-  // Persist changes (debounced; Cloud API key stored in macOS Keychain, never plaintext JSON)
+  function handleStopEngine() {
+    stopManagedEngine();
+    runningModelId.set(null);
+    engineLog.set("Engine stopped (RAM freed)");
+    void refreshHealth();
+  }
+
+  async function handleDownloadModel(model: ModelSpec) {
+    try {
+      await downloadModelResumable(model, (line) => engineLog.set(line));
+      await refreshModelsAndGgufs();
+      showNotice(`Downloaded ${model.name}`);
+    } catch (err) {
+      engineLog.set(err instanceof Error ? err.message : String(err));
+    }
+  }
+
+  async function handleToggleGateway() {
+    if (gatewayRunning()) {
+      stopLocalGateway();
+      gatewayRunning.set(false);
+      showNotice("Local AI Gateway stopped");
+      return;
+    }
+    try {
+      const url = await startLocalGateway({
+        localUpstream: baseUrl(),
+        cloudUpstream: cloudConfig().baseUrl,
+        cloudApiKey: cloudConfig().apiKey,
+        cloudModel: cloudConfig().model,
+        onExit: () => gatewayRunning.set(false),
+      });
+      gatewayRunning.set(true);
+      showNotice(`Gateway online at ${url}`);
+    } catch (err) {
+      showNotice(err instanceof Error ? err.message : String(err));
+    }
+  }
+
+  async function handleConnectMcp() {
+    const url = mcpUrl().trim();
+    if (!url) {
+      mcpConn.set(null);
+      return;
+    }
+    try {
+      const conn = await connectMcpServer(url);
+      mcpConn.set(conn);
+      showNotice(`MCP connected: ${conn.serverName} (${conn.tools.length} tools)`);
+    } catch (err) {
+      showNotice(`MCP error: ${err instanceof Error ? err.message : String(err)}`);
+    }
+  }
+
+  async function handleExportMarkdown() {
+    const md = exportSessionToMarkdown(activeSession());
+    await Clipboard.writeText(md);
+    showNotice("Exported thread Markdown to clipboard");
+  }
+
+  function handleEditAndBranch(msgId: string) {
+    const res = forkSessionAtMessage(activeSession(), msgId, nextId("session"));
+    if (!res) return;
+    sessions.set([res.forked, ...sessions()]);
+    activeSessionId.set(res.forked.id);
+    draft.set(res.draftText);
+    showNotice("Branched thread at selected turn");
+  }
+
+  async function handleVoiceInput() {
+    if (isRecordingVoice()) return;
+    isRecordingVoice.set(true);
+    showNotice("Listening offline (5s)…");
+    try {
+      const res = await recordAndTranscribeOffline(5);
+      if (res.ok && res.transcript) {
+        draft.set(draft() ? `${draft()} ${res.transcript}` : res.transcript);
+        showNotice("Voice transcribed locally");
+      } else {
+        showNotice(res.error ?? "Offline STT unavailable");
+      }
+    } finally {
+      isRecordingVoice.set(false);
+    }
+  }
+
+  async function runAssistantTurn(
+    sessionId: string,
+    userText: string,
+    images: ImageAttachment[],
+  ) {
+    lastActivityAt = Date.now();
+    const session = sessions().find((s) => s.id === sessionId);
+    if (!session) return;
+
+    const assistantMsg: ChatMessage = { id: nextId("msg"), role: "assistant", content: "" };
+    updateSession(sessionId, (s) => ({ ...s, messages: [...s.messages, assistantMsg] }));
+
+    let promptToSend = userText;
+    if (localRag() && attachedDocs().length > 0) {
+      const rag = retrieveFromDocuments(attachedDocs(), userText, 5);
+      if (rag.contextBlock) {
+        promptToSend = `${rag.contextBlock}\n\nUser request:\n${userText}`;
+        showNotice(`Local RAG: ${rag.keptChunks}/${rag.totalChunks} file chunks`);
+      }
+    } else if (localRag()) {
+      const rag = applyLocalRagIfLong(userText);
+      if (rag.compacted) {
+        promptToSend = rag.prompt;
+        showNotice(`Local RAG: ${rag.keptChunks}/${rag.totalChunks} chunks`);
+      }
+    }
+
+    let effectiveRoute: RouteTarget = routeTarget();
+    if (autoRoute()) {
+      const rec = recommendRoute(userText, images.length > 0);
+      enableThinking.set(rec.enableThinking);
+      maxTokens.set(rec.maxTokens);
+      if (rec.suggestedRoute === "cloud" && cloudConfig().apiKey) {
+        effectiveRoute = "cloud";
+      }
+    }
+
+    const history = compactConversationHistory(session.messages);
+    const messagesForApi: ChatMessage[] = [
+      ...history.slice(0, -1),
+      { ...history[history.length - 1], content: promptToSend, images },
+    ];
+
+    const conn = mcpConn();
+    const openAiTools = [
+      ...(toolsEnabled() ? CURATED_TOOLS : []),
+      ...(conn ? mcpToolsToOpenAI(conn.tools) : []),
+    ];
+
+    isGenerating.set(true);
+    activeAbort = new AbortController();
+    const targetBaseUrl = effectiveRoute === "cloud" ? cloudConfig().baseUrl : baseUrl();
+    const apiKey = effectiveRoute === "cloud" ? cloudConfig().apiKey : undefined;
+    const modelId = effectiveRoute === "cloud" ? cloudConfig().model : undefined;
+
+    try {
+      const res = await streamChat({
+        route: effectiveRoute,
+        baseUrl: targetBaseUrl,
+        apiKey,
+        modelId,
+        history: messagesForApi,
+        systemPrompt: systemPrompt(),
+        enableThinking: enableThinking(),
+        cachePrompt: cachePrompt(),
+        strictJson: strictJson(),
+        maxTokens: maxTokens(),
+        temperature: temperature(),
+        tools: openAiTools.length > 0 ? openAiTools : undefined,
+        signal: activeAbort.signal,
+        onDelta: (delta) => {
+          updateSession(sessionId, (s) => ({
+            ...s,
+            messages: s.messages.map((m) =>
+              m.id === assistantMsg.id
+                ? {
+                    ...m,
+                    content: m.content + (delta.content ?? ""),
+                    reasoning: (m.reasoning ?? "") + (delta.reasoning ?? ""),
+                  }
+                : m,
+            ),
+          }));
+        },
+      });
+
+      if (res.toolCalls && res.toolCalls.length > 0) {
+        const toolResults: string[] = [];
+        for (const tc of res.toolCalls) {
+          const isMcp = tc.name.startsWith("mcp__") && conn !== null;
+          const output = isMcp
+            ? await callMcpTool(conn.url, tc.name, tc.args)
+            : await executeLocalTool(tc.name, tc.args);
+          toolResults.push(`[Tool ${tc.name}]: ${output}`);
+        }
+        updateSession(sessionId, (s) => ({
+          ...s,
+          messages: s.messages.map((m) =>
+            m.id === assistantMsg.id
+              ? {
+                  ...m,
+                  content: `${m.content}\n\n${toolResults.join("\n\n")}`.trim(),
+                  metrics: res.metrics,
+                }
+              : m,
+          ),
+        }));
+      } else {
+        updateSession(sessionId, (s) => ({
+          ...s,
+          messages: s.messages.map((m) =>
+            m.id === assistantMsg.id ? { ...m, metrics: res.metrics } : m,
+          ),
+        }));
+      }
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : String(err);
+      updateSession(sessionId, (s) => ({
+        ...s,
+        messages: s.messages.map((m) =>
+          m.id === assistantMsg.id ? { ...m, content: m.content || `Error: ${msg}` } : m,
+        ),
+      }));
+    } finally {
+      isGenerating.set(false);
+      activeAbort = null;
+      lastActivityAt = Date.now();
+    }
+  }
+
+  async function sendPrompt(overrideText?: string) {
+    const text = (overrideText ?? draft()).trim();
+    if (!text || isGenerating()) return;
+    const imgs = pendingImages();
+    if (!overrideText) draft.set("");
+    pendingImages.set([]);
+
+    const cur = activeSession();
+    const userMsg: ChatMessage = {
+      id: nextId("msg"),
+      role: "user",
+      content: text,
+      images: imgs.length > 0 ? imgs : undefined,
+    };
+    const nextTitle =
+      cur.messages.length === 0 ? text.slice(0, 32) + (text.length > 32 ? "…" : "") : cur.title;
+
+    updateSession(cur.id, (s) => ({ ...s, title: nextTitle, messages: [...s.messages, userMsg] }));
+    await runAssistantTurn(cur.id, text, imgs);
+  }
+
+  async function handleRegenerate(assistantMsgId: string) {
+    const cur = activeSession();
+    const idx = cur.messages.findIndex((m) => m.id === assistantMsgId);
+    if (idx <= 0) return;
+    const prevUser = cur.messages[idx - 1];
+    if (prevUser.role !== "user") return;
+    updateSession(cur.id, (s) => ({ ...s, messages: s.messages.slice(0, idx) }));
+    await runAssistantTurn(cur.id, prevUser.content, prevUser.images ?? []);
+  }
+
+  // Hydrate persisted state + hardware + Keychain + models on startup
   effect(() => {
-    if (!hydrated() || streaming()) return;
-    const c = cloudConfig();
-    const snapshot = {
+    void (async () => {
+      const [persisted, hw, secureKey] = await Promise.all([
+        loadPersistedState(),
+        detectHardwareProfile(),
+        loadCloudApiKeySecure(),
+      ]);
+      hardware.set(hw);
+      if (persisted) {
+        if (persisted.sessions.length > 0) {
+          sessions.set(persisted.sessions);
+          activeSessionId.set(persisted.activeSessionId || persisted.sessions[0].id);
+        }
+        const s = persisted.settings;
+        baseUrl.set(s.baseUrl || DEFAULT_BASE_URL);
+        routeTarget.set(s.routeTarget);
+        engineBackend.set(s.engineBackend);
+        cloudConfig.set({
+          baseUrl: s.cloud.baseUrl,
+          model: s.cloud.model,
+          apiKey: secureKey,
+        });
+        mcpUrl.set(s.mcpUrl);
+        activePresetId.set(s.activePresetId);
+        enableThinking.set(s.enableThinking);
+        cachePrompt.set(s.cachePrompt);
+        contextMode.set(s.contextMode);
+        cpuMoeOffload.set(s.cpuMoeOffload);
+        ecoMode.set(s.ecoMode);
+        idleUnloadMins.set(s.idleUnloadMins);
+        specMode.set(s.specMode);
+        autoRoute.set(s.autoRoute);
+        localRag.set(s.localRag);
+        strictJson.set(s.strictJson);
+        toolsEnabled.set(s.toolsEnabled);
+      } else if (secureKey) {
+        cloudConfig.set({ ...cloudConfig(), apiKey: secureKey });
+      }
+      hydrated.set(true);
+      await Promise.all([refreshHealth(), refreshModelsAndGgufs()]);
+    })();
+  });
+
+  // Debounced persistence (Cloud API Key is stripped from JSON and stored in OS Keychain/DPAPI)
+  effect(() => {
+    if (!hydrated()) return;
+    const payload = {
       sessions: sessions(),
       activeSessionId: activeSessionId(),
       settings: {
         baseUrl: baseUrl(),
         routeTarget: routeTarget(),
         engineBackend: engineBackend(),
-        cloud: { baseUrl: c.baseUrl, model: c.model },
+        cloud: {
+          baseUrl: cloudConfig().baseUrl,
+          model: cloudConfig().model,
+        },
         mcpUrl: mcpUrl(),
         activePresetId: activePresetId(),
         enableThinking: enableThinking(),
@@ -277,1291 +522,405 @@ function App() {
         toolsEnabled: toolsEnabled(),
       },
     };
-    if (saveTimer) clearTimeout(saveTimer);
-    saveTimer = setTimeout(() => {
-      void savePersistedState(snapshot);
-    }, 300);
+    const timer = setTimeout(() => {
+      void savePersistedState(payload);
+    }, 350);
+    cleanup(() => clearTimeout(timer));
   });
 
-  function updateCloudApiKey(nextKey: string) {
-    cloudConfig.update((c) => ({ ...c, apiKey: nextKey }));
-    if (keyTimer) clearTimeout(keyTimer);
-    keyTimer = setTimeout(() => {
-      void saveCloudApiKeySecure(nextKey);
-    }, 400);
-  }
+  // Idle Auto-Unload timer: saves KV slot to SSD and frees unified memory
+  effect(() => {
+    const mins = idleUnloadMins();
+    if (!desktop || mins <= 0) return;
+    const id = setInterval(() => {
+      if (runningModelId() && !isGenerating() && Date.now() - lastActivityAt >= mins * 60_000) {
+        void (async () => {
+          await saveKvSlot(baseUrl(), `stoa-${runningModelId()}.bin`).catch(() => undefined);
+          handleStopEngine();
+          showNotice(`Idle ${mins}m: saved KV to SSD & freed RAM`);
+        })();
+      }
+    }, 30_000);
+    cleanup(() => clearInterval(id));
+  });
 
-  async function handleConnectMcp() {
-    const url = mcpUrl().trim();
-    if (!url) {
-      mcpConn.set(null);
-      engineLog.set("Disconnected MCP server.");
-      return;
-    }
+  // Desktop Tray + Global Shortcut + clean shutdown
+  effect(() => {
+    if (!desktop) return;
+    const shortcut = "CommandOrControl+Shift+K";
     try {
-      const conn = await connectMcpServer(url);
-      mcpConn.set(conn);
-      toolsEnabled.set(true);
-      engineLog.set(`MCP connected: ${conn.serverName} (${conn.tools.length} tools)`);
-    } catch (err) {
-      mcpConn.set(null);
-      engineLog.set(`MCP failed: ${err instanceof Error ? err.message : String(err)}`);
-    }
-  }
-
-  async function refreshHealth() {
-    serverStatus.set({
-      state: "checking",
-      modelName: "Checking…",
-      detail: baseUrl(),
-    });
-    const status = await checkServerHealth(baseUrl());
-    serverStatus.set(status);
-  }
-
-  async function refreshModels() {
-    const found = await scanCachedModels(MODELS);
-    cachedModels.set(found);
-  }
-
-  void refreshHealth();
-  void refreshModels();
-
-  function applyPreset(presetId: string) {
-    const preset = PRESETS.find((p) => p.id === presetId);
-    if (!preset) return;
-    activePresetId.set(preset.id);
-    enableThinking.set(preset.enableThinking);
-    cachePrompt.set(preset.cachePrompt);
-    maxTokens.set(preset.maxTokens);
-    temperature.set(preset.temperature);
-    systemPrompt.set(preset.systemPrompt);
-  }
-
-  async function copyText(key: string, text: string) {
-    try {
-      await Clipboard.writeText(text);
-      copiedKey.set(key);
-      if (copyTimer) clearTimeout(copyTimer);
-      copyTimer = setTimeout(() => {
-        if (copiedKey() === key) copiedKey.set(null);
-      }, 1500);
-    } catch {
-      // ignore clipboard errors in headless environments
-    }
-  }
-
-  function toggleReasoningCard(messageId: string) {
-    expandedReasoning.update((map) => ({ ...map, [messageId]: !map[messageId] }));
-  }
-
-  function cycleContextMode() {
-    const cur = contextMode();
-    contextMode.set(
-      cur === "16k"
-        ? "32k-q8"
-        : cur === "32k-q8"
-          ? "32k-q8q4"
-          : cur === "32k-q8q4"
-            ? "64k-q4"
-            : "16k",
-    );
-  }
-
-  function contextLabel(mode: ContextMode): string {
-    if (mode === "32k-q8") return "32K Q8";
-    if (mode === "32k-q8q4") return "32K Q8/Q4";
-    if (mode === "64k-q4") return "64K Q4";
-    return "16K";
-  }
-
-  function cycleSpecMode() {
-    const cur = specMode();
-    specMode.set(cur === "ngram" ? "draft" : cur === "draft" ? "mtp" : "ngram");
-  }
-
-  function specLabel(mode: SpecMode): string {
-    if (mode === "draft") return "Spec: Draft";
-    if (mode === "mtp") return "Spec: MTP";
-    return "Spec: N-gram";
-  }
-
-  function slotFileName(): string {
-    const safeId = activeSession().id.replace(/[^a-zA-Z0-9_-]/g, "_");
-    return `stoa-${safeId}.bin`;
-  }
-
-  async function handleSaveKvSlot() {
-    const file = slotFileName();
-    const ok = await saveKvSlot(baseUrl(), file);
-    engineLog.set(ok ? `Saved KV slot to disk (${file})` : "KV slot save unavailable (start llama-server first)");
-  }
-
-  async function handleRestoreKvSlot() {
-    const file = slotFileName();
-    const ok = await restoreKvSlot(baseUrl(), file);
-    engineLog.set(ok ? `Restored KV slot from disk (${file})` : "No saved KV slot found for this thread");
-  }
-
-  async function launchModel(model: ModelSpec) {
-    if (engineBusy()) return;
-    if (streaming()) stopStream();
-
-    // Auto-save current thread KV slot to SSD before switching models
-    if (runningModelId() && engineBackend() === "llama.cpp") {
-      await saveKvSlot(baseUrl(), slotFileName());
-    }
-
-    engineBusy.set(true);
-    applyPreset(model.defaultPresetId);
-    const fit = evaluateModelFit(model.rssGb, contextMode(), hardware().usableBudgetGb);
-    const autoMoeOffload = Boolean(model.isMoe && (cpuMoeOffload() || fit.status === "swap"));
-    engineLog.set(
-      autoMoeOffload
-        ? `Starting ${model.name} with --cpu-moe…`
-        : `Starting ${model.name} (${engineBackend()})…`,
-    );
-
-    try {
-      await startManagedEngine({
-        model,
-        backend: engineBackend(),
-        port: parsePort(baseUrl()),
-        contextMode: contextMode(),
-        specMode: specMode(),
-        cpuMoeOffload: autoMoeOffload,
-        ecoMode: ecoMode(),
-        onLog: (line) => engineLog.set(line),
-        onExit: (code) => {
-          if (runningModelId() === model.id) {
-            runningModelId.set(null);
-            engineLog.set(`Engine stopped (code ${code ?? "signal"}).`);
-            void refreshHealth();
-          }
-        },
+      Tray.set({
+        title: [{ text: "Stoa" }],
+        onClick: () => quickAskOpen.update((v) => !v),
+        menu: [
+          { label: `Quick Ask (${shortcutLabel})`, onSelect: () => quickAskOpen.set(true) },
+          { label: "Show Main Window", onSelect: () => Window.get("main")?.focus() },
+          { label: "Stop Local Engine", onSelect: handleStopEngine },
+        ],
       });
-      runningModelId.set(model.id);
-      await refreshModels();
-      await refreshHealth();
-    } catch (err) {
-      const msg = err instanceof Error ? err.message : String(err);
-      engineLog.set(`Launch failed: ${msg.slice(0, 80)}`);
-      runningModelId.set(null);
-    } finally {
-      engineBusy.set(false);
+    } catch {
+      // Tray unavailable in headless test runner
     }
-  }
-
-  function stopLocalServer() {
-    if (streaming()) stopStream();
-    stopManagedEngine();
-    runningModelId.set(null);
-    engineLog.set("Local engine stopped.");
-    void refreshHealth();
-  }
-
-  function toggleThinking() {
-    const next = !enableThinking();
-    enableThinking.set(next);
-    maxTokens.set(next ? Math.max(maxTokens(), 4096) : 1024);
-    temperature.set(next ? 0.6 : 0.3);
-  }
-
-  function createSession() {
-    if (streaming()) stopStream();
-    const fresh = makeSession(`Thread ${sessions().length + 1}`);
-    sessions.update((list) => [fresh, ...list]);
-    activeSessionId.set(fresh.id);
-    lastMetrics.set(null);
-  }
-
-  function deleteSession(sessionId: string) {
-    if (streaming() && activeSessionId() === sessionId) stopStream();
-    const remaining = sessions().filter((s) => s.id !== sessionId);
-    if (remaining.length === 0) {
-      const fresh = makeSession("Local Workbench");
-      sessions.set([fresh]);
-      activeSessionId.set(fresh.id);
-      lastMetrics.set(null);
-      return;
-    }
-    sessions.set(remaining);
-    if (activeSessionId() === sessionId) {
-      activeSessionId.set(remaining[0].id);
-      lastMetrics.set(null);
-    }
-  }
-
-  function updateSessionMessages(sessionId: string, updater: (msgs: ChatMessage[]) => ChatMessage[]) {
-    sessions.update((list) =>
-      list.map((s) => (s.id === sessionId ? { ...s, messages: updater(s.messages) } : s)),
-    );
-  }
-
-  function stopStream() {
-    abortController?.abort();
-    abortController = null;
-    streaming.set(false);
-  }
-
-  async function runCompletion(sessionId: string, historyForRequest: ChatMessage[], assistantId: string) {
-    const controller = new AbortController();
-    abortController = controller;
-    streaming.set(true);
-
     try {
-      lastActivityAt = Date.now();
-      const route = routeTarget();
-      const cloud = cloudConfig();
-      const useTools = toolsEnabled();
-      const activeMcp = mcpConn();
-      const combinedTools = useTools
-        ? [...CURATED_TOOLS, ...(activeMcp ? mcpToolsToOpenAI(activeMcp.tools) : [])]
-        : undefined;
-      const useJson = strictJson() && !useTools;
-      const extraMessages: Array<Record<string, unknown>> = [];
-      let finalMetrics: TurnMetrics | null = null;
-
-      for (let hop = 0; hop < 4; hop++) {
-        const result = await streamChat({
-          route,
-          baseUrl: route === "cloud" ? cloud.baseUrl : baseUrl(),
-          apiKey: route === "cloud" ? cloud.apiKey : undefined,
-          modelId: route === "cloud" ? cloud.model : undefined,
-          systemPrompt: useJson
-            ? `${systemPrompt()} Respond strictly with valid JSON.`
-            : systemPrompt(),
-          history: historyForRequest,
-          extraMessages,
-          enableThinking: enableThinking(),
-          cachePrompt: cachePrompt(),
-          strictJson: useJson,
-          tools: combinedTools,
-          maxTokens: maxTokens(),
-          temperature: temperature(),
-          signal: controller.signal,
-          onDelta: ({ content, reasoning }) => {
-            updateSessionMessages(sessionId, (msgs) =>
-              msgs.map((m) =>
-                m.id === assistantId
-                  ? {
-                      ...m,
-                      content: content ? m.content + content : m.content,
-                      reasoning: reasoning ? (m.reasoning ?? "") + reasoning : m.reasoning,
-                    }
-                  : m,
-              ),
-            );
-          },
-        });
-
-        finalMetrics = result.metrics;
-        if (!useTools || result.toolCalls.length === 0) break;
-
-        // Execute curated local tools and feed compacted results back to the model.
-        extraMessages.push({
-          role: "assistant",
-          content: null,
-          tool_calls: result.toolCalls.map((tc) => ({
-            id: tc.id,
-            type: "function",
-            function: { name: tc.name, arguments: tc.args || "{}" },
-          })),
-        });
-
-        for (const tc of result.toolCalls) {
-          const toolResult =
-            tc.name.startsWith("mcp__") && activeMcp
-              ? await callMcpTool(activeMcp.url, tc.name, tc.args)
-              : await executeLocalTool(tc.name, tc.args);
-          const record = { ...tc, result: toolResult };
-          updateSessionMessages(sessionId, (msgs) =>
-            msgs.map((m) =>
-              m.id === assistantId
-                ? { ...m, toolCalls: [...(m.toolCalls ?? []), record] }
-                : m,
-            ),
-          );
-          extraMessages.push({
-            role: "tool",
-            tool_call_id: tc.id,
-            content: toolResult,
-          });
-        }
-      }
-
-      if (finalMetrics) {
-        lastMetrics.set(finalMetrics);
-        updateSessionMessages(sessionId, (msgs) =>
-          msgs.map((m) => (m.id === assistantId ? { ...m, metrics: finalMetrics! } : m)),
-        );
-      }
-      if (serverStatus().state !== "online") {
-        void refreshHealth();
-      }
-    } catch (err) {
-      const isAbort = err instanceof Error && err.name === "AbortError";
-      const message = isAbort
-        ? "Stopped by user."
-        : err instanceof Error
-          ? err.message
-          : String(err);
-      updateSessionMessages(sessionId, (msgs) =>
-        msgs.map((m) =>
-          m.id === assistantId
-            ? {
-                ...m,
-                content: m.content || (isAbort ? "[Stopped]" : ""),
-                error: isAbort ? undefined : message,
-              }
-            : m,
-        ),
-      );
-    } finally {
-      if (abortController === controller) {
-        abortController = null;
-      }
-      streaming.set(false);
+      void GlobalShortcut.register(shortcut, () => {
+        quickAskOpen.update((v) => !v);
+      });
+    } catch {
+      // ignore in headless test runner
     }
-  }
-
-  async function attachPickedImages() {
-    const picked = await pickLocalImages();
-    if (picked.length > 0) {
-      pendingImages.update((list) => [...list, ...picked]);
-    }
-  }
-
-  async function attachClipboardImage() {
-    const img = await pasteClipboardImage();
-    if (img) {
-      pendingImages.update((list) => [...list, img]);
-    }
-  }
-
-  async function sendPrompt(overrideText?: string) {
-    const rawText = (overrideText ?? draft()).trim();
-    const imgs = overrideText ? [] : pendingImages();
-    if ((!rawText && imgs.length === 0) || streaming()) return;
-
-    // 1. Zero-latency heuristic Auto-Router (Thinking budget + model/route hint)
-    if (autoRoute()) {
-      const advice = recommendRoute(rawText, imgs.length > 0);
-      enableThinking.set(advice.enableThinking);
-      maxTokens.set(advice.maxTokens);
-      if (
-        (advice.suggestedRoute === "cloud" && routeTarget() !== "cloud") ||
-        (advice.suggestedModelId && runningModelId() && advice.suggestedModelId !== runningModelId())
-      ) {
-        engineLog.set(`Auto-Route tip: ${advice.reason}`);
+    cleanup(() => {
+      try {
+        void GlobalShortcut.unregister(shortcut);
+        Tray.set(null);
+      } catch {
+        // ignore
       }
-    }
+      stopSpeaking();
+      stopLocalGateway();
+      stopManagedEngine();
+    });
+  });
 
-    // 2. Local zero-RAM RAG for massive pasted documents (> 4500 chars)
-    let effectivePrompt = rawText || "Describe this image concisely.";
-    if (localRag() && rawText.length > 4500) {
-      const rag = applyLocalRagIfLong(rawText);
-      if (rag.compacted) {
-        effectivePrompt = rag.prompt;
-        engineLog.set(`Local RAG kept ${rag.keptChunks}/${rag.totalChunks} chunks to slash Prefill`);
-      }
-    }
-
-    const sessionId = activeSession().id;
-    const isFirstTurn = activeMessages().length === 0;
-    const userMsg: ChatMessage = {
-      id: nextId("u"),
-      role: "user",
-      content: effectivePrompt,
-      images: imgs.length > 0 ? imgs : undefined,
-    };
-    const assistantId = nextId("a");
-    const assistantMsg: ChatMessage = { id: assistantId, role: "assistant", content: "", reasoning: "" };
-
-    if (!overrideText) {
-      draft.set("");
-      pendingImages.set([]);
-    }
-
-    sessions.update((list) =>
-      list.map((s) =>
-        s.id === sessionId
-          ? {
-              ...s,
-              title: isFirstTurn ? (rawText || "Image OCR").slice(0, 26) : s.title,
-              messages: [...s.messages, userMsg, assistantMsg],
-            }
-          : s,
-      ),
-    );
-
-    // 3. Rolling conversation compaction so long multi-turn threads stay inside KV budget
-    const rawHistory = [...activeMessages().slice(0, -1)];
-    const historyForRequest = localRag() ? compactConversationHistory(rawHistory) : rawHistory;
-    await runCompletion(sessionId, historyForRequest, assistantId);
-  }
-
-  async function regenerateMessage(messageId: string) {
-    if (streaming()) return;
-    const sessionId = activeSession().id;
-    const msgs = activeMessages();
-    const targetIdx = msgs.findIndex((m) => m.id === messageId && m.role === "assistant");
-    if (targetIdx <= 0) return;
-
-    const prefix = msgs.slice(0, targetIdx);
-    const assistantId = nextId("a");
-    const freshAssistant: ChatMessage = { id: assistantId, role: "assistant", content: "", reasoning: "" };
-
-    updateSessionMessages(sessionId, () => [...prefix, freshAssistant]);
-    await runCompletion(sessionId, prefix, assistantId);
-  }
+  const activeSettingsCount = computed(() => {
+    let n = 0;
+    if (engineBackend() === "mlx") n++;
+    if (contextMode() !== "16k") n++;
+    if (ecoMode()) n++;
+    if (autoRoute()) n++;
+    if (localRag()) n++;
+    if (toolsEnabled()) n++;
+    if (strictJson()) n++;
+    if (mcpConn()) n++;
+    if (gatewayRunning()) n++;
+    return n;
+  });
 
   return (
-    <View class="flex-1 flex-row bg-background pt-[env(safe-area-inset-top)] pb-[env(safe-area-inset-bottom)]">
-      {/* Left Sidebar (collapsible drawer on mobile / narrow windows) */}
+    <View class="flex-1 flex-row bg-[#0F1117] pt-[env(safe-area-inset-top)] pb-[env(safe-area-inset-bottom)]">
       <If when={sidebarOpen()}>
-        <View
-          class="w-[268px] border-r border-border bg-muted/30 p-3 gap-3"
-          style={{ justifyContent: "space-between" }}
-        >
-        <Scroll class="flex-1">
-          <View class="gap-3">
-            {/* Header & Server Status */}
-            <View class="gap-1.5">
-              <View class="flex-row items-center justify-between">
-                <Text class="text-lg font-semibold text-foreground">Stoa</Text>
-                <View
-                  role="button"
-                  onPress={createSession}
-                  class="rounded-md bg-primary px-2.5 py-1 active:bg-primary/90"
-                >
-                  <Text class="text-xs font-medium text-primary-foreground">+ New</Text>
-                </View>
-              </View>
-              <View class="flex-row items-center justify-between rounded-md border border-border bg-background px-2.5 py-1.5">
-                <View class="flex-row items-center gap-1.5 flex-1">
-                  <View
-                    class="w-2 h-2 rounded-full"
-                    style={{
-                      backgroundColor:
-                        serverStatus().state === "online"
-                          ? "#2f855a"
-                          : serverStatus().state === "checking" || engineBusy()
-                            ? "#d97706"
-                            : "#c94a4a",
-                    }}
-                  />
-                  <Text class="text-xs text-foreground flex-1" style={{ numberOfLines: 1 }}>
-                    {engineBusy() ? "Starting…" : serverStatus().modelName}
-                  </Text>
-                </View>
-                <If
-                  when={Boolean(runningModelId())}
-                  else={
-                    <View role="button" onPress={() => void refreshHealth()} class="px-1.5 py-0.5">
-                      <Text class="text-xs text-muted-foreground">Ping</Text>
-                    </View>
-                  }
-                >
-                  <View role="button" onPress={stopLocalServer} class="px-1.5 py-0.5">
-                    <Text class="text-xs" style={{ color: "#c94a4a" }}>
-                      Stop
-                    </Text>
-                  </View>
-                </If>
-              </View>
-            </View>
-
-            {/* Route Switcher: Local vs Cloud */}
-            <View class="flex-row gap-1.5">
-              <View
-                role="button"
-                onPress={() => routeTarget.set("local")}
-                class="flex-1 items-center rounded-md border px-2 py-1.5"
-                style={{
-                  borderColor: routeTarget() === "local" ? "#2f855a" : "rgba(128,128,128,0.25)",
-                  backgroundColor:
-                    routeTarget() === "local" ? "rgba(47,133,90,0.14)" : "transparent",
-                }}
-              >
-                <Text class="text-xs font-semibold text-foreground">Local</Text>
-              </View>
-              <View
-                role="button"
-                onPress={() => routeTarget.set("cloud")}
-                class="flex-1 items-center rounded-md border px-2 py-1.5"
-                style={{
-                  borderColor: routeTarget() === "cloud" ? "#4f7da0" : "rgba(128,128,128,0.25)",
-                  backgroundColor:
-                    routeTarget() === "cloud" ? "rgba(79,125,160,0.16)" : "transparent",
-                }}
-              >
-                <Text class="text-xs font-semibold text-foreground">Cloud</Text>
-              </View>
-            </View>
-
-            {/* Cloud API Fallback Config (shown when Cloud route active) */}
-            <If when={routeTarget() === "cloud"}>
-              <View class="rounded-md border border-border bg-background p-2.5 gap-1.5">
-                <Text class="text-[11px] font-semibold text-muted-foreground">
-                  CLOUD FALLBACK (OPENAI-COMPAT)
-                </Text>
-                <Input
-                  value={cloudConfig().baseUrl}
-                  onChange={(e) => cloudConfig.update((c) => ({ ...c, baseUrl: e.value }))}
-                  placeholder="https://api.openai.com"
-                  class="rounded border border-border bg-background px-2 py-1 text-xs text-foreground"
-                />
-                <Input
-                  value={cloudConfig().model}
-                  onChange={(e) => cloudConfig.update((c) => ({ ...c, model: e.value }))}
-                  placeholder="gpt-4o-mini / deepseek-chat"
-                  class="rounded border border-border bg-background px-2 py-1 text-xs text-foreground"
-                />
-                <Input
-                  value={cloudConfig().apiKey}
-                  onChange={(e) => updateCloudApiKey(e.value)}
-                  masked
-                  placeholder="API Key (stored in macOS Keychain)"
-                  class="rounded border border-border bg-background px-2 py-1 text-xs text-foreground"
-                />
-              </View>
-            </If>
-
-            {/* Managed Local Models + Hardware Fit Guard (Desktop) / LAN & Cloud Guide (Mobile) */}
-            <If
-              when={desktop}
-              else={
-                <View class="rounded-md border border-border bg-background p-2.5 gap-1">
-                  <Text class="text-xs font-semibold text-foreground">
-                    {platformDisplayName(platform)} Remote Mode
-                  </Text>
-                  <Text class="text-[11px] text-muted-foreground">
-                    Point llama-server URL to your Mac/PC on Wi-Fi (e.g. http://192.168.1.x:8080) or switch to Cloud above.
-                  </Text>
-                </View>
-              }
-            >
-              <View class="gap-1.5">
-                <View class="flex-row items-center justify-between">
-                  <Text class="text-xs font-semibold text-muted-foreground">LOCAL MODELS</Text>
-                  <Text class="text-[10px] text-muted-foreground">
-                    {hardware().totalRamGb} GB RAM · ~{hardware().usableBudgetGb} GB safe
-                  </Text>
-                </View>
-                <View class="gap-1">
-                  <Each of={MODELS}>
-                    {(model) => {
-                      const isRunning = () => runningModelId() === model().id;
-                      const isCached = () => Boolean(cachedModels()[model().id]);
-                      const fit = () =>
-                        evaluateModelFit(
-                          model().rssGb,
-                          contextMode(),
-                          hardware().usableBudgetGb,
-                          specMode() === "draft" && model().draftHfRepo ? 0.7 : 0,
-                        );
-                      return (
-                        <View
-                          role="button"
-                          onPress={() => {
-                            routeTarget.set("local");
-                            void launchModel(model());
-                          }}
-                          class="rounded-md border px-2.5 py-1.5 gap-0.5"
-                          style={{
-                            borderColor: isRunning() ? "#2f855a" : "rgba(128,128,128,0.25)",
-                            backgroundColor: isRunning() ? "rgba(47,133,90,0.12)" : "transparent",
-                          }}
-                        >
-                          <View class="flex-row items-center justify-between">
-                            <Text class="text-xs font-semibold text-foreground">
-                              {model().name}
-                            </Text>
-                            <Text
-                              class="text-[10px] font-medium"
-                              style={{
-                                color: isRunning()
-                                  ? "#2f855a"
-                                  : isCached()
-                                    ? "#4f7da0"
-                                    : "#888888",
-                              }}
-                            >
-                              {isRunning()
-                                ? "Running"
-                                : isCached()
-                                  ? `Cached · ${model().sizeLabel}`
-                                  : `Download · ${model().sizeLabel}`}
-                            </Text>
-                          </View>
-                          <View class="flex-row items-center justify-between gap-1">
-                            <Text
-                              class="text-[10px] text-muted-foreground flex-1"
-                              style={{ numberOfLines: 1 }}
-                            >
-                              {model().description}
-                            </Text>
-                            <Text
-                              class="text-[10px] font-medium"
-                              style={{
-                                color:
-                                  fit().status === "fits"
-                                    ? "#2f855a"
-                                    : fit().status === "tight"
-                                      ? "#d97706"
-                                      : "#c94a4a",
-                              }}
-                            >
-                              {fit().label}
-                            </Text>
-                          </View>
-                        </View>
-                      );
-                    }}
-                  </Each>
-                </View>
-                <Text class="text-[10px] text-muted-foreground" style={{ numberOfLines: 2 }}>
-                  {engineLog()}
-                </Text>
-                <If when={platform === "macos"}>
-                  <View
-                    role="button"
-                    onPress={() => void copyText("wired-limit", wiredLimitCommand(hardware()))}
-                    class="rounded border border-border bg-background px-2 py-1"
-                  >
-                    <Text class="text-[10px] text-muted-foreground" style={{ numberOfLines: 1 }}>
-                      {copiedKey() === "wired-limit"
-                        ? "Copied macOS GPU unlock command!"
-                        : `macOS +2 GB GPU: ${wiredLimitCommand(hardware())}`}
-                    </Text>
-                  </View>
-                </If>
-              </View>
-            </If>
-
-            {/* Presets */}
-            <View class="gap-1.5">
-              <Text class="text-xs font-semibold text-muted-foreground">PRESETS</Text>
-              <View class="gap-1">
-                <Each of={PRESETS}>
-                  {(preset) => (
-                    <View
-                      role="button"
-                      onPress={() => applyPreset(preset().id)}
-                      class="rounded-md border px-2.5 py-1.5 gap-0.5"
-                      style={{
-                        borderColor:
-                          activePresetId() === preset().id ? "#4f7da0" : "rgba(128,128,128,0.25)",
-                        backgroundColor:
-                          activePresetId() === preset().id
-                            ? "rgba(79,125,160,0.12)"
-                            : "transparent",
-                      }}
-                    >
-                      <Text class="text-xs font-semibold text-foreground">{preset().label}</Text>
-                      <Text class="text-[11px] text-muted-foreground" style={{ numberOfLines: 1 }}>
-                        {preset().subtitle}
-                      </Text>
-                    </View>
-                  )}
-                </Each>
-              </View>
-            </View>
-
-            {/* Threads */}
-            <View class="gap-1.5">
-              <Text class="text-xs font-semibold text-muted-foreground">THREADS</Text>
-              <View class="gap-1">
-                <Each of={sessions()}>
-                  {(session) => (
-                    <View
-                      class="flex-row items-center justify-between rounded-md px-2 py-1"
-                      style={{
-                        backgroundColor:
-                          activeSessionId() === session().id
-                            ? "rgba(128,128,128,0.16)"
-                            : "transparent",
-                      }}
-                    >
-                      <View
-                        role="button"
-                        onPress={() => activeSessionId.set(session().id)}
-                        class="flex-1 pr-2 py-0.5"
-                      >
-                        <Text class="text-xs text-foreground" style={{ numberOfLines: 1 }}>
-                          {session().title}
-                        </Text>
-                      </View>
-                      <View
-                        role="button"
-                        onPress={() => deleteSession(session().id)}
-                        class="px-1 py-0.5"
-                      >
-                        <Text class="text-[11px] text-muted-foreground">×</Text>
-                      </View>
-                    </View>
-                  )}
-                </Each>
-              </View>
-            </View>
-          </View>
-        </Scroll>
-
-        {/* Bottom Runtime Controls */}
-        <View class="gap-2 border-t border-border pt-2.5">
-          <View class="flex-row gap-1.5">
-            <View
-              role="button"
-              onPress={toggleThinking}
-              class="flex-1 items-center rounded-md border px-2 py-1.5"
-              style={{
-                borderColor: enableThinking() ? "#4f7da0" : "rgba(128,128,128,0.3)",
-                backgroundColor: enableThinking() ? "rgba(79,125,160,0.16)" : "transparent",
-              }}
-            >
-              <Text class="text-[11px] font-medium text-foreground">
-                {enableThinking() ? "Thinking: ON" : "Thinking: OFF"}
-              </Text>
-            </View>
-            <View
-              role="button"
-              onPress={() => cachePrompt.update((v) => !v)}
-              class="flex-1 items-center rounded-md border px-2 py-1.5"
-              style={{
-                borderColor: cachePrompt() ? "#2f855a" : "rgba(128,128,128,0.3)",
-                backgroundColor: cachePrompt() ? "rgba(47,133,90,0.14)" : "transparent",
-              }}
-            >
-              <Text class="text-[11px] font-medium text-foreground">
-                {cachePrompt() ? "KV Cache: ON" : "KV Cache: OFF"}
-              </Text>
-            </View>
-          </View>
-          <View class="flex-row gap-1.5">
-            <View
-              role="button"
-              onPress={() => strictJson.update((v) => !v)}
-              class="flex-1 items-center rounded-md border px-2 py-1"
-              style={{
-                borderColor: strictJson() ? "#4f7da0" : "rgba(128,128,128,0.3)",
-                backgroundColor: strictJson() ? "rgba(79,125,160,0.16)" : "transparent",
-              }}
-            >
-              <Text class="text-[11px] font-medium text-foreground">
-                {strictJson() ? "JSON: ON" : "JSON: OFF"}
-              </Text>
-            </View>
-            <View
-              role="button"
-              onPress={() => toolsEnabled.update((v) => !v)}
-              class="flex-1 items-center rounded-md border px-2 py-1"
-              style={{
-                borderColor: toolsEnabled() ? "#2f855a" : "rgba(128,128,128,0.3)",
-                backgroundColor: toolsEnabled() ? "rgba(47,133,90,0.14)" : "transparent",
-              }}
-            >
-              <Text class="text-[11px] font-medium text-foreground">
-                {toolsEnabled()
-                  ? `Tools (${4 + (mcpConn()?.tools.length ?? 0)}): ON`
-                  : "Tools: OFF"}
-              </Text>
-            </View>
-          </View>
-          <If when={toolsEnabled()}>
-            <View class="flex-row gap-1 items-center">
-              <Input
-                value={mcpUrl()}
-                onChange={(e) => mcpUrl.set(e.value)}
-                onSubmit={() => void handleConnectMcp()}
-                placeholder="MCP HTTP URL (optional)"
-                class="flex-1 rounded border border-border bg-background px-2 py-1 text-[11px] text-foreground"
-              />
-              <View
-                role="button"
-                onPress={() => void handleConnectMcp()}
-                class="rounded border border-border px-2 py-1"
-              >
-                <Text class="text-[10px] font-medium text-foreground">MCP</Text>
-              </View>
-            </View>
-          </If>
-          <View class="flex-row gap-1.5">
-            <View
-              role="button"
-              onPress={() => ecoMode.update((v) => !v)}
-              class="flex-1 items-center rounded-md border px-2 py-1"
-              style={{
-                borderColor: ecoMode() ? "#2f855a" : "rgba(128,128,128,0.3)",
-                backgroundColor: ecoMode() ? "rgba(47,133,90,0.14)" : "transparent",
-              }}
-            >
-              <Text class="text-[11px] font-medium text-foreground">
-                {ecoMode() ? "Eco: ON" : "Eco: OFF"}
-              </Text>
-            </View>
-            <View
-              role="button"
-              onPress={() => idleUnloadMins.update((m) => (m > 0 ? 0 : 10))}
-              class="flex-1 items-center rounded-md border px-2 py-1"
-              style={{
-                borderColor: idleUnloadMins() > 0 ? "#2f855a" : "rgba(128,128,128,0.3)",
-                backgroundColor: idleUnloadMins() > 0 ? "rgba(47,133,90,0.14)" : "transparent",
-              }}
-            >
-              <Text class="text-[11px] font-medium text-foreground">
-                {idleUnloadMins() > 0 ? `Idle: ${idleUnloadMins()}m` : "Idle: OFF"}
-              </Text>
-            </View>
-          </View>
-          <View class="flex-row gap-1.5">
-            <View
-              role="button"
-              onPress={() => autoRoute.update((v) => !v)}
-              class="flex-1 items-center rounded-md border px-2 py-1"
-              style={{
-                borderColor: autoRoute() ? "#2f855a" : "rgba(128,128,128,0.3)",
-                backgroundColor: autoRoute() ? "rgba(47,133,90,0.14)" : "transparent",
-              }}
-            >
-              <Text class="text-[11px] font-medium text-foreground">
-                {autoRoute() ? "Auto-Route: ON" : "Auto-Route: OFF"}
-              </Text>
-            </View>
-            <View
-              role="button"
-              onPress={() => localRag.update((v) => !v)}
-              class="flex-1 items-center rounded-md border px-2 py-1"
-              style={{
-                borderColor: localRag() ? "#2f855a" : "rgba(128,128,128,0.3)",
-                backgroundColor: localRag() ? "rgba(47,133,90,0.14)" : "transparent",
-              }}
-            >
-              <Text class="text-[11px] font-medium text-foreground">
-                {localRag() ? "Local RAG: ON" : "Local RAG: OFF"}
-              </Text>
-            </View>
-          </View>
-          <If when={platform === "macos"}>
-            <View
-              role="button"
-              onPress={() =>
-                engineBackend.update((b) => (b === "llama.cpp" ? "mlx" : "llama.cpp"))
-              }
-              class="items-center rounded-md border px-2 py-1"
-              style={{
-                borderColor: engineBackend() === "mlx" ? "#4f7da0" : "rgba(128,128,128,0.3)",
-                backgroundColor:
-                  engineBackend() === "mlx" ? "rgba(79,125,160,0.16)" : "transparent",
-              }}
-            >
-              <Text class="text-[11px] font-medium text-foreground">
-                Engine: {engineBackend()}
-              </Text>
-            </View>
-          </If>
-          <View class="flex-row gap-1.5">
-            <View
-              role="button"
-              onPress={cycleSpecMode}
-              class="flex-1 items-center rounded-md border px-2 py-1"
-              style={{
-                borderColor: specMode() !== "ngram" ? "#4f7da0" : "rgba(128,128,128,0.3)",
-                backgroundColor:
-                  specMode() !== "ngram" ? "rgba(79,125,160,0.16)" : "transparent",
-              }}
-            >
-              <Text class="text-[11px] font-medium text-foreground">
-                {specLabel(specMode())}
-              </Text>
-            </View>
-            <View
-              role="button"
-              onPress={() => cpuMoeOffload.update((v) => !v)}
-              class="flex-1 items-center rounded-md border px-2 py-1"
-              style={{
-                borderColor: cpuMoeOffload() ? "#4f7da0" : "rgba(128,128,128,0.3)",
-                backgroundColor: cpuMoeOffload() ? "rgba(79,125,160,0.16)" : "transparent",
-              }}
-            >
-              <Text class="text-[11px] font-medium text-foreground">
-                {cpuMoeOffload() ? "CPU MoE: ON" : "CPU MoE: Auto"}
-              </Text>
-            </View>
-          </View>
-          <View class="flex-row gap-1.5 items-center">
-            <View
-              role="button"
-              onPress={cycleContextMode}
-              class="rounded-md border px-2 py-1"
-              style={{
-                borderColor: contextMode() !== "16k" ? "#4f7da0" : "rgba(128,128,128,0.3)",
-                backgroundColor:
-                  contextMode() !== "16k" ? "rgba(79,125,160,0.16)" : "transparent",
-              }}
-            >
-              <Text class="text-[11px] font-medium text-foreground">
-                {contextLabel(contextMode())}
-              </Text>
-            </View>
-            <Input
-              value={baseUrl()}
-              onChange={(e) => baseUrl.set(e.value)}
-              onSubmit={() => void refreshHealth()}
-              placeholder="http://127.0.0.1:8080"
-              class="flex-1 rounded-md border border-border bg-background px-2 py-1 text-xs text-foreground"
-            />
-          </View>
-        </View>
-      </View>
+        <Sidebar
+          desktop={desktop}
+          isMac={platform === "macos"}
+          platformName={platformDisplayName(platform)}
+          sessions={sessions}
+          activeSessionId={activeSessionId}
+          searchQuery={searchQuery}
+          onSearchChange={(q) => searchQuery.set(q)}
+          onNewThread={() => {
+            const s = makeSession();
+            sessions.set([s, ...sessions()]);
+            activeSessionId.set(s.id);
+          }}
+          onSelectSession={(id) => activeSessionId.set(id)}
+          onDeleteSession={(id) => {
+            const next = sessions().filter((s) => s.id !== id);
+            if (next.length === 0) return;
+            sessions.set(next);
+            if (activeSessionId() === id) activeSessionId.set(next[0].id);
+          }}
+          routeTarget={routeTarget}
+          onSetRouteTarget={(t) => routeTarget.set(t)}
+          hardware={hardware}
+          contextMode={contextMode}
+          cachedModels={cachedModels}
+          externalGgufs={externalGgufs}
+          onScanExternalGgufs={() => {
+            void refreshModelsAndGgufs().then(() =>
+              showNotice(`Found ${externalGgufs().length} local GGUFs across caches`),
+            );
+          }}
+          runningModelId={runningModelId}
+          busyModelId={busyModelId}
+          engineLog={engineLog}
+          status={status}
+          onStartModel={(m) => void handleStartModel(m)}
+          onStopEngine={handleStopEngine}
+          onDownloadModel={(m) => void handleDownloadModel(m)}
+          onCopyHint={showNotice}
+        />
       </If>
 
-      {/* Main Chat Pane */}
-      <View class="flex-1 bg-background">
-        {/* Top Telemetry Bar */}
-        <View class="flex-row items-center justify-between border-b border-border px-4 py-2.5 gap-2">
-          <View class="flex-row items-center gap-2 flex-1 min-w-0">
+      {/* Main Column */}
+      <View class="flex-1 flex-col min-w-0">
+        {/* Decluttered Top Bar */}
+        <View class="px-4 py-2 bg-[#141720] border-b border-[#232836] flex-row flex-wrap items-center justify-between gap-2">
+          <View class="flex-1 min-w-[140px] flex-row items-center gap-2">
             <View
               role="button"
+              class="px-2 py-1 rounded bg-[#1F2533]"
               onPress={() => sidebarOpen.update((v) => !v)}
-              class="rounded border border-border px-2 py-0.5"
             >
-              <Text class="text-xs text-foreground">☰</Text>
+              <Text class="text-[11px] text-[#D8DEE9]">☰</Text>
             </View>
-            <Text class="text-sm font-semibold text-foreground" style={{ numberOfLines: 1 }}>
+            <Text class="text-[13px] font-semibold text-[#F3F5F9]" style={{ numberOfLines: 1 }}>
               {activeSession().title}
             </Text>
-            <Text class="text-xs text-muted-foreground" style={{ numberOfLines: 1 }}>
-              max {maxTokens()} · {contextLabel(contextMode())}
+            <Text class="text-[11px] text-[#7E8799]" style={{ numberOfLines: 1 }}>
+              · {routeTarget() === "cloud" ? cloudConfig().model : status().modelName}
             </Text>
           </View>
-          <View class="flex-row items-center gap-2">
-            <If when={lastMetrics()}>
-              {(m) => (
-                <Text class="text-xs font-medium" style={{ color: "#2f855a" }}>
-                  {formatMetrics(m())}
-                </Text>
-              )}
-            </If>
-            <If when={desktop && routeTarget() === "local"}>
-              <View
-                role="button"
-                onPress={() => void handleSaveKvSlot()}
-                class="rounded-md border border-border px-2 py-1"
-              >
-                <Text class="text-[11px] text-muted-foreground">Save KV</Text>
-              </View>
-              <View
-                role="button"
-                onPress={() => void handleRestoreKvSlot()}
-                class="rounded-md border border-border px-2 py-1"
-              >
-                <Text class="text-[11px] text-muted-foreground">Load KV</Text>
-              </View>
-            </If>
+
+          <View class="flex-row flex-wrap items-center gap-1.5">
+            <View
+              role="button"
+              class={`px-2.5 py-1 rounded-md border ${
+                enableThinking()
+                  ? "bg-[#24324A] border-[#426699]"
+                  : "bg-[#191D28] border-[#262C3D]"
+              }`}
+              onPress={() => enableThinking.update((v) => !v)}
+            >
+              <Text class="text-[11px] text-[#E5E9F0]">
+                Thinking: {enableThinking() ? "ON" : "OFF"}
+              </Text>
+            </View>
+
+            <View
+              role="button"
+              class={`px-2.5 py-1 rounded-md border ${
+                drawerOpen() ? "bg-[#2C466B] border-[#4B79B8]" : "bg-[#191D28] border-[#262C3D]"
+              }`}
+              onPress={() => drawerOpen.update((v) => !v)}
+            >
+              <Text class="text-[11px] text-[#E5E9F0]">
+                Engine ({activeSettingsCount()})
+              </Text>
+            </View>
+
+            <View
+              role="button"
+              class="px-2.5 py-1 rounded-md bg-[#191D28] border border-[#262C3D]"
+              onPress={() => void handleExportMarkdown()}
+            >
+              <Text class="text-[11px] text-[#B8C0D0]">Export MD</Text>
+            </View>
+
             <If when={desktop}>
               <View
                 role="button"
-                onPress={() => quickAskOpen.update((v) => !v)}
-                class="rounded-md border border-border px-2 py-1"
+                class="px-2.5 py-1 rounded-md bg-[#1F2A3E] border border-[#344A6E]"
+                onPress={() => quickAskOpen.set(true)}
               >
-                <Text class="text-xs text-foreground">Quick Ask {shortcutLabel}</Text>
+                <Text class="text-[11px] text-[#D8DEE9]">Quick Ask {shortcutLabel}</Text>
               </View>
             </If>
           </View>
         </View>
 
-        {/* Messages Area */}
-        <Scroll class="flex-1">
-          <View class="p-5 gap-4">
-            <If
-              when={activeMessages().length > 0}
-              else={
-                <View class="gap-4 py-8 items-center">
-                  <Text class="text-2xl font-semibold text-foreground">Stoa Local Workbench</Text>
-                  <Text class="text-sm text-muted-foreground">
-                    Click any model in the left sidebar to launch locally with N-gram speculative decoding and KV prefix reuse.
-                  </Text>
-                  <View class="flex-row gap-2 flex-wrap justify-center">
-                    <Each of={QUICK_PROMPTS}>
-                      {(item) => (
-                        <View
-                          role="button"
-                          onPress={() => void sendPrompt(item().prompt)}
-                          class="rounded-lg border border-border px-3 py-2 active:bg-muted/50"
-                        >
-                          <Text class="text-xs font-medium text-foreground">{item().label}</Text>
-                        </View>
-                      )}
-                    </Each>
-                  </View>
-                </View>
-              }
-            >
-              <Each of={activeMessages()}>
-                {(msg) => {
-                  const blocks = () => parseContentBlocks(msg().content);
-                  const isTraceOpen = () => Boolean(expandedReasoning()[msg().id]);
-                  return (
-                    <View
-                      class="gap-1.5"
-                      style={{
-                        alignItems: msg().role === "user" ? "flex-end" : "flex-start",
-                      }}
-                    >
-                      <Text class="text-[11px] font-semibold text-muted-foreground">
-                        {msg().role === "user" ? "You" : serverStatus().modelName}
-                      </Text>
-
-                      {/* Collapsible Thinking Trace (collapsed by default) */}
-                      <If when={Boolean(msg().reasoning)}>
-                        <View class="rounded-md border border-border bg-muted/30 px-3 py-2 max-w-[700px] gap-1.5">
-                          <View
-                            role="button"
-                            onPress={() => toggleReasoningCard(msg().id)}
-                            class="flex-row items-center justify-between gap-4"
-                          >
-                            <Text class="text-[11px] font-semibold text-muted-foreground">
-                              Thinking Trace · {(msg().reasoning ?? "").length} chars
-                            </Text>
-                            <Text class="text-[11px]" style={{ color: "#4f7da0" }}>
-                              {isTraceOpen() ? "Collapse" : "Expand"}
-                            </Text>
-                          </View>
-                          <If when={isTraceOpen()}>
-                            <Text class="text-xs text-muted-foreground">{msg().reasoning}</Text>
-                          </If>
-                        </View>
-                      </If>
-
-                      {/* Tool Calls Trace */}
-                      <If when={Boolean(msg().toolCalls && msg().toolCalls!.length > 0)}>
-                        <View class="rounded-md border border-border bg-muted/30 px-3 py-2 max-w-[700px] gap-1.5">
-                          <Text class="text-[11px] font-semibold text-muted-foreground">
-                            Local Tools ({msg().toolCalls?.length ?? 0})
-                          </Text>
-                          <Each of={msg().toolCalls ?? []}>
-                            {(tc) => (
-                              <View class="gap-0.5">
-                                <Text class="text-[11px] font-mono text-foreground">
-                                  {tc().name}({tc().args})
-                                </Text>
-                                <If when={Boolean(tc().result)}>
-                                  <Text
-                                    class="text-[11px] text-muted-foreground"
-                                    style={{ numberOfLines: 3 }}
-                                  >
-                                    {tc().result}
-                                  </Text>
-                                </If>
-                              </View>
-                            )}
-                          </Each>
-                        </View>
-                      </If>
-
-                      {/* Message Content */}
-                      <If
-                        when={msg().role === "user"}
-                        else={
-                          <View class="rounded-xl bg-muted/40 px-3.5 py-2.5 max-w-[700px] gap-2.5">
-                            <If
-                              when={blocks().length > 0}
-                              else={
-                                <Text class="text-sm text-foreground">
-                                  {msg().error ? "" : "…"}
-                                </Text>
-                              }
-                            >
-                              <Each of={blocks()}>
-                                {(block) => (
-                                  <If
-                                    when={block().type === "code"}
-                                    else={
-                                      <Text class="text-sm text-foreground">{block().content}</Text>
-                                    }
-                                  >
-                                    <View class="rounded-lg border border-border bg-background overflow-hidden">
-                                      <View class="flex-row items-center justify-between border-b border-border bg-muted/50 px-3 py-1">
-                                        <Text class="text-[11px] font-semibold text-muted-foreground">
-                                          {(() => {
-                                            const b = block();
-                                            return b.type === "code" ? b.lang : "code";
-                                          })()}
-                                        </Text>
-                                        <View
-                                          role="button"
-                                          onPress={() =>
-                                            void copyText(`${msg().id}-${block().id}`, block().content)
-                                          }
-                                          class="px-1.5 py-0.5"
-                                        >
-                                          <Text
-                                            class="text-[11px] font-medium"
-                                            style={{ color: "#4f7da0" }}
-                                          >
-                                            {copiedKey() === `${msg().id}-${block().id}`
-                                              ? "Copied"
-                                              : "Copy"}
-                                          </Text>
-                                        </View>
-                                      </View>
-                                      <View class="p-3">
-                                        <Text class="text-xs font-mono text-foreground">
-                                          {block().content}
-                                        </Text>
-                                      </View>
-                                    </View>
-                                  </If>
-                                )}
-                              </Each>
-                            </If>
-                            <If when={Boolean(msg().error)}>
-                              <Text class="text-xs" style={{ color: "#c94a4a" }}>
-                                {msg().error}
-                              </Text>
-                            </If>
-                          </View>
-                        }
-                      >
-                        <View
-                          class="rounded-xl px-3.5 py-2.5 max-w-[700px] gap-2"
-                          style={{ backgroundColor: "#4f7da0" }}
-                        >
-                          <If when={Boolean(msg().images && msg().images!.length > 0)}>
-                            <View class="flex-row gap-2 flex-wrap">
-                              <Each of={msg().images ?? []}>
-                                {(img) => <Image src={img().dataUrl} class="w-24 h-24 rounded-md" />}
-                              </Each>
-                            </View>
-                          </If>
-                          <Text class="text-sm" style={{ color: "#ffffff" }}>
-                            {msg().content}
-                          </Text>
-                        </View>
-                      </If>
-
-                      {/* Assistant Footer: Metrics + Copy + Regenerate */}
-                      <If when={msg().role === "assistant" && !streaming()}>
-                        <View class="flex-row items-center gap-3">
-                          <If when={msg().metrics}>
-                            {(m) => (
-                              <Text class="text-[11px] text-muted-foreground">
-                                {formatMetrics(m())}
-                              </Text>
-                            )}
-                          </If>
-                          <If when={Boolean(msg().content)}>
-                            <View
-                              role="button"
-                              onPress={() => void copyText(msg().id, msg().content)}
-                            >
-                              <Text class="text-[11px] text-muted-foreground">
-                                {copiedKey() === msg().id ? "Copied" : "Copy"}
-                              </Text>
-                            </View>
-                            <If when={platform === "macos"}>
-                              <View
-                                role="button"
-                                onPress={() => speakOffline(msg().content)}
-                              >
-                                <Text class="text-[11px] text-muted-foreground">Speak</Text>
-                              </View>
-                            </If>
-                          </If>
-                          <View
-                            role="button"
-                            onPress={() => void regenerateMessage(msg().id)}
-                          >
-                            <Text class="text-[11px] text-muted-foreground">Regenerate</Text>
-                          </View>
-                        </View>
-                      </If>
-                    </View>
-                  );
-                }}
-              </Each>
-            </If>
+        <If when={Boolean(notice())}>
+          <View class="px-4 py-1.5 bg-[#1B2638] border-b border-[#2A3E5C]">
+            <Text class="text-[11px] text-[#9ECE6A]">{notice()}</Text>
           </View>
-        </Scroll>
+        </If>
 
-        {/* Bottom Composer */}
-        <View class="border-t border-border p-3 gap-2">
-          <If when={pendingImages().length > 0}>
-            <View class="flex-row gap-2 flex-wrap">
-              <Each of={pendingImages()}>
-                {(img) => (
-                  <View class="flex-row items-center gap-1.5 rounded-md border border-border bg-muted/30 p-1">
-                    <Image src={img().dataUrl} class="w-10 h-10 rounded" />
-                    <Text class="text-[11px] text-muted-foreground" style={{ numberOfLines: 1 }}>
-                      {img().name}
+        <MessageList
+          messages={() => activeSession().messages}
+          expandedThinking={expandedThinking}
+          onToggleThinkingCard={(id) =>
+            expandedThinking.update((prev) => ({ ...prev, [id]: !prev[id] }))
+          }
+          onSpeak={(text) => {
+            if (!speakOffline(text)) showNotice("Offline TTS unavailable on this platform");
+          }}
+          onEditAndBranch={handleEditAndBranch}
+          onRegenerate={(id) => void handleRegenerate(id)}
+          onQuickPrompt={(p) => void sendPrompt(p)}
+          onCopied={showNotice}
+        />
+
+        {/* Composer */}
+        <View class="px-5 py-3 bg-[#141720] border-t border-[#232836]">
+          <If when={attachedDocs().length > 0 || pendingImages().length > 0}>
+            <View class="flex-row flex-wrap gap-1.5 mb-2">
+              <Each of={attachedDocs()}>
+                {(doc) => (
+                  <View class="px-2 py-0.5 rounded bg-[#1C2A3B] border border-[#2E4869] flex-row items-center gap-1.5">
+                    <Text class="text-[10px] text-[#A9C8F0]">
+                      📄 {doc().name} ({Math.ceil(doc().chars / 1000)}k)
                     </Text>
                     <View
                       role="button"
                       onPress={() =>
-                        pendingImages.update((list) => list.filter((x) => x.id !== img().id))
+                        attachedDocs.update((list) => list.filter((d) => d.id !== doc().id))
                       }
-                      class="px-1"
                     >
-                      <Text class="text-xs text-muted-foreground">×</Text>
+                      <Text class="text-[10px] text-[#7E8799]">×</Text>
+                    </View>
+                  </View>
+                )}
+              </Each>
+              <Each of={pendingImages()}>
+                {(img) => (
+                  <View class="flex-row items-center gap-1 px-1.5 py-0.5 rounded bg-[#1D2230] border border-[#2D3548]">
+                    <Image src={img().dataUrl} class="w-[20px] h-[20px] rounded" />
+                    <Text class="text-[10px] text-[#D8DEE9]">{img().name}</Text>
+                    <View
+                      role="button"
+                      onPress={() =>
+                        pendingImages.update((list) => list.filter((i) => i.id !== img().id))
+                      }
+                    >
+                      <Text class="text-[10px] text-[#7E8799]">×</Text>
                     </View>
                   </View>
                 )}
               </Each>
             </View>
           </If>
-          <View class="flex-row items-end gap-2">
-            <View class="flex-row gap-1">
-              <View
-                role="button"
-                onPress={() => void attachPickedImages()}
-                class="rounded-lg border border-border px-2.5 py-2.5 active:bg-muted/50"
-              >
-                <Text class="text-xs font-medium text-foreground">+ Img</Text>
-              </View>
-              <View
-                role="button"
-                onPress={() => void attachClipboardImage()}
-                class="rounded-lg border border-border px-2.5 py-2.5 active:bg-muted/50"
-              >
-                <Text class="text-xs font-medium text-foreground">Paste</Text>
-              </View>
-            </View>
-            <Input
-              value={draft()}
-              onChange={(e) => draft.set(e.value)}
-              onSubmit={() => void sendPrompt()}
-              multiline
-              submitBehavior="submit"
-              placeholder="Ask your local model or attach an image… (Return to send, Shift+Return for newline)"
-              class="flex-1 min-h-[44px] max-h-[140px] rounded-lg border border-border bg-background px-3 py-2 text-sm text-foreground"
-            />
-            <If
-              when={streaming()}
-              else={
-                <View
-                  role="button"
-                  onPress={() => void sendPrompt()}
-                  class="rounded-lg bg-primary px-4 py-2.5 active:bg-primary/90"
-                >
-                  <Text class="text-sm font-medium text-primary-foreground">Send</Text>
-                </View>
-              }
+
+          <View class="flex-row items-center gap-2">
+            <View
+              role="button"
+              class="px-2.5 py-1.5 rounded-md bg-[#1D2230] border border-[#2A3142]"
+              onPress={() => {
+                void pickLocalDocuments().then((picked) => {
+                  if (picked.length > 0) {
+                    attachedDocs.update((list) => [...list, ...picked]);
+                    showNotice(`Mounted ${picked.length} local file(s) for RAG`);
+                  }
+                });
+              }}
             >
+              <Text class="text-[11px] text-[#D8DEE9]">+ Doc</Text>
+            </View>
+
+            <View
+              role="button"
+              class="px-2.5 py-1.5 rounded-md bg-[#1D2230] border border-[#2A3142]"
+              onPress={() => {
+                void pickLocalImages().then((picked) => {
+                  if (picked.length > 0) pendingImages.update((list) => [...list, ...picked]);
+                });
+              }}
+            >
+              <Text class="text-[11px] text-[#D8DEE9]">+ Img</Text>
+            </View>
+
+            <View
+              role="button"
+              class="px-2.5 py-1.5 rounded-md bg-[#1D2230] border border-[#2A3142]"
+              onPress={() => {
+                void pasteClipboardImage().then((clip) => {
+                  if (clip) pendingImages.update((list) => [...list, clip]);
+                  else showNotice("No image in clipboard");
+                });
+              }}
+            >
+              <Text class="text-[11px] text-[#D8DEE9]">Paste</Text>
+            </View>
+
+            <If when={desktop}>
               <View
                 role="button"
-                onPress={stopStream}
-                class="rounded-lg px-4 py-2.5"
-                style={{ backgroundColor: "#c94a4a" }}
+                class={`px-2.5 py-1.5 rounded-md border ${
+                  isRecordingVoice()
+                    ? "bg-[#4A2530] border-[#F7768E]"
+                    : "bg-[#1D2230] border-[#2A3142]"
+                }`}
+                onPress={() => void handleVoiceInput()}
               >
-                <Text class="text-sm font-medium" style={{ color: "#ffffff" }}>
-                  Stop
+                <Text class="text-[11px] text-[#D8DEE9]">
+                  {isRecordingVoice() ? "Listening…" : "Mic"}
                 </Text>
               </View>
             </If>
+
+            <Input
+              class="flex-1 px-3 py-2 rounded-lg bg-[#0F1117] border border-[#272E40] text-[13px] text-[#F3F5F9]"
+              placeholder="Ask anything locally… (attach docs for RAG or images for OCR)"
+              value={draft()}
+              onChange={(e) => draft.set(e.value)}
+              onSubmit={() => void sendPrompt()}
+            />
+
+            <View
+              role="button"
+              class={`px-4 py-2 rounded-lg ${isGenerating() ? "bg-[#6E2A3A]" : "bg-[#3B6998]"}`}
+              onPress={() => {
+                if (isGenerating()) activeAbort?.abort();
+                else void sendPrompt();
+              }}
+            >
+              <Text class="text-[12px] font-semibold text-[#F3F5F9]">
+                {isGenerating() ? "Stop" : "Send"}
+              </Text>
+            </View>
           </View>
         </View>
       </View>
+
+      {/* Collapsible Engine & Tuning Drawer */}
+      <If when={drawerOpen()}>
+        <EngineDrawer
+          desktop={desktop}
+          isMac={platform === "macos"}
+          engineBackend={engineBackend}
+          onToggleBackend={() =>
+            engineBackend.set(engineBackend() === "llama.cpp" ? "mlx" : "llama.cpp")
+          }
+          contextMode={contextMode}
+          onCycleContextMode={() => {
+            const order: ContextMode[] = ["16k", "32k-q8", "32k-q8q4", "64k-q4"];
+            contextMode.set(order[(order.indexOf(contextMode()) + 1) % order.length]);
+          }}
+          specMode={specMode}
+          onCycleSpecMode={() => {
+            const order: SpecMode[] = ["ngram", "draft", "mtp"];
+            specMode.set(order[(order.indexOf(specMode()) + 1) % order.length]);
+          }}
+          ecoMode={ecoMode}
+          onToggleEcoMode={() => ecoMode.update((v) => !v)}
+          idleUnloadMins={idleUnloadMins}
+          onCycleIdleUnload={() => {
+            const order = [0, 5, 10, 30];
+            idleUnloadMins.set(order[(order.indexOf(idleUnloadMins()) + 1) % order.length]);
+          }}
+          cpuMoeOffload={cpuMoeOffload}
+          onToggleCpuMoe={() => cpuMoeOffload.update((v) => !v)}
+          autoRoute={autoRoute}
+          onToggleAutoRoute={() => autoRoute.update((v) => !v)}
+          localRag={localRag}
+          onToggleLocalRag={() => localRag.update((v) => !v)}
+          toolsEnabled={toolsEnabled}
+          onToggleTools={() => toolsEnabled.update((v) => !v)}
+          strictJson={strictJson}
+          onToggleStrictJson={() => strictJson.update((v) => !v)}
+          cachePrompt={cachePrompt}
+          onToggleCachePrompt={() => cachePrompt.update((v) => !v)}
+          onSaveKvSlot={() => {
+            void saveKvSlot(baseUrl(), "stoa-slot.bin").then((ok) =>
+              showNotice(ok ? "Saved KV slot to SSD" : "KV slot save failed"),
+            );
+          }}
+          onRestoreKvSlot={() => {
+            void restoreKvSlot(baseUrl(), "stoa-slot.bin").then((ok) =>
+              showNotice(ok ? "Restored KV slot from SSD" : "KV slot restore failed"),
+            );
+          }}
+          mcpUrl={mcpUrl}
+          onMcpUrlChange={(v) => mcpUrl.set(v)}
+          mcpConn={mcpConn}
+          onConnectMcp={() => void handleConnectMcp()}
+          gatewayRunning={gatewayRunning}
+          onToggleGateway={() => void handleToggleGateway()}
+          baseUrl={baseUrl}
+          onBaseUrlChange={(v) => baseUrl.set(v)}
+          cloudConfig={cloudConfig}
+          onCloudConfigChange={(patch) => {
+            const next = { ...cloudConfig(), ...patch };
+            cloudConfig.set(next);
+            if (patch.apiKey !== undefined) {
+              void saveCloudApiKeySecure(patch.apiKey);
+            }
+          }}
+          onCheckUpdates={() => {
+            void promptForUpdate().then(() => showNotice("Checked for Stoa updates"));
+          }}
+          onClose={() => drawerOpen.set(false)}
+          onNotice={showNotice}
+        />
+      </If>
+
       <If when={desktop}>
         <QuickAskPanel
           open={quickAskOpen}
@@ -1570,9 +929,7 @@ function App() {
           baseUrl={baseUrl}
           cloud={cloudConfig}
           modelName={() =>
-            routeTarget() === "cloud"
-              ? `Cloud · ${cloudConfig().model}`
-              : serverStatus().modelName
+            routeTarget() === "cloud" ? `Cloud · ${cloudConfig().model}` : status().modelName
           }
         />
       </If>
