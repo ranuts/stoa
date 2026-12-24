@@ -1,3 +1,5 @@
+import { stripHtmlToText, stripTags as stripXmlTags } from "./vendor/ranlexer/stream/tags";
+
 export interface WebSearchResult {
   title: string;
   url: string;
@@ -9,24 +11,6 @@ export interface WebGroundingOutcome {
   contextBlock: string;
   sources: WebSearchResult[];
   provider: "chrome" | "none";
-}
-
-function decodeHtmlEntities(raw: string): string {
-  return raw
-    .replace(/<!\[CDATA\[([\s\S]*?)\]\]>/g, "$1")
-    .replace(/&amp;/g, "&")
-    .replace(/&lt;/g, "<")
-    .replace(/&gt;/g, ">")
-    .replace(/&quot;/g, '"')
-    .replace(/&#39;/g, "'")
-    .replace(/&#x27;/g, "'")
-    .replace(/&nbsp;/g, " ");
-}
-
-function stripTags(html: string): string {
-  return decodeHtmlEntities(html.replace(/<[^>]+>/g, " "))
-    .replace(/\s+/g, " ")
-    .trim();
 }
 
 async function fetchWithTimeout(
@@ -155,10 +139,14 @@ export async function rewriteSearchQuery(opts: {
     const data = (await res.json()) as {
       choices?: Array<{ message?: { content?: string } }>;
     };
-    const raw = (data.choices?.[0]?.message?.content ?? "")
-      .replace(/<think>[\s\S]*?<\/think>/gi, "")
+    const raw = stripXmlTags(
+      data.choices?.[0]?.message?.content ?? "",
+      ["think"],
+      { respectCodeFences: false, stripUnclosed: true },
+    )
+      .trim()
+      .split("\n")[0]
       .replace(/^["'`\s]+|["'`\s]+$/g, "")
-      .split(/\r?\n/)[0]
       .trim();
     if (!raw) return opts.userText;
     if (/^NONE\b/i.test(raw)) return null;
@@ -227,10 +215,6 @@ export async function fetchWebPage(rawUrl: string, maxChars = 6000): Promise<str
     throw new Error(`HTTP ${res.status} fetching ${url}`);
   }
   const raw = await res.text();
-  const cleaned = raw
-    .replace(/<script[\s\S]*?<\/script>/gi, " ")
-    .replace(/<style[\s\S]*?<\/style>/gi, " ")
-    .replace(/<noscript[\s\S]*?<\/noscript>/gi, " ");
-  const text = stripTags(cleaned);
+  const text = stripHtmlToText(raw);
   return text.length > maxChars ? `${text.slice(0, maxChars)}\n…[truncated]` : text;
 }

@@ -2,6 +2,7 @@ import * as fs from "fs/promises";
 import os from "os";
 import { spawn, type ChildProcess } from "process";
 import type { OpenAIToolDef } from "./harness";
+import { extractJsonArray } from "./vendor/ranlexer/stream/json";
 import type { WebSearchResult } from "./web";
 
 export interface StdioMcpTool {
@@ -252,52 +253,36 @@ export async function callChromeMcpTool(prefixedName: string, rawArgs: string): 
   return joined;
 }
 
+let lastSearchDiagnostic = "";
+
+export function getLastChromeSearchDiagnostic(): string {
+  return lastSearchDiagnostic;
+}
+
 /**
  * Parses an array of `WebSearchResult` from `chrome-devtools-mcp`
- * `evaluate_script` text output (handles both raw JSON arrays and
- * double-encoded JSON string responses).
+ * `evaluate_script` text output using `ranlexer/stream`'s balanced JSON scanner
+ * (zero greedy regex; handles brackets inside strings and double-encoded JSON).
  */
 export function parseChromeSearchEvalOutput(evalOut: string): WebSearchResult[] {
-  if (!evalOut) return [];
-  // 1. Direct JSON array inside markdown/code fence or plain text
-  const arrMatch = evalOut.match(/\[[\s\S]*\]/);
-  if (arrMatch) {
-    try {
-      const parsed = JSON.parse(arrMatch[0]);
-      if (Array.isArray(parsed)) {
-        return parsed.filter((r): r is WebSearchResult => Boolean(r?.title && r?.url));
-      }
-    } catch {
-      // Fall through to double-encoded string check
-    }
-  }
-  // 2. Double-encoded JSON string (e.g. "\"[{\\\"title\\\":...}]\"")
-  const strMatch = evalOut.match(/"\[[\s\S]*\]"/);
-  if (strMatch) {
-    try {
-      const inner = JSON.parse(strMatch[0]);
-      if (typeof inner === "string") {
-        const parsed = JSON.parse(inner);
-        if (Array.isArray(parsed)) {
-          return parsed.filter((r): r is WebSearchResult => Boolean(r?.title && r?.url));
-        }
-      }
-    } catch {
-      // ignore
-    }
-  }
-  return [];
+  const arr = extractJsonArray<Partial<WebSearchResult>>(evalOut);
+  if (!arr) return [];
+  return arr.filter((r): r is WebSearchResult => Boolean(r?.title && r?.url));
 }
 
 /**
  * Executes a real search inside the user's open Chrome browser via
- * `chrome-devtools-mcp`, extracting rendered Google (or Bing fallback) search
- * results and closing the temporary tab cleanly afterwards.
+ * `chrome-devtools-mcp`, selecting the search tab explicitly so
+ * `evaluate_script` always targets it, then closing the temporary tab cleanly.
  */
 export async function searchInConnectedChrome(query: string, limit = 5): Promise<WebSearchResult[]> {
-  if (!isChromeMcpConnected()) return [];
+  if (!isChromeMcpConnected()) {
+    lastSearchDiagnostic = "Chrome MCP not connected";
+    return [];
+  }
   const q = query.trim();
   if (!q) return [];
+  lastSearchDiagnostic = "";
 
   const extractScript = `() => {
     const items = [];
@@ -314,18 +299,23 @@ export async function searchInConnectedChrome(query: string, limit = 5): Promise
       return raw;
     };
     const pushItem = (title, rawUrl, snippet) => {
-      const url = /bing\\.com\\/ck\\//i.test(rawUrl) ? decodeBingUrl(rawUrl) : rawUrl;
+      const url = rawUrl.includes('bing.com/ck/') ? decodeBingUrl(rawUrl) : rawUrl;
       if (!title || !url || !url.startsWith('http') || seen.has(url)) return;
-      if (/google\\.com\\/(search|preferences|policies)|bing\\.com\\/aclick/i.test(url)) return;
+      try {
+        const parsed = new URL(url);
+        if (parsed.hostname.endsWith('google.com') && (parsed.pathname.startsWith('/search') || parsed.pathname.startsWith('/preferences'))) return;
+        if (parsed.hostname.endsWith('bing.com') && parsed.pathname.startsWith('/aclick')) return;
+      } catch {
+        return;
+      }
       seen.add(url);
       items.push({
-        title: title.replace(/\\s+/g, ' ').trim(),
+        title: title.trim(),
         url,
-        snippet: (snippet || '').replace(/\\s+/g, ' ').trim().slice(0, 260),
+        snippet: (snippet || '').trim().slice(0, 260),
       });
     };
 
-    // Google organic results (h3 inside link or link inside h3)
     for (const h3 of document.querySelectorAll('h3')) {
       const a = h3.closest('a') || h3.querySelector('a');
       if (!a || !a.href) continue;
@@ -335,7 +325,6 @@ export async function searchInConnectedChrome(query: string, limit = 5): Promise
       if (items.length >= ${limit}) break;
     }
 
-    // Bing organic results (li.b_algo h2 a)
     if (items.length === 0) {
       for (const li of document.querySelectorAll('li.b_algo')) {
         const a = li.querySelector('h2 a, a');
@@ -349,50 +338,74 @@ export async function searchInConnectedChrome(query: string, limit = 5): Promise
   }`;
 
   const extractPageId = (text: string, urlHint?: string): number | null => {
-    const lines = text.split(/\r?\n/);
+    const lines = text.split("\n").map((l) => l.trim());
+    const parseLeadingId = (line: string): number | null => {
+      const colon = line.indexOf(":");
+      if (colon <= 0) return null;
+      const num = Number(line.slice(0, colon).trim());
+      return Number.isInteger(num) && num >= 0 ? num : null;
+    };
     if (urlHint) {
       for (const line of lines) {
         if (line.includes(urlHint)) {
-          const m = line.match(/^\s*(\d+)\s*:/);
-          if (m) return Number(m[1]);
+          const id = parseLeadingId(line);
+          if (id !== null) return id;
         }
       }
     }
-    const selectedLine = lines.find((l) => /\[selected\]/i.test(l));
-    if (selectedLine) {
-      const m = selectedLine.match(/^\s*(\d+)\s*:/);
-      if (m) return Number(m[1]);
+    for (const line of lines) {
+      if (line.toLowerCase().includes("[selected]")) {
+        const id = parseLeadingId(line);
+        if (id !== null) return id;
+      }
     }
-    const named = text.match(/(?:pageId|page_id|id)["':\s=]+(\d+)/i);
-    if (named) return Number(named[1]);
-    // Fallback: last "<n>: http..." line in list_pages / new_page output
     for (let i = lines.length - 1; i >= 0; i--) {
-      const m = lines[i].match(/^\s*(\d+)\s*:\s*https?:\/\//i);
-      if (m) return Number(m[1]);
+      if (lines[i].includes("http://") || lines[i].includes("https://")) {
+        const id = parseLeadingId(lines[i]);
+        if (id !== null) return id;
+      }
     }
     return null;
   };
 
-  const tryEngine = async (searchUrl: string, hostHint: string): Promise<WebSearchResult[]> => {
+  const errors: string[] = [];
+  const tryEngine = async (
+    label: string,
+    searchUrl: string,
+    hostHint: string,
+  ): Promise<WebSearchResult[]> => {
     let openedPageId: number | null = null;
     try {
       const newPageOut = await callChromeMcpTool(
         "chrome__new_page",
-        JSON.stringify({ url: searchUrl, background: true, timeout: 12000 }),
+        JSON.stringify({ url: searchUrl, timeout: 10000 }),
       );
       openedPageId = extractPageId(newPageOut, hostHint);
       if (openedPageId === null) {
         const listOut = await callChromeMcpTool("chrome__list_pages", "{}");
         openedPageId = extractPageId(listOut, hostHint);
       }
-      if (openedPageId === null) return [];
+      if (openedPageId === null) {
+        errors.push(`${label}: could not resolve pageId`);
+        return [];
+      }
+      // Explicitly select the newly created tab so evaluate_script runs on it
+      // regardless of whether chrome-devtools-mcp was started with --pageIdRouting.
+      await callChromeMcpTool("chrome__select_page", JSON.stringify({ pageId: openedPageId })).catch(
+        () => undefined,
+      );
 
       const evalOut = await callChromeMcpTool(
         "chrome__evaluate_script",
         JSON.stringify({ pageId: openedPageId, function: extractScript }),
       );
-      return parseChromeSearchEvalOutput(evalOut);
-    } catch {
+      const hits = parseChromeSearchEvalOutput(evalOut);
+      if (hits.length === 0) {
+        errors.push(`${label}: 0 results extracted`);
+      }
+      return hits;
+    } catch (err) {
+      errors.push(`${label}: ${err instanceof Error ? err.message : String(err)}`);
       return [];
     } finally {
       if (openedPageId !== null) {
@@ -404,13 +417,19 @@ export async function searchInConnectedChrome(query: string, limit = 5): Promise
   };
 
   const googleHits = await tryEngine(
+    "Google",
     `https://www.google.com/search?q=${encodeURIComponent(q)}&hl=zh-CN`,
     "google.com/search",
   );
   if (googleHits.length > 0) return googleHits;
 
-  return tryEngine(
+  const bingHits = await tryEngine(
+    "Bing",
     `https://www.bing.com/search?q=${encodeURIComponent(q)}`,
     "bing.com/search",
   );
+  if (bingHits.length > 0) return bingHits;
+
+  lastSearchDiagnostic = errors.join(" | ");
+  return [];
 }

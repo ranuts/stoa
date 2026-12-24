@@ -16,8 +16,9 @@ export const EMBEDDED_GATEWAY_SCRIPT = `import http from "node:http";
 
 const PORT = Number(process.env.STOA_GATEWAY_PORT || 11435);
 const HOST = "127.0.0.1";
-const LOCAL_UPSTREAM = (process.env.STOA_LOCAL_UPSTREAM || "http://127.0.0.1:8080").replace(/\\/+$/, "");
-const CLOUD_UPSTREAM = (process.env.STOA_CLOUD_UPSTREAM || "").replace(/\\/+$/, "");
+const trimSlash = (s) => { let r = s; while (r.endsWith("/")) r = r.slice(0, -1); return r; };
+const LOCAL_UPSTREAM = trimSlash(process.env.STOA_LOCAL_UPSTREAM || "http://127.0.0.1:8080");
+const CLOUD_UPSTREAM = trimSlash(process.env.STOA_CLOUD_UPSTREAM || "");
 const CLOUD_KEY = process.env.STOA_CLOUD_KEY || "";
 const CLOUD_MODEL = process.env.STOA_CLOUD_MODEL || "gpt-4o-mini";
 

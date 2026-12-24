@@ -49,6 +49,7 @@ import type {
   ToolCallRecord,
   WebSource,
 } from "./types";
+import { stripTags } from "./vendor/ranlexer/stream/tags";
 import { buildWebGroundingContext, rewriteSearchQuery } from "./web";
 
 export interface AgentTurnContext {
@@ -100,16 +101,15 @@ export interface AgentTurnContext {
 }
 
 /**
- * Strips raw XML tool-call syntax (e.g. `<tool_call><function=...>`) that some
- * local models emit as plain text when tool budgets expire or parsing falls back.
+ * Strips raw XML tool-call syntax (e.g. `<tool_call><function=...>`) outside
+ * Markdown code fences using `ranlexer/stream`'s fenced-aware tag state machine.
  */
 export function stripLeakedToolCalls(text: string): string {
   if (!text) return "";
-  return text
-    .replace(/<tool_call>[\s\S]*?<\/tool_call>/gi, "")
-    .replace(/<tool_call>[\s\S]*$/gi, "")
-    .replace(/<function=[^>]+>[\s\S]*?<\/function>/gi, "")
-    .trim();
+  return stripTags(text, ["tool_call", "function"], {
+    respectCodeFences: true,
+    stripUnclosed: true,
+  }).trim();
 }
 
 /**

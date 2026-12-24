@@ -1,7 +1,11 @@
 import * as fs from "fs/promises";
 import os from "os";
 import process, { spawn } from "process";
-import { isChromeMcpConnected, searchInConnectedChrome } from "./mcp-stdio";
+import {
+  getLastChromeSearchDiagnostic,
+  isChromeMcpConnected,
+  searchInConnectedChrome,
+} from "./mcp-stdio";
 import { fetchWebPage } from "./web";
 
 export const MAX_AGENT_STEPS = 8;
@@ -551,7 +555,9 @@ export async function executeLocalTool(
         }
         const hits = await searchInConnectedChrome(query, limit);
         if (hits.length === 0) {
-          return `No web results found for "${query}". Do NOT keep retrying web_search; summarize what you know or inform the user.`;
+          const diag = getLastChromeSearchDiagnostic();
+          const detail = diag ? ` (${diag})` : "";
+          return `No web results found for "${query}"${detail}. Do NOT keep retrying web_search; summarize what you know or inform the user.`;
         }
         const formatted = hits
           .map((h, i) => `${i + 1}. **${h.title}**\n   URL: ${h.url}\n   ${h.snippet}`)
