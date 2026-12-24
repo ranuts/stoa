@@ -11,6 +11,44 @@
       "extensions": ["md", "txt", "json", "ts", "tsx", "js", "py", "rs", "go", "log", "csv"]
     }
   ],
+  "capabilities": {
+    "homeDir": true,
+    "clipboard": true,
+    "picker": true,
+    "notifications": true,
+    "windows": true,
+    "network": {
+      "hosts": ["*"]
+    },
+    "fs": {
+      "read": ["${homeDir}", "${dataDir}"],
+      "write": ["${dataDir}"]
+    },
+    "process": {
+      "execute": [
+        "llama-server",
+        "/opt/homebrew/bin/llama-server",
+        "/usr/local/bin/llama-server",
+        "/usr/bin/llama-server",
+        "llama-server.exe",
+        "mlx_lm.server",
+        "/usr/bin/security",
+        "/usr/bin/say",
+        "/usr/sbin/sysctl",
+        "/usr/bin/env",
+        "curl",
+        "sh",
+        "node",
+        "/opt/homebrew/bin/node",
+        "/usr/local/bin/node",
+        "/usr/bin/node",
+        "whisper-cli",
+        "/opt/homebrew/bin/whisper-cli",
+        "powershell.exe",
+        "secret-tool"
+      ]
+    }
+  },
   "theme": {
     "cssVars": {
       "theme": {
