@@ -8,7 +8,7 @@
 
 基于 [Longbridge NSH (Native Shell)](https://github.com/longbridge/nsh) 与 [`llama.cpp`](https://github.com/ggml-org/llama.cpp) 构建的原生跨平台本地大模型工作台。
 
-Stoa 围绕两个核心原则设计：**极致轻量的原生壳**（AppKit / Win32 / GTK4 / UIKit / Android + Rust 运行时，约 12 MB 安装包，零 Electron 内存税），以及**开箱拉满的本地极限性能**（默认 `32K Q8` KV 量化、零显存 `N-gram` 投机解码、`cache_prompt` + SSD KV 持久化、无感自动启停与完整的本地 Agent 工作台）。
+Stoa 围绕两个核心原则设计：**极致轻量的原生自包含壳**（AppKit / Win32 / GTK4 / UIKit / Android + Rust 运行时，约 27 MB 自包含 macOS 安装包，已内置 `llama-server` 与 Metal GPU 引擎，免装 Homebrew 与 `llama.cpp`、零 Electron 内存税），以及**开箱拉满的本地极限性能**（默认 `32K Q8` KV 量化、零显存 `N-gram` 投机解码、`cache_prompt` + SSD KV 持久化、无感自动启停与完整的本地 Agent 工作台）。
 
 <p align="center">
   <picture>

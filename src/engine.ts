@@ -312,9 +312,15 @@ async function resolveLlamaServerBinary(): Promise<string> {
   if (platform === "windows") {
     return "llama-server.exe";
   }
+  const home = os.homedir();
   const hostCandidates =
     platform === "macos"
-      ? ["/opt/homebrew/bin/llama-server", "/usr/local/bin/llama-server"]
+      ? [
+          "/Applications/Stoa.app/Contents/Resources/bin/llama-server",
+          ...(home ? [`${home}/Applications/Stoa.app/Contents/Resources/bin/llama-server`] : []),
+          "/opt/homebrew/bin/llama-server",
+          "/usr/local/bin/llama-server",
+        ]
       : ["/usr/local/bin/llama-server", "/usr/bin/llama-server"];
   for (const bin of hostCandidates) {
     try {

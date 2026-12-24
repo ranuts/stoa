@@ -8,7 +8,7 @@
 
 Native cross-platform local LLM workbench built with [Longbridge NSH (Native Shell)](https://github.com/longbridge/nsh) and [`llama.cpp`](https://github.com/ggml-org/llama.cpp).
 
-Stoa is built around two principles: **native lightweight footprint** (AppKit / Win32 / GTK4 / UIKit / Android + Rust runtime, ~12 MB DMG, zero Electron RAM tax) and **maximum out-of-the-box local performance** (`32K Q8` KV cache, zero-VRAM `N-gram` speculative decoding, `cache_prompt` + SSD KV slot persistence, seamless auto-start/auto-unload lifecycle, and an autonomous local Agent harness).
+Stoa is built around two principles: **native lightweight footprint** (AppKit / Win32 / GTK4 / UIKit / Android + Rust runtime, ~27 MB self-contained macOS DMG with bundled `llama-server` + Metal backends, zero Homebrew / Electron tax) and **maximum out-of-the-box local performance** (`32K Q8` KV cache, zero-VRAM `N-gram` speculative decoding, `cache_prompt` + SSD KV slot persistence, seamless auto-start/auto-unload lifecycle, and an autonomous local Agent harness).
 
 <p align="center">
   <picture>

@@ -1,10 +1,11 @@
 #!/usr/bin/env bash
 set -euo pipefail
 
-# Standard Edition macOS bundler for Stoa:
-# Embeds llama-server (+ dynamic libraries) inside assets/bin/ so `nsh package`
-# produces a self-contained Stoa.app (~60 MB) with zero Homebrew dependency.
-# Pass --bundle-models to also copy cached GGUF weights (~16 GB offline edition).
+# Self-contained macOS bundler for Stoa:
+# Packages Stoa.app via `nsh package`, then embeds llama-server + all required
+# @rpath/Homebrew dylibs + ggml Metal/CPU backend plugins directly inside
+# `Stoa.app/Contents/Resources/bin/` so end users need ZERO Homebrew or llama.cpp install.
+# Pass --bundle-models to also copy cached GGUF weights.
 
 ROOT_DIR="$(cd "$(dirname "$0")/.." && pwd)"
 cd "$ROOT_DIR"
@@ -26,47 +27,116 @@ echo "==> Checking and testing Stoa"
 nsh check
 nsh test
 
-echo "==> Staging llama-server into assets/bin/"
-rm -rf assets/bin
-mkdir -p assets/bin
-cp "$LLAMA_BIN" assets/bin/llama-server
-chmod +x assets/bin/llama-server
-
-# Copy any Homebrew-linked dylibs next to llama-server and rewrite rpaths so
-# the bundled binary runs on Macs without Homebrew installed.
-while IFS= read -r dep; do
-  base="$(basename "$dep")"
-  if [[ -f "$dep" && ! -f "assets/bin/$base" ]]; then
-    cp "$dep" "assets/bin/$base"
-    chmod +w "assets/bin/$base"
-  fi
-  install_name_tool -change "$dep" "@loader_path/$base" assets/bin/llama-server 2>/dev/null || true
-done < <(otool -L assets/bin/llama-server | awk '/\/opt\/homebrew\/|\/usr\/local\// {print $1}')
-
-for dylib in assets/bin/*.dylib; do
-  [[ -f "$dylib" ]] || continue
-  while IFS= read -r dep; do
-    base="$(basename "$dep")"
-    if [[ -f "$dep" && ! -f "assets/bin/$base" ]]; then
-      cp "$dep" "assets/bin/$base"
-      chmod +w "assets/bin/$base"
-    fi
-    install_name_tool -change "$dep" "@loader_path/$base" "$dylib" 2>/dev/null || true
-  done < <(otool -L "$dylib" | awk '/\/opt\/homebrew\/|\/usr\/local\// {print $1}')
-done
-
 echo "==> Packaging Stoa.app with nsh package --target macos"
+rm -rf assets/bin
 nsh package --target macos --sign "${STOA_SIGN_ID:--}"
 
-if [[ "$BUNDLE_MODELS" == true ]]; then
-  APP_BUNDLE="$(find .nsh dist -maxdepth 3 -name "*.app" 2>/dev/null | head -n 1 || true)"
-  if [[ -n "$APP_BUNDLE" ]]; then
-    mkdir -p "$APP_BUNDLE/Contents/Resources/models"
-    echo "==> Copying cached GGUF models into $APP_BUNDLE/Contents/Resources/models/"
-    find "$HOME/.cache/huggingface/hub" -name "*Q6_K*.gguf" -o -name "*Q4_K_M*.gguf" -o -name "*mmproj*.gguf" 2>/dev/null | while IFS= read -r f; do
-      cp -L "$f" "$APP_BUNDLE/Contents/Resources/models/"
+APP_BUNDLE=".nsh/out/Stoa.app"
+BIN_DIR="$APP_BUNDLE/Contents/Resources/bin"
+rm -rf "$BIN_DIR"
+mkdir -p "$BIN_DIR"
+
+echo "==> Embedding self-contained llama-server + Metal/CPU backends into $BIN_DIR"
+cp -L "$LLAMA_BIN" "$BIN_DIR/llama-server"
+chmod 755 "$BIN_DIR/llama-server"
+
+BREW_PREFIX="$(brew --prefix 2>/dev/null || echo /opt/homebrew)"
+SEARCH_DIRS=(
+  "$BREW_PREFIX/opt/llama.cpp/lib"
+  "$BREW_PREFIX/opt/ggml/lib"
+  "$BREW_PREFIX/lib"
+  "/opt/homebrew/opt/llama.cpp/lib"
+  "/opt/homebrew/opt/ggml/lib"
+  "/opt/homebrew/lib"
+  "/usr/local/lib"
+)
+
+# Copy ggml backend plugins (Metal, BLAS, Apple Silicon CPU variants)
+for libexec_dir in "$BREW_PREFIX/opt/ggml/libexec" "/opt/homebrew/opt/ggml/libexec" "/usr/local/opt/ggml/libexec"; do
+  if [[ -d "$libexec_dir" ]]; then
+    for plugin in "$libexec_dir"/libggml-*.so "$libexec_dir"/libggml-*.dylib; do
+      [[ -f "$plugin" ]] || continue
+      base="$(basename "$plugin")"
+      cp -L "$plugin" "$BIN_DIR/$base"
+      chmod 755 "$BIN_DIR/$base"
     done
+    break
   fi
+done
+
+resolve_dep() {
+  local dep="$1"
+  if [[ "$dep" == @rpath/* ]]; then
+    local name="${dep#@rpath/}"
+    for d in "${SEARCH_DIRS[@]}"; do
+      if [[ -f "$d/$name" ]]; then
+        echo "$d/$name"
+        return 0
+      fi
+    done
+  elif [[ -f "$dep" ]]; then
+    echo "$dep"
+    return 0
+  fi
+  return 1
+}
+
+# Fixed-point loop: collect all transitive non-system dylibs and rewrite to @loader_path
+changed=1
+while [[ "$changed" -eq 1 ]]; do
+  changed=0
+  for target in "$BIN_DIR/llama-server" "$BIN_DIR"/*.dylib "$BIN_DIR"/*.so; do
+    [[ -f "$target" ]] || continue
+    while IFS= read -r dep; do
+      [[ -z "$dep" ]] && continue
+      base="$(basename "$dep")"
+      if [[ ! -f "$BIN_DIR/$base" ]]; then
+        if resolved="$(resolve_dep "$dep")"; then
+          cp -L "$resolved" "$BIN_DIR/$base"
+          chmod 755 "$BIN_DIR/$base"
+          changed=1
+        fi
+      fi
+      if [[ -f "$BIN_DIR/$base" ]]; then
+        install_name_tool -change "$dep" "@loader_path/$base" "$target" 2>/dev/null || true
+      fi
+    done < <(otool -L "$target" | tail -n +2 | awk '{print $1}' | grep -E '^(/opt/homebrew/|/usr/local/|@rpath/)' || true)
+  done
+done
+
+# Set install_name id and ensure @loader_path rpath on all bundled Mach-O files
+for target in "$BIN_DIR"/*.dylib "$BIN_DIR"/*.so; do
+  [[ -f "$target" ]] || continue
+  base="$(basename "$target")"
+  install_name_tool -id "@loader_path/$base" "$target" 2>/dev/null || true
+  install_name_tool -add_rpath "@loader_path" "$target" 2>/dev/null || true
+done
+install_name_tool -add_rpath "@loader_path" "$BIN_DIR/llama-server" 2>/dev/null || true
+
+# Re-sign embedded binaries and outer app bundle (ad-hoc by default)
+SIGN_ID="${STOA_SIGN_ID:--}"
+echo "==> Signing embedded binaries and $APP_BUNDLE ($SIGN_ID)"
+for target in "$BIN_DIR"/*.dylib "$BIN_DIR"/*.so "$BIN_DIR/llama-server"; do
+  [[ -f "$target" ]] || continue
+  codesign --force --sign "$SIGN_ID" "$target" 2>/dev/null || true
+done
+codesign --force --deep --sign "$SIGN_ID" "$APP_BUNDLE" 2>/dev/null || true
+
+# Verify standalone execution with zero Homebrew links remaining
+echo "==> Verifying bundled llama-server runs standalone"
+if otool -L "$BIN_DIR/llama-server" | grep -E '/opt/homebrew/|/usr/local/' >/dev/null; then
+  echo "Warning: llama-server still references Homebrew paths:" >&2
+  otool -L "$BIN_DIR/llama-server" >&2
+fi
+DYLD_LIBRARY_PATH="" "$BIN_DIR/llama-server" --version | head -n 3
+DYLD_LIBRARY_PATH="" "$BIN_DIR/llama-server" --list-devices | head -n 6 || true
+
+if [[ "$BUNDLE_MODELS" == true ]]; then
+  mkdir -p "$APP_BUNDLE/Contents/Resources/models"
+  echo "==> Copying cached GGUF models into $APP_BUNDLE/Contents/Resources/models/"
+  find "$HOME/.cache/huggingface/hub" -name "*Q6_K*.gguf" -o -name "*Q4_K_M*.gguf" -o -name "*mmproj*.gguf" 2>/dev/null | while IFS= read -r f; do
+    cp -L "$f" "$APP_BUNDLE/Contents/Resources/models/"
+  done
 fi
 
-echo "==> Done! Packaged macOS app is ready."
+echo "==> Done! Self-contained $APP_BUNDLE is ready ($(du -sh "$APP_BUNDLE" | awk '{print $1}'))."

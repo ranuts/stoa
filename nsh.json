@@ -30,6 +30,7 @@
     },
     "process": {
       "execute": [
+        "/Applications/Stoa.app/Contents/Resources/bin/llama-server",
         "llama-server",
         "/opt/homebrew/bin/llama-server",
         "/usr/local/bin/llama-server",
