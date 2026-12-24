@@ -175,7 +175,7 @@ function App() {
   const activePresetId = signal<string>(PRESETS[0].id);
   const enableThinking = signal<boolean>(PRESETS[0].enableThinking);
   const cachePrompt = signal<boolean>(PRESETS[0].cachePrompt);
-  const contextMode = signal<ContextMode>("16k");
+  const contextMode = signal<ContextMode>("32k-q8");
   const cpuMoeOffload = signal<boolean>(true);
   const ecoMode = signal<boolean>(false);
   const idleUnloadMins = signal<number>(10);

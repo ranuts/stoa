@@ -1131,23 +1131,21 @@ export function EngineDrawer(props: SettingsModalProps) {
                 </If>
                 <FormRow
                   label={zh() ? "上下文与 KV 量化" : "Context & KV Quant"}
+                  desc={zh() ? "默认 32K Q8：上下文翻倍且几乎无损" : "Default 32K Q8: 2× context with near-zero loss"}
                   value={CTX_LABELS[props.contextMode()]}
                   active={props.contextMode() !== "16k"}
                   onPress={props.onCycleContextMode}
                 />
                 <FormRow
                   label={zh() ? "投机解码策略" : "Speculative Decode"}
+                  desc={zh() ? "默认 N-gram：零额外显存，代码与改写提速 2–3×" : "Default N-gram: 0 extra RAM, 2–3× faster edits & code"}
                   value={SPEC_LABELS[props.specMode()]}
                   active
                   onPress={props.onCycleSpecMode}
                 />
                 <SwitchRow
-                  label={zh() ? "电池静音模式 (Eco)" : "Eco Battery Mode"}
-                  checked={props.ecoMode()}
-                  onToggle={props.onToggleEcoMode}
-                />
-                <SwitchRow
                   label={zh() ? "MoE 专家 CPU 分流" : "MoE CPU Offload (--cpu-moe)"}
+                  desc={zh() ? "仅在运行稀疏 MoE 模型时自动生效，防止爆显存" : "Auto-applies to Sparse MoE models only to prevent swap"}
                   checked={props.cpuMoeOffload()}
                   onToggle={props.onToggleCpuMoe}
                 />
@@ -1187,10 +1185,24 @@ export function EngineDrawer(props: SettingsModalProps) {
                           : "Auto"
                   }
                   active={props.permissionMode() !== "readonly"}
+                  last
                   onPress={props.onCyclePermissionMode}
+                />
+              </View>
+
+              <Text class="text-[11.5px] font-medium text-muted-foreground px-1">
+                {zh() ? "按需特化模式（会限速或限制格式，默认关闭）" : "On-Demand Modes (specialized tradeoffs, OFF by default)"}
+              </Text>
+              <View class="rounded-xl bg-card border border-border">
+                <SwitchRow
+                  label={zh() ? "电池静音模式 (Eco)" : "Eco Battery Mode"}
+                  desc={zh() ? "降低批处理规模以省电降噪，会略微减慢长文本预填充" : "Reduces batch size for cooler battery use (slower long prefill)"}
+                  checked={props.ecoMode()}
+                  onToggle={props.onToggleEcoMode}
                 />
                 <SwitchRow
                   label={zh() ? "严格 JSON 输出 (GBNF)" : "Strict JSON (GBNF)"}
+                  desc={zh() ? "强制模型每条回复仅输出合法 JSON，仅做结构化提取时开启" : "Constrains every reply to valid JSON for structured extraction"}
                   checked={props.strictJson()}
                   last
                   onToggle={props.onToggleStrictJson}

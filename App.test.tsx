@@ -300,13 +300,13 @@ test("renders ultra-minimal Stoa workbench and 2-column macOS Settings modal", a
   // Switch to Advanced tab and verify grouped form controls
   await app.press("Advanced");
   expect(app.texts()).toContain("Context & KV Quant");
-  expect(app.texts()).toContain("16K");
-  await app.press("16K");
   expect(app.texts()).toContain("32K Q8");
   await app.press("32K Q8");
   expect(app.texts()).toContain("32K Q8/Q4");
   await app.press("32K Q8/Q4");
   expect(app.texts()).toContain("64K Q4");
+  await app.press("64K Q4");
+  expect(app.texts()).toContain("16K");
 
   await app.press("N-gram");
   expect(app.texts()).toContain("Draft");

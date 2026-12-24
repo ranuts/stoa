@@ -109,7 +109,7 @@ function normalizeSettings(raw?: Partial<PersistedSettings>): PersistedSettings 
     scheduledTasks: Array.isArray(raw?.scheduledTasks) ? raw.scheduledTasks : [],
     enableThinking: Boolean(raw?.enableThinking),
     cachePrompt: raw?.cachePrompt ?? true,
-    contextMode: raw?.contextMode ?? "16k",
+    contextMode: raw?.contextMode ?? "32k-q8",
     cpuMoeOffload: raw?.cpuMoeOffload ?? true,
     ecoMode: Boolean(raw?.ecoMode),
     idleUnloadMins: raw?.idleUnloadMins ?? 10,
