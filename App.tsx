@@ -1656,9 +1656,9 @@ function App() {
     <View
       class="flex-1 flex-row bg-background pt-[env(safe-area-inset-top)] pb-[env(safe-area-inset-bottom)] relative"
       onKeyDown={(e) => {
-        const mod = e.metaKey || e.ctrlKey;
+        const mod = e.modifiers.platform || e.modifiers.control;
         const key = e.key.toLowerCase();
-        if (mod && key === "k" && !e.shiftKey) {
+        if (mod && key === "k" && !e.modifiers.shift) {
           searchOpen.update((v) => !v);
           return;
         }
@@ -1685,7 +1685,7 @@ function App() {
           showNotice(enableThinking() ? "Thinking: ON" : "Thinking: OFF");
           return;
         }
-        if (mod && e.shiftKey && key === "w") {
+        if (mod && e.modifiers.shift && key === "w") {
           webSearchEnabled.update((v) => !v);
           showNotice(webSearchEnabled() ? "Web Search: ON" : "Web Search: OFF");
           return;
