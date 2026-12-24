@@ -1,0 +1,362 @@
+import { computed, signal } from "nsh";
+import { DEFAULT_CUSTOM_SKILLS, type CustomSkill } from "../commands";
+import type { PendingApprovalState } from "../components/ApprovalModal";
+import type { SettingsTab } from "../components/EngineDrawer";
+import type { StreamingOverlay } from "../components/MessageList";
+import type { RightDockTab } from "../components/WorkspacePanel";
+import { cleanModelDisplayName } from "../desktop-bridge";
+import type { DiscoveredGguf, DownloadProgress, LocalModelPaths, SpecMode } from "../engine";
+import { buildHardwareProfile, type ContextMode, type HardwareProfile } from "../fit";
+import { isGatewayRunning } from "../gateway";
+import { detectDefaultLocale, getStrings, type Locale } from "../i18n";
+import type { McpServerConnection } from "../mcp";
+import type { StdioMcpConnection } from "../mcp-stdio";
+import { MODELS, type ModelSpec } from "../models";
+import { DEFAULT_BASE_URL, PRESETS } from "../presets";
+import type { AttachedDocument } from "../rag";
+import type { PersistedState } from "../storage";
+import { applyThemePreference, type ThemePreference } from "../theme";
+import type {
+  ArtifactItem,
+  CloudConfig,
+  EngineBackend,
+  ImageAttachment,
+  MemoryItem,
+  RouteTarget,
+  ScheduledTask,
+  ServerStatus,
+  Session,
+} from "../types";
+
+let seq = 1;
+export const nextId = (prefix: string) => `${prefix}-${Date.now().toString(36)}-${seq++}`;
+
+export function makeSession(title = "New Thread"): Session {
+  return { id: nextId("session"), title, messages: [], updatedAt: Date.now() };
+}
+
+export function parsePort(url: string): number {
+  const m = url.match(/:(\d+)/);
+  return m ? Number(m[1]) : 8080;
+}
+
+export function createAppStore(mobile: boolean) {
+  const firstSession = makeSession("Local Workbench");
+  const sessions = signal<Session[]>([firstSession]);
+  const activeSessionId = signal<string>(firstSession.id);
+  const searchOpen = signal<boolean>(false);
+  const plusMenuOpen = signal<boolean>(false);
+  const modelMenuOpen = signal<boolean>(false);
+  const mainView = signal<"chat" | "scheduled">("chat");
+  const rightDockTab = signal<RightDockTab>("files");
+  const activeArtifact = signal<ArtifactItem | null>(null);
+  const memories = signal<MemoryItem[]>([]);
+  const scheduledTasks = signal<ScheduledTask[]>([]);
+  const sidebarOpen = signal<boolean>(!mobile);
+  const drawerOpen = signal<boolean>(false);
+  const drawerTab = signal<SettingsTab>("general");
+  const themePref = signal<ThemePreference>("system");
+  const locale = signal<Locale>(detectDefaultLocale());
+  const t = computed(() => getStrings(locale()));
+
+  const baseUrl = signal<string>(DEFAULT_BASE_URL);
+  const routeTarget = signal<RouteTarget>("local");
+  const engineBackend = signal<EngineBackend>("llama.cpp");
+  const cloudConfig = signal<CloudConfig>({
+    baseUrl: "https://api.openai.com",
+    apiKey: "",
+    model: "gpt-4o-mini",
+  });
+  const hardware = signal<HardwareProfile>(buildHardwareProfile(16, false));
+  const activePresetId = signal<string>(PRESETS[0].id);
+  const enableThinking = signal<boolean>(PRESETS[0].enableThinking);
+  const cachePrompt = signal<boolean>(PRESETS[0].cachePrompt);
+  const contextMode = signal<ContextMode>("32k-q8");
+  const cpuMoeOffload = signal<boolean>(true);
+  const ecoMode = signal<boolean>(false);
+  const idleUnloadMins = signal<number>(10);
+  const specMode = signal<SpecMode>("ngram");
+  const autoRoute = signal<boolean>(true);
+  const localRag = signal<boolean>(true);
+  const strictJson = signal<boolean>(false);
+  const toolsEnabled = signal<boolean>(true);
+  const webSearchEnabled = signal<boolean>(true);
+  const permissionMode = signal<"ask" | "readonly" | "auto">("ask");
+  const workspacePanelOpen = signal<boolean>(false);
+  const autoStartModel = signal<boolean>(true);
+  const backgroundMode = signal<boolean>(true);
+  const lastModelId = signal<string>("");
+  const customSkills = signal<CustomSkill[]>(DEFAULT_CUSTOM_SKILLS);
+  const mcpUrl = signal<string>("");
+  const mcpConn = signal<McpServerConnection | null>(null);
+  const chromeMcpConn = signal<StdioMcpConnection | null>(null);
+  const gatewayRunning = signal<boolean>(isGatewayRunning());
+  const maxTokens = signal<number>(PRESETS[0].maxTokens);
+  const temperature = signal<number>(PRESETS[0].temperature);
+  const systemPrompt = signal<string>(PRESETS[0].systemPrompt);
+  const customSystemPrompt = signal<string>("");
+  const workspaceDir = signal<string>("");
+  const workspaceFiles = signal<string[]>([]);
+  const customModels = signal<ModelSpec[]>([]);
+  const allModels = computed(() => [...MODELS, ...customModels()]);
+
+  const cachedModels = signal<Record<string, LocalModelPaths>>({});
+  const externalGgufs = signal<DiscoveredGguf[]>([]);
+  const runningModelId = signal<string | null>(null);
+  const busyModelId = signal<string | null>(null);
+  const downloadProgress = signal<DownloadProgress | null>(null);
+  const engineRssMb = signal<number | null>(null);
+  const engineLog = signal<string>("");
+  const status = signal<ServerStatus>({
+    state: "checking",
+    modelName: "Checking…",
+    detail: "",
+  });
+  const notice = signal<string>("");
+
+  const draft = signal<string>("");
+  const pendingImages = signal<ImageAttachment[]>([]);
+  const attachedDocs = signal<AttachedDocument[]>([]);
+  const isGenerating = signal<boolean>(false);
+  const streamingOverlay = signal<StreamingOverlay | null>(null);
+  const progressStep = signal<number>(0);
+  const progressDots = computed(() => ".".repeat((progressStep() % 3) + 1));
+  const canSend = computed(() => draft().trim().length > 0 || pendingImages().length > 0);
+  const isRecordingVoice = signal<boolean>(false);
+  const quickAskOpen = signal<boolean>(false);
+  const expandedThinking = signal<Record<string, boolean>>({});
+  const hydrated = signal<boolean>(false);
+  const isFileDragOver = signal<boolean>(false);
+  const queuedPrompts = signal<string[]>([]);
+  const pendingApproval = signal<PendingApprovalState | null>(null);
+
+  const activeSession = computed(
+    () => sessions().find((s) => s.id === activeSessionId()) ?? sessions()[0],
+  );
+
+  const isEmptyThread = computed(() => activeSession().messages.length === 0);
+
+  const currentModelDisplay = computed(() => {
+    if (routeTarget() === "cloud") return cloudConfig().model;
+    const running = allModels().find((m) => m.id === runningModelId());
+    if (running) return running.name;
+    if (status().state === "online" && status().modelName) {
+      const lower = status().modelName.toLowerCase();
+      const matched = allModels().find(
+        (m) =>
+          lower.includes(m.id.toLowerCase()) ||
+          lower.includes(m.name.toLowerCase()) ||
+          (m.hfFileHint && lower.includes(m.hfFileHint.toLowerCase())),
+      );
+      return matched ? matched.name : cleanModelDisplayName(status().modelName);
+    }
+    return t().selectModel;
+  });
+
+  const contextOccupancyLabel = computed(() => {
+    const msgs = activeSession().messages;
+    if (msgs.length === 0) return "";
+    const chars = msgs.reduce(
+      (sum, m) => sum + m.content.length + (m.reasoning?.length ?? 0),
+      0,
+    );
+    const estTokens = Math.max(1, Math.round(chars / 3.2));
+    const maxK = contextMode() === "64k-q4" ? "64K" : contextMode() === "16k" ? "16K" : "32K";
+    const tokStr = estTokens >= 1000 ? `${(estTokens / 1000).toFixed(1)}k` : `${estTokens}`;
+    return `${tokStr} / ${maxK}`;
+  });
+
+  return {
+    sessions,
+    activeSessionId,
+    searchOpen,
+    plusMenuOpen,
+    modelMenuOpen,
+    mainView,
+    rightDockTab,
+    activeArtifact,
+    memories,
+    scheduledTasks,
+    sidebarOpen,
+    drawerOpen,
+    drawerTab,
+    themePref,
+    locale,
+    t,
+    baseUrl,
+    routeTarget,
+    engineBackend,
+    cloudConfig,
+    hardware,
+    activePresetId,
+    enableThinking,
+    cachePrompt,
+    contextMode,
+    cpuMoeOffload,
+    ecoMode,
+    idleUnloadMins,
+    specMode,
+    autoRoute,
+    localRag,
+    strictJson,
+    toolsEnabled,
+    webSearchEnabled,
+    permissionMode,
+    workspacePanelOpen,
+    autoStartModel,
+    backgroundMode,
+    lastModelId,
+    customSkills,
+    mcpUrl,
+    mcpConn,
+    chromeMcpConn,
+    gatewayRunning,
+    maxTokens,
+    temperature,
+    systemPrompt,
+    customSystemPrompt,
+    workspaceDir,
+    workspaceFiles,
+    customModels,
+    allModels,
+    cachedModels,
+    externalGgufs,
+    runningModelId,
+    busyModelId,
+    downloadProgress,
+    engineRssMb,
+    engineLog,
+    status,
+    notice,
+    draft,
+    pendingImages,
+    attachedDocs,
+    isGenerating,
+    streamingOverlay,
+    progressStep,
+    progressDots,
+    canSend,
+    isRecordingVoice,
+    quickAskOpen,
+    expandedThinking,
+    hydrated,
+    isFileDragOver,
+    queuedPrompts,
+    pendingApproval,
+    activeSession,
+    isEmptyThread,
+    currentModelDisplay,
+    contextOccupancyLabel,
+  };
+}
+
+export type AppStore = ReturnType<typeof createAppStore>;
+
+export function hydrateAppStore(
+  store: AppStore,
+  persisted: PersistedState | null,
+  secureKey: string,
+  onWorkspaceRestored: (dir: string) => void,
+): void {
+  if (!persisted) {
+    if (secureKey) {
+      store.cloudConfig.set({ ...store.cloudConfig(), apiKey: secureKey });
+    }
+    return;
+  }
+  if (persisted.sessions.length > 0) {
+    store.sessions.set(persisted.sessions);
+    store.activeSessionId.set(persisted.activeSessionId || persisted.sessions[0].id);
+  }
+  const s = persisted.settings;
+  if (s.locale) store.locale.set(s.locale);
+  if (s.themePref) {
+    store.themePref.set(s.themePref);
+    applyThemePreference(s.themePref);
+  }
+  store.baseUrl.set(s.baseUrl || DEFAULT_BASE_URL);
+  store.routeTarget.set(s.routeTarget);
+  store.engineBackend.set(s.engineBackend);
+  store.cloudConfig.set({
+    baseUrl: s.cloud.baseUrl,
+    model: s.cloud.model,
+    apiKey: secureKey,
+  });
+  store.mcpUrl.set(s.mcpUrl);
+  store.activePresetId.set(s.activePresetId);
+  const preset = PRESETS.find((p) => p.id === s.activePresetId);
+  if (preset) {
+    store.maxTokens.set(preset.maxTokens);
+    store.temperature.set(preset.temperature);
+    store.systemPrompt.set(preset.systemPrompt);
+  }
+  if (s.customSystemPrompt) store.customSystemPrompt.set(s.customSystemPrompt);
+  if (s.workspaceDir) {
+    store.workspaceDir.set(s.workspaceDir);
+    onWorkspaceRestored(s.workspaceDir);
+  }
+  if (Array.isArray(s.customModels) && s.customModels.length > 0) {
+    store.customModels.set(s.customModels);
+  }
+  if (s.lastModelId) store.lastModelId.set(s.lastModelId);
+  if (s.autoStartModel !== undefined) store.autoStartModel.set(s.autoStartModel);
+  if (s.backgroundMode !== undefined) store.backgroundMode.set(s.backgroundMode);
+  if (s.webSearchEnabled !== undefined) store.webSearchEnabled.set(s.webSearchEnabled);
+  if (s.permissionMode) store.permissionMode.set(s.permissionMode);
+  if (Array.isArray(s.customSkills)) store.customSkills.set(s.customSkills);
+  if (Array.isArray(s.memories)) store.memories.set(s.memories);
+  if (Array.isArray(s.scheduledTasks)) store.scheduledTasks.set(s.scheduledTasks);
+  store.enableThinking.set(s.enableThinking);
+  store.cachePrompt.set(s.cachePrompt);
+  store.contextMode.set(s.contextMode);
+  store.cpuMoeOffload.set(s.cpuMoeOffload);
+  store.ecoMode.set(s.ecoMode);
+  store.idleUnloadMins.set(s.idleUnloadMins);
+  store.specMode.set(s.specMode);
+  store.autoRoute.set(s.autoRoute);
+  store.localRag.set(s.localRag);
+  store.strictJson.set(s.strictJson);
+  store.toolsEnabled.set(s.toolsEnabled);
+}
+
+export function snapshotAppStore(store: AppStore): PersistedState {
+  return {
+    sessions: store.sessions(),
+    activeSessionId: store.activeSessionId(),
+    settings: {
+      locale: store.locale(),
+      themePref: store.themePref(),
+      baseUrl: store.baseUrl(),
+      routeTarget: store.routeTarget(),
+      engineBackend: store.engineBackend(),
+      cloud: {
+        baseUrl: store.cloudConfig().baseUrl,
+        model: store.cloudConfig().model,
+      },
+      mcpUrl: store.mcpUrl(),
+      activePresetId: store.activePresetId(),
+      customSystemPrompt: store.customSystemPrompt(),
+      workspaceDir: store.workspaceDir(),
+      customModels: store.customModels(),
+      lastModelId: store.lastModelId(),
+      autoStartModel: store.autoStartModel(),
+      backgroundMode: store.backgroundMode(),
+      webSearchEnabled: store.webSearchEnabled(),
+      permissionMode: store.permissionMode(),
+      customSkills: store.customSkills(),
+      memories: store.memories(),
+      scheduledTasks: store.scheduledTasks(),
+      enableThinking: store.enableThinking(),
+      cachePrompt: store.cachePrompt(),
+      contextMode: store.contextMode(),
+      cpuMoeOffload: store.cpuMoeOffload(),
+      ecoMode: store.ecoMode(),
+      idleUnloadMins: store.idleUnloadMins(),
+      specMode: store.specMode(),
+      autoRoute: store.autoRoute(),
+      localRag: store.localRag(),
+      strictJson: store.strictJson(),
+      toolsEnabled: store.toolsEnabled(),
+    },
+  };
+}

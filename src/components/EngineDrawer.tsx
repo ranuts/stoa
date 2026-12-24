@@ -25,6 +25,7 @@ export function EngineDrawer(props: SettingsModalProps) {
     <View class="absolute inset-0 items-center justify-center p-6">
       <View
         role="button"
+        accessibilityLabel="Close Settings"
         class="absolute inset-0"
         style={{ backgroundColor: "rgba(0, 0, 0, 0.28)" }}
         onPress={props.onClose}

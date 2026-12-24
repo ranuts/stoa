@@ -162,10 +162,11 @@ export function QuickAskPanel(props: QuickAskProps) {
                   <Image src={img().dataUrl} class="w-10 h-10 rounded" />
                   <View
                     role="button"
+                    accessibilityLabel="Remove image"
                     onPress={() =>
                       attachments.update((list) => list.filter((x) => x.id !== img().id))
                     }
-                    class="px-1"
+                    class="w-6 h-6 items-center justify-center rounded-md hover:bg-muted"
                   >
                     <Text class="text-xs text-muted-foreground">×</Text>
                   </View>
@@ -198,11 +199,11 @@ export function QuickAskPanel(props: QuickAskProps) {
           >
             <View
               role="button"
+              accessibilityLabel="Stop generation"
               onPress={stop}
-              class="rounded-lg px-3.5 py-2"
-              style={{ backgroundColor: "#c94a4a" }}
+              class="rounded-lg bg-destructive px-3.5 py-2"
             >
-              <Text class="text-xs font-medium" style={{ color: "#ffffff" }}>
+              <Text class="text-xs font-medium text-destructive-foreground">
                 Stop
               </Text>
             </View>
@@ -215,7 +216,7 @@ export function QuickAskPanel(props: QuickAskProps) {
               <Text class="text-sm text-foreground">{answer()}</Text>
             </If>
             <If when={Boolean(error())}>
-              <Text class="text-xs" style={{ color: "#c94a4a" }}>
+              <Text class="text-xs text-destructive">
                 {error()}
               </Text>
             </If>
@@ -235,8 +236,8 @@ export function QuickAskPanel(props: QuickAskProps) {
           </Text>
           <View class="flex-row items-center gap-3">
             <If when={Boolean(answer())}>
-              <View role="button" onPress={() => void copyAnswer()}>
-                <Text class="text-xs font-medium" style={{ color: "#4f7da0" }}>
+              <View role="button" accessibilityLabel="Copy answer" onPress={() => void copyAnswer()}>
+                <Text class="text-xs font-medium text-accent">
                   {copied() ? "Copied" : "Copy"}
                 </Text>
               </View>

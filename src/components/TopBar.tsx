@@ -28,6 +28,7 @@ export function TopBar(props: TopBarProps) {
       <View class="flex-1 min-w-0 flex-row items-center gap-2">
         <View
           role="button"
+          accessibilityLabel="Toggle Sidebar"
           class="w-7 h-7 rounded-[10px] bg-muted/70 hover:bg-muted active:scale-[0.93] items-center justify-center transition-all duration-150"
           onPress={props.onToggleSidebar}
         >
@@ -85,6 +86,7 @@ export function TopBar(props: TopBarProps) {
         <If when={props.desktop && Boolean(props.workspaceDir())}>
           <View
             role="button"
+            accessibilityLabel="Toggle Workspace Dock"
             class={`w-7 h-7 rounded-[8px] border items-center justify-center transition-all duration-150 active:scale-[0.93] ${
               props.workspacePanelOpen()
                 ? "bg-primary border-primary"

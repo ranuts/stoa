@@ -1,4 +1,4 @@
-import { Clipboard, signal, Text, View } from "nsh";
+import { Clipboard, colorScheme, signal, Text, View } from "nsh";
 import { evaluateModelFit, wiredLimitCommand } from "../../fit";
 import { MODELS, type ModelSpec } from "../../models";
 import { FormRow, type SettingsModalProps } from "./shared";
@@ -27,10 +27,16 @@ export function ModelsTab(props: SettingsModalProps) {
               style={{
                 color:
                   fit().status === "fits"
-                    ? "#28a948"
+                    ? colorScheme() === "dark"
+                      ? "#4ade80"
+                      : "#15803d"
                     : fit().status === "tight"
-                      ? "#d97706"
-                      : "#d70f2f",
+                      ? colorScheme() === "dark"
+                        ? "#fbbf24"
+                        : "#b45309"
+                      : colorScheme() === "dark"
+                        ? "#ff676d"
+                        : "#d70f2f",
               }}
             >
               {m().quant} · {m().sizeLabel}

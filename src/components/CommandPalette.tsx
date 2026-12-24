@@ -114,6 +114,7 @@ export function CommandPalette(props: CommandPaletteProps) {
     >
       <View
         role="button"
+        accessibilityLabel="Close Command Palette"
         class="absolute inset-0"
         style={{ backgroundColor: "rgba(0, 0, 0, 0.28)" }}
         onPress={props.onClose}
@@ -123,6 +124,7 @@ export function CommandPalette(props: CommandPaletteProps) {
         <View class="px-4 py-3.5 border-b border-border flex-row items-center gap-2.5">
           <Icon name="search" size={16} tone="muted" />
           <Input
+            autoFocus
             class="flex-1 text-[14px] text-foreground bg-transparent border-0"
             placeholder={
               zh()

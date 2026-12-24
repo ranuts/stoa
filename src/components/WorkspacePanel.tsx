@@ -157,7 +157,8 @@ export function WorkspacePanel(props: WorkspacePanelProps) {
 
         <View
           role="button"
-          class="px-1.5 py-0.5 rounded-[6px] hover:bg-muted/80"
+          accessibilityLabel={zh() ? "关闭工作区面板" : "Close Workspace Panel"}
+          class="w-6 h-6 rounded-[6px] items-center justify-center hover:bg-muted/80"
           onPress={props.onClose}
         >
           <Text class="text-[13px] text-muted-foreground">×</Text>

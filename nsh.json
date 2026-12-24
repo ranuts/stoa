@@ -85,13 +85,13 @@
         "secondary": "#f7f7f8",
         "secondary-foreground": "#111113",
         "muted": "#f0f0f2",
-        "muted-foreground": "#6e6e78",
+        "muted-foreground": "#63636e",
         "accent": "#0a6cff",
         "accent-foreground": "#ffffff",
         "destructive": "#d70f2f",
         "destructive-foreground": "#ffffff",
         "border": "#e2e2e6",
-        "input": "#e2e2e6",
+        "input": "#d4d4dc",
         "ring": "#0a6cff"
       },
       "dark": {
@@ -112,7 +112,7 @@
         "destructive": "#ff676d",
         "destructive-foreground": "#0c0c0e",
         "border": "#24242b",
-        "input": "#24242b",
+        "input": "#32323c",
         "ring": "#48aeff"
       }
     }

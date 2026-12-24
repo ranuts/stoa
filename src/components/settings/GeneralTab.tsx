@@ -203,7 +203,8 @@ export function GeneralTab(props: SettingsModalProps) {
                 </View>
                 <View
                   role="button"
-                  class="px-1.5 py-0.5"
+                  accessibilityLabel={zh() ? "删除技能" : "Delete skill"}
+                  class="w-6 h-6 rounded-md items-center justify-center hover:bg-muted"
                   onPress={() => props.onDeleteCustomSkill(sk().id)}
                 >
                   <Text class="text-[12px] text-muted-foreground">×</Text>

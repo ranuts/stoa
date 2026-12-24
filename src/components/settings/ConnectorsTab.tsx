@@ -139,7 +139,12 @@ export function ConnectorsTab(props: SettingsModalProps) {
           onChange={(e) => connectorSearch.set(e.value)}
         />
         <If when={Boolean(connectorSearch())}>
-          <View role="button" onPress={() => connectorSearch.set("")}>
+          <View
+            role="button"
+            accessibilityLabel={zh() ? "清除搜索" : "Clear search"}
+            class="w-6 h-6 rounded-md items-center justify-center hover:bg-muted"
+            onPress={() => connectorSearch.set("")}
+          >
             <Text class="text-[12px] text-muted-foreground">×</Text>
           </View>
         </If>
@@ -152,7 +157,12 @@ export function ConnectorsTab(props: SettingsModalProps) {
             <Text class="text-[12.5px] font-medium text-foreground">
               {zh() ? "连接自定义 Streamable HTTP MCP" : "Connect Custom Streamable HTTP MCP"}
             </Text>
-            <View role="button" onPress={() => expandedForm.set(null)}>
+            <View
+              role="button"
+              accessibilityLabel={zh() ? "关闭 MCP 配置" : "Close MCP form"}
+              class="w-6 h-6 rounded-md items-center justify-center hover:bg-muted"
+              onPress={() => expandedForm.set(null)}
+            >
               <Text class="text-[12px] text-muted-foreground">×</Text>
             </View>
           </View>
@@ -183,7 +193,12 @@ export function ConnectorsTab(props: SettingsModalProps) {
             <Text class="text-[12.5px] font-medium text-foreground">
               {zh() ? "配置云端模型 API（系统 Keychain 加密）" : "Cloud Model API (OS Keychain)"}
             </Text>
-            <View role="button" onPress={() => expandedForm.set(null)}>
+            <View
+              role="button"
+              accessibilityLabel={zh() ? "关闭 MCP 配置" : "Close MCP form"}
+              class="w-6 h-6 rounded-md items-center justify-center hover:bg-muted"
+              onPress={() => expandedForm.set(null)}
+            >
               <Text class="text-[12px] text-muted-foreground">×</Text>
             </View>
           </View>

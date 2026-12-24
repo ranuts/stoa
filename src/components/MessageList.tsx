@@ -1,12 +1,12 @@
-import { Clipboard, Image, List, Text, View, colorScheme, openUrl, signal, type ListRef } from "nsh";
+import { Clipboard, Image, List, Text, View, openUrl, signal, type ListRef } from "nsh";
 import { Input } from "nsh/base";
 import type { UiStrings } from "../i18n";
-import { parseContentBlocks, parseInlineRuns, type ContentBlock, type InlineRun } from "../markdown";
+import { parseContentBlocks, type ContentBlock } from "../markdown";
 import { parseStreamingBlocksCached } from "../stream-smooth";
-import { syntaxColor, tokenizeCode } from "../syntax";
 import { getMonoFontFamily } from "../theme";
 import type { ArtifactItem, ChatMessage, TurnMetrics } from "../types";
 import { Icon } from "./Icon";
+import { MarkdownBlocks } from "./MarkdownBlocks";
 
 export interface StreamingOverlay {
   msgId: string;
@@ -71,80 +71,6 @@ export function MessageList(props: MessageListProps) {
     return fam ? { fontFamily: fam } : {};
   };
 
-  const TAIL_OPACITIES = [0.86, 0.72, 0.56, 0.40, 0.24];
-
-  const renderFadedText = (text: string, fadeTail: boolean) => {
-    if (!fadeTail || text.length === 0) return <Text>{text}</Text>;
-    const chars = Array.from(text);
-    const tailLen = Math.min(TAIL_OPACITIES.length, chars.length);
-    const settled = chars.slice(0, chars.length - tailLen).join("");
-    const tailChars = chars.slice(chars.length - tailLen);
-    return (
-      <Text>
-        <If when={settled.length > 0}>
-          <Text>{settled}</Text>
-        </If>
-        <Each of={tailChars}>
-          {(ch, idx) => (
-            <Text style={{ opacity: TAIL_OPACITIES[idx()] ?? 0.25 }}>{ch()}</Text>
-          )}
-        </Each>
-      </Text>
-    );
-  };
-
-  const renderInline = (
-    runs: InlineRun[],
-    baseClass = "text-[14px] leading-[23px] text-foreground",
-    fadeTail = false,
-  ) => (
-    <Text class={baseClass}>
-      <Each of={runs}>
-        {(run, runIdx) => {
-          const r = run();
-          const isLastRun = fadeTail && runIdx() === runs.length - 1;
-          if (r.type === "bold") {
-            return (
-              <Text class="font-semibold text-foreground">
-                {renderFadedText(r.text, isLastRun)}
-              </Text>
-            );
-          }
-          if (r.type === "italic") {
-            return (
-              <Text class="text-muted-foreground">
-                {renderFadedText(r.text, isLastRun)}
-              </Text>
-            );
-          }
-          if (r.type === "link") {
-            const targetUrl = r.url;
-            return (
-              <Text
-                class="text-accent underline"
-                onPress={() => {
-                  if (targetUrl && targetUrl !== "https://pending") {
-                    void openUrl(targetUrl).catch(() => undefined);
-                  }
-                }}
-              >
-                {r.text}
-              </Text>
-            );
-          }
-          if (r.type === "code") {
-            return (
-              <Text class="text-[13px] text-accent" style={monoFont()}>
-                {r.text}
-              </Text>
-            );
-          }
-          return renderFadedText(r.text, isLastRun);
-        }}
-      </Each>
-    </Text>
-  );
-
   return (
     <View class="flex-1 relative">
       <List
@@ -181,7 +107,6 @@ export function MessageList(props: MessageListProps) {
               : parseCompletedBlocksCached(msg().id, liveContent());
           const showThink = () => Boolean(props.expandedThinking()[msg().id]);
           const isEditing = () => editingMsgId() === msg().id;
-          const isDark = () => colorScheme() === "dark";
 
           return (
             <View class="max-w-[700px] w-full self-center mb-6">
@@ -363,160 +288,13 @@ export function MessageList(props: MessageListProps) {
                         </View>
                       </If>
 
-                      {/* Editorial Prose + GFM Tables + Headings + Lists + Highlighted Code Cards (R16) */}
-                      <View class="flex-col gap-3">
-                        <Each of={blocks()}>
-                          {(block, blockIdx) => {
-                            const b = block();
-                            const isActiveTailBlock =
-                              isStreamingThis() && blockIdx() === blocks().length - 1;
-                            if (b.type === "code") {
-                              const tokens = tokenizeCode(b.content, b.lang);
-                              return (
-                                <View class="rounded-[16px] bg-secondary border border-border">
-                                  <View class="px-3.5 py-2 border-b border-border flex-row items-center justify-between">
-                                    <Text
-                                      class="text-[11px] text-muted-foreground"
-                                      style={monoFont()}
-                                    >
-                                      {b.lang || "code"}
-                                    </Text>
-                                    <View class="flex-row items-center gap-3" selectable={false}>
-                                      <If when={Boolean(props.onOpenArtifact)}>
-                                        <View
-                                          role="button"
-                                          class="flex-row items-center gap-1 hover:opacity-80 active:scale-[0.95] transition-all duration-150"
-                                          onPress={() =>
-                                            props.onOpenArtifact?.({
-                                              title: `${b.lang || "snippet"}.${b.lang || "txt"}`,
-                                              lang: b.lang || "text",
-                                              content: b.content,
-                                            })
-                                          }
-                                        >
-                                          <Icon name="book-open" size={12} tone="muted" />
-                                          <Text class="text-[11px] text-muted-foreground">
-                                            Artifact
-                                          </Text>
-                                        </View>
-                                      </If>
-                                      <View
-                                        role="button"
-                                        class="flex-row items-center gap-1 hover:opacity-80 active:scale-[0.95] transition-all duration-150"
-                                        onPress={() => {
-                                          void Clipboard.writeText(b.content).then(() =>
-                                            props.onCopied(props.t().copied),
-                                          );
-                                        }}
-                                      >
-                                        <Icon name="copy" size={12} tone="muted" />
-                                        <Text class="text-[11px] text-muted-foreground">
-                                          {props.t().copy}
-                                        </Text>
-                                      </View>
-                                    </View>
-                                  </View>
-                                  <View class="p-3.5">
-                                    <Text
-                                      class="text-[13px] leading-[20px]"
-                                      style={monoFont()}
-                                    >
-                                      <Each of={tokens}>
-                                        {(tok) => (
-                                          <Text
-                                            style={{
-                                              color: syntaxColor(tok().kind, isDark()),
-                                            }}
-                                          >
-                                            {tok().text}
-                                          </Text>
-                                        )}
-                                      </Each>
-                                    </Text>
-                                  </View>
-                                </View>
-                              );
-                            }
-                            if (b.type === "table") {
-                              return (
-                                <View class="rounded-[16px] bg-card border border-border overflow-hidden">
-                                  <View class="flex-row bg-secondary border-b border-border">
-                                    <Each of={b.headers}>
-                                      {(hdr) => (
-                                        <View class="flex-1 px-3 py-2">
-                                          <Text class="text-[12px] font-medium text-foreground">
-                                            {hdr()}
-                                          </Text>
-                                        </View>
-                                      )}
-                                    </Each>
-                                  </View>
-                                  <Each of={b.rows}>
-                                    {(row, rowIdx) => (
-                                      <View
-                                        class={`flex-row ${
-                                          rowIdx() < b.rows.length - 1 ? "border-b border-border" : ""
-                                        }`}
-                                      >
-                                        <Each of={row()}>
-                                          {(cell) => (
-                                            <View class="flex-1 px-3 py-2">
-                                              {renderInline(
-                                                parseInlineRuns(cell()),
-                                                "text-[13px] leading-[19px] text-foreground",
-                                              )}
-                                            </View>
-                                          )}
-                                        </Each>
-                                      </View>
-                                    )}
-                                  </Each>
-                                </View>
-                              );
-                            }
-                            if (b.type === "heading") {
-                              const hClass =
-                                b.level === 1
-                                  ? "text-[18px] font-medium text-foreground pt-1"
-                                  : b.level === 2
-                                    ? "text-[16px] font-medium text-foreground pt-1"
-                                    : "text-[14px] font-medium text-foreground";
-                              return renderInline(b.runs, hClass);
-                            }
-                            if (b.type === "quote") {
-                              return (
-                                <View class="border-l-2 border-border pl-3 py-0.5">
-                                  {renderInline(
-                                    b.runs,
-                                    "text-[13px] leading-[21px] text-muted-foreground",
-                                  )}
-                                </View>
-                              );
-                            }
-                            if (b.type === "list") {
-                              return (
-                                <View class="flex-col gap-1.5 pl-1">
-                                  <Each of={b.items}>
-                                    {(item, idx) => (
-                                      <View class="flex-row items-start gap-2">
-                                        <Text class="text-[13px] leading-[23px] text-muted-foreground">
-                                          {b.ordered ? `${idx() + 1}.` : "•"}
-                                        </Text>
-                                        <View class="flex-1">{renderInline(item())}</View>
-                                      </View>
-                                    )}
-                                  </Each>
-                                </View>
-                              );
-                            }
-                            return renderInline(
-                              b.runs ?? parseInlineRuns(b.content),
-                              "text-[14px] leading-[23px] text-foreground",
-                              isActiveTailBlock,
-                            );
-                          }}
-                        </Each>
-                      </View>
+                      <MarkdownBlocks
+                        t={props.t}
+                        blocks={blocks}
+                        isStreaming={isStreamingThis}
+                        onOpenArtifact={props.onOpenArtifact}
+                        onCopied={props.onCopied}
+                      />
                     </View>
                   }
                 >
@@ -633,6 +411,7 @@ export function MessageList(props: MessageListProps) {
       <If when={showJumpBottom()}>
         <View
           role="button"
+          accessibilityLabel="Scroll to latest message"
           class="absolute bottom-4 right-6 w-[32px] h-[32px] rounded-full bg-card border border-border shadow-md items-center justify-center hover:bg-muted active:scale-[0.95] transition-transform"
           onPress={() => {
             listRef?.scrollToEnd({ animated: true });
