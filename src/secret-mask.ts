@@ -8,8 +8,8 @@ const SECRET_PATTERNS: Array<{ name: string; re: RegExp }> = [
 ];
 
 /**
- * Redacts recognized credentials before outbound Cloud API requests (inspired
- * by DeepSeek Harness `ui-secret-mask`). 100% local turns are never altered.
+ * Redacts recognized credentials before outbound Cloud API requests.
+ * 100% local turns are never altered.
  */
 export function maskSecretsForCloud(text: string): { text: string; maskedCount: number } {
   let out = text;

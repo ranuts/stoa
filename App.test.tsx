@@ -186,7 +186,7 @@ test("evaluates safe math, compacts long tool output, and executes curated tools
   const sysJson = await executeLocalTool("get_system_info", "{}");
   expect(sysJson).toContain('"platform"');
 
-  // DSH-inspired RepeatCallGuard, Secret Masking, Context Overflow detector, and Slash Commands
+  // RepeatCallGuard, Secret Masking, Context Overflow detector, and Slash Commands
   const guard = new RepeatCallGuard();
   expect(guard.check("calculate", '{"expression":"1+1"}').repeated).toBe(false);
   expect(guard.check("calculate", '{"expression":"1+1"}').repeated).toBe(true);

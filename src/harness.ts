@@ -46,7 +46,7 @@ export function compactToolOutput(raw: string, limit = MAX_TOOL_OUTPUT_CHARS): s
 
 /**
  * Spills oversized tool outputs (> limit) to `${dataDir}/spills/` before
- * returning a compact excerpt + saved path (inspired by DeepSeek Harness `spill`).
+ * returning a compact excerpt + saved path.
  */
 export async function spillAndCompactToolOutput(
   toolName: string,
@@ -70,7 +70,7 @@ export async function spillAndCompactToolOutput(
 
 /**
  * Loop-hygiene guard preventing local 9B/12B models from spinning on identical
- * repeated tool calls (inspired by DeepSeek Harness `guard`).
+ * repeated tool calls.
  */
 export class RepeatCallGuard {
   private seen = new Set<string>();

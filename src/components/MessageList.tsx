@@ -325,17 +325,17 @@ export function MessageList(props: MessageListProps) {
                   </View>
                 </If>
 
-                {/* Quiet Footer Actions (outside user bubble, DSH / Claude standard) */}
+                {/* Quiet Footer Actions */}
                 <If when={!isEditing()}>
                   <View
-                    class={`flex-row items-center mt-2 gap-3 opacity-65 hover:opacity-100 transition-opacity ${
+                    class={`flex-row items-center mt-2 gap-3 opacity-60 hover:opacity-100 transition-opacity duration-150 ${
                       isUser() ? "justify-end px-1" : "justify-between"
                     }`}
                   >
                     <View class="flex-row items-center gap-3.5">
                       <View
                         role="button"
-                        class="flex-row items-center gap-1 hover:opacity-80"
+                        class="flex-row items-center gap-1 hover:opacity-80 active:scale-[0.95] transition-all duration-150"
                         onPress={() => {
                           void Clipboard.writeText(msg().content).then(() =>
                             props.onCopied(props.t().copied),

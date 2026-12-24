@@ -2,7 +2,6 @@ import { Scroll, Text, View, signal } from "nsh";
 import { Input } from "nsh/base";
 import { Menu, isAvailable as isDesktop } from "nsh/desktop";
 import type { UiStrings } from "../i18n";
-import { searchSessionsFullText } from "../storage";
 import type { Session } from "../types";
 import { Icon } from "./Icon";
 
@@ -10,8 +9,7 @@ export interface SidebarProps {
   t: () => UiStrings;
   sessions: () => Session[];
   activeSessionId: () => string;
-  searchQuery: () => string;
-  onSearchChange: (q: string) => void;
+  onOpenSearch: () => void;
   onNewThread: () => void;
   onSelectSession: (id: string) => void;
   onDeleteSession: (id: string) => void;
@@ -63,8 +61,7 @@ export function Sidebar(props: SidebarProps) {
   const renamingId = signal<string | null>(null);
   const renameDraft = signal("");
 
-  const filtered = () => searchSessionsFullText(props.sessions(), props.searchQuery());
-  const groups = () => groupSessionsByDate(filtered(), props.t());
+  const groups = () => groupSessionsByDate(props.sessions(), props.t());
 
   const openThreadMenu = (s: Session, e: { pagePosition?: { x: number; y: number } }) => {
     if (!isDesktop) return;
@@ -105,11 +102,11 @@ export function Sidebar(props: SidebarProps) {
   return (
     <View class="w-[236px] bg-secondary/80 border-r border-border flex-col">
       {/* Shared top axis below macOS traffic lights */}
-      <View class="px-4 pt-11 pb-3 flex-row items-center justify-between">
+      <View class="px-4 pt-10 pb-2.5 flex-row items-center justify-between">
         <Text class="text-[14px] font-medium text-foreground">Stoa</Text>
         <View
           role="button"
-          class="px-2.5 py-1.5 rounded-[8px] bg-muted hover:bg-muted/80 active:opacity-80 flex-row items-center gap-1.5 transition-colors"
+          class="px-2.5 py-1.5 rounded-[10px] bg-muted hover:bg-muted/80 active:scale-[0.96] flex-row items-center gap-1.5 transition-all duration-150"
           onPress={props.onNewThread}
         >
           <Icon name="plus" size={13} tone="foreground" />
@@ -117,14 +114,16 @@ export function Sidebar(props: SidebarProps) {
         </View>
       </View>
 
-      {/* Full-Text Thread Search (R12 standard control) */}
+      {/* Quiet ⌘K Search Trigger */}
       <View class="px-3 pb-2.5">
-        <Input
-          class="w-full px-3 py-1.5 rounded-[12px] bg-background/80 border border-border text-[13px] text-foreground"
-          placeholder={props.t().searchThreads}
-          value={props.searchQuery()}
-          onChange={(e) => props.onSearchChange(e.value)}
-        />
+        <View
+          role="button"
+          class="w-full h-[32px] px-3 rounded-[10px] bg-background/70 hover:bg-background hover:border-foreground/20 active:scale-[0.98] border border-border flex-row items-center justify-between transition-all duration-150"
+          onPress={props.onOpenSearch}
+        >
+          <Text class="text-[12.5px] text-muted-foreground">{props.t().searchThreads}</Text>
+          <Text class="text-[11px] text-muted-foreground">⌘K</Text>
+        </View>
       </View>
 
       {/* Grouped Thread List with Right-Click Context Menu */}
@@ -146,8 +145,8 @@ export function Sidebar(props: SidebarProps) {
                       else={
                         <View
                           role="button"
-                          class={`px-3 py-2 mb-0.5 rounded-[12px] flex-row items-center justify-between transition-colors ${
-                            active() ? "bg-muted" : "hover:bg-muted/50"
+                          class={`px-3 py-2 mb-0.5 rounded-[10px] flex-row items-center justify-between transition-all duration-150 active:scale-[0.98] ${
+                            active() ? "bg-muted" : "hover:bg-muted/60"
                           }`}
                           onPress={() => props.onSelectSession(s().id)}
                           onContextMenu={(e) => openThreadMenu(s(), e)}

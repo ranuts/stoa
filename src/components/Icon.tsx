@@ -52,8 +52,8 @@ export type IconTone =
   | "accent";
 
 /**
- * Monochrome Lucide icon component that strictly follows DSH's same-foreground
- * rule by recoloring SVG templates with the active ranui Light/Dark theme token.
+ * Monochrome Lucide icon component that recolors SVG templates dynamically
+ * with the active ranui Light/Dark theme token.
  */
 export function Icon(props: { name: IconName; size?: number; tone?: IconTone }) {
   const size = props.size ?? 15;

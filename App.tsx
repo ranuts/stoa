@@ -26,6 +26,7 @@ import {
   type CustomSkill,
   type SlashCommand,
 } from "./src/commands";
+import { CommandPalette } from "./src/components/CommandPalette";
 import { EngineDrawer, type SettingsTab } from "./src/components/EngineDrawer";
 import { Icon } from "./src/components/Icon";
 import { MessageList } from "./src/components/MessageList";
@@ -105,6 +106,7 @@ import type {
   Session,
 } from "./src/types";
 import { recordAndTranscribeOffline, speakOffline, stopSpeaking } from "./src/voice";
+import { buildWebGroundingContext } from "./src/web";
 
 let seq = 1;
 const nextId = (prefix: string) => `${prefix}-${Date.now().toString(36)}-${seq++}`;
@@ -129,7 +131,8 @@ function App() {
   const firstSession = makeSession("Local Workbench");
   const sessions = signal<Session[]>([firstSession]);
   const activeSessionId = signal<string>(firstSession.id);
-  const searchQuery = signal<string>("");
+  const searchOpen = signal<boolean>(false);
+  const plusMenuOpen = signal<boolean>(false);
   const sidebarOpen = signal<boolean>(!mobile);
   const drawerOpen = signal<boolean>(false);
   const drawerTab = signal<SettingsTab>("general");
@@ -216,11 +219,29 @@ function App() {
     () => sessions().find((s) => s.id === activeSessionId()) ?? sessions()[0],
   );
 
+  function cleanModelDisplayName(raw: string): string {
+    const lower = raw.toLowerCase();
+    const matched = allModels().find(
+      (m) =>
+        lower.includes(m.id.toLowerCase()) ||
+        lower.includes(m.name.toLowerCase()) ||
+        (m.hfFileHint && lower.includes(m.hfFileHint.toLowerCase())),
+    );
+    if (matched) return matched.name;
+    return raw
+      .replace(/\.gguf$/i, "")
+      .replace(/-(Uncensored|HauhauCS|Aggressive|Balanced|Instruct|Heretic|GGUF|Q\d_[A-Z0-9_]+|IQ\d_[A-Z0-9_]+)+/gi, "")
+      .replace(/[-_]+$/, "")
+      .trim() || raw;
+  }
+
   const currentModelDisplay = computed(() => {
     if (routeTarget() === "cloud") return cloudConfig().model;
     const running = allModels().find((m) => m.id === runningModelId());
     if (running) return running.name;
-    if (status().state === "online" && status().modelName) return status().modelName;
+    if (status().state === "online" && status().modelName) {
+      return cleanModelDisplayName(status().modelName);
+    }
     return t().selectModel;
   });
 
@@ -569,6 +590,29 @@ function App() {
       }
     }
 
+    // Proactive Search-Then-Inject Web Grounding so 4B–12B local models always receive verified live data
+    if (webSearchEnabled()) {
+      const prevMsgs = session.messages
+        .slice(-4)
+        .filter((m) => m.content.trim().length > 0)
+        .map((m) => m.content.slice(0, 80))
+        .join(" ");
+      showNotice(locale() === "zh" ? "正在实时联网检索…" : "Searching live web…");
+      const grounded = await buildWebGroundingContext(userText, prevMsgs);
+      if (grounded.contextBlock) {
+        promptToSend = `${grounded.contextBlock}\n\nUser request:\n${promptToSend}`;
+        showNotice(
+          locale() === "zh"
+            ? grounded.provider === "weather"
+              ? "已获取实时气象数据"
+              : `已联网检索 ${grounded.sources.length} 条结果`
+            : grounded.provider === "weather"
+              ? "Live weather grounded"
+              : `Grounded with ${grounded.sources.length} web results`,
+        );
+      }
+    }
+
     let effectiveRoute: RouteTarget = routeTarget();
     if (autoRoute()) {
       const rec = recommendRoute(userText, images.length > 0);
@@ -579,7 +623,7 @@ function App() {
       }
     }
 
-    // Secret masking before outbound Cloud API requests (DSH ui-secret-mask)
+    // Secret masking before outbound Cloud API requests
     if (effectiveRoute === "cloud") {
       const masked = maskSecretsForCloud(promptToSend);
       if (masked.maskedCount > 0) {
@@ -656,7 +700,7 @@ function App() {
         res = await invokeStream(messagesForApi);
       } catch (firstErr) {
         const firstMsg = firstErr instanceof Error ? firstErr.message : String(firstErr);
-        // DSH two-phase compaction: on canonical context overflow, aggressively compact and retry in-place
+        // Two-phase compaction: on context overflow, aggressively compact and retry in-place
         if (isContextOverflowError(firstMsg) && messagesForApi.length > 2) {
           showNotice(
             locale() === "zh"
@@ -757,7 +801,7 @@ function App() {
       if (latest && latest.role === "assistant" && latest.content) {
         notifyIfBackground("Stoa · Reply Ready", latest.content);
       }
-      // Drain next queued follow-up prompt (DSH agent/inbox pattern)
+      // Drain next queued follow-up prompt
       const q = queuedPrompts();
       if (q.length > 0) {
         const [nextPrompt, ...rest] = q;
@@ -771,7 +815,7 @@ function App() {
     const text = (overrideText ?? draft()).trim();
     if (!text) return;
 
-    // Queue follow-up while model is streaming (DSH agent/inbox pattern)
+    // Queue follow-up while model is streaming
     if (isGenerating()) {
       queuedPrompts.update((q) => [...q, text]);
       if (!overrideText) draft.set("");
@@ -779,7 +823,7 @@ function App() {
       return;
     }
 
-    // Dispatch inline `/` slash commands & custom Skills (Google Chrome Skills pattern)
+    // Dispatch inline `/` slash commands & custom Skills
     const slash = resolveExactSlashCommand(text, customSkills());
     if (slash) {
       const trailing = text.slice(slash.command.length).trim();
@@ -1239,7 +1283,7 @@ function App() {
 
   const isEmptyThread = computed(() => activeSession().messages.length === 0);
 
-  // Subtle Context Occupancy indicator (inspired by DeepSeek Harness context-occupancy.ts)
+  // Subtle Context Occupancy indicator
   const contextOccupancyLabel = computed(() => {
     const msgs = activeSession().messages;
     if (msgs.length === 0) return "";
@@ -1252,7 +1296,7 @@ function App() {
 
   const slashMatches = computed(() => matchSlashCommands(draft(), customSkills()));
 
-  // `@` inline file mention matcher (DSH ui-reference pattern)
+  // `@` inline file mention matcher
   const atMentionMatches = computed(() => {
     const m = draft().match(/(?:^|\s)@([^\s@]*)$/);
     if (!m) return [] as Array<{ label: string; fullPath?: string; attached: boolean }>;
@@ -1297,7 +1341,7 @@ function App() {
 
   const renderComposer = () => (
     <View class="max-w-[680px] w-full self-center flex-col gap-2">
-      {/* Queued Follow-Up Bar (DSH agent/inbox Queue & Steer) */}
+      {/* Queued Follow-Up Bar */}
       <If when={queuedPrompts().length > 0}>
         <View class="rounded-[12px] bg-secondary border border-border px-3 py-2 flex-row items-center justify-between gap-2">
           <Text class="flex-1 text-[12px] text-foreground" style={{ numberOfLines: 1 }}>
@@ -1345,7 +1389,7 @@ function App() {
         </View>
       </If>
 
-      {/* Inline `/` Slash Command Menu (DSH R12 menu + R8 items) */}
+      {/* Inline `/` Slash Command Menu */}
       <If when={slashMatches().length > 0}>
         <View class="rounded-[12px] bg-card border border-border shadow-md p-1 flex-col">
           <Each of={slashMatches()}>
@@ -1376,7 +1420,108 @@ function App() {
         </View>
       </If>
 
-      <View class="w-full rounded-[24px] bg-card border border-border shadow-md px-4 pt-3.5 pb-3">
+      {/* Sculptural `+` Attachments & Tools Popover */}
+      <If when={plusMenuOpen()}>
+        <View class="w-[260px] rounded-[16px] bg-card border border-border shadow-xl p-1.5 flex-col gap-0.5 self-start">
+          <View
+            role="button"
+            class="px-3 py-2 rounded-[10px] hover:bg-muted/80 flex-row items-center gap-2.5 transition-colors"
+            onPress={() => {
+              plusMenuOpen.set(false);
+              void pickLocalDocuments().then((picked) => {
+                if (picked.length > 0) {
+                  attachedDocs.update((list) => [...list, ...picked]);
+                  showNotice(`Mounted ${picked.length} local file(s) for RAG`);
+                }
+              });
+            }}
+          >
+            <Icon name="paperclip" size={14} tone="muted" />
+            <Text class="text-[13px] text-foreground">
+              {locale() === "zh" ? "添加文件 (PDF / DOCX / 代码)" : "Attach Files (PDF / DOCX / Code)"}
+            </Text>
+          </View>
+          <View
+            role="button"
+            class="px-3 py-2 rounded-[10px] hover:bg-muted/80 flex-row items-center gap-2.5 transition-colors"
+            onPress={() => {
+              plusMenuOpen.set(false);
+              void pickLocalImages().then((picked) => {
+                if (picked.length > 0) pendingImages.update((list) => [...list, ...picked]);
+              });
+            }}
+          >
+            <Icon name="image" size={14} tone="muted" />
+            <Text class="text-[13px] text-foreground">
+              {locale() === "zh" ? "添加图片 (离线识图)" : "Attach Images"}
+            </Text>
+          </View>
+          <View
+            role="button"
+            class="px-3 py-2 rounded-[10px] hover:bg-muted/80 flex-row items-center gap-2.5 transition-colors"
+            onPress={() => {
+              plusMenuOpen.set(false);
+              void pasteClipboardImage().then((img) => {
+                if (img) pendingImages.update((list) => [...list, img]);
+                else showNotice(locale() === "zh" ? "剪贴板中未检测到图片" : "No image in clipboard");
+              });
+            }}
+          >
+            <Icon name="copy" size={14} tone="muted" />
+            <Text class="text-[13px] text-foreground">
+              {locale() === "zh" ? "粘贴剪贴板截图" : "Paste Screenshot"}
+            </Text>
+          </View>
+          <View class="h-[1px] bg-border my-1" />
+          <View
+            role="button"
+            class="px-3 py-2 rounded-[10px] hover:bg-muted/80 flex-row items-center justify-between transition-colors"
+            onPress={() => {
+              webSearchEnabled.update((v) => !v);
+            }}
+          >
+            <View class="flex-row items-center gap-2.5">
+              <Icon name="plug" size={14} tone={webSearchEnabled() ? "accent" : "muted"} />
+              <Text class="text-[13px] text-foreground">
+                {locale() === "zh" ? "实时联网搜索" : "Live Web Search"}
+              </Text>
+            </View>
+            <Text class="text-[11.5px] font-medium text-muted-foreground">
+              {webSearchEnabled() ? "ON" : "OFF"}
+            </Text>
+          </View>
+          <View
+            role="button"
+            class="px-3 py-2 rounded-[10px] hover:bg-muted/80 flex-row items-center justify-between transition-colors"
+            onPress={() => {
+              enableThinking.update((v) => !v);
+            }}
+          >
+            <View class="flex-row items-center gap-2.5">
+              <Icon name="sparkles" size={14} tone={enableThinking() ? "accent" : "muted"} />
+              <Text class="text-[13px] text-foreground">{t().thinkingOn}</Text>
+            </View>
+            <Text class="text-[11.5px] font-medium text-muted-foreground">
+              {enableThinking() ? "ON" : "OFF"}
+            </Text>
+          </View>
+          <View
+            role="button"
+            class="px-3 py-2 rounded-[10px] hover:bg-muted/80 flex-row items-center gap-2.5 transition-colors"
+            onPress={() => {
+              plusMenuOpen.set(false);
+              draft.set("/");
+            }}
+          >
+            <Icon name="pen-line" size={14} tone="muted" />
+            <Text class="text-[13px] text-foreground">
+              {locale() === "zh" ? "使用 / 快捷技能…" : "Use / Skill…"}
+            </Text>
+          </View>
+        </View>
+      </If>
+
+      <View class="w-full rounded-[20px] bg-card border border-border shadow-md px-4 pt-3.5 pb-3">
       <If when={attachedDocs().length > 0 || pendingImages().length > 0}>
         <View class="flex-row flex-wrap gap-1.5 mb-2.5">
           <Each of={attachedDocs()}>
@@ -1427,81 +1572,38 @@ function App() {
       />
 
       <View class="flex-row items-center justify-between pt-3">
-        {/* Compact R8 controls (DSH ui-radius.md — tactile hover + press feedback) */}
-        <View class="flex-row items-center gap-1.5">
+        {/* Sculptural 2+2 Composer Bottom Axis: `+` menu + clean Model/Mode capsule */}
+        <View class="flex-row items-center gap-2">
           <View
             role="button"
-            class="px-2.5 py-1.5 rounded-[8px] bg-muted/70 hover:bg-muted active:opacity-80 flex-row items-center gap-1.5 transition-colors"
-            onPress={() => {
-              void pickLocalDocuments().then((picked) => {
-                if (picked.length > 0) {
-                  attachedDocs.update((list) => [...list, ...picked]);
-                  showNotice(`Mounted ${picked.length} local file(s) for RAG`);
-                }
-              });
-            }}
-          >
-            <Icon name="paperclip" size={13} tone="muted" />
-            <Text class="text-[12px] text-muted-foreground">{t().docBtn}</Text>
-          </View>
-
-          <View
-            role="button"
-            class="px-2.5 py-1.5 rounded-[8px] bg-muted/70 hover:bg-muted active:opacity-80 flex-row items-center gap-1.5 transition-colors"
-            onPress={() => {
-              void pickLocalImages().then((picked) => {
-                if (picked.length > 0) pendingImages.update((list) => [...list, ...picked]);
-              });
-            }}
-          >
-            <Icon name="image" size={13} tone="muted" />
-            <Text class="text-[12px] text-muted-foreground">{t().imgBtn}</Text>
-          </View>
-
-          <View
-            role="button"
-            class={`px-2.5 py-1.5 rounded-[8px] border flex-row items-center gap-1.5 transition-colors ${
-              enableThinking()
-                ? "bg-primary border-primary hover:opacity-90"
-                : "bg-transparent border-border hover:bg-muted/60"
+            class={`w-8 h-8 rounded-full border items-center justify-center transition-all duration-150 active:scale-[0.92] ${
+              plusMenuOpen()
+                ? "bg-primary border-primary"
+                : "bg-muted/70 border-transparent hover:bg-muted"
             }`}
-            onPress={() => enableThinking.update((v) => !v)}
+            onPress={() => plusMenuOpen.update((v) => !v)}
           >
             <Icon
-              name="sparkles"
-              size={13}
-              tone={enableThinking() ? "primary-foreground" : "muted"}
+              name="plus"
+              size={15}
+              tone={plusMenuOpen() ? "primary-foreground" : "foreground"}
             />
-            <Text
-              class={`text-[12px] font-medium ${
-                enableThinking() ? "text-primary-foreground" : "text-muted-foreground"
-              }`}
-            >
-              {enableThinking() ? t().thinkingOn : t().thinkingOff}
-            </Text>
           </View>
 
           <View
             role="button"
-            class={`px-2.5 py-1.5 rounded-[8px] border flex-row items-center gap-1.5 transition-colors ${
-              webSearchEnabled()
-                ? "bg-primary border-primary hover:opacity-90"
-                : "bg-transparent border-border hover:bg-muted/60"
-            }`}
-            onPress={() => webSearchEnabled.update((v) => !v)}
+            class="h-8 px-3 rounded-full bg-secondary hover:bg-muted/80 hover:border-foreground/20 active:scale-[0.97] border border-border flex-row items-center gap-2 transition-all duration-150"
+            onPress={() => openDrawer("models")}
           >
-            <Icon
-              name="plug"
-              size={13}
-              tone={webSearchEnabled() ? "primary-foreground" : "muted"}
-            />
-            <Text
-              class={`text-[12px] font-medium ${
-                webSearchEnabled() ? "text-primary-foreground" : "text-muted-foreground"
-              }`}
-            >
-              {t().webSearch}
+            <Text class="text-[12.5px] font-medium text-foreground">
+              {currentModelDisplay()}
             </Text>
+            <If when={enableThinking()}>
+              <Text class="text-[11.5px] text-accent">· {t().thinkingOn}</Text>
+            </If>
+            <If when={webSearchEnabled()}>
+              <Text class="text-[11.5px] text-muted-foreground">· {t().webSearch}</Text>
+            </If>
           </View>
         </View>
 
@@ -1509,10 +1611,10 @@ function App() {
           <If when={desktop}>
             <View
               role="button"
-              class={`w-8 h-8 rounded-full items-center justify-center transition-colors ${
+              class={`w-8 h-8 rounded-full items-center justify-center transition-all duration-150 active:scale-[0.92] ${
                 isRecordingVoice()
                   ? "bg-destructive"
-                  : "bg-muted/70 hover:bg-muted active:opacity-80"
+                  : "bg-muted/70 hover:bg-muted"
               }`}
               onPress={() => void handleVoiceInput()}
             >
@@ -1526,11 +1628,11 @@ function App() {
 
           <View
             role="button"
-            class={`w-8 h-8 rounded-full items-center justify-center transition-colors ${
+            class={`w-8 h-8 rounded-full items-center justify-center transition-all duration-150 active:scale-[0.92] ${
               isGenerating()
                 ? "bg-destructive hover:opacity-90"
                 : canSend()
-                  ? "bg-primary hover:opacity-90 active:opacity-80"
+                  ? "bg-primary hover:opacity-90"
                   : "bg-muted"
             }`}
             onPress={() => {
@@ -1554,9 +1656,47 @@ function App() {
     <View
       class="flex-1 flex-row bg-background pt-[env(safe-area-inset-top)] pb-[env(safe-area-inset-bottom)] relative"
       onKeyDown={(e) => {
+        const mod = e.metaKey || e.ctrlKey;
+        const key = e.key.toLowerCase();
+        if (mod && key === "k" && !e.shiftKey) {
+          searchOpen.update((v) => !v);
+          return;
+        }
+        if (mod && key === "n") {
+          const s = makeSession();
+          sessions.set([s, ...sessions()]);
+          activeSessionId.set(s.id);
+          return;
+        }
+        if (mod && key === "\\") {
+          sidebarOpen.update((v) => !v);
+          return;
+        }
+        if (mod && key === ",") {
+          openDrawer("general");
+          return;
+        }
+        if (mod && key === "m") {
+          openDrawer("models");
+          return;
+        }
+        if (mod && key === "t") {
+          enableThinking.update((v) => !v);
+          showNotice(enableThinking() ? "Thinking: ON" : "Thinking: OFF");
+          return;
+        }
+        if (mod && e.shiftKey && key === "w") {
+          webSearchEnabled.update((v) => !v);
+          showNotice(webSearchEnabled() ? "Web Search: ON" : "Web Search: OFF");
+          return;
+        }
         if (e.key === "Escape") {
           if (pendingApproval()) {
             pendingApproval()?.resolve("deny");
+          } else if (searchOpen()) {
+            searchOpen.set(false);
+          } else if (plusMenuOpen()) {
+            plusMenuOpen.set(false);
           } else if (drawerOpen()) {
             drawerOpen.set(false);
           } else if (isGenerating()) {
@@ -1593,8 +1733,7 @@ function App() {
           t={t}
           sessions={sessions}
           activeSessionId={activeSessionId}
-          searchQuery={searchQuery}
-          onSearchChange={(q) => searchQuery.set(q)}
+          onOpenSearch={() => searchOpen.set(true)}
           onNewThread={() => {
             const s = makeSession();
             sessions.set([s, ...sessions()]);
@@ -1620,12 +1759,12 @@ function App() {
 
       {/* Main Column */}
       <View class="flex-1 flex-col min-w-0 bg-background relative">
-        {/* Shared Top Bar Axis (aligned with Sidebar pt-11, Lucide monochrome icons) */}
-        <View class="px-5 pt-11 pb-3 flex-row items-center justify-between gap-2">
+        {/* Shared Top Bar Axis (aligned with Sidebar pt-10) */}
+        <View class="px-5 pt-10 pb-2.5 flex-row items-center justify-between gap-2">
           <View class="flex-1 min-w-0 flex-row items-center gap-2">
             <View
               role="button"
-              class="w-7 h-7 rounded-[8px] bg-muted/70 items-center justify-center"
+              class="w-7 h-7 rounded-[10px] bg-muted/70 hover:bg-muted active:scale-[0.93] items-center justify-center transition-all duration-150"
               onPress={() => sidebarOpen.update((v) => !v)}
             >
               <Icon name="panel-left" size={14} tone="foreground" />
@@ -1633,7 +1772,7 @@ function App() {
 
             <View
               role="button"
-              class="px-2.5 py-1 rounded-[8px] flex-row items-center gap-1.5"
+              class="px-2.5 py-1 rounded-[10px] hover:bg-muted/60 active:scale-[0.97] flex-row items-center gap-1.5 transition-all duration-150"
               onPress={() => openDrawer("models")}
             >
               <View
@@ -1737,7 +1876,7 @@ function App() {
             </View>
           }
         >
-          {/* Optically Centered Home Stage (DSH weight <= 500 + Lucide icons + R8 starter buttons) */}
+          {/* Optically Centered Home Stage */}
           <View class="flex-1 items-center justify-center px-6 pb-16">
             <View class="w-full max-w-[680px] items-center">
               <Image src={appIcon} class="w-[46px] h-[46px] rounded-[12px] mb-4" />
@@ -1756,7 +1895,7 @@ function App() {
                   {(chip) => (
                     <View
                       role="button"
-                      class="px-3 py-1.5 rounded-[8px] bg-secondary border border-border hover:bg-muted/80 active:opacity-80 flex-row items-center gap-1.5 transition-colors"
+                      class="px-3 py-1.5 rounded-[10px] bg-secondary border border-border hover:bg-muted/80 hover:border-foreground/20 active:scale-[0.97] flex-row items-center gap-1.5 transition-all duration-150"
                       onPress={() => {
                         if (chip().prompt.endsWith("\n\n")) {
                           draft.set(chip().prompt);
@@ -1775,7 +1914,7 @@ function App() {
           </View>
         </If>
 
-        {/* Floating Overlay Toast (DSH spec: never shifts chat layout) */}
+        {/* Floating Overlay Toast */}
         <If when={Boolean(notice())}>
           <View class="absolute top-14 self-center px-3.5 py-2 rounded-[10px] bg-card border border-border shadow-md">
             <Text class="text-[12px] text-foreground">{notice()}</Text>
@@ -1939,7 +2078,30 @@ function App() {
         </View>
       </If>
 
-      {/* Human-in-the-Loop Tool Approval Modal (DSH ui-approval) */}
+      {/* Global ⌘K Command & Full-Text Search Palette */}
+      <If when={searchOpen()}>
+        <CommandPalette
+          t={t}
+          locale={locale}
+          sessions={sessions}
+          activeSessionId={activeSessionId}
+          onSelectSession={(id) => activeSessionId.set(id)}
+          onNewThread={() => {
+            const s = makeSession();
+            sessions.set([s, ...sessions()]);
+            activeSessionId.set(s.id);
+          }}
+          onOpenModels={() => openDrawer("models")}
+          onToggleWeb={() => {
+            webSearchEnabled.update((v) => !v);
+            showNotice(webSearchEnabled() ? "Web Search: ON" : "Web Search: OFF");
+          }}
+          onOpenSettings={() => openDrawer("general")}
+          onClose={() => searchOpen.set(false)}
+        />
+      </If>
+
+      {/* Human-in-the-Loop Tool Approval Modal */}
       <If when={Boolean(pendingApproval())}>
         <View class="absolute inset-0 items-center justify-center p-6">
           <View
@@ -2003,7 +2165,7 @@ mount(() =>
         mainWindowOpen.set(false);
       }}
       title="Stoa — Local LLM Workbench"
-      titleBar={{ style: "hidden", height: 48 }}
+      titleBar={{ style: "hidden", height: 40 }}
       backdrop="sidebar"
       restoreBounds={true}
       defaultSize={{ width: 1120, height: 760 }}

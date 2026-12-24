@@ -1,7 +1,7 @@
 # 2026-12-24: Full Workbench Upgrades (All 4 Tiers)
 
 ## Background
-Following the DeepSeek Harness architecture & UX audit, Stoa had 14 remaining high-leverage gaps across daily chat ergonomics, autonomous agent depth, local model observability, and durable storage/distribution.
+Following a full architecture and UX audit of Stoa, we closed 14 remaining high-leverage gaps across daily chat ergonomics, autonomous agent depth, local model observability, and durable storage/distribution.
 
 ## Implemented Changes
 

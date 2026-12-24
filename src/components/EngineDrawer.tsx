@@ -286,8 +286,8 @@ export function EngineDrawer(props: SettingsModalProps) {
                 return (
                   <View
                     role="button"
-                    class={`px-2.5 py-2 rounded-[10px] flex-row items-center gap-2.5 transition-colors ${
-                      selected() ? "bg-muted" : "hover:bg-muted/50"
+                    class={`px-2.5 py-2 rounded-[10px] flex-row items-center gap-2.5 transition-all duration-150 active:scale-[0.98] ${
+                      selected() ? "bg-muted" : "hover:bg-muted/60"
                     }`}
                     onPress={() => props.onSelectTab(item().id)}
                   >
@@ -506,7 +506,7 @@ export function EngineDrawer(props: SettingsModalProps) {
                 </View>
               </If>
 
-              {/* Custom / Skills Library (Google Chrome Skills pattern) */}
+              {/* Custom / Skills Library */}
               <View class="rounded-xl bg-card border border-border p-4 flex-col gap-2.5">
                 <Text class="text-[13px] font-medium text-foreground">
                   {props.t().customSkillsTitle}

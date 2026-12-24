@@ -1,0 +1,220 @@
+import { Scroll, Text, View, signal } from "nsh";
+import { Input } from "nsh/base";
+import type { Locale, UiStrings } from "../i18n";
+import type { Session } from "../types";
+import { Icon, type IconName } from "./Icon";
+
+export interface CommandPaletteProps {
+  t: () => UiStrings;
+  locale: () => Locale;
+  sessions: () => Session[];
+  activeSessionId: () => string;
+  onSelectSession: (id: string) => void;
+  onNewThread: () => void;
+  onOpenModels: () => void;
+  onToggleWeb: () => void;
+  onOpenSettings: () => void;
+  onClose: () => void;
+}
+
+interface SearchHit {
+  session: Session;
+  snippet?: string;
+}
+
+function findHits(sessions: Session[], query: string): SearchHit[] {
+  const q = query.trim().toLowerCase();
+  if (!q) {
+    return sessions.slice(0, 8).map((session) => ({ session }));
+  }
+  const hits: SearchHit[] = [];
+  for (const s of sessions) {
+    const titleHit = s.title.toLowerCase().includes(q);
+    let snippet: string | undefined;
+    for (const m of s.messages) {
+      const idx = m.content.toLowerCase().indexOf(q);
+      if (idx !== -1) {
+        const start = Math.max(0, idx - 36);
+        const end = Math.min(m.content.length, idx + q.length + 72);
+        const raw = m.content.slice(start, end).replace(/\s+/g, " ").trim();
+        snippet = `${start > 0 ? "…" : ""}${raw}${end < m.content.length ? "…" : ""}`;
+        break;
+      }
+    }
+    if (titleHit || snippet) {
+      hits.push({ session: s, snippet });
+    }
+  }
+  return hits.slice(0, 12);
+}
+
+export function CommandPalette(props: CommandPaletteProps) {
+  const query = signal("");
+  const zh = () => props.locale() === "zh";
+  const hits = () => findHits(props.sessions(), query());
+
+  const quickActions: Array<{ id: string; icon: IconName; label: string; run: () => void }> = [
+    {
+      id: "new",
+      icon: "plus",
+      label: zh() ? "新建对话" : "New Thread",
+      run: () => {
+        props.onNewThread();
+        props.onClose();
+      },
+    },
+    {
+      id: "models",
+      icon: "cpu",
+      label: zh() ? "切换本地 / 云端模型" : "Switch Local / Cloud Model",
+      run: () => {
+        props.onClose();
+        props.onOpenModels();
+      },
+    },
+    {
+      id: "web",
+      icon: "plug",
+      label: zh() ? "切换实时联网搜索" : "Toggle Live Web Search",
+      run: () => {
+        props.onToggleWeb();
+        props.onClose();
+      },
+    },
+    {
+      id: "settings",
+      icon: "settings",
+      label: zh() ? "打开偏好设置" : "Open Settings",
+      run: () => {
+        props.onClose();
+        props.onOpenSettings();
+      },
+    },
+  ];
+
+  return (
+    <View
+      class="absolute inset-0 items-center pt-[92px] px-6"
+      onKeyDown={(e) => {
+        if (e.key === "Escape") {
+          if (query().trim()) query.set("");
+          else props.onClose();
+        }
+      }}
+    >
+      <View
+        role="button"
+        class="absolute inset-0"
+        style={{ backgroundColor: "rgba(0, 0, 0, 0.28)" }}
+        onPress={props.onClose}
+      />
+      <View class="w-[540px] max-w-full max-h-[460px] rounded-[16px] bg-background border border-border shadow-2xl overflow-hidden flex-col">
+        {/* Top Search Input */}
+        <View class="px-4 py-3 border-b border-border flex-row items-center gap-2.5">
+          <Icon name="book-open" size={15} tone="muted" />
+          <Input
+            class="flex-1 text-[14px] text-foreground bg-transparent border-0"
+            placeholder={zh() ? "搜索历史会话、消息正文或快捷操作…" : "Search threads, message text, or actions…"}
+            value={query()}
+            onChange={(e) => query.set(e.value)}
+            onSubmit={() => {
+              const first = hits()[0];
+              if (first) {
+                props.onSelectSession(first.session.id);
+                props.onClose();
+              }
+            }}
+          />
+          <If when={Boolean(query())}>
+            <View
+              role="button"
+              class="px-2 py-0.5 rounded-[6px] bg-muted"
+              onPress={() => query.set("")}
+            >
+              <Text class="text-[11px] text-muted-foreground">Esc</Text>
+            </View>
+          </If>
+        </View>
+
+        <Scroll class="flex-1 p-2">
+          {/* Quick Actions (when query is empty) */}
+          <If when={!query().trim()}>
+            <View class="mb-2">
+              <Text class="px-2.5 py-1 text-[11px] font-medium text-muted-foreground">
+                {zh() ? "快捷操作" : "Quick Actions"}
+              </Text>
+              <Each of={quickActions}>
+                {(act) => (
+                  <View
+                    role="button"
+                    class="px-3 py-2 rounded-[10px] hover:bg-muted/70 active:bg-muted flex-row items-center gap-2.5 transition-colors"
+                    onPress={act().run}
+                  >
+                    <Icon name={act().icon} size={14} tone="muted" />
+                    <Text class="text-[13px] text-foreground">{act().label}</Text>
+                  </View>
+                )}
+              </Each>
+            </View>
+          </If>
+
+          {/* Matching Threads + Body Snippets */}
+          <View>
+            <Text class="px-2.5 py-1 text-[11px] font-medium text-muted-foreground">
+              {query().trim()
+                ? zh()
+                  ? `命中会话 (${hits().length})`
+                  : `Matching Threads (${hits().length})`
+                : zh()
+                  ? "最近会话"
+                  : "Recent Threads"}
+            </Text>
+            <If
+              when={hits().length > 0}
+              else={
+                <View class="px-3 py-6 items-center">
+                  <Text class="text-[12.5px] text-muted-foreground">
+                    {zh() ? "未找到匹配的会话或消息内容" : "No matching threads or messages"}
+                  </Text>
+                </View>
+              }
+            >
+              <Each of={hits()}>
+                {(hit) => {
+                  const isCurrent = () => hit().session.id === props.activeSessionId();
+                  return (
+                    <View
+                      role="button"
+                      class={`px-3 py-2 mb-0.5 rounded-[10px] flex-col gap-0.5 transition-colors ${
+                        isCurrent() ? "bg-muted" : "hover:bg-muted/70"
+                      }`}
+                      onPress={() => {
+                        props.onSelectSession(hit().session.id);
+                        props.onClose();
+                      }}
+                    >
+                      <Text
+                        class="text-[13px] font-medium text-foreground"
+                        style={{ numberOfLines: 1 }}
+                      >
+                        {hit().session.title}
+                      </Text>
+                      <If when={Boolean(hit().snippet)}>
+                        <Text
+                          class="text-[12px] text-muted-foreground leading-[17px]"
+                          style={{ numberOfLines: 2 }}
+                        >
+                          {hit().snippet ?? ""}
+                        </Text>
+                      </If>
+                    </View>
+                  );
+                }}
+              </Each>
+            </If>
+          </View>
+        </Scroll>
+      </View>
+    </View>
+  );
+}

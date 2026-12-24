@@ -1,7 +1,7 @@
-# 2026-12-24 · DeepSeek Harness Inspired Resilience, Secret Masking, Slash Commands & Lucide UI
+# 2026-12-24 · Runtime Resilience, Secret Masking, Slash Commands & Lucide UI
 
 ## Background
-After auditing `deepseek-harness` (`dsh-v0.4.0-alpha.1`), we adopted its highest-leverage runtime resilience and client UX patterns while keeping Stoa's zero-Electron 25 MB native NSH shell.
+We implemented key runtime resilience and client UX patterns while keeping Stoa's zero-Electron 25 MB native NSH shell.
 
 ## Changes Made
 1. **Runtime Resilience Triad (`src/harness.ts`, `src/secret-mask.ts`, `App.tsx`)**:

@@ -4,8 +4,16 @@ export interface WebSearchResult {
   snippet: string;
 }
 
+export interface WebGroundingOutcome {
+  query: string;
+  contextBlock: string;
+  sources: WebSearchResult[];
+  provider: "weather" | "bing" | "ddg" | "none";
+}
+
 function decodeHtmlEntities(raw: string): string {
   return raw
+    .replace(/<!\[CDATA\[([\s\S]*?)\]\]>/g, "$1")
     .replace(/&amp;/g, "&")
     .replace(/&lt;/g, "<")
     .replace(/&gt;/g, ">")
@@ -33,25 +41,141 @@ function unwrapDdgUrl(href: string): string {
   return href.startsWith("//") ? `https:${href}` : href;
 }
 
-/**
- * Zero-API-key web search via DuckDuckGo HTML endpoint, returning clean
- * title + URL + snippet items for local models to cite.
- */
-export async function webSearch(query: string, limit = 5): Promise<WebSearchResult[]> {
-  const q = query.trim();
-  if (!q) return [];
-  const url = `https://html.duckduckgo.com/html/?q=${encodeURIComponent(q)}`;
-  const res = await fetch(url, {
-    headers: {
-      "User-Agent": "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36",
-      Accept: "text/html,application/xhtml+xml",
-    },
-  });
-  if (!res.ok) {
-    throw new Error(`Web search HTTP ${res.status}`);
+const WEATHER_CODE_ZH: Record<number, string> = {
+  0: "晴朗",
+  1: "大部晴朗",
+  2: "局部多云",
+  3: "阴天",
+  45: "雾",
+  48: "冻雾",
+  51: "小毛毛雨",
+  53: "毛毛雨",
+  55: "强毛毛雨",
+  61: "小雨",
+  63: "中雨",
+  65: "大雨",
+  71: "小雪",
+  73: "中雪",
+  75: "大雪",
+  80: "阵雨",
+  81: "中阵雨",
+  82: "强阵雨",
+  95: "雷阵雨",
+};
+
+async function fetchWithTimeout(url: string, init: RequestInit = {}, timeoutMs = 6000): Promise<Response> {
+  const ctrl = new AbortController();
+  const timer = setTimeout(() => ctrl.abort(), timeoutMs);
+  try {
+    return await fetch(url, { ...init, signal: ctrl.signal });
+  } finally {
+    clearTimeout(timer);
   }
+}
+
+/**
+ * Fast-path real-time weather lookup via Open-Meteo (zero API key, globally
+ * accessible including mainland China, sub-second response).
+ */
+export async function fetchLiveWeather(cityQuery: string): Promise<WebSearchResult | null> {
+  const cleaned = cityQuery
+    .replace(/(今天|现在|当前|实时|明天|未来|的|天气|气温|温度|怎么样|如何|查询|一下|weather|in|today|current|now|\?|？|。|!|！)/gi, " ")
+    .replace(/\s+/g, " ")
+    .trim();
+  const city = cleaned.split(/\s+/)[0] || cityQuery.trim();
+  if (!city || city.length > 32) return null;
+
+  try {
+    const geoUrl = `https://geocoding-api.open-meteo.com/v1/search?name=${encodeURIComponent(city)}&count=1&language=zh&format=json`;
+    const geoRes = await fetchWithTimeout(geoUrl, {}, 5000);
+    if (!geoRes.ok) return null;
+    const geo = (await geoRes.json()) as {
+      results?: Array<{ name: string; country?: string; admin1?: string; latitude: number; longitude: number; timezone?: string }>;
+    };
+    const place = geo.results?.[0];
+    if (!place) return null;
+
+    const wxUrl =
+      `https://api.open-meteo.com/v1/forecast?latitude=${place.latitude}&longitude=${place.longitude}` +
+      `&current=temperature_2m,relative_humidity_2m,apparent_temperature,weather_code,wind_speed_10m` +
+      `&daily=temperature_2m_max,temperature_2m_min&timezone=auto&forecast_days=2`;
+    const wxRes = await fetchWithTimeout(wxUrl, {}, 5000);
+    if (!wxRes.ok) return null;
+    const wx = (await wxRes.json()) as {
+      current?: {
+        time?: string;
+        temperature_2m?: number;
+        apparent_temperature?: number;
+        relative_humidity_2m?: number;
+        weather_code?: number;
+        wind_speed_10m?: number;
+      };
+      daily?: {
+        temperature_2m_max?: number[];
+        temperature_2m_min?: number[];
+      };
+    };
+    const cur = wx.current;
+    if (!cur || cur.temperature_2m === undefined) return null;
+    const cond = WEATHER_CODE_ZH[cur.weather_code ?? -1] ?? `WMO ${cur.weather_code ?? ""}`;
+    const hi = wx.daily?.temperature_2m_max?.[0];
+    const lo = wx.daily?.temperature_2m_min?.[0];
+    const range = hi !== undefined && lo !== undefined ? `，今日气温 ${lo}°C ~ ${hi}°C` : "";
+    const locationLabel = [place.name, place.admin1, place.country].filter(Boolean).join(" · ");
+    return {
+      title: `${locationLabel} 实时天气 (${cur.time ?? new Date().toISOString()})`,
+      url: `https://open-meteo.com/en/docs`,
+      snippet: `当前温度 ${cur.temperature_2m}°C（体感 ${cur.apparent_temperature ?? cur.temperature_2m}°C），${cond}，湿度 ${cur.relative_humidity_2m ?? "-"}%，风速 ${cur.wind_speed_10m ?? "-"} km/h${range}。`,
+    };
+  } catch {
+    return null;
+  }
+}
+
+async function searchBingRss(query: string, limit: number): Promise<WebSearchResult[]> {
+  const mkt = /[\u4e00-\u9fff]/.test(query) ? "&mkt=zh-CN&setlang=zh-Hans" : "";
+  const url = `https://www.bing.com/search?format=rss&q=${encodeURIComponent(query)}${mkt}`;
+  const res = await fetchWithTimeout(
+    url,
+    {
+      headers: {
+        "User-Agent": "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36",
+        Accept: "application/rss+xml,application/xml,text/xml,*/*",
+      },
+    },
+    6000,
+  );
+  if (!res.ok) return [];
+  const xml = await res.text();
+  const items: WebSearchResult[] = [];
+  const itemRe = /<item>([\s\S]*?)<\/item>/gi;
+  let m: RegExpExecArray | null;
+  while ((m = itemRe.exec(xml)) !== null && items.length < limit) {
+    const block = m[1];
+    const title = stripTags((block.match(/<title>([\s\S]*?)<\/title>/i) ?? [])[1] ?? "");
+    const link = stripTags((block.match(/<link>([\s\S]*?)<\/link>/i) ?? [])[1] ?? "");
+    const desc = stripTags((block.match(/<description>([\s\S]*?)<\/description>/i) ?? [])[1] ?? "");
+    if (title && link) {
+      items.push({ title, url: link, snippet: desc });
+    }
+  }
+  return items;
+}
+
+async function searchDuckDuckGoHtml(query: string, limit: number): Promise<WebSearchResult[]> {
+  const url = `https://html.duckduckgo.com/html/?q=${encodeURIComponent(query)}`;
+  const res = await fetchWithTimeout(
+    url,
+    {
+      headers: {
+        "User-Agent": "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36",
+        Accept: "text/html,application/xhtml+xml",
+      },
+    },
+    6000,
+  );
+  if (!res.ok) return [];
   const html = await res.text();
-  const results: WebSearchResult[] = [];
   const linkRe = /<a[^>]*class="result__a"[^>]*href="([^"]+)"[^>]*>([\s\S]*?)<\/a>/gi;
   const snippetRe = /<a[^>]*class="result__snippet"[^>]*>([\s\S]*?)<\/a>|<div[^>]*class="result__snippet"[^>]*>([\s\S]*?)<\/div>/gi;
 
@@ -63,38 +187,110 @@ export async function webSearch(query: string, limit = 5): Promise<WebSearchResu
       title: stripTags(lm[2]),
     });
   }
-
   const snippets: string[] = [];
   let sm: RegExpExecArray | null;
   while ((sm = snippetRe.exec(html)) !== null && snippets.length < limit) {
     snippets.push(stripTags(sm[1] ?? sm[2] ?? ""));
   }
-
-  for (let i = 0; i < links.length; i++) {
-    results.push({
-      title: links[i].title,
-      url: links[i].url,
-      snippet: snippets[i] ?? "",
-    });
-  }
-  return results;
+  return links.map((l, i) => ({
+    title: l.title,
+    url: l.url,
+    snippet: snippets[i] ?? "",
+  }));
 }
 
 /**
- * Fetches a web page and extracts readable plain text/Markdown (stripping
- * scripts, styles, nav, and boilerplate) so local 16K/32K contexts stay clean.
+ * Multi-provider zero-API-key web search: tries Bing RSS first (reliable
+ * globally and on CN networks without CAPTCHA), then falls back to DuckDuckGo.
+ */
+export async function webSearch(query: string, limit = 5): Promise<WebSearchResult[]> {
+  const q = query.trim();
+  if (!q) return [];
+  try {
+    const bing = await searchBingRss(q, limit);
+    if (bing.length > 0) return bing;
+  } catch {
+    // fallback to DuckDuckGo
+  }
+  try {
+    return await searchDuckDuckGoHtml(q, limit);
+  } catch {
+    return [];
+  }
+}
+
+/**
+ * Industry-standard proactive Search-Then-Inject grounding for local models:
+ * resolves short follow-up replies (e.g. "成都") using recent turn context,
+ * runs live weather or multi-provider web search, and formats verified facts
+ * with today's date so 4B–12B local models never hallucinate live data.
+ */
+export async function buildWebGroundingContext(
+  userText: string,
+  recentContext = "",
+): Promise<WebGroundingOutcome> {
+  const trimmed = userText.trim();
+  const combinedForIntent = `${recentContext} ${trimmed}`;
+  const isWeather = /(天气|气温|温度|下雨|下雪|weather|forecast|temperature)/i.test(combinedForIntent);
+
+  if (isWeather) {
+    const wx = await fetchLiveWeather(trimmed.length <= 16 ? trimmed : combinedForIntent);
+    if (wx) {
+      return {
+        query: trimmed,
+        sources: [wx],
+        provider: "weather",
+        contextBlock:
+          `[Live Web Data · ${new Date().toLocaleString()}]\n` +
+          `1. ${wx.title}\n   ${wx.snippet}\n   Source: ${wx.url}\n\n` +
+          `Use the verified real-time data above directly in your answer. Do NOT fabricate or estimate different numbers.`,
+      };
+    }
+  }
+
+  const effectiveQuery =
+    trimmed.length <= 12 && recentContext
+      ? `${trimmed} ${recentContext.slice(0, 40)}`.trim()
+      : trimmed;
+
+  const hits = await webSearch(effectiveQuery, 5);
+  if (hits.length === 0) {
+    return { query: effectiveQuery, contextBlock: "", sources: [], provider: "none" };
+  }
+
+  const formatted = hits
+    .map((h, i) => `${i + 1}. **${h.title}**\n   ${h.snippet}\n   URL: ${h.url}`)
+    .join("\n\n");
+
+  return {
+    query: effectiveQuery,
+    sources: hits,
+    provider: "bing",
+    contextBlock:
+      `[Live Web Search Results · ${new Date().toLocaleString()} · Query: "${effectiveQuery}"]\n\n` +
+      `${formatted}\n\n` +
+      `Answer strictly grounded in these live web results and cite relevant source links where helpful.`,
+  };
+}
+
+/**
+ * Fetches a web page and extracts readable plain text/Markdown.
  */
 export async function fetchWebPage(rawUrl: string, maxChars = 6000): Promise<string> {
   const url = rawUrl.trim();
   if (!/^https?:\/\//i.test(url)) {
     throw new Error("Only http:// and https:// URLs are supported");
   }
-  const res = await fetch(url, {
-    headers: {
-      "User-Agent": "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36",
-      Accept: "text/html,application/json,text/plain,*/*",
+  const res = await fetchWithTimeout(
+    url,
+    {
+      headers: {
+        "User-Agent": "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36",
+        Accept: "text/html,application/json,text/plain,*/*",
+      },
     },
-  });
+    8000,
+  );
   if (!res.ok) {
     throw new Error(`Fetch HTTP ${res.status}`);
   }
