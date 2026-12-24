@@ -93,6 +93,7 @@ import { recommendRoute } from "./src/router";
 import { isContextOverflowError, maskSecretsForCloud } from "./src/secret-mask";
 import { exportSessionToMarkdown, forkSessionAtMessage } from "./src/session-utils";
 import { loadPersistedState, savePersistedState } from "./src/storage";
+import { createStreamPacer } from "./src/stream-smooth";
 import { clearSystemBars, syncSystemBars } from "./src/system-bar";
 import { parseStoaUrl } from "./src/url-handler";
 import { applyThemePreference, getMonoFontFamily, type ThemePreference } from "./src/theme";
@@ -675,42 +676,54 @@ function App() {
 
     const effectiveSystem = customSystemPrompt().trim() || systemPrompt();
 
-    const invokeStream = (
+    const pacer = createStreamPacer((contentDelta, reasoningDelta) => {
+      updateSession(sessionId, (s) => ({
+        ...s,
+        updatedAt: Date.now(),
+        messages: s.messages.map((m) =>
+          m.id === assistantMsg.id
+            ? {
+                ...m,
+                content: m.content + contentDelta,
+                reasoning: (m.reasoning ?? "") + reasoningDelta,
+              }
+            : m,
+        ),
+      }));
+    }, 16);
+
+    const invokeStream = async (
       hist: ChatMessage[],
       extra?: Array<Record<string, unknown>>,
       allowTools = true,
-    ) =>
-      streamChat({
-        route: effectiveRoute,
-        baseUrl: targetBaseUrl,
-        apiKey,
-        modelId,
-        history: hist,
-        extraMessages: extra,
-        systemPrompt: effectiveSystem,
-        enableThinking: enableThinking(),
-        cachePrompt: cachePrompt(),
-        strictJson: strictJson(),
-        maxTokens: maxTokens(),
-        temperature: temperature(),
-        tools: allowTools && openAiTools.length > 0 ? openAiTools : undefined,
-        signal: activeAbort!.signal,
-        onDelta: (delta) => {
-          updateSession(sessionId, (s) => ({
-            ...s,
-            updatedAt: Date.now(),
-            messages: s.messages.map((m) =>
-              m.id === assistantMsg.id
-                ? {
-                    ...m,
-                    content: m.content + (delta.content ?? ""),
-                    reasoning: (m.reasoning ?? "") + (delta.reasoning ?? ""),
-                  }
-                : m,
-            ),
-          }));
-        },
-      });
+    ) => {
+      try {
+        const result = await streamChat({
+          route: effectiveRoute,
+          baseUrl: targetBaseUrl,
+          apiKey,
+          modelId,
+          history: hist,
+          extraMessages: extra,
+          systemPrompt: effectiveSystem,
+          enableThinking: enableThinking(),
+          cachePrompt: cachePrompt(),
+          strictJson: strictJson(),
+          maxTokens: maxTokens(),
+          temperature: temperature(),
+          tools: allowTools && openAiTools.length > 0 ? openAiTools : undefined,
+          signal: activeAbort!.signal,
+          onDelta: (delta) => {
+            pacer.push(delta.content ?? "", delta.reasoning ?? "");
+          },
+        });
+        pacer.flushAll();
+        return result;
+      } catch (err) {
+        pacer.flushAll();
+        throw err;
+      }
+    };
 
     try {
       let res;
@@ -812,6 +825,7 @@ function App() {
         ),
       }));
     } finally {
+      pacer.flushAll();
       isGenerating.set(false);
       activeAbort = null;
       lastActivityAt = Date.now();
@@ -1014,9 +1028,9 @@ function App() {
     })();
   });
 
-  // Debounced persistence
+  // Debounced persistence (pauses during active 60fps streaming, flushes immediately on completion)
   effect(() => {
-    if (!hydrated()) return;
+    if (!hydrated() || isGenerating()) return;
     const payload = {
       sessions: sessions(),
       activeSessionId: activeSessionId(),

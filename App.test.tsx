@@ -9,6 +9,7 @@ import { mcpToolsToOpenAI } from "./src/mcp";
 import { createCustomModelSpec, MODELS } from "./src/models";
 import { isMutatingTool, WEB_TOOLS } from "./src/harness";
 import { searchSessionsFullText } from "./src/storage";
+import { createStreamPacer, remendStreamingMarkdown } from "./src/stream-smooth";
 import { tokenizeCode } from "./src/syntax";
 import {
   applyLocalRagIfLong,
@@ -340,4 +341,16 @@ test("supports syntax highlighting, custom GGUF specs, full-text search, and mut
   expect(WEB_TOOLS.map((t) => t.function.name)).toEqual(["web_search", "fetch_url"]);
   expect(matchSlashCommands("/sum", DEFAULT_CUSTOM_SKILLS).some((c) => c.command === "/summarize")).toBe(true);
   expect(resolveExactSlashCommand("/summarize hello", DEFAULT_CUSTOM_SKILLS)?.command).toBe("/summarize");
+
+  expect(remendStreamingMarkdown("Hello **wor")).toBe("Hello **wor**");
+  expect(remendStreamingMarkdown("See [Docs](https://exa")).toBe("See [Docs](https://pending)");
+  expect(remendStreamingMarkdown("Run `npm run")).toBe("Run `npm run`");
+
+  let streamed = "";
+  const pacer = createStreamPacer((c) => {
+    streamed += c;
+  }, 16);
+  pacer.push("Hello world");
+  pacer.flushAll();
+  expect(streamed).toBe("Hello world");
 });

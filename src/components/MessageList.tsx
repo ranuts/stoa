@@ -2,6 +2,7 @@ import { Clipboard, Image, List, Text, View, colorScheme, signal, type ListRef }
 import { Input } from "nsh/base";
 import type { UiStrings } from "../i18n";
 import { parseContentBlocks, parseInlineRuns, type InlineRun } from "../markdown";
+import { remendStreamingMarkdown } from "../stream-smooth";
 import { syntaxColor, tokenizeCode } from "../syntax";
 import { getMonoFontFamily } from "../theme";
 import type { ChatMessage, TurnMetrics } from "../types";
@@ -93,9 +94,17 @@ export function MessageList(props: MessageListProps) {
           showJumpBottom.set(distFromBottom > 140);
         }}
       >
-        {(msg) => {
+        {(msg, msgIdx) => {
           const isUser = () => msg().role === "user";
-          const blocks = () => parseContentBlocks(msg().content);
+          const isStreamingThis = () =>
+            !isUser() &&
+            props.isGenerating() &&
+            msgIdx() === props.messages().length - 1;
+          const displayContent = () =>
+            isStreamingThis()
+              ? remendStreamingMarkdown(msg().content)
+              : msg().content;
+          const blocks = () => parseContentBlocks(displayContent());
           const showThink = () => Boolean(props.expandedThinking()[msg().id]);
           const isEditing = () => editingMsgId() === msg().id;
           const isDark = () => colorScheme() === "dark";
@@ -315,6 +324,13 @@ export function MessageList(props: MessageListProps) {
                             return renderInline(b.runs ?? parseInlineRuns(b.content));
                           }}
                         </Each>
+                        <If when={isStreamingThis() && Boolean(msg().content)}>
+                          <View class="flex-row items-center gap-1.5 pt-0.5">
+                            <View
+                              class="w-1.5 h-3.5 rounded-[2px] bg-accent opacity-80"
+                            />
+                          </View>
+                        </If>
                       </View>
                     </View>
                   }
