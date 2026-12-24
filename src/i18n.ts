@@ -49,7 +49,11 @@ export interface UiStrings {
   show: string;
   generatingLabel: string;
   streamingLabel: string;
+  welcomeTitle: string;
   welcomeSub: string;
+  moreModels: string;
+  generalSection: string;
+  settingsLabel: string;
   quickPrompts: QuickPromptItem[];
   quickAskTitle: string;
   quickAskPlaceholder: string;
@@ -117,7 +121,11 @@ const EN: UiStrings = {
   show: "Show",
   generatingLabel: "Thinking",
   streamingLabel: "Streaming",
-  welcomeSub: "Local-first native AI workbench · ranui theme · Maple Mono",
+  welcomeTitle: "What can I help you with?",
+  welcomeSub: "Local-first · Private · Zero cloud dependency",
+  moreModels: "More models (32 GB+)",
+  generalSection: "General",
+  settingsLabel: "Settings",
   quickPrompts: [
     {
       icon: "✎",
@@ -204,7 +212,11 @@ const ZH: UiStrings = {
   show: "展开",
   generatingLabel: "正在思考",
   streamingLabel: "生成中",
-  welcomeSub: "本地优先原生 AI 工作台 · ranui 主题 · Maple Mono",
+  welcomeTitle: "今天想聊点什么？",
+  welcomeSub: "本地优先 · 隐私安全 · 开箱即用",
+  moreModels: "更多进阶模型 (32 GB+)",
+  generalSection: "通用设置",
+  settingsLabel: "设置",
   quickPrompts: [
     {
       icon: "✎",

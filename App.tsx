@@ -875,7 +875,6 @@ function App() {
       <If when={sidebarOpen()}>
         <Sidebar
           t={t}
-          platformName={platformDisplayName(platform)}
           sessions={sessions}
           activeSessionId={activeSessionId}
           searchQuery={searchQuery}
@@ -892,20 +891,15 @@ function App() {
             sessions.set(next);
             if (activeSessionId() === id) activeSessionId.set(next[0].id);
           }}
-          routeTarget={routeTarget}
-          onSetRouteTarget={(t) => routeTarget.set(t)}
-          hardware={hardware}
-          runningModelName={currentModelDisplay}
-          status={status}
-          onOpenModelsDrawer={() => openDrawer("models")}
+          onOpenSettings={() => openDrawer("engine")}
         />
       </If>
 
       {/* Main Column */}
       <View class="flex-1 flex-col min-w-0 bg-background">
-        {/* Zen Minimalist Top Bar */}
-        <View class="px-5 py-3 border-b border-border flex-row flex-wrap items-center justify-between gap-2">
-          <View class="flex-1 min-w-[140px] flex-row items-center gap-2.5">
+        {/* Ultra-Minimal 1-Row Top Bar (Claude / ChatGPT macOS standard) */}
+        <View class="px-5 pt-3.5 pb-2.5 flex-row items-center justify-between gap-2">
+          <View class="flex-1 min-w-0 flex-row items-center gap-2">
             <View
               role="button"
               class="px-2 py-1 rounded-lg bg-muted"
@@ -913,9 +907,26 @@ function App() {
             >
               <Text class="text-[11px] text-foreground">☰</Text>
             </View>
-            <Text class="text-[13.5px] font-semibold text-foreground" style={{ numberOfLines: 1 }}>
-              {activeSession().title}
-            </Text>
+
+            <View
+              role="button"
+              class="px-2.5 py-1 rounded-lg flex-row items-center gap-2"
+              onPress={() => openDrawer("models")}
+            >
+              <View
+                class="w-2 h-2 rounded-full"
+                style={{
+                  backgroundColor:
+                    status().state === "online" || routeTarget() === "cloud"
+                      ? "#28a948"
+                      : "#8a8a94",
+                }}
+              />
+              <Text class="text-[13px] font-semibold text-foreground" style={{ numberOfLines: 1 }}>
+                {currentModelDisplay()} ▾
+              </Text>
+            </View>
+
             <If when={isGenerating()}>
               <View class="px-2 py-0.5 rounded-full bg-muted flex-row items-center gap-1.5">
                 <View class="w-1.5 h-1.5 rounded-full" style={{ backgroundColor: "#0a6cff" }} />
@@ -927,86 +938,24 @@ function App() {
             </If>
           </View>
 
-          <View class="flex-row flex-wrap items-center gap-1.5">
-            <View
-              role="button"
-              class="px-2.5 py-1 rounded-lg bg-secondary border border-border"
-              onPress={() => locale.set(toggleLocale(locale()))}
-            >
-              <Text class="text-[11px] text-muted-foreground">{t().langPill}</Text>
-            </View>
-
-            <View
-              role="button"
-              class="px-2.5 py-1 rounded-lg bg-secondary border border-border"
-              onPress={() => {
-                const next = nextThemePreference(themePref());
-                themePref.set(next);
-                applyThemePreference(next);
-              }}
-            >
-              <Text class="text-[11px] text-muted-foreground">
-                {t().themeLabel(themePref())}
-              </Text>
-            </View>
-
-            <View
-              role="button"
-              class={`px-2.5 py-1 rounded-lg border ${
-                drawerOpen() && drawerTab() === "models"
-                  ? "bg-primary border-primary"
-                  : "bg-secondary border-border"
-              }`}
-              onPress={() => openDrawer("models")}
-            >
-              <Text
-                class={`text-[11px] font-medium ${
-                  drawerOpen() && drawerTab() === "models"
-                    ? "text-primary-foreground"
-                    : "text-foreground"
-                }`}
-              >
-                {t().models}
-              </Text>
-            </View>
-
-            <View
-              role="button"
-              class={`px-2.5 py-1 rounded-lg border ${
+          <View
+            role="button"
+            class={`px-2.5 py-1 rounded-lg border ${
+              drawerOpen() && drawerTab() === "engine"
+                ? "bg-primary border-primary"
+                : "bg-secondary border-border"
+            }`}
+            onPress={() => openDrawer("engine")}
+          >
+            <Text
+              class={`text-[12px] font-medium ${
                 drawerOpen() && drawerTab() === "engine"
-                  ? "bg-primary border-primary"
-                  : "bg-secondary border-border"
+                  ? "text-primary-foreground"
+                  : "text-muted-foreground"
               }`}
-              onPress={() => openDrawer("engine")}
             >
-              <Text
-                class={`text-[11px] font-medium ${
-                  drawerOpen() && drawerTab() === "engine"
-                    ? "text-primary-foreground"
-                    : "text-foreground"
-                }`}
-              >
-                {t().engine} ({activeSettingsCount()})
-              </Text>
-            </View>
-
-            <View
-              role="button"
-              class="px-2.5 py-1 rounded-lg bg-secondary border border-border"
-              onPress={() => void handleExportMarkdown()}
-            >
-              <Text class="text-[11px] text-muted-foreground">{t().exportMd}</Text>
-            </View>
-
-            <If when={desktop}>
-              <View
-                role="button"
-                class="px-2.5 py-1 rounded-lg bg-secondary border border-border"
-                onPress={() => quickAskOpen.set(true)}
-              >
-                <Text class="text-[11px] text-foreground">{shortcutLabel}</Text>
-              </View>
-            </If>
+              ⚙
+            </Text>
           </View>
         </View>
 
@@ -1084,7 +1033,7 @@ function App() {
             />
 
             <View class="flex-row items-center justify-between pt-2.5 mt-1 border-t border-border">
-              <View class="flex-row flex-wrap items-center gap-1.5">
+              <View class="flex-row items-center gap-1.5">
                 <View
                   role="button"
                   class="px-2.5 py-1 rounded-lg bg-muted"
@@ -1114,37 +1063,6 @@ function App() {
 
                 <View
                   role="button"
-                  class="px-2.5 py-1 rounded-lg bg-muted"
-                  onPress={() => {
-                    void pasteClipboardImage().then((clip) => {
-                      if (clip) pendingImages.update((list) => [...list, clip]);
-                      else showNotice("No image in clipboard");
-                    });
-                  }}
-                >
-                  <Text class="text-[11px] text-muted-foreground">{t().pasteBtn}</Text>
-                </View>
-
-                <If when={desktop}>
-                  <View
-                    role="button"
-                    class={`px-2.5 py-1 rounded-lg ${
-                      isRecordingVoice() ? "bg-destructive" : "bg-muted"
-                    }`}
-                    onPress={() => void handleVoiceInput()}
-                  >
-                    <Text
-                      class={`text-[11px] ${
-                        isRecordingVoice() ? "text-destructive-foreground" : "text-muted-foreground"
-                      }`}
-                    >
-                      {isRecordingVoice() ? t().listening : t().micBtn}
-                    </Text>
-                  </View>
-                </If>
-
-                <View
-                  role="button"
                   class={`px-2.5 py-1 rounded-lg border ${
                     enableThinking()
                       ? "bg-primary border-primary"
@@ -1162,43 +1080,75 @@ function App() {
                 </View>
               </View>
 
-              <View
-                role="button"
-                class={`px-4 py-1.5 rounded-xl ${
-                  isGenerating()
-                    ? "bg-destructive"
-                    : canSend()
-                      ? "bg-primary"
-                      : "bg-muted"
-                }`}
-                onPress={() => {
-                  if (isGenerating()) activeAbort?.abort();
-                  else if (canSend()) void sendPrompt();
-                }}
-              >
-                <Text
-                  class={`text-[12px] font-semibold ${
-                    isGenerating() || canSend()
-                      ? "text-primary-foreground"
-                      : "text-muted-foreground"
+              <View class="flex-row items-center gap-1.5">
+                <If when={desktop}>
+                  <View
+                    role="button"
+                    class={`px-2.5 py-1.5 rounded-xl ${
+                      isRecordingVoice() ? "bg-destructive" : "bg-muted"
+                    }`}
+                    onPress={() => void handleVoiceInput()}
+                  >
+                    <Text
+                      class={`text-[11px] ${
+                        isRecordingVoice() ? "text-destructive-foreground" : "text-muted-foreground"
+                      }`}
+                    >
+                      {isRecordingVoice() ? "●" : "◉"}
+                    </Text>
+                  </View>
+                </If>
+
+                <View
+                  role="button"
+                  class={`px-4 py-1.5 rounded-xl ${
+                    isGenerating()
+                      ? "bg-destructive"
+                      : canSend()
+                        ? "bg-primary"
+                        : "bg-muted"
                   }`}
+                  onPress={() => {
+                    if (isGenerating()) activeAbort?.abort();
+                    else if (canSend()) void sendPrompt();
+                  }}
                 >
-                  {isGenerating() ? t().stop : t().send}
-                </Text>
+                  <Text
+                    class={`text-[12px] font-semibold ${
+                      isGenerating() || canSend()
+                        ? "text-primary-foreground"
+                        : "text-muted-foreground"
+                    }`}
+                  >
+                    {isGenerating() ? t().stop : t().send}
+                  </Text>
+                </View>
               </View>
             </View>
           </View>
         </View>
       </View>
 
-      {/* Tabbed Models / Engine Right Drawer */}
+      {/* Tabbed Models / Settings Right Drawer */}
       <If when={drawerOpen()}>
         <EngineDrawer
           t={t}
           desktop={desktop}
           isMac={platform === "macos"}
+          shortcutLabel={shortcutLabel}
           activeTab={drawerTab}
           onSelectTab={(t) => drawerTab.set(t)}
+          themePref={themePref}
+          onCycleTheme={() => {
+            const next = nextThemePreference(themePref());
+            themePref.set(next);
+            applyThemePreference(next);
+          }}
+          onToggleLocale={() => locale.set(toggleLocale(locale()))}
+          onExportMarkdown={() => void handleExportMarkdown()}
+          onOpenQuickAsk={() => quickAskOpen.set(true)}
+          routeTarget={routeTarget}
+          onSetRouteTarget={(target) => routeTarget.set(target)}
           hardware={hardware}
           cachedModels={cachedModels}
           externalGgufs={externalGgufs}

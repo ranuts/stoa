@@ -1,4 +1,4 @@
-import { Clipboard, Scroll, Text, View } from "nsh";
+import { Clipboard, Scroll, signal, Text, View } from "nsh";
 import { Input } from "nsh/base";
 import type { DiscoveredGguf, LocalModelPaths, SpecMode } from "../engine";
 import { evaluateModelFit, wiredLimitCommand, type ContextMode, type HardwareProfile } from "../fit";
@@ -6,7 +6,8 @@ import { DEFAULT_GATEWAY_URL } from "../gateway";
 import type { UiStrings } from "../i18n";
 import type { McpServerConnection } from "../mcp";
 import { MODELS, type ModelSpec } from "../models";
-import type { CloudConfig, EngineBackend } from "../types";
+import type { ThemePreference } from "../theme";
+import type { CloudConfig, EngineBackend, RouteTarget } from "../types";
 
 export type DrawerTab = "models" | "engine";
 
@@ -14,8 +15,16 @@ export interface EngineDrawerProps {
   t: () => UiStrings;
   desktop: boolean;
   isMac: boolean;
+  shortcutLabel: string;
   activeTab: () => DrawerTab;
   onSelectTab: (tab: DrawerTab) => void;
+  themePref: () => ThemePreference;
+  onCycleTheme: () => void;
+  onToggleLocale: () => void;
+  onExportMarkdown: () => void;
+  onOpenQuickAsk: () => void;
+  routeTarget: () => RouteTarget;
+  onSetRouteTarget: (target: RouteTarget) => void;
   hardware: () => HardwareProfile;
   cachedModels: () => Record<string, LocalModelPaths>;
   externalGgufs: () => DiscoveredGguf[];
@@ -98,16 +107,83 @@ const SPEC_LABELS: Record<SpecMode, string> = {
   mtp: "Spec: MTP",
 };
 
+const PRIMARY_MODELS = MODELS.slice(0, 3);
+const EXTRA_MODELS = MODELS.slice(3);
+
 export function EngineDrawer(props: EngineDrawerProps) {
+  const showMoreModels = signal<boolean>(false);
+
+  const renderModelRow = (m: () => ModelSpec) => {
+    const fit = () =>
+      evaluateModelFit(m().rssGb, props.contextMode(), props.hardware().usableBudgetGb);
+    const cached = () => Boolean(props.cachedModels()[m().id]);
+    const active = () => props.routeTarget() === "local" && props.runningModelId() === m().id;
+    const busy = () => props.busyModelId() === m().id;
+
+    return (
+      <View
+        class={`px-3 py-2.5 mb-2 rounded-xl border ${
+          active() ? "bg-card border-primary" : "bg-card border-border"
+        }`}
+      >
+        <View class="flex-row items-center justify-between gap-2">
+          <View class="flex-1 min-w-0">
+            <Text class="text-[12.5px] font-semibold text-foreground" style={{ numberOfLines: 1 }}>
+              {m().name}
+            </Text>
+            <Text class="text-[10.5px] text-muted-foreground mt-0.5" style={{ numberOfLines: 1 }}>
+              {m().quant} · {m().sizeLabel} ·{" "}
+              {active()
+                ? props.t().running
+                : cached()
+                  ? props.t().cachedLocally
+                  : props.t().notCached}
+            </Text>
+          </View>
+          <If when={props.desktop}>
+            <View class="flex-row items-center gap-1.5">
+              <Text
+                class="text-[10px] font-medium"
+                style={{
+                  color:
+                    fit().status === "fits"
+                      ? "#28a948"
+                      : fit().status === "tight"
+                        ? "#d97706"
+                        : "#d70f2f",
+                }}
+              >
+                {fit().status === "fits" ? "●" : fit().status === "tight" ? "◐" : "○"}
+              </Text>
+              <View
+                role="button"
+                class={`px-2.5 py-1 rounded-lg ${active() ? "bg-destructive" : "bg-primary"}`}
+                onPress={() => {
+                  props.onSetRouteTarget("local");
+                  if (active()) props.onStopEngine();
+                  else props.onStartModel(m());
+                }}
+              >
+                <Text class="text-[10.5px] font-medium text-primary-foreground">
+                  {busy() ? props.t().starting : active() ? props.t().stop : props.t().start}
+                </Text>
+              </View>
+            </View>
+          </If>
+        </View>
+      </View>
+    );
+  };
+
   return (
-    <View class="w-[324px] bg-secondary border-l border-border flex-col">
-      {/* Header + Tab Switcher */}
-      <View class="px-4 pt-3.5 pb-2.5 border-b border-border flex-col gap-2.5">
+    <View class="w-[316px] bg-secondary border-l border-border flex-col">
+      {/* Header + Clean 2-Tab Switcher */}
+      <View class="px-4 pt-11 pb-2.5 border-b border-border flex-col gap-2.5">
         <View class="flex-row items-center justify-between">
           <Text class="text-[13px] font-semibold text-foreground">
             {props.activeTab() === "models"
               ? props.t().localModelsTitle
-              : props.t().engineTuningTitle}
+              : props.t().settingsLabel}
           </Text>
           <View role="button" class="px-2 py-0.5 rounded-md bg-muted" onPress={props.onClose}>
             <Text class="text-[11px] text-muted-foreground">{props.t().done}</Text>
@@ -127,7 +203,7 @@ export function EngineDrawer(props: EngineDrawerProps) {
                 props.activeTab() === "models" ? "text-foreground" : "text-muted-foreground"
               }`}
             >
-              {props.t().modelsTab} ({MODELS.length})
+              {props.t().modelsTab}
             </Text>
           </View>
           <View
@@ -153,6 +229,35 @@ export function EngineDrawer(props: EngineDrawerProps) {
           when={props.activeTab() === "models"}
           else={
             <View class="flex-col">
+              {/* General: Language, Theme, Export, Quick Ask */}
+              <Text class="text-[10px] font-semibold uppercase tracking-wider text-muted-foreground mb-2">
+                {props.t().generalSection}
+              </Text>
+              <View class="flex-row flex-wrap gap-1.5 mb-4">
+                <TogglePill
+                  label={props.t().langPill}
+                  active={false}
+                  onPress={props.onToggleLocale}
+                />
+                <TogglePill
+                  label={props.t().themeLabel(props.themePref())}
+                  active={false}
+                  onPress={props.onCycleTheme}
+                />
+                <TogglePill
+                  label={props.t().exportMd}
+                  active={false}
+                  onPress={props.onExportMarkdown}
+                />
+                <If when={props.desktop}>
+                  <TogglePill
+                    label={`Quick Ask ${props.shortcutLabel}`}
+                    active={false}
+                    onPress={props.onOpenQuickAsk}
+                  />
+                </If>
+              </View>
+
               <Text class="text-[10px] font-semibold uppercase tracking-wider text-muted-foreground mb-2">
                 {props.t().inferenceRuntime}
               </Text>
@@ -343,120 +448,81 @@ export function EngineDrawer(props: EngineDrawerProps) {
             </View>
           }
         >
-          {/* Models Tab */}
+          {/* Clean 3-Model Primary Picker + Cloud + Collapsible 32GB+ */}
           <View class="flex-col">
-            <View class="flex-row items-center justify-between mb-2.5">
+            <Each of={PRIMARY_MODELS}>{renderModelRow}</Each>
+
+            {/* Cloud Provider Option */}
+            <View
+              role="button"
+              class={`px-3 py-2.5 mb-3 rounded-xl border flex-row items-center justify-between ${
+                props.routeTarget() === "cloud" ? "bg-card border-primary" : "bg-card border-border"
+              }`}
+              onPress={() => props.onSetRouteTarget("cloud")}
+            >
+              <View class="flex-1 min-w-0">
+                <Text class="text-[12.5px] font-semibold text-foreground">
+                  {props.t().cloud} · {props.cloudConfig().model}
+                </Text>
+                <Text class="text-[10.5px] text-muted-foreground mt-0.5">
+                  OpenAI-compatible fallback
+                </Text>
+              </View>
               <Text class="text-[11px] text-muted-foreground">
-                {props.t().budget}: {props.hardware().usableBudgetGb} GB / {props.hardware().totalRamGb} GB
+                {props.routeTarget() === "cloud" ? "✓" : "Use"}
               </Text>
-              <If when={props.desktop}>
-                <View role="button" onPress={props.onScanExternalGgufs}>
-                  <Text class="text-[11px] font-medium text-foreground">
-                    {props.t().scanGgufs} ({props.externalGgufs().length})
-                  </Text>
-                </View>
-              </If>
             </View>
 
-            <Each of={MODELS}>
-              {(m) => {
-                const fit = () =>
-                  evaluateModelFit(m().rssGb, props.contextMode(), props.hardware().usableBudgetGb);
-                const cached = () => Boolean(props.cachedModels()[m().id]);
-                const active = () => props.runningModelId() === m().id;
-                const busy = () => props.busyModelId() === m().id;
+            {/* Collapsible More Models (32 GB+) */}
+            <View
+              role="button"
+              class="px-2 py-2 flex-row items-center justify-between"
+              onPress={() => showMoreModels.update((v) => !v)}
+            >
+              <Text class="text-[11px] font-medium text-muted-foreground">
+                {props.t().moreModels}
+              </Text>
+              <Text class="text-[10px] text-muted-foreground">
+                {showMoreModels() ? "▲" : "▼"}
+              </Text>
+            </View>
 
-                return (
+            <If when={showMoreModels()}>
+              <View class="mt-1">
+                <Each of={EXTRA_MODELS}>{renderModelRow}</Each>
+                <If when={props.desktop}>
                   <View
-                    class={`p-3 mb-2 rounded-xl border ${
-                      active() ? "bg-card border-primary" : "bg-card border-border"
-                    }`}
+                    role="button"
+                    class="mt-1 px-3 py-2 rounded-lg bg-muted items-center"
+                    onPress={props.onScanExternalGgufs}
                   >
-                    <View class="flex-row items-center justify-between">
-                      <Text class="text-[12.5px] font-semibold text-foreground">{m().name}</Text>
-                      <Text
-                        class="text-[10.5px] font-medium"
-                        style={{
-                          color:
-                            fit().status === "fits"
-                              ? "#28a948"
-                              : fit().status === "tight"
-                                ? "#d97706"
-                                : "#d70f2f",
-                        }}
-                      >
-                        {m().quant} · {m().sizeLabel}
-                      </Text>
-                    </View>
-                    <Text class="text-[11px] text-muted-foreground mt-1" style={{ numberOfLines: 1 }}>
-                      {m().description}
+                    <Text class="text-[11px] text-foreground">
+                      {props.t().scanGgufs} ({props.externalGgufs().length})
                     </Text>
-                    <View class="flex-row items-center justify-between mt-2.5 gap-1.5">
-                      <Text class="text-[10.5px] text-muted-foreground">
-                        {active()
-                          ? props.t().running
-                          : cached()
-                            ? props.t().cachedLocally
-                            : props.t().notCached}
-                      </Text>
-                      <If when={props.desktop}>
-                        <View class="flex-row gap-1.5">
-                          <If when={!cached() && !active()}>
-                            <View
-                              role="button"
-                              class="px-2.5 py-1 rounded-md bg-muted"
-                              onPress={() => props.onDownloadModel(m())}
-                            >
-                              <Text class="text-[10.5px] text-foreground">
-                                {props.t().resumeDl}
-                              </Text>
-                            </View>
-                          </If>
-                          <View
-                            role="button"
-                            class={`px-2.5 py-1 rounded-md ${
-                              active() ? "bg-destructive" : "bg-primary"
-                            }`}
-                            onPress={() =>
-                              active() ? props.onStopEngine() : props.onStartModel(m())
-                            }
-                          >
-                            <Text class="text-[10.5px] font-medium text-primary-foreground">
-                              {busy()
-                                ? props.t().starting
-                                : active()
-                                  ? props.t().stop
-                                  : props.t().start}
-                            </Text>
-                          </View>
-                        </View>
-                      </If>
-                    </View>
                   </View>
-                );
-              }}
-            </Each>
-
-            <If when={Boolean(props.engineLog())}>
-              <View class="mt-1 px-3 py-2 rounded-lg bg-muted">
-                <Text class="text-[10.5px] text-muted-foreground" style={{ numberOfLines: 2 }}>
-                  {props.engineLog()}
-                </Text>
+                </If>
+                <If when={props.isMac && props.hardware().totalRamGb <= 24}>
+                  <View
+                    role="button"
+                    class="mt-2 px-3 py-2 rounded-lg bg-card border border-border items-center"
+                    onPress={() => {
+                      void Clipboard.writeText(wiredLimitCommand(props.hardware())).then(() =>
+                        props.onNotice("Copied macOS wired_limit_mb command"),
+                      );
+                    }}
+                  >
+                    <Text class="text-[10.5px] text-muted-foreground">
+                      {props.t().copyWiredLimit}
+                    </Text>
+                  </View>
+                </If>
               </View>
             </If>
 
-            <If when={props.isMac && props.hardware().totalRamGb <= 24}>
-              <View
-                role="button"
-                class="mt-2.5 px-3 py-2 rounded-xl bg-card border border-border"
-                onPress={() => {
-                  void Clipboard.writeText(wiredLimitCommand(props.hardware())).then(() =>
-                    props.onNotice("Copied macOS wired_limit_mb command"),
-                  );
-                }}
-              >
-                <Text class="text-[11px] font-medium text-foreground">
-                  {props.t().copyWiredLimit}
+            <If when={Boolean(props.engineLog())}>
+              <View class="mt-2 px-3 py-2 rounded-lg bg-muted">
+                <Text class="text-[10.5px] text-muted-foreground" style={{ numberOfLines: 2 }}>
+                  {props.engineLog()}
                 </Text>
               </View>
             </If>

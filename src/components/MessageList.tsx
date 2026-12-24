@@ -221,37 +221,15 @@ export function MessageList(props: MessageListProps) {
           </View>
         }
       >
-        {/* Calm Zen Welcome Screen */}
-        <View class="mt-14 max-w-[580px] w-full self-center items-center">
-          <Image src="asset:/icon.png" class="w-[52px] h-[52px] rounded-2xl mb-4" />
-          <Text class="text-[22px] font-semibold text-foreground mb-1.5">
-            Stoa
+        {/* Calm Zen Welcome Screen (Claude / ChatGPT minimalism) */}
+        <View class="flex-1 justify-center items-center py-24 max-w-[520px] w-full self-center">
+          <Image src="asset:/icon.png" class="w-[56px] h-[56px] rounded-2xl mb-5" />
+          <Text class="text-[22px] font-semibold text-foreground mb-2">
+            {props.t().welcomeTitle}
           </Text>
-          <Text class="text-[13px] text-muted-foreground mb-7">
+          <Text class="text-[13px] text-muted-foreground">
             {props.t().welcomeSub}
           </Text>
-          <View class="flex-col gap-2.5 w-full">
-            <Each of={props.t().quickPrompts}>
-              {(qp) => (
-                <View
-                  role="button"
-                  class="px-4 py-3 rounded-xl bg-secondary border border-border flex-row items-start gap-3"
-                  onPress={() => props.onQuickPrompt(qp().prompt)}
-                >
-                  <Text class="text-[14px] text-muted-foreground pt-0.5">{qp().icon}</Text>
-                  <View class="flex-1 min-w-0">
-                    <Text class="text-[13px] font-medium text-foreground">{qp().label}</Text>
-                    <Text
-                      class="text-[12px] text-muted-foreground mt-0.5"
-                      style={{ numberOfLines: 1 }}
-                    >
-                      {qp().prompt}
-                    </Text>
-                  </View>
-                </View>
-              )}
-            </Each>
-          </View>
         </View>
       </If>
     </Scroll>

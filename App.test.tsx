@@ -217,9 +217,13 @@ test("parses prose and fenced code blocks including streaming unclosed fences", 
   expect(streaming[0].type).toBe("code");
 });
 
-test("renders Zen Editorial Stoa workbench, EN/ZH + Theme toggles, and tabbed Models/Engine drawer", async () => {
+test("renders ultra-minimal Stoa workbench, Settings drawer (EN/ZH + Theme + Engine), and 3-model picker", async () => {
   const app = await open("./App.tsx", { width: 1120, height: 740 });
   expect(app.texts()).toContain("Stoa");
+  expect(app.texts()).toContain("⚙");
+
+  // Open Settings drawer via single top-right ⚙ button
+  await app.press("⚙");
   expect(app.texts()).toContain("中 / EN");
 
   // Ensure deterministic English start if host LANG starts with zh
@@ -227,36 +231,27 @@ test("renders Zen Editorial Stoa workbench, EN/ZH + Theme toggles, and tabbed Mo
     await app.press("中 / EN");
   }
 
+  expect(app.texts()).toContain("What can I help you with?");
   expect(app.texts()).toContain("◐ Auto");
-  expect(app.texts()).toContain("Models");
-  expect(app.texts()).toContain("Engine (2)");
   expect(app.texts()).toContain("↗ Export MD");
   expect(app.texts()).toContain("+ Doc");
   expect(app.texts()).toContain("✦ Thinking: OFF");
 
-  // Toggle to Chinese and back to English (verifying bilingual Quick Prompts too)
+  // Toggle to Chinese and back to English
   await app.press("中 / EN");
-  expect(app.texts()).toContain("模型");
+  expect(app.texts()).toContain("今天想聊点什么？");
   expect(app.texts()).toContain("↗ 导出 MD");
   expect(app.texts()).toContain("✦ 思考: 关");
-  expect(app.texts()).toContain("精准文本改写");
   await app.press("中 / EN");
-  expect(app.texts()).toContain("Models");
+  expect(app.texts()).toContain("What can I help you with?");
 
-  // Cycle ranui Light/Dark/Auto theme
+  // Cycle ranui Light/Dark/Auto theme inside Settings
   await app.press("◐ Auto");
   expect(app.texts()).toContain("☀ Light");
   await app.press("☀ Light");
   expect(app.texts()).toContain("☾ Dark");
 
-  // Open Models drawer tab
-  await app.press("Models");
-  expect(app.texts()).toContain("Local Models");
-  expect(app.texts()).toContain("Qwen3.5-9B");
-
-  // Switch to Engine & Tools tab
-  await app.press("Engine & Tools");
-  expect(app.texts()).toContain("Engine & Tuning");
+  // Verify Engine & Tools controls inside Settings drawer
   expect(app.texts()).toContain("Auto-Route: ON");
   expect(app.texts()).toContain("Local RAG: ON");
   expect(app.texts()).toContain("Save KV");
@@ -287,4 +282,9 @@ test("renders Zen Editorial Stoa workbench, EN/ZH + Theme toggles, and tabbed Mo
 
   await app.press("Idle: 10m");
   expect(app.texts()).toContain("Idle: 30m");
+
+  // Switch to Models tab: shows 3 primary models + collapsible More models (32 GB+)
+  await app.press("Models");
+  expect(app.texts()).toContain("Qwen3.5-9B");
+  expect(app.texts()).toContain("More models (32 GB+)");
 });
