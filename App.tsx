@@ -574,6 +574,8 @@ function App() {
 
     const assistantMsg: ChatMessage = { id: nextId("msg"), role: "assistant", content: "" };
     updateSession(sessionId, (s) => ({ ...s, messages: [...s.messages, assistantMsg] }));
+    isGenerating.set(true);
+    activeAbort = new AbortController();
 
     let promptToSend = userText;
     if (localRag() && attachedDocs().length > 0) {
@@ -592,24 +594,28 @@ function App() {
 
     // Proactive Search-Then-Inject Web Grounding so 4B–12B local models always receive verified live data
     if (webSearchEnabled()) {
-      const prevMsgs = session.messages
-        .slice(-4)
-        .filter((m) => m.content.trim().length > 0)
-        .map((m) => m.content.slice(0, 80))
-        .join(" ");
-      showNotice(locale() === "zh" ? "正在实时联网检索…" : "Searching live web…");
-      const grounded = await buildWebGroundingContext(userText, prevMsgs);
-      if (grounded.contextBlock) {
-        promptToSend = `${grounded.contextBlock}\n\nUser request:\n${promptToSend}`;
-        showNotice(
-          locale() === "zh"
-            ? grounded.provider === "weather"
-              ? "已获取实时气象数据"
-              : `已联网检索 ${grounded.sources.length} 条结果`
-            : grounded.provider === "weather"
-              ? "Live weather grounded"
-              : `Grounded with ${grounded.sources.length} web results`,
-        );
+      try {
+        const prevMsgs = session.messages
+          .slice(-4)
+          .filter((m) => m.content.trim().length > 0)
+          .map((m) => m.content.slice(0, 80))
+          .join(" ");
+        showNotice(locale() === "zh" ? "正在实时联网检索…" : "Searching live web…");
+        const grounded = await buildWebGroundingContext(userText, prevMsgs);
+        if (grounded.contextBlock) {
+          promptToSend = `${grounded.contextBlock}\n\nUser request:\n${promptToSend}`;
+          showNotice(
+            locale() === "zh"
+              ? grounded.provider === "weather"
+                ? "已获取实时气象数据"
+                : `已联网检索 ${grounded.sources.length} 条结果`
+              : grounded.provider === "weather"
+                ? "Live weather grounded"
+                : `Grounded with ${grounded.sources.length} web results`,
+          );
+        }
+      } catch {
+        // Offline or network timeout — proceed with local inference seamlessly
       }
     }
 
@@ -649,8 +655,6 @@ function App() {
       ...(conn ? mcpToolsToOpenAI(conn.tools) : []),
     ];
 
-    isGenerating.set(true);
-    activeAbort = new AbortController();
     const targetBaseUrl = effectiveRoute === "cloud" ? cloudConfig().baseUrl : baseUrl();
     const apiKey = effectiveRoute === "cloud" ? cloudConfig().apiKey : undefined;
     const modelId = effectiveRoute === "cloud" ? cloudConfig().model : undefined;

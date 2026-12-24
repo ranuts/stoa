@@ -143,6 +143,27 @@ export function MessageList(props: MessageListProps) {
                         </View>
                       </If>
 
+                      {/* Interrupted empty reply recovery button */}
+                      <If
+                        when={
+                          !isUser() &&
+                          !props.isGenerating() &&
+                          !msg().content &&
+                          !msg().reasoning
+                        }
+                      >
+                        <View
+                          role="button"
+                          class="self-start px-3 py-1.5 rounded-[10px] bg-secondary border border-border hover:bg-muted/80 active:scale-[0.97] flex-row items-center gap-1.5 transition-all duration-150"
+                          onPress={() => props.onRegenerate(msg().id)}
+                        >
+                          <Icon name="rotate-ccw" size={13} tone="muted" />
+                          <Text class="text-[12px] text-muted-foreground">
+                            {props.t().regenerate}
+                          </Text>
+                        </View>
+                      </If>
+
                       {/* Waiting for TTFT / Prefill indicator */}
                       <If
                         when={
