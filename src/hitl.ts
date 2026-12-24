@@ -182,7 +182,7 @@ export async function undoFileWrite(toolCallId: string): Promise<{ ok: boolean; 
   }
   try {
     if (entry.existed) {
-      await fs.writeFile(entry.fullPath, entry.previousContent ?? "", "utf8");
+      await fs.writeFile(entry.fullPath, entry.previousContent ?? "");
     } else {
       await fs.unlink(entry.fullPath);
     }
