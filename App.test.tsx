@@ -12,7 +12,7 @@ import { parseChromeSearchEvalOutput } from "./src/mcp-stdio";
 import { beautifyLatex, parseContentBlocks } from "./src/markdown";
 import { mcpToolsToOpenAI } from "./src/mcp";
 import { createCustomModelSpec, MODELS } from "./src/models";
-import { isMutatingTool, WEB_TOOLS } from "./src/harness";
+import { checkReadPathSecurity, isMutatingTool, WEB_TOOLS } from "./src/harness";
 import { searchSessionsFullText } from "./src/storage";
 import {
   createStreamPacer,
@@ -477,4 +477,11 @@ test("guards workspace queries from web search, caches streaming blocks, formats
   );
   expect(doubleEncoded.length).toBe(1);
   expect(doubleEncoded[0].title).toBe("Bing");
+
+  // Workspace read sandbox & sensitive path guard (Prompt Injection defense)
+  expect(checkReadPathSecurity("src/app.ts", "/tmp/project").allowed).toBe(true);
+  expect(checkReadPathSecurity(".env", "/tmp/project").isSensitive).toBe(true);
+  expect(checkReadPathSecurity("../../.ssh/id_rsa", "/tmp/project").isSensitive).toBe(true);
+  expect(checkReadPathSecurity("/etc/hosts", "/tmp/project").requiresApproval).toBe(true);
+  expect(checkReadPathSecurity("/tmp/project/src/app.ts", undefined).requiresApproval).toBe(true);
 });

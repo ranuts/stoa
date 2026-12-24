@@ -3,6 +3,7 @@ import { formatApprovalDetail } from "./components/ApprovalModal";
 import type { StreamingOverlay } from "./components/MessageList";
 import type { WebSetupDecision } from "./components/WebSetupModal";
 import {
+  checkReadPathSecurity,
   CURATED_TOOLS,
   executeLocalTool,
   isMutatingTool,
@@ -436,7 +437,37 @@ export async function executeAssistantTurn(ctx: AgentTurnContext): Promise<strin
         } else {
           let approved = true;
           let denialFeedback: string | undefined;
-          if (isMutatingTool(tc.name)) {
+          let blockedSensitive = false;
+          const isReadFsTool = tc.name === "read_text_file" || tc.name === "list_directory";
+          if (isReadFsTool) {
+            let rawTargetPath = "";
+            try {
+              const parsed = JSON.parse(tc.args || "{}") as { path?: string };
+              rawTargetPath = String(parsed.path ?? ctx.workspaceDir ?? "");
+            } catch {
+              rawTargetPath = "";
+            }
+            const readGuard = checkReadPathSecurity(rawTargetPath, ctx.workspaceDir || undefined);
+            if (readGuard.requiresApproval) {
+              if (ctx.permissionMode === "readonly" && readGuard.isSensitive) {
+                approved = false;
+                blockedSensitive = true;
+              } else {
+                const outcome = await ctx.requestToolApproval({
+                  toolName: tc.name,
+                  summary:
+                    tc.name === "read_text_file" ? "Read local file" : "List local directory",
+                  detail: readGuard.resolvedPath || rawTargetPath,
+                  riskLevel: readGuard.isSensitive ? "high" : "normal",
+                  riskReason: readGuard.reason,
+                  scopeKey: readGuard.isSensitive ? null : `read:${readGuard.resolvedPath}`,
+                  scopeLabel: readGuard.isSensitive ? undefined : readGuard.resolvedPath,
+                });
+                approved = outcome.decision !== "deny";
+                denialFeedback = outcome.feedback;
+              }
+            }
+          } else if (isMutatingTool(tc.name)) {
             if (ctx.permissionMode === "readonly") {
               approved = false;
             } else if (ctx.permissionMode === "ask") {
@@ -469,8 +500,9 @@ export async function executeAssistantTurn(ctx: AgentTurnContext): Promise<strin
             }
           }
           if (!approved) {
-            output =
-              ctx.permissionMode === "readonly"
+            output = blockedSensitive
+              ? `Blocked: sensitive path access denied ("${tc.name}").`
+              : ctx.permissionMode === "readonly"
                 ? `Blocked: Stoa is in Read-Only permission mode ("${tc.name}" denied).`
                 : denialFeedback
                   ? `User denied "${tc.name}" with feedback: "${denialFeedback}". Adjust your approach based on this guidance.`

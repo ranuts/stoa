@@ -426,12 +426,141 @@ export const CURATED_TOOLS: OpenAIToolDef[] = [
   },
 ];
 
+function normalizePosixPath(p: string): string {
+  const isAbs = p.startsWith("/");
+  const parts = p.split("/");
+  const stack: string[] = [];
+  for (const part of parts) {
+    if (!part || part === ".") continue;
+    if (part === "..") {
+      if (stack.length > 0 && stack[stack.length - 1] !== "..") stack.pop();
+      else if (!isAbs) stack.push("..");
+    } else {
+      stack.push(part);
+    }
+  }
+  return `${isAbs ? "/" : ""}${stack.join("/")}`;
+}
+
 function resolveToolPath(rawPath: string, workspaceDir?: string): string {
   const p = rawPath.trim();
   if (!p) return "";
-  if (p.startsWith("/") || /^[A-Za-z]:[\\/]/.test(p)) return p;
-  if (workspaceDir) return `${workspaceDir.replace(/\/+$/, "")}/${p}`;
-  return p;
+  if (p.startsWith("~")) {
+    const home = os.homedir();
+    return normalizePosixPath(`${home}${p.slice(1)}`);
+  }
+  if (p.startsWith("/")) return normalizePosixPath(p);
+  if (p.length >= 3 && p[1] === ":" && (p[2] === "\\" || p[2] === "/")) return p;
+  if (workspaceDir) {
+    let base = workspaceDir.trim();
+    while (base.endsWith("/")) base = base.slice(0, -1);
+    return normalizePosixPath(`${base}/${p}`);
+  }
+  return normalizePosixPath(p);
+}
+
+const SENSITIVE_DIR_SEGMENTS = new Set([
+  ".ssh",
+  ".aws",
+  ".gnupg",
+  ".kube",
+  "keychains",
+]);
+
+const SENSITIVE_SUBPATHS = [
+  "/library/application support/google/chrome",
+  "/library/mail",
+  "/library/messages",
+  "/library/cookies",
+  "/library/keychains",
+];
+
+const SENSITIVE_FILENAMES = new Set([
+  ".env",
+  ".env.local",
+  ".env.production",
+  ".env.development",
+  ".netrc",
+  ".npmrc",
+  "id_rsa",
+  "id_ed25519",
+  "id_ecdsa",
+  "credentials.json",
+  "devtoolsactiveport",
+]);
+
+const SENSITIVE_EXTENSIONS = [".pem", ".key", ".p12", ".pfx", ".keystore"];
+
+export interface ReadPathSecurityCheck {
+  allowed: boolean;
+  requiresApproval: boolean;
+  isSensitive: boolean;
+  resolvedPath: string;
+  reason?: string;
+}
+
+/**
+ * Evaluates whether a local read (`read_text_file` / `list_directory`) is safe
+ * to run automatically inside the bound workspace or must prompt the user for
+ * explicit approval (defense against indirect prompt injection under macOS FDA).
+ */
+export function checkReadPathSecurity(
+  rawPath: string,
+  workspaceDir?: string,
+): ReadPathSecurityCheck {
+  const resolved = resolveToolPath(rawPath, workspaceDir);
+  if (!resolved) {
+    return { allowed: false, requiresApproval: false, isSensitive: false, resolvedPath: "" };
+  }
+  const lower = resolved.toLowerCase();
+  const segments = lower.split("/").filter(Boolean);
+  const fileName = segments[segments.length - 1] ?? "";
+
+  const isSensitive =
+    segments.some((seg) => SENSITIVE_DIR_SEGMENTS.has(seg)) ||
+    SENSITIVE_SUBPATHS.some((sub) => lower.includes(sub)) ||
+    SENSITIVE_FILENAMES.has(fileName) ||
+    SENSITIVE_EXTENSIONS.some((ext) => fileName.endsWith(ext));
+
+  if (isSensitive) {
+    return {
+      allowed: false,
+      requiresApproval: true,
+      isSensitive: true,
+      resolvedPath: resolved,
+      reason: "Sensitive credential or system container path — requires explicit approval",
+    };
+  }
+
+  const bound = workspaceDir?.trim();
+  if (!bound) {
+    return {
+      allowed: false,
+      requiresApproval: true,
+      isSensitive: false,
+      resolvedPath: resolved,
+      reason: "No workspace folder bound — approve local filesystem read",
+    };
+  }
+
+  const normWs = normalizePosixPath(bound);
+  const insideWorkspace = resolved === normWs || resolved.startsWith(`${normWs}/`);
+  if (!insideWorkspace) {
+    return {
+      allowed: false,
+      requiresApproval: true,
+      isSensitive: false,
+      resolvedPath: resolved,
+      reason: "Path is outside the bound workspace folder",
+    };
+  }
+
+  return {
+    allowed: true,
+    requiresApproval: false,
+    isSensitive: false,
+    resolvedPath: resolved,
+  };
 }
 
 export async function executeLocalTool(
