@@ -29,7 +29,10 @@ nsh test
 
 # Auto-select a stable signing identity if available (preserves macOS TCC permissions across rebuilds)
 if [[ -z "${STOA_SIGN_ID:-}" ]]; then
-  AUTO_ID="$(security find-identity -v -p codesigning 2>/dev/null | awk -F'"' '/Developer ID Application:|Stoa Local Dev|local-dev|Apple Development:/ {print $2; exit}')"
+  AUTO_ID="$(security find-identity -v -p codesigning 2>/dev/null | awk -F'"' '/Developer ID Application:|Apple Development:/ {print $2; exit}')"
+  if [[ -z "$AUTO_ID" ]]; then
+    AUTO_ID="$(security find-identity -p codesigning 2>/dev/null | awk -F'"' '/Stoa Local Dev|local-dev/ {print $2; exit}')"
+  fi
   SIGN_ID="${AUTO_ID:--}"
 else
   SIGN_ID="$STOA_SIGN_ID"
