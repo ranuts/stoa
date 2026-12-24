@@ -5,6 +5,7 @@ export interface GlobalShortcutContext {
   store: AppStore;
   openDrawer: (tab: SettingsTab) => void;
   chooseWorkspaceDir: () => void;
+  focusComposer: () => void;
   showNotice: (msg: string) => void;
   abortGeneration: () => void;
 }
@@ -23,6 +24,12 @@ export function handleGlobalKeyDown(
   }
   if (mod && key === "n") {
     openOrCreateEmptyThread(store);
+    ctx.focusComposer();
+    return;
+  }
+  if (mod && (key === "l" || key === "/")) {
+    store.mainView.set("chat");
+    ctx.focusComposer();
     return;
   }
   if (mod && key === "\\") {

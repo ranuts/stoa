@@ -99,6 +99,19 @@ export interface AgentTurnContext {
 }
 
 /**
+ * Strips raw XML tool-call syntax (e.g. `<tool_call><function=...>`) that some
+ * local models emit as plain text when tool budgets expire or parsing falls back.
+ */
+export function stripLeakedToolCalls(text: string): string {
+  if (!text) return "";
+  return text
+    .replace(/<tool_call>[\s\S]*?<\/tool_call>/gi, "")
+    .replace(/<tool_call>[\s\S]*$/gi, "")
+    .replace(/<function=[^>]+>[\s\S]*?<\/function>/gi, "")
+    .trim();
+}
+
+/**
  * Runs one complete assistant turn:
  * Local RAG → Proactive Web Grounding → Auto-Route → Secret Masking →
  * EMA-paced streaming → Context-Overflow auto-compaction → 8-step Agent Tool Loop.
@@ -220,7 +233,7 @@ export async function executeAssistantTurn(ctx: AgentTurnContext): Promise<strin
   ];
 
   const openAiTools = [
-    ...(ctx.webSearchEnabled ? WEB_TOOLS : []),
+    ...(ctx.webSearchEnabled && isChromeMcpConnected() ? WEB_TOOLS : []),
     ...(ctx.toolsEnabled ? CURATED_TOOLS : []),
     ...(ctx.mcpConn ? mcpToolsToOpenAI(ctx.mcpConn.tools) : []),
     ...(ctx.chromeMcpConn ? chromeMcpToolsToOpenAI(ctx.chromeMcpConn.tools) : []),
@@ -230,6 +243,10 @@ export async function executeAssistantTurn(ctx: AgentTurnContext): Promise<strin
   const apiKey = effectiveRoute === "cloud" ? ctx.cloudConfig.apiKey : undefined;
   const modelId = effectiveRoute === "cloud" ? ctx.cloudConfig.model : undefined;
 
+  const now = new Date();
+  const pad2 = (n: number) => String(n).padStart(2, "0");
+  const weekdays = ["Sunday", "Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday"];
+  const timeContext = `\n\n[Current Time]\nToday is ${now.getFullYear()}-${pad2(now.getMonth() + 1)}-${pad2(now.getDate())} (${weekdays[now.getDay()]}), local time ${pad2(now.getHours())}:${pad2(now.getMinutes())}. Always use this exact current date for time-sensitive questions and search queries.`;
   const wsContext = ctx.workspaceDir
     ? `\n\n[Bound Local Workspace]\nDirectory: ${ctx.workspaceDir}\nTop-level entries (${ctx.workspaceFiles.length}): ${ctx.workspaceFiles.join(", ")}\nYou can inspect files in this workspace using list_directory and read_text_file.`
     : "";
@@ -238,7 +255,7 @@ export async function executeAssistantTurn(ctx: AgentTurnContext): Promise<strin
     activeMemories.length > 0
       ? `\n\n[User Long-Term Memory]\n${activeMemories.map((m) => `- ${m.content}`).join("\n")}`
       : "";
-  const effectiveSystem = `${ctx.customSystemPrompt.trim() || ctx.systemPrompt}${memoryContext}${wsContext}`;
+  const effectiveSystem = `${ctx.customSystemPrompt.trim() || ctx.systemPrompt}${timeContext}${memoryContext}${wsContext}`;
 
   let streamedContent = "";
   let streamedReasoning = "";
@@ -249,7 +266,7 @@ export async function executeAssistantTurn(ctx: AgentTurnContext): Promise<strin
     streamedReasoning += reasoningDelta;
     ctx.setStreamingOverlay({
       msgId: assistantMsg.id,
-      content: streamedContent,
+      content: stripLeakedToolCalls(streamedContent),
       reasoning: streamedReasoning,
     });
   }, 40);
@@ -492,9 +509,17 @@ export async function executeAssistantTurn(ctx: AgentTurnContext): Promise<strin
       }
 
       const allowMoreTools = step < MAX_AGENT_STEPS - 1;
+      if (!allowMoreTools) {
+        extraMessages.push({
+          role: "user",
+          content:
+            "[System] Tool call limit reached. Do NOT emit <tool_call> XML or call any more tools. Provide your final answer directly based on the tool outputs above.",
+        });
+      }
       currentRes = await invokeStream(messagesForApi, extraMessages, allowMoreTools);
     }
 
+    const cleanFinalContent = stripLeakedToolCalls(streamedContent);
     ctx.updateSession(sessionId, (s) => ({
       ...s,
       updatedAt: Date.now(),
@@ -503,7 +528,7 @@ export async function executeAssistantTurn(ctx: AgentTurnContext): Promise<strin
         const finalTools = executedTools.length > 0 ? executedTools : m.toolCalls;
         const finalPlan = latestPlan ?? m.plan;
         const nextVersion: MessageVersion = {
-          content: streamedContent,
+          content: cleanFinalContent,
           reasoning: streamedReasoning || undefined,
           toolCalls: finalTools,
           sources: m.sources,
@@ -514,7 +539,7 @@ export async function executeAssistantTurn(ctx: AgentTurnContext): Promise<strin
         const allVersions = prevVersions.length > 0 ? [...prevVersions, nextVersion] : undefined;
         return {
           ...m,
-          content: streamedContent,
+          content: cleanFinalContent,
           reasoning: streamedReasoning || undefined,
           toolCalls: finalTools,
           metrics: currentRes.metrics,
@@ -540,14 +565,15 @@ export async function executeAssistantTurn(ctx: AgentTurnContext): Promise<strin
     }));
   } finally {
     pacer.flushAll();
-    if (streamedContent || streamedReasoning) {
+    const safeStreamed = stripLeakedToolCalls(streamedContent);
+    if (safeStreamed || streamedReasoning) {
       ctx.updateSession(sessionId, (s) => ({
         ...s,
         messages: s.messages.map((m) =>
           m.id === assistantMsg.id
             ? {
                 ...m,
-                content: m.content || streamedContent,
+                content: m.content || safeStreamed,
                 reasoning: m.reasoning || streamedReasoning || undefined,
               }
             : m,
@@ -557,5 +583,5 @@ export async function executeAssistantTurn(ctx: AgentTurnContext): Promise<strin
     ctx.setStreamingOverlay(null);
   }
 
-  return streamedContent;
+  return stripLeakedToolCalls(streamedContent);
 }

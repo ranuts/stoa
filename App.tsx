@@ -65,6 +65,8 @@ import { applyThemePreference } from "./src/theme";
 import type { ChatMessage, ImageAttachment, MessageVersion, Session } from "./src/types";
 
 const mainWindowOpen = signal<boolean>(true);
+const composerFocusNonce = signal(0);
+const focusComposer = () => composerFocusNonce.update((n) => n + 1);
 
 function App() {
   const platform = detectPlatform();
@@ -533,6 +535,7 @@ function App() {
       gatewayRunning: store.gatewayRunning(),
       onNewThread: () => {
         openOrCreateEmptyThread(store);
+        focusComposer();
       },
       onExportMarkdown: () => void actions.handleExportSession(),
       onOpenQuickAsk: () => store.quickAskOpen.set(true),
@@ -596,6 +599,7 @@ function App() {
       onOpenQuickAsk: () => store.quickAskOpen.set(true),
       onNewThread: () => {
         openOrCreateEmptyThread(store);
+        focusComposer();
       },
       onAskQuery: (query) => void sendPrompt(query),
       onImportGguf: actions.handleImportLocalGgufPath,
@@ -793,6 +797,7 @@ function App() {
       isGenerating={store.isGenerating}
       canSend={store.canSend}
       showDisclaimer={() => !store.isEmptyThread()}
+      focusNonce={composerFocusNonce}
       onSend={() => void sendPrompt()}
       onStop={() => activeAbort?.abort()}
     />
@@ -806,6 +811,7 @@ function App() {
           store,
           openDrawer,
           chooseWorkspaceDir: () => void actions.handleChooseWorkspaceDir(),
+          focusComposer,
           showNotice,
           abortGeneration: () => activeAbort?.abort(),
         })
@@ -853,6 +859,7 @@ function App() {
           onOpenSearch={() => store.searchOpen.set(true)}
           onNewThread={() => {
             openOrCreateEmptyThread(store);
+            focusComposer();
           }}
           onSelectSession={(id) => {
             store.activeSessionId.set(id);
@@ -969,8 +976,12 @@ function App() {
               <WelcomeStage
                 t={store.t}
                 onSelectStarter={(prompt) => {
-                  if (prompt.endsWith("\n\n")) store.draft.set(prompt);
-                  else void sendPrompt(prompt);
+                  if (prompt.endsWith("\n\n")) {
+                    store.draft.set(prompt);
+                    focusComposer();
+                  } else {
+                    void sendPrompt(prompt);
+                  }
                 }}
               >
                 {renderComposer()}
@@ -1290,6 +1301,7 @@ function App() {
           onSelectSession={(id) => store.activeSessionId.set(id)}
           onNewThread={() => {
             openOrCreateEmptyThread(store);
+            focusComposer();
           }}
           onOpenModels={() => openDrawer("models")}
           onToggleWeb={() => {

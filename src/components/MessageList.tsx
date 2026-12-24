@@ -5,8 +5,8 @@ import { tr, type Locale, type UiStrings } from "../i18n";
 import { parseContentBlocks, type ContentBlock } from "../markdown";
 import { parseStreamingBlocksCached } from "../stream-smooth";
 import { getMonoFontFamily } from "../theme";
-import type { ArtifactItem, ChatMessage, TurnMetrics } from "../types";
-import { Icon } from "./Icon";
+import type { ArtifactItem, ChatMessage, ToolCallRecord, TurnMetrics } from "../types";
+import { Icon, type IconName } from "./Icon";
 import { MarkdownBlocks } from "./MarkdownBlocks";
 
 export interface StreamingOverlay {
@@ -63,11 +63,91 @@ function formatMetrics(m: TurnMetrics, locale: Locale): string {
   return parts.join(" · ");
 }
 
+function describeToolCall(
+  tc: ToolCallRecord,
+  locale: Locale,
+): { icon: IconName; verb: string; summary: string } {
+  const zh = locale === "zh";
+  let parsed: Record<string, unknown> = {};
+  try {
+    const raw = JSON.parse(tc.args || "{}");
+    if (raw && typeof raw === "object") parsed = raw as Record<string, unknown>;
+  } catch {
+    // non-JSON fallback
+  }
+  const str = (k: string) => (typeof parsed[k] === "string" ? String(parsed[k]).trim() : "");
+  const shortPath = (p: string) => {
+    const parts = p.split(/[/\\]/).filter(Boolean);
+    return parts.length > 2 ? `…/${parts.slice(-2).join("/")}` : p;
+  };
+
+  switch (tc.name) {
+    case "web_search":
+      return { icon: "search", verb: zh ? "搜索网页" : "Search web", summary: str("query") };
+    case "fetch_url":
+      return {
+        icon: "book-open",
+        verb: zh ? "读取网页" : "Read page",
+        summary: str("url").replace(/^https?:\/\//i, ""),
+      };
+    case "read_text_file":
+      return { icon: "book-open", verb: zh ? "读取文件" : "Read file", summary: shortPath(str("path")) };
+    case "write_text_file":
+      return { icon: "pen-line", verb: zh ? "写入文件" : "Write file", summary: shortPath(str("path")) };
+    case "edit_file":
+      return { icon: "pen-line", verb: zh ? "编辑文件" : "Edit file", summary: shortPath(str("path")) };
+    case "list_directory":
+      return { icon: "folder", verb: zh ? "浏览目录" : "List folder", summary: shortPath(str("path") || ".") };
+    case "run_shell":
+      return { icon: "terminal", verb: zh ? "运行命令" : "Run shell", summary: str("command") };
+    case "calculate":
+      return { icon: "sparkles", verb: zh ? "计算" : "Calculate", summary: str("expression") };
+    case "get_system_info":
+      return { icon: "cpu", verb: zh ? "获取系统信息" : "System info", summary: "" };
+    case "read_clipboard":
+      return { icon: "copy", verb: zh ? "读取剪贴板" : "Read clipboard", summary: "" };
+    case "read_chrome_tab":
+      return { icon: "book-open", verb: zh ? "读取当前标签页" : "Read Chrome tab", summary: "" };
+    case "open_app_or_url":
+      return { icon: "plug", verb: zh ? "打开应用或链接" : "Open target", summary: str("target") };
+    case "update_plan":
+      return { icon: "sliders", verb: zh ? "更新执行计划" : "Update plan", summary: "" };
+    default: {
+      const cleanName = tc.name.replace(/^(?:chrome|mcp)__/, "").replace(/_/g, " ");
+      const firstVal = Object.values(parsed).find((v) => typeof v === "string" && v.trim());
+      return {
+        icon: tc.name.startsWith("chrome__") || tc.name.startsWith("mcp__") ? "plug" : "terminal",
+        verb: cleanName,
+        summary: typeof firstVal === "string" ? firstVal.trim() : "",
+      };
+    }
+  }
+}
+
+function summarizeToolGroup(tools: ToolCallRecord[], locale: Locale, running: boolean): string {
+  const zh = locale === "zh";
+  const count = tools.length;
+  const allWeb = tools.every((t) => t.name === "web_search" || t.name === "fetch_url");
+  if (running) {
+    if (allWeb) return zh ? `正在联网检索（${count} 步）…` : `Searching the web (${count})…`;
+    return zh ? `正在执行操作（${count} 步）…` : `Running tools (${count})…`;
+  }
+  if (allWeb) {
+    return zh
+      ? `已搜索网页 · ${count} 次检索`
+      : `Searched the web · ${count} ${count === 1 ? "query" : "queries"}`;
+  }
+  return zh
+    ? `已完成 ${count} 项操作`
+    : `Completed ${count} ${count === 1 ? "step" : "steps"}`;
+}
+
 export function MessageList(props: MessageListProps) {
   let listRef: ListRef | null = null;
   const showJumpBottom = signal(false);
   const editingMsgId = signal<string | null>(null);
   const editingDraft = signal("");
+  const expandedToolGroups = signal<Record<string, boolean>>({});
   const expandedTools = signal<Record<string, boolean>>({});
   const undoneTools = signal<Record<string, boolean>>({});
   const copiedMsgId = signal<string | null>(null);
@@ -263,89 +343,134 @@ export function MessageList(props: MessageListProps) {
                         </View>
                       </If>
 
-                      {/* Collapsible Tool Execution Timeline Cards */}
+                      {/* Grouped Collapsible Activity Timeline (expanded while running, quiet collapsed summary once done) */}
                       <If when={!isUser() && Boolean(msg().toolCalls && msg().toolCalls!.length > 0)}>
-                        <View class="mb-3 flex-col gap-1.5">
-                          <Each of={msg().toolCalls ?? []}>
-                            {(tc) => {
-                              const open = () => Boolean(expandedTools()[tc().id]);
-                              return (
-                                <View class="rounded-[12px] bg-secondary border border-border overflow-hidden">
-                                  <View
-                                    role="button"
-                                    class="px-3 py-2 flex-row items-center justify-between gap-2 hover:bg-muted/60 transition-colors"
-                                    onPress={() =>
-                                      expandedTools.update((prev) => ({
-                                        ...prev,
-                                        [tc().id]: !prev[tc().id],
-                                      }))
-                                    }
-                                  >
-                                    <View class="flex-row items-center gap-2 flex-1 min-w-0">
-                                      <Icon name="terminal" size={12} tone="accent" />
-                                      <Text
-                                        class="text-[12px] font-medium text-foreground"
-                                        style={monoFont()}
-                                      >
-                                        {tc().name}
-                                      </Text>
-                                      <Text
-                                        class="text-[11px] text-muted-foreground flex-1"
-                                        style={{ numberOfLines: 1 }}
-                                      >
-                                        {tc().args}
-                                      </Text>
-                                    </View>
-                                    <View class="flex-row items-center gap-2">
-                                      <If
-                                        when={
-                                          (tc().name === "write_text_file" ||
-                                            tc().name === "edit_file") &&
-                                          hasUndoableBackup(tc().id) &&
-                                          !undoneTools()[tc().id]
-                                        }
-                                      >
-                                        <View
-                                          role="button"
-                                          accessibilityLabel="Undo file write"
-                                          class="px-2 py-0.5 rounded-[6px] bg-card border border-border hover:bg-muted focus-visible:ring-2 focus-visible:ring-ring"
-                                          onPress={() => {
-                                            void undoFileWrite(tc().id).then((res) => {
-                                              if (res.ok) {
-                                                undoneTools.update((prev) => ({
-                                                  ...prev,
-                                                  [tc().id]: true,
-                                                }));
-                                              }
-                                              props.onCopied(res.message);
-                                            });
-                                          }}
-                                        >
-                                          <Text class="text-[10.5px] font-medium text-foreground">
-                                            {tr(currentLocale(), "common.undo")}
-                                          </Text>
+                        {(() => {
+                          const groupOpen = () => {
+                            const override = expandedToolGroups()[msg().id];
+                            if (override !== undefined) return override;
+                            return isStreamingThis();
+                          };
+                          return (
+                            <View class="mb-3 flex-col">
+                              <View
+                                role="button"
+                                class="self-start px-2.5 py-1 rounded-[8px] hover:bg-muted/60 active:scale-[0.98] flex-row items-center gap-2 transition-all duration-150"
+                                onPress={() =>
+                                  expandedToolGroups.update((prev) => ({
+                                    ...prev,
+                                    [msg().id]: !groupOpen(),
+                                  }))
+                                }
+                              >
+                                <View
+                                  class="w-1.5 h-1.5 rounded-full"
+                                  style={{
+                                    backgroundColor: isStreamingThis() ? "#28a948" : "#8a8a94",
+                                  }}
+                                />
+                                <Text class="text-[12px] font-medium text-muted-foreground">
+                                  {summarizeToolGroup(
+                                    msg().toolCalls ?? [],
+                                    currentLocale(),
+                                    isStreamingThis(),
+                                  )}
+                                </Text>
+                                <Icon
+                                  name={groupOpen() ? "chevron-down" : "chevron-right"}
+                                  size={12}
+                                  tone="muted"
+                                />
+                              </View>
+
+                              <If when={groupOpen()}>
+                                <View class="mt-1.5 ml-2 pl-3 border-l border-border/80 flex-col gap-1">
+                                  <Each of={msg().toolCalls ?? []}>
+                                    {(tc) => {
+                                      const open = () => Boolean(expandedTools()[tc().id]);
+                                      const desc = () => describeToolCall(tc(), currentLocale());
+                                      return (
+                                        <View class="flex-col">
+                                          <View
+                                            role="button"
+                                            class="px-2 py-1 rounded-[7px] hover:bg-muted/50 flex-row items-center justify-between gap-2 transition-colors"
+                                            onPress={() =>
+                                              expandedTools.update((prev) => ({
+                                                ...prev,
+                                                [tc().id]: !prev[tc().id],
+                                              }))
+                                            }
+                                          >
+                                            <View class="flex-row items-center gap-2 flex-1 min-w-0">
+                                              <Icon name={desc().icon} size={12} tone="muted" />
+                                              <Text class="text-[12px] font-medium text-foreground">
+                                                {desc().verb}
+                                              </Text>
+                                              <If when={Boolean(desc().summary)}>
+                                                <Text
+                                                  class="text-[12px] text-muted-foreground flex-1"
+                                                  style={{ numberOfLines: 1 }}
+                                                >
+                                                  {desc().summary}
+                                                </Text>
+                                              </If>
+                                            </View>
+                                            <View class="flex-row items-center gap-1.5">
+                                              <If
+                                                when={
+                                                  (tc().name === "write_text_file" ||
+                                                    tc().name === "edit_file") &&
+                                                  hasUndoableBackup(tc().id) &&
+                                                  !undoneTools()[tc().id]
+                                                }
+                                              >
+                                                <View
+                                                  role="button"
+                                                  accessibilityLabel="Undo file write"
+                                                  class="px-2 py-0.5 rounded-[6px] bg-card border border-border hover:bg-muted focus-visible:ring-2 focus-visible:ring-ring"
+                                                  onPress={() => {
+                                                    void undoFileWrite(tc().id).then((res) => {
+                                                      if (res.ok) {
+                                                        undoneTools.update((prev) => ({
+                                                          ...prev,
+                                                          [tc().id]: true,
+                                                        }));
+                                                      }
+                                                      props.onCopied(res.message);
+                                                    });
+                                                  }}
+                                                >
+                                                  <Text class="text-[10.5px] font-medium text-foreground">
+                                                    {tr(currentLocale(), "common.undo")}
+                                                  </Text>
+                                                </View>
+                                              </If>
+                                              <Icon
+                                                name={open() ? "chevron-down" : "chevron-right"}
+                                                size={11}
+                                                tone="muted"
+                                              />
+                                            </View>
+                                          </View>
+                                          <If when={open()}>
+                                            <View class="mx-2 mb-1.5 mt-0.5 px-2.5 py-2 rounded-[8px] bg-secondary/70 border border-border/70">
+                                              <Text
+                                                class="text-[11px] leading-[17px] text-muted-foreground"
+                                                style={monoFont()}
+                                              >
+                                                {(tc().result ?? "").slice(0, 1200)}
+                                              </Text>
+                                            </View>
+                                          </If>
                                         </View>
-                                      </If>
-                                      <Text class="text-[11px] text-muted-foreground">
-                                        {open() ? props.t().hide : props.t().show}
-                                      </Text>
-                                    </View>
-                                  </View>
-                                  <If when={open()}>
-                                    <View class="px-3 pb-2.5 pt-2 border-t border-border bg-background/60">
-                                      <Text
-                                        class="text-[11.5px] leading-[18px] text-muted-foreground"
-                                        style={monoFont()}
-                                      >
-                                        {(tc().result ?? "").slice(0, 1200)}
-                                      </Text>
-                                    </View>
-                                  </If>
+                                      );
+                                    }}
+                                  </Each>
                                 </View>
-                              );
-                            }}
-                          </Each>
-                        </View>
+                              </If>
+                            </View>
+                          );
+                        })()}
                       </If>
 
                       {/* Interrupted empty reply recovery button */}

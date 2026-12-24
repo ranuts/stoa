@@ -1,4 +1,4 @@
-import { Image, Text, View } from "nsh";
+import { effect, Image, Text, View, type InputRef } from "nsh";
 import { Input } from "nsh/base";
 import type { CloudProviderId } from "../cloud-presets";
 import type { SlashCommand } from "../commands";
@@ -76,12 +76,23 @@ export interface ComposerProps {
   isGenerating: () => boolean;
   canSend: () => boolean;
   showDisclaimer?: () => boolean;
+  focusNonce?: () => number;
   onSend: () => void;
   onStop: () => void;
 }
 
 export function Composer(props: ComposerProps) {
   const L = (k: I18nKey, p?: Record<string, string | number>) => tr(props.locale(), k, p);
+  let inputRef: InputRef | undefined;
+
+  effect(() => {
+    const n = props.focusNonce?.() ?? 0;
+    if (n > 0) {
+      setTimeout(() => {
+        inputRef?.focus();
+      }, 30);
+    }
+  });
 
   const permissionLabel = () => {
     const mode = props.permissionMode();
@@ -201,6 +212,10 @@ export function Composer(props: ComposerProps) {
         </If>
 
         <Input
+          ref={(el: InputRef) => {
+            inputRef = el;
+          }}
+          autoFocus
           multiline
           submitBehavior="submit"
           class="w-full min-h-[36px] max-h-[150px] py-1 bg-transparent text-[14px] text-foreground"
