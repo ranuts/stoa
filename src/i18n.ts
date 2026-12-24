@@ -12,6 +12,12 @@ export function toggleLocale(cur: Locale): Locale {
   return cur === "zh" ? "en" : "zh";
 }
 
+export interface QuickPromptItem {
+  icon: string;
+  label: string;
+  prompt: string;
+}
+
 export interface UiStrings {
   newThread: string;
   local: string;
@@ -35,12 +41,21 @@ export interface UiStrings {
   send: string;
   stop: string;
   copy: string;
+  copied: string;
   speak: string;
   regenerate: string;
   editBranch: string;
   hide: string;
   show: string;
+  generatingLabel: string;
+  streamingLabel: string;
   welcomeSub: string;
+  quickPrompts: QuickPromptItem[];
+  quickAskTitle: string;
+  quickAskPlaceholder: string;
+  quickAskPaste: string;
+  quickAskPick: string;
+  quickAskSend: string;
   localModelsTitle: string;
   engineTuningTitle: string;
   done: string;
@@ -78,28 +93,56 @@ const EN: UiStrings = {
   searchThreads: "Search threads…",
   threads: "Threads",
   switchLabel: "Switch",
-  themeLabel: (p) => (p === "light" ? "Light" : p === "dark" ? "Dark" : "Auto"),
+  themeLabel: (p) => (p === "light" ? "☀ Light" : p === "dark" ? "☾ Dark" : "◐ Auto"),
   langPill: "中 / EN",
   models: "Models",
   engine: "Engine",
-  exportMd: "Export MD",
+  exportMd: "↗ Export MD",
   composerPlaceholder: "Ask anything locally…",
   docBtn: "+ Doc",
   imgBtn: "+ Img",
   pasteBtn: "Paste",
-  micBtn: "Mic",
-  listening: "Listening…",
-  thinkingOn: "Thinking: ON",
-  thinkingOff: "Thinking: OFF",
+  micBtn: "◉ Mic",
+  listening: "● Listening…",
+  thinkingOn: "✦ Thinking: ON",
+  thinkingOff: "✦ Thinking: OFF",
   send: "Send ↑",
-  stop: "Stop",
+  stop: "■ Stop",
   copy: "Copy",
-  speak: "Speak",
-  regenerate: "Regenerate",
-  editBranch: "Edit & Branch",
+  copied: "Copied",
+  speak: "♪ Speak",
+  regenerate: "↻ Regenerate",
+  editBranch: "⑂ Edit & Branch",
   hide: "Hide",
   show: "Show",
+  generatingLabel: "Thinking",
+  streamingLabel: "Streaming",
   welcomeSub: "Local-first native AI workbench · ranui theme · Maple Mono",
+  quickPrompts: [
+    {
+      icon: "✎",
+      label: "Contract Edit",
+      prompt:
+        "Replace EUR with USD in this sentence while keeping every other word identical: 'Invoice #4082 for 1,250 EUR is not approved for payout.'",
+    },
+    {
+      icon: "⌘",
+      label: "TS Race Debug",
+      prompt:
+        "Fix the out-of-order async race bug in a TypeScript search input handler where an older slow fetch() resolves after a newer fast fetch(). Keep the fix minimal.",
+    },
+    {
+      icon: "⚡",
+      label: "Spec Decode Check",
+      prompt:
+        "Refactor `fetchWithRetry(url, retries = 3)` in TypeScript to add optional `backoffMs = 200` with exponential backoff, preserving existing behavior.",
+    },
+  ],
+  quickAskTitle: "Stoa Quick Ask",
+  quickAskPlaceholder: "Quick local question or paste screenshot…",
+  quickAskPaste: "Paste Image",
+  quickAskPick: "+ Image",
+  quickAskSend: "Ask ↑",
   localModelsTitle: "Local Models",
   engineTuningTitle: "Engine & Tuning",
   done: "Done",
@@ -137,28 +180,56 @@ const ZH: UiStrings = {
   searchThreads: "搜索会话…",
   threads: "会话",
   switchLabel: "切换模型",
-  themeLabel: (p) => (p === "light" ? "浅色" : p === "dark" ? "深色" : "跟随系统"),
+  themeLabel: (p) => (p === "light" ? "☀ 浅色" : p === "dark" ? "☾ 深色" : "◐ 自动"),
   langPill: "中 / EN",
   models: "模型",
   engine: "引擎",
-  exportMd: "导出 MD",
+  exportMd: "↗ 导出 MD",
   composerPlaceholder: "输入问题，完全本地运行…",
   docBtn: "+ 文件",
   imgBtn: "+ 图片",
   pasteBtn: "粘贴图",
-  micBtn: "语音",
-  listening: "聆听中…",
-  thinkingOn: "思考: 开",
-  thinkingOff: "思考: 关",
+  micBtn: "◉ 语音",
+  listening: "● 聆听中…",
+  thinkingOn: "✦ 思考: 开",
+  thinkingOff: "✦ 思考: 关",
   send: "发送 ↑",
-  stop: "停止",
+  stop: "■ 停止",
   copy: "复制",
-  speak: "朗读",
-  regenerate: "重新生成",
-  editBranch: "编辑分叉",
+  copied: "已复制",
+  speak: "♪ 朗读",
+  regenerate: "↻ 重新生成",
+  editBranch: "⑂ 编辑分叉",
   hide: "收起",
   show: "展开",
+  generatingLabel: "正在思考",
+  streamingLabel: "生成中",
   welcomeSub: "本地优先原生 AI 工作台 · ranui 主题 · Maple Mono",
+  quickPrompts: [
+    {
+      icon: "✎",
+      label: "精准文本改写",
+      prompt:
+        "把下面这句话里的 EUR 改成 USD，其余文字与标点一字不改：「报销单 #4082 金额 1,250 EUR 暂未通过付款审批。」",
+    },
+    {
+      icon: "⌘",
+      label: "TS 异步竞态排错",
+      prompt:
+        "修复 TypeScript 搜索框输入处理中的异步乱序竞态 bug（先发出的慢请求后返回，覆盖了后发出的快请求结果），改动尽量精简。",
+    },
+    {
+      icon: "⚡",
+      label: "投机解码代码重构",
+      prompt:
+        "重构 TypeScript 函数 `fetchWithRetry(url, retries = 3)`，增加可选参数 `backoffMs = 200` 实现指数退避重试，同时保持原有行为兼容。",
+    },
+  ],
+  quickAskTitle: "Stoa 快捷提问",
+  quickAskPlaceholder: "快速本地提问，或粘贴截图直接 OCR…",
+  quickAskPaste: "粘贴截图",
+  quickAskPick: "+ 选图",
+  quickAskSend: "提问 ↑",
   localModelsTitle: "本地模型",
   engineTuningTitle: "引擎与调优",
   done: "完成",

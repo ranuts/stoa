@@ -219,26 +219,27 @@ test("renders Zen Editorial Stoa workbench, EN/ZH + Theme toggles, and tabbed Mo
     await app.press("中 / EN");
   }
 
-  expect(app.texts()).toContain("Auto");
+  expect(app.texts()).toContain("◐ Auto");
   expect(app.texts()).toContain("Models");
   expect(app.texts()).toContain("Engine (2)");
-  expect(app.texts()).toContain("Export MD");
+  expect(app.texts()).toContain("↗ Export MD");
   expect(app.texts()).toContain("+ Doc");
-  expect(app.texts()).toContain("Thinking: OFF");
+  expect(app.texts()).toContain("✦ Thinking: OFF");
 
-  // Toggle to Chinese and back to English
+  // Toggle to Chinese and back to English (verifying bilingual Quick Prompts too)
   await app.press("中 / EN");
   expect(app.texts()).toContain("模型");
-  expect(app.texts()).toContain("导出 MD");
-  expect(app.texts()).toContain("思考: 关");
+  expect(app.texts()).toContain("↗ 导出 MD");
+  expect(app.texts()).toContain("✦ 思考: 关");
+  expect(app.texts()).toContain("精准文本改写");
   await app.press("中 / EN");
   expect(app.texts()).toContain("Models");
 
   // Cycle ranui Light/Dark/Auto theme
-  await app.press("Auto");
-  expect(app.texts()).toContain("Light");
-  await app.press("Light");
-  expect(app.texts()).toContain("Dark");
+  await app.press("◐ Auto");
+  expect(app.texts()).toContain("☀ Light");
+  await app.press("☀ Light");
+  expect(app.texts()).toContain("☾ Dark");
 
   // Open Models drawer tab
   await app.press("Models");

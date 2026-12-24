@@ -2,10 +2,12 @@ import { Clipboard, Image, Scroll, signal, Text, View } from "nsh";
 import { Input } from "nsh/base";
 import { Window } from "nsh/desktop";
 import { streamChat } from "./client";
+import type { UiStrings } from "./i18n";
 import { pasteClipboardImage, pickLocalImages } from "./images";
 import type { CloudConfig, ImageAttachment, RouteTarget, TurnMetrics } from "./types";
 
 export interface QuickAskProps {
+  t: () => UiStrings;
   open: () => boolean;
   onClose: () => void;
   route: () => RouteTarget;
@@ -114,7 +116,7 @@ export function QuickAskPanel(props: QuickAskProps) {
       id="quick-ask"
       kind="panel"
       level="floating"
-      title="Stoa Quick Ask"
+      title={props.t().quickAskTitle}
       open={props.open()}
       closeOnEscape={true}
       defaultSize={{ width: 640, height: 420 }}
@@ -129,7 +131,7 @@ export function QuickAskPanel(props: QuickAskProps) {
       <View class="flex-1 bg-background p-4 gap-3">
         <View class="flex-row items-center justify-between">
           <View class="flex-row items-center gap-2">
-            <Text class="text-sm font-semibold text-foreground">Stoa Quick Ask</Text>
+            <Text class="text-sm font-semibold text-foreground">{props.t().quickAskTitle}</Text>
             <Text class="text-xs text-muted-foreground">{props.modelName()}</Text>
           </View>
           <View class="flex-row items-center gap-2">
@@ -138,14 +140,14 @@ export function QuickAskPanel(props: QuickAskProps) {
               onPress={() => void handlePasteImage()}
               class="rounded-md border border-border px-2 py-1"
             >
-              <Text class="text-xs text-foreground">Paste Image</Text>
+              <Text class="text-xs text-foreground">{props.t().quickAskPaste}</Text>
             </View>
             <View
               role="button"
               onPress={() => void handlePickImage()}
               class="rounded-md border border-border px-2 py-1"
             >
-              <Text class="text-xs text-foreground">+ Image</Text>
+              <Text class="text-xs text-foreground">{props.t().quickAskPick}</Text>
             </View>
           </View>
         </View>

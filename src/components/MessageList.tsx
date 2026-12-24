@@ -1,13 +1,14 @@
 import { Clipboard, Image, Scroll, Text, View } from "nsh";
 import type { UiStrings } from "../i18n";
 import { parseContentBlocks } from "../markdown";
-import { QUICK_PROMPTS } from "../presets";
 import { getMonoFontFamily } from "../theme";
 import type { ChatMessage, TurnMetrics } from "../types";
 
 export interface MessageListProps {
   t: () => UiStrings;
   messages: () => ChatMessage[];
+  isGenerating: () => boolean;
+  progressDots: () => string;
   expandedThinking: () => Record<string, boolean>;
   onToggleThinkingCard: (msgId: string) => void;
   onSpeak: (text: string) => void;
@@ -92,6 +93,27 @@ export function MessageList(props: MessageListProps) {
                             </Text>
                           </View>
                         </If>
+                      </View>
+                    </If>
+
+                    {/* Waiting for TTFT / Prefill animated progress indicator */}
+                    <If
+                      when={
+                        !isUser() &&
+                        props.isGenerating() &&
+                        !msg().content &&
+                        !msg().reasoning
+                      }
+                    >
+                      <View class="flex-row items-center gap-2 py-1">
+                        <View
+                          class="w-2 h-2 rounded-full"
+                          style={{ backgroundColor: "#0a6cff" }}
+                        />
+                        <Text class="text-[13px] text-muted-foreground">
+                          ✦ {props.t().generatingLabel}
+                          {props.progressDots()}
+                        </Text>
                       </View>
                     </If>
 
@@ -209,20 +231,23 @@ export function MessageList(props: MessageListProps) {
             {props.t().welcomeSub}
           </Text>
           <View class="flex-col gap-2.5 w-full">
-            <Each of={QUICK_PROMPTS}>
+            <Each of={props.t().quickPrompts}>
               {(qp) => (
                 <View
                   role="button"
-                  class="px-4 py-3 rounded-xl bg-secondary border border-border"
+                  class="px-4 py-3 rounded-xl bg-secondary border border-border flex-row items-start gap-3"
                   onPress={() => props.onQuickPrompt(qp().prompt)}
                 >
-                  <Text class="text-[13px] font-medium text-foreground">{qp().label}</Text>
-                  <Text
-                    class="text-[12px] text-muted-foreground mt-0.5"
-                    style={{ numberOfLines: 1 }}
-                  >
-                    {qp().prompt}
-                  </Text>
+                  <Text class="text-[14px] text-muted-foreground pt-0.5">{qp().icon}</Text>
+                  <View class="flex-1 min-w-0">
+                    <Text class="text-[13px] font-medium text-foreground">{qp().label}</Text>
+                    <Text
+                      class="text-[12px] text-muted-foreground mt-0.5"
+                      style={{ numberOfLines: 1 }}
+                    >
+                      {qp().prompt}
+                    </Text>
+                  </View>
                 </View>
               )}
             </Each>

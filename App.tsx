@@ -144,6 +144,9 @@ function App() {
   const pendingImages = signal<ImageAttachment[]>([]);
   const attachedDocs = signal<AttachedDocument[]>([]);
   const isGenerating = signal<boolean>(false);
+  const progressStep = signal<number>(0);
+  const progressDots = computed(() => ".".repeat((progressStep() % 3) + 1));
+  const canSend = computed(() => draft().trim().length > 0 || pendingImages().length > 0);
   const isRecordingVoice = signal<boolean>(false);
   const quickAskOpen = signal<boolean>(false);
   const expandedThinking = signal<Record<string, boolean>>({});
@@ -616,6 +619,18 @@ function App() {
     cleanup(() => clearTimeout(timer));
   });
 
+  // Lightweight animated progress dots only while generating (0 CPU when idle)
+  effect(() => {
+    if (!isGenerating()) {
+      progressStep.set(0);
+      return;
+    }
+    const id = setInterval(() => {
+      progressStep.update((n) => (n + 1) % 3);
+    }, 360);
+    cleanup(() => clearInterval(id));
+  });
+
   // Idle Auto-Unload timer
   effect(() => {
     const mins = idleUnloadMins();
@@ -731,6 +746,15 @@ function App() {
             <Text class="text-[13.5px] font-semibold text-foreground" style={{ numberOfLines: 1 }}>
               {activeSession().title}
             </Text>
+            <If when={isGenerating()}>
+              <View class="px-2 py-0.5 rounded-full bg-muted flex-row items-center gap-1.5">
+                <View class="w-1.5 h-1.5 rounded-full" style={{ backgroundColor: "#0a6cff" }} />
+                <Text class="text-[10.5px] text-muted-foreground">
+                  {t().streamingLabel}
+                  {progressDots()}
+                </Text>
+              </View>
+            </If>
           </View>
 
           <View class="flex-row flex-wrap items-center gap-1.5">
@@ -825,6 +849,8 @@ function App() {
         <MessageList
           t={t}
           messages={() => activeSession().messages}
+          isGenerating={isGenerating}
+          progressDots={progressDots}
           expandedThinking={expandedThinking}
           onToggleThinkingCard={(id) =>
             expandedThinking.update((prev) => ({ ...prev, [id]: !prev[id] }))
@@ -969,14 +995,24 @@ function App() {
               <View
                 role="button"
                 class={`px-4 py-1.5 rounded-xl ${
-                  isGenerating() ? "bg-destructive" : "bg-primary"
+                  isGenerating()
+                    ? "bg-destructive"
+                    : canSend()
+                      ? "bg-primary"
+                      : "bg-muted"
                 }`}
                 onPress={() => {
                   if (isGenerating()) activeAbort?.abort();
-                  else void sendPrompt();
+                  else if (canSend()) void sendPrompt();
                 }}
               >
-                <Text class="text-[12px] font-semibold text-primary-foreground">
+                <Text
+                  class={`text-[12px] font-semibold ${
+                    isGenerating() || canSend()
+                      ? "text-primary-foreground"
+                      : "text-muted-foreground"
+                  }`}
+                >
                   {isGenerating() ? t().stop : t().send}
                 </Text>
               </View>
@@ -1076,6 +1112,7 @@ function App() {
 
       <If when={desktop}>
         <QuickAskPanel
+          t={t}
           open={quickAskOpen}
           onClose={() => quickAskOpen.set(false)}
           route={routeTarget}
