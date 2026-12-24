@@ -37,6 +37,24 @@ export function makeSession(title = "New Thread"): Session {
   return { id: nextId("session"), title, messages: [], updatedAt: Date.now() };
 }
 
+/**
+ * Reuses an existing empty thread instead of spawning duplicate "New Thread" rows,
+ * matching ChatGPT / Claude Desktop behavior.
+ */
+export function openOrCreateEmptyThread(store: AppStore): Session {
+  const existingEmpty = store.sessions().find((s) => s.messages.length === 0);
+  if (existingEmpty) {
+    store.activeSessionId.set(existingEmpty.id);
+    store.mainView.set("chat");
+    return existingEmpty;
+  }
+  const s = makeSession(store.t().newThread);
+  store.sessions.set([s, ...store.sessions()]);
+  store.activeSessionId.set(s.id);
+  store.mainView.set("chat");
+  return s;
+}
+
 export function parsePort(url: string): number {
   const m = url.match(/:(\d+)/);
   return m ? Number(m[1]) : 8080;
@@ -281,8 +299,20 @@ export function hydrateAppStore(
     return;
   }
   if (persisted.sessions.length > 0) {
-    store.sessions.set(persisted.sessions);
-    store.activeSessionId.set(persisted.activeSessionId || persisted.sessions[0].id);
+    // Prune duplicate empty draft threads (keep at most one empty thread)
+    let keptEmpty = false;
+    const cleaned = persisted.sessions.filter((s) => {
+      if (s.messages.length > 0) return true;
+      if (!keptEmpty) {
+        keptEmpty = true;
+        return true;
+      }
+      return false;
+    });
+    const finalSessions = cleaned.length > 0 ? cleaned : [persisted.sessions[0]];
+    store.sessions.set(finalSessions);
+    const activeValid = finalSessions.some((s) => s.id === persisted.activeSessionId);
+    store.activeSessionId.set(activeValid ? persisted.activeSessionId : finalSessions[0].id);
   }
   const s = persisted.settings;
   if (s.locale) store.locale.set(s.locale);

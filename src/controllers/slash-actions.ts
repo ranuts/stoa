@@ -1,7 +1,7 @@
 import type { SlashCommand } from "../commands";
 import type { SettingsTab } from "../components/EngineDrawer";
 import { compactConversationHistory } from "../rag";
-import { makeSession, type AppStore } from "../store/useAppStore";
+import { openOrCreateEmptyThread, type AppStore } from "../store/useAppStore";
 import type { Session } from "../types";
 
 export interface SlashActionContext {
@@ -32,9 +32,7 @@ export function dispatchSlashCommand(
 
   store.draft.set("");
   if (cmd.id === "new") {
-    const s = makeSession();
-    store.sessions.set([s, ...store.sessions()]);
-    store.activeSessionId.set(s.id);
+    openOrCreateEmptyThread(store);
     return;
   }
   if (cmd.id === "web") {

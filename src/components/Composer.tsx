@@ -75,6 +75,7 @@ export interface ComposerProps {
   onCycleMaxTokens: () => void;
   isGenerating: () => boolean;
   canSend: () => boolean;
+  showDisclaimer?: () => boolean;
   onSend: () => void;
   onStop: () => void;
 }
@@ -306,10 +307,12 @@ export function Composer(props: ComposerProps) {
         </View>
       </View>
 
-      {/* Quiet AI Disclaimer */}
-      <Text class="text-[11px] text-muted-foreground/75 text-center pt-0.5">
-        {props.t().aiDisclaimer}
-      </Text>
+      {/* Quiet AI Disclaimer (shown only in active chat, not wedged above Welcome starters) */}
+      <If when={props.showDisclaimer ? props.showDisclaimer() : true}>
+        <Text class="text-[11px] text-muted-foreground/75 text-center pt-0.5">
+          {props.t().aiDisclaimer}
+        </Text>
+      </If>
     </View>
   );
 }

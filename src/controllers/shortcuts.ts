@@ -1,5 +1,5 @@
 import type { SettingsTab } from "../components/EngineDrawer";
-import { makeSession, type AppStore } from "../store/useAppStore";
+import { openOrCreateEmptyThread, type AppStore } from "../store/useAppStore";
 
 export interface GlobalShortcutContext {
   store: AppStore;
@@ -22,9 +22,7 @@ export function handleGlobalKeyDown(
     return;
   }
   if (mod && key === "n") {
-    const s = makeSession();
-    store.sessions.set([s, ...store.sessions()]);
-    store.activeSessionId.set(s.id);
+    openOrCreateEmptyThread(store);
     return;
   }
   if (mod && key === "\\") {

@@ -57,6 +57,7 @@ import {
   hydrateAppStore,
   makeSession,
   nextId,
+  openOrCreateEmptyThread,
   snapshotAppStore,
 } from "./src/store/useAppStore";
 import { syncSystemBars } from "./src/system-bar";
@@ -531,9 +532,7 @@ function App() {
       ecoMode: store.ecoMode(),
       gatewayRunning: store.gatewayRunning(),
       onNewThread: () => {
-        const s = makeSession();
-        store.sessions.set([s, ...store.sessions()]);
-        store.activeSessionId.set(s.id);
+        openOrCreateEmptyThread(store);
       },
       onExportMarkdown: () => void actions.handleExportSession(),
       onOpenQuickAsk: () => store.quickAskOpen.set(true),
@@ -596,9 +595,7 @@ function App() {
       onToggleQuickAsk: () => store.quickAskOpen.update((v) => !v),
       onOpenQuickAsk: () => store.quickAskOpen.set(true),
       onNewThread: () => {
-        const s = makeSession();
-        store.sessions.set([s, ...store.sessions()]);
-        store.activeSessionId.set(s.id);
+        openOrCreateEmptyThread(store);
       },
       onAskQuery: (query) => void sendPrompt(query),
       onImportGguf: actions.handleImportLocalGgufPath,
@@ -795,6 +792,7 @@ function App() {
       }}
       isGenerating={store.isGenerating}
       canSend={store.canSend}
+      showDisclaimer={() => !store.isEmptyThread()}
       onSend={() => void sendPrompt()}
       onStop={() => activeAbort?.abort()}
     />
@@ -853,10 +851,7 @@ function App() {
           activeSessionId={store.activeSessionId}
           onOpenSearch={() => store.searchOpen.set(true)}
           onNewThread={() => {
-            const s = makeSession();
-            store.sessions.set([s, ...store.sessions()]);
-            store.activeSessionId.set(s.id);
-            store.mainView.set("chat");
+            openOrCreateEmptyThread(store);
           }}
           onSelectSession={(id) => {
             store.activeSessionId.set(id);
@@ -1271,9 +1266,7 @@ function App() {
           activeSessionId={store.activeSessionId}
           onSelectSession={(id) => store.activeSessionId.set(id)}
           onNewThread={() => {
-            const s = makeSession();
-            store.sessions.set([s, ...store.sessions()]);
-            store.activeSessionId.set(s.id);
+            openOrCreateEmptyThread(store);
           }}
           onOpenModels={() => openDrawer("models")}
           onToggleWeb={() => {
