@@ -52,13 +52,12 @@ export type IconTone =
   | "accent";
 
 /**
- * Monochrome Lucide icon component that recolors SVG templates dynamically
- * with the active ranui Light/Dark theme token.
+ * Monochrome Lucide icon component that reactively tracks `props.name`,
+ * `props.size`, and `props.tone` against the active ranui Light/Dark tokens.
  */
 export function Icon(props: { name: IconName; size?: number; tone?: IconTone }) {
-  const size = props.size ?? 15;
-  const tone = props.tone ?? "muted";
   const color = () => {
+    const tone = props.tone ?? "muted";
     if (tone === "foreground") return String(token("foreground"));
     if (tone === "primary-foreground") return String(token("primary-foreground"));
     if (tone === "destructive-foreground") return String(token("destructive-foreground"));
@@ -70,8 +69,8 @@ export function Icon(props: { name: IconName; size?: number; tone?: IconTone }) 
     <Image
       src={ICON_MAP[props.name]}
       style={{
-        width: size,
-        height: size,
+        width: props.size ?? 15,
+        height: props.size ?? 15,
         tintColor: color(),
       }}
     />

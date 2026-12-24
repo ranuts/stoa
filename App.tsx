@@ -1340,7 +1340,7 @@ function App() {
   }
 
   const renderComposer = () => (
-    <View class="max-w-[680px] w-full self-center flex-col gap-2">
+    <View class="max-w-[680px] w-full self-center flex-col gap-2 relative">
       {/* Queued Follow-Up Bar */}
       <If when={queuedPrompts().length > 0}>
         <View class="rounded-[12px] bg-secondary border border-border px-3 py-2 flex-row items-center justify-between gap-2">
@@ -1366,9 +1366,9 @@ function App() {
         </View>
       </If>
 
-      {/* Inline `@file` Reference Picker */}
+      {/* Inline `@file` Reference Picker (floating overlay — zero layout shift) */}
       <If when={atMentionMatches().length > 0}>
-        <View class="rounded-[12px] bg-card border border-border shadow-md p-1 flex-col">
+        <View class="absolute bottom-full left-0 right-0 mb-2 rounded-[14px] bg-card border border-border shadow-xl p-1 flex-col">
           <Each of={atMentionMatches()}>
             {(item) => (
               <View
@@ -1389,9 +1389,9 @@ function App() {
         </View>
       </If>
 
-      {/* Inline `/` Slash Command Menu */}
+      {/* Inline `/` Slash Command Menu (floating overlay — zero layout shift) */}
       <If when={slashMatches().length > 0}>
-        <View class="rounded-[12px] bg-card border border-border shadow-md p-1 flex-col">
+        <View class="absolute bottom-full left-0 right-0 mb-2 rounded-[14px] bg-card border border-border shadow-xl p-1 flex-col">
           <Each of={slashMatches()}>
             {(cmd) => (
               <View
@@ -1420,9 +1420,9 @@ function App() {
         </View>
       </If>
 
-      {/* Sculptural `+` Attachments & Tools Popover */}
+      {/* Sculptural `+` Attachments & Tools Popover (floating overlay — zero layout shift) */}
       <If when={plusMenuOpen()}>
-        <View class="w-[260px] rounded-[16px] bg-card border border-border shadow-xl p-1.5 flex-col gap-0.5 self-start">
+        <View class="absolute bottom-full left-0 mb-2 w-[264px] rounded-[16px] bg-card border border-border shadow-xl p-1.5 flex-col gap-0.5">
           <View
             role="button"
             class="px-3 py-2 rounded-[10px] hover:bg-muted/80 flex-row items-center gap-2.5 transition-colors"
@@ -1486,7 +1486,11 @@ function App() {
                 {locale() === "zh" ? "实时联网搜索" : "Live Web Search"}
               </Text>
             </View>
-            <Text class="text-[11.5px] font-medium text-muted-foreground">
+            <Text
+              class={`text-[11.5px] font-medium ${
+                webSearchEnabled() ? "text-accent" : "text-muted-foreground"
+              }`}
+            >
               {webSearchEnabled() ? "ON" : "OFF"}
             </Text>
           </View>
@@ -1501,7 +1505,11 @@ function App() {
               <Icon name="sparkles" size={14} tone={enableThinking() ? "accent" : "muted"} />
               <Text class="text-[13px] text-foreground">{t().thinkingOn}</Text>
             </View>
-            <Text class="text-[11.5px] font-medium text-muted-foreground">
+            <Text
+              class={`text-[11.5px] font-medium ${
+                enableThinking() ? "text-accent" : "text-muted-foreground"
+              }`}
+            >
               {enableThinking() ? "ON" : "OFF"}
             </Text>
           </View>
@@ -1572,29 +1580,37 @@ function App() {
       />
 
       <View class="flex-row items-center justify-between pt-3">
-        {/* Sculptural 2+2 Composer Bottom Axis: `+` menu + clean Model/Mode capsule */}
+        {/* Sculptural 2+2 Composer Bottom Axis: `+` menu + single authoritative Model/Mode capsule */}
         <View class="flex-row items-center gap-2">
           <View
             role="button"
             class={`w-8 h-8 rounded-full border items-center justify-center transition-all duration-150 active:scale-[0.92] ${
               plusMenuOpen()
-                ? "bg-primary border-primary"
+                ? "bg-muted border-foreground/20"
                 : "bg-muted/70 border-transparent hover:bg-muted"
             }`}
             onPress={() => plusMenuOpen.update((v) => !v)}
           >
-            <Icon
-              name="plus"
-              size={15}
-              tone={plusMenuOpen() ? "primary-foreground" : "foreground"}
-            />
+            <Icon name="plus" size={15} tone="foreground" />
           </View>
 
           <View
             role="button"
-            class="h-8 px-3 rounded-full bg-secondary hover:bg-muted/80 hover:border-foreground/20 active:scale-[0.97] border border-border flex-row items-center gap-2 transition-all duration-150"
-            onPress={() => openDrawer("models")}
+            class="h-8 px-3 rounded-full bg-secondary hover:bg-muted/80 hover:border-foreground/20 active:scale-[0.97] border border-border flex-row items-center gap-1.5 transition-all duration-150"
+            onPress={() => {
+              plusMenuOpen.set(false);
+              openDrawer("models");
+            }}
           >
+            <View
+              class="w-1.5 h-1.5 rounded-full"
+              style={{
+                backgroundColor:
+                  status().state === "online" || routeTarget() === "cloud"
+                    ? "#28a948"
+                    : "#8a8a94",
+              }}
+            />
             <Text class="text-[12.5px] font-medium text-foreground">
               {currentModelDisplay()}
             </Text>
@@ -1770,25 +1786,11 @@ function App() {
               <Icon name="panel-left" size={14} tone="foreground" />
             </View>
 
-            <View
-              role="button"
-              class="px-2.5 py-1 rounded-[10px] hover:bg-muted/60 active:scale-[0.97] flex-row items-center gap-1.5 transition-all duration-150"
-              onPress={() => openDrawer("models")}
-            >
-              <View
-                class="w-2 h-2 rounded-full"
-                style={{
-                  backgroundColor:
-                    status().state === "online" || routeTarget() === "cloud"
-                      ? "#28a948"
-                      : "#8a8a94",
-                }}
-              />
-              <Text class="text-[13px] font-medium text-foreground" style={{ numberOfLines: 1 }}>
-                {currentModelDisplay()}
+            <If when={!isEmptyThread()}>
+              <Text class="text-[13px] font-medium text-foreground px-1" style={{ numberOfLines: 1 }}>
+                {activeSession().title}
               </Text>
-              <Icon name="chevron-down" size={13} tone="muted" />
-            </View>
+            </If>
 
             <If when={isGenerating()}>
               <View class="px-2 py-0.5 rounded-[8px] bg-muted flex-row items-center gap-1.5">
