@@ -1,7 +1,14 @@
-import { computed, mount, Scroll, signal, Text, View } from "nsh";
+import { cleanup, computed, mount, Scroll, signal, Text, View } from "nsh";
 import { Input } from "nsh/base";
 import { Window } from "nsh/desktop";
 import { checkServerHealth, streamChat } from "./src/client";
+import {
+  scanCachedModels,
+  startManagedEngine,
+  stopManagedEngine,
+  type LocalModelPaths,
+} from "./src/engine";
+import { MODELS, type ModelSpec } from "./src/models";
 import { DEFAULT_BASE_URL, PRESETS, QUICK_PROMPTS } from "./src/presets";
 import type { ChatMessage, ServerStatus, Session, TurnMetrics } from "./src/types";
 
@@ -25,6 +32,12 @@ function formatMetrics(m: TurnMetrics): string {
   return parts.join(" · ");
 }
 
+function parsePort(url: string): number {
+  const match = url.match(/:(\d+)/);
+  const parsed = match ? Number(match[1]) : 8080;
+  return Number.isFinite(parsed) && parsed > 0 ? parsed : 8080;
+}
+
 function App() {
   const firstSession = makeSession("Local Workbench");
   const sessions = signal<Session[]>([firstSession]);
@@ -34,9 +47,15 @@ function App() {
   const activePresetId = signal<string>(PRESETS[0].id);
   const enableThinking = signal<boolean>(PRESETS[0].enableThinking);
   const cachePrompt = signal<boolean>(PRESETS[0].cachePrompt);
+  const longContext32k = signal<boolean>(false);
   const maxTokens = signal<number>(PRESETS[0].maxTokens);
   const temperature = signal<number>(PRESETS[0].temperature);
   const systemPrompt = signal<string>(PRESETS[0].systemPrompt);
+
+  const cachedModels = signal<Record<string, LocalModelPaths>>({});
+  const runningModelId = signal<string | null>(null);
+  const engineBusy = signal<boolean>(false);
+  const engineLog = signal<string>("Select a model to launch locally.");
 
   const draft = signal<string>("");
   const streaming = signal<boolean>(false);
@@ -44,11 +63,16 @@ function App() {
   const lastMetrics = signal<TurnMetrics | null>(null);
   const serverStatus = signal<ServerStatus>({
     state: "checking",
-    modelName: "Connecting…",
+    modelName: "Checking…",
     detail: DEFAULT_BASE_URL,
   });
 
   let abortController: AbortController | null = null;
+
+  cleanup(() => {
+    abortController?.abort();
+    stopManagedEngine();
+  });
 
   const activeSession = computed(
     () => sessions().find((s) => s.id === activeSessionId()) ?? sessions()[0],
@@ -65,7 +89,13 @@ function App() {
     serverStatus.set(status);
   }
 
+  async function refreshModels() {
+    const found = await scanCachedModels(MODELS);
+    cachedModels.set(found);
+  }
+
   void refreshHealth();
+  void refreshModels();
 
   function applyPreset(presetId: string) {
     const preset = PRESETS.find((p) => p.id === presetId);
@@ -76,6 +106,49 @@ function App() {
     maxTokens.set(preset.maxTokens);
     temperature.set(preset.temperature);
     systemPrompt.set(preset.systemPrompt);
+  }
+
+  async function launchModel(model: ModelSpec) {
+    if (engineBusy()) return;
+    if (streaming()) stopStream();
+
+    engineBusy.set(true);
+    applyPreset(model.defaultPresetId);
+    engineLog.set(`Starting ${model.name}…`);
+
+    try {
+      await startManagedEngine({
+        model,
+        port: parsePort(baseUrl()),
+        longContext32k: longContext32k(),
+        ngramSpec: true,
+        onLog: (line) => engineLog.set(line),
+        onExit: (code) => {
+          if (runningModelId() === model.id) {
+            runningModelId.set(null);
+            engineLog.set(`Engine stopped (code ${code ?? "signal"}).`);
+            void refreshHealth();
+          }
+        },
+      });
+      runningModelId.set(model.id);
+      await refreshModels();
+      await refreshHealth();
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : String(err);
+      engineLog.set(`Launch failed: ${msg.slice(0, 80)}`);
+      runningModelId.set(null);
+    } finally {
+      engineBusy.set(false);
+    }
+  }
+
+  function stopLocalServer() {
+    if (streaming()) stopStream();
+    stopManagedEngine();
+    runningModelId.set(null);
+    engineLog.set("Local engine stopped.");
+    void refreshHealth();
   }
 
   function toggleThinking() {
@@ -196,78 +269,141 @@ function App() {
     <View class="flex-1 flex-row bg-background">
       {/* Left Sidebar */}
       <View
-        class="w-[248px] border-r border-border bg-muted/30 p-3 gap-3"
+        class="w-[264px] border-r border-border bg-muted/30 p-3 gap-3"
         style={{ justifyContent: "space-between" }}
       >
-        <View class="gap-3 flex-1">
-          {/* Header & Server Status */}
-          <View class="gap-1.5">
-            <View class="flex-row items-center justify-between">
-              <Text class="text-lg font-semibold text-foreground">Stoa</Text>
-              <View
-                role="button"
-                onPress={createSession}
-                class="rounded-md bg-primary px-2.5 py-1 active:bg-primary/90"
-              >
-                <Text class="text-xs font-medium text-primary-foreground">+ New</Text>
-              </View>
-            </View>
-            <View class="flex-row items-center justify-between rounded-md border border-border bg-background px-2.5 py-1.5">
-              <View class="flex-row items-center gap-1.5 flex-1">
+        <Scroll class="flex-1">
+          <View class="gap-3">
+            {/* Header & Server Status */}
+            <View class="gap-1.5">
+              <View class="flex-row items-center justify-between">
+                <Text class="text-lg font-semibold text-foreground">Stoa</Text>
                 <View
-                  class="w-2 h-2 rounded-full"
-                  style={{
-                    backgroundColor:
-                      serverStatus().state === "online"
-                        ? "#2f855a"
-                        : serverStatus().state === "checking"
-                          ? "#d97706"
-                          : "#c94a4a",
-                  }}
-                />
-                <Text class="text-xs text-foreground flex-1" style={{ numberOfLines: 1 }}>
-                  {serverStatus().modelName}
-                </Text>
+                  role="button"
+                  onPress={createSession}
+                  class="rounded-md bg-primary px-2.5 py-1 active:bg-primary/90"
+                >
+                  <Text class="text-xs font-medium text-primary-foreground">+ New</Text>
+                </View>
               </View>
-              <View role="button" onPress={() => void refreshHealth()} class="px-1.5 py-0.5">
-                <Text class="text-xs text-muted-foreground">Ping</Text>
-              </View>
-            </View>
-          </View>
-
-          {/* Presets */}
-          <View class="gap-1.5">
-            <Text class="text-xs font-semibold text-muted-foreground">PRESETS</Text>
-            <View class="gap-1">
-              <Each of={PRESETS}>
-                {(preset) => (
+              <View class="flex-row items-center justify-between rounded-md border border-border bg-background px-2.5 py-1.5">
+                <View class="flex-row items-center gap-1.5 flex-1">
                   <View
-                    role="button"
-                    onPress={() => applyPreset(preset().id)}
-                    class="rounded-md border px-2.5 py-1.5 gap-0.5"
+                    class="w-2 h-2 rounded-full"
                     style={{
-                      borderColor:
-                        activePresetId() === preset().id ? "#4f7da0" : "rgba(128,128,128,0.25)",
                       backgroundColor:
-                        activePresetId() === preset().id
-                          ? "rgba(79,125,160,0.12)"
-                          : "transparent",
+                        serverStatus().state === "online"
+                          ? "#2f855a"
+                          : serverStatus().state === "checking" || engineBusy()
+                            ? "#d97706"
+                            : "#c94a4a",
                     }}
-                  >
-                    <Text class="text-xs font-semibold text-foreground">{preset().label}</Text>
-                    <Text class="text-[11px] text-muted-foreground" style={{ numberOfLines: 1 }}>
-                      {preset().subtitle}
+                  />
+                  <Text class="text-xs text-foreground flex-1" style={{ numberOfLines: 1 }}>
+                    {engineBusy() ? "Starting…" : serverStatus().modelName}
+                  </Text>
+                </View>
+                <If
+                  when={Boolean(runningModelId())}
+                  else={
+                    <View role="button" onPress={() => void refreshHealth()} class="px-1.5 py-0.5">
+                      <Text class="text-xs text-muted-foreground">Ping</Text>
+                    </View>
+                  }
+                >
+                  <View role="button" onPress={stopLocalServer} class="px-1.5 py-0.5">
+                    <Text class="text-xs" style={{ color: "#c94a4a" }}>
+                      Stop
                     </Text>
                   </View>
-                )}
-              </Each>
+                </If>
+              </View>
             </View>
-          </View>
 
-          {/* Threads */}
-          <View class="gap-1.5 flex-1">
-            <Text class="text-xs font-semibold text-muted-foreground">THREADS</Text>
-            <Scroll class="flex-1">
+            {/* Managed Local Models */}
+            <View class="gap-1.5">
+              <Text class="text-xs font-semibold text-muted-foreground">LOCAL MODELS</Text>
+              <View class="gap-1">
+                <Each of={MODELS}>
+                  {(model) => {
+                    const isRunning = () => runningModelId() === model().id;
+                    const isCached = () => Boolean(cachedModels()[model().id]);
+                    return (
+                      <View
+                        role="button"
+                        onPress={() => void launchModel(model())}
+                        class="rounded-md border px-2.5 py-1.5 gap-0.5"
+                        style={{
+                          borderColor: isRunning() ? "#2f855a" : "rgba(128,128,128,0.25)",
+                          backgroundColor: isRunning() ? "rgba(47,133,90,0.12)" : "transparent",
+                        }}
+                      >
+                        <View class="flex-row items-center justify-between">
+                          <Text class="text-xs font-semibold text-foreground">
+                            {model().name}
+                          </Text>
+                          <Text
+                            class="text-[10px] font-medium"
+                            style={{
+                              color: isRunning()
+                                ? "#2f855a"
+                                : isCached()
+                                  ? "#4f7da0"
+                                  : "#888888",
+                            }}
+                          >
+                            {isRunning()
+                              ? "Running"
+                              : isCached()
+                                ? `Cached · ${model().sizeLabel}`
+                                : `Download · ${model().sizeLabel}`}
+                          </Text>
+                        </View>
+                        <Text class="text-[11px] text-muted-foreground" style={{ numberOfLines: 1 }}>
+                          {model().description}
+                        </Text>
+                      </View>
+                    );
+                  }}
+                </Each>
+              </View>
+              <Text class="text-[10px] text-muted-foreground" style={{ numberOfLines: 2 }}>
+                {engineLog()}
+              </Text>
+            </View>
+
+            {/* Presets */}
+            <View class="gap-1.5">
+              <Text class="text-xs font-semibold text-muted-foreground">PRESETS</Text>
+              <View class="gap-1">
+                <Each of={PRESETS}>
+                  {(preset) => (
+                    <View
+                      role="button"
+                      onPress={() => applyPreset(preset().id)}
+                      class="rounded-md border px-2.5 py-1.5 gap-0.5"
+                      style={{
+                        borderColor:
+                          activePresetId() === preset().id ? "#4f7da0" : "rgba(128,128,128,0.25)",
+                        backgroundColor:
+                          activePresetId() === preset().id
+                            ? "rgba(79,125,160,0.12)"
+                            : "transparent",
+                      }}
+                    >
+                      <Text class="text-xs font-semibold text-foreground">{preset().label}</Text>
+                      <Text class="text-[11px] text-muted-foreground" style={{ numberOfLines: 1 }}>
+                        {preset().subtitle}
+                      </Text>
+                    </View>
+                  )}
+                </Each>
+              </View>
+            </View>
+
+            {/* Threads */}
+            <View class="gap-1.5">
+              <Text class="text-xs font-semibold text-muted-foreground">THREADS</Text>
               <View class="gap-1">
                 <Each of={sessions()}>
                   {(session) => (
@@ -289,9 +425,9 @@ function App() {
                   )}
                 </Each>
               </View>
-            </Scroll>
+            </View>
           </View>
-        </View>
+        </Scroll>
 
         {/* Bottom Runtime Controls */}
         <View class="gap-2 border-t border-border pt-2.5">
@@ -305,7 +441,7 @@ function App() {
                 backgroundColor: enableThinking() ? "rgba(79,125,160,0.16)" : "transparent",
               }}
             >
-              <Text class="text-xs font-medium text-foreground">
+              <Text class="text-[11px] font-medium text-foreground">
                 {enableThinking() ? "Thinking: ON" : "Thinking: OFF"}
               </Text>
             </View>
@@ -318,19 +454,31 @@ function App() {
                 backgroundColor: cachePrompt() ? "rgba(47,133,90,0.14)" : "transparent",
               }}
             >
-              <Text class="text-xs font-medium text-foreground">
+              <Text class="text-[11px] font-medium text-foreground">
                 {cachePrompt() ? "KV Cache: ON" : "KV Cache: OFF"}
               </Text>
             </View>
           </View>
-          <View class="gap-1">
-            <Text class="text-[11px] text-muted-foreground">llama-server URL</Text>
+          <View class="flex-row gap-1.5 items-center">
+            <View
+              role="button"
+              onPress={() => longContext32k.update((v) => !v)}
+              class="rounded-md border px-2 py-1"
+              style={{
+                borderColor: longContext32k() ? "#4f7da0" : "rgba(128,128,128,0.3)",
+                backgroundColor: longContext32k() ? "rgba(79,125,160,0.16)" : "transparent",
+              }}
+            >
+              <Text class="text-[11px] font-medium text-foreground">
+                {longContext32k() ? "32K Q8" : "16K"}
+              </Text>
+            </View>
             <Input
               value={baseUrl()}
               onChange={(e) => baseUrl.set(e.value)}
               onSubmit={() => void refreshHealth()}
               placeholder="http://127.0.0.1:8080"
-              class="rounded-md border border-border bg-background px-2 py-1 text-xs text-foreground"
+              class="flex-1 rounded-md border border-border bg-background px-2 py-1 text-xs text-foreground"
             />
           </View>
         </View>
@@ -343,12 +491,16 @@ function App() {
           <View class="flex-row items-center gap-2">
             <Text class="text-sm font-semibold text-foreground">{activeSession().title}</Text>
             <Text class="text-xs text-muted-foreground">
-              max {maxTokens()} · temp {temperature().toFixed(1)}
+              max {maxTokens()} · temp {temperature().toFixed(1)} · {longContext32k() ? "32K" : "16K"}
             </Text>
           </View>
           <View class="flex-row items-center gap-3">
             <If when={lastMetrics()}>
-              {(m) => <Text class="text-xs font-medium" style={{ color: "#2f855a" }}>{formatMetrics(m())}</Text>}
+              {(m) => (
+                <Text class="text-xs font-medium" style={{ color: "#2f855a" }}>
+                  {formatMetrics(m())}
+                </Text>
+              )}
             </If>
             <View role="button" onPress={() => showReasoning.update((v) => !v)}>
               <Text class="text-xs text-muted-foreground">
@@ -367,7 +519,7 @@ function App() {
                 <View class="gap-4 py-8 items-center">
                   <Text class="text-2xl font-semibold text-foreground">Stoa Local Workbench</Text>
                   <Text class="text-sm text-muted-foreground">
-                    Native macOS client for llama-server with KV prefix reuse, N-gram telemetry, and Thinking controls.
+                    Click any model in the left sidebar to launch locally with N-gram speculative decoding and KV prefix reuse.
                   </Text>
                   <View class="flex-row gap-2 flex-wrap justify-center">
                     <Each of={QUICK_PROMPTS}>
@@ -382,16 +534,6 @@ function App() {
                       )}
                     </Each>
                   </View>
-                  <If when={serverStatus().state === "offline"}>
-                    <View class="rounded-lg border border-border bg-muted/30 p-3 gap-1 max-w-[560px]">
-                      <Text class="text-xs font-semibold text-foreground">
-                        Start llama-server locally to connect:
-                      </Text>
-                      <Text class="text-xs text-muted-foreground">
-                        llama-server -hf HauhauCS/Qwen3.5-9B-Uncensored-HauhauCS-Aggressive:Q6_K --port 8080 --jinja -c 16384 -fa on -ngl 99 --spec-type ngram-simple
-                      </Text>
-                    </View>
-                  </If>
                 </View>
               }
             >
@@ -420,9 +562,7 @@ function App() {
                       class="rounded-xl px-3.5 py-2.5 max-w-[680px]"
                       style={{
                         backgroundColor:
-                          msg().role === "user"
-                            ? "#4f7da0"
-                            : "rgba(128,128,128,0.12)",
+                          msg().role === "user" ? "#4f7da0" : "rgba(128,128,128,0.12)",
                       }}
                     >
                       <Text
@@ -498,7 +638,7 @@ mount(() => (
   <Window
     id="main"
     title="Stoa — Local LLM Workbench"
-    defaultSize={{ width: 1040, height: 720 }}
+    defaultSize={{ width: 1080, height: 740 }}
     defaultPosition="center"
   >
     <App />
