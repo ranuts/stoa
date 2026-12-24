@@ -374,7 +374,8 @@
     "synthesizing": "Synthesizing answer from tool results…",
     "loadingModel": "Loading…",
     "contextHighHint": "Context {{pct}}% full",
-    "compactNow": "Compact now"
+    "compactNow": "Compact now",
+    "sourcesCount": "Sources · {{count}}"
   },
   "shortcuts": {
     "title": "Keyboard Shortcuts",

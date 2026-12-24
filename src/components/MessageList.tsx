@@ -70,6 +70,7 @@ export function MessageList(props: MessageListProps) {
   const editingMsgId = signal<string | null>(null);
   const editingDraft = signal("");
   const copiedMsgId = signal<string | null>(null);
+  const expandedSources = signal<Record<string, boolean>>({});
   const viewportHeight = signal<number>(0);
   let prevMsgCount = 0;
 
@@ -211,41 +212,6 @@ export function MessageList(props: MessageListProps) {
                               </Text>
                             </View>
                           </If>
-                        </View>
-                      </If>
-
-                      {/* Clickable Live Web Source Citation Chips */}
-                      <If when={!isUser() && Boolean(msg().sources && msg().sources!.length > 0)}>
-                        <View class="mb-2.5 flex-row flex-wrap gap-1.5" selectable={false}>
-                          <Each of={msg().sources ?? []}>
-                            {(src) => {
-                              const host = () => {
-                                try {
-                                  return new URL(src().url).hostname.replace(/^www\./, "");
-                                } catch {
-                                  return "web";
-                                }
-                              };
-                              return (
-                                <View
-                                  role="button"
-                                  class="px-2.5 py-1 rounded-lg bg-secondary border border-border hover:bg-muted/80 active:scale-[0.97] flex-row items-center gap-1.5 max-w-60 transition-all duration-150"
-                                  onPress={() => {
-                                    if (src().url) void openUrl(src().url).catch(() => undefined);
-                                  }}
-                                >
-                                  <Icon name="plug" size={11} tone="accent" />
-                                  <Text
-                                    class="text-[11px] font-medium text-foreground flex-1"
-                                    style={{ numberOfLines: 1 }}
-                                  >
-                                    {src().title}
-                                  </Text>
-                                  <Text class="text-[10px] text-muted-foreground">{host()}</Text>
-                                </View>
-                              );
-                            }}
-                          </Each>
                         </View>
                       </If>
 
@@ -451,6 +417,36 @@ export function MessageList(props: MessageListProps) {
                         </View>
                       </If>
 
+                      {/* Quiet Footer Sources Disclosure Pill (ChatGPT / DeepSeek style) */}
+                      <If when={!isUser() && Boolean(msg().sources && msg().sources!.length > 0)}>
+                        <View
+                          role="button"
+                          class={`px-2 py-0.5 rounded-full border flex-row items-center gap-1.5 active:scale-[0.96] transition-all duration-150 ${
+                            expandedSources()[msg().id]
+                              ? "bg-muted border-border text-foreground"
+                              : "bg-secondary/70 border-border/70 hover:bg-muted/80"
+                          }`}
+                          onPress={() =>
+                            expandedSources.update((prev) => ({
+                              ...prev,
+                              [msg().id]: !prev[msg().id],
+                            }))
+                          }
+                        >
+                          <Icon name="book-open" size={11} tone="muted" />
+                          <Text class="text-[11px] font-medium text-muted-foreground">
+                            {tr(currentLocale(), "tools.sourcesCount", {
+                              count: msg().sources?.length ?? 0,
+                            })}
+                          </Text>
+                          <Icon
+                            name={expandedSources()[msg().id] ? "chevron-down" : "chevron-right"}
+                            size={11}
+                            tone="muted"
+                          />
+                        </View>
+                      </If>
+
                       {/* Inline Version Switcher (< 1 / 2 >) when regenerated */}
                       <If when={!isUser() && (msg().versions?.length ?? 0) > 1}>
                         <View class="flex-row items-center gap-1 ml-1 px-1.5 py-0.5 rounded-[6px] bg-secondary border border-border">
@@ -495,6 +491,54 @@ export function MessageList(props: MessageListProps) {
                       </Text>
                     </If>
                   </View>
+
+                  {/* Expandable Numbered Reference List below Message Footer */}
+                  <If
+                    when={
+                      !isUser() &&
+                      Boolean(expandedSources()[msg().id]) &&
+                      Boolean(msg().sources && msg().sources!.length > 0)
+                    }
+                  >
+                    <View class="mt-2 rounded-xl bg-secondary/55 border border-border/70 p-2 flex-col gap-0.5">
+                      <Each of={msg().sources ?? []}>
+                        {(src, idx) => {
+                          const host = () => {
+                            try {
+                              return new URL(src().url).hostname.replace(/^www\./, "");
+                            } catch {
+                              return "web";
+                            }
+                          };
+                          return (
+                            <View
+                              role="button"
+                              class="px-2.5 py-1.5 rounded-lg hover:bg-card flex-row items-center justify-between gap-3 transition-colors"
+                              onPress={() => {
+                                if (src().url) void openUrl(src().url).catch(() => undefined);
+                              }}
+                            >
+                              <View class="flex-row items-center gap-2 flex-1 min-w-0">
+                                <Text
+                                  class="text-[10.5px] font-medium text-muted-foreground w-4"
+                                  style={monoFont()}
+                                >
+                                  {idx() + 1}.
+                                </Text>
+                                <Text
+                                  class="text-[12px] text-foreground flex-1"
+                                  style={{ numberOfLines: 1 }}
+                                >
+                                  {src().title}
+                                </Text>
+                              </View>
+                              <Text class="text-[11px] text-muted-foreground">{host()} ↗</Text>
+                            </View>
+                          );
+                        }}
+                      </Each>
+                    </View>
+                  </If>
                 </If>
               </View>
             </View>

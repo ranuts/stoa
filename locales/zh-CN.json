@@ -374,7 +374,8 @@
     "synthesizing": "正在整理检索与执行结果…",
     "loadingModel": "加载中…",
     "contextHighHint": "上下文已用 {{pct}}%",
-    "compactNow": "一键压缩"
+    "compactNow": "一键压缩",
+    "sourcesCount": "参考来源 · {{count}}"
   },
   "shortcuts": {
     "title": "快捷键速查",
