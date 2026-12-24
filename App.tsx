@@ -869,10 +869,7 @@ function App() {
   const isEmptyThread = computed(() => activeSession().messages.length === 0);
 
   const renderComposer = () => (
-    <View
-      class="max-w-[680px] w-full self-center rounded-[22px] bg-card border border-border px-4 pt-3.5 pb-3"
-      style={{ shadowColor: "rgba(0, 0, 0, 0.07)", shadowBlur: 20, shadowOffsetY: 5 }}
-    >
+    <View class="max-w-[680px] w-full self-center rounded-[22px] bg-card border border-border shadow-md px-4 pt-3.5 pb-3">
       <If when={attachedDocs().length > 0 || pendingImages().length > 0}>
         <View class="flex-row flex-wrap gap-1.5 mb-2.5">
           <Each of={attachedDocs()}>
