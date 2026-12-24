@@ -67,44 +67,48 @@ export function Sidebar(props: SidebarProps) {
   const renamingId = signal<string | null>(null);
   const renameDraft = signal("");
   const hoveredId = signal<string | null>(null);
-  const marqueeOffset = signal<number>(0);
+  const marqueePx = signal<number>(0);
   const multiSelect = signal<boolean>(false);
   const selectedIds = signal<Record<string, boolean>>({});
   let lastClick = { id: "", ts: 0 };
   const L = (k: I18nKey, p?: Record<string, string | number>) =>
     tr(props.locale?.() ?? "en", k, p);
 
-  // Smooth marquee ticker when hovering a long thread title
+  // Silky pixel-based translateX marquee on hover (zero layout reflow / zero jitter)
   const visualLength = (s: string) =>
     Array.from(s).reduce((sum, ch) => sum + (ch.charCodeAt(0) > 127 ? 2 : 1), 0);
 
   effect(() => {
     const hid = hoveredId();
-    marqueeOffset.set(0);
+    marqueePx.set(0);
     if (!hid) return;
     const target = props.sessions().find((item) => item.id === hid);
-    if (!target || visualLength(target.title) <= 20) return;
-    const chars = Array.from(`${target.title}   ·   `);
+    if (!target) return;
+    const vLen = visualLength(target.title);
+    if (vLen <= 20) return;
+    // Approximate overflow width in px (~6.8px per half-width unit, visible ~146px)
+    const maxShift = Math.max(24, Math.round(vLen * 6.8 - 140));
     let timer: ReturnType<typeof setInterval> | null = null;
+    let holdTicks = 0;
     const startDelay = setTimeout(() => {
       timer = setInterval(() => {
-        marqueeOffset.update((n) => (n + 1) % chars.length);
-      }, 220);
-    }, 450);
+        const cur = marqueePx();
+        if (cur >= maxShift) {
+          holdTicks++;
+          if (holdTicks >= 28) {
+            holdTicks = 0;
+            marqueePx.set(0);
+          }
+          return;
+        }
+        marqueePx.set(cur + 1);
+      }, 28);
+    }, 500);
     cleanup(() => {
       clearTimeout(startDelay);
       if (timer) clearInterval(timer);
     });
   });
-
-  const displayTitle = (s: Session) => {
-    if (hoveredId() !== s.id || marqueeOffset() === 0 || visualLength(s.title) <= 20) {
-      return s.title;
-    }
-    const looped = Array.from(`${s.title}   ·   `);
-    const idx = marqueeOffset() % looped.length;
-    return [...looped.slice(idx), ...looped.slice(0, idx)].join("");
-  };
 
   const selectedCount = () =>
     Object.values(selectedIds()).filter(Boolean).length;
@@ -248,7 +252,7 @@ export function Sidebar(props: SidebarProps) {
                         <View
                           role="button"
                           tooltip={<Tooltip>{s().title}</Tooltip>}
-                          class={`px-2.5 py-1.5 mb-0.5 rounded-[9px] flex-row items-center justify-between gap-1.5 transition-all duration-150 active:scale-[0.98] focus-visible:ring-2 focus-visible:ring-ring ${
+                          class={`px-2.5 h-[34px] mb-0.5 rounded-[9px] flex-row items-center justify-between gap-1.5 transition-colors duration-150 focus-visible:ring-2 focus-visible:ring-ring ${
                             multiSelect() && selectedIds()[s().id]
                               ? "bg-primary/10"
                               : active()
@@ -289,26 +293,41 @@ export function Sidebar(props: SidebarProps) {
                               </If>
                             </View>
                           </If>
-                          <Text
-                            class={`flex-1 text-[13px] ${
-                              active() ? "font-medium text-foreground" : "text-muted-foreground"
-                            }`}
-                            style={{ numberOfLines: 1 }}
-                          >
-                            {displayTitle(s())}
-                          </Text>
-                          <If when={!multiSelect() && (active() || hoveredId() === s().id)}>
+                          <View class="flex-1 overflow-hidden">
+                            <View
+                              style={
+                                hoveredId() === s().id && marqueePx() > 0
+                                  ? { transform: [{ translateX: -marqueePx() }] }
+                                  : undefined
+                              }
+                            >
+                              <Text
+                                class={`text-[13px] ${
+                                  active() ? "font-medium text-foreground" : "text-muted-foreground"
+                                }`}
+                                style={{ numberOfLines: 1 }}
+                              >
+                                {s().title}
+                              </Text>
+                            </View>
+                          </View>
+                          <If when={!multiSelect()}>
                             <View
                               role="button"
                               accessibilityLabel="Thread actions"
-                              class="px-1.5 py-0.5 rounded-md opacity-65 hover:opacity-100 hover:bg-muted/80 active:scale-[0.92] transition-all"
-                              onPress={(e) =>
+                              class={`w-6 h-6 rounded-md items-center justify-center hover:bg-muted/80 transition-opacity duration-150 ${
+                                active() || hoveredId() === s().id
+                                  ? "opacity-70 hover:opacity-100"
+                                  : "opacity-0"
+                              }`}
+                              onPress={(e) => {
+                                if (!active() && hoveredId() !== s().id) return;
                                 openThreadMenu(
                                   s(),
                                   (e as unknown as { pagePosition?: { x: number; y: number } })
                                     ?.pagePosition,
-                                )
-                              }
+                                );
+                              }}
                             >
                               <Text class="text-[12px] font-medium text-muted-foreground">···</Text>
                             </View>
