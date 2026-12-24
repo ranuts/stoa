@@ -29,9 +29,10 @@ import {
 import { CommandPalette } from "./src/components/CommandPalette";
 import { EngineDrawer, type SettingsTab } from "./src/components/EngineDrawer";
 import { Icon } from "./src/components/Icon";
+import { MemoryAndScheduleModal, type HubTab } from "./src/components/MemoryAndScheduleModal";
 import { MessageList, type StreamingOverlay } from "./src/components/MessageList";
 import { Sidebar } from "./src/components/Sidebar";
-import { WorkspacePanel } from "./src/components/WorkspacePanel";
+import { WorkspacePanel, type RightDockTab } from "./src/components/WorkspacePanel";
 import {
   cancelActiveDownload,
   discoverExternalGgufs,
@@ -99,14 +100,18 @@ import { clearSystemBars, syncSystemBars } from "./src/system-bar";
 import { parseStoaUrl } from "./src/url-handler";
 import { applyThemePreference, getMonoFontFamily, type ThemePreference } from "./src/theme";
 import type {
+  ArtifactItem,
   ChatMessage,
   CloudConfig,
   EngineBackend,
   ImageAttachment,
+  MemoryItem,
   RouteTarget,
+  ScheduledTask,
   ServerStatus,
   Session,
   ToolCallRecord,
+  WebSource,
 } from "./src/types";
 import { recordAndTranscribeOffline, speakOffline, stopSpeaking } from "./src/voice";
 import { buildWebGroundingContext, rewriteSearchQuery } from "./src/web";
@@ -136,6 +141,13 @@ function App() {
   const activeSessionId = signal<string>(firstSession.id);
   const searchOpen = signal<boolean>(false);
   const plusMenuOpen = signal<boolean>(false);
+  const modelMenuOpen = signal<boolean>(false);
+  const hubOpen = signal<boolean>(false);
+  const hubTab = signal<HubTab>("memory");
+  const rightDockTab = signal<RightDockTab>("files");
+  const activeArtifact = signal<ArtifactItem | null>(null);
+  const memories = signal<MemoryItem[]>([]);
+  const scheduledTasks = signal<ScheduledTask[]>([]);
   const sidebarOpen = signal<boolean>(!mobile);
   const drawerOpen = signal<boolean>(false);
   const drawerTab = signal<SettingsTab>("general");
@@ -599,10 +611,10 @@ function App() {
       }
     }
 
-    // Proactive Search-Then-Inject Web Grounding with LLM Query Rewrite (Perplexity-grade)
+    let groundedSources: WebSource[] = [];
+    // Proactive Search-Then-Inject Web Grounding with LLM Query Rewrite
     if (webSearchEnabled()) {
       try {
-        showNotice(locale() === "zh" ? "正在分析检索意图…" : "Analyzing search intent…");
         const queryBaseUrl = routeTarget() === "cloud" ? cloudConfig().baseUrl : baseUrl();
         const queryApiKey = routeTarget() === "cloud" ? cloudConfig().apiKey : undefined;
         const queryModelId = routeTarget() === "cloud" ? cloudConfig().model : undefined;
@@ -620,7 +632,14 @@ function App() {
           );
           const grounded = await buildWebGroundingContext(rewritten);
           if (grounded.contextBlock) {
+            groundedSources = grounded.sources;
             promptToSend = `${grounded.contextBlock}\n\nUser request:\n${promptToSend}`;
+            updateSession(sessionId, (s) => ({
+              ...s,
+              messages: s.messages.map((m) =>
+                m.id === assistantMsg.id ? { ...m, sources: groundedSources } : m,
+              ),
+            }));
             showNotice(
               locale() === "zh"
                 ? grounded.provider === "weather"
@@ -685,7 +704,12 @@ function App() {
     const wsContext = wsDir
       ? `\n\n[Bound Local Workspace]\nDirectory: ${wsDir}\nTop-level entries (${workspaceFiles().length}): ${workspaceFiles().join(", ")}\nYou can inspect files in this workspace using list_directory and read_text_file.`
       : "";
-    const effectiveSystem = `${customSystemPrompt().trim() || systemPrompt()}${wsContext}`;
+    const activeMemories = memories().filter((m) => m.enabled);
+    const memoryContext =
+      activeMemories.length > 0
+        ? `\n\n[User Long-Term Memory]\n${activeMemories.map((m) => `- ${m.content}`).join("\n")}`
+        : "";
+    const effectiveSystem = `${customSystemPrompt().trim() || systemPrompt()}${memoryContext}${wsContext}`;
 
     let streamedContent = "";
     let streamedReasoning = "";
@@ -791,6 +815,23 @@ function App() {
               if (mode === "readonly") {
                 approved = false;
               } else if (mode === "ask") {
+                const formatApprovalDetail = (name: string, raw: string) => {
+                  try {
+                    const parsed = JSON.parse(raw) as Record<string, unknown>;
+                    if (name === "run_shell") return `$ ${String(parsed.command ?? "")}`;
+                    if (name === "run_applescript") return String(parsed.script ?? "").slice(0, 600);
+                    if (name === "open_app_or_url") return `open ${String(parsed.target ?? "")}`;
+                    if (name === "write_text_file") {
+                      const p = String(parsed.path ?? "");
+                      const c = String(parsed.content ?? "");
+                      const lines = c.split(/\r?\n/).length;
+                      return `File: ${p} (${lines} lines, ${c.length} bytes)\n\n${c.slice(0, 520)}${c.length > 520 ? "\n…" : ""}`;
+                    }
+                  } catch {
+                    // fallback
+                  }
+                  return raw.slice(0, 600);
+                };
                 const decision = await requestToolApproval({
                   toolName: tc.name,
                   summary:
@@ -801,7 +842,7 @@ function App() {
                         : tc.name === "open_app_or_url"
                           ? "Open app or URL"
                           : "Write local file",
-                  detail: tc.args.slice(0, 600),
+                  detail: formatApprovalDetail(tc.name, tc.args),
                 });
                 approved = decision !== "deny";
               }
@@ -1054,6 +1095,8 @@ function App() {
         if (s.webSearchEnabled !== undefined) webSearchEnabled.set(s.webSearchEnabled);
         if (s.permissionMode) permissionMode.set(s.permissionMode);
         if (Array.isArray(s.customSkills)) customSkills.set(s.customSkills);
+        if (Array.isArray(s.memories)) memories.set(s.memories);
+        if (Array.isArray(s.scheduledTasks)) scheduledTasks.set(s.scheduledTasks);
         enableThinking.set(s.enableThinking);
         cachePrompt.set(s.cachePrompt);
         contextMode.set(s.contextMode);
@@ -1119,6 +1162,8 @@ function App() {
         webSearchEnabled: webSearchEnabled(),
         permissionMode: permissionMode(),
         customSkills: customSkills(),
+        memories: memories(),
+        scheduledTasks: scheduledTasks(),
         enableThinking: enableThinking(),
         cachePrompt: cachePrompt(),
         contextMode: contextMode(),
@@ -1147,6 +1192,27 @@ function App() {
     const id = setInterval(() => {
       progressStep.update((n) => (n + 1) % 3);
     }, 360);
+    cleanup(() => clearInterval(id));
+  });
+
+  // Local Scheduled Tasks runner (checks every 60s when idle)
+  effect(() => {
+    if (!desktop) return;
+    const id = setInterval(() => {
+      if (isGenerating()) return;
+      const now = Date.now();
+      const due = scheduledTasks().find(
+        (tk) => tk.enabled && now - (tk.lastRunAt ?? 0) >= tk.intervalMins * 60_000,
+      );
+      if (!due) return;
+      scheduledTasks.update((list) =>
+        list.map((tk) => (tk.id === due.id ? { ...tk, lastRunAt: now } : tk)),
+      );
+      const s = makeSession(`[Auto] ${due.title}`);
+      sessions.set([s, ...sessions()]);
+      activeSessionId.set(s.id);
+      void sendPrompt(due.prompt);
+    }, 60_000);
     cleanup(() => clearInterval(id));
   });
 
@@ -1517,6 +1583,77 @@ function App() {
         </View>
       </If>
 
+      {/* Inline Lightweight Model & Mode Popover (zero heavy Settings dialog) */}
+      <If when={modelMenuOpen()}>
+        <View class="absolute bottom-full left-10 mb-2 w-[280px] rounded-[16px] bg-card border border-border shadow-xl p-1.5 flex-col gap-0.5">
+          <Text class="px-2.5 py-1 text-[11px] font-medium text-muted-foreground">
+            {locale() === "zh" ? "快速切换模型" : "Quick Model Switch"}
+          </Text>
+          <Each of={allModels().slice(0, 5)}>
+            {(m) => {
+              const isRun = () => routeTarget() === "local" && runningModelId() === m().id;
+              const isCached = () => Boolean(cachedModels()[m().id]);
+              return (
+                <View
+                  role="button"
+                  class={`px-2.5 py-2 rounded-[10px] flex-row items-center justify-between gap-2 transition-colors ${
+                    isRun() ? "bg-muted" : "hover:bg-muted/70"
+                  }`}
+                  onPress={() => {
+                    modelMenuOpen.set(false);
+                    routeTarget.set("local");
+                    if (!isRun()) void handleStartModel(m());
+                  }}
+                >
+                  <View class="flex-row items-center gap-2 flex-1 min-w-0">
+                    <View
+                      class="w-1.5 h-1.5 rounded-full"
+                      style={{
+                        backgroundColor: isRun() ? "#28a948" : isCached() ? "#0a6cff" : "#8a8a94",
+                      }}
+                    />
+                    <Text class="text-[12.5px] font-medium text-foreground" style={{ numberOfLines: 1 }}>
+                      {m().name}
+                    </Text>
+                  </View>
+                  <Text class="text-[11px] text-muted-foreground">{m().sizeLabel}</Text>
+                </View>
+              );
+            }}
+          </Each>
+          <View
+            role="button"
+            class={`px-2.5 py-2 rounded-[10px] flex-row items-center justify-between transition-colors ${
+              routeTarget() === "cloud" ? "bg-muted" : "hover:bg-muted/70"
+            }`}
+            onPress={() => {
+              modelMenuOpen.set(false);
+              routeTarget.set("cloud");
+            }}
+          >
+            <Text class="text-[12.5px] text-foreground">
+              {t().cloud} · {cloudConfig().model}
+            </Text>
+            <If when={routeTarget() === "cloud"}>
+              <Text class="text-[11px] text-accent">✓</Text>
+            </If>
+          </View>
+          <View class="h-[1px] bg-border my-1" />
+          <View
+            role="button"
+            class="px-2.5 py-1.5 rounded-[10px] hover:bg-muted/70 flex-row items-center justify-between"
+            onPress={() => {
+              modelMenuOpen.set(false);
+              openDrawer("models");
+            }}
+          >
+            <Text class="text-[12px] text-muted-foreground">
+              {locale() === "zh" ? "管理全部模型 / 导入 GGUF…" : "Manage All Models / Import GGUF…"}
+            </Text>
+          </View>
+        </View>
+      </If>
+
       {/* Sculptural `+` Attachments & Tools Popover (floating overlay — zero layout shift) */}
       <If when={plusMenuOpen()}>
         <View class="absolute bottom-full left-0 mb-2 w-[264px] rounded-[16px] bg-card border border-border shadow-xl p-1.5 flex-col gap-0.5">
@@ -1722,7 +1859,7 @@ function App() {
             class="h-8 px-3 rounded-full bg-secondary hover:bg-muted/80 hover:border-foreground/20 active:scale-[0.97] border border-border flex-row items-center gap-1.5 transition-all duration-150"
             onPress={() => {
               plusMenuOpen.set(false);
-              openDrawer("models");
+              modelMenuOpen.update((v) => !v);
             }}
           >
             <View
@@ -1878,6 +2015,10 @@ function App() {
             searchOpen.set(false);
           } else if (plusMenuOpen()) {
             plusMenuOpen.set(false);
+          } else if (modelMenuOpen()) {
+            modelMenuOpen.set(false);
+          } else if (hubOpen()) {
+            hubOpen.set(false);
           } else if (drawerOpen()) {
             drawerOpen.set(false);
           } else if (isGenerating()) {
@@ -1934,6 +2075,16 @@ function App() {
             updateSession(id, (s) => ({ ...s, pinned: !s.pinned }));
           }}
           onExportSession={(id) => void handleExportSession(id)}
+          memoryCount={() => memories().filter((m) => m.enabled).length}
+          scheduledCount={() => scheduledTasks().filter((tk) => tk.enabled).length}
+          onOpenMemory={() => {
+            hubTab.set("memory");
+            hubOpen.set(true);
+          }}
+          onOpenScheduled={() => {
+            hubTab.set("scheduled");
+            hubOpen.set(true);
+          }}
           onOpenSettings={() => openDrawer("general")}
         />
       </If>
@@ -2056,6 +2207,11 @@ function App() {
                 onEditAndBranch={handleEditAndBranch}
                 onRegenerate={(id) => void handleRegenerate(id)}
                 onQuickPrompt={(p) => void sendPrompt(p)}
+                onOpenArtifact={(art) => {
+                  activeArtifact.set(art);
+                  rightDockTab.set("artifact");
+                  workspacePanelOpen.set(true);
+                }}
                 onCopied={showNotice}
               />
               <View class="px-6 pb-5 pt-2">{renderComposer()}</View>
@@ -2108,11 +2264,14 @@ function App() {
         </If>
       </View>
 
-      {/* Right Workspace File Inspector & Preview Dock */}
-      <If when={desktop && workspacePanelOpen() && Boolean(workspaceDir())}>
+      {/* Right Workspace File Inspector & Artifact Preview Dock */}
+      <If when={desktop && workspacePanelOpen()}>
         <WorkspacePanel
           locale={locale}
           rootDir={workspaceDir}
+          activeTab={rightDockTab}
+          onSelectTab={(tab) => rightDockTab.set(tab)}
+          artifact={activeArtifact}
           onChooseFolder={() => void handleChooseWorkspaceDir()}
           onAttachFile={(fullPath) => {
             void mountFileFromPath(fullPath).then((doc) => {
@@ -2135,7 +2294,56 @@ function App() {
               }
             });
           }}
+          onNotice={showNotice}
           onClose={() => workspacePanelOpen.set(false)}
+        />
+      </If>
+
+      {/* Memory & Scheduled Tasks Modal */}
+      <If when={hubOpen()}>
+        <MemoryAndScheduleModal
+          locale={locale}
+          activeTab={hubTab}
+          onSelectTab={(tab) => hubTab.set(tab)}
+          memories={memories}
+          onAddMemory={(content) =>
+            memories.update((list) => [
+              { id: nextId("mem"), content, enabled: true, createdAt: Date.now() },
+              ...list,
+            ])
+          }
+          onToggleMemory={(id) =>
+            memories.update((list) =>
+              list.map((m) => (m.id === id ? { ...m, enabled: !m.enabled } : m)),
+            )
+          }
+          onDeleteMemory={(id) => memories.update((list) => list.filter((m) => m.id !== id))}
+          tasks={scheduledTasks}
+          onAddTask={(title, prompt, intervalMins) =>
+            scheduledTasks.update((list) => [
+              { id: nextId("task"), title, prompt, intervalMins, enabled: true },
+              ...list,
+            ])
+          }
+          onToggleTask={(id) =>
+            scheduledTasks.update((list) =>
+              list.map((tk) => (tk.id === id ? { ...tk, enabled: !tk.enabled } : tk)),
+            )
+          }
+          onRunTaskNow={(tk) => {
+            hubOpen.set(false);
+            scheduledTasks.update((list) =>
+              list.map((item) => (item.id === tk.id ? { ...item, lastRunAt: Date.now() } : item)),
+            );
+            const s = makeSession(`[Task] ${tk.title}`);
+            sessions.set([s, ...sessions()]);
+            activeSessionId.set(s.id);
+            void sendPrompt(tk.prompt);
+          }}
+          onDeleteTask={(id) =>
+            scheduledTasks.update((list) => list.filter((tk) => tk.id !== id))
+          }
+          onClose={() => hubOpen.set(false)}
         />
       </If>
 

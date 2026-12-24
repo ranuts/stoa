@@ -5,7 +5,7 @@ import { parseContentBlocks, parseInlineRuns, type InlineRun } from "../markdown
 import { parseStreamingBlocksCached } from "../stream-smooth";
 import { syntaxColor, tokenizeCode } from "../syntax";
 import { getMonoFontFamily } from "../theme";
-import type { ChatMessage, TurnMetrics } from "../types";
+import type { ArtifactItem, ChatMessage, TurnMetrics } from "../types";
 import { Icon } from "./Icon";
 
 export interface StreamingOverlay {
@@ -26,6 +26,7 @@ export interface MessageListProps {
   onEditAndBranch: (msgId: string, editedContent?: string) => void;
   onRegenerate: (msgId: string) => void;
   onQuickPrompt: (prompt: string) => void;
+  onOpenArtifact?: (artifact: ArtifactItem) => void;
   onCopied: (label: string) => void;
 }
 
@@ -218,6 +219,41 @@ export function MessageList(props: MessageListProps) {
                         </View>
                       </If>
 
+                      {/* Clickable Live Web Source Citation Chips */}
+                      <If when={!isUser() && Boolean(msg().sources && msg().sources!.length > 0)}>
+                        <View class="mb-2.5 flex-row flex-wrap gap-1.5" selectable={false}>
+                          <Each of={msg().sources ?? []}>
+                            {(src) => {
+                              const host = () => {
+                                try {
+                                  return new URL(src().url).hostname.replace(/^www\./, "");
+                                } catch {
+                                  return "web";
+                                }
+                              };
+                              return (
+                                <View
+                                  role="button"
+                                  class="px-2.5 py-1 rounded-[8px] bg-secondary border border-border hover:bg-muted/80 active:scale-[0.97] flex-row items-center gap-1.5 max-w-[240px] transition-all duration-150"
+                                  onPress={() => {
+                                    if (src().url) void openUrl(src().url).catch(() => undefined);
+                                  }}
+                                >
+                                  <Icon name="plug" size={11} tone="accent" />
+                                  <Text
+                                    class="text-[11px] font-medium text-foreground flex-1"
+                                    style={{ numberOfLines: 1 }}
+                                  >
+                                    {src().title}
+                                  </Text>
+                                  <Text class="text-[10px] text-muted-foreground">{host()}</Text>
+                                </View>
+                              );
+                            }}
+                          </Each>
+                        </View>
+                      </If>
+
                       {/* Collapsible Tool Execution Timeline Cards */}
                       <If when={!isUser() && Boolean(msg().toolCalls && msg().toolCalls!.length > 0)}>
                         <View class="mb-3 flex-col gap-1.5">
@@ -329,19 +365,39 @@ export function MessageList(props: MessageListProps) {
                                     >
                                       {b.lang || "code"}
                                     </Text>
-                                    <View
-                                      role="button"
-                                      class="flex-row items-center gap-1"
-                                      onPress={() => {
-                                        void Clipboard.writeText(b.content).then(() =>
-                                          props.onCopied(props.t().copied),
-                                        );
-                                      }}
-                                    >
-                                      <Icon name="copy" size={12} tone="muted" />
-                                      <Text class="text-[11px] text-muted-foreground">
-                                        {props.t().copy}
-                                      </Text>
+                                    <View class="flex-row items-center gap-3" selectable={false}>
+                                      <If when={Boolean(props.onOpenArtifact)}>
+                                        <View
+                                          role="button"
+                                          class="flex-row items-center gap-1 hover:opacity-80 active:scale-[0.95] transition-all duration-150"
+                                          onPress={() =>
+                                            props.onOpenArtifact?.({
+                                              title: `${b.lang || "snippet"}.${b.lang || "txt"}`,
+                                              lang: b.lang || "text",
+                                              content: b.content,
+                                            })
+                                          }
+                                        >
+                                          <Icon name="book-open" size={12} tone="muted" />
+                                          <Text class="text-[11px] text-muted-foreground">
+                                            Artifact
+                                          </Text>
+                                        </View>
+                                      </If>
+                                      <View
+                                        role="button"
+                                        class="flex-row items-center gap-1 hover:opacity-80 active:scale-[0.95] transition-all duration-150"
+                                        onPress={() => {
+                                          void Clipboard.writeText(b.content).then(() =>
+                                            props.onCopied(props.t().copied),
+                                          );
+                                        }}
+                                      >
+                                        <Icon name="copy" size={12} tone="muted" />
+                                        <Text class="text-[11px] text-muted-foreground">
+                                          {props.t().copy}
+                                        </Text>
+                                      </View>
                                     </View>
                                   </View>
                                   <View class="p-3.5">

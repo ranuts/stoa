@@ -6,7 +6,15 @@ import type { ContextMode } from "./fit";
 import type { Locale } from "./i18n";
 import type { ModelSpec } from "./models";
 import type { ThemePreference } from "./theme";
-import type { ChatMessage, CloudConfig, EngineBackend, RouteTarget, Session } from "./types";
+import type {
+  ChatMessage,
+  CloudConfig,
+  EngineBackend,
+  MemoryItem,
+  RouteTarget,
+  ScheduledTask,
+  Session,
+} from "./types";
 
 export interface PersistedSettings {
   locale?: Locale;
@@ -26,6 +34,8 @@ export interface PersistedSettings {
   webSearchEnabled?: boolean;
   permissionMode?: "ask" | "readonly" | "auto";
   customSkills?: CustomSkill[];
+  memories?: MemoryItem[];
+  scheduledTasks?: ScheduledTask[];
   enableThinking: boolean;
   cachePrompt: boolean;
   contextMode: ContextMode;
@@ -95,6 +105,8 @@ function normalizeSettings(raw?: Partial<PersistedSettings>): PersistedSettings 
     webSearchEnabled: raw?.webSearchEnabled ?? true,
     permissionMode: raw?.permissionMode ?? "ask",
     customSkills: Array.isArray(raw?.customSkills) ? raw.customSkills : undefined,
+    memories: Array.isArray(raw?.memories) ? raw.memories : [],
+    scheduledTasks: Array.isArray(raw?.scheduledTasks) ? raw.scheduledTasks : [],
     enableThinking: Boolean(raw?.enableThinking),
     cachePrompt: raw?.cachePrompt ?? true,
     contextMode: raw?.contextMode ?? "16k",

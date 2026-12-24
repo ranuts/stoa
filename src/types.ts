@@ -22,6 +22,34 @@ export interface ToolCallRecord {
   result?: string;
 }
 
+export interface WebSource {
+  title: string;
+  url: string;
+  snippet?: string;
+}
+
+export interface MemoryItem {
+  id: string;
+  content: string;
+  enabled: boolean;
+  createdAt: number;
+}
+
+export interface ScheduledTask {
+  id: string;
+  title: string;
+  prompt: string;
+  intervalMins: number;
+  enabled: boolean;
+  lastRunAt?: number;
+}
+
+export interface ArtifactItem {
+  title: string;
+  lang: string;
+  content: string;
+}
+
 export interface TurnMetrics {
   wallMs: number;
   promptMs?: number;
@@ -40,6 +68,7 @@ export interface ChatMessage {
   images?: ImageAttachment[];
   reasoning?: string;
   toolCalls?: ToolCallRecord[];
+  sources?: WebSource[];
   metrics?: TurnMetrics;
   error?: string;
 }

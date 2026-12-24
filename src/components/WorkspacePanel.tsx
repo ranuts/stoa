@@ -1,16 +1,25 @@
 import * as fs from "fs/promises";
-import { Scroll, Text, View, effect, signal } from "nsh";
-import { revealPath } from "nsh/desktop";
+import { spawn } from "process";
+import { Clipboard, Scroll, Text, View, colorScheme, effect, signal } from "nsh";
+import { FileDialog, revealPath } from "nsh/desktop";
 import type { Locale } from "../i18n";
+import { syntaxColor, tokenizeCode } from "../syntax";
 import { getMonoFontFamily } from "../theme";
+import type { ArtifactItem } from "../types";
 import { Icon } from "./Icon";
+
+export type RightDockTab = "files" | "artifact";
 
 export interface WorkspacePanelProps {
   locale: () => Locale;
   rootDir: () => string;
+  activeTab: () => RightDockTab;
+  onSelectTab: (tab: RightDockTab) => void;
+  artifact: () => ArtifactItem | null;
   onChooseFolder: () => void;
   onAttachFile: (fullPath: string) => void;
   onInsertMention: (fileName: string, fullPath: string) => void;
+  onNotice: (msg: string) => void;
   onClose: () => void;
 }
 
@@ -18,6 +27,14 @@ interface DirEntry {
   name: string;
   fullPath: string;
   isDir: boolean;
+}
+
+function openExternalApp(appName: string, targetDir: string) {
+  try {
+    spawn("/usr/bin/open", ["-a", appName, targetDir], { lines: true });
+  } catch {
+    // ignore if app not installed
+  }
 }
 
 export function WorkspacePanel(props: WorkspacePanelProps) {
@@ -43,7 +60,10 @@ export function WorkspacePanel(props: WorkspacePanelProps) {
         let isDir = false;
         try {
           const st = await fs.stat(fullPath);
-          isDir = Boolean((st as unknown as { isDirectory?: () => boolean; type?: string }).isDirectory?.() || (st as unknown as { type?: string }).type === "directory");
+          isDir = Boolean(
+            (st as unknown as { isDirectory?: () => boolean; type?: string }).isDirectory?.() ||
+              (st as unknown as { type?: string }).type === "directory",
+          );
         } catch {
           // ignore
         }
@@ -90,120 +110,272 @@ export function WorkspacePanel(props: WorkspacePanelProps) {
     }
   };
 
+  const handleSaveArtifact = async () => {
+    const art = props.artifact();
+    if (!art) return;
+    try {
+      const dest = await FileDialog.saveFile({
+        title: zh() ? `另存 ${art.title}` : `Save ${art.title}`,
+      });
+      if (!dest) return;
+      await fs.writeFile(dest, art.content);
+      props.onNotice(zh() ? `已保存至 ${dest.split("/").pop()}` : `Saved ${dest.split("/").pop()}`);
+    } catch {
+      // cancelled
+    }
+  };
+
   return (
-    <View class="w-[268px] bg-secondary/70 border-l border-border flex-col">
-      {/* Header aligned with main top bar */}
-      <View class="px-3.5 pt-10 pb-2.5 border-b border-border flex-row items-center justify-between gap-2">
-        <View class="flex-row items-center gap-1.5 flex-1 min-w-0">
-          <Icon name="folder" size={14} tone="accent" />
-          <Text class="text-[13px] font-medium text-foreground" style={{ numberOfLines: 1 }}>
-            {currentDir().split(/[/\\]/).pop() || (zh() ? "工作区" : "Workspace")}
-          </Text>
-        </View>
-        <View class="flex-row items-center gap-1">
-          <If when={Boolean(currentDir())}>
-            <View
-              role="button"
-              class="px-2 py-1 rounded-[6px] hover:bg-muted/80 active:scale-[0.95] transition-all duration-150"
-              onPress={() => {
-                if (currentDir()) void revealPath(currentDir()).catch(() => undefined);
-              }}
-            >
-              <Text class="text-[11px] text-muted-foreground">Finder</Text>
-            </View>
-          </If>
+    <View class="w-[310px] bg-secondary/70 border-l border-border flex-col">
+      {/* Header with Files | Artifact tabs */}
+      <View class="px-3 pt-10 pb-2.5 border-b border-border flex-row items-center justify-between gap-2">
+        <View class="p-0.5 rounded-[8px] bg-muted flex-row">
           <View
             role="button"
-            class="px-1.5 py-0.5 rounded-[6px] hover:bg-muted/80"
-            onPress={props.onClose}
+            class={`px-2.5 py-1 rounded-[6px] transition-colors ${
+              props.activeTab() === "files" ? "bg-card" : ""
+            }`}
+            onPress={() => props.onSelectTab("files")}
           >
-            <Text class="text-[13px] text-muted-foreground">×</Text>
+            <Text class="text-[11.5px] font-medium text-foreground">
+              {zh() ? "文件" : "Files"}
+            </Text>
           </View>
+          <View
+            role="button"
+            class={`px-2.5 py-1 rounded-[6px] transition-colors ${
+              props.activeTab() === "artifact" ? "bg-card" : ""
+            }`}
+            onPress={() => props.onSelectTab("artifact")}
+          >
+            <Text class="text-[11.5px] font-medium text-foreground">
+              {zh() ? "产物" : "Artifact"}
+            </Text>
+          </View>
+        </View>
+
+        <View
+          role="button"
+          class="px-1.5 py-0.5 rounded-[6px] hover:bg-muted/80"
+          onPress={props.onClose}
+        >
+          <Text class="text-[13px] text-muted-foreground">×</Text>
         </View>
       </View>
 
-      {/* File Tree */}
-      <Scroll class="flex-1 px-2 py-2">
-        <If when={canGoUp()}>
-          <View
-            role="button"
-            class="px-2.5 py-1.5 mb-0.5 rounded-[8px] hover:bg-muted/70 flex-row items-center gap-2"
-            onPress={goUp}
-          >
-            <Icon name="folder" size={13} tone="muted" />
-            <Text class="text-[12.5px] text-muted-foreground">..</Text>
-          </View>
-        </If>
-
-        <Each of={entries()}>
-          {(item) => (
-            <View class="px-2 py-1.5 mb-0.5 rounded-[8px] hover:bg-muted/70 flex-row items-center justify-between gap-1.5">
-              <View
-                role="button"
-                class="flex-1 min-w-0 flex-row items-center gap-2"
-                onPress={() => {
-                  if (item().isDir) {
-                    currentDir.set(item().fullPath);
-                    void loadDir(item().fullPath);
-                  } else {
-                    void openFilePreview(item());
-                  }
-                }}
-              >
-                <Icon
-                  name={item().isDir ? "folder" : "paperclip"}
-                  size={13}
-                  tone={item().isDir ? "foreground" : "muted"}
-                />
-                <Text
-                  class={`text-[12.5px] flex-1 ${
-                    item().isDir ? "font-medium text-foreground" : "text-foreground"
-                  }`}
-                  style={{ numberOfLines: 1 }}
-                >
-                  {item().name}
+      {/* TAB 1: WORKSPACE FILES */}
+      <If when={props.activeTab() === "files"}>
+        <View class="flex-1 flex-col">
+          {/* Open-in-App action bar */}
+          <If
+            when={Boolean(currentDir())}
+            else={
+              <View class="flex-1 items-center justify-center p-6 gap-3">
+                <Icon name="folder" size={22} tone="muted" />
+                <Text class="text-[12.5px] text-muted-foreground text-center">
+                  {zh() ? "绑定一个本地目录即可浏览文件并直接 @ 引用" : "Bind a local folder to browse and @-reference files"}
                 </Text>
-              </View>
-              <If when={!item().isDir}>
                 <View
                   role="button"
-                  class="px-1.5 py-0.5 rounded-[6px] bg-muted/80 hover:bg-muted active:scale-[0.95]"
-                  onPress={() => props.onInsertMention(item().name, item().fullPath)}
+                  class="px-3 py-1.5 rounded-[10px] bg-primary active:scale-[0.97] transition-all duration-150"
+                  onPress={props.onChooseFolder}
                 >
-                  <Text class="text-[10.5px] font-medium text-foreground">@</Text>
+                  <Text class="text-[12px] font-medium text-primary-foreground">
+                    {zh() ? "选择本地目录…" : "Choose Folder…"}
+                  </Text>
+                </View>
+              </View>
+            }
+          >
+            <View class="px-3 py-2 border-b border-border flex-row items-center justify-between gap-1">
+              <Text class="text-[12px] font-medium text-foreground flex-1" style={{ numberOfLines: 1 }}>
+                {currentDir().split(/[/\\]/).pop()}
+              </Text>
+              <View class="flex-row items-center gap-1">
+                <View
+                  role="button"
+                  class="px-2 py-0.5 rounded-[6px] bg-muted/80 hover:bg-muted active:scale-[0.95]"
+                  onPress={() => void revealPath(currentDir()).catch(() => undefined)}
+                >
+                  <Text class="text-[10.5px] text-foreground">Finder</Text>
+                </View>
+                <View
+                  role="button"
+                  class="px-2 py-0.5 rounded-[6px] bg-muted/80 hover:bg-muted active:scale-[0.95]"
+                  onPress={() => openExternalApp("Terminal", currentDir())}
+                >
+                  <Text class="text-[10.5px] text-foreground">Term</Text>
+                </View>
+                <View
+                  role="button"
+                  class="px-2 py-0.5 rounded-[6px] bg-muted/80 hover:bg-muted active:scale-[0.95]"
+                  onPress={() => openExternalApp("Visual Studio Code", currentDir())}
+                >
+                  <Text class="text-[10.5px] text-foreground">Code</Text>
+                </View>
+              </View>
+            </View>
+
+            <Scroll class="flex-1 px-2 py-2">
+              <If when={canGoUp()}>
+                <View
+                  role="button"
+                  class="px-2.5 py-1.5 mb-0.5 rounded-[8px] hover:bg-muted/70 flex-row items-center gap-2"
+                  onPress={goUp}
+                >
+                  <Icon name="folder" size={13} tone="muted" />
+                  <Text class="text-[12.5px] text-muted-foreground">..</Text>
                 </View>
               </If>
-            </View>
-          )}
-        </Each>
-      </Scroll>
 
-      {/* Live File Preview Pane */}
-      <If when={Boolean(previewName())}>
-        <View class="h-[190px] border-t border-border bg-background flex-col">
-          <View class="px-3 py-1.5 border-b border-border flex-row items-center justify-between">
-            <Text class="text-[11.5px] font-medium text-foreground flex-1" style={{ numberOfLines: 1 }}>
-              {previewName()}
-            </Text>
-            <View
-              role="button"
-              class="px-1.5"
-              onPress={() => {
-                previewName.set("");
-                previewText.set("");
-              }}
-            >
-              <Text class="text-[12px] text-muted-foreground">×</Text>
+              <Each of={entries()}>
+                {(item) => (
+                  <View class="px-2 py-1.5 mb-0.5 rounded-[8px] hover:bg-muted/70 flex-row items-center justify-between gap-1.5">
+                    <View
+                      role="button"
+                      class="flex-1 min-w-0 flex-row items-center gap-2"
+                      onPress={() => {
+                        if (item().isDir) {
+                          currentDir.set(item().fullPath);
+                          void loadDir(item().fullPath);
+                        } else {
+                          void openFilePreview(item());
+                        }
+                      }}
+                    >
+                      <Icon
+                        name={item().isDir ? "folder" : "paperclip"}
+                        size={13}
+                        tone={item().isDir ? "foreground" : "muted"}
+                      />
+                      <Text
+                        class={`text-[12.5px] flex-1 ${
+                          item().isDir ? "font-medium text-foreground" : "text-foreground"
+                        }`}
+                        style={{ numberOfLines: 1 }}
+                      >
+                        {item().name}
+                      </Text>
+                    </View>
+                    <If when={!item().isDir}>
+                      <View
+                        role="button"
+                        class="px-1.5 py-0.5 rounded-[6px] bg-muted/80 hover:bg-muted active:scale-[0.95]"
+                        onPress={() => props.onInsertMention(item().name, item().fullPath)}
+                      >
+                        <Text class="text-[10.5px] font-medium text-foreground">@</Text>
+                      </View>
+                    </If>
+                  </View>
+                )}
+              </Each>
+            </Scroll>
+
+            <If when={Boolean(previewName())}>
+              <View class="h-[190px] border-t border-border bg-background flex-col">
+                <View class="px-3 py-1.5 border-b border-border flex-row items-center justify-between">
+                  <Text class="text-[11.5px] font-medium text-foreground flex-1" style={{ numberOfLines: 1 }}>
+                    {previewName()}
+                  </Text>
+                  <View
+                    role="button"
+                    class="px-1.5"
+                    onPress={() => {
+                      previewName.set("");
+                      previewText.set("");
+                    }}
+                  >
+                    <Text class="text-[12px] text-muted-foreground">×</Text>
+                  </View>
+                </View>
+                <Scroll class="flex-1 p-2.5">
+                  <View selectable>
+                    <Text
+                      class="text-[11px] leading-[17px] text-muted-foreground"
+                      style={getMonoFontFamily() ? { fontFamily: getMonoFontFamily() } : {}}
+                    >
+                      {previewText()}
+                    </Text>
+                  </View>
+                </Scroll>
+              </View>
+            </If>
+          </If>
+        </View>
+      </If>
+
+      {/* TAB 2: ARTIFACT VIEWER */}
+      <If when={props.activeTab() === "artifact"}>
+        <View class="flex-1 flex-col bg-background">
+          <If
+            when={Boolean(props.artifact())}
+            else={
+              <View class="flex-1 items-center justify-center p-6 gap-2">
+                <Icon name="book-open" size={20} tone="muted" />
+                <Text class="text-[12.5px] text-muted-foreground text-center">
+                  {zh()
+                    ? "点击聊天中任意代码块右上角的「Artifact」即可在此放大浏览或另存为文件"
+                    : "Click 'Artifact' on any code block in chat to inspect or save it here"}
+                </Text>
+              </View>
+            }
+          >
+            <View class="px-3 py-2 border-b border-border flex-row items-center justify-between gap-2 bg-secondary/50">
+              <Text class="text-[12px] font-medium text-foreground flex-1" style={{ numberOfLines: 1 }}>
+                {props.artifact()?.title ?? ""}
+              </Text>
+              <View class="flex-row items-center gap-1.5">
+                <View
+                  role="button"
+                  class="px-2 py-1 rounded-[6px] bg-muted hover:bg-muted/80 active:scale-[0.95]"
+                  onPress={() => {
+                    const art = props.artifact();
+                    if (art) {
+                      void Clipboard.writeText(art.content).then(() =>
+                        props.onNotice(zh() ? "已复制产物内容" : "Copied artifact"),
+                      );
+                    }
+                  }}
+                >
+                  <Text class="text-[11px] text-foreground">{zh() ? "复制" : "Copy"}</Text>
+                </View>
+                <View
+                  role="button"
+                  class="px-2 py-1 rounded-[6px] bg-primary active:scale-[0.95]"
+                  onPress={() => void handleSaveArtifact()}
+                >
+                  <Text class="text-[11px] font-medium text-primary-foreground">
+                    {zh() ? "另存…" : "Save…"}
+                  </Text>
+                </View>
+              </View>
             </View>
-          </View>
-          <Scroll class="flex-1 p-2.5">
-            <Text
-              class="text-[11px] leading-[17px] text-muted-foreground"
-              style={getMonoFontFamily() ? { fontFamily: getMonoFontFamily() } : {}}
-            >
-              {previewText()}
-            </Text>
-          </Scroll>
+            <Scroll class="flex-1 p-3.5">
+              <View selectable>
+                <Text
+                  class="text-[12.5px] leading-[19px]"
+                  style={getMonoFontFamily() ? { fontFamily: getMonoFontFamily() } : {}}
+                >
+                  <Each
+                    of={tokenizeCode(
+                      props.artifact()?.content ?? "",
+                      props.artifact()?.lang ?? "text",
+                    )}
+                  >
+                    {(tok) => (
+                      <Text
+                        style={{
+                          color: syntaxColor(tok().kind, colorScheme() === "dark"),
+                        }}
+                      >
+                        {tok().text}
+                      </Text>
+                    )}
+                  </Each>
+                </Text>
+              </View>
+            </Scroll>
+          </If>
         </View>
       </If>
     </View>

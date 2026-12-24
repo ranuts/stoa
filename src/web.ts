@@ -276,12 +276,23 @@ export async function rewriteSearchQuery(opts: {
   userText: string;
   hasWorkspace?: boolean;
 }): Promise<string | null> {
+  const t = opts.userText.trim();
   // Never web-search local workspace / filesystem / code inspection questions
   if (
-    /(当前目录|这个目录|目录下|目录里|工作区|本地文件|文件夹|项目里|项目结构|代码库|读一下|列出文件|\bls\b|\bpwd\b|@[\w.-]+)/i.test(
-      opts.userText,
+    /(当前|这个)?(目录|项目|仓库|文件夹|工作区|代码|文件|工程)|本地文件|读一下|列出|分析.*(目录|项目|代码|文件)|\b(ls|pwd|cat|grep|git|npm|cargo)\b|@[\w.-]+/i.test(
+      t,
     )
   ) {
+    return null;
+  }
+
+  // Only invoke web search if the prompt plausibly asks for live/external web info
+  // (or is a short follow-up after an existing web/weather/market turn)
+  const needsLiveSignals =
+    /(天气|气温|股市|大盘|A股|港股|美股|上证|深证|纳斯达克|标普|新闻|最新|今天|现在|今年|价格|汇率|发布|官网|搜索|搜一下|查一下|联网|怎么买|多少钱|排名|比分|weather|stock|news|latest|today|price|search|http)/i;
+  const recentText = opts.recentTurns.slice(-2).map((m) => m.content).join(" ");
+  const isShortFollowUp = t.length <= 10 && needsLiveSignals.test(recentText);
+  if (!needsLiveSignals.test(t) && !isShortFollowUp) {
     return null;
   }
 
@@ -293,7 +304,7 @@ export async function rewriteSearchQuery(opts: {
     const prompt =
       `Today is ${new Date().toISOString().slice(0, 10)}.\n` +
       `Given the conversation below and the user's latest message, output ONLY a concise standalone web search query (<= 12 words, same language as user) to fetch live/current facts. ` +
-      `If the user's message does NOT need live web data (e.g. greeting, translation, pure coding, writing, or inspecting local files/folders in the user's workspace), output NONE.\n\n` +
+      `NEVER output shell commands (like ls, pwd, grep). If the message is about local files/projects or does NOT need live web data, output NONE.\n\n` +
       (contextLines ? `Recent conversation:\n${contextLines}\n\n` : "") +
       `Latest user message: ${opts.userText}\nSearch query:`;
 
