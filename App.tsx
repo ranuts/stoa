@@ -3,6 +3,7 @@ import { Application, Window } from "nsh/desktop";
 import { promptForUpdate } from "nsh/updater";
 import { executeAssistantTurn } from "./src/agent-runner";
 import { checkServerHealth, restoreKvSlot, saveKvSlot } from "./src/client";
+import { CLOUD_PROVIDERS, type CloudProviderId } from "./src/cloud-presets";
 import { matchSlashCommands, resolveExactSlashCommand, type SlashCommand } from "./src/commands";
 import { ApprovalModal } from "./src/components/ApprovalModal";
 import { AskUserModal } from "./src/components/AskUserModal";
@@ -25,7 +26,11 @@ import { cancelActiveDownload, getEngineRssMb, type SpecMode } from "./src/engin
 import { detectHardwareProfile, type ContextMode } from "./src/fit";
 import type { ApprovalOutcome, ApprovalRequest } from "./src/harness";
 import { pasteClipboardImage, pickLocalImages } from "./src/images";
-import { loadCloudApiKeySecure, saveCloudApiKeySecure } from "./src/keychain";
+import {
+  loadAllProviderApiKeys,
+  loadCloudApiKeySecure,
+  saveCloudApiKeySecure,
+} from "./src/keychain";
 import type { ModelSpec } from "./src/models";
 import {
   detectPlatform,
@@ -225,9 +230,17 @@ function App() {
     if (!text) return;
 
     if (store.isGenerating()) {
-      store.queuedPrompts.update((q) => [...q, text]);
       if (!overrideText) store.draft.set("");
-      showNotice(`${store.t().queuedLabel} (${store.queuedPrompts().length})`);
+      if (store.midStreamBehavior() === "steer") {
+        store.queuedPrompts.update((q) => [text, ...q]);
+        activeAbort?.abort();
+        showNotice(
+          store.locale() === "zh" ? "已打断当前生成，立即发送新消息…" : "Interrupting current reply to send now…",
+        );
+      } else {
+        store.queuedPrompts.update((q) => [...q, text]);
+        showNotice(`${store.t().queuedLabel} (${store.queuedPrompts().length})`);
+      }
       return;
     }
 
@@ -317,12 +330,14 @@ function App() {
   // Hydrate persisted state + hardware + Keychain + Auto-Start on launch
   effect(() => {
     void (async () => {
-      const [persisted, hw, secureKey] = await Promise.all([
+      const [persisted, hw, secureKey, providerKeys] = await Promise.all([
         loadPersistedState(),
         detectHardwareProfile(),
         loadCloudApiKeySecure(),
+        loadAllProviderApiKeys(CLOUD_PROVIDERS.map((p) => p.id)),
       ]);
       store.hardware.set(hw);
+      store.cloudProviderKeys.set(providerKeys);
       hydrateAppStore(store, persisted, secureKey, (dir) => {
         void actions.refreshWorkspaceFiles(dir);
       });
@@ -583,6 +598,47 @@ function App() {
     }
   }
 
+  function setPermissionMode(next: "ask" | "readonly" | "auto") {
+    store.permissionMode.set(next);
+    showNotice(
+      store.locale() === "zh"
+        ? next === "ask"
+          ? "权限已设为「询问审批」：写文件与执行命令前弹窗确认"
+          : next === "readonly"
+            ? "权限已设为「仅只读」：禁止修改文件与执行命令"
+            : "权限已设为「自动执行」：工作区内免确认（高危仍拦截）"
+        : next === "ask"
+          ? "Permission: Ask before writes & shell"
+          : next === "readonly"
+            ? "Permission: Read-Only (mutations blocked)"
+            : "Permission: Auto in workspace (high-risk still prompts)",
+    );
+  }
+
+  function activateCloudModel(providerId: CloudProviderId, model: string) {
+    const prov = CLOUD_PROVIDERS.find((p) => p.id === providerId);
+    if (!prov) return;
+    const key = store.cloudProviderKeys()[providerId]?.trim() ?? "";
+    if (!key) {
+      store.modelsSubTab.set("cloud");
+      openDrawer("models");
+      showNotice(
+        store.locale() === "zh"
+          ? `请先为 ${prov.label} 配置 API Key`
+          : `Please enter an API Key for ${prov.label} first`,
+      );
+      return;
+    }
+    store.cloudConfig.set({
+      baseUrl: prov.baseUrl,
+      apiKey: key,
+      model,
+    });
+    store.routeTarget.set("cloud");
+    void saveCloudApiKeySecure(key);
+    showNotice(`${prov.label} · ${model}`);
+  }
+
   const renderComposer = () => (
     <Composer
       t={store.t}
@@ -605,11 +661,16 @@ function App() {
       plusMenuOpen={store.plusMenuOpen}
       onTogglePlusMenu={() => store.plusMenuOpen.update((v) => !v)}
       onClosePlusMenu={() => store.plusMenuOpen.set(false)}
+      permMenuOpen={store.permMenuOpen}
+      onTogglePermMenu={() => store.permMenuOpen.update((v) => !v)}
+      onClosePermMenu={() => store.permMenuOpen.set(false)}
       allModels={store.allModels}
       routeTarget={store.routeTarget}
       runningModelId={store.runningModelId}
       cachedModels={store.cachedModels}
       cloudConfig={store.cloudConfig}
+      cloudProviderKeys={store.cloudProviderKeys}
+      cloudProviderModels={store.cloudProviderModels}
       status={store.status}
       currentModelDisplay={store.currentModelDisplay}
       onSelectLocalModel={(m) => {
@@ -617,25 +678,16 @@ function App() {
         store.routeTarget.set("local");
         if (!isRun) void actions.handleStartModel(m);
       }}
-      onSelectCloudProvider={(prov) => {
-        store.cloudConfig.set({
-          ...store.cloudConfig(),
-          baseUrl: prov.baseUrl,
-          model: prov.model,
-        });
-        store.routeTarget.set("cloud");
-        if (!store.cloudConfig().apiKey) {
-          openDrawer("integrations");
-          showNotice(
-            store.locale() === "zh"
-              ? `已选择云端 ${prov.label}（${prov.model}），请填入 API Key`
-              : `Selected ${prov.label} (${prov.model}) — enter your API Key`,
-          );
-        } else {
-          showNotice(`${prov.label} · ${prov.model}`);
-        }
+      onActivateCloudModel={activateCloudModel}
+      onOpenModels={() => {
+        store.modelsSubTab.set("local");
+        openDrawer("models");
       }}
-      onOpenModels={() => openDrawer("models")}
+      onOpenCloudSetup={() => {
+        store.modelsSubTab.set("cloud");
+        store.drawerTab.set("models");
+        store.drawerOpen.set(true);
+      }}
       workspaceDir={store.workspaceDir}
       workspaceFiles={store.workspaceFiles}
       onChooseWorkspaceDir={() => void actions.handleChooseWorkspaceDir()}
@@ -644,24 +696,7 @@ function App() {
         store.workspaceFiles.set([]);
       }}
       permissionMode={store.permissionMode}
-      onCyclePermissionMode={() => {
-        const order: Array<"ask" | "readonly" | "auto"> = ["ask", "readonly", "auto"];
-        const next = order[(order.indexOf(store.permissionMode()) + 1) % order.length];
-        store.permissionMode.set(next);
-        showNotice(
-          store.locale() === "zh"
-            ? next === "ask"
-              ? "权限已切至「询问」：写文件与执行命令前弹窗审批"
-              : next === "readonly"
-                ? "权限已切至「只读」：禁止修改文件与执行命令"
-                : "权限已切至「自动」：工作区内免确认（高危仍拦截）"
-            : next === "ask"
-              ? "Permission: Ask before writes & shell"
-              : next === "readonly"
-                ? "Permission: Read-Only (mutations blocked)"
-                : "Permission: Auto in workspace (high-risk still prompts)",
-        );
-      }}
+      onSetPermissionMode={setPermissionMode}
       attachedDocs={store.attachedDocs}
       onPickDocs={() => {
         void pickLocalDocuments().then((picked) => {
@@ -804,6 +839,7 @@ function App() {
                 <View class="flex-1 flex-col">
                   <MessageList
                     t={store.t}
+                    locale={store.locale}
                     messages={() => store.activeSession().messages}
                     streamingOverlay={store.streamingOverlay}
                     isGenerating={store.isGenerating}
@@ -974,11 +1010,33 @@ function App() {
           backgroundMode={store.backgroundMode}
           onToggleBackgroundMode={() => store.backgroundMode.update((v) => !v)}
           permissionMode={store.permissionMode}
-          onCyclePermissionMode={() => {
-            const order: Array<"ask" | "readonly" | "auto"> = ["ask", "readonly", "auto"];
-            store.permissionMode.set(
-              order[(order.indexOf(store.permissionMode()) + 1) % order.length],
+          onSetPermissionMode={setPermissionMode}
+          midStreamBehavior={store.midStreamBehavior}
+          onSetMidStreamBehavior={(mode) => {
+            store.midStreamBehavior.set(mode);
+            showNotice(
+              store.locale() === "zh"
+                ? mode === "queue"
+                  ? "生成中发新消息：排队等待当前回复完成"
+                  : "生成中发新消息：立即打断当前回复并发送"
+                : mode === "queue"
+                  ? "Mid-stream messages will queue"
+                  : "Mid-stream messages will interrupt immediately",
             );
+          }}
+          modelsSubTab={store.modelsSubTab}
+          onSelectModelsSubTab={(sub) => store.modelsSubTab.set(sub)}
+          cloudProviderKeys={store.cloudProviderKeys}
+          onSaveProviderKey={(providerId, key) => {
+            store.cloudProviderKeys.update((prev) => ({ ...prev, [providerId]: key }));
+            void saveCloudApiKeySecure(key, providerId);
+          }}
+          cloudProviderModels={store.cloudProviderModels}
+          onSetProviderModels={(providerId, models) => {
+            store.cloudProviderModels.update((prev) => ({ ...prev, [providerId]: models }));
+          }}
+          onActivateCloudModel={(providerId, _baseUrl, model) => {
+            activateCloudModel(providerId as CloudProviderId, model);
           }}
           customSkills={store.customSkills}
           onAddCustomSkill={(sk) =>

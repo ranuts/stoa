@@ -90,29 +90,82 @@ export function GeneralTab(props: SettingsModalProps) {
           />
         </If>
 
-        <FormRow
-          label={zh() ? "Agent 执行权限策略" : "Agent Permission Policy"}
-          desc={
-            zh()
-              ? "询问：写文件/执行命令前弹窗审批 · 只读：禁止修改 · 自动：工作区内免确认（高危仍拦截）"
-              : "Ask: confirm writes/shell · Read-Only: block mutations · Auto: workspace hands-free"
-          }
-          value={
-            props.permissionMode() === "ask"
-              ? zh()
-                ? "弹窗审批"
-                : "Ask"
-              : props.permissionMode() === "readonly"
-                ? zh()
-                  ? "仅只读"
-                  : "Read-Only"
-                : zh()
-                  ? "自动放行"
-                  : "Auto"
-          }
-          active={props.permissionMode() !== "readonly"}
-          onPress={props.onCyclePermissionMode}
-        />
+        {/* Default Agent Permission Policy (3-way segmented control) */}
+        <View class="px-4 py-3 border-b border-border flex-row items-center justify-between gap-3">
+          <View class="flex-1 min-w-0">
+            <Text class="text-[13px] font-medium text-foreground">
+              {zh() ? "默认 Agent 执行权限" : "Default Agent Permission"}
+            </Text>
+            <Text class="text-[11px] text-muted-foreground mt-0.5">
+              {zh()
+                ? "询问：写文件/命令弹窗审批 · 只读：禁止修改 · 自动：工作区内免确认"
+                : "Ask: confirm mutations · Read-Only: block writes · Auto: workspace hands-free"}
+            </Text>
+          </View>
+          <View class="p-0.5 rounded-lg bg-muted flex-row">
+            <View
+              role="button"
+              class={`px-2.5 py-1 rounded-md ${props.permissionMode() === "ask" ? "bg-card" : ""}`}
+              onPress={() => props.onSetPermissionMode("ask")}
+            >
+              <Text class="text-[11px] font-medium text-foreground">
+                {zh() ? "询问" : "Ask"}
+              </Text>
+            </View>
+            <View
+              role="button"
+              class={`px-2.5 py-1 rounded-md ${props.permissionMode() === "readonly" ? "bg-card" : ""}`}
+              onPress={() => props.onSetPermissionMode("readonly")}
+            >
+              <Text class="text-[11px] font-medium text-foreground">
+                {zh() ? "只读" : "Read-Only"}
+              </Text>
+            </View>
+            <View
+              role="button"
+              class={`px-2.5 py-1 rounded-md ${props.permissionMode() === "auto" ? "bg-card" : ""}`}
+              onPress={() => props.onSetPermissionMode("auto")}
+            >
+              <Text class="text-[11px] font-medium text-foreground">
+                {zh() ? "自动" : "Auto"}
+              </Text>
+            </View>
+          </View>
+        </View>
+
+        {/* Mid-Stream Send Behavior (Queue vs Immediate Steer) */}
+        <View class="px-4 py-3 border-b border-border flex-row items-center justify-between gap-3">
+          <View class="flex-1 min-w-0">
+            <Text class="text-[13px] font-medium text-foreground">
+              {zh() ? "生成中发送新消息" : "While Generating"}
+            </Text>
+            <Text class="text-[11px] text-muted-foreground mt-0.5">
+              {zh()
+                ? "排队等待：加入队列待当前回复完成 · 立即打断：中止当前回复直接响应"
+                : "Queue: send after current reply · Steer: abort and reply immediately"}
+            </Text>
+          </View>
+          <View class="p-0.5 rounded-lg bg-muted flex-row">
+            <View
+              role="button"
+              class={`px-2.5 py-1 rounded-md ${props.midStreamBehavior() === "queue" ? "bg-card" : ""}`}
+              onPress={() => props.onSetMidStreamBehavior("queue")}
+            >
+              <Text class="text-[11px] font-medium text-foreground">
+                {zh() ? "排队等待" : "Queue"}
+              </Text>
+            </View>
+            <View
+              role="button"
+              class={`px-2.5 py-1 rounded-md ${props.midStreamBehavior() === "steer" ? "bg-card" : ""}`}
+              onPress={() => props.onSetMidStreamBehavior("steer")}
+            >
+              <Text class="text-[11px] font-medium text-foreground">
+                {zh() ? "立即打断" : "Steer"}
+              </Text>
+            </View>
+          </View>
+        </View>
 
         <FormRow
           label={zh() ? "空闲自动卸载释放内存" : "Idle Auto-Unload"}

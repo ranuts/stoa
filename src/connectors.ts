@@ -1,6 +1,6 @@
 import type { IconName } from "./components/Icon";
 
-export type ConnectorId = "chrome" | "context7" | "gateway" | "mcp-custom" | "cloud";
+export type ConnectorId = "chrome" | "context7" | "gateway" | "mcp-custom";
 
 export interface ConnectorCatalogEntry {
   id: ConnectorId;
@@ -52,14 +52,6 @@ export const CONNECTOR_CATALOG: ConnectorCatalogEntry[] = [
     badge: "Streamable HTTP",
     descZh: "连接公司内网或任意自定义 Streamable HTTP MCP 服务",
     descEn: "Connect internal or custom Streamable HTTP MCP servers",
-  },
-  {
-    id: "cloud",
-    icon: "sparkles",
-    name: "Cloud Model API",
-    badge: "Keychain",
-    descZh: "一键接入 DeepSeek / ChatGPT / Claude / Grok（系统 Keychain 加密）",
-    descEn: "One-click DeepSeek, ChatGPT, Claude & Grok stored in OS Keychain",
   },
 ];
 

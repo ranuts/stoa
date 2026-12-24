@@ -2,6 +2,7 @@ import { Image, Text, View } from "nsh";
 import type { JSX } from "nsh/jsx-runtime";
 import appIcon from "../../assets/icon.png";
 import type { UiStrings } from "../i18n";
+import { Icon } from "./Icon";
 
 export interface WelcomeStageProps {
   t: () => UiStrings;
@@ -27,9 +28,10 @@ export function WelcomeStage(props: WelcomeStageProps) {
             {(chip) => (
               <View
                 role="button"
-                class="px-3.5 py-1.5 rounded-[10px] bg-secondary border border-border hover:bg-muted/80 hover:border-foreground/20 active:scale-[0.97] transition-all duration-150 focus-visible:ring-2 focus-visible:ring-ring"
+                class="px-3 py-1.5 rounded-[10px] bg-secondary border border-border hover:bg-muted/80 hover:border-foreground/20 active:scale-[0.97] flex-row items-center gap-1.5 transition-all duration-150 focus-visible:ring-2 focus-visible:ring-ring"
                 onPress={() => props.onSelectStarter(chip().prompt)}
               >
+                <Icon name={chip().icon} size={13} tone="muted" />
                 <Text class="text-[12px] text-foreground">{chip().label}</Text>
               </View>
             )}

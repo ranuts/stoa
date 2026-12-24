@@ -10,33 +10,38 @@ function escapePsSingle(val: string): string {
   return val.replace(/'/g, "''");
 }
 
-function windowsSecretPath(): string {
+function accountName(providerId?: string): string {
+  return providerId ? `${ACCOUNT}-${providerId}` : ACCOUNT;
+}
+
+function windowsSecretPath(providerId?: string): string {
   const base = process.dataDir ?? `${os.homedir()}/AppData/Local/Stoa`;
-  return `${base}/cloud-api-key.dpapi`;
+  return `${base}/${accountName(providerId)}.dpapi`;
 }
 
 /**
- * Stores the Cloud API key using the OS native secret store so secrets are
- * never written in plaintext to stoa-state.json:
- * - macOS: Keychain (`/usr/bin/security`)
- * - Windows: DPAPI user-scoped encrypted blob via PowerShell `ConvertFrom-SecureString`
- * - Linux: Freedesktop Secret Service (`secret-tool`)
+ * Stores a Cloud API key using the OS native secret store so secrets are
+ * never written in plaintext to disk.
  */
-export async function saveCloudApiKeySecure(apiKey: string): Promise<boolean> {
+export async function saveCloudApiKeySecure(
+  apiKey: string,
+  providerId?: string,
+): Promise<boolean> {
   const platform = detectPlatform();
   const trimmed = apiKey.trim();
+  const acct = accountName(providerId);
 
   if (platform === "macos") {
     try {
       if (!trimmed) {
-        await run("/usr/bin/security", ["delete-generic-password", "-s", SERVICE, "-a", ACCOUNT], {
+        await run("/usr/bin/security", ["delete-generic-password", "-s", SERVICE, "-a", acct], {
           timeoutMs: 2000,
         }).catch(() => undefined);
         return true;
       }
       await run(
         "/usr/bin/security",
-        ["add-generic-password", "-U", "-s", SERVICE, "-a", ACCOUNT, "-w", trimmed],
+        ["add-generic-password", "-U", "-s", SERVICE, "-a", acct, "-w", trimmed],
         { timeoutMs: 2000 },
       );
       return true;
@@ -46,7 +51,7 @@ export async function saveCloudApiKeySecure(apiKey: string): Promise<boolean> {
   }
 
   if (platform === "windows") {
-    const filePath = windowsSecretPath();
+    const filePath = windowsSecretPath(providerId);
     try {
       if (!trimmed) {
         await fs.unlink(filePath).catch(() => undefined);
@@ -67,7 +72,7 @@ export async function saveCloudApiKeySecure(apiKey: string): Promise<boolean> {
   if (platform === "linux") {
     try {
       if (!trimmed) {
-        await run("secret-tool", ["clear", "service", SERVICE, "account", ACCOUNT], {
+        await run("secret-tool", ["clear", "service", SERVICE, "account", acct], {
           timeoutMs: 2000,
         }).catch(() => undefined);
         return true;
@@ -76,7 +81,7 @@ export async function saveCloudApiKeySecure(apiKey: string): Promise<boolean> {
         "sh",
         [
           "-c",
-          `printf '%s' "$1" | secret-tool store --label="Stoa Cloud API Key" service "${SERVICE}" account "${ACCOUNT}"`,
+          `printf '%s' "$1" | secret-tool store --label="Stoa Cloud API Key" service "${SERVICE}" account "${acct}"`,
           "--",
           trimmed,
         ],
@@ -91,14 +96,15 @@ export async function saveCloudApiKeySecure(apiKey: string): Promise<boolean> {
   return false;
 }
 
-export async function loadCloudApiKeySecure(): Promise<string> {
+export async function loadCloudApiKeySecure(providerId?: string): Promise<string> {
   const platform = detectPlatform();
+  const acct = accountName(providerId);
 
   if (platform === "macos") {
     try {
       const out = await run(
         "/usr/bin/security",
-        ["find-generic-password", "-s", SERVICE, "-a", ACCOUNT, "-w"],
+        ["find-generic-password", "-s", SERVICE, "-a", acct, "-w"],
         { timeoutMs: 2000 },
       );
       return out.stdout.trim();
@@ -108,7 +114,7 @@ export async function loadCloudApiKeySecure(): Promise<string> {
   }
 
   if (platform === "windows") {
-    const filePath = windowsSecretPath();
+    const filePath = windowsSecretPath(providerId);
     try {
       const script = [
         `if (-not (Test-Path '${escapePsSingle(filePath)}')) { exit 0 }`,
@@ -128,7 +134,7 @@ export async function loadCloudApiKeySecure(): Promise<string> {
 
   if (platform === "linux") {
     try {
-      const out = await run("secret-tool", ["lookup", "service", SERVICE, "account", ACCOUNT], {
+      const out = await run("secret-tool", ["lookup", "service", SERVICE, "account", acct], {
         timeoutMs: 2000,
       });
       return out.stdout.trim();
@@ -138,4 +144,17 @@ export async function loadCloudApiKeySecure(): Promise<string> {
   }
 
   return "";
+}
+
+export async function loadAllProviderApiKeys(
+  providerIds: string[],
+): Promise<Record<string, string>> {
+  const entries = await Promise.all(
+    providerIds.map(async (id) => [id, await loadCloudApiKeySecure(id)] as const),
+  );
+  const out: Record<string, string> = {};
+  for (const [id, key] of entries) {
+    if (key) out[id] = key;
+  }
+  return out;
 }

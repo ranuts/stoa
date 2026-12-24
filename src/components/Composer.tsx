@@ -1,6 +1,6 @@
 import { Image, Text, View } from "nsh";
 import { Input } from "nsh/base";
-import type { CloudProviderPreset } from "../cloud-presets";
+import type { CloudProviderId } from "../cloud-presets";
 import type { SlashCommand } from "../commands";
 import type { LocalModelPaths } from "../engine";
 import type { Locale, UiStrings } from "../i18n";
@@ -35,22 +35,28 @@ export interface ComposerProps {
   plusMenuOpen: () => boolean;
   onTogglePlusMenu: () => void;
   onClosePlusMenu: () => void;
+  permMenuOpen: () => boolean;
+  onTogglePermMenu: () => void;
+  onClosePermMenu: () => void;
   allModels: () => ModelSpec[];
   routeTarget: () => RouteTarget;
   runningModelId: () => string | null;
   cachedModels: () => Record<string, LocalModelPaths>;
   cloudConfig: () => CloudConfig;
+  cloudProviderKeys: () => Record<string, string>;
+  cloudProviderModels: () => Record<string, string[]>;
   status: () => ServerStatus;
   currentModelDisplay: () => string;
   onSelectLocalModel: (m: ModelSpec) => void;
-  onSelectCloudProvider: (provider: CloudProviderPreset) => void;
+  onActivateCloudModel: (providerId: CloudProviderId, model: string) => void;
   onOpenModels: () => void;
+  onOpenCloudSetup: () => void;
   workspaceDir: () => string;
   workspaceFiles: () => string[];
   onChooseWorkspaceDir: () => void;
   onClearWorkspaceDir: () => void;
   permissionMode: () => "ask" | "readonly" | "auto";
-  onCyclePermissionMode: () => void;
+  onSetPermissionMode: (mode: "ask" | "readonly" | "auto") => void;
   attachedDocs: () => AttachedDocument[];
   onPickDocs: () => void;
   onRemoveDoc: (id: string) => void;
@@ -108,7 +114,7 @@ export function Composer(props: ComposerProps) {
         </View>
       </If>
 
-      <If when={props.plusMenuOpen() || props.modelMenuOpen()}>
+      <If when={props.plusMenuOpen() || props.modelMenuOpen() || props.permMenuOpen()}>
         <View
           role="button"
           focusable={false}
@@ -117,6 +123,7 @@ export function Composer(props: ComposerProps) {
           onPress={() => {
             props.onClosePlusMenu();
             props.onCloseModelMenu();
+            props.onClosePermMenu();
           }}
         />
       </If>
@@ -210,6 +217,7 @@ export function Composer(props: ComposerProps) {
               }`}
               onPress={() => {
                 props.onCloseModelMenu();
+                props.onClosePermMenu();
                 props.onTogglePlusMenu();
               }}
             >
@@ -222,6 +230,7 @@ export function Composer(props: ComposerProps) {
               class="h-8 px-3 rounded-full bg-secondary hover:bg-muted/80 hover:border-foreground/20 active:scale-[0.97] border border-border flex-row items-center gap-1.5 transition-all duration-150 focus-visible:ring-2 focus-visible:ring-ring"
               onPress={() => {
                 props.onClosePlusMenu();
+                props.onClosePermMenu();
                 props.onToggleModelMenu();
               }}
             >
@@ -244,9 +253,17 @@ export function Composer(props: ComposerProps) {
 
             <View
               role="button"
-              accessibilityLabel={zh() ? "切换 Agent 执行权限" : "Switch agent permission mode"}
-              class="h-8 px-2.5 rounded-full bg-transparent hover:bg-muted/60 active:scale-[0.97] border border-border/70 flex-row items-center gap-1 transition-all duration-150 focus-visible:ring-2 focus-visible:ring-ring"
-              onPress={props.onCyclePermissionMode}
+              accessibilityLabel={zh() ? "选择 Agent 执行权限" : "Choose agent permission mode"}
+              class={`h-8 px-2.5 rounded-full active:scale-[0.97] border flex-row items-center gap-1 transition-all duration-150 focus-visible:ring-2 focus-visible:ring-ring ${
+                props.permMenuOpen()
+                  ? "bg-muted border-foreground/20"
+                  : "bg-transparent hover:bg-muted/60 border-border/70"
+              }`}
+              onPress={() => {
+                props.onClosePlusMenu();
+                props.onCloseModelMenu();
+                props.onTogglePermMenu();
+              }}
             >
               <Text class="text-[11.5px] text-muted-foreground">{permissionLabel()}</Text>
             </View>
@@ -283,6 +300,11 @@ export function Composer(props: ComposerProps) {
           </View>
         </View>
       </View>
+
+      {/* Quiet AI Disclaimer */}
+      <Text class="text-[11px] text-muted-foreground/75 text-center pt-0.5">
+        {props.t().aiDisclaimer}
+      </Text>
     </View>
   );
 }

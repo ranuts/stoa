@@ -66,6 +66,8 @@ export function handleGlobalKeyDown(
       store.plusMenuOpen.set(false);
     } else if (store.modelMenuOpen()) {
       store.modelMenuOpen.set(false);
+    } else if (store.permMenuOpen()) {
+      store.permMenuOpen.set(false);
     } else if (store.drawerOpen()) {
       store.drawerOpen.set(false);
     } else if (store.isGenerating()) {

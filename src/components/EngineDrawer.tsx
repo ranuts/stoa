@@ -1,4 +1,5 @@
 import { Scroll, Text, View } from "nsh";
+import { Icon, type IconName } from "./Icon";
 import { AdvancedTab } from "./settings/AdvancedTab";
 import { ConnectorsTab } from "./settings/ConnectorsTab";
 import { GeneralTab } from "./settings/GeneralTab";
@@ -8,12 +9,12 @@ import type { SettingsModalProps, SettingsTab } from "./settings/shared";
 
 export type { SettingsModalProps, SettingsTab } from "./settings/shared";
 
-const NAV_ITEMS: Array<{ id: SettingsTab; en: string; zh: string }> = [
-  { id: "general", en: "General", zh: "通用" },
-  { id: "memory", en: "Memory", zh: "长期记忆" },
-  { id: "models", en: "Models", zh: "模型" },
-  { id: "integrations", en: "Integrations", zh: "连接与扩展" },
-  { id: "advanced", en: "Advanced", zh: "高级调优" },
+const NAV_ITEMS: Array<{ id: SettingsTab; icon: IconName; en: string; zh: string }> = [
+  { id: "general", icon: "settings", en: "General", zh: "通用" },
+  { id: "memory", icon: "sparkles", en: "Memory", zh: "长期记忆" },
+  { id: "models", icon: "cpu", en: "Models", zh: "模型" },
+  { id: "integrations", icon: "plug", en: "Integrations", zh: "连接与扩展" },
+  { id: "advanced", icon: "sliders", en: "Advanced", zh: "高级调优" },
 ];
 
 export function EngineDrawer(props: SettingsModalProps) {
@@ -43,11 +44,16 @@ export function EngineDrawer(props: SettingsModalProps) {
                 return (
                   <View
                     role="button"
-                    class={`px-2.5 py-2 rounded-[10px] transition-all duration-150 active:scale-[0.98] focus-visible:ring-2 focus-visible:ring-ring ${
+                    class={`px-2.5 py-2 rounded-[10px] flex-row items-center gap-2.5 transition-all duration-150 active:scale-[0.98] focus-visible:ring-2 focus-visible:ring-ring ${
                       selected() ? "bg-muted" : "hover:bg-muted/60"
                     }`}
                     onPress={() => props.onSelectTab(item().id)}
                   >
+                    <Icon
+                      name={item().icon}
+                      size={14}
+                      tone={selected() ? "foreground" : "muted"}
+                    />
                     <Text
                       class={`text-[13px] ${
                         selected() ? "font-medium text-foreground" : "text-muted-foreground"

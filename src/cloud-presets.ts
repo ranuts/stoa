@@ -1,41 +1,49 @@
+export type CloudProviderId = "deepseek" | "openai" | "claude" | "grok";
+
 export interface CloudProviderPreset {
-  id: "deepseek" | "openai" | "claude" | "grok";
+  id: CloudProviderId;
   label: string;
   baseUrl: string;
-  model: string;
+  defaultModel: string;
+  models: string[];
   keyPlaceholder: string;
 }
 
 /**
  * Built-in flagship Cloud LLM provider presets (OpenAI-compatible endpoints).
+ * Users configure an API key per provider first, then pick or fetch models.
  */
 export const CLOUD_PROVIDERS: CloudProviderPreset[] = [
   {
     id: "deepseek",
     label: "DeepSeek",
     baseUrl: "https://api.deepseek.com",
-    model: "deepseek-chat",
+    defaultModel: "deepseek-chat",
+    models: ["deepseek-chat", "deepseek-reasoner"],
     keyPlaceholder: "sk-...",
   },
   {
     id: "openai",
-    label: "ChatGPT",
+    label: "ChatGPT (OpenAI)",
     baseUrl: "https://api.openai.com",
-    model: "gpt-4o",
+    defaultModel: "gpt-4o",
+    models: ["gpt-4o", "gpt-4o-mini", "o3-mini"],
     keyPlaceholder: "sk-proj-...",
   },
   {
     id: "claude",
-    label: "Claude",
+    label: "Claude (Anthropic)",
     baseUrl: "https://api.anthropic.com/v1",
-    model: "claude-sonnet-4-20250514",
+    defaultModel: "claude-sonnet-4-20250514",
+    models: ["claude-sonnet-4-20250514", "claude-3-7-sonnet-latest"],
     keyPlaceholder: "sk-ant-...",
   },
   {
     id: "grok",
-    label: "Grok",
+    label: "Grok (xAI)",
     baseUrl: "https://api.x.ai",
-    model: "grok-3",
+    defaultModel: "grok-3",
+    models: ["grok-3", "grok-3-mini"],
     keyPlaceholder: "xai-...",
   },
 ];
@@ -47,4 +55,43 @@ export function detectCloudProvider(baseUrl: string): CloudProviderPreset | null
   if (lower.includes("anthropic.com")) return CLOUD_PROVIDERS[2];
   if (lower.includes("x.ai")) return CLOUD_PROVIDERS[3];
   return null;
+}
+
+/**
+ * Validates an API key and fetches live available model IDs via GET /v1/models.
+ */
+export async function fetchProviderModels(
+  baseUrl: string,
+  apiKey: string,
+): Promise<{ ok: boolean; models: string[]; error?: string }> {
+  const clean = baseUrl.trim().replace(/\/+$/, "");
+  const endpoint = clean.endsWith("/v1") ? `${clean}/models` : `${clean}/v1/models`;
+  const ctrl = new AbortController();
+  const timer = setTimeout(() => ctrl.abort(), 8000);
+  try {
+    const res = await fetch(endpoint, {
+      headers: {
+        Authorization: `Bearer ${apiKey.trim()}`,
+        Accept: "application/json",
+      },
+      signal: ctrl.signal,
+    });
+    if (!res.ok) {
+      return { ok: false, models: [], error: `HTTP ${res.status}` };
+    }
+    const data = (await res.json()) as { data?: Array<{ id?: string }> };
+    const ids = (data.data ?? [])
+      .map((m) => m.id ?? "")
+      .filter((id) => Boolean(id) && !/embedding|whisper|tts|dall-e|moderation/i.test(id))
+      .slice(0, 16);
+    return { ok: true, models: ids };
+  } catch (err) {
+    return {
+      ok: false,
+      models: [],
+      error: err instanceof Error ? err.message : String(err),
+    };
+  } finally {
+    clearTimeout(timer);
+  }
 }

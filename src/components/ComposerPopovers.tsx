@@ -1,5 +1,5 @@
 import { Text, View } from "nsh";
-import { CLOUD_PROVIDERS, detectCloudProvider } from "../cloud-presets";
+import { CLOUD_PROVIDERS, detectCloudProvider, type CloudProviderId } from "../cloud-presets";
 import { commandDesc, commandLabel } from "../commands";
 import { getMonoFontFamily } from "../theme";
 import type { ComposerProps } from "./Composer";
@@ -12,6 +12,50 @@ import { Icon } from "./Icon";
  */
 export function ComposerPopovers(props: ComposerProps) {
   const zh = () => props.locale() === "zh";
+
+  const configuredCloudModels = () => {
+    const keys = props.cloudProviderKeys();
+    const fetched = props.cloudProviderModels();
+    const out: Array<{ providerId: CloudProviderId; providerLabel: string; model: string }> = [];
+    for (const prov of CLOUD_PROVIDERS) {
+      if (!keys[prov.id]?.trim()) continue;
+      const list = fetched[prov.id]?.length ? fetched[prov.id] : prov.models;
+      for (const m of list.slice(0, 4)) {
+        out.push({ providerId: prov.id, providerLabel: prov.label, model: m });
+      }
+    }
+    return out;
+  };
+
+  const permissionOptions: Array<{
+    id: "ask" | "readonly" | "auto";
+    titleZh: string;
+    titleEn: string;
+    descZh: string;
+    descEn: string;
+  }> = [
+    {
+      id: "ask",
+      titleZh: "询问审批",
+      titleEn: "Ask Approval",
+      descZh: "写文件与执行命令前弹窗确认（推荐）",
+      descEn: "Prompt before writing files or running commands",
+    },
+    {
+      id: "readonly",
+      titleZh: "仅只读",
+      titleEn: "Read-Only",
+      descZh: "允许读取与分析，禁止任何写入与命令执行",
+      descEn: "Read & inspect only; block writes and shell",
+    },
+    {
+      id: "auto",
+      titleZh: "自动执行",
+      titleEn: "Auto Execute",
+      descZh: "工作区内免确认，高危命令仍强制拦截",
+      descEn: "Auto-approve in workspace; high-risk still prompts",
+    },
+  ];
 
   return (
     <>
@@ -141,45 +185,75 @@ export function ComposerPopovers(props: ComposerProps) {
 
           <View class="h-[1px] bg-border my-1" />
           <Text class="px-2.5 py-0.5 text-[11px] font-medium text-muted-foreground">
-            {zh() ? "云端模型（需 API Key）" : "Cloud Models (API Key)"}
+            {zh() ? "云端模型（已配置 Key）" : "Cloud Models (Configured)"}
           </Text>
-          <Each of={CLOUD_PROVIDERS}>
-            {(prov) => {
-              const isSelected = () =>
-                props.routeTarget() === "cloud" &&
-                detectCloudProvider(props.cloudConfig().baseUrl)?.id === prov().id;
-              return (
-                <View
-                  role="button"
-                  class={`px-2.5 py-1.5 rounded-[10px] flex-row items-center justify-between gap-2 transition-colors ${
-                    isSelected() ? "bg-muted" : "hover:bg-muted/70"
-                  }`}
-                  onPress={() => {
-                    props.onCloseModelMenu();
-                    props.onSelectCloudProvider(prov());
-                  }}
-                >
-                  <View class="flex-row items-center gap-2 flex-1 min-w-0">
-                    <Text class="text-[12.5px] font-medium text-foreground">{prov().label}</Text>
-                    <Text class="text-[11px] text-muted-foreground" style={{ numberOfLines: 1 }}>
-                      {prov().model}
-                    </Text>
+          <If
+            when={configuredCloudModels().length > 0}
+            else={
+              <View
+                role="button"
+                class="px-2.5 py-2 rounded-[10px] hover:bg-muted/70 flex-row items-center justify-between gap-2 transition-colors"
+                onPress={() => {
+                  props.onCloseModelMenu();
+                  props.onOpenCloudSetup();
+                }}
+              >
+                <Text class="text-[12px] text-accent font-medium">
+                  {zh()
+                    ? "+ 配置云端服务商 (DeepSeek / ChatGPT / Claude / Grok)…"
+                    : "+ Configure Cloud Providers (DeepSeek / ChatGPT / Claude / Grok)…"}
+                </Text>
+              </View>
+            }
+          >
+            <Each of={configuredCloudModels()}>
+              {(item) => {
+                const isSelected = () =>
+                  props.routeTarget() === "cloud" &&
+                  detectCloudProvider(props.cloudConfig().baseUrl)?.id === item().providerId &&
+                  props.cloudConfig().model === item().model;
+                return (
+                  <View
+                    role="button"
+                    class={`px-2.5 py-1.5 rounded-[10px] flex-row items-center justify-between gap-2 transition-colors ${
+                      isSelected() ? "bg-muted" : "hover:bg-muted/70"
+                    }`}
+                    onPress={() => {
+                      props.onCloseModelMenu();
+                      props.onActivateCloudModel(item().providerId, item().model);
+                    }}
+                  >
+                    <View class="flex-row items-center gap-2 flex-1 min-w-0">
+                      <View
+                        class="w-1.5 h-1.5 rounded-full"
+                        style={{ backgroundColor: isSelected() ? "#28a948" : "#0a6cff" }}
+                      />
+                      <Text class="text-[12.5px] font-medium text-foreground" style={{ numberOfLines: 1 }}>
+                        {item().model}
+                      </Text>
+                    </View>
+                    <View class="px-1.5 py-0.5 rounded-[6px] bg-secondary border border-border">
+                      <Text class="text-[10.5px] font-medium text-muted-foreground">
+                        {item().providerLabel}
+                      </Text>
+                    </View>
                   </View>
-                  <View class="px-1.5 py-0.5 rounded-[6px] bg-secondary border border-border">
-                    <Text class="text-[10.5px] font-medium text-muted-foreground">
-                      {isSelected()
-                        ? zh()
-                          ? "云端 · 使用中"
-                          : "Cloud · Active"
-                        : zh()
-                          ? "云端"
-                          : "Cloud"}
-                    </Text>
-                  </View>
-                </View>
-              );
-            }}
-          </Each>
+                );
+              }}
+            </Each>
+            <View
+              role="button"
+              class="px-2.5 py-1.5 rounded-[10px] hover:bg-muted/70 flex-row items-center justify-between"
+              onPress={() => {
+                props.onCloseModelMenu();
+                props.onOpenCloudSetup();
+              }}
+            >
+              <Text class="text-[11.5px] text-muted-foreground">
+                {zh() ? "+ 配置更多云端服务商 / Key…" : "+ Configure Cloud Providers / Keys…"}
+              </Text>
+            </View>
+          </If>
 
           <View class="h-[1px] bg-border my-1" />
           <View
@@ -197,9 +271,48 @@ export function ComposerPopovers(props: ComposerProps) {
         </View>
       </If>
 
+      {/* Permission Mode Selector Popover */}
+      <If when={props.permMenuOpen()}>
+        <View class="absolute bottom-full left-36 mb-2 w-[272px] rounded-[16px] bg-card border border-border shadow-xl p-1.5 flex-col gap-0.5">
+          <Text class="px-2.5 py-1 text-[11px] font-medium text-muted-foreground">
+            {zh() ? "Agent 工具执行权限" : "Agent Execution Permission"}
+          </Text>
+          <Each of={permissionOptions}>
+            {(opt) => {
+              const active = () => props.permissionMode() === opt().id;
+              return (
+                <View
+                  role="button"
+                  accessibilityLabel={zh() ? opt().titleZh : opt().titleEn}
+                  class={`px-2.5 py-2 rounded-[10px] flex-col gap-0.5 transition-colors ${
+                    active() ? "bg-muted" : "hover:bg-muted/70"
+                  }`}
+                  onPress={() => {
+                    props.onSetPermissionMode(opt().id);
+                    props.onClosePermMenu();
+                  }}
+                >
+                  <View class="flex-row items-center justify-between">
+                    <Text class="text-[12.5px] font-medium text-foreground">
+                      {zh() ? opt().titleZh : opt().titleEn}
+                    </Text>
+                    <If when={active()}>
+                      <Text class="text-[11px] font-semibold text-accent">✓</Text>
+                    </If>
+                  </View>
+                  <Text class="text-[11px] text-muted-foreground">
+                    {zh() ? opt().descZh : opt().descEn}
+                  </Text>
+                </View>
+              );
+            }}
+          </Each>
+        </View>
+      </If>
+
       {/* Compact `+` Attachments & Modes Popover */}
       <If when={props.plusMenuOpen()}>
-        <View class="absolute bottom-full left-0 mb-2 w-[224px] rounded-[16px] bg-card border border-border shadow-xl p-1.5 flex-col gap-0.5">
+        <View class="absolute bottom-full left-0 mb-2 w-[240px] rounded-[16px] bg-card border border-border shadow-xl p-1.5 flex-col gap-0.5">
           <If when={props.desktop}>
             <View
               role="button"
@@ -209,13 +322,16 @@ export function ComposerPopovers(props: ComposerProps) {
                 props.onChooseWorkspaceDir();
               }}
             >
-              <Text class="text-[13px] text-foreground flex-1" style={{ numberOfLines: 1 }}>
-                {props.workspaceDir()
-                  ? props.workspaceDir().split(/[/\\]/).pop() ?? props.workspaceDir()
-                  : zh()
-                    ? "打开本地目录 (⌘O)"
-                    : "Open Folder (⌘O)"}
-              </Text>
+              <View class="flex-row items-center gap-2.5 flex-1 min-w-0">
+                <Icon name="folder" size={14} tone={props.workspaceDir() ? "accent" : "muted"} />
+                <Text class="text-[13px] text-foreground flex-1" style={{ numberOfLines: 1 }}>
+                  {props.workspaceDir()
+                    ? props.workspaceDir().split(/[/\\]/).pop() ?? props.workspaceDir()
+                    : zh()
+                      ? "打开本地目录 (⌘O)"
+                      : "Open Folder (⌘O)"}
+                </Text>
+              </View>
               <If when={Boolean(props.workspaceDir())}>
                 <Text class="text-[11px] text-accent">{props.workspaceFiles().length}</Text>
               </If>
@@ -223,36 +339,39 @@ export function ComposerPopovers(props: ComposerProps) {
           </If>
           <View
             role="button"
-            class="px-3 py-2 rounded-[10px] hover:bg-muted/80 transition-colors"
+            class="px-3 py-2 rounded-[10px] hover:bg-muted/80 flex-row items-center gap-2.5 transition-colors"
             onPress={() => {
               props.onClosePlusMenu();
               props.onPickDocs();
             }}
           >
+            <Icon name="paperclip" size={14} tone="muted" />
             <Text class="text-[13px] text-foreground">
               {zh() ? "添加文件 (PDF / 代码)" : "Attach Files"}
             </Text>
           </View>
           <View
             role="button"
-            class="px-3 py-2 rounded-[10px] hover:bg-muted/80 transition-colors"
+            class="px-3 py-2 rounded-[10px] hover:bg-muted/80 flex-row items-center gap-2.5 transition-colors"
             onPress={() => {
               props.onClosePlusMenu();
               props.onPickImages();
             }}
           >
+            <Icon name="image" size={14} tone="muted" />
             <Text class="text-[13px] text-foreground">
               {zh() ? "添加图片 (识图)" : "Attach Images"}
             </Text>
           </View>
           <View
             role="button"
-            class="px-3 py-2 rounded-[10px] hover:bg-muted/80 transition-colors"
+            class="px-3 py-2 rounded-[10px] hover:bg-muted/80 flex-row items-center gap-2.5 transition-colors"
             onPress={() => {
               props.onClosePlusMenu();
               props.onPasteImage();
             }}
           >
+            <Icon name="copy" size={14} tone="muted" />
             <Text class="text-[13px] text-foreground">
               {zh() ? "粘贴剪贴板截图" : "Paste Screenshot"}
             </Text>
@@ -263,7 +382,10 @@ export function ComposerPopovers(props: ComposerProps) {
             class="px-3 py-2 rounded-[10px] hover:bg-muted/80 flex-row items-center justify-between transition-colors"
             onPress={props.onToggleThinking}
           >
-            <Text class="text-[13px] text-foreground">{props.t().thinkingOn}</Text>
+            <View class="flex-row items-center gap-2.5">
+              <Icon name="sparkles" size={14} tone={props.enableThinking() ? "accent" : "muted"} />
+              <Text class="text-[13px] text-foreground">{props.t().thinkingOn}</Text>
+            </View>
             <Text
               class={`text-[11.5px] font-medium ${
                 props.enableThinking() ? "text-accent" : "text-muted-foreground"
@@ -277,9 +399,12 @@ export function ComposerPopovers(props: ComposerProps) {
             class="px-3 py-2 rounded-[10px] hover:bg-muted/80 flex-row items-center justify-between transition-colors"
             onPress={props.onToggleWebSearch}
           >
-            <Text class="text-[13px] text-foreground">
-              {zh() ? "官方联网检索" : "Web Search"}
-            </Text>
+            <View class="flex-row items-center gap-2.5">
+              <Icon name="plug" size={14} tone={props.webSearchEnabled() ? "accent" : "muted"} />
+              <Text class="text-[13px] text-foreground">
+                {zh() ? "官方联网检索" : "Web Search"}
+              </Text>
+            </View>
             <Text
               class={`text-[11.5px] font-medium ${
                 props.webSearchEnabled() ? "text-accent" : "text-muted-foreground"

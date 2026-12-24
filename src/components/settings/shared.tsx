@@ -54,7 +54,16 @@ export interface SettingsModalProps {
   backgroundMode: () => boolean;
   onToggleBackgroundMode: () => void;
   permissionMode: () => "ask" | "readonly" | "auto";
-  onCyclePermissionMode: () => void;
+  onSetPermissionMode: (mode: "ask" | "readonly" | "auto") => void;
+  midStreamBehavior: () => "queue" | "steer";
+  onSetMidStreamBehavior: (mode: "queue" | "steer") => void;
+  modelsSubTab: () => "local" | "cloud";
+  onSelectModelsSubTab: (tab: "local" | "cloud") => void;
+  cloudProviderKeys: () => Record<string, string>;
+  onSaveProviderKey: (providerId: string, apiKey: string) => void;
+  cloudProviderModels: () => Record<string, string[]>;
+  onSetProviderModels: (providerId: string, models: string[]) => void;
+  onActivateCloudModel: (providerId: string, baseUrl: string, model: string) => void;
   customSkills: () => CustomSkill[];
   onAddCustomSkill: (skill: CustomSkill) => void;
   onDeleteCustomSkill: (id: string) => void;

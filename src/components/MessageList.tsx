@@ -1,7 +1,7 @@
 import { Clipboard, Image, List, Text, View, openUrl, signal, type ListRef } from "nsh";
 import { Input } from "nsh/base";
 import { hasUndoableBackup, undoFileWrite } from "../hitl";
-import type { UiStrings } from "../i18n";
+import type { Locale, UiStrings } from "../i18n";
 import { parseContentBlocks, type ContentBlock } from "../markdown";
 import { parseStreamingBlocksCached } from "../stream-smooth";
 import { getMonoFontFamily } from "../theme";
@@ -17,6 +17,7 @@ export interface StreamingOverlay {
 
 export interface MessageListProps {
   t: () => UiStrings;
+  locale?: () => Locale;
   messages: () => ChatMessage[];
   streamingOverlay?: () => StreamingOverlay | null;
   isGenerating: () => boolean;
@@ -46,16 +47,21 @@ function parseCompletedBlocksCached(msgId: string, content: string): ContentBloc
   return parsed;
 }
 
-function formatMetrics(m: TurnMetrics): string {
+function formatMetrics(m: TurnMetrics, locale: Locale): string {
+  const zh = locale === "zh";
   const parts: string[] = [];
-  if (m.predTps) parts.push(`${m.predTps.toFixed(1)} tok/s`);
-  if (m.promptMs !== undefined) parts.push(`prefill ${(m.promptMs / 1000).toFixed(2)}s`);
-  if (m.cacheN && m.cacheN > 0) parts.push(`cache ${m.cacheN} tok`);
+  if (m.predTps) parts.push(zh ? `${m.predTps.toFixed(1)} 字/秒` : `${m.predTps.toFixed(1)} tok/s`);
+  if (m.promptMs !== undefined) {
+    parts.push(
+      zh ? `首字 ${(m.promptMs / 1000).toFixed(2)}s` : `prefill ${(m.promptMs / 1000).toFixed(2)}s`,
+    );
+  }
+  if (m.cacheN && m.cacheN > 0) parts.push(zh ? `缓存 ${m.cacheN}` : `cache ${m.cacheN} tok`);
   if (m.draftN && m.draftN > 0 && m.draftAccepted !== undefined) {
     const pct = Math.round((m.draftAccepted / m.draftN) * 100);
-    parts.push(`ngram ${pct}%`);
+    parts.push(zh ? `加速命中 ${pct}%` : `ngram ${pct}%`);
   }
-  parts.push(`${(m.wallMs / 1000).toFixed(2)}s`);
+  parts.push(zh ? `共 ${(m.wallMs / 1000).toFixed(2)}s` : `${(m.wallMs / 1000).toFixed(2)}s`);
   return parts.join(" · ");
 }
 
@@ -66,6 +72,8 @@ export function MessageList(props: MessageListProps) {
   const editingDraft = signal("");
   const expandedTools = signal<Record<string, boolean>>({});
   const undoneTools = signal<Record<string, boolean>>({});
+
+  const currentLocale = (): Locale => props.locale?.() ?? "en";
 
   const monoFont = () => {
     const fam = getMonoFontFamily();
@@ -144,7 +152,9 @@ export function MessageList(props: MessageListProps) {
                             <View class="flex-row items-center gap-1.5">
                               <Icon name="sparkles" size={13} tone="muted" />
                               <Text class="text-[12px] font-medium text-muted-foreground">
-                                Thinking · {liveReasoning().length} chars
+                                {currentLocale() === "zh"
+                                  ? `思考过程 · ${liveReasoning().length} 字`
+                                  : `Thinking · ${liveReasoning().length} chars`}
                               </Text>
                             </View>
                             <Text class="text-[11px] text-muted-foreground">
@@ -362,23 +372,24 @@ export function MessageList(props: MessageListProps) {
                   </View>
                 </If>
 
-                {/* Quiet Footer Actions (only after content exists & settled) */}
+                {/* Quiet Footer Actions (per-button hover only; metrics stay calm) */}
                 <If when={!isEditing() && (isUser() || (!isStreamingThis() && Boolean(liveContent())))}>
                   <View
-                    class={`flex-row items-center mt-2 gap-3 opacity-60 hover:opacity-100 transition-opacity duration-150 ${
+                    class={`flex-row items-center mt-2 gap-3 ${
                       isUser() ? "justify-end px-1" : "justify-between"
                     }`}
                   >
-                    <View class="flex-row items-center gap-3.5">
+                    <View class="flex-row items-center gap-1.5">
                       <View
                         role="button"
-                        class="hover:opacity-80 active:scale-[0.95] transition-all duration-150"
+                        class="px-1.5 py-0.5 rounded-[6px] flex-row items-center gap-1 opacity-70 hover:opacity-100 hover:bg-muted/70 active:scale-[0.96] transition-all duration-150"
                         onPress={() => {
                           void Clipboard.writeText(msg().content).then(() =>
                             props.onCopied(props.t().copied),
                           );
                         }}
                       >
+                        <Icon name="copy" size={12} tone="muted" />
                         <Text class="text-[11px] text-muted-foreground">{props.t().copy}</Text>
                       </View>
                       <If
@@ -386,9 +397,10 @@ export function MessageList(props: MessageListProps) {
                         else={
                           <View
                             role="button"
-                            class="hover:opacity-80"
+                            class="px-1.5 py-0.5 rounded-[6px] flex-row items-center gap-1 opacity-70 hover:opacity-100 hover:bg-muted/70 active:scale-[0.96] transition-all duration-150"
                             onPress={() => props.onRegenerate(msg().id)}
                           >
+                            <Icon name="rotate-ccw" size={12} tone="muted" />
                             <Text class="text-[11px] text-muted-foreground">
                               {props.t().regenerate}
                             </Text>
@@ -397,12 +409,13 @@ export function MessageList(props: MessageListProps) {
                       >
                         <View
                           role="button"
-                          class="hover:opacity-80"
+                          class="px-1.5 py-0.5 rounded-[6px] flex-row items-center gap-1 opacity-70 hover:opacity-100 hover:bg-muted/70 active:scale-[0.96] transition-all duration-150"
                           onPress={() => {
                             editingMsgId.set(msg().id);
                             editingDraft.set(msg().content);
                           }}
                         >
+                          <Icon name="git-branch" size={12} tone="muted" />
                           <Text class="text-[11px] text-muted-foreground">
                             {props.t().editBranch}
                           </Text>
@@ -411,8 +424,8 @@ export function MessageList(props: MessageListProps) {
                     </View>
 
                     <If when={Boolean(msg().metrics)}>
-                      <Text class="text-[11px] text-muted-foreground" style={monoFont()}>
-                        {msg().metrics ? formatMetrics(msg().metrics!) : ""}
+                      <Text class="text-[11px] text-muted-foreground/75" style={monoFont()}>
+                        {msg().metrics ? formatMetrics(msg().metrics!, currentLocale()) : ""}
                       </Text>
                     </If>
                   </View>

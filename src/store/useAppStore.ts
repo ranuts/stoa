@@ -49,6 +49,8 @@ export function createAppStore(mobile: boolean) {
   const searchOpen = signal<boolean>(false);
   const plusMenuOpen = signal<boolean>(false);
   const modelMenuOpen = signal<boolean>(false);
+  const permMenuOpen = signal<boolean>(false);
+  const modelsSubTab = signal<"local" | "cloud">("local");
   const mainView = signal<"chat" | "scheduled">("chat");
   const rightDockTab = signal<RightDockTab>("files");
   const activeArtifact = signal<ArtifactItem | null>(null);
@@ -65,10 +67,12 @@ export function createAppStore(mobile: boolean) {
   const routeTarget = signal<RouteTarget>("local");
   const engineBackend = signal<EngineBackend>("llama.cpp");
   const cloudConfig = signal<CloudConfig>({
-    baseUrl: "https://api.openai.com",
+    baseUrl: "https://api.deepseek.com",
     apiKey: "",
-    model: "gpt-4o-mini",
+    model: "deepseek-chat",
   });
+  const cloudProviderKeys = signal<Record<string, string>>({});
+  const cloudProviderModels = signal<Record<string, string[]>>({});
   const hardware = signal<HardwareProfile>(buildHardwareProfile(16, false));
   const activePresetId = signal<string>(PRESETS[0].id);
   const enableThinking = signal<boolean>(PRESETS[0].enableThinking);
@@ -84,6 +88,7 @@ export function createAppStore(mobile: boolean) {
   const toolsEnabled = signal<boolean>(true);
   const webSearchEnabled = signal<boolean>(true);
   const permissionMode = signal<"ask" | "readonly" | "auto">("ask");
+  const midStreamBehavior = signal<"queue" | "steer">("queue");
   const workspacePanelOpen = signal<boolean>(false);
   const autoStartModel = signal<boolean>(true);
   const backgroundMode = signal<boolean>(true);
@@ -176,6 +181,8 @@ export function createAppStore(mobile: boolean) {
     searchOpen,
     plusMenuOpen,
     modelMenuOpen,
+    permMenuOpen,
+    modelsSubTab,
     mainView,
     rightDockTab,
     activeArtifact,
@@ -191,6 +198,8 @@ export function createAppStore(mobile: boolean) {
     routeTarget,
     engineBackend,
     cloudConfig,
+    cloudProviderKeys,
+    cloudProviderModels,
     hardware,
     activePresetId,
     enableThinking,
@@ -206,6 +215,7 @@ export function createAppStore(mobile: boolean) {
     toolsEnabled,
     webSearchEnabled,
     permissionMode,
+    midStreamBehavior,
     workspacePanelOpen,
     autoStartModel,
     backgroundMode,
@@ -309,6 +319,8 @@ export function hydrateAppStore(
   if (s.backgroundMode !== undefined) store.backgroundMode.set(s.backgroundMode);
   if (s.webSearchEnabled !== undefined) store.webSearchEnabled.set(s.webSearchEnabled);
   if (s.permissionMode) store.permissionMode.set(s.permissionMode);
+  if (s.midStreamBehavior) store.midStreamBehavior.set(s.midStreamBehavior);
+  if (s.cloudProviderModels) store.cloudProviderModels.set(s.cloudProviderModels);
   if (Array.isArray(s.customSkills)) store.customSkills.set(s.customSkills);
   if (Array.isArray(s.memories)) store.memories.set(s.memories);
   if (Array.isArray(s.scheduledTasks)) store.scheduledTasks.set(s.scheduledTasks);
@@ -349,6 +361,8 @@ export function snapshotAppStore(store: AppStore): PersistedState {
       backgroundMode: store.backgroundMode(),
       webSearchEnabled: store.webSearchEnabled(),
       permissionMode: store.permissionMode(),
+      midStreamBehavior: store.midStreamBehavior(),
+      cloudProviderModels: store.cloudProviderModels(),
       customSkills: store.customSkills(),
       memories: store.memories(),
       scheduledTasks: store.scheduledTasks(),

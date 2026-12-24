@@ -33,6 +33,8 @@ export interface PersistedSettings {
   backgroundMode?: boolean;
   webSearchEnabled?: boolean;
   permissionMode?: "ask" | "readonly" | "auto";
+  midStreamBehavior?: "queue" | "steer";
+  cloudProviderModels?: Record<string, string[]>;
   customSkills?: CustomSkill[];
   memories?: MemoryItem[];
   scheduledTasks?: ScheduledTask[];

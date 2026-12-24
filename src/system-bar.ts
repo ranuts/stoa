@@ -49,14 +49,12 @@ export function syncSystemBars(s: SystemBarState): void {
         { role: "about" },
         {
           label: zh ? "检查更新…" : "Check for Updates…",
-          symbol: "arrow.triangle.2.circlepath",
           onSelect: s.onCheckUpdates,
         },
         { type: "separator" },
         {
           label: zh ? "引擎与偏好设置…" : "Settings…",
           shortcut: "mod+,",
-          symbol: "gearshape",
           onSelect: s.onOpenEngine,
         },
         { type: "separator" },
@@ -73,20 +71,17 @@ export function syncSystemBars(s: SystemBarState): void {
         {
           label: zh ? "新建对话" : "New Thread",
           shortcut: "mod+n",
-          symbol: "square.and.pencil",
           onSelect: s.onNewThread,
         },
         {
           label: zh ? "快捷提问" : "Quick Ask",
           shortcut: "mod+shift+k",
-          symbol: "bolt.fill",
           onSelect: s.onOpenQuickAsk,
         },
         { type: "separator" },
         {
           label: zh ? "导出当前对话为 Markdown" : "Export Thread as Markdown",
           shortcut: "mod+e",
-          symbol: "square.and.arrow.up",
           onSelect: s.onExportMarkdown,
         },
         { type: "separator" },
@@ -111,24 +106,20 @@ export function syncSystemBars(s: SystemBarState): void {
         {
           label: zh ? "显示 / 隐藏侧边栏" : "Toggle Sidebar",
           shortcut: "mod+\\",
-          symbol: "sidebar.left",
           onSelect: s.onToggleSidebar,
         },
         {
           label: zh ? "本地模型面板" : "Local Models Drawer",
           shortcut: "mod+m",
-          symbol: "cpu",
           onSelect: s.onOpenModels,
         },
         {
           label: zh ? "引擎与调优面板" : "Engine & Tuning Drawer",
-          symbol: "slider.horizontal.3",
           onSelect: s.onOpenEngine,
         },
         { type: "separator" },
         {
           label: zh ? "外观主题" : "Appearance",
-          symbol: "circle.lefthalf.filled",
           submenu: [
             {
               label: zh ? "跟随系统" : "Auto (System)",
@@ -149,7 +140,6 @@ export function syncSystemBars(s: SystemBarState): void {
         },
         {
           label: zh ? "语言 / Language" : "Language / 语言",
-          symbol: "globe",
           submenu: [
             {
               label: "English",
@@ -173,7 +163,6 @@ export function syncSystemBars(s: SystemBarState): void {
         {
           label: zh ? "深度思考模式 (Thinking)" : "Thinking Mode",
           shortcut: "mod+t",
-          symbol: "sparkles",
           checked: s.enableThinking,
           onSelect: s.onToggleThinking,
         },
@@ -195,24 +184,20 @@ export function syncSystemBars(s: SystemBarState): void {
         { type: "separator" },
         {
           label: zh ? "保存 KV Slot 到 SSD" : "Save KV Slot to SSD",
-          symbol: "externaldrive.badge.plus",
           onSelect: s.onSaveKv,
         },
         {
           label: zh ? "从 SSD 恢复 KV Slot" : "Restore KV Slot from SSD",
-          symbol: "externaldrive.badge.checkmark",
           onSelect: s.onLoadKv,
         },
         { type: "separator" },
         {
           label: zh ? "本地 AI 网关 (:11435)" : "Local AI Gateway (:11435)",
-          symbol: "network",
           checked: s.gatewayRunning,
           onSelect: s.onToggleGateway,
         },
         {
           label: zh ? "停止本地引擎释放内存" : "Stop Local Engine (Free RAM)",
-          symbol: "stop.circle",
           disabled: !s.runningModelName,
           onSelect: s.onStopEngine,
         },
@@ -243,12 +228,10 @@ export function syncSystemBars(s: SystemBarState): void {
     { type: "separator" },
     {
       label: zh ? `快捷提问 (${s.shortcutLabel})` : `Quick Ask (${s.shortcutLabel})`,
-      symbol: "bolt.fill",
       onSelect: s.onOpenQuickAsk,
     },
     {
       label: zh ? "新建对话" : "New Thread",
-      symbol: "square.and.pencil",
       onSelect: () => {
         s.onNewThread();
         Window.get("main")?.focus();
@@ -256,7 +239,6 @@ export function syncSystemBars(s: SystemBarState): void {
     },
     {
       label: zh ? "显示主窗口" : "Show Main Window",
-      symbol: "macwindow",
       onSelect: () => Window.get("main")?.focus(),
     },
     { type: "separator" },
@@ -272,7 +254,6 @@ export function syncSystemBars(s: SystemBarState): void {
     },
     {
       label: zh ? "停止本地引擎释放内存" : "Stop Local Engine (Free RAM)",
-      symbol: "stop.circle",
       disabled: !s.runningModelName,
       onSelect: s.onStopEngine,
     },

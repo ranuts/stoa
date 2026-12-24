@@ -123,6 +123,7 @@ export interface UiStrings {
   backgroundModeDesc: string;
   customSkillsTitle: string;
   addSkill: string;
+  aiDisclaimer: string;
 }
 
 const EN: UiStrings = {
@@ -264,6 +265,7 @@ const EN: UiStrings = {
   backgroundModeDesc: "Closing the window hides Stoa to the menu bar for instant ⌘⇧K & Gateway access",
   customSkillsTitle: "Custom / Skills",
   addSkill: "Add Skill",
+  aiDisclaimer: "AI-generated content may contain mistakes. Please verify important information.",
 };
 
 const ZH: UiStrings = {
@@ -405,6 +407,7 @@ const ZH: UiStrings = {
   backgroundModeDesc: "关闭窗口后退居顶部菜单栏不退出，随时响应 ⌘⇧K 与本地网关",
   customSkillsTitle: "自定义 / 技能模板 (Skills)",
   addSkill: "添加技能",
+  aiDisclaimer: "AI 生成内容可能存在错误，请核实重要信息。",
 };
 
 export function getStrings(locale: Locale): UiStrings {
