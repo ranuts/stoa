@@ -126,14 +126,14 @@ export function MessageList(props: MessageListProps) {
           const isEditing = () => editingMsgId() === msg().id;
 
           return (
-            <View class="max-w-[700px] w-full self-center mb-6">
-              <View class={isUser() ? "self-end max-w-[82%] flex-col items-end" : "self-start w-full py-1"}>
+            <View class="max-w-[680px] w-full self-center mb-7">
+              <View class={isUser() ? "self-end max-w-[80%] flex-col items-end" : "self-start w-full py-1"}>
                 <If
                   when={isUser() && isEditing()}
                   else={
                     <View
                       selectable
-                      class={isUser() ? "px-4 py-2.5 rounded-[20px] bg-muted" : "w-full"}
+                      class={isUser() ? "px-4 py-2.5 rounded-[22px] bg-muted/75" : "w-full"}
                     >
                       {/* Attached Images */}
                       <If when={Boolean(msg().images && msg().images!.length > 0)}>

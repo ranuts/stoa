@@ -889,6 +889,7 @@ function App() {
         <TopBar
           t={store.t}
           desktop={desktop}
+          sidebarOpen={store.sidebarOpen}
           isEmptyThread={store.isEmptyThread}
           sessionTitle={() => store.activeSession().title}
           isGenerating={store.isGenerating}

@@ -136,7 +136,7 @@ export function Composer(props: ComposerProps) {
       <ComposerPopovers {...props} />
 
       {/* Minimalist Composer Card */}
-      <View class="w-full rounded-[20px] bg-card border border-border shadow-md px-4 pt-3.5 pb-3">
+      <View class="w-full rounded-[22px] bg-card border border-border/80 shadow-md px-4 pt-3.5 pb-2.5">
         {/* Bound Folder / Attached Docs / Images Row (only shown when non-empty) */}
         <If
           when={
@@ -213,16 +213,14 @@ export function Composer(props: ComposerProps) {
           onSubmit={props.onSend}
         />
 
-        {/* Ultra-Clean Bottom Bar: [+], [Model], [Permission] ———— [Send] */}
-        <View class="flex-row items-center justify-between pt-3">
-          <View class="flex-row items-center gap-2">
+        {/* Ghost-First Bottom Bar: [+] [Model ▾] [Permission ▾] ———— [Send] */}
+        <View class="flex-row items-center justify-between pt-2.5">
+          <View class="flex-row items-center gap-1">
             <View
               role="button"
               accessibilityLabel={L("composer.attachOptions")}
-              class={`w-8 h-8 rounded-full border items-center justify-center transition-all duration-150 active:scale-[0.92] focus-visible:ring-2 focus-visible:ring-ring ${
-                props.plusMenuOpen()
-                  ? "bg-muted border-foreground/20"
-                  : "bg-muted/70 border-transparent hover:bg-muted"
+              class={`w-8 h-8 rounded-full items-center justify-center transition-all duration-150 active:scale-[0.92] focus-visible:ring-2 focus-visible:ring-ring ${
+                props.plusMenuOpen() ? "bg-muted" : "hover:bg-muted/70"
               }`}
               onPress={() => {
                 props.onCloseModelMenu();
@@ -230,13 +228,15 @@ export function Composer(props: ComposerProps) {
                 props.onTogglePlusMenu();
               }}
             >
-              <Icon name="plus" size={15} tone="foreground" />
+              <Icon name="plus" size={16} tone="foreground" />
             </View>
 
             <View
               role="button"
               accessibilityLabel={L("composer.switchModel")}
-              class="h-8 px-3 rounded-full bg-secondary hover:bg-muted/80 hover:border-foreground/20 active:scale-[0.97] border border-border flex-row items-center gap-1.5 transition-all duration-150 focus-visible:ring-2 focus-visible:ring-ring"
+              class={`h-8 px-2.5 rounded-full active:scale-[0.97] flex-row items-center gap-1.5 transition-all duration-150 focus-visible:ring-2 focus-visible:ring-ring ${
+                props.modelMenuOpen() ? "bg-muted" : "hover:bg-muted/70"
+              }`}
               onPress={() => {
                 props.onClosePlusMenu();
                 props.onClosePermMenu();
@@ -260,15 +260,14 @@ export function Composer(props: ComposerProps) {
               <If when={props.enableThinking()}>
                 <Text class="text-[11.5px] text-accent">· {props.t().thinkingOn}</Text>
               </If>
+              <Text class="text-[10px] text-muted-foreground/70">▾</Text>
             </View>
 
             <View
               role="button"
               accessibilityLabel={L("composer.choosePermission")}
-              class={`h-8 px-2.5 rounded-full active:scale-[0.97] border flex-row items-center gap-1 transition-all duration-150 focus-visible:ring-2 focus-visible:ring-ring ${
-                props.permMenuOpen()
-                  ? "bg-muted border-foreground/20"
-                  : "bg-transparent hover:bg-muted/60 border-border/70"
+              class={`h-8 px-2.5 rounded-full active:scale-[0.97] flex-row items-center gap-1 transition-all duration-150 focus-visible:ring-2 focus-visible:ring-ring ${
+                props.permMenuOpen() ? "bg-muted" : "hover:bg-muted/70"
               }`}
               onPress={() => {
                 props.onClosePlusMenu();
@@ -276,7 +275,8 @@ export function Composer(props: ComposerProps) {
                 props.onTogglePermMenu();
               }}
             >
-              <Text class="text-[11.5px] text-muted-foreground">{permissionLabel()}</Text>
+              <Text class="text-[12px] text-muted-foreground">{permissionLabel()}</Text>
+              <Text class="text-[10px] text-muted-foreground/60">▾</Text>
             </View>
           </View>
 

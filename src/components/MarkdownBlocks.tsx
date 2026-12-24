@@ -44,7 +44,7 @@ function renderFadedText(text: string, fadeTail: boolean) {
 
 export function renderInlineRuns(
   runs: InlineRun[],
-  baseClass = "text-[14px] leading-[23px] text-foreground",
+  baseClass = "text-[14.5px] leading-[25px] text-foreground",
   fadeTail = false,
 ) {
   return (
@@ -347,7 +347,7 @@ export function MarkdownBlocks(props: MarkdownBlocksProps) {
           }
           return renderInlineRuns(
             b.runs ?? parseInlineRuns(b.content),
-            "text-[14px] leading-[23px] text-foreground",
+            "text-[14.5px] leading-[25px] text-foreground",
             isActiveTailBlock,
           );
         }}
