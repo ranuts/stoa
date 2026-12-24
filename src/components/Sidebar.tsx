@@ -335,35 +335,41 @@ export function Sidebar(props: SidebarProps) {
                         </View>
                       }
                     >
-                      <View
-                        class="px-2 py-1 mb-0.5 rounded-[10px] bg-background border border-accent flex-row items-center gap-1"
-                        onKeyDown={(e) => {
-                          if (e.key === "Escape") renamingId.set(null);
-                        }}
-                      >
-                        <Input
-                          autoFocus
-                          class="flex-1 text-[13px] text-foreground bg-transparent border-0"
-                          value={renameDraft()}
-                          onChange={(e) => renameDraft.set(e.value)}
-                          onSubmit={() => {
-                            const next = renameDraft().trim();
-                            renamingId.set(null);
-                            if (next) props.onRenameSession(s().id, next);
-                          }}
-                        />
                         <View
-                          role="button"
-                          class="px-1.5 py-0.5"
-                          onPress={() => {
-                            const next = renameDraft().trim();
-                            renamingId.set(null);
-                            if (next) props.onRenameSession(s().id, next);
+                          class="px-2 h-[34px] mb-0.5 rounded-[9px] bg-background border border-accent flex-row items-center gap-1"
+                          onKeyDown={(e) => {
+                            if (e.key === "Escape") renamingId.set(null);
                           }}
                         >
-                          <Text class="text-[11px] font-medium text-accent">✓</Text>
+                          <Input
+                            autoFocus
+                            class="flex-1 text-[13px] text-foreground bg-transparent border-0"
+                            value={renameDraft()}
+                            onChange={(e) => renameDraft.set(e.value)}
+                            onBlur={() => {
+                              if (renamingId() !== s().id) return;
+                              const next = renameDraft().trim();
+                              renamingId.set(null);
+                              if (next && next !== s().title) props.onRenameSession(s().id, next);
+                            }}
+                            onSubmit={() => {
+                              const next = renameDraft().trim();
+                              renamingId.set(null);
+                              if (next && next !== s().title) props.onRenameSession(s().id, next);
+                            }}
+                          />
+                          <View
+                            role="button"
+                            class="px-1.5 py-0.5"
+                            onPress={() => {
+                              const next = renameDraft().trim();
+                              renamingId.set(null);
+                              if (next && next !== s().title) props.onRenameSession(s().id, next);
+                            }}
+                          >
+                            <Text class="text-[11px] font-medium text-accent">✓</Text>
+                          </View>
                         </View>
-                      </View>
                     </If>
                   );
                 }}

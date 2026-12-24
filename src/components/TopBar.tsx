@@ -89,6 +89,7 @@ export function TopBar(props: TopBarProps) {
                 class="flex-1 text-[13px] font-medium text-foreground bg-transparent border-0"
                 value={titleDraft()}
                 onChange={(e) => titleDraft.set(e.value)}
+                onBlur={commitTitle}
                 onSubmit={commitTitle}
               />
               <View role="button" class="px-1" onPress={commitTitle}>
