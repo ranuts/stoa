@@ -50,6 +50,7 @@ function findHits(sessions: Session[], query: string): SearchHit[] {
 
 export function CommandPalette(props: CommandPaletteProps) {
   const query = signal("");
+  const selectedIdx = signal(0);
   const zh = () => props.locale() === "zh";
   const hits = () => findHits(props.sessions(), query());
 
@@ -102,13 +103,44 @@ export function CommandPalette(props: CommandPaletteProps) {
     },
   ];
 
+  const actionOffset = () => (!query().trim() ? quickActions.length : 0);
+  const totalCount = () => actionOffset() + hits().length;
+
+  const activateSelected = () => {
+    const idx = selectedIdx();
+    const offset = actionOffset();
+    if (offset > 0 && idx < offset) {
+      quickActions[idx]?.run();
+      return;
+    }
+    const targetHit = hits()[idx - offset] ?? hits()[0];
+    if (targetHit) {
+      props.onSelectSession(targetHit.session.id);
+      props.onClose();
+    }
+  };
+
   return (
     <View
       class="absolute inset-0 items-center justify-center p-6"
       onKeyDown={(e) => {
         if (e.key === "Escape") {
-          if (query().trim()) query.set("");
-          else props.onClose();
+          if (query().trim()) {
+            query.set("");
+            selectedIdx.set(0);
+          } else {
+            props.onClose();
+          }
+          return;
+        }
+        const total = totalCount();
+        if (total === 0) return;
+        if (e.key === "ArrowDown") {
+          selectedIdx.set((selectedIdx() + 1) % total);
+        } else if (e.key === "ArrowUp") {
+          selectedIdx.set((selectedIdx() - 1 + total) % total);
+        } else if (e.key === "Enter") {
+          activateSelected();
         }
       }}
     >
@@ -133,14 +165,11 @@ export function CommandPalette(props: CommandPaletteProps) {
                 : "Search threads, message text, or actions…"
             }
             value={query()}
-            onChange={(e) => query.set(e.value)}
-            onSubmit={() => {
-              const first = hits()[0];
-              if (first) {
-                props.onSelectSession(first.session.id);
-                props.onClose();
-              }
+            onChange={(e) => {
+              query.set(e.value);
+              selectedIdx.set(0);
             }}
+            onSubmit={activateSelected}
           />
           <View
             role="button"
@@ -162,10 +191,12 @@ export function CommandPalette(props: CommandPaletteProps) {
                 {zh() ? "快捷操作" : "Quick Actions"}
               </Text>
               <Each of={quickActions}>
-                {(act) => (
+                {(act, idx) => (
                   <View
                     role="button"
-                    class="px-3 py-2 rounded-[10px] hover:bg-muted/80 active:scale-[0.99] flex-row items-center justify-between gap-2.5 transition-all duration-150"
+                    class={`px-3 py-2 rounded-[10px] active:scale-[0.99] flex-row items-center justify-between gap-2.5 transition-all duration-150 ${
+                      selectedIdx() === idx() ? "bg-muted ring-1 ring-ring/50" : "hover:bg-muted/80"
+                    }`}
                     onPress={act().run}
                   >
                     <View class="flex-row items-center gap-2.5">
@@ -201,13 +232,18 @@ export function CommandPalette(props: CommandPaletteProps) {
               }
             >
               <Each of={hits()}>
-                {(hit) => {
+                {(hit, hitIdx) => {
                   const isCurrent = () => hit().session.id === props.activeSessionId();
+                  const isSelected = () => selectedIdx() === actionOffset() + hitIdx();
                   return (
                     <View
                       role="button"
                       class={`px-3 py-2 mb-0.5 rounded-[10px] flex-col gap-0.5 active:scale-[0.99] transition-all duration-150 ${
-                        isCurrent() ? "bg-muted" : "hover:bg-muted/70"
+                        isSelected()
+                          ? "bg-muted ring-1 ring-ring/50"
+                          : isCurrent()
+                            ? "bg-muted/60"
+                            : "hover:bg-muted/70"
                       }`}
                       onPress={() => {
                         props.onSelectSession(hit().session.id);

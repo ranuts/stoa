@@ -8,7 +8,15 @@
 
 基于 [Longbridge NSH (Native Shell)](https://github.com/longbridge/nsh) 与 [`llama.cpp`](https://github.com/ggml-org/llama.cpp) 构建的原生跨平台本地大模型工作台。
 
-Stoa 围绕两个核心原则设计：**极致轻量的原生壳**（AppKit / Win32 / GTK4 / UIKit / Android + Rust 运行时，约 15 MB 安装包，零 Electron 内存税），以及**开箱拉满的本地极限性能**（默认 `32K Q8` KV 量化、零显存 `N-gram` 投机解码、`cache_prompt` + SSD KV 持久化、无感自动启停与完整的本地 Agent 工作台）。
+Stoa 围绕两个核心原则设计：**极致轻量的原生壳**（AppKit / Win32 / GTK4 / UIKit / Android + Rust 运行时，约 12 MB 安装包，零 Electron 内存税），以及**开箱拉满的本地极限性能**（默认 `32K Q8` KV 量化、零显存 `N-gram` 投机解码、`cache_prompt` + SSD KV 持久化、无感自动启停与完整的本地 Agent 工作台）。
+
+<p align="center">
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="assets/screenshot-dark.png" />
+    <source media="(prefers-color-scheme: light)" srcset="assets/screenshot-light.png" />
+    <img src="assets/screenshot-light.png" alt="Stoa 原生本地大模型工作台" width="880" />
+  </picture>
+</p>
 
 ## 快速开始（一键安装与使用）
 

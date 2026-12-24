@@ -1,7 +1,7 @@
 import * as fs from "fs/promises";
 import { Clipboard, Notifications } from "nsh";
 import { FileDialog, Window } from "nsh/desktop";
-import { checkServerHealth } from "../client";
+import { checkServerHealth, restoreKvSlot, saveKvSlot } from "../client";
 import {
   discoverExternalGgufs,
   downloadModelResumable,
@@ -126,6 +126,11 @@ export function createEngineActions(hooks: EngineActionHooks) {
       return;
     }
     store.busyModelId.set(model.id);
+    const prevId = store.runningModelId();
+    if (prevId && prevId !== model.id) {
+      store.engineLog.set(`Saving KV slot for ${prevId}…`);
+      await saveKvSlot(store.baseUrl(), `stoa-${prevId}.bin`).catch(() => undefined);
+    }
     store.engineLog.set(`Starting ${model.name}…`);
     try {
       await startManagedEngine({
@@ -146,6 +151,7 @@ export function createEngineActions(hooks: EngineActionHooks) {
       onActivity();
       await refreshHealth();
       await refreshModelsAndGgufs();
+      void restoreKvSlot(store.baseUrl(), `stoa-${model.id}.bin`).catch(() => undefined);
     } catch (err) {
       store.engineLog.set(err instanceof Error ? err.message : String(err));
     } finally {

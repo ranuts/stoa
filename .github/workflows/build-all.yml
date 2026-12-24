@@ -1,4 +1,4 @@
-name: Cross-Platform Build
+name: Cross-Platform Build & Release
 
 on:
   push:
@@ -6,6 +6,9 @@ on:
     tags: ["v*"]
   pull_request:
   workflow_dispatch:
+
+permissions:
+  contents: write
 
 jobs:
   verify:
@@ -43,7 +46,14 @@ jobs:
         if: runner.os == 'Windows'
         shell: pwsh
         run: irm https://nsh.dev/install.ps1 | iex
+      - name: Stage llama.cpp & build macOS DMG
+        if: matrix.target == 'macos'
+        run: |
+          brew install llama.cpp
+          bash scripts/package-macos.sh
+          bash scripts/package-dmg.sh
       - name: Package ${{ matrix.target }}
+        if: matrix.target != 'macos'
         run: nsh package --target ${{ matrix.target }}
       - name: Upload artifact
         uses: actions/upload-artifact@v4
@@ -54,3 +64,22 @@ jobs:
             .nsh/dist/**
             dist/**
           if-no-files-found: warn
+
+  release:
+    needs: package-desktop
+    if: startsWith(github.ref, 'refs/tags/v')
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          path: release-artifacts
+      - name: Collect release binaries
+        run: |
+          mkdir -p release-files
+          find release-artifacts -type f \( -name "*.dmg" -o -name "*.exe" -o -name "*.msi" -o -name "*.AppImage" -o -name "*.deb" \) -exec cp {} release-files/ \;
+          ls -la release-files
+      - name: Publish GitHub Release
+        uses: softprops/action-gh-release@v2
+        with:
+          files: release-files/*
+          generate_release_notes: true
