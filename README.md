@@ -1,6 +1,10 @@
-# Stoa
+<p align="center">
+  <img src="assets/icon.png" width="84" height="84" alt="Stoa App Icon" />
+</p>
 
-English | [简体中文](README.zh-CN.md)
+<h1 align="center">Stoa</h1>
+
+<p align="center">English | <a href="README.zh-CN.md">简体中文</a></p>
 
 Native cross-platform local LLM workbench built with [Longbridge NSH (Native Shell)](https://github.com/longbridge/nsh) and [`llama.cpp`](https://github.com/ggml-org/llama.cpp).
 

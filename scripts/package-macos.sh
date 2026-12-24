@@ -56,7 +56,7 @@ for dylib in assets/bin/*.dylib; do
 done
 
 echo "==> Packaging Stoa.app with nsh package --target macos"
-nsh package --target macos
+nsh package --target macos --sign "${STOA_SIGN_ID:--}"
 
 if [[ "$BUNDLE_MODELS" == true ]]; then
   APP_BUNDLE="$(find .nsh dist -maxdepth 3 -name "*.app" 2>/dev/null | head -n 1 || true)"
