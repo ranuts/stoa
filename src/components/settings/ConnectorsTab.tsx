@@ -1,5 +1,6 @@
 import { Clipboard, signal, Text, View } from "nsh";
 import { Input } from "nsh/base";
+import { CLOUD_PROVIDERS, detectCloudProvider } from "../../cloud-presets";
 import {
   CONNECTOR_CATALOG,
   filterConnectorCatalog,
@@ -188,36 +189,69 @@ export function ConnectorsTab(props: SettingsModalProps) {
 
       {/* Inline Cloud API Form */}
       <If when={expandedForm() === "cloud"}>
-        <View class="rounded-[12px] bg-secondary/70 border border-border p-3.5 flex-col gap-2">
+        <View class="rounded-[12px] bg-secondary/70 border border-border p-3.5 flex-col gap-2.5">
           <View class="flex-row items-center justify-between">
             <Text class="text-[12.5px] font-medium text-foreground">
               {zh() ? "配置云端模型 API（系统 Keychain 加密）" : "Cloud Model API (OS Keychain)"}
             </Text>
             <View
               role="button"
-              accessibilityLabel={zh() ? "关闭 MCP 配置" : "Close MCP form"}
+              accessibilityLabel={zh() ? "关闭云端配置" : "Close Cloud form"}
               class="w-6 h-6 rounded-md items-center justify-center hover:bg-muted"
               onPress={() => expandedForm.set(null)}
             >
               <Text class="text-[12px] text-muted-foreground">×</Text>
             </View>
           </View>
+          {/* One-Click Flagship Cloud Provider Presets */}
+          <View class="flex-row flex-wrap gap-1.5">
+            <Each of={CLOUD_PROVIDERS}>
+              {(prov) => {
+                const active = () =>
+                  detectCloudProvider(props.cloudConfig().baseUrl)?.id === prov().id;
+                return (
+                  <View
+                    role="button"
+                    class={`px-2.5 py-1 rounded-[8px] border transition-colors ${
+                      active()
+                        ? "bg-primary border-primary"
+                        : "bg-card border-border hover:bg-muted/80"
+                    }`}
+                    onPress={() =>
+                      props.onCloudConfigChange({
+                        baseUrl: prov().baseUrl,
+                        model: prov().model,
+                      })
+                    }
+                  >
+                    <Text
+                      class={`text-[11.5px] font-medium ${
+                        active() ? "text-primary-foreground" : "text-foreground"
+                      }`}
+                    >
+                      {prov().label}
+                    </Text>
+                  </View>
+                );
+              }}
+            </Each>
+          </View>
           <Input
-            class="w-full px-3 py-1.5 rounded-[8px] bg-background border border-border text-[12px] text-foreground"
-            placeholder="https://api.openai.com"
+            class="w-full px-3 py-1.5 rounded-[8px] bg-background border border-input text-[12px] text-foreground"
+            placeholder="https://api.deepseek.com"
             value={props.cloudConfig().baseUrl}
             onChange={(e) => props.onCloudConfigChange({ baseUrl: e.value })}
           />
           <View class="flex-row gap-2">
             <Input
-              class="flex-1 px-3 py-1.5 rounded-[8px] bg-background border border-border text-[12px] text-foreground"
-              placeholder="gpt-4o-mini / deepseek-chat"
+              class="flex-1 px-3 py-1.5 rounded-[8px] bg-background border border-input text-[12px] text-foreground"
+              placeholder="deepseek-chat / gpt-4o / claude-sonnet-4"
               value={props.cloudConfig().model}
               onChange={(e) => props.onCloudConfigChange({ model: e.value })}
             />
             <Input
-              class="flex-1 px-3 py-1.5 rounded-[8px] bg-background border border-border text-[12px] text-foreground"
-              placeholder="sk-..."
+              class="flex-1 px-3 py-1.5 rounded-[8px] bg-background border border-input text-[12px] text-foreground"
+              placeholder={detectCloudProvider(props.cloudConfig().baseUrl)?.keyPlaceholder ?? "sk-..."}
               masked
               value={props.cloudConfig().apiKey}
               onChange={(e) => props.onCloudConfigChange({ apiKey: e.value })}

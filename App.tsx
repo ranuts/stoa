@@ -617,7 +617,24 @@ function App() {
         store.routeTarget.set("local");
         if (!isRun) void actions.handleStartModel(m);
       }}
-      onSelectCloudRoute={() => store.routeTarget.set("cloud")}
+      onSelectCloudProvider={(prov) => {
+        store.cloudConfig.set({
+          ...store.cloudConfig(),
+          baseUrl: prov.baseUrl,
+          model: prov.model,
+        });
+        store.routeTarget.set("cloud");
+        if (!store.cloudConfig().apiKey) {
+          openDrawer("integrations");
+          showNotice(
+            store.locale() === "zh"
+              ? `已选择云端 ${prov.label}（${prov.model}），请填入 API Key`
+              : `Selected ${prov.label} (${prov.model}) — enter your API Key`,
+          );
+        } else {
+          showNotice(`${prov.label} · ${prov.model}`);
+        }
+      }}
       onOpenModels={() => openDrawer("models")}
       workspaceDir={store.workspaceDir}
       workspaceFiles={store.workspaceFiles}

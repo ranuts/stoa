@@ -1,4 +1,5 @@
 import { Text, View } from "nsh";
+import { CLOUD_PROVIDERS, detectCloudProvider } from "../cloud-presets";
 import { commandDesc, commandLabel } from "../commands";
 import { getMonoFontFamily } from "../theme";
 import type { ComposerProps } from "./Composer";
@@ -140,37 +141,45 @@ export function ComposerPopovers(props: ComposerProps) {
 
           <View class="h-[1px] bg-border my-1" />
           <Text class="px-2.5 py-0.5 text-[11px] font-medium text-muted-foreground">
-            {zh() ? "云端模型（需 API Key）" : "Cloud Model (API Key)"}
+            {zh() ? "云端模型（需 API Key）" : "Cloud Models (API Key)"}
           </Text>
-          <View
-            role="button"
-            class={`px-2.5 py-2 rounded-[10px] flex-row items-center justify-between gap-2 transition-colors ${
-              props.routeTarget() === "cloud" ? "bg-muted" : "hover:bg-muted/70"
-            }`}
-            onPress={() => {
-              props.onCloseModelMenu();
-              props.onSelectCloudRoute();
+          <Each of={CLOUD_PROVIDERS}>
+            {(prov) => {
+              const isSelected = () =>
+                props.routeTarget() === "cloud" &&
+                detectCloudProvider(props.cloudConfig().baseUrl)?.id === prov().id;
+              return (
+                <View
+                  role="button"
+                  class={`px-2.5 py-1.5 rounded-[10px] flex-row items-center justify-between gap-2 transition-colors ${
+                    isSelected() ? "bg-muted" : "hover:bg-muted/70"
+                  }`}
+                  onPress={() => {
+                    props.onCloseModelMenu();
+                    props.onSelectCloudProvider(prov());
+                  }}
+                >
+                  <View class="flex-row items-center gap-2 flex-1 min-w-0">
+                    <Text class="text-[12.5px] font-medium text-foreground">{prov().label}</Text>
+                    <Text class="text-[11px] text-muted-foreground" style={{ numberOfLines: 1 }}>
+                      {prov().model}
+                    </Text>
+                  </View>
+                  <View class="px-1.5 py-0.5 rounded-[6px] bg-secondary border border-border">
+                    <Text class="text-[10.5px] font-medium text-muted-foreground">
+                      {isSelected()
+                        ? zh()
+                          ? "云端 · 使用中"
+                          : "Cloud · Active"
+                        : zh()
+                          ? "云端"
+                          : "Cloud"}
+                    </Text>
+                  </View>
+                </View>
+              );
             }}
-          >
-            <Text class="text-[12.5px] font-medium text-foreground flex-1" style={{ numberOfLines: 1 }}>
-              {props.cloudConfig().model}
-            </Text>
-            <View class="px-1.5 py-0.5 rounded-[6px] bg-secondary border border-border">
-              <Text class="text-[10.5px] font-medium text-muted-foreground">
-                {props.routeTarget() === "cloud"
-                  ? zh()
-                    ? "云端 · 使用中"
-                    : "Cloud · Active"
-                  : props.cloudConfig().apiKey
-                    ? zh()
-                      ? "云端 · 已配置"
-                      : "Cloud · Ready"
-                    : zh()
-                      ? "云端 · 未配置"
-                      : "Cloud · Setup"}
-              </Text>
-            </View>
-          </View>
+          </Each>
 
           <View class="h-[1px] bg-border my-1" />
           <View

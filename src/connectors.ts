@@ -58,8 +58,8 @@ export const CONNECTOR_CATALOG: ConnectorCatalogEntry[] = [
     icon: "sparkles",
     name: "Cloud Model API",
     badge: "Keychain",
-    descZh: "接入 OpenAI / DeepSeek / OpenRouter 作为云端兜底",
-    descEn: "Connect OpenAI / DeepSeek / OpenRouter stored in Keychain",
+    descZh: "一键接入 DeepSeek / ChatGPT / Claude / Grok（系统 Keychain 加密）",
+    descEn: "One-click DeepSeek, ChatGPT, Claude & Grok stored in OS Keychain",
   },
 ];
 

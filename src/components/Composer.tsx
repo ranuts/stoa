@@ -1,5 +1,6 @@
 import { Image, Text, View } from "nsh";
 import { Input } from "nsh/base";
+import type { CloudProviderPreset } from "../cloud-presets";
 import type { SlashCommand } from "../commands";
 import type { LocalModelPaths } from "../engine";
 import type { Locale, UiStrings } from "../i18n";
@@ -42,7 +43,7 @@ export interface ComposerProps {
   status: () => ServerStatus;
   currentModelDisplay: () => string;
   onSelectLocalModel: (m: ModelSpec) => void;
-  onSelectCloudRoute: () => void;
+  onSelectCloudProvider: (provider: CloudProviderPreset) => void;
   onOpenModels: () => void;
   workspaceDir: () => string;
   workspaceFiles: () => string[];
