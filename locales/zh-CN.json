@@ -390,6 +390,8 @@
   "permissions": {
     "title": "系统权限检测 (macOS)",
     "recheck": "重新检测",
+    "checking": "检测中…",
+    "checked": "✓ 已刷新",
     "openSettings": "前往授权 ↗",
     "granted": "已授权",
     "denied": "需系统授权",

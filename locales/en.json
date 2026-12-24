@@ -390,6 +390,8 @@
   "permissions": {
     "title": "System Permissions (macOS)",
     "recheck": "Re-check",
+    "checking": "Checking…",
+    "checked": "✓ Updated",
     "openSettings": "Open Settings ↗",
     "granted": "Granted",
     "denied": "Permission Needed",

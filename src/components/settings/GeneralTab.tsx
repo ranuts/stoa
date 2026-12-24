@@ -14,10 +14,23 @@ export function GeneralTab(props: SettingsModalProps) {
   const newSkillPrompt = signal("");
   const skillsExpanded = signal(false);
   const perms = signal<SystemPermissionStatus[]>([]);
+  const permCheckState = signal<"idle" | "checking" | "done">("idle");
   const L = (k: I18nKey, p?: Record<string, string | number>) => tr(props.locale(), k, p);
 
-  const runPermissionCheck = () => {
-    void checkSystemPermissions().then((list) => perms.set(list));
+  const runPermissionCheck = (withFeedback = false) => {
+    if (withFeedback) permCheckState.set("checking");
+    void Promise.all([
+      checkSystemPermissions(),
+      withFeedback ? new Promise((r) => setTimeout(r, 260)) : Promise.resolve(),
+    ]).then(([list]) => {
+      perms.set(list);
+      if (withFeedback) {
+        permCheckState.set("done");
+        setTimeout(() => {
+          if (permCheckState() === "done") permCheckState.set("idle");
+        }, 1400);
+      }
+    });
   };
 
   effect(() => {
@@ -340,10 +353,22 @@ export function GeneralTab(props: SettingsModalProps) {
             <SectionLabel title={L("permissions.title")} />
             <View
               role="button"
-              class="px-2 py-0.5 rounded-md hover:bg-muted/70 active:scale-[0.96] transition-all"
-              onPress={runPermissionCheck}
+              class={`px-2 py-0.5 rounded-md active:scale-[0.94] transition-all duration-150 ${
+                permCheckState() === "done" ? "bg-muted" : "hover:bg-muted/70"
+              }`}
+              onPress={() => runPermissionCheck(true)}
             >
-              <Text class="text-[11px] text-muted-foreground">{L("permissions.recheck")}</Text>
+              <Text
+                class={`text-[11px] font-medium ${
+                  permCheckState() === "done" ? "text-accent" : "text-muted-foreground"
+                }`}
+              >
+                {permCheckState() === "checking"
+                  ? L("permissions.checking")
+                  : permCheckState() === "done"
+                    ? L("permissions.checked")
+                    : L("permissions.recheck")}
+              </Text>
             </View>
           </View>
           <View class="rounded-xl bg-card border border-border/80 overflow-hidden">
