@@ -1,4 +1,4 @@
-import { cleanup, computed, mount, Scroll, signal, Text, View } from "nsh";
+import { cleanup, Clipboard, computed, effect, mount, Scroll, signal, Text, View } from "nsh";
 import { Input } from "nsh/base";
 import { Window } from "nsh/desktop";
 import { checkServerHealth, streamChat } from "./src/client";
@@ -8,12 +8,14 @@ import {
   stopManagedEngine,
   type LocalModelPaths,
 } from "./src/engine";
+import { parseContentBlocks } from "./src/markdown";
 import { MODELS, type ModelSpec } from "./src/models";
 import { DEFAULT_BASE_URL, PRESETS, QUICK_PROMPTS } from "./src/presets";
+import { loadPersistedState, savePersistedState } from "./src/storage";
 import type { ChatMessage, ServerStatus, Session, TurnMetrics } from "./src/types";
 
 let seq = 1;
-const nextId = (prefix: string) => `${prefix}-${seq++}`;
+const nextId = (prefix: string) => `${prefix}-${Date.now().toString(36)}-${seq++}`;
 
 function makeSession(title = "New Thread"): Session {
   return { id: nextId("session"), title, messages: [] };
@@ -59,8 +61,10 @@ function App() {
 
   const draft = signal<string>("");
   const streaming = signal<boolean>(false);
-  const showReasoning = signal<boolean>(true);
+  const expandedReasoning = signal<Record<string, boolean>>({});
+  const copiedKey = signal<string | null>(null);
   const lastMetrics = signal<TurnMetrics | null>(null);
+  const hydrated = signal<boolean>(false);
   const serverStatus = signal<ServerStatus>({
     state: "checking",
     modelName: "Checking…",
@@ -68,9 +72,13 @@ function App() {
   });
 
   let abortController: AbortController | null = null;
+  let saveTimer: ReturnType<typeof setTimeout> | null = null;
+  let copyTimer: ReturnType<typeof setTimeout> | null = null;
 
   cleanup(() => {
     abortController?.abort();
+    if (saveTimer) clearTimeout(saveTimer);
+    if (copyTimer) clearTimeout(copyTimer);
     stopManagedEngine();
   });
 
@@ -78,6 +86,41 @@ function App() {
     () => sessions().find((s) => s.id === activeSessionId()) ?? sessions()[0],
   );
   const activeMessages = computed(() => activeSession()?.messages ?? []);
+
+  // Hydrate persisted threads & settings on startup
+  void (async () => {
+    const saved = await loadPersistedState();
+    if (saved) {
+      sessions.set(saved.sessions);
+      activeSessionId.set(saved.activeSessionId);
+      baseUrl.set(saved.settings.baseUrl);
+      applyPreset(saved.settings.activePresetId);
+      enableThinking.set(saved.settings.enableThinking);
+      cachePrompt.set(saved.settings.cachePrompt);
+      longContext32k.set(saved.settings.longContext32k);
+    }
+    hydrated.set(true);
+  })();
+
+  // Persist changes (debounced, skips while mid-stream to avoid disk churn)
+  effect(() => {
+    if (!hydrated() || streaming()) return;
+    const snapshot = {
+      sessions: sessions(),
+      activeSessionId: activeSessionId(),
+      settings: {
+        baseUrl: baseUrl(),
+        activePresetId: activePresetId(),
+        enableThinking: enableThinking(),
+        cachePrompt: cachePrompt(),
+        longContext32k: longContext32k(),
+      },
+    };
+    if (saveTimer) clearTimeout(saveTimer);
+    saveTimer = setTimeout(() => {
+      void savePersistedState(snapshot);
+    }, 300);
+  });
 
   async function refreshHealth() {
     serverStatus.set({
@@ -106,6 +149,23 @@ function App() {
     maxTokens.set(preset.maxTokens);
     temperature.set(preset.temperature);
     systemPrompt.set(preset.systemPrompt);
+  }
+
+  async function copyText(key: string, text: string) {
+    try {
+      await Clipboard.writeText(text);
+      copiedKey.set(key);
+      if (copyTimer) clearTimeout(copyTimer);
+      copyTimer = setTimeout(() => {
+        if (copiedKey() === key) copiedKey.set(null);
+      }, 1500);
+    } catch {
+      // ignore clipboard errors in headless environments
+    }
+  }
+
+  function toggleReasoningCard(messageId: string) {
+    expandedReasoning.update((map) => ({ ...map, [messageId]: !map[messageId] }));
   }
 
   async function launchModel(model: ModelSpec) {
@@ -166,6 +226,23 @@ function App() {
     lastMetrics.set(null);
   }
 
+  function deleteSession(sessionId: string) {
+    if (streaming() && activeSessionId() === sessionId) stopStream();
+    const remaining = sessions().filter((s) => s.id !== sessionId);
+    if (remaining.length === 0) {
+      const fresh = makeSession("Local Workbench");
+      sessions.set([fresh]);
+      activeSessionId.set(fresh.id);
+      lastMetrics.set(null);
+      return;
+    }
+    sessions.set(remaining);
+    if (activeSessionId() === sessionId) {
+      activeSessionId.set(remaining[0].id);
+      lastMetrics.set(null);
+    }
+  }
+
   function updateSessionMessages(sessionId: string, updater: (msgs: ChatMessage[]) => ChatMessage[]) {
     sessions.update((list) =>
       list.map((s) => (s.id === sessionId ? { ...s, messages: updater(s.messages) } : s)),
@@ -178,31 +255,7 @@ function App() {
     streaming.set(false);
   }
 
-  async function sendPrompt(overrideText?: string) {
-    const text = (overrideText ?? draft()).trim();
-    if (!text || streaming()) return;
-
-    const sessionId = activeSession().id;
-    const isFirstTurn = activeMessages().length === 0;
-    const userMsg: ChatMessage = { id: nextId("u"), role: "user", content: text };
-    const assistantId = nextId("a");
-    const assistantMsg: ChatMessage = { id: assistantId, role: "assistant", content: "", reasoning: "" };
-
-    if (!overrideText) draft.set("");
-
-    sessions.update((list) =>
-      list.map((s) =>
-        s.id === sessionId
-          ? {
-              ...s,
-              title: isFirstTurn ? text.slice(0, 26) : s.title,
-              messages: [...s.messages, userMsg, assistantMsg],
-            }
-          : s,
-      ),
-    );
-
-    const historyForRequest = [...activeMessages().slice(0, -1)];
+  async function runCompletion(sessionId: string, historyForRequest: ChatMessage[], assistantId: string) {
     const controller = new AbortController();
     abortController = controller;
     streaming.set(true);
@@ -265,11 +318,54 @@ function App() {
     }
   }
 
+  async function sendPrompt(overrideText?: string) {
+    const text = (overrideText ?? draft()).trim();
+    if (!text || streaming()) return;
+
+    const sessionId = activeSession().id;
+    const isFirstTurn = activeMessages().length === 0;
+    const userMsg: ChatMessage = { id: nextId("u"), role: "user", content: text };
+    const assistantId = nextId("a");
+    const assistantMsg: ChatMessage = { id: assistantId, role: "assistant", content: "", reasoning: "" };
+
+    if (!overrideText) draft.set("");
+
+    sessions.update((list) =>
+      list.map((s) =>
+        s.id === sessionId
+          ? {
+              ...s,
+              title: isFirstTurn ? text.slice(0, 26) : s.title,
+              messages: [...s.messages, userMsg, assistantMsg],
+            }
+          : s,
+      ),
+    );
+
+    const historyForRequest = [...activeMessages().slice(0, -1)];
+    await runCompletion(sessionId, historyForRequest, assistantId);
+  }
+
+  async function regenerateMessage(messageId: string) {
+    if (streaming()) return;
+    const sessionId = activeSession().id;
+    const msgs = activeMessages();
+    const targetIdx = msgs.findIndex((m) => m.id === messageId && m.role === "assistant");
+    if (targetIdx <= 0) return;
+
+    const prefix = msgs.slice(0, targetIdx);
+    const assistantId = nextId("a");
+    const freshAssistant: ChatMessage = { id: assistantId, role: "assistant", content: "", reasoning: "" };
+
+    updateSessionMessages(sessionId, () => [...prefix, freshAssistant]);
+    await runCompletion(sessionId, prefix, assistantId);
+  }
+
   return (
     <View class="flex-1 flex-row bg-background">
       {/* Left Sidebar */}
       <View
-        class="w-[264px] border-r border-border bg-muted/30 p-3 gap-3"
+        class="w-[268px] border-r border-border bg-muted/30 p-3 gap-3"
         style={{ justifyContent: "space-between" }}
       >
         <Scroll class="flex-1">
@@ -408,9 +504,7 @@ function App() {
                 <Each of={sessions()}>
                   {(session) => (
                     <View
-                      role="button"
-                      onPress={() => activeSessionId.set(session().id)}
-                      class="rounded-md px-2.5 py-1.5"
+                      class="flex-row items-center justify-between rounded-md px-2 py-1"
                       style={{
                         backgroundColor:
                           activeSessionId() === session().id
@@ -418,9 +512,22 @@ function App() {
                             : "transparent",
                       }}
                     >
-                      <Text class="text-xs text-foreground" style={{ numberOfLines: 1 }}>
-                        {session().title}
-                      </Text>
+                      <View
+                        role="button"
+                        onPress={() => activeSessionId.set(session().id)}
+                        class="flex-1 pr-2 py-0.5"
+                      >
+                        <Text class="text-xs text-foreground" style={{ numberOfLines: 1 }}>
+                          {session().title}
+                        </Text>
+                      </View>
+                      <View
+                        role="button"
+                        onPress={() => deleteSession(session().id)}
+                        class="px-1 py-0.5"
+                      >
+                        <Text class="text-[11px] text-muted-foreground">×</Text>
+                      </View>
                     </View>
                   )}
                 </Each>
@@ -494,20 +601,13 @@ function App() {
               max {maxTokens()} · temp {temperature().toFixed(1)} · {longContext32k() ? "32K" : "16K"}
             </Text>
           </View>
-          <View class="flex-row items-center gap-3">
-            <If when={lastMetrics()}>
-              {(m) => (
-                <Text class="text-xs font-medium" style={{ color: "#2f855a" }}>
-                  {formatMetrics(m())}
-                </Text>
-              )}
-            </If>
-            <View role="button" onPress={() => showReasoning.update((v) => !v)}>
-              <Text class="text-xs text-muted-foreground">
-                {showReasoning() ? "Hide Trace" : "Show Trace"}
+          <If when={lastMetrics()}>
+            {(m) => (
+              <Text class="text-xs font-medium" style={{ color: "#2f855a" }}>
+                {formatMetrics(m())}
               </Text>
-            </View>
-          </View>
+            )}
+          </If>
         </View>
 
         {/* Messages Area */}
@@ -538,55 +638,146 @@ function App() {
               }
             >
               <Each of={activeMessages()}>
-                {(msg) => (
-                  <View
-                    class="gap-1.5"
-                    style={{
-                      alignItems: msg().role === "user" ? "flex-end" : "flex-start",
-                    }}
-                  >
-                    <Text class="text-[11px] font-semibold text-muted-foreground">
-                      {msg().role === "user" ? "You" : serverStatus().modelName}
-                    </Text>
-
-                    <If when={showReasoning() && Boolean(msg().reasoning)}>
-                      <View class="rounded-md border border-border bg-muted/30 px-3 py-2 max-w-[680px]">
-                        <Text class="text-[11px] font-semibold text-muted-foreground">
-                          Thinking Trace
-                        </Text>
-                        <Text class="text-xs text-muted-foreground">{msg().reasoning}</Text>
-                      </View>
-                    </If>
-
+                {(msg) => {
+                  const blocks = () => parseContentBlocks(msg().content);
+                  const isTraceOpen = () => Boolean(expandedReasoning()[msg().id]);
+                  return (
                     <View
-                      class="rounded-xl px-3.5 py-2.5 max-w-[680px]"
+                      class="gap-1.5"
                       style={{
-                        backgroundColor:
-                          msg().role === "user" ? "#4f7da0" : "rgba(128,128,128,0.12)",
+                        alignItems: msg().role === "user" ? "flex-end" : "flex-start",
                       }}
                     >
-                      <Text
-                        class="text-sm"
-                        style={{
-                          color: msg().role === "user" ? "#ffffff" : undefined,
-                        }}
-                      >
-                        {msg().content || (msg().error ? "" : "…")}
+                      <Text class="text-[11px] font-semibold text-muted-foreground">
+                        {msg().role === "user" ? "You" : serverStatus().modelName}
                       </Text>
-                      <If when={Boolean(msg().error)}>
-                        <Text class="text-xs" style={{ color: "#c94a4a" }}>
-                          {msg().error}
-                        </Text>
+
+                      {/* Collapsible Thinking Trace (collapsed by default) */}
+                      <If when={Boolean(msg().reasoning)}>
+                        <View class="rounded-md border border-border bg-muted/30 px-3 py-2 max-w-[700px] gap-1.5">
+                          <View
+                            role="button"
+                            onPress={() => toggleReasoningCard(msg().id)}
+                            class="flex-row items-center justify-between gap-4"
+                          >
+                            <Text class="text-[11px] font-semibold text-muted-foreground">
+                              Thinking Trace · {(msg().reasoning ?? "").length} chars
+                            </Text>
+                            <Text class="text-[11px]" style={{ color: "#4f7da0" }}>
+                              {isTraceOpen() ? "Collapse" : "Expand"}
+                            </Text>
+                          </View>
+                          <If when={isTraceOpen()}>
+                            <Text class="text-xs text-muted-foreground">{msg().reasoning}</Text>
+                          </If>
+                        </View>
+                      </If>
+
+                      {/* Message Content */}
+                      <If
+                        when={msg().role === "user"}
+                        else={
+                          <View class="rounded-xl bg-muted/40 px-3.5 py-2.5 max-w-[700px] gap-2.5">
+                            <If
+                              when={blocks().length > 0}
+                              else={
+                                <Text class="text-sm text-foreground">
+                                  {msg().error ? "" : "…"}
+                                </Text>
+                              }
+                            >
+                              <Each of={blocks()}>
+                                {(block) => (
+                                  <If
+                                    when={block().type === "code"}
+                                    else={
+                                      <Text class="text-sm text-foreground">{block().content}</Text>
+                                    }
+                                  >
+                                    <View class="rounded-lg border border-border bg-background overflow-hidden">
+                                      <View class="flex-row items-center justify-between border-b border-border bg-muted/50 px-3 py-1">
+                                        <Text class="text-[11px] font-semibold text-muted-foreground">
+                                          {(() => {
+                                            const b = block();
+                                            return b.type === "code" ? b.lang : "code";
+                                          })()}
+                                        </Text>
+                                        <View
+                                          role="button"
+                                          onPress={() =>
+                                            void copyText(`${msg().id}-${block().id}`, block().content)
+                                          }
+                                          class="px-1.5 py-0.5"
+                                        >
+                                          <Text
+                                            class="text-[11px] font-medium"
+                                            style={{ color: "#4f7da0" }}
+                                          >
+                                            {copiedKey() === `${msg().id}-${block().id}`
+                                              ? "Copied"
+                                              : "Copy"}
+                                          </Text>
+                                        </View>
+                                      </View>
+                                      <View class="p-3">
+                                        <Text class="text-xs font-mono text-foreground">
+                                          {block().content}
+                                        </Text>
+                                      </View>
+                                    </View>
+                                  </If>
+                                )}
+                              </Each>
+                            </If>
+                            <If when={Boolean(msg().error)}>
+                              <Text class="text-xs" style={{ color: "#c94a4a" }}>
+                                {msg().error}
+                              </Text>
+                            </If>
+                          </View>
+                        }
+                      >
+                        <View
+                          class="rounded-xl px-3.5 py-2.5 max-w-[700px]"
+                          style={{ backgroundColor: "#4f7da0" }}
+                        >
+                          <Text class="text-sm" style={{ color: "#ffffff" }}>
+                            {msg().content}
+                          </Text>
+                        </View>
+                      </If>
+
+                      {/* Assistant Footer: Metrics + Copy + Regenerate */}
+                      <If when={msg().role === "assistant" && !streaming()}>
+                        <View class="flex-row items-center gap-3">
+                          <If when={msg().metrics}>
+                            {(m) => (
+                              <Text class="text-[11px] text-muted-foreground">
+                                {formatMetrics(m())}
+                              </Text>
+                            )}
+                          </If>
+                          <If when={Boolean(msg().content)}>
+                            <View
+                              role="button"
+                              onPress={() => void copyText(msg().id, msg().content)}
+                            >
+                              <Text class="text-[11px] text-muted-foreground">
+                                {copiedKey() === msg().id ? "Copied" : "Copy"}
+                              </Text>
+                            </View>
+                          </If>
+                          <View
+                            role="button"
+                            onPress={() => void regenerateMessage(msg().id)}
+                          >
+                            <Text class="text-[11px] text-muted-foreground">Regenerate</Text>
+                          </View>
+                        </View>
                       </If>
                     </View>
-
-                    <If when={msg().metrics}>
-                      {(m) => (
-                        <Text class="text-[11px] text-muted-foreground">{formatMetrics(m())}</Text>
-                      )}
-                    </If>
-                  </View>
-                )}
+                  );
+                }}
               </Each>
             </If>
           </View>

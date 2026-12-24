@@ -2,18 +2,29 @@
 
 Native macOS local LLM workbench built with [Longbridge NSH (Native Shell)](https://github.com/longbridge/nsh) and [`llama.cpp`](https://github.com/ggml-org/llama.cpp).
 
-## Features
+Stoa is designed around two principles: **native lightweight footprint** (AppKit / CoreText + Rust runtime, zero Electron RAM tax on 16 GB machines) and **first-class local performance controls** (`ngram-simple` zero-VRAM speculative decoding, `cache_prompt` KV prefix reuse, dynamic Thinking budgets, and one-click model switching).
 
-- **Native macOS UI (AppKit / CoreText)**: Zero Electron, zero WebView; built with NSH TSX + Rust runtime.
+## Features (Shipped)
+
+- **Native macOS UI (AppKit / CoreText)**: Sub-second startup, tiny memory overhead, zero WebView.
 - **Built-in `llama-server` Process Manager**:
-  - Automatically discovers already-cached `.gguf` weights (app data dir, `~/Library/Caches/llama.cpp`, and `~/.cache/huggingface/hub/`)
-  - One-click launch or switch between `Qwen3.5-9B (Q6_K)`, `Gemma4-12B-QAT (Q4_K_M)`, and `Gemma4-E4B (Q6_K)` right from the sidebar (auto-downloads via `-hf` if not cached yet, and stops the previous process so models never fight for RAM)
-  - Automatically enables `--jinja`, Flash Attention (`-fa on`), GPU offload (`-ngl 99`), and zero-VRAM N-gram speculative decoding (`--spec-type ngram-simple`)
-- **Tuned Chat Experience**:
-  - One-click presets (`Fast 9B`, `Deep Think`, `Triage 4B`, `Logic 12B`)
-  - Dynamic `enable_thinking` toggle (auto-raises `max_tokens` to `4096` when Thinking is ON)
-  - `cache_prompt: true` KV prefix reuse toggle + `16K` / `32K Q8` context switch
-  - Live per-turn telemetry (`tok/s`, `prefill s`, `cached tokens`, `N-gram` acceptance rate)
+  - Auto-discovers already-cached `.gguf` weights (app data dir, `~/Library/Caches/llama.cpp`, `~/.cache/huggingface/hub/`).
+  - One-click launch or switch between `Qwen3.5-9B (Q6_K)`, `Gemma4-12B-QAT (Q4_K_M)`, and `Gemma4-E4B (Q6_K)` (auto-downloads via `-hf` when missing, cleanly stops the previous process so models never compete for RAM).
+  - Auto-enables `--jinja`, Flash Attention (`-fa on`), GPU offload (`-ngl 99`), `16K` / `32K Q8` KV cache, and `--spec-type ngram-simple`.
+- **P0 Daily-Driver UX**:
+  - Collapsible `Thinking Trace` cards (collapsed by default so reasoning never floods the viewport)
+  - Fenced code block cards with language labels and one-click native `Copy` (`Clipboard.writeText`)
+  - Per-message `Copy` and `Regenerate` actions + live `tok/s`, `prefill`, `cache`, and `N-gram` telemetry
+  - Automatic local persistence (`stoa-state.json`) for threads and runtime settings
+
+## Roadmap
+
+| Phase | Focus | Planned Capabilities | Status |
+| --- | --- | --- | --- |
+| **P0** | Daily-driver core UX | Collapsible Thinking cards, fenced code cards with one-click Copy, Regenerate, thread delete, local JSON persistence | Done |
+| **P1** | Multimodal & quick entry | Drag/paste image & screenshot OCR (routing to 4B), macOS menu bar tray + global Quick Ask floating `<Window>` | Planned |
+| **P2** | Hybrid routing & Fit Guard | Optional cloud OpenAI-compatible fallback endpoints alongside local models, live RAM Fit Guard (`Fits / Near Swap`) | Planned |
+| **P3** | Lightweight Harness | Built-in GBNF / `json_schema` structured-output toggle, curated 3–8 MCP tool panel with output compaction | Planned |
 
 ## Development
 
@@ -38,3 +49,7 @@ Full Offline Edition (~16 GB, embeds cached `.gguf` weights inside `Stoa.app/Con
 ```bash
 bash scripts/package-macos.sh --bundle-models
 ```
+
+## Changelogs
+
+See [`changelogs/README.md`](changelogs/README.md) for chronological design decisions, trade-offs, and verification logs.
