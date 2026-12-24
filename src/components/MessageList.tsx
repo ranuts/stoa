@@ -1,6 +1,7 @@
 import { Clipboard, Image, Scroll, Text, View } from "nsh";
 import { parseContentBlocks } from "../markdown";
 import { QUICK_PROMPTS } from "../presets";
+import { getMonoFontFamily } from "../theme";
 import type { ChatMessage, TurnMetrics } from "../types";
 
 export interface MessageListProps {
@@ -28,12 +29,17 @@ function formatMetrics(m: TurnMetrics): string {
 }
 
 export function MessageList(props: MessageListProps) {
+  const monoFont = () => {
+    const fam = getMonoFontFamily();
+    return fam ? { fontFamily: fam } : {};
+  };
+
   return (
-    <Scroll class="flex-1 px-6 py-4">
+    <Scroll class="flex-1 px-6 py-6">
       <If
         when={props.messages().length === 0}
         else={
-          <View class="flex-col gap-4 max-w-[760px] w-full self-center">
+          <View class="flex-col gap-6 max-w-[700px] w-full self-center pb-6">
             <Each of={props.messages()}>
               {(msg) => {
                 const isUser = () => msg().role === "user";
@@ -42,77 +48,44 @@ export function MessageList(props: MessageListProps) {
 
                 return (
                   <View
-                    class={`p-3.5 rounded-xl border ${
+                    class={
                       isUser()
-                        ? "bg-[#1A2233] border-[#29354D] self-end max-w-[88%]"
-                        : "bg-[#141720] border-[#222736] self-start w-full"
-                    }`}
+                        ? "self-end max-w-[82%] px-4 py-3 rounded-2xl bg-muted"
+                        : "self-start w-full py-1"
+                    }
                   >
-                    <View class="flex-row items-center justify-between mb-1.5">
-                      <Text class="text-[11px] font-semibold text-[#7AA2F7]">
-                        {isUser() ? "You" : "Stoa"}
-                      </Text>
-                      <View class="flex-row gap-2.5">
-                        <If
-                          when={isUser()}
-                          else={
-                            <View class="flex-row gap-2.5">
-                              <View role="button" onPress={() => props.onSpeak(msg().content)}>
-                                <Text class="text-[10px] text-[#8E98AB]">Speak</Text>
-                              </View>
-                              <View role="button" onPress={() => props.onRegenerate(msg().id)}>
-                                <Text class="text-[10px] text-[#8E98AB]">Regenerate</Text>
-                              </View>
-                            </View>
-                          }
-                        >
-                          <View role="button" onPress={() => props.onEditAndBranch(msg().id)}>
-                            <Text class="text-[10px] text-[#8E98AB]">Edit & Branch</Text>
-                          </View>
-                        </If>
-                        <View
-                          role="button"
-                          onPress={() => {
-                            void Clipboard.writeText(msg().content).then(() =>
-                              props.onCopied("Copied message"),
-                            );
-                          }}
-                        >
-                          <Text class="text-[10px] text-[#8E98AB]">Copy</Text>
-                        </View>
-                      </View>
-                    </View>
-
+                    {/* Attached Images */}
                     <If when={Boolean(msg().images && msg().images!.length > 0)}>
-                      <View class="flex-row flex-wrap gap-2 mb-2">
+                      <View class="flex-row flex-wrap gap-2 mb-2.5">
                         <Each of={msg().images ?? []}>
                           {(img) => (
                             <Image
                               src={img().dataUrl}
-                              class="w-[120px] h-[90px] rounded-md border border-[#2C3347]"
+                              class="w-[132px] h-[96px] rounded-xl border border-border"
                             />
                           )}
                         </Each>
                       </View>
                     </If>
 
+                    {/* Quiet Collapsible Thinking Disclosure */}
                     <If when={!isUser() && Boolean(msg().reasoning)}>
-                      <View class="mb-2.5 rounded-lg bg-[#0F1219] border border-[#232836]">
+                      <View class="mb-3 rounded-xl bg-secondary border border-border">
                         <View
                           role="button"
-                          class="px-2.5 py-1.5 flex-row items-center justify-between"
+                          class="px-3 py-2 flex-row items-center justify-between"
                           onPress={() => props.onToggleThinkingCard(msg().id)}
                         >
-                          <Text class="text-[11px] font-medium text-[#9AA5B8]">
-                            Thinking ({msg().reasoning?.length ?? 0} chars)
+                          <Text class="text-[11px] font-medium text-muted-foreground">
+                            Thinking · {msg().reasoning?.length ?? 0} chars
                           </Text>
-                          <Text class="text-[10px] text-[#6E778A]">
-                            {showThink() ? "Hide ▲" : "Show ▼"}
+                          <Text class="text-[10px] text-muted-foreground">
+                            {showThink() ? "Hide" : "Show"}
                           </Text>
                         </View>
                         <If when={showThink()}>
-                          <View class="px-2.5 pb-2 border-t border-[#1D2230]">
-                            <Text class="text-[11px] text-[#838D9F] mt-1.5">
+                          <View class="px-3 pb-2.5 border-t border-border">
+                            <Text class="text-[12px] leading-[19px] text-muted-foreground mt-2">
                               {msg().reasoning ?? ""}
                             </Text>
                           </View>
@@ -120,15 +93,19 @@ export function MessageList(props: MessageListProps) {
                       </View>
                     </If>
 
-                    <View class="flex-col gap-2">
+                    {/* Editorial Prose + Maple Mono Code Cards */}
+                    <View class="flex-col gap-3">
                       <Each of={blocks()}>
                         {(block) => {
                           const b = block();
                           if (b.type === "code") {
                             return (
-                              <View class="rounded-lg bg-[#0D1017] border border-[#252B3B]">
-                                <View class="px-3 py-1 bg-[#161B26] border-b border-[#252B3B] flex-row items-center justify-between">
-                                  <Text class="text-[10px] font-mono text-[#7E8799]">
+                              <View class="rounded-xl bg-secondary border border-border">
+                                <View class="px-3.5 py-1.5 border-b border-border flex-row items-center justify-between">
+                                  <Text
+                                    class="text-[11px] text-muted-foreground"
+                                    style={monoFont()}
+                                  >
                                     {b.lang || "code"}
                                   </Text>
                                   <View
@@ -139,11 +116,14 @@ export function MessageList(props: MessageListProps) {
                                       );
                                     }}
                                   >
-                                    <Text class="text-[10px] text-[#7AA2F7]">Copy</Text>
+                                    <Text class="text-[11px] text-muted-foreground">Copy</Text>
                                   </View>
                                 </View>
-                                <View class="p-3">
-                                  <Text class="text-[12px] font-mono text-[#D8DEE9]">
+                                <View class="p-3.5">
+                                  <Text
+                                    class="text-[12.5px] leading-[19px] text-foreground"
+                                    style={monoFont()}
+                                  >
                                     {b.content}
                                   </Text>
                                 </View>
@@ -151,7 +131,7 @@ export function MessageList(props: MessageListProps) {
                             );
                           }
                           return (
-                            <Text class="text-[13px] leading-[20px] text-[#ECEFF4]">
+                            <Text class="text-[14px] leading-[23px] text-foreground">
                               {b.content}
                             </Text>
                           );
@@ -159,11 +139,47 @@ export function MessageList(props: MessageListProps) {
                       </Each>
                     </View>
 
-                    <If when={Boolean(msg().metrics)}>
-                      <Text class="text-[10px] text-[#6E778A] mt-2">
-                        {msg().metrics ? formatMetrics(msg().metrics!) : ""}
-                      </Text>
-                    </If>
+                    {/* Quiet Footer Actions & Tabular Telemetry */}
+                    <View class="flex-row items-center justify-between mt-2.5 gap-3">
+                      <View class="flex-row items-center gap-3">
+                        <View
+                          role="button"
+                          onPress={() => {
+                            void Clipboard.writeText(msg().content).then(() =>
+                              props.onCopied("Copied"),
+                            );
+                          }}
+                        >
+                          <Text class="text-[11px] text-muted-foreground">Copy</Text>
+                        </View>
+                        <If
+                          when={isUser()}
+                          else={
+                            <View class="flex-row items-center gap-3">
+                              <View role="button" onPress={() => props.onSpeak(msg().content)}>
+                                <Text class="text-[11px] text-muted-foreground">Speak</Text>
+                              </View>
+                              <View role="button" onPress={() => props.onRegenerate(msg().id)}>
+                                <Text class="text-[11px] text-muted-foreground">Regenerate</Text>
+                              </View>
+                            </View>
+                          }
+                        >
+                          <View role="button" onPress={() => props.onEditAndBranch(msg().id)}>
+                            <Text class="text-[11px] text-muted-foreground">Edit & Branch</Text>
+                          </View>
+                        </If>
+                      </View>
+
+                      <If when={Boolean(msg().metrics)}>
+                        <Text
+                          class="text-[10.5px] text-muted-foreground"
+                          style={monoFont()}
+                        >
+                          {msg().metrics ? formatMetrics(msg().metrics!) : ""}
+                        </Text>
+                      </If>
+                    </View>
                   </View>
                 );
               }}
@@ -171,23 +187,28 @@ export function MessageList(props: MessageListProps) {
           </View>
         }
       >
-        <View class="mt-10 max-w-[620px] self-center">
-          <Text class="text-[20px] font-bold text-[#F3F5F9] mb-1.5">
-            Stoa · Native Local LLM Workbench
+        {/* Calm Zen Welcome Screen */}
+        <View class="mt-14 max-w-[580px] w-full self-center items-center">
+          <Image src="asset:/icon.png" class="w-[52px] h-[52px] rounded-2xl mb-4" />
+          <Text class="text-[22px] font-semibold text-foreground mb-1.5">
+            Stoa
           </Text>
-          <Text class="text-[13px] text-[#8E98AB] mb-5">
-            Zero-Electron native shell · N-gram / MTP speculative decode · File-mounted Local RAG · Local AI Gateway.
+          <Text class="text-[13px] text-muted-foreground mb-7">
+            Local-first native AI workbench · ranui theme · Maple Mono
           </Text>
-          <View class="flex-col gap-2">
+          <View class="flex-col gap-2.5 w-full">
             <Each of={QUICK_PROMPTS}>
               {(qp) => (
                 <View
                   role="button"
-                  class="px-3.5 py-2.5 rounded-lg bg-[#161922] border border-[#232836]"
+                  class="px-4 py-3 rounded-xl bg-secondary border border-border"
                   onPress={() => props.onQuickPrompt(qp().prompt)}
                 >
-                  <Text class="text-[12px] font-semibold text-[#D8DEE9]">{qp().label}</Text>
-                  <Text class="text-[11px] text-[#7E8799] mt-0.5" style={{ numberOfLines: 1 }}>
+                  <Text class="text-[13px] font-medium text-foreground">{qp().label}</Text>
+                  <Text
+                    class="text-[12px] text-muted-foreground mt-0.5"
+                    style={{ numberOfLines: 1 }}
+                  >
                     {qp().prompt}
                   </Text>
                 </View>

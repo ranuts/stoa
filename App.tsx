@@ -3,7 +3,7 @@ import { Input } from "nsh/base";
 import { GlobalShortcut, Tray, Window } from "nsh/desktop";
 import { promptForUpdate } from "nsh/updater";
 import { checkServerHealth, restoreKvSlot, saveKvSlot, streamChat } from "./src/client";
-import { EngineDrawer } from "./src/components/EngineDrawer";
+import { EngineDrawer, type DrawerTab } from "./src/components/EngineDrawer";
 import { MessageList } from "./src/components/MessageList";
 import { Sidebar } from "./src/components/Sidebar";
 import {
@@ -52,6 +52,13 @@ import {
 import { recommendRoute } from "./src/router";
 import { exportSessionToMarkdown, forkSessionAtMessage } from "./src/session-utils";
 import { loadPersistedState, savePersistedState } from "./src/storage";
+import {
+  applyThemePreference,
+  initTypography,
+  nextThemePreference,
+  themeLabel,
+  type ThemePreference,
+} from "./src/theme";
 import type {
   ChatMessage,
   CloudConfig,
@@ -88,6 +95,8 @@ function App() {
   const searchQuery = signal<string>("");
   const sidebarOpen = signal<boolean>(!mobile);
   const drawerOpen = signal<boolean>(false);
+  const drawerTab = signal<DrawerTab>("engine");
+  const themePref = signal<ThemePreference>("system");
 
   const baseUrl = signal<string>(DEFAULT_BASE_URL);
   const routeTarget = signal<RouteTarget>("local");
@@ -146,11 +155,27 @@ function App() {
     () => sessions().find((s) => s.id === activeSessionId()) ?? sessions()[0],
   );
 
+  const currentModelDisplay = computed(() => {
+    if (routeTarget() === "cloud") return cloudConfig().model;
+    const running = MODELS.find((m) => m.id === runningModelId());
+    if (running) return running.name;
+    return status().modelName || "No model";
+  });
+
   function showNotice(msg: string) {
     notice.set(msg);
     setTimeout(() => {
       if (notice() === msg) notice.set("");
     }, 3500);
+  }
+
+  function openDrawer(tab: DrawerTab) {
+    if (drawerOpen() && drawerTab() === tab) {
+      drawerOpen.set(false);
+    } else {
+      drawerTab.set(tab);
+      drawerOpen.set(true);
+    }
   }
 
   function updateSession(id: string, fn: (s: Session) => Session) {
@@ -401,7 +426,6 @@ function App() {
           });
         }
 
-        // Second round-trip: feed tool outputs back to the model for a grounded final answer
         const followUp = await streamChat({
           route: effectiveRoute,
           baseUrl: targetBaseUrl,
@@ -465,7 +489,6 @@ function App() {
     const text = (overrideText ?? draft()).trim();
     if (!text || isGenerating()) return;
 
-    // Auto-wake engine & restore SSD KV slot if previously unloaded by Idle Auto-Unload
     if (desktop && routeTarget() === "local" && !runningModelId() && idleUnloadedModelId) {
       const spec = MODELS.find((m) => m.id === idleUnloadedModelId);
       idleUnloadedModelId = null;
@@ -504,9 +527,10 @@ function App() {
     await runAssistantTurn(cur.id, prevUser.content, prevUser.images ?? []);
   }
 
-  // Hydrate persisted state + hardware + Keychain + models on startup
+  // Hydrate persisted state + hardware + Keychain + Maple Mono font on startup
   effect(() => {
     void (async () => {
+      void initTypography();
       const [persisted, hw, secureKey] = await Promise.all([
         loadPersistedState(),
         detectHardwareProfile(),
@@ -548,7 +572,7 @@ function App() {
     })();
   });
 
-  // Debounced persistence (Cloud API Key is stripped from JSON and stored in OS Keychain/DPAPI)
+  // Debounced persistence
   effect(() => {
     if (!hydrated()) return;
     const payload = {
@@ -583,7 +607,7 @@ function App() {
     cleanup(() => clearTimeout(timer));
   });
 
-  // Idle Auto-Unload timer: saves KV slot to SSD and frees unified memory
+  // Idle Auto-Unload timer
   effect(() => {
     const mins = idleUnloadMins();
     if (!desktop || mins <= 0) return;
@@ -653,11 +677,9 @@ function App() {
   });
 
   return (
-    <View class="flex-1 flex-row bg-[#0F1117] pt-[env(safe-area-inset-top)] pb-[env(safe-area-inset-bottom)]">
+    <View class="flex-1 flex-row bg-background pt-[env(safe-area-inset-top)] pb-[env(safe-area-inset-bottom)]">
       <If when={sidebarOpen()}>
         <Sidebar
-          desktop={desktop}
-          isMac={platform === "macos"}
           platformName={platformDisplayName(platform)}
           sessions={sessions}
           activeSessionId={activeSessionId}
@@ -678,95 +700,107 @@ function App() {
           routeTarget={routeTarget}
           onSetRouteTarget={(t) => routeTarget.set(t)}
           hardware={hardware}
-          contextMode={contextMode}
-          cachedModels={cachedModels}
-          externalGgufs={externalGgufs}
-          onScanExternalGgufs={() => {
-            void refreshModelsAndGgufs().then(() =>
-              showNotice(`Found ${externalGgufs().length} local GGUFs across caches`),
-            );
-          }}
-          runningModelId={runningModelId}
-          busyModelId={busyModelId}
-          engineLog={engineLog}
+          runningModelName={currentModelDisplay}
           status={status}
-          onStartModel={(m) => void handleStartModel(m)}
-          onStopEngine={handleStopEngine}
-          onDownloadModel={(m) => void handleDownloadModel(m)}
-          onCopyHint={showNotice}
+          onOpenModelsDrawer={() => openDrawer("models")}
         />
       </If>
 
       {/* Main Column */}
-      <View class="flex-1 flex-col min-w-0">
-        {/* Decluttered Top Bar */}
-        <View class="px-4 py-2 bg-[#141720] border-b border-[#232836] flex-row flex-wrap items-center justify-between gap-2">
-          <View class="flex-1 min-w-[140px] flex-row items-center gap-2">
+      <View class="flex-1 flex-col min-w-0 bg-background">
+        {/* Zen Minimalist Top Bar */}
+        <View class="px-5 py-3 border-b border-border flex-row flex-wrap items-center justify-between gap-2">
+          <View class="flex-1 min-w-[140px] flex-row items-center gap-2.5">
             <View
               role="button"
-              class="px-2 py-1 rounded bg-[#1F2533]"
+              class="px-2 py-1 rounded-lg bg-muted"
               onPress={() => sidebarOpen.update((v) => !v)}
             >
-              <Text class="text-[11px] text-[#D8DEE9]">☰</Text>
+              <Text class="text-[11px] text-foreground">☰</Text>
             </View>
-            <Text class="text-[13px] font-semibold text-[#F3F5F9]" style={{ numberOfLines: 1 }}>
+            <Text class="text-[13.5px] font-semibold text-foreground" style={{ numberOfLines: 1 }}>
               {activeSession().title}
-            </Text>
-            <Text class="text-[11px] text-[#7E8799]" style={{ numberOfLines: 1 }}>
-              · {routeTarget() === "cloud" ? cloudConfig().model : status().modelName}
             </Text>
           </View>
 
           <View class="flex-row flex-wrap items-center gap-1.5">
             <View
               role="button"
-              class={`px-2.5 py-1 rounded-md border ${
-                enableThinking()
-                  ? "bg-[#24324A] border-[#426699]"
-                  : "bg-[#191D28] border-[#262C3D]"
-              }`}
-              onPress={() => enableThinking.update((v) => !v)}
+              class="px-2.5 py-1 rounded-lg bg-secondary border border-border"
+              onPress={() => {
+                const next = nextThemePreference(themePref());
+                themePref.set(next);
+                applyThemePreference(next);
+              }}
             >
-              <Text class="text-[11px] text-[#E5E9F0]">
-                Thinking: {enableThinking() ? "ON" : "OFF"}
+              <Text class="text-[11px] text-muted-foreground">
+                Theme: {themeLabel(themePref())}
               </Text>
             </View>
 
             <View
               role="button"
-              class={`px-2.5 py-1 rounded-md border ${
-                drawerOpen() ? "bg-[#2C466B] border-[#4B79B8]" : "bg-[#191D28] border-[#262C3D]"
+              class={`px-2.5 py-1 rounded-lg border ${
+                drawerOpen() && drawerTab() === "models"
+                  ? "bg-primary border-primary"
+                  : "bg-secondary border-border"
               }`}
-              onPress={() => drawerOpen.update((v) => !v)}
+              onPress={() => openDrawer("models")}
             >
-              <Text class="text-[11px] text-[#E5E9F0]">
+              <Text
+                class={`text-[11px] font-medium ${
+                  drawerOpen() && drawerTab() === "models"
+                    ? "text-primary-foreground"
+                    : "text-foreground"
+                }`}
+              >
+                Models
+              </Text>
+            </View>
+
+            <View
+              role="button"
+              class={`px-2.5 py-1 rounded-lg border ${
+                drawerOpen() && drawerTab() === "engine"
+                  ? "bg-primary border-primary"
+                  : "bg-secondary border-border"
+              }`}
+              onPress={() => openDrawer("engine")}
+            >
+              <Text
+                class={`text-[11px] font-medium ${
+                  drawerOpen() && drawerTab() === "engine"
+                    ? "text-primary-foreground"
+                    : "text-foreground"
+                }`}
+              >
                 Engine ({activeSettingsCount()})
               </Text>
             </View>
 
             <View
               role="button"
-              class="px-2.5 py-1 rounded-md bg-[#191D28] border border-[#262C3D]"
+              class="px-2.5 py-1 rounded-lg bg-secondary border border-border"
               onPress={() => void handleExportMarkdown()}
             >
-              <Text class="text-[11px] text-[#B8C0D0]">Export MD</Text>
+              <Text class="text-[11px] text-muted-foreground">Export MD</Text>
             </View>
 
             <If when={desktop}>
               <View
                 role="button"
-                class="px-2.5 py-1 rounded-md bg-[#1F2A3E] border border-[#344A6E]"
+                class="px-2.5 py-1 rounded-lg bg-secondary border border-border"
                 onPress={() => quickAskOpen.set(true)}
               >
-                <Text class="text-[11px] text-[#D8DEE9]">Quick Ask {shortcutLabel}</Text>
+                <Text class="text-[11px] text-foreground">{shortcutLabel}</Text>
               </View>
             </If>
           </View>
         </View>
 
         <If when={Boolean(notice())}>
-          <View class="px-4 py-1.5 bg-[#1B2638] border-b border-[#2A3E5C]">
-            <Text class="text-[11px] text-[#9ECE6A]">{notice()}</Text>
+          <View class="px-5 py-1.5 bg-secondary border-b border-border">
+            <Text class="text-[11px] text-foreground">{notice()}</Text>
           </View>
         </If>
 
@@ -785,132 +819,174 @@ function App() {
           onCopied={showNotice}
         />
 
-        {/* Composer */}
-        <View class="px-5 py-3 bg-[#141720] border-t border-[#232836]">
-          <If when={attachedDocs().length > 0 || pendingImages().length > 0}>
-            <View class="flex-row flex-wrap gap-1.5 mb-2">
-              <Each of={attachedDocs()}>
-                {(doc) => (
-                  <View class="px-2 py-0.5 rounded bg-[#1C2A3B] border border-[#2E4869] flex-row items-center gap-1.5">
-                    <Text class="text-[10px] text-[#A9C8F0]">
-                      📄 {doc().name} ({Math.ceil(doc().chars / 1000)}k)
-                    </Text>
-                    <View
-                      role="button"
-                      onPress={() =>
-                        attachedDocs.update((list) => list.filter((d) => d.id !== doc().id))
-                      }
-                    >
-                      <Text class="text-[10px] text-[#7E8799]">×</Text>
+        {/* Floating Pill Composer (Claude / Raycast / Dia style) */}
+        <View class="px-6 pb-5 pt-2">
+          <View class="max-w-[720px] w-full self-center rounded-2xl bg-card border border-border px-4 pt-3 pb-2.5">
+            <If when={attachedDocs().length > 0 || pendingImages().length > 0}>
+              <View class="flex-row flex-wrap gap-1.5 mb-2.5">
+                <Each of={attachedDocs()}>
+                  {(doc) => (
+                    <View class="px-2.5 py-1 rounded-lg bg-muted flex-row items-center gap-1.5">
+                      <Text class="text-[11px] text-foreground">
+                        {doc().name} ({Math.ceil(doc().chars / 1000)}k)
+                      </Text>
+                      <View
+                        role="button"
+                        onPress={() =>
+                          attachedDocs.update((list) => list.filter((d) => d.id !== doc().id))
+                        }
+                      >
+                        <Text class="text-[11px] text-muted-foreground">×</Text>
+                      </View>
                     </View>
-                  </View>
-                )}
-              </Each>
-              <Each of={pendingImages()}>
-                {(img) => (
-                  <View class="flex-row items-center gap-1 px-1.5 py-0.5 rounded bg-[#1D2230] border border-[#2D3548]">
-                    <Image src={img().dataUrl} class="w-[20px] h-[20px] rounded" />
-                    <Text class="text-[10px] text-[#D8DEE9]">{img().name}</Text>
-                    <View
-                      role="button"
-                      onPress={() =>
-                        pendingImages.update((list) => list.filter((i) => i.id !== img().id))
-                      }
-                    >
-                      <Text class="text-[10px] text-[#7E8799]">×</Text>
+                  )}
+                </Each>
+                <Each of={pendingImages()}>
+                  {(img) => (
+                    <View class="flex-row items-center gap-1.5 px-2 py-1 rounded-lg bg-muted">
+                      <Image src={img().dataUrl} class="w-[20px] h-[20px] rounded" />
+                      <Text class="text-[11px] text-foreground">{img().name}</Text>
+                      <View
+                        role="button"
+                        onPress={() =>
+                          pendingImages.update((list) => list.filter((i) => i.id !== img().id))
+                        }
+                      >
+                        <Text class="text-[11px] text-muted-foreground">×</Text>
+                      </View>
                     </View>
-                  </View>
-                )}
-              </Each>
-            </View>
-          </If>
-
-          <View class="flex-row items-center gap-2">
-            <View
-              role="button"
-              class="px-2.5 py-1.5 rounded-md bg-[#1D2230] border border-[#2A3142]"
-              onPress={() => {
-                void pickLocalDocuments().then((picked) => {
-                  if (picked.length > 0) {
-                    attachedDocs.update((list) => [...list, ...picked]);
-                    showNotice(`Mounted ${picked.length} local file(s) for RAG`);
-                  }
-                });
-              }}
-            >
-              <Text class="text-[11px] text-[#D8DEE9]">+ Doc</Text>
-            </View>
-
-            <View
-              role="button"
-              class="px-2.5 py-1.5 rounded-md bg-[#1D2230] border border-[#2A3142]"
-              onPress={() => {
-                void pickLocalImages().then((picked) => {
-                  if (picked.length > 0) pendingImages.update((list) => [...list, ...picked]);
-                });
-              }}
-            >
-              <Text class="text-[11px] text-[#D8DEE9]">+ Img</Text>
-            </View>
-
-            <View
-              role="button"
-              class="px-2.5 py-1.5 rounded-md bg-[#1D2230] border border-[#2A3142]"
-              onPress={() => {
-                void pasteClipboardImage().then((clip) => {
-                  if (clip) pendingImages.update((list) => [...list, clip]);
-                  else showNotice("No image in clipboard");
-                });
-              }}
-            >
-              <Text class="text-[11px] text-[#D8DEE9]">Paste</Text>
-            </View>
-
-            <If when={desktop}>
-              <View
-                role="button"
-                class={`px-2.5 py-1.5 rounded-md border ${
-                  isRecordingVoice()
-                    ? "bg-[#4A2530] border-[#F7768E]"
-                    : "bg-[#1D2230] border-[#2A3142]"
-                }`}
-                onPress={() => void handleVoiceInput()}
-              >
-                <Text class="text-[11px] text-[#D8DEE9]">
-                  {isRecordingVoice() ? "Listening…" : "Mic"}
-                </Text>
+                  )}
+                </Each>
               </View>
             </If>
 
             <Input
-              class="flex-1 px-3 py-2 rounded-lg bg-[#0F1117] border border-[#272E40] text-[13px] text-[#F3F5F9]"
-              placeholder="Ask anything locally… (attach docs for RAG or images for OCR)"
+              class="w-full py-1.5 bg-transparent text-[14px] text-foreground"
+              placeholder="Ask anything locally…"
               value={draft()}
               onChange={(e) => draft.set(e.value)}
               onSubmit={() => void sendPrompt()}
             />
 
-            <View
-              role="button"
-              class={`px-4 py-2 rounded-lg ${isGenerating() ? "bg-[#6E2A3A]" : "bg-[#3B6998]"}`}
-              onPress={() => {
-                if (isGenerating()) activeAbort?.abort();
-                else void sendPrompt();
-              }}
-            >
-              <Text class="text-[12px] font-semibold text-[#F3F5F9]">
-                {isGenerating() ? "Stop" : "Send"}
-              </Text>
+            <View class="flex-row items-center justify-between pt-2.5 mt-1 border-t border-border">
+              <View class="flex-row flex-wrap items-center gap-1.5">
+                <View
+                  role="button"
+                  class="px-2.5 py-1 rounded-lg bg-muted"
+                  onPress={() => {
+                    void pickLocalDocuments().then((picked) => {
+                      if (picked.length > 0) {
+                        attachedDocs.update((list) => [...list, ...picked]);
+                        showNotice(`Mounted ${picked.length} local file(s) for RAG`);
+                      }
+                    });
+                  }}
+                >
+                  <Text class="text-[11px] text-muted-foreground">+ Doc</Text>
+                </View>
+
+                <View
+                  role="button"
+                  class="px-2.5 py-1 rounded-lg bg-muted"
+                  onPress={() => {
+                    void pickLocalImages().then((picked) => {
+                      if (picked.length > 0) pendingImages.update((list) => [...list, ...picked]);
+                    });
+                  }}
+                >
+                  <Text class="text-[11px] text-muted-foreground">+ Img</Text>
+                </View>
+
+                <View
+                  role="button"
+                  class="px-2.5 py-1 rounded-lg bg-muted"
+                  onPress={() => {
+                    void pasteClipboardImage().then((clip) => {
+                      if (clip) pendingImages.update((list) => [...list, clip]);
+                      else showNotice("No image in clipboard");
+                    });
+                  }}
+                >
+                  <Text class="text-[11px] text-muted-foreground">Paste</Text>
+                </View>
+
+                <If when={desktop}>
+                  <View
+                    role="button"
+                    class={`px-2.5 py-1 rounded-lg ${
+                      isRecordingVoice() ? "bg-destructive" : "bg-muted"
+                    }`}
+                    onPress={() => void handleVoiceInput()}
+                  >
+                    <Text
+                      class={`text-[11px] ${
+                        isRecordingVoice() ? "text-destructive-foreground" : "text-muted-foreground"
+                      }`}
+                    >
+                      {isRecordingVoice() ? "Listening…" : "Mic"}
+                    </Text>
+                  </View>
+                </If>
+
+                <View
+                  role="button"
+                  class={`px-2.5 py-1 rounded-lg border ${
+                    enableThinking()
+                      ? "bg-primary border-primary"
+                      : "bg-secondary border-border"
+                  }`}
+                  onPress={() => enableThinking.update((v) => !v)}
+                >
+                  <Text
+                    class={`text-[11px] font-medium ${
+                      enableThinking() ? "text-primary-foreground" : "text-muted-foreground"
+                    }`}
+                  >
+                    Thinking: {enableThinking() ? "ON" : "OFF"}
+                  </Text>
+                </View>
+              </View>
+
+              <View
+                role="button"
+                class={`px-4 py-1.5 rounded-xl ${
+                  isGenerating() ? "bg-destructive" : "bg-primary"
+                }`}
+                onPress={() => {
+                  if (isGenerating()) activeAbort?.abort();
+                  else void sendPrompt();
+                }}
+              >
+                <Text class="text-[12px] font-semibold text-primary-foreground">
+                  {isGenerating() ? "Stop" : "Send ↑"}
+                </Text>
+              </View>
             </View>
           </View>
         </View>
       </View>
 
-      {/* Collapsible Engine & Tuning Drawer */}
+      {/* Tabbed Models / Engine Right Drawer */}
       <If when={drawerOpen()}>
         <EngineDrawer
           desktop={desktop}
           isMac={platform === "macos"}
+          activeTab={drawerTab}
+          onSelectTab={(t) => drawerTab.set(t)}
+          hardware={hardware}
+          cachedModels={cachedModels}
+          externalGgufs={externalGgufs}
+          onScanExternalGgufs={() => {
+            void refreshModelsAndGgufs().then(() =>
+              showNotice(`Found ${externalGgufs().length} local GGUFs across caches`),
+            );
+          }}
+          runningModelId={runningModelId}
+          busyModelId={busyModelId}
+          engineLog={engineLog}
+          onStartModel={(m) => void handleStartModel(m)}
+          onStopEngine={handleStopEngine}
+          onDownloadModel={(m) => void handleDownloadModel(m)}
           engineBackend={engineBackend}
           onToggleBackend={() =>
             engineBackend.set(engineBackend() === "llama.cpp" ? "mlx" : "llama.cpp")
@@ -985,9 +1061,7 @@ function App() {
           route={routeTarget}
           baseUrl={baseUrl}
           cloud={cloudConfig}
-          modelName={() =>
-            routeTarget() === "cloud" ? `Cloud · ${cloudConfig().model}` : status().modelName
-          }
+          modelName={currentModelDisplay}
         />
       </If>
     </View>
@@ -999,7 +1073,7 @@ mount(() =>
     <Window
       id="main"
       title="Stoa — Local LLM Workbench"
-      defaultSize={{ width: 1080, height: 740 }}
+      defaultSize={{ width: 1120, height: 760 }}
       defaultPosition="center"
     >
       <App />

@@ -209,15 +209,29 @@ test("parses prose and fenced code blocks including streaming unclosed fences", 
   expect(streaming[0].type).toBe("code");
 });
 
-test("renders decluttered Stoa workbench and Engine & Tuning drawer", async () => {
+test("renders Zen Editorial Stoa workbench, ranui Theme toggle, and tabbed Models/Engine drawer", async () => {
   const app = await open("./App.tsx", { width: 1120, height: 740 });
   expect(app.texts()).toContain("Stoa");
+  expect(app.texts()).toContain("Theme: Auto");
+  expect(app.texts()).toContain("Models");
   expect(app.texts()).toContain("Engine (2)");
   expect(app.texts()).toContain("Export MD");
   expect(app.texts()).toContain("+ Doc");
+  expect(app.texts()).toContain("Thinking: OFF");
 
-  // Open Engine & Tuning Drawer
-  await app.press("Engine (2)");
+  // Cycle ranui Light/Dark/Auto theme
+  await app.press("Theme: Auto");
+  expect(app.texts()).toContain("Theme: Light");
+  await app.press("Theme: Light");
+  expect(app.texts()).toContain("Theme: Dark");
+
+  // Open Models drawer tab
+  await app.press("Models");
+  expect(app.texts()).toContain("Local Models");
+  expect(app.texts()).toContain("Qwen3.5-9B");
+
+  // Switch to Engine & Tools tab
+  await app.press("Engine & Tools");
   expect(app.texts()).toContain("Engine & Tuning");
   expect(app.texts()).toContain("Auto-Route: ON");
   expect(app.texts()).toContain("Local RAG: ON");
