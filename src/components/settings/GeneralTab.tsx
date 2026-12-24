@@ -91,6 +91,30 @@ export function GeneralTab(props: SettingsModalProps) {
         </If>
 
         <FormRow
+          label={zh() ? "Agent 执行权限策略" : "Agent Permission Policy"}
+          desc={
+            zh()
+              ? "询问：写文件/执行命令前弹窗审批 · 只读：禁止修改 · 自动：工作区内免确认（高危仍拦截）"
+              : "Ask: confirm writes/shell · Read-Only: block mutations · Auto: workspace hands-free"
+          }
+          value={
+            props.permissionMode() === "ask"
+              ? zh()
+                ? "弹窗审批"
+                : "Ask"
+              : props.permissionMode() === "readonly"
+                ? zh()
+                  ? "仅只读"
+                  : "Read-Only"
+                : zh()
+                  ? "自动放行"
+                  : "Auto"
+          }
+          active={props.permissionMode() !== "readonly"}
+          onPress={props.onCyclePermissionMode}
+        />
+
+        <FormRow
           label={zh() ? "空闲自动卸载释放内存" : "Idle Auto-Unload"}
           desc={zh() ? "空闲超时后自动保存 KV 到 SSD 并停服" : "Save KV to SSD & free RAM when idle"}
           value={props.idleUnloadMins() === 0 ? "OFF" : `${props.idleUnloadMins()}m`}

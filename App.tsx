@@ -627,6 +627,25 @@ function App() {
         store.workspaceDir.set("");
         store.workspaceFiles.set([]);
       }}
+      permissionMode={store.permissionMode}
+      onCyclePermissionMode={() => {
+        const order: Array<"ask" | "readonly" | "auto"> = ["ask", "readonly", "auto"];
+        const next = order[(order.indexOf(store.permissionMode()) + 1) % order.length];
+        store.permissionMode.set(next);
+        showNotice(
+          store.locale() === "zh"
+            ? next === "ask"
+              ? "权限已切至「询问」：写文件与执行命令前弹窗审批"
+              : next === "readonly"
+                ? "权限已切至「只读」：禁止修改文件与执行命令"
+                : "权限已切至「自动」：工作区内免确认（高危仍拦截）"
+            : next === "ask"
+              ? "Permission: Ask before writes & shell"
+              : next === "readonly"
+                ? "Permission: Read-Only (mutations blocked)"
+                : "Permission: Auto in workspace (high-risk still prompts)",
+        );
+      }}
       attachedDocs={store.attachedDocs}
       onPickDocs={() => {
         void pickLocalDocuments().then((picked) => {
@@ -656,12 +675,8 @@ function App() {
       }
       webSearchEnabled={store.webSearchEnabled}
       onToggleWebSearch={() => store.webSearchEnabled.update((v) => !v)}
-      chromeMcpConnected={() => Boolean(store.chromeMcpConn())}
-      onToggleChromeMcp={() => void actions.handleToggleChromeMcp()}
       enableThinking={store.enableThinking}
       onToggleThinking={() => store.enableThinking.update((v) => !v)}
-      isRecordingVoice={store.isRecordingVoice}
-      onVoiceInput={() => void actions.handleVoiceInput()}
       isGenerating={store.isGenerating}
       canSend={store.canSend}
       onSend={() => void sendPrompt()}

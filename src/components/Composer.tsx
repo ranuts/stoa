@@ -48,6 +48,8 @@ export interface ComposerProps {
   workspaceFiles: () => string[];
   onChooseWorkspaceDir: () => void;
   onClearWorkspaceDir: () => void;
+  permissionMode: () => "ask" | "readonly" | "auto";
+  onCyclePermissionMode: () => void;
   attachedDocs: () => AttachedDocument[];
   onPickDocs: () => void;
   onRemoveDoc: (id: string) => void;
@@ -57,12 +59,8 @@ export interface ComposerProps {
   onRemoveImage: (id: string) => void;
   webSearchEnabled: () => boolean;
   onToggleWebSearch: () => void;
-  chromeMcpConnected: () => boolean;
-  onToggleChromeMcp: () => void;
   enableThinking: () => boolean;
   onToggleThinking: () => void;
-  isRecordingVoice: () => boolean;
-  onVoiceInput: () => void;
   isGenerating: () => boolean;
   canSend: () => boolean;
   onSend: () => void;
@@ -70,6 +68,15 @@ export interface ComposerProps {
 }
 
 export function Composer(props: ComposerProps) {
+  const zh = () => props.locale() === "zh";
+
+  const permissionLabel = () => {
+    const mode = props.permissionMode();
+    if (mode === "ask") return zh() ? "权限: 询问" : "Ask";
+    if (mode === "readonly") return zh() ? "权限: 只读" : "Read-Only";
+    return zh() ? "权限: 自动" : "Auto";
+  };
+
   return (
     <View class="max-w-[680px] w-full self-center flex-col gap-2 relative">
       {/* Queued Follow-Up Bar */}
@@ -100,12 +107,48 @@ export function Composer(props: ComposerProps) {
         </View>
       </If>
 
+      <If when={props.plusMenuOpen() || props.modelMenuOpen()}>
+        <View
+          role="button"
+          focusable={false}
+          accessibilityLabel="Dismiss menu"
+          class="absolute -top-[2000px] -bottom-[2000px] -left-[2000px] -right-[2000px]"
+          onPress={() => {
+            props.onClosePlusMenu();
+            props.onCloseModelMenu();
+          }}
+        />
+      </If>
+
       <ComposerPopovers {...props} />
 
-      {/* Main Composer Card */}
+      {/* Minimalist Composer Card */}
       <View class="w-full rounded-[20px] bg-card border border-border shadow-md px-4 pt-3.5 pb-3">
-        <If when={props.attachedDocs().length > 0 || props.pendingImages().length > 0}>
+        {/* Bound Folder / Attached Docs / Images Row (only shown when non-empty) */}
+        <If
+          when={
+            Boolean(props.workspaceDir()) ||
+            props.attachedDocs().length > 0 ||
+            props.pendingImages().length > 0
+          }
+        >
           <View class="flex-row flex-wrap gap-1.5 mb-2.5">
+            <If when={Boolean(props.workspaceDir())}>
+              <View class="px-2.5 py-1 rounded-[8px] bg-secondary border border-border flex-row items-center gap-1.5">
+                <Icon name="folder" size={12} tone="accent" />
+                <Text class="text-[12px] font-medium text-foreground">
+                  {props.workspaceDir().split(/[/\\]/).pop() ?? props.workspaceDir()}
+                </Text>
+                <View
+                  role="button"
+                  accessibilityLabel={zh() ? "取消绑定目录" : "Clear folder"}
+                  class="w-5 h-5 rounded items-center justify-center hover:bg-muted"
+                  onPress={props.onClearWorkspaceDir}
+                >
+                  <Text class="text-[12px] text-muted-foreground">×</Text>
+                </View>
+              </View>
+            </If>
             <Each of={props.attachedDocs()}>
               {(doc) => (
                 <View class="px-2.5 py-1 rounded-[8px] bg-muted flex-row items-center gap-1.5">
@@ -153,25 +196,28 @@ export function Composer(props: ComposerProps) {
           onSubmit={props.onSend}
         />
 
+        {/* Ultra-Clean Bottom Bar: [+], [Model], [Permission] ———— [Send] */}
         <View class="flex-row items-center justify-between pt-3">
-          {/* Sculptural 2+2 Composer Bottom Axis */}
           <View class="flex-row items-center gap-2">
             <View
               role="button"
-              accessibilityLabel={props.locale() === "zh" ? "附件与工具菜单" : "Attachments and tools"}
+              accessibilityLabel={zh() ? "附件与选项" : "Attachments and options"}
               class={`w-8 h-8 rounded-full border items-center justify-center transition-all duration-150 active:scale-[0.92] focus-visible:ring-2 focus-visible:ring-ring ${
                 props.plusMenuOpen()
                   ? "bg-muted border-foreground/20"
                   : "bg-muted/70 border-transparent hover:bg-muted"
               }`}
-              onPress={props.onTogglePlusMenu}
+              onPress={() => {
+                props.onCloseModelMenu();
+                props.onTogglePlusMenu();
+              }}
             >
               <Icon name="plus" size={15} tone="foreground" />
             </View>
 
             <View
               role="button"
-              accessibilityLabel={props.locale() === "zh" ? "切换模型" : "Switch model"}
+              accessibilityLabel={zh() ? "切换模型" : "Switch model"}
               class="h-8 px-3 rounded-full bg-secondary hover:bg-muted/80 hover:border-foreground/20 active:scale-[0.97] border border-border flex-row items-center gap-1.5 transition-all duration-150 focus-visible:ring-2 focus-visible:ring-ring"
               onPress={() => {
                 props.onClosePlusMenu();
@@ -193,96 +239,46 @@ export function Composer(props: ComposerProps) {
               <If when={props.enableThinking()}>
                 <Text class="text-[11.5px] text-accent">· {props.t().thinkingOn}</Text>
               </If>
-              <If when={props.webSearchEnabled()}>
-                <Text class="text-[11.5px] text-muted-foreground">· {props.t().webSearch}</Text>
-              </If>
             </View>
-
-            <If when={props.desktop}>
-              <View
-                role="button"
-                accessibilityLabel={props.locale() === "zh" ? "绑定本地目录" : "Bind local folder"}
-                class={`h-8 px-2.5 rounded-full border flex-row items-center gap-1.5 transition-all duration-150 active:scale-[0.97] focus-visible:ring-2 focus-visible:ring-ring ${
-                  props.workspaceDir()
-                    ? "bg-secondary border-border hover:bg-muted/80"
-                    : "bg-transparent border-border/70 hover:bg-muted/60"
-                }`}
-                onPress={props.onChooseWorkspaceDir}
-              >
-                <Icon name="folder" size={13} tone={props.workspaceDir() ? "accent" : "muted"} />
-                <Text
-                  class={`text-[12px] max-w-[130px] ${
-                    props.workspaceDir() ? "font-medium text-foreground" : "text-muted-foreground"
-                  }`}
-                  style={{ numberOfLines: 1 }}
-                >
-                  {props.workspaceDir()
-                    ? props.workspaceDir().split(/[/\\]/).pop() ?? props.workspaceDir()
-                    : props.locale() === "zh"
-                      ? "选择目录"
-                      : "Folder"}
-                </Text>
-                <If when={Boolean(props.workspaceDir())}>
-                  <View
-                    role="button"
-                    accessibilityLabel={props.locale() === "zh" ? "取消绑定目录" : "Clear folder"}
-                    class="w-5 h-5 rounded-full items-center justify-center opacity-60 hover:opacity-100"
-                    onPress={props.onClearWorkspaceDir}
-                  >
-                    <Text class="text-[12px] text-muted-foreground">×</Text>
-                  </View>
-                </If>
-              </View>
-            </If>
-          </View>
-
-          <View class="flex-row items-center gap-1.5">
-            <If when={props.desktop}>
-              <View
-                role="button"
-                accessibilityLabel={props.locale() === "zh" ? "语音输入" : "Voice input"}
-                class={`w-8 h-8 rounded-full items-center justify-center transition-all duration-150 active:scale-[0.92] focus-visible:ring-2 focus-visible:ring-ring ${
-                  props.isRecordingVoice() ? "bg-destructive" : "bg-muted/70 hover:bg-muted"
-                }`}
-                onPress={props.onVoiceInput}
-              >
-                <Icon
-                  name="mic"
-                  size={14}
-                  tone={props.isRecordingVoice() ? "destructive-foreground" : "muted"}
-                />
-              </View>
-            </If>
 
             <View
               role="button"
-              accessibilityLabel={
-                props.isGenerating()
-                  ? props.locale() === "zh"
-                    ? "停止生成"
-                    : "Stop generation"
-                  : props.locale() === "zh"
-                    ? "发送消息"
-                    : "Send message"
-              }
-              class={`w-8 h-8 rounded-full items-center justify-center transition-all duration-150 active:scale-[0.92] focus-visible:ring-2 focus-visible:ring-ring ${
-                props.isGenerating()
-                  ? "bg-destructive hover:opacity-90"
-                  : props.canSend()
-                    ? "bg-primary hover:opacity-90"
-                    : "bg-muted"
-              }`}
-              onPress={() => {
-                if (props.isGenerating()) props.onStop();
-                else if (props.canSend()) props.onSend();
-              }}
+              accessibilityLabel={zh() ? "切换 Agent 执行权限" : "Switch agent permission mode"}
+              class="h-8 px-2.5 rounded-full bg-transparent hover:bg-muted/60 active:scale-[0.97] border border-border/70 flex-row items-center gap-1 transition-all duration-150 focus-visible:ring-2 focus-visible:ring-ring"
+              onPress={props.onCyclePermissionMode}
             >
-              <Icon
-                name={props.isGenerating() ? "square" : "arrow-up"}
-                size={14}
-                tone={props.isGenerating() || props.canSend() ? "primary-foreground" : "muted"}
-              />
+              <Text class="text-[11.5px] text-muted-foreground">{permissionLabel()}</Text>
             </View>
+          </View>
+
+          <View
+            role="button"
+            accessibilityLabel={
+              props.isGenerating()
+                ? zh()
+                  ? "停止生成"
+                  : "Stop generation"
+                : zh()
+                  ? "发送消息"
+                  : "Send message"
+            }
+            class={`w-8 h-8 rounded-full items-center justify-center transition-all duration-150 active:scale-[0.92] focus-visible:ring-2 focus-visible:ring-ring ${
+              props.isGenerating()
+                ? "bg-destructive hover:opacity-90"
+                : props.canSend()
+                  ? "bg-primary hover:opacity-90"
+                  : "bg-muted"
+            }`}
+            onPress={() => {
+              if (props.isGenerating()) props.onStop();
+              else if (props.canSend()) props.onSend();
+            }}
+          >
+            <Icon
+              name={props.isGenerating() ? "square" : "arrow-up"}
+              size={14}
+              tone={props.isGenerating() || props.canSend() ? "primary-foreground" : "muted"}
+            />
           </View>
         </View>
       </View>
