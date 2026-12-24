@@ -112,7 +112,9 @@
     "attachFiles": "添加文件 (PDF / 代码)",
     "attachImages": "添加图片 (识图)",
     "pasteScreenshot": "粘贴剪贴板截图",
-    "webSearchMenu": "官方联网检索"
+    "webSearchMenu": "官方联网检索",
+    "temperature": "采样温度 (Temp)",
+    "maxTokens": "最大输出长度"
   },
   "metrics": {
     "tokPerSec": "{{rate}} 字/秒",
@@ -325,6 +327,7 @@
     "noClipboardImage": "剪贴板中未检测到图片",
     "droppedImages": "已添加 {{count}} 张图片用于识图",
     "droppedFiles": "已挂载 {{count}} 个本地文件到 RAG 上下文",
-    "addedTask": "已添加定时任务：{{title}}"
+    "addedTask": "已添加定时任务：{{title}}",
+    "compactedHistory": "已压缩早期上下文至 {{count}} 条消息"
   }
 }

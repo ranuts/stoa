@@ -45,7 +45,12 @@ import {
   quickAskShortcutLabel,
 } from "./src/platform";
 import { QuickAskPanel } from "./src/QuickAsk";
-import { mountFileFromPath, pickLocalDocuments, type AttachedDocument } from "./src/rag";
+import {
+  compactConversationHistory,
+  mountFileFromPath,
+  pickLocalDocuments,
+  type AttachedDocument,
+} from "./src/rag";
 import { loadPersistedState, savePersistedState } from "./src/storage";
 import {
   createAppStore,
@@ -774,6 +779,20 @@ function App() {
       onToggleWebSearch={() => store.webSearchEnabled.update((v) => !v)}
       enableThinking={store.enableThinking}
       onToggleThinking={() => store.enableThinking.update((v) => !v)}
+      temperature={store.temperature}
+      onCycleTemperature={() => {
+        const order = [0.2, 0.7, 1.0];
+        const cur = store.temperature();
+        const next = order.find((v) => v > cur + 0.05) ?? order[0];
+        store.temperature.set(next);
+      }}
+      maxTokens={store.maxTokens}
+      onCycleMaxTokens={() => {
+        const order = [1024, 2048, 4096, 8192];
+        const cur = store.maxTokens();
+        const next = order.find((v) => v > cur) ?? order[0];
+        store.maxTokens.set(next);
+      }}
       isGenerating={store.isGenerating}
       canSend={store.canSend}
       onSend={() => void sendPrompt()}
@@ -881,7 +900,16 @@ function App() {
           settingsActive={() => store.drawerOpen() && store.drawerTab() !== "models"}
           onToggleSidebar={() => store.sidebarOpen.update((v) => !v)}
           onOpenModels={() => openDrawer("models")}
-          onOpenAdvanced={() => openDrawer("advanced")}
+          onOpenAdvanced={() => {
+            const cur = store.activeSession();
+            if (cur.messages.length > 4) {
+              const compacted = compactConversationHistory(cur.messages, 1000, 4);
+              updateSession(cur.id, (s) => ({ ...s, messages: compacted }));
+              showNotice(tr(store.locale(), "notices.compactedHistory", { count: compacted.length }));
+            } else {
+              openDrawer("advanced");
+            }
+          }}
           onToggleWorkspacePanel={() => store.workspacePanelOpen.update((v) => !v)}
           onOpenSettings={() => openDrawer("general")}
         />

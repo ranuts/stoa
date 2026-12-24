@@ -69,6 +69,10 @@ export interface ComposerProps {
   onToggleWebSearch: () => void;
   enableThinking: () => boolean;
   onToggleThinking: () => void;
+  temperature: () => number;
+  onCycleTemperature: () => void;
+  maxTokens: () => number;
+  onCycleMaxTokens: () => void;
   isGenerating: () => boolean;
   canSend: () => boolean;
   onSend: () => void;

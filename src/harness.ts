@@ -433,6 +433,7 @@ export async function executeLocalTool(
   name: string,
   rawArgs: string,
   workspaceDir?: string,
+  onProgress?: (partial: string) => void,
 ): Promise<string> {
   let args: Record<string, unknown> = {};
   if (rawArgs.trim()) {
@@ -622,12 +623,23 @@ export async function executeLocalTool(
         const fullCmd = workspaceDir ? `cd "${workspaceDir.replace(/"/g, '\\"')}" && ${command}` : command;
         const output = await new Promise<string>((resolve) => {
           let buf = "";
+          let lastEmit = 0;
+          const emit = () => {
+            if (!onProgress) return;
+            const now = Date.now();
+            if (now - lastEmit >= 120) {
+              lastEmit = now;
+              onProgress(buf.slice(-1600));
+            }
+          };
           const child = spawn("sh", ["-c", fullCmd], { lines: true });
           child.on("stdout", (line) => {
             buf += `${line}\n`;
+            emit();
           });
           child.on("stderr", (line) => {
             buf += `${line}\n`;
+            emit();
           });
           child.on("exit", (res) => {
             resolve(`${buf.trim()}\n[exit ${res.code ?? -1}]`.trim());

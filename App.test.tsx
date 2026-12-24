@@ -7,7 +7,7 @@ import { buildHardwareProfile, evaluateModelFit, wiredLimitCommand } from "./src
 import { compactToolOutput, CURATED_TOOLS, executeLocalTool, RepeatCallGuard, safeCalculate } from "./src/harness";
 import { approvalScopeKey, assessToolRisk, buildLineDiff } from "./src/hitl";
 import { bytesToBase64, makeDataUrl } from "./src/images";
-import { parseContentBlocks } from "./src/markdown";
+import { beautifyLatex, parseContentBlocks } from "./src/markdown";
 import { mcpToolsToOpenAI } from "./src/mcp";
 import { createCustomModelSpec, MODELS } from "./src/models";
 import { isMutatingTool, WEB_TOOLS } from "./src/harness";
@@ -453,4 +453,9 @@ test("guards workspace queries from web search, caches streaming blocks, formats
   }
   expect(tr("en", "models.foundCount", { count: 3 })).toBe("3 found");
   expect(tr("zh", "models.foundCount", { count: 3 })).toBe("已发现 3 个");
+
+  // LaTeX math parsing & Unicode beautification
+  expect(beautifyLatex("\\frac{a}{b} + \\alpha^2 \\le \\infty")).toBe("(a)/(b) + α² ≤ ∞");
+  const mathBlocks = parseContentBlocks("Inline $x^2 + \\pi$ and:\n\n$$\\sum_{i=1}^n x_i$$\n");
+  expect(mathBlocks.some((b) => b.type === "math")).toBe(true);
 });

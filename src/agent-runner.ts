@@ -422,22 +422,61 @@ export async function executeAssistantTurn(ctx: AgentTurnContext): Promise<strin
             if (tc.name === "write_text_file" || tc.name === "edit_file") {
               await captureWriteBackup(tcId, tc.args, ctx.workspaceDir || undefined);
             }
+            // Show live streaming card immediately for run_shell
+            let liveIndex = -1;
+            if (tc.name === "run_shell") {
+              liveIndex = executedTools.length;
+              executedTools.push({ id: tcId, name: tc.name, args: tc.args, result: "Running…" });
+              ctx.updateSession(sessionId, (s) => ({
+                ...s,
+                messages: s.messages.map((m) =>
+                  m.id === assistantMsg.id ? { ...m, toolCalls: [...executedTools] } : m,
+                ),
+              }));
+            }
             const isMcp = tc.name.startsWith("mcp__") && ctx.mcpConn !== null;
             const isChrome = tc.name.startsWith("chrome__") && ctx.chromeMcpConn !== null;
             const rawOut = isMcp
               ? await callMcpTool(ctx.mcpConn!.url, tc.name, tc.args)
               : isChrome
                 ? await callChromeMcpTool(tc.name, tc.args)
-                : await executeLocalTool(tc.name, tc.args, ctx.workspaceDir || undefined);
+                : await executeLocalTool(
+                    tc.name,
+                    tc.args,
+                    ctx.workspaceDir || undefined,
+                    liveIndex >= 0
+                      ? (partial) => {
+                          executedTools[liveIndex] = {
+                            id: tcId,
+                            name: tc.name,
+                            args: tc.args,
+                            result: partial,
+                          };
+                          ctx.updateSession(sessionId, (s) => ({
+                            ...s,
+                            messages: s.messages.map((m) =>
+                              m.id === assistantMsg.id
+                                ? { ...m, toolCalls: [...executedTools] }
+                                : m,
+                            ),
+                          }));
+                        }
+                      : undefined,
+                  );
             output = await spillAndCompactToolOutput(tc.name, rawOut);
+            if (liveIndex >= 0) {
+              executedTools[liveIndex] = { id: tcId, name: tc.name, args: tc.args, result: output };
+            }
           }
         }
-        executedTools.push({
-          id: tcId,
-          name: tc.name,
-          args: tc.args,
-          result: output,
-        });
+        if (!executedTools.some((item) => item.id === tcId)) {
+          executedTools.push({
+            id: tcId,
+            name: tc.name,
+            args: tc.args,
+            result: output,
+          });
+        }
         ctx.updateSession(sessionId, (s) => ({
           ...s,
           messages: s.messages.map((m) =>

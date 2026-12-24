@@ -112,7 +112,9 @@
     "attachFiles": "Attach Files",
     "attachImages": "Attach Images",
     "pasteScreenshot": "Paste Screenshot",
-    "webSearchMenu": "Web Search"
+    "webSearchMenu": "Web Search",
+    "temperature": "Temperature",
+    "maxTokens": "Max Tokens"
   },
   "metrics": {
     "tokPerSec": "{{rate}} tok/s",
@@ -325,6 +327,7 @@
     "noClipboardImage": "No image in clipboard",
     "droppedImages": "Attached {{count}} dropped image(s)",
     "droppedFiles": "Mounted {{count}} dropped file(s) for Local RAG",
-    "addedTask": "Added task: {{title}}"
+    "addedTask": "Added task: {{title}}",
+    "compactedHistory": "Compacted conversation history to {{count}} messages"
   }
 }

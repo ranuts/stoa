@@ -405,6 +405,25 @@ export function ComposerPopovers(props: ComposerProps) {
               {props.webSearchEnabled() ? "ON" : "OFF"}
             </Text>
           </View>
+          <View class="h-[1px] bg-border my-1" />
+          <View
+            role="button"
+            class="px-3 py-1.5 rounded-[10px] hover:bg-muted/80 flex-row items-center justify-between transition-colors"
+            onPress={props.onCycleTemperature}
+          >
+            <Text class="text-[12.5px] text-muted-foreground">{L("composer.temperature")}</Text>
+            <Text class="text-[11.5px] font-medium text-foreground">
+              {props.temperature().toFixed(1)}
+            </Text>
+          </View>
+          <View
+            role="button"
+            class="px-3 py-1.5 rounded-[10px] hover:bg-muted/80 flex-row items-center justify-between transition-colors"
+            onPress={props.onCycleMaxTokens}
+          >
+            <Text class="text-[12.5px] text-muted-foreground">{L("composer.maxTokens")}</Text>
+            <Text class="text-[11.5px] font-medium text-foreground">{props.maxTokens()}</Text>
+          </View>
         </View>
       </If>
     </>

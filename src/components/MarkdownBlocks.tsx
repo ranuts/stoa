@@ -89,6 +89,13 @@ export function renderInlineRuns(
               </Text>
             );
           }
+          if (r.type === "math") {
+            return (
+              <Text class="text-[13.5px] font-medium text-foreground" style={monoFont()}>
+                {r.text}
+              </Text>
+            );
+          }
           return renderFadedText(r.text, isLastRun);
         }}
       </Each>
@@ -249,6 +256,15 @@ export function MarkdownBlocks(props: MarkdownBlocksProps) {
                     </View>
                   )}
                 </Each>
+              </View>
+            );
+          }
+          if (b.type === "math") {
+            return (
+              <View class="rounded-[12px] bg-secondary/70 border border-border px-4 py-3 items-center">
+                <Text class="text-[14px] leading-[22px] text-foreground" style={monoFont()}>
+                  {b.content}
+                </Text>
               </View>
             );
           }

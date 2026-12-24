@@ -3,6 +3,7 @@ export type InlineRun =
   | { type: "bold"; text: string }
   | { type: "italic"; text: string }
   | { type: "code"; text: string }
+  | { type: "math"; text: string }
   | { type: "link"; text: string; url: string };
 
 export type ContentBlock =
@@ -11,7 +12,59 @@ export type ContentBlock =
   | { type: "list"; ordered: boolean; items: InlineRun[][] }
   | { type: "quote"; content: string; runs: InlineRun[] }
   | { type: "table"; headers: string[]; rows: string[][] }
+  | { type: "math"; content: string }
   | { type: "code"; lang: string; content: string };
+
+const LATEX_SYMBOLS: Array<[RegExp, string]> = [
+  [/\\frac\{([^{}]+)\}\{([^{}]+)\}/g, "($1)/($2)"],
+  [/\\sqrt\{([^{}]+)\}/g, "√($1)"],
+  [/\\alpha\b/g, "α"],
+  [/\\beta\b/g, "β"],
+  [/\\gamma\b/g, "γ"],
+  [/\\delta\b/g, "δ"],
+  [/\\theta\b/g, "θ"],
+  [/\\lambda\b/g, "λ"],
+  [/\\mu\b/g, "μ"],
+  [/\\pi\b/g, "π"],
+  [/\\sigma\b/g, "σ"],
+  [/\\omega\b/g, "ω"],
+  [/\\Sigma\b/g, "Σ"],
+  [/\\Delta\b/g, "Δ"],
+  [/\\Omega\b/g, "Ω"],
+  [/\\sum\b/g, "∑"],
+  [/\\prod\b/g, "∏"],
+  [/\\int\b/g, "∫"],
+  [/\\infty\b/g, "∞"],
+  [/\\partial\b/g, "∂"],
+  [/\\nabla\b/g, "∇"],
+  [/\\le\b|\\leq\b/g, "≤"],
+  [/\\ge\b|\\geq\b/g, "≥"],
+  [/\\ne\b|\\neq\b/g, "≠"],
+  [/\\approx\b/g, "≈"],
+  [/\\times\b/g, "×"],
+  [/\\cdot\b/g, "·"],
+  [/\\pm\b/g, "±"],
+  [/\\to\b|\\rightarrow\b/g, "→"],
+  [/\\leftarrow\b/g, "←"],
+  [/\\Rightarrow\b/g, "⇒"],
+  [/\\in\b/g, "∈"],
+  [/\^2\b/g, "²"],
+  [/\^3\b/g, "³"],
+  [/\^n\b/g, "ⁿ"],
+  [/_0\b/g, "₀"],
+  [/_1\b/g, "₁"],
+  [/_2\b/g, "₂"],
+  [/_i\b/g, "ᵢ"],
+];
+
+/** Converts common LaTeX expressions into clean Unicode math for native text rendering. */
+export function beautifyLatex(raw: string): string {
+  let out = raw.trim();
+  for (const [re, rep] of LATEX_SYMBOLS) {
+    out = out.replace(re, rep);
+  }
+  return out.replace(/\\([a-zA-Z]+)/g, "$1").replace(/[{}]/g, "");
+}
 
 /**
  * Splits a single line/paragraph into inline rich runs (**bold** and `code`)
@@ -20,7 +73,7 @@ export type ContentBlock =
 export function parseInlineRuns(input: string): InlineRun[] {
   const runs: InlineRun[] = [];
   const re =
-    /(\*\*[^*\n]+?\*\*|\*[^*\n]+?\*|`[^`\n]+?`|\[[^\]\n]+?\]\(https?:\/\/[^)\s]+\)|https?:\/\/[^\s)<>\]"']+)/g;
+    /(\*\*[^*\n]+?\*\*|\*[^*\n]+?\*|`[^`\n]+?`|\$(?!\s)([^$\n]+?)(?<!\s)\$|\[[^\]\n]+?\]\(https?:\/\/[^)\s]+\)|https?:\/\/[^\s)<>\]"']+)/g;
   let lastIndex = 0;
   let match: RegExpExecArray | null;
 
@@ -35,6 +88,8 @@ export function parseInlineRuns(input: string): InlineRun[] {
       runs.push({ type: "italic", text: token.slice(1, -1) });
     } else if (token.startsWith("`") && token.endsWith("`")) {
       runs.push({ type: "code", text: token.slice(1, -1) });
+    } else if (token.startsWith("$") && token.endsWith("$") && !/^\$\d/.test(token)) {
+      runs.push({ type: "math", text: beautifyLatex(token.slice(1, -1)) });
     } else if (token.startsWith("[")) {
       const lm = token.match(/^\[([^\]]+)\]\(([^)]+)\)$/);
       if (lm) runs.push({ type: "link", text: lm[1], url: lm[2] });
@@ -86,6 +141,34 @@ function parseProseSegment(segment: string): ContentBlock[] {
     if (!trimmed) {
       flushPara();
       i++;
+      continue;
+    }
+
+    // 0. Display Math Block ($$ ... $$)
+    if (trimmed.startsWith("$$")) {
+      flushPara();
+      const singleLine = trimmed.match(/^\$\$(.+)\$\$$/);
+      if (singleLine) {
+        blocks.push({ type: "math", content: beautifyLatex(singleLine[1]) });
+        i++;
+        continue;
+      }
+      const mathLines: string[] = [];
+      const firstRest = trimmed.slice(2).trim();
+      if (firstRest) mathLines.push(firstRest);
+      i++;
+      while (i < lines.length) {
+        const cur = lines[i].trim();
+        if (cur.endsWith("$$")) {
+          const before = cur.slice(0, -2).trim();
+          if (before) mathLines.push(before);
+          i++;
+          break;
+        }
+        mathLines.push(lines[i]);
+        i++;
+      }
+      blocks.push({ type: "math", content: beautifyLatex(mathLines.join("\n")) });
       continue;
     }
 
