@@ -196,12 +196,18 @@ export function EngineDrawer(props: SettingsModalProps) {
   };
 
   return (
-    /* Centered macOS System Settings Sheet Overlay */
-    <View
-      class="absolute inset-0 items-center justify-center p-6"
-      style={{ backgroundColor: "rgba(0, 0, 0, 0.28)" }}
-    >
-      <View class="w-[680px] max-w-full h-[500px] max-h-full rounded-2xl bg-background border border-border flex-row overflow-hidden">
+    /* Centered macOS System Settings Sheet Overlay (click backdrop to dismiss) */
+    <View class="absolute inset-0 items-center justify-center p-6">
+      <View
+        role="button"
+        class="absolute inset-0"
+        style={{ backgroundColor: "rgba(0, 0, 0, 0.28)" }}
+        onPress={props.onClose}
+      />
+      <View
+        class="w-[680px] max-w-full h-[500px] max-h-full rounded-2xl bg-background border border-border flex-row overflow-hidden"
+        style={{ shadowColor: "rgba(0, 0, 0, 0.18)", shadowBlur: 32, shadowOffsetY: 12 }}
+      >
         {/* Left Navigation Column (macOS System Settings style) */}
         <View class="w-[172px] bg-secondary border-r border-border p-3 flex-col justify-between">
           <View class="flex-col gap-1">

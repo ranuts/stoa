@@ -1,5 +1,4 @@
 import { Clipboard, Image, Scroll, Text, View } from "nsh";
-import appIcon from "../../assets/icon.png";
 import type { UiStrings } from "../i18n";
 import { parseContentBlocks } from "../markdown";
 import { getMonoFontFamily } from "../theme";
@@ -222,16 +221,7 @@ export function MessageList(props: MessageListProps) {
           </View>
         }
       >
-        {/* Calm Zen Welcome Screen (Claude / ChatGPT minimalism) */}
-        <View class="flex-1 justify-center items-center py-24 max-w-[520px] w-full self-center">
-          <Image src={appIcon} class="w-[56px] h-[56px] rounded-2xl mb-5" />
-          <Text class="text-[22px] font-semibold text-foreground mb-2">
-            {props.t().welcomeTitle}
-          </Text>
-          <Text class="text-[13px] text-muted-foreground">
-            {props.t().welcomeSub}
-          </Text>
-        </View>
+        <View />
       </If>
     </Scroll>
   );

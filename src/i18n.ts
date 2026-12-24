@@ -51,6 +51,8 @@ export interface UiStrings {
   streamingLabel: string;
   welcomeTitle: string;
   welcomeSub: string;
+  selectModel: string;
+  starterChips: Array<{ icon: string; label: string; prompt: string }>;
   moreModels: string;
   generalSection: string;
   settingsLabel: string;
@@ -122,7 +124,25 @@ const EN: UiStrings = {
   generatingLabel: "Thinking",
   streamingLabel: "Streaming",
   welcomeTitle: "What can I help you with?",
-  welcomeSub: "Local-first · Private · Zero cloud dependency",
+  welcomeSub: "Private local intelligence, ready when you are.",
+  selectModel: "Select model",
+  starterChips: [
+    {
+      icon: "✎",
+      label: "Polish writing",
+      prompt: "Rewrite the following paragraph to be clearer, sharper, and more concise:\n\n",
+    },
+    {
+      icon: "⌘",
+      label: "Debug code",
+      prompt: "Help me diagnose a subtle async race condition in TypeScript and suggest a minimal fix.",
+    },
+    {
+      icon: "⚡",
+      label: "Explain concept",
+      prompt: "Explain how KV cache quantization (Q8_0 vs Q4_0) works in local LLM inference in plain terms.",
+    },
+  ],
   moreModels: "More models (32 GB+)",
   generalSection: "General",
   settingsLabel: "Settings",
@@ -213,7 +233,25 @@ const ZH: UiStrings = {
   generatingLabel: "正在思考",
   streamingLabel: "生成中",
   welcomeTitle: "今天想聊点什么？",
-  welcomeSub: "本地优先 · 隐私安全 · 开箱即用",
+  welcomeSub: "本地运行 · 私密专注 · 随时响应",
+  selectModel: "选择模型",
+  starterChips: [
+    {
+      icon: "✎",
+      label: "润色文字",
+      prompt: "帮我把下面这段文字改得更简洁、自然、有条理：\n\n",
+    },
+    {
+      icon: "⌘",
+      label: "排查代码",
+      prompt: "帮我分析一段 TypeScript 异步请求乱序竞态问题，并给出最小化修复方案。",
+    },
+    {
+      icon: "⚡",
+      label: "原理拆解",
+      prompt: "用通俗易懂的方式讲清楚本地大模型的 KV Cache 量化（Q8_0 与 Q4_0）是如何省显存的。",
+    },
+  ],
   moreModels: "更多进阶模型 (32 GB+)",
   generalSection: "通用设置",
   settingsLabel: "设置",

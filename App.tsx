@@ -15,6 +15,7 @@ import {
 import { Input } from "nsh/base";
 import { Application, GlobalShortcut, Window } from "nsh/desktop";
 import { promptForUpdate } from "nsh/updater";
+import appIcon from "./assets/icon.png";
 import { checkServerHealth, restoreKvSlot, saveKvSlot, streamChat } from "./src/client";
 import { EngineDrawer, type SettingsTab } from "./src/components/EngineDrawer";
 import { MessageList } from "./src/components/MessageList";
@@ -174,7 +175,8 @@ function App() {
     if (routeTarget() === "cloud") return cloudConfig().model;
     const running = MODELS.find((m) => m.id === runningModelId());
     if (running) return running.name;
-    return status().modelName || "No model";
+    if (status().state === "online" && status().modelName) return status().modelName;
+    return t().selectModel;
   });
 
   function showNotice(msg: string) {
@@ -864,6 +866,155 @@ function App() {
     return n;
   });
 
+  const isEmptyThread = computed(() => activeSession().messages.length === 0);
+
+  const renderComposer = () => (
+    <View
+      class="max-w-[680px] w-full self-center rounded-[22px] bg-card border border-border px-4 pt-3.5 pb-3"
+      style={{ shadowColor: "rgba(0, 0, 0, 0.07)", shadowBlur: 20, shadowOffsetY: 5 }}
+    >
+      <If when={attachedDocs().length > 0 || pendingImages().length > 0}>
+        <View class="flex-row flex-wrap gap-1.5 mb-2.5">
+          <Each of={attachedDocs()}>
+            {(doc) => (
+              <View class="px-2.5 py-1 rounded-full bg-muted flex-row items-center gap-1.5">
+                <Text class="text-[11px] text-foreground">
+                  {doc().name} ({Math.ceil(doc().chars / 1000)}k)
+                </Text>
+                <View
+                  role="button"
+                  onPress={() =>
+                    attachedDocs.update((list) => list.filter((d) => d.id !== doc().id))
+                  }
+                >
+                  <Text class="text-[11px] text-muted-foreground">×</Text>
+                </View>
+              </View>
+            )}
+          </Each>
+          <Each of={pendingImages()}>
+            {(img) => (
+              <View class="flex-row items-center gap-1.5 px-2 py-1 rounded-full bg-muted">
+                <Image src={img().dataUrl} class="w-[18px] h-[18px] rounded-full" />
+                <Text class="text-[11px] text-foreground">{img().name}</Text>
+                <View
+                  role="button"
+                  onPress={() =>
+                    pendingImages.update((list) => list.filter((i) => i.id !== img().id))
+                  }
+                >
+                  <Text class="text-[11px] text-muted-foreground">×</Text>
+                </View>
+              </View>
+            )}
+          </Each>
+        </View>
+      </If>
+
+      <Input
+        class="w-full py-1 bg-transparent text-[14.5px] text-foreground"
+        placeholder={t().composerPlaceholder}
+        value={draft()}
+        onChange={(e) => draft.set(e.value)}
+        onSubmit={() => void sendPrompt()}
+      />
+
+      <View class="flex-row items-center justify-between pt-3">
+        <View class="flex-row items-center gap-1.5">
+          <View
+            role="button"
+            class="px-2.5 py-1 rounded-full bg-muted/80"
+            onPress={() => {
+              void pickLocalDocuments().then((picked) => {
+                if (picked.length > 0) {
+                  attachedDocs.update((list) => [...list, ...picked]);
+                  showNotice(`Mounted ${picked.length} local file(s) for RAG`);
+                }
+              });
+            }}
+          >
+            <Text class="text-[11px] text-muted-foreground">{t().docBtn}</Text>
+          </View>
+
+          <View
+            role="button"
+            class="px-2.5 py-1 rounded-full bg-muted/80"
+            onPress={() => {
+              void pickLocalImages().then((picked) => {
+                if (picked.length > 0) pendingImages.update((list) => [...list, ...picked]);
+              });
+            }}
+          >
+            <Text class="text-[11px] text-muted-foreground">{t().imgBtn}</Text>
+          </View>
+
+          <View
+            role="button"
+            class={`px-2.5 py-1 rounded-full border ${
+              enableThinking()
+                ? "bg-primary border-primary"
+                : "bg-transparent border-border"
+            }`}
+            onPress={() => enableThinking.update((v) => !v)}
+          >
+            <Text
+              class={`text-[11px] font-medium ${
+                enableThinking() ? "text-primary-foreground" : "text-muted-foreground"
+              }`}
+            >
+              {enableThinking() ? t().thinkingOn : t().thinkingOff}
+            </Text>
+          </View>
+        </View>
+
+        <View class="flex-row items-center gap-1.5">
+          <If when={desktop}>
+            <View
+              role="button"
+              class={`px-2.5 py-1.5 rounded-full ${
+                isRecordingVoice() ? "bg-destructive" : "bg-muted/80"
+              }`}
+              onPress={() => void handleVoiceInput()}
+            >
+              <Text
+                class={`text-[11px] ${
+                  isRecordingVoice() ? "text-destructive-foreground" : "text-muted-foreground"
+                }`}
+              >
+                {isRecordingVoice() ? "●" : "◉"}
+              </Text>
+            </View>
+          </If>
+
+          <View
+            role="button"
+            class={`px-3.5 py-1.5 rounded-full ${
+              isGenerating()
+                ? "bg-destructive"
+                : canSend()
+                  ? "bg-primary"
+                  : "bg-muted"
+            }`}
+            onPress={() => {
+              if (isGenerating()) activeAbort?.abort();
+              else if (canSend()) void sendPrompt();
+            }}
+          >
+            <Text
+              class={`text-[12px] font-semibold ${
+                isGenerating() || canSend()
+                  ? "text-primary-foreground"
+                  : "text-muted-foreground"
+              }`}
+            >
+              {isGenerating() ? t().stop : t().send}
+            </Text>
+          </View>
+        </View>
+      </View>
+    </View>
+  );
+
   return (
     <View class="flex-1 flex-row bg-background pt-[env(safe-area-inset-top)] pb-[env(safe-area-inset-bottom)]">
       <If when={sidebarOpen()}>
@@ -959,168 +1110,68 @@ function App() {
           </View>
         </If>
 
-        <MessageList
-          t={t}
-          messages={() => activeSession().messages}
-          isGenerating={isGenerating}
-          progressDots={progressDots}
-          expandedThinking={expandedThinking}
-          onToggleThinkingCard={(id) =>
-            expandedThinking.update((prev) => ({ ...prev, [id]: !prev[id] }))
+        <If
+          when={isEmptyThread()}
+          else={
+            <View class="flex-1 flex-col">
+              <MessageList
+                t={t}
+                messages={() => activeSession().messages}
+                isGenerating={isGenerating}
+                progressDots={progressDots}
+                expandedThinking={expandedThinking}
+                onToggleThinkingCard={(id) =>
+                  expandedThinking.update((prev) => ({ ...prev, [id]: !prev[id] }))
+                }
+                onSpeak={(text) => {
+                  if (!speakOffline(text)) showNotice("Offline TTS unavailable on this platform");
+                }}
+                onEditAndBranch={handleEditAndBranch}
+                onRegenerate={(id) => void handleRegenerate(id)}
+                onQuickPrompt={(p) => void sendPrompt(p)}
+                onCopied={showNotice}
+              />
+              <View class="px-6 pb-5 pt-2">{renderComposer()}</View>
+            </View>
           }
-          onSpeak={(text) => {
-            if (!speakOffline(text)) showNotice("Offline TTS unavailable on this platform");
-          }}
-          onEditAndBranch={handleEditAndBranch}
-          onRegenerate={(id) => void handleRegenerate(id)}
-          onQuickPrompt={(p) => void sendPrompt(p)}
-          onCopied={showNotice}
-        />
+        >
+          {/* Optically Centered Claude / ChatGPT Home Stage */}
+          <View class="flex-1 items-center justify-center px-6 pb-16">
+            <View class="w-full max-w-[680px] items-center">
+              <Image src={appIcon} class="w-[46px] h-[46px] rounded-[13px] mb-4" />
+              <Text class="text-[28px] font-semibold text-foreground mb-1.5">
+                {t().welcomeTitle}
+              </Text>
+              <Text class="text-[13px] text-muted-foreground mb-7">
+                {t().welcomeSub}
+              </Text>
 
-        {/* Floating Pill Composer (Claude / Raycast / Dia style) */}
-        <View class="px-6 pb-5 pt-2">
-          <View class="max-w-[720px] w-full self-center rounded-2xl bg-card border border-border px-4 pt-3 pb-2.5">
-            <If when={attachedDocs().length > 0 || pendingImages().length > 0}>
-              <View class="flex-row flex-wrap gap-1.5 mb-2.5">
-                <Each of={attachedDocs()}>
-                  {(doc) => (
-                    <View class="px-2.5 py-1 rounded-lg bg-muted flex-row items-center gap-1.5">
-                      <Text class="text-[11px] text-foreground">
-                        {doc().name} ({Math.ceil(doc().chars / 1000)}k)
-                      </Text>
-                      <View
-                        role="button"
-                        onPress={() =>
-                          attachedDocs.update((list) => list.filter((d) => d.id !== doc().id))
+              {renderComposer()}
+
+              {/* Feather-light 1-line Starter Chips */}
+              <View class="flex-row flex-wrap items-center justify-center gap-2 mt-4">
+                <Each of={t().starterChips}>
+                  {(chip) => (
+                    <View
+                      role="button"
+                      class="px-3.5 py-1.5 rounded-full bg-secondary border border-border flex-row items-center gap-1.5"
+                      onPress={() => {
+                        if (chip().prompt.endsWith("\n\n")) {
+                          draft.set(chip().prompt);
+                        } else {
+                          void sendPrompt(chip().prompt);
                         }
-                      >
-                        <Text class="text-[11px] text-muted-foreground">×</Text>
-                      </View>
-                    </View>
-                  )}
-                </Each>
-                <Each of={pendingImages()}>
-                  {(img) => (
-                    <View class="flex-row items-center gap-1.5 px-2 py-1 rounded-lg bg-muted">
-                      <Image src={img().dataUrl} class="w-[20px] h-[20px] rounded" />
-                      <Text class="text-[11px] text-foreground">{img().name}</Text>
-                      <View
-                        role="button"
-                        onPress={() =>
-                          pendingImages.update((list) => list.filter((i) => i.id !== img().id))
-                        }
-                      >
-                        <Text class="text-[11px] text-muted-foreground">×</Text>
-                      </View>
-                    </View>
-                  )}
-                </Each>
-              </View>
-            </If>
-
-            <Input
-              class="w-full py-1.5 bg-transparent text-[14px] text-foreground"
-              placeholder={t().composerPlaceholder}
-              value={draft()}
-              onChange={(e) => draft.set(e.value)}
-              onSubmit={() => void sendPrompt()}
-            />
-
-            <View class="flex-row items-center justify-between pt-2.5 mt-1 border-t border-border">
-              <View class="flex-row items-center gap-1.5">
-                <View
-                  role="button"
-                  class="px-2.5 py-1 rounded-lg bg-muted"
-                  onPress={() => {
-                    void pickLocalDocuments().then((picked) => {
-                      if (picked.length > 0) {
-                        attachedDocs.update((list) => [...list, ...picked]);
-                        showNotice(`Mounted ${picked.length} local file(s) for RAG`);
-                      }
-                    });
-                  }}
-                >
-                  <Text class="text-[11px] text-muted-foreground">{t().docBtn}</Text>
-                </View>
-
-                <View
-                  role="button"
-                  class="px-2.5 py-1 rounded-lg bg-muted"
-                  onPress={() => {
-                    void pickLocalImages().then((picked) => {
-                      if (picked.length > 0) pendingImages.update((list) => [...list, ...picked]);
-                    });
-                  }}
-                >
-                  <Text class="text-[11px] text-muted-foreground">{t().imgBtn}</Text>
-                </View>
-
-                <View
-                  role="button"
-                  class={`px-2.5 py-1 rounded-lg border ${
-                    enableThinking()
-                      ? "bg-primary border-primary"
-                      : "bg-secondary border-border"
-                  }`}
-                  onPress={() => enableThinking.update((v) => !v)}
-                >
-                  <Text
-                    class={`text-[11px] font-medium ${
-                      enableThinking() ? "text-primary-foreground" : "text-muted-foreground"
-                    }`}
-                  >
-                    {enableThinking() ? t().thinkingOn : t().thinkingOff}
-                  </Text>
-                </View>
-              </View>
-
-              <View class="flex-row items-center gap-1.5">
-                <If when={desktop}>
-                  <View
-                    role="button"
-                    class={`px-2.5 py-1.5 rounded-xl ${
-                      isRecordingVoice() ? "bg-destructive" : "bg-muted"
-                    }`}
-                    onPress={() => void handleVoiceInput()}
-                  >
-                    <Text
-                      class={`text-[11px] ${
-                        isRecordingVoice() ? "text-destructive-foreground" : "text-muted-foreground"
-                      }`}
+                      }}
                     >
-                      {isRecordingVoice() ? "●" : "◉"}
-                    </Text>
-                  </View>
-                </If>
-
-                <View
-                  role="button"
-                  class={`px-4 py-1.5 rounded-xl ${
-                    isGenerating()
-                      ? "bg-destructive"
-                      : canSend()
-                        ? "bg-primary"
-                        : "bg-muted"
-                  }`}
-                  onPress={() => {
-                    if (isGenerating()) activeAbort?.abort();
-                    else if (canSend()) void sendPrompt();
-                  }}
-                >
-                  <Text
-                    class={`text-[12px] font-semibold ${
-                      isGenerating() || canSend()
-                        ? "text-primary-foreground"
-                        : "text-muted-foreground"
-                    }`}
-                  >
-                    {isGenerating() ? t().stop : t().send}
-                  </Text>
-                </View>
+                      <Text class="text-[11px] text-muted-foreground">{chip().icon}</Text>
+                      <Text class="text-[12px] text-foreground">{chip().label}</Text>
+                    </View>
+                  )}
+                </Each>
               </View>
             </View>
           </View>
-        </View>
+        </If>
       </View>
 
       {/* 2-Column macOS System Settings Sheet */}
