@@ -1,6 +1,6 @@
 import { cleanup, Clipboard, computed, effect, Image, mount, signal, Text, View } from "nsh";
 import { Input } from "nsh/base";
-import { GlobalShortcut, Tray, Window } from "nsh/desktop";
+import { GlobalShortcut, Window } from "nsh/desktop";
 import { promptForUpdate } from "nsh/updater";
 import { checkServerHealth, restoreKvSlot, saveKvSlot, streamChat } from "./src/client";
 import { EngineDrawer, type DrawerTab } from "./src/components/EngineDrawer";
@@ -53,6 +53,7 @@ import {
 import { recommendRoute } from "./src/router";
 import { exportSessionToMarkdown, forkSessionAtMessage } from "./src/session-utils";
 import { loadPersistedState, savePersistedState } from "./src/storage";
+import { clearSystemBars, syncSystemBars } from "./src/system-bar";
 import {
   applyThemePreference,
   initTypography,
@@ -649,23 +650,62 @@ function App() {
     cleanup(() => clearInterval(id));
   });
 
-  // Desktop Tray + Global Shortcut + clean shutdown
+  // Native macOS Menu Bar, monochrome Status Bar Tray, and Dock right-click menu (reactive)
   effect(() => {
     if (!desktop) return;
-    const shortcut = "CommandOrControl+Shift+K";
-    try {
-      Tray.set({
-        title: [{ text: "Stoa" }],
-        onClick: () => quickAskOpen.update((v) => !v),
-        menu: [
-          { label: `Quick Ask (${shortcutLabel})`, onSelect: () => quickAskOpen.set(true) },
-          { label: "Show Main Window", onSelect: () => Window.get("main")?.focus() },
-          { label: "Stop Local Engine", onSelect: handleStopEngine },
-        ],
-      });
-    } catch {
-      // Tray unavailable in headless test runner
-    }
+    const runningSpec = MODELS.find((m) => m.id === runningModelId()) ?? null;
+    syncSystemBars({
+      locale: locale(),
+      themePref: themePref(),
+      shortcutLabel,
+      runningModelName: runningSpec ? runningSpec.name : null,
+      isGenerating: isGenerating(),
+      enableThinking: enableThinking(),
+      autoRoute: autoRoute(),
+      localRag: localRag(),
+      ecoMode: ecoMode(),
+      gatewayRunning: gatewayRunning(),
+      onNewThread: () => {
+        const s = makeSession();
+        sessions.set([s, ...sessions()]);
+        activeSessionId.set(s.id);
+      },
+      onExportMarkdown: () => void handleExportMarkdown(),
+      onOpenQuickAsk: () => quickAskOpen.set(true),
+      onToggleSidebar: () => sidebarOpen.update((v) => !v),
+      onOpenModels: () => openDrawer("models"),
+      onOpenEngine: () => openDrawer("engine"),
+      onSetTheme: (pref) => {
+        themePref.set(pref);
+        applyThemePreference(pref);
+      },
+      onSetLocale: (loc) => locale.set(loc),
+      onToggleThinking: () => enableThinking.update((v) => !v),
+      onToggleAutoRoute: () => autoRoute.update((v) => !v),
+      onToggleLocalRag: () => localRag.update((v) => !v),
+      onToggleEcoMode: () => ecoMode.update((v) => !v),
+      onSaveKv: () => {
+        void saveKvSlot(baseUrl(), "stoa-slot.bin").then((ok) =>
+          showNotice(ok ? "Saved KV slot to SSD" : "KV slot save failed"),
+        );
+      },
+      onLoadKv: () => {
+        void restoreKvSlot(baseUrl(), "stoa-slot.bin").then((ok) =>
+          showNotice(ok ? "Restored KV slot from SSD" : "KV slot restore failed"),
+        );
+      },
+      onToggleGateway: () => void handleToggleGateway(),
+      onStopEngine: handleStopEngine,
+      onCheckUpdates: () => {
+        void promptForUpdate().then(() => showNotice("Checked for Stoa updates"));
+      },
+    });
+  });
+
+  // Global Shortcut + clean shutdown
+  effect(() => {
+    if (!desktop) return;
+    const shortcut = "mod+shift+k";
     try {
       void GlobalShortcut.register(shortcut, () => {
         quickAskOpen.update((v) => !v);
@@ -676,10 +716,10 @@ function App() {
     cleanup(() => {
       try {
         void GlobalShortcut.unregister(shortcut);
-        Tray.set(null);
       } catch {
         // ignore
       }
+      clearSystemBars();
       stopSpeaking();
       stopLocalGateway();
       stopManagedEngine();
