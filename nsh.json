@@ -8,7 +8,7 @@
   "fileTypes": [
     {
       "name": "Stoa Document",
-      "extensions": ["md", "txt", "json", "ts", "tsx", "js", "py", "rs", "go", "log", "csv"]
+      "extensions": ["md", "txt", "json", "ts", "tsx", "js", "py", "rs", "go", "log", "csv", "pdf", "docx", "rtf", "gguf"]
     }
   ],
   "capabilities": {
@@ -45,7 +45,14 @@
         "whisper-cli",
         "/opt/homebrew/bin/whisper-cli",
         "powershell.exe",
-        "secret-tool"
+        "secret-tool",
+        "/bin/ps",
+        "ps",
+        "/usr/bin/textutil",
+        "textutil",
+        "/usr/bin/mdls",
+        "/usr/bin/python3",
+        "python3"
       ]
     }
   },

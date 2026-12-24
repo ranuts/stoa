@@ -44,7 +44,12 @@ const ICON_MAP = {
 } as const;
 
 export type IconName = keyof typeof ICON_MAP;
-export type IconTone = "foreground" | "muted" | "primary-foreground" | "destructive-foreground";
+export type IconTone =
+  | "foreground"
+  | "muted"
+  | "primary-foreground"
+  | "destructive-foreground"
+  | "accent";
 
 /**
  * Monochrome Lucide icon component that strictly follows DSH's same-foreground
@@ -57,6 +62,7 @@ export function Icon(props: { name: IconName; size?: number; tone?: IconTone }) 
     if (tone === "foreground") return String(token("foreground"));
     if (tone === "primary-foreground") return String(token("primary-foreground"));
     if (tone === "destructive-foreground") return String(token("destructive-foreground"));
+    if (tone === "accent") return String(token("accent"));
     return String(token("muted-foreground"));
   };
 

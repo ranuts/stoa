@@ -1,4 +1,8 @@
+import * as fs from "fs/promises";
+import { spawn } from "process";
 import { Picker } from "nsh";
+import { FileDialog, isAvailable as isDesktop } from "nsh/desktop";
+import { detectPlatform } from "./platform";
 import type { ChatMessage } from "./types";
 
 export interface TextChunk {
@@ -13,6 +17,7 @@ export interface AttachedDocument {
   name: string;
   text: string;
   chars: number;
+  path?: string;
 }
 
 function tokenize(text: string): string[] {
@@ -20,10 +25,6 @@ function tokenize(text: string): string[] {
   return matches ?? [];
 }
 
-/**
- * Splits a long document into overlapping chunks (~520 chars each) for
- * zero-RAM local lexical retrieval before Prefill.
- */
 export function chunkDocument(
   raw: string,
   chunkSize = 520,
@@ -85,18 +86,10 @@ function scoreChunks(chunks: TextChunk[], query: string, topK: number): TextChun
     .map((s) => s.chunk);
 }
 
-/**
- * Retrieves the top-K most relevant chunks for `query` using lightweight
- * overlap + inverse-document-frequency scoring (~0.5 ms, 0 MB extra RAM).
- */
 export function retrieveTopChunks(doc: string, query: string, topK = 5): TextChunk[] {
   return scoreChunks(chunkDocument(doc), query, topK);
 }
 
-/**
- * Retrieves top-K excerpts across one or more mounted local files (.md, .txt,
- * source code, .json, .csv, .log) with zero extra RAM overhead.
- */
 export function retrieveFromDocuments(
   docs: AttachedDocument[],
   query: string,
@@ -124,11 +117,112 @@ export function retrieveFromDocuments(
 let docSeq = 1;
 const nextDocId = () => `doc-${Date.now().toString(36)}-${docSeq++}`;
 
+function runCapture(cmd: string, args: string[]): Promise<string> {
+  return new Promise((resolve) => {
+    let out = "";
+    try {
+      const child = spawn(cmd, args, { lines: true });
+      child.on("stdout", (line) => {
+        out += `${line}\n`;
+      });
+      child.on("exit", () => resolve(out));
+    } catch {
+      resolve("");
+    }
+  });
+}
+
 /**
- * Opens the native file picker so the user can mount local text/code/markdown
- * documents directly into Stoa's zero-RAM local RAG context.
+ * Extracts plain text from local documents:
+ * - `.docx` / `.doc` / `.rtf` / `.odt` / `.html`: macOS built-in `/usr/bin/textutil`
+ * - `.pdf`: lightweight Python / Quartz / raw text stream fallback on macOS
+ * - All other text/code files: direct UTF-8 read
+ */
+export async function extractDocumentText(filePath: string): Promise<string> {
+  const lower = filePath.toLowerCase();
+  const platform = detectPlatform();
+
+  if (
+    platform === "macos" &&
+    (lower.endsWith(".docx") ||
+      lower.endsWith(".doc") ||
+      lower.endsWith(".rtf") ||
+      lower.endsWith(".odt") ||
+      lower.endsWith(".html") ||
+      lower.endsWith(".htm"))
+  ) {
+    const text = await runCapture("/usr/bin/textutil", ["-convert", "txt", "-stdout", filePath]);
+    if (text.trim()) return text.trim();
+  }
+
+  if (lower.endsWith(".pdf") && platform === "macos") {
+    const pyScript = [
+      "import sys",
+      "p = sys.argv[1]",
+      "try:",
+      "  import Quartz",
+      "  doc = Quartz.PDFDocument.alloc().initWithURL_(Quartz.NSURL.fileURLWithPath_(p))",
+      "  if doc:",
+      "    print('\\n'.join([str(doc.pageAtIndex_(i).string() or '') for i in range(min(doc.pageCount(), 80))]))",
+      "    sys.exit(0)",
+      "except Exception:",
+      "  pass",
+      "try:",
+      "  import pypdf",
+      "  r = pypdf.PdfReader(p)",
+      "  print('\\n'.join([(pg.extract_text() or '') for pg in r.pages[:80]]))",
+      "except Exception:",
+      "  pass",
+    ].join("\n");
+    const extracted = await runCapture("/usr/bin/python3", ["-c", pyScript, filePath]);
+    if (extracted.trim()) return extracted.trim();
+  }
+
+  const raw = await fs.readFile(filePath, "utf8");
+  return raw.replace(/\u0000/g, "").trim();
+}
+
+export async function mountFileFromPath(filePath: string): Promise<AttachedDocument | null> {
+  try {
+    const cleanPath = filePath.startsWith("file://")
+      ? decodeURIComponent(filePath.replace(/^file:\/\//, ""))
+      : filePath;
+    const text = await extractDocumentText(cleanPath);
+    if (!text) return null;
+    const name = cleanPath.split(/[/\\]/).pop() ?? "document.txt";
+    return {
+      id: nextDocId(),
+      name,
+      text: text.slice(0, 300_000),
+      chars: Math.min(text.length, 300_000),
+      path: cleanPath,
+    };
+  } catch {
+    return null;
+  }
+}
+
+/**
+ * Opens the native file picker so the user can mount local text, code, markdown,
+ * PDF, or DOCX documents directly into Stoa's zero-RAM local RAG context.
  */
 export async function pickLocalDocuments(): Promise<AttachedDocument[]> {
+  if (isDesktop) {
+    try {
+      const paths = await FileDialog.openFiles({
+        title: "Attach local documents",
+      });
+      const docs: AttachedDocument[] = [];
+      for (const p of paths) {
+        const doc = await mountFileFromPath(p);
+        if (doc) docs.push(doc);
+      }
+      return docs;
+    } catch {
+      // Fallback to cross-platform Picker
+    }
+  }
+
   try {
     const picked = await Picker.pickFiles({
       multiple: true,
@@ -153,10 +247,6 @@ export async function pickLocalDocuments(): Promise<AttachedDocument[]> {
   }
 }
 
-/**
- * If a user prompt embeds a massive document (> 4500 chars), extracts only the
- * top relevant excerpts to slash cold Prefill from ~26s down to ~3s.
- */
 export function applyLocalRagIfLong(prompt: string, thresholdChars = 4500): {
   prompt: string;
   compacted: boolean;
@@ -180,10 +270,6 @@ export function applyLocalRagIfLong(prompt: string, thresholdChars = 4500): {
   };
 }
 
-/**
- * Rolling history compaction: keeps the most recent `keepRecent` turns verbatim
- * and summarizes older middle turns into one compact digest so KV stays lean.
- */
 export function compactConversationHistory(
   history: ChatMessage[],
   maxTotalChars = 12000,

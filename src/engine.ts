@@ -29,6 +29,49 @@ export interface EngineLaunchOptions {
 
 let activeChild: ChildProcess | null = null;
 let activeModelId: string | null = null;
+let activeDownloadChild: ChildProcess | null = null;
+
+export interface DownloadProgress {
+  modelId: string;
+  percent: number;
+  detail: string;
+}
+
+export function cancelActiveDownload(): boolean {
+  if (!activeDownloadChild) return false;
+  try {
+    activeDownloadChild.kill();
+  } catch {
+    // ignore
+  }
+  activeDownloadChild = null;
+  return true;
+}
+
+/**
+ * Queries real resident memory (RSS in MB) of the running llama-server process
+ * on macOS/Linux so users can observe actual RAM impact live.
+ */
+export async function getEngineRssMb(): Promise<number | null> {
+  if (!activeChild || !isDesktopPlatform() || detectPlatform() === "windows") return null;
+  const pid = (activeChild as unknown as { pid?: number }).pid;
+  if (!pid) return null;
+  try {
+    const out = await new Promise<string>((resolve) => {
+      let buf = "";
+      const ps = spawn("/bin/ps", ["-o", "rss=", "-p", String(pid)], { lines: true });
+      ps.on("stdout", (line) => {
+        buf += line;
+      });
+      ps.on("exit", () => resolve(buf));
+    });
+    const kb = parseInt(out.trim(), 10);
+    if (!Number.isFinite(kb) || kb <= 0) return null;
+    return Math.round(kb / 1024);
+  } catch {
+    return null;
+  }
+}
 
 function safeHomedir(): string | null {
   try {
@@ -116,11 +159,12 @@ export function buildResumableDownloadArgs(
  */
 export async function downloadModelResumable(
   model: ModelSpec,
-  onProgress: (line: string) => void,
+  onProgress: (line: string, progress?: DownloadProgress) => void,
 ): Promise<string> {
   if (!isDesktopPlatform()) {
     throw new Error("Resumable GGUF download is only available on desktop.");
   }
+  cancelActiveDownload();
   const home = safeHomedir();
   const dir = process.dataDir
     ? `${process.dataDir}/models`
@@ -129,19 +173,37 @@ export async function downloadModelResumable(
   const destPath = `${dir}/${model.hfFileHint}`;
   const { args } = buildResumableDownloadArgs(model, destPath);
 
-  onProgress(`Downloading ${model.name} (resumable)…`);
+  onProgress(`Downloading ${model.name} (resumable)…`, {
+    modelId: model.id,
+    percent: 0,
+    detail: "Connecting…",
+  });
   return await new Promise<string>((resolve, reject) => {
     const child = spawn("curl", args, { lines: true });
+    activeDownloadChild = child;
     child.on("stderr", (line) => {
       const t = line.trim();
-      if (t) onProgress(t.slice(0, 64));
+      if (!t) return;
+      const pctMatch = t.match(/(\d+(?:\.\d+)?)%/);
+      const percent = pctMatch ? Math.min(100, Math.round(parseFloat(pctMatch[1]))) : undefined;
+      onProgress(
+        t.slice(0, 64),
+        percent !== undefined
+          ? { modelId: model.id, percent, detail: `${percent}%` }
+          : undefined,
+      );
     });
     child.on("exit", (res) => {
+      if (activeDownloadChild === child) activeDownloadChild = null;
       if (res.code === 0) {
-        onProgress(`Downloaded ${model.name}`);
+        onProgress(`Downloaded ${model.name}`, {
+          modelId: model.id,
+          percent: 100,
+          detail: "Done",
+        });
         resolve(destPath);
       } else {
-        reject(new Error(`curl exited with code ${res.code ?? -1}`));
+        reject(new Error(res.code === null ? "Download cancelled" : `curl exited with code ${res.code}`));
       }
     });
   });
@@ -174,6 +236,17 @@ async function findGgufInDir(dir: string, hint: string): Promise<LocalModelPaths
  * Hugging Face hub cache, or llama.cpp cache) so Stoa never re-downloads it.
  */
 export async function findLocalModel(model: ModelSpec): Promise<LocalModelPaths | null> {
+  if (model.localPath) {
+    try {
+      if (await fs.exists(model.localPath)) {
+        return { modelPath: model.localPath };
+      }
+    } catch {
+      // Custom file moved or deleted
+    }
+    return null;
+  }
+
   const candidates: string[] = [];
 
   if (process.dataDir) {

@@ -1,11 +1,12 @@
 import { Clipboard, Scroll, signal, Text, View } from "nsh";
 import { Input, Switch } from "nsh/base";
-import type { DiscoveredGguf, LocalModelPaths, SpecMode } from "../engine";
+import type { DiscoveredGguf, DownloadProgress, LocalModelPaths, SpecMode } from "../engine";
 import { evaluateModelFit, wiredLimitCommand, type ContextMode, type HardwareProfile } from "../fit";
 import { DEFAULT_GATEWAY_URL } from "../gateway";
 import type { Locale, UiStrings } from "../i18n";
 import type { McpServerConnection } from "../mcp";
 import { MODELS, type ModelSpec } from "../models";
+import { PRESETS } from "../presets";
 import type { ThemePreference } from "../theme";
 import type { CloudConfig, EngineBackend, RouteTarget } from "../types";
 import { Icon, type IconName } from "./Icon";
@@ -37,6 +38,18 @@ export interface SettingsModalProps {
   onStartModel: (model: ModelSpec) => void;
   onStopEngine: () => void;
   onDownloadModel: (model: ModelSpec) => void;
+  downloadProgress: () => DownloadProgress | null;
+  onCancelDownload: () => void;
+  customModels: () => ModelSpec[];
+  onImportLocalGguf: () => void;
+  engineRssMb: () => number | null;
+  activePresetId: () => string;
+  onSelectPreset: (presetId: string) => void;
+  customSystemPrompt: () => string;
+  onCustomSystemPromptChange: (v: string) => void;
+  workspaceDir: () => string;
+  onChooseWorkspaceDir: () => void;
+  onClearWorkspaceDir: () => void;
   engineBackend: () => EngineBackend;
   onToggleBackend: () => void;
   contextMode: () => ContextMode;
@@ -210,18 +223,31 @@ export function EngineDrawer(props: SettingsModalProps) {
           </Text>
         </View>
         <If when={props.desktop}>
-          <View
-            role="button"
-            class={`px-3 py-1.5 rounded-lg ${active() ? "bg-destructive" : "bg-primary"}`}
-            onPress={() => {
-              props.onSetRouteTarget("local");
-              if (active()) props.onStopEngine();
-              else props.onStartModel(m());
-            }}
-          >
-            <Text class="text-[11px] font-medium text-primary-foreground">
-              {busy() ? props.t().starting : active() ? props.t().stop : props.t().start}
-            </Text>
+          <View class="flex-row items-center gap-1.5">
+            <If when={!cached() && !m().isCustom && !active()}>
+              <View
+                role="button"
+                class="px-2.5 py-1.5 rounded-lg bg-muted hover:bg-muted/80"
+                onPress={() => props.onDownloadModel(m())}
+              >
+                <Text class="text-[11px] font-medium text-foreground">
+                  {props.t().resumeDl}
+                </Text>
+              </View>
+            </If>
+            <View
+              role="button"
+              class={`px-3 py-1.5 rounded-lg ${active() ? "bg-destructive" : "bg-primary"}`}
+              onPress={() => {
+                props.onSetRouteTarget("local");
+                if (active()) props.onStopEngine();
+                else props.onStartModel(m());
+              }}
+            >
+              <Text class="text-[11px] font-medium text-primary-foreground">
+                {busy() ? props.t().starting : active() ? props.t().stop : props.t().start}
+              </Text>
+            </View>
           </View>
         </If>
       </View>
@@ -378,6 +404,81 @@ export function EngineDrawer(props: SettingsModalProps) {
                   onPress={props.onCheckUpdates}
                 />
               </View>
+
+              {/* Agent Preset & System Prompt */}
+              <View class="rounded-xl bg-card border border-border p-4 flex-col gap-3">
+                <Text class="text-[13px] font-medium text-foreground">
+                  {props.t().agentPreset}
+                </Text>
+                <View class="flex-row flex-wrap gap-1.5">
+                  <Each of={PRESETS}>
+                    {(p) => {
+                      const sel = () => props.activePresetId() === p().id;
+                      return (
+                        <View
+                          role="button"
+                          class={`px-2.5 py-1 rounded-[8px] border transition-colors ${
+                            sel() ? "bg-primary border-primary" : "bg-muted border-border"
+                          }`}
+                          onPress={() => props.onSelectPreset(p().id)}
+                        >
+                          <Text
+                            class={`text-[11.5px] font-medium ${
+                              sel() ? "text-primary-foreground" : "text-foreground"
+                            }`}
+                          >
+                            {p().label}
+                          </Text>
+                        </View>
+                      );
+                    }}
+                  </Each>
+                </View>
+                <Text class="text-[11px] text-muted-foreground">
+                  {props.t().customSystemPrompt}
+                </Text>
+                <Input
+                  class="w-full min-h-[56px] px-3 py-2 rounded-lg bg-background border border-border text-[12px] text-foreground"
+                  multiline
+                  placeholder={PRESETS.find((p) => p.id === props.activePresetId())?.systemPrompt ?? ""}
+                  value={props.customSystemPrompt()}
+                  onChange={(e) => props.onCustomSystemPromptChange(e.value)}
+                />
+              </View>
+
+              {/* Workspace Folder Binding (for Agent Tools) */}
+              <If when={props.desktop}>
+                <View class="rounded-xl bg-card border border-border px-4 py-3 flex-row items-center justify-between gap-3">
+                  <View class="flex-1 min-w-0">
+                    <Text class="text-[13px] font-medium text-foreground">
+                      {props.t().workspaceFolder}
+                    </Text>
+                    <Text class="text-[11px] text-muted-foreground mt-0.5" style={{ numberOfLines: 1 }}>
+                      {props.workspaceDir() || (zh() ? "未绑定（用于相对路径文件读写与终端工具）" : "None (used for workspace-relative tools & shell)")}
+                    </Text>
+                  </View>
+                  <View class="flex-row items-center gap-1.5">
+                    <If when={Boolean(props.workspaceDir())}>
+                      <View
+                        role="button"
+                        class="px-2.5 py-1 rounded-[8px] bg-muted border border-border"
+                        onPress={props.onClearWorkspaceDir}
+                      >
+                        <Text class="text-[11.5px] text-foreground">{props.t().clearFolder}</Text>
+                      </View>
+                    </If>
+                    <View
+                      role="button"
+                      class="px-2.5 py-1 rounded-[8px] bg-primary"
+                      onPress={props.onChooseWorkspaceDir}
+                    >
+                      <Text class="text-[11.5px] font-medium text-primary-foreground">
+                        {props.t().chooseFolder}
+                      </Text>
+                    </View>
+                  </View>
+                </View>
+              </If>
             </View>
           </If>
 
@@ -388,13 +489,53 @@ export function EngineDrawer(props: SettingsModalProps) {
                 <Text class="text-[15px] font-semibold text-foreground">
                   {props.t().localModelsTitle}
                 </Text>
-                <Text class="text-[11px] text-muted-foreground">
-                  {props.hardware().usableBudgetGb} GB / {props.hardware().totalRamGb} GB RAM
-                </Text>
+                <View class="flex-row items-center gap-2">
+                  <If when={props.engineRssMb() !== null}>
+                    <Text class="text-[11px] font-medium text-accent">
+                      RSS {((props.engineRssMb() ?? 0) / 1024).toFixed(1)} GB
+                    </Text>
+                  </If>
+                  <Text class="text-[11px] text-muted-foreground">
+                    {props.hardware().usableBudgetGb} GB / {props.hardware().totalRamGb} GB RAM
+                  </Text>
+                </View>
               </View>
+
+              {/* Active Download Progress Bar + Cancel */}
+              <If when={Boolean(props.downloadProgress())}>
+                <View class="rounded-xl bg-card border border-border p-3 flex-col gap-2">
+                  <View class="flex-row items-center justify-between">
+                    <Text class="text-[12px] font-medium text-foreground">
+                      {props.downloadProgress()?.modelId} · {props.downloadProgress()?.percent ?? 0}%
+                    </Text>
+                    <View
+                      role="button"
+                      class="px-2 py-0.5 rounded-md bg-muted"
+                      onPress={props.onCancelDownload}
+                    >
+                      <Text class="text-[11px] text-foreground">{props.t().cancelDownload}</Text>
+                    </View>
+                  </View>
+                  <View class="h-1.5 w-full rounded-full bg-muted overflow-hidden">
+                    <View
+                      class="h-full rounded-full bg-accent"
+                      style={{ width: `${Math.max(4, props.downloadProgress()?.percent ?? 0)}%` }}
+                    />
+                  </View>
+                </View>
+              </If>
 
               <View class="rounded-xl bg-card border border-border">
                 <Each of={PRIMARY_MODELS}>{renderModelRow}</Each>
+                <Each of={props.customModels()}>{renderModelRow}</Each>
+                <If when={props.desktop}>
+                  <FormRow
+                    label={props.t().importGguf}
+                    desc={zh() ? "选择磁盘上任意 .gguf 权重文件直接运行" : "Pick any local .gguf weight file from disk"}
+                    value={zh() ? "选择文件…" : "Browse…"}
+                    onPress={props.onImportLocalGguf}
+                  />
+                </If>
                 <View
                   role="button"
                   class="px-4 py-3 flex-row items-center justify-between"

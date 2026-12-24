@@ -1,6 +1,8 @@
-import { Clipboard, Image, Scroll, Text, View } from "nsh";
+import { Clipboard, Image, List, Text, View, colorScheme, signal, type ListRef } from "nsh";
+import { Input } from "nsh/base";
 import type { UiStrings } from "../i18n";
 import { parseContentBlocks, parseInlineRuns, type InlineRun } from "../markdown";
+import { syntaxColor, tokenizeCode } from "../syntax";
 import { getMonoFontFamily } from "../theme";
 import type { ChatMessage, TurnMetrics } from "../types";
 import { Icon } from "./Icon";
@@ -13,7 +15,7 @@ export interface MessageListProps {
   expandedThinking: () => Record<string, boolean>;
   onToggleThinkingCard: (msgId: string) => void;
   onSpeak: (text: string) => void;
-  onEditAndBranch: (msgId: string) => void;
+  onEditAndBranch: (msgId: string, editedContent?: string) => void;
   onRegenerate: (msgId: string) => void;
   onQuickPrompt: (prompt: string) => void;
   onCopied: (label: string) => void;
@@ -33,6 +35,11 @@ function formatMetrics(m: TurnMetrics): string {
 }
 
 export function MessageList(props: MessageListProps) {
+  let listRef: ListRef | null = null;
+  const showJumpBottom = signal(false);
+  const editingMsgId = signal<string | null>(null);
+  const editingDraft = signal("");
+
   const monoFont = () => {
     const fam = getMonoFontFamily();
     return fam ? { fontFamily: fam } : {};
@@ -63,279 +70,350 @@ export function MessageList(props: MessageListProps) {
   );
 
   return (
-    <Scroll class="flex-1 px-6 py-6">
-      <If
-        when={props.messages().length === 0}
-        else={
-          <View class="flex-col gap-6 max-w-[700px] w-full self-center pb-6">
-            <Each of={props.messages()}>
-              {(msg) => {
-                const isUser = () => msg().role === "user";
-                const blocks = () => parseContentBlocks(msg().content);
-                const showThink = () => Boolean(props.expandedThinking()[msg().id]);
+    <View class="flex-1 relative">
+      <List
+        class="flex-1"
+        contentClass="px-6 py-6"
+        each={props.messages()}
+        keyExtractor={(m) => m.id}
+        initialScrollAtEnd
+        maintainVisibleContentPosition={{ autoscrollToBottomThreshold: 80, animated: true }}
+        ref={(r) => {
+          listRef = r;
+        }}
+        onScroll={(e) => {
+          const distFromBottom =
+            (e.contentSize?.height ?? 0) - ((e.offset?.y ?? 0) + (e.size?.height ?? 0));
+          showJumpBottom.set(distFromBottom > 140);
+        }}
+      >
+        {(msg) => {
+          const isUser = () => msg().role === "user";
+          const blocks = () => parseContentBlocks(msg().content);
+          const showThink = () => Boolean(props.expandedThinking()[msg().id]);
+          const isEditing = () => editingMsgId() === msg().id;
+          const isDark = () => colorScheme() === "dark";
 
-                return (
-                  <View class={isUser() ? "self-end max-w-[82%] flex-col items-end" : "self-start w-full py-1"}>
-                    <View
-                      class={
-                        isUser()
-                          ? "px-4 py-2.5 rounded-[20px] bg-muted"
-                          : "w-full"
-                      }
-                    >
-                    {/* Attached Images */}
-                    <If when={Boolean(msg().images && msg().images!.length > 0)}>
-                      <View class="flex-row flex-wrap gap-2 mb-2.5">
-                        <Each of={msg().images ?? []}>
-                          {(img) => (
-                            <Image
-                              src={img().dataUrl}
-                              class="w-[132px] h-[96px] rounded-[12px] border border-border"
-                            />
-                          )}
-                        </Each>
-                      </View>
-                    </If>
+          return (
+            <View class="max-w-[700px] w-full self-center mb-6">
+              <View class={isUser() ? "self-end max-w-[82%] flex-col items-end" : "self-start w-full py-1"}>
+                <If
+                  when={isUser() && isEditing()}
+                  else={
+                    <View class={isUser() ? "px-4 py-2.5 rounded-[20px] bg-muted" : "w-full"}>
+                      {/* Attached Images */}
+                      <If when={Boolean(msg().images && msg().images!.length > 0)}>
+                        <View class="flex-row flex-wrap gap-2 mb-2.5">
+                          <Each of={msg().images ?? []}>
+                            {(img) => (
+                              <Image
+                                src={img().dataUrl}
+                                class="w-[132px] h-[96px] rounded-[12px] border border-border"
+                              />
+                            )}
+                          </Each>
+                        </View>
+                      </If>
 
-                    {/* Quiet Collapsible Thinking Disclosure (R16) */}
-                    <If when={!isUser() && Boolean(msg().reasoning)}>
-                      <View class="mb-3 rounded-[16px] bg-secondary border border-border">
-                        <View
-                          role="button"
-                          class="px-3.5 py-2 flex-row items-center justify-between"
-                          onPress={() => props.onToggleThinkingCard(msg().id)}
-                        >
-                          <View class="flex-row items-center gap-1.5">
-                            <Icon name="sparkles" size={13} tone="muted" />
-                            <Text class="text-[12px] font-medium text-muted-foreground">
-                              Thinking · {msg().reasoning?.length ?? 0} chars
+                      {/* Quiet Collapsible Thinking Disclosure (R16) */}
+                      <If when={!isUser() && Boolean(msg().reasoning)}>
+                        <View class="mb-3 rounded-[16px] bg-secondary border border-border">
+                          <View
+                            role="button"
+                            class="px-3.5 py-2 flex-row items-center justify-between"
+                            onPress={() => props.onToggleThinkingCard(msg().id)}
+                          >
+                            <View class="flex-row items-center gap-1.5">
+                              <Icon name="sparkles" size={13} tone="muted" />
+                              <Text class="text-[12px] font-medium text-muted-foreground">
+                                Thinking · {msg().reasoning?.length ?? 0} chars
+                              </Text>
+                            </View>
+                            <Text class="text-[11px] text-muted-foreground">
+                              {showThink() ? props.t().hide : props.t().show}
                             </Text>
                           </View>
-                          <Text class="text-[11px] text-muted-foreground">
-                            {showThink() ? props.t().hide : props.t().show}
+                          <If when={showThink()}>
+                            <View class="px-3.5 pb-3 border-t border-border">
+                              <Text class="text-[12px] leading-[19px] text-muted-foreground mt-2">
+                                {msg().reasoning ?? ""}
+                              </Text>
+                            </View>
+                          </If>
+                        </View>
+                      </If>
+
+                      {/* Waiting for TTFT / Prefill indicator */}
+                      <If
+                        when={
+                          !isUser() &&
+                          props.isGenerating() &&
+                          !msg().content &&
+                          !msg().reasoning
+                        }
+                      >
+                        <View class="flex-row items-center gap-2 py-1">
+                          <Icon name="sparkles" size={14} tone="muted" />
+                          <Text class="text-[13px] text-muted-foreground">
+                            {props.t().generatingLabel}
+                            {props.progressDots()}
                           </Text>
                         </View>
-                        <If when={showThink()}>
-                          <View class="px-3.5 pb-3 border-t border-border">
-                            <Text class="text-[12px] leading-[19px] text-muted-foreground mt-2">
-                              {msg().reasoning ?? ""}
-                            </Text>
-                          </View>
-                        </If>
-                      </View>
-                    </If>
+                      </If>
 
-                    {/* Waiting for TTFT / Prefill indicator */}
-                    <If
-                      when={
-                        !isUser() &&
-                        props.isGenerating() &&
-                        !msg().content &&
-                        !msg().reasoning
-                      }
-                    >
-                      <View class="flex-row items-center gap-2 py-1">
-                        <Icon name="sparkles" size={14} tone="muted" />
-                        <Text class="text-[13px] text-muted-foreground">
-                          {props.t().generatingLabel}
-                          {props.progressDots()}
-                        </Text>
-                      </View>
-                    </If>
-
-                    {/* Editorial Prose + GFM Tables + Headings + Lists + Code Cards (R16) */}
-                    <View class="flex-col gap-3">
-                      <Each of={blocks()}>
-                        {(block) => {
-                          const b = block();
-                          if (b.type === "code") {
-                            return (
-                              <View class="rounded-[16px] bg-secondary border border-border">
-                                <View class="px-3.5 py-2 border-b border-border flex-row items-center justify-between">
-                                  <Text
-                                    class="text-[11px] text-muted-foreground"
-                                    style={monoFont()}
-                                  >
-                                    {b.lang || "code"}
-                                  </Text>
-                                  <View
-                                    role="button"
-                                    class="flex-row items-center gap-1"
-                                    onPress={() => {
-                                      void Clipboard.writeText(b.content).then(() =>
-                                        props.onCopied(props.t().copied),
-                                      );
-                                    }}
-                                  >
-                                    <Icon name="copy" size={12} tone="muted" />
-                                    <Text class="text-[11px] text-muted-foreground">
-                                      {props.t().copy}
+                      {/* Editorial Prose + GFM Tables + Headings + Lists + Highlighted Code Cards (R16) */}
+                      <View class="flex-col gap-3">
+                        <Each of={blocks()}>
+                          {(block) => {
+                            const b = block();
+                            if (b.type === "code") {
+                              const tokens = tokenizeCode(b.content, b.lang);
+                              return (
+                                <View class="rounded-[16px] bg-secondary border border-border">
+                                  <View class="px-3.5 py-2 border-b border-border flex-row items-center justify-between">
+                                    <Text
+                                      class="text-[11px] text-muted-foreground"
+                                      style={monoFont()}
+                                    >
+                                      {b.lang || "code"}
+                                    </Text>
+                                    <View
+                                      role="button"
+                                      class="flex-row items-center gap-1"
+                                      onPress={() => {
+                                        void Clipboard.writeText(b.content).then(() =>
+                                          props.onCopied(props.t().copied),
+                                        );
+                                      }}
+                                    >
+                                      <Icon name="copy" size={12} tone="muted" />
+                                      <Text class="text-[11px] text-muted-foreground">
+                                        {props.t().copy}
+                                      </Text>
+                                    </View>
+                                  </View>
+                                  <View class="p-3.5">
+                                    <Text
+                                      class="text-[13px] leading-[20px]"
+                                      style={monoFont()}
+                                    >
+                                      <Each of={tokens}>
+                                        {(tok) => (
+                                          <Text
+                                            style={{
+                                              color: syntaxColor(tok().kind, isDark()),
+                                            }}
+                                          >
+                                            {tok().text}
+                                          </Text>
+                                        )}
+                                      </Each>
                                     </Text>
                                   </View>
                                 </View>
-                                <View class="p-3.5">
-                                  <Text
-                                    class="text-[13px] leading-[20px] text-foreground"
-                                    style={monoFont()}
-                                  >
-                                    {b.content}
-                                  </Text>
-                                </View>
-                              </View>
-                            );
-                          }
-                          if (b.type === "table") {
-                            return (
-                              <View class="rounded-[16px] bg-card border border-border overflow-hidden">
-                                <View class="flex-row bg-secondary border-b border-border">
-                                  <Each of={b.headers}>
-                                    {(hdr) => (
-                                      <View class="flex-1 px-3 py-2">
-                                        <Text class="text-[12px] font-medium text-foreground">
-                                          {hdr()}
-                                        </Text>
+                              );
+                            }
+                            if (b.type === "table") {
+                              return (
+                                <View class="rounded-[16px] bg-card border border-border overflow-hidden">
+                                  <View class="flex-row bg-secondary border-b border-border">
+                                    <Each of={b.headers}>
+                                      {(hdr) => (
+                                        <View class="flex-1 px-3 py-2">
+                                          <Text class="text-[12px] font-medium text-foreground">
+                                            {hdr()}
+                                          </Text>
+                                        </View>
+                                      )}
+                                    </Each>
+                                  </View>
+                                  <Each of={b.rows}>
+                                    {(row, rowIdx) => (
+                                      <View
+                                        class={`flex-row ${
+                                          rowIdx() < b.rows.length - 1 ? "border-b border-border" : ""
+                                        }`}
+                                      >
+                                        <Each of={row()}>
+                                          {(cell) => (
+                                            <View class="flex-1 px-3 py-2">
+                                              {renderInline(
+                                                parseInlineRuns(cell()),
+                                                "text-[13px] leading-[19px] text-foreground",
+                                              )}
+                                            </View>
+                                          )}
+                                        </Each>
                                       </View>
                                     )}
                                   </Each>
                                 </View>
-                                <Each of={b.rows}>
-                                  {(row, rowIdx) => (
-                                    <View
-                                      class={`flex-row ${
-                                        rowIdx() < b.rows.length - 1 ? "border-b border-border" : ""
-                                      }`}
-                                    >
-                                      <Each of={row()}>
-                                        {(cell) => (
-                                          <View class="flex-1 px-3 py-2">
-                                            {renderInline(
-                                              parseInlineRuns(cell()),
-                                              "text-[13px] leading-[19px] text-foreground",
-                                            )}
-                                          </View>
-                                        )}
-                                      </Each>
-                                    </View>
+                              );
+                            }
+                            if (b.type === "heading") {
+                              const hClass =
+                                b.level === 1
+                                  ? "text-[18px] font-medium text-foreground pt-1"
+                                  : b.level === 2
+                                    ? "text-[16px] font-medium text-foreground pt-1"
+                                    : "text-[14px] font-medium text-foreground";
+                              return renderInline(b.runs, hClass);
+                            }
+                            if (b.type === "quote") {
+                              return (
+                                <View class="border-l-2 border-border pl-3 py-0.5">
+                                  {renderInline(
+                                    b.runs,
+                                    "text-[13px] leading-[21px] text-muted-foreground",
                                   )}
-                                </Each>
-                              </View>
-                            );
-                          }
-                          if (b.type === "heading") {
-                            const hClass =
-                              b.level === 1
-                                ? "text-[18px] font-medium text-foreground pt-1"
-                                : b.level === 2
-                                  ? "text-[16px] font-medium text-foreground pt-1"
-                                  : "text-[14px] font-medium text-foreground";
-                            return renderInline(b.runs, hClass);
-                          }
-                          if (b.type === "quote") {
-                            return (
-                              <View class="border-l-2 border-border pl-3 py-0.5">
-                                {renderInline(
-                                  b.runs,
-                                  "text-[13px] leading-[21px] text-muted-foreground",
-                                )}
-                              </View>
-                            );
-                          }
-                          if (b.type === "list") {
-                            return (
-                              <View class="flex-col gap-1.5 pl-1">
-                                <Each of={b.items}>
-                                  {(item, idx) => (
-                                    <View class="flex-row items-start gap-2">
-                                      <Text class="text-[13px] leading-[23px] text-muted-foreground">
-                                        {b.ordered ? `${idx() + 1}.` : "•"}
-                                      </Text>
-                                      <View class="flex-1">{renderInline(item())}</View>
-                                    </View>
-                                  )}
-                                </Each>
-                              </View>
-                            );
-                          }
-                          return renderInline(b.runs ?? parseInlineRuns(b.content));
+                                </View>
+                              );
+                            }
+                            if (b.type === "list") {
+                              return (
+                                <View class="flex-col gap-1.5 pl-1">
+                                  <Each of={b.items}>
+                                    {(item, idx) => (
+                                      <View class="flex-row items-start gap-2">
+                                        <Text class="text-[13px] leading-[23px] text-muted-foreground">
+                                          {b.ordered ? `${idx() + 1}.` : "•"}
+                                        </Text>
+                                        <View class="flex-1">{renderInline(item())}</View>
+                                      </View>
+                                    )}
+                                  </Each>
+                                </View>
+                              );
+                            }
+                            return renderInline(b.runs ?? parseInlineRuns(b.content));
+                          }}
+                        </Each>
+                      </View>
+                    </View>
+                  }
+                >
+                  {/* Inline Message Editor */}
+                  <View class="w-[520px] max-w-full rounded-[16px] bg-card border border-accent p-3 flex-col gap-2">
+                    <Input
+                      class="min-h-[60px] max-h-[160px] text-[14px] text-foreground bg-transparent border-0"
+                      multiline
+                      value={editingDraft()}
+                      onChange={(e) => editingDraft.set(e.value)}
+                    />
+                    <View class="flex-row justify-end gap-2">
+                      <View
+                        role="button"
+                        class="px-3 py-1.5 rounded-[10px] bg-secondary border border-border"
+                        onPress={() => editingMsgId.set(null)}
+                      >
+                        <Text class="text-[12px] text-foreground">{props.t().cancel}</Text>
+                      </View>
+                      <View
+                        role="button"
+                        class="px-3 py-1.5 rounded-[10px] bg-primary"
+                        onPress={() => {
+                          const next = editingDraft().trim();
+                          editingMsgId.set(null);
+                          if (next) props.onEditAndBranch(msg().id, next);
                         }}
-                      </Each>
+                      >
+                        <Text class="text-[12px] font-medium text-primary-foreground">
+                          {props.t().saveAndBranch}
+                        </Text>
+                      </View>
                     </View>
-                    </View>
+                  </View>
+                </If>
 
-                    {/* Quiet Footer Actions (outside user bubble, DSH / Claude standard) */}
-                    <View
-                      class={`flex-row items-center mt-2 gap-3 opacity-65 hover:opacity-100 transition-opacity ${
-                        isUser() ? "justify-end px-1" : "justify-between"
-                      }`}
-                    >
-                      <View class="flex-row items-center gap-3.5">
+                {/* Quiet Footer Actions (outside user bubble, DSH / Claude standard) */}
+                <If when={!isEditing()}>
+                  <View
+                    class={`flex-row items-center mt-2 gap-3 opacity-65 hover:opacity-100 transition-opacity ${
+                      isUser() ? "justify-end px-1" : "justify-between"
+                    }`}
+                  >
+                    <View class="flex-row items-center gap-3.5">
+                      <View
+                        role="button"
+                        class="flex-row items-center gap-1 hover:opacity-80"
+                        onPress={() => {
+                          void Clipboard.writeText(msg().content).then(() =>
+                            props.onCopied(props.t().copied),
+                          );
+                        }}
+                      >
+                        <Icon name="copy" size={12} tone="muted" />
+                        <Text class="text-[11px] text-muted-foreground">{props.t().copy}</Text>
+                      </View>
+                      <If
+                        when={isUser()}
+                        else={
+                          <View class="flex-row items-center gap-3.5">
+                            <View
+                              role="button"
+                              class="flex-row items-center gap-1 hover:opacity-80"
+                              onPress={() => props.onSpeak(msg().content)}
+                            >
+                              <Icon name="volume-2" size={12} tone="muted" />
+                              <Text class="text-[11px] text-muted-foreground">
+                                {props.t().speak}
+                              </Text>
+                            </View>
+                            <View
+                              role="button"
+                              class="flex-row items-center gap-1 hover:opacity-80"
+                              onPress={() => props.onRegenerate(msg().id)}
+                            >
+                              <Icon name="rotate-ccw" size={12} tone="muted" />
+                              <Text class="text-[11px] text-muted-foreground">
+                                {props.t().regenerate}
+                              </Text>
+                            </View>
+                          </View>
+                        }
+                      >
                         <View
                           role="button"
                           class="flex-row items-center gap-1 hover:opacity-80"
                           onPress={() => {
-                            void Clipboard.writeText(msg().content).then(() =>
-                              props.onCopied(props.t().copied),
-                            );
+                            editingMsgId.set(msg().id);
+                            editingDraft.set(msg().content);
                           }}
                         >
-                          <Icon name="copy" size={12} tone="muted" />
-                          <Text class="text-[11px] text-muted-foreground">{props.t().copy}</Text>
+                          <Icon name="git-branch" size={12} tone="muted" />
+                          <Text class="text-[11px] text-muted-foreground">
+                            {props.t().editBranch}
+                          </Text>
                         </View>
-                        <If
-                          when={isUser()}
-                          else={
-                            <View class="flex-row items-center gap-3.5">
-                              <View
-                                role="button"
-                                class="flex-row items-center gap-1 hover:opacity-80"
-                                onPress={() => props.onSpeak(msg().content)}
-                              >
-                                <Icon name="volume-2" size={12} tone="muted" />
-                                <Text class="text-[11px] text-muted-foreground">
-                                  {props.t().speak}
-                                </Text>
-                              </View>
-                              <View
-                                role="button"
-                                class="flex-row items-center gap-1 hover:opacity-80"
-                                onPress={() => props.onRegenerate(msg().id)}
-                              >
-                                <Icon name="rotate-ccw" size={12} tone="muted" />
-                                <Text class="text-[11px] text-muted-foreground">
-                                  {props.t().regenerate}
-                                </Text>
-                              </View>
-                            </View>
-                          }
-                        >
-                          <View
-                            role="button"
-                            class="flex-row items-center gap-1 hover:opacity-80"
-                            onPress={() => props.onEditAndBranch(msg().id)}
-                          >
-                            <Icon name="git-branch" size={12} tone="muted" />
-                            <Text class="text-[11px] text-muted-foreground">
-                              {props.t().editBranch}
-                            </Text>
-                          </View>
-                        </If>
-                      </View>
-
-                      <If when={Boolean(msg().metrics)}>
-                        <Text class="text-[11px] text-muted-foreground" style={monoFont()}>
-                          {msg().metrics ? formatMetrics(msg().metrics!) : ""}
-                        </Text>
                       </If>
                     </View>
+
+                    <If when={Boolean(msg().metrics)}>
+                      <Text class="text-[11px] text-muted-foreground" style={monoFont()}>
+                        {msg().metrics ? formatMetrics(msg().metrics!) : ""}
+                      </Text>
+                    </If>
                   </View>
-                );
-              }}
-            </Each>
-          </View>
-        }
-      >
-        <View />
+                </If>
+              </View>
+            </View>
+          );
+        }}
+      </List>
+
+      {/* Floating Jump-to-Bottom Button */}
+      <If when={showJumpBottom()}>
+        <View
+          role="button"
+          class="absolute bottom-4 right-6 w-[32px] h-[32px] rounded-full bg-card border border-border shadow-md items-center justify-center hover:bg-muted active:scale-[0.95] transition-transform"
+          onPress={() => {
+            listRef?.scrollToEnd({ animated: true });
+            showJumpBottom.set(false);
+          }}
+        >
+          <Icon name="chevron-down" size={15} tone="foreground" />
+        </View>
       </If>
-    </Scroll>
+    </View>
   );
 }

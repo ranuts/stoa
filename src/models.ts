@@ -5,11 +5,36 @@ export interface ModelSpec {
   sizeLabel: string;
   rssGb: number;
   isMoe?: boolean;
+  isCustom?: boolean;
+  localPath?: string;
   draftHfRepo?: string;
   hfRepo: string;
   hfFileHint: string;
   defaultPresetId: string;
   description: string;
+}
+
+export function createCustomModelSpec(filePath: string, sizeBytes: number): ModelSpec {
+  const fileName = filePath.split(/[/\\]/).pop() ?? "custom.gguf";
+  const baseName = fileName.replace(/\.gguf$/i, "");
+  const quantMatch = baseName.match(/(Q\d_[A-Z0-9_]+|IQ\d_[A-Z0-9_]+|F16|BF16|MXFP4|NVFP4)/i);
+  const quant = quantMatch ? quantMatch[1].toUpperCase() : "GGUF";
+  const gb = Math.max(0.1, Number((sizeBytes / 1024 ** 3).toFixed(1)));
+  const cleanName = baseName.replace(/[-_.]?(Q\d_[A-Z0-9_]+|IQ\d_[A-Z0-9_]+|F16|BF16)$/i, "").slice(0, 32) || baseName.slice(0, 32);
+  const id = `custom-${baseName.toLowerCase().replace(/[^a-z0-9]+/g, "-").slice(0, 36)}`;
+  return {
+    id,
+    name: cleanName,
+    quant,
+    sizeLabel: `${gb} GB`,
+    rssGb: gb,
+    isCustom: true,
+    localPath: filePath,
+    hfRepo: "local/custom",
+    hfFileHint: fileName,
+    defaultPresetId: "fast-9b",
+    description: `Imported local GGUF · ${fileName}`,
+  };
 }
 
 export const MODELS: ModelSpec[] = [

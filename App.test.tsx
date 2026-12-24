@@ -6,7 +6,10 @@ import { compactToolOutput, executeLocalTool, RepeatCallGuard, safeCalculate } f
 import { bytesToBase64, makeDataUrl } from "./src/images";
 import { parseContentBlocks } from "./src/markdown";
 import { mcpToolsToOpenAI } from "./src/mcp";
-import { MODELS } from "./src/models";
+import { createCustomModelSpec, MODELS } from "./src/models";
+import { isMutatingTool } from "./src/harness";
+import { searchSessionsFullText } from "./src/storage";
+import { tokenizeCode } from "./src/syntax";
 import {
   applyLocalRagIfLong,
   compactConversationHistory,
@@ -308,4 +311,29 @@ test("renders ultra-minimal Stoa workbench and 2-column macOS Settings modal", a
   expect(app.texts()).toContain("Draft");
   await app.press("Draft");
   expect(app.texts()).toContain("MTP");
+});
+
+test("supports syntax highlighting, custom GGUF specs, full-text search, and mutating tool guard", () => {
+  const tokens = tokenizeCode('const n = 42; // answer', "ts");
+  expect(tokens.some((t) => t.kind === "keyword" && t.text === "const")).toBe(true);
+  expect(tokens.some((t) => t.kind === "number" && t.text === "42")).toBe(true);
+  expect(tokens.some((t) => t.kind === "comment")).toBe(true);
+
+  const custom = createCustomModelSpec("/tmp/DeepSeek-R1-Distill-Qwen-7B-Q5_K_M.gguf", 5.2 * 1024 ** 3);
+  expect(custom.isCustom).toBe(true);
+  expect(custom.quant).toBe("Q5_K_M");
+  expect(custom.rssGb).toBe(5.2);
+
+  const hits = searchSessionsFullText(
+    [
+      { id: "1", title: "Alpha", messages: [{ id: "m1", role: "user", content: "KV cache quantization" }] },
+      { id: "2", title: "Beta", messages: [{ id: "m2", role: "user", content: "hello world" }] },
+    ],
+    "quantization",
+  );
+  expect(hits.map((h) => h.id)).toEqual(["1"]);
+
+  expect(isMutatingTool("read_text_file")).toBe(false);
+  expect(isMutatingTool("write_text_file")).toBe(true);
+  expect(isMutatingTool("run_shell")).toBe(true);
 });

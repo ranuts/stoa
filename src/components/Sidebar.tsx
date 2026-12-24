@@ -1,7 +1,8 @@
-import { Scroll, Text, View } from "nsh";
+import { Scroll, Text, View, signal } from "nsh";
 import { Input } from "nsh/base";
+import { Menu, isAvailable as isDesktop } from "nsh/desktop";
 import type { UiStrings } from "../i18n";
-import { filterSessions } from "../session-utils";
+import { searchSessionsFullText } from "../storage";
 import type { Session } from "../types";
 import { Icon } from "./Icon";
 
@@ -14,11 +15,92 @@ export interface SidebarProps {
   onNewThread: () => void;
   onSelectSession: (id: string) => void;
   onDeleteSession: (id: string) => void;
+  onRenameSession: (id: string, title: string) => void;
+  onTogglePinSession: (id: string) => void;
+  onExportSession: (id: string) => void;
   onOpenSettings: () => void;
 }
 
+interface SessionGroup {
+  label: string;
+  items: Session[];
+}
+
+function groupSessionsByDate(sessions: Session[], t: UiStrings): SessionGroup[] {
+  const now = new Date();
+  const startOfToday = new Date(now.getFullYear(), now.getMonth(), now.getDate()).getTime();
+  const startOfYesterday = startOfToday - 86_400_000;
+  const startOfWeek = startOfToday - 7 * 86_400_000;
+
+  const pinned: Session[] = [];
+  const today: Session[] = [];
+  const yesterday: Session[] = [];
+  const week: Session[] = [];
+  const earlier: Session[] = [];
+
+  for (const s of sessions) {
+    if (s.pinned) {
+      pinned.push(s);
+      continue;
+    }
+    const ts = s.updatedAt ?? Date.now();
+    if (ts >= startOfToday) today.push(s);
+    else if (ts >= startOfYesterday) yesterday.push(s);
+    else if (ts >= startOfWeek) week.push(s);
+    else earlier.push(s);
+  }
+
+  const groups: SessionGroup[] = [];
+  if (pinned.length > 0) groups.push({ label: t.groupPinned, items: pinned });
+  if (today.length > 0) groups.push({ label: t.groupToday, items: today });
+  if (yesterday.length > 0) groups.push({ label: t.groupYesterday, items: yesterday });
+  if (week.length > 0) groups.push({ label: t.groupWeek, items: week });
+  if (earlier.length > 0) groups.push({ label: t.groupEarlier, items: earlier });
+  return groups;
+}
+
 export function Sidebar(props: SidebarProps) {
-  const filtered = () => filterSessions(props.sessions(), props.searchQuery());
+  const renamingId = signal<string | null>(null);
+  const renameDraft = signal("");
+
+  const filtered = () => searchSessionsFullText(props.sessions(), props.searchQuery());
+  const groups = () => groupSessionsByDate(filtered(), props.t());
+
+  const openThreadMenu = (s: Session, e: { pagePosition?: { x: number; y: number } }) => {
+    if (!isDesktop) return;
+    const t = props.t();
+    void Menu.popup(
+      [
+        {
+          label: s.pinned ? t.unpinThread : t.pinThread,
+          symbol: s.pinned ? "pin.slash" : "pin",
+          onSelect: () => props.onTogglePinSession(s.id),
+        },
+        {
+          label: t.renameThread,
+          symbol: "pencil",
+          onSelect: () => {
+            renamingId.set(s.id);
+            renameDraft.set(s.title);
+          },
+        },
+        {
+          label: t.exportMd,
+          symbol: "square.and.arrow.up",
+          onSelect: () => props.onExportSession(s.id),
+        },
+        props.sessions().length > 1 ? { type: "separator" as const } : false,
+        props.sessions().length > 1
+          ? {
+              label: t.deleteThread,
+              symbol: "trash",
+              onSelect: () => props.onDeleteSession(s.id),
+            }
+          : false,
+      ],
+      e.pagePosition,
+    );
+  };
 
   return (
     <View class="w-[236px] bg-secondary/80 border-r border-border flex-col">
@@ -35,7 +117,7 @@ export function Sidebar(props: SidebarProps) {
         </View>
       </View>
 
-      {/* Search (R12 standard control) */}
+      {/* Full-Text Thread Search (R12 standard control) */}
       <View class="px-3 pb-2.5">
         <Input
           class="w-full px-3 py-1.5 rounded-[12px] bg-background/80 border border-border text-[13px] text-foreground"
@@ -45,43 +127,84 @@ export function Sidebar(props: SidebarProps) {
         />
       </View>
 
-      {/* Clean Thread List (13px golden row size, R12) */}
+      {/* Grouped Thread List with Right-Click Context Menu */}
       <Scroll class="flex-1 px-2.5 py-1">
-        <Each of={filtered()}>
-          {(s) => {
-            const active = () => props.activeSessionId() === s().id;
-            return (
-              <View
-                role="button"
-                class={`px-3 py-2 mb-0.5 rounded-[12px] flex-row items-center justify-between transition-colors ${
-                  active() ? "bg-muted" : "hover:bg-muted/50"
-                }`}
-                onPress={() => props.onSelectSession(s().id)}
-              >
-                <Text
-                  class={`flex-1 text-[13px] ${
-                    active() ? "font-medium text-foreground" : "text-muted-foreground"
-                  }`}
-                  style={{ numberOfLines: 1 }}
-                >
-                  {s().title}
-                </Text>
-                <If when={props.sessions().length > 1}>
-                  <View
-                    role="button"
-                    class="pl-2 opacity-40 hover:opacity-100 transition-opacity"
-                    onPress={() => props.onDeleteSession(s().id)}
-                  >
-                    <Text class="text-[13px] text-muted-foreground">×</Text>
-                  </View>
-                </If>
-              </View>
-            );
-          }}
+        <Each of={groups()}>
+          {(group) => (
+            <View class="mb-3">
+              <Text class="px-2.5 pb-1 text-[11px] font-medium text-muted-foreground">
+                {group().label}
+              </Text>
+              <Each of={group().items}>
+                {(s) => {
+                  const active = () => props.activeSessionId() === s().id;
+                  const isRenaming = () => renamingId() === s().id;
+
+                  return (
+                    <If
+                      when={isRenaming()}
+                      else={
+                        <View
+                          role="button"
+                          class={`px-3 py-2 mb-0.5 rounded-[12px] flex-row items-center justify-between transition-colors ${
+                            active() ? "bg-muted" : "hover:bg-muted/50"
+                          }`}
+                          onPress={() => props.onSelectSession(s().id)}
+                          onContextMenu={(e) => openThreadMenu(s(), e)}
+                        >
+                          <Text
+                            class={`flex-1 text-[13px] ${
+                              active() ? "font-medium text-foreground" : "text-muted-foreground"
+                            }`}
+                            style={{ numberOfLines: 1 }}
+                          >
+                            {s().title}
+                          </Text>
+                          <If when={props.sessions().length > 1}>
+                            <View
+                              role="button"
+                              class="pl-2 opacity-40 hover:opacity-100 transition-opacity"
+                              onPress={() => props.onDeleteSession(s().id)}
+                            >
+                              <Text class="text-[13px] text-muted-foreground">×</Text>
+                            </View>
+                          </If>
+                        </View>
+                      }
+                    >
+                      <View class="px-2 py-1 mb-0.5 rounded-[12px] bg-background border border-accent flex-row items-center gap-1">
+                        <Input
+                          class="flex-1 text-[13px] text-foreground bg-transparent border-0"
+                          value={renameDraft()}
+                          onChange={(e) => renameDraft.set(e.value)}
+                          onSubmit={() => {
+                            const next = renameDraft().trim();
+                            renamingId.set(null);
+                            if (next) props.onRenameSession(s().id, next);
+                          }}
+                        />
+                        <View
+                          role="button"
+                          class="px-1.5 py-0.5"
+                          onPress={() => {
+                            const next = renameDraft().trim();
+                            renamingId.set(null);
+                            if (next) props.onRenameSession(s().id, next);
+                          }}
+                        >
+                          <Text class="text-[11px] font-medium text-accent">✓</Text>
+                        </View>
+                      </View>
+                    </If>
+                  );
+                }}
+              </Each>
+            </View>
+          )}
         </Each>
       </Scroll>
 
-      {/* Minimal Bottom Settings Entry (Lucide settings icon, same-foreground rule) */}
+      {/* Minimal Bottom Settings Entry */}
       <View class="p-3 border-t border-border">
         <View
           role="button"

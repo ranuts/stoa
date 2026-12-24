@@ -91,6 +91,31 @@ export interface UiStrings {
   cloudApiKey: string;
   checkUpdates: string;
   copyWiredLimit: string;
+  cancel: string;
+  saveAndBranch: string;
+  groupPinned: string;
+  groupToday: string;
+  groupYesterday: string;
+  groupWeek: string;
+  groupEarlier: string;
+  pinThread: string;
+  unpinThread: string;
+  renameThread: string;
+  deleteThread: string;
+  importGguf: string;
+  cancelDownload: string;
+  workspaceFolder: string;
+  chooseFolder: string;
+  clearFolder: string;
+  agentPreset: string;
+  customSystemPrompt: string;
+  queuedLabel: string;
+  steerNow: string;
+  approvalTitle: string;
+  allowOnce: string;
+  allowSession: string;
+  deny: string;
+  dropFilesHint: string;
 }
 
 const EN: UiStrings = {
@@ -200,6 +225,31 @@ const EN: UiStrings = {
   cloudApiKey: "Cloud API Key (OS Keychain / DPAPI)",
   checkUpdates: "Check for Stoa Updates…",
   copyWiredLimit: "Copy macOS iogpu.wired_limit_mb cmd ↗",
+  cancel: "Cancel",
+  saveAndBranch: "Save & Branch",
+  groupPinned: "Pinned",
+  groupToday: "Today",
+  groupYesterday: "Yesterday",
+  groupWeek: "Previous 7 Days",
+  groupEarlier: "Earlier",
+  pinThread: "Pin Thread",
+  unpinThread: "Unpin Thread",
+  renameThread: "Rename",
+  deleteThread: "Delete",
+  importGguf: "Import Local GGUF…",
+  cancelDownload: "Cancel",
+  workspaceFolder: "Workspace Folder",
+  chooseFolder: "Choose…",
+  clearFolder: "Clear",
+  agentPreset: "Agent Preset",
+  customSystemPrompt: "Custom System Prompt (optional override)",
+  queuedLabel: "Queued",
+  steerNow: "Steer now",
+  approvalTitle: "Tool Approval Required",
+  allowOnce: "Allow Once",
+  allowSession: "Allow Session",
+  deny: "Deny",
+  dropFilesHint: "Drop files to attach to Local RAG",
 };
 
 const ZH: UiStrings = {
@@ -309,6 +359,31 @@ const ZH: UiStrings = {
   cloudApiKey: "云端 API Key（系统 Keychain / DPAPI 加密）",
   checkUpdates: "检查 Stoa 更新…",
   copyWiredLimit: "复制 macOS 显存上限解锁命令 ↗",
+  cancel: "取消",
+  saveAndBranch: "保存并分叉",
+  groupPinned: "置顶",
+  groupToday: "今天",
+  groupYesterday: "昨天",
+  groupWeek: "过去 7 天",
+  groupEarlier: "更早",
+  pinThread: "置顶会话",
+  unpinThread: "取消置顶",
+  renameThread: "重命名",
+  deleteThread: "删除会话",
+  importGguf: "导入本地 GGUF…",
+  cancelDownload: "取消下载",
+  workspaceFolder: "绑定工作区目录",
+  chooseFolder: "选择目录…",
+  clearFolder: "解除",
+  agentPreset: "Agent 角色预设",
+  customSystemPrompt: "自定义 System Prompt（留空则使用当前预设）",
+  queuedLabel: "已排队",
+  steerNow: "立即插队",
+  approvalTitle: "需要人工审批工具执行",
+  allowOnce: "本次允许",
+  allowSession: "本会话允许",
+  deny: "拒绝",
+  dropFilesHint: "松开即可挂载到本地 RAG 上下文",
 };
 
 export function getStrings(locale: Locale): UiStrings {

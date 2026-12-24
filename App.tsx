@@ -13,7 +13,7 @@ import {
   View,
 } from "nsh";
 import { Input } from "nsh/base";
-import { Application, GlobalShortcut, Window } from "nsh/desktop";
+import { Application, FileDialog, GlobalShortcut, Window } from "nsh/desktop";
 import { promptForUpdate } from "nsh/updater";
 import appIcon from "./assets/icon.png";
 import { checkServerHealth, restoreKvSlot, saveKvSlot, streamChat } from "./src/client";
@@ -29,12 +29,15 @@ import { Icon } from "./src/components/Icon";
 import { MessageList } from "./src/components/MessageList";
 import { Sidebar } from "./src/components/Sidebar";
 import {
+  cancelActiveDownload,
   discoverExternalGgufs,
   downloadModelResumable,
+  getEngineRssMb,
   scanCachedModels,
   startManagedEngine,
   stopManagedEngine,
   type DiscoveredGguf,
+  type DownloadProgress,
   type LocalModelPaths,
   type SpecMode,
 } from "./src/engine";
@@ -48,8 +51,12 @@ import { isGatewayRunning, startLocalGateway, stopLocalGateway } from "./src/gat
 import {
   CURATED_TOOLS,
   executeLocalTool,
+  isMutatingTool,
+  MAX_AGENT_STEPS,
   RepeatCallGuard,
   spillAndCompactToolOutput,
+  type ApprovalDecision,
+  type ApprovalRequest,
 } from "./src/harness";
 import { detectDefaultLocale, getStrings, toggleLocale, type Locale } from "./src/i18n";
 import { pasteClipboardImage, pickLocalImages } from "./src/images";
@@ -60,7 +67,7 @@ import {
   mcpToolsToOpenAI,
   type McpServerConnection,
 } from "./src/mcp";
-import { MODELS, type ModelSpec } from "./src/models";
+import { createCustomModelSpec, MODELS, type ModelSpec } from "./src/models";
 import {
   detectPlatform,
   isDesktopPlatform,
@@ -73,6 +80,7 @@ import { QuickAskPanel } from "./src/QuickAsk";
 import {
   applyLocalRagIfLong,
   compactConversationHistory,
+  mountFileFromPath,
   pickLocalDocuments,
   retrieveFromDocuments,
   type AttachedDocument,
@@ -99,7 +107,7 @@ let seq = 1;
 const nextId = (prefix: string) => `${prefix}-${Date.now().toString(36)}-${seq++}`;
 
 function makeSession(title = "New Thread"): Session {
-  return { id: nextId("session"), title, messages: [] };
+  return { id: nextId("session"), title, messages: [], updatedAt: Date.now() };
 }
 
 function parsePort(url: string): number {
@@ -152,11 +160,18 @@ function App() {
   const maxTokens = signal<number>(PRESETS[0].maxTokens);
   const temperature = signal<number>(PRESETS[0].temperature);
   const systemPrompt = signal<string>(PRESETS[0].systemPrompt);
+  const customSystemPrompt = signal<string>("");
+  const workspaceDir = signal<string>("");
+  const workspaceFiles = signal<string[]>([]);
+  const customModels = signal<ModelSpec[]>([]);
+  const allModels = computed(() => [...MODELS, ...customModels()]);
 
   const cachedModels = signal<Record<string, LocalModelPaths>>({});
   const externalGgufs = signal<DiscoveredGguf[]>([]);
   const runningModelId = signal<string | null>(null);
   const busyModelId = signal<string | null>(null);
+  const downloadProgress = signal<DownloadProgress | null>(null);
+  const engineRssMb = signal<number | null>(null);
   const engineLog = signal<string>("");
   const status = signal<ServerStatus>({
     state: "checking",
@@ -176,10 +191,17 @@ function App() {
   const quickAskOpen = signal<boolean>(false);
   const expandedThinking = signal<Record<string, boolean>>({});
   const hydrated = signal<boolean>(false);
+  const isFileDragOver = signal<boolean>(false);
+  const queuedPrompts = signal<string[]>([]);
+  const pendingApproval = signal<{
+    req: ApprovalRequest;
+    resolve: (d: ApprovalDecision) => void;
+  } | null>(null);
 
   let activeAbort: AbortController | null = null;
   let lastActivityAt = Date.now();
   let idleUnloadedModelId: string | null = null;
+  const sessionApprovedTools = new Set<string>();
 
   const activeSession = computed(
     () => sessions().find((s) => s.id === activeSessionId()) ?? sessions()[0],
@@ -187,11 +209,92 @@ function App() {
 
   const currentModelDisplay = computed(() => {
     if (routeTarget() === "cloud") return cloudConfig().model;
-    const running = MODELS.find((m) => m.id === runningModelId());
+    const running = allModels().find((m) => m.id === runningModelId());
     if (running) return running.name;
     if (status().state === "online" && status().modelName) return status().modelName;
     return t().selectModel;
   });
+
+  function handleSelectPreset(presetId: string) {
+    const p = PRESETS.find((item) => item.id === presetId);
+    if (!p) return;
+    activePresetId.set(p.id);
+    enableThinking.set(p.enableThinking);
+    cachePrompt.set(p.cachePrompt);
+    maxTokens.set(p.maxTokens);
+    temperature.set(p.temperature);
+    systemPrompt.set(p.systemPrompt);
+    showNotice(`${t().agentPreset}: ${p.label}`);
+  }
+
+  async function refreshWorkspaceFiles(dir: string) {
+    if (!dir) {
+      workspaceFiles.set([]);
+      return;
+    }
+    try {
+      const entries = await fs.readdir(dir);
+      workspaceFiles.set(entries.filter((n) => !n.startsWith(".")).slice(0, 30));
+    } catch {
+      workspaceFiles.set([]);
+    }
+  }
+
+  async function handleChooseWorkspaceDir() {
+    if (!desktop) return;
+    try {
+      const picked = await FileDialog.openFolder({ title: t().workspaceFolder });
+      if (!picked) return;
+      workspaceDir.set(picked);
+      await refreshWorkspaceFiles(picked);
+      showNotice(`${t().workspaceFolder}: ${picked.split(/[/\\]/).pop() ?? picked}`);
+    } catch {
+      // cancelled
+    }
+  }
+
+  async function handleImportLocalGgufPath(filePath: string) {
+    try {
+      const st = await fs.stat(filePath);
+      const spec = createCustomModelSpec(filePath, st.size ?? 0);
+      customModels.update((prev) => [spec, ...prev.filter((m) => m.id !== spec.id)]);
+      await refreshModelsAndGgufs();
+      showNotice(`Imported ${spec.name} (${spec.sizeLabel})`);
+    } catch (err) {
+      showNotice(`Import GGUF failed: ${err instanceof Error ? err.message : String(err)}`);
+    }
+  }
+
+  async function handleImportLocalGguf() {
+    if (!desktop) return;
+    try {
+      const picked = await FileDialog.openFile({
+        title: t().importGguf,
+        filters: [{ name: "GGUF Models", extensions: ["gguf"] }],
+      });
+      if (picked) await handleImportLocalGgufPath(picked);
+    } catch {
+      // cancelled
+    }
+  }
+
+  function requestToolApproval(req: ApprovalRequest): Promise<ApprovalDecision> {
+    if (sessionApprovedTools.has(req.toolName)) {
+      return Promise.resolve("allow-session");
+    }
+    return new Promise<ApprovalDecision>((resolve) => {
+      pendingApproval.set({
+        req,
+        resolve: (decision) => {
+          pendingApproval.set(null);
+          if (decision === "allow-session") {
+            sessionApprovedTools.add(req.toolName);
+          }
+          resolve(decision);
+        },
+      });
+    });
+  }
 
   function showNotice(msg: string) {
     notice.set(msg);
@@ -232,7 +335,7 @@ function App() {
   async function refreshModelsAndGgufs() {
     if (!desktop) return;
     const [cached, external] = await Promise.all([
-      scanCachedModels(MODELS),
+      scanCachedModels(allModels()),
       discoverExternalGgufs(),
     ]);
     cachedModels.set(cached);
@@ -274,18 +377,24 @@ function App() {
   function handleStopEngine() {
     stopManagedEngine();
     runningModelId.set(null);
+    engineRssMb.set(null);
     engineLog.set("Engine stopped (RAM freed)");
     void refreshHealth();
   }
 
   async function handleDownloadModel(model: ModelSpec) {
     try {
-      await downloadModelResumable(model, (line) => engineLog.set(line));
+      await downloadModelResumable(model, (line, prog) => {
+        engineLog.set(line);
+        if (prog) downloadProgress.set(prog);
+      });
       await refreshModelsAndGgufs();
       showNotice(`Downloaded ${model.name}`);
       notifyIfBackground("Stoa · Model Ready", `${model.name} (${model.quant}) finished downloading.`);
     } catch (err) {
       engineLog.set(err instanceof Error ? err.message : String(err));
+    } finally {
+      downloadProgress.set(null);
     }
   }
 
@@ -326,19 +435,28 @@ function App() {
     }
   }
 
-  async function handleExportMarkdown() {
-    const md = exportSessionToMarkdown(activeSession());
+  async function handleExportSession(sessionId?: string) {
+    const target = sessionId
+      ? sessions().find((s) => s.id === sessionId) ?? activeSession()
+      : activeSession();
+    const md = exportSessionToMarkdown(target);
     await Clipboard.writeText(md);
     showNotice("Exported thread Markdown to clipboard");
   }
 
-  function handleEditAndBranch(msgId: string) {
+  function handleEditAndBranch(msgId: string, editedContent?: string) {
     const res = forkSessionAtMessage(activeSession(), msgId, nextId("session"));
     if (!res) return;
-    sessions.set([res.forked, ...sessions()]);
-    activeSessionId.set(res.forked.id);
-    draft.set(res.draftText);
-    showNotice("Branched thread at selected turn");
+    const forked: Session = { ...res.forked, updatedAt: Date.now() };
+    sessions.set([forked, ...sessions()]);
+    activeSessionId.set(forked.id);
+    if (editedContent !== undefined) {
+      showNotice("Branched thread with edited message");
+      void sendPrompt(editedContent);
+    } else {
+      draft.set(res.draftText);
+      showNotice("Branched thread at selected turn");
+    }
   }
 
   async function handleVoiceInput() {
@@ -392,7 +510,7 @@ function App() {
       return;
     }
     if (id === "export") {
-      void handleExportMarkdown();
+      void handleExportSession();
       return;
     }
     if (id === "stop") {
@@ -468,7 +586,13 @@ function App() {
     const apiKey = effectiveRoute === "cloud" ? cloudConfig().apiKey : undefined;
     const modelId = effectiveRoute === "cloud" ? cloudConfig().model : undefined;
 
-    const invokeStream = (hist: ChatMessage[], extra?: Array<Record<string, unknown>>) =>
+    const effectiveSystem = customSystemPrompt().trim() || systemPrompt();
+
+    const invokeStream = (
+      hist: ChatMessage[],
+      extra?: Array<Record<string, unknown>>,
+      allowTools = true,
+    ) =>
       streamChat({
         route: effectiveRoute,
         baseUrl: targetBaseUrl,
@@ -476,17 +600,18 @@ function App() {
         modelId,
         history: hist,
         extraMessages: extra,
-        systemPrompt: systemPrompt(),
+        systemPrompt: effectiveSystem,
         enableThinking: enableThinking(),
         cachePrompt: cachePrompt(),
         strictJson: strictJson(),
         maxTokens: maxTokens(),
         temperature: temperature(),
-        tools: !extra && openAiTools.length > 0 ? openAiTools : undefined,
+        tools: allowTools && openAiTools.length > 0 ? openAiTools : undefined,
         signal: activeAbort!.signal,
         onDelta: (delta) => {
           updateSession(sessionId, (s) => ({
             ...s,
+            updatedAt: Date.now(),
             messages: s.messages.map((m) =>
               m.id === assistantMsg.id
                 ? {
@@ -526,31 +651,51 @@ function App() {
         }
       }
 
-      if (res.toolCalls && res.toolCalls.length > 0) {
-        const guard = new RepeatCallGuard();
-        const extraMessages: Array<Record<string, unknown>> = [
-          {
-            role: "assistant",
-            content: null,
-            tool_calls: res.toolCalls.map((tc) => ({
-              id: tc.id,
-              type: "function",
-              function: { name: tc.name, arguments: tc.args },
-            })),
-          },
-        ];
+      // Autonomous N-step Agent Loop (up to MAX_AGENT_STEPS with RepeatCallGuard, Spill & Approval)
+      const guard = new RepeatCallGuard();
+      const extraMessages: Array<Record<string, unknown>> = [];
+      let currentRes = res;
+      let step = 0;
 
-        for (const tc of res.toolCalls) {
+      while (currentRes.toolCalls && currentRes.toolCalls.length > 0 && step < MAX_AGENT_STEPS) {
+        step++;
+        extraMessages.push({
+          role: "assistant",
+          content: null,
+          tool_calls: currentRes.toolCalls.map((tc) => ({
+            id: tc.id,
+            type: "function",
+            function: { name: tc.name, arguments: tc.args },
+          })),
+        });
+
+        for (const tc of currentRes.toolCalls) {
           const check = guard.check(tc.name, tc.args);
           let output: string;
           if (check.repeated && check.advisory) {
             output = check.advisory;
           } else {
-            const isMcp = tc.name.startsWith("mcp__") && conn !== null;
-            const rawOut = isMcp
-              ? await callMcpTool(conn.url, tc.name, tc.args)
-              : await executeLocalTool(tc.name, tc.args);
-            output = await spillAndCompactToolOutput(tc.name, rawOut);
+            let approved = true;
+            if (isMutatingTool(tc.name)) {
+              const decision = await requestToolApproval({
+                toolName: tc.name,
+                summary:
+                  tc.name === "run_shell"
+                    ? `Run shell command`
+                    : `Write local file`,
+                detail: tc.args.slice(0, 600),
+              });
+              approved = decision !== "deny";
+            }
+            if (!approved) {
+              output = `User denied execution of "${tc.name}". Continue without running this tool.`;
+            } else {
+              const isMcp = tc.name.startsWith("mcp__") && conn !== null;
+              const rawOut = isMcp
+                ? await callMcpTool(conn.url, tc.name, tc.args)
+                : await executeLocalTool(tc.name, tc.args, workspaceDir() || undefined);
+              output = await spillAndCompactToolOutput(tc.name, rawOut);
+            }
           }
           extraMessages.push({
             role: "tool",
@@ -560,21 +705,17 @@ function App() {
           });
         }
 
-        const followUp = await invokeStream(messagesForApi, extraMessages);
-        updateSession(sessionId, (s) => ({
-          ...s,
-          messages: s.messages.map((m) =>
-            m.id === assistantMsg.id ? { ...m, metrics: followUp.metrics } : m,
-          ),
-        }));
-      } else {
-        updateSession(sessionId, (s) => ({
-          ...s,
-          messages: s.messages.map((m) =>
-            m.id === assistantMsg.id ? { ...m, metrics: res.metrics } : m,
-          ),
-        }));
+        const allowMoreTools = step < MAX_AGENT_STEPS - 1;
+        currentRes = await invokeStream(messagesForApi, extraMessages, allowMoreTools);
       }
+
+      updateSession(sessionId, (s) => ({
+        ...s,
+        updatedAt: Date.now(),
+        messages: s.messages.map((m) =>
+          m.id === assistantMsg.id ? { ...m, metrics: currentRes.metrics } : m,
+        ),
+      }));
     } catch (err) {
       const msg = err instanceof Error ? err.message : String(err);
       updateSession(sessionId, (s) => ({
@@ -591,12 +732,27 @@ function App() {
       if (latest && latest.role === "assistant" && latest.content) {
         notifyIfBackground("Stoa · Reply Ready", latest.content);
       }
+      // Drain next queued follow-up prompt (DSH agent/inbox pattern)
+      const q = queuedPrompts();
+      if (q.length > 0) {
+        const [nextPrompt, ...rest] = q;
+        queuedPrompts.set(rest);
+        setTimeout(() => void sendPrompt(nextPrompt), 60);
+      }
     }
   }
 
   async function sendPrompt(overrideText?: string) {
     const text = (overrideText ?? draft()).trim();
-    if (!text || isGenerating()) return;
+    if (!text) return;
+
+    // Queue follow-up while model is streaming (DSH agent/inbox pattern)
+    if (isGenerating()) {
+      queuedPrompts.update((q) => [...q, text]);
+      if (!overrideText) draft.set("");
+      showNotice(`${t().queuedLabel} (${queuedPrompts().length})`);
+      return;
+    }
 
     // Dispatch inline `/` slash commands (DSH ui-commands pattern)
     const slash = resolveExactSlashCommand(text);
@@ -612,18 +768,19 @@ function App() {
       if (currentHealth.state !== "online") {
         let targetSpec: ModelSpec | undefined;
         let shouldRestoreKv = false;
+        const catalog = allModels();
         if (idleUnloadedModelId) {
-          targetSpec = MODELS.find((m) => m.id === idleUnloadedModelId);
+          targetSpec = catalog.find((m) => m.id === idleUnloadedModelId);
           idleUnloadedModelId = null;
           shouldRestoreKv = true;
         } else {
           // Pick the first cached model on disk (prefers Qwen3.5-9B daily driver)
           const cached = cachedModels();
-          targetSpec = MODELS.find((m) => Boolean(cached[m.id]));
+          targetSpec = catalog.find((m) => Boolean(cached[m.id]));
           if (!targetSpec) {
             await refreshModelsAndGgufs();
             const rescanned = cachedModels();
-            targetSpec = MODELS.find((m) => Boolean(rescanned[m.id]));
+            targetSpec = catalog.find((m) => Boolean(rescanned[m.id]));
           }
         }
 
@@ -663,7 +820,12 @@ function App() {
     const nextTitle =
       cur.messages.length === 0 ? text.slice(0, 32) + (text.length > 32 ? "…" : "") : cur.title;
 
-    updateSession(cur.id, (s) => ({ ...s, title: nextTitle, messages: [...s.messages, userMsg] }));
+    updateSession(cur.id, (s) => ({
+      ...s,
+      title: nextTitle,
+      updatedAt: Date.now(),
+      messages: [...s.messages, userMsg],
+    }));
     await runAssistantTurn(cur.id, text, imgs);
   }
 
@@ -707,6 +869,20 @@ function App() {
         });
         mcpUrl.set(s.mcpUrl);
         activePresetId.set(s.activePresetId);
+        const preset = PRESETS.find((p) => p.id === s.activePresetId);
+        if (preset) {
+          maxTokens.set(preset.maxTokens);
+          temperature.set(preset.temperature);
+          systemPrompt.set(preset.systemPrompt);
+        }
+        if (s.customSystemPrompt) customSystemPrompt.set(s.customSystemPrompt);
+        if (s.workspaceDir) {
+          workspaceDir.set(s.workspaceDir);
+          void refreshWorkspaceFiles(s.workspaceDir);
+        }
+        if (Array.isArray(s.customModels) && s.customModels.length > 0) {
+          customModels.set(s.customModels);
+        }
         enableThinking.set(s.enableThinking);
         cachePrompt.set(s.cachePrompt);
         contextMode.set(s.contextMode);
@@ -744,6 +920,9 @@ function App() {
         },
         mcpUrl: mcpUrl(),
         activePresetId: activePresetId(),
+        customSystemPrompt: customSystemPrompt(),
+        workspaceDir: workspaceDir(),
+        customModels: customModels(),
         enableThinking: enableThinking(),
         cachePrompt: cachePrompt(),
         contextMode: contextMode(),
@@ -775,6 +954,22 @@ function App() {
     cleanup(() => clearInterval(id));
   });
 
+  // Live RSS memory monitor while local engine is running
+  effect(() => {
+    if (!desktop || !runningModelId()) {
+      engineRssMb.set(null);
+      return;
+    }
+    const poll = () => {
+      void getEngineRssMb().then((mb) => {
+        if (runningModelId()) engineRssMb.set(mb);
+      });
+    };
+    poll();
+    const id = setInterval(poll, 5000);
+    cleanup(() => clearInterval(id));
+  });
+
   // Idle Auto-Unload timer
   effect(() => {
     const mins = idleUnloadMins();
@@ -796,7 +991,7 @@ function App() {
   // Native macOS Menu Bar, monochrome Status Bar Tray, and Dock right-click menu (reactive)
   effect(() => {
     if (!desktop) return;
-    const runningSpec = MODELS.find((m) => m.id === runningModelId()) ?? null;
+    const runningSpec = allModels().find((m) => m.id === runningModelId()) ?? null;
     syncSystemBars({
       locale: locale(),
       themePref: themePref(),
@@ -813,7 +1008,7 @@ function App() {
         sessions.set([s, ...sessions()]);
         activeSessionId.set(s.id);
       },
-      onExportMarkdown: () => void handleExportMarkdown(),
+      onExportMarkdown: () => void handleExportSession(),
       onOpenQuickAsk: () => quickAskOpen.set(true),
       onToggleSidebar: () => sidebarOpen.update((v) => !v),
       onOpenModels: () => openDrawer("models"),
@@ -885,20 +1080,12 @@ function App() {
         void (async () => {
           const mounted: AttachedDocument[] = [];
           for (const filePath of e.paths) {
-            try {
-              const raw = await fs.readFile(filePath, "utf8");
-              const text = raw.replace(/\u0000/g, "").trim();
-              if (!text) continue;
-              const name = filePath.split("/").pop() ?? filePath;
-              mounted.push({
-                id: nextId("doc"),
-                name,
-                text,
-                chars: text.length,
-              });
-            } catch {
-              // ignore unreadable or binary files
+            if (filePath.toLowerCase().endsWith(".gguf")) {
+              await handleImportLocalGgufPath(filePath);
+              continue;
             }
+            const doc = await mountFileFromPath(filePath);
+            if (doc) mounted.push(doc);
           }
           if (mounted.length > 0) {
             attachedDocs.update((list) => [...list, ...mounted]);
@@ -963,8 +1150,99 @@ function App() {
 
   const slashMatches = computed(() => matchSlashCommands(draft()));
 
+  // `@` inline file mention matcher (DSH ui-reference pattern)
+  const atMentionMatches = computed(() => {
+    const m = draft().match(/(?:^|\s)@([^\s@]*)$/);
+    if (!m) return [] as Array<{ label: string; fullPath?: string; attached: boolean }>;
+    const q = m[1].toLowerCase();
+    const items: Array<{ label: string; fullPath?: string; attached: boolean }> = [];
+    for (const d of attachedDocs()) {
+      if (!q || d.name.toLowerCase().includes(q)) {
+        items.push({ label: d.name, fullPath: d.path, attached: true });
+      }
+    }
+    const dir = workspaceDir();
+    if (dir) {
+      for (const name of workspaceFiles()) {
+        if (items.some((i) => i.label === name)) continue;
+        if (!q || name.toLowerCase().includes(q)) {
+          items.push({ label: name, fullPath: `${dir}/${name}`, attached: false });
+        }
+      }
+    }
+    return items.slice(0, 6);
+  });
+
+  function insertAtMention(item: { label: string; fullPath?: string; attached: boolean }) {
+    draft.set(draft().replace(/(^|\s)@[^\s@]*$/, `$1@${item.label} `));
+    if (!item.attached && item.fullPath) {
+      void mountFileFromPath(item.fullPath).then((doc) => {
+        if (doc) {
+          attachedDocs.update((list) =>
+            list.some((d) => d.name === doc.name) ? list : [...list, doc],
+          );
+          showNotice(`Mounted @${doc.name} for Local RAG`);
+        }
+      });
+    }
+  }
+
+  function handleSteerNow() {
+    const q = queuedPrompts();
+    if (q.length === 0) return;
+    activeAbort?.abort();
+  }
+
   const renderComposer = () => (
     <View class="max-w-[680px] w-full self-center flex-col gap-2">
+      {/* Queued Follow-Up Bar (DSH agent/inbox Queue & Steer) */}
+      <If when={queuedPrompts().length > 0}>
+        <View class="rounded-[12px] bg-secondary border border-border px-3 py-2 flex-row items-center justify-between gap-2">
+          <Text class="flex-1 text-[12px] text-foreground" style={{ numberOfLines: 1 }}>
+            {t().queuedLabel} ({queuedPrompts().length}): {queuedPrompts()[0]}
+          </Text>
+          <View class="flex-row items-center gap-1.5">
+            <View
+              role="button"
+              class="px-2 py-0.5 rounded-[6px] bg-primary"
+              onPress={handleSteerNow}
+            >
+              <Text class="text-[11px] font-medium text-primary-foreground">{t().steerNow}</Text>
+            </View>
+            <View
+              role="button"
+              class="px-1.5 py-0.5"
+              onPress={() => queuedPrompts.set([])}
+            >
+              <Text class="text-[12px] text-muted-foreground">×</Text>
+            </View>
+          </View>
+        </View>
+      </If>
+
+      {/* Inline `@file` Reference Picker */}
+      <If when={atMentionMatches().length > 0}>
+        <View class="rounded-[12px] bg-card border border-border shadow-md p-1 flex-col">
+          <Each of={atMentionMatches()}>
+            {(item) => (
+              <View
+                role="button"
+                class="px-3 py-1.5 rounded-[8px] hover:bg-muted/80 active:bg-muted flex-row items-center justify-between gap-2"
+                onPress={() => insertAtMention(item())}
+              >
+                <View class="flex-row items-center gap-2">
+                  <Icon name="paperclip" size={12} tone="muted" />
+                  <Text class="text-[12px] font-medium text-foreground">@{item().label}</Text>
+                </View>
+                <Text class="text-[11px] text-muted-foreground">
+                  {item().attached ? "RAG" : "Workspace"}
+                </Text>
+              </View>
+            )}
+          </Each>
+        </View>
+      </If>
+
       {/* Inline `/` Slash Command Menu (DSH R12 menu + R8 items) */}
       <If when={slashMatches().length > 0}>
         <View class="rounded-[12px] bg-card border border-border shadow-md p-1 flex-col">
@@ -1148,7 +1426,43 @@ function App() {
   );
 
   return (
-    <View class="flex-1 flex-row bg-background pt-[env(safe-area-inset-top)] pb-[env(safe-area-inset-bottom)]">
+    <View
+      class="flex-1 flex-row bg-background pt-[env(safe-area-inset-top)] pb-[env(safe-area-inset-bottom)] relative"
+      onKeyDown={(e) => {
+        if (e.key === "Escape") {
+          if (pendingApproval()) {
+            pendingApproval()?.resolve("deny");
+          } else if (drawerOpen()) {
+            drawerOpen.set(false);
+          } else if (isGenerating()) {
+            activeAbort?.abort();
+          }
+        }
+      }}
+      onFileDragEnter={() => isFileDragOver.set(true)}
+      onFileDragLeave={() => isFileDragOver.set(false)}
+      onFileDrop={(e) => {
+        isFileDragOver.set(false);
+        void (async () => {
+          const mounted: AttachedDocument[] = [];
+          for (const uri of e.uris ?? []) {
+            const clean = uri.startsWith("file://")
+              ? decodeURIComponent(uri.replace(/^file:\/\//, ""))
+              : uri;
+            if (clean.toLowerCase().endsWith(".gguf")) {
+              await handleImportLocalGgufPath(clean);
+              continue;
+            }
+            const doc = await mountFileFromPath(clean);
+            if (doc) mounted.push(doc);
+          }
+          if (mounted.length > 0) {
+            attachedDocs.update((list) => [...list, ...mounted]);
+            showNotice(`Mounted ${mounted.length} dropped file(s) for Local RAG`);
+          }
+        })();
+      }}
+    >
       <If when={sidebarOpen()}>
         <Sidebar
           t={t}
@@ -1168,6 +1482,13 @@ function App() {
             sessions.set(next);
             if (activeSessionId() === id) activeSessionId.set(next[0].id);
           }}
+          onRenameSession={(id, title) => {
+            updateSession(id, (s) => ({ ...s, title, updatedAt: Date.now() }));
+          }}
+          onTogglePinSession={(id) => {
+            updateSession(id, (s) => ({ ...s, pinned: !s.pinned }));
+          }}
+          onExportSession={(id) => void handleExportSession(id)}
           onOpenSettings={() => openDrawer("general")}
         />
       </If>
@@ -1217,6 +1538,21 @@ function App() {
           </View>
 
           <View class="flex-row items-center gap-2">
+            <If when={engineRssMb() !== null}>
+              <View
+                role="button"
+                class="px-2 py-1 rounded-[8px] bg-secondary border border-border hover:bg-muted/70 transition-colors"
+                onPress={() => openDrawer("models")}
+              >
+                <Text
+                  class="text-[11px] text-muted-foreground"
+                  style={getMonoFontFamily() ? { fontFamily: getMonoFontFamily() } : {}}
+                >
+                  {((engineRssMb() ?? 0) / 1024).toFixed(1)} GB RAM
+                </Text>
+              </View>
+            </If>
+
             <If when={Boolean(contextOccupancyLabel())}>
               <View
                 role="button"
@@ -1338,7 +1674,7 @@ function App() {
             applyThemePreference(pref);
           }}
           onSetLocale={(loc) => locale.set(loc)}
-          onExportMarkdown={() => void handleExportMarkdown()}
+          onExportMarkdown={() => void handleExportSession()}
           onOpenQuickAsk={() => quickAskOpen.set(true)}
           routeTarget={routeTarget}
           onSetRouteTarget={(target) => routeTarget.set(target)}
@@ -1356,6 +1692,25 @@ function App() {
           onStartModel={(m) => void handleStartModel(m)}
           onStopEngine={handleStopEngine}
           onDownloadModel={(m) => void handleDownloadModel(m)}
+          downloadProgress={downloadProgress}
+          onCancelDownload={() => {
+            cancelActiveDownload();
+            downloadProgress.set(null);
+            showNotice("Download cancelled");
+          }}
+          customModels={customModels}
+          onImportLocalGguf={() => void handleImportLocalGguf()}
+          engineRssMb={engineRssMb}
+          activePresetId={activePresetId}
+          onSelectPreset={handleSelectPreset}
+          customSystemPrompt={customSystemPrompt}
+          onCustomSystemPromptChange={(v) => customSystemPrompt.set(v)}
+          workspaceDir={workspaceDir}
+          onChooseWorkspaceDir={() => void handleChooseWorkspaceDir()}
+          onClearWorkspaceDir={() => {
+            workspaceDir.set("");
+            workspaceFiles.set([]);
+          }}
           engineBackend={engineBackend}
           onToggleBackend={() =>
             engineBackend.set(engineBackend() === "llama.cpp" ? "mlx" : "llama.cpp")
@@ -1433,6 +1788,71 @@ function App() {
           cloud={cloudConfig}
           modelName={currentModelDisplay}
         />
+      </If>
+
+      {/* Drag-and-Drop File Overlay */}
+      <If when={isFileDragOver()}>
+        <View
+          class="absolute inset-0 items-center justify-center p-8"
+          style={{ backgroundColor: "rgba(10, 108, 255, 0.10)" }}
+        >
+          <View class="px-6 py-4 rounded-[20px] bg-card border-2 border-accent shadow-lg items-center gap-2">
+            <Icon name="paperclip" size={22} tone="accent" />
+            <Text class="text-[14px] font-medium text-foreground">{t().dropFilesHint}</Text>
+          </View>
+        </View>
+      </If>
+
+      {/* Human-in-the-Loop Tool Approval Modal (DSH ui-approval) */}
+      <If when={Boolean(pendingApproval())}>
+        <View class="absolute inset-0 items-center justify-center p-6">
+          <View
+            class="absolute inset-0"
+            style={{ backgroundColor: "rgba(0, 0, 0, 0.35)" }}
+          />
+          <View class="w-[460px] max-w-full rounded-[20px] bg-background border border-border shadow-2xl p-5 flex-col gap-3">
+            <View class="flex-row items-center gap-2">
+              <Icon name="terminal" size={16} tone="accent" />
+              <Text class="text-[15px] font-medium text-foreground">{t().approvalTitle}</Text>
+            </View>
+            <Text class="text-[13px] text-muted-foreground">
+              {pendingApproval()?.req.summary} ({pendingApproval()?.req.toolName})
+            </Text>
+            <View class="p-3 rounded-[12px] bg-secondary border border-border">
+              <Text
+                class="text-[12px] text-foreground"
+                style={getMonoFontFamily() ? { fontFamily: getMonoFontFamily() } : {}}
+              >
+                {pendingApproval()?.req.detail ?? ""}
+              </Text>
+            </View>
+            <View class="flex-row justify-end gap-2 pt-1">
+              <View
+                role="button"
+                class="px-3 py-1.5 rounded-[10px] bg-secondary border border-border"
+                onPress={() => pendingApproval()?.resolve("deny")}
+              >
+                <Text class="text-[12px] text-foreground">{t().deny}</Text>
+              </View>
+              <View
+                role="button"
+                class="px-3 py-1.5 rounded-[10px] bg-muted border border-border"
+                onPress={() => pendingApproval()?.resolve("allow-session")}
+              >
+                <Text class="text-[12px] font-medium text-foreground">{t().allowSession}</Text>
+              </View>
+              <View
+                role="button"
+                class="px-3 py-1.5 rounded-[10px] bg-primary"
+                onPress={() => pendingApproval()?.resolve("allow-once")}
+              >
+                <Text class="text-[12px] font-medium text-primary-foreground">
+                  {t().allowOnce}
+                </Text>
+              </View>
+            </View>
+          </View>
+        </View>
       </If>
     </View>
   );

@@ -65,4 +65,6 @@ export interface Session {
   id: string;
   title: string;
   messages: ChatMessage[];
+  updatedAt?: number;
+  pinned?: boolean;
 }

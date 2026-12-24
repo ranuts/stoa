@@ -1,6 +1,20 @@
 import * as fs from "fs/promises";
 import os from "os";
-import process from "process";
+import process, { spawn } from "process";
+
+export const MAX_AGENT_STEPS = 8;
+
+export type ApprovalDecision = "allow-once" | "allow-session" | "deny";
+
+export interface ApprovalRequest {
+  toolName: string;
+  summary: string;
+  detail: string;
+}
+
+export function isMutatingTool(name: string): boolean {
+  return name === "write_text_file" || name === "run_shell";
+}
 
 export interface OpenAIToolDef {
   type: "function";
@@ -200,16 +214,59 @@ export const CURATED_TOOLS: OpenAIToolDef[] = [
       parameters: {
         type: "object",
         properties: {
-          path: { type: "string", description: "Absolute file path" },
+          path: { type: "string", description: "Absolute or workspace-relative file path" },
         },
         required: ["path"],
         additionalProperties: false,
       },
     },
   },
+  {
+    type: "function",
+    function: {
+      name: "write_text_file",
+      description: "Write UTF-8 text to a file (requires user approval before execution).",
+      parameters: {
+        type: "object",
+        properties: {
+          path: { type: "string", description: "Absolute or workspace-relative file path" },
+          content: { type: "string", description: "Complete file content to write" },
+        },
+        required: ["path", "content"],
+        additionalProperties: false,
+      },
+    },
+  },
+  {
+    type: "function",
+    function: {
+      name: "run_shell",
+      description: "Run a shell command in the bound workspace (requires user approval before execution).",
+      parameters: {
+        type: "object",
+        properties: {
+          command: { type: "string", description: "Shell command to execute" },
+        },
+        required: ["command"],
+        additionalProperties: false,
+      },
+    },
+  },
 ];
 
-export async function executeLocalTool(name: string, rawArgs: string): Promise<string> {
+function resolveToolPath(rawPath: string, workspaceDir?: string): string {
+  const p = rawPath.trim();
+  if (!p) return "";
+  if (p.startsWith("/") || /^[A-Za-z]:[\\/]/.test(p)) return p;
+  if (workspaceDir) return `${workspaceDir.replace(/\/+$/, "")}/${p}`;
+  return p;
+}
+
+export async function executeLocalTool(
+  name: string,
+  rawArgs: string,
+  workspaceDir?: string,
+): Promise<string> {
   let args: Record<string, unknown> = {};
   if (rawArgs.trim()) {
     try {
@@ -225,6 +282,7 @@ export async function executeLocalTool(name: string, rawArgs: string): Promise<s
         return JSON.stringify({
           platform: process.platform,
           arch: process.arch,
+          workspaceDir: workspaceDir || null,
           now: new Date().toISOString(),
           home: (() => {
             try {
@@ -242,7 +300,7 @@ export async function executeLocalTool(name: string, rawArgs: string): Promise<s
       }
 
       case "list_directory": {
-        const dirPath = String(args.path ?? "");
+        const dirPath = resolveToolPath(String(args.path ?? workspaceDir ?? ""), workspaceDir);
         if (!dirPath) return "Error: path is required";
         const entries = await fs.readdir(dirPath);
         const limited = entries.slice(0, 40);
@@ -257,10 +315,38 @@ export async function executeLocalTool(name: string, rawArgs: string): Promise<s
       }
 
       case "read_text_file": {
-        const filePath = String(args.path ?? "");
+        const filePath = resolveToolPath(String(args.path ?? ""), workspaceDir);
         if (!filePath) return "Error: path is required";
         const content = await fs.readFile(filePath, "utf8");
         return compactToolOutput(content);
+      }
+
+      case "write_text_file": {
+        const filePath = resolveToolPath(String(args.path ?? ""), workspaceDir);
+        if (!filePath) return "Error: path is required";
+        const content = String(args.content ?? "");
+        await fs.writeFile(filePath, content);
+        return JSON.stringify({ ok: true, path: filePath, bytes: content.length });
+      }
+
+      case "run_shell": {
+        const command = String(args.command ?? "").trim();
+        if (!command) return "Error: command is required";
+        const fullCmd = workspaceDir ? `cd "${workspaceDir.replace(/"/g, '\\"')}" && ${command}` : command;
+        const output = await new Promise<string>((resolve) => {
+          let buf = "";
+          const child = spawn("sh", ["-c", fullCmd], { lines: true });
+          child.on("stdout", (line) => {
+            buf += `${line}\n`;
+          });
+          child.on("stderr", (line) => {
+            buf += `${line}\n`;
+          });
+          child.on("exit", (res) => {
+            resolve(`${buf.trim()}\n[exit ${res.code ?? -1}]`.trim());
+          });
+        });
+        return compactToolOutput(output);
       }
 
       default:
