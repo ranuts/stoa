@@ -160,7 +160,10 @@
     "customSkillsTitle": "自定义 / 技能模板 (Skills)",
     "addSkill": "添加技能",
     "deleteSkill": "删除技能",
-    "skillPromptPlaceholder": "输入复用的 Prompt 模板…"
+    "skillPromptPlaceholder": "输入复用的 Prompt 模板…",
+    "sectionAppearance": "外观与语言",
+    "sectionBehavior": "行为与权限",
+    "sectionPersona": "角色预设与 / 技能"
   },
   "models": {
     "localSubTab": "本地模型",
@@ -244,7 +247,10 @@
     "saveKv": "保存 KV",
     "loadKv": "恢复 KV",
     "inferenceRuntime": "推理运行时",
-    "routingRagHarness": "路由、RAG 与工具"
+    "routingRagHarness": "路由、RAG 与工具",
+    "sectionEngine": "推理与显存管理",
+    "sectionIntelligence": "智能增强与工具",
+    "sectionKvPort": "KV 快照与本地端点"
   },
   "palette": {
     "placeholder": "搜索历史会话、消息正文或快捷操作…",

@@ -127,6 +127,12 @@ export const SPEC_LABELS: Record<SpecMode, string> = {
   mtp: "MTP",
 };
 
+export function SectionLabel(p: { title: string }) {
+  return (
+    <Text class="text-[11px] font-medium text-muted-foreground/85 px-1 pt-1">{p.title}</Text>
+  );
+}
+
 export function FormRow(p: {
   label: string;
   desc?: string;
@@ -138,7 +144,7 @@ export function FormRow(p: {
   return (
     <View
       class={`px-4 py-3 flex-row items-center justify-between gap-3 ${
-        p.last ? "" : "border-b border-border"
+        p.last ? "" : "border-b border-border/70"
       }`}
     >
       <View class="flex-1 min-w-0">
@@ -149,10 +155,10 @@ export function FormRow(p: {
       </View>
       <View
         role="button"
-        class={`px-3 py-1 rounded-[8px] border transition-colors focus-visible:ring-2 focus-visible:ring-ring ${
+        class={`px-3 py-1 rounded-[8px] border active:scale-[0.96] transition-all duration-150 focus-visible:ring-2 focus-visible:ring-ring ${
           p.active
             ? "bg-primary border-primary hover:opacity-90"
-            : "bg-muted border-border hover:bg-muted/80"
+            : "bg-muted/80 border-border/80 hover:bg-muted"
         }`}
         onPress={p.onPress}
       >
@@ -178,7 +184,7 @@ export function SwitchRow(p: {
   return (
     <View
       class={`px-4 py-3 flex-row items-center justify-between gap-3 ${
-        p.last ? "" : "border-b border-border"
+        p.last ? "" : "border-b border-border/70"
       }`}
     >
       <View class="flex-1 min-w-0">

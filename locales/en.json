@@ -160,7 +160,10 @@
     "customSkillsTitle": "Custom / Skills",
     "addSkill": "Add Skill",
     "deleteSkill": "Delete skill",
-    "skillPromptPlaceholder": "Reusable prompt template…"
+    "skillPromptPlaceholder": "Reusable prompt template…",
+    "sectionAppearance": "Appearance & Language",
+    "sectionBehavior": "Behavior & Permissions",
+    "sectionPersona": "Persona & Slash Skills"
   },
   "models": {
     "localSubTab": "Local Models",
@@ -244,7 +247,10 @@
     "saveKv": "Save KV",
     "loadKv": "Load KV",
     "inferenceRuntime": "Inference Runtime",
-    "routingRagHarness": "Routing, RAG & Harness"
+    "routingRagHarness": "Routing, RAG & Harness",
+    "sectionEngine": "Engine & Memory",
+    "sectionIntelligence": "Intelligence & Tools",
+    "sectionKvPort": "KV Snapshots & Endpoint"
   },
   "palette": {
     "placeholder": "Search threads, message text, or actions…",

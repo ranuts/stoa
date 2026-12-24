@@ -1,6 +1,7 @@
-import { Scroll, Text, View, signal } from "nsh";
+import { Image, Scroll, Text, View, signal } from "nsh";
 import { Input } from "nsh/base";
 import { Menu, isAvailable as isDesktop } from "nsh/desktop";
+import appIcon from "../../assets/icon.png";
 import type { UiStrings } from "../i18n";
 import type { Session } from "../types";
 import { Icon } from "./Icon";
@@ -113,8 +114,9 @@ export function Sidebar(props: SidebarProps) {
 
   return (
     <View class="w-[236px] bg-secondary/75 border-r border-border/70 flex-col">
-      {/* macOS Traffic-Light Clearance + Quiet Wordmark */}
-      <View class="px-4 pt-10 pb-2 flex-row items-center justify-between">
+      {/* macOS Traffic-Light Clearance + Brand Mark */}
+      <View class="px-3.5 pt-10 pb-2.5 flex-row items-center gap-2">
+        <Image src={appIcon} class="w-[18px] h-[18px] rounded-[5px]" />
         <Text class="text-[13.5px] font-semibold text-foreground tracking-tight">Stoa</Text>
       </View>
 
