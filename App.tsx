@@ -4,18 +4,16 @@ import {
   Clipboard,
   computed,
   effect,
-  Image,
   mount,
   Notifications,
   signal,
   Text,
-  UrlScheme,
   View,
 } from "nsh";
-import { Application, FileDialog, GlobalShortcut, Window } from "nsh/desktop";
+import { Application, FileDialog, Window } from "nsh/desktop";
 import { promptForUpdate } from "nsh/updater";
-import appIcon from "./assets/icon.png";
-import { checkServerHealth, restoreKvSlot, saveKvSlot, streamChat } from "./src/client";
+import { executeAssistantTurn } from "./src/agent-runner";
+import { checkServerHealth, restoreKvSlot, saveKvSlot } from "./src/client";
 import {
   DEFAULT_CUSTOM_SKILLS,
   matchSlashCommands,
@@ -23,7 +21,7 @@ import {
   type CustomSkill,
   type SlashCommand,
 } from "./src/commands";
-import { ApprovalModal, formatApprovalDetail } from "./src/components/ApprovalModal";
+import { ApprovalModal } from "./src/components/ApprovalModal";
 import { CommandPalette } from "./src/components/CommandPalette";
 import { Composer } from "./src/components/Composer";
 import { EngineDrawer, type SettingsTab } from "./src/components/EngineDrawer";
@@ -31,7 +29,10 @@ import { Icon } from "./src/components/Icon";
 import { MessageList, type StreamingOverlay } from "./src/components/MessageList";
 import { ScheduledPage } from "./src/components/ScheduledPage";
 import { Sidebar } from "./src/components/Sidebar";
+import { TopBar } from "./src/components/TopBar";
+import { WelcomeStage } from "./src/components/WelcomeStage";
 import { WorkspacePanel, type RightDockTab } from "./src/components/WorkspacePanel";
+import { cleanModelDisplayName, registerDesktopBridge } from "./src/desktop-bridge";
 import {
   cancelActiveDownload,
   discoverExternalGgufs,
@@ -52,33 +53,14 @@ import {
   type HardwareProfile,
 } from "./src/fit";
 import { isGatewayRunning, startLocalGateway, stopLocalGateway } from "./src/gateway";
-import {
-  CURATED_TOOLS,
-  executeLocalTool,
-  isMutatingTool,
-  MAX_AGENT_STEPS,
-  RepeatCallGuard,
-  spillAndCompactToolOutput,
-  WEB_TOOLS,
-  type ApprovalDecision,
-  type ApprovalRequest,
-} from "./src/harness";
+import type { ApprovalDecision, ApprovalRequest } from "./src/harness";
 import { detectDefaultLocale, getStrings, toggleLocale, type Locale } from "./src/i18n";
 import { pasteClipboardImage, pickLocalImages } from "./src/images";
 import { loadCloudApiKeySecure, saveCloudApiKeySecure } from "./src/keychain";
+import { connectMcpServer, type McpServerConnection } from "./src/mcp";
 import {
-  callMcpTool,
-  connectMcpServer,
-  mcpToolsToOpenAI,
-  type McpServerConnection,
-} from "./src/mcp";
-import {
-  callChromeMcpTool,
-  chromeMcpToolsToOpenAI,
   connectChromeMcp,
   disconnectChromeMcp,
-  isChromeMcpConnected,
-  searchInConnectedChrome,
   type StdioMcpConnection,
 } from "./src/mcp-stdio";
 import { createCustomModelSpec, MODELS, type ModelSpec } from "./src/models";
@@ -92,21 +74,15 @@ import {
 import { DEFAULT_BASE_URL, PRESETS } from "./src/presets";
 import { QuickAskPanel } from "./src/QuickAsk";
 import {
-  applyLocalRagIfLong,
   compactConversationHistory,
   mountFileFromPath,
   pickLocalDocuments,
-  retrieveFromDocuments,
   type AttachedDocument,
 } from "./src/rag";
-import { recommendRoute } from "./src/router";
-import { isContextOverflowError, maskSecretsForCloud } from "./src/secret-mask";
 import { exportSessionToMarkdown, forkSessionAtMessage } from "./src/session-utils";
 import { loadPersistedState, savePersistedState } from "./src/storage";
-import { createStreamPacer } from "./src/stream-smooth";
-import { clearSystemBars, syncSystemBars } from "./src/system-bar";
-import { parseStoaUrl } from "./src/url-handler";
-import { applyThemePreference, getMonoFontFamily, type ThemePreference } from "./src/theme";
+import { syncSystemBars } from "./src/system-bar";
+import { applyThemePreference, type ThemePreference } from "./src/theme";
 import type {
   ArtifactItem,
   ChatMessage,
@@ -118,11 +94,8 @@ import type {
   ScheduledTask,
   ServerStatus,
   Session,
-  ToolCallRecord,
-  WebSource,
 } from "./src/types";
-import { recordAndTranscribeOffline, speakOffline, stopSpeaking } from "./src/voice";
-import { buildWebGroundingContext, rewriteSearchQuery } from "./src/web";
+import { recordAndTranscribeOffline, speakOffline } from "./src/voice";
 
 let seq = 1;
 const nextId = (prefix: string) => `${prefix}-${Date.now().toString(36)}-${seq++}`;
@@ -245,28 +218,19 @@ function App() {
     () => sessions().find((s) => s.id === activeSessionId()) ?? sessions()[0],
   );
 
-  function cleanModelDisplayName(raw: string): string {
-    const lower = raw.toLowerCase();
-    const matched = allModels().find(
-      (m) =>
-        lower.includes(m.id.toLowerCase()) ||
-        lower.includes(m.name.toLowerCase()) ||
-        (m.hfFileHint && lower.includes(m.hfFileHint.toLowerCase())),
-    );
-    if (matched) return matched.name;
-    return raw
-      .replace(/\.gguf$/i, "")
-      .replace(/-(Uncensored|HauhauCS|Aggressive|Balanced|Instruct|Heretic|GGUF|Q\d_[A-Z0-9_]+|IQ\d_[A-Z0-9_]+)+/gi, "")
-      .replace(/[-_]+$/, "")
-      .trim() || raw;
-  }
-
   const currentModelDisplay = computed(() => {
     if (routeTarget() === "cloud") return cloudConfig().model;
     const running = allModels().find((m) => m.id === runningModelId());
     if (running) return running.name;
     if (status().state === "online" && status().modelName) {
-      return cleanModelDisplayName(status().modelName);
+      const lower = status().modelName.toLowerCase();
+      const matched = allModels().find(
+        (m) =>
+          lower.includes(m.id.toLowerCase()) ||
+          lower.includes(m.name.toLowerCase()) ||
+          (m.hfFileHint && lower.includes(m.hfFileHint.toLowerCase())),
+      );
+      return matched ? matched.name : cleanModelDisplayName(status().modelName);
     }
     return t().selectModel;
   });
@@ -622,340 +586,47 @@ function App() {
     const session = sessions().find((s) => s.id === sessionId);
     if (!session) return;
 
-    const assistantMsg: ChatMessage = { id: nextId("msg"), role: "assistant", content: "" };
-    updateSession(sessionId, (s) => ({ ...s, messages: [...s.messages, assistantMsg] }));
     isGenerating.set(true);
     activeAbort = new AbortController();
 
-    let promptToSend = userText;
-    if (localRag() && attachedDocs().length > 0) {
-      const rag = retrieveFromDocuments(attachedDocs(), userText, 5);
-      if (rag.contextBlock) {
-        promptToSend = `${rag.contextBlock}\n\nUser request:\n${userText}`;
-        showNotice(`Local RAG: ${rag.keptChunks}/${rag.totalChunks} file chunks`);
-      }
-    } else if (localRag()) {
-      const rag = applyLocalRagIfLong(userText);
-      if (rag.compacted) {
-        promptToSend = rag.prompt;
-        showNotice(`Local RAG: ${rag.keptChunks}/${rag.totalChunks} chunks`);
-      }
-    }
-
-    let groundedSources: WebSource[] = [];
-    // Proactive Search-Then-Inject Web Grounding with LLM Query Rewrite
-    if (webSearchEnabled()) {
-      try {
-        const queryBaseUrl = routeTarget() === "cloud" ? cloudConfig().baseUrl : baseUrl();
-        const queryApiKey = routeTarget() === "cloud" ? cloudConfig().apiKey : undefined;
-        const queryModelId = routeTarget() === "cloud" ? cloudConfig().model : undefined;
-        const rewritten = await rewriteSearchQuery({
-          baseUrl: queryBaseUrl,
-          apiKey: queryApiKey,
-          modelId: queryModelId,
-          recentTurns: session.messages.slice(-5, -1).filter((m) => m.content.trim().length > 0),
-          userText,
-          hasWorkspace: Boolean(workspaceDir()),
-        });
-        if (rewritten) {
-          showNotice(
-            locale() === "zh" ? `正在联网检索：${rewritten}` : `Searching: ${rewritten}`,
-          );
-          const grounded = await buildWebGroundingContext(
-            rewritten,
-            isChromeMcpConnected() ? searchInConnectedChrome : undefined,
-          );
-          if (grounded.contextBlock) {
-            groundedSources = grounded.sources;
-            promptToSend = `${grounded.contextBlock}\n\nUser request:\n${promptToSend}`;
-            updateSession(sessionId, (s) => ({
-              ...s,
-              messages: s.messages.map((m) =>
-                m.id === assistantMsg.id ? { ...m, sources: groundedSources } : m,
-              ),
-            }));
-            showNotice(
-              locale() === "zh"
-                ? grounded.provider === "weather"
-                  ? "已获取实时气象数据"
-                  : grounded.provider === "market"
-                    ? "已获取实时股市行情"
-                    : grounded.provider === "chrome"
-                      ? `已通过本地 Chrome 检索 ${grounded.sources.length} 条结果`
-                      : `已联网检索 ${grounded.sources.length} 条结果`
-                : grounded.provider === "weather"
-                  ? "Live weather grounded"
-                  : grounded.provider === "market"
-                    ? "Live market quotes grounded"
-                    : grounded.provider === "chrome"
-                      ? `Searched via Local Chrome (${grounded.sources.length} results)`
-                      : `Grounded with ${grounded.sources.length} web results`,
-            );
-          }
-        }
-      } catch {
-        // Offline or network timeout — proceed with local inference seamlessly
-      }
-    }
-
-    let effectiveRoute: RouteTarget = routeTarget();
-    if (autoRoute()) {
-      const rec = recommendRoute(userText, images.length > 0);
-      enableThinking.set(rec.enableThinking);
-      maxTokens.set(rec.maxTokens);
-      if (rec.suggestedRoute === "cloud" && cloudConfig().apiKey) {
-        effectiveRoute = "cloud";
-      }
-    }
-
-    // Secret masking before outbound Cloud API requests
-    if (effectiveRoute === "cloud") {
-      const masked = maskSecretsForCloud(promptToSend);
-      if (masked.maskedCount > 0) {
-        promptToSend = masked.text;
-        showNotice(
-          locale() === "zh"
-            ? `已自动脱敏 ${masked.maskedCount} 处敏感密钥后再发送至云端`
-            : `Masked ${masked.maskedCount} secret(s) before Cloud send`,
-        );
-      }
-    }
-
-    const history = compactConversationHistory(session.messages);
-    const messagesForApi: ChatMessage[] = [
-      ...history.slice(0, -1),
-      { ...history[history.length - 1], content: promptToSend, images },
-    ];
-
-    const conn = mcpConn();
-    const chromeConn = chromeMcpConn();
-    const openAiTools = [
-      ...(webSearchEnabled() ? WEB_TOOLS : []),
-      ...(toolsEnabled() ? CURATED_TOOLS : []),
-      ...(conn ? mcpToolsToOpenAI(conn.tools) : []),
-      ...(chromeConn ? chromeMcpToolsToOpenAI(chromeConn.tools) : []),
-    ];
-
-    const targetBaseUrl = effectiveRoute === "cloud" ? cloudConfig().baseUrl : baseUrl();
-    const apiKey = effectiveRoute === "cloud" ? cloudConfig().apiKey : undefined;
-    const modelId = effectiveRoute === "cloud" ? cloudConfig().model : undefined;
-
-    const wsDir = workspaceDir();
-    const wsContext = wsDir
-      ? `\n\n[Bound Local Workspace]\nDirectory: ${wsDir}\nTop-level entries (${workspaceFiles().length}): ${workspaceFiles().join(", ")}\nYou can inspect files in this workspace using list_directory and read_text_file.`
-      : "";
-    const activeMemories = memories().filter((m) => m.enabled);
-    const memoryContext =
-      activeMemories.length > 0
-        ? `\n\n[User Long-Term Memory]\n${activeMemories.map((m) => `- ${m.content}`).join("\n")}`
-        : "";
-    const effectiveSystem = `${customSystemPrompt().trim() || systemPrompt()}${memoryContext}${wsContext}`;
-
-    let streamedContent = "";
-    let streamedReasoning = "";
-    streamingOverlay.set({ msgId: assistantMsg.id, content: "", reasoning: "" });
-
-    const pacer = createStreamPacer((contentDelta, reasoningDelta) => {
-      streamedContent += contentDelta;
-      streamedReasoning += reasoningDelta;
-      streamingOverlay.set({
-        msgId: assistantMsg.id,
-        content: streamedContent,
-        reasoning: streamedReasoning,
-      });
-    }, 40);
-
-    const invokeStream = async (
-      hist: ChatMessage[],
-      extra?: Array<Record<string, unknown>>,
-      allowTools = true,
-    ) => {
-      try {
-        const result = await streamChat({
-          route: effectiveRoute,
-          baseUrl: targetBaseUrl,
-          apiKey,
-          modelId,
-          history: hist,
-          extraMessages: extra,
-          systemPrompt: effectiveSystem,
-          enableThinking: enableThinking(),
-          cachePrompt: cachePrompt(),
-          strictJson: strictJson(),
-          maxTokens: maxTokens(),
-          temperature: temperature(),
-          tools: allowTools && openAiTools.length > 0 ? openAiTools : undefined,
-          signal: activeAbort!.signal,
-          onDelta: (delta) => {
-            pacer.push(delta.content ?? "", delta.reasoning ?? "");
-          },
-        });
-        pacer.flushAll();
-        return result;
-      } catch (err) {
-        pacer.flushAll();
-        throw err;
-      }
-    };
-
     try {
-      let res;
-      try {
-        res = await invokeStream(messagesForApi);
-      } catch (firstErr) {
-        const firstMsg = firstErr instanceof Error ? firstErr.message : String(firstErr);
-        // Two-phase compaction: on context overflow, aggressively compact and retry in-place
-        if (isContextOverflowError(firstMsg) && messagesForApi.length > 2) {
-          showNotice(
-            locale() === "zh"
-              ? "上下文超限，已自动压缩历史并重试…"
-              : "Context overflow — auto-compacting history and retrying…",
-          );
-          const compacted = compactConversationHistory(messagesForApi, 2000, 2);
-          updateSession(sessionId, (s) => ({
-            ...s,
-            messages: s.messages.map((m) =>
-              m.id === assistantMsg.id ? { ...m, content: "", reasoning: "" } : m,
-            ),
-          }));
-          res = await invokeStream(compacted);
-        } else {
-          throw firstErr;
-        }
-      }
-
-      // Autonomous N-step Agent Loop (up to MAX_AGENT_STEPS with RepeatCallGuard, Spill & Approval)
-      const guard = new RepeatCallGuard();
-      const extraMessages: Array<Record<string, unknown>> = [];
-      const executedTools: ToolCallRecord[] = [];
-      let currentRes = res;
-      let step = 0;
-
-      while (currentRes.toolCalls && currentRes.toolCalls.length > 0 && step < MAX_AGENT_STEPS) {
-        step++;
-        extraMessages.push({
-          role: "assistant",
-          content: null,
-          tool_calls: currentRes.toolCalls.map((tc) => ({
-            id: tc.id,
-            type: "function",
-            function: { name: tc.name, arguments: tc.args },
-          })),
-        });
-
-        for (const tc of currentRes.toolCalls) {
-          const check = guard.check(tc.name, tc.args);
-          let output: string;
-          if (check.repeated && check.advisory) {
-            output = check.advisory;
-          } else {
-            let approved = true;
-            if (isMutatingTool(tc.name)) {
-              const mode = permissionMode();
-              if (mode === "readonly") {
-                approved = false;
-              } else if (mode === "ask") {
-                const decision = await requestToolApproval({
-                  toolName: tc.name,
-                  summary:
-                    tc.name === "run_shell"
-                      ? "Run shell command"
-                      : tc.name === "run_applescript"
-                        ? "Run AppleScript"
-                        : tc.name === "open_app_or_url"
-                          ? "Open app or URL"
-                          : "Write local file",
-                  detail: formatApprovalDetail(tc.name, tc.args),
-                });
-                approved = decision !== "deny";
-              }
-            }
-            if (!approved) {
-              output =
-                permissionMode() === "readonly"
-                  ? `Blocked: Stoa is in Read-Only permission mode ("${tc.name}" denied).`
-                  : `User denied execution of "${tc.name}". Continue without running this tool.`;
-            } else {
-              const isMcp = tc.name.startsWith("mcp__") && conn !== null;
-              const isChrome = tc.name.startsWith("chrome__") && chromeConn !== null;
-              const rawOut = isMcp
-                ? await callMcpTool(conn.url, tc.name, tc.args)
-                : isChrome
-                  ? await callChromeMcpTool(tc.name, tc.args)
-                  : await executeLocalTool(tc.name, tc.args, workspaceDir() || undefined);
-              output = await spillAndCompactToolOutput(tc.name, rawOut);
-            }
-          }
-          executedTools.push({
-            id: tc.id || nextId("tc"),
-            name: tc.name,
-            args: tc.args,
-            result: output,
-          });
-          updateSession(sessionId, (s) => ({
-            ...s,
-            messages: s.messages.map((m) =>
-              m.id === assistantMsg.id ? { ...m, toolCalls: [...executedTools] } : m,
-            ),
-          }));
-          extraMessages.push({
-            role: "tool",
-            tool_call_id: tc.id,
-            name: tc.name,
-            content: output,
-          });
-        }
-
-        const allowMoreTools = step < MAX_AGENT_STEPS - 1;
-        currentRes = await invokeStream(messagesForApi, extraMessages, allowMoreTools);
-      }
-
-      updateSession(sessionId, (s) => ({
-        ...s,
-        updatedAt: Date.now(),
-        messages: s.messages.map((m) =>
-          m.id === assistantMsg.id
-            ? {
-                ...m,
-                content: streamedContent,
-                reasoning: streamedReasoning || undefined,
-                toolCalls: executedTools.length > 0 ? executedTools : m.toolCalls,
-                metrics: currentRes.metrics,
-              }
-            : m,
-        ),
-      }));
-    } catch (err) {
-      const msg = err instanceof Error ? err.message : String(err);
-      updateSession(sessionId, (s) => ({
-        ...s,
-        messages: s.messages.map((m) =>
-          m.id === assistantMsg.id
-            ? {
-                ...m,
-                content: streamedContent || `Error: ${msg}`,
-                reasoning: streamedReasoning || undefined,
-              }
-            : m,
-        ),
-      }));
+      await executeAssistantTurn({
+        sessionId,
+        session,
+        userText,
+        images,
+        abortSignal: activeAbort.signal,
+        nextId,
+        locale: locale(),
+        routeTarget: routeTarget(),
+        baseUrl: baseUrl(),
+        cloudConfig: cloudConfig(),
+        localRag: localRag(),
+        attachedDocs: attachedDocs(),
+        webSearchEnabled: webSearchEnabled(),
+        autoRoute: autoRoute(),
+        enableThinking: enableThinking(),
+        maxTokens: maxTokens(),
+        temperature: temperature(),
+        cachePrompt: cachePrompt(),
+        strictJson: strictJson(),
+        toolsEnabled: toolsEnabled(),
+        permissionMode: permissionMode(),
+        workspaceDir: workspaceDir(),
+        workspaceFiles: workspaceFiles(),
+        memories: memories(),
+        systemPrompt: systemPrompt(),
+        customSystemPrompt: customSystemPrompt(),
+        mcpConn: mcpConn(),
+        chromeMcpConn: chromeMcpConn(),
+        setEnableThinking: (v) => enableThinking.set(v),
+        setMaxTokens: (v) => maxTokens.set(v),
+        setStreamingOverlay: (v) => streamingOverlay.set(v),
+        updateSession,
+        requestToolApproval,
+        showNotice,
+      });
     } finally {
-      pacer.flushAll();
-      if (streamedContent || streamedReasoning) {
-        updateSession(sessionId, (s) => ({
-          ...s,
-          messages: s.messages.map((m) =>
-            m.id === assistantMsg.id
-              ? {
-                  ...m,
-                  content: m.content || streamedContent,
-                  reasoning: m.reasoning || streamedReasoning || undefined,
-                }
-              : m,
-          ),
-        }));
-      }
-      streamingOverlay.set(null);
       isGenerating.set(false);
       activeAbort = null;
       lastActivityAt = Date.now();
@@ -963,7 +634,6 @@ function App() {
       if (latest && latest.role === "assistant" && latest.content) {
         notifyIfBackground("Stoa · Reply Ready", latest.content);
       }
-      // Drain next queued follow-up prompt
       const q = queuedPrompts();
       if (q.length > 0) {
         const [nextPrompt, ...rest] = q;
@@ -1358,14 +1028,8 @@ function App() {
   // Global Shortcut, URL Scheme (stoa://), Finder Open Files, Notifications + clean shutdown
   effect(() => {
     if (!desktop) return;
-    const shortcut = "mod+shift+k";
-    let unsubUrl: (() => void) | undefined;
-    let unsubFiles: (() => void) | undefined;
-    let unsubNotif: (() => void) | undefined;
-    let unsubReopen: (() => void) | undefined;
-
-    try {
-      unsubReopen = Application.on("reopen", () => {
+    const dispose = registerDesktopBridge({
+      onReopen: () => {
         mainWindowOpen.set(true);
         Window.get("main")?.focus();
         if (idleUnloadedModelId && autoStartModel() && !runningModelId()) {
@@ -1377,98 +1041,22 @@ function App() {
             });
           }
         }
-      });
-    } catch {
-      // ignore in headless test runner
-    }
-
-    try {
-      void GlobalShortcut.register(shortcut, () => {
-        quickAskOpen.update((v) => !v);
-      });
-    } catch {
-      // ignore in headless test runner
-    }
-    try {
-      unsubUrl = UrlScheme.on("open", (e) => {
-        const parsed = parseStoaUrl(e.url);
-        if (parsed.action === "quick-ask") {
-          quickAskOpen.set(true);
-        } else if (parsed.action === "new") {
-          const s = makeSession();
-          sessions.set([s, ...sessions()]);
-          activeSessionId.set(s.id);
-          Window.get("main")?.focus();
-        } else if (parsed.action === "ask") {
-          Window.get("main")?.focus();
-          if (parsed.query) {
-            void sendPrompt(parsed.query);
-          }
-        }
-      });
-    } catch {
-      // ignore in headless test runner
-    }
-    try {
-      unsubFiles = Application.on("openFiles", (e) => {
-        void (async () => {
-          const mounted: AttachedDocument[] = [];
-          for (const filePath of e.paths) {
-            if (filePath.toLowerCase().endsWith(".gguf")) {
-              await handleImportLocalGgufPath(filePath);
-              continue;
-            }
-            const doc = await mountFileFromPath(filePath);
-            if (doc) mounted.push(doc);
-          }
-          if (mounted.length > 0) {
-            attachedDocs.update((list) => [...list, ...mounted]);
-            Window.get("main")?.focus();
-            showNotice(`Mounted ${mounted.length} file(s) from Finder for Local RAG`);
-          }
-        })();
-      });
-    } catch {
-      // ignore in headless test runner
-    }
-    try {
-      unsubNotif = Notifications.on("press", () => {
-        Window.get("main")?.focus();
-      });
-    } catch {
-      // ignore in headless test runner
-    }
-
-    cleanup(() => {
-      unsubUrl?.();
-      unsubFiles?.();
-      unsubNotif?.();
-      unsubReopen?.();
-      try {
-        void GlobalShortcut.unregister(shortcut);
-      } catch {
-        // ignore
-      }
-      clearSystemBars();
-      stopSpeaking();
-      disconnectChromeMcp();
-      stopLocalGateway();
-      stopManagedEngine();
+      },
+      onToggleQuickAsk: () => quickAskOpen.update((v) => !v),
+      onOpenQuickAsk: () => quickAskOpen.set(true),
+      onNewThread: () => {
+        const s = makeSession();
+        sessions.set([s, ...sessions()]);
+        activeSessionId.set(s.id);
+      },
+      onAskQuery: (query) => void sendPrompt(query),
+      onImportGguf: handleImportLocalGgufPath,
+      onMountFiles: (mounted) => {
+        attachedDocs.update((list) => [...list, ...mounted]);
+        showNotice(`Mounted ${mounted.length} file(s) from Finder for Local RAG`);
+      },
     });
-  });
-
-  const activeSettingsCount = computed(() => {
-    let n = 0;
-    if (engineBackend() === "mlx") n++;
-    if (contextMode() !== "16k") n++;
-    if (ecoMode()) n++;
-    if (autoRoute()) n++;
-    if (localRag()) n++;
-    if (toolsEnabled()) n++;
-    if (strictJson()) n++;
-    if (mcpConn()) n++;
-    if (gatewayRunning()) n++;
-    return n;
+    cleanup(dispose);
   });
 
   const isEmptyThread = computed(() => activeSession().messages.length === 0);
@@ -1734,101 +1322,24 @@ function App() {
 
       {/* Main Column */}
       <View class="flex-1 flex-col min-w-0 bg-background relative">
-        {/* Shared Top Bar Axis (aligned with Sidebar pt-10) */}
-        <View class="px-5 pt-10 pb-2.5 flex-row items-center justify-between gap-2">
-          <View class="flex-1 min-w-0 flex-row items-center gap-2">
-            <View
-              role="button"
-              class="w-7 h-7 rounded-[10px] bg-muted/70 hover:bg-muted active:scale-[0.93] items-center justify-center transition-all duration-150"
-              onPress={() => sidebarOpen.update((v) => !v)}
-            >
-              <Icon name="panel-left" size={14} tone="foreground" />
-            </View>
-
-            <If when={!isEmptyThread()}>
-              <Text class="text-[13px] font-medium text-foreground px-1" style={{ numberOfLines: 1 }}>
-                {activeSession().title}
-              </Text>
-            </If>
-
-            <If when={isGenerating()}>
-              <View class="px-2 py-0.5 rounded-[8px] bg-muted flex-row items-center gap-1.5">
-                <View class="w-1.5 h-1.5 rounded-full" style={{ backgroundColor: "#0a6cff" }} />
-                <Text class="text-[11px] text-muted-foreground">
-                  {t().streamingLabel}
-                  {progressDots()}
-                </Text>
-              </View>
-            </If>
-          </View>
-
-          <View class="flex-row items-center gap-2">
-            <If when={engineRssMb() !== null}>
-              <View
-                role="button"
-                class="px-2 py-1 rounded-[8px] bg-secondary border border-border hover:bg-muted/70 transition-colors"
-                onPress={() => openDrawer("models")}
-              >
-                <Text
-                  class="text-[11px] text-muted-foreground"
-                  style={getMonoFontFamily() ? { fontFamily: getMonoFontFamily() } : {}}
-                >
-                  {((engineRssMb() ?? 0) / 1024).toFixed(1)} GB RAM
-                </Text>
-              </View>
-            </If>
-
-            <If when={Boolean(contextOccupancyLabel())}>
-              <View
-                role="button"
-                class="px-2 py-1 rounded-[8px] bg-secondary border border-border hover:bg-muted/70 transition-colors"
-                onPress={() => openDrawer("advanced")}
-              >
-                <Text
-                  class="text-[11px] text-muted-foreground"
-                  style={getMonoFontFamily() ? { fontFamily: getMonoFontFamily() } : {}}
-                >
-                  {contextOccupancyLabel()}
-                </Text>
-              </View>
-            </If>
-
-            <If when={desktop && Boolean(workspaceDir())}>
-              <View
-                role="button"
-                class={`w-7 h-7 rounded-[8px] border items-center justify-center transition-all duration-150 active:scale-[0.93] ${
-                  workspacePanelOpen()
-                    ? "bg-primary border-primary"
-                    : "bg-secondary border-border hover:bg-muted/70"
-                }`}
-                onPress={() => workspacePanelOpen.update((v) => !v)}
-              >
-                <Icon
-                  name="folder"
-                  size={14}
-                  tone={workspacePanelOpen() ? "primary-foreground" : "muted"}
-                />
-              </View>
-            </If>
-
-            <View
-              role="button"
-              accessibilityLabel="Settings"
-              class={`w-7 h-7 rounded-[8px] border items-center justify-center transition-colors ${
-                drawerOpen() && drawerTab() !== "models"
-                  ? "bg-primary border-primary"
-                  : "bg-secondary border-border hover:bg-muted/70"
-              }`}
-              onPress={() => openDrawer("general")}
-            >
-              <Icon
-                name="settings"
-                size={14}
-                tone={drawerOpen() && drawerTab() !== "models" ? "primary-foreground" : "muted"}
-              />
-            </View>
-          </View>
-        </View>
+        <TopBar
+          t={t}
+          desktop={desktop}
+          isEmptyThread={isEmptyThread}
+          sessionTitle={() => activeSession().title}
+          isGenerating={isGenerating}
+          progressDots={progressDots}
+          engineRssMb={engineRssMb}
+          contextOccupancyLabel={contextOccupancyLabel}
+          workspaceDir={workspaceDir}
+          workspacePanelOpen={workspacePanelOpen}
+          settingsActive={() => drawerOpen() && drawerTab() !== "models"}
+          onToggleSidebar={() => sidebarOpen.update((v) => !v)}
+          onOpenModels={() => openDrawer("models")}
+          onOpenAdvanced={() => openDrawer("advanced")}
+          onToggleWorkspacePanel={() => workspacePanelOpen.update((v) => !v)}
+          onOpenSettings={() => openDrawer("general")}
+        />
 
         <If
           when={mainView() === "scheduled"}
@@ -1864,42 +1375,15 @@ function App() {
                 </View>
               }
             >
-              {/* Optically Centered Home Stage */}
-              <View class="flex-1 items-center justify-center px-6 pb-16">
-                <View class="w-full max-w-[680px] items-center">
-                  <Image src={appIcon} class="w-[46px] h-[46px] rounded-[12px] mb-4" />
-                  <Text class="text-[24px] font-medium text-foreground mb-1.5">
-                    {t().welcomeTitle}
-                  </Text>
-                  <Text class="text-[13px] text-muted-foreground mb-7">
-                    {t().welcomeSub}
-                  </Text>
-
-                  {renderComposer()}
-
-                  {/* Feather-light R8 Starter Controls with Lucide monochrome icons */}
-                  <View class="flex-row flex-wrap items-center justify-center gap-2 mt-4">
-                    <Each of={t().starterChips}>
-                      {(chip) => (
-                        <View
-                          role="button"
-                          class="px-3 py-1.5 rounded-[10px] bg-secondary border border-border hover:bg-muted/80 hover:border-foreground/20 active:scale-[0.97] flex-row items-center gap-1.5 transition-all duration-150"
-                          onPress={() => {
-                            if (chip().prompt.endsWith("\n\n")) {
-                              draft.set(chip().prompt);
-                            } else {
-                              void sendPrompt(chip().prompt);
-                            }
-                          }}
-                        >
-                          <Icon name={chip().icon} size={13} tone="muted" />
-                          <Text class="text-[12px] text-foreground">{chip().label}</Text>
-                        </View>
-                      )}
-                    </Each>
-                  </View>
-                </View>
-              </View>
+              <WelcomeStage
+                t={t}
+                onSelectStarter={(prompt) => {
+                  if (prompt.endsWith("\n\n")) draft.set(prompt);
+                  else void sendPrompt(prompt);
+                }}
+              >
+                {renderComposer()}
+              </WelcomeStage>
             </If>
           }
         >

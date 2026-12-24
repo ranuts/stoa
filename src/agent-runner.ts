@@ -1,0 +1,424 @@
+import { streamChat } from "./client";
+import { formatApprovalDetail } from "./components/ApprovalModal";
+import type { StreamingOverlay } from "./components/MessageList";
+import {
+  CURATED_TOOLS,
+  executeLocalTool,
+  isMutatingTool,
+  MAX_AGENT_STEPS,
+  RepeatCallGuard,
+  spillAndCompactToolOutput,
+  WEB_TOOLS,
+  type ApprovalDecision,
+  type ApprovalRequest,
+} from "./harness";
+import type { Locale } from "./i18n";
+import { callMcpTool, mcpToolsToOpenAI, type McpServerConnection } from "./mcp";
+import {
+  callChromeMcpTool,
+  chromeMcpToolsToOpenAI,
+  isChromeMcpConnected,
+  searchInConnectedChrome,
+  type StdioMcpConnection,
+} from "./mcp-stdio";
+import {
+  applyLocalRagIfLong,
+  compactConversationHistory,
+  retrieveFromDocuments,
+  type AttachedDocument,
+} from "./rag";
+import { recommendRoute } from "./router";
+import { isContextOverflowError, maskSecretsForCloud } from "./secret-mask";
+import { createStreamPacer } from "./stream-smooth";
+import type {
+  ChatMessage,
+  CloudConfig,
+  ImageAttachment,
+  MemoryItem,
+  RouteTarget,
+  Session,
+  ToolCallRecord,
+  WebSource,
+} from "./types";
+import { buildWebGroundingContext, rewriteSearchQuery } from "./web";
+
+export interface AgentTurnContext {
+  sessionId: string;
+  session: Session;
+  userText: string;
+  images: ImageAttachment[];
+  abortSignal: AbortSignal;
+  nextId: (prefix: string) => string;
+
+  // Read current reactive state
+  locale: Locale;
+  routeTarget: RouteTarget;
+  baseUrl: string;
+  cloudConfig: CloudConfig;
+  localRag: boolean;
+  attachedDocs: AttachedDocument[];
+  webSearchEnabled: boolean;
+  autoRoute: boolean;
+  enableThinking: boolean;
+  maxTokens: number;
+  temperature: number;
+  cachePrompt: boolean;
+  strictJson: boolean;
+  toolsEnabled: boolean;
+  permissionMode: "ask" | "readonly" | "auto";
+  workspaceDir: string;
+  workspaceFiles: string[];
+  memories: MemoryItem[];
+  systemPrompt: string;
+  customSystemPrompt: string;
+  mcpConn: McpServerConnection | null;
+  chromeMcpConn: StdioMcpConnection | null;
+
+  // Side-effect callbacks into App state
+  setEnableThinking: (v: boolean) => void;
+  setMaxTokens: (v: number) => void;
+  setStreamingOverlay: (v: StreamingOverlay | null) => void;
+  updateSession: (id: string, fn: (s: Session) => Session) => void;
+  requestToolApproval: (req: ApprovalRequest) => Promise<ApprovalDecision>;
+  showNotice: (msg: string) => void;
+}
+
+/**
+ * Runs one complete assistant turn:
+ * Local RAG → Proactive Web Grounding → Auto-Route → Secret Masking →
+ * EMA-paced streaming → Context-Overflow auto-compaction → 8-step Agent Tool Loop.
+ */
+export async function executeAssistantTurn(ctx: AgentTurnContext): Promise<string> {
+  const { sessionId, session, userText, images, nextId } = ctx;
+  const assistantMsg: ChatMessage = { id: nextId("msg"), role: "assistant", content: "" };
+  ctx.updateSession(sessionId, (s) => ({ ...s, messages: [...s.messages, assistantMsg] }));
+
+  let promptToSend = userText;
+  if (ctx.localRag && ctx.attachedDocs.length > 0) {
+    const rag = retrieveFromDocuments(ctx.attachedDocs, userText, 5);
+    if (rag.contextBlock) {
+      promptToSend = `${rag.contextBlock}\n\nUser request:\n${userText}`;
+      ctx.showNotice(`Local RAG: ${rag.keptChunks}/${rag.totalChunks} file chunks`);
+    }
+  } else if (ctx.localRag) {
+    const rag = applyLocalRagIfLong(userText);
+    if (rag.compacted) {
+      promptToSend = rag.prompt;
+      ctx.showNotice(`Local RAG: ${rag.keptChunks}/${rag.totalChunks} chunks`);
+    }
+  }
+
+  let groundedSources: WebSource[] = [];
+  if (ctx.webSearchEnabled) {
+    try {
+      const queryBaseUrl = ctx.routeTarget === "cloud" ? ctx.cloudConfig.baseUrl : ctx.baseUrl;
+      const queryApiKey = ctx.routeTarget === "cloud" ? ctx.cloudConfig.apiKey : undefined;
+      const queryModelId = ctx.routeTarget === "cloud" ? ctx.cloudConfig.model : undefined;
+      const rewritten = await rewriteSearchQuery({
+        baseUrl: queryBaseUrl,
+        apiKey: queryApiKey,
+        modelId: queryModelId,
+        recentTurns: session.messages.slice(-5, -1).filter((m) => m.content.trim().length > 0),
+        userText,
+        hasWorkspace: Boolean(ctx.workspaceDir),
+      });
+      if (rewritten) {
+        ctx.showNotice(
+          ctx.locale === "zh" ? `正在联网检索：${rewritten}` : `Searching: ${rewritten}`,
+        );
+        const grounded = await buildWebGroundingContext(
+          rewritten,
+          isChromeMcpConnected() ? searchInConnectedChrome : undefined,
+        );
+        if (grounded.contextBlock) {
+          groundedSources = grounded.sources;
+          promptToSend = `${grounded.contextBlock}\n\nUser request:\n${promptToSend}`;
+          ctx.updateSession(sessionId, (s) => ({
+            ...s,
+            messages: s.messages.map((m) =>
+              m.id === assistantMsg.id ? { ...m, sources: groundedSources } : m,
+            ),
+          }));
+          ctx.showNotice(
+            ctx.locale === "zh"
+              ? grounded.provider === "weather"
+                ? "已获取实时气象数据"
+                : grounded.provider === "market"
+                  ? "已获取实时股市行情"
+                  : grounded.provider === "chrome"
+                    ? `已通过本地 Chrome 检索 ${grounded.sources.length} 条结果`
+                    : `已联网检索 ${grounded.sources.length} 条结果`
+              : grounded.provider === "weather"
+                ? "Live weather grounded"
+                : grounded.provider === "market"
+                  ? "Live market quotes grounded"
+                  : grounded.provider === "chrome"
+                    ? `Searched via Local Chrome (${grounded.sources.length} results)`
+                    : `Grounded with ${grounded.sources.length} web results`,
+          );
+        }
+      }
+    } catch {
+      // Offline or network timeout — proceed seamlessly with local inference.
+    }
+  }
+
+  let effectiveRoute: RouteTarget = ctx.routeTarget;
+  let effectiveThinking = ctx.enableThinking;
+  let effectiveMaxTokens = ctx.maxTokens;
+  if (ctx.autoRoute) {
+    const rec = recommendRoute(userText, images.length > 0);
+    effectiveThinking = rec.enableThinking;
+    effectiveMaxTokens = rec.maxTokens;
+    ctx.setEnableThinking(rec.enableThinking);
+    ctx.setMaxTokens(rec.maxTokens);
+    if (rec.suggestedRoute === "cloud" && ctx.cloudConfig.apiKey) {
+      effectiveRoute = "cloud";
+    }
+  }
+
+  if (effectiveRoute === "cloud") {
+    const masked = maskSecretsForCloud(promptToSend);
+    if (masked.maskedCount > 0) {
+      promptToSend = masked.text;
+      ctx.showNotice(
+        ctx.locale === "zh"
+          ? `已自动脱敏 ${masked.maskedCount} 处敏感密钥后再发送至云端`
+          : `Masked ${masked.maskedCount} secret(s) before Cloud send`,
+      );
+    }
+  }
+
+  const history = compactConversationHistory(session.messages);
+  const messagesForApi: ChatMessage[] = [
+    ...history.slice(0, -1),
+    { ...history[history.length - 1], content: promptToSend, images },
+  ];
+
+  const openAiTools = [
+    ...(ctx.webSearchEnabled ? WEB_TOOLS : []),
+    ...(ctx.toolsEnabled ? CURATED_TOOLS : []),
+    ...(ctx.mcpConn ? mcpToolsToOpenAI(ctx.mcpConn.tools) : []),
+    ...(ctx.chromeMcpConn ? chromeMcpToolsToOpenAI(ctx.chromeMcpConn.tools) : []),
+  ];
+
+  const targetBaseUrl = effectiveRoute === "cloud" ? ctx.cloudConfig.baseUrl : ctx.baseUrl;
+  const apiKey = effectiveRoute === "cloud" ? ctx.cloudConfig.apiKey : undefined;
+  const modelId = effectiveRoute === "cloud" ? ctx.cloudConfig.model : undefined;
+
+  const wsContext = ctx.workspaceDir
+    ? `\n\n[Bound Local Workspace]\nDirectory: ${ctx.workspaceDir}\nTop-level entries (${ctx.workspaceFiles.length}): ${ctx.workspaceFiles.join(", ")}\nYou can inspect files in this workspace using list_directory and read_text_file.`
+    : "";
+  const activeMemories = ctx.memories.filter((m) => m.enabled);
+  const memoryContext =
+    activeMemories.length > 0
+      ? `\n\n[User Long-Term Memory]\n${activeMemories.map((m) => `- ${m.content}`).join("\n")}`
+      : "";
+  const effectiveSystem = `${ctx.customSystemPrompt.trim() || ctx.systemPrompt}${memoryContext}${wsContext}`;
+
+  let streamedContent = "";
+  let streamedReasoning = "";
+  ctx.setStreamingOverlay({ msgId: assistantMsg.id, content: "", reasoning: "" });
+
+  const pacer = createStreamPacer((contentDelta, reasoningDelta) => {
+    streamedContent += contentDelta;
+    streamedReasoning += reasoningDelta;
+    ctx.setStreamingOverlay({
+      msgId: assistantMsg.id,
+      content: streamedContent,
+      reasoning: streamedReasoning,
+    });
+  }, 40);
+
+  const invokeStream = async (
+    hist: ChatMessage[],
+    extra?: Array<Record<string, unknown>>,
+    allowTools = true,
+  ) => {
+    try {
+      const result = await streamChat({
+        route: effectiveRoute,
+        baseUrl: targetBaseUrl,
+        apiKey,
+        modelId,
+        history: hist,
+        extraMessages: extra,
+        systemPrompt: effectiveSystem,
+        enableThinking: effectiveThinking,
+        cachePrompt: ctx.cachePrompt,
+        strictJson: ctx.strictJson,
+        maxTokens: effectiveMaxTokens,
+        temperature: ctx.temperature,
+        tools: allowTools && openAiTools.length > 0 ? openAiTools : undefined,
+        signal: ctx.abortSignal,
+        onDelta: (delta) => {
+          pacer.push(delta.content ?? "", delta.reasoning ?? "");
+        },
+      });
+      pacer.flushAll();
+      return result;
+    } catch (err) {
+      pacer.flushAll();
+      throw err;
+    }
+  };
+
+  try {
+    let res;
+    try {
+      res = await invokeStream(messagesForApi);
+    } catch (firstErr) {
+      const firstMsg = firstErr instanceof Error ? firstErr.message : String(firstErr);
+      if (isContextOverflowError(firstMsg) && messagesForApi.length > 2) {
+        ctx.showNotice(
+          ctx.locale === "zh"
+            ? "上下文超限，已自动压缩历史并重试…"
+            : "Context overflow — auto-compacting history and retrying…",
+        );
+        const compacted = compactConversationHistory(messagesForApi, 2000, 2);
+        ctx.updateSession(sessionId, (s) => ({
+          ...s,
+          messages: s.messages.map((m) =>
+            m.id === assistantMsg.id ? { ...m, content: "", reasoning: "" } : m,
+          ),
+        }));
+        res = await invokeStream(compacted);
+      } else {
+        throw firstErr;
+      }
+    }
+
+    const guard = new RepeatCallGuard();
+    const extraMessages: Array<Record<string, unknown>> = [];
+    const executedTools: ToolCallRecord[] = [];
+    let currentRes = res;
+    let step = 0;
+
+    while (currentRes.toolCalls && currentRes.toolCalls.length > 0 && step < MAX_AGENT_STEPS) {
+      step++;
+      extraMessages.push({
+        role: "assistant",
+        content: null,
+        tool_calls: currentRes.toolCalls.map((tc) => ({
+          id: tc.id,
+          type: "function",
+          function: { name: tc.name, arguments: tc.args },
+        })),
+      });
+
+      for (const tc of currentRes.toolCalls) {
+        const check = guard.check(tc.name, tc.args);
+        let output: string;
+        if (check.repeated && check.advisory) {
+          output = check.advisory;
+        } else {
+          let approved = true;
+          if (isMutatingTool(tc.name)) {
+            if (ctx.permissionMode === "readonly") {
+              approved = false;
+            } else if (ctx.permissionMode === "ask") {
+              const decision = await ctx.requestToolApproval({
+                toolName: tc.name,
+                summary:
+                  tc.name === "run_shell"
+                    ? "Run shell command"
+                    : tc.name === "run_applescript"
+                      ? "Run AppleScript"
+                      : tc.name === "open_app_or_url"
+                        ? "Open app or URL"
+                        : "Write local file",
+                detail: formatApprovalDetail(tc.name, tc.args),
+              });
+              approved = decision !== "deny";
+            }
+          }
+          if (!approved) {
+            output =
+              ctx.permissionMode === "readonly"
+                ? `Blocked: Stoa is in Read-Only permission mode ("${tc.name}" denied).`
+                : `User denied execution of "${tc.name}". Continue without running this tool.`;
+          } else {
+            const isMcp = tc.name.startsWith("mcp__") && ctx.mcpConn !== null;
+            const isChrome = tc.name.startsWith("chrome__") && ctx.chromeMcpConn !== null;
+            const rawOut = isMcp
+              ? await callMcpTool(ctx.mcpConn!.url, tc.name, tc.args)
+              : isChrome
+                ? await callChromeMcpTool(tc.name, tc.args)
+                : await executeLocalTool(tc.name, tc.args, ctx.workspaceDir || undefined);
+            output = await spillAndCompactToolOutput(tc.name, rawOut);
+          }
+        }
+        executedTools.push({
+          id: tc.id || nextId("tc"),
+          name: tc.name,
+          args: tc.args,
+          result: output,
+        });
+        ctx.updateSession(sessionId, (s) => ({
+          ...s,
+          messages: s.messages.map((m) =>
+            m.id === assistantMsg.id ? { ...m, toolCalls: [...executedTools] } : m,
+          ),
+        }));
+        extraMessages.push({
+          role: "tool",
+          tool_call_id: tc.id,
+          name: tc.name,
+          content: output,
+        });
+      }
+
+      const allowMoreTools = step < MAX_AGENT_STEPS - 1;
+      currentRes = await invokeStream(messagesForApi, extraMessages, allowMoreTools);
+    }
+
+    ctx.updateSession(sessionId, (s) => ({
+      ...s,
+      updatedAt: Date.now(),
+      messages: s.messages.map((m) =>
+        m.id === assistantMsg.id
+          ? {
+              ...m,
+              content: streamedContent,
+              reasoning: streamedReasoning || undefined,
+              toolCalls: executedTools.length > 0 ? executedTools : m.toolCalls,
+              metrics: currentRes.metrics,
+            }
+          : m,
+      ),
+    }));
+  } catch (err) {
+    const msg = err instanceof Error ? err.message : String(err);
+    ctx.updateSession(sessionId, (s) => ({
+      ...s,
+      messages: s.messages.map((m) =>
+        m.id === assistantMsg.id
+          ? {
+              ...m,
+              content: streamedContent || `Error: ${msg}`,
+              reasoning: streamedReasoning || undefined,
+            }
+          : m,
+      ),
+    }));
+  } finally {
+    pacer.flushAll();
+    if (streamedContent || streamedReasoning) {
+      ctx.updateSession(sessionId, (s) => ({
+        ...s,
+        messages: s.messages.map((m) =>
+          m.id === assistantMsg.id
+            ? {
+                ...m,
+                content: m.content || streamedContent,
+                reasoning: m.reasoning || streamedReasoning || undefined,
+              }
+            : m,
+        ),
+      }));
+    }
+    ctx.setStreamingOverlay(null);
+  }
+
+  return streamedContent;
+}

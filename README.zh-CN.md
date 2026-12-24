@@ -10,6 +10,39 @@
 
 Stoa 围绕两个核心原则设计：**极致轻量的原生壳**（AppKit / Win32 / GTK4 / UIKit / Android + Rust 运行时，约 15 MB 安装包，零 Electron 内存税），以及**开箱拉满的本地极限性能**（默认 `32K Q8` KV 量化、零显存 `N-gram` 投机解码、`cache_prompt` + SSD KV 持久化、无感自动启停与完整的本地 Agent 工作台）。
 
+## 快速开始（一键安装与使用）
+
+### macOS（Apple Silicon）
+
+**方式一：终端一行命令一键安装（推荐）**
+
+```bash
+curl -fsSL https://raw.githubusercontent.com/chaxus/stoa/main/scripts/install.sh | bash
+```
+
+自动下载最新 `Stoa-macos.dmg`（若尚未发布 Release 则自动通过 Homebrew 本地构建）、安装到 `/Applications/Stoa.app`、解除免签名隔离标记并直接启动。
+
+**方式二：直接下载 DMG 安装包**
+
+1. 前往 [GitHub Releases](https://github.com/chaxus/stoa/releases/latest) 下载 **`Stoa-macos.dmg`**；
+2. 双击挂载并将 **`Stoa.app`** 拖入 **`Applications（应用程序）`**；
+3. 由于采用开源免签名分发，首次打开若系统提示“已损坏”或“无法验证开发者”，在终端执行一次即可正常打开：
+   ```bash
+   xattr -cr /Applications/Stoa.app
+   ```
+
+**方式三：Homebrew Cask 安装**
+
+```bash
+brew install --cask --no-quarantine https://raw.githubusercontent.com/chaxus/stoa/main/packaging/homebrew/stoa.rb
+```
+
+### 首次启动（30 秒开聊）
+
+1. **打开 Stoa**：自动检测本机统一内存并推荐最合适的本地模型（16 GB 推荐 `Qwen3.5-9B`，32 GB+ 推荐 `Qwen3.5-35B-A3B`）。
+2. **加载模型（`⌘M`）**：点击任意模型的 **下载并启动**，或直接把本地已有 `.gguf` 文件拖进窗口；Stoa 也会自动扫描复用本机 **Ollama / LM Studio / HuggingFace** 缓存中的模型，无需重复下载。
+3. **开始对话**：直接提问即可；按 `⌘O` 绑定本地代码/文档目录即可分析项目文件，打开 **设置（`⌘,`）→ 连接与扩展** 可一键开启本地 Chrome 实时搜索、Context7 官方文档 MCP 或云端 API 兜底。
+
 ## 核心能力
 
 - **无感自动启停 + 后台菜单栏常驻**

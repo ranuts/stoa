@@ -10,6 +10,39 @@ Native cross-platform local LLM workbench built with [Longbridge NSH (Native She
 
 Stoa is built around two principles: **native lightweight footprint** (AppKit / Win32 / GTK4 / UIKit / Android + Rust runtime, ~15 MB DMG, zero Electron RAM tax) and **maximum out-of-the-box local performance** (`32K Q8` KV cache, zero-VRAM `N-gram` speculative decoding, `cache_prompt` + SSD KV slot persistence, seamless auto-start/auto-unload lifecycle, and an autonomous local Agent harness).
 
+## Quick Start (One-Click Install)
+
+### macOS (Apple Silicon)
+
+**Option 1 — One-line install (recommended)**
+
+```bash
+curl -fsSL https://raw.githubusercontent.com/chaxus/stoa/main/scripts/install.sh | bash
+```
+
+Downloads the latest `Stoa-macos.dmg` (or builds from source if no release is published yet), installs `/Applications/Stoa.app`, clears the unsigned quarantine flag, and launches Stoa automatically.
+
+**Option 2 — Direct DMG Download**
+
+1. Download **`Stoa-macos.dmg`** from [GitHub Releases](https://github.com/chaxus/stoa/releases/latest).
+2. Drag **`Stoa.app`** into **`Applications`**.
+3. Since Stoa is ad-hoc signed, if macOS says *"Stoa is damaged"* or *"unidentified developer"*, run once in Terminal:
+   ```bash
+   xattr -cr /Applications/Stoa.app
+   ```
+
+**Option 3 — Homebrew Cask**
+
+```bash
+brew install --cask --no-quarantine https://raw.githubusercontent.com/chaxus/stoa/main/packaging/homebrew/stoa.rb
+```
+
+### First Launch (30 seconds to chat)
+
+1. **Launch Stoa** — Hardware Fit Guard automatically detects your RAM and recommends the best local model (`Qwen3.5-9B` for 16 GB, `Qwen3.5-35B-A3B` for 32 GB+).
+2. **Pick or import a model (`⌘M`)** — Click **Download & Start** for a one-click download, drag-and-drop any local `.gguf` file into the window, or let Stoa auto-reuse your existing **Ollama / LM Studio / HuggingFace** GGUF caches.
+3. **Start chatting** — Type a question directly, press `⌘O` to bind a local project folder for code inspection & tools, or open **Settings (`⌘,`) → Integrations** to enable live Chrome search, Context7 docs MCP, or a Cloud API fallback.
+
 ## Highlights
 
 - **Seamless Auto-Lifecycle & Background Menu Bar Mode**
