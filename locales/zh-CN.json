@@ -79,8 +79,8 @@
     "deleteSelected": "删除 ({{count}})"
   },
   "composer": {
-    "placeholderLocal": "输入问题，完全本地运行…",
-    "placeholderCloud": "向 {{model}} 提问…",
+    "placeholderLocal": "输入问题，或键入 / 命令、@ 引用文件…",
+    "placeholderCloud": "向 {{model}} 提问，或键入 / 命令…",
     "aiDisclaimer": "AI 生成内容可能存在错误，请核实重要信息。",
     "queuedLabel": "已排队",
     "steerNow": "立即插队",

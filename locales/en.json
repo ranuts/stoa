@@ -79,8 +79,8 @@
     "deleteSelected": "Delete ({{count}})"
   },
   "composer": {
-    "placeholderLocal": "Ask anything locally…",
-    "placeholderCloud": "Ask {{model}}…",
+    "placeholderLocal": "Ask anything, or type / for commands, @ for files…",
+    "placeholderCloud": "Ask {{model}}, or type / for commands…",
     "aiDisclaimer": "AI-generated content may contain mistakes. Please verify important information.",
     "queuedLabel": "Queued",
     "steerNow": "Steer now",

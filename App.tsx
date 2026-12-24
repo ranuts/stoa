@@ -1337,7 +1337,7 @@ mount(() =>
       onClosePress={() => {
         mainWindowOpen.set(false);
       }}
-      title="Stoa — Local LLM Workbench"
+      title="Stoa — AI Workbench"
       titleBar={{ style: "hidden", height: 40 }}
       backdrop="sidebar"
       restoreBounds={true}
