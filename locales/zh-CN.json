@@ -365,6 +365,8 @@
     "readChromeTab": "读取当前标签页",
     "openTarget": "打开应用或链接",
     "updatePlan": "更新执行计划",
+    "localRag": "检索本地文档",
+    "maskSecrets": "敏感密钥脱敏",
     "searchingWeb": "正在联网检索（{{count}} 步）…",
     "runningTools": "正在执行操作（{{count}} 步）…",
     "searchedWeb": "已搜索网页 · {{count}} 次检索",

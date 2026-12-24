@@ -54,6 +54,10 @@ function describeToolCall(
       return { icon: "plug", verb: L("tools.openTarget"), summary: str("target") };
     case "update_plan":
       return { icon: "sliders", verb: L("tools.updatePlan"), summary: "" };
+    case "local_rag":
+      return { icon: "book-open", verb: L("tools.localRag"), summary: str("summary") };
+    case "mask_secrets":
+      return { icon: "sliders", verb: L("tools.maskSecrets"), summary: str("count") };
     default: {
       const cleanName = tc.name.replace(/^(?:chrome|mcp)__/, "").replace(/_/g, " ");
       const firstVal = Object.values(parsed).find((v) => typeof v === "string" && v.trim());

@@ -24,6 +24,7 @@ import { callMcpTool, mcpToolsToOpenAI, type McpServerConnection } from "./mcp";
 import {
   callChromeMcpTool,
   chromeMcpToolsToOpenAI,
+  getLastChromeSearchDiagnostic,
   isChromeMcpConnected,
   searchInConnectedChrome,
   type StdioMcpConnection,
@@ -122,18 +123,39 @@ export async function executeAssistantTurn(ctx: AgentTurnContext): Promise<strin
   const assistantMsg: ChatMessage = { id: nextId("msg"), role: "assistant", content: "" };
   ctx.updateSession(sessionId, (s) => ({ ...s, messages: [...s.messages, assistantMsg] }));
 
+  const executedTools: ToolCallRecord[] = [];
+  const syncTools = () => {
+    const snap = [...executedTools];
+    ctx.updateSession(sessionId, (s) => ({
+      ...s,
+      messages: s.messages.map((m) => (m.id === assistantMsg.id ? { ...m, toolCalls: snap } : m)),
+    }));
+  };
+
   let promptToSend = userText;
   if (ctx.localRag && ctx.attachedDocs.length > 0) {
     const rag = retrieveFromDocuments(ctx.attachedDocs, userText, 5);
     if (rag.contextBlock) {
       promptToSend = `${rag.contextBlock}\n\nUser request:\n${userText}`;
-      ctx.showNotice(`Local RAG: ${rag.keptChunks}/${rag.totalChunks} file chunks`);
+      executedTools.push({
+        id: nextId("tc"),
+        name: "local_rag",
+        args: JSON.stringify({ summary: `${rag.keptChunks}/${rag.totalChunks}` }),
+        result: rag.contextBlock.slice(0, 1200),
+      });
+      syncTools();
     }
   } else if (ctx.localRag) {
     const rag = applyLocalRagIfLong(userText);
     if (rag.compacted) {
       promptToSend = rag.prompt;
-      ctx.showNotice(`Local RAG: ${rag.keptChunks}/${rag.totalChunks} chunks`);
+      executedTools.push({
+        id: nextId("tc"),
+        name: "local_rag",
+        args: JSON.stringify({ summary: `${rag.keptChunks}/${rag.totalChunks}` }),
+        result: rag.prompt.slice(0, 1200),
+      });
+      syncTools();
     }
   }
 
@@ -171,7 +193,16 @@ export async function executeAssistantTurn(ctx: AgentTurnContext): Promise<strin
           }
         }
         if (shouldSearch) {
-          ctx.showNotice(tr(ctx.locale, "notices.searchingChrome", { query: rewritten }));
+          const searchStepId = nextId("tc");
+          const stepIdx = executedTools.length;
+          executedTools.push({
+            id: searchStepId,
+            name: "web_search",
+            args: JSON.stringify({ query: rewritten }),
+            result: tr(ctx.locale, "tools.searchingWeb", { count: 1 }),
+          });
+          syncTools();
+
           const grounded = await buildWebGroundingContext(
             rewritten,
             isChromeMcpConnected() ? searchInConnectedChrome : undefined,
@@ -179,15 +210,31 @@ export async function executeAssistantTurn(ctx: AgentTurnContext): Promise<strin
           if (grounded.contextBlock) {
             groundedSources = grounded.sources;
             promptToSend = `${grounded.contextBlock}\n\nUser request:\n${promptToSend}`;
+            executedTools[stepIdx] = {
+              id: searchStepId,
+              name: "web_search",
+              args: JSON.stringify({ query: rewritten }),
+              result: grounded.sources
+                .map((s, idx) => `${idx + 1}. ${s.title}\n   ${s.url}\n   ${s.snippet}`)
+                .join("\n\n"),
+            };
             ctx.updateSession(sessionId, (s) => ({
               ...s,
               messages: s.messages.map((m) =>
-                m.id === assistantMsg.id ? { ...m, sources: groundedSources } : m,
+                m.id === assistantMsg.id
+                  ? { ...m, sources: groundedSources, toolCalls: [...executedTools] }
+                  : m,
               ),
             }));
-            ctx.showNotice(
-              tr(ctx.locale, "notices.searchedChrome", { count: grounded.sources.length }),
-            );
+          } else {
+            const diag = getLastChromeSearchDiagnostic();
+            executedTools[stepIdx] = {
+              id: searchStepId,
+              name: "web_search",
+              args: JSON.stringify({ query: rewritten }),
+              result: diag ? `No results (${diag})` : `No results for "${rewritten}"`,
+            };
+            syncTools();
           }
         }
       }
@@ -214,7 +261,13 @@ export async function executeAssistantTurn(ctx: AgentTurnContext): Promise<strin
     const masked = maskSecretsForCloud(promptToSend);
     if (masked.maskedCount > 0) {
       promptToSend = masked.text;
-      ctx.showNotice(tr(ctx.locale, "notices.maskedSecrets", { count: masked.maskedCount }));
+      executedTools.push({
+        id: nextId("tc"),
+        name: "mask_secrets",
+        args: JSON.stringify({ count: masked.maskedCount }),
+        result: tr(ctx.locale, "notices.maskedSecrets", { count: masked.maskedCount }),
+      });
+      syncTools();
     }
   }
 
@@ -319,7 +372,6 @@ export async function executeAssistantTurn(ctx: AgentTurnContext): Promise<strin
 
     const guard = new RepeatCallGuard();
     const extraMessages: Array<Record<string, unknown>> = [];
-    const executedTools: ToolCallRecord[] = [];
     let latestPlan: PlanStep[] | undefined;
     let currentRes = res;
     let step = 0;

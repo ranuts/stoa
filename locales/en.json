@@ -365,6 +365,8 @@
     "readChromeTab": "Read Chrome tab",
     "openTarget": "Open target",
     "updatePlan": "Update plan",
+    "localRag": "Retrieve local docs",
+    "maskSecrets": "Mask sensitive keys",
     "searchingWeb": "Searching the web ({{count}})…",
     "runningTools": "Running tools ({{count}})…",
     "searchedWeb": "Searched the web · {{count}} queries",
