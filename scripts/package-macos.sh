@@ -27,9 +27,17 @@ echo "==> Checking and testing Stoa"
 nsh check
 nsh test
 
-echo "==> Packaging Stoa.app with nsh package --target macos"
+# Auto-select a stable signing identity if available (preserves macOS TCC permissions across rebuilds)
+if [[ -z "${STOA_SIGN_ID:-}" ]]; then
+  AUTO_ID="$(security find-identity -v -p codesigning 2>/dev/null | awk -F'"' '/Developer ID Application:|Stoa Local Dev|Apple Development:/ {print $2; exit}')"
+  SIGN_ID="${AUTO_ID:--}"
+else
+  SIGN_ID="$STOA_SIGN_ID"
+fi
+
+echo "==> Packaging Stoa.app with nsh package --target macos (sign: $SIGN_ID)"
 rm -rf assets/bin
-nsh package --target macos --sign "${STOA_SIGN_ID:--}"
+nsh package --target macos --sign "$SIGN_ID"
 
 APP_BUNDLE=".nsh/out/Stoa.app"
 BIN_DIR="$APP_BUNDLE/Contents/Resources/bin"
@@ -113,8 +121,7 @@ for target in "$BIN_DIR"/*.dylib "$BIN_DIR"/*.so; do
 done
 install_name_tool -add_rpath "@loader_path" "$BIN_DIR/llama-server" 2>/dev/null || true
 
-# Re-sign embedded binaries and outer app bundle (ad-hoc by default)
-SIGN_ID="${STOA_SIGN_ID:--}"
+# Re-sign embedded binaries and outer app bundle with the resolved identity
 echo "==> Signing embedded binaries and $APP_BUNDLE ($SIGN_ID)"
 for target in "$BIN_DIR"/*.dylib "$BIN_DIR"/*.so "$BIN_DIR/llama-server"; do
   [[ -f "$target" ]] || continue
