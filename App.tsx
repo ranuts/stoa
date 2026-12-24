@@ -24,7 +24,7 @@ import {
   deleteSessionById,
   handleDroppedFileUris,
 } from "./src/controllers/session-actions";
-import { handleGlobalKeyDown, registerGlobalKeymap } from "./src/controllers/shortcuts";
+import { registerGlobalKeymap } from "./src/controllers/shortcuts";
 import { dispatchSlashCommand } from "./src/controllers/slash-actions";
 import { registerDesktopBridge } from "./src/desktop-bridge";
 import { cancelActiveDownload, getEngineRssMb, type SpecMode } from "./src/engine";
@@ -848,16 +848,6 @@ function App() {
   return (
     <View
       class="flex-1 flex-row bg-background pt-[env(safe-area-inset-top)] pb-[env(safe-area-inset-bottom)] relative"
-      onKeyDown={(e) =>
-        handleGlobalKeyDown(e, {
-          store,
-          openDrawer,
-          chooseWorkspaceDir: () => void actions.handleChooseWorkspaceDir(),
-          focusComposer,
-          showNotice,
-          abortGeneration: () => activeAbort?.abort(),
-        })
-      }
       onFileDragEnter={() => store.isFileDragOver.set(true)}
       onFileDragLeave={() => store.isFileDragOver.set(false)}
       onFileDrop={(e) => {

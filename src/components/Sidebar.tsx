@@ -1,4 +1,4 @@
-import { cleanup, effect, Image, Scroll, Text, View, signal } from "nsh";
+import { cleanup, effect, Image, keymap, Scroll, Text, View, signal } from "nsh";
 import { Input, Tooltip } from "nsh/base";
 import { Menu, isAvailable as isDesktop } from "nsh/desktop";
 import appIcon from "../../assets/icon.png";
@@ -67,47 +67,23 @@ export function Sidebar(props: SidebarProps) {
   const renamingId = signal<string | null>(null);
   const renameDraft = signal("");
   const hoveredId = signal<string | null>(null);
-  const marqueePx = signal<number>(0);
   const multiSelect = signal<boolean>(false);
   const selectedIds = signal<Record<string, boolean>>({});
   let lastClick = { id: "", ts: 0 };
   const L = (k: I18nKey, p?: Record<string, string | number>) =>
     tr(props.locale?.() ?? "en", k, p);
 
-  // Silky pixel-based translateX marquee on hover (zero layout reflow / zero jitter)
-  const visualLength = (s: string) =>
-    Array.from(s).reduce((sum, ch) => sum + (ch.charCodeAt(0) > 127 ? 2 : 1), 0);
-
+  // Cancel inline rename on first Escape press even while <Input> has focus
   effect(() => {
-    const hid = hoveredId();
-    marqueePx.set(0);
-    if (!hid) return;
-    const target = props.sessions().find((item) => item.id === hid);
-    if (!target) return;
-    const vLen = visualLength(target.title);
-    if (vLen <= 20) return;
-    // Approximate overflow width in px (~6.8px per half-width unit, visible ~146px)
-    const maxShift = Math.max(24, Math.round(vLen * 6.8 - 140));
-    let timer: ReturnType<typeof setInterval> | null = null;
-    let holdTicks = 0;
-    const startDelay = setTimeout(() => {
-      timer = setInterval(() => {
-        const cur = marqueePx();
-        if (cur >= maxShift) {
-          holdTicks++;
-          if (holdTicks >= 28) {
-            holdTicks = 0;
-            marqueePx.set(0);
-          }
-          return;
-        }
-        marqueePx.set(cur + 1);
-      }, 28);
-    }, 500);
-    cleanup(() => {
-      clearTimeout(startDelay);
-      if (timer) clearInterval(timer);
-    });
+    if (!renamingId()) return;
+    const offEsc = keymap.bind(
+      "escape",
+      () => {
+        renamingId.set(null);
+      },
+      { when: "always", overFocused: true },
+    );
+    cleanup(offEsc);
   });
 
   const selectedCount = () =>
@@ -293,24 +269,14 @@ export function Sidebar(props: SidebarProps) {
                               </If>
                             </View>
                           </If>
-                          <View class="flex-1 overflow-hidden">
-                            <View
-                              style={
-                                hoveredId() === s().id && marqueePx() > 0
-                                  ? { transform: [{ translateX: -marqueePx() }] }
-                                  : undefined
-                              }
-                            >
-                              <Text
-                                class={`text-[13px] ${
-                                  active() ? "font-medium text-foreground" : "text-muted-foreground"
-                                }`}
-                                style={{ numberOfLines: 1 }}
-                              >
-                                {s().title}
-                              </Text>
-                            </View>
-                          </View>
+                          <Text
+                            class={`flex-1 text-[13px] ${
+                              active() ? "font-medium text-foreground" : "text-muted-foreground"
+                            }`}
+                            style={{ numberOfLines: 1 }}
+                          >
+                            {s().title}
+                          </Text>
                           <If when={!multiSelect()}>
                             <View
                               role="button"

@@ -7,6 +7,8 @@ import { buildHardwareProfile, evaluateModelFit, wiredLimitCommand } from "./src
 import { compactToolOutput, CURATED_TOOLS, executeLocalTool, RepeatCallGuard, safeCalculate } from "./src/harness";
 import { approvalScopeKey, assessToolRisk, buildLineDiff } from "./src/hitl";
 import { bytesToBase64, makeDataUrl } from "./src/images";
+import { stripLeakedToolCalls } from "./src/agent-runner";
+import { parseChromeSearchEvalOutput } from "./src/mcp-stdio";
 import { beautifyLatex, parseContentBlocks } from "./src/markdown";
 import { mcpToolsToOpenAI } from "./src/mcp";
 import { createCustomModelSpec, MODELS } from "./src/models";
@@ -459,4 +461,20 @@ test("guards workspace queries from web search, caches streaming blocks, formats
   expect(beautifyLatex("\\frac{a}{b} + \\alpha^2 \\le \\infty")).toBe("(a)/(b) + α² ≤ ∞");
   const mathBlocks = parseContentBlocks("Inline $x^2 + \\pi$ and:\n\n$$\\sum_{i=1}^n x_i$$\n");
   expect(mathBlocks.some((b) => b.type === "math")).toBe(true);
+
+  // Leaked XML tool-call sanitizer & Chrome MCP eval output parser
+  expect(
+    stripLeakedToolCalls("Summary.\n<tool_call><function=web_search><parameter=query>x</parameter></function></tool_call>"),
+  ).toBe("Summary.");
+  expect(stripLeakedToolCalls("Partial\n<tool_call><function=web_search>")).toBe("Partial");
+  const directHits = parseChromeSearchEvalOutput(
+    '```json\n[{"title":"News","url":"https://example.com","snippet":"Hello"}]\n```',
+  );
+  expect(directHits.length).toBe(1);
+  expect(directHits[0].url).toBe("https://example.com");
+  const doubleEncoded = parseChromeSearchEvalOutput(
+    JSON.stringify(JSON.stringify([{ title: "Bing", url: "https://bing.example.com", snippet: "ok" }])),
+  );
+  expect(doubleEncoded.length).toBe(1);
+  expect(doubleEncoded[0].title).toBe("Bing");
 });

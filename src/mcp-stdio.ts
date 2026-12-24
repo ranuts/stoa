@@ -239,12 +239,17 @@ export async function callChromeMcpTool(prefixedName: string, rawArgs: string): 
     }
   }
   const res = (await sendJsonRpc("tools/call", { name: realName, arguments: parsedArgs }, 20_000)) as {
+    isError?: boolean;
     content?: Array<{ type?: string; text?: string }>;
   };
   const texts = (res?.content ?? [])
     .filter((c) => typeof c.text === "string")
     .map((c) => c.text!);
-  return texts.join("\n") || JSON.stringify(res);
+  const joined = texts.join("\n") || JSON.stringify(res);
+  if (res?.isError) {
+    throw new Error(`Chrome MCP ${realName}: ${joined}`);
+  }
+  return joined;
 }
 
 /**
@@ -297,14 +302,26 @@ export async function searchInConnectedChrome(query: string, limit = 5): Promise
   const extractScript = `() => {
     const items = [];
     const seen = new Set();
-    const pushItem = (title, url, snippet) => {
+    const decodeBingUrl = (raw) => {
+      try {
+        const u = new URL(raw).searchParams.get('u');
+        if (u && u.startsWith('a1')) {
+          const b64 = u.slice(2).replace(/-/g, '+').replace(/_/g, '/');
+          const decoded = atob(b64);
+          if (decoded.startsWith('http')) return decoded;
+        }
+      } catch {}
+      return raw;
+    };
+    const pushItem = (title, rawUrl, snippet) => {
+      const url = /bing\\.com\\/ck\\//i.test(rawUrl) ? decodeBingUrl(rawUrl) : rawUrl;
       if (!title || !url || !url.startsWith('http') || seen.has(url)) return;
-      if (/google\\.com\\/(search|preferences|policies)|bing\\.com\\/(ck|aclick)/i.test(url)) return;
+      if (/google\\.com\\/(search|preferences|policies)|bing\\.com\\/aclick/i.test(url)) return;
       seen.add(url);
       items.push({
         title: title.replace(/\\s+/g, ' ').trim(),
         url,
-        snippet: (snippet || '').replace(/\\s+/g, ' ').trim().slice(0, 240),
+        snippet: (snippet || '').replace(/\\s+/g, ' ').trim().slice(0, 260),
       });
     };
 
@@ -321,9 +338,9 @@ export async function searchInConnectedChrome(query: string, limit = 5): Promise
     // Bing organic results (li.b_algo h2 a)
     if (items.length === 0) {
       for (const li of document.querySelectorAll('li.b_algo')) {
-        const a = li.querySelector('h2 a');
+        const a = li.querySelector('h2 a, a');
         if (!a || !a.href) continue;
-        const p = li.querySelector('.b_caption p, p');
+        const p = li.querySelector('.b_caption p, .b_lineclamp2, .b_lineclamp3, p');
         pushItem(a.innerText, a.href, p?.innerText || li.innerText.replace(a.innerText, ''));
         if (items.length >= ${limit}) break;
       }

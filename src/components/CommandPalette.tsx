@@ -144,24 +144,7 @@ export function CommandPalette(props: CommandPaletteProps) {
   });
 
   return (
-    <View
-      class="absolute inset-0 items-center justify-center p-6"
-      onKeyDown={(e) => {
-        if (e.key === "Escape") {
-          props.onClose();
-          return;
-        }
-        const total = totalCount();
-        if (total === 0) return;
-        if (e.key === "ArrowDown") {
-          selectedIdx.set((selectedIdx() + 1) % total);
-        } else if (e.key === "ArrowUp") {
-          selectedIdx.set((selectedIdx() - 1 + total) % total);
-        } else if (e.key === "Enter") {
-          activateSelected();
-        }
-      }}
-    >
+    <View class="absolute inset-0 items-center justify-center p-6">
       <View
         role="button"
         focusable={false}

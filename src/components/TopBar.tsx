@@ -1,4 +1,4 @@
-import { signal, Text, View } from "nsh";
+import { cleanup, effect, keymap, signal, Text, View } from "nsh";
 import { Input } from "nsh/base";
 import type { UiStrings } from "../i18n";
 import { getMonoFontFamily } from "../theme";
@@ -39,6 +39,18 @@ export function TopBar(props: TopBarProps) {
       props.onRenameSession?.(next);
     }
   };
+
+  effect(() => {
+    if (!editingTitle()) return;
+    const offEsc = keymap.bind(
+      "escape",
+      () => {
+        editingTitle.set(false);
+      },
+      { when: "always", overFocused: true },
+    );
+    cleanup(offEsc);
+  });
   return (
     <View class="px-5 pt-10 pb-2 flex-row items-center justify-between gap-2">
       <View class="flex-1 min-w-0 flex-row items-center gap-2">
