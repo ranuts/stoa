@@ -325,8 +325,8 @@ export function MessageList(props: MessageListProps) {
                   </View>
                 </If>
 
-                {/* Quiet Footer Actions */}
-                <If when={!isEditing()}>
+                {/* Quiet Footer Actions (only after content exists) */}
+                <If when={!isEditing() && (isUser() || Boolean(msg().content))}>
                   <View
                     class={`flex-row items-center mt-2 gap-3 opacity-60 hover:opacity-100 transition-opacity duration-150 ${
                       isUser() ? "justify-end px-1" : "justify-between"
