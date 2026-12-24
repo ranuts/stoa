@@ -47,6 +47,23 @@ curl -fsSL https://raw.githubusercontent.com/chaxus/stoa/main/scripts/install.sh
 brew install --cask --no-quarantine https://raw.githubusercontent.com/chaxus/stoa/main/packaging/homebrew/stoa.rb
 ```
 
+### Windows（x64）— 解压即用
+
+1. 前往 [GitHub Releases](https://github.com/chaxus/stoa/releases/latest) 下载 **`Stoa-windows-x64.zip`**（已内置 `llama-server.exe` 与运行库 DLL，无需单独装 `llama.cpp`）。
+2. 解压后双击运行 **`Stoa.exe`** 即可。
+
+### Linux（x64）— 解压即用
+
+1. 前往 [GitHub Releases](https://github.com/chaxus/stoa/releases/latest) 下载 **`Stoa-linux-x64.tar.gz`**（已内置 `llama-server` 与 `libllama`/`libggml` 动态库）。
+2. 解压并启动：
+   ```bash
+   tar -xzf Stoa-linux-x64.tar.gz -C stoa && ./stoa/Stoa
+   ```
+
+### iOS / Android（移动端伴侣模式）
+
+受移动系统沙盒限制，移动端无法直接拉起桌面级 `llama-server` 二进制；可通过 `bash scripts/package.sh ios|android` 编译安装到手机，并在桌面端「设置 → 连接与扩展」开启 **Local AI Gateway (`:11435`)** 局域网共享电脑本地模型，或直连云端 API。
+
 ### 首次启动（30 秒开聊）
 
 1. **打开 Stoa**：自动检测本机统一内存并推荐最合适的本地模型（16 GB 推荐 `Qwen3.5-9B`，32 GB+ 推荐 `Qwen3.5-35B-A3B`）。

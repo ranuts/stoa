@@ -47,6 +47,23 @@ Downloads the latest `Stoa-macos.dmg` (or builds from source if no release is pu
 brew install --cask --no-quarantine https://raw.githubusercontent.com/chaxus/stoa/main/packaging/homebrew/stoa.rb
 ```
 
+### Windows (x64) — Zero Dependencies
+
+1. Download **`Stoa-windows-x64.zip`** from [GitHub Releases](https://github.com/chaxus/stoa/releases/latest) (bundles `llama-server.exe` + runtime DLLs).
+2. Unzip and run **`Stoa.exe`**.
+
+### Linux (x64) — Zero Dependencies
+
+1. Download **`Stoa-linux-x64.tar.gz`** from [GitHub Releases](https://github.com/chaxus/stoa/releases/latest) (bundles `llama-server` + `libllama`/`libggml` shared libraries).
+2. Extract and run:
+   ```bash
+   tar -xzf Stoa-linux-x64.tar.gz -C stoa && ./stoa/Stoa
+   ```
+
+### iOS & Android (Companion Mode)
+
+Because mobile OS sandboxes restrict spawning desktop `llama-server` binaries, build Stoa for iOS/Android with `bash scripts/package.sh ios|android` and point it to your Mac/PC's **Local AI Gateway (`:11435`)** over LAN (Settings → Integrations) or any OpenAI-compatible Cloud API.
+
 ### First Launch (30 seconds to chat)
 
 1. **Launch Stoa** — Hardware Fit Guard automatically detects your RAM and recommends the best local model (`Qwen3.5-9B` for 16 GB, `Qwen3.5-35B-A3B` for 32 GB+).
