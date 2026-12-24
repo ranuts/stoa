@@ -4,7 +4,8 @@ import { formatApprovalDetail } from "./src/components/ApprovalModal";
 import { CONNECTOR_CATALOG, filterConnectorCatalog } from "./src/connectors";
 import { buildEngineArgs, buildResumableDownloadArgs } from "./src/engine";
 import { buildHardwareProfile, evaluateModelFit, wiredLimitCommand } from "./src/fit";
-import { compactToolOutput, executeLocalTool, RepeatCallGuard, safeCalculate } from "./src/harness";
+import { compactToolOutput, CURATED_TOOLS, executeLocalTool, RepeatCallGuard, safeCalculate } from "./src/harness";
+import { approvalScopeKey, assessToolRisk, buildLineDiff } from "./src/hitl";
 import { bytesToBase64, makeDataUrl } from "./src/images";
 import { parseContentBlocks } from "./src/markdown";
 import { mcpToolsToOpenAI } from "./src/mcp";
@@ -414,4 +415,19 @@ test("guards workspace queries from web search, caches streaming blocks, formats
   ]);
   expect(filtered.length).toBe(1);
   expect(filtered[0].title).toContain("妇幼");
+
+  // HITL fine-grained approval scopes, high-risk detection, line diff, and ask_user tool
+  expect(approvalScopeKey("run_shell", JSON.stringify({ command: "git status" })).key).toBe("run_shell:git");
+  expect(approvalScopeKey("run_shell", JSON.stringify({ command: "rm -rf /tmp/foo" })).key).toBe(null);
+  expect(assessToolRisk("run_shell", JSON.stringify({ command: "sudo rm -rf /" })).level).toBe("high");
+  expect(
+    assessToolRisk("write_text_file", JSON.stringify({ path: "../outside.txt", content: "x" }), "/tmp/ws").level,
+  ).toBe("high");
+  expect(
+    assessToolRisk("write_text_file", JSON.stringify({ path: "src/a.ts", content: "x" }), "/tmp/ws").level,
+  ).toBe("normal");
+  const diff = buildLineDiff("a\nb\nc", "a\nB\nc");
+  expect(diff).toContain("- b");
+  expect(diff).toContain("+ B");
+  expect(CURATED_TOOLS.some((t) => t.function.name === "ask_user")).toBe(true);
 });

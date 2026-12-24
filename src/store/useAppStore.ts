@@ -1,6 +1,7 @@
 import { computed, signal } from "nsh";
 import { DEFAULT_CUSTOM_SKILLS, type CustomSkill } from "../commands";
 import type { PendingApprovalState } from "../components/ApprovalModal";
+import type { PendingAskUserState } from "../components/AskUserModal";
 import type { PendingWebSetupState } from "../components/WebSetupModal";
 import type { SettingsTab } from "../components/EngineDrawer";
 import type { StreamingOverlay } from "../components/MessageList";
@@ -130,6 +131,7 @@ export function createAppStore(mobile: boolean) {
   const isFileDragOver = signal<boolean>(false);
   const queuedPrompts = signal<string[]>([]);
   const pendingApproval = signal<PendingApprovalState | null>(null);
+  const pendingAskUser = signal<PendingAskUserState | null>(null);
   const pendingWebSetup = signal<PendingWebSetupState | null>(null);
 
   const activeSession = computed(
@@ -245,6 +247,7 @@ export function createAppStore(mobile: boolean) {
     isFileDragOver,
     queuedPrompts,
     pendingApproval,
+    pendingAskUser,
     pendingWebSetup,
     activeSession,
     isEmptyThread,

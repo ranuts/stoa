@@ -1,5 +1,6 @@
 import { Clipboard, Image, List, Text, View, openUrl, signal, type ListRef } from "nsh";
 import { Input } from "nsh/base";
+import { hasUndoableBackup, undoFileWrite } from "../hitl";
 import type { UiStrings } from "../i18n";
 import { parseContentBlocks, type ContentBlock } from "../markdown";
 import { parseStreamingBlocksCached } from "../stream-smooth";
@@ -65,6 +66,7 @@ export function MessageList(props: MessageListProps) {
   const editingMsgId = signal<string | null>(null);
   const editingDraft = signal("");
   const expandedTools = signal<Record<string, boolean>>({});
+  const undoneTools = signal<Record<string, boolean>>({});
 
   const monoFont = () => {
     const fam = getMonoFontFamily();
@@ -228,9 +230,39 @@ export function MessageList(props: MessageListProps) {
                                         {tc().args}
                                       </Text>
                                     </View>
-                                    <Text class="text-[11px] text-muted-foreground">
-                                      {open() ? props.t().hide : props.t().show}
-                                    </Text>
+                                    <View class="flex-row items-center gap-2">
+                                      <If
+                                        when={
+                                          tc().name === "write_text_file" &&
+                                          hasUndoableBackup(tc().id) &&
+                                          !undoneTools()[tc().id]
+                                        }
+                                      >
+                                        <View
+                                          role="button"
+                                          accessibilityLabel="Undo file write"
+                                          class="px-2 py-0.5 rounded-[6px] bg-card border border-border hover:bg-muted focus-visible:ring-2 focus-visible:ring-ring"
+                                          onPress={() => {
+                                            void undoFileWrite(tc().id).then((res) => {
+                                              if (res.ok) {
+                                                undoneTools.update((prev) => ({
+                                                  ...prev,
+                                                  [tc().id]: true,
+                                                }));
+                                              }
+                                              props.onCopied(res.message);
+                                            });
+                                          }}
+                                        >
+                                          <Text class="text-[10.5px] font-medium text-foreground">
+                                            Undo
+                                          </Text>
+                                        </View>
+                                      </If>
+                                      <Text class="text-[11px] text-muted-foreground">
+                                        {open() ? props.t().hide : props.t().show}
+                                      </Text>
+                                    </View>
                                   </View>
                                   <If when={open()}>
                                     <View class="px-3 pb-2.5 pt-2 border-t border-border bg-background/60">

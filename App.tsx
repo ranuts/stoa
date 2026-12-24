@@ -5,6 +5,7 @@ import { executeAssistantTurn } from "./src/agent-runner";
 import { checkServerHealth, restoreKvSlot, saveKvSlot } from "./src/client";
 import { matchSlashCommands, resolveExactSlashCommand, type SlashCommand } from "./src/commands";
 import { ApprovalModal } from "./src/components/ApprovalModal";
+import { AskUserModal } from "./src/components/AskUserModal";
 import { CommandPalette } from "./src/components/CommandPalette";
 import { Composer } from "./src/components/Composer";
 import { EngineDrawer, type SettingsTab } from "./src/components/EngineDrawer";
@@ -22,7 +23,7 @@ import { dispatchSlashCommand } from "./src/controllers/slash-actions";
 import { registerDesktopBridge } from "./src/desktop-bridge";
 import { cancelActiveDownload, getEngineRssMb, type SpecMode } from "./src/engine";
 import { detectHardwareProfile, type ContextMode } from "./src/fit";
-import type { ApprovalDecision, ApprovalRequest } from "./src/harness";
+import type { ApprovalOutcome, ApprovalRequest } from "./src/harness";
 import { pasteClipboardImage, pickLocalImages } from "./src/images";
 import { loadCloudApiKeySecure, saveCloudApiKeySecure } from "./src/keychain";
 import type { ModelSpec } from "./src/models";
@@ -81,15 +82,32 @@ function App() {
     store.sessions.set(store.sessions().map((s) => (s.id === id ? fn(s) : s)));
   }
 
-  function requestToolApproval(req: ApprovalRequest): Promise<ApprovalDecision> {
-    if (sessionApprovedTools.has(req.toolName)) return Promise.resolve("allow-session");
-    return new Promise<ApprovalDecision>((resolve) => {
+  function requestToolApproval(req: ApprovalRequest): Promise<ApprovalOutcome> {
+    if (req.scopeKey && req.riskLevel !== "high" && sessionApprovedTools.has(req.scopeKey)) {
+      return Promise.resolve({ decision: "allow-session" });
+    }
+    return new Promise<ApprovalOutcome>((resolve) => {
       store.pendingApproval.set({
         req,
-        resolve: (decision) => {
+        resolve: (outcome) => {
           store.pendingApproval.set(null);
-          if (decision === "allow-session") sessionApprovedTools.add(req.toolName);
-          resolve(decision);
+          if (outcome.decision === "allow-session" && req.scopeKey && req.riskLevel !== "high") {
+            sessionApprovedTools.add(req.scopeKey);
+          }
+          resolve(outcome);
+        },
+      });
+    });
+  }
+
+  function requestAskUser(question: string, options: string[]): Promise<string> {
+    return new Promise<string>((resolve) => {
+      store.pendingAskUser.set({
+        question,
+        options,
+        resolve: (answer) => {
+          store.pendingAskUser.set(null);
+          resolve(answer);
         },
       });
     });
@@ -176,6 +194,7 @@ function App() {
         setStreamingOverlay: (v) => store.streamingOverlay.set(v),
         updateSession,
         requestToolApproval,
+        requestAskUser,
         requestWebSetup,
         connectChromeMcp: async () => {
           await actions.handleToggleChromeMcp();
@@ -1074,7 +1093,11 @@ function App() {
       </If>
 
       <If when={Boolean(store.pendingApproval())}>
-        <ApprovalModal t={store.t} pending={store.pendingApproval} />
+        <ApprovalModal t={store.t} locale={store.locale} pending={store.pendingApproval} />
+      </If>
+
+      <If when={Boolean(store.pendingAskUser())}>
+        <AskUserModal locale={store.locale} pending={store.pendingAskUser} />
       </If>
 
       <If when={Boolean(store.pendingWebSetup())}>

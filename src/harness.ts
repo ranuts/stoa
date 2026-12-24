@@ -7,10 +7,19 @@ export const MAX_AGENT_STEPS = 8;
 
 export type ApprovalDecision = "allow-once" | "allow-session" | "deny";
 
+export interface ApprovalOutcome {
+  decision: ApprovalDecision;
+  feedback?: string;
+}
+
 export interface ApprovalRequest {
   toolName: string;
   summary: string;
   detail: string;
+  riskLevel?: "normal" | "high";
+  riskReason?: string;
+  scopeKey?: string | null;
+  scopeLabel?: string;
 }
 
 export function isMutatingTool(name: string): boolean {
@@ -277,6 +286,27 @@ export const CURATED_TOOLS: OpenAIToolDef[] = [
       name: "read_chrome_tab",
       description: "Read the title, URL, and page text of the currently active tab in Google Chrome on macOS (read-only).",
       parameters: { type: "object", properties: {}, additionalProperties: false },
+    },
+  },
+  {
+    type: "function",
+    function: {
+      name: "ask_user",
+      description:
+        "Pause and ask the user a clarifying question with optional clickable choices when requirements or target paths are ambiguous.",
+      parameters: {
+        type: "object",
+        properties: {
+          question: { type: "string", description: "Clear, concise question for the user" },
+          options: {
+            type: "array",
+            items: { type: "string" },
+            description: "Optional 2-4 short clickable answer choices",
+          },
+        },
+        required: ["question"],
+        additionalProperties: false,
+      },
     },
   },
   {

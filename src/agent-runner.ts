@@ -10,9 +10,15 @@ import {
   RepeatCallGuard,
   spillAndCompactToolOutput,
   WEB_TOOLS,
-  type ApprovalDecision,
+  type ApprovalOutcome,
   type ApprovalRequest,
 } from "./harness";
+import {
+  approvalScopeKey,
+  assessToolRisk,
+  buildWriteFileDiffPreview,
+  captureWriteBackup,
+} from "./hitl";
 import type { Locale } from "./i18n";
 import { callMcpTool, mcpToolsToOpenAI, type McpServerConnection } from "./mcp";
 import {
@@ -80,7 +86,8 @@ export interface AgentTurnContext {
   setMaxTokens: (v: number) => void;
   setStreamingOverlay: (v: StreamingOverlay | null) => void;
   updateSession: (id: string, fn: (s: Session) => Session) => void;
-  requestToolApproval: (req: ApprovalRequest) => Promise<ApprovalDecision>;
+  requestToolApproval: (req: ApprovalRequest) => Promise<ApprovalOutcome>;
+  requestAskUser: (question: string, options: string[]) => Promise<string>;
   requestWebSetup: (query: string) => Promise<WebSetupDecision>;
   connectChromeMcp: () => Promise<boolean>;
   openIntegrationsSettings: () => void;
@@ -321,17 +328,41 @@ export async function executeAssistantTurn(ctx: AgentTurnContext): Promise<strin
       });
 
       for (const tc of currentRes.toolCalls) {
+        const tcId = tc.id || nextId("tc");
         const check = guard.check(tc.name, tc.args);
         let output: string;
         if (check.repeated && check.advisory) {
           output = check.advisory;
+        } else if (tc.name === "ask_user") {
+          let question = "Please clarify how you would like me to proceed.";
+          let options: string[] = [];
+          try {
+            const parsed = JSON.parse(tc.args) as { question?: string; options?: unknown };
+            if (typeof parsed.question === "string" && parsed.question.trim()) {
+              question = parsed.question.trim();
+            }
+            if (Array.isArray(parsed.options)) {
+              options = parsed.options.map((o) => String(o)).filter(Boolean).slice(0, 5);
+            }
+          } catch {
+            // fallback
+          }
+          const userAnswer = await ctx.requestAskUser(question, options);
+          output = JSON.stringify({ question, user_answer: userAnswer });
         } else {
           let approved = true;
+          let denialFeedback: string | undefined;
           if (isMutatingTool(tc.name)) {
             if (ctx.permissionMode === "readonly") {
               approved = false;
             } else if (ctx.permissionMode === "ask") {
-              const decision = await ctx.requestToolApproval({
+              const risk = assessToolRisk(tc.name, tc.args, ctx.workspaceDir || undefined);
+              const scope = approvalScopeKey(tc.name, tc.args, ctx.workspaceDir || undefined);
+              const diffDetail =
+                tc.name === "write_text_file"
+                  ? await buildWriteFileDiffPreview(tc.args, ctx.workspaceDir || undefined)
+                  : null;
+              const outcome = await ctx.requestToolApproval({
                 toolName: tc.name,
                 summary:
                   tc.name === "run_shell"
@@ -341,17 +372,27 @@ export async function executeAssistantTurn(ctx: AgentTurnContext): Promise<strin
                       : tc.name === "open_app_or_url"
                         ? "Open app or URL"
                         : "Write local file",
-                detail: formatApprovalDetail(tc.name, tc.args),
+                detail: diffDetail ?? formatApprovalDetail(tc.name, tc.args),
+                riskLevel: risk.level,
+                riskReason: risk.reason,
+                scopeKey: scope.key,
+                scopeLabel: scope.label,
               });
-              approved = decision !== "deny";
+              approved = outcome.decision !== "deny";
+              denialFeedback = outcome.feedback;
             }
           }
           if (!approved) {
             output =
               ctx.permissionMode === "readonly"
                 ? `Blocked: Stoa is in Read-Only permission mode ("${tc.name}" denied).`
-                : `User denied execution of "${tc.name}". Continue without running this tool.`;
+                : denialFeedback
+                  ? `User denied "${tc.name}" with feedback: "${denialFeedback}". Adjust your approach based on this guidance.`
+                  : `User denied execution of "${tc.name}". Continue without running this tool.`;
           } else {
+            if (tc.name === "write_text_file") {
+              await captureWriteBackup(tcId, tc.args, ctx.workspaceDir || undefined);
+            }
             const isMcp = tc.name.startsWith("mcp__") && ctx.mcpConn !== null;
             const isChrome = tc.name.startsWith("chrome__") && ctx.chromeMcpConn !== null;
             const rawOut = isMcp
@@ -363,7 +404,7 @@ export async function executeAssistantTurn(ctx: AgentTurnContext): Promise<strin
           }
         }
         executedTools.push({
-          id: tc.id || nextId("tc"),
+          id: tcId,
           name: tc.name,
           args: tc.args,
           result: output,
