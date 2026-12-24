@@ -25,6 +25,50 @@ export function compactToolOutput(raw: string, limit = MAX_TOOL_OUTPUT_CHARS): s
 }
 
 /**
+ * Spills oversized tool outputs (> limit) to `${dataDir}/spills/` before
+ * returning a compact excerpt + saved path (inspired by DeepSeek Harness `spill`).
+ */
+export async function spillAndCompactToolOutput(
+  toolName: string,
+  raw: string,
+  limit = MAX_TOOL_OUTPUT_CHARS,
+): Promise<string> {
+  if (raw.length <= limit) return raw;
+  const compact = compactToolOutput(raw, limit);
+  if (!process.dataDir) return compact;
+  try {
+    const dir = `${process.dataDir}/spills`;
+    await fs.mkdir(dir, { recursive: true });
+    const safeName = toolName.replace(/[^a-zA-Z0-9_-]/g, "_");
+    const spillPath = `${dir}/${safeName}-${Date.now().toString(36)}.txt`;
+    await fs.writeFile(spillPath, raw);
+    return `${compact}\n\n[Full ${raw.length}-char output spilled to: ${spillPath}]`;
+  } catch {
+    return compact;
+  }
+}
+
+/**
+ * Loop-hygiene guard preventing local 9B/12B models from spinning on identical
+ * repeated tool calls (inspired by DeepSeek Harness `guard`).
+ */
+export class RepeatCallGuard {
+  private seen = new Set<string>();
+
+  check(name: string, rawArgs: string): { repeated: boolean; advisory?: string } {
+    const key = `${name}::${rawArgs.trim()}`;
+    if (this.seen.has(key)) {
+      return {
+        repeated: true,
+        advisory: `Guard: "${name}" was already called with identical arguments in this turn. Do not repeat it; synthesize your final answer now.`,
+      };
+    }
+    this.seen.add(key);
+    return { repeated: false };
+  }
+}
+
+/**
  * Pure recursive-descent arithmetic evaluator (zero eval/Function, safe under
  * NSH's hardened release QuickJS VM). Supports +, -, *, /, %, ^ and ().
  */

@@ -17,6 +17,13 @@ import { Application, GlobalShortcut, Window } from "nsh/desktop";
 import { promptForUpdate } from "nsh/updater";
 import appIcon from "./assets/icon.png";
 import { checkServerHealth, restoreKvSlot, saveKvSlot, streamChat } from "./src/client";
+import {
+  commandDesc,
+  commandLabel,
+  matchSlashCommands,
+  resolveExactSlashCommand,
+  type SlashCommandId,
+} from "./src/commands";
 import { EngineDrawer, type SettingsTab } from "./src/components/EngineDrawer";
 import { Icon } from "./src/components/Icon";
 import { MessageList } from "./src/components/MessageList";
@@ -38,7 +45,12 @@ import {
   type HardwareProfile,
 } from "./src/fit";
 import { isGatewayRunning, startLocalGateway, stopLocalGateway } from "./src/gateway";
-import { CURATED_TOOLS, executeLocalTool } from "./src/harness";
+import {
+  CURATED_TOOLS,
+  executeLocalTool,
+  RepeatCallGuard,
+  spillAndCompactToolOutput,
+} from "./src/harness";
 import { detectDefaultLocale, getStrings, toggleLocale, type Locale } from "./src/i18n";
 import { pasteClipboardImage, pickLocalImages } from "./src/images";
 import { loadCloudApiKeySecure, saveCloudApiKeySecure } from "./src/keychain";
@@ -66,6 +78,7 @@ import {
   type AttachedDocument,
 } from "./src/rag";
 import { recommendRoute } from "./src/router";
+import { isContextOverflowError, maskSecretsForCloud } from "./src/secret-mask";
 import { exportSessionToMarkdown, forkSessionAtMessage } from "./src/session-utils";
 import { loadPersistedState, savePersistedState } from "./src/storage";
 import { clearSystemBars, syncSystemBars } from "./src/system-bar";
@@ -345,6 +358,48 @@ function App() {
     }
   }
 
+  function executeSlashCommand(id: SlashCommandId) {
+    draft.set("");
+    if (id === "new") {
+      const s = makeSession();
+      sessions.set([s, ...sessions()]);
+      activeSessionId.set(s.id);
+      return;
+    }
+    if (id === "clear") {
+      updateSession(activeSession().id, (s) => ({ ...s, messages: [] }));
+      showNotice(locale() === "zh" ? "已清空当前会话" : "Cleared thread");
+      return;
+    }
+    if (id === "compact") {
+      const cur = activeSession();
+      const compacted = compactConversationHistory(cur.messages, 1000, 4);
+      updateSession(cur.id, (s) => ({ ...s, messages: compacted }));
+      showNotice(
+        locale() === "zh"
+          ? `已压缩历史至 ${compacted.length} 条消息`
+          : `Compacted history to ${compacted.length} messages`,
+      );
+      return;
+    }
+    if (id === "thinking") {
+      enableThinking.update((v) => !v);
+      showNotice(enableThinking() ? "Thinking: ON" : "Thinking: OFF");
+      return;
+    }
+    if (id === "models") {
+      openDrawer("models");
+      return;
+    }
+    if (id === "export") {
+      void handleExportMarkdown();
+      return;
+    }
+    if (id === "stop") {
+      handleStopEngine();
+    }
+  }
+
   async function runAssistantTurn(
     sessionId: string,
     userText: string,
@@ -382,6 +437,19 @@ function App() {
       }
     }
 
+    // Secret masking before outbound Cloud API requests (DSH ui-secret-mask)
+    if (effectiveRoute === "cloud") {
+      const masked = maskSecretsForCloud(promptToSend);
+      if (masked.maskedCount > 0) {
+        promptToSend = masked.text;
+        showNotice(
+          locale() === "zh"
+            ? `已自动脱敏 ${masked.maskedCount} 处敏感密钥后再发送至云端`
+            : `Masked ${masked.maskedCount} secret(s) before Cloud send`,
+        );
+      }
+    }
+
     const history = compactConversationHistory(session.messages);
     const messagesForApi: ChatMessage[] = [
       ...history.slice(0, -1),
@@ -400,21 +468,22 @@ function App() {
     const apiKey = effectiveRoute === "cloud" ? cloudConfig().apiKey : undefined;
     const modelId = effectiveRoute === "cloud" ? cloudConfig().model : undefined;
 
-    try {
-      const res = await streamChat({
+    const invokeStream = (hist: ChatMessage[], extra?: Array<Record<string, unknown>>) =>
+      streamChat({
         route: effectiveRoute,
         baseUrl: targetBaseUrl,
         apiKey,
         modelId,
-        history: messagesForApi,
+        history: hist,
+        extraMessages: extra,
         systemPrompt: systemPrompt(),
         enableThinking: enableThinking(),
         cachePrompt: cachePrompt(),
         strictJson: strictJson(),
         maxTokens: maxTokens(),
         temperature: temperature(),
-        tools: openAiTools.length > 0 ? openAiTools : undefined,
-        signal: activeAbort.signal,
+        tools: !extra && openAiTools.length > 0 ? openAiTools : undefined,
+        signal: activeAbort!.signal,
         onDelta: (delta) => {
           updateSession(sessionId, (s) => ({
             ...s,
@@ -431,7 +500,34 @@ function App() {
         },
       });
 
+    try {
+      let res;
+      try {
+        res = await invokeStream(messagesForApi);
+      } catch (firstErr) {
+        const firstMsg = firstErr instanceof Error ? firstErr.message : String(firstErr);
+        // DSH two-phase compaction: on canonical context overflow, aggressively compact and retry in-place
+        if (isContextOverflowError(firstMsg) && messagesForApi.length > 2) {
+          showNotice(
+            locale() === "zh"
+              ? "上下文超限，已自动压缩历史并重试…"
+              : "Context overflow — auto-compacting history and retrying…",
+          );
+          const compacted = compactConversationHistory(messagesForApi, 2000, 2);
+          updateSession(sessionId, (s) => ({
+            ...s,
+            messages: s.messages.map((m) =>
+              m.id === assistantMsg.id ? { ...m, content: "", reasoning: "" } : m,
+            ),
+          }));
+          res = await invokeStream(compacted);
+        } else {
+          throw firstErr;
+        }
+      }
+
       if (res.toolCalls && res.toolCalls.length > 0) {
+        const guard = new RepeatCallGuard();
         const extraMessages: Array<Record<string, unknown>> = [
           {
             role: "assistant",
@@ -445,10 +541,17 @@ function App() {
         ];
 
         for (const tc of res.toolCalls) {
-          const isMcp = tc.name.startsWith("mcp__") && conn !== null;
-          const output = isMcp
-            ? await callMcpTool(conn.url, tc.name, tc.args)
-            : await executeLocalTool(tc.name, tc.args);
+          const check = guard.check(tc.name, tc.args);
+          let output: string;
+          if (check.repeated && check.advisory) {
+            output = check.advisory;
+          } else {
+            const isMcp = tc.name.startsWith("mcp__") && conn !== null;
+            const rawOut = isMcp
+              ? await callMcpTool(conn.url, tc.name, tc.args)
+              : await executeLocalTool(tc.name, tc.args);
+            output = await spillAndCompactToolOutput(tc.name, rawOut);
+          }
           extraMessages.push({
             role: "tool",
             tool_call_id: tc.id,
@@ -457,36 +560,7 @@ function App() {
           });
         }
 
-        const followUp = await streamChat({
-          route: effectiveRoute,
-          baseUrl: targetBaseUrl,
-          apiKey,
-          modelId,
-          history: messagesForApi,
-          extraMessages,
-          systemPrompt: systemPrompt(),
-          enableThinking: enableThinking(),
-          cachePrompt: cachePrompt(),
-          strictJson: strictJson(),
-          maxTokens: maxTokens(),
-          temperature: temperature(),
-          signal: activeAbort.signal,
-          onDelta: (delta) => {
-            updateSession(sessionId, (s) => ({
-              ...s,
-              messages: s.messages.map((m) =>
-                m.id === assistantMsg.id
-                  ? {
-                      ...m,
-                      content: m.content + (delta.content ?? ""),
-                      reasoning: (m.reasoning ?? "") + (delta.reasoning ?? ""),
-                    }
-                  : m,
-              ),
-            }));
-          },
-        });
-
+        const followUp = await invokeStream(messagesForApi, extraMessages);
         updateSession(sessionId, (s) => ({
           ...s,
           messages: s.messages.map((m) =>
@@ -523,6 +597,13 @@ function App() {
   async function sendPrompt(overrideText?: string) {
     const text = (overrideText ?? draft()).trim();
     if (!text || isGenerating()) return;
+
+    // Dispatch inline `/` slash commands (DSH ui-commands pattern)
+    const slash = resolveExactSlashCommand(text);
+    if (slash) {
+      executeSlashCommand(slash.id);
+      return;
+    }
 
     // Auto-wake or auto-start a cached local model if local server is currently offline
     if (desktop && routeTarget() === "local") {
@@ -880,8 +961,42 @@ function App() {
     return `${tokStr} / ${maxK}`;
   });
 
+  const slashMatches = computed(() => matchSlashCommands(draft()));
+
   const renderComposer = () => (
-    <View class="max-w-[680px] w-full self-center rounded-[24px] bg-card border border-border shadow-md px-4 pt-3.5 pb-3">
+    <View class="max-w-[680px] w-full self-center flex-col gap-2">
+      {/* Inline `/` Slash Command Menu (DSH R12 menu + R8 items) */}
+      <If when={slashMatches().length > 0}>
+        <View class="rounded-[12px] bg-card border border-border shadow-md p-1 flex-col">
+          <Each of={slashMatches()}>
+            {(cmd) => (
+              <View
+                role="button"
+                class="px-3 py-2 rounded-[8px] hover:bg-muted/80 active:bg-muted flex-row items-center justify-between gap-3 transition-colors"
+                onPress={() => executeSlashCommand(cmd().id)}
+              >
+                <View class="flex-row items-center gap-2.5">
+                  <Icon name={cmd().icon} size={13} tone="muted" />
+                  <Text
+                    class="text-[12px] font-medium text-foreground"
+                    style={getMonoFontFamily() ? { fontFamily: getMonoFontFamily() } : {}}
+                  >
+                    {cmd().command}
+                  </Text>
+                  <Text class="text-[12px] text-muted-foreground">
+                    {commandLabel(cmd(), locale())}
+                  </Text>
+                </View>
+                <Text class="text-[11px] text-muted-foreground" style={{ numberOfLines: 1 }}>
+                  {commandDesc(cmd(), locale())}
+                </Text>
+              </View>
+            )}
+          </Each>
+        </View>
+      </If>
+
+      <View class="w-full rounded-[24px] bg-card border border-border shadow-md px-4 pt-3.5 pb-3">
       <If when={attachedDocs().length > 0 || pendingImages().length > 0}>
         <View class="flex-row flex-wrap gap-1.5 mb-2.5">
           <Each of={attachedDocs()}>
@@ -1027,6 +1142,7 @@ function App() {
             />
           </View>
         </View>
+      </View>
       </View>
     </View>
   );

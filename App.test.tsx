@@ -1,7 +1,8 @@
 import { expect, open, test } from "nsh/test";
+import { matchSlashCommands, resolveExactSlashCommand } from "./src/commands";
 import { buildEngineArgs, buildResumableDownloadArgs } from "./src/engine";
 import { buildHardwareProfile, evaluateModelFit, wiredLimitCommand } from "./src/fit";
-import { compactToolOutput, executeLocalTool, safeCalculate } from "./src/harness";
+import { compactToolOutput, executeLocalTool, RepeatCallGuard, safeCalculate } from "./src/harness";
 import { bytesToBase64, makeDataUrl } from "./src/images";
 import { parseContentBlocks } from "./src/markdown";
 import { mcpToolsToOpenAI } from "./src/mcp";
@@ -12,6 +13,7 @@ import {
   retrieveFromDocuments,
 } from "./src/rag";
 import { recommendRoute } from "./src/router";
+import { isContextOverflowError, maskSecretsForCloud } from "./src/secret-mask";
 import {
   exportSessionToMarkdown,
   filterSessions,
@@ -180,6 +182,22 @@ test("evaluates safe math, compacts long tool output, and executes curated tools
 
   const sysJson = await executeLocalTool("get_system_info", "{}");
   expect(sysJson).toContain('"platform"');
+
+  // DSH-inspired RepeatCallGuard, Secret Masking, Context Overflow detector, and Slash Commands
+  const guard = new RepeatCallGuard();
+  expect(guard.check("calculate", '{"expression":"1+1"}').repeated).toBe(false);
+  expect(guard.check("calculate", '{"expression":"1+1"}').repeated).toBe(true);
+
+  const secretRes = maskSecretsForCloud(
+    "Use key sk-proj-1234567890abcdefghijklmno and token ghp_1234567890abcdefghijklmnop",
+  );
+  expect(secretRes.maskedCount).toBe(2);
+  expect(secretRes.text).toContain("[REDACTED_OPENAI_KEY]");
+  expect(secretRes.text).toContain("[REDACTED_GITHUB_TOKEN]");
+
+  expect(isContextOverflowError("request exceeds the available context size")).toBe(true);
+  expect(matchSlashCommands("/comp")[0].id).toBe("compact");
+  expect(resolveExactSlashCommand("/thinking")?.id).toBe("thinking");
 });
 
 test("evaluates Hardware Fit Guard and macOS wired-limit hint", () => {
