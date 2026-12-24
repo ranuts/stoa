@@ -386,5 +386,20 @@
     "deleteThread": "Delete current thread",
     "toggleThinking": "Toggle deep thinking",
     "toggleWeb": "Toggle web search"
+  },
+  "permissions": {
+    "title": "System Permissions (macOS)",
+    "recheck": "Re-check",
+    "openSettings": "Open Settings ↗",
+    "granted": "Granted",
+    "denied": "Permission Needed",
+    "needsSetup": "Enable Remote Debugging",
+    "onDemand": "Prompted on use",
+    "chromeDataTitle": "Chrome Browser Data (Full Disk Access)",
+    "chromeDataDesc": "Required for Chrome MCP live web search to read DevToolsActivePort",
+    "filesTitle": "Files & Folders",
+    "filesDesc": "Read and edit files inside your bound local workspace",
+    "automationTitle": "Automation (Apple Events)",
+    "automationDesc": "Optional: read active Chrome tab or launch local apps"
   }
 }

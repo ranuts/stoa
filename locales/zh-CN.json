@@ -386,5 +386,20 @@
     "deleteThread": "删除当前会话",
     "toggleThinking": "切换深度思考",
     "toggleWeb": "切换实时联网"
+  },
+  "permissions": {
+    "title": "系统权限检测 (macOS)",
+    "recheck": "重新检测",
+    "openSettings": "前往授权 ↗",
+    "granted": "已授权",
+    "denied": "需系统授权",
+    "needsSetup": "需开 Chrome 远程调试",
+    "onDemand": "按需触发",
+    "chromeDataTitle": "Chrome 浏览器数据（完全磁盘访问权限）",
+    "chromeDataDesc": "Chrome MCP 联网检索需读取 DevToolsActivePort，请勾选 Stoa 并重启",
+    "filesTitle": "文件与文件夹",
+    "filesDesc": "用于读取和编辑你绑定的本地项目目录",
+    "automationTitle": "自动化（Apple Events）",
+    "automationDesc": "可选：用于读取当前 Chrome 标签页或唤起本地应用"
   }
 }

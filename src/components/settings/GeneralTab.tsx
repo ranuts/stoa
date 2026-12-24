@@ -1,6 +1,11 @@
-import { signal, Text, View } from "nsh";
+import { effect, signal, Text, View } from "nsh";
 import { Input } from "nsh/base";
 import { SUPPORTED_LOCALES, tr, type I18nKey } from "../../i18n";
+import {
+  checkSystemPermissions,
+  openSystemPermissionSettings,
+  type SystemPermissionStatus,
+} from "../../permissions";
 import { PRESETS } from "../../presets";
 import { SectionLabel, SwitchRow, type SettingsModalProps } from "./shared";
 
@@ -8,7 +13,37 @@ export function GeneralTab(props: SettingsModalProps) {
   const newSkillCmd = signal("");
   const newSkillPrompt = signal("");
   const skillsExpanded = signal(false);
+  const perms = signal<SystemPermissionStatus[]>([]);
   const L = (k: I18nKey, p?: Record<string, string | number>) => tr(props.locale(), k, p);
+
+  const runPermissionCheck = () => {
+    void checkSystemPermissions().then((list) => perms.set(list));
+  };
+
+  effect(() => {
+    runPermissionCheck();
+  });
+
+  const permTitle = (id: SystemPermissionStatus["id"]) =>
+    id === "chrome_data"
+      ? L("permissions.chromeDataTitle")
+      : id === "files_folders"
+        ? L("permissions.filesTitle")
+        : L("permissions.automationTitle");
+
+  const permDesc = (id: SystemPermissionStatus["id"]) =>
+    id === "chrome_data"
+      ? L("permissions.chromeDataDesc")
+      : id === "files_folders"
+        ? L("permissions.filesDesc")
+        : L("permissions.automationDesc");
+
+  const permBadge = (status: SystemPermissionStatus["status"]) => {
+    if (status === "granted") return { text: L("permissions.granted"), color: "#28a948" };
+    if (status === "denied") return { text: L("permissions.denied"), color: "#d97706" };
+    if (status === "needs_setup") return { text: L("permissions.needsSetup"), color: "#d97706" };
+    return { text: L("permissions.onDemand"), color: "#8a8a94" };
+  };
 
   return (
     <View class="flex-col gap-3.5 pb-4">
@@ -298,7 +333,76 @@ export function GeneralTab(props: SettingsModalProps) {
         </View>
       </View>
 
-      {/* Section 4: Keyboard Shortcuts Cheat Sheet */}
+      {/* Section 4: macOS System Permissions Check & 1-Click Jump */}
+      <If when={perms().length > 0}>
+        <View class="flex-col gap-1.5">
+          <View class="flex-row items-center justify-between pr-1">
+            <SectionLabel title={L("permissions.title")} />
+            <View
+              role="button"
+              class="px-2 py-0.5 rounded-md hover:bg-muted/70 active:scale-[0.96] transition-all"
+              onPress={runPermissionCheck}
+            >
+              <Text class="text-[11px] text-muted-foreground">{L("permissions.recheck")}</Text>
+            </View>
+          </View>
+          <View class="rounded-xl bg-card border border-border/80 overflow-hidden">
+            <Each of={perms()}>
+              {(item, idx) => {
+                const badge = () => permBadge(item().status);
+                return (
+                  <View
+                    class={`px-4 py-3 flex-row items-center justify-between gap-3 ${
+                      idx() > 0 ? "border-t border-border/70" : ""
+                    }`}
+                  >
+                    <View class="flex-1 min-w-0 flex-col gap-0.5">
+                      <View class="flex-row items-center gap-2">
+                        <Text class="text-[12.5px] font-medium text-foreground">
+                          {permTitle(item().id)}
+                        </Text>
+                        <View class="flex-row items-center gap-1 px-1.5 py-0.5 rounded-md bg-secondary">
+                          <View
+                            class="w-1.5 h-1.5 rounded-full"
+                            style={{ backgroundColor: badge().color }}
+                          />
+                          <Text class="text-[10.5px] font-medium text-muted-foreground">
+                            {badge().text}
+                          </Text>
+                        </View>
+                      </View>
+                      <Text class="text-[11px] text-muted-foreground">
+                        {permDesc(item().id)}
+                      </Text>
+                    </View>
+                    <View
+                      role="button"
+                      class={`px-2.5 py-1.5 rounded-lg active:scale-[0.96] transition-all ${
+                        item().status === "denied" || item().status === "needs_setup"
+                          ? "bg-primary hover:opacity-90"
+                          : "bg-secondary border border-border hover:bg-muted"
+                      }`}
+                      onPress={() => void openSystemPermissionSettings(item().settingsUrl)}
+                    >
+                      <Text
+                        class={`text-[11px] font-medium ${
+                          item().status === "denied" || item().status === "needs_setup"
+                            ? "text-primary-foreground"
+                            : "text-foreground"
+                        }`}
+                      >
+                        {L("permissions.openSettings")}
+                      </Text>
+                    </View>
+                  </View>
+                );
+              }}
+            </Each>
+          </View>
+        </View>
+      </If>
+
+      {/* Section 5: Keyboard Shortcuts Cheat Sheet */}
       <View class="flex-col gap-1.5">
         <SectionLabel title={L("shortcuts.title")} />
         <View class="rounded-xl bg-card border border-border/80 px-4 py-2 flex-col">
