@@ -7,12 +7,17 @@ import { getMonoFontFamily } from "../theme";
 import type { ComposerProps } from "./Composer";
 import { Icon } from "./Icon";
 
+export interface ComposerPopoversProps extends ComposerProps {
+  slashSelectedIdx?: () => number;
+  mentionSelectedIdx?: () => number;
+}
+
 /**
  * Floating overlays anchored above the Composer (`@file` mention picker,
  * `/` slash command menu, quick Model switcher with clear Local/Download/Cloud
  * labels, and compact `+` attachment/tool popover).
  */
-export function ComposerPopovers(props: ComposerProps) {
+export function ComposerPopovers(props: ComposerPopoversProps) {
   const L = (k: I18nKey, p?: Record<string, string | number>) => tr(props.locale(), k, p);
   const effectivePlacement = () =>
     !props.desktop && keyboardFrame().height > 0 ? "up" : props.popoverPlacement;

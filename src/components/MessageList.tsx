@@ -440,7 +440,6 @@ export function MessageList(props: MessageListProps) {
                         isStreaming={isStreamingThis}
                         onOpenArtifact={props.onOpenArtifact}
                         onOpenWorkspaceFile={props.onOpenWorkspaceFile}
-                        onCopied={props.onCopied}
                       />
 
                       {/* Inline Published Artifact Cards (token rounded-2xl card + rounded-lg icon tile) */}

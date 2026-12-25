@@ -223,18 +223,39 @@ if (unkeyedEachHits.length > 0) {
   pass("All <Each> lists declare explicit key props");
 }
 
-// 11. Syntax-validate EMBEDDED_GATEWAY_SCRIPT with Bun.Transpiler
+// 11. Syntax-validate EMBEDDED_GATEWAY_SCRIPT with Bun.Transpiler + version parity
 try {
   const { EMBEDDED_GATEWAY_SCRIPT } = (await import(
     path.join(root, "src/gateway-script.ts")
   )) as { EMBEDDED_GATEWAY_SCRIPT: string };
   const transpiler = new Bun.Transpiler({ loader: "js" });
   transpiler.transformSync(EMBEDDED_GATEWAY_SCRIPT);
-  pass(
-    `Embedded gateway script syntax valid (${EMBEDDED_GATEWAY_SCRIPT.split("\n").length} lines)`,
-  );
+  if (!EMBEDDED_GATEWAY_SCRIPT.includes(`version: "${nshJson.version}"`)) {
+    fail(`Embedded gateway MCP serverInfo version drift (expected "${nshJson.version}")`);
+  } else {
+    pass(
+      `Embedded gateway script syntax & version valid (${EMBEDDED_GATEWAY_SCRIPT.split("\n").length} lines, v${nshJson.version})`,
+    );
+  }
 } catch (err) {
   fail(`Embedded gateway script syntax error: ${err instanceof Error ? err.message : String(err)}`);
+}
+
+// 12. Validate relay/src/index.ts TypeScript syntax & zero type escapes
+const relayEntry = path.join(root, "relay/src/index.ts");
+if (fs.existsSync(relayEntry)) {
+  try {
+    const relaySrc = fs.readFileSync(relayEntry, "utf8");
+    if (escapeRe.test(relaySrc)) {
+      fail("TypeScript type escape found in relay/src/index.ts");
+    } else {
+      const tsTranspiler = new Bun.Transpiler({ loader: "ts" });
+      tsTranspiler.transformSync(relaySrc);
+      pass(`Relay Worker TypeScript syntax & zero-escape valid (${relaySrc.split("\n").length} lines)`);
+    }
+  } catch (err) {
+    fail(`Relay Worker syntax error: ${err instanceof Error ? err.message : String(err)}`);
+  }
 }
 
 if (failures > 0) {

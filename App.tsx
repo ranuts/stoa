@@ -285,12 +285,12 @@ function App() {
       onToggleEcoMode: () => store.ecoMode.update((v) => !v),
       onSaveKv: () => {
         void saveKvSlot(store.baseUrl(), "stoa-slot.bin").then((ok) =>
-          showNotice(ok ? "Saved KV slot to SSD" : "KV slot save failed"),
+          showNotice(tr(store.locale(), ok ? "a11y.kvSaved" : "a11y.kvSaveFailed")),
         );
       },
       onLoadKv: () => {
         void restoreKvSlot(store.baseUrl(), "stoa-slot.bin").then((ok) =>
-          showNotice(ok ? "Restored KV slot from SSD" : "KV slot restore failed"),
+          showNotice(tr(store.locale(), ok ? "a11y.kvRestored" : "a11y.kvRestoreFailed")),
         );
       },
       onToggleGateway: () => void actions.handleToggleGateway(),
@@ -859,9 +859,7 @@ function App() {
                     const modeTag = store.routeTarget() === "cloud" ? "Cloud" : "Local";
                     return `${modeTag} · ${store.currentModelDisplay()}`;
                   }
-                  return store.locale() === "zh"
-                    ? "选择本地模型或连接云端 API"
-                    : "Choose a local model or connect Cloud";
+                  return tr(store.locale(), "a11y.chooseModelOrCloud");
                 }}
                 onOpenModels={() => openDrawer("models")}
                 onSelectStarter={(prompt) => {
@@ -932,16 +930,6 @@ function App() {
           deliverables={activeDeliverables}
           jumpToFile={store.jumpToFile}
           onChooseFolder={() => void actions.handleChooseWorkspaceDir()}
-          onAttachFile={(fullPath) => {
-            void mountFileFromPath(fullPath).then((doc) => {
-              if (doc) {
-                store.attachedDocs.update((list) =>
-                  list.some((d) => d.name === doc.name) ? list : [...list, doc],
-                );
-                showNotice(`Mounted ${doc.name} for Local RAG`);
-              }
-            });
-          }}
           onInsertMention={(fileName, fullPath) => {
             store.draft.set(store.draft() ? `${store.draft()} @${fileName} ` : `@${fileName} `);
             void mountFileFromPath(fullPath).then((doc) => {
@@ -949,7 +937,7 @@ function App() {
                 store.attachedDocs.update((list) =>
                   list.some((d) => d.name === doc.name) ? list : [...list, doc],
                 );
-                showNotice(`Mounted @${doc.name} for Local RAG`);
+                showNotice(tr(store.locale(), "a11y.mountedRag", { name: doc.name }));
               }
             });
           }}

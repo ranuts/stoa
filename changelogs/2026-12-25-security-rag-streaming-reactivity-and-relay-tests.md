@@ -25,8 +25,10 @@ Comprehensive codebase audit and optimization pass across security boundaries, r
 - **Storage & GGUF I/O** (`src/storage.ts`, `src/storage-maintenance.ts`, `src/engine.ts`): Parallelize startup thread loading with `Promise.all`, add JSONL `appendFile` fast-path for append-only saves, scan `${dataDir}/models` once instead of 3×, and use parallel `withFileTypes: true` traversal in `discoverExternalGgufs`.
 - **Fine-grained `nsh` reactivity** (`src/components/MarkdownBlocks.tsx`, `src/syntax.ts`, `src/components/MessageList.tsx`, `src/components/Sidebar.tsx`, `src/components/WorkspacePanel.tsx`, `src/components/settings/ModelsTab.tsx`, `src/components/settings/ConnectorsTab.tsx`, `App.tsx`): Memoize code-block parsing/highlighting with `computed()` + bounded 128-entry LRU in `syntax.ts`, hoist `dynamicMinHeight` & guard `onScroll` writes in `MessageList`, gate `artifactTokens`/`artifactPreviewHtml` on active tab/mode, memoize `activeCloudProviderId` & `ConnectorsTab` runtime, wrap multi-signal transitions in `batch()`, and remove unused imports.
 
-### 4. Cloudflare Relay Tests & CI
-- Added `relay/tsconfig.json`, `relay/index.test.ts` (4 tests covering `/health`, edge `RELAY_SECRET`, payload size caps, and `webSocketError` disconnect cleanup), `bun run test:relay`, and wired `bun test relay/index.test.ts` into `.github/workflows/build-all.yml`.
+### 4. Architecture, Modularization, i18n/a11y & Relay CI Gate
+- Added `relay/tsconfig.json`, `relay/index.test.ts` (4 tests covering `/health`, edge `RELAY_SECRET`, payload size caps, and `webSocketError` disconnect cleanup, automatically executed by `nsh test` in CI), and added `relay/src/index.ts` syntax/zero-escape validation + `EMBEDDED_GATEWAY_SCRIPT` MCP version parity (`0.1.5`) into `scripts/verify-quality.ts`.
+- Extracted `src/components/VoiceRecordingBar.tsx` from `Composer.tsx` and `src/components/workspace/ChangesTab.tsx` from `WorkspacePanel.tsx`; moved `slashSelectedIdx`/`mentionSelectedIdx` onto `ComposerPopoversProps`.
+- Removed dead props (`WorkspacePanel.onAttachFile`, `MarkdownBlocks.onCopied`), migrated remaining hardcoded UI strings in `App.tsx` and `MarkdownBlocks.tsx` into `locales/{en,zh-CN}.json` (`a11y.*`), and added `accessibilityLabel`s on icon-only controls in `WorkspacePanel`, `ChangesTab`, and `VoiceRecordingBar`.
 
 ## Verification
 - `bun scripts/verify-quality.ts`

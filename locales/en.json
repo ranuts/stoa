@@ -737,5 +737,17 @@
     "mobileCacheTitle": "Notification & Local Cache",
     "mobileCacheDesc": "{count} cached notification(s) stored locally",
     "mobileClearedNotice": "Cleared local notification cache"
+  },
+  "a11y": {
+    "mentionFile": "Mention file in prompt",
+    "closePreview": "Close file preview",
+    "kvSaved": "Saved KV slot to SSD",
+    "kvSaveFailed": "KV slot save failed",
+    "kvRestored": "Restored KV slot from SSD",
+    "kvRestoreFailed": "KV slot restore failed",
+    "mountedRag": "Mounted @{name} for Local RAG",
+    "chooseModelOrCloud": "Choose a local model or connect Cloud",
+    "moreLines": "… ({count} more lines)",
+    "switchSpeechLang": "Switch speech language"
   }
 }

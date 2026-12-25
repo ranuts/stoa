@@ -227,7 +227,6 @@ export function QuickAskPanel(props: QuickAskProps) {
                 locale={() => props.locale?.() ?? "en"}
                 t={props.t}
                 isStreaming={running}
-                onCopied={() => copied.set(true)}
               />
             </If>
             <If when={running() && !answer()}>

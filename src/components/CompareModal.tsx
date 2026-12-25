@@ -165,7 +165,6 @@ export function CompareModal(props: CompareModalProps) {
                 locale={props.locale}
                 blocks={computed(() => parseStreamingBlocksCached(state().content))}
                 isStreaming={() => state().running}
-                onCopied={() => undefined}
               />
             </If>
           </If>

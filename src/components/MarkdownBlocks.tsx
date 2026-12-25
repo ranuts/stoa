@@ -208,7 +208,6 @@ export interface MarkdownBlocksProps {
   compact?: boolean;
   onOpenArtifact?: (artifact: ArtifactItem) => void;
   onOpenWorkspaceFile?: (path: string, line?: number) => void;
-  onCopied: (label: string) => void;
 }
 
 export function MarkdownBlocks(props: MarkdownBlocksProps) {
@@ -275,7 +274,7 @@ export function MarkdownBlocks(props: MarkdownBlocksProps) {
           const displayCode = computed(() => {
             const lines = codeLines();
             return isFolded()
-              ? `${lines.slice(0, FOLD_PREVIEW_LINES).join("\n")}\n… (${lines.length - FOLD_PREVIEW_LINES} more lines)`
+              ? `${lines.slice(0, FOLD_PREVIEW_LINES).join("\n")}\n${tr(props.locale?.() ?? "en", "a11y.moreLines", { count: lines.length - FOLD_PREVIEW_LINES })}`
               : codeBlock().content;
           });
           const isDiffLang = computed(() => {

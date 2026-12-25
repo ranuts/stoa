@@ -284,7 +284,6 @@ export function TurnProcessView(props: TurnProcessViewProps) {
                       isStreaming={props.running}
                       compact
                       onOpenArtifact={props.onOpenArtifact}
-                      onCopied={props.onCopied}
                     />
                   </Scroll>
                 </If>

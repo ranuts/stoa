@@ -3,7 +3,6 @@ import { spawn } from "process";
 import { Clipboard, Scroll, Text, View, WebView, colorScheme, computed, effect, signal } from "nsh";
 import { FileDialog, revealPath } from "nsh/desktop";
 import { buildArtifactThemeStyleTag } from "../artifact-skill";
-import { hasUndoableBackup, undoFileWrite } from "../hitl";
 import { tr, type I18nKey, type Locale } from "../i18n";
 import { resolveToolPath } from "../harness";
 import { detectPlatform } from "../platform";
@@ -11,6 +10,7 @@ import { syntaxColor, tokenizeCode } from "../syntax";
 import { getMonoFontFamily } from "../theme";
 import type { ArtifactItem, DeliverableFile } from "../types";
 import { Icon } from "./Icon";
+import { WorkspaceChangesTab } from "./workspace/ChangesTab";
 
 export type RightDockTab = "files" | "changes" | "artifact";
 
@@ -23,7 +23,6 @@ export interface WorkspacePanelProps {
   deliverables?: () => DeliverableFile[];
   jumpToFile?: () => { path: string; line?: number } | null;
   onChooseFolder: () => void;
-  onAttachFile: (fullPath: string) => void;
   onInsertMention: (fileName: string, fullPath: string) => void;
   onNotice: (msg: string) => void;
   onClose: () => void;
@@ -365,83 +364,16 @@ export function WorkspacePanel(props: WorkspacePanelProps) {
 
       {/* TAB 2: DELIVERABLES / CHANGES */}
       <If when={props.activeTab() === "changes"}>
-        <Scroll class="flex-1" contentClass="p-3">
-          <View class="flex-col gap-2">
-            <If when={(props.deliverables?.() ?? []).length === 0}>
-              <View class="py-10 items-center justify-center gap-2">
-                <Icon name="pen-line" size={18} tone="muted" />
-                <Text class="text-xs text-muted-foreground text-center">
-                  {L("changes.empty")}
-                </Text>
-              </View>
-            </If>
-            <Each of={props.deliverables?.() ?? []} key={(d) => `${d.toolCallId}:${d.path}`}>
-              {(item) => {
-                const resolved = () => resolveToolPath(item().path, props.rootDir() || undefined);
-                const shortName = () => item().path.split("/").pop() ?? item().path;
-                const canUndo = () => hasUndoableBackup(item().toolCallId);
-                return (
-                  <View class="rounded-xl bg-card border border-border p-2.5 flex-col gap-1.5">
-                    <View class="flex-row items-center justify-between gap-2">
-                      <Text
-                        class="text-xs font-medium text-foreground flex-1"
-                        style={{ numberOfLines: 1 }}
-                      >
-                        {shortName()}
-                      </Text>
-                      <Text class="text-xs text-accent uppercase">{item().action}</Text>
-                    </View>
-                    <Text class="text-xs text-muted-foreground" style={{ numberOfLines: 1 }}>
-                      {item().path}
-                    </Text>
-                    <View class="flex-row items-center gap-1.5 pt-1">
-                      <View
-                        role="button"
-                        class="px-2 py-0.5 rounded-md bg-muted hover:bg-muted/80"
-                        onPress={() => {
-                          props.onSelectTab("files");
-                          void previewFileAtLine(item().path);
-                        }}
-                      >
-                        <Text class="text-xs text-foreground">
-                          {L("changes.preview")}
-                        </Text>
-                      </View>
-                      <View
-                        role="button"
-                        class="px-2 py-0.5 rounded-md bg-muted hover:bg-muted/80"
-                        onPress={() => {
-                          try {
-                            void revealPath(resolved());
-                          } catch {
-                            // ignore
-                          }
-                        }}
-                      >
-                        <Text class="text-xs text-foreground">Finder</Text>
-                      </View>
-                      <If when={canUndo()}>
-                        <View
-                          role="button"
-                          class="px-2 py-0.5 rounded-md bg-muted hover:bg-muted/80"
-                          onPress={() => {
-                            void undoFileWrite(item().toolCallId).then((res) =>
-                              props.onNotice(res.message),
-                            );
-                          }}
-                        >
-                          <Text class="text-xs text-destructive">
-                            {L("changes.undo")}
-                          </Text>
-                        </View>
-                      </If>
-                    </View>
-                  </View>
-                );
-              }}
-            </Each>
-          </View>
-        </Scroll>
+        <WorkspaceChangesTab
+          locale={props.locale}
+          rootDir={props.rootDir}
+          deliverables={() => props.deliverables?.() ?? []}
+          onPreviewFile={(path) => {
+            props.onSelectTab("files");
+            void previewFileAtLine(path);
+          }}
+          onNotice={props.onNotice}
+        />
       </If>
 
       {/* TAB 1: WORKSPACE FILES */}
@@ -543,6 +475,7 @@ export function WorkspacePanel(props: WorkspacePanelProps) {
                     <If when={!item().isDir}>
                       <View
                         role="button"
+                        accessibilityLabel={L("a11y.mentionFile")}
                         class="px-1.5 py-0.5 rounded-md bg-muted/80 hover:bg-muted active:scale-95"
                         onPress={() => props.onInsertMention(item().name, item().fullPath)}
                       >
@@ -562,6 +495,7 @@ export function WorkspacePanel(props: WorkspacePanelProps) {
                   </Text>
                   <View
                     role="button"
+                    accessibilityLabel={L("a11y.closePreview")}
                     class="px-1.5"
                     onPress={() => {
                       previewName.set("");

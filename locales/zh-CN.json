@@ -737,5 +737,17 @@
     "mobileCacheTitle": "本地通知与缓存",
     "mobileCacheDesc": "本地已缓存 {count} 条通知记录",
     "mobileClearedNotice": "已清空本地通知缓存"
+  },
+  "a11y": {
+    "mentionFile": "在输入框中引用该文件",
+    "closePreview": "关闭文件预览",
+    "kvSaved": "已将 KV 槽位保存到本地 SSD",
+    "kvSaveFailed": "KV 槽位保存失败",
+    "kvRestored": "已从本地 SSD 恢复 KV 槽位",
+    "kvRestoreFailed": "KV 槽位恢复失败",
+    "mountedRag": "已挂载 @{name} 到本地知识库",
+    "chooseModelOrCloud": "选择本地模型或连接云端 API",
+    "moreLines": "…（还有 {count} 行）",
+    "switchSpeechLang": "切换语音识别语言"
   }
 }
