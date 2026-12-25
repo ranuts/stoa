@@ -1,5 +1,5 @@
-import { Clipboard, effect, Image, List, Text, View, signal, type ListRef } from "nsh";
-import { Input, Link } from "nsh/base";
+import { Clipboard, effect, Image, List, Scroll, Text, View, signal, type ListRef } from "nsh";
+import { Input, Link, Tooltip } from "nsh/base";
 import { stripLeakedToolCalls } from "../agent-runner";
 import { tr, type Locale, type UiStrings } from "../i18n";
 import { parseContentBlocks, type ContentBlock } from "../markdown";
@@ -82,8 +82,10 @@ export function MessageList(props: MessageListProps) {
   const editingMsgId = signal<string | null>(null);
   const editingDraft = signal("");
   const copiedMsgId = signal<string | null>(null);
-  const expandedSources = signal<Record<string, boolean>>({});
-  const expandedMetrics = signal<Record<string, boolean>>({});
+  const activeSourcesSheet = signal<{
+    msgId: string;
+    sources: NonNullable<ChatMessage["sources"]>;
+  } | null>(null);
   const viewportHeight = signal<number>(0);
   let prevMsgCount = 0;
 
@@ -454,8 +456,7 @@ export function MessageList(props: MessageListProps) {
                       isUser() ? "justify-end px-1" : "justify-between"
                     } ${
                       isLastMessage() ||
-                      Boolean(expandedSources()[msg().id]) ||
-                      Boolean(expandedMetrics()[msg().id]) ||
+                      activeSourcesSheet()?.msgId === msg().id ||
                       copiedMsgId() === msg().id ||
                       props.speakingMsgId?.() === msg().id
                         ? "opacity-100"
@@ -549,33 +550,32 @@ export function MessageList(props: MessageListProps) {
                         </View>
                       </If>
 
-                      {/* Quiet Footer Sources Disclosure Pill (ChatGPT / DeepSeek style) */}
+                      {/* Quiet Footer Sources Trigger (opens floating overlay sheet with 0px layout shift) */}
                       <If when={!isUser() && Boolean(msg().sources && msg().sources!.length > 0)}>
                         <View
                           role="button"
                           class={`px-2 py-0.5 rounded-full flex-row items-center gap-1.5 active:scale-95 transition-all duration-150 ${
-                            expandedSources()[msg().id]
+                            activeSourcesSheet()?.msgId === msg().id
                               ? "bg-muted text-foreground"
                               : "bg-secondary hover:bg-muted/80"
                           }`}
-                          onPress={() =>
-                            expandedSources.update((prev) => ({
-                              ...prev,
-                              [msg().id]: !prev[msg().id],
-                            }))
-                          }
+                          onPress={() => {
+                            if (activeSourcesSheet()?.msgId === msg().id) {
+                              activeSourcesSheet.set(null);
+                            } else {
+                              activeSourcesSheet.set({
+                                msgId: msg().id,
+                                sources: msg().sources ?? [],
+                              });
+                            }
+                          }}
                         >
                           <Icon name="book-open" size={11} tone="muted" />
-                          <Text class="text-[11px] font-medium text-muted-foreground">
+                          <Text class="text-xs font-medium text-muted-foreground">
                             {tr(currentLocale(), "tools.sourcesCount", {
                               count: msg().sources?.length ?? 0,
                             })}
                           </Text>
-                          <Icon
-                            name={expandedSources()[msg().id] ? "chevron-down" : "chevron-right"}
-                            size={11}
-                            tone="muted"
-                          />
                         </View>
                       </If>
 
@@ -619,15 +619,12 @@ export function MessageList(props: MessageListProps) {
 
                     <If when={Boolean(msg().metrics) || Boolean(msg().modelName)}>
                       <View
-                        role="button"
-                        class="px-1.5 py-0.5 rounded-md hover:bg-muted/60 flex-row items-center gap-1 transition-colors"
-                        onPress={() => {
-                          if (!msg().metrics) return;
-                          expandedMetrics.update((prev) => ({
-                            ...prev,
-                            [msg().id]: !prev[msg().id],
-                          }));
-                        }}
+                        tooltip={
+                          msg().metrics ? (
+                            <Tooltip>{formatMetrics(msg().metrics!, currentLocale())}</Tooltip>
+                          ) : undefined
+                        }
+                        class="px-1.5 py-0.5 rounded-md flex-row items-center gap-1"
                       >
                         <Text class="text-xs text-muted-foreground/60" style={monoFont()}>
                           {[
@@ -639,76 +636,83 @@ export function MessageList(props: MessageListProps) {
                             .filter(Boolean)
                             .join(" · ")}
                         </Text>
-                        <If when={Boolean(msg().metrics)}>
-                          <Icon
-                            name={expandedMetrics()[msg().id] ? "chevron-down" : "chevron-right"}
-                            size={10}
-                            tone="muted"
-                          />
-                        </If>
                       </View>
                     </If>
                   </View>
-
-                  {/* Expanded Telemetry Detail Strip (borderless quiet row) */}
-                  <If when={!isUser() && Boolean(msg().metrics) && Boolean(expandedMetrics()[msg().id])}>
-                    <View class="mt-1.5 px-1">
-                      <Text class="text-xs text-muted-foreground/75" style={monoFont()}>
-                        {formatMetrics(msg().metrics!, currentLocale())}
-                      </Text>
-                    </View>
-                  </If>
-
-                  {/* Expandable Numbered Reference List (borderless tonal surface) */}
-                  <If
-                    when={
-                      !isUser() &&
-                      Boolean(expandedSources()[msg().id]) &&
-                      Boolean(msg().sources && msg().sources!.length > 0)
-                    }
-                  >
-                    <View class="mt-2.5 mb-1 rounded-2xl bg-secondary/75 p-1.5 flex-col gap-0.5">
-                      <Each of={msg().sources ?? []}>
-                        {(src, idx) => {
-                          const host = () => {
-                            try {
-                              return new URL(src().url).hostname.replace(/^www\./, "");
-                            } catch {
-                              return "web";
-                            }
-                          };
-                          return (
-                            <Link
-                              href={src().url || null}
-                              class="px-2.5 py-1.5 rounded-lg hover:bg-card flex-row items-center justify-between gap-3 transition-colors"
-                            >
-                              <View class="flex-row items-center gap-2 flex-1 min-w-0">
-                                <Text
-                                  class="text-[10.5px] font-medium text-muted-foreground w-4"
-                                  style={monoFont()}
-                                >
-                                  {idx() + 1}.
-                                </Text>
-                                <Text
-                                  class="text-[12px] text-foreground flex-1"
-                                  style={{ numberOfLines: 1 }}
-                                >
-                                  {src().title}
-                                </Text>
-                              </View>
-                              <Text class="text-[11px] text-muted-foreground">{host()} ↗</Text>
-                            </Link>
-                          );
-                        }}
-                      </Each>
-                    </View>
-                  </If>
                 </If>
               </View>
             </View>
           );
         }}
       </List>
+
+      {/* Floating Sources Overlay Sheet (zero layout shift on the message stream) */}
+      <If when={Boolean(activeSourcesSheet())}>
+        <View
+          role="button"
+          focusable={false}
+          accessibilityLabel="Close sources"
+          class="absolute inset-0"
+          onPress={() => activeSourcesSheet.set(null)}
+        />
+        <View class="absolute bottom-3 right-6 w-96 max-w-full max-h-72 rounded-2xl bg-popover border border-border/70 shadow-lg flex-col overflow-hidden">
+          <View class="px-3.5 py-2.5 flex-row items-center justify-between border-b border-border/50">
+            <View class="flex-row items-center gap-1.5">
+              <Icon name="book-open" size={12} tone="muted" />
+              <Text class="text-xs font-medium text-foreground">
+                {tr(currentLocale(), "tools.sourcesCount", {
+                  count: activeSourcesSheet()?.sources.length ?? 0,
+                })}
+              </Text>
+            </View>
+            <View
+              role="button"
+              accessibilityLabel="Close sources"
+              class="w-6 h-6 rounded-md items-center justify-center hover:bg-muted"
+              onPress={() => activeSourcesSheet.set(null)}
+            >
+              <Text class="text-xs text-muted-foreground">×</Text>
+            </View>
+          </View>
+          <Scroll class="flex-1 p-1.5">
+            <View class="flex-col gap-0.5">
+              <Each of={activeSourcesSheet()?.sources ?? []}>
+                {(src, idx) => {
+                  const host = () => {
+                    try {
+                      return new URL(src().url).hostname.replace(/^www\./, "");
+                    } catch {
+                      return "web";
+                    }
+                  };
+                  return (
+                    <Link
+                      href={src().url || null}
+                      class="px-2.5 py-2 rounded-xl hover:bg-secondary flex-row items-center justify-between gap-3 transition-colors"
+                    >
+                      <View class="flex-row items-center gap-2 flex-1 min-w-0">
+                        <Text
+                          class="text-xs font-medium text-muted-foreground w-4"
+                          style={monoFont()}
+                        >
+                          {idx() + 1}.
+                        </Text>
+                        <Text
+                          class="text-xs text-foreground flex-1"
+                          style={{ numberOfLines: 1 }}
+                        >
+                          {src().title}
+                        </Text>
+                      </View>
+                      <Text class="text-xs text-muted-foreground">{host()} ↗</Text>
+                    </Link>
+                  );
+                }}
+              </Each>
+            </View>
+          </Scroll>
+        </View>
+      </If>
 
       {/* Floating Jump-to-Bottom Button */}
       <If when={showJumpBottom()}>
