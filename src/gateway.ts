@@ -90,7 +90,8 @@ export function getGatewayAuthToken(): string | null {
  * with runtime configuration (including Cloud API key & auth token) passed over stdin
  * so secrets never appear in `ps` args or predictable temp files.
  */
-export const EMBEDDED_GATEWAY_SCRIPT = `import http from "node:http";
+export const EMBEDDED_GATEWAY_SCRIPT = `import { spawn as spawnChild } from "node:child_process";
+import http from "node:http";
 import fs from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
@@ -135,8 +136,22 @@ const AUTH_TOKEN = String(cfg.authToken || "");
 const RELAY_ORIGIN = trimSlash(String(cfg.relayOrigin || ""));
 const RELAY_SECRET = String(cfg.relaySecret || "");
 const RELAY_ROOM_ID = String(cfg.relayRoomId || "");
+const KEEP_AWAKE = cfg.keepAwake !== false;
 const MAX_BODY_BYTES = 10 * 1024 * 1024;
 let tmpSeq = 0;
+
+// Prevent macOS idle/AC system sleep while Gateway & Mobile Bridge are active (display can still sleep; auto-releases on exit)
+if (KEEP_AWAKE && process.platform === "darwin") {
+  try {
+    const caff = spawnChild("/usr/bin/caffeinate", ["-i", "-s", "-w", String(process.pid)], {
+      stdio: "ignore",
+      detached: false,
+    });
+    caff.on("error", () => {});
+  } catch {
+    // non-fatal if caffeinate unavailable
+  }
+}
 
 if (RELAY_ORIGIN && RELAY_ROOM_ID && AUTH_TOKEN) {
   const emitRemoteCmd = (cmd) => {
@@ -862,6 +877,7 @@ export interface GatewayOptions {
   authToken?: string;
   allowLan?: boolean;
   relayOrigin?: string;
+  keepAwake?: boolean;
   onRemoteCommand?: (cmd: RemoteIncomingCommand) => void;
   onExit?: () => void;
 }
@@ -924,6 +940,7 @@ export async function startLocalGateway(opts: GatewayOptions): Promise<string> {
     cloudModel: opts.cloudModel ?? "gpt-4o-mini",
     authToken,
     allowLan: opts.allowLan ?? true,
+    keepAwake: opts.keepAwake ?? true,
     relayOrigin,
     relaySecret,
     relayRoomId,
