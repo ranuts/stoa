@@ -5,8 +5,9 @@ import {
   filterConnectorCatalog,
   type ConnectorCatalogEntry,
 } from "../../connectors";
-import { DEFAULT_GATEWAY_URL } from "../../gateway";
+import { DEFAULT_MCP_SERVER_URL } from "../../gateway";
 import { tr, type I18nKey } from "../../i18n";
+import { loadCloudApiKeySecure, saveCloudApiKeySecure } from "../../keychain";
 import { Icon } from "../Icon";
 import type { SettingsModalProps } from "./shared";
 
@@ -20,11 +21,26 @@ interface ConnectorRuntimeView {
 }
 
 export function ConnectorsTab(props: SettingsModalProps) {
-  const expandedForm = signal<"mcp" | null>(null);
+  const expandedForm = signal<"mcp" | "github" | "gmail" | null>(null);
   const connectorSearch = signal("");
   const copiedHelperId = signal<string | null>(null);
   const searchKeyDraft = signal(props.searchApiKey());
+  const mcpUrlDraft = signal(props.mcpUrl());
+  const mcpTokenDraft = signal("");
   const L = (k: I18nKey, p?: Record<string, string | number>) => tr(props.locale(), k, p);
+
+  const openConnectorForm = (kind: "mcp" | "github" | "gmail", defaultUrl: string) => {
+    if (expandedForm() === kind) {
+      expandedForm.set(null);
+      return;
+    }
+    expandedForm.set(kind);
+    mcpUrlDraft.set(kind === "mcp" ? props.mcpUrl() || defaultUrl : defaultUrl);
+    mcpTokenDraft.set("");
+    void loadCloudApiKeySecure(`mcp-${kind}`).then((saved) => {
+      if (expandedForm() === kind && saved) mcpTokenDraft.set(saved);
+    });
+  };
 
   const copyHelper = (id: string, text: string) => {
     void Clipboard.writeText(text).then(() => {
@@ -49,6 +65,32 @@ export function ConnectorsTab(props: SettingsModalProps) {
           onHelper: () => copyHelper("chrome", "chrome://inspect/#remote-debugging"),
         };
       }
+      case "github": {
+        const conn = props.mcpConn();
+        const isGh = Boolean(conn) && props.mcpUrl().toLowerCase().includes("github");
+        return {
+          connected: isGh,
+          statusText: isGh ? L("connectors.toolsCount", { count: conn?.tools.length ?? 0 }) : "",
+          actionLabel: isGh ? L("common.connected") : L("common.configure"),
+          onAction: () =>
+            openConnectorForm("github", entry.defaultMcpUrl ?? "https://api.githubcopilot.com/mcp/"),
+          helperLabel: "",
+          onHelper: () => {},
+        };
+      }
+      case "gmail": {
+        const conn = props.mcpConn();
+        const isGm = Boolean(conn) && props.mcpUrl().toLowerCase().includes("gmail");
+        return {
+          connected: isGm,
+          statusText: isGm ? L("connectors.toolsCount", { count: conn?.tools.length ?? 0 }) : "",
+          actionLabel: isGm ? L("common.connected") : L("common.configure"),
+          onAction: () =>
+            openConnectorForm("gmail", entry.defaultMcpUrl ?? "https://mcp.gmail.com/mcp"),
+          helperLabel: "",
+          onHelper: () => {},
+        };
+      }
       case "context7": {
         const conn = props.mcpConn();
         const isC7 = Boolean(conn) && props.mcpUrl().includes("context7.com");
@@ -57,8 +99,7 @@ export function ConnectorsTab(props: SettingsModalProps) {
           statusText: isC7 ? L("connectors.toolsCount", { count: conn?.tools.length ?? 0 }) : "",
           actionLabel: isC7 ? L("common.connected") : L("common.connect"),
           onAction: () => {
-            props.onMcpUrlChange(entry.defaultMcpUrl ?? "https://mcp.context7.com/mcp");
-            setTimeout(() => props.onConnectMcp(), 20);
+            props.onConnectMcp(entry.defaultMcpUrl ?? "https://mcp.context7.com/mcp");
           },
           helperLabel: "",
           onHelper: () => {},
@@ -68,21 +109,26 @@ export function ConnectorsTab(props: SettingsModalProps) {
         const running = props.gatewayRunning();
         return {
           connected: running,
-          statusText: running ? ":11435" : "",
+          statusText: running ? ":11435 · API + MCP" : "",
           actionLabel: running ? L("common.stop") : L("common.start"),
           onAction: () => props.onToggleGateway(),
-          helperLabel: running ? DEFAULT_GATEWAY_URL : "",
-          onHelper: () => copyHelper("gateway", DEFAULT_GATEWAY_URL),
+          helperLabel: running ? DEFAULT_MCP_SERVER_URL : "",
+          onHelper: () => copyHelper("gateway", DEFAULT_MCP_SERVER_URL),
         };
       }
       case "mcp-custom": {
         const conn = props.mcpConn();
-        const isCustom = Boolean(conn) && !props.mcpUrl().includes("context7.com");
+        const urlLower = props.mcpUrl().toLowerCase();
+        const isCustom =
+          Boolean(conn) &&
+          !urlLower.includes("context7.com") &&
+          !urlLower.includes("github") &&
+          !urlLower.includes("gmail");
         return {
           connected: isCustom,
           statusText: isCustom ? (conn?.serverName ?? "") : "",
           actionLabel: L("common.configure"),
-          onAction: () => expandedForm.set(expandedForm() === "mcp" ? null : "mcp"),
+          onAction: () => openConnectorForm("mcp", props.mcpUrl()),
           helperLabel: "",
           onHelper: () => {},
         };
@@ -102,7 +148,7 @@ export function ConnectorsTab(props: SettingsModalProps) {
         <View
           role="button"
           class="px-2.5 py-1.5 rounded-[8px] bg-secondary border border-border hover:bg-muted/80 active:scale-[0.96] flex-row items-center gap-1 transition-all duration-150"
-          onPress={() => expandedForm.set(expandedForm() === "mcp" ? null : "mcp")}
+          onPress={() => openConnectorForm("mcp", props.mcpUrl())}
         >
           <Icon name="plus" size={12} tone="foreground" />
           <Text class="text-[11.5px] font-medium text-foreground">
@@ -132,12 +178,16 @@ export function ConnectorsTab(props: SettingsModalProps) {
         </If>
       </View>
 
-      {/* Inline Custom MCP Form */}
-      <If when={expandedForm() === "mcp"}>
+      {/* Inline Authenticated MCP Form (GitHub / Gmail / Custom Streamable HTTP) */}
+      <If when={expandedForm() !== null}>
         <View class="rounded-[12px] bg-secondary/70 border border-border p-3.5 flex-col gap-2">
           <View class="flex-row items-center justify-between">
             <Text class="text-[12.5px] font-medium text-foreground">
-              {L("connectors.customMcpTitle")}
+              {expandedForm() === "github"
+                ? "GitHub Remote MCP"
+                : expandedForm() === "gmail"
+                  ? "Gmail MCP"
+                  : L("connectors.customMcpTitle")}
             </Text>
             <View
               role="button"
@@ -148,21 +198,38 @@ export function ConnectorsTab(props: SettingsModalProps) {
               <Text class="text-[12px] text-muted-foreground">×</Text>
             </View>
           </View>
-          <View class="flex-row gap-2">
+          <View class="flex-col gap-2">
             <Input
-              class="flex-1 px-3 py-1.5 rounded-[8px] bg-background border border-border text-[12px] text-foreground"
-              placeholder="https://mcp.context7.com/mcp"
-              value={props.mcpUrl()}
-              onChange={(e) => props.onMcpUrlChange(e.value)}
+              class="w-full px-3 py-1.5 rounded-[8px] bg-background border border-border text-[12px] text-foreground"
+              placeholder="https://api.githubcopilot.com/mcp/"
+              value={mcpUrlDraft()}
+              onChange={(e) => mcpUrlDraft.set(e.value)}
             />
-            <View
-              role="button"
-              class="px-3 py-1.5 rounded-[8px] bg-primary justify-center active:scale-[0.96]"
-              onPress={props.onConnectMcp}
-            >
-              <Text class="text-[11.5px] font-medium text-primary-foreground">
-                {props.t().connect}
-              </Text>
+            <View class="flex-row gap-2">
+              <Input
+                class="flex-1 px-3 py-1.5 rounded-[8px] bg-background border border-border text-[12px] text-foreground"
+                placeholder={
+                  expandedForm() === "github"
+                    ? "GitHub PAT (ghp_… · Keychain)"
+                    : "Bearer Token (optional · Keychain)"
+                }
+                value={mcpTokenDraft()}
+                onChange={(e) => mcpTokenDraft.set(e.value)}
+              />
+              <View
+                role="button"
+                class="px-3 py-1.5 rounded-[8px] bg-primary justify-center active:scale-[0.96]"
+                onPress={() => {
+                  const kind = expandedForm() ?? "mcp";
+                  const tok = mcpTokenDraft().trim();
+                  if (tok) void saveCloudApiKeySecure(tok, `mcp-${kind}`);
+                  props.onConnectMcp(mcpUrlDraft().trim(), tok || undefined);
+                }}
+              >
+                <Text class="text-[11.5px] font-medium text-primary-foreground">
+                  {props.t().connect}
+                </Text>
+              </View>
             </View>
           </View>
         </View>

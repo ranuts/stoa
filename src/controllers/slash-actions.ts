@@ -1,8 +1,9 @@
 import type { SlashCommand } from "../commands";
 import type { SettingsTab } from "../components/EngineDrawer";
 import { tr } from "../i18n";
+import { workspaceScopeName } from "../memory";
 import { compactConversationHistory } from "../rag";
-import { openOrCreateEmptyThread, type AppStore } from "../store/useAppStore";
+import { nextId, openOrCreateEmptyThread, type AppStore } from "../store/useAppStore";
 import type { Session } from "../types";
 
 export interface SlashActionContext {
@@ -56,6 +57,20 @@ export function dispatchSlashCommand(
   if (cmd.id === "thinking") {
     store.enableThinking.update((v) => !v);
     ctx.showNotice(store.enableThinking() ? "Thinking: ON" : "Thinking: OFF");
+    return;
+  }
+  if (cmd.id === "remember") {
+    const fact = trailingText.trim();
+    if (!fact) {
+      ctx.showNotice(tr(store.locale(), "notices.memoryUsageHint"));
+      return;
+    }
+    const scope = workspaceScopeName(store.workspaceDir());
+    store.memories.update((list) => [
+      { id: nextId("mem"), content: fact, enabled: true, createdAt: Date.now(), scope },
+      ...list.filter((m) => m.content !== fact),
+    ]);
+    ctx.showNotice(tr(store.locale(), "notices.memorySaved", { scope }));
     return;
   }
   if (cmd.id === "models") {

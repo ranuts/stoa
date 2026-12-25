@@ -73,6 +73,10 @@ export function createEngineActions(hooks: EngineActionHooks) {
       const picked = await FileDialog.openFolder({ title: store.t().workspaceFolder });
       if (!picked) return;
       store.workspaceDir.set(picked);
+      const activeId = store.activeSessionId();
+      store.sessions.update((list) =>
+        list.map((s) => (s.id === activeId ? { ...s, workspaceDir: picked } : s)),
+      );
       store.workspacePanelOpen.set(true);
       await refreshWorkspaceFiles(picked);
       showNotice(`${store.t().workspaceFolder}: ${picked.split(/[/\\]/).pop() ?? picked}`);
@@ -205,14 +209,15 @@ export function createEngineActions(hooks: EngineActionHooks) {
     }
   }
 
-  async function handleConnectMcp() {
-    const url = store.mcpUrl().trim();
+  async function handleConnectMcp(overrideUrl?: string, authToken?: string) {
+    const url = (overrideUrl ?? store.mcpUrl()).trim();
+    if (overrideUrl !== undefined) store.mcpUrl.set(url);
     if (!url) {
       store.mcpConn.set(null);
       return;
     }
     try {
-      const conn = await connectMcpServer(url);
+      const conn = await connectMcpServer(url, authToken);
       store.mcpConn.set(conn);
       showNotice(`MCP connected: ${conn.serverName} (${conn.tools.length} tools)`);
     } catch (err) {

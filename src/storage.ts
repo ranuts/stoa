@@ -66,6 +66,7 @@ interface ThreadMeta {
   title: string;
   updatedAt?: number;
   pinned?: boolean;
+  workspaceDir?: string;
 }
 
 interface PersistedIndex {
@@ -166,6 +167,7 @@ export async function loadPersistedState(): Promise<PersistedState | null> {
         title: meta.title,
         updatedAt: meta.updatedAt,
         pinned: meta.pinned,
+        workspaceDir: meta.workspaceDir,
         messages,
       });
     }
@@ -195,6 +197,7 @@ export async function savePersistedState(state: PersistedState): Promise<void> {
         title: s.title,
         updatedAt: s.updatedAt,
         pinned: s.pinned,
+        workspaceDir: s.workspaceDir,
       })),
       settings: state.settings,
     };

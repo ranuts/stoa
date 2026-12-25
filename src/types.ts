@@ -33,6 +33,7 @@ export interface MemoryItem {
   content: string;
   enabled: boolean;
   createdAt: number;
+  scope?: string;
 }
 
 export interface ScheduledTask {
@@ -73,6 +74,7 @@ export interface MessageVersion {
   sources?: WebSource[];
   metrics?: TurnMetrics;
   plan?: PlanStep[];
+  modelName?: string;
 }
 
 export interface ChatMessage {
@@ -85,6 +87,7 @@ export interface ChatMessage {
   sources?: WebSource[];
   metrics?: TurnMetrics;
   plan?: PlanStep[];
+  modelName?: string;
   versions?: MessageVersion[];
   activeVersionIndex?: number;
   interrupted?: boolean;
@@ -114,4 +117,6 @@ export interface Session {
   messages: ChatMessage[];
   updatedAt?: number;
   pinned?: boolean;
+  workspaceDir?: string;
+  unread?: boolean;
 }

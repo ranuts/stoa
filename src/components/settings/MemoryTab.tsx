@@ -71,7 +71,14 @@ export function MemoryTab(props: SettingsModalProps) {
                   idx() < props.memories().length - 1 ? "border-b border-border" : ""
                 }`}
               >
-                <Text class="flex-1 text-[12.5px] text-foreground">{mem().content}</Text>
+                <View class="flex-1 min-w-0 flex-col gap-0.5">
+                  <Text class="text-[12.5px] text-foreground">{mem().content}</Text>
+                  <If when={Boolean(mem().scope && mem().scope !== "global")}>
+                    <Text class="text-[10.5px] text-muted-foreground">
+                      @{mem().scope}
+                    </Text>
+                  </If>
+                </View>
                 <View class="flex-row items-center gap-2">
                   <Switch
                     checked={mem().enabled}

@@ -7,6 +7,7 @@ export type SlashCommandId =
   | "compact"
   | "thinking"
   | "web"
+  | "remember"
   | "models"
   | "export"
   | "stop";
@@ -86,6 +87,15 @@ export const SLASH_COMMANDS: SlashCommand[] = [
     labelZh: "切换深度思考",
     descEn: "Turn reasoning budget ON or OFF",
     descZh: "开启或关闭 Thinking 推理链",
+  },
+  {
+    id: "remember",
+    command: "/remember",
+    icon: "sparkles",
+    labelEn: "Save to Memory",
+    labelZh: "记住一条偏好",
+    descEn: "Save a durable preference or project fact (/remember ...)",
+    descZh: "将偏好或项目约定写入长期记忆（/remember 内容）",
   },
   {
     id: "models",

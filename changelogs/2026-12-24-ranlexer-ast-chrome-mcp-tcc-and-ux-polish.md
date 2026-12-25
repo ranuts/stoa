@@ -72,3 +72,10 @@ Following the `v0.1.3` UI overhaul, real-world macOS testing surfaced a cluster 
    - Added `interrupted` state + quiet `Stopped` marker for user-aborted partial replies; changed historical message footer actions to hover-reveal (`group-hover:opacity-100`) and collapsed verbose 5-part metrics into a clickable compact pill (`53.8 tok/s · 4.2s ›`).
    - Migrated Markdown hyperlinks and reference source items to native `nsh/base` `<Link>` so only links display the macOS pointing-hand cursor and URL hover hints while native buttons keep the standard arrow cursor.
 6. **Verification**: `nsh check && nsh test` passed (`0` errors, `11/11` tests).
+
+## Milestone Extensions (2026-12-25)
+
+1. **Per-Session Workspaces, Sidebar Status Dots & Model Attribution**: Persisted per-session `workspaceDir` in `index.json`, auto-synced active workspace on thread switch, added sidebar attention dots (generating / approval / unread) + folder indicators, and recorded `modelName` on every assistant message and version.
+2. **Proactive Scoped Memory**: Added `src/memory.ts` (`selectRelevantMemories`, `extractExplicitMemory`, `workspaceScopeName`), `/remember` slash command, explicit `"记住：..."` / `"remember that ..."` auto-capture, and `@scope` badges in `MemoryTab.tsx`.
+3. **Live Artifact Preview**: Added `Code | Preview` toggle in `WorkspacePanel.tsx` using native `nsh` `<WebView>` (with browser fallback) for `html`, `svg`, and `mermaid` artifacts.
+4. **Stoa MCP Server (`:11435/mcp`) + GitHub & Gmail MCP**: Upgraded `src/gateway.ts` to expose `POST /mcp` (JSON-RPC 2.0 `stoa_list_memories`, `stoa_add_memory`, `stoa_search_threads`), added Bearer auth + SSE response handling to `src/mcp.ts`, and added **GitHub** (`https://api.githubcopilot.com/mcp/`) and **Gmail** MCP connectors with Keychain-stored tokens in `ConnectorsTab.tsx`.

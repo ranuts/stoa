@@ -596,6 +596,7 @@ function App() {
       onClearWorkspaceDir={() => {
         store.workspaceDir.set("");
         store.workspaceFiles.set([]);
+        updateSession(store.activeSessionId(), (s) => ({ ...s, workspaceDir: undefined }));
       }}
       permissionMode={store.permissionMode}
       onSetPermissionMode={setPermissionMode}
@@ -692,6 +693,8 @@ function App() {
           locale={store.locale}
           sessions={store.sessions}
           activeSessionId={store.activeSessionId}
+          generatingSessionId={store.generatingSessionId}
+          pendingApproval={() => Boolean(store.pendingApproval())}
           onOpenSearch={() => store.searchOpen.set(true)}
           onNewThread={() => {
             openOrCreateEmptyThread(store);
@@ -700,6 +703,14 @@ function App() {
           onSelectSession={(id) => {
             store.activeSessionId.set(id);
             store.mainView.set("chat");
+            const target = store.sessions().find((s) => s.id === id);
+            if (target?.unread) {
+              updateSession(id, (s) => ({ ...s, unread: false }));
+            }
+            if (target?.workspaceDir && target.workspaceDir !== store.workspaceDir()) {
+              store.workspaceDir.set(target.workspaceDir);
+              void actions.refreshWorkspaceFiles(target.workspaceDir);
+            }
           }}
           onDeleteSession={(id) => deleteSessionById(store, id)}
           onBatchDeleteSessions={(ids) => batchDeleteSessionsByIds(store, ids)}
@@ -1064,7 +1075,7 @@ function App() {
           mcpUrl={store.mcpUrl}
           onMcpUrlChange={(v) => store.mcpUrl.set(v)}
           mcpConn={store.mcpConn}
-          onConnectMcp={() => void actions.handleConnectMcp()}
+          onConnectMcp={(url, token) => void actions.handleConnectMcp(url, token)}
           chromeMcpConn={store.chromeMcpConn}
           onToggleChromeMcp={() => void actions.handleToggleChromeMcp()}
           searchApiProvider={store.searchApiProvider}

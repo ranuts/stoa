@@ -148,6 +148,7 @@ export function createAppStore(mobile: boolean) {
   const pendingImages = signal<ImageAttachment[]>([]);
   const attachedDocs = signal<AttachedDocument[]>([]);
   const isGenerating = signal<boolean>(false);
+  const generatingSessionId = signal<string | null>(null);
   const streamingOverlay = signal<StreamingOverlay | null>(null);
   const progressStep = signal<number>(0);
   const progressDots = computed(() => ".".repeat((progressStep() % 3) + 1));
@@ -272,6 +273,7 @@ export function createAppStore(mobile: boolean) {
     pendingImages,
     attachedDocs,
     isGenerating,
+    generatingSessionId,
     streamingOverlay,
     progressStep,
     progressDots,

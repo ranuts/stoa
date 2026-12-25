@@ -4,6 +4,7 @@ import { isDesktopPlatform } from "./platform";
 
 export const DEFAULT_GATEWAY_PORT = 11435;
 export const DEFAULT_GATEWAY_URL = `http://127.0.0.1:${DEFAULT_GATEWAY_PORT}/v1`;
+export const DEFAULT_MCP_SERVER_URL = `http://127.0.0.1:${DEFAULT_GATEWAY_PORT}/mcp`;
 
 let gatewayChild: ChildProcess | null = null;
 
@@ -13,9 +14,12 @@ let gatewayChild: ChildProcess | null = null;
  * the source repository on disk.
  */
 export const EMBEDDED_GATEWAY_SCRIPT = `import http from "node:http";
+import fs from "node:fs/promises";
+import path from "node:path";
 
 const PORT = Number(process.env.STOA_GATEWAY_PORT || 11435);
 const HOST = "127.0.0.1";
+const DATA_DIR = process.env.STOA_DATA_DIR || "";
 const trimSlash = (s) => { let r = s; while (r.endsWith("/")) r = r.slice(0, -1); return r; };
 const LOCAL_UPSTREAM = trimSlash(process.env.STOA_LOCAL_UPSTREAM || "http://127.0.0.1:8080");
 const CLOUD_UPSTREAM = trimSlash(process.env.STOA_CLOUD_UPSTREAM || "");
@@ -135,6 +139,129 @@ async function handleRequest(req, res) {
     return;
   }
 
+  if (url === "/mcp" && req.method === "POST") {
+    const rawBody = await readBody(req);
+    let rpc = {};
+    try {
+      rpc = JSON.parse(rawBody.toString("utf8"));
+    } catch {
+      res.writeHead(400, { "Content-Type": "application/json" });
+      res.end(JSON.stringify({ jsonrpc: "2.0", id: null, error: { code: -32700, message: "Invalid JSON" } }));
+      return;
+    }
+    const id = rpc.id ?? null;
+    const method = rpc.method || "";
+    const reply = (result) => {
+      res.writeHead(200, { "Content-Type": "application/json" });
+      res.end(JSON.stringify({ jsonrpc: "2.0", id, result }));
+    };
+
+    if (method === "initialize") {
+      reply({
+        protocolVersion: "2024-11-05",
+        capabilities: { tools: {} },
+        serverInfo: { name: "stoa-memory-mcp", version: "0.1.3" },
+      });
+      return;
+    }
+    if (method === "notifications/initialized") {
+      res.writeHead(204);
+      res.end();
+      return;
+    }
+    if (method === "tools/list") {
+      reply({
+        tools: [
+          {
+            name: "stoa_list_memories",
+            description: "List durable user preferences and project memories stored in Stoa.",
+            inputSchema: { type: "object", properties: { query: { type: "string" } } },
+          },
+          {
+            name: "stoa_add_memory",
+            description: "Save a durable preference or project fact into Stoa long-term memory.",
+            inputSchema: {
+              type: "object",
+              properties: { content: { type: "string" }, scope: { type: "string" } },
+              required: ["content"],
+            },
+          },
+          {
+            name: "stoa_search_threads",
+            description: "Search recent local Stoa conversation threads by keyword.",
+            inputSchema: {
+              type: "object",
+              properties: { query: { type: "string" } },
+              required: ["query"],
+            },
+          },
+        ],
+      });
+      return;
+    }
+    if (method === "tools/call") {
+      const name = rpc.params?.name || "";
+      const args = rpc.params?.arguments || {};
+      const idxPath = DATA_DIR ? path.join(DATA_DIR, "index.json") : "";
+      if (!idxPath) {
+        reply({ content: [{ type: "text", text: "Stoa data directory not configured." }] });
+        return;
+      }
+      try {
+        const rawIdx = await fs.readFile(idxPath, "utf8");
+        const parsedIdx = JSON.parse(rawIdx);
+        if (name === "stoa_list_memories") {
+          const q = String(args.query || "").trim().toLowerCase();
+          const mems = Array.isArray(parsedIdx?.settings?.memories) ? parsedIdx.settings.memories : [];
+          const matched = mems
+            .filter((m) => m.enabled && (!q || String(m.content || "").toLowerCase().includes(q)))
+            .map((m) => \`- [\${m.scope || "global"}] \${m.content}\`);
+          reply({ content: [{ type: "text", text: matched.join("\\n") || "(no matching memories)" }] });
+          return;
+        }
+        if (name === "stoa_add_memory") {
+          const content = String(args.content || "").trim();
+          if (!content) {
+            reply({ content: [{ type: "text", text: "Error: content is required" }] });
+            return;
+          }
+          parsedIdx.settings = parsedIdx.settings || {};
+          parsedIdx.settings.memories = Array.isArray(parsedIdx.settings.memories)
+            ? parsedIdx.settings.memories
+            : [];
+          parsedIdx.settings.memories.unshift({
+            id: \`mem-\${Date.now().toString(36)}\`,
+            content,
+            enabled: true,
+            createdAt: Date.now(),
+            scope: String(args.scope || "global"),
+          });
+          await fs.writeFile(idxPath, JSON.stringify(parsedIdx, null, 2));
+          reply({ content: [{ type: "text", text: \`Saved memory: \${content}\` }] });
+          return;
+        }
+        if (name === "stoa_search_threads") {
+          const q = String(args.query || "").trim().toLowerCase();
+          const threads = Array.isArray(parsedIdx?.threads) ? parsedIdx.threads : [];
+          const hits = threads
+            .filter((t) => String(t.title || "").toLowerCase().includes(q))
+            .slice(0, 10)
+            .map((t) => \`- \${t.title} (\${t.id})\`);
+          reply({ content: [{ type: "text", text: hits.join("\\n") || "(no matching threads)" }] });
+          return;
+        }
+      } catch (e) {
+        reply({ content: [{ type: "text", text: \`Error: \${e?.message || e}\` }] });
+        return;
+      }
+      reply({ content: [{ type: "text", text: \`Unknown Stoa MCP tool: \${name}\` }] });
+      return;
+    }
+    res.writeHead(400, { "Content-Type": "application/json" });
+    res.end(JSON.stringify({ jsonrpc: "2.0", id, error: { code: -32601, message: \`Method not found: \${method}\` } }));
+    return;
+  }
+
   res.writeHead(404, { "Content-Type": "application/json" });
   res.end(JSON.stringify({ error: { message: \`Unknown route: \${url}\` } }));
 }
@@ -205,6 +332,7 @@ export async function startLocalGateway(opts: GatewayOptions): Promise<string> {
     "/usr/bin/env",
     [
       `STOA_GATEWAY_PORT=${port}`,
+      `STOA_DATA_DIR=${process.dataDir ?? ""}`,
       `STOA_LOCAL_UPSTREAM=${opts.localUpstream}`,
       `STOA_CLOUD_UPSTREAM=${opts.cloudUpstream ?? ""}`,
       `STOA_CLOUD_KEY=${opts.cloudApiKey ?? ""}`,

@@ -21,6 +21,7 @@ import {
   captureWriteBackup,
 } from "./hitl";
 import { tr, type Locale } from "./i18n";
+import { selectRelevantMemories } from "./memory";
 import { callMcpTool, mcpToolsToOpenAI, type McpServerConnection } from "./mcp";
 import {
   callChromeMcpTool,
@@ -65,6 +66,7 @@ export interface AgentTurnContext {
 
   // Read current reactive state
   locale: Locale;
+  modelName?: string;
   routeTarget: RouteTarget;
   baseUrl: string;
   cloudConfig: CloudConfig;
@@ -122,7 +124,12 @@ export function stripLeakedToolCalls(text: string): string {
  */
 export async function executeAssistantTurn(ctx: AgentTurnContext): Promise<string> {
   const { sessionId, session, userText, images, nextId } = ctx;
-  const assistantMsg: ChatMessage = { id: nextId("msg"), role: "assistant", content: "" };
+  const assistantMsg: ChatMessage = {
+    id: nextId("msg"),
+    role: "assistant",
+    content: "",
+    modelName: ctx.modelName,
+  };
   ctx.updateSession(sessionId, (s) => ({ ...s, messages: [...s.messages, assistantMsg] }));
 
   const executedTools: ToolCallRecord[] = [];
@@ -303,7 +310,7 @@ export async function executeAssistantTurn(ctx: AgentTurnContext): Promise<strin
   const wsContext = ctx.workspaceDir
     ? `\n\n[Bound Local Workspace]\nDirectory: ${ctx.workspaceDir}\nTop-level entries (${ctx.workspaceFiles.length}): ${ctx.workspaceFiles.join(", ")}\nYou can inspect files in this workspace using list_directory and read_text_file.`
     : "";
-  const activeMemories = ctx.memories.filter((m) => m.enabled);
+  const activeMemories = selectRelevantMemories(ctx.memories, userText, ctx.workspaceDir, 8);
   const memoryContext =
     activeMemories.length > 0
       ? `\n\n[User Long-Term Memory]\n${activeMemories.map((m) => `- ${m.content}`).join("\n")}`
@@ -533,7 +540,7 @@ export async function executeAssistantTurn(ctx: AgentTurnContext): Promise<strin
             const isMcp = tc.name.startsWith("mcp__") && ctx.mcpConn !== null;
             const isChrome = tc.name.startsWith("chrome__") && ctx.chromeMcpConn !== null;
             const rawOut = isMcp
-              ? await callMcpTool(ctx.mcpConn!.url, tc.name, tc.args)
+              ? await callMcpTool(ctx.mcpConn!.url, tc.name, tc.args, ctx.mcpConn!.authToken)
               : isChrome
                 ? await callChromeMcpTool(tc.name, tc.args)
                 : await executeLocalTool(
@@ -613,6 +620,7 @@ export async function executeAssistantTurn(ctx: AgentTurnContext): Promise<strin
           sources: m.sources,
           metrics: currentRes.metrics,
           plan: finalPlan,
+          modelName: ctx.modelName,
         };
         const prevVersions = ctx.previousVersions ?? [];
         const allVersions = prevVersions.length > 0 ? [...prevVersions, nextVersion] : undefined;
@@ -623,6 +631,7 @@ export async function executeAssistantTurn(ctx: AgentTurnContext): Promise<strin
           toolCalls: finalTools,
           metrics: currentRes.metrics,
           plan: finalPlan,
+          modelName: ctx.modelName,
           versions: allVersions,
           activeVersionIndex: allVersions ? allVersions.length - 1 : undefined,
         };

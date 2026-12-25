@@ -40,6 +40,8 @@ import {
   extractReasoningSummary,
   formatDurationCompact,
 } from "./src/components/TurnProcessView";
+import { buildArtifactPreviewHtml } from "./src/components/WorkspacePanel";
+import { extractExplicitMemory, selectRelevantMemories } from "./src/memory";
 import { buildWebGroundingContext, filterRelevantResults, rewriteSearchQuery } from "./src/web";
 
 test("auto-router selects vision, hard logic, cloud, and fast daily tiers", () => {
@@ -509,4 +511,16 @@ test("guards workspace queries from web search, caches streaming blocks, formats
   expect(formatDurationCompact(4230)).toBe("4.2s");
   expect(formatDurationCompact(75000)).toBe("1m 15s");
   expect(parseContentBlocks("Section A\n\n---\n\nSection B").some((b) => b.type === "hr")).toBe(true);
+
+  // Scoped proactive memory, Artifact preview HTML, and GitHub/Gmail connectors
+  expect(extractExplicitMemory("记住：默认使用 TypeScript 严格模式")).toBe("默认使用 TypeScript 严格模式");
+  expect(extractExplicitMemory("remember that I prefer concise replies")).toBe("I prefer concise replies");
+  const mems = [
+    { id: "1", content: "Use TypeScript strict mode", enabled: true, createdAt: 1, scope: "stoa" },
+    { id: "2", content: "Cooking recipe notes", enabled: true, createdAt: 2, scope: "other" },
+  ];
+  expect(selectRelevantMemories(mems, "TypeScript check", "/tmp/stoa", 1)[0].id).toBe("1");
+  expect(buildArtifactPreviewHtml({ title: "chart.svg", lang: "svg", content: "<svg/>" }, false)).toContain("<svg/>");
+  expect(CONNECTOR_CATALOG.some((c) => c.id === "github")).toBe(true);
+  expect(CONNECTOR_CATALOG.some((c) => c.id === "gmail")).toBe(true);
 });

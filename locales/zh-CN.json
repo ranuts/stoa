@@ -326,7 +326,10 @@
     "chooseFolder": "选择本地目录…",
     "artifactEmptyHint": "点击聊天中任意代码块右上角的「Artifact」即可在此放大浏览或另存为文件",
     "copiedArtifact": "已复制产物内容",
-    "saveBtn": "另存…"
+    "saveBtn": "另存…",
+    "codeTab": "代码",
+    "previewTab": "预览",
+    "openBrowser": "浏览器打开 ↗"
   },
   "notices": {
     "steeringNow": "已打断当前生成，立即发送新消息…",
@@ -363,7 +366,9 @@
     "branchedEdited": "已基于修改后的消息创建分支会话",
     "branchedTurn": "已从该轮对话创建分支会话",
     "checkedUpdates": "已检查 Stoa 更新",
-    "downloadCancelled": "已取消模型下载"
+    "downloadCancelled": "已取消模型下载",
+    "memorySaved": "已存入长期记忆（{{scope}}）",
+    "memoryUsageHint": "用法：/remember <需要长期记住的偏好或项目约定>"
   },
   "tools": {
     "taskPlan": "任务进度",

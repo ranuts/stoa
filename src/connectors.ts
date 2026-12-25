@@ -1,6 +1,6 @@
 import type { IconName } from "./components/Icon";
 
-export type ConnectorId = "chrome" | "context7" | "gateway" | "mcp-custom";
+export type ConnectorId = "chrome" | "github" | "gmail" | "context7" | "gateway" | "mcp-custom";
 
 export interface ConnectorCatalogEntry {
   id: ConnectorId;
@@ -26,6 +26,24 @@ export const CONNECTOR_CATALOG: ConnectorCatalogEntry[] = [
     descZh: "直连已打开的 Chrome 进行真实 Google 搜索与页面读取",
     descEn: "Live Google search & DOM inspection via your open Chrome",
     desktopOnly: true,
+  },
+  {
+    id: "github",
+    icon: "git-branch",
+    name: "GitHub",
+    badge: "MCP · Remote",
+    descZh: "读取仓库、Issue、Pull Request 与代码搜索（GitHub 官方远程 MCP）",
+    descEn: "Repos, Issues, Pull Requests & code search via GitHub official remote MCP",
+    defaultMcpUrl: "https://api.githubcopilot.com/mcp/",
+  },
+  {
+    id: "gmail",
+    icon: "plug",
+    name: "Gmail",
+    badge: "MCP · HTTP",
+    descZh: "检索收件箱、读取邮件与草拟回复（支持自定义 Gmail MCP 端点）",
+    descEn: "Search inbox, read threads & draft replies via any Gmail MCP endpoint",
+    defaultMcpUrl: "https://mcp.gmail.com/mcp",
   },
   {
     id: "context7",

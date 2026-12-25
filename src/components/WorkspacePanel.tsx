@@ -1,6 +1,6 @@
 import * as fs from "fs/promises";
 import { spawn } from "process";
-import { Clipboard, Scroll, Text, View, colorScheme, effect, signal } from "nsh";
+import { Clipboard, Scroll, Text, View, WebView, colorScheme, effect, signal } from "nsh";
 import { FileDialog, revealPath } from "nsh/desktop";
 import { tr, type I18nKey, type Locale } from "../i18n";
 import { syntaxColor, tokenizeCode } from "../syntax";
@@ -37,6 +37,40 @@ function openExternalApp(appName: string, targetDir: string) {
   }
 }
 
+function isPreviewableArtifact(art: ArtifactItem | null): boolean {
+  if (!art) return false;
+  const lang = (art.lang || "").toLowerCase();
+  const title = (art.title || "").toLowerCase();
+  return (
+    lang === "html" ||
+    lang === "htm" ||
+    lang === "svg" ||
+    lang === "mermaid" ||
+    title.endsWith(".html") ||
+    title.endsWith(".svg")
+  );
+}
+
+export function buildArtifactPreviewHtml(art: ArtifactItem, dark: boolean): string {
+  const lang = (art.lang || "").toLowerCase();
+  const bg = dark ? "#161618" : "#ffffff";
+  const fg = dark ? "#f4f4f6" : "#18181b";
+  if (lang === "html" || lang === "htm") {
+    return art.content;
+  }
+  if (lang === "svg") {
+    return `<!doctype html><html><head><meta charset="utf-8"><style>html,body{margin:0;padding:16px;background:${bg};color:${fg};display:flex;align-items:center;justify-content:center;min-height:100vh;box-sizing:border-box;}svg{max-width:100%;height:auto;}</style></head><body>${art.content}</body></html>`;
+  }
+  if (lang === "mermaid") {
+    const escaped = art.content
+      .replaceAll("&", "&amp;")
+      .replaceAll("<", "&lt;")
+      .replaceAll(">", "&gt;");
+    return `<!doctype html><html><head><meta charset="utf-8"><script src="https://cdn.jsdelivr.net/npm/mermaid@11/dist/mermaid.min.js"></script><style>html,body{margin:0;padding:16px;background:${bg};color:${fg};font-family:-apple-system,sans-serif;}.mermaid{display:flex;justify-content:center;}</style></head><body><div class="mermaid">${escaped}</div><script>mermaid.initialize({startOnLoad:true,theme:"${dark ? "dark" : "default"}"});</script></body></html>`;
+  }
+  return `<!doctype html><html><body style="background:${bg};color:${fg};font-family:monospace;white-space:pre-wrap;padding:16px;">${art.content}</body></html>`;
+}
+
 export function WorkspacePanel(props: WorkspacePanelProps) {
   const L = (k: I18nKey, p?: Record<string, string | number>) => tr(props.locale(), k, p);
   const currentDir = signal<string>(props.rootDir());
@@ -44,6 +78,20 @@ export function WorkspacePanel(props: WorkspacePanelProps) {
   const previewName = signal<string>("");
   const previewText = signal<string>("");
   const copiedArtifact = signal<boolean>(false);
+  const artifactMode = signal<"code" | "preview">("code");
+
+  const openArtifactInBrowser = async () => {
+    const art = props.artifact();
+    if (!art) return;
+    try {
+      const html = buildArtifactPreviewHtml(art, colorScheme() === "dark");
+      const tmpPath = `/tmp/stoa-artifact-${Date.now().toString(36)}.html`;
+      await fs.writeFile(tmpPath, html);
+      spawn("/usr/bin/open", [tmpPath], { lines: true });
+    } catch {
+      // ignore
+    }
+  };
 
   const loadDir = async (dir: string) => {
     if (!dir) {
@@ -326,6 +374,32 @@ export function WorkspacePanel(props: WorkspacePanelProps) {
                 {props.artifact()?.title ?? ""}
               </Text>
               <View class="flex-row items-center gap-1.5">
+                <If when={isPreviewableArtifact(props.artifact())}>
+                  <View class="p-0.5 rounded-[7px] bg-muted flex-row">
+                    <View
+                      role="button"
+                      class={`px-2 py-0.5 rounded-[5px] ${
+                        artifactMode() === "code" ? "bg-card shadow-xs" : ""
+                      }`}
+                      onPress={() => artifactMode.set("code")}
+                    >
+                      <Text class="text-[10.5px] font-medium text-foreground">
+                        {L("workspace.codeTab")}
+                      </Text>
+                    </View>
+                    <View
+                      role="button"
+                      class={`px-2 py-0.5 rounded-[5px] ${
+                        artifactMode() === "preview" ? "bg-card shadow-xs" : ""
+                      }`}
+                      onPress={() => artifactMode.set("preview")}
+                    >
+                      <Text class="text-[10.5px] font-medium text-foreground">
+                        {L("workspace.previewTab")}
+                      </Text>
+                    </View>
+                  </View>
+                </If>
                 <View
                   role="button"
                   class={`px-2 py-1 rounded-[6px] flex-row items-center gap-1 active:scale-[0.94] transition-all duration-150 ${
@@ -363,31 +437,67 @@ export function WorkspacePanel(props: WorkspacePanelProps) {
                 </View>
               </View>
             </View>
-            <Scroll class="flex-1 p-3.5">
-              <View selectable>
-                <Text
-                  class="text-[12.5px] leading-[19px]"
-                  style={getMonoFontFamily() ? { fontFamily: getMonoFontFamily() } : {}}
-                >
-                  <Each
-                    of={tokenizeCode(
-                      props.artifact()?.content ?? "",
-                      props.artifact()?.lang ?? "text",
-                    )}
-                  >
-                    {(tok) => (
-                      <Text
-                        style={{
-                          color: syntaxColor(tok().kind, colorScheme() === "dark"),
-                        }}
+            <If
+              when={artifactMode() === "preview" && isPreviewableArtifact(props.artifact())}
+              else={
+                <Scroll class="flex-1 p-3.5">
+                  <View selectable>
+                    <Text
+                      class="text-[12.5px] leading-[19px]"
+                      style={getMonoFontFamily() ? { fontFamily: getMonoFontFamily() } : {}}
+                    >
+                      <Each
+                        of={tokenizeCode(
+                          props.artifact()?.content ?? "",
+                          props.artifact()?.lang ?? "text",
+                        )}
                       >
-                        {tok().text}
+                        {(tok) => (
+                          <Text
+                            style={{
+                              color: syntaxColor(tok().kind, colorScheme() === "dark"),
+                            }}
+                          >
+                            {tok().text}
+                          </Text>
+                        )}
+                      </Each>
+                    </Text>
+                  </View>
+                </Scroll>
+              }
+            >
+              <View class="flex-1 flex-col">
+                <If
+                  when={WebView.available()}
+                  else={
+                    <View class="flex-1 items-center justify-center p-6 gap-2.5">
+                      <Text class="text-[12px] text-muted-foreground text-center">
+                        {props.artifact()?.title ?? ""}
                       </Text>
-                    )}
-                  </Each>
-                </Text>
+                      <View
+                        role="button"
+                        class="px-3 py-1.5 rounded-lg bg-primary active:scale-[0.96]"
+                        onPress={() => void openArtifactInBrowser()}
+                      >
+                        <Text class="text-[11.5px] font-medium text-primary-foreground">
+                          {L("workspace.openBrowser")}
+                        </Text>
+                      </View>
+                    </View>
+                  }
+                >
+                  <WebView
+                    class="flex-1 w-full"
+                    html={
+                      props.artifact()
+                        ? buildArtifactPreviewHtml(props.artifact()!, colorScheme() === "dark")
+                        : ""
+                    }
+                  />
+                </If>
               </View>
-            </Scroll>
+            </If>
           </If>
         </View>
       </If>

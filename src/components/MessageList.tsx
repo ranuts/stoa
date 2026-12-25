@@ -487,29 +487,37 @@ export function MessageList(props: MessageListProps) {
                       </If>
                     </View>
 
-                    <If when={Boolean(msg().metrics)}>
+                    <If when={Boolean(msg().metrics) || Boolean(msg().modelName)}>
                       <View
                         role="button"
                         class="px-1.5 py-0.5 rounded-[6px] hover:bg-muted/60 flex-row items-center gap-1 transition-colors"
-                        onPress={() =>
+                        onPress={() => {
+                          if (!msg().metrics) return;
                           expandedMetrics.update((prev) => ({
                             ...prev,
                             [msg().id]: !prev[msg().id],
-                          }))
-                        }
+                          }));
+                        }}
                       >
                         <Text class="text-[11px] text-muted-foreground/75" style={monoFont()}>
-                          {msg().metrics
-                            ? expandedMetrics()[msg().id]
-                              ? formatMetrics(msg().metrics!, currentLocale())
-                              : formatMetricsCompact(msg().metrics!, currentLocale())
-                            : ""}
+                          {[
+                            msg().modelName ?? "",
+                            msg().metrics
+                              ? expandedMetrics()[msg().id]
+                                ? formatMetrics(msg().metrics!, currentLocale())
+                                : formatMetricsCompact(msg().metrics!, currentLocale())
+                              : "",
+                          ]
+                            .filter(Boolean)
+                            .join(" · ")}
                         </Text>
-                        <Icon
-                          name={expandedMetrics()[msg().id] ? "chevron-down" : "chevron-right"}
-                          size={10}
-                          tone="muted"
-                        />
+                        <If when={Boolean(msg().metrics)}>
+                          <Icon
+                            name={expandedMetrics()[msg().id] ? "chevron-down" : "chevron-right"}
+                            size={10}
+                            tone="muted"
+                          />
+                        </If>
                       </View>
                     </If>
                   </View>

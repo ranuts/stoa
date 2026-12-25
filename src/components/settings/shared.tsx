@@ -101,7 +101,7 @@ export interface SettingsModalProps {
   mcpUrl: () => string;
   onMcpUrlChange: (v: string) => void;
   mcpConn: () => McpServerConnection | null;
-  onConnectMcp: () => void;
+  onConnectMcp: (overrideUrl?: string, authToken?: string) => void;
   chromeMcpConn: () => StdioMcpConnection | null;
   onToggleChromeMcp: () => void;
   searchApiProvider: () => SearchApiProvider;

@@ -11,6 +11,8 @@ export interface SidebarProps {
   locale?: () => Locale;
   sessions: () => Session[];
   activeSessionId: () => string;
+  generatingSessionId?: () => string | null;
+  pendingApproval?: () => boolean;
   onOpenSearch: () => void;
   onNewThread: () => void;
   onSelectSession: (id: string) => void;
@@ -268,6 +270,28 @@ export function Sidebar(props: SidebarProps) {
                                 <Text class="text-[9px] font-bold text-primary-foreground">✓</Text>
                               </If>
                             </View>
+                          </If>
+                          <If when={!multiSelect()}>
+                            <If
+                              when={
+                                props.generatingSessionId?.() === s().id || Boolean(s().unread)
+                              }
+                            >
+                              <View
+                                class="w-1.5 h-1.5 rounded-full"
+                                style={{
+                                  backgroundColor:
+                                    props.generatingSessionId?.() === s().id
+                                      ? props.pendingApproval?.()
+                                        ? "#d97706"
+                                        : "#28a948"
+                                      : "#3b82f6",
+                                }}
+                              />
+                            </If>
+                            <If when={Boolean(s().workspaceDir)}>
+                              <Icon name="folder" size={11} tone="muted" />
+                            </If>
                           </If>
                           <Text
                             class={`flex-1 text-[13px] ${

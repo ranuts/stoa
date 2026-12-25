@@ -326,7 +326,10 @@
     "chooseFolder": "Choose Folder…",
     "artifactEmptyHint": "Click 'Artifact' on any code block in chat to inspect or save it here",
     "copiedArtifact": "Copied artifact",
-    "saveBtn": "Save…"
+    "saveBtn": "Save…",
+    "codeTab": "Code",
+    "previewTab": "Preview",
+    "openBrowser": "Open ↗"
   },
   "notices": {
     "steeringNow": "Interrupting current reply to send now…",
@@ -363,7 +366,9 @@
     "branchedEdited": "Branched thread with edited message",
     "branchedTurn": "Branched thread at selected turn",
     "checkedUpdates": "Checked for Stoa updates",
-    "downloadCancelled": "Download cancelled"
+    "downloadCancelled": "Download cancelled",
+    "memorySaved": "Saved to memory ({{scope}})",
+    "memoryUsageHint": "Usage: /remember <preference or project fact>"
   },
   "tools": {
     "taskPlan": "Task Plan",

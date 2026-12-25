@@ -10,18 +10,28 @@ export interface McpServerConnection {
   url: string;
   serverName: string;
   tools: McpToolInfo[];
+  authToken?: string;
 }
 
 const MAX_ACTIVE_MCP_TOOLS = 4; // Combined with 4 built-in tools -> stays <= 8 total for 9B/12B reliability.
 let rpcId = 1;
 
-async function mcpRpc<T>(url: string, method: string, params?: Record<string, unknown>): Promise<T> {
+async function mcpRpc<T>(
+  url: string,
+  method: string,
+  params?: Record<string, unknown>,
+  authToken?: string,
+): Promise<T> {
+  const headers: Record<string, string> = {
+    "Content-Type": "application/json",
+    Accept: "application/json, text/event-stream",
+  };
+  if (authToken?.trim()) {
+    headers.Authorization = `Bearer ${authToken.trim()}`;
+  }
   const res = await fetch(url, {
     method: "POST",
-    headers: {
-      "Content-Type": "application/json",
-      Accept: "application/json, text/event-stream",
-    },
+    headers,
     body: JSON.stringify({
       jsonrpc: "2.0",
       id: rpcId++,
@@ -32,7 +42,24 @@ async function mcpRpc<T>(url: string, method: string, params?: Record<string, un
   if (!res.ok) {
     throw new Error(`MCP HTTP ${res.status}`);
   }
-  const json = (await res.json()) as {
+  const ct = res.headers.get("content-type") ?? "";
+  let rawJsonText = await res.text();
+  if (
+    ct.includes("text/event-stream") ||
+    rawJsonText.startsWith("event:") ||
+    rawJsonText.startsWith("data:")
+  ) {
+    const dataLines = rawJsonText
+      .split("\n")
+      .map((l) => l.trim())
+      .filter((l) => l.startsWith("data:"))
+      .map((l) => l.slice(5).trim())
+      .filter(Boolean);
+    if (dataLines.length > 0) {
+      rawJsonText = dataLines[dataLines.length - 1];
+    }
+  }
+  const json = JSON.parse(rawJsonText) as {
     result?: T;
     error?: { code?: number; message?: string };
   };
@@ -49,17 +76,31 @@ async function mcpRpc<T>(url: string, method: string, params?: Record<string, un
  * Connects to a standard Streamable HTTP MCP server, completes the initialize
  * handshake, and fetches up to 4 curated tools.
  */
-export async function connectMcpServer(rawUrl: string): Promise<McpServerConnection> {
+export async function connectMcpServer(
+  rawUrl: string,
+  authToken?: string,
+): Promise<McpServerConnection> {
   const url = rawUrl.trim();
   if (!url) throw new Error("MCP URL is required");
+  const cleanToken = authToken?.trim() || undefined;
 
-  const init = await mcpRpc<{ serverInfo?: { name?: string } }>(url, "initialize", {
-    protocolVersion: "2024-11-05",
-    capabilities: {},
-    clientInfo: { name: "stoa", version: "0.1.0" },
-  });
+  const init = await mcpRpc<{ serverInfo?: { name?: string } }>(
+    url,
+    "initialize",
+    {
+      protocolVersion: "2024-11-05",
+      capabilities: {},
+      clientInfo: { name: "stoa", version: "0.1.3" },
+    },
+    cleanToken,
+  );
 
-  const listed = await mcpRpc<{ tools?: Array<Partial<McpToolInfo>> }>(url, "tools/list", {});
+  const listed = await mcpRpc<{ tools?: Array<Partial<McpToolInfo>> }>(
+    url,
+    "tools/list",
+    {},
+    cleanToken,
+  );
   const tools: McpToolInfo[] = (listed.tools ?? [])
     .filter((t): t is McpToolInfo => Boolean(t.name))
     .slice(0, MAX_ACTIVE_MCP_TOOLS)
@@ -73,6 +114,7 @@ export async function connectMcpServer(rawUrl: string): Promise<McpServerConnect
     url,
     serverName: init.serverInfo?.name ?? "MCP Server",
     tools,
+    authToken: cleanToken,
   };
 }
 
@@ -91,6 +133,7 @@ export async function callMcpTool(
   url: string,
   prefixedName: string,
   rawArgs: string,
+  authToken?: string,
 ): Promise<string> {
   const realName = prefixedName.startsWith("mcp__") ? prefixedName.slice(5) : prefixedName;
   let args: Record<string, unknown> = {};
@@ -105,7 +148,7 @@ export async function callMcpTool(
   try {
     const result = await mcpRpc<{
       content?: Array<{ type?: string; text?: string }>;
-    }>(url, "tools/call", { name: realName, arguments: args });
+    }>(url, "tools/call", { name: realName, arguments: args }, authToken);
     const text = (result.content ?? [])
       .map((c) => c.text ?? "")
       .filter(Boolean)

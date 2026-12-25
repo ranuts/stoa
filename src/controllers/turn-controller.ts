@@ -5,6 +5,7 @@ import type { SettingsTab } from "../components/EngineDrawer";
 import type { WebSetupDecision } from "../components/WebSetupModal";
 import type { ApprovalOutcome, ApprovalRequest } from "../harness";
 import { tr } from "../i18n";
+import { extractExplicitMemory, workspaceScopeName } from "../memory";
 import type { ModelSpec } from "../models";
 import { nextId, type AppStore } from "../store/useAppStore";
 import type { ChatMessage, ImageAttachment, MessageVersion, Session } from "../types";
@@ -42,6 +43,7 @@ export function createTurnController(hooks: TurnControllerHooks) {
     if (!session) return;
 
     store.isGenerating.set(true);
+    store.generatingSessionId.set(sessionId);
     activeAbort = new AbortController();
 
     try {
@@ -54,6 +56,7 @@ export function createTurnController(hooks: TurnControllerHooks) {
         nextId,
         previousVersions,
         locale: store.locale(),
+        modelName: store.currentModelDisplay(),
         routeTarget: store.routeTarget(),
         baseUrl: store.baseUrl(),
         cloudConfig: store.cloudConfig(),
@@ -97,8 +100,12 @@ export function createTurnController(hooks: TurnControllerHooks) {
       });
     } finally {
       store.isGenerating.set(false);
+      store.generatingSessionId.set(null);
       activeAbort = null;
       hooks.onActivity();
+      if (store.activeSessionId() !== sessionId) {
+        updateSession(sessionId, (s) => ({ ...s, unread: true }));
+      }
       const latest = store.sessions().find((s) => s.id === sessionId)?.messages.slice(-1)[0];
       if (latest && latest.role === "assistant" && latest.content) {
         hooks.onNotifyIfBackground("Stoa · Reply Ready", latest.content);
@@ -133,6 +140,17 @@ export function createTurnController(hooks: TurnControllerHooks) {
     if (slash) {
       hooks.executeSlashCommand(slash, text.slice(slash.command.length).trim());
       return;
+    }
+
+    // Proactive capture of explicit "remember ..." statements into scoped memory
+    const explicitFact = extractExplicitMemory(text);
+    if (explicitFact && !store.memories().some((m) => m.content === explicitFact)) {
+      const scope = workspaceScopeName(store.workspaceDir());
+      store.memories.update((list) => [
+        { id: nextId("mem"), content: explicitFact, enabled: true, createdAt: Date.now(), scope },
+        ...list,
+      ]);
+      showNotice(tr(store.locale(), "notices.memorySaved", { scope }));
     }
 
     // Auto-wake or auto-start a cached local model if local server is offline
