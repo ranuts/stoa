@@ -577,7 +577,7 @@ if (RELAY_ORIGIN && RELAY_ROOM_ID && COMPANION_TOKEN) {
                     screenIdleStopTimer = setTimeout(stopScreenStream, 180000);
                   }
                   void executeScreenInput(cmd).then(() => {
-                    setTimeout(() => void sendScreenFrameNow(false), 200);
+                    setTimeout(() => void sendScreenFrameNow(true), 260);
                   });
                 } else {
                   emitRemoteCmd(cmd);

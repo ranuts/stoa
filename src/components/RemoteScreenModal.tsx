@@ -53,13 +53,29 @@ const QUICK_KEYS: ReadonlyArray<{
 
 export function RemoteScreenModal(props: RemoteScreenModalProps) {
   const frame = signal<RemoteScreenFrame | null>(null);
-  const paused = signal(false);
+  const slotAUrl = signal("");
+  const slotBUrl = signal("");
+  const activeSlot = signal<0 | 1>(0);
+  const liveMode = signal(false);
   const zoomed = signal(false);
   const textDraft = signal("");
   const canvasSize = signal<{ w: number; h: number }>({ w: 0, h: 0 });
   const tapMarker = signal<{ x: number; y: number; right?: boolean } | null>(null);
   let lastTapAt = 0;
   let lastTapPos = { x: 0, y: 0 };
+
+  const applyFrame = (next: RemoteScreenFrame) => {
+    if (next.dataUrl) {
+      if (activeSlot() === 0) {
+        slotBUrl.set(next.dataUrl);
+        activeSlot.set(1);
+      } else {
+        slotAUrl.set(next.dataUrl);
+        activeSlot.set(0);
+      }
+    }
+    frame.set(next);
+  };
 
   const L = (k: I18nKey, p?: Record<string, string | number>) => tr(props.locale(), k, p);
 
@@ -88,7 +104,9 @@ export function RemoteScreenModal(props: RemoteScreenModalProps) {
     if (devId !== lastDeviceId) {
       lastDeviceId = devId;
       frame.set(null);
-      paused.set(false);
+      slotAUrl.set("");
+      slotBUrl.set("");
+      liveMode.set(false);
       zoomed.set(false);
     }
   });
@@ -96,7 +114,7 @@ export function RemoteScreenModal(props: RemoteScreenModalProps) {
   effect(() => {
     if (!props.open()) {
       clearInteractionTimers();
-      paused.set(false);
+      liveMode.set(false);
       zoomed.set(false);
       return;
     }
@@ -105,23 +123,25 @@ export function RemoteScreenModal(props: RemoteScreenModalProps) {
     });
   });
 
-  // Start/stop remote screen streaming cleanly on open/close/pause
+  // On-demand single snapshot by default (zero idle traffic & zero flicker),
+  // with optional continuous Live stream when user explicitly toggles "Live".
   effect(() => {
     const isOpen = props.open();
     const cfg = props.remoteConfig();
-    const isPaused = paused();
+    const isLive = liveMode();
     if (!isOpen || !cfg) {
       return;
     }
 
     if (isRelayRoomUrl(cfg.url)) {
       const unsub = subscribeRemoteScreenFrames((next) => {
-        if (!paused()) frame.set(next);
+        if (next.dataUrl || next.error) applyFrame(next);
       });
-      if (!isPaused) {
+      if (isLive) {
         sendRemoteScreenControl(cfg, "start");
       } else {
         sendRemoteScreenControl(cfg, "stop");
+        sendRemoteScreenControl(cfg, "snapshot");
       }
       cleanup(() => {
         unsub();
@@ -130,16 +150,15 @@ export function RemoteScreenModal(props: RemoteScreenModalProps) {
       return;
     }
 
-    // LAN Wi-Fi direct mode: poll `/stoa/v1/screen/frame` only while open & unpaused
-    if (isPaused) return;
+    // LAN Wi-Fi direct mode: fetch 1 snapshot on open; only poll if user enables Live mode
     let cancelled = false;
     let timer: ReturnType<typeof setTimeout> | null = null;
-    const pullLoop = async () => {
+    const pullOnce = async () => {
       if (cancelled) return;
       try {
         const next = await fetchRemoteScreenFrame(cfg);
         if (!cancelled && (next.dataUrl || next.error)) {
-          frame.set(next);
+          applyFrame(next);
         }
       } catch (err) {
         if (!cancelled) {
@@ -152,11 +171,11 @@ export function RemoteScreenModal(props: RemoteScreenModalProps) {
           });
         }
       }
-      if (!cancelled) {
-        timer = setTimeout(() => void pullLoop(), 800);
+      if (!cancelled && isLive) {
+        timer = setTimeout(() => void pullOnce(), 800);
       }
     };
-    void pullLoop();
+    void pullOnce();
     cleanup(() => {
       cancelled = true;
       if (timer) clearTimeout(timer);
@@ -170,18 +189,18 @@ export function RemoteScreenModal(props: RemoteScreenModalProps) {
       .then((res) => {
         if (!res.ok && res.error) {
           props.onNotice(res.error);
-        } else if (!isRelayRoomUrl(cfg.url) && !paused() && props.open()) {
-          // Fast refresh on LAN after tap/input
+        } else if (!isRelayRoomUrl(cfg.url) && props.open()) {
+          // Auto-refresh 1 snapshot after tap/input on LAN
           if (lanRefreshTimer) clearTimeout(lanRefreshTimer);
           lanRefreshTimer = setTimeout(() => {
             lanRefreshTimer = null;
             if (!props.open()) return;
             void fetchRemoteScreenFrame(cfg)
               .then((next) => {
-                if (props.open() && (next.dataUrl || next.error)) frame.set(next);
+                if (props.open() && (next.dataUrl || next.error)) applyFrame(next);
               })
               .catch(() => undefined);
-          }, 220);
+          }, 260);
         }
       })
       .catch((err) => {
@@ -255,7 +274,9 @@ export function RemoteScreenModal(props: RemoteScreenModalProps) {
       sendRemoteScreenControl(cfg, "snapshot");
     } else {
       void fetchRemoteScreenFrame(cfg)
-        .then((next) => frame.set(next))
+        .then((next) => {
+          if (next.dataUrl || next.error) applyFrame(next);
+        })
         .catch(() => undefined);
     }
   };
@@ -273,12 +294,12 @@ export function RemoteScreenModal(props: RemoteScreenModalProps) {
   });
 
   const frameStatusText = () => {
-    if (paused()) return props.locale() === "zh" ? "已暂停" : "Paused";
     const f = frame();
     if (!f?.dataUrl) return props.locale() === "zh" ? "连接中…" : "Connecting…";
+    if (liveMode()) return L("remote.liveMode");
     const ageSec = Math.max(0, Math.floor((nowTick() - f.ts) / 1000));
-    if (ageSec <= 4) return "Live";
-    return props.locale() === "zh" ? `静止 · ${ageSec}s` : `Idle · ${ageSec}s`;
+    if (ageSec <= 4) return L("remote.onDemandMode");
+    return `${L("remote.onDemandMode")} · ${ageSec}s`;
   };
 
   return (
@@ -295,10 +316,10 @@ export function RemoteScreenModal(props: RemoteScreenModalProps) {
           <View class="flex-row items-center gap-2 flex-1 min-w-0">
             <View
               class={`w-2 h-2 rounded-full ${
-                paused()
-                  ? "bg-amber-400"
+                liveMode()
+                  ? "bg-emerald-400"
                   : frame()?.dataUrl
-                    ? "bg-emerald-400"
+                    ? "bg-sky-400"
                     : "bg-zinc-500"
               }`}
             />
@@ -340,14 +361,16 @@ export function RemoteScreenModal(props: RemoteScreenModalProps) {
             </View>
             <View
               role="button"
-              class="h-9 px-2.5 rounded-lg bg-zinc-800 items-center justify-center active:scale-95"
+              class={`h-9 px-2.5 rounded-lg items-center justify-center active:scale-95 ${
+                liveMode() ? "bg-emerald-600/90" : "bg-zinc-800"
+              }`}
               onPress={() => {
                 hapticSelection();
-                paused.update((v) => !v);
+                liveMode.update((v) => !v);
               }}
             >
-              <Text class="text-xs text-zinc-200">
-                {paused() ? L("remote.play") : L("remote.pause")}
+              <Text class="text-xs font-medium text-zinc-100">
+                {L("remote.liveBtn")}
               </Text>
             </View>
             <View
@@ -405,7 +428,21 @@ export function RemoteScreenModal(props: RemoteScreenModalProps) {
                     }
                   }}
                 >
-                  <Image src={frame()!.dataUrl} class="w-full h-full" />
+                  {/* Double-buffered image slots prevent Android black-flash during JPEG decode */}
+                  <If when={Boolean(slotAUrl())}>
+                    <Image
+                      src={slotAUrl()}
+                      class="absolute inset-0 w-full h-full"
+                      style={{ zIndex: activeSlot() === 0 ? 2 : 1 }}
+                    />
+                  </If>
+                  <If when={Boolean(slotBUrl())}>
+                    <Image
+                      src={slotBUrl()}
+                      class="absolute inset-0 w-full h-full"
+                      style={{ zIndex: activeSlot() === 1 ? 2 : 1 }}
+                    />
+                  </If>
                   <If when={Boolean(tapMarker())}>
                     <View
                       class={`absolute w-7 h-7 rounded-full border-2 ${
@@ -450,7 +487,21 @@ export function RemoteScreenModal(props: RemoteScreenModalProps) {
                       }
                     }}
                   >
-                    <Image src={frame()!.dataUrl} class="w-full h-full" />
+                    {/* Double-buffered image slots prevent Android black-flash during JPEG decode */}
+                  <If when={Boolean(slotAUrl())}>
+                    <Image
+                      src={slotAUrl()}
+                      class="absolute inset-0 w-full h-full"
+                      style={{ zIndex: activeSlot() === 0 ? 2 : 1 }}
+                    />
+                  </If>
+                  <If when={Boolean(slotBUrl())}>
+                    <Image
+                      src={slotBUrl()}
+                      class="absolute inset-0 w-full h-full"
+                      style={{ zIndex: activeSlot() === 1 ? 2 : 1 }}
+                    />
+                  </If>
                     <If when={Boolean(tapMarker())}>
                       <View
                         class={`absolute w-7 h-7 rounded-full border-2 ${
