@@ -24,6 +24,17 @@ npx wrangler secret put RELAY_SECRET
 
 When `RELAY_SECRET` is set, every `/room/*` request must include `X-Relay-Secret: <secret>` or `?key=<secret>`, otherwise the Worker immediately returns `403 Forbidden` at the edge before touching any Durable Object.
 
+## 2b. Optional Offline Mobile Push Alerts (When App Is Killed)
+
+While Stoa Mobile is running, it receives instant local notifications over WebSocket. To also receive alerts when your phone is locked or the app was swiped away, set any push webhook (e.g. **Bark**, **ntfy**, **Gotify**, **Pushover**, or your own APNs/FCM gateway):
+
+```bash
+cd relay
+npx wrangler secret put PUSH_WEBHOOK_URL
+```
+
+Whenever Desktop finishes a reply or requests an HITL tool approval and no mobile WebSocket is connected, `stoa-relay` posts `{ title, body, source: "stoa-relay", ts }` to your webhook.
+
 ## 3. Connect Stoa Desktop & Mobile (Zero Terminal Needed)
 
 1. Open Stoa Desktop → **Settings → Privacy & Access → 5G Remote Relay (Optional)** → click **Configure**.

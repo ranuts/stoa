@@ -1,4 +1,4 @@
-import { Clipboard, signal, Text, View } from "nsh";
+import { Clipboard, Image, signal, Text, View } from "nsh";
 import { Input } from "nsh/base";
 import {
   DEFAULT_GATEWAY_PORT,
@@ -7,6 +7,7 @@ import {
   getMobilePairingLink,
 } from "../../gateway";
 import { tr, type I18nKey } from "../../i18n";
+import { renderQrSvgDataUrl } from "../../qr";
 import { formatDisplayRemoteHost } from "../../remote-client";
 import { getMonoFontFamily } from "../../theme";
 import { PermissionsCard } from "./PermissionsCard";
@@ -24,6 +25,18 @@ export function PrivacyTab(props: SettingsModalProps) {
   const pairInput = signal("");
   const relayExpanded = signal(false);
   const relayDraft = signal("");
+  const showQr = signal(false);
+
+  const pairingQrDataUrl = () => {
+    if (!showQr() || !props.gatewayRunning()) return "";
+    const link = getMobilePairingLink(DEFAULT_GATEWAY_PORT);
+    if (!link) return "";
+    try {
+      return renderQrSvgDataUrl(link);
+    } catch {
+      return "";
+    }
+  };
 
   const relayInfo = () => formatDisplayRemoteHost(props.customRelayUrl?.() ?? "");
 
@@ -201,8 +214,45 @@ export function PrivacyTab(props: SettingsModalProps) {
                           {L("settings.copyPairLink")}
                         </Text>
                       </View>
+                      <View
+                        role="button"
+                        class={`px-2.5 py-1 rounded-[7px] border active:scale-95 ${
+                          showQr()
+                            ? "bg-primary border-primary"
+                            : "bg-card border-border hover:bg-muted/80"
+                        }`}
+                        onPress={() => showQr.update((v) => !v)}
+                      >
+                        <Text
+                          class={`text-[11px] font-medium ${
+                            showQr() ? "text-primary-foreground" : "text-foreground"
+                          }`}
+                        >
+                          {props.locale() === "zh" ? "扫码配对" : "QR Code"}
+                        </Text>
+                      </View>
                     </View>
                   </View>
+
+                  <If when={showQr() && Boolean(pairingQrDataUrl())}>
+                    <View class="p-3 rounded-[10px] bg-background border border-border/70 flex-row items-center gap-3.5">
+                      <View class="p-1.5 rounded-lg bg-white border border-border/60 shrink-0">
+                        <Image src={pairingQrDataUrl()} class="w-36 h-36" />
+                      </View>
+                      <View class="flex-1 min-w-0 flex-col gap-1">
+                        <Text class="text-[12.5px] font-medium text-foreground">
+                          {props.locale() === "zh"
+                            ? "手机扫码一键配对"
+                            : "Scan with Phone Camera to Pair"}
+                        </Text>
+                        <Text class="text-[11px] text-muted-foreground leading-4">
+                          {props.locale() === "zh"
+                            ? "用 iPhone / 安卓相机扫描此二维码，会自动拉起 Stoa 移动端并加密保存凭证。"
+                            : "Point your iPhone or Android camera here to open Stoa Mobile and pair automatically."}
+                        </Text>
+                      </View>
+                    </View>
+                  </If>
                   <View class="px-2.5 py-1.5 rounded-[7px] bg-background/80 border border-border/60">
                     <Text
                       class="text-[10.5px] text-muted-foreground"

@@ -14,6 +14,8 @@ export interface Env {
   STOA_ROOM: DurableObjectNamespace;
   /** Optional shared secret (`wrangler secret put RELAY_SECRET`) to lock this relay to its owner. */
   RELAY_SECRET?: string;
+  /** Optional push webhook (`wrangler secret put PUSH_WEBHOOK_URL`, e.g. Bark / ntfy / Gotify / APNs-FCM proxy) for offline mobile alerts when no mobile WebSocket is connected. */
+  PUSH_WEBHOOK_URL?: string;
 }
 
 interface QueuedCommand {
@@ -44,6 +46,11 @@ function safeEqual(a: string, b: string): boolean {
   return diff === 0;
 }
 
+async function safeEqualSecret(a: string, b: string): Promise<boolean> {
+  const [ha, hb] = await Promise.all([sha256Hex(a), sha256Hex(b)]);
+  return safeEqual(ha, hb);
+}
+
 function json(body: unknown, status = 200): Response {
   return new Response(JSON.stringify(body), {
     status,
@@ -67,15 +74,62 @@ function extractToken(request: Request, url: URL): string {
 
 export class StoaRoom {
   private ctx: DurableObjectState;
+  private env: Env;
   private tokenHash: string | null = null;
   private latestState: unknown = null;
   private lastDesktopSeenAt = 0;
+  private lastWasGenerating = false;
+  private lastApprovalKey = "";
   private commands: QueuedCommand[] = [];
 
-  constructor(ctx: DurableObjectState) {
+  constructor(ctx: DurableObjectState, env: Env) {
     this.ctx = ctx;
+    this.env = env;
     // Answer keepalive pings at the edge without waking the Durable Object from hibernation
     this.ctx.setWebSocketAutoResponse(new WebSocketRequestResponsePair("ping", "pong"));
+  }
+
+  private async maybeSendOfflinePush(state: unknown): Promise<void> {
+    const webhookUrl = (this.env.PUSH_WEBHOOK_URL ?? "").trim();
+    if (!webhookUrl) return;
+    if (!state || typeof state !== "object") return;
+    const st = state as {
+      isGenerating?: boolean;
+      pendingApproval?: { toolName?: string; summary?: string } | null;
+      modelName?: string;
+    };
+    const prevGenerating = this.lastWasGenerating;
+    this.lastWasGenerating = Boolean(st.isGenerating);
+    const approvalKey = st.pendingApproval
+      ? `${st.pendingApproval.toolName ?? ""}:${st.pendingApproval.summary ?? ""}`
+      : "";
+    const isNewApproval = Boolean(approvalKey && approvalKey !== this.lastApprovalKey);
+    this.lastApprovalKey = approvalKey;
+
+    // Only dispatch external push when mobile app has no live WebSocket (e.g. killed / locked)
+    if (this.ctx.getWebSockets("mobile").length > 0) return;
+
+    let title = "";
+    let body = "";
+    if (isNewApproval && st.pendingApproval) {
+      title = `Stoa Approval Needed: ${st.pendingApproval.toolName ?? "Tool"}`;
+      body = st.pendingApproval.summary ?? "Open Stoa Mobile to approve or deny.";
+    } else if (prevGenerating && !st.isGenerating) {
+      title = "Stoa Reply Ready";
+      body = st.modelName ? `Completed on ${st.modelName}` : "Your desktop finished generating.";
+    } else {
+      return;
+    }
+
+    try {
+      await fetch(webhookUrl, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ title, body, source: "stoa-relay", ts: Date.now() }),
+      });
+    } catch {
+      // non-fatal push webhook failure
+    }
   }
 
   private async getTokenHash(): Promise<string | null> {
@@ -90,10 +144,7 @@ export class StoaRoom {
     await this.ctx.storage.put("tokenHash", hash);
   }
 
-  private async getLatestState(): Promise<unknown> {
-    if (this.latestState !== null) return this.latestState;
-    const stored = await this.ctx.storage.get<unknown>("latestState");
-    if (stored !== undefined) this.latestState = stored;
+  private getLatestState(): unknown {
     return this.latestState;
   }
 
@@ -192,7 +243,7 @@ export class StoaRoom {
       } else {
         // Send immediate snapshot to newly connected mobile client
         const online = this.isDesktopOnline();
-        const state = online ? await this.getLatestState() : null;
+        const state = online ? this.getLatestState() : null;
         try {
           server.send(JSON.stringify({ type: "status", ok: online, state }));
         } catch {
@@ -213,7 +264,6 @@ export class StoaRoom {
       const body = (await request.json().catch(() => null)) as { state?: unknown } | null;
       if (body && "state" in body) {
         this.latestState = body.state;
-        await this.ctx.storage.put("latestState", body.state);
         this.broadcastToMobiles({ type: "status", ok: true, state: body.state });
       }
       this.lastDesktopSeenAt = Date.now();
@@ -228,7 +278,7 @@ export class StoaRoom {
 
     if (path === "/stoa/v1/status" && request.method === "GET") {
       const online = this.isDesktopOnline();
-      const state = online ? await this.getLatestState() : null;
+      const state = online ? this.getLatestState() : null;
       return json({ ok: online, lanIp: null, state });
     }
 
@@ -237,7 +287,7 @@ export class StoaRoom {
         sessionId?: string;
         text?: string;
       };
-      const text = String(body.text ?? "").trim();
+      const text = String(body.text ?? "").trim().slice(0, 32000);
       if (!text) return json({ error: { message: "text is required" } }, 400);
       this.dispatchCommandToDesktop({
         type: "prompt",
@@ -302,8 +352,8 @@ export class StoaRoom {
       this.lastDesktopSeenAt = Date.now();
       if (parsed.type === "state" && "state" in parsed) {
         this.latestState = parsed.state;
-        await this.ctx.storage.put("latestState", parsed.state);
         this.broadcastToMobiles({ type: "status", ok: true, state: parsed.state });
+        void this.maybeSendOfflinePush(parsed.state);
       } else if (parsed.type === "screen_frame") {
         // Ephemeral screen frame: zero storage writes, pure real-time passthrough to mobiles
         this.broadcastToMobiles({
@@ -320,7 +370,7 @@ export class StoaRoom {
 
     // Mobile -> Desktop command forwarding
     if (parsed.type === "prompt") {
-      const text = String(parsed.text ?? "").trim();
+      const text = String(parsed.text ?? "").trim().slice(0, 32000);
       if (!text) return;
       this.dispatchCommandToDesktop({
         type: "prompt",
@@ -374,10 +424,17 @@ export class StoaRoom {
 
   async webSocketClose(ws: WebSocket): Promise<void> {
     const tags = this.ctx.getTags(ws);
-    if (tags.includes("desktop") && this.ctx.getWebSockets("desktop").length <= 1) {
+    if (
+      tags.includes("desktop") &&
+      this.ctx.getWebSockets("desktop").filter((s) => s !== ws).length === 0
+    ) {
       this.lastDesktopSeenAt = 0;
+      this.latestState = null;
       this.broadcastToMobiles({ type: "status", ok: false, state: null });
-    } else if (tags.includes("mobile") && this.ctx.getWebSockets("mobile").length <= 1) {
+    } else if (
+      tags.includes("mobile") &&
+      this.ctx.getWebSockets("mobile").filter((s) => s !== ws).length === 0
+    ) {
       // Stop desktop screen capture automatically when last mobile viewer disconnects
       this.dispatchCommandToDesktop({ type: "screen_control", action: "stop", ts: Date.now() });
     }
@@ -409,7 +466,7 @@ export default {
       const provided =
         (request.headers.get("X-Relay-Secret") ?? "").trim() ||
         (url.searchParams.get("key") ?? "").trim();
-      if (!provided || !safeEqual(provided, env.RELAY_SECRET)) {
+      if (!provided || !(await safeEqualSecret(provided, env.RELAY_SECRET))) {
         return json({ error: { message: "Forbidden: invalid relay secret" } }, 403);
       }
     }
@@ -425,7 +482,7 @@ export default {
     }
     const roomId = rest.slice(0, slashIdx);
     const subPath = rest.slice(slashIdx);
-    if (roomId.length < 8 || roomId.length > 64) {
+    if (!/^[a-zA-Z0-9_-]{8,64}$/.test(roomId)) {
       return json({ error: { message: "Invalid room ID" } }, 400);
     }
 
