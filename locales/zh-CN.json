@@ -523,7 +523,12 @@
     "stepsSuffix": "{{count}} 项操作",
     "liveWorking": "正在处理…",
     "truncatedHint": "已达单次输出上限",
-    "continueReply": "继续生成"
+    "continueReply": "继续生成",
+    "recalledContext": "召回上下文",
+    "memoriesUsed": "{{count}} 条记忆",
+    "ragDocsUsed": "{{count}} 段文档",
+    "enableWebRetryHint": "当前未开启联网搜索",
+    "enableWebAndRetry": "开启联网搜索并重试"
   },
   "composerBar": {
     "think": "思考",

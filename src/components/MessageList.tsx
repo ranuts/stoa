@@ -32,6 +32,7 @@ export interface MessageListProps {
   onRegenerate: (msgId: string) => void;
   onSwitchVersion?: (msgId: string, versionIndex: number) => void;
   onQuickPrompt: (prompt: string) => void;
+  onEnableWebAndRetry?: (prompt: string) => void;
   onOpenArtifact?: (artifact: ArtifactItem) => void;
   onOpenWorkspaceFile?: (path: string, line?: number) => void;
   onOpenDeliverables?: () => void;
@@ -261,6 +262,8 @@ export function MessageList(props: MessageListProps) {
                           messageId={msg().id}
                           reasoning={liveReasoning}
                           tools={() => msg().toolCalls ?? []}
+                          recalledMemories={() => msg().recalledMemories ?? []}
+                          ragExcerpts={() => msg().ragExcerpts ?? []}
                           metrics={() => msg().metrics}
                           interrupted={() => Boolean(msg().interrupted)}
                           running={isStreamingThis}
@@ -446,6 +449,35 @@ export function MessageList(props: MessageListProps) {
                           >
                             <Text class="text-[11px] font-medium text-primary-foreground">
                               {tr(currentLocale(), "process.continueReply")}
+                            </Text>
+                          </View>
+                        </View>
+                      </If>
+
+                      {/* 1-click Enable Web Search & Retry for live-fact queries when Web Search was off */}
+                      <If
+                        when={
+                          !isUser() &&
+                          !isStreamingThis() &&
+                          Boolean(msg().suggestWebSearchRetry) &&
+                          Boolean(props.onEnableWebAndRetry)
+                        }
+                      >
+                        <View class="mt-2 self-start px-2.5 py-1.5 rounded-xl bg-secondary/80 border border-border/70 flex-row items-center gap-2">
+                          <Icon name="search" size={12} tone="muted" />
+                          <Text class="text-[11.5px] text-muted-foreground">
+                            {tr(currentLocale(), "process.enableWebRetryHint")}
+                          </Text>
+                          <View
+                            role="button"
+                            class="px-2.5 py-1 rounded-lg bg-primary active:scale-[0.96]"
+                            onPress={() => {
+                              const retryPrompt = msg().suggestWebSearchRetry;
+                              if (retryPrompt) props.onEnableWebAndRetry?.(retryPrompt);
+                            }}
+                          >
+                            <Text class="text-[11.5px] font-medium text-primary-foreground">
+                              {tr(currentLocale(), "process.enableWebAndRetry")}
                             </Text>
                           </View>
                         </View>

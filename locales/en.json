@@ -523,7 +523,12 @@
     "stepsSuffix": "{{count}} steps",
     "liveWorking": "Working…",
     "truncatedHint": "Reached output limit",
-    "continueReply": "Continue"
+    "continueReply": "Continue",
+    "recalledContext": "Recalled context",
+    "memoriesUsed": "{{count}} memory",
+    "ragDocsUsed": "{{count}} doc excerpt",
+    "enableWebRetryHint": "Web Search is off",
+    "enableWebAndRetry": "Enable Web Search & Retry"
   },
   "composerBar": {
     "think": "Think",

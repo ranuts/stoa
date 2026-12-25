@@ -224,6 +224,15 @@ export function stripLeakedToolCalls(text: string): string {
   }).trim();
 }
 
+const LIVE_FACT_QUERY_RE =
+  /\b(today|latest|current|live|breaking|news|weather|forecast|stock|stocks|market|price|prices|exchange\s+rate|score|scores|bitcoin|btc|eth|nasdaq|sp500|s&p)\b|今天|今日|最新|实时|热点|新闻|天气|股市|股票|行情|大盘|指数|股价|汇率|比分|价格/i;
+
+export function isLiveFactQuery(text: string): boolean {
+  const trimmed = text.trim();
+  if (!trimmed || trimmed.length > 260) return false;
+  return LIVE_FACT_QUERY_RE.test(trimmed);
+}
+
 /**
  * Runs one complete assistant turn:
  * Local RAG → Proactive Web Grounding → Auto-Route → Secret Masking →
@@ -242,6 +251,7 @@ export async function executeAssistantTurn(ctx: AgentTurnContext): Promise<strin
   const executedTools: ToolCallRecord[] = [];
   const deliverables: DeliverableFile[] = [];
   const publishedArtifacts: ArtifactItem[] = [];
+  let ragExcerpts: Array<{ source: string; snippet: string }> = [];
   const recordDeliverable = (toolName: string, rawArgs: string, toolCallId: string) => {
     if (toolName !== "write_text_file" && toolName !== "edit_file") return;
     try {
@@ -275,6 +285,7 @@ export async function executeAssistantTurn(ctx: AgentTurnContext): Promise<strin
     );
     if (rag.contextBlock) {
       promptToSend = `${rag.contextBlock}\n\nUser request:\n${userText}`;
+      ragExcerpts = rag.excerpts;
       executedTools.push({
         id: nextId("tc"),
         name: "local_rag",
@@ -420,6 +431,21 @@ export async function executeAssistantTurn(ctx: AgentTurnContext): Promise<strin
   const now = new Date();
   const responseLang = detectPreferredResponseLang(userText, ctx.locale);
   const activeMemories = selectRelevantMemories(ctx.memories, userText, ctx.workspaceDir, 8);
+  const recalledMemories = activeMemories.map((m) => m.content);
+  if (recalledMemories.length > 0 || ragExcerpts.length > 0) {
+    ctx.updateSession(sessionId, (s) => ({
+      ...s,
+      messages: s.messages.map((m) =>
+        m.id === assistantMsg.id
+          ? {
+              ...m,
+              recalledMemories: recalledMemories.length > 0 ? recalledMemories : m.recalledMemories,
+              ragExcerpts: ragExcerpts.length > 0 ? ragExcerpts : m.ragExcerpts,
+            }
+          : m,
+      ),
+    }));
+  }
   const dynamicReminder = buildDynamicTurnReminder({
     now,
     memories: activeMemories,
@@ -501,6 +527,13 @@ export async function executeAssistantTurn(ctx: AgentTurnContext): Promise<strin
               systemPrompt: effectiveSystem,
               workspaceDir: ctx.workspaceDir,
               permissionMode: ctx.permissionMode,
+              resumeSessionId: session.cliSessionIds?.[cliAgent],
+              onSessionId: (sid) => {
+                ctx.updateSession(sessionId, (s) => ({
+                  ...s,
+                  cliSessionIds: { ...s.cliSessionIds, [cliAgent]: sid },
+                }));
+              },
               signal: ctx.abortSignal,
               onDelta: (delta) => {
                 emittedAnyDelta = true;
@@ -1010,6 +1043,11 @@ export async function executeAssistantTurn(ctx: AgentTurnContext): Promise<strin
         const allVersions = prevVersions.length > 0 ? [...prevVersions, nextVersion] : undefined;
         const isTruncated =
           currentRes.finishReason === "length" || currentRes.finishReason === "max_tokens";
+        const shouldSuggestWebRetry =
+          !ctx.webSearchEnabled &&
+          groundedSources.length === 0 &&
+          !ctx.abortSignal.aborted &&
+          isLiveFactQuery(userText);
         return {
           ...m,
           content: cleanFinalContent,
@@ -1017,6 +1055,9 @@ export async function executeAssistantTurn(ctx: AgentTurnContext): Promise<strin
           toolCalls: finalTools,
           deliverables: finalDeliverables,
           artifacts: finalArtifacts,
+          recalledMemories: recalledMemories.length > 0 ? recalledMemories : m.recalledMemories,
+          ragExcerpts: ragExcerpts.length > 0 ? ragExcerpts : m.ragExcerpts,
+          suggestWebSearchRetry: shouldSuggestWebRetry ? userText : undefined,
           metrics: currentRes.metrics,
           plan: finalPlan,
           modelName: ctx.modelName,

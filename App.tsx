@@ -24,11 +24,12 @@ import { ScheduledPage } from "./src/components/ScheduledPage";
 import { Sidebar } from "./src/components/Sidebar";
 import { SourcesDrawer } from "./src/components/SourcesDrawer";
 import { TopBar } from "./src/components/TopBar";
-import { WebSetupModal, type WebSetupDecision } from "./src/components/WebSetupModal";
+import { WebSetupModal } from "./src/components/WebSetupModal";
 import { WelcomeStage } from "./src/components/WelcomeStage";
 import { WorkspacePanel } from "./src/components/WorkspacePanel";
 import { createEngineActions } from "./src/controllers/engine-actions";
 import { registerAppLifecycle } from "./src/controllers/lifecycle-controller";
+import { createModalQueues } from "./src/controllers/modal-queues";
 import {
   batchDeleteSessionsByIds,
   deleteSessionById,
@@ -42,7 +43,6 @@ import { registerDesktopBridge } from "./src/desktop-bridge";
 import { cancelActiveDownload, type SpecMode } from "./src/engine";
 import type { ContextMode } from "./src/fit";
 import { connectGoogleGmailOneClick, disconnectGoogleGmail } from "./src/gmail";
-import type { ApprovalOutcome, ApprovalRequest } from "./src/harness";
 import {
   fetchRemoteDesktopStatus,
   formatDisplayRemoteHost,
@@ -108,7 +108,6 @@ function App() {
     sources: NonNullable<ChatMessage["sources"]>;
   } | null>(null);
   const lastSourcesSnapshot = signal<NonNullable<ChatMessage["sources"]>>([]);
-  const sessionApprovedTools = new Set<string>();
 
   let noticeTimer: ReturnType<typeof setTimeout> | null = null;
   function showNotice(msg: string) {
@@ -206,82 +205,7 @@ function App() {
     store.sessions.set(store.sessions().map((s) => (s.id === id ? fn(s) : s)));
   }
 
-  const approvalQueue: Array<{ req: ApprovalRequest; resolve: (o: ApprovalOutcome) => void }> = [];
-  const pumpApprovalQueue = () => {
-    if (store.pendingApproval() || approvalQueue.length === 0) return;
-    const next = approvalQueue.shift()!;
-    store.pendingApproval.set({
-      req: next.req,
-      resolve: (outcome) => {
-        store.pendingApproval.set(null);
-        if (outcome.decision === "allow-session" && next.req.scopeKey && next.req.riskLevel !== "high") {
-          sessionApprovedTools.add(next.req.scopeKey);
-        }
-        next.resolve(outcome);
-        pumpApprovalQueue();
-      },
-    });
-  };
-
-  function requestToolApproval(req: ApprovalRequest): Promise<ApprovalOutcome> {
-    if (req.scopeKey && req.riskLevel !== "high" && sessionApprovedTools.has(req.scopeKey)) {
-      return Promise.resolve({ decision: "allow-session" });
-    }
-    pushAppNotification({
-      category: "approval",
-      title: store.locale() === "zh" ? `需要审批：${req.toolName}` : `Approval needed: ${req.toolName}`,
-      body: req.summary,
-      sessionId: store.activeSessionId(),
-      osNotify: true,
-    });
-    return new Promise<ApprovalOutcome>((resolve) => {
-      approvalQueue.push({ req, resolve });
-      pumpApprovalQueue();
-    });
-  }
-
-  const askUserQueue: Array<{ question: string; options: string[]; resolve: (a: string) => void }> = [];
-  const pumpAskUserQueue = () => {
-    if (store.pendingAskUser() || askUserQueue.length === 0) return;
-    const next = askUserQueue.shift()!;
-    store.pendingAskUser.set({
-      question: next.question,
-      options: next.options,
-      resolve: (answer) => {
-        store.pendingAskUser.set(null);
-        next.resolve(answer);
-        pumpAskUserQueue();
-      },
-    });
-  };
-
-  function requestAskUser(question: string, options: string[]): Promise<string> {
-    return new Promise<string>((resolve) => {
-      askUserQueue.push({ question, options, resolve });
-      pumpAskUserQueue();
-    });
-  }
-
-  const webSetupQueue: Array<{ query: string; resolve: (d: WebSetupDecision) => void }> = [];
-  const pumpWebSetupQueue = () => {
-    if (store.pendingWebSetup() || webSetupQueue.length === 0) return;
-    const next = webSetupQueue.shift()!;
-    store.pendingWebSetup.set({
-      query: next.query,
-      resolve: (decision) => {
-        store.pendingWebSetup.set(null);
-        next.resolve(decision);
-        pumpWebSetupQueue();
-      },
-    });
-  };
-
-  function requestWebSetup(query: string): Promise<WebSetupDecision> {
-    return new Promise<WebSetupDecision>((resolve) => {
-      webSetupQueue.push({ query, resolve });
-      pumpWebSetupQueue();
-    });
-  }
+  const { requestToolApproval, requestAskUser, requestWebSetup } = createModalQueues(store);
 
   const actions = createEngineActions({
     desktop,
@@ -884,6 +808,10 @@ function App() {
                     onRegenerate={(id) => void handleRegenerate(id)}
                     onSwitchVersion={handleSwitchVersion}
                     onQuickPrompt={(p) => void sendPrompt(p)}
+                    onEnableWebAndRetry={(p) => {
+                      store.webSearchEnabled.set(true);
+                      void sendPrompt(p);
+                    }}
                     onOpenArtifact={(art) => {
                       store.activeArtifact.set(art);
                       store.rightDockTab.set("artifact");

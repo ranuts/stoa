@@ -176,4 +176,38 @@ describe("Official CLI subprocess backends (Route B: claude / codex / gemini)", 
     });
     expect(candidates.map((c) => c.providerId)).toEqual(["codex-cli", "openrouter"]);
   });
+
+  test("supports Claude --resume / session_id extraction and image attachments across CLI backends", () => {
+    const resumeSpec = buildCliSpawnArgs({
+      agent: "claude",
+      binaryPath: "/opt/homebrew/bin/claude",
+      model: "sonnet",
+      prompt: "Follow-up",
+      resumeSessionId: "sess_abc123",
+      persistSession: true,
+      imagePaths: ["/tmp/stoa-img-1.png"],
+    });
+    expect(resumeSpec.args).toContain("--resume");
+    expect(resumeSpec.args).toContain("sess_abc123");
+    expect(resumeSpec.args).not.toContain("--no-session-persistence");
+    expect(resumeSpec.args).toContain("--add-dir");
+    expect(resumeSpec.stdinText).toContain("/tmp/stoa-img-1.png");
+
+    const initEvt = parseClaudeStreamLine(
+      JSON.stringify({ type: "system", subtype: "init", session_id: "sess_xyz789" }),
+    );
+    expect(initEvt?.sessionId).toBe("sess_xyz789");
+
+    const codexImgSpec = buildCliSpawnArgs({
+      agent: "codex",
+      binaryPath: "/opt/homebrew/bin/codex",
+      model: "gpt-5.4",
+      prompt: "Describe image",
+      imagePaths: ["/tmp/a.png", "/tmp/b.jpg"],
+    });
+    const iFlags = codexImgSpec.args.filter((a) => a === "-i");
+    expect(iFlags.length).toBe(2);
+    expect(codexImgSpec.args).toContain("/tmp/a.png");
+    expect(codexImgSpec.args).toContain("/tmp/b.jpg");
+  });
 });

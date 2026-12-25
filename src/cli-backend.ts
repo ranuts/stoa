@@ -301,10 +301,30 @@ export function buildCliSpawnArgs(params: {
   prompt: string;
   workspaceDir?: string;
   permissionMode?: "ask" | "readonly" | "auto";
+  resumeSessionId?: string;
+  persistSession?: boolean;
+  imagePaths?: string[];
 }): CliSpawnSpec {
-  const { agent, binaryPath, model, systemPrompt, prompt, workspaceDir, permissionMode } = params;
+  const {
+    agent,
+    binaryPath,
+    model,
+    systemPrompt,
+    prompt,
+    workspaceDir,
+    permissionMode,
+    resumeSessionId,
+    persistSession,
+    imagePaths,
+  } = params;
   const cleanModel = (model ?? "").trim();
   const cleanWorkspace = (workspaceDir ?? "").trim();
+  const cleanResume = (resumeSessionId ?? "").trim();
+  const validImages = (imagePaths ?? []).filter((p) => p.trim().length > 0);
+  const imageNote =
+    validImages.length > 0
+      ? `[Attached image file(s) — inspect them before answering]\n${validImages.map((p) => `- ${p}`).join("\n")}\n\n`
+      : "";
 
   if (agent === "claude") {
     const args: string[] = [
@@ -313,8 +333,12 @@ export function buildCliSpawnArgs(params: {
       "stream-json",
       "--verbose",
       "--include-partial-messages",
-      "--no-session-persistence",
     ];
+    if (cleanResume) {
+      args.push("--resume", cleanResume);
+    } else if (!persistSession) {
+      args.push("--no-session-persistence");
+    }
     if (cleanModel) {
       args.push("--model", cleanModel);
     }
@@ -331,7 +355,10 @@ export function buildCliSpawnArgs(params: {
     if (cleanWorkspace) {
       args.push("--add-dir", cleanWorkspace);
     }
-    return { binaryPath, args, stdinText: prompt };
+    if (validImages.length > 0) {
+      args.push("--add-dir", getTempDir());
+    }
+    return { binaryPath, args, stdinText: `${imageNote}${prompt}` };
   }
 
   if (agent === "codex") {
@@ -349,6 +376,9 @@ export function buildCliSpawnArgs(params: {
     if (cleanWorkspace) {
       args.push("-C", cleanWorkspace);
     }
+    for (const imgPath of validImages) {
+      args.push("-i", imgPath);
+    }
     // `-` instructs `codex exec` to read the prompt from stdin (avoids ARG_MAX limits).
     args.push("-");
     return { binaryPath, args, stdinText: prompt };
@@ -360,8 +390,8 @@ export function buildCliSpawnArgs(params: {
     args.push("-m", cleanModel);
   }
   const geminiPrompt = cleanWorkspace
-    ? `[Workspace: ${cleanWorkspace}]\n\n${prompt}`
-    : prompt;
+    ? `[Workspace: ${cleanWorkspace}]\n\n${imageNote}${prompt}`
+    : `${imageNote}${prompt}`;
   return { binaryPath, args, stdinText: geminiPrompt };
 }
 
@@ -369,6 +399,7 @@ export interface ParsedCliDelta {
   contentDelta?: string;
   reasoningDelta?: string;
   finalContent?: string;
+  sessionId?: string;
   outputTokens?: number;
   promptTokens?: number;
   error?: string;
@@ -388,6 +419,15 @@ export function parseClaudeStreamLine(line: string): ParsedCliDelta | null {
   }
 
   const type = String(obj.type ?? "");
+  const sessionId =
+    typeof obj.session_id === "string" && obj.session_id.trim()
+      ? obj.session_id.trim()
+      : undefined;
+
+  if (type === "system" && sessionId) {
+    return { sessionId };
+  }
+
   if (type === "stream_event" && obj.event && typeof obj.event === "object") {
     const ev = obj.event as Record<string, unknown>;
     if (ev.type === "content_block_delta" && ev.delta && typeof ev.delta === "object") {
@@ -409,7 +449,7 @@ export function parseClaudeStreamLine(line: string): ParsedCliDelta | null {
         .filter((b) => b.type === "text" && typeof b.text === "string")
         .map((b) => b.text ?? "")
         .join("");
-      if (text) return { finalContent: text };
+      if (text) return { finalContent: text, sessionId };
     }
     return null;
   }
@@ -422,6 +462,7 @@ export function parseClaudeStreamLine(line: string): ParsedCliDelta | null {
     const usage = obj.usage as { input_tokens?: number; output_tokens?: number } | undefined;
     return {
       finalContent: typeof obj.result === "string" ? obj.result : undefined,
+      sessionId,
       promptTokens: typeof usage?.input_tokens === "number" ? usage.input_tokens : undefined,
       outputTokens: typeof usage?.output_tokens === "number" ? usage.output_tokens : undefined,
     };
@@ -547,14 +588,49 @@ export interface StreamCliBackendParams {
   systemPrompt?: string;
   workspaceDir?: string;
   permissionMode?: "ask" | "readonly" | "auto";
+  resumeSessionId?: string;
+  onSessionId?: (sessionId: string) => void;
   signal?: AbortSignal;
   onDelta?: (delta: { content?: string; reasoning?: string }) => void;
 }
 
+function getTempDir(): string {
+  const envTmp = (process.env.TMPDIR || process.env.TEMP || process.env.TMP || "").replace(
+    /[\\/]+$/,
+    "",
+  );
+  if (envTmp) return envTmp;
+  return os.platform() === "win32" ? `${os.homedir()}\\AppData\\Local\\Temp` : "/tmp";
+}
+
+async function materializeLatestImages(history: ChatMessage[]): Promise<string[]> {
+  const latestUser = [...history].reverse().find((m) => m.role === "user");
+  const imgs = latestUser?.images ?? [];
+  if (imgs.length === 0) return [];
+  const written: string[] = [];
+  const tmpDir = getTempDir();
+  for (let i = 0; i < imgs.length; i++) {
+    const m = imgs[i].dataUrl.match(/^data:image\/([a-zA-Z0-9+.-]+);base64,(.+)$/);
+    if (!m) continue;
+    const ext = m[1].toLowerCase().replace("jpeg", "jpg").replace(/[^a-z0-9]/g, "") || "png";
+    const filePath = `${tmpDir}/stoa-cli-img-${Date.now().toString(36)}-${i}.${ext}`;
+    try {
+      const binary = atob(m[2]);
+      const bytes = new Uint8Array(binary.length);
+      for (let j = 0; j < binary.length; j++) bytes[j] = binary.charCodeAt(j);
+      await fs.writeFile(filePath, bytes);
+      written.push(filePath);
+    } catch {
+      // skip invalid image
+    }
+  }
+  return written;
+}
+
 /**
  * Executes a turn through the user's locally installed official CLI binary
- * (`claude`, `codex`, or `gemini`) as a child process. Never reads or forwards
- * consumer OAuth tokens directly.
+ * (`claude`, `codex`, or `gemini`) as a child process. Supports `--resume`
+ * native session continuity (Claude) and temporary image attachments.
  */
 export async function streamCliBackend(
   params: StreamCliBackendParams,
@@ -576,200 +652,230 @@ export async function streamCliBackend(
   const maskedSystemPrompt = params.systemPrompt
     ? maskSecretsForCloud(params.systemPrompt).text
     : undefined;
-  // For Claude we pass systemPrompt via `--append-system-prompt`; for Codex/Gemini include in stdin prompt.
-  const promptText = buildCliConversationPrompt(
-    maskedHistory,
-    params.agent === "claude" ? undefined : maskedSystemPrompt,
-  );
-  const spec = buildCliSpawnArgs({
-    agent: params.agent,
-    binaryPath,
-    model: params.modelId || def.defaultModel,
-    systemPrompt: params.agent === "claude" ? maskedSystemPrompt : undefined,
-    prompt: promptText,
-    workspaceDir: params.workspaceDir,
-    permissionMode: params.permissionMode,
-  });
+  const tempImagePaths = await materializeLatestImages(params.history);
 
-  const startedAt = Date.now();
-  const isWin = detectPlatform() === "windows";
-  const IDLE_TIMEOUT_MS = 5 * 60_000;
-  const HARD_TIMEOUT_MS = 15 * 60_000;
-
-  return new Promise<StreamChatResult>((resolve, reject) => {
-    let streamedContent = "";
-    let streamedReasoning = "";
-    const finalFallbackChunks: string[] = [];
-    let stderrBuf = "";
-    let streamError = "";
-    let promptTokens: number | undefined;
-    let outputTokens: number | undefined;
-    let settled = false;
-
-    const child = isWin
-      ? spawn(spec.binaryPath, spec.args, { lines: true, stdin: "pipe" })
-      : spawn(
-          "/usr/bin/env",
-          [`PATH=${mergedPath}`, spec.binaryPath, ...spec.args],
-          { lines: true, stdin: "pipe" },
-        );
-
-    let idleTimer: ReturnType<typeof setTimeout> | null = null;
-    let hardTimer: ReturnType<typeof setTimeout> | null = null;
-
-    const clearTimers = () => {
-      if (idleTimer) clearTimeout(idleTimer);
-      if (hardTimer) clearTimeout(hardTimer);
-      idleTimer = null;
-      hardTimer = null;
-    };
-
-    const failWithTimeout = (reason: string) => {
-      clearTimers();
-      try {
-        child.kill();
-      } catch {
-        // ignore
-      }
-      if (!settled) {
-        settled = true;
-        params.signal?.removeEventListener("abort", onAbort);
-        reject(new Error(`${def.label} timed out (${reason})`));
-      }
-    };
-
-    const resetIdleTimer = () => {
-      if (idleTimer) clearTimeout(idleTimer);
-      idleTimer = setTimeout(() => failWithTimeout("5m idle"), IDLE_TIMEOUT_MS);
-    };
-
-    resetIdleTimer();
-    hardTimer = setTimeout(() => failWithTimeout("15m limit"), HARD_TIMEOUT_MS);
-
-    const onAbort = () => {
-      clearTimers();
-      try {
-        child.kill();
-      } catch {
-        // ignore
-      }
-      if (!settled) {
-        settled = true;
-        reject(new Error("Request aborted"));
-      }
-    };
-
-    if (params.signal) {
-      if (params.signal.aborted) {
-        onAbort();
-        return;
-      }
-      params.signal.addEventListener("abort", onAbort, { once: true });
-    }
-
-    const parser =
-      params.agent === "claude"
-        ? parseClaudeStreamLine
-        : params.agent === "codex"
-          ? parseCodexStreamLine
-          : parseGeminiStreamLine;
-
-    child.on("stdout", (line) => {
-      resetIdleTimer();
-      const parsed = parser(line);
-      if (parsed) {
-        if (parsed.error) {
-          streamError = parsed.error;
-        }
-        if (parsed.reasoningDelta) {
-          streamedReasoning += parsed.reasoningDelta;
-          params.onDelta?.({ reasoning: parsed.reasoningDelta });
-        }
-        if (parsed.contentDelta) {
-          streamedContent += parsed.contentDelta;
-          params.onDelta?.({ content: parsed.contentDelta });
-        }
-        if (parsed.finalContent) {
-          if (finalFallbackChunks[finalFallbackChunks.length - 1] !== parsed.finalContent) {
-            finalFallbackChunks.push(parsed.finalContent);
-          }
-        }
-        if (typeof parsed.promptTokens === "number") {
-          promptTokens = parsed.promptTokens;
-        }
-        if (typeof parsed.outputTokens === "number") {
-          outputTokens = parsed.outputTokens;
-        }
-        return;
-      }
-
-      // If CLI outputs non-JSON plain text (e.g. older gemini-cli), stream it cleanly
-      const trimmed = line.trim();
-      if (trimmed && !trimmed.startsWith("{")) {
-        const chunk = `${line}\n`;
-        streamedContent += chunk;
-        params.onDelta?.({ content: chunk });
-      }
+  const runOnce = (resumeId?: string): Promise<StreamChatResult> => {
+    const useResume = params.agent === "claude" && Boolean(resumeId);
+    const latestTurn = maskedHistory[maskedHistory.length - 1];
+    const promptText =
+      useResume && latestTurn
+        ? latestTurn.content.trim() || "Please inspect the attached image(s)."
+        : buildCliConversationPrompt(
+            maskedHistory,
+            params.agent === "claude" ? undefined : maskedSystemPrompt,
+          );
+    const spec = buildCliSpawnArgs({
+      agent: params.agent,
+      binaryPath,
+      model: params.modelId || def.defaultModel,
+      systemPrompt: params.agent === "claude" && !useResume ? maskedSystemPrompt : undefined,
+      prompt: promptText,
+      workspaceDir: params.workspaceDir,
+      permissionMode: params.permissionMode,
+      resumeSessionId: useResume ? resumeId : undefined,
+      persistSession: params.agent === "claude" && Boolean(params.onSessionId),
+      imagePaths: tempImagePaths,
     });
 
-    child.on("stderr", (line) => {
-      if (stderrBuf.length < 4000) {
-        stderrBuf += `${line}\n`;
-      }
-    });
+    const startedAt = Date.now();
+    const isWin = detectPlatform() === "windows";
+    const IDLE_TIMEOUT_MS = 5 * 60_000;
+    const HARD_TIMEOUT_MS = 15 * 60_000;
 
-    child.on("exit", (res) => {
-      clearTimers();
-      params.signal?.removeEventListener("abort", onAbort);
-      if (settled) return;
-      settled = true;
+    return new Promise<StreamChatResult>((resolve, reject) => {
+      let streamedContent = "";
+      let streamedReasoning = "";
+      const finalFallbackChunks: string[] = [];
+      let stderrBuf = "";
+      let streamError = "";
+      let promptTokens: number | undefined;
+      let outputTokens: number | undefined;
+      let settled = false;
 
-      const finalFallbackContent = finalFallbackChunks.join("\n\n").trim();
-      if (!streamedContent && finalFallbackContent) {
-        streamedContent = finalFallbackContent;
-        params.onDelta?.({ content: finalFallbackContent });
-      }
+      const child = isWin
+        ? spawn(spec.binaryPath, spec.args, { lines: true, stdin: "pipe" })
+        : spawn(
+            "/usr/bin/env",
+            [`PATH=${mergedPath}`, spec.binaryPath, ...spec.args],
+            { lines: true, stdin: "pipe" },
+          );
 
-      const exitCode = res.code ?? -1;
-      if (streamError) {
-        reject(new Error(`${def.label}: ${streamError}`));
-        return;
-      }
-      if (exitCode !== 0 && !streamedContent.trim()) {
-        const detail = stderrBuf.trim().split("\n").slice(-3).join(" | ") || `exit code ${exitCode}`;
-        const loginHint =
-          /auth|login|unauthorized|not logged in|api key|credential/i.test(detail)
-            ? ` (Run \`${def.loginCmd}\` in Terminal first)`
-            : "";
-        reject(new Error(`${def.label} failed: ${detail}${loginHint}`));
-        return;
-      }
+      let idleTimer: ReturnType<typeof setTimeout> | null = null;
+      let hardTimer: ReturnType<typeof setTimeout> | null = null;
 
-      const wallMs = Math.max(1, Date.now() - startedAt);
-      const metrics: TurnMetrics = {
-        wallMs,
-        promptN: promptTokens,
-        predictedN: outputTokens,
-        predTps:
-          outputTokens && wallMs > 0 ? Number(((outputTokens / wallMs) * 1000).toFixed(1)) : undefined,
+      const clearTimers = () => {
+        if (idleTimer) clearTimeout(idleTimer);
+        if (hardTimer) clearTimeout(hardTimer);
+        idleTimer = null;
+        hardTimer = null;
       };
 
-      resolve({
-        metrics,
-        toolCalls: [],
-        finishReason: "stop",
-      });
-    });
+      const failWithTimeout = (reason: string) => {
+        clearTimers();
+        try {
+          child.kill();
+        } catch {
+          // ignore
+        }
+        if (!settled) {
+          settled = true;
+          params.signal?.removeEventListener("abort", onAbort);
+          reject(new Error(`${def.label} timed out (${reason})`));
+        }
+      };
 
-    try {
-      child.write(spec.stdinText);
-      child.end();
-    } catch (err) {
-      params.signal?.removeEventListener("abort", onAbort);
-      if (!settled) {
+      const resetIdleTimer = () => {
+        if (idleTimer) clearTimeout(idleTimer);
+        idleTimer = setTimeout(() => failWithTimeout("5m idle"), IDLE_TIMEOUT_MS);
+      };
+
+      resetIdleTimer();
+      hardTimer = setTimeout(() => failWithTimeout("15m limit"), HARD_TIMEOUT_MS);
+
+      const onAbort = () => {
+        clearTimers();
+        try {
+          child.kill();
+        } catch {
+          // ignore
+        }
+        if (!settled) {
+          settled = true;
+          reject(new Error("Request aborted"));
+        }
+      };
+
+      if (params.signal) {
+        if (params.signal.aborted) {
+          onAbort();
+          return;
+        }
+        params.signal.addEventListener("abort", onAbort, { once: true });
+      }
+
+      const parser =
+        params.agent === "claude"
+          ? parseClaudeStreamLine
+          : params.agent === "codex"
+            ? parseCodexStreamLine
+            : parseGeminiStreamLine;
+
+      child.on("stdout", (line) => {
+        resetIdleTimer();
+        const parsed = parser(line);
+        if (parsed) {
+          if (parsed.sessionId) {
+            params.onSessionId?.(parsed.sessionId);
+          }
+          if (parsed.error) {
+            streamError = parsed.error;
+          }
+          if (parsed.reasoningDelta) {
+            streamedReasoning += parsed.reasoningDelta;
+            params.onDelta?.({ reasoning: parsed.reasoningDelta });
+          }
+          if (parsed.contentDelta) {
+            streamedContent += parsed.contentDelta;
+            params.onDelta?.({ content: parsed.contentDelta });
+          }
+          if (parsed.finalContent) {
+            if (finalFallbackChunks[finalFallbackChunks.length - 1] !== parsed.finalContent) {
+              finalFallbackChunks.push(parsed.finalContent);
+            }
+          }
+          if (typeof parsed.promptTokens === "number") {
+            promptTokens = parsed.promptTokens;
+          }
+          if (typeof parsed.outputTokens === "number") {
+            outputTokens = parsed.outputTokens;
+          }
+          return;
+        }
+
+        const trimmed = line.trim();
+        if (trimmed && !trimmed.startsWith("{")) {
+          const chunk = `${line}\n`;
+          streamedContent += chunk;
+          params.onDelta?.({ content: chunk });
+        }
+      });
+
+      child.on("stderr", (line) => {
+        if (stderrBuf.length < 4000) {
+          stderrBuf += `${line}\n`;
+        }
+      });
+
+      child.on("exit", (res) => {
+        clearTimers();
+        params.signal?.removeEventListener("abort", onAbort);
+        if (settled) return;
         settled = true;
-        reject(err instanceof Error ? err : new Error(String(err)));
+
+        const finalFallbackContent = finalFallbackChunks.join("\n\n").trim();
+        if (!streamedContent && finalFallbackContent) {
+          streamedContent = finalFallbackContent;
+          params.onDelta?.({ content: finalFallbackContent });
+        }
+
+        const exitCode = res.code ?? -1;
+        if (streamError) {
+          reject(new Error(`${def.label}: ${streamError}`));
+          return;
+        }
+        if (exitCode !== 0 && !streamedContent.trim()) {
+          const detail = stderrBuf.trim().split("\n").slice(-3).join(" | ") || `exit code ${exitCode}`;
+          const loginHint =
+            /auth|login|unauthorized|not logged in|api key|credential/i.test(detail)
+              ? ` (Run \`${def.loginCmd}\` in Terminal first)`
+              : "";
+          reject(new Error(`${def.label} failed: ${detail}${loginHint}`));
+          return;
+        }
+
+        const wallMs = Math.max(1, Date.now() - startedAt);
+        const metrics: TurnMetrics = {
+          wallMs,
+          promptN: promptTokens,
+          predictedN: outputTokens,
+          predTps:
+            outputTokens && wallMs > 0 ? Number(((outputTokens / wallMs) * 1000).toFixed(1)) : undefined,
+        };
+
+        resolve({
+          metrics,
+          toolCalls: [],
+          finishReason: "stop",
+        });
+      });
+
+      try {
+        child.write(spec.stdinText);
+        child.end();
+      } catch (err) {
+        clearTimers();
+        params.signal?.removeEventListener("abort", onAbort);
+        if (!settled) {
+          settled = true;
+          reject(err instanceof Error ? err : new Error(String(err)));
+        }
+      }
+    });
+  };
+
+  try {
+    if (params.agent === "claude" && params.resumeSessionId) {
+      try {
+        return await runOnce(params.resumeSessionId);
+      } catch (err) {
+        if (params.signal?.aborted) throw err;
+        return await runOnce(undefined);
       }
     }
-  });
+    return await runOnce(undefined);
+  } finally {
+    for (const p of tempImagePaths) {
+      await fs.unlink(p).catch(() => undefined);
+    }
+  }
 }

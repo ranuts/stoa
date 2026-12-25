@@ -334,27 +334,37 @@ export function retrieveTopChunks(doc: string, query: string, topK = 5): TextChu
   return scoreChunks(chunkDocument(doc), query, topK);
 }
 
+export interface RagExcerpt {
+  source: string;
+  snippet: string;
+}
+
 export function retrieveFromDocuments(
   docs: AttachedDocument[],
   query: string,
   topK = 5,
-): { contextBlock: string; keptChunks: number; totalChunks: number } {
+): { contextBlock: string; keptChunks: number; totalChunks: number; excerpts: RagExcerpt[] } {
   const allChunks: TextChunk[] = [];
   for (const doc of docs) {
     const chunks = getCachedDocChunks(doc);
     for (const c of chunks) allChunks.push(c);
   }
   if (allChunks.length === 0) {
-    return { contextBlock: "", keptChunks: 0, totalChunks: 0 };
+    return { contextBlock: "", keptChunks: 0, totalChunks: 0, excerpts: [] };
   }
   const top = scoreChunks(allChunks, query, topK);
   const body = top
     .map((c) => `[File: ${c.sourceName ?? "doc"} · Excerpt ${c.index + 1}]\n${c.text}`)
     .join("\n\n");
+  const excerpts: RagExcerpt[] = top.map((c) => ({
+    source: `${c.sourceName ?? "doc"} #${c.index + 1}`,
+    snippet: c.text.replace(/\s+/g, " ").trim().slice(0, 180),
+  }));
   return {
     contextBlock: `Relevant excerpts from attached local files (${top.length}/${allChunks.length} chunks):\n\n${body}`,
     keptChunks: top.length,
     totalChunks: allChunks.length,
+    excerpts,
   };
 }
 
@@ -368,14 +378,20 @@ export async function retrieveFromDocumentsHybrid(
   topK = 5,
   embeddingConfig?: EmbeddingConfig,
   signal?: AbortSignal,
-): Promise<{ contextBlock: string; keptChunks: number; totalChunks: number; mode: "bm25" | "hybrid" }> {
+): Promise<{
+  contextBlock: string;
+  keptChunks: number;
+  totalChunks: number;
+  mode: "bm25" | "hybrid";
+  excerpts: RagExcerpt[];
+}> {
   const allChunks: TextChunk[] = [];
   for (const doc of docs) {
     const chunks = getCachedDocChunks(doc);
     for (const c of chunks) allChunks.push(c);
   }
   if (allChunks.length === 0) {
-    return { contextBlock: "", keptChunks: 0, totalChunks: 0, mode: "bm25" };
+    return { contextBlock: "", keptChunks: 0, totalChunks: 0, mode: "bm25", excerpts: [] };
   }
   if (!embeddingConfig?.baseUrl || !embeddingConfig.model || allChunks.length <= topK) {
     const base = retrieveFromDocuments(docs, query, topK);
@@ -410,11 +426,16 @@ export async function retrieveFromDocumentsHybrid(
     const body = topBm25
       .map((c) => `[File: ${c.sourceName ?? "doc"} · Excerpt ${c.index + 1}]\n${c.text}`)
       .join("\n\n");
+    const excerpts: RagExcerpt[] = topBm25.map((c) => ({
+      source: `${c.sourceName ?? "doc"} #${c.index + 1}`,
+      snippet: c.text.replace(/\s+/g, " ").trim().slice(0, 180),
+    }));
     return {
       contextBlock: `Relevant excerpts from attached local files (${topBm25.length}/${allChunks.length} chunks):\n\n${body}`,
       keptChunks: topBm25.length,
       totalChunks: allChunks.length,
       mode: "bm25",
+      excerpts,
     };
   }
 
@@ -443,11 +464,16 @@ export async function retrieveFromDocumentsHybrid(
   const body = top
     .map((c) => `[File: ${c.sourceName ?? "doc"} · Excerpt ${c.index + 1}]\n${c.text}`)
     .join("\n\n");
+  const excerpts: RagExcerpt[] = top.map((c) => ({
+    source: `${c.sourceName ?? "doc"} #${c.index + 1}`,
+    snippet: c.text.replace(/\s+/g, " ").trim().slice(0, 180),
+  }));
   return {
     contextBlock: `Relevant excerpts from attached local files (${top.length}/${allChunks.length} chunks, hybrid BM25+vector):\n\n${body}`,
     keptChunks: top.length,
     totalChunks: allChunks.length,
     mode: "hybrid",
+    excerpts,
   };
 }
 

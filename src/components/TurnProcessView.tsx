@@ -88,6 +88,8 @@ export interface TurnProcessViewProps {
   messageId: string;
   reasoning: () => string;
   tools: () => ToolCallRecord[];
+  recalledMemories?: () => string[];
+  ragExcerpts?: () => Array<{ source: string; snippet: string }>;
   metrics: () => TurnMetrics | undefined;
   interrupted: () => boolean;
   running: () => boolean;
@@ -109,6 +111,7 @@ export interface TurnProcessViewProps {
  */
 export function TurnProcessView(props: TurnProcessViewProps) {
   const processOverride = signal<boolean | null>(null);
+  const contextExpanded = signal(false);
   const elapsedSec = signal(0);
 
   effect(() => {
@@ -126,7 +129,11 @@ export function TurnProcessView(props: TurnProcessViewProps) {
 
   const hasReasoning = () => cleanReasoningText(props.reasoning()).trim().length > 0;
   const hasTools = () => props.tools().length > 0;
-  const hasAny = () => hasReasoning() || hasTools();
+  const memories = () => props.recalledMemories?.() ?? [];
+  const ragExcerpts = () => props.ragExcerpts?.() ?? [];
+  const hasRecalledContext = () => memories().length > 0 || ragExcerpts().length > 0;
+  const hasAny = () => hasReasoning() || hasTools() || hasRecalledContext();
+  const isReasoningOnly = () => hasReasoning() && !hasTools() && !hasRecalledContext();
 
   const processOpen = () => {
     const ov = processOverride();
@@ -177,6 +184,13 @@ export function TurnProcessView(props: TurnProcessViewProps) {
       );
     }
 
+    if (memories().length > 0) {
+      parts.push(tr(loc, "process.memoriesUsed", { count: memories().length }));
+    }
+    if (ragExcerpts().length > 0) {
+      parts.push(tr(loc, "process.ragDocsUsed", { count: ragExcerpts().length }));
+    }
+
     return parts.join(" · ");
   };
 
@@ -211,7 +225,7 @@ export function TurnProcessView(props: TurnProcessViewProps) {
             role="button"
             class="w-full pb-2 border-b border-border/55 flex-row items-center gap-1.5 hover:opacity-85 active:scale-[0.995] transition-opacity"
             onPress={() => {
-              if (hasReasoning() && !hasTools()) {
+              if (isReasoningOnly()) {
                 const next = !props.reasoningExpanded();
                 processOverride.set(next);
                 props.onToggleReasoning();
@@ -224,7 +238,7 @@ export function TurnProcessView(props: TurnProcessViewProps) {
               {summaryHeaderLabel()}
             </Text>
             <Icon
-              name={(hasReasoning() && !hasTools() ? props.reasoningExpanded() : processOpen()) ? "chevron-down" : "chevron-right"}
+              name={(isReasoningOnly() ? props.reasoningExpanded() : processOpen()) ? "chevron-down" : "chevron-right"}
               size={12}
               tone="muted"
             />
@@ -232,12 +246,12 @@ export function TurnProcessView(props: TurnProcessViewProps) {
         </If>
 
         {/* Expanded (or live streaming) process body */}
-        <If when={hasReasoning() && !hasTools() ? props.running() || props.reasoningExpanded() : processOpen()}>
+        <If when={isReasoningOnly() ? props.running() || props.reasoningExpanded() : processOpen()}>
           <View class={`flex-col gap-2 ${props.running() ? "" : "pt-2.5 pb-1"}`}>
             {/* Borderless Reasoning Row with live 1-line summary & Markdown body */}
             <If when={hasReasoning()}>
               <View class="flex-col">
-                <If when={hasTools() || props.running()}>
+                <If when={hasTools() || hasRecalledContext() || props.running()}>
                   <View
                     role="button"
                     class="py-1 px-1.5 -ml-1.5 rounded-[8px] hover:bg-muted/50 flex-row items-center gap-2 transition-colors"
@@ -291,6 +305,64 @@ export function TurnProcessView(props: TurnProcessViewProps) {
                 embedded
                 onNotice={props.onCopied}
               />
+            </If>
+
+            {/* Recalled Memories & Local RAG Excerpts Transparency */}
+            <If when={hasRecalledContext()}>
+              <View class="flex-col">
+                <View
+                  role="button"
+                  class="py-1 px-1.5 -ml-1.5 rounded-[8px] hover:bg-muted/50 flex-row items-center gap-2 transition-colors"
+                  onPress={() => contextExpanded.update((v) => !v)}
+                >
+                  <Icon name="book-open" size={13} tone="muted" />
+                  <Text class="text-[12.5px] text-muted-foreground">
+                    {tr(props.locale(), "process.recalledContext")}
+                  </Text>
+                  <Text class="text-[11.5px] text-muted-foreground/75" style={monoFont()}>
+                    {[
+                      memories().length > 0
+                        ? tr(props.locale(), "process.memoriesUsed", { count: memories().length })
+                        : "",
+                      ragExcerpts().length > 0
+                        ? tr(props.locale(), "process.ragDocsUsed", { count: ragExcerpts().length })
+                        : "",
+                    ]
+                      .filter(Boolean)
+                      .join(" · ")}
+                  </Text>
+                  <Icon
+                    name={contextExpanded() ? "chevron-down" : "chevron-right"}
+                    size={11}
+                    tone="muted"
+                  />
+                </View>
+
+                <If when={contextExpanded()}>
+                  <View class="mt-1.5 ml-1.5 pl-3.5 border-l border-border/75 flex-col gap-1.5">
+                    <Each of={memories()} key={(m) => `mem:${m}`}>
+                      {(mem) => (
+                        <View class="flex-row items-start gap-1.5">
+                          <Text class="text-[11.5px] text-muted-foreground">•</Text>
+                          <Text class="text-[12px] text-muted-foreground flex-1">{mem()}</Text>
+                        </View>
+                      )}
+                    </Each>
+                    <Each of={ragExcerpts()} key={(ex) => `rag:${ex.source}:${ex.snippet.slice(0, 24)}`}>
+                      {(ex) => (
+                        <View class="flex-col gap-0.5 py-1 px-2 rounded-lg bg-secondary/60 border border-border/50">
+                          <Text class="text-[11px] font-medium text-foreground/85" style={monoFont()}>
+                            {ex().source}
+                          </Text>
+                          <Text class="text-[11.5px] text-muted-foreground" style={{ numberOfLines: 2 }}>
+                            {ex().snippet}
+                          </Text>
+                        </View>
+                      )}
+                    </Each>
+                  </View>
+                </If>
+              </View>
             </If>
           </View>
         </If>

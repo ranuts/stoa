@@ -411,6 +411,7 @@ export interface ToolSelectionOptions {
 const WORKSPACE_ONLY_TOOLS = new Set(["glob_files", "search_workspace"]);
 const MACOS_ONLY_TOOLS = new Set(["read_chrome_tab", "run_applescript", "open_app_or_url"]);
 const CHROME_HINT_RE = /\b(chrome|tab|browser|webpage|page|gmail|github|dom|screenshot|console|network)\b|浏览器|标签页|网页|截图|邮件/i;
+const APP_OR_URL_HINT_RE = /\b(https?:\/\/|open\s+|launch\s+|applescript|safari|finder|notes|calendar|reminders|terminal|spotify|slack|mail)\b|打开|启动|备忘录|日历|提醒事项|访达/i;
 
 /**
  * Context-aware tool pruning: avoids dumping 30+ schemas into a 9B/12B local
@@ -420,6 +421,7 @@ export function selectToolsForTurn(opts: ToolSelectionOptions): OpenAIToolDef[] 
   const out: OpenAIToolDef[] = [];
   const plat = opts.platform ?? detectPlatform();
   const isMac = plat === "macos";
+  const wantsAppOrUrl = APP_OR_URL_HINT_RE.test(opts.userText);
 
   if (opts.webSearchEnabled && opts.canWebSearch) {
     out.push(...WEB_TOOLS);
@@ -432,12 +434,13 @@ export function selectToolsForTurn(opts: ToolSelectionOptions): OpenAIToolDef[] 
       if (!opts.hasWorkspace && WORKSPACE_ONLY_TOOLS.has(name)) continue;
       if (!isMac && MACOS_ONLY_TOOLS.has(name)) continue;
       // For local models without a bound workspace, keep the tool surface lean
-      if (
-        opts.routeTarget === "local" &&
-        !opts.hasWorkspace &&
-        (name === "edit_file" || name === "update_plan")
-      ) {
-        continue;
+      // and avoid exposing desktop automation tools unless explicitly requested
+      // (prevents 7B-14B models from inventing URLs via open_app_or_url on live queries).
+      if (opts.routeTarget === "local" && !opts.hasWorkspace) {
+        if (name === "edit_file" || name === "update_plan") continue;
+        if ((name === "open_app_or_url" || name === "run_applescript") && !wantsAppOrUrl) {
+          continue;
+        }
       }
       out.push(tool);
     }

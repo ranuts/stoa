@@ -91,6 +91,9 @@ export interface MessageVersion {
   deliverables?: DeliverableFile[];
   artifacts?: ArtifactItem[];
   sources?: WebSource[];
+  recalledMemories?: string[];
+  ragExcerpts?: Array<{ source: string; snippet: string }>;
+  suggestWebSearchRetry?: string;
   metrics?: TurnMetrics;
   plan?: PlanStep[];
   modelName?: string;
@@ -106,6 +109,9 @@ export interface ChatMessage {
   deliverables?: DeliverableFile[];
   artifacts?: ArtifactItem[];
   sources?: WebSource[];
+  recalledMemories?: string[];
+  ragExcerpts?: Array<{ source: string; snippet: string }>;
+  suggestWebSearchRetry?: string;
   metrics?: TurnMetrics;
   plan?: PlanStep[];
   modelName?: string;
@@ -144,4 +150,5 @@ export interface Session {
   messagesLoaded?: boolean;
   searchSnippet?: string;
   forkOriginCount?: number;
+  cliSessionIds?: Partial<Record<"claude" | "codex" | "gemini", string>>;
 }
