@@ -3,6 +3,7 @@ export interface ParsedStoaUrl {
   query?: string;
   pairUrl?: string;
   pairToken?: string;
+  pairName?: string;
 }
 
 /**
@@ -29,6 +30,7 @@ export function parseStoaUrl(rawUrl: string): ParsedStoaUrl {
     let query: string | undefined;
     let pairUrl: string | undefined;
     let pairToken: string | undefined;
+    let pairName: string | undefined;
     if (queryPart) {
       for (const pair of queryPart.split("&")) {
         const eqIdx = pair.indexOf("=");
@@ -41,6 +43,8 @@ export function parseStoaUrl(rawUrl: string): ParsedStoaUrl {
           pairUrl = v.trim();
         } else if (k === "token") {
           pairToken = v.trim();
+        } else if (k === "name") {
+          pairName = v.trim().slice(0, 64);
         }
       }
     }
@@ -49,7 +53,7 @@ export function parseStoaUrl(rawUrl: string): ParsedStoaUrl {
     if (action === "quick-ask") return { action: "quick-ask", query };
     if (action === "new") return { action: "new" };
     if (action === "pair" && pairUrl && pairToken) {
-      return { action: "pair", pairUrl, pairToken };
+      return { action: "pair", pairUrl, pairToken, pairName };
     }
     return { action: "unknown" };
   } catch {

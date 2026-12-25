@@ -1,5 +1,4 @@
-import { batch, cleanup, computed, effect, keyboardFrame, mount, safeArea, Scroll, signal, Text, View } from "nsh";
-import { Link } from "nsh/base";
+import { batch, cleanup, computed, effect, keyboardFrame, mount, safeArea, signal, Text, View } from "nsh";
 import { Application, Window } from "nsh/desktop";
 import { promptForUpdate } from "nsh/updater";
 import { restoreKvSlot, saveKvSlot } from "./src/client";
@@ -15,12 +14,14 @@ import { AskUserModal } from "./src/components/AskUserModal";
 import { CommandPalette } from "./src/components/CommandPalette";
 import { CompareModal, type CompareModelOption } from "./src/components/CompareModal";
 import { Composer } from "./src/components/Composer";
+import { DeviceSwitcherSheet } from "./src/components/DeviceSwitcherSheet";
 import { EngineDrawer, type SettingsTab } from "./src/components/EngineDrawer";
 import { Icon } from "./src/components/Icon";
 import { MessageList } from "./src/components/MessageList";
 import { RemoteScreenModal } from "./src/components/RemoteScreenModal";
 import { ScheduledPage } from "./src/components/ScheduledPage";
 import { Sidebar } from "./src/components/Sidebar";
+import { SourcesDrawer } from "./src/components/SourcesDrawer";
 import { TopBar } from "./src/components/TopBar";
 import { WebSetupModal, type WebSetupDecision } from "./src/components/WebSetupModal";
 import { WelcomeStage } from "./src/components/WelcomeStage";
@@ -144,6 +145,24 @@ function App() {
     }
   };
 
+  const pairDesktopFromLink = (raw: string) => {
+    const parsed = parsePairingLink(raw);
+    if (!parsed) {
+      showNotice(tr(store.locale(), "remote.invalidPairLink"));
+      return;
+    }
+    const prev = store.remoteDevices();
+    const existing = prev.find((d) => d.name === parsed.name || d.url === parsed.url);
+    const nextDev = existing ? { ...parsed, id: existing.id } : parsed;
+    const nextList = existing
+      ? prev.map((d) => (d.id === existing.id ? nextDev : d))
+      : [...prev, nextDev];
+    store.remoteDevices.set(nextList);
+    store.activeRemoteDeviceId.set(nextDev.id);
+    void saveRemoteDevices(nextList, nextDev.id);
+    showNotice(tr(store.locale(), "remote.pairedNotice", { name: nextDev.name }));
+  };
+
   const selectRemoteDevice = (id: string) => {
     const list = store.remoteDevices();
     const target = list.find((d) => d.id === id);
@@ -152,11 +171,7 @@ function App() {
     store.remoteConnected.set(false);
     void saveRemoteDevices(list, target.id);
     deviceSwitcherOpen.set(false);
-    showNotice(
-      store.locale() === "zh"
-        ? `已切换到桌面端：${target.name}`
-        : `Switched desktop to ${target.name}`,
-    );
+    showNotice(tr(store.locale(), "remote.switchedNotice", { name: target.name }));
   };
 
   function openDrawer(tab: SettingsTab) {
@@ -322,6 +337,7 @@ function App() {
     startModel: (m) => actions.handleStartModel(m),
     stopEngine: () => actions.handleStopEngine(),
     sendPrompt: (text) => void sendPrompt(text),
+    onPairDeepLink: pairDesktopFromLink,
   });
 
   // Native macOS Menu Bar, Tray, and Quit Mode
@@ -926,71 +942,13 @@ function App() {
         </If>
       </View>
 
-      {/* Full-Height Symmetrical Right Sources Column (smooth width + opacity slide, zero text squish) */}
-      <View
-        class={`overflow-hidden flex-row transition-all duration-200 ease-out ${
-          Boolean(activeSourcesPanel()) && !store.workspacePanelOpen()
-            ? "w-72 opacity-100"
-            : "w-0 opacity-0"
-        }`}
-      >
-        <View class="w-72 shrink-0 bg-sidebar border-l border-sidebar-border flex-col">
-          <View class="px-4 pt-2.5 pb-1.5">
-            <View class="h-8 flex-row items-center justify-between">
-              <View class="flex-row items-center gap-2">
-                <Icon name="book-open" size={13} tone="muted" />
-                <Text class="text-sm font-medium text-sidebar-foreground">
-                  {tr(store.locale(), "tools.sourcesCount", {
-                    count: (activeSourcesPanel()?.sources ?? lastSourcesSnapshot()).length,
-                  })}
-                </Text>
-              </View>
-              <View
-                role="button"
-                accessibilityLabel="Close sources"
-                class="w-7 h-7 -mr-1.5 rounded-lg items-center justify-center hover:bg-sidebar-accent transition-colors"
-                onPress={() => activeSourcesPanel.set(null)}
-              >
-                <Text class="text-sm text-muted-foreground">×</Text>
-              </View>
-            </View>
-          </View>
-          <Scroll class="flex-1" contentClass="px-2 pt-1 pb-4">
-            <View class="flex-col gap-1">
-              <Each of={activeSourcesPanel()?.sources ?? lastSourcesSnapshot()} key={(s) => s.url}>
-                {(src, idx) => {
-                  const host = () => {
-                    try {
-                      return new URL(src().url).hostname.replace(/^www\./, "");
-                    } catch {
-                      return "web";
-                    }
-                  };
-                  return (
-                    <Link
-                      href={src().url || null}
-                      class="px-2 py-2.5 rounded-xl hover:bg-sidebar-accent flex-col gap-1 transition-colors"
-                    >
-                      <View class="flex-row items-center justify-between gap-2">
-                        <Text class="text-xs text-muted-foreground">
-                          {idx() + 1}. {host()}
-                        </Text>
-                        <Text class="text-xs text-muted-foreground">↗</Text>
-                      </View>
-                      <Text
-                        class="text-xs text-sidebar-foreground leading-5"
-                        style={{ numberOfLines: 2 }}
-                      >
-                        {src().title}
-                      </Text>
-                    </Link>
-                  );
-                }}
-              </Each>
-            </View>
-          </Scroll>
-        </View>
-      </View>
+      {/* Full-Height Symmetrical Right Sources Column */}
+      <SourcesDrawer
+        open={() => Boolean(activeSourcesPanel()) && !store.workspacePanelOpen()}
+        locale={store.locale}
+        sources={() => activeSourcesPanel()?.sources ?? lastSourcesSnapshot()}
+        onClose={() => activeSourcesPanel.set(null)}
+      />
 
       {/* Right Workspace & Artifacts Dock */}
       <If when={desktop && store.workspacePanelOpen()}>
@@ -1252,31 +1210,7 @@ function App() {
           remoteConnected={store.remoteConnected}
           customRelayUrl={store.customRelayUrl}
           onSaveCustomRelayUrl={(url) => void actions.handleSaveCustomRelayUrl(url)}
-          onPairDesktop={(raw) => {
-            const parsed = parsePairingLink(raw);
-            if (!parsed) {
-              showNotice(
-                store.locale() === "zh"
-                  ? "无效的配对链接（应以 stoa://pair?url=...&token=... 开头）"
-                  : "Invalid pairing link (expected stoa://pair?url=...&token=...)",
-              );
-              return;
-            }
-            const prev = store.remoteDevices();
-            const existing = prev.find((d) => d.name === parsed.name || d.url === parsed.url);
-            const nextDev = existing ? { ...parsed, id: existing.id } : parsed;
-            const nextList = existing
-              ? prev.map((d) => (d.id === existing.id ? nextDev : d))
-              : [...prev, nextDev];
-            store.remoteDevices.set(nextList);
-            store.activeRemoteDeviceId.set(nextDev.id);
-            void saveRemoteDevices(nextList, nextDev.id);
-            showNotice(
-              store.locale() === "zh"
-                ? `已配对桌面端：${nextDev.name}`
-                : `Paired with Desktop: ${nextDev.name}`,
-            );
-          }}
+          onPairDesktop={pairDesktopFromLink}
           onSelectRemoteDevice={selectRemoteDevice}
           onUnpairDesktop={(id) => {
             const prev = store.remoteDevices();
@@ -1290,7 +1224,7 @@ function App() {
             store.activeRemoteDeviceId.set(nextActive);
             if (nextList.length === 0) store.remoteConnected.set(false);
             void saveRemoteDevices(nextList, nextActive);
-            showNotice(store.locale() === "zh" ? "已移除该桌面端配对" : "Removed paired desktop");
+            showNotice(tr(store.locale(), "remote.removedNotice"));
           }}
           searchApiProvider={store.searchApiProvider}
           searchApiKey={store.searchApiKey}
@@ -1448,85 +1382,20 @@ function App() {
         onNotice={showNotice}
       />
 
-      {/* Mobile Multi-Desktop Switcher Sheet */}
-      <If when={!desktop && deviceSwitcherOpen()}>
-        <View
-          role="button"
-          class="absolute inset-0 z-50 bg-black/45 justify-end"
-          onPress={() => deviceSwitcherOpen.set(false)}
-        >
-          <View
-            class="w-full rounded-t-2xl bg-card border-t border-border px-4 pt-3.5 pb-6 flex-col gap-3"
-            style={{ paddingBottom: Math.max(safeArea().bottom, 20) }}
-            onPress={() => {}}
-          >
-            <View class="flex-row items-center justify-between">
-              <Text class="text-sm font-semibold text-foreground">
-                {store.locale() === "zh" ? "切换桌面端设备" : "Switch Desktop Device"}
-              </Text>
-              <View
-                role="button"
-                class="px-2.5 py-1 rounded-lg bg-secondary active:scale-95"
-                onPress={() => {
-                  deviceSwitcherOpen.set(false);
-                  openDrawer("privacy");
-                }}
-              >
-                <Text class="text-xs font-medium text-foreground">
-                  {store.locale() === "zh" ? "+ 添加电脑" : "+ Add Desktop"}
-                </Text>
-              </View>
-            </View>
-            <View class="flex-col gap-1.5">
-              <Each of={store.remoteDevices()} key={(d) => d.id}>
-                {(dev) => {
-                  const isActive = () => store.remoteDesktop()?.id === dev().id;
-                  const online = () =>
-                    isActive() ? store.remoteConnected() : Boolean(deviceOnlineMap()[dev().id]);
-                  const info = () => formatDisplayRemoteHost(dev().url);
-                  return (
-                    <View
-                      role="button"
-                      class={`px-3.5 py-2.5 rounded-xl border flex-row items-center justify-between gap-2 active:scale-[0.99] ${
-                        isActive()
-                          ? "bg-secondary border-foreground/20"
-                          : "bg-background border-border/70"
-                      }`}
-                      onPress={() => selectRemoteDevice(dev().id)}
-                    >
-                      <View class="flex-row items-center gap-2.5 flex-1 min-w-0">
-                        <View
-                          class={`w-2 h-2 rounded-full ${
-                            online() ? "bg-emerald-500" : "bg-muted-foreground/40"
-                          }`}
-                        />
-                        <View class="flex-col min-w-0 flex-1">
-                          <Text class="text-[13px] font-medium text-foreground">
-                            {dev().name}
-                          </Text>
-                          <Text class="text-[11px] text-muted-foreground">
-                            {online()
-                              ? store.locale() === "zh"
-                                ? "在线"
-                                : "Online"
-                              : store.locale() === "zh"
-                                ? "离线"
-                                : "Offline"}{" "}
-                            · {info().isRelay ? "5G Relay" : "LAN"} ({info().host})
-                          </Text>
-                        </View>
-                      </View>
-                      <If when={isActive()}>
-                        <Text class="text-xs font-medium text-emerald-600">✓</Text>
-                      </If>
-                    </View>
-                  );
-                }}
-              </Each>
-            </View>
-          </View>
-        </View>
-      </If>
+      <DeviceSwitcherSheet
+        open={() => !desktop && deviceSwitcherOpen()}
+        locale={store.locale}
+        devices={store.remoteDevices}
+        activeDevice={store.remoteDesktop}
+        activeConnected={store.remoteConnected}
+        onlineMap={deviceOnlineMap}
+        onSelect={selectRemoteDevice}
+        onAddDesktop={() => {
+          deviceSwitcherOpen.set(false);
+          openDrawer("privacy");
+        }}
+        onClose={() => deviceSwitcherOpen.set(false)}
+      />
 
       {/* Sonner / DeepSeek-Harness style floating Toast above Composer (click to dismiss) */}
       <If when={Boolean(store.notice())}>

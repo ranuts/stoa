@@ -612,5 +612,25 @@
     "depFfmpeg": "Audio Recorder (ffmpeg)",
     "depWhisperCli": "Offline STT Engine (whisper-cli)",
     "depWhisperModel": "Multilingual Speech Model (ggml-base.bin)"
+  },
+  "remote": {
+    "screenTitle": "Remote Screen",
+    "sync": "Sync",
+    "play": "Play",
+    "pause": "Pause",
+    "done": "Done",
+    "captureUnavailable": "Screen Capture Unavailable",
+    "connectingScreen": "Connecting to Mac screen…",
+    "gestureHint": "Tap = Click · Double-tap = Double-click · Long-press = Right-click",
+    "typePlaceholder": "Type text to send to Mac cursor…",
+    "send": "Send",
+    "switchDesktopTitle": "Switch Desktop Device",
+    "addDesktopBtn": "+ Add Desktop",
+    "online": "Online",
+    "offline": "Offline",
+    "invalidPairLink": "Invalid pairing link (expected stoa://pair?url=...&token=...)",
+    "pairedNotice": "Paired with Desktop: {{name}}",
+    "switchedNotice": "Switched desktop to {{name}}",
+    "removedNotice": "Removed paired desktop"
   }
 }

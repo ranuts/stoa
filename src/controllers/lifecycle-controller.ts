@@ -1,4 +1,4 @@
-import { batch, cleanup, effect } from "nsh";
+import { batch, cleanup, effect, UrlScheme } from "nsh";
 import { restoreKvSlot, saveKvSlot } from "../client";
 import { CLOUD_PROVIDERS, detectCloudProvider, isCloudConfigReady } from "../cloud-presets";
 import { getEngineRssMb } from "../engine";
@@ -34,6 +34,7 @@ import {
   type AppStore,
 } from "../store/useAppStore";
 import { cleanupOldSpillFiles } from "../tools/sandbox";
+import { parseStoaUrl } from "../url-handler";
 import { cleanupOldVoiceFiles } from "../voice";
 
 export interface AppLifecycleHooks {
@@ -50,6 +51,7 @@ export interface AppLifecycleHooks {
   startModel: (spec: ModelSpec) => Promise<void>;
   stopEngine: () => void;
   sendPrompt: (text: string) => void;
+  onPairDeepLink?: (rawUrl: string) => void;
 }
 
 /**
@@ -407,6 +409,29 @@ export function registerAppLifecycle(hooks: AppLifecycleHooks): void {
     cleanup(() => {
       cancelled = true;
       if (timer) clearTimeout(timer);
+    });
+  });
+
+  // 11. Mobile `stoa://pair?...` deep-link handler (1-tap pairing from WeChat / Notes / Safari)
+  effect(() => {
+    if (desktop || !hooks.onPairDeepLink) return;
+    let unsub: (() => void) | undefined;
+    try {
+      unsub = UrlScheme.on("open", (e) => {
+        const parsed = parseStoaUrl(e.url);
+        if (parsed.action === "pair") {
+          hooks.onPairDeepLink?.(e.url);
+        }
+      });
+    } catch {
+      // ignore in headless test runner
+    }
+    cleanup(() => {
+      try {
+        unsub?.();
+      } catch {
+        // ignore
+      }
     });
   });
 }
