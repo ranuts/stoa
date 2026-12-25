@@ -12,7 +12,7 @@ import {
 import {
   getGatewayAuthToken,
   getGatewayLanIp,
-  loadOrCreateCompanionToken,
+  loadOrCreateCompanionSecrets,
   revokeGatewayPeer,
   startLocalGateway,
   stopLocalGateway,
@@ -241,7 +241,8 @@ export function createEngineActions(hooks: EngineActionHooks) {
     forceRotateCompanion = false,
   ): Promise<string> {
     const relayOrigin = store.customRelayUrl().trim() || undefined;
-    const companionToken = await loadOrCreateCompanionToken(forceRotateCompanion);
+    const { companionToken, e2eeKey, relayRoomId } =
+      await loadOrCreateCompanionSecrets(forceRotateCompanion);
     const url = await startLocalGateway({
       localUpstream: store.baseUrl(),
       cloudUpstream: store.cloudConfig().baseUrl,
@@ -249,6 +250,8 @@ export function createEngineActions(hooks: EngineActionHooks) {
       cloudModel: store.cloudConfig().model,
       authToken: preserveAuthToken || undefined,
       companionToken,
+      e2eeKey,
+      relayRoomId,
       allowLan: true,
       relayOrigin,
       onRemoteCommand: hooks.onRemoteCommand,

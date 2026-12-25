@@ -1,5 +1,6 @@
 import { Storage } from "nsh";
-import type { RemoteDesktopSnapshot } from "./gateway";
+import { decryptE2eeJson, encryptE2eeJson } from "./e2ee";
+import { DEFAULT_RELAY_ORIGIN, type RemoteDesktopSnapshot } from "./gateway";
 import { loadCloudApiKeySecure, saveCloudApiKeySecure } from "./keychain";
 import { detectPlatform } from "./platform";
 
@@ -67,6 +68,7 @@ export interface RemoteDesktopConfig {
   name: string;
   url: string;
   token: string;
+  e2eeKey?: string;
 }
 
 export interface SavedRemoteDevicesState {
@@ -144,6 +146,7 @@ export async function loadSavedRemoteDevices(): Promise<SavedRemoteDevicesState>
           name: d.name?.trim() || formatDisplayRemoteHost(d.url).host || "Desktop",
           url: d.url,
           token: d.token,
+          ...(d.e2eeKey ? { e2eeKey: d.e2eeKey } : {}),
         }));
       const activeId =
         parsed.activeId && devices.some((d) => d.id === parsed.activeId)
@@ -214,12 +217,14 @@ export function parsePairingLink(raw: string): RemoteDesktopConfig | null {
       let cleanUrl = targetUrl;
       while (cleanUrl.endsWith("/")) cleanUrl = cleanUrl.slice(0, -1);
       const rawName = (u.searchParams.get("name") ?? "").trim();
+      const rawE2ee = (u.searchParams.get("e2ee") ?? "").trim();
       const fallbackName = formatDisplayRemoteHost(cleanUrl).host || "Desktop";
       return {
         id: makeDeviceId(cleanUrl),
         name: rawName || fallbackName,
         url: cleanUrl,
         token,
+        ...(rawE2ee ? { e2eeKey: rawE2ee } : {}),
       };
     }
   } catch {
@@ -347,7 +352,10 @@ export function connectRemoteDesktopWs(
           const msg = JSON.parse(raw) as {
             type?: string;
             ok?: boolean;
-            state?: RemoteDesktopSnapshot | null;
+            state?: RemoteDesktopSnapshot | { type?: string; iv?: string; ct?: string } | null;
+            iv?: string;
+            ct?: string;
+            kind?: string;
             dataUrl?: string;
             width?: number;
             height?: number;
@@ -355,7 +363,36 @@ export function connectRemoteDesktopWs(
             error?: string;
           };
           if (msg.type === "status") {
-            handlers.onStatus(Boolean(msg.ok), msg.state ?? null);
+            const st = msg.state;
+            if (
+              st &&
+              typeof st === "object" &&
+              "type" in st &&
+              st.type === "e2ee" &&
+              cfg.e2eeKey
+            ) {
+              void decryptE2eeJson<RemoteDesktopSnapshot>(st, cfg.e2eeKey).then((plain) => {
+                if (!closed) handlers.onStatus(Boolean(msg.ok), plain);
+              });
+            } else {
+              handlers.onStatus(Boolean(msg.ok), (st as RemoteDesktopSnapshot | null) ?? null);
+            }
+          } else if (msg.type === "e2ee" && msg.iv && msg.ct && cfg.e2eeKey) {
+            void decryptE2eeJson<Record<string, unknown>>(msg, cfg.e2eeKey).then((plain) => {
+              if (closed || !plain) return;
+              if (msg.kind === "screen_frame" || plain.type === "screen_frame") {
+                const frame: RemoteScreenFrame = {
+                  dataUrl: typeof plain.dataUrl === "string" ? plain.dataUrl : "",
+                  width: typeof plain.width === "number" ? plain.width : 0,
+                  height: typeof plain.height === "number" ? plain.height : 0,
+                  ts: typeof plain.ts === "number" ? plain.ts : Date.now(),
+                  error: typeof plain.error === "string" ? plain.error : undefined,
+                };
+                for (const cb of screenFrameListeners) cb(frame);
+              } else {
+                handlers.onStatus(true, plain as unknown as RemoteDesktopSnapshot);
+              }
+            });
           } else if (msg.type === "screen_frame") {
             const frame: RemoteScreenFrame = {
               dataUrl: typeof msg.dataUrl === "string" ? msg.dataUrl : "",
@@ -443,8 +480,17 @@ function trySendOverWs(cfg: RemoteDesktopConfig, payload: Record<string, unknown
   if (!activeMobileWs || activeMobileWs.readyState !== 1 || activeMobileWsUrl !== cfg.url) {
     return false;
   }
+  const sock = activeMobileWs;
+  if (cfg.e2eeKey) {
+    void encryptE2eeJson(payload, cfg.e2eeKey, "command")
+      .then((env) => {
+        if (sock.readyState === 1) sock.send(JSON.stringify(env));
+      })
+      .catch(() => undefined);
+    return true;
+  }
   try {
-    activeMobileWs.send(JSON.stringify(payload));
+    sock.send(JSON.stringify(payload));
     return true;
   } catch {
     return false;
@@ -479,6 +525,64 @@ async function fetchRemoteJson<T>(
       throw new RemoteHttpError(res.status, `Desktop bridge HTTP ${res.status}`);
     }
     return (await res.json()) as T;
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
+export async function pairDesktopByRelayCode(
+  rawCode: string,
+  customRelayOrigin?: string,
+): Promise<RemoteDesktopConfig> {
+  const cleanCode = rawCode.replace(/\D/g, "").slice(0, 6);
+  if (cleanCode.length !== 6) {
+    throw new Error("Please enter the 6-digit pairing code shown on desktop");
+  }
+  const { base, key } = splitRemoteUrl((customRelayOrigin || DEFAULT_RELAY_ORIGIN).trim());
+  if (!base) {
+    throw new Error("Relay origin is not configured");
+  }
+  const ctrl = new AbortController();
+  const timer = setTimeout(() => ctrl.abort(), 8000);
+  try {
+    const res = await fetch(`${base}/pair/claim`, {
+      method: "POST",
+      signal: ctrl.signal,
+      headers: {
+        "Content-Type": "application/json",
+        ...(key ? { "X-Relay-Secret": key } : {}),
+      },
+      body: JSON.stringify({ code: cleanCode }),
+    });
+    if (!res.ok) {
+      let msg = `HTTP ${res.status}`;
+      try {
+        const errJson = (await res.json()) as { error?: { message?: string } };
+        if (errJson.error?.message) msg = errJson.error.message;
+      } catch {
+        // ignore
+      }
+      throw new RemoteHttpError(res.status, msg);
+    }
+    const data = (await res.json()) as {
+      ok?: boolean;
+      roomId?: string;
+      token?: string;
+      name?: string;
+      e2eeKey?: string;
+    };
+    if (!data.ok || !data.roomId || !data.token) {
+      throw new Error("Invalid pairing response from Relay");
+    }
+    const keySuffix = key ? `?key=${encodeURIComponent(key)}` : "";
+    const roomUrl = `${base}/room/${data.roomId}${keySuffix}`;
+    return {
+      id: makeDeviceId(roomUrl),
+      name: data.name?.trim() || "Desktop",
+      url: roomUrl,
+      token: data.token,
+      ...(data.e2eeKey ? { e2eeKey: data.e2eeKey } : {}),
+    };
   } finally {
     clearTimeout(timer);
   }

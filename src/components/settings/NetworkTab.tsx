@@ -109,7 +109,14 @@ export function NetworkTab(props: SettingsModalProps) {
                       ? "bg-secondary border border-border hover:bg-muted/80"
                       : "bg-primary hover:opacity-90"
                   }`}
-                  onPress={props.onToggleGateway}
+                  onPress={() => {
+                    if (!props.gatewayRunning() && !relayInfo().host) {
+                      openRelayEditor();
+                      props.onNotice(L("settings.relayRequiredNotice"));
+                      return;
+                    }
+                    props.onToggleGateway();
+                  }}
                 >
                   <Text
                     class={`text-xs font-medium ${
@@ -138,7 +145,7 @@ export function NetworkTab(props: SettingsModalProps) {
                       <View class="w-1.5 h-1.5 rounded-full bg-emerald-500" />
                       <Text class="text-xs text-muted-foreground">
                         {relayInfo().host
-                          ? `5G · ${relayInfo().host}`
+                          ? `E2EE · 5G/Wi-Fi · ${relayInfo().host}`
                           : getGatewayLanIp()
                             ? `Wi-Fi · ${getGatewayLanIp()}`
                             : `127.0.0.1:${DEFAULT_GATEWAY_PORT}`}

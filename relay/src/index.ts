@@ -104,6 +104,14 @@ export class StoaRoom {
   private lastApprovalKey = "";
   private pushMetaHydrated = false;
   private revokedClientIds = new Set<string>();
+  private pairRecord: {
+    roomId: string;
+    token: string;
+    name: string;
+    e2eeKey: string;
+    expiresAt: number;
+  } | null = null;
+  private pairClaimAttempts = new Map<string, number[]>();
 
   private listMobilePeers(): Array<{
     id: string;
@@ -326,13 +334,61 @@ export class StoaRoom {
 
   async fetch(request: Request): Promise<Response> {
     const url = new URL(request.url);
+    const path = url.pathname;
+
+    // Ephemeral 6-digit cross-network pairing directory (10-minute TTL, RAM-only)
+    if (path === "/__pair/register" && request.method === "POST") {
+      const body = await readBoundedJson<{
+        roomId?: string;
+        token?: string;
+        name?: string;
+        e2eeKey?: string;
+      }>(request, 8192);
+      if (!body || !body.roomId || !body.token) {
+        return json({ error: { message: "Invalid pairing payload" } }, 400);
+      }
+      if (!/^[a-zA-Z0-9_-]{8,64}$/.test(body.roomId) || body.token.length < 16) {
+        return json({ error: { message: "Invalid roomId or token" } }, 400);
+      }
+      this.pairRecord = {
+        roomId: body.roomId,
+        token: body.token.slice(0, 128),
+        name: String(body.name ?? "Desktop").trim().slice(0, 64) || "Desktop",
+        e2eeKey: String(body.e2eeKey ?? "").trim().slice(0, 128),
+        expiresAt: Date.now() + 10 * 60_000,
+      };
+      return json({ ok: true, expiresInSec: 600 });
+    }
+
+    if (path === "/__pair/claim" && request.method === "POST") {
+      const ip = (request.headers.get("CF-Connecting-IP") ?? "unknown").slice(0, 48);
+      const now = Date.now();
+      const bucket = (this.pairClaimAttempts.get(ip) ?? []).filter((ts) => now - ts < 60_000);
+      if (bucket.length >= 6) {
+        return json({ error: { message: "Too many pairing attempts. Wait 1 minute." } }, 429);
+      }
+      if (!this.pairRecord || now > this.pairRecord.expiresAt) {
+        this.pairRecord = null;
+        bucket.push(now);
+        this.pairClaimAttempts.set(ip, bucket);
+        return json({ error: { message: "Pairing code expired or not found" } }, 404);
+      }
+      this.pairClaimAttempts.delete(ip);
+      return json({
+        ok: true,
+        roomId: this.pairRecord.roomId,
+        token: this.pairRecord.token,
+        name: this.pairRecord.name,
+        e2eeKey: this.pairRecord.e2eeKey,
+      });
+    }
+
     const token = extractToken(request, url);
     if (!token) {
       return json({ error: { message: "Unauthorized" } }, 401);
     }
     const incomingHash = await sha256Hex(token);
     const currentHash = await this.getTokenHash();
-    const path = url.pathname;
 
     // WebSocket Hibernation endpoint: /stoa/v1/ws?role=desktop|mobile&token=...
     if (path === "/stoa/v1/ws") {
@@ -527,6 +583,18 @@ export class StoaRoom {
 
     if (isDesktop) {
       this.lastDesktopSeenAt = Date.now();
+      if (parsed.type === "e2ee" && typeof parsed.iv === "string" && typeof parsed.ct === "string") {
+        // Blind E2EE ciphertext passthrough — Relay never sees plaintext
+        const kind = parsed.kind === "screen_frame" ? "screen_frame" : "state";
+        const envPayload = { type: "e2ee", iv: parsed.iv, ct: parsed.ct, kind };
+        if (kind === "state") {
+          this.latestState = envPayload;
+          this.broadcastToMobiles({ type: "status", ok: true, state: envPayload });
+        } else {
+          this.broadcastToMobiles(envPayload);
+        }
+        return;
+      }
       if (parsed.type === "state" && "state" in parsed) {
         this.latestState = parsed.state;
         this.broadcastToMobiles({ type: "status", ok: true, state: parsed.state });
@@ -568,7 +636,18 @@ export class StoaRoom {
       return;
     }
 
-    // Mobile -> Desktop command forwarding
+    // Mobile -> Desktop command forwarding (blind E2EE envelope OR legacy plaintext)
+    if (parsed.type === "e2ee" && typeof parsed.iv === "string" && typeof parsed.ct === "string") {
+      const msg = JSON.stringify({ type: "e2ee", iv: parsed.iv, ct: parsed.ct });
+      for (const sock of this.ctx.getWebSockets("desktop")) {
+        try {
+          sock.send(msg);
+        } catch {
+          // ignore
+        }
+      }
+      return;
+    }
     if (parsed.type === "prompt") {
       const text = String(parsed.text ?? "").trim().slice(0, 32000);
       if (!text) return;
@@ -674,6 +753,53 @@ export default {
       if (!provided || !(await safeEqualSecret(provided, env.RELAY_SECRET))) {
         return json({ error: { message: "Forbidden: invalid relay secret" } }, 403);
       }
+    }
+
+    // Ephemeral 6-digit cross-network pairing routes: /pair/register & /pair/claim
+    if (url.pathname === "/pair/register" && request.method === "POST") {
+      const body = await readBoundedJson<{
+        code?: string;
+        roomId?: string;
+        token?: string;
+        name?: string;
+        e2eeKey?: string;
+      }>(request, 8192);
+      const code = String(body?.code ?? "").replace(/\D/g, "").slice(0, 6);
+      if (!body || code.length !== 6) {
+        return json({ error: { message: "Expected 6-digit pairing code" } }, 400);
+      }
+      const stub = env.STOA_ROOM.get(env.STOA_ROOM.idFromName(`pair-${code}`));
+      return stub.fetch(
+        new Request(new URL("/__pair/register", url.origin).toString(), {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({
+            roomId: body.roomId,
+            token: body.token,
+            name: body.name,
+            e2eeKey: body.e2eeKey,
+          }),
+        }),
+      );
+    }
+
+    if (url.pathname === "/pair/claim" && request.method === "POST") {
+      const body = await readBoundedJson<{ code?: string }>(request, 1024);
+      const code = String(body?.code ?? "").replace(/\D/g, "").slice(0, 6);
+      if (code.length !== 6) {
+        return json({ error: { message: "Expected 6-digit pairing code" } }, 400);
+      }
+      const stub = env.STOA_ROOM.get(env.STOA_ROOM.idFromName(`pair-${code}`));
+      return stub.fetch(
+        new Request(new URL("/__pair/claim", url.origin).toString(), {
+          method: "POST",
+          headers: {
+            "Content-Type": "application/json",
+            "CF-Connecting-IP": request.headers.get("CF-Connecting-IP") ?? "unknown",
+          },
+          body: JSON.stringify({}),
+        }),
+      );
     }
 
     // Route: /room/<roomId>/stoa/v1/...

@@ -1,9 +1,12 @@
 import * as fs from "fs/promises";
 import process, { type ChildProcess, spawn } from "process";
+import { generateE2eeKey } from "./e2ee";
 import { loadCloudApiKeySecure, saveCloudApiKeySecure } from "./keychain";
 import { detectPlatform, isDesktopPlatform, resolveJsRuntimeBinary } from "./platform";
 
 const GATEWAY_COMPANION_KEYCHAIN_ACCOUNT = "gateway-companion-token";
+const GATEWAY_E2EE_KEYCHAIN_ACCOUNT = "gateway-e2ee-key";
+const GATEWAY_ROOM_KEYCHAIN_ACCOUNT = "gateway-relay-room-id";
 
 export const DEFAULT_GATEWAY_PORT = 11435;
 export const DEFAULT_GATEWAY_URL = `http://127.0.0.1:${DEFAULT_GATEWAY_PORT}/v1`;
@@ -13,6 +16,7 @@ export const DEFAULT_RELAY_ORIGIN = "";
 let gatewayChild: ChildProcess | null = null;
 let activeGatewayToken: string | null = null;
 let activeCompanionToken: string | null = null;
+let activeE2eeKey: string | null = null;
 let activePairPin: string | null = null;
 let activeGatewayLanIp: string | null = null;
 let activeGatewayHostName: string | null = null;
@@ -71,22 +75,45 @@ function generatePairPin(): string {
   return String(100000 + Math.floor(Math.random() * 900000));
 }
 
-export async function loadOrCreateCompanionToken(forceRotate = false): Promise<string> {
+export async function loadOrCreateCompanionSecrets(forceRotate = false): Promise<{
+  companionToken: string;
+  e2eeKey: string;
+  relayRoomId: string;
+}> {
+  let companionToken = "";
+  let e2eeKey = "";
+  let relayRoomId = "";
   if (!forceRotate) {
     try {
-      const saved = (await loadCloudApiKeySecure(GATEWAY_COMPANION_KEYCHAIN_ACCOUNT)).trim();
-      if (saved.length >= 16) return saved;
+      const [t, k, r] = await Promise.all([
+        loadCloudApiKeySecure(GATEWAY_COMPANION_KEYCHAIN_ACCOUNT),
+        loadCloudApiKeySecure(GATEWAY_E2EE_KEYCHAIN_ACCOUNT),
+        loadCloudApiKeySecure(GATEWAY_ROOM_KEYCHAIN_ACCOUNT),
+      ]);
+      if (t.trim().length >= 16) companionToken = t.trim();
+      if (k.trim().length >= 32) e2eeKey = k.trim();
+      if (/^[a-zA-Z0-9_-]{8,64}$/.test(r.trim())) relayRoomId = r.trim();
     } catch {
-      // fall through to generate new token
+      // fall through
     }
   }
-  const fresh = generateGatewayToken();
-  try {
-    await saveCloudApiKeySecure(fresh, GATEWAY_COMPANION_KEYCHAIN_ACCOUNT);
-  } catch {
-    // non-fatal if keychain unavailable
+  if (!companionToken) {
+    companionToken = generateGatewayToken();
+    void saveCloudApiKeySecure(companionToken, GATEWAY_COMPANION_KEYCHAIN_ACCOUNT).catch(() => undefined);
   }
-  return fresh;
+  if (!e2eeKey) {
+    e2eeKey = generateE2eeKey();
+    void saveCloudApiKeySecure(e2eeKey, GATEWAY_E2EE_KEYCHAIN_ACCOUNT).catch(() => undefined);
+  }
+  if (!relayRoomId) {
+    relayRoomId = generateGatewayToken().slice(0, 20);
+    void saveCloudApiKeySecure(relayRoomId, GATEWAY_ROOM_KEYCHAIN_ACCOUNT).catch(() => undefined);
+  }
+  return { companionToken, e2eeKey, relayRoomId };
+}
+
+export async function loadOrCreateCompanionToken(forceRotate = false): Promise<string> {
+  return (await loadOrCreateCompanionSecrets(forceRotate)).companionToken;
 }
 
 export function revokeGatewayPeer(clientId: string): void {
@@ -102,13 +129,14 @@ export function getMobilePairingLink(port = DEFAULT_GATEWAY_PORT): string | null
   const pairToken = activeCompanionToken || activeGatewayToken;
   if (!pairToken) return null;
   const nameParam = activeGatewayHostName ? `&name=${encodeURIComponent(activeGatewayHostName)}` : "";
+  const e2eeParam = activeE2eeKey ? `&e2ee=${encodeURIComponent(activeE2eeKey)}` : "";
   if (activeRelayOrigin && activeRelayRoomId) {
     const keySuffix = activeRelaySecret ? `?key=${encodeURIComponent(activeRelaySecret)}` : "";
     const relayUrl = `${activeRelayOrigin}/room/${activeRelayRoomId}${keySuffix}`;
-    return `stoa://pair?url=${encodeURIComponent(relayUrl)}&token=${encodeURIComponent(pairToken)}${nameParam}`;
+    return `stoa://pair?url=${encodeURIComponent(relayUrl)}&token=${encodeURIComponent(pairToken)}${nameParam}${e2eeParam}`;
   }
   const host = activeGatewayLanIp || "127.0.0.1";
-  return `stoa://pair?url=${encodeURIComponent(`http://${host}:${port}`)}&token=${encodeURIComponent(pairToken)}${nameParam}`;
+  return `stoa://pair?url=${encodeURIComponent(`http://${host}:${port}`)}&token=${encodeURIComponent(pairToken)}${nameParam}${e2eeParam}`;
 }
 
 export function pushRemoteDesktopState(snapshot: RemoteDesktopSnapshot): void {
@@ -155,6 +183,7 @@ export function stopLocalGateway(): void {
   }
   activeGatewayToken = null;
   activeCompanionToken = null;
+  activeE2eeKey = null;
   activePairPin = null;
   activeGatewayLanIp = null;
   activeGatewayHostName = null;
@@ -180,6 +209,8 @@ export interface GatewayOptions {
   cloudModel?: string;
   authToken?: string;
   companionToken?: string;
+  e2eeKey?: string;
+  relayRoomId?: string;
   allowLan?: boolean;
   relayOrigin?: string;
   keepAwake?: boolean;
@@ -203,6 +234,7 @@ export async function startLocalGateway(opts: GatewayOptions): Promise<string> {
   const authToken = opts.authToken?.trim() || generateGatewayToken();
   const companionToken =
     opts.companionToken?.trim() || (opts.authToken?.trim() ? authToken : generateGatewayToken());
+  const e2eeKey = opts.e2eeKey?.trim() || generateE2eeKey();
   const pairPin = generatePairPin();
   const rawRelay = (opts.relayOrigin ?? process.env.STOA_RELAY_URL ?? DEFAULT_RELAY_ORIGIN).trim();
   let relayOrigin = "";
@@ -219,9 +251,12 @@ export async function startLocalGateway(opts: GatewayOptions): Promise<string> {
       while (relayOrigin.endsWith("/")) relayOrigin = relayOrigin.slice(0, -1);
     }
   }
-  const relayRoomId = relayOrigin ? generateGatewayToken().slice(0, 20) : "";
+  const relayRoomId = relayOrigin
+    ? opts.relayRoomId?.trim() || generateGatewayToken().slice(0, 20)
+    : "";
   activeGatewayToken = authToken;
   activeCompanionToken = companionToken;
+  activeE2eeKey = e2eeKey;
   activePairPin = pairPin;
   activeRelayOrigin = relayOrigin || null;
   activeRelaySecret = relaySecret || null;
@@ -257,6 +292,7 @@ export async function startLocalGateway(opts: GatewayOptions): Promise<string> {
     cloudModel: opts.cloudModel ?? "gpt-4o-mini",
     authToken,
     companionToken,
+    e2eeKey,
     pairPin,
     allowLan: opts.allowLan ?? true,
     keepAwake: opts.keepAwake ?? true,
@@ -349,6 +385,7 @@ export async function startLocalGateway(opts: GatewayOptions): Promise<string> {
       gatewayChild = null;
       activeGatewayToken = null;
       activeCompanionToken = null;
+      activeE2eeKey = null;
       activePairPin = null;
       activeGatewayLanIp = null;
       activeGatewayHostName = null;

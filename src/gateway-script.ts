@@ -118,8 +118,59 @@ const CLOUD_HTTP_READY = Boolean(CLOUD_UPSTREAM && CLOUD_KEY && !CLOUD_UPSTREAM.
 const CLOUD_MODEL = String(cfg.cloudModel || process.env.STOA_CLOUD_MODEL || "gpt-4o-mini");
 const AUTH_TOKEN = String(cfg.authToken || "");
 const COMPANION_TOKEN = String(cfg.companionToken || AUTH_TOKEN);
+const E2EE_KEY = String(cfg.e2eeKey || "");
 const PAIR_PIN = String(cfg.pairPin || "").replace(/\D/g, "").slice(0, 6);
 const pinAttemptsByIp = new Map();
+
+let e2eeCryptoKeyPromise = null;
+function b64ToU8(b64) {
+  const norm = String(b64 || "").replace(/-/g, "+").replace(/_/g, "/");
+  const pad = norm.length % 4 === 0 ? "" : "=".repeat(4 - (norm.length % 4));
+  return new Uint8Array(Buffer.from(norm + pad, "base64"));
+}
+function getE2eeKeyObj() {
+  if (!E2EE_KEY || !globalThis.crypto?.subtle) return null;
+  if (!e2eeCryptoKeyPromise) {
+    const raw = b64ToU8(E2EE_KEY);
+    if (raw.byteLength !== 32) return null;
+    e2eeCryptoKeyPromise = globalThis.crypto.subtle.importKey(
+      "raw",
+      raw,
+      { name: "AES-GCM", length: 256 },
+      false,
+      ["encrypt", "decrypt"],
+    );
+  }
+  return e2eeCryptoKeyPromise;
+}
+async function encryptE2eeEnvelope(payload, kind) {
+  const key = await getE2eeKeyObj();
+  if (!key) return null;
+  const iv = new Uint8Array(12);
+  globalThis.crypto.getRandomValues(iv);
+  const plain = new TextEncoder().encode(JSON.stringify(payload));
+  const ct = await globalThis.crypto.subtle.encrypt({ name: "AES-GCM", iv }, key, plain);
+  return {
+    type: "e2ee",
+    kind,
+    iv: Buffer.from(iv).toString("base64"),
+    ct: Buffer.from(new Uint8Array(ct)).toString("base64"),
+  };
+}
+async function decryptE2eeEnvelope(env) {
+  const key = await getE2eeKeyObj();
+  if (!key || !env?.iv || !env?.ct) return null;
+  try {
+    const plain = await globalThis.crypto.subtle.decrypt(
+      { name: "AES-GCM", iv: b64ToU8(env.iv) },
+      key,
+      b64ToU8(env.ct),
+    );
+    return JSON.parse(new TextDecoder().decode(plain));
+  } catch {
+    return null;
+  }
+}
 const RELAY_ORIGIN = trimSlash(String(cfg.relayOrigin || ""));
 const RELAY_SECRET = String(cfg.relaySecret || "");
 const RELAY_ROOM_ID = String(cfg.relayRoomId || "");
@@ -373,14 +424,16 @@ if (RELAY_ORIGIN && RELAY_ROOM_ID && COMPANION_TOKEN) {
       unchangedStreak = 0;
       if (frame.hash) lastScreenHash = frame.hash;
       try {
-        ws.send(JSON.stringify({
+        const frameObj = {
           type: "screen_frame",
           dataUrl: frame.dataUrl || "",
           width: frame.width || 0,
           height: frame.height || 0,
           error: frame.error,
           ts: frame.ts || Date.now(),
-        }));
+        };
+        const enc = await encryptE2eeEnvelope(frameObj, "screen_frame");
+        ws.send(JSON.stringify(enc || frameObj));
       } catch {}
     };
 
@@ -422,13 +475,36 @@ if (RELAY_ORIGIN && RELAY_ROOM_ID && COMPANION_TOKEN) {
 
     const sendStateNow = () => {
       if (ws && ws.readyState === 1) {
-        try {
-          ws.send(JSON.stringify({ type: "state", state: latestDesktopState }));
-        } catch {
-          // reconnect will sync state
-        }
+        void (async () => {
+          try {
+            const enc = await encryptE2eeEnvelope(latestDesktopState, "state");
+            if (ws && ws.readyState === 1) {
+              ws.send(JSON.stringify(enc || { type: "state", state: latestDesktopState }));
+            }
+          } catch {
+            // reconnect will sync state
+          }
+        })();
       }
     };
+    const registerRelayPin = () => {
+      if (!PAIR_PIN || !RELAY_ORIGIN || !RELAY_ROOM_ID) return;
+      const headers = { "Content-Type": "application/json" };
+      if (RELAY_SECRET) headers["X-Relay-Secret"] = RELAY_SECRET;
+      void fetch(\`\${RELAY_ORIGIN}/pair/register\`, {
+        method: "POST",
+        headers,
+        body: JSON.stringify({
+          code: PAIR_PIN,
+          roomId: RELAY_ROOM_ID,
+          token: COMPANION_TOKEN,
+          name: cleanHostName || "Desktop",
+          e2eeKey: E2EE_KEY,
+        }),
+      }).catch(() => {});
+    };
+    let pinRefreshTimer = setInterval(registerRelayPin, 8 * 60 * 1000);
+    if (pinRefreshTimer && typeof pinRefreshTimer.unref === "function") pinRefreshTimer.unref();
     onDesktopStateChanged = sendStateNow;
     forwardRevokeToRelay = (clientId) => {
       if (ws && ws.readyState === 1) {
@@ -448,6 +524,7 @@ if (RELAY_ORIGIN && RELAY_ROOM_ID && COMPANION_TOKEN) {
         sock.addEventListener("open", () => {
           backoffMs = 2000;
           sendStateNow();
+          registerRelayPin();
           if (pingTimer) clearInterval(pingTimer);
           if (pongTimer) { clearTimeout(pongTimer); pongTimer = null; }
           // "ping" is answered at Cloudflare edge without waking Durable Object from hibernation
@@ -481,6 +558,29 @@ if (RELAY_ORIGIN && RELAY_ROOM_ID && COMPANION_TOKEN) {
                 }
               }
               emitPeers(true);
+              return;
+            }
+            if (msg && msg.type === "e2ee" && msg.iv && msg.ct) {
+              void decryptE2eeEnvelope(msg).then((cmd) => {
+                if (!cmd || typeof cmd !== "object") return;
+                if (cmd.type === "screen_control") {
+                  if (cmd.action === "start") startScreenStream();
+                  else if (cmd.action === "stop") stopScreenStream();
+                  else if (cmd.action === "snapshot") void sendScreenFrameNow(true);
+                } else if (cmd.type === "screen_input") {
+                  lastScreenInputAt = Date.now();
+                  unchangedStreak = 0;
+                  if (screenIdleStopTimer) {
+                    clearTimeout(screenIdleStopTimer);
+                    screenIdleStopTimer = setTimeout(stopScreenStream, 180000);
+                  }
+                  void executeScreenInput(cmd).then(() => {
+                    setTimeout(() => void sendScreenFrameNow(false), 200);
+                  });
+                } else {
+                  emitRemoteCmd(cmd);
+                }
+              });
               return;
             }
             if (msg && msg.type === "command" && msg.command) {

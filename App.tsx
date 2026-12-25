@@ -892,6 +892,11 @@ function App() {
                 hapticNotification("success");
               }
             }}
+            onPairByRelayCode={async (code) => {
+              const ok = await remoteBridge.pairDesktopFromRelayCode(code);
+              if (ok) hapticNotification("success");
+              return ok;
+            }}
             onPairByPin={async (host, pin) => {
               const ok = await remoteBridge.pairDesktopFromPin(host, pin);
               if (ok) hapticNotification("success");

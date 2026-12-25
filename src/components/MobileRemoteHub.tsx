@@ -14,6 +14,7 @@ export interface MobileRemoteHubProps {
   lastError?: () => string;
   pendingApproval: () => boolean;
   onPairDesktop: (rawLink: string) => void;
+  onPairByRelayCode?: (code: string) => Promise<boolean>;
   onPairByPin?: (hostOrIp: string, pin: string) => Promise<boolean>;
   onRetryConnection?: () => void;
   onSelectDevice: (id: string) => void;
@@ -36,6 +37,7 @@ export interface MobileRemoteHubProps {
 export function MobileRemoteHub(props: MobileRemoteHubProps) {
   const L = (k: I18nKey, p?: Record<string, string | number>) => tr(props.locale(), k, p);
   const showManualPair = signal(false);
+  const showLanOptions = signal(true);
   const showAddForm = signal(false);
   const pairInput = signal("");
   const hostInput = signal("");
@@ -85,11 +87,29 @@ export function MobileRemoteHub(props: MobileRemoteHubProps) {
   };
 
   const submitPinPair = () => {
-    if (pinBusy() || !props.onPairByPin) return;
+    if (pinBusy()) return;
+    const useLan = showLanOptions() && Boolean(hostInput().trim());
+    if (useLan && props.onPairByPin) {
+      hapticImpact("medium");
+      pinBusy.set(true);
+      void props
+        .onPairByPin(hostInput(), pinInput())
+        .then((ok) => {
+          if (ok) {
+            pinInput.set("");
+            showAddForm.set(false);
+          }
+        })
+        .finally(() => {
+          pinBusy.set(false);
+        });
+      return;
+    }
+    if (!props.onPairByRelayCode) return;
     hapticImpact("medium");
     pinBusy.set(true);
     void props
-      .onPairByPin(hostInput(), pinInput())
+      .onPairByRelayCode(pinInput())
       .then((ok) => {
         if (ok) {
           pinInput.set("");
@@ -141,16 +161,18 @@ export function MobileRemoteHub(props: MobileRemoteHubProps) {
         </If>
       </View>
 
-      <If when={Boolean(props.onPairByPin)}>
+      <If when={Boolean(props.onPairByPin || props.onPairByRelayCode)}>
         <View class="flex-col gap-2.5">
+          <If when={showLanOptions()}>
+            <Input
+              class="w-full h-12 px-4 rounded-2xl bg-background border border-input text-sm text-foreground placeholder:text-muted-foreground"
+              placeholder={L("mobileNav.pinIpPlaceholder")}
+              value={hostInput()}
+              onChange={(e) => hostInput.set(e.value)}
+            />
+          </If>
           <Input
-            class="w-full h-12 px-4 rounded-2xl bg-background border border-input text-sm text-foreground placeholder:text-muted-foreground"
-            placeholder={L("mobileNav.pinIpPlaceholder")}
-            value={hostInput()}
-            onChange={(e) => hostInput.set(e.value)}
-          />
-          <Input
-            class="w-full h-12 px-4 rounded-2xl bg-background border border-input text-sm text-foreground placeholder:text-muted-foreground"
+            class="w-full h-12 px-4 rounded-2xl bg-background border border-input text-base font-medium text-foreground placeholder:text-muted-foreground"
             placeholder={L("mobileNav.pinCodePlaceholder")}
             value={pinInput()}
             onChange={(e) => pinInput.set(e.value.replace(/\D/g, "").slice(0, 6))}
