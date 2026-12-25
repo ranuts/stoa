@@ -95,3 +95,71 @@ export function extractExplicitMemory(userText: string): string | null {
   }
   return null;
 }
+
+const IMPLICIT_PREFERENCE_PATTERNS: RegExp[] = [
+  /(?:我习惯用|我偏好|以后请用|默认请用|本项目使用|我们项目用|我的技术栈是)([^。\n!?！？]{3,120})/,
+  /\b(?:i prefer|always use|please always|my tech stack is|this project uses)\s+([^.\n!?]{4,120})/i,
+];
+
+/**
+ * Lightweight background extractor capturing durable user preferences or stack
+ * facts from conversation turns without requiring an extra LLM round-trip.
+ */
+export function extractImplicitMemories(
+  userText: string,
+  _assistantText: string,
+  scope = "global",
+): MemoryItem[] {
+  const trimmed = userText.trim();
+  if (!trimmed || trimmed.length > 600) return [];
+  const found: MemoryItem[] = [];
+  const now = Date.now();
+  for (const re of IMPLICIT_PREFERENCE_PATTERNS) {
+    const m = trimmed.match(re);
+    if (m && m[0]) {
+      const fact = m[0].trim();
+      if (fact.length >= 6 && fact.length <= 180) {
+        found.push({
+          id: `mem-${now.toString(36)}-${found.length + 1}`,
+          content: fact,
+          enabled: true,
+          createdAt: now,
+          scope,
+        });
+      }
+    }
+  }
+  return found;
+}
+
+/**
+ * Deduplicates incoming memory candidates against existing memories using
+ * normalized text and token Jaccard similarity (>= 0.72 treated as duplicate).
+ */
+export function mergeMemories(existing: MemoryItem[], incoming: MemoryItem[]): MemoryItem[] {
+  if (incoming.length === 0) return existing;
+  const result = [...existing];
+  for (const cand of incoming) {
+    const normCand = cand.content.trim().toLowerCase();
+    if (!normCand) continue;
+    const candTerms = new Set(tokenizeForRecall(normCand));
+    const isDup = result.some((item) => {
+      const normItem = item.content.trim().toLowerCase();
+      if (normItem === normCand || normItem.includes(normCand) || normCand.includes(normItem)) {
+        return true;
+      }
+      if (candTerms.size === 0) return false;
+      const itemTerms = new Set(tokenizeForRecall(normItem));
+      let inter = 0;
+      for (const t of candTerms) {
+        if (itemTerms.has(t)) inter++;
+      }
+      const union = candTerms.size + itemTerms.size - inter;
+      return union > 0 && inter / union >= 0.72;
+    });
+    if (!isDup) {
+      result.unshift(cand);
+    }
+  }
+  return result.slice(0, 120);
+}

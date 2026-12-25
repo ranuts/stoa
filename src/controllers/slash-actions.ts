@@ -13,6 +13,8 @@ export interface SlashActionContext {
   openDrawer: (tab: SettingsTab) => void;
   exportSession: () => void;
   stopEngine: () => void;
+  openCompare?: (initialPrompt: string) => void;
+  toggleVoice?: () => void;
   showNotice: (msg: string) => void;
 }
 
@@ -71,6 +73,14 @@ export function dispatchSlashCommand(
       ...list.filter((m) => m.content !== fact),
     ]);
     ctx.showNotice(tr(store.locale(), "notices.memorySaved", { scope }));
+    return;
+  }
+  if (cmd.id === "compare") {
+    ctx.openCompare?.(trailingText.trim());
+    return;
+  }
+  if (cmd.id === "voice") {
+    ctx.toggleVoice?.();
     return;
   }
   if (cmd.id === "models") {

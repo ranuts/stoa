@@ -5,7 +5,8 @@ import type { SettingsTab } from "../components/EngineDrawer";
 import type { WebSetupDecision } from "../components/WebSetupModal";
 import type { ApprovalOutcome, ApprovalRequest } from "../harness";
 import { tr } from "../i18n";
-import { extractExplicitMemory, workspaceScopeName } from "../memory";
+import { extractExplicitMemory, extractImplicitMemories, mergeMemories, workspaceScopeName } from "../memory";
+import { callRegistryMcpTool, registryToolsToOpenAI } from "../mcp-registry";
 import type { ModelSpec } from "../models";
 import { nextId, type AppStore } from "../store/useAppStore";
 import type { ChatMessage, ImageAttachment, MessageVersion, Session } from "../types";
@@ -83,6 +84,12 @@ export function createTurnController(hooks: TurnControllerHooks) {
         customSystemPrompt: store.customSystemPrompt(),
         mcpConn: store.mcpConn(),
         chromeMcpConn: store.chromeMcpConn(),
+        extraMcpTools: registryToolsToOpenAI(
+          store.mcpRegistryConns(),
+          store.mcpRegistryEntries(),
+        ),
+        callExtraMcpTool: (toolName, rawArgs) =>
+          callRegistryMcpTool(store.mcpRegistryConns(), toolName, rawArgs),
         setEnableThinking: (v) => store.enableThinking.set(v),
         setMaxTokens: (v) => store.maxTokens.set(v),
         setStreamingOverlay: (v) => store.streamingOverlay.set(v),
@@ -97,6 +104,27 @@ export function createTurnController(hooks: TurnControllerHooks) {
         openIntegrationsSettings: () => openDrawer("integrations"),
         disableWebSearch: () => store.webSearchEnabled.set(false),
         showNotice,
+        onSuggestedLocalModel: async (suggestedId, reason) => {
+          if (!desktop || store.routeTarget() !== "local") return false;
+          if (store.runningModelId() === suggestedId) return false;
+          const cached = store.cachedModels()[suggestedId];
+          const spec = store.allModels().find((m) => m.id === suggestedId);
+          if (cached && spec) {
+            showNotice(`Auto-Route → ${spec.name} (${reason})`);
+            await hooks.onStartModel(spec);
+            return true;
+          }
+          return false;
+        },
+        onAutoExtractMemories: (uText, aText) => {
+          const scope = workspaceScopeName(store.workspaceDir());
+          const candidates = extractImplicitMemories(uText, aText, scope);
+          if (candidates.length === 0) return;
+          const merged = mergeMemories(store.memories(), candidates);
+          if (merged.length > store.memories().length) {
+            store.memories.set(merged);
+          }
+        },
       });
     } finally {
       store.isGenerating.set(false);

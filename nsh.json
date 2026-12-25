@@ -1,8 +1,8 @@
 {
   "name": "Stoa",
   "id": "com.chaxus.stoa",
-  "version": "0.1.3",
-  "build": 3,
+  "version": "0.1.4",
+  "build": 4,
   "icon": "assets/icon.png",
   "schemes": ["stoa"],
   "fileTypes": [
@@ -65,7 +65,20 @@
         "npx",
         "gh",
         "/opt/homebrew/bin/gh",
-        "/usr/local/bin/gh"
+        "/usr/local/bin/gh",
+        "rec",
+        "/opt/homebrew/bin/rec",
+        "/usr/local/bin/rec",
+        "sox",
+        "/opt/homebrew/bin/sox",
+        "ffmpeg",
+        "/opt/homebrew/bin/ffmpeg",
+        "/usr/local/bin/ffmpeg",
+        "/usr/bin/ffmpeg",
+        "whisper-cli",
+        "/opt/homebrew/bin/whisper-cli",
+        "/usr/local/bin/whisper-cli",
+        "/usr/bin/whisper-cli"
       ]
     }
   },

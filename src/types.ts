@@ -120,4 +120,6 @@ export interface Session {
   pinned?: boolean;
   workspaceDir?: string;
   unread?: boolean;
+  messagesLoaded?: boolean;
+  searchSnippet?: string;
 }

@@ -1,0 +1,397 @@
+import { detectPlatform } from "../platform";
+
+export interface OpenAIToolDef {
+  type: "function";
+  function: {
+    name: string;
+    description: string;
+    parameters: Record<string, unknown>;
+  };
+}
+
+export function isMutatingTool(name: string): boolean {
+  return (
+    name === "write_text_file" ||
+    name === "edit_file" ||
+    name === "run_shell" ||
+    name === "run_applescript" ||
+    name === "open_app_or_url"
+  );
+}
+
+export function isReadFsTool(name: string): boolean {
+  return (
+    name === "read_text_file" ||
+    name === "list_directory" ||
+    name === "search_workspace" ||
+    name === "glob_files"
+  );
+}
+
+export function isReadOnlyParallelizableTool(name: string): boolean {
+  return (
+    isReadFsTool(name) ||
+    name === "get_system_info" ||
+    name === "calculate" ||
+    name === "web_search" ||
+    name === "fetch_url" ||
+    name === "read_clipboard" ||
+    name === "read_chrome_tab"
+  );
+}
+
+export const WEB_TOOLS: OpenAIToolDef[] = [
+  {
+    type: "function",
+    function: {
+      name: "web_search",
+      description:
+        "Search the live web for current facts, news, weather, or docs. Returns titles, URLs, and snippets.",
+      parameters: {
+        type: "object",
+        properties: {
+          query: { type: "string", description: "Search query string" },
+          limit: { type: "number", description: "Max results (default 5, max 8)" },
+        },
+        required: ["query"],
+        additionalProperties: false,
+      },
+    },
+  },
+  {
+    type: "function",
+    function: {
+      name: "fetch_url",
+      description: "Fetch and extract readable text from an http/https webpage URL.",
+      parameters: {
+        type: "object",
+        properties: {
+          url: { type: "string", description: "Full http:// or https:// URL" },
+        },
+        required: ["url"],
+        additionalProperties: false,
+      },
+    },
+  },
+];
+
+export const CURATED_TOOLS: OpenAIToolDef[] = [
+  {
+    type: "function",
+    function: {
+      name: "get_system_info",
+      description: "Return the local OS, CPU architecture, and current ISO timestamp.",
+      parameters: { type: "object", properties: {}, additionalProperties: false },
+    },
+  },
+  {
+    type: "function",
+    function: {
+      name: "calculate",
+      description: "Evaluate a numeric math expression (+, -, *, /, %, ^, parentheses).",
+      parameters: {
+        type: "object",
+        properties: {
+          expression: {
+            type: "string",
+            description: "Math expression, e.g. '(200 * 0.75) / 6.9'",
+          },
+        },
+        required: ["expression"],
+        additionalProperties: false,
+      },
+    },
+  },
+  {
+    type: "function",
+    function: {
+      name: "list_directory",
+      description: "List up to 40 file/folder names in a local directory (read-only).",
+      parameters: {
+        type: "object",
+        properties: {
+          path: { type: "string", description: "Absolute or workspace-relative directory path" },
+        },
+        required: ["path"],
+        additionalProperties: false,
+      },
+    },
+  },
+  {
+    type: "function",
+    function: {
+      name: "glob_files",
+      description:
+        "Find files in the bound workspace matching a filename substring or glob pattern (e.g. '*.tsx', 'router', 'src/*.ts'). Read-only.",
+      parameters: {
+        type: "object",
+        properties: {
+          pattern: { type: "string", description: "Glob or filename substring pattern" },
+          path: {
+            type: "string",
+            description: "Optional subdirectory within workspace (defaults to workspace root)",
+          },
+          limit: { type: "number", description: "Max files returned (default 40, max 100)" },
+        },
+        required: ["pattern"],
+        additionalProperties: false,
+      },
+    },
+  },
+  {
+    type: "function",
+    function: {
+      name: "search_workspace",
+      description:
+        "Search text or regex across files in the bound workspace without running shell commands (read-only, skips sensitive files and node_modules/.git).",
+      parameters: {
+        type: "object",
+        properties: {
+          query: { type: "string", description: "Substring or regex pattern to search for" },
+          path: {
+            type: "string",
+            description: "Optional subdirectory within workspace (defaults to workspace root)",
+          },
+          isRegex: { type: "boolean", description: "Treat query as regular expression (default false)" },
+          limit: { type: "number", description: "Max matching lines (default 30, max 80)" },
+        },
+        required: ["query"],
+        additionalProperties: false,
+      },
+    },
+  },
+  {
+    type: "function",
+    function: {
+      name: "read_text_file",
+      description:
+        "Read a UTF-8 text file with optional 1-based startLine/endLine slicing to save context tokens.",
+      parameters: {
+        type: "object",
+        properties: {
+          path: { type: "string", description: "Absolute or workspace-relative file path" },
+          startLine: { type: "number", description: "Optional 1-based start line" },
+          endLine: { type: "number", description: "Optional 1-based end line (inclusive)" },
+        },
+        required: ["path"],
+        additionalProperties: false,
+      },
+    },
+  },
+  {
+    type: "function",
+    function: {
+      name: "read_clipboard",
+      description: "Read the current plain text in the system clipboard (read-only).",
+      parameters: { type: "object", properties: {}, additionalProperties: false },
+    },
+  },
+  {
+    type: "function",
+    function: {
+      name: "read_chrome_tab",
+      description:
+        "Read the title, URL, and page text of the currently active tab in Google Chrome on macOS (read-only).",
+      parameters: { type: "object", properties: {}, additionalProperties: false },
+    },
+  },
+  {
+    type: "function",
+    function: {
+      name: "ask_user",
+      description:
+        "Pause and ask the user a clarifying question with optional clickable choices when requirements or target paths are ambiguous.",
+      parameters: {
+        type: "object",
+        properties: {
+          question: { type: "string", description: "Clear, concise question for the user" },
+          options: {
+            type: "array",
+            items: { type: "string" },
+            description: "Optional 2-4 short clickable answer choices",
+          },
+        },
+        required: ["question"],
+        additionalProperties: false,
+      },
+    },
+  },
+  {
+    type: "function",
+    function: {
+      name: "write_text_file",
+      description: "Write UTF-8 text to a file (requires user approval before execution).",
+      parameters: {
+        type: "object",
+        properties: {
+          path: { type: "string", description: "Absolute or workspace-relative file path" },
+          content: { type: "string", description: "Complete file content to write" },
+        },
+        required: ["path", "content"],
+        additionalProperties: false,
+      },
+    },
+  },
+  {
+    type: "function",
+    function: {
+      name: "run_shell",
+      description: "Run a shell command in the bound workspace (requires user approval before execution).",
+      parameters: {
+        type: "object",
+        properties: {
+          command: { type: "string", description: "Shell command to execute" },
+        },
+        required: ["command"],
+        additionalProperties: false,
+      },
+    },
+  },
+  {
+    type: "function",
+    function: {
+      name: "run_applescript",
+      description:
+        "Execute macOS AppleScript to automate Notes, Reminders, Calendar, Finder, or system actions (requires user approval).",
+      parameters: {
+        type: "object",
+        properties: {
+          script: { type: "string", description: "AppleScript source code" },
+        },
+        required: ["script"],
+        additionalProperties: false,
+      },
+    },
+  },
+  {
+    type: "function",
+    function: {
+      name: "edit_file",
+      description:
+        "Precisely replace an exact text snippet inside an existing local file (safer and more compact than rewriting the whole file; requires user approval).",
+      parameters: {
+        type: "object",
+        properties: {
+          path: { type: "string", description: "File path relative to workspace or absolute" },
+          old_str: { type: "string", description: "Exact existing text to locate and replace" },
+          new_str: { type: "string", description: "Replacement text" },
+          replace_all: {
+            type: "boolean",
+            description: "Replace all occurrences instead of the first match (default false)",
+          },
+        },
+        required: ["path", "old_str", "new_str"],
+        additionalProperties: false,
+      },
+    },
+  },
+  {
+    type: "function",
+    function: {
+      name: "update_plan",
+      description:
+        "Update the visible step-by-step task checklist shown to the user during multi-step tasks.",
+      parameters: {
+        type: "object",
+        properties: {
+          steps: {
+            type: "array",
+            items: {
+              type: "object",
+              properties: {
+                title: { type: "string" },
+                status: { type: "string", enum: ["pending", "in_progress", "done"] },
+              },
+              required: ["title", "status"],
+            },
+          },
+        },
+        required: ["steps"],
+        additionalProperties: false,
+      },
+    },
+  },
+  {
+    type: "function",
+    function: {
+      name: "open_app_or_url",
+      description: "Open a macOS application, local file, or https URL via `open` (requires user approval).",
+      parameters: {
+        type: "object",
+        properties: {
+          target: {
+            type: "string",
+            description: "Application name (e.g. Safari), file path, or https:// URL",
+          },
+        },
+        required: ["target"],
+        additionalProperties: false,
+      },
+    },
+  },
+];
+
+export interface ToolSelectionOptions {
+  toolsEnabled: boolean;
+  webSearchEnabled: boolean;
+  canWebSearch: boolean;
+  hasWorkspace: boolean;
+  permissionMode: "ask" | "readonly" | "auto";
+  userText: string;
+  routeTarget: "local" | "cloud";
+  mcpTools?: OpenAIToolDef[];
+  chromeMcpTools?: OpenAIToolDef[];
+  platform?: string;
+}
+
+const WORKSPACE_ONLY_TOOLS = new Set(["glob_files", "search_workspace"]);
+const MACOS_ONLY_TOOLS = new Set(["read_chrome_tab", "run_applescript", "open_app_or_url"]);
+const CHROME_HINT_RE = /\b(chrome|tab|browser|webpage|page|gmail|github|dom|screenshot|console|network)\b|浏览器|标签页|网页|截图|邮件/i;
+
+/**
+ * Context-aware tool pruning: avoids dumping 30+ schemas into a 9B/12B local
+ * model prompt, preserving TTFT, KV prefix stability, and tool-call accuracy.
+ */
+export function selectToolsForTurn(opts: ToolSelectionOptions): OpenAIToolDef[] {
+  const out: OpenAIToolDef[] = [];
+  const plat = opts.platform ?? detectPlatform();
+  const isMac = plat === "macos";
+
+  if (opts.webSearchEnabled && opts.canWebSearch) {
+    out.push(...WEB_TOOLS);
+  }
+
+  if (opts.toolsEnabled) {
+    for (const tool of CURATED_TOOLS) {
+      const name = tool.function.name;
+      if (opts.permissionMode === "readonly" && isMutatingTool(name)) continue;
+      if (!opts.hasWorkspace && WORKSPACE_ONLY_TOOLS.has(name)) continue;
+      if (!isMac && MACOS_ONLY_TOOLS.has(name)) continue;
+      // For local models without a bound workspace, keep the tool surface lean
+      if (
+        opts.routeTarget === "local" &&
+        !opts.hasWorkspace &&
+        (name === "edit_file" || name === "update_plan")
+      ) {
+        continue;
+      }
+      out.push(tool);
+    }
+  }
+
+  if (opts.mcpTools && opts.mcpTools.length > 0) {
+    const cap = opts.routeTarget === "local" ? 16 : 64;
+    out.push(...opts.mcpTools.slice(0, cap));
+  }
+
+  // Chrome DevTools MCP exposes 25+ tools; on local models only attach them
+  // when the user's prompt signals browser/page/Gmail interaction.
+  if (opts.chromeMcpTools && opts.chromeMcpTools.length > 0) {
+    if (opts.routeTarget === "cloud" || CHROME_HINT_RE.test(opts.userText)) {
+      const cap = opts.routeTarget === "local" ? 10 : 40;
+      out.push(...opts.chromeMcpTools.slice(0, cap));
+    }
+  }
+
+  return out;
+}

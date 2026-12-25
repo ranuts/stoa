@@ -1,0 +1,441 @@
+import * as fs from "fs/promises";
+import os from "os";
+import process, { spawn } from "process";
+import {
+  getLastChromeSearchDiagnostic,
+  isChromeMcpConnected,
+  searchInConnectedChrome,
+} from "../mcp-stdio";
+import { detectPlatform } from "../platform";
+import { fetchWebPage } from "../web";
+import {
+  compactToolOutput,
+  isSensitivePath,
+  resolveToolPath,
+  safeCalculate,
+} from "./sandbox";
+
+const SKIP_WALK_DIRS = new Set([
+  "node_modules",
+  ".git",
+  ".nsh",
+  "dist",
+  "build",
+  "target",
+  ".next",
+  ".venv",
+  "__pycache__",
+  ".cache",
+]);
+
+const BINARY_EXTS = new Set([
+  ".png",
+  ".jpg",
+  ".jpeg",
+  ".gif",
+  ".webp",
+  ".ico",
+  ".pdf",
+  ".zip",
+  ".tar",
+  ".gz",
+  ".dmg",
+  ".gguf",
+  ".woff",
+  ".woff2",
+  ".ttf",
+  ".otf",
+  ".mp3",
+  ".mp4",
+  ".wav",
+  ".bin",
+  ".dylib",
+  ".so",
+  ".dll",
+  ".exe",
+]);
+
+function globToRegExp(pattern: string): RegExp {
+  const escaped = pattern
+    .replace(/[.+^${}()|[\]\\]/g, "\\$&")
+    .replace(/\*\*/g, "___GLOBSTAR___")
+    .replace(/\*/g, "[^/]*")
+    .replace(/\?/g, ".")
+    .replace(/___GLOBSTAR___/g, ".*");
+  return new RegExp(escaped, "i");
+}
+
+async function walkWorkspaceFiles(
+  rootDir: string,
+  relPrefix: string,
+  out: string[],
+  maxFiles: number,
+  maxDepth: number,
+): Promise<void> {
+  if (out.length >= maxFiles || maxDepth < 0) return;
+  let entries: string[];
+  try {
+    entries = await fs.readdir(rootDir);
+  } catch {
+    return;
+  }
+  for (const name of entries) {
+    if (out.length >= maxFiles) break;
+    if (SKIP_WALK_DIRS.has(name)) continue;
+    const full = `${rootDir}/${name}`;
+    if (isSensitivePath(full)) continue;
+    const rel = relPrefix ? `${relPrefix}/${name}` : name;
+    let isDir = false;
+    try {
+      const st = await fs.stat(full);
+      isDir = st.isDirectory();
+    } catch {
+      continue;
+    }
+    if (isDir) {
+      if (maxDepth > 0) {
+        await walkWorkspaceFiles(full, rel, out, maxFiles, maxDepth - 1);
+      }
+    } else {
+      out.push(rel);
+    }
+  }
+}
+
+async function readClipboardCrossPlatform(): Promise<string> {
+  const plat = detectPlatform();
+  const cmd =
+    plat === "windows"
+      ? { bin: "powershell.exe", args: ["-NoProfile", "-Command", "Get-Clipboard"] }
+      : plat === "linux"
+        ? { bin: "sh", args: ["-c", "wl-paste 2>/dev/null || xclip -o -selection clipboard 2>/dev/null || xsel -ob 2>/dev/null"] }
+        : { bin: "/usr/bin/pbpaste", args: [] };
+
+  return new Promise<string>((resolve) => {
+    let buf = "";
+    try {
+      const child = spawn(cmd.bin, cmd.args, { lines: true });
+      child.on("stdout", (line) => {
+        buf += `${line}\n`;
+      });
+      child.on("exit", () => resolve(buf.trim()));
+    } catch {
+      resolve("");
+    }
+  });
+}
+
+export async function executeLocalTool(
+  name: string,
+  rawArgs: string,
+  workspaceDir?: string,
+  onProgress?: (partial: string) => void,
+): Promise<string> {
+  let args: Record<string, unknown> = {};
+  if (rawArgs.trim()) {
+    try {
+      args = JSON.parse(rawArgs) as Record<string, unknown>;
+    } catch {
+      return `Error: invalid JSON arguments: ${rawArgs.slice(0, 120)}`;
+    }
+  }
+
+  try {
+    switch (name) {
+      case "get_system_info":
+        return JSON.stringify({
+          platform: process.platform,
+          arch: process.arch,
+          workspaceDir: workspaceDir || null,
+          now: new Date().toISOString(),
+          home: (() => {
+            try {
+              return os.homedir();
+            } catch {
+              return null;
+            }
+          })(),
+        });
+
+      case "calculate": {
+        const expr = String(args.expression ?? "");
+        const value = safeCalculate(expr);
+        return JSON.stringify({ expression: expr, result: value });
+      }
+
+      case "list_directory": {
+        const dirPath = resolveToolPath(String(args.path ?? workspaceDir ?? ""), workspaceDir);
+        if (!dirPath) return "Error: path is required";
+        const entries = await fs.readdir(dirPath);
+        const limited = entries.slice(0, 40);
+        return compactToolOutput(
+          JSON.stringify({
+            path: dirPath,
+            total: entries.length,
+            entries: limited,
+            truncated: entries.length > limited.length,
+          }),
+        );
+      }
+
+      case "glob_files": {
+        const pattern = String(args.pattern ?? "").trim();
+        if (!pattern) return "Error: pattern is required";
+        const baseDir = resolveToolPath(String(args.path ?? workspaceDir ?? ""), workspaceDir);
+        if (!baseDir) return "Error: workspace directory is required";
+        const limit =
+          typeof args.limit === "number" ? Math.min(100, Math.max(1, Math.floor(args.limit))) : 40;
+        const allFiles: string[] = [];
+        await walkWorkspaceFiles(baseDir, "", allFiles, 600, 5);
+        const hasWildcard = pattern.includes("*") || pattern.includes("?");
+        const re = hasWildcard ? globToRegExp(pattern) : null;
+        const needle = pattern.toLowerCase();
+        const matches = allFiles
+          .filter((rel) => (re ? re.test(rel) : rel.toLowerCase().includes(needle)))
+          .slice(0, limit);
+        return compactToolOutput(
+          JSON.stringify({
+            root: baseDir,
+            pattern,
+            totalMatched: matches.length,
+            files: matches,
+          }),
+        );
+      }
+
+      case "search_workspace": {
+        const query = String(args.query ?? "").trim();
+        if (!query) return "Error: query is required";
+        const baseDir = resolveToolPath(String(args.path ?? workspaceDir ?? ""), workspaceDir);
+        if (!baseDir) return "Error: workspace directory is required";
+        const limit =
+          typeof args.limit === "number" ? Math.min(80, Math.max(1, Math.floor(args.limit))) : 30;
+        const isRegex = Boolean(args.isRegex);
+        let matcher: RegExp | null = null;
+        if (isRegex) {
+          try {
+            matcher = new RegExp(query, "i");
+          } catch (err) {
+            return `Error: invalid regex "${query}": ${err instanceof Error ? err.message : String(err)}`;
+          }
+        }
+        const needle = query.toLowerCase();
+        const allFiles: string[] = [];
+        await walkWorkspaceFiles(baseDir, "", allFiles, 400, 5);
+
+        const hits: string[] = [];
+        for (const rel of allFiles) {
+          if (hits.length >= limit) break;
+          const dotIdx = rel.lastIndexOf(".");
+          const ext = dotIdx >= 0 ? rel.slice(dotIdx).toLowerCase() : "";
+          if (BINARY_EXTS.has(ext)) continue;
+          const full = `${baseDir}/${rel}`;
+          let text: string;
+          try {
+            const st = await fs.stat(full);
+            if (st.size > 512 * 1024) continue;
+            text = await fs.readFile(full, "utf8");
+          } catch {
+            continue;
+          }
+          const lines = text.split(/\r?\n/);
+          for (let i = 0; i < lines.length; i++) {
+            const line = lines[i];
+            const matched = matcher ? matcher.test(line) : line.toLowerCase().includes(needle);
+            if (matched) {
+              hits.push(`${rel}:${i + 1}: ${line.trim().slice(0, 180)}`);
+              if (hits.length >= limit) break;
+            }
+          }
+        }
+        if (hits.length === 0) {
+          return `No matches found for "${query}" in ${baseDir}.`;
+        }
+        return compactToolOutput(
+          `[Workspace Search: "${query}" · ${hits.length} match(es)]\n${hits.join("\n")}`,
+        );
+      }
+
+      case "read_text_file": {
+        const filePath = resolveToolPath(String(args.path ?? ""), workspaceDir);
+        if (!filePath) return "Error: path is required";
+        const content = await fs.readFile(filePath, "utf8");
+        const startLine =
+          typeof args.startLine === "number" ? Math.max(1, Math.floor(args.startLine)) : undefined;
+        const endLine =
+          typeof args.endLine === "number" ? Math.max(1, Math.floor(args.endLine)) : undefined;
+        if (startLine !== undefined || endLine !== undefined) {
+          const lines = content.split(/\r?\n/);
+          const from = (startLine ?? 1) - 1;
+          const to = endLine ?? lines.length;
+          const slice = lines
+            .slice(from, to)
+            .map((l, idx) => `${from + idx + 1}: ${l}`)
+            .join("\n");
+          return compactToolOutput(
+            `[Lines ${from + 1}-${Math.min(to, lines.length)} of ${lines.length}]\n${slice}`,
+          );
+        }
+        return compactToolOutput(content);
+      }
+
+      case "read_clipboard": {
+        const out = await readClipboardCrossPlatform();
+        return compactToolOutput(out || "(clipboard is empty)");
+      }
+
+      case "read_chrome_tab": {
+        const tabMeta = await new Promise<string>((resolve) => {
+          let buf = "";
+          const child = spawn(
+            "/usr/bin/osascript",
+            [
+              "-e",
+              'tell application "Google Chrome" to get (title of active tab of front window) & " ||| " & (URL of active tab of front window)',
+            ],
+            { lines: true },
+          );
+          child.on("stdout", (line) => {
+            buf += line;
+          });
+          child.on("exit", () => resolve(buf.trim()));
+        });
+        const [title, url] = tabMeta.split(" ||| ");
+        if (!url || !/^https?:\/\//i.test(url)) {
+          return JSON.stringify({ title: title || "(no active web tab)", url: url || "" });
+        }
+        let pageText = "";
+        try {
+          pageText = await fetchWebPage(url, 4000);
+        } catch {
+          pageText =
+            "(could not fetch page HTML directly — connect Chrome MCP in Settings to inspect logged-in pages)";
+        }
+        return compactToolOutput(`Title: ${title}\nURL: ${url}\n\n${pageText}`);
+      }
+
+      case "web_search": {
+        const query = String(args.query ?? "").trim();
+        if (!query) return "Error: query is required";
+        const limit =
+          typeof args.limit === "number" ? Math.min(8, Math.max(1, Math.floor(args.limit))) : 5;
+        if (!isChromeMcpConnected()) {
+          return `Live web search is unavailable because Chrome MCP is not connected. Do NOT retry web_search; tell the user they can enable Chrome MCP in Settings -> Connectors, or answer using local knowledge.`;
+        }
+        const hits = await searchInConnectedChrome(query, limit);
+        if (hits.length === 0) {
+          const diag = getLastChromeSearchDiagnostic();
+          const detail = diag ? ` (${diag})` : "";
+          return `No web results found for "${query}"${detail}. Do NOT keep retrying web_search; summarize what you know or inform the user.`;
+        }
+        const formatted = hits
+          .map((h, i) => `${i + 1}. **${h.title}**\n   URL: ${h.url}\n   ${h.snippet}`)
+          .join("\n\n");
+        return compactToolOutput(formatted);
+      }
+
+      case "fetch_url": {
+        const url = String(args.url ?? "").trim();
+        if (!url) return "Error: url is required";
+        const text = await fetchWebPage(url);
+        return compactToolOutput(text || "(empty page)");
+      }
+
+      case "run_applescript": {
+        const script = String(args.script ?? "").trim();
+        if (!script) return "Error: script is required";
+        const output = await new Promise<string>((resolve) => {
+          let buf = "";
+          const child = spawn("/usr/bin/osascript", ["-e", script], { lines: true });
+          child.on("stdout", (line) => {
+            buf += `${line}\n`;
+          });
+          child.on("stderr", (line) => {
+            buf += `${line}\n`;
+          });
+          child.on("exit", (res) => {
+            resolve(`${buf.trim()}\n[exit ${res.code ?? -1}]`.trim());
+          });
+        });
+        return compactToolOutput(output);
+      }
+
+      case "open_app_or_url": {
+        const target = String(args.target ?? "").trim();
+        if (!target) return "Error: target is required";
+        const openArgs =
+          /^https?:\/\//i.test(target) || target.startsWith("/") ? [target] : ["-a", target];
+        const code = await new Promise<number | null>((resolve) => {
+          const child = spawn("/usr/bin/open", openArgs, { lines: true });
+          child.on("exit", (res) => resolve(res.code ?? null));
+        });
+        return JSON.stringify({ ok: code === 0, target, exitCode: code });
+      }
+
+      case "write_text_file": {
+        const filePath = resolveToolPath(String(args.path ?? ""), workspaceDir);
+        if (!filePath) return "Error: path is required";
+        const content = String(args.content ?? "");
+        await fs.writeFile(filePath, content);
+        return JSON.stringify({ ok: true, path: filePath, bytes: content.length });
+      }
+
+      case "edit_file": {
+        const filePath = resolveToolPath(String(args.path ?? ""), workspaceDir);
+        if (!filePath) return "Error: path is required";
+        const oldStr = String(args.old_str ?? "");
+        const newStr = String(args.new_str ?? "");
+        if (!oldStr) return "Error: old_str must be non-empty";
+        const current = await fs.readFile(filePath, "utf8");
+        if (!current.includes(oldStr)) {
+          return `Error: old_str not found in ${filePath}. Read the file first to copy exact lines.`;
+        }
+        const replaceAll = Boolean(args.replace_all);
+        const updated = replaceAll
+          ? current.split(oldStr).join(newStr)
+          : current.replace(oldStr, newStr);
+        const count = replaceAll ? current.split(oldStr).length - 1 : 1;
+        await fs.writeFile(filePath, updated);
+        return JSON.stringify({ ok: true, path: filePath, replacements: count });
+      }
+
+      case "run_shell": {
+        const command = String(args.command ?? "").trim();
+        if (!command) return "Error: command is required";
+        const fullCmd = workspaceDir
+          ? `cd "${workspaceDir.replace(/"/g, '\\"')}" && ${command}`
+          : command;
+        const output = await new Promise<string>((resolve) => {
+          let buf = "";
+          let lastEmit = 0;
+          const emit = () => {
+            if (!onProgress) return;
+            const now = Date.now();
+            if (now - lastEmit >= 120) {
+              lastEmit = now;
+              onProgress(buf.slice(-1600));
+            }
+          };
+          const child = spawn("sh", ["-c", fullCmd], { lines: true });
+          child.on("stdout", (line) => {
+            buf += `${line}\n`;
+            emit();
+          });
+          child.on("stderr", (line) => {
+            buf += `${line}\n`;
+            emit();
+          });
+          child.on("exit", (res) => {
+            resolve(`${buf.trim()}\n[exit ${res.code ?? -1}]`.trim());
+          });
+        });
+        return compactToolOutput(output);
+      }
+
+      default:
+        return `Error: unknown tool "${name}"`;
+    }
+  } catch (err) {
+    return `Error running ${name}: ${err instanceof Error ? err.message : String(err)}`;
+  }
+}

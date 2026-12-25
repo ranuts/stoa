@@ -12,6 +12,7 @@ import { buildHardwareProfile, type ContextMode, type HardwareProfile } from "..
 import { isGatewayRunning } from "../gateway";
 import { detectDefaultLocale, getStrings, type Locale } from "../i18n";
 import type { McpServerConnection } from "../mcp";
+import type { McpRegistryConnection, McpRegistryEntry } from "../mcp-registry";
 import type { StdioMcpConnection } from "../mcp-stdio";
 import { MODELS, type ModelSpec } from "../models";
 import { DEFAULT_BASE_URL, PRESETS } from "../presets";
@@ -119,7 +120,12 @@ export function createAppStore(mobile: boolean) {
   const customSkills = signal<CustomSkill[]>(DEFAULT_CUSTOM_SKILLS);
   const mcpUrl = signal<string>("");
   const mcpConn = signal<McpServerConnection | null>(null);
+  const mcpRegistryEntries = signal<McpRegistryEntry[]>([]);
+  const mcpRegistryConns = signal<McpRegistryConnection[]>([]);
   const chromeMcpConn = signal<StdioMcpConnection | null>(null);
+  const embeddingBaseUrl = signal<string>("");
+  const embeddingModel = signal<string>("");
+  const compareModalPrompt = signal<string | null>(null);
   const gatewayRunning = signal<boolean>(isGatewayRunning());
   const maxTokens = signal<number>(PRESETS[0].maxTokens);
   const temperature = signal<number>(PRESETS[0].temperature);
@@ -250,7 +256,12 @@ export function createAppStore(mobile: boolean) {
     customSkills,
     mcpUrl,
     mcpConn,
+    mcpRegistryEntries,
+    mcpRegistryConns,
     chromeMcpConn,
+    embeddingBaseUrl,
+    embeddingModel,
+    compareModalPrompt,
     gatewayRunning,
     maxTokens,
     temperature,

@@ -4,15 +4,17 @@ import type { StreamingOverlay } from "./components/MessageList";
 import type { WebSetupDecision } from "./components/WebSetupModal";
 import {
   checkReadPathSecurity,
-  CURATED_TOOLS,
   executeLocalTool,
   isMutatingTool,
+  isReadFsTool,
+  isReadOnlyParallelizableTool,
   MAX_AGENT_STEPS,
   RepeatCallGuard,
+  selectToolsForTurn,
   spillAndCompactToolOutput,
-  WEB_TOOLS,
   type ApprovalOutcome,
   type ApprovalRequest,
+  type OpenAIToolDef,
 } from "./harness";
 import {
   approvalScopeKey,
@@ -34,8 +36,9 @@ import {
 import {
   applyLocalRagIfLong,
   compactConversationHistory,
-  retrieveFromDocuments,
+  retrieveFromDocumentsHybrid,
   type AttachedDocument,
+  type EmbeddingConfig,
 } from "./rag";
 import { recommendRoute } from "./router";
 import { isContextOverflowError, maskSecretsForCloud } from "./secret-mask";
@@ -52,7 +55,7 @@ import type {
   ToolCallRecord,
   WebSource,
 } from "./types";
-import { stripTags } from "./vendor/ranlexer/stream/tags";
+import { stripTags } from "ranlexer/stream";
 import { buildWebGroundingContext, rewriteSearchQuery, type CloudSearchConfig } from "./web";
 
 export interface AgentTurnContext {
@@ -72,6 +75,7 @@ export interface AgentTurnContext {
   cloudConfig: CloudConfig;
   localRag: boolean;
   attachedDocs: AttachedDocument[];
+  embeddingConfig?: EmbeddingConfig;
   webSearchEnabled: boolean;
   chromeMcpAutoConnect?: boolean;
   searchApiConfig?: CloudSearchConfig;
@@ -90,6 +94,8 @@ export interface AgentTurnContext {
   customSystemPrompt: string;
   mcpConn: McpServerConnection | null;
   chromeMcpConn: StdioMcpConnection | null;
+  extraMcpTools?: OpenAIToolDef[];
+  callExtraMcpTool?: (toolName: string, rawArgs: string) => Promise<string | null>;
 
   // Side-effect callbacks into App state
   setEnableThinking: (v: boolean) => void;
@@ -103,6 +109,47 @@ export interface AgentTurnContext {
   openIntegrationsSettings: () => void;
   disableWebSearch: () => void;
   showNotice: (msg: string) => void;
+  onSuggestedLocalModel?: (modelId: string, reason: string) => Promise<boolean> | void;
+  onAutoExtractMemories?: (userText: string, assistantText: string) => void;
+}
+
+/**
+ * Builds a 100% static system prompt per calendar day so llama-server's
+ * `cache_prompt` / KV slot and cloud prompt caches never invalidate every minute.
+ */
+export function buildStaticSystemPrompt(basePrompt: string, now: Date = new Date()): string {
+  const pad2 = (n: number) => String(n).padStart(2, "0");
+  const weekdays = ["Sunday", "Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday"];
+  const dateOnly = `${now.getFullYear()}-${pad2(now.getMonth() + 1)}-${pad2(now.getDate())} (${weekdays[now.getDay()]})`;
+  return `${basePrompt.trim()}\n\n[Date]\nToday is ${dateOnly}.`;
+}
+
+/**
+ * Builds a volatile per-turn reminder appended to the latest user message
+ * (after the cached KV prefix) containing exact time, recalled memories, and
+ * bound workspace summary.
+ */
+export function buildDynamicTurnReminder(opts: {
+  now?: Date;
+  memories: MemoryItem[];
+  workspaceDir?: string;
+  workspaceFiles?: string[];
+}): string {
+  const now = opts.now ?? new Date();
+  const pad2 = (n: number) => String(n).padStart(2, "0");
+  const parts: string[] = [
+    `Local time: ${pad2(now.getHours())}:${pad2(now.getMinutes())}`,
+  ];
+  if (opts.memories.length > 0) {
+    parts.push(`User memory:\n${opts.memories.map((m) => `- ${m.content}`).join("\n")}`);
+  }
+  if (opts.workspaceDir) {
+    const files = opts.workspaceFiles ?? [];
+    parts.push(
+      `Bound workspace: ${opts.workspaceDir} (${files.length} top-level entries: ${files.slice(0, 20).join(", ")}). Use glob_files, search_workspace, list_directory, and read_text_file to inspect it.`,
+    );
+  }
+  return `<system-reminder>\n${parts.join("\n")}\n</system-reminder>`;
 }
 
 /**
@@ -143,13 +190,18 @@ export async function executeAssistantTurn(ctx: AgentTurnContext): Promise<strin
 
   let promptToSend = userText;
   if (ctx.localRag && ctx.attachedDocs.length > 0) {
-    const rag = retrieveFromDocuments(ctx.attachedDocs, userText, 5);
+    const rag = await retrieveFromDocumentsHybrid(
+      ctx.attachedDocs,
+      userText,
+      5,
+      ctx.embeddingConfig,
+    );
     if (rag.contextBlock) {
       promptToSend = `${rag.contextBlock}\n\nUser request:\n${userText}`;
       executedTools.push({
         id: nextId("tc"),
         name: "local_rag",
-        args: JSON.stringify({ summary: `${rag.keptChunks}/${rag.totalChunks}` }),
+        args: JSON.stringify({ summary: `${rag.keptChunks}/${rag.totalChunks} (${rag.mode})` }),
         result: rag.contextBlock.slice(0, 1200),
       });
       syncTools();
@@ -267,6 +319,8 @@ export async function executeAssistantTurn(ctx: AgentTurnContext): Promise<strin
     ctx.setEnableThinking(rec.enableThinking);
     if (rec.suggestedRoute === "cloud" && ctx.cloudConfig.apiKey) {
       effectiveRoute = "cloud";
+    } else if (rec.suggestedModelId && ctx.onSuggestedLocalModel) {
+      await ctx.onSuggestedLocalModel(rec.suggestedModelId, rec.reason);
     }
   }
 
@@ -284,36 +338,46 @@ export async function executeAssistantTurn(ctx: AgentTurnContext): Promise<strin
     }
   }
 
+  const now = new Date();
+  const activeMemories = selectRelevantMemories(ctx.memories, userText, ctx.workspaceDir, 8);
+  const dynamicReminder = buildDynamicTurnReminder({
+    now,
+    memories: activeMemories,
+    workspaceDir: ctx.workspaceDir || undefined,
+    workspaceFiles: ctx.workspaceFiles,
+  });
+  const finalUserPrompt = `${promptToSend}\n\n${dynamicReminder}`;
+
   const history = compactConversationHistory(session.messages);
   const messagesForApi: ChatMessage[] = [
     ...history.slice(0, -1),
-    { ...history[history.length - 1], content: promptToSend, images },
+    { ...history[history.length - 1], content: finalUserPrompt, images },
   ];
 
-  const openAiTools = [
-    ...(ctx.webSearchEnabled && isChromeMcpConnected() ? WEB_TOOLS : []),
-    ...(ctx.toolsEnabled ? CURATED_TOOLS : []),
+  const mergedMcpTools = [
     ...(ctx.mcpConn ? mcpToolsToOpenAI(ctx.mcpConn.tools) : []),
-    ...(ctx.chromeMcpConn ? chromeMcpToolsToOpenAI(ctx.chromeMcpConn.tools) : []),
+    ...(ctx.extraMcpTools ?? []),
   ];
+  const openAiTools = selectToolsForTurn({
+    toolsEnabled: ctx.toolsEnabled,
+    webSearchEnabled: ctx.webSearchEnabled,
+    canWebSearch: isChromeMcpConnected(),
+    hasWorkspace: Boolean(ctx.workspaceDir),
+    permissionMode: ctx.permissionMode,
+    userText,
+    routeTarget: effectiveRoute,
+    mcpTools: mergedMcpTools,
+    chromeMcpTools: ctx.chromeMcpConn ? chromeMcpToolsToOpenAI(ctx.chromeMcpConn.tools) : [],
+  });
 
   const targetBaseUrl = effectiveRoute === "cloud" ? ctx.cloudConfig.baseUrl : ctx.baseUrl;
   const apiKey = effectiveRoute === "cloud" ? ctx.cloudConfig.apiKey : undefined;
   const modelId = effectiveRoute === "cloud" ? ctx.cloudConfig.model : undefined;
 
-  const now = new Date();
-  const pad2 = (n: number) => String(n).padStart(2, "0");
-  const weekdays = ["Sunday", "Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday"];
-  const timeContext = `\n\n[Current Time]\nToday is ${now.getFullYear()}-${pad2(now.getMonth() + 1)}-${pad2(now.getDate())} (${weekdays[now.getDay()]}), local time ${pad2(now.getHours())}:${pad2(now.getMinutes())}. Always use this exact current date for time-sensitive questions and search queries.`;
-  const wsContext = ctx.workspaceDir
-    ? `\n\n[Bound Local Workspace]\nDirectory: ${ctx.workspaceDir}\nTop-level entries (${ctx.workspaceFiles.length}): ${ctx.workspaceFiles.join(", ")}\nYou can inspect files in this workspace using list_directory and read_text_file.`
-    : "";
-  const activeMemories = selectRelevantMemories(ctx.memories, userText, ctx.workspaceDir, 8);
-  const memoryContext =
-    activeMemories.length > 0
-      ? `\n\n[User Long-Term Memory]\n${activeMemories.map((m) => `- ${m.content}`).join("\n")}`
-      : "";
-  const effectiveSystem = `${ctx.customSystemPrompt.trim() || ctx.systemPrompt}${timeContext}${memoryContext}${wsContext}`;
+  const effectiveSystem = buildStaticSystemPrompt(
+    ctx.customSystemPrompt.trim() || ctx.systemPrompt,
+    now,
+  );
 
   let streamedContent = "";
   let streamedReasoning = "";
@@ -401,9 +465,31 @@ export async function executeAssistantTurn(ctx: AgentTurnContext): Promise<strin
         })),
       });
 
-      for (const tc of currentRes.toolCalls) {
+      const canRunInParallel = (tc: { name: string; args: string }): boolean => {
+        if (!isReadOnlyParallelizableTool(tc.name)) return false;
+        if (isReadFsTool(tc.name)) {
+          let rawTargetPath = "";
+          try {
+            const parsed = JSON.parse(tc.args || "{}") as { path?: string };
+            rawTargetPath = String(parsed.path ?? ctx.workspaceDir ?? "");
+          } catch {
+            rawTargetPath = "";
+          }
+          const rg = checkReadPathSecurity(rawTargetPath, ctx.workspaceDir || undefined);
+          return rg.allowed && !rg.requiresApproval;
+        }
+        return true;
+      };
+
+      const batchResults = new Array<string>(currentRes.toolCalls.length);
+      const parallelTasks: Array<Promise<void>> = [];
+
+      const runSingleTool = async (
+        idx: number,
+        tc: { id: string; name: string; args: string },
+        check: { repeated: boolean; advisory?: string },
+      ): Promise<void> => {
         const tcId = tc.id || nextId("tc");
-        const check = guard.check(tc.name, tc.args);
         let output: string;
         if (check.repeated && check.advisory) {
           output = check.advisory;
@@ -450,8 +536,7 @@ export async function executeAssistantTurn(ctx: AgentTurnContext): Promise<strin
           let approved = true;
           let denialFeedback: string | undefined;
           let blockedSensitive = false;
-          const isReadFsTool = tc.name === "read_text_file" || tc.name === "list_directory";
-          if (isReadFsTool) {
+          if (isReadFsTool(tc.name)) {
             let rawTargetPath = "";
             try {
               const parsed = JSON.parse(tc.args || "{}") as { path?: string };
@@ -468,7 +553,13 @@ export async function executeAssistantTurn(ctx: AgentTurnContext): Promise<strin
                 const outcome = await ctx.requestToolApproval({
                   toolName: tc.name,
                   summary:
-                    tc.name === "read_text_file" ? "Read local file" : "List local directory",
+                    tc.name === "read_text_file"
+                      ? "Read local file"
+                      : tc.name === "search_workspace"
+                        ? "Search local directory"
+                        : tc.name === "glob_files"
+                          ? "Find files in directory"
+                          : "List local directory",
                   detail: readGuard.resolvedPath || rawTargetPath,
                   riskLevel: readGuard.isSensitive ? "high" : "normal",
                   riskReason: readGuard.reason,
@@ -523,7 +614,6 @@ export async function executeAssistantTurn(ctx: AgentTurnContext): Promise<strin
             if (tc.name === "write_text_file" || tc.name === "edit_file") {
               await captureWriteBackup(tcId, tc.args, ctx.workspaceDir || undefined);
             }
-            // Show live streaming card immediately for run_shell
             let liveIndex = -1;
             if (tc.name === "run_shell") {
               liveIndex = executedTools.length;
@@ -535,35 +625,42 @@ export async function executeAssistantTurn(ctx: AgentTurnContext): Promise<strin
                 ),
               }));
             }
-            const isMcp = tc.name.startsWith("mcp__") && ctx.mcpConn !== null;
-            const isChrome = tc.name.startsWith("chrome__") && ctx.chromeMcpConn !== null;
-            const rawOut = isMcp
-              ? await callMcpTool(ctx.mcpConn!.url, tc.name, tc.args, ctx.mcpConn!.authToken)
-              : isChrome
-                ? await callChromeMcpTool(tc.name, tc.args)
-                : await executeLocalTool(
-                    tc.name,
-                    tc.args,
-                    ctx.workspaceDir || undefined,
-                    liveIndex >= 0
-                      ? (partial) => {
-                          executedTools[liveIndex] = {
-                            id: tcId,
-                            name: tc.name,
-                            args: tc.args,
-                            result: partial,
-                          };
-                          ctx.updateSession(sessionId, (s) => ({
-                            ...s,
-                            messages: s.messages.map((m) =>
-                              m.id === assistantMsg.id
-                                ? { ...m, toolCalls: [...executedTools] }
-                                : m,
-                            ),
-                          }));
-                        }
-                      : undefined,
-                  );
+            const extraOut = ctx.callExtraMcpTool
+              ? await ctx.callExtraMcpTool(tc.name, tc.args)
+              : null;
+            const isMcp = extraOut === null && tc.name.startsWith("mcp__") && ctx.mcpConn !== null;
+            const isChrome =
+              extraOut === null && tc.name.startsWith("chrome__") && ctx.chromeMcpConn !== null;
+            const rawOut =
+              extraOut !== null
+                ? extraOut
+                : isMcp
+                  ? await callMcpTool(ctx.mcpConn!.url, tc.name, tc.args, ctx.mcpConn!.authToken)
+                  : isChrome
+                    ? await callChromeMcpTool(tc.name, tc.args)
+                    : await executeLocalTool(
+                        tc.name,
+                        tc.args,
+                        ctx.workspaceDir || undefined,
+                        liveIndex >= 0
+                          ? (partial) => {
+                              executedTools[liveIndex] = {
+                                id: tcId,
+                                name: tc.name,
+                                args: tc.args,
+                                result: partial,
+                              };
+                              ctx.updateSession(sessionId, (s) => ({
+                                ...s,
+                                messages: s.messages.map((m) =>
+                                  m.id === assistantMsg.id
+                                    ? { ...m, toolCalls: [...executedTools] }
+                                    : m,
+                                ),
+                              }));
+                            }
+                          : undefined,
+                      );
             output = await spillAndCompactToolOutput(tc.name, rawOut);
             if (liveIndex >= 0) {
               executedTools[liveIndex] = { id: tcId, name: tc.name, args: tc.args, result: output };
@@ -584,11 +681,33 @@ export async function executeAssistantTurn(ctx: AgentTurnContext): Promise<strin
             m.id === assistantMsg.id ? { ...m, toolCalls: [...executedTools] } : m,
           ),
         }));
+        batchResults[idx] = output;
+      };
+
+      const guardChecks = currentRes.toolCalls.map((tc) => guard.check(tc.name, tc.args));
+      for (let i = 0; i < currentRes.toolCalls.length; i++) {
+        const tc = currentRes.toolCalls[i];
+        const chk = guardChecks[i];
+        if (!chk.repeated && canRunInParallel(tc)) {
+          parallelTasks.push(runSingleTool(i, tc, chk));
+        } else {
+          if (parallelTasks.length > 0) {
+            await Promise.all(parallelTasks.splice(0, parallelTasks.length));
+          }
+          await runSingleTool(i, tc, chk);
+        }
+      }
+      if (parallelTasks.length > 0) {
+        await Promise.all(parallelTasks);
+      }
+
+      for (let i = 0; i < currentRes.toolCalls.length; i++) {
+        const tc = currentRes.toolCalls[i];
         extraMessages.push({
           role: "tool",
           tool_call_id: tc.id,
           name: tc.name,
-          content: output,
+          content: batchResults[i] ?? "",
         });
       }
 
@@ -604,6 +723,9 @@ export async function executeAssistantTurn(ctx: AgentTurnContext): Promise<strin
     }
 
     const cleanFinalContent = stripLeakedToolCalls(streamedContent);
+    if (cleanFinalContent && ctx.onAutoExtractMemories) {
+      ctx.onAutoExtractMemories(userText, cleanFinalContent);
+    }
     ctx.updateSession(sessionId, (s) => ({
       ...s,
       updatedAt: Date.now(),

@@ -1,0 +1,223 @@
+import { cleanup, effect } from "nsh";
+import { restoreKvSlot, saveKvSlot } from "../client";
+import { CLOUD_PROVIDERS, detectCloudProvider } from "../cloud-presets";
+import { getEngineRssMb } from "../engine";
+import { detectHardwareProfile } from "../fit";
+import { tr } from "../i18n";
+import {
+  loadAllProviderApiKeys,
+  loadCloudApiKeySecure,
+  loadSearchApiKeySecure,
+} from "../keychain";
+import { connectChromeMcp, isChromeMcpConnected } from "../mcp-stdio";
+import type { ModelSpec } from "../models";
+import {
+  hydrateSessionMessages,
+  loadPersistedState,
+  savePersistedState,
+} from "../storage";
+import {
+  hydrateAppStore,
+  makeSession,
+  snapshotAppStore,
+  type AppStore,
+} from "../store/useAppStore";
+
+export interface AppLifecycleHooks {
+  desktop: boolean;
+  store: AppStore;
+  mainWindowOpen: () => boolean;
+  getLastActivityAt: () => number;
+  setIdleUnloadedModelId: (id: string | null) => void;
+  showNotice: (msg: string) => void;
+  refreshWorkspaceFiles: (dir: string) => Promise<void>;
+  refreshHealth: () => Promise<void>;
+  refreshModelsAndGgufs: () => Promise<void>;
+  loadMcpRegistry: () => Promise<void>;
+  startModel: (spec: ModelSpec) => Promise<void>;
+  stopEngine: () => void;
+  sendPrompt: (text: string) => void;
+}
+
+/**
+ * Registers all background/lifecycle effects extracted from App.tsx:
+ * launch hydration, debounced persistence, lazy thread loading, scheduled
+ * tasks ticker, live RSS monitor, and background/idle KV-saving auto-unload.
+ */
+export function registerAppLifecycle(hooks: AppLifecycleHooks): void {
+  const { desktop, store, showNotice } = hooks;
+
+  // 1. Hydrate persisted state + hardware + Keychain + MCP Registry + Auto-Start
+  effect(() => {
+    void (async () => {
+      const [persisted, hw, secureKey, providerKeys, searchKey] = await Promise.all([
+        loadPersistedState(),
+        detectHardwareProfile(),
+        loadCloudApiKeySecure(),
+        loadAllProviderApiKeys(CLOUD_PROVIDERS.map((p) => p.id)),
+        loadSearchApiKeySecure(),
+      ]);
+      store.hardware.set(hw);
+      store.cloudProviderKeys.set(providerKeys);
+      store.searchApiKey.set(searchKey);
+      hydrateAppStore(store, persisted, secureKey, (dir) => {
+        void hooks.refreshWorkspaceFiles(dir);
+      });
+      if (store.routeTarget() === "cloud") {
+        const activeProv = detectCloudProvider(
+          store.cloudConfig().baseUrl,
+          store.cloudProviderUrls(),
+        );
+        const provKey = activeProv ? (providerKeys[activeProv.id] ?? "").trim() : "";
+        const mergedKey = store.cloudConfig().apiKey.trim() || provKey;
+        if (mergedKey) {
+          store.cloudConfig.set({ ...store.cloudConfig(), apiKey: mergedKey });
+        } else if (!activeProv?.isCustom || !store.cloudProviderUrls().custom?.trim()) {
+          store.routeTarget.set("local");
+        }
+      }
+      store.hydrated.set(true);
+      await Promise.all([
+        hooks.refreshHealth(),
+        hooks.refreshModelsAndGgufs(),
+        desktop ? hooks.loadMcpRegistry().catch(() => undefined) : Promise.resolve(),
+      ]);
+
+      if (desktop && store.chromeMcpAutoConnect() && !isChromeMcpConnected()) {
+        void connectChromeMcp(() => store.chromeMcpConn.set(null))
+          .then((conn) => store.chromeMcpConn.set(conn))
+          .catch(() => undefined);
+      }
+
+      if (
+        desktop &&
+        store.autoStartModel() &&
+        store.routeTarget() === "local" &&
+        store.status().state !== "online"
+      ) {
+        const cached = store.cachedModels();
+        const catalog = store.allModels();
+        const preferred =
+          (store.lastModelId()
+            ? catalog.find((m) => m.id === store.lastModelId() && Boolean(cached[m.id]))
+            : undefined) ?? catalog.find((m) => Boolean(cached[m.id]));
+        if (preferred) {
+          showNotice(tr(store.locale(), "notices.autoWarming", { model: preferred.name }));
+          void hooks.startModel(preferred).then(() => {
+            void restoreKvSlot(store.baseUrl(), `stoa-${preferred.id}.bin`).catch(() => undefined);
+          });
+        }
+      }
+    })();
+  });
+
+  // 2. Lazy-load JSONL messages when switching to an older unloaded session
+  effect(() => {
+    const active = store.activeSession();
+    if (!active || active.messagesLoaded !== false) return;
+    const targetId = active.id;
+    void hydrateSessionMessages(targetId).then((msgs) => {
+      store.sessions.update((list) =>
+        list.map((s) =>
+          s.id === targetId ? { ...s, messages: msgs, messagesLoaded: true } : s,
+        ),
+      );
+    });
+  });
+
+  // 3. Debounced persistence (pauses during active streaming)
+  effect(() => {
+    if (!store.hydrated() || store.isGenerating()) return;
+    const payload = snapshotAppStore(store);
+    const timer = setTimeout(() => {
+      void savePersistedState(payload);
+    }, 350);
+    cleanup(() => clearTimeout(timer));
+  });
+
+  // 4. Animated progress dots while generating
+  effect(() => {
+    if (!store.isGenerating()) {
+      store.progressStep.set(0);
+      return;
+    }
+    const id = setInterval(() => store.progressStep.update((n) => (n + 1) % 3), 360);
+    cleanup(() => clearInterval(id));
+  });
+
+  // 5. Scheduled Tasks ticker (checks every 60s when idle)
+  effect(() => {
+    if (!desktop) return;
+    const id = setInterval(() => {
+      if (store.isGenerating()) return;
+      const now = Date.now();
+      const due = store
+        .scheduledTasks()
+        .find((tk) => tk.enabled && now - (tk.lastRunAt ?? 0) >= tk.intervalMins * 60_000);
+      if (!due) return;
+      store.scheduledTasks.update((list) =>
+        list.map((tk) => (tk.id === due.id ? { ...tk, lastRunAt: now } : tk)),
+      );
+      const s = makeSession(`[Auto] ${due.title}`);
+      store.sessions.set([s, ...store.sessions()]);
+      store.activeSessionId.set(s.id);
+      hooks.sendPrompt(due.prompt);
+    }, 60_000);
+    cleanup(() => clearInterval(id));
+  });
+
+  // 6. Live RSS memory monitor while local engine is running
+  effect(() => {
+    if (!desktop || !store.runningModelId()) {
+      store.engineRssMb.set(null);
+      return;
+    }
+    const poll = () => {
+      void getEngineRssMb().then((mb) => {
+        if (store.runningModelId()) store.engineRssMb.set(mb);
+      });
+    };
+    poll();
+    const id = setInterval(poll, 5000);
+    cleanup(() => clearInterval(id));
+  });
+
+  // 7. Background sleep auto-unload (after 2m hidden)
+  effect(() => {
+    if (!desktop || hooks.mainWindowOpen() || !store.backgroundMode()) return;
+    const timer = setTimeout(() => {
+      if (!hooks.mainWindowOpen() && store.runningModelId() && !store.isGenerating()) {
+        const unloadedId = store.runningModelId();
+        void saveKvSlot(store.baseUrl(), `stoa-${unloadedId}.bin`)
+          .catch(() => undefined)
+          .finally(() => {
+            hooks.setIdleUnloadedModelId(unloadedId);
+            hooks.stopEngine();
+          });
+      }
+    }, 120_000);
+    cleanup(() => clearTimeout(timer));
+  });
+
+  // 8. Idle auto-unload (configurable idleUnloadMins)
+  effect(() => {
+    const mins = store.idleUnloadMins();
+    if (!desktop || mins <= 0) return;
+    const id = setInterval(() => {
+      if (
+        store.runningModelId() &&
+        !store.isGenerating() &&
+        Date.now() - hooks.getLastActivityAt() >= mins * 60_000
+      ) {
+        void (async () => {
+          const unloadedId = store.runningModelId();
+          await saveKvSlot(store.baseUrl(), `stoa-${unloadedId}.bin`).catch(() => undefined);
+          hooks.setIdleUnloadedModelId(unloadedId);
+          hooks.stopEngine();
+          showNotice(`Idle ${mins}m: saved KV to SSD & freed RAM (auto-wakes on next prompt)`);
+        })();
+      }
+    }, 30_000);
+    cleanup(() => clearInterval(id));
+  });
+}

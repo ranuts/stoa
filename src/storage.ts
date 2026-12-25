@@ -67,6 +67,7 @@ interface ThreadMeta {
   updatedAt?: number;
   pinned?: boolean;
   workspaceDir?: string;
+  searchSnippet?: string;
 }
 
 interface PersistedIndex {
@@ -149,6 +150,24 @@ async function loadThreadMessages(dir: string, id: string): Promise<ChatMessage[
   }
 }
 
+const EAGER_THREAD_LOAD_LIMIT = 12;
+
+export async function hydrateSessionMessages(id: string): Promise<ChatMessage[]> {
+  const tDir = threadsDirPath();
+  if (!tDir) return [];
+  return loadThreadMessages(tDir, id);
+}
+
+function buildSearchSnippet(messages: ChatMessage[]): string {
+  if (messages.length === 0) return "";
+  return messages
+    .slice(-8)
+    .map((m) => m.content.slice(0, 140))
+    .join(" ")
+    .replace(/\s+/g, " ")
+    .slice(0, 600);
+}
+
 export async function loadPersistedState(): Promise<PersistedState | null> {
   const idxPath = indexFilePath();
   const tDir = threadsDirPath();
@@ -159,9 +178,12 @@ export async function loadPersistedState(): Promise<PersistedState | null> {
     if (!Array.isArray(parsed.threads) || parsed.threads.length === 0 || !parsed.settings) {
       return null;
     }
+    const activeId = parsed.activeSessionId ?? parsed.threads[0].id;
     const sessions: Session[] = [];
-    for (const meta of parsed.threads) {
-      const messages = await loadThreadMessages(tDir, meta.id);
+    for (let i = 0; i < parsed.threads.length; i++) {
+      const meta = parsed.threads[i];
+      const shouldEagerLoad = meta.id === activeId || i < EAGER_THREAD_LOAD_LIMIT;
+      const messages = shouldEagerLoad ? await loadThreadMessages(tDir, meta.id) : [];
       sessions.push({
         id: meta.id,
         title: meta.title,
@@ -169,11 +191,13 @@ export async function loadPersistedState(): Promise<PersistedState | null> {
         pinned: meta.pinned,
         workspaceDir: meta.workspaceDir,
         messages,
+        messagesLoaded: shouldEagerLoad,
+        searchSnippet: meta.searchSnippet ?? (shouldEagerLoad ? buildSearchSnippet(messages) : ""),
       });
     }
     return {
       sessions,
-      activeSessionId: parsed.activeSessionId ?? sessions[0].id,
+      activeSessionId: activeId,
       settings: normalizeSettings(parsed.settings),
     };
   } catch {
@@ -198,12 +222,17 @@ export async function savePersistedState(state: PersistedState): Promise<void> {
         updatedAt: s.updatedAt,
         pinned: s.pinned,
         workspaceDir: s.workspaceDir,
+        searchSnippet:
+          s.messagesLoaded === false
+            ? s.searchSnippet
+            : buildSearchSnippet(s.messages) || s.searchSnippet,
       })),
       settings: state.settings,
     };
     await fs.writeFile(idxPath, JSON.stringify(index, null, 2));
 
     for (const session of state.sessions) {
+      if (session.messagesLoaded === false) continue;
       const jsonl = session.messages.map((m) => JSON.stringify(m)).join("\n");
       const hash = `${session.messages.length}:${jsonl.length}:${jsonl.slice(-48)}`;
       if (lastSavedMessageHash.get(session.id) === hash) continue;
@@ -216,13 +245,14 @@ export async function savePersistedState(state: PersistedState): Promise<void> {
 }
 
 /**
- * Full-text search across thread titles and message bodies.
+ * Full-text search across thread titles, loaded message bodies, and lazy search snippets.
  */
 export function searchSessionsFullText(sessions: Session[], query: string): Session[] {
   const q = query.trim().toLowerCase();
   if (!q) return sessions;
   return sessions.filter((s) => {
     if (s.title.toLowerCase().includes(q)) return true;
+    if (s.searchSnippet && s.searchSnippet.toLowerCase().includes(q)) return true;
     return s.messages.some((m) => m.content.toLowerCase().includes(q));
   });
 }

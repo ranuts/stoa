@@ -13,6 +13,13 @@ import { startLocalGateway, stopLocalGateway } from "../gateway";
 import { tr } from "../i18n";
 import { loadCloudApiKeySecure, saveCloudApiKeySecure } from "../keychain";
 import { connectMcpServer } from "../mcp";
+import {
+  connectMcpRegistryEntry,
+  disconnectRegistryStdio,
+  loadMcpRegistryEntries,
+  saveMcpRegistryEntries,
+  type McpRegistryEntry,
+} from "../mcp-registry";
 import { runMcpOAuthFlow, tryReadLocalGhToken } from "../mcp-oauth";
 import { connectChromeMcp, disconnectChromeMcp } from "../mcp-stdio";
 import { createCustomModelSpec, type ModelSpec } from "../models";
@@ -304,6 +311,69 @@ export function createEngineActions(hooks: EngineActionHooks) {
     }
   }
 
+  async function handleLoadMcpRegistry() {
+    const entries = await loadMcpRegistryEntries();
+    store.mcpRegistryEntries.set(entries);
+    const enabled = entries.filter((e) => e.enabled);
+    if (enabled.length === 0) return;
+    const conns = await Promise.all(enabled.map((e) => connectMcpRegistryEntry(e)));
+    store.mcpRegistryConns.set(conns);
+  }
+
+  async function handleAddMcpRegistryEntry(entry: McpRegistryEntry) {
+    const next = [...store.mcpRegistryEntries().filter((e) => e.id !== entry.id), entry];
+    store.mcpRegistryEntries.set(next);
+    await saveMcpRegistryEntries(next);
+    if (entry.enabled) {
+      showNotice(`Connecting MCP: ${entry.name}…`);
+      const conn = await connectMcpRegistryEntry(entry);
+      store.mcpRegistryConns.update((list) => [...list.filter((c) => c.id !== entry.id), conn]);
+      if (conn.status === "connected") {
+        showNotice(`MCP connected: ${conn.name} (${conn.tools.length} tools)`);
+      } else {
+        showNotice(`MCP error (${entry.name}): ${conn.error ?? "failed"}`);
+      }
+    }
+  }
+
+  async function handleToggleMcpRegistryEntry(id: string) {
+    const current = store.mcpRegistryEntries().find((e) => e.id === id);
+    if (!current) return;
+    const updated: McpRegistryEntry = { ...current, enabled: !current.enabled };
+    const next = store.mcpRegistryEntries().map((e) => (e.id === id ? updated : e));
+    store.mcpRegistryEntries.set(next);
+    await saveMcpRegistryEntries(next);
+    if (!updated.enabled) {
+      disconnectRegistryStdio(id);
+      store.mcpRegistryConns.update((list) => list.filter((c) => c.id !== id));
+      showNotice(`MCP disabled: ${updated.name}`);
+    } else {
+      const conn = await connectMcpRegistryEntry(updated);
+      store.mcpRegistryConns.update((list) => [...list.filter((c) => c.id !== id), conn]);
+      showNotice(
+        conn.status === "connected"
+          ? `MCP connected: ${conn.name} (${conn.tools.length} tools)`
+          : `MCP error (${updated.name}): ${conn.error ?? "failed"}`,
+      );
+    }
+  }
+
+  async function handleRemoveMcpRegistryEntry(id: string) {
+    disconnectRegistryStdio(id);
+    const next = store.mcpRegistryEntries().filter((e) => e.id !== id);
+    store.mcpRegistryEntries.set(next);
+    store.mcpRegistryConns.update((list) => list.filter((c) => c.id !== id));
+    await saveMcpRegistryEntries(next);
+    showNotice("MCP server removed");
+  }
+
+  function handleAddHfModel(spec: ModelSpec) {
+    if (!store.allModels().some((m) => m.id === spec.id)) {
+      store.customModels.update((list) => [spec, ...list]);
+    }
+    void handleDownloadModel(spec);
+  }
+
   return {
     notifyIfBackground,
     handleSelectPreset,
@@ -318,6 +388,11 @@ export function createEngineActions(hooks: EngineActionHooks) {
     handleDownloadModel,
     handleToggleGateway,
     handleConnectMcp,
+    handleLoadMcpRegistry,
+    handleAddMcpRegistryEntry,
+    handleToggleMcpRegistryEntry,
+    handleRemoveMcpRegistryEntry,
+    handleAddHfModel,
     handleToggleChromeMcp,
     handleExportSession,
     handleEditAndBranch,

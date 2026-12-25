@@ -9,6 +9,8 @@ export interface TextChunk {
   index: number;
   text: string;
   terms: Set<string>;
+  termFreq: Map<string, number>;
+  length: number;
   sourceName?: string;
 }
 
@@ -20,11 +22,37 @@ export interface AttachedDocument {
   path?: string;
 }
 
+export interface EmbeddingConfig {
+  baseUrl: string;
+  apiKey?: string;
+  model: string;
+}
+
 function tokenize(text: string): string[] {
   const matches = text.toLowerCase().match(/[a-z0-9_]+|[\u4e00-\u9fff]{1,2}/g);
   return matches ?? [];
 }
 
+function makeChunk(index: number, text: string, sourceName?: string): TextChunk {
+  const toks = tokenize(text);
+  const termFreq = new Map<string, number>();
+  for (const tok of toks) {
+    termFreq.set(tok, (termFreq.get(tok) ?? 0) + 1);
+  }
+  return {
+    index,
+    text,
+    terms: new Set(toks),
+    termFreq,
+    length: toks.length,
+    sourceName,
+  };
+}
+
+/**
+ * Structure-aware chunker: preserves Markdown headings and fenced code blocks
+ * intact where possible, falling back to overlapping windows for long prose.
+ */
 export function chunkDocument(
   raw: string,
   chunkSize = 520,
@@ -33,31 +61,120 @@ export function chunkDocument(
 ): TextChunk[] {
   const clean = raw.trim();
   if (!clean) return [];
-  const chunks: TextChunk[] = [];
-  let start = 0;
-  let idx = 0;
 
-  while (start < clean.length) {
-    const end = Math.min(clean.length, start + chunkSize);
-    const slice = clean.slice(start, end).trim();
-    if (slice) {
-      chunks.push({
-        index: idx++,
-        text: slice,
-        terms: new Set(tokenize(slice)),
-        sourceName,
-      });
+  // Split into structural segments (fenced code blocks vs prose/heading blocks)
+  const segments: string[] = [];
+  const lines = clean.split(/\r?\n/);
+  let buf: string[] = [];
+  let inFence = false;
+
+  const flushBuf = () => {
+    const joined = buf.join("\n").trim();
+    if (joined) segments.push(joined);
+    buf = [];
+  };
+
+  for (const line of lines) {
+    const trimmed = line.trim();
+    if (trimmed.startsWith("```") || trimmed.startsWith("~~~")) {
+      if (!inFence) {
+        flushBuf();
+        inFence = true;
+        buf.push(line);
+      } else {
+        buf.push(line);
+        inFence = false;
+        flushBuf();
+      }
+      continue;
     }
-    if (end >= clean.length) break;
-    start = Math.max(start + 1, end - overlap);
+    if (!inFence && /^#{1,6}\s+/.test(trimmed) && buf.length > 0) {
+      flushBuf();
+      buf.push(line);
+      continue;
+    }
+    if (!inFence && trimmed === "" && buf.join("\n").length >= chunkSize * 0.6) {
+      flushBuf();
+      continue;
+    }
+    buf.push(line);
   }
+  flushBuf();
+
+  const chunks: TextChunk[] = [];
+  let idx = 0;
+  let pending = "";
+
+  const pushWindowed = (text: string) => {
+    if (text.length <= chunkSize * 1.4) {
+      chunks.push(makeChunk(idx++, text, sourceName));
+      return;
+    }
+    let start = 0;
+    while (start < text.length) {
+      const end = Math.min(text.length, start + chunkSize);
+      const slice = text.slice(start, end).trim();
+      if (slice) chunks.push(makeChunk(idx++, slice, sourceName));
+      if (end >= text.length) break;
+      start = Math.max(start + 1, end - overlap);
+    }
+  };
+
+  for (const seg of segments) {
+    const isCode = seg.startsWith("```") || seg.startsWith("~~~");
+    if (isCode) {
+      if (pending) {
+        pushWindowed(pending);
+        pending = "";
+      }
+      if (seg.length <= chunkSize * 1.8) {
+        chunks.push(makeChunk(idx++, seg, sourceName));
+      } else {
+        pushWindowed(seg);
+      }
+      continue;
+    }
+    if (!pending) {
+      pending = seg;
+    } else if (pending.length + seg.length + 2 <= chunkSize) {
+      pending = `${pending}\n\n${seg}`;
+    } else {
+      pushWindowed(pending);
+      pending = seg;
+    }
+  }
+  if (pending) pushWindowed(pending);
   return chunks;
 }
 
-function scoreChunks(chunks: TextChunk[], query: string, topK: number): TextChunk[] {
-  if (chunks.length <= topK) return chunks;
+const docChunkCache = new Map<string, { sig: string; chunks: TextChunk[] }>();
+
+function getCachedDocChunks(doc: AttachedDocument): TextChunk[] {
+  const sig = `${doc.chars}:${doc.text.slice(0, 40)}:${doc.text.slice(-40)}`;
+  const hit = docChunkCache.get(doc.id);
+  if (hit && hit.sig === sig) return hit.chunks;
+  const chunks = chunkDocument(doc.text, 520, 80, doc.name);
+  if (docChunkCache.size > 64) {
+    const firstKey = docChunkCache.keys().next().value;
+    if (firstKey) docChunkCache.delete(firstKey);
+  }
+  docChunkCache.set(doc.id, { sig, chunks });
+  return chunks;
+}
+
+/**
+ * Standard Okapi BM25 ranking (k1 = 1.5, b = 0.75).
+ */
+export function rankChunksBm25(chunks: TextChunk[], query: string): Array<{ chunk: TextChunk; score: number; order: number }> {
   const qTerms = Array.from(new Set(tokenize(query)));
-  if (qTerms.length === 0) return chunks.slice(0, topK);
+  if (qTerms.length === 0) {
+    return chunks.map((chunk, order) => ({ chunk, score: 0, order }));
+  }
+
+  const N = chunks.length;
+  const avgLen = chunks.reduce((acc, c) => acc + c.length, 0) / Math.max(1, N);
+  const k1 = 1.5;
+  const b = 0.75;
 
   const df = new Map<string, number>();
   for (const term of qTerms) {
@@ -68,22 +185,93 @@ function scoreChunks(chunks: TextChunk[], query: string, topK: number): TextChun
     df.set(term, count);
   }
 
-  const scored = chunks.map((chunk, order) => {
-    let score = 0;
-    for (const term of qTerms) {
-      if (chunk.terms.has(term)) {
-        const idf = Math.log((chunks.length + 1) / ((df.get(term) ?? 0) + 1)) + 1;
-        score += idf;
+  return chunks
+    .map((chunk, order) => {
+      let score = 0;
+      for (const term of qTerms) {
+        const tf = chunk.termFreq.get(term) ?? 0;
+        if (tf === 0) continue;
+        const n = df.get(term) ?? 0;
+        const idf = Math.log((N - n + 0.5) / (n + 0.5) + 1);
+        const norm = tf + k1 * (1 - b + (b * chunk.length) / Math.max(1, avgLen));
+        score += idf * ((tf * (k1 + 1)) / norm);
       }
-    }
-    return { chunk, score, order };
-  });
+      return { chunk, score, order };
+    })
+    .sort((a, bItem) => bItem.score - a.score || a.order - bItem.order);
+}
 
-  return scored
-    .sort((a, b) => b.score - a.score || a.order - b.order)
+function scoreChunks(chunks: TextChunk[], query: string, topK: number): TextChunk[] {
+  if (chunks.length <= topK) return chunks;
+  return rankChunksBm25(chunks, query)
     .slice(0, topK)
     .sort((a, b) => a.order - b.order)
     .map((s) => s.chunk);
+}
+
+export function cosineSimilarity(a: number[], b: number[]): number {
+  const len = Math.min(a.length, b.length);
+  if (len === 0) return 0;
+  let dot = 0;
+  let na = 0;
+  let nb = 0;
+  for (let i = 0; i < len; i++) {
+    dot += a[i] * b[i];
+    na += a[i] * a[i];
+    nb += b[i] * b[i];
+  }
+  const denom = Math.sqrt(na) * Math.sqrt(nb);
+  return denom > 0 ? dot / denom : 0;
+}
+
+/**
+ * Reciprocal Rank Fusion (RRF) combining lexical BM25 and dense vector rankings.
+ */
+export function fuseRrfRankings(
+  bm25Order: number[],
+  vectorOrder: number[],
+  k = 60,
+): number[] {
+  const scores = new Map<number, number>();
+  bm25Order.forEach((idx, rank) => {
+    scores.set(idx, (scores.get(idx) ?? 0) + 1 / (k + rank + 1));
+  });
+  vectorOrder.forEach((idx, rank) => {
+    scores.set(idx, (scores.get(idx) ?? 0) + 1 / (k + rank + 1));
+  });
+  return Array.from(scores.entries())
+    .sort((a, b) => b[1] - a[1] || a[0] - b[0])
+    .map(([idx]) => idx);
+}
+
+const embeddingCache = new Map<string, number[]>();
+
+export async function fetchEmbeddings(
+  texts: string[],
+  config: EmbeddingConfig,
+): Promise<number[][] | null> {
+  if (!config.baseUrl.trim() || !config.model.trim() || texts.length === 0) return null;
+  const cleanBase = config.baseUrl.trim().replace(/\/+$/, "");
+  const url = cleanBase.endsWith("/v1")
+    ? `${cleanBase}/embeddings`
+    : cleanBase.endsWith("/embeddings")
+      ? cleanBase
+      : `${cleanBase}/v1/embeddings`;
+  const headers: Record<string, string> = { "Content-Type": "application/json" };
+  if (config.apiKey?.trim()) headers.Authorization = `Bearer ${config.apiKey.trim()}`;
+  try {
+    const res = await fetch(url, {
+      method: "POST",
+      headers,
+      body: JSON.stringify({ model: config.model, input: texts }),
+    });
+    if (!res.ok) return null;
+    const json = (await res.json()) as { data?: Array<{ embedding?: number[] }> };
+    const vecs = (json.data ?? []).map((d) => d.embedding ?? []);
+    return vecs.length === texts.length ? vecs : null;
+  } catch {
+    return null;
+  }
 }
 
 export function retrieveTopChunks(doc: string, query: string, topK = 5): TextChunk[] {
@@ -97,7 +285,7 @@ export function retrieveFromDocuments(
 ): { contextBlock: string; keptChunks: number; totalChunks: number } {
   const allChunks: TextChunk[] = [];
   for (const doc of docs) {
-    const chunks = chunkDocument(doc.text, 520, 80, doc.name);
+    const chunks = getCachedDocChunks(doc);
     for (const c of chunks) allChunks.push(c);
   }
   if (allChunks.length === 0) {
@@ -111,6 +299,82 @@ export function retrieveFromDocuments(
     contextBlock: `Relevant excerpts from attached local files (${top.length}/${allChunks.length} chunks):\n\n${body}`,
     keptChunks: top.length,
     totalChunks: allChunks.length,
+  };
+}
+
+/**
+ * Hybrid BM25 + optional Embedding RRF retrieval. Falls back to zero-overhead
+ * BM25 automatically whenever `embeddingConfig` is unset or unreachable.
+ */
+export async function retrieveFromDocumentsHybrid(
+  docs: AttachedDocument[],
+  query: string,
+  topK = 5,
+  embeddingConfig?: EmbeddingConfig,
+): Promise<{ contextBlock: string; keptChunks: number; totalChunks: number; mode: "bm25" | "hybrid" }> {
+  const allChunks: TextChunk[] = [];
+  for (const doc of docs) {
+    const chunks = getCachedDocChunks(doc);
+    for (const c of chunks) allChunks.push(c);
+  }
+  if (allChunks.length === 0) {
+    return { contextBlock: "", keptChunks: 0, totalChunks: 0, mode: "bm25" };
+  }
+  if (!embeddingConfig?.baseUrl || !embeddingConfig.model || allChunks.length <= topK) {
+    const base = retrieveFromDocuments(docs, query, topK);
+    return { ...base, mode: "bm25" };
+  }
+
+  const bm25Ranked = rankChunksBm25(allChunks, query);
+  const bm25Order = bm25Ranked.map((r) => r.order);
+
+  const missingIdx: number[] = [];
+  const missingTexts: string[] = [];
+  const chunkVecs: Array<number[] | null> = allChunks.map((c, idx) => {
+    const key = `${embeddingConfig.model}:${c.sourceName ?? ""}:${c.index}:${c.text.slice(0, 64)}`;
+    const cached = embeddingCache.get(key);
+    if (cached) return cached;
+    missingIdx.push(idx);
+    missingTexts.push(c.text.slice(0, 1200));
+    return null;
+  });
+
+  const queryVecs = await fetchEmbeddings([query, ...missingTexts], embeddingConfig);
+  if (!queryVecs || queryVecs.length !== 1 + missingTexts.length) {
+    const base = retrieveFromDocuments(docs, query, topK);
+    return { ...base, mode: "bm25" };
+  }
+
+  const qVec = queryVecs[0];
+  missingIdx.forEach((chunkIdx, i) => {
+    const vec = queryVecs[i + 1];
+    chunkVecs[chunkIdx] = vec;
+    const c = allChunks[chunkIdx];
+    const key = `${embeddingConfig.model}:${c.sourceName ?? ""}:${c.index}:${c.text.slice(0, 64)}`;
+    if (embeddingCache.size > 512) {
+      const first = embeddingCache.keys().next().value;
+      if (first) embeddingCache.delete(first);
+    }
+    embeddingCache.set(key, vec);
+  });
+
+  const vectorOrder = chunkVecs
+    .map((vec, idx) => ({ idx, sim: vec ? cosineSimilarity(qVec, vec) : 0 }))
+    .sort((a, b) => b.sim - a.sim || a.idx - b.idx)
+    .map((x) => x.idx);
+
+  const fused = fuseRrfRankings(bm25Order, vectorOrder)
+    .slice(0, topK)
+    .sort((a, b) => a - b);
+  const top = fused.map((idx) => allChunks[idx]);
+  const body = top
+    .map((c) => `[File: ${c.sourceName ?? "doc"} · Excerpt ${c.index + 1}]\n${c.text}`)
+    .join("\n\n");
+  return {
+    contextBlock: `Relevant excerpts from attached local files (${top.length}/${allChunks.length} chunks, hybrid BM25+vector):\n\n${body}`,
+    keptChunks: top.length,
+    totalChunks: allChunks.length,
+    mode: "hybrid",
   };
 }
 

@@ -5,6 +5,7 @@ import type { DiscoveredGguf, DownloadProgress, LocalModelPaths, SpecMode } from
 import type { ContextMode, HardwareProfile } from "../../fit";
 import type { Locale, UiStrings } from "../../i18n";
 import type { McpServerConnection } from "../../mcp";
+import type { McpRegistryConnection, McpRegistryEntry } from "../../mcp-registry";
 import type { StdioMcpConnection } from "../../mcp-stdio";
 import type { ModelSpec } from "../../models";
 import type { ThemePreference } from "../../theme";
@@ -102,6 +103,12 @@ export interface SettingsModalProps {
   onMcpUrlChange: (v: string) => void;
   mcpConn: () => McpServerConnection | null;
   onConnectMcp: (overrideUrl?: string, authToken?: string) => void;
+  mcpRegistryEntries?: () => McpRegistryEntry[];
+  mcpRegistryConns?: () => McpRegistryConnection[];
+  onAddMcpRegistryEntry?: (entry: McpRegistryEntry) => void;
+  onToggleMcpRegistryEntry?: (id: string) => void;
+  onRemoveMcpRegistryEntry?: (id: string) => void;
+  onAddHfModel?: (spec: ModelSpec) => void;
   chromeMcpConn: () => StdioMcpConnection | null;
   onToggleChromeMcp: () => void;
   searchApiProvider: () => SearchApiProvider;

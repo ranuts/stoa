@@ -7,6 +7,7 @@ import { matchSlashCommands, type SlashCommand } from "./src/commands";
 import { ApprovalModal } from "./src/components/ApprovalModal";
 import { AskUserModal } from "./src/components/AskUserModal";
 import { CommandPalette } from "./src/components/CommandPalette";
+import { CompareModal, type CompareModelOption } from "./src/components/CompareModal";
 import { Composer } from "./src/components/Composer";
 import { EngineDrawer, type SettingsTab } from "./src/components/EngineDrawer";
 import { Icon } from "./src/components/Icon";
@@ -18,6 +19,7 @@ import { WebSetupModal, type WebSetupDecision } from "./src/components/WebSetupM
 import { WelcomeStage } from "./src/components/WelcomeStage";
 import { WorkspacePanel } from "./src/components/WorkspacePanel";
 import { createEngineActions } from "./src/controllers/engine-actions";
+import { registerAppLifecycle } from "./src/controllers/lifecycle-controller";
 import {
   batchDeleteSessionsByIds,
   deleteSessionById,
@@ -27,8 +29,8 @@ import { registerGlobalKeymap } from "./src/controllers/shortcuts";
 import { dispatchSlashCommand } from "./src/controllers/slash-actions";
 import { createTurnController } from "./src/controllers/turn-controller";
 import { registerDesktopBridge } from "./src/desktop-bridge";
-import { cancelActiveDownload, getEngineRssMb, type SpecMode } from "./src/engine";
-import { detectHardwareProfile, type ContextMode } from "./src/fit";
+import { cancelActiveDownload, type SpecMode } from "./src/engine";
+import type { ContextMode } from "./src/fit";
 import type { ApprovalOutcome, ApprovalRequest } from "./src/harness";
 import { tr } from "./src/i18n";
 import {
@@ -38,13 +40,9 @@ import {
   pickLocalImages,
 } from "./src/images";
 import {
-  loadAllProviderApiKeys,
-  loadCloudApiKeySecure,
-  loadSearchApiKeySecure,
   saveCloudApiKeySecure,
   saveSearchApiKeySecure,
 } from "./src/keychain";
-import { connectChromeMcp, isChromeMcpConnected } from "./src/mcp-stdio";
 import type { ModelSpec } from "./src/models";
 import {
   detectPlatform,
@@ -59,18 +57,20 @@ import {
   pickLocalDocuments,
   type AttachedDocument,
 } from "./src/rag";
-import { loadPersistedState, savePersistedState } from "./src/storage";
 import {
   createAppStore,
-  hydrateAppStore,
   makeSession,
   nextId,
   openOrCreateEmptyThread,
-  snapshotAppStore,
 } from "./src/store/useAppStore";
 import { syncSystemBars } from "./src/system-bar";
 import { applyThemePreference } from "./src/theme";
 import type { ChatMessage, ImageAttachment, MessageVersion, Session } from "./src/types";
+import {
+  startVoiceRecording,
+  transcribeAudioFile,
+  type VoiceRecordingHandle,
+} from "./src/voice";
 
 const mainWindowOpen = signal<boolean>(true);
 const composerFocusNonce = signal(0);
@@ -85,7 +85,47 @@ function App() {
   const store = createAppStore(mobile);
   let lastActivityAt = Date.now();
   let idleUnloadedModelId: string | null = null;
+  let voiceHandle: VoiceRecordingHandle | null = null;
   const sessionApprovedTools = new Set<string>();
+
+  async function handleToggleVoiceDictation() {
+    if (!desktop) {
+      showNotice("Voice dictation is available on desktop");
+      return;
+    }
+    if (voiceHandle) {
+      const h = voiceHandle;
+      voiceHandle = null;
+      showNotice(store.locale() === "zh" ? "停止录音并转写中…" : "Stopping & transcribing…");
+      try {
+        const wav = await h.stop();
+        if (!wav) {
+          showNotice(store.locale() === "zh" ? "未录到音频" : "No audio recorded");
+          return;
+        }
+        const text = await transcribeAudioFile(wav, {
+          language: store.locale() === "zh" ? "zh" : "auto",
+        });
+        if (text) {
+          store.draft.update((d) => (d.trim() ? `${d.trim()} ${text}` : text));
+          showNotice(store.locale() === "zh" ? "语音转写已填入输入框" : "Voice transcript added");
+        }
+      } catch (err) {
+        showNotice(`Voice: ${err instanceof Error ? err.message : String(err)}`);
+      }
+      return;
+    }
+    try {
+      voiceHandle = await startVoiceRecording();
+      showNotice(
+        store.locale() === "zh"
+          ? "正在录音… 再次输入 /voice 停止并转写"
+          : "Recording… run /voice again to stop & transcribe",
+      );
+    } catch (err) {
+      showNotice(`Voice: ${err instanceof Error ? err.message : String(err)}`);
+    }
+  }
 
   function showNotice(msg: string) {
     store.notice.set(msg);
@@ -168,6 +208,8 @@ function App() {
       openDrawer,
       exportSession: () => void actions.handleExportSession(),
       stopEngine: actions.handleStopEngine,
+      openCompare: (prompt) => store.compareModalPrompt.set(prompt),
+      toggleVoice: () => void handleToggleVoiceDictation(),
       showNotice,
     });
   }
@@ -197,161 +239,22 @@ function App() {
   });
   const { sendPrompt, handleRegenerate, handleSwitchVersion, abortActiveTurn } = turns;
 
-  // Hydrate persisted state + hardware + Keychain + Auto-Start on launch
-  effect(() => {
-    void (async () => {
-      const [persisted, hw, secureKey, providerKeys, searchKey] = await Promise.all([
-        loadPersistedState(),
-        detectHardwareProfile(),
-        loadCloudApiKeySecure(),
-        loadAllProviderApiKeys(CLOUD_PROVIDERS.map((p) => p.id)),
-        loadSearchApiKeySecure(),
-      ]);
-      store.hardware.set(hw);
-      store.cloudProviderKeys.set(providerKeys);
-      store.searchApiKey.set(searchKey);
-      hydrateAppStore(store, persisted, secureKey, (dir) => {
-        void actions.refreshWorkspaceFiles(dir);
-      });
-      // Guard against stale persisted cloud route when no API key is configured
-      if (store.routeTarget() === "cloud") {
-        const activeProv = detectCloudProvider(
-          store.cloudConfig().baseUrl,
-          store.cloudProviderUrls(),
-        );
-        const provKey = activeProv ? (providerKeys[activeProv.id] ?? "").trim() : "";
-        const mergedKey = store.cloudConfig().apiKey.trim() || provKey;
-        if (mergedKey) {
-          store.cloudConfig.set({ ...store.cloudConfig(), apiKey: mergedKey });
-        } else if (!activeProv?.isCustom || !store.cloudProviderUrls().custom?.trim()) {
-          store.routeTarget.set("local");
-        }
-      }
-      store.hydrated.set(true);
-      await Promise.all([actions.refreshHealth(), actions.refreshModelsAndGgufs()]);
-
-      // Silent background Chrome MCP pre-connect if user previously enabled it
-      if (desktop && store.chromeMcpAutoConnect() && !isChromeMcpConnected()) {
-        void connectChromeMcp(() => store.chromeMcpConn.set(null))
-          .then((conn) => store.chromeMcpConn.set(conn))
-          .catch(() => undefined);
-      }
-
-      if (
-        desktop &&
-        store.autoStartModel() &&
-        store.routeTarget() === "local" &&
-        store.status().state !== "online"
-      ) {
-        const cached = store.cachedModels();
-        const catalog = store.allModels();
-        const preferred =
-          (store.lastModelId()
-            ? catalog.find((m) => m.id === store.lastModelId() && Boolean(cached[m.id]))
-            : undefined) ?? catalog.find((m) => Boolean(cached[m.id]));
-        if (preferred) {
-          showNotice(tr(store.locale(), "notices.autoWarming", { model: preferred.name }));
-          void actions.handleStartModel(preferred).then(() => {
-            void restoreKvSlot(store.baseUrl(), `stoa-${preferred.id}.bin`).catch(() => undefined);
-          });
-        }
-      }
-    })();
-  });
-
-  // Debounced persistence (pauses during active streaming)
-  effect(() => {
-    if (!store.hydrated() || store.isGenerating()) return;
-    const payload = snapshotAppStore(store);
-    const timer = setTimeout(() => {
-      void savePersistedState(payload);
-    }, 350);
-    cleanup(() => clearTimeout(timer));
-  });
-
-  // Animated progress dots while generating
-  effect(() => {
-    if (!store.isGenerating()) {
-      store.progressStep.set(0);
-      return;
-    }
-    const id = setInterval(() => store.progressStep.update((n) => (n + 1) % 3), 360);
-    cleanup(() => clearInterval(id));
-  });
-
-  // Scheduled Tasks ticker (checks every 60s when idle)
-  effect(() => {
-    if (!desktop) return;
-    const id = setInterval(() => {
-      if (store.isGenerating()) return;
-      const now = Date.now();
-      const due = store
-        .scheduledTasks()
-        .find((tk) => tk.enabled && now - (tk.lastRunAt ?? 0) >= tk.intervalMins * 60_000);
-      if (!due) return;
-      store.scheduledTasks.update((list) =>
-        list.map((tk) => (tk.id === due.id ? { ...tk, lastRunAt: now } : tk)),
-      );
-      const s = makeSession(`[Auto] ${due.title}`);
-      store.sessions.set([s, ...store.sessions()]);
-      store.activeSessionId.set(s.id);
-      void sendPrompt(due.prompt);
-    }, 60_000);
-    cleanup(() => clearInterval(id));
-  });
-
-  // Live RSS memory monitor while local engine is running
-  effect(() => {
-    if (!desktop || !store.runningModelId()) {
-      store.engineRssMb.set(null);
-      return;
-    }
-    const poll = () => {
-      void getEngineRssMb().then((mb) => {
-        if (store.runningModelId()) store.engineRssMb.set(mb);
-      });
-    };
-    poll();
-    const id = setInterval(poll, 5000);
-    cleanup(() => clearInterval(id));
-  });
-
-  // Background sleep & Idle Auto-Unload
-  effect(() => {
-    if (!desktop || mainWindowOpen() || !store.backgroundMode()) return;
-    const timer = setTimeout(() => {
-      if (!mainWindowOpen() && store.runningModelId() && !store.isGenerating()) {
-        const unloadedId = store.runningModelId();
-        void saveKvSlot(store.baseUrl(), `stoa-${unloadedId}.bin`)
-          .catch(() => undefined)
-          .finally(() => {
-            idleUnloadedModelId = unloadedId;
-            actions.handleStopEngine();
-          });
-      }
-    }, 120_000);
-    cleanup(() => clearTimeout(timer));
-  });
-
-  effect(() => {
-    const mins = store.idleUnloadMins();
-    if (!desktop || mins <= 0) return;
-    const id = setInterval(() => {
-      if (
-        store.runningModelId() &&
-        !store.isGenerating() &&
-        Date.now() - lastActivityAt >= mins * 60_000
-      ) {
-        void (async () => {
-          const unloadedId = store.runningModelId();
-          await saveKvSlot(store.baseUrl(), `stoa-${unloadedId}.bin`).catch(() => undefined);
-          idleUnloadedModelId = unloadedId;
-          actions.handleStopEngine();
-          showNotice(`Idle ${mins}m: saved KV to SSD & freed RAM (auto-wakes on next prompt)`);
-        })();
-      }
-    }, 30_000);
-    cleanup(() => clearInterval(id));
+  registerAppLifecycle({
+    desktop,
+    store,
+    mainWindowOpen: () => mainWindowOpen(),
+    getLastActivityAt: () => lastActivityAt,
+    setIdleUnloadedModelId: (id) => {
+      idleUnloadedModelId = id;
+    },
+    showNotice,
+    refreshWorkspaceFiles: (dir) => actions.refreshWorkspaceFiles(dir),
+    refreshHealth: () => actions.refreshHealth(),
+    refreshModelsAndGgufs: () => actions.refreshModelsAndGgufs(),
+    loadMcpRegistry: () => actions.handleLoadMcpRegistry(),
+    startModel: (m) => actions.handleStartModel(m),
+    stopEngine: () => actions.handleStopEngine(),
+    sendPrompt: (text) => void sendPrompt(text),
   });
 
   // Native macOS Menu Bar, Tray, and Quit Mode
@@ -1076,6 +979,12 @@ function App() {
           onMcpUrlChange={(v) => store.mcpUrl.set(v)}
           mcpConn={store.mcpConn}
           onConnectMcp={(url, token) => void actions.handleConnectMcp(url, token)}
+          mcpRegistryEntries={store.mcpRegistryEntries}
+          mcpRegistryConns={store.mcpRegistryConns}
+          onAddMcpRegistryEntry={(entry) => void actions.handleAddMcpRegistryEntry(entry)}
+          onToggleMcpRegistryEntry={(id) => void actions.handleToggleMcpRegistryEntry(id)}
+          onRemoveMcpRegistryEntry={(id) => void actions.handleRemoveMcpRegistryEntry(id)}
+          onAddHfModel={(spec) => actions.handleAddHfModel(spec)}
           chromeMcpConn={store.chromeMcpConn}
           onToggleChromeMcp={() => void actions.handleToggleChromeMcp()}
           searchApiProvider={store.searchApiProvider}
@@ -1166,6 +1075,65 @@ function App() {
       <If when={Boolean(store.pendingWebSetup())}>
         <WebSetupModal locale={store.locale} pending={store.pendingWebSetup} />
       </If>
+
+      <CompareModal
+        open={() => store.compareModalPrompt() !== null}
+        locale={store.locale}
+        initialPrompt={() => store.compareModalPrompt() ?? ""}
+        systemPrompt={() => store.customSystemPrompt().trim() || store.systemPrompt()}
+        options={() => {
+          const list: CompareModelOption[] = [
+            {
+              id: "local-active",
+              label: `Local · ${store.currentModelDisplay()}`,
+              route: "local",
+              baseUrl: store.baseUrl(),
+            },
+          ];
+          const keys = store.cloudProviderKeys();
+          const urls = store.cloudProviderUrls();
+          const models = store.cloudProviderModels();
+          for (const prov of CLOUD_PROVIDERS) {
+            const key = (keys[prov.id] ?? "").trim();
+            const url = (urls[prov.id] ?? prov.baseUrl).trim();
+            if (!key && !prov.isCustom) continue;
+            if (!url) continue;
+            const provModels = models[prov.id]?.length ? models[prov.id] : prov.models;
+            for (const m of provModels.slice(0, 2)) {
+              list.push({
+                id: `${prov.id}:${m}`,
+                label: `${prov.label} · ${m}`,
+                route: "cloud",
+                baseUrl: url,
+                apiKey: key || undefined,
+                modelId: m,
+              });
+            }
+          }
+          return list;
+        }}
+        onAdopt={(prompt, content, modelLabel) => {
+          const active = store.activeSession();
+          const userMsg: ChatMessage = { id: nextId("msg"), role: "user", content: prompt };
+          const assistantMsg: ChatMessage = {
+            id: nextId("msg"),
+            role: "assistant",
+            content,
+            modelName: modelLabel,
+          };
+          updateSession(active.id, (s) => ({
+            ...s,
+            updatedAt: Date.now(),
+            messages: [...s.messages, userMsg, assistantMsg],
+          }));
+          showNotice(
+            store.locale() === "zh"
+              ? `已采纳 ${modelLabel} 的对比回复`
+              : `Adopted reply from ${modelLabel}`,
+          );
+        }}
+        onClose={() => store.compareModalPrompt.set(null)}
+      />
     </View>
   );
 }

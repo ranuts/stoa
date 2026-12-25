@@ -50,13 +50,31 @@ export function cancelActiveDownload(): boolean {
 
 /**
  * Queries real resident memory (RSS in MB) of the running llama-server process
- * on macOS/Linux so users can observe actual RAM impact live.
+ * on macOS, Linux, and Windows so users can observe actual RAM impact live.
  */
 export async function getEngineRssMb(): Promise<number | null> {
-  if (!activeChild || !isDesktopPlatform() || detectPlatform() === "windows") return null;
+  if (!activeChild || !isDesktopPlatform()) return null;
   const pid = (activeChild as unknown as { pid?: number }).pid;
   if (!pid) return null;
+  const plat = detectPlatform();
   try {
+    if (plat === "windows") {
+      const out = await new Promise<string>((resolve) => {
+        let buf = "";
+        const ps = spawn(
+          "powershell.exe",
+          ["-NoProfile", "-Command", `(Get-Process -Id ${pid} -ErrorAction SilentlyContinue).WorkingSet64`],
+          { lines: true },
+        );
+        ps.on("stdout", (line) => {
+          buf += line;
+        });
+        ps.on("exit", () => resolve(buf));
+      });
+      const bytes = parseInt(out.trim(), 10);
+      if (!Number.isFinite(bytes) || bytes <= 0) return null;
+      return Math.round(bytes / (1024 * 1024));
+    }
     const out = await new Promise<string>((resolve) => {
       let buf = "";
       const ps = spawn("/bin/ps", ["-o", "rss=", "-p", String(pid)], { lines: true });
