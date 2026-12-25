@@ -2,6 +2,13 @@
 
 This file defines mandatory repository conventions for AI agents and contributors working on `chaxus/stoa`.
 
+## 0. Runtime & Tooling: Bun Only (Do NOT Use Node.js / npm)
+
+- This repository is **100% Bun + TypeScript** (with `nsh` for native app checks/tests/builds). **Do NOT use `node`, `npm`, `npx`, `yarn`, or `pnpm`** for scripts, package installs, verification, or tooling.
+- Always use `bun install`, `bun run ...`, and `bun <script.ts>` (and `bun.lock` as the sole lockfile).
+- Never create `.js`, `.mjs`, or `.cjs` files, and never introduce Node-specific toolchains or `package-lock.json` (`scripts/verify-quality.ts` mechanically rejects stray JS files).
+- For embedded subprocess scripts (e.g. Local Gateway / Neural TTS), always prefer `bun` via `resolveJsRuntimeBinary()` in `src/platform.ts`.
+
 ## 1. Changelog Requirement (Mandatory for `feat` / `fix` / `perf` / `refactor`)
 
 Every feature, optimization, security hardening, or non-trivial bugfix commit **MUST** record what changed in `changelogs/`:

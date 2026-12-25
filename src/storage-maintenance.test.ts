@@ -3,6 +3,7 @@ import { describe, expect, test } from "nsh/test";
 import os from "os";
 import process from "process";
 import {
+  cleanupOrphanAttachments,
   clearPartialDownloads,
   clearRuntimeBinaries,
   clearRuntimeCaches,
@@ -79,13 +80,30 @@ describe("Local storage inspection & cache cleanup", () => {
       expect(partRes.freedBytes).toBe(500);
       expect(await fs.exists(`${dataDir}/models/qwen.gguf`)).toBe(true);
 
-      // Startup maintenance evicts stale KV slots when maxAgeMs is 0
+      // Startup maintenance evicts stale KV slots and orphaned attachments
       await fs.writeFile(`${dataDir}/kv-slots/old.bin`, "old");
+      await fs.mkdir(`${dataDir}/attachments`, { recursive: true });
+      await fs.writeFile(
+        `${dataDir}/threads/t1.jsonl`,
+        '{"id":"1","images":[{"id":"keep1","dataUrl":"attachment://keep1.b64"}]}\n',
+      );
+      await fs.writeFile(`${dataDir}/attachments/keep1.b64`, "k".repeat(120));
+      await fs.writeFile(`${dataDir}/attachments/orphan1.b64`, "o".repeat(180));
+
+      // Within grace period: orphan is preserved
+      const graceSkip = await cleanupOrphanAttachments(dataDir, { graceMs: 60_000 });
+      expect(graceSkip.removedFiles).toBe(0);
+      expect(await fs.exists(`${dataDir}/attachments/orphan1.b64`)).toBe(true);
+
+      // Past grace period via startup maintenance: stale KV + orphan removed, referenced kept
       const maintRes = await runStartupStorageMaintenance(dataDir, tmpDir, {
         kvMaxAgeMs: -1,
         artifactMaxAgeMs: -1,
+        attachmentGraceMs: -1,
       });
-      expect(maintRes.removedFiles).toBe(1);
+      expect(maintRes.removedFiles).toBe(2);
+      expect(await fs.exists(`${dataDir}/attachments/keep1.b64`)).toBe(true);
+      expect(await fs.exists(`${dataDir}/attachments/orphan1.b64`)).toBe(false);
 
       // Runtime binaries & per-model delete (with strict containment)
       await fs.mkdir(`${dataDir}/runtime/bin`, { recursive: true });

@@ -503,14 +503,55 @@ export async function clearAllStoredCredentials(): Promise<number> {
   return existing.length;
 }
 
+const ATTACHMENT_REF_RE = /attachment:\/\/([a-zA-Z0-9_-]+\.b64)/g;
+
 /**
- * Background startup maintenance: evicts stale KV cache snapshots (> 14 days)
- * and leftover temp artifact HTML previews (> 7 days) so disk usage stays bounded.
+ * Garbage-collects orphaned externalized image attachments (`${dataDir}/attachments/*.b64`)
+ * that are no longer referenced by any persisted thread JSONL file and are older than `graceMs`.
+ */
+export async function cleanupOrphanAttachments(
+  customDataDir?: string,
+  opts?: { graceMs?: number; now?: number },
+): Promise<CleanupOutcome> {
+  const dataDir = resolveDataDir(customDataDir);
+  if (!dataDir) return { freedBytes: 0, removedFiles: 0 };
+
+  const attachments = await scanFlatDir(`${dataDir}/attachments`, (name) => name.endsWith(".b64"));
+  if (attachments.files.length === 0) return { freedBytes: 0, removedFiles: 0 };
+
+  const threads = await scanFlatDir(`${dataDir}/threads`, (name) => name.endsWith(".jsonl"));
+  const referenced = new Set<string>();
+  for (const tf of threads.files) {
+    try {
+      const content = await fs.readFile(tf.path, "utf8");
+      if (!content.includes("attachment://")) continue;
+      for (const m of content.matchAll(ATTACHMENT_REF_RE)) {
+        if (m[1]) referenced.add(m[1]);
+      }
+    } catch {
+      // If any thread file cannot be read, bail out safely to avoid deleting live attachments
+      return { freedBytes: 0, removedFiles: 0 };
+    }
+  }
+
+  const now = opts?.now ?? Date.now();
+  const graceMs = opts?.graceMs ?? 24 * 60 * 60_000;
+  const cutoff = now - graceMs;
+  const orphans = attachments.files.filter(
+    (f) => !referenced.has(f.name) && f.mtimeMs < cutoff,
+  );
+  return unlinkScannedFiles(orphans);
+}
+
+/**
+ * Background startup maintenance: evicts stale KV cache snapshots (> 14 days),
+ * leftover temp artifact HTML previews (> 7 days), and orphaned image attachments (> 24h)
+ * so disk usage stays bounded.
  */
 export async function runStartupStorageMaintenance(
   customDataDir?: string,
   customTmpDir?: string,
-  opts?: { kvMaxAgeMs?: number; artifactMaxAgeMs?: number },
+  opts?: { kvMaxAgeMs?: number; artifactMaxAgeMs?: number; attachmentGraceMs?: number },
 ): Promise<CleanupOutcome> {
   const dataDir = resolveDataDir(customDataDir);
   if (!dataDir) return { freedBytes: 0, removedFiles: 0 };
@@ -519,16 +560,21 @@ export async function runStartupStorageMaintenance(
   const kvCutoff = now - (opts?.kvMaxAgeMs ?? 14 * 24 * 60 * 60_000);
   const artifactCutoff = now - (opts?.artifactMaxAgeMs ?? 7 * 24 * 60 * 60_000);
 
-  const [kvSlots, tmpArtifacts] = await Promise.all([
+  const [kvSlots, tmpArtifacts, orphanResult] = await Promise.all([
     scanFlatDir(`${dataDir}/kv-slots`),
     customTmpDir !== undefined || isDesktopPlatform()
       ? scanTempArtifactHtmls(customTmpDir)
       : Promise.resolve({ bytes: 0, count: 0, files: [] }),
+    cleanupOrphanAttachments(dataDir, { graceMs: opts?.attachmentGraceMs, now }),
   ]);
 
   const stale = [
     ...kvSlots.files.filter((f) => f.mtimeMs < kvCutoff),
     ...tmpArtifacts.files.filter((f) => f.mtimeMs < artifactCutoff),
   ];
-  return unlinkScannedFiles(stale);
+  const staleResult = await unlinkScannedFiles(stale);
+  return {
+    freedBytes: staleResult.freedBytes + orphanResult.freedBytes,
+    removedFiles: staleResult.removedFiles + orphanResult.removedFiles,
+  };
 }

@@ -9,55 +9,7 @@
  *  - 200 on `/v1/messages` Anthropic Messages API translation round-trip
  *  - Clean shutdown on stdin EOF (zero orphan processes)
  */
-import { readFileSync } from "fs";
-import { resolve } from "path";
-
-function loadEmbeddedGatewayScript(): string {
-  const src = readFileSync(resolve(import.meta.dir, "../src/gateway.ts"), "utf8");
-  const marker = "export const EMBEDDED_GATEWAY_SCRIPT = String.raw`";
-  const markerAlt = "export const EMBEDDED_GATEWAY_SCRIPT = `";
-  const isRaw = src.includes(marker);
-  const startMarker = isRaw ? marker : markerAlt;
-  const startIdx = src.indexOf(startMarker);
-  if (startIdx < 0) throw new Error("Could not locate EMBEDDED_GATEWAY_SCRIPT in src/gateway.ts");
-  const bodyStart = startIdx + startMarker.length;
-  // Use JS's own template-literal unescaping by evaluating ONLY the string literal in isolation
-  const endIdx = src.indexOf("\n`;", bodyStart);
-  if (endIdx < 0) throw new Error("Could not locate end of EMBEDDED_GATEWAY_SCRIPT");
-  const literal = src.slice(bodyStart, endIdx + 1);
-  if (isRaw) return literal;
-  // Parse the exact JS template literal escapes sequentially so \\n stays \n in regexes/strings
-  let out = "";
-  for (let i = 0; i < literal.length; i++) {
-    if (literal[i] === "\\" && i + 1 < literal.length) {
-      const next = literal[i + 1];
-      if (next === "\\" || next === "`" || next === "$") {
-        out += next;
-        i++;
-        continue;
-      }
-      if (next === "n") {
-        out += "\n";
-        i++;
-        continue;
-      }
-      if (next === "r") {
-        out += "\r";
-        i++;
-        continue;
-      }
-      if (next === "t") {
-        out += "\t";
-        i++;
-        continue;
-      }
-    }
-    out += literal[i];
-  }
-  return out;
-}
-
-const EMBEDDED_GATEWAY_SCRIPT = loadEmbeddedGatewayScript();
+import { EMBEDDED_GATEWAY_SCRIPT } from "../src/gateway-script.ts";
 
 function assert(cond: unknown, msg: string): void {
   if (!cond) {

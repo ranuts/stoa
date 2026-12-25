@@ -223,6 +223,20 @@ if (unkeyedEachHits.length > 0) {
   pass("All <Each> lists declare explicit key props");
 }
 
+// 11. Syntax-validate EMBEDDED_GATEWAY_SCRIPT with Bun.Transpiler
+try {
+  const { EMBEDDED_GATEWAY_SCRIPT } = (await import(
+    path.join(root, "src/gateway-script.ts")
+  )) as { EMBEDDED_GATEWAY_SCRIPT: string };
+  const transpiler = new Bun.Transpiler({ loader: "js" });
+  transpiler.transformSync(EMBEDDED_GATEWAY_SCRIPT);
+  pass(
+    `Embedded gateway script syntax valid (${EMBEDDED_GATEWAY_SCRIPT.split("\n").length} lines)`,
+  );
+} catch (err) {
+  fail(`Embedded gateway script syntax error: ${err instanceof Error ? err.message : String(err)}`);
+}
+
 if (failures > 0) {
   process.exit(1);
 }

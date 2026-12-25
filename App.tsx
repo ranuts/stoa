@@ -175,6 +175,22 @@ function App() {
         }
       } else if (cmd.type === "abort") {
         abortActiveTurn();
+      } else if (cmd.type === "add_memory") {
+        store.memories.update((list) => {
+          if (list.some((m) => m.id === cmd.id || m.content.trim().toLowerCase() === cmd.content.trim().toLowerCase())) {
+            return list;
+          }
+          return [
+            {
+              id: cmd.id,
+              content: cmd.content,
+              enabled: true,
+              createdAt: cmd.createdAt,
+              scope: cmd.scope,
+            },
+            ...list,
+          ].slice(0, 200);
+        });
       }
     },
   });

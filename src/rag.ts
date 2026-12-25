@@ -103,12 +103,19 @@ export function chunkDocument(
   const segments: string[] = [];
   const lines = clean.replaceAll("\r\n", "\n").replaceAll("\r", "\n").split("\n");
   let buf: string[] = [];
+  let bufLen = 0;
   let inFence = false;
+
+  const pushBufLine = (line: string) => {
+    bufLen += (buf.length > 0 ? 1 : 0) + line.length;
+    buf.push(line);
+  };
 
   const flushBuf = () => {
     const joined = buf.join("\n").trim();
     if (joined) segments.push(joined);
     buf = [];
+    bufLen = 0;
   };
 
   for (const line of lines) {
@@ -117,9 +124,9 @@ export function chunkDocument(
       if (!inFence) {
         flushBuf();
         inFence = true;
-        buf.push(line);
+        pushBufLine(line);
       } else {
-        buf.push(line);
+        pushBufLine(line);
         inFence = false;
         flushBuf();
       }
@@ -127,14 +134,14 @@ export function chunkDocument(
     }
     if (!inFence && isMarkdownHeadingLine(trimmed) && buf.length > 0) {
       flushBuf();
-      buf.push(line);
+      pushBufLine(line);
       continue;
     }
-    if (!inFence && trimmed === "" && buf.join("\n").length >= chunkSize * 0.6) {
+    if (!inFence && trimmed === "" && bufLen >= chunkSize * 0.6) {
       flushBuf();
       continue;
     }
-    buf.push(line);
+    pushBufLine(line);
   }
   flushBuf();
 
@@ -187,7 +194,8 @@ export function chunkDocument(
 const docChunkCache = new Map<string, { sig: string; chunks: TextChunk[] }>();
 
 function getCachedDocChunks(doc: AttachedDocument): TextChunk[] {
-  const sig = `${doc.chars}:${doc.text.slice(0, 40)}:${doc.text.slice(-40)}`;
+  const mid = Math.floor(doc.text.length / 2);
+  const sig = `${doc.chars}:${doc.text.slice(0, 40)}:${doc.text.slice(mid, mid + 32)}:${doc.text.slice(-40)}`;
   const hit = docChunkCache.get(doc.id);
   if (hit && hit.sig === sig) return hit.chunks;
   const chunks = chunkDocument(doc.text, 520, 80, doc.name);

@@ -72,6 +72,12 @@ function extractToken(request: Request, url: URL): string {
   return "";
 }
 
+interface DesktopAttachment {
+  lastWasGenerating?: boolean;
+  lastApprovalKey?: string;
+  lastSeenAt?: number;
+}
+
 export class StoaRoom {
   private ctx: DurableObjectState;
   private env: Env;
@@ -80,6 +86,7 @@ export class StoaRoom {
   private lastDesktopSeenAt = 0;
   private lastWasGenerating = false;
   private lastApprovalKey = "";
+  private pushMetaHydrated = false;
   private commands: QueuedCommand[] = [];
 
   constructor(ctx: DurableObjectState, env: Env) {
@@ -89,10 +96,59 @@ export class StoaRoom {
     this.ctx.setWebSocketAutoResponse(new WebSocketRequestResponsePair("ping", "pong"));
   }
 
+  private hydratePushMetaFromSockets(): void {
+    if (this.pushMetaHydrated) return;
+    this.pushMetaHydrated = true;
+    for (const ws of this.ctx.getWebSockets("desktop")) {
+      try {
+        const meta = ws.deserializeAttachment() as DesktopAttachment | null;
+        if (meta && typeof meta === "object") {
+          if (typeof meta.lastWasGenerating === "boolean") {
+            this.lastWasGenerating = meta.lastWasGenerating;
+          }
+          if (typeof meta.lastApprovalKey === "string") {
+            this.lastApprovalKey = meta.lastApprovalKey;
+          }
+          if (typeof meta.lastSeenAt === "number" && meta.lastSeenAt > this.lastDesktopSeenAt) {
+            this.lastDesktopSeenAt = meta.lastSeenAt;
+          }
+          break;
+        }
+      } catch {
+        // ignore sockets without serialized attachment
+      }
+    }
+  }
+
+  private persistPushMetaToDesktopSockets(): void {
+    const meta: DesktopAttachment = {
+      lastWasGenerating: this.lastWasGenerating,
+      lastApprovalKey: this.lastApprovalKey,
+      lastSeenAt: this.lastDesktopSeenAt,
+    };
+    for (const ws of this.ctx.getWebSockets("desktop")) {
+      try {
+        ws.serializeAttachment(meta);
+      } catch {
+        // ignore closed sockets
+      }
+    }
+  }
+
+  private requestDesktopStateSync(): void {
+    const raw = JSON.stringify({ type: "request_state" });
+    for (const ws of this.ctx.getWebSockets("desktop")) {
+      try {
+        ws.send(raw);
+      } catch {
+        // ignore dead socket
+      }
+    }
+  }
+
   private async maybeSendOfflinePush(state: unknown): Promise<void> {
-    const webhookUrl = (this.env.PUSH_WEBHOOK_URL ?? "").trim();
-    if (!webhookUrl) return;
     if (!state || typeof state !== "object") return;
+    this.hydratePushMetaFromSockets();
     const st = state as {
       isGenerating?: boolean;
       pendingApproval?: { toolName?: string; summary?: string } | null;
@@ -105,6 +161,10 @@ export class StoaRoom {
       : "";
     const isNewApproval = Boolean(approvalKey && approvalKey !== this.lastApprovalKey);
     this.lastApprovalKey = approvalKey;
+    this.persistPushMetaToDesktopSockets();
+
+    const webhookUrl = (this.env.PUSH_WEBHOOK_URL ?? "").trim();
+    if (!webhookUrl) return;
 
     // Only dispatch external push when mobile app has no live WebSocket (e.g. killed / locked)
     if (this.ctx.getWebSockets("mobile").length > 0) return;
@@ -126,6 +186,7 @@ export class StoaRoom {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ title, body, source: "stoa-relay", ts: Date.now() }),
+        signal: AbortSignal.timeout(5000),
       });
     } catch {
       // non-fatal push webhook failure
@@ -241,13 +302,17 @@ export class StoaRoom {
           }
         }
       } else {
-        // Send immediate snapshot to newly connected mobile client
+        // Send immediate snapshot to newly connected mobile client; if DO woke from
+        // hibernation with empty RAM state, ask desktop WS to push a fresh snapshot immediately.
         const online = this.isDesktopOnline();
         const state = online ? this.getLatestState() : null;
         try {
           server.send(JSON.stringify({ type: "status", ok: online, state }));
         } catch {
           // ignore
+        }
+        if (online && !state) {
+          this.requestDesktopStateSync();
         }
       }
 
@@ -265,6 +330,7 @@ export class StoaRoom {
       if (body && "state" in body) {
         this.latestState = body.state;
         this.broadcastToMobiles({ type: "status", ok: true, state: body.state });
+        this.ctx.waitUntil(this.maybeSendOfflinePush(body.state));
       }
       this.lastDesktopSeenAt = Date.now();
       const pending = this.commands.splice(0, this.commands.length);
@@ -353,7 +419,7 @@ export class StoaRoom {
       if (parsed.type === "state" && "state" in parsed) {
         this.latestState = parsed.state;
         this.broadcastToMobiles({ type: "status", ok: true, state: parsed.state });
-        void this.maybeSendOfflinePush(parsed.state);
+        this.ctx.waitUntil(this.maybeSendOfflinePush(parsed.state));
       } else if (parsed.type === "screen_frame") {
         // Ephemeral screen frame: zero storage writes, pure real-time passthrough to mobiles
         this.broadcastToMobiles({

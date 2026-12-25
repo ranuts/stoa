@@ -22,6 +22,7 @@ import {
   type DetectedLocalGateway,
 } from "../../provider-pool";
 import { CliBackendsCard } from "./CliBackendsCard";
+import { FailoverChainCard } from "./FailoverChainCard";
 import { HfHubSearchCard } from "./HfHubSearchCard";
 import { FormRow, SettingsPageHeader, SwitchRow, type SettingsModalProps } from "./shared";
 
@@ -438,65 +439,14 @@ export function ModelsTab(props: SettingsModalProps) {
           </If>
 
           {/* Visual Failover Chain Card (shows exact Primary -> Backup 1 -> Backup 2 order) */}
-          <If when={configuredProviderCount() >= 1}>
-            <View class="rounded-xl bg-card border border-border/80 p-3.5 flex-col gap-2.5">
-              <View class="flex-row items-center justify-between gap-2">
-                <Text class="text-xs font-medium text-foreground">
-                  {configuredProviderCount() >= 2
-                    ? L("models.failoverPoolActive", { count: configuredProviderCount() })
-                    : L("models.failoverSingleHint")}
-                </Text>
-                <Text class="text-xs text-muted-foreground">429 / 5xx Auto-Failover</Text>
-              </View>
-              <View class="flex-col gap-1.5">
-                <View class="px-2.5 py-1.5 rounded-lg bg-accent/10 border border-accent/25 flex-row items-center justify-between gap-2">
-                  <View class="flex-row items-center gap-2 flex-1 min-w-0">
-                    <Text class="text-xs font-semibold text-accent">{L("models.primaryBadge")}</Text>
-                    <Text class="text-xs font-medium text-foreground" style={{ numberOfLines: 1 }}>
-                      {detectCloudProvider(props.cloudConfig().baseUrl, props.cloudProviderUrls())?.label ?? "Cloud"}
-                      {props.cloudConfig().model ? ` · ${props.cloudConfig().model}` : ""}
-                    </Text>
-                  </View>
-                </View>
-                <Each of={failoverChain()} key={(c) => c.providerId}>
-                  {(cand, cIdx) => (
-                    <View class="px-2.5 py-1.5 rounded-lg bg-secondary/70 border border-border/60 flex-row items-center justify-between gap-2">
-                      <View class="flex-row items-center gap-2 flex-1 min-w-0">
-                        <Text class="text-xs font-medium text-muted-foreground">
-                          #{cIdx() + 1}
-                        </Text>
-                        <Text class="text-xs text-foreground" style={{ numberOfLines: 1 }}>
-                          {cand().label} · {cand().model}
-                        </Text>
-                      </View>
-                      <View class="flex-row items-center gap-1">
-                        <If when={cIdx() > 0}>
-                          <View
-                            role="button"
-                            accessibilityLabel="Move failover up"
-                            class="px-1.5 py-0.5 rounded bg-card border border-border hover:bg-muted/80"
-                            onPress={() => moveFailoverProvider(cand().providerId, -1)}
-                          >
-                            <Text class="text-xs text-muted-foreground">↑</Text>
-                          </View>
-                        </If>
-                        <If when={cIdx() < failoverChain().length - 1}>
-                          <View
-                            role="button"
-                            accessibilityLabel="Move failover down"
-                            class="px-1.5 py-0.5 rounded bg-card border border-border hover:bg-muted/80"
-                            onPress={() => moveFailoverProvider(cand().providerId, 1)}
-                          >
-                            <Text class="text-xs text-muted-foreground">↓</Text>
-                          </View>
-                        </If>
-                      </View>
-                    </View>
-                  )}
-                </Each>
-              </View>
-            </View>
-          </If>
+          <FailoverChainCard
+            locale={props.locale}
+            configuredProviderCount={configuredProviderCount}
+            cloudConfig={props.cloudConfig}
+            cloudProviderUrls={props.cloudProviderUrls}
+            failoverChain={failoverChain}
+            onMoveFailoverProvider={moveFailoverProvider}
+          />
 
           <View class="rounded-xl bg-card border border-border overflow-hidden">
             <Each of={CLOUD_PROVIDERS} key={(p) => p.id}>

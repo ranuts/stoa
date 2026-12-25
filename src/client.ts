@@ -121,7 +121,61 @@ export interface StreamChatParams {
   maxTokens: number;
   temperature: number;
   signal: AbortSignal;
+  /** Optional per-chunk idle timeout in ms (defaults to 90_000) to abort stalled SSE streams. */
+  streamIdleTimeoutMs?: number;
   onDelta: (patch: { content?: string; reasoning?: string }) => void;
+}
+
+export const DEFAULT_STREAM_IDLE_TIMEOUT_MS = 90_000;
+
+async function readChunkWithIdleTimeout(
+  reader: ReadableStreamDefaultReader<Uint8Array>,
+  idleTimeoutMs: number,
+  signal: AbortSignal,
+): Promise<ReadableStreamReadResult<Uint8Array>> {
+  if (!Number.isFinite(idleTimeoutMs) || idleTimeoutMs <= 0) {
+    return reader.read();
+  }
+  return new Promise<ReadableStreamReadResult<Uint8Array>>((resolve, reject) => {
+    let settled = false;
+    const onAbort = () => {
+      if (settled) return;
+      settled = true;
+      clearTimeout(timer);
+      void reader.cancel().catch(() => {});
+      reject(signal.reason ?? new Error("Aborted"));
+    };
+    const timer = setTimeout(() => {
+      if (settled) return;
+      settled = true;
+      signal.removeEventListener("abort", onAbort);
+      void reader.cancel().catch(() => {});
+      reject(new Error(`Stream stalled: no data received for ${Math.round(idleTimeoutMs / 1000)}s`));
+    }, idleTimeoutMs);
+
+    if (signal.aborted) {
+      onAbort();
+      return;
+    }
+    signal.addEventListener("abort", onAbort, { once: true });
+
+    reader.read().then(
+      (res) => {
+        if (settled) return;
+        settled = true;
+        clearTimeout(timer);
+        signal.removeEventListener("abort", onAbort);
+        resolve(res);
+      },
+      (err) => {
+        if (settled) return;
+        settled = true;
+        clearTimeout(timer);
+        signal.removeEventListener("abort", onAbort);
+        reject(err);
+      },
+    );
+  });
 }
 
 export interface StreamChatResult {
@@ -443,10 +497,11 @@ async function streamAnthropicChat(params: StreamChatParams): Promise<StreamChat
   if (response.body) {
     const reader = response.body.getReader();
     const decoder = new TextDecoder();
+    const idleMs = params.streamIdleTimeoutMs ?? DEFAULT_STREAM_IDLE_TIMEOUT_MS;
     let buffer = "";
     try {
       while (true) {
-        const { value, done } = await reader.read();
+        const { value, done } = await readChunkWithIdleTimeout(reader, idleMs, params.signal);
         if (done) break;
         buffer += decoder.decode(value, { stream: true });
         const lines = buffer.split("\n");
@@ -620,10 +675,11 @@ export async function streamChat(params: StreamChatParams): Promise<StreamChatRe
   if (response.body) {
     const reader = response.body.getReader();
     const decoder = new TextDecoder();
+    const idleMs = params.streamIdleTimeoutMs ?? DEFAULT_STREAM_IDLE_TIMEOUT_MS;
     let buffer = "";
     try {
       while (true) {
-        const { value, done } = await reader.read();
+        const { value, done } = await readChunkWithIdleTimeout(reader, idleMs, params.signal);
         if (done) break;
         buffer += decoder.decode(value, { stream: true });
 
