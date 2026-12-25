@@ -67,8 +67,14 @@ import { syncSystemBars } from "./src/system-bar";
 import { applyThemePreference } from "./src/theme";
 import type { ChatMessage, ImageAttachment, MessageVersion, Session } from "./src/types";
 import {
+  resolveBestSttBackend,
+  speakText,
   startVoiceRecording,
+  stopSpeaking,
   transcribeAudioFile,
+  triggerMacOsNativeDictation,
+  type SpeechLang,
+  type SttBackendResolution,
   type VoiceRecordingHandle,
 } from "./src/voice";
 
@@ -86,59 +92,143 @@ function App() {
   let lastActivityAt = Date.now();
   let idleUnloadedModelId: string | null = null;
   let voiceHandle: VoiceRecordingHandle | null = null;
+  let activeSttBackend: SttBackendResolution | null = null;
   const voiceRecording = signal<boolean>(false);
+  const voiceTranscribing = signal<boolean>(false);
+  const voiceElapsedSec = signal<number>(0);
+  const voiceLang = signal<SpeechLang>("auto");
+  const speakingMsgId = signal<string | null>(null);
   const sessionApprovedTools = new Set<string>();
 
-  async function handleToggleVoiceDictation() {
-    if (!desktop) {
-      showNotice("Voice dictation is available on desktop");
+  effect(() => {
+    if (!voiceRecording()) {
+      voiceElapsedSec.set(0);
       return;
     }
-    if (voiceHandle) {
-      const h = voiceHandle;
-      voiceHandle = null;
-      voiceRecording.set(false);
-      showNotice(tr(store.locale(), "voice.stopping"));
-      try {
-        const wav = await h.stop();
-        if (!wav) {
-          showNotice(tr(store.locale(), "voice.noAudio"));
-          return;
-        }
-        const text = await transcribeAudioFile(wav, {
-          language: store.locale() === "zh" ? "zh" : "auto",
-        });
-        if (text) {
-          store.draft.update((d) => (d.trim() ? `${d.trim()} ${text}` : text));
-          showNotice(tr(store.locale(), "voice.added"));
-        }
-      } catch (err) {
-        const msg = err instanceof Error ? err.message : String(err);
-        showNotice(
-          msg.includes("sox")
-            ? tr(store.locale(), "voice.needRecorder")
-            : msg.includes("whisper-cpp")
-              ? tr(store.locale(), "voice.needWhisper")
-              : msg.includes("ggml-")
-                ? tr(store.locale(), "voice.needModel")
-                : tr(store.locale(), "voice.failed", { error: msg }),
-        );
-      }
-      return;
+    const timer = setInterval(() => {
+      voiceElapsedSec.update((s) => s + 1);
+    }, 1000);
+    cleanup(() => clearInterval(timer));
+  });
+
+  function cycleVoiceLang() {
+    const order: SpeechLang[] = ["auto", "zh", "en", "ja", "ko"];
+    const next = order[(order.indexOf(voiceLang()) + 1) % order.length];
+    voiceLang.set(next);
+  }
+
+  async function handleCancelVoice() {
+    const h = voiceHandle;
+    voiceHandle = null;
+    activeSttBackend = null;
+    voiceRecording.set(false);
+    voiceElapsedSec.set(0);
+    if (h) {
+      await h.cancel().catch(() => undefined);
     }
+  }
+
+  async function handleFinishVoice() {
+    const h = voiceHandle;
+    const backend = activeSttBackend;
+    voiceHandle = null;
+    activeSttBackend = null;
+    voiceRecording.set(false);
+    voiceElapsedSec.set(0);
+    if (!h) return;
+
+    voiceTranscribing.set(true);
     try {
-      voiceHandle = await startVoiceRecording();
-      voiceRecording.set(true);
-      showNotice(tr(store.locale(), "voice.recording"));
+      const wav = await h.stop();
+      if (!wav) {
+        showNotice(tr(store.locale(), "voice.noAudio"));
+        return;
+      }
+      const text = await transcribeAudioFile(wav, {
+        language: voiceLang(),
+        backend: backend ?? undefined,
+      });
+      if (text) {
+        store.draft.update((d) => (d.trim() ? `${d.trim()} ${text}` : text));
+        focusComposer();
+        showNotice(tr(store.locale(), "voice.added"));
+      }
     } catch (err) {
-      voiceRecording.set(false);
       const msg = err instanceof Error ? err.message : String(err);
       showNotice(
         msg.includes("sox")
           ? tr(store.locale(), "voice.needRecorder")
-          : tr(store.locale(), "voice.unavailable", { error: msg }),
+          : msg.includes("whisper-cpp")
+            ? tr(store.locale(), "voice.needWhisper")
+            : msg.includes("ggml-")
+              ? tr(store.locale(), "voice.needModel")
+              : tr(store.locale(), "voice.failed", { error: msg }),
       );
+    } finally {
+      voiceTranscribing.set(false);
     }
+  }
+
+  async function handleToggleVoiceDictation() {
+    if (!desktop) {
+      showNotice(tr(store.locale(), "voice.desktopOnly"));
+      return;
+    }
+    if (voiceHandle) {
+      await handleFinishVoice();
+      return;
+    }
+    // Pre-flight STT resolution BEFORE recording so the user never speaks into a dead end
+    const backend = await resolveBestSttBackend({
+      baseUrl: store.cloudConfig().baseUrl,
+      apiKey: store.cloudConfig().apiKey,
+    });
+
+    if (backend.kind === "whisper-local" || backend.kind === "cloud-whisper") {
+      try {
+        activeSttBackend = backend;
+        voiceHandle = await startVoiceRecording(backend.recorder);
+        voiceRecording.set(true);
+        showNotice(tr(store.locale(), "voice.recording"));
+      } catch (err) {
+        activeSttBackend = null;
+        voiceRecording.set(false);
+        const msg = err instanceof Error ? err.message : String(err);
+        showNotice(tr(store.locale(), "voice.unavailable", { error: msg }));
+      }
+      return;
+    }
+
+    if (backend.kind === "macos-dictation") {
+      focusComposer();
+      const started = await triggerMacOsNativeDictation();
+      showNotice(
+        tr(
+          store.locale(),
+          started ? "voice.dictationStarted" : "voice.dictationUnavailable",
+        ),
+      );
+      return;
+    }
+
+    showNotice(tr(store.locale(), "voice.needRecorder"));
+  }
+
+  function handleToggleSpeak(msgId: string, text: string) {
+    if (!desktop) return;
+    if (speakingMsgId() === msgId) {
+      stopSpeaking();
+      speakingMsgId.set(null);
+      return;
+    }
+    speakingMsgId.set(msgId);
+    const ok = speakText(text, {
+      lang: voiceLang(),
+      onEnd: () => {
+        if (speakingMsgId() === msgId) speakingMsgId.set(null);
+      },
+    });
+    if (!ok) speakingMsgId.set(null);
   }
 
   function showNotice(msg: string) {
@@ -592,6 +682,12 @@ function App() {
           .reverse()
       }
       isVoiceRecording={voiceRecording}
+      isVoiceTranscribing={voiceTranscribing}
+      voiceElapsedSec={voiceElapsedSec}
+      voiceLang={voiceLang}
+      onCycleVoiceLang={cycleVoiceLang}
+      onCancelVoice={() => void handleCancelVoice()}
+      onFinishVoice={() => void handleFinishVoice()}
       onToggleVoice={() => void handleToggleVoiceDictation()}
       onOpenWorkspacePanel={() => {
         store.rightDockTab.set("files");
@@ -736,6 +832,8 @@ function App() {
                       store.workspacePanelOpen.set(true);
                     }}
                     forkOriginCount={() => store.activeSession().forkOriginCount}
+                    speakingMsgId={speakingMsgId}
+                    onToggleSpeak={desktop ? handleToggleSpeak : undefined}
                     onCopied={showNotice}
                   />
                   <View class="px-6 pb-5 pt-2">{renderComposer("up")}</View>

@@ -514,7 +514,16 @@
     "needWhisper": "离线转写需要安装 whisper-cpp（终端执行 brew install whisper-cpp）",
     "needModel": "未找到 Whisper 模型文件（请放入 ~/.cache/whisper/ggml-*.bin）",
     "failed": "语音输入失败：{{error}}",
-    "recording": "正在录音，再次点击语音按钮停止并转写",
-    "unavailable": "语音输入不可用：{{error}}"
+    "recording": "正在录音，按 Enter 完成或 Esc 取消",
+    "unavailable": "语音输入不可用：{{error}}",
+    "desktopOnly": "语音输入仅在桌面端可用",
+    "cancel": "取消",
+    "done": "完成",
+    "transcribing": "转写中…",
+    "dictationStarted": "已唤起 macOS 系统听写，请直接对着输入框说话",
+    "dictationUnavailable": "请连按两次 Fn 启用 macOS 系统听写，或安装 whisper-cpp 开启离线转写",
+    "langAuto": "自动",
+    "speak": "朗读",
+    "stopSpeaking": "停止"
   }
 }

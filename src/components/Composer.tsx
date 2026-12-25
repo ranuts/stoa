@@ -7,6 +7,7 @@ import { tr, type I18nKey, type Locale, type UiStrings } from "../i18n";
 import type { ModelSpec } from "../models";
 import type { AttachedDocument } from "../rag";
 import type { CloudConfig, ImageAttachment, RouteTarget, ServerStatus } from "../types";
+import type { SpeechLang } from "../voice";
 import { ComposerPopovers } from "./ComposerPopovers";
 import { Icon } from "./Icon";
 
@@ -85,6 +86,12 @@ export interface ComposerProps {
   mentionSelectedIdx?: () => number;
   promptHistory?: () => string[];
   isVoiceRecording?: () => boolean;
+  isVoiceTranscribing?: () => boolean;
+  voiceElapsedSec?: () => number;
+  voiceLang?: () => SpeechLang;
+  onCycleVoiceLang?: () => void;
+  onCancelVoice?: () => void;
+  onFinishVoice?: () => void;
   onToggleVoice?: () => void;
   onOpenWorkspacePanel?: () => void;
   onSend: () => void;
@@ -163,6 +170,44 @@ export function Composer(props: ComposerProps) {
       }, 30);
     }
   });
+
+  // Esc cancels and Enter finishes while immersive Recording Bar is active
+  effect(() => {
+    if (!props.isVoiceRecording?.()) return;
+    const offEsc = keymap.bind(
+      "escape",
+      () => {
+        props.onCancelVoice?.();
+      },
+      { when: "always", overFocused: true },
+    );
+    const offEnter = keymap.bind(
+      "return",
+      () => {
+        props.onFinishVoice?.();
+      },
+      { when: "always", overFocused: true },
+    );
+    cleanup(() => {
+      offEsc();
+      offEnter();
+    });
+  });
+
+  const formatRecTimer = (sec: number): string => {
+    const m = Math.floor(sec / 60);
+    const s = sec % 60;
+    return `${String(m).padStart(2, "0")}:${String(s).padStart(2, "0")}`;
+  };
+
+  const voiceLangLabel = (): string => {
+    const lang = props.voiceLang?.() ?? "auto";
+    if (lang === "zh") return "中文";
+    if (lang === "en") return "EN";
+    if (lang === "ja") return "日本語";
+    if (lang === "ko") return "한국어";
+    return L("voice.langAuto");
+  };
 
   // Keyboard ↑/↓/Tab navigation for inline `/` slash commands & `@` file mentions
   effect(() => {
@@ -370,229 +415,290 @@ export function Composer(props: ComposerProps) {
           </View>
         </If>
 
-        <Input
-          ref={(el: InputRef) => {
-            inputRef = el;
-          }}
-          autoFocus
-          multiline
-          submitBehavior="submit"
-          class="w-full min-h-9 max-h-36 py-1 bg-transparent text-sm text-foreground"
-          placeholder={
-            props.routeTarget() === "cloud"
-              ? L("composer.placeholderCloud", { model: props.currentModelDisplay() })
-              : L("composer.placeholderLocal")
-          }
-          value={props.draft()}
-          onChange={(e) => {
-            if (historyCursor() >= 0 && e.value !== historyRecallText()) {
-              historyCursor.set(-1);
-              historyRecallText.set("");
-            }
-            props.onDraftChange(e.value);
-          }}
-          onSubmit={() => {
-            historyCursor.set(-1);
-            historyRecallText.set("");
-            handleInputSubmit();
-          }}
-        />
-
-        {/* Refined Action Bar: [+] [Model ▾] [Perm ▾] [Think] [Web] —— [Ctx%] [Voice] [Send] */}
-        <View class="flex-row items-center justify-between pt-2.5 gap-2">
-          <View class="flex-row items-center gap-1 flex-wrap">
-            <View
-              role="button"
-              accessibilityLabel={L("composer.attachOptions")}
-              class={`w-8 h-8 rounded-full items-center justify-center transition-all duration-150 active:scale-[0.92] focus-visible:ring-2 focus-visible:ring-ring ${
-                props.plusMenuOpen() ? "bg-muted" : "hover:bg-muted/70"
-              }`}
-              onPress={() => {
-                props.onCloseModelMenu();
-                props.onClosePermMenu();
-                props.onTogglePlusMenu();
-              }}
-            >
-              <Icon name="plus" size={16} tone="foreground" />
-            </View>
-
-            <View
-              role="button"
-              accessibilityLabel={L("composer.switchModel")}
-              class={`h-8 px-2.5 rounded-full active:scale-[0.97] flex-row items-center gap-1.5 transition-all duration-150 focus-visible:ring-2 focus-visible:ring-ring ${
-                props.modelMenuOpen() ? "bg-muted" : "hover:bg-muted/70"
-              }`}
-              onPress={() => {
-                props.onClosePlusMenu();
-                props.onClosePermMenu();
-                props.onToggleModelMenu();
-              }}
-            >
-              <View
-                class="w-1.5 h-1.5 rounded-full"
-                style={{
-                  backgroundColor: props.startingModelId?.()
-                    ? "#d97706"
-                    : (props.routeTarget() === "local" && props.status().state === "online") ||
-                        (props.routeTarget() === "cloud" &&
-                          Boolean(props.cloudConfig().apiKey.trim()))
-                      ? "#28a948"
-                      : "#8a8a94",
+        <If
+          when={Boolean(props.isVoiceRecording?.())}
+          else={
+            <View class="flex-col">
+              <Input
+                ref={(el: InputRef) => {
+                  inputRef = el;
+                }}
+                autoFocus
+                multiline
+                submitBehavior="submit"
+                class="w-full min-h-9 max-h-36 py-1 bg-transparent text-sm text-foreground"
+                placeholder={
+                  props.routeTarget() === "cloud"
+                    ? L("composer.placeholderCloud", { model: props.currentModelDisplay() })
+                    : L("composer.placeholderLocal")
+                }
+                value={props.draft()}
+                onChange={(e) => {
+                  if (historyCursor() >= 0 && e.value !== historyRecallText()) {
+                    historyCursor.set(-1);
+                    historyRecallText.set("");
+                  }
+                  props.onDraftChange(e.value);
+                }}
+                onSubmit={() => {
+                  historyCursor.set(-1);
+                  historyRecallText.set("");
+                  handleInputSubmit();
                 }}
               />
-              <Text class="text-[12.5px] font-medium text-foreground">
-                {props.currentModelDisplay()}
-              </Text>
-              <If when={Boolean(props.startingModelId?.())}>
-                <Text class="text-[11px] text-muted-foreground">· {L("tools.loadingModel")}</Text>
-              </If>
-              <Icon name="chevron-down" size={13} tone="muted" />
-            </View>
 
-            <View
-              role="button"
-              accessibilityLabel={L("composer.choosePermission")}
-              class={`h-8 px-2.5 rounded-full active:scale-[0.97] flex-row items-center gap-1 transition-all duration-150 focus-visible:ring-2 focus-visible:ring-ring ${
-                props.permMenuOpen() ? "bg-muted" : "hover:bg-muted/70"
-              }`}
-              onPress={() => {
-                props.onClosePlusMenu();
-                props.onCloseModelMenu();
-                props.onTogglePermMenu();
-              }}
-            >
-              <Text class="text-[12px] text-muted-foreground">{permissionLabel()}</Text>
-              <Icon name="chevron-down" size={13} tone="muted" />
-            </View>
-
-            {/* Direct 1-click Thinking toggle */}
-            <View
-              role="button"
-              accessibilityLabel={props.t().thinkingOn}
-              class={`h-7 px-2 rounded-lg flex-row items-center gap-1 transition-all duration-150 active:scale-95 ${
-                props.enableThinking()
-                  ? "bg-accent/10 border border-accent/25"
-                  : "hover:bg-muted/70"
-              }`}
-              onPress={props.onToggleThinking}
-            >
-              <Icon
-                name="sparkles"
-                size={12}
-                tone={props.enableThinking() ? "accent" : "muted"}
-              />
-              <Text
-                class={`text-xs font-medium ${
-                  props.enableThinking() ? "text-accent" : "text-muted-foreground"
-                }`}
-              >
-                {L("composerBar.think")}
-              </Text>
-            </View>
-
-            {/* Direct 1-click Web Search toggle */}
-            <View
-              role="button"
-              accessibilityLabel="Toggle web search"
-              class={`h-7 px-2 rounded-lg flex-row items-center gap-1 transition-all duration-150 active:scale-95 ${
-                props.webSearchEnabled()
-                  ? "bg-accent/10 border border-accent/25"
-                  : "hover:bg-muted/70"
-              }`}
-              onPress={props.onToggleWebSearch}
-            >
-              <Icon
-                name="search"
-                size={12}
-                tone={props.webSearchEnabled() ? "accent" : "muted"}
-              />
-              <Text
-                class={`text-xs font-medium ${
-                  props.webSearchEnabled() ? "text-accent" : "text-muted-foreground"
-                }`}
-              >
-                {L("composerBar.web")}
-              </Text>
-            </View>
-          </View>
-
-          <View class="flex-row items-center gap-1.5">
-            {/* Compact Context Occupancy pill */}
-            <If when={(props.contextPercent?.() ?? 0) >= 10 && Boolean(props.onCompactContext)}>
-              <View
-                role="button"
-                accessibilityLabel="Compact context"
-                class="h-7 px-2 rounded-lg hover:bg-muted/70 flex-row items-center gap-1"
-                onPress={props.onCompactContext}
-              >
-                <View
-                  class="w-1.5 h-1.5 rounded-full"
-                  style={{
-                    backgroundColor:
-                      (props.contextPercent?.() ?? 0) >= 75 ? "#d97706" : "#8a8a94",
-                  }}
-                />
-                <Text class="text-xs text-muted-foreground">
-                  {props.contextPercent?.() ?? 0}%
-                </Text>
-              </View>
-            </If>
-
-            {/* Desktop Offline Voice Dictation button (ghost-first, pulsing red when recording) */}
-            <If when={props.desktop && Boolean(props.onToggleVoice)}>
-              <View
-                role="button"
-                accessibilityLabel="Voice dictation"
-                class={`h-7 px-2 rounded-lg items-center justify-center flex-row gap-1 transition-all duration-150 active:scale-95 ${
-                  props.isVoiceRecording?.()
-                    ? "bg-destructive/10 border border-destructive/30"
-                    : "hover:bg-muted/70"
-                }`}
-                onPress={() => props.onToggleVoice?.()}
-              >
-                <If when={Boolean(props.isVoiceRecording?.())}>
+              {/* Refined Action Bar: [+] [Model ▾] [Perm ▾] [Think] [Web] —— [Ctx%] [Voice] [Send] */}
+              <View class="flex-row items-center justify-between pt-2.5 gap-2">
+                <View class="flex-row items-center gap-1 flex-wrap">
                   <View
-                    class="w-1.5 h-1.5 rounded-full"
-                    style={{ backgroundColor: "#d70f2f" }}
-                  />
-                </If>
-                <Text
-                  class={`text-xs font-medium ${
-                    props.isVoiceRecording?.() ? "text-destructive" : "text-muted-foreground"
-                  }`}
-                >
-                  {props.isVoiceRecording?.()
-                    ? L("composerBar.recording")
-                    : L("composerBar.mic")}
+                    role="button"
+                    accessibilityLabel={L("composer.attachOptions")}
+                    class={`w-8 h-8 rounded-full items-center justify-center transition-all duration-150 active:scale-95 focus-visible:ring-2 focus-visible:ring-ring ${
+                      props.plusMenuOpen() ? "bg-muted" : "hover:bg-muted/70"
+                    }`}
+                    onPress={() => {
+                      props.onCloseModelMenu();
+                      props.onClosePermMenu();
+                      props.onTogglePlusMenu();
+                    }}
+                  >
+                    <Icon name="plus" size={16} tone="foreground" />
+                  </View>
+
+                  <View
+                    role="button"
+                    accessibilityLabel={L("composer.switchModel")}
+                    class={`h-8 px-2.5 rounded-full active:scale-95 flex-row items-center gap-1.5 transition-all duration-150 focus-visible:ring-2 focus-visible:ring-ring ${
+                      props.modelMenuOpen() ? "bg-muted" : "hover:bg-muted/70"
+                    }`}
+                    onPress={() => {
+                      props.onClosePlusMenu();
+                      props.onClosePermMenu();
+                      props.onToggleModelMenu();
+                    }}
+                  >
+                    <View
+                      class="w-1.5 h-1.5 rounded-full"
+                      style={{
+                        backgroundColor: props.startingModelId?.()
+                          ? "#d97706"
+                          : (props.routeTarget() === "local" && props.status().state === "online") ||
+                              (props.routeTarget() === "cloud" &&
+                                Boolean(props.cloudConfig().apiKey.trim()))
+                            ? "#28a948"
+                            : "#8a8a94",
+                      }}
+                    />
+                    <Text class="text-xs font-medium text-foreground">
+                      {props.currentModelDisplay()}
+                    </Text>
+                    <If when={Boolean(props.startingModelId?.())}>
+                      <Text class="text-xs text-muted-foreground">· {L("tools.loadingModel")}</Text>
+                    </If>
+                    <Icon name="chevron-down" size={13} tone="muted" />
+                  </View>
+
+                  <View
+                    role="button"
+                    accessibilityLabel={L("composer.choosePermission")}
+                    class={`h-8 px-2.5 rounded-full active:scale-95 flex-row items-center gap-1 transition-all duration-150 focus-visible:ring-2 focus-visible:ring-ring ${
+                      props.permMenuOpen() ? "bg-muted" : "hover:bg-muted/70"
+                    }`}
+                    onPress={() => {
+                      props.onClosePlusMenu();
+                      props.onCloseModelMenu();
+                      props.onTogglePermMenu();
+                    }}
+                  >
+                    <Text class="text-xs text-muted-foreground">{permissionLabel()}</Text>
+                    <Icon name="chevron-down" size={13} tone="muted" />
+                  </View>
+
+                  {/* Direct 1-click Thinking toggle */}
+                  <View
+                    role="button"
+                    accessibilityLabel={props.t().thinkingOn}
+                    class={`h-7 px-2 rounded-lg flex-row items-center gap-1 transition-all duration-150 active:scale-95 ${
+                      props.enableThinking()
+                        ? "bg-accent/10 border border-accent/25"
+                        : "hover:bg-muted/70"
+                    }`}
+                    onPress={props.onToggleThinking}
+                  >
+                    <Icon
+                      name="sparkles"
+                      size={12}
+                      tone={props.enableThinking() ? "accent" : "muted"}
+                    />
+                    <Text
+                      class={`text-xs font-medium ${
+                        props.enableThinking() ? "text-accent" : "text-muted-foreground"
+                      }`}
+                    >
+                      {L("composerBar.think")}
+                    </Text>
+                  </View>
+
+                  {/* Direct 1-click Web Search toggle */}
+                  <View
+                    role="button"
+                    accessibilityLabel="Toggle web search"
+                    class={`h-7 px-2 rounded-lg flex-row items-center gap-1 transition-all duration-150 active:scale-95 ${
+                      props.webSearchEnabled()
+                        ? "bg-accent/10 border border-accent/25"
+                        : "hover:bg-muted/70"
+                    }`}
+                    onPress={props.onToggleWebSearch}
+                  >
+                    <Icon
+                      name="search"
+                      size={12}
+                      tone={props.webSearchEnabled() ? "accent" : "muted"}
+                    />
+                    <Text
+                      class={`text-xs font-medium ${
+                        props.webSearchEnabled() ? "text-accent" : "text-muted-foreground"
+                      }`}
+                    >
+                      {L("composerBar.web")}
+                    </Text>
+                  </View>
+                </View>
+
+                <View class="flex-row items-center gap-1.5">
+                  {/* Compact Context Occupancy pill */}
+                  <If when={(props.contextPercent?.() ?? 0) >= 10 && Boolean(props.onCompactContext)}>
+                    <View
+                      role="button"
+                      accessibilityLabel="Compact context"
+                      class="h-7 px-2 rounded-lg hover:bg-muted/70 flex-row items-center gap-1"
+                      onPress={props.onCompactContext}
+                    >
+                      <View
+                        class="w-1.5 h-1.5 rounded-full"
+                        style={{
+                          backgroundColor:
+                            (props.contextPercent?.() ?? 0) >= 75 ? "#d97706" : "#8a8a94",
+                        }}
+                      />
+                      <Text class="text-xs text-muted-foreground">
+                        {props.contextPercent?.() ?? 0}%
+                      </Text>
+                    </View>
+                  </If>
+
+                  {/* Desktop Voice Dictation button or Transcribing status */}
+                  <If when={props.desktop && Boolean(props.onToggleVoice)}>
+                    <If
+                      when={Boolean(props.isVoiceTranscribing?.())}
+                      else={
+                        <View
+                          role="button"
+                          accessibilityLabel="Voice dictation"
+                          class="h-7 px-2 rounded-lg items-center justify-center flex-row gap-1 transition-all duration-150 active:scale-95 hover:bg-muted/70"
+                          onPress={() => props.onToggleVoice?.()}
+                        >
+                          <Text class="text-xs font-medium text-muted-foreground">
+                            {L("composerBar.mic")}
+                          </Text>
+                        </View>
+                      }
+                    >
+                      <View class="h-7 px-2.5 rounded-lg bg-accent/10 border border-accent/25 flex-row items-center gap-1.5">
+                        <View class="w-1.5 h-1.5 rounded-full bg-accent" />
+                        <Text class="text-xs font-medium text-accent">
+                          {L("voice.transcribing")}
+                        </Text>
+                      </View>
+                    </If>
+                  </If>
+
+                  <View
+                    role="button"
+                    accessibilityLabel={
+                      props.isGenerating() ? L("composer.stopGeneration") : L("composer.sendMessage")
+                    }
+                    class={`w-8 h-8 rounded-full items-center justify-center transition-all duration-150 active:scale-90 focus-visible:ring-2 focus-visible:ring-ring ${
+                      props.isGenerating()
+                        ? "bg-destructive shadow-xs hover:opacity-90"
+                        : props.canSend()
+                          ? "bg-primary shadow-xs hover:opacity-90"
+                          : "bg-muted/70"
+                    }`}
+                    onPress={() => {
+                      if (props.isGenerating()) props.onStop();
+                      else if (props.canSend()) props.onSend();
+                    }}
+                  >
+                    <Icon
+                      name={props.isGenerating() ? "square" : "arrow-up"}
+                      size={14}
+                      tone={props.isGenerating() || props.canSend() ? "primary-foreground" : "muted"}
+                    />
+                  </View>
+                </View>
+              </View>
+            </View>
+          }
+        >
+          {/* Immersive Voice Recording Bar: [× Cancel] ● 00:04 ▁▃▅▇▅▃ [Auto] [✓ Done] */}
+          <View class="flex-row items-center justify-between py-2 gap-3">
+            <View
+              role="button"
+              accessibilityLabel={L("voice.cancel")}
+              class="h-8 px-3 rounded-full bg-secondary border border-border/80 flex-row items-center gap-1.5 hover:bg-muted active:scale-95 transition-all"
+              onPress={() => props.onCancelVoice?.()}
+            >
+              <Text class="text-xs font-medium text-muted-foreground">× {L("voice.cancel")}</Text>
+            </View>
+
+            <View class="flex-1 flex-row items-center justify-center gap-3">
+              <View class="flex-row items-center gap-2">
+                <View
+                  class="w-2 h-2 rounded-full"
+                  style={{ backgroundColor: "#d70f2f" }}
+                />
+                <Text class="text-sm font-medium text-foreground">
+                  {formatRecTimer(props.voiceElapsedSec?.() ?? 0)}
                 </Text>
               </View>
-            </If>
+
+              {/* Subtle 7-bar reactive waveform */}
+              <View class="flex-row items-center gap-1 h-5">
+                {[0, 1, 2, 3, 4, 5, 6].map((idx) => {
+                  const heights = [6, 12, 18, 14, 20, 10, 7];
+                  const h = () => heights[(idx + (props.voiceElapsedSec?.() ?? 0)) % heights.length];
+                  return (
+                    <View
+                      class="w-1 rounded-full bg-destructive/70"
+                      style={{ height: h() }}
+                    />
+                  );
+                })}
+              </View>
+
+              <If when={Boolean(props.onCycleVoiceLang)}>
+                <View
+                  role="button"
+                  accessibilityLabel="Switch speech language"
+                  class="h-7 px-2.5 rounded-full bg-secondary border border-border/80 items-center justify-center hover:bg-muted active:scale-95 transition-all"
+                  onPress={() => props.onCycleVoiceLang?.()}
+                >
+                  <Text class="text-xs font-medium text-foreground">{voiceLangLabel()}</Text>
+                </View>
+              </If>
+            </View>
 
             <View
               role="button"
-              accessibilityLabel={
-                props.isGenerating() ? L("composer.stopGeneration") : L("composer.sendMessage")
-              }
-              class={`w-8 h-8 rounded-full items-center justify-center transition-all duration-150 active:scale-90 focus-visible:ring-2 focus-visible:ring-ring ${
-                props.isGenerating()
-                  ? "bg-destructive shadow-xs hover:opacity-90"
-                  : props.canSend()
-                    ? "bg-primary shadow-xs hover:opacity-90"
-                    : "bg-muted/70"
-              }`}
-              onPress={() => {
-                if (props.isGenerating()) props.onStop();
-                else if (props.canSend()) props.onSend();
-              }}
+              accessibilityLabel={L("voice.done")}
+              class="h-8 px-3.5 rounded-full bg-primary flex-row items-center gap-1.5 shadow-xs hover:opacity-90 active:scale-95 transition-all"
+              onPress={() => props.onFinishVoice?.()}
             >
-              <Icon
-                name={props.isGenerating() ? "square" : "arrow-up"}
-                size={14}
-                tone={props.isGenerating() || props.canSend() ? "primary-foreground" : "muted"}
-              />
+              <Text class="text-xs font-medium text-primary-foreground">✓ {L("voice.done")}</Text>
             </View>
           </View>
-        </View>
+        </If>
       </View>
 
       {/* Quiet AI Disclaimer with reserved single-line height to prevent layout jump */}

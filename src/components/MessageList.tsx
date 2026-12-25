@@ -33,6 +33,8 @@ export interface MessageListProps {
   onOpenWorkspaceFile?: (path: string, line?: number) => void;
   onOpenDeliverables?: () => void;
   forkOriginCount?: () => number | undefined;
+  speakingMsgId?: () => string | null;
+  onToggleSpeak?: (msgId: string, text: string) => void;
   onCopied: (label: string) => void;
 }
 
@@ -454,7 +456,8 @@ export function MessageList(props: MessageListProps) {
                       isLastMessage() ||
                       Boolean(expandedSources()[msg().id]) ||
                       Boolean(expandedMetrics()[msg().id]) ||
-                      copiedMsgId() === msg().id
+                      copiedMsgId() === msg().id ||
+                      props.speakingMsgId?.() === msg().id
                         ? "opacity-100"
                         : "opacity-0 group-hover:opacity-100"
                     }`}
@@ -511,6 +514,37 @@ export function MessageList(props: MessageListProps) {
                           <Icon name="git-branch" size={12} tone="muted" />
                           <Text class="text-[11px] text-muted-foreground">
                             {props.t().editBranch}
+                          </Text>
+                        </View>
+                      </If>
+
+                      {/* Multilingual Read-Aloud (TTS) button for assistant replies */}
+                      <If when={!isUser() && Boolean(props.onToggleSpeak)}>
+                        <View
+                          role="button"
+                          class={`px-1.5 py-0.5 rounded-md flex-row items-center gap-1 active:scale-95 transition-all duration-150 ${
+                            props.speakingMsgId?.() === msg().id
+                              ? "opacity-100 bg-accent/10 border border-accent/25"
+                              : "opacity-70 hover:opacity-100 hover:bg-muted/70"
+                          }`}
+                          onPress={() => props.onToggleSpeak?.(msg().id, liveContent())}
+                        >
+                          <If when={props.speakingMsgId?.() === msg().id}>
+                            <View class="w-1.5 h-1.5 rounded-full bg-accent" />
+                          </If>
+                          <Text
+                            class={`text-xs ${
+                              props.speakingMsgId?.() === msg().id
+                                ? "text-accent font-medium"
+                                : "text-muted-foreground"
+                            }`}
+                          >
+                            {tr(
+                              currentLocale(),
+                              props.speakingMsgId?.() === msg().id
+                                ? "voice.stopSpeaking"
+                                : "voice.speak",
+                            )}
                           </Text>
                         </View>
                       </If>

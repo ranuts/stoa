@@ -514,7 +514,16 @@
     "needWhisper": "Offline transcription requires whisper-cpp (brew install whisper-cpp)",
     "needModel": "No Whisper model found (place ggml-*.bin in ~/.cache/whisper)",
     "failed": "Voice failed: {{error}}",
-    "recording": "Recording… click Mic again to stop & transcribe",
-    "unavailable": "Voice unavailable: {{error}}"
+    "recording": "Recording… press Enter to finish or Esc to cancel",
+    "unavailable": "Voice unavailable: {{error}}",
+    "desktopOnly": "Voice dictation is available on desktop",
+    "cancel": "Cancel",
+    "done": "Done",
+    "transcribing": "Transcribing…",
+    "dictationStarted": "macOS Dictation started — speak into the input box",
+    "dictationUnavailable": "Press Fn twice for macOS Dictation, or install whisper-cpp for offline STT",
+    "langAuto": "Auto",
+    "speak": "Speak",
+    "stopSpeaking": "Stop"
   }
 }

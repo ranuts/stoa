@@ -12,6 +12,7 @@ import { compactConversationHistory, offloadHistoryImages, pruneOldToolResults }
 import { forkSessionAtMessage } from "./session-utils";
 import { parseSkillMarkdown } from "./skills-loader";
 import { matchesWordStartSubsequence, rankSearchItems } from "./text-search";
+import { cleanTextForSpeech, detectSpeechLanguage } from "./voice";
 
 test("macOS Seatbelt sandbox profile restricts writes to workspace and detects denials", () => {
   const ro = buildSeatbeltProfile("readonly");
@@ -166,4 +167,22 @@ Do something awesome with the user request.`;
   expect(parsed?.command).toBe("/my-skill");
   expect(parsed?.labelZh).toBe("我的技能");
   expect(parsed?.body).toContain("Do something awesome");
+});
+
+test("multilingual speech language detection and Markdown-to-speech cleaning", () => {
+  expect(detectSpeechLanguage("你好，今天我们来聊聊本地大模型语音技术。")).toBe("zh");
+  expect(detectSpeechLanguage("Hello, let's explore local multilingual voice synthesis.")).toBe("en");
+  expect(detectSpeechLanguage("こんにちは、ローカル音声合成のテストです。")).toBe("ja");
+  expect(detectSpeechLanguage("안녕하세요, 로컬 다국어 음성 테스트입니다.")).toBe("ko");
+
+  const cleaned = cleanTextForSpeech(
+    "## 标题\n请查看 [Stoa 文档](https://example.com/docs) 和 https://raw.url/foo\n```ts\nconst x = 1;\n```\n**完成**",
+    "zh",
+  );
+  expect(cleaned).toContain("标题");
+  expect(cleaned).toContain("Stoa 文档");
+  expect(cleaned).toContain("（此处为一段代码）");
+  expect(cleaned).toContain("完成");
+  expect(cleaned).not.toContain("https://");
+  expect(cleaned).not.toContain("const x = 1");
 });
