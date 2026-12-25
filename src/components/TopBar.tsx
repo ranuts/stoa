@@ -57,7 +57,7 @@ export function TopBar(props: TopBarProps) {
         <View
           role="button"
           accessibilityLabel="Toggle Sidebar"
-          class="w-7 h-7 rounded-[8px] hover:bg-muted/70 active:scale-[0.93] items-center justify-center transition-all duration-150 focus-visible:ring-2 focus-visible:ring-ring"
+          class="w-7 h-7 rounded-lg hover:bg-muted/70 active:scale-95 items-center justify-center transition-all duration-150 focus-visible:ring-2 focus-visible:ring-ring"
           onPress={props.onToggleSidebar}
         >
           <Icon name="panel-left" size={15} tone="muted" />
@@ -69,7 +69,7 @@ export function TopBar(props: TopBarProps) {
             else={
               <View
                 role="button"
-                class="px-1.5 py-0.5 rounded-[6px] hover:bg-muted/60 transition-colors max-w-[420px]"
+                class="px-2 py-0.5 rounded-md hover:bg-muted/60 transition-colors max-w-md"
                 onPress={() => {
                   const now = Date.now();
                   if (now - lastTitleClick < 340 && props.onRenameSession) {
@@ -82,7 +82,7 @@ export function TopBar(props: TopBarProps) {
                 }}
               >
                 <Text
-                  class="text-[13px] font-medium text-foreground/90"
+                  class="text-sm font-medium text-foreground/90"
                   style={{ numberOfLines: 1 }}
                 >
                   {props.sessionTitle()}
@@ -91,7 +91,7 @@ export function TopBar(props: TopBarProps) {
             }
           >
             <View
-              class="px-2 py-0.5 rounded-[8px] bg-card border border-accent flex-row items-center gap-1.5 max-w-[380px] flex-1"
+              class="px-2 py-0.5 rounded-lg bg-card border border-accent flex-row items-center gap-1.5 max-w-sm flex-1"
               onKeyDown={(e) => {
                 if (e.key === "Escape") editingTitle.set(false);
               }}

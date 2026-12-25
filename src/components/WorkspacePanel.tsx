@@ -250,29 +250,29 @@ export function WorkspacePanel(props: WorkspacePanelProps) {
   });
 
   return (
-    <View class="w-[310px] bg-secondary/70 border-l border-border flex-col">
-      {/* Header with Files | Changes | Artifact tabs (concentric R12 outer / 4px inset / R8 inner) */}
-      <View class="px-3 pt-10 pb-2.5 border-b border-border flex-row items-center justify-between gap-2">
-        <View class="p-1 rounded-[12px] bg-muted flex-row">
+    <View class="w-80 bg-sidebar border-l border-sidebar-border flex-col">
+      {/* Header with Files | Changes | Artifact tabs (token concentric rounded-xl / p-1 / rounded-lg) */}
+      <View class="px-3 pt-10 pb-2.5 border-b border-sidebar-border flex-row items-center justify-between gap-2">
+        <View class="p-1 rounded-xl bg-muted flex-row">
           <View
             role="button"
-            class={`px-2 py-1 rounded-[8px] transition-colors ${
-              props.activeTab() === "files" ? "bg-card" : ""
+            class={`px-2 py-1 rounded-lg transition-colors ${
+              props.activeTab() === "files" ? "bg-card shadow-xs" : ""
             }`}
             onPress={() => props.onSelectTab("files")}
           >
-            <Text class="text-[11px] font-medium text-foreground">
+            <Text class="text-xs font-medium text-foreground">
               {L("workspace.filesTab")}
             </Text>
           </View>
           <View
             role="button"
-            class={`px-2 py-1 rounded-[8px] transition-colors ${
-              props.activeTab() === "changes" ? "bg-card" : ""
+            class={`px-2 py-1 rounded-lg transition-colors ${
+              props.activeTab() === "changes" ? "bg-card shadow-xs" : ""
             }`}
             onPress={() => props.onSelectTab("changes")}
           >
-            <Text class="text-[11px] font-medium text-foreground">
+            <Text class="text-xs font-medium text-foreground">
               {props.locale() === "zh" ? "改动" : "Changes"}
               {(props.deliverables?.() ?? []).length > 0
                 ? ` (${(props.deliverables?.() ?? []).length})`
@@ -281,12 +281,12 @@ export function WorkspacePanel(props: WorkspacePanelProps) {
           </View>
           <View
             role="button"
-            class={`px-2 py-1 rounded-[8px] transition-colors ${
-              props.activeTab() === "artifact" ? "bg-card" : ""
+            class={`px-2 py-1 rounded-lg transition-colors ${
+              props.activeTab() === "artifact" ? "bg-card shadow-xs" : ""
             }`}
             onPress={() => props.onSelectTab("artifact")}
           >
-            <Text class="text-[11px] font-medium text-foreground">
+            <Text class="text-xs font-medium text-foreground">
               {L("workspace.artifactTab")}
             </Text>
           </View>
@@ -295,10 +295,10 @@ export function WorkspacePanel(props: WorkspacePanelProps) {
         <View
           role="button"
           accessibilityLabel={L("workspace.closePanel")}
-          class="w-6 h-6 rounded-[6px] items-center justify-center hover:bg-muted/80"
+          class="w-6 h-6 rounded-md items-center justify-center hover:bg-muted/80"
           onPress={props.onClose}
         >
-          <Text class="text-[13px] text-muted-foreground">×</Text>
+          <Text class="text-sm text-muted-foreground">×</Text>
         </View>
       </View>
 

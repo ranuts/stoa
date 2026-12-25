@@ -171,7 +171,7 @@ export function MessageList(props: MessageListProps) {
 
           return (
             <View
-              class={`group max-w-[680px] w-full self-center ${needsViewportSpace() ? "mb-4" : "mb-7"}`}
+              class={`group max-w-2xl w-full self-center ${needsViewportSpace() ? "mb-4" : "mb-7"}`}
               style={needsViewportSpace() ? { minHeight: dynamicMinHeight() } : undefined}
             >
               {/* Inherited History Divider for branched sessions (dsh pattern) */}
@@ -182,16 +182,16 @@ export function MessageList(props: MessageListProps) {
                 }
               >
                 <View class="flex-row items-center gap-2.5 my-4 px-1">
-                  <View class="flex-1 h-[1px] bg-border/80" />
+                  <View class="flex-1 h-px bg-border/80" />
                   <View class="flex-row items-center gap-1.5">
                     <Icon name="git-branch" size={11} tone="muted" />
-                    <Text class="text-[11px] text-muted-foreground">
+                    <Text class="text-xs text-muted-foreground">
                       {currentLocale() === "zh"
                         ? "以上为继承的历史消息"
                         : "Inherited history above"}
                     </Text>
                   </View>
-                  <View class="flex-1 h-[1px] bg-border/80" />
+                  <View class="flex-1 h-px bg-border/80" />
                 </View>
               </If>
               <View class={isUser() ? "self-end max-w-[80%] flex-col items-end" : "self-start w-full py-1"}>
@@ -200,7 +200,7 @@ export function MessageList(props: MessageListProps) {
                   else={
                     <View
                       selectable
-                      class={isUser() ? "px-4 py-2.5 rounded-[22px] bg-muted/75" : "w-full"}
+                      class={isUser() ? "px-4 py-2.5 rounded-3xl bg-muted/75" : "w-full"}
                     >
                       {/* Attached Images */}
                       <If when={Boolean(msg().images && msg().images!.length > 0)}>
@@ -329,28 +329,28 @@ export function MessageList(props: MessageListProps) {
                         onCopied={props.onCopied}
                       />
 
-                      {/* Inline Published Artifact Cards (R16 card + R10 icon tile) */}
+                      {/* Inline Published Artifact Cards (token rounded-2xl card + rounded-lg icon tile) */}
                       <If when={!isUser() && Boolean(msg().artifacts && msg().artifacts!.length > 0)}>
                         <View class="mt-2.5 flex-col gap-2">
                           <Each of={msg().artifacts ?? []}>
                             {(art) => (
                               <View
                                 role="button"
-                                class="rounded-[16px] bg-card border border-border p-3 hover:bg-secondary/60 flex-row items-center justify-between gap-3 transition-colors"
+                                class="rounded-2xl bg-card border border-border/80 p-3 hover:bg-secondary/60 flex-row items-center justify-between gap-3 transition-colors"
                                 onPress={() => props.onOpenArtifact?.(art())}
                               >
                                 <View class="flex-row items-center gap-2.5 flex-1 min-w-0">
-                                  <View class="w-9 h-9 rounded-[10px] bg-secondary border border-border/80 items-center justify-center">
+                                  <View class="w-9 h-9 rounded-lg bg-secondary border border-border/80 items-center justify-center">
                                     <Icon name="sparkles" size={15} tone="accent" />
                                   </View>
                                   <View class="flex-1 min-w-0">
                                     <Text
-                                      class="text-[13px] font-medium text-foreground"
+                                      class="text-sm font-medium text-foreground"
                                       style={{ numberOfLines: 1 }}
                                     >
                                       {art().title}
                                     </Text>
-                                    <Text class="text-[11px] text-muted-foreground">
+                                    <Text class="text-xs text-muted-foreground">
                                       {art().lang.toUpperCase()}
                                       {art().version ? ` · v${art().version}` : ""}
                                       {" · "}
@@ -370,11 +370,11 @@ export function MessageList(props: MessageListProps) {
                         <View class="mt-2 flex-row flex-wrap items-center gap-1.5">
                           <View
                             role="button"
-                            class="px-2.5 py-1 rounded-[8px] bg-secondary border border-border hover:bg-muted flex-row items-center gap-1.5"
+                            class="px-2.5 py-1 rounded-lg bg-secondary border border-border/80 hover:bg-muted flex-row items-center gap-1.5"
                             onPress={() => props.onOpenDeliverables?.()}
                           >
                             <Icon name="pen-line" size={11} tone="accent" />
-                            <Text class="text-[11.5px] font-medium text-foreground">
+                            <Text class="text-xs font-medium text-foreground">
                               {currentLocale() === "zh"
                                 ? `已改动 ${msg().deliverables!.length} 个文件 · 查看 Changes`
                                 : `${msg().deliverables!.length} file(s) changed · View Changes`}

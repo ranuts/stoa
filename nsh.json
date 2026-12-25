@@ -87,28 +87,33 @@
   "theme": {
     "cssVars": {
       "theme": {
-        "radius": "0.625rem"
+        "radius": "0.75rem"
       },
       "light": {
-        "background": "#fbfbfa",
-        "foreground": "#141416",
+        "background": "#fcfcfb",
+        "foreground": "#161618",
         "card": "#ffffff",
-        "card-foreground": "#141416",
+        "card-foreground": "#161618",
         "popover": "#ffffff",
-        "popover-foreground": "#141416",
-        "primary": "#141416",
+        "popover-foreground": "#161618",
+        "primary": "#161618",
         "primary-foreground": "#ffffff",
-        "secondary": "#f4f3f0",
-        "secondary-foreground": "#141416",
-        "muted": "#ecebe7",
-        "muted-foreground": "#6c6c75",
+        "secondary": "#f4f3ef",
+        "secondary-foreground": "#161618",
+        "muted": "#ecebe6",
+        "muted-foreground": "#6e6e77",
         "accent": "#0a6cff",
         "accent-foreground": "#ffffff",
         "destructive": "#d70f2f",
         "destructive-foreground": "#ffffff",
-        "border": "#e6e5e0",
-        "input": "#dad9d3",
-        "ring": "#0a6cff"
+        "border": "#e8e7e2",
+        "input": "#dcdbd5",
+        "ring": "#0a6cff",
+        "sidebar": "#f6f5f2",
+        "sidebar-foreground": "#161618",
+        "sidebar-accent": "#ffffff",
+        "sidebar-accent-foreground": "#161618",
+        "sidebar-border": "#e8e7e2"
       },
       "dark": {
         "background": "#0e0e11",
@@ -119,7 +124,7 @@
         "popover-foreground": "#f0f0f2",
         "primary": "#f0f0f2",
         "primary-foreground": "#111114",
-        "secondary": "#131317",
+        "secondary": "#141419",
         "secondary-foreground": "#f0f0f2",
         "muted": "#1e1e25",
         "muted-foreground": "#8e8e98",
@@ -129,7 +134,12 @@
         "destructive-foreground": "#0e0e11",
         "border": "#26262f",
         "input": "#343440",
-        "ring": "#48aeff"
+        "ring": "#48aeff",
+        "sidebar": "#111115",
+        "sidebar-foreground": "#f0f0f2",
+        "sidebar-accent": "#1b1b22",
+        "sidebar-accent-foreground": "#f0f0f2",
+        "sidebar-border": "#22222b"
       }
     }
   }

@@ -232,39 +232,39 @@ export function Composer(props: ComposerProps) {
   };
 
   return (
-    <View class="max-w-[680px] w-full self-center flex-col gap-2 relative">
+    <View class="max-w-2xl w-full self-center flex-col gap-2 relative">
       {/* Context >= 75% Gentle One-Click Compact Banner */}
       <If when={(props.contextPercent?.() ?? 0) >= 75 && Boolean(props.onCompactContext)}>
-        <View class="rounded-[12px] bg-secondary border border-border px-3 py-1.5 flex-row items-center justify-between gap-2">
+        <View class="rounded-xl bg-secondary border border-border/80 px-3 py-1.5 flex-row items-center justify-between gap-2">
           <View class="flex-row items-center gap-2">
             <View class="w-1.5 h-1.5 rounded-full" style={{ backgroundColor: "#d97706" }} />
-            <Text class="text-[11.5px] text-muted-foreground">
+            <Text class="text-xs text-muted-foreground">
               {L("tools.contextHighHint", { pct: props.contextPercent?.() ?? 75 })}
             </Text>
           </View>
           <View
             role="button"
-            class="px-2.5 py-0.5 rounded-[7px] bg-card border border-border hover:bg-muted active:scale-[0.96] transition-all"
+            class="px-2.5 py-0.5 rounded-lg bg-card border border-border hover:bg-muted active:scale-95 transition-all"
             onPress={props.onCompactContext}
           >
-            <Text class="text-[11px] font-medium text-foreground">{L("tools.compactNow")}</Text>
+            <Text class="text-xs font-medium text-foreground">{L("tools.compactNow")}</Text>
           </View>
         </View>
       </If>
 
       {/* Queued Follow-Up Bar */}
       <If when={props.queuedPrompts().length > 0}>
-        <View class="rounded-[12px] bg-secondary border border-border px-3 py-2 flex-row items-center justify-between gap-2">
-          <Text class="flex-1 text-[12px] text-foreground" style={{ numberOfLines: 1 }}>
+        <View class="rounded-xl bg-secondary border border-border/80 px-3 py-2 flex-row items-center justify-between gap-2">
+          <Text class="flex-1 text-xs text-foreground" style={{ numberOfLines: 1 }}>
             {props.t().queuedLabel} ({props.queuedPrompts().length}): {props.queuedPrompts()[0]}
           </Text>
           <View class="flex-row items-center gap-1.5">
             <View
               role="button"
-              class="px-2 py-0.5 rounded-[6px] bg-primary"
+              class="px-2 py-0.5 rounded-md bg-primary"
               onPress={props.onSteerNow}
             >
-              <Text class="text-[11px] font-medium text-primary-foreground">
+              <Text class="text-xs font-medium text-primary-foreground">
                 {props.t().steerNow}
               </Text>
             </View>
@@ -274,7 +274,7 @@ export function Composer(props: ComposerProps) {
               class="w-6 h-6 rounded-md items-center justify-center hover:bg-muted"
               onPress={props.onClearQueue}
             >
-              <Text class="text-[12px] text-muted-foreground">×</Text>
+              <Text class="text-xs text-muted-foreground">×</Text>
             </View>
           </View>
         </View>
@@ -300,8 +300,8 @@ export function Composer(props: ComposerProps) {
         mentionSelectedIdx={mentionIdx}
       />
 
-      {/* Sculptural Floating Composer Card (concentric R26 outer / R8 inner chips) */}
-      <View class="w-full rounded-[26px] bg-card border border-border/80 shadow-lg px-4 pt-3.5 pb-2.5">
+      {/* Sculptural Floating Composer Card (token-only rounded-3xl + soft elevation) */}
+      <View class="w-full rounded-3xl bg-card border border-border/60 shadow-md px-4 pt-3.5 pb-2.5">
         {/* Bound Folder / Attached Docs / Images Row (only shown when non-empty) */}
         <If
           when={
@@ -312,14 +312,14 @@ export function Composer(props: ComposerProps) {
         >
           <View class="flex-row flex-wrap gap-1.5 mb-2.5">
             <If when={Boolean(props.workspaceDir())}>
-              <View class="px-2.5 py-1 rounded-[8px] bg-secondary border border-border flex-row items-center gap-1.5">
+              <View class="px-2.5 py-1 rounded-lg bg-secondary border border-border/80 flex-row items-center gap-1.5">
                 <View
                   role="button"
                   class="flex-row items-center gap-1.5 hover:opacity-80"
                   onPress={() => props.onOpenWorkspacePanel?.()}
                 >
                   <Icon name="folder" size={12} tone="accent" />
-                  <Text class="text-[12px] font-medium text-foreground">
+                  <Text class="text-xs font-medium text-foreground">
                     {props.workspaceDir().split(/[/\\]/).pop() ?? props.workspaceDir()}
                   </Text>
                 </View>
@@ -329,15 +329,15 @@ export function Composer(props: ComposerProps) {
                   class="w-5 h-5 rounded items-center justify-center hover:bg-muted"
                   onPress={props.onClearWorkspaceDir}
                 >
-                  <Text class="text-[12px] text-muted-foreground">×</Text>
+                  <Text class="text-xs text-muted-foreground">×</Text>
                 </View>
               </View>
             </If>
             <Each of={props.attachedDocs()}>
               {(doc) => (
-                <View class="px-2.5 py-1 rounded-[8px] bg-muted flex-row items-center gap-1.5">
+                <View class="px-2.5 py-1 rounded-lg bg-muted flex-row items-center gap-1.5">
                   <Icon name="paperclip" size={12} tone="muted" />
-                  <Text class="text-[12px] text-foreground">
+                  <Text class="text-xs text-foreground">
                     {doc().name} ({Math.ceil(doc().chars / 1000)}k)
                   </Text>
                   <View
@@ -346,23 +346,23 @@ export function Composer(props: ComposerProps) {
                     class="w-5 h-5 rounded items-center justify-center hover:bg-background/60"
                     onPress={() => props.onRemoveDoc(doc().id)}
                   >
-                    <Text class="text-[12px] text-muted-foreground">×</Text>
+                    <Text class="text-xs text-muted-foreground">×</Text>
                   </View>
                 </View>
               )}
             </Each>
             <Each of={props.pendingImages()}>
               {(img) => (
-                <View class="flex-row items-center gap-1.5 px-2 py-1 rounded-[8px] bg-muted">
-                  <Image src={img().dataUrl} class="w-[18px] h-[18px] rounded-[4px]" />
-                  <Text class="text-[12px] text-foreground">{img().name}</Text>
+                <View class="flex-row items-center gap-1.5 px-2 py-1 rounded-lg bg-muted">
+                  <Image src={img().dataUrl} class="w-4 h-4 rounded-sm" />
+                  <Text class="text-xs text-foreground">{img().name}</Text>
                   <View
                     role="button"
                     accessibilityLabel={`Remove ${img().name}`}
                     class="w-5 h-5 rounded items-center justify-center hover:bg-background/60"
                     onPress={() => props.onRemoveImage(img().id)}
                   >
-                    <Text class="text-[12px] text-muted-foreground">×</Text>
+                    <Text class="text-xs text-muted-foreground">×</Text>
                   </View>
                 </View>
               )}
@@ -377,7 +377,7 @@ export function Composer(props: ComposerProps) {
           autoFocus
           multiline
           submitBehavior="submit"
-          class="w-full min-h-[36px] max-h-[150px] py-1 bg-transparent text-[14px] text-foreground"
+          class="w-full min-h-9 max-h-36 py-1 bg-transparent text-sm text-foreground"
           placeholder={
             props.routeTarget() === "cloud"
               ? L("composer.placeholderCloud", { model: props.currentModelDisplay() })
@@ -469,9 +469,9 @@ export function Composer(props: ComposerProps) {
             <View
               role="button"
               accessibilityLabel={props.t().thinkingOn}
-              class={`h-7 px-2 rounded-[8px] flex-row items-center gap-1 transition-all duration-150 active:scale-[0.96] ${
+              class={`h-7 px-2 rounded-lg flex-row items-center gap-1 transition-all duration-150 active:scale-95 ${
                 props.enableThinking()
-                  ? "bg-accent/12 border border-accent/30"
+                  ? "bg-accent/10 border border-accent/25"
                   : "hover:bg-muted/70"
               }`}
               onPress={props.onToggleThinking}
@@ -482,7 +482,7 @@ export function Composer(props: ComposerProps) {
                 tone={props.enableThinking() ? "accent" : "muted"}
               />
               <Text
-                class={`text-[11.5px] font-medium ${
+                class={`text-xs font-medium ${
                   props.enableThinking() ? "text-accent" : "text-muted-foreground"
                 }`}
               >
@@ -494,9 +494,9 @@ export function Composer(props: ComposerProps) {
             <View
               role="button"
               accessibilityLabel="Toggle web search"
-              class={`h-7 px-2 rounded-[8px] flex-row items-center gap-1 transition-all duration-150 active:scale-[0.96] ${
+              class={`h-7 px-2 rounded-lg flex-row items-center gap-1 transition-all duration-150 active:scale-95 ${
                 props.webSearchEnabled()
-                  ? "bg-accent/12 border border-accent/30"
+                  ? "bg-accent/10 border border-accent/25"
                   : "hover:bg-muted/70"
               }`}
               onPress={props.onToggleWebSearch}
@@ -507,7 +507,7 @@ export function Composer(props: ComposerProps) {
                 tone={props.webSearchEnabled() ? "accent" : "muted"}
               />
               <Text
-                class={`text-[11.5px] font-medium ${
+                class={`text-xs font-medium ${
                   props.webSearchEnabled() ? "text-accent" : "text-muted-foreground"
                 }`}
               >
@@ -522,7 +522,7 @@ export function Composer(props: ComposerProps) {
               <View
                 role="button"
                 accessibilityLabel="Compact context"
-                class="h-7 px-2 rounded-[8px] hover:bg-muted/70 flex-row items-center gap-1"
+                class="h-7 px-2 rounded-lg hover:bg-muted/70 flex-row items-center gap-1"
                 onPress={props.onCompactContext}
               >
                 <View
@@ -532,7 +532,7 @@ export function Composer(props: ComposerProps) {
                       (props.contextPercent?.() ?? 0) >= 75 ? "#d97706" : "#8a8a94",
                   }}
                 />
-                <Text class="text-[11px] text-muted-foreground">
+                <Text class="text-xs text-muted-foreground">
                   {props.contextPercent?.() ?? 0}%
                 </Text>
               </View>
@@ -543,9 +543,9 @@ export function Composer(props: ComposerProps) {
               <View
                 role="button"
                 accessibilityLabel="Voice dictation"
-                class={`h-7 px-2 rounded-[8px] items-center justify-center flex-row gap-1 transition-all duration-150 active:scale-[0.95] ${
+                class={`h-7 px-2 rounded-lg items-center justify-center flex-row gap-1 transition-all duration-150 active:scale-95 ${
                   props.isVoiceRecording?.()
-                    ? "bg-destructive/12 border border-destructive/35"
+                    ? "bg-destructive/10 border border-destructive/30"
                     : "hover:bg-muted/70"
                 }`}
                 onPress={() => props.onToggleVoice?.()}
@@ -557,7 +557,7 @@ export function Composer(props: ComposerProps) {
                   />
                 </If>
                 <Text
-                  class={`text-[11.5px] font-medium ${
+                  class={`text-xs font-medium ${
                     props.isVoiceRecording?.() ? "text-destructive" : "text-muted-foreground"
                   }`}
                 >
@@ -577,12 +577,12 @@ export function Composer(props: ComposerProps) {
               accessibilityLabel={
                 props.isGenerating() ? L("composer.stopGeneration") : L("composer.sendMessage")
               }
-              class={`w-8 h-8 rounded-full items-center justify-center transition-all duration-150 active:scale-[0.90] focus-visible:ring-2 focus-visible:ring-ring ${
+              class={`w-8 h-8 rounded-full items-center justify-center transition-all duration-150 active:scale-90 focus-visible:ring-2 focus-visible:ring-ring ${
                 props.isGenerating()
-                  ? "bg-destructive shadow-sm hover:opacity-90"
+                  ? "bg-destructive shadow-xs hover:opacity-90"
                   : props.canSend()
-                    ? "bg-primary shadow-sm hover:scale-[1.04]"
-                    : "bg-muted/60"
+                    ? "bg-primary shadow-xs hover:opacity-90"
+                    : "bg-muted/70"
               }`}
               onPress={() => {
                 if (props.isGenerating()) props.onStop();
@@ -602,7 +602,7 @@ export function Composer(props: ComposerProps) {
       {/* Quiet AI Disclaimer with reserved single-line height to prevent layout jump */}
       <If when={props.showDisclaimer ? props.showDisclaimer() : true}>
         <View class="h-4 justify-center">
-          <Text class="text-[11px] text-muted-foreground/75 text-center">
+          <Text class="text-xs text-muted-foreground/70 text-center">
             {props.t().aiDisclaimer}
           </Text>
         </View>

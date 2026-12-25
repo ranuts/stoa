@@ -1184,14 +1184,14 @@ function App() {
         onClose={() => store.compareModalPrompt.set(null)}
       />
 
-      {/* Shell-level Toast overlay (clears TopBar cleanly and floats above modals) */}
+      {/* Shell-level Toast overlay (token top-14 clears TopBar cleanly and floats above modals) */}
       <If when={Boolean(store.notice())}>
         <View
-          class="absolute top-[60px] left-0 right-0 items-center"
+          class="absolute top-14 left-0 right-0 items-center"
           style={{ zIndex: 120 }}
         >
-          <View class="px-4 py-1.5 rounded-full bg-card border border-border/80 shadow-lg">
-            <Text class="text-[12px] font-medium text-foreground">{store.notice()}</Text>
+          <View class="px-4 py-1.5 rounded-full bg-card border border-border/70 shadow-md">
+            <Text class="text-xs font-medium text-foreground">{store.notice()}</Text>
           </View>
         </View>
       </If>

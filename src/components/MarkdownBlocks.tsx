@@ -82,7 +82,7 @@ export function classifyDiffLine(line: string): "add" | "del" | "hunk" | "meta" 
 
 export function renderInlineRuns(
   runs: InlineRun[],
-  baseClass = "text-[14.5px] leading-[25px] text-foreground",
+  baseClass = "text-sm leading-6 text-foreground",
   fadeTail = false,
   onOpenWorkspaceFile?: (path: string, line?: number) => void,
 ) {
@@ -111,7 +111,7 @@ export function renderInlineRuns(
             if (wsTarget && onOpenWorkspaceFile) {
               return (
                 <Text
-                  class="text-accent underline"
+                  class="font-medium text-accent hover:underline"
                   onPress={() => onOpenWorkspaceFile(wsTarget.path, wsTarget.line)}
                 >
                   {r.text}
@@ -125,20 +125,20 @@ export function renderInlineRuns(
                 disabled={!targetUrl}
                 class="align-text-bottom hover:opacity-80"
               >
-                <Text class="text-accent underline">{r.text}</Text>
+                <Text class="font-medium text-accent hover:underline">{r.text}</Text>
               </Link>
             );
           }
           if (r.type === "code") {
             return (
-              <Text class="text-[13px] text-accent" style={monoFont()}>
+              <Text class="text-xs text-accent" style={monoFont()}>
                 {r.text}
               </Text>
             );
           }
           if (r.type === "math") {
             return (
-              <Text class="text-[13.5px] font-medium text-foreground" style={monoFont()}>
+              <Text class="text-sm font-medium text-foreground" style={monoFont()}>
                 {r.text}
               </Text>
             );
@@ -210,9 +210,9 @@ export function MarkdownBlocks(props: MarkdownBlocksProps) {
                 : b.content;
             const tokens = () => tokenizeCode(displayCode(), b.lang);
             return (
-              <View class="rounded-[16px] bg-secondary border border-border overflow-hidden">
-                <View class="px-3.5 py-2 border-b border-border flex-row items-center justify-between">
-                  <Text class="text-[11px] text-muted-foreground" style={monoFont()}>
+              <View class="rounded-2xl bg-secondary border border-border/80 overflow-hidden">
+                <View class="px-3.5 py-2 border-b border-border/80 flex-row items-center justify-between">
+                  <Text class="text-xs text-muted-foreground" style={monoFont()}>
                     {b.lang || "code"}
                     {isLong ? ` · ${lines.length}L` : ""}
                   </Text>
@@ -498,7 +498,7 @@ export function MarkdownBlocks(props: MarkdownBlocksProps) {
                       <View class="flex-1">
                         {renderInlineRuns(
                           item(),
-                          "text-[14.5px] leading-[25px] text-foreground",
+                          "text-sm leading-6 text-foreground",
                           false,
                           props.onOpenWorkspaceFile,
                         )}
@@ -511,7 +511,7 @@ export function MarkdownBlocks(props: MarkdownBlocksProps) {
           }
           return renderInlineRuns(
             b.runs ?? parseInlineRuns(b.content),
-            "text-[14.5px] leading-[25px] text-foreground",
+            "text-sm leading-6 text-foreground",
             isActiveTailBlock,
             props.onOpenWorkspaceFile,
           );

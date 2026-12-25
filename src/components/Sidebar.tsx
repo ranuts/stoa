@@ -144,45 +144,45 @@ export function Sidebar(props: SidebarProps) {
   };
 
   return (
-    <View class="w-[228px] bg-secondary/55 border-r border-border/60 flex-col">
+    <View class="w-56 bg-sidebar border-r border-sidebar-border flex-col">
       {/* macOS Traffic-Light Clearance + Brand Mark */}
       <View class="px-3.5 pt-10 pb-2.5 flex-row items-center gap-2">
         <Image src={appIcon} class="w-5 h-5 rounded-md" />
-        <Text class="text-[13.5px] font-medium text-foreground tracking-tight">Stoa</Text>
+        <Text class="text-sm font-medium text-sidebar-foreground tracking-tight">Stoa</Text>
       </View>
 
       {/* Primary Action Stack (New Chat -> Search -> Scheduled): borderless ghost rows */}
       <View class="px-2.5 pb-2.5 flex-col gap-0.5">
         <View
           role="button"
-          class="px-2.5 py-2 rounded-[9px] hover:bg-card/70 active:scale-[0.98] flex-row items-center justify-between transition-all duration-150 focus-visible:ring-2 focus-visible:ring-ring"
+          class="px-2.5 py-2 rounded-lg hover:bg-sidebar-accent/80 active:scale-95 flex-row items-center justify-between transition-all duration-150 focus-visible:ring-2 focus-visible:ring-ring"
           onPress={props.onNewThread}
         >
           <View class="flex-row items-center gap-2.5">
             <Icon name="pen-line" size={14} tone="foreground" />
-            <Text class="text-[13px] font-medium text-foreground">{props.t().newThread}</Text>
+            <Text class="text-sm font-medium text-sidebar-foreground">{props.t().newThread}</Text>
           </View>
-          <Text class="text-[11px] text-muted-foreground/60">⌘N</Text>
+          <Text class="text-xs text-muted-foreground/60">⌘N</Text>
         </View>
 
         <View
           role="button"
-          class="px-2.5 py-2 rounded-[9px] hover:bg-card/70 active:scale-[0.98] flex-row items-center justify-between transition-all duration-150 focus-visible:ring-2 focus-visible:ring-ring"
+          class="px-2.5 py-2 rounded-lg hover:bg-sidebar-accent/80 active:scale-95 flex-row items-center justify-between transition-all duration-150 focus-visible:ring-2 focus-visible:ring-ring"
           onPress={props.onOpenSearch}
         >
           <View class="flex-row items-center gap-2.5 flex-1 min-w-0">
             <Icon name="search" size={14} tone="muted" />
-            <Text class="text-[13px] text-foreground/85" style={{ numberOfLines: 1 }}>
+            <Text class="text-sm text-sidebar-foreground/85" style={{ numberOfLines: 1 }}>
               {props.t().searchThreads}
             </Text>
           </View>
-          <Text class="text-[11px] text-muted-foreground/60">⌘K</Text>
+          <Text class="text-xs text-muted-foreground/60">⌘K</Text>
         </View>
 
         <View
           role="button"
-          class={`px-2.5 py-2 rounded-[9px] active:scale-[0.98] flex-row items-center justify-between transition-all duration-150 focus-visible:ring-2 focus-visible:ring-ring ${
-            props.mainView() === "scheduled" ? "bg-card shadow-xs" : "hover:bg-card/70"
+          class={`px-2.5 py-2 rounded-lg active:scale-95 flex-row items-center justify-between transition-all duration-150 focus-visible:ring-2 focus-visible:ring-ring ${
+            props.mainView() === "scheduled" ? "bg-sidebar-accent shadow-xs" : "hover:bg-sidebar-accent/80"
           }`}
           onPress={props.onOpenScheduled}
         >
@@ -193,29 +193,29 @@ export function Sidebar(props: SidebarProps) {
               tone={props.mainView() === "scheduled" ? "foreground" : "muted"}
             />
             <Text
-              class={`text-[13px] ${
+              class={`text-sm ${
                 props.mainView() === "scheduled"
-                  ? "font-medium text-foreground"
-                  : "text-foreground/85"
+                  ? "font-medium text-sidebar-foreground"
+                  : "text-sidebar-foreground/85"
               }`}
             >
               {props.t().newThread === "新对话" ? "定时任务" : "Scheduled"}
             </Text>
           </View>
           <If when={props.scheduledCount() > 0}>
-            <Text class="text-[11px] font-medium text-accent">{props.scheduledCount()}</Text>
+            <Text class="text-xs font-medium text-accent">{props.scheduledCount()}</Text>
           </If>
         </View>
       </View>
 
-      <View class="mx-3 h-px bg-border/60 mb-1.5" />
+      <View class="mx-3 h-px bg-sidebar-border mb-2" />
 
       {/* Grouped Thread List with Right-Click Context Menu */}
       <Scroll class="flex-1 px-2.5 py-1">
         <Each of={groups()}>
           {(group) => (
             <View class="mb-3">
-              <Text class="px-2.5 pb-1 text-[11px] font-medium text-muted-foreground/75">
+              <Text class="px-2.5 pb-1 text-xs font-medium text-muted-foreground/70">
                 {group().label}
               </Text>
               <Each of={group().items}>
