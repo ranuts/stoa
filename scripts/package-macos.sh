@@ -132,6 +132,15 @@ for target in "$BIN_DIR"/*.dylib "$BIN_DIR"/*.so; do
 done
 install_name_tool -add_rpath "@loader_path" "$BIN_DIR/llama-server" 2>/dev/null || true
 
+# Ensure macOS TCC microphone & speech usage descriptions exist before codesign
+PLIST="$APP_BUNDLE/Contents/Info.plist"
+if [[ -f "$PLIST" ]]; then
+  /usr/libexec/PlistBuddy -c "Delete :NSMicrophoneUsageDescription" "$PLIST" 2>/dev/null || true
+  /usr/libexec/PlistBuddy -c "Add :NSMicrophoneUsageDescription string 'Stoa uses the microphone for local offline voice dictation.'" "$PLIST"
+  /usr/libexec/PlistBuddy -c "Delete :NSSpeechRecognitionUsageDescription" "$PLIST" 2>/dev/null || true
+  /usr/libexec/PlistBuddy -c "Add :NSSpeechRecognitionUsageDescription string 'Stoa uses speech recognition for multilingual voice input.'" "$PLIST"
+fi
+
 # Re-sign embedded binaries and outer app bundle with the resolved identity
 echo "==> Signing embedded binaries and $APP_BUNDLE ($SIGN_ID)"
 for target in "$BIN_DIR"/*.dylib "$BIN_DIR"/*.so "$BIN_DIR/llama-server"; do

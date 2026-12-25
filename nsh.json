@@ -65,6 +65,8 @@
         "/usr/bin/pbcopy",
         "/usr/bin/say",
         "say",
+        "/usr/bin/afplay",
+        "afplay",
         "spd-say",
         "espeak-ng",
         "chrome-devtools-mcp",

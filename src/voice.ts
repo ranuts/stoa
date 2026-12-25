@@ -413,7 +413,81 @@ const MACOS_DEFAULT_VOICES: Record<"zh" | "ja" | "ko" | "en", string> = {
   en: "Samantha",
 };
 
+const NEURAL_VOICES: Record<"zh" | "ja" | "ko" | "en", { voice: string; xmlLang: string }> = {
+  zh: { voice: "zh-CN-XiaoxiaoNeural", xmlLang: "zh-CN" },
+  en: { voice: "en-US-AriaNeural", xmlLang: "en-US" },
+  ja: { voice: "ja-JP-NanamiNeural", xmlLang: "ja-JP" },
+  ko: { voice: "ko-KR-SunHiNeural", xmlLang: "ko-KR" },
+};
+
+let speakGeneration = 0;
+
+function escapeXml(s: string): string {
+  return s
+    .replace(/&/g, "&amp;")
+    .replace(/</g, "&lt;")
+    .replace(/>/g, "&gt;")
+    .replace(/"/g, "&quot;")
+    .replace(/'/g, "&apos;");
+}
+
+const NEURAL_TTS_NODE_SCRIPT = `
+const fs=require("fs"),crypto=require("crypto");
+const [voice,xmlLang,textPath,outPath]=process.argv.slice(1);
+const text=fs.readFileSync(textPath,"utf8");
+const TOKEN="6A5AA1D4EAFF4E9FB37E23D68491D6F4";
+const EDGE_COPY="Copyright (C) Microsoft Corporation. All rights reserved.";
+const SW1={w:0xEF0569FB,s:0x76F50F34,p:0xC3EFEA97},SW2={w:0xC31713DB,s:0x1881CE3C,p:0x35BD1EC9};
+const MX1=[0xCF98B111,0x87085B9F,0x12CEB96D,0x257E1D83],MX2=[0xA27416F5,0xD38396FF,0x7C932B89,0xBFA49F69];
+const sh=v=>((v<<16)|(v>>>16))>>>0;
+const st=(w,k,m)=>{const s=Math.imul(w,k)+Math.imul(sh(w),m.w);const p=Math.imul(sh(s),m.s)>>>0;return(Math.imul(sh(p),m.p)+p)>>>0;};
+const sm=(v,ms)=>{for(const m of ms)v=Math.imul(sh(v),m)>>>0;return v;};
+function secMsGec(){
+  let ticks=Math.floor(Date.now()/1000)+11644473600;ticks-=ticks%300;
+  const msg=Buffer.from(EDGE_COPY+ticks+"0000000"+TOKEN,"utf8");
+  const digest=crypto.createHash("sha256").update(msg).digest();
+  const k1=(digest.readUInt32LE(0)|1)>>>0,k2=(digest.readUInt32LE(4)|1)>>>0;
+  const pad=Buffer.alloc(Math.ceil(msg.length/8)*8);msg.copy(pad);
+  let swapSum=0,lastSwap=0,mix=0,mixSum=0;
+  for(let o=0;o<pad.length;o+=8){
+    const w1=pad.readUInt32LE(o),w2=pad.readUInt32LE(o+4);
+    const s1=st(w1,k1,SW1);lastSwap=st(w2,k2,SW2);
+    swapSum=(swapSum+s1+lastSwap)>>>0;
+    mix=sm(Math.imul(mix+w1,k1),MX1);mixSum=(mixSum+mix)>>>0;
+    mix=sm(Math.imul(mix+w2,k2),MX2);mixSum=(mixSum+mix)>>>0;
+  }
+  const c=Buffer.alloc(8);c.writeUInt32LE((lastSwap^mix)>>>0,0);c.writeUInt32LE((swapSum^mixSum)>>>0,4);
+  return c.toString("hex").toUpperCase()+"-"+digest.toString("hex").toUpperCase();
+}
+const reqId=crypto.randomUUID().replace(/-/g,"");
+const url="wss://speech.platform.bing.com/consumer/speech/synthesize/readaloud/edge/v1?TrustedClientToken="+TOKEN+"&Sec-MS-GEC="+secMsGec()+"&Sec-MS-GEC-Version=2-143.0.3650.96&ConnectionId="+reqId;
+const ws=new WebSocket(url,{headers:{"User-Agent":"Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/143.0.0.0 Safari/537.36 Edg/143.0.0.0","Origin":"chrome-extension://jdiccldimpdaibmpdkjnbmckianbfold"}});
+const chunks=[];
+const timer=setTimeout(()=>{try{ws.close();}catch{}process.exit(1);},12000);
+ws.onopen=()=>{
+  ws.send('Content-Type:application/json; charset=utf-8\\r\\nPath:speech.config\\r\\n\\r\\n{"context":{"synthesis":{"audio":{"metadataoptions":{"sentenceBoundaryEnabled":"false","wordBoundaryEnabled":"false"},"outputFormat":"audio-24khz-48kbitrate-mono-mp3"}}}}');
+  ws.send('X-RequestId:'+reqId+'\\r\\nContent-Type:application/ssml+xml\\r\\nPath:ssml\\r\\n\\r\\n<speak version="1.0" xmlns="http://www.w3.org/2001/10/synthesis" xml:lang="'+xmlLang+'"><voice name="'+voice+'">'+text+'</voice></speak>');
+};
+ws.onmessage=async(ev)=>{
+  if(typeof ev.data==="string"){
+    if(ev.data.includes("Path:turn.end")){
+      clearTimeout(timer);
+      if(!chunks.length)process.exit(1);
+      fs.writeFileSync(outPath,Buffer.concat(chunks));
+      ws.close();
+      process.exit(0);
+    }
+  }else{
+    const buf=Buffer.from(await ev.data.arrayBuffer());
+    const idx=buf.indexOf(Buffer.from("Path:audio\\r\\n"));
+    if(idx!==-1)chunks.push(buf.subarray(idx+12));
+  }
+};
+ws.onerror=()=>{clearTimeout(timer);process.exit(1);};
+`.trim();
+
 export function stopSpeaking(): void {
+  speakGeneration++;
   if (!activeSpeaker) return;
   const proc = activeSpeaker;
   activeSpeaker = null;
@@ -428,23 +502,13 @@ export function isSpeaking(): boolean {
   return activeSpeaker !== null;
 }
 
-/**
- * Speaks a reply aloud using zero-dependency native OS multilingual TTS
- * (macOS `/usr/bin/say`, Windows `SpeechSynthesizer`, Linux `spd-say`/`espeak-ng`).
- */
-export function speakText(
-  rawMarkdown: string,
-  opts?: { lang?: SpeechLang; onEnd?: () => void },
-): boolean {
-  stopSpeaking();
-  const detected =
-    opts?.lang && opts.lang !== "auto" ? opts.lang : detectSpeechLanguage(rawMarkdown);
-  const clean = cleanTextForSpeech(rawMarkdown, detected);
-  if (!clean) {
-    opts?.onEnd?.();
-    return false;
-  }
-
+function speakWithOsNativeFallback(
+  clean: string,
+  detected: "zh" | "ja" | "ko" | "en",
+  gen: number,
+  onEnd?: () => void,
+): void {
+  if (gen !== speakGeneration) return;
   const plat = detectPlatform();
   try {
     let child: ChildProcess;
@@ -465,18 +529,89 @@ export function speakText(
     } else {
       child = spawn("spd-say", ["-l", detected, clean], { lines: true });
     }
-
     activeSpeaker = child;
     child.on("exit", () => {
       if (activeSpeaker === child) {
         activeSpeaker = null;
-        opts?.onEnd?.();
+        onEnd?.();
       }
     });
-    return true;
   } catch {
     activeSpeaker = null;
+    onEnd?.();
+  }
+}
+
+/**
+ * Speaks a reply aloud using studio-grade multilingual Neural TTS
+ * (`XiaoxiaoNeural` / `AriaNeural` / `NanamiNeural` / `SunHiNeural` via
+ * zero-dependency WebSocket + `/usr/bin/afplay`), falling back gracefully to
+ * native OS TTS when completely offline.
+ */
+export function speakText(
+  rawMarkdown: string,
+  opts?: { lang?: SpeechLang; onEnd?: () => void },
+): boolean {
+  stopSpeaking();
+  const gen = speakGeneration;
+  const detected =
+    opts?.lang && opts.lang !== "auto" ? opts.lang : detectSpeechLanguage(rawMarkdown);
+  const clean = cleanTextForSpeech(rawMarkdown, detected);
+  if (!clean) {
     opts?.onEnd?.();
     return false;
   }
+
+  const plat = detectPlatform();
+  void (async () => {
+    try {
+      const nodeBin = await findFirstExisting([
+        "/opt/homebrew/bin/node",
+        "/usr/local/bin/node",
+        "/usr/bin/node",
+        "node",
+      ]);
+      if (!nodeBin || plat !== "macos") {
+        speakWithOsNativeFallback(clean, detected, gen, opts?.onEnd);
+        return;
+      }
+      const dir = process.dataDir ? `${process.dataDir}/voice` : "/tmp/stoa-voice";
+      await fs.mkdir(dir, { recursive: true });
+      const stamp = Date.now().toString(36);
+      const textPath = `${dir}/tts-${stamp}.txt`;
+      const mp3Path = `${dir}/tts-${stamp}.mp3`;
+      const meta = NEURAL_VOICES[detected];
+      await fs.writeFile(textPath, escapeXml(clean.slice(0, 2400)));
+
+      const synth = await run(
+        nodeBin,
+        ["-e", NEURAL_TTS_NODE_SCRIPT, meta.voice, meta.xmlLang, textPath, mp3Path],
+        { timeoutMs: 14_000 },
+      );
+      await fs.unlink(textPath).catch(() => undefined);
+
+      if (gen !== speakGeneration) {
+        await fs.unlink(mp3Path).catch(() => undefined);
+        return;
+      }
+      if (synth.code !== 0 || !(await fs.exists(mp3Path).catch(() => false))) {
+        speakWithOsNativeFallback(clean, detected, gen, opts?.onEnd);
+        return;
+      }
+
+      const player = spawn("/usr/bin/afplay", [mp3Path], { lines: true });
+      activeSpeaker = player;
+      player.on("exit", () => {
+        void fs.unlink(mp3Path).catch(() => undefined);
+        if (activeSpeaker === player) {
+          activeSpeaker = null;
+          opts?.onEnd?.();
+        }
+      });
+    } catch {
+      speakWithOsNativeFallback(clean, detected, gen, opts?.onEnd);
+    }
+  })();
+
+  return true;
 }
