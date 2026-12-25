@@ -1,7 +1,12 @@
 import { Text, View } from "nsh";
 import { detectCloudProvider } from "../../cloud-presets";
 import { tr, type I18nKey, type Locale } from "../../i18n";
-import type { FailoverCandidate } from "../../provider-pool";
+import {
+  getProviderHealth,
+  providerHealthVersion,
+  resetProviderCooldown,
+  type FailoverCandidate,
+} from "../../provider-pool";
 import type { CloudConfig } from "../../types";
 
 export interface FailoverChainCardProps {
@@ -26,7 +31,7 @@ export function FailoverChainCard(props: FailoverChainCardProps) {
               ? L("models.failoverPoolActive", { count: props.configuredProviderCount() })
               : L("models.failoverSingleHint")}
           </Text>
-          <Text class="text-xs text-muted-foreground">429 / 5xx Auto-Failover</Text>
+          <Text class="text-xs text-muted-foreground">{L("models.failoverAutoTag")}</Text>
         </View>
         <View class="flex-col gap-1.5">
           <View class="px-2.5 py-1.5 rounded-lg bg-accent/10 border border-accent/25 flex-row items-center justify-between gap-2">
@@ -39,40 +44,74 @@ export function FailoverChainCard(props: FailoverChainCardProps) {
             </View>
           </View>
           <Each of={props.failoverChain()} key={(c) => c.providerId}>
-            {(cand, cIdx) => (
-              <View class="px-2.5 py-1.5 rounded-lg bg-secondary/70 border border-border/60 flex-row items-center justify-between gap-2">
-                <View class="flex-row items-center gap-2 flex-1 min-w-0">
-                  <Text class="text-xs font-medium text-muted-foreground">
-                    #{cIdx() + 1}
-                  </Text>
-                  <Text class="text-xs text-foreground" style={{ numberOfLines: 1 }}>
-                    {cand().label} · {cand().model}
-                  </Text>
-                </View>
-                <View class="flex-row items-center gap-1">
-                  <If when={cIdx() > 0}>
+            {(cand, cIdx) => {
+              const cooldownSec = () => {
+                providerHealthVersion();
+                const st = getProviderHealth(cand().providerId);
+                return st.cooldownUntil > Date.now()
+                  ? Math.ceil((st.cooldownUntil - Date.now()) / 1000)
+                  : 0;
+              };
+              const lastLat = () => {
+                providerHealthVersion();
+                return getProviderHealth(cand().providerId).lastLatencyMs;
+              };
+              return (
+                <View class="px-2.5 py-1.5 rounded-lg bg-secondary/70 border border-border/60 flex-row items-center justify-between gap-2">
+                  <View class="flex-row items-center gap-2 flex-1 min-w-0">
                     <View
-                      role="button"
-                      accessibilityLabel="Move failover up"
-                      class="px-1.5 py-0.5 rounded bg-card border border-border hover:bg-muted/80"
-                      onPress={() => props.onMoveFailoverProvider(cand().providerId, -1)}
-                    >
-                      <Text class="text-xs text-muted-foreground">↑</Text>
-                    </View>
-                  </If>
-                  <If when={cIdx() < props.failoverChain().length - 1}>
-                    <View
-                      role="button"
-                      accessibilityLabel="Move failover down"
-                      class="px-1.5 py-0.5 rounded bg-card border border-border hover:bg-muted/80"
-                      onPress={() => props.onMoveFailoverProvider(cand().providerId, 1)}
-                    >
-                      <Text class="text-xs text-muted-foreground">↓</Text>
-                    </View>
-                  </If>
+                      class={`w-1.5 h-1.5 rounded-full shrink-0 ${
+                        cooldownSec() > 0 ? "bg-amber-500" : "bg-emerald-500"
+                      }`}
+                    />
+                    <Text class="text-xs font-medium text-muted-foreground">
+                      #{cIdx() + 1}
+                    </Text>
+                    <Text class="text-xs text-foreground flex-1" style={{ numberOfLines: 1 }}>
+                      {cand().label} · {cand().model}
+                    </Text>
+                    <If when={cooldownSec() > 0}>
+                      <View
+                        role="button"
+                        class="px-1.5 py-0.5 rounded bg-amber-500/15 active:opacity-80 shrink-0"
+                        onPress={() => resetProviderCooldown(cand().providerId)}
+                      >
+                        <Text class="text-xs font-medium text-amber-600 dark:text-amber-400">
+                          {L("models.cooldownReset", { sec: cooldownSec() })}
+                        </Text>
+                      </View>
+                    </If>
+                    <If when={cooldownSec() === 0 && Boolean(lastLat())}>
+                      <Text class="text-xs text-muted-foreground shrink-0">
+                        {Math.round(lastLat()!)}ms
+                      </Text>
+                    </If>
+                  </View>
+                  <View class="flex-row items-center gap-1 shrink-0">
+                    <If when={cIdx() > 0}>
+                      <View
+                        role="button"
+                        accessibilityLabel="Move failover up"
+                        class="px-1.5 py-0.5 rounded bg-card border border-border hover:bg-muted/80"
+                        onPress={() => props.onMoveFailoverProvider(cand().providerId, -1)}
+                      >
+                        <Text class="text-xs text-muted-foreground">↑</Text>
+                      </View>
+                    </If>
+                    <If when={cIdx() < props.failoverChain().length - 1}>
+                      <View
+                        role="button"
+                        accessibilityLabel="Move failover down"
+                        class="px-1.5 py-0.5 rounded bg-card border border-border hover:bg-muted/80"
+                        onPress={() => props.onMoveFailoverProvider(cand().providerId, 1)}
+                      >
+                        <Text class="text-xs text-muted-foreground">↓</Text>
+                      </View>
+                    </If>
+                  </View>
                 </View>
-              </View>
-            )}
+              );
+            }}
           </Each>
         </View>
       </View>

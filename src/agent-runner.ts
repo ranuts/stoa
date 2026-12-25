@@ -399,14 +399,23 @@ export async function executeAssistantTurn(ctx: AgentTurnContext): Promise<strin
   let effectiveRoute: RouteTarget = ctx.routeTarget;
   let effectiveThinking = ctx.enableThinking;
   let effectiveMaxTokens = ctx.maxTokens;
+  let actualModelName = ctx.modelName;
+  let routeReason: string | undefined;
+  let failoverFrom: string | undefined;
   if (ctx.autoRoute) {
     const rec = recommendRoute(userText, images.length > 0);
     effectiveThinking = rec.enableThinking;
     ctx.setEnableThinking(rec.enableThinking);
     if (rec.suggestedRoute === "cloud" && isCloudConfigReady(ctx.cloudConfig, ctx.cloudProviderUrls)) {
       effectiveRoute = "cloud";
+      actualModelName = ctx.cloudConfig.model || actualModelName;
+      routeReason = rec.reason;
     } else if (rec.suggestedModelId && ctx.onSuggestedLocalModel) {
-      await ctx.onSuggestedLocalModel(rec.suggestedModelId, rec.reason);
+      const switched = await ctx.onSuggestedLocalModel(rec.suggestedModelId, rec.reason);
+      if (switched) {
+        actualModelName = rec.suggestedModelId;
+        routeReason = rec.reason;
+      }
     }
   }
 
@@ -526,11 +535,14 @@ export async function executeAssistantTurn(ctx: AgentTurnContext): Promise<strin
     });
     if (healthyFallbacks.length > 0) {
       const next = healthyFallbacks[0];
+      failoverFrom = activeProviderId;
       triedProviderIds.add(next.providerId);
       activeBaseUrl = next.baseUrl;
       activeApiKey = next.apiKey;
       activeModelId = next.model;
       activeProviderId = next.providerId;
+      actualModelName = next.model;
+      routeReason = `${failoverFrom} (cooldown) → ${next.label}`;
       ctx.showNotice(
         ctx.locale === "zh"
           ? `主渠道冷却中，已自动路由至备用通道：${next.label} (${next.model})`
@@ -613,11 +625,14 @@ export async function executeAssistantTurn(ctx: AgentTurnContext): Promise<strin
           }).filter((cand) => !(extra && extra.length > 0 && cand.baseUrl.startsWith("cli://")));
           if (fallbacks.length > 0) {
             const next = fallbacks[0];
+            if (!failoverFrom) failoverFrom = activeProviderId;
             triedProviderIds.add(next.providerId);
             activeBaseUrl = next.baseUrl;
             activeApiKey = next.apiKey;
             activeModelId = next.model;
             activeProviderId = next.providerId;
+            actualModelName = next.model;
+            routeReason = `${failoverFrom} (failover) → ${next.label}`;
             ctx.showNotice(
               ctx.locale === "zh"
                 ? `主渠道受限，已自动切换至备用通道：${next.label} (${next.model})`
@@ -870,7 +885,9 @@ export async function executeAssistantTurn(ctx: AgentTurnContext): Promise<strin
           sources: m.sources,
           metrics: currentRes.metrics,
           plan: finalPlan,
-          modelName: ctx.modelName,
+          modelName: actualModelName,
+          routeReason,
+          failoverFrom,
         };
         const prevVersions = ctx.previousVersions ?? [];
         const allVersions = prevVersions.length > 0 ? [...prevVersions, nextVersion] : undefined;
@@ -893,7 +910,9 @@ export async function executeAssistantTurn(ctx: AgentTurnContext): Promise<strin
           suggestWebSearchRetry: shouldSuggestWebRetry ? userText : undefined,
           metrics: currentRes.metrics,
           plan: finalPlan,
-          modelName: ctx.modelName,
+          modelName: actualModelName,
+          routeReason,
+          failoverFrom,
           truncated: isTruncated || undefined,
           versions: allVersions,
           activeVersionIndex: allVersions ? allVersions.length - 1 : undefined,

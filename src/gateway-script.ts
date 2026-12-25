@@ -100,6 +100,13 @@ rl.on("line", (line) => {
               : []),
       };
       if (typeof onDesktopStateChanged === "function") onDesktopStateChanged();
+    } else if (msg && msg.type === "router_config") {
+      if (typeof msg.cloudUpstream === "string") CLOUD_UPSTREAM = trimSlash(msg.cloudUpstream);
+      if (typeof msg.cloudApiKey === "string") CLOUD_KEY = msg.cloudApiKey;
+      if (typeof msg.cloudModel === "string" && msg.cloudModel.trim()) CLOUD_MODEL = msg.cloudModel.trim();
+      if (typeof msg.autoRoute === "boolean") AUTO_ROUTE = msg.autoRoute;
+      if (Array.isArray(msg.failoverCandidates)) FAILOVER_CANDIDATES = msg.failoverCandidates;
+      CLOUD_HTTP_READY = Boolean(CLOUD_UPSTREAM && CLOUD_KEY && !CLOUD_UPSTREAM.toLowerCase().startsWith("cli://"));
     } else if (msg && msg.type === "revoke_peer" && typeof msg.clientId === "string" && msg.clientId) {
       revokedClientIds.add(msg.clientId);
       connectedPeers.delete(msg.clientId);
@@ -121,10 +128,12 @@ const HOST = ALLOW_LAN ? "0.0.0.0" : "127.0.0.1";
 const DATA_DIR = String(cfg.dataDir || process.env.STOA_DATA_DIR || "");
 const trimSlash = (s) => { let r = s; while (r.endsWith("/")) r = r.slice(0, -1); return r; };
 const LOCAL_UPSTREAM = trimSlash(String(cfg.localUpstream || process.env.STOA_LOCAL_UPSTREAM || "http://127.0.0.1:8080"));
-const CLOUD_UPSTREAM = trimSlash(String(cfg.cloudUpstream || process.env.STOA_CLOUD_UPSTREAM || ""));
-const CLOUD_KEY = String(cfg.cloudApiKey || "");
-const CLOUD_HTTP_READY = Boolean(CLOUD_UPSTREAM && CLOUD_KEY && !CLOUD_UPSTREAM.toLowerCase().startsWith("cli://"));
-const CLOUD_MODEL = String(cfg.cloudModel || process.env.STOA_CLOUD_MODEL || "gpt-4o-mini");
+let CLOUD_UPSTREAM = trimSlash(String(cfg.cloudUpstream || process.env.STOA_CLOUD_UPSTREAM || ""));
+let CLOUD_KEY = String(cfg.cloudApiKey || "");
+let CLOUD_HTTP_READY = Boolean(CLOUD_UPSTREAM && CLOUD_KEY && !CLOUD_UPSTREAM.toLowerCase().startsWith("cli://"));
+let CLOUD_MODEL = String(cfg.cloudModel || process.env.STOA_CLOUD_MODEL || "gpt-4o-mini");
+let AUTO_ROUTE = true;
+let FAILOVER_CANDIDATES = [];
 const AUTH_TOKEN = String(cfg.authToken || "");
 const COMPANION_TOKEN = String(cfg.companionToken || AUTH_TOKEN);
 const E2EE_KEY = String(cfg.e2eeKey || "");
@@ -1128,6 +1137,10 @@ async function handleRequest(req, res) {
 
   if (url === "/v1/models" && req.method === "GET") {
     const models = [
+      { id: "stoa/auto", object: "model", owned_by: "stoa-router" },
+      { id: "stoa/fast", object: "model", owned_by: "stoa-router" },
+      { id: "stoa/code", object: "model", owned_by: "stoa-router" },
+      { id: "stoa/reasoning", object: "model", owned_by: "stoa-router" },
       { id: "stoa-local", object: "model", owned_by: "stoa-local" },
       ...(CLOUD_HTTP_READY ? [{ id: "stoa-cloud", object: "model", owned_by: "stoa-cloud" }] : []),
     ];
@@ -1158,58 +1171,98 @@ async function handleRequest(req, res) {
       return;
     }
 
+    const rawModel = String(parsed.model || "").trim();
+    const lowerModel = rawModel.toLowerCase();
+    const isVirtualAuto = lowerModel === "stoa/auto" || lowerModel === "auto";
+    const isVirtualCloudTier = lowerModel === "stoa/code" || lowerModel === "stoa/reasoning";
+    const isVirtualFast = lowerModel === "stoa/fast" || lowerModel === "stoa-local";
+    const promptChars = Array.isArray(parsed.messages)
+      ? parsed.messages.reduce((acc, m) => acc + String(m?.content || "").length, 0)
+      : 0;
+    const autoWantsCloud = (isVirtualAuto || (AUTO_ROUTE && !isVirtualFast && !rawModel)) && promptChars > 6000;
     const forceCloud =
       req.headers["x-stoa-route"] === "cloud" ||
-      parsed.model === "stoa-cloud" ||
-      parsed.model === "cloud";
+      lowerModel === "stoa-cloud" ||
+      lowerModel === "cloud" ||
+      isVirtualCloudTier ||
+      autoWantsCloud ||
+      lowerModel.startsWith("claude-") ||
+      lowerModel.startsWith("gpt-");
 
     const useCloud = forceCloud && CLOUD_HTTP_READY;
-    const cloudEndpoint = CLOUD_UPSTREAM.endsWith("/chat/completions")
-      ? CLOUD_UPSTREAM
-      : CLOUD_UPSTREAM.endsWith("/v1")
-        ? \`\${CLOUD_UPSTREAM}/chat/completions\`
-        : \`\${CLOUD_UPSTREAM}/v1/chat/completions\`;
-    const targetUrl = useCloud
-      ? cloudEndpoint
-      : \`\${LOCAL_UPSTREAM}/v1/chat/completions\`;
-
-    if (useCloud && (parsed.model === "stoa-cloud" || parsed.model === "cloud")) {
-      parsed.model = CLOUD_MODEL;
-    }
-
-    const bodyToSend = useCloud ? maskOutboundPayload(parsed) : parsed;
-    const headers = { "Content-Type": "application/json" };
-    // Never forward Stoa's master Gateway Authorization header to LOCAL_UPSTREAM
-    if (useCloud) headers.Authorization = \`Bearer \${CLOUD_KEY}\`;
+    const toChatUrl = (base) =>
+      base.endsWith("/chat/completions")
+        ? base
+        : base.endsWith("/v1")
+          ? \`\${base}/chat/completions\`
+          : \`\${base}/v1/chat/completions\`;
+    const isAliasModel =
+      !rawModel ||
+      lowerModel.startsWith("stoa/") ||
+      lowerModel === "stoa-cloud" ||
+      lowerModel === "cloud" ||
+      lowerModel === "auto" ||
+      (lowerModel.startsWith("claude-") && !CLOUD_UPSTREAM.toLowerCase().includes("anthropic.com"));
 
     const ac = new AbortController();
     req.on("close", () => ac.abort());
-    try {
-      const upstream = await fetch(targetUrl, {
-        method: "POST",
-        headers,
-        body: JSON.stringify(bodyToSend),
-        signal: ac.signal,
-      });
-      res.writeHead(upstream.status, {
-        "Content-Type": upstream.headers.get("content-type") || "application/json",
-        "X-Stoa-Route": useCloud ? "cloud" : "local",
-      });
-      if (!upstream.body) { res.end(); return; }
-      const reader = upstream.body.getReader();
-      while (true) {
-        const { value, done } = await reader.read();
-        if (done) break;
-        if (value) res.write(Buffer.from(value));
-      }
-      res.end();
-    } catch (err) {
-      if (!res.headersSent) {
-        res.writeHead(502, { "Content-Type": "application/json" });
-        res.end(JSON.stringify({ error: { message: \`Stoa gateway upstream error: \${err?.message || err}\` } }));
-      } else {
+    const targets = useCloud
+      ? [
+          { baseUrl: CLOUD_UPSTREAM, apiKey: CLOUD_KEY, model: isAliasModel ? CLOUD_MODEL : rawModel, route: "cloud" },
+          ...FAILOVER_CANDIDATES.filter((c) => c && c.baseUrl && !String(c.baseUrl).startsWith("cli://")).map((c) => ({
+            baseUrl: trimSlash(String(c.baseUrl)),
+            apiKey: String(c.apiKey || ""),
+            model: String(c.model || CLOUD_MODEL),
+            route: "cloud-failover",
+          })),
+        ]
+      : [{ baseUrl: LOCAL_UPSTREAM, apiKey: "", model: rawModel, route: "local" }];
+
+    let lastErr = null;
+    for (let idx = 0; idx < targets.length; idx++) {
+      const t = targets[idx];
+      const payload = { ...parsed };
+      if (t.route !== "local" && t.model) payload.model = t.model;
+      const bodyToSend = t.route !== "local" ? maskOutboundPayload(payload) : payload;
+      const headers = { "Content-Type": "application/json" };
+      if (t.route !== "local" && t.apiKey) headers.Authorization = \`Bearer \${t.apiKey}\`;
+      try {
+        const upstream = await fetch(toChatUrl(t.baseUrl), {
+          method: "POST",
+          headers,
+          body: JSON.stringify(bodyToSend),
+          signal: ac.signal,
+        });
+        if (
+          idx < targets.length - 1 &&
+          (upstream.status === 429 || upstream.status === 502 || upstream.status === 503 || upstream.status === 504)
+        ) {
+          continue;
+        }
+        res.writeHead(upstream.status, {
+          "Content-Type": upstream.headers.get("content-type") || "application/json",
+          "X-Stoa-Route": t.route,
+          "X-Stoa-Model": t.model || rawModel || "local",
+        });
+        if (!upstream.body) { res.end(); return; }
+        const reader = upstream.body.getReader();
+        while (true) {
+          const { value, done } = await reader.read();
+          if (done) break;
+          if (value) res.write(Buffer.from(value));
+        }
         res.end();
+        return;
+      } catch (err) {
+        lastErr = err;
+        if (idx < targets.length - 1 && !ac.signal.aborted) continue;
       }
+    }
+    if (!res.headersSent) {
+      res.writeHead(502, { "Content-Type": "application/json" });
+      res.end(JSON.stringify({ error: { message: \`Stoa gateway upstream error: \${lastErr?.message || lastErr}\` } }));
+    } else {
+      res.end();
     }
     return;
   }
@@ -1226,11 +1279,27 @@ async function handleRequest(req, res) {
       return;
     }
 
+    const rawAnthModel = String(parsed.model || "").trim();
+    const lowerAnthModel = rawAnthModel.toLowerCase();
     const forceCloud =
       req.headers["x-stoa-route"] === "cloud" ||
-      parsed.model === "stoa-cloud" ||
-      parsed.model === "cloud";
+      lowerAnthModel === "stoa-cloud" ||
+      lowerAnthModel === "cloud" ||
+      lowerAnthModel === "stoa/auto" ||
+      lowerAnthModel === "stoa/code" ||
+      lowerAnthModel === "stoa/reasoning" ||
+      lowerAnthModel.startsWith("claude-");
     const useCloud = forceCloud && CLOUD_HTTP_READY;
+    if (
+      useCloud &&
+      !CLOUD_UPSTREAM.toLowerCase().includes("anthropic.com") &&
+      (lowerAnthModel.startsWith("claude-") ||
+        lowerAnthModel.startsWith("stoa/") ||
+        lowerAnthModel === "stoa-cloud" ||
+        lowerAnthModel === "cloud")
+    ) {
+      parsed.model = CLOUD_MODEL;
+    }
 
     // Direct passthrough when cloud upstream is itself Anthropic
     if (useCloud && CLOUD_UPSTREAM.toLowerCase().includes("anthropic.com")) {

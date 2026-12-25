@@ -566,6 +566,17 @@ export function MessageList(props: MessageListProps) {
                       multiline
                       value={editingDraft()}
                       onChange={(e) => editingDraft.set(e.value)}
+                      onKeyDown={(e) => {
+                        if (e.key === "Escape") {
+                          editingMsgId.set(null);
+                          return;
+                        }
+                        if (e.key === "Enter" && (e.modifiers.platform || e.modifiers.control)) {
+                          const next = editingDraft().trim();
+                          editingMsgId.set(null);
+                          if (next) props.onEditAndBranch(msg().id, next);
+                        }
+                      }}
                     />
                     <View class="flex-row justify-end gap-2">
                       <View
@@ -787,13 +798,32 @@ export function MessageList(props: MessageListProps) {
                     <If when={Boolean(msg().metrics) || Boolean(msg().modelName)}>
                       <View
                         tooltip={
-                          msg().metrics ? (
-                            <Tooltip>{formatMetrics(msg().metrics!, currentLocale())}</Tooltip>
+                          msg().routeReason || msg().metrics ? (
+                            <Tooltip>
+                              {[
+                                msg().failoverFrom
+                                  ? `Failover ← ${msg().failoverFrom}`
+                                  : msg().routeReason
+                                    ? `Auto-Router: ${msg().routeReason}`
+                                    : "",
+                                msg().metrics ? formatMetrics(msg().metrics!, currentLocale()) : "",
+                              ]
+                                .filter(Boolean)
+                                .join(" · ")}
+                            </Tooltip>
                           ) : undefined
                         }
-                        class="px-1.5 py-0.5 rounded-md flex-row items-center gap-1"
+                        class="px-1.5 py-0.5 rounded-md flex-row items-center gap-1.5"
                       >
-                        <Text class="text-xs text-muted-foreground/60" style={monoFont()}>
+                        <If when={Boolean(msg().failoverFrom)}>
+                          <Text class="text-xs font-medium text-amber-500">
+                            ↪ {msg().failoverFrom}
+                          </Text>
+                        </If>
+                        <If when={!msg().failoverFrom && Boolean(msg().routeReason)}>
+                          <Text class="text-xs text-accent">✨</Text>
+                        </If>
+                        <Text class="text-xs text-muted-foreground/75" style={monoFont()}>
                           {[
                             msg().modelName ?? "",
                             msg().metrics

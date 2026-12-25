@@ -4,6 +4,7 @@ import { CLOUD_PROVIDERS, detectCloudProvider, isCloudConfigReady } from "../clo
 import { getEngineRssMb } from "../engine";
 import { detectHardwareProfile } from "../fit";
 import {
+  pushGatewayRouterConfig,
   pushRemoteDesktopState,
   type RemoteAvailableModel,
   type RemoteDesktopSnapshot,
@@ -13,7 +14,12 @@ import { loadGoogleGmailSession } from "../gmail";
 import { tr } from "../i18n";
 import { SessionKvSlotManager } from "../kv-cache";
 import { pushAppNotification } from "../notifications";
-import { getDailyUsageSummary, getProviderHealth } from "../provider-pool";
+import {
+  buildCompliantFailoverCandidates,
+  getDailyUsageSummary,
+  getProviderHealth,
+  providerHealthVersion,
+} from "../provider-pool";
 import {
   connectRemoteDesktopWs,
   fetchRemoteDesktopStatus,
@@ -539,6 +545,36 @@ export function registerAppLifecycle(hooks: AppLifecycleHooks): void {
         }, Math.max(20, 180 - elapsed));
       }
     }
+  });
+
+  // 9b. Hot-reload Local Gateway router config whenever Cloud/Auto-Router/Failover changes
+  effect(() => {
+    if (!desktop || !store.gatewayRunning()) return;
+    providerHealthVersion();
+    const cc = store.cloudConfig();
+    const keys = store.cloudProviderKeys();
+    const urls = store.cloudProviderUrls();
+    const models = store.cloudProviderModels();
+    store.providerFailoverOrder();
+    const fallbacks = buildCompliantFailoverCandidates({
+      primaryBaseUrl: cc.baseUrl,
+      primaryModel: cc.model,
+      providerKeys: keys,
+      providerUrls: urls,
+      providerModels: models,
+    });
+    pushGatewayRouterConfig({
+      cloudUpstream: cc.baseUrl,
+      cloudApiKey: cc.apiKey,
+      cloudModel: cc.model,
+      autoRoute: store.autoRoute(),
+      failoverCandidates: fallbacks.map((c) => ({
+        baseUrl: c.baseUrl,
+        apiKey: c.apiKey,
+        model: c.model,
+        label: c.label,
+      })),
+    });
   });
 
   // 10. Mobile Companion -> Desktop live sync (WebSocket Hibernation for relay, HTTP poll for LAN)

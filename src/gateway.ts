@@ -196,6 +196,21 @@ export function pushRemoteDesktopState(snapshot: RemoteDesktopSnapshot): void {
   }
 }
 
+export function pushGatewayRouterConfig(cfg: {
+  cloudUpstream?: string;
+  cloudApiKey?: string;
+  cloudModel?: string;
+  autoRoute?: boolean;
+  failoverCandidates?: Array<{ baseUrl: string; apiKey: string; model: string; label: string }>;
+}): void {
+  if (!gatewayChild) return;
+  try {
+    gatewayChild.write(`${JSON.stringify({ type: "router_config", ...cfg })}\n`);
+  } catch {
+    // ignore if gateway child closed
+  }
+}
+
 function generateGatewayToken(): string {
   const bytes = new Uint8Array(24);
   if (typeof crypto === "undefined" || typeof crypto.getRandomValues !== "function") {

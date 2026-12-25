@@ -1,6 +1,6 @@
 import * as fs from "fs/promises";
 import { spawn } from "process";
-import { Clipboard, Scroll, Text, View, WebView, colorScheme, computed, effect, signal } from "nsh";
+import { Clipboard, Scroll, Text, View, WebView, cleanup, colorScheme, computed, effect, signal } from "nsh";
 import { FileDialog, revealPath } from "nsh/desktop";
 import { buildArtifactThemeStyleTag } from "../artifact-skill";
 import { tr, type I18nKey, type Locale } from "../i18n";
@@ -152,6 +152,14 @@ export function WorkspacePanel(props: WorkspacePanelProps) {
   let loadDirSeq = 0;
   let previewSeq = 0;
   let copyArtifactTimer: ReturnType<typeof setTimeout> | null = null;
+  effect(() => {
+    cleanup(() => {
+      if (copyArtifactTimer) {
+        clearTimeout(copyArtifactTimer);
+        copyArtifactTimer = null;
+      }
+    });
+  });
 
   const loadDir = async (dir: string) => {
     const seq = ++loadDirSeq;

@@ -115,6 +115,7 @@
     "configureMoreCloudCta": "+ 配置更多云端服务商 / Key…",
     "manageAllModels": "管理全部模型 / 导入 GGUF…",
     "customProviderBadge": "自定义",
+    "filterModelsPlaceholder": "搜索模型或渠道…",
     "openFolder": "打开本地目录 (⌘O)",
     "attachFiles": "添加文件 (PDF / 代码)",
     "attachImages": "添加图片 (识图)",
@@ -230,7 +231,8 @@
     "pairPinLabel": "6 位配对码",
     "pairPinHint": "手机端直接输入这 6 位数字即可秒连（默认端到端加密，Wi-Fi 与 5G 通用）。",
     "sectionDevApi": "开发者接口（可选）",
-    "devApiTitle": "供 Claude Code / Cursor / 第三方工具调用"
+    "devApiTitle": "供 Claude Code / Cursor / 第三方工具调用",
+    "devApiStartHint": "启动本地网关后即可让 Claude Code / Cursor 通过 Stoa 自动路由调用模型。"
   },
   "models": {
     "localSubTab": "本地模型",
@@ -277,6 +279,10 @@
     "scanLocalGwFound": "发现 {{count}} 个本机运行中的网关",
     "localGwConnected": "已一键接入 {{name}}",
     "cooldownLabel": "冷却 {{sec}}s",
+    "cooldownReset": "冷却 {{sec}}s · 重置",
+    "failoverAutoTag": "429 / 5xx 自动故障转移",
+    "showAllModels": "展开全部 {{count}} 个",
+    "showFewerModels": "收起列表",
     "cliBackendsTitle": "官方订阅 CLI 后端（合规子进程调用）",
     "cliBackendsDesc": "直接调用本机官方 claude / codex / gemini CLI 进程，绝不提取或伪造 OAuth Token，安全使用订阅额度。",
     "cliScanBtn": "检测本机 CLI",
@@ -517,7 +523,18 @@
     "copyLastReply": "复制上一条回复",
     "deleteThread": "删除当前会话",
     "toggleThinking": "切换深度思考",
-    "toggleWeb": "切换实时联网"
+    "toggleWeb": "切换实时联网",
+    "quickModelPicker": "快速切换模型",
+    "chooseWorkspace": "选择工作区目录",
+    "toggleWorkspaceDock": "切换右侧工作区面板",
+    "thinkingOn": "深度思考：已开启",
+    "thinkingOff": "深度思考：已关闭",
+    "webSearchOn": "实时联网：已开启",
+    "webSearchOff": "实时联网：已关闭"
+  },
+  "topbar": {
+    "hideSidebar": "隐藏侧边栏",
+    "showSidebar": "展开侧边栏"
   },
   "permissions": {
     "title": "系统权限检测 (macOS)",

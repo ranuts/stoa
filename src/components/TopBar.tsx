@@ -193,7 +193,15 @@ export function TopBar(props: TopBarProps) {
         <View
           role="button"
           accessibilityLabel="Toggle Sidebar"
-          tooltip={<Tooltip>{props.sidebarOpen?.() ? (isMac ? "Hide sidebar (⌘\\)" : "Hide sidebar (Ctrl+\\)") : (isMac ? "Show sidebar (⌘\\)" : "Show sidebar (Ctrl+\\)")}</Tooltip>}
+          tooltip={
+            <Tooltip>
+              {tr(
+                props.locale?.() ?? "en",
+                props.sidebarOpen?.() ? "topbar.hideSidebar" : "topbar.showSidebar",
+              )}{" "}
+              ({isMac ? "⌘\\" : "Ctrl+\\"})
+            </Tooltip>
+          }
           class={`${props.desktop ? "w-7 h-7" : "w-10 h-10"} rounded-lg hover:bg-muted/70 active:scale-95 items-center justify-center transition-all duration-150 focus-visible:ring-2 focus-visible:ring-ring`}
           onPress={props.onToggleSidebar}
         >
@@ -222,13 +230,8 @@ export function TopBar(props: TopBarProps) {
                 class="group px-2 py-0.5 rounded-md hover:bg-muted/60 transition-colors max-w-md min-w-0 shrink flex-row items-center gap-1.5 focus-visible:ring-2 focus-visible:ring-ring"
                 onPress={() => {
                   if (!props.onRenameSession) return;
-                  if (props.desktop) {
-                    titleDraft.set(props.sessionTitle());
-                    editingTitle.set(true);
-                    return;
-                  }
                   const now = Date.now();
-                  if (now - lastTitleClick < 340) {
+                  if (now - lastTitleClick < 360) {
                     lastTitleClick = 0;
                     titleDraft.set(props.sessionTitle());
                     editingTitle.set(true);

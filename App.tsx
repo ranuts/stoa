@@ -797,6 +797,17 @@ function App() {
         store.rightDockTab.set("files");
         store.workspacePanelOpen.set(true);
       }}
+      autoRoute={store.autoRoute}
+      onToggleAutoRoute={() => {
+        const next = !store.autoRoute();
+        store.autoRoute.set(next);
+        showNotice(
+          tr(
+            store.locale(),
+            next ? "mobileHub.autoRouteEnabledNotice" : "mobileHub.autoRouteDisabledNotice",
+          ),
+        );
+      }}
       isRemoteMode={() => mobile && store.remoteConnected()}
       remoteAutoRoute={store.remoteAutoRoute}
       remoteModelLabel={() =>

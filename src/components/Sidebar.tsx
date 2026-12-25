@@ -93,13 +93,14 @@ export function Sidebar(props: SidebarProps) {
   const L = (k: I18nKey, p?: Record<string, string | number>) =>
     tr(props.locale?.() ?? "en", k, p);
 
-  // Cancel inline rename on first Escape press even while <Input> has focus
+  // Cancel inline rename or multi-select on first Escape press
   effect(() => {
-    if (!renamingId()) return;
+    if (!renamingId() && !multiSelect()) return;
     const offEsc = keymap.bind(
       "escape",
       () => {
-        renamingId.set(null);
+        if (renamingId()) renamingId.set(null);
+        else if (multiSelect()) exitMultiSelect();
       },
       { when: "always", overFocused: true },
     );

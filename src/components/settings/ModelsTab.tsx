@@ -1,5 +1,6 @@
 import { Clipboard, colorScheme, computed, signal, Text, View } from "nsh";
 import { Input } from "nsh/base";
+import { Icon } from "../Icon";
 import { CLI_AGENT_DEFINITIONS, detectInstalledCliAgents } from "../../cli-backend";
 import {
   CLOUD_PROVIDERS,
@@ -19,6 +20,7 @@ import {
   getDailyUsageSummary,
   getProviderFailoverOrder,
   getProviderHealth,
+  providerHealthVersion,
   setProviderFailoverOrder,
   type DetectedLocalGateway,
 } from "../../provider-pool";
@@ -77,6 +79,7 @@ export function ModelsTab(props: SettingsModalProps) {
 
   const failoverChain = computed(() => {
     failoverOrderNonce();
+    providerHealthVersion();
     props.providerFailoverOrder?.();
     return buildCompliantFailoverCandidates({
       primaryBaseUrl: props.cloudConfig().baseUrl,
@@ -84,8 +87,10 @@ export function ModelsTab(props: SettingsModalProps) {
       providerKeys: props.cloudProviderKeys(),
       providerUrls: props.cloudProviderUrls(),
       providerModels: props.cloudProviderModels(),
+      includeCoolingDown: true,
     });
   });
+  const showAllProviderModels = signal<Record<string, boolean>>({});
 
   const moveFailoverProvider = (providerId: string, dir: -1 | 1) => {
     const currentIds = failoverChain().map((c) => c.providerId);
@@ -526,7 +531,7 @@ export function ModelsTab(props: SettingsModalProps) {
 
                 return (
                   <View
-                    class={idx() < CLOUD_PROVIDERS.length - 1 ? "border-b border-border" : ""}
+                    class={idx() < visibleCloudProviders().length - 1 ? "border-b border-border" : ""}
                   >
                     {/* Compact Provider Summary Row */}
                     <View
@@ -561,7 +566,7 @@ export function ModelsTab(props: SettingsModalProps) {
                       <View class="flex-row items-center gap-2">
                         <If when={cooldownSec() > 0}>
                           <View class="px-1.5 py-0.5 rounded bg-amber-500/15">
-                            <Text class="text-xs font-medium text-amber-600">
+                            <Text class="text-xs font-medium text-amber-600 dark:text-amber-400">
                               {L("models.cooldownLabel", { sec: cooldownSec() })}
                             </Text>
                           </View>
@@ -590,9 +595,11 @@ export function ModelsTab(props: SettingsModalProps) {
                               : L("models.providerSetup")}
                           </Text>
                         </View>
-                        <Text class="text-xs text-muted-foreground">
-                          {isExpanded() ? "▲" : "▼"}
-                        </Text>
+                        <Icon
+                          name={isExpanded() ? "chevron-down" : "chevron-right"}
+                          size={13}
+                          tone="muted"
+                        />
                       </View>
                     </View>
 
@@ -786,7 +793,14 @@ export function ModelsTab(props: SettingsModalProps) {
                           </Text>
                           <If when={availModels().length > 0}>
                             <View class="flex-row flex-wrap gap-1.5">
-                              <Each of={availModels().slice(0, 10)} key={(id) => id}>
+                              <Each
+                                of={
+                                  showAllProviderModels()[prov().id]
+                                    ? availModels()
+                                    : availModels().slice(0, 12)
+                                }
+                                key={(id) => id}
+                              >
                                 {(modelId) => {
                                   const isCurrent = computed(
                                     () =>
@@ -823,6 +837,24 @@ export function ModelsTab(props: SettingsModalProps) {
                                   );
                                 }}
                               </Each>
+                              <If when={availModels().length > 12}>
+                                <View
+                                  role="button"
+                                  class="px-2.5 py-1 rounded-lg bg-secondary border border-border hover:bg-muted/80"
+                                  onPress={() =>
+                                    showAllProviderModels.update((prev) => ({
+                                      ...prev,
+                                      [prov().id]: !prev[prov().id],
+                                    }))
+                                  }
+                                >
+                                  <Text class="text-xs font-medium text-muted-foreground">
+                                    {showAllProviderModels()[prov().id]
+                                      ? L("models.showFewerModels")
+                                      : L("models.showAllModels", { count: availModels().length })}
+                                  </Text>
+                                </View>
+                              </If>
                             </View>
                           </If>
 

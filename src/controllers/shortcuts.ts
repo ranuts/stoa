@@ -114,12 +114,28 @@ export function registerGlobalKeymap(ctx: GlobalShortcutContext): () => void {
     overFocused: true,
   });
   safeBind("mod+shift+m", () => ctx.openDrawer("models"), { when: "always", overFocused: true });
+  safeBind(
+    "mod+shift+l",
+    () => {
+      store.plusMenuOpen.set(false);
+      store.permMenuOpen.set(false);
+      store.modelMenuOpen.update((v) => !v);
+    },
+    { when: "always", overFocused: true },
+  );
+  safeBind(
+    "mod+shift+b",
+    () => store.workspacePanelOpen.update((v) => !v),
+    { when: "always", overFocused: true },
+  );
   safeBind("mod+o", () => ctx.chooseWorkspaceDir(), { when: "always", overFocused: true });
   safeBind(
     "mod+t",
     () => {
       store.enableThinking.update((v) => !v);
-      ctx.showNotice(store.enableThinking() ? "Thinking: ON" : "Thinking: OFF");
+      ctx.showNotice(
+        tr(store.locale(), store.enableThinking() ? "shortcuts.thinkingOn" : "shortcuts.thinkingOff"),
+      );
     },
     { when: "always", overFocused: true },
   );
@@ -127,7 +143,9 @@ export function registerGlobalKeymap(ctx: GlobalShortcutContext): () => void {
     "mod+shift+w",
     () => {
       store.webSearchEnabled.update((v) => !v);
-      ctx.showNotice(store.webSearchEnabled() ? "Web Search: ON" : "Web Search: OFF");
+      ctx.showNotice(
+        tr(store.locale(), store.webSearchEnabled() ? "shortcuts.webSearchOn" : "shortcuts.webSearchOff"),
+      );
     },
     { when: "always", overFocused: true },
   );
@@ -199,8 +217,18 @@ export function handleGlobalKeyDown(
     ctx.openDrawer("general");
     return;
   }
-  if (mod && key === "m") {
+  if (mod && e.modifiers.shift && key === "m") {
     ctx.openDrawer("models");
+    return;
+  }
+  if (mod && e.modifiers.shift && key === "l") {
+    store.plusMenuOpen.set(false);
+    store.permMenuOpen.set(false);
+    store.modelMenuOpen.update((v) => !v);
+    return;
+  }
+  if (mod && e.modifiers.shift && key === "b") {
+    store.workspacePanelOpen.update((v) => !v);
     return;
   }
   if (mod && key === "o") {
@@ -209,12 +237,16 @@ export function handleGlobalKeyDown(
   }
   if (mod && key === "t") {
     store.enableThinking.update((v) => !v);
-    ctx.showNotice(store.enableThinking() ? "Thinking: ON" : "Thinking: OFF");
+    ctx.showNotice(
+      tr(store.locale(), store.enableThinking() ? "shortcuts.thinkingOn" : "shortcuts.thinkingOff"),
+    );
     return;
   }
   if (mod && e.modifiers.shift && key === "w") {
     store.webSearchEnabled.update((v) => !v);
-    ctx.showNotice(store.webSearchEnabled() ? "Web Search: ON" : "Web Search: OFF");
+    ctx.showNotice(
+      tr(store.locale(), store.webSearchEnabled() ? "shortcuts.webSearchOn" : "shortcuts.webSearchOff"),
+    );
     return;
   }
   if (e.key === "Escape") {

@@ -1,5 +1,6 @@
 import { Clipboard, Image, signal, Text, View } from "nsh";
 import { Input } from "nsh/base";
+import { Icon } from "../Icon";
 import {
   DEFAULT_GATEWAY_PORT,
   getGatewayAuthToken,
@@ -110,11 +111,6 @@ export function NetworkTab(props: SettingsModalProps) {
                       : "bg-primary hover:opacity-90"
                   }`}
                   onPress={() => {
-                    if (!props.gatewayRunning() && !relayInfo().host) {
-                      openRelayEditor();
-                      props.onNotice(L("settings.relayRequiredNotice"));
-                      return;
-                    }
                     props.onToggleGateway();
                   }}
                 >
@@ -417,7 +413,7 @@ export function NetworkTab(props: SettingsModalProps) {
                               }
                             >
                               <View class="px-2 py-0.5 rounded-full bg-emerald-500/15">
-                                <Text class="text-xs font-medium text-emerald-600">
+                                <Text class="text-xs font-medium text-emerald-600 dark:text-emerald-400">
                                   {L("remote.activeDevice")}
                                 </Text>
                               </View>
@@ -528,7 +524,7 @@ export function NetworkTab(props: SettingsModalProps) {
       </View>
 
       {/* Card 2 (Desktop only): Progressive-Disclosure Developer Local API */}
-      <If when={props.desktop && props.gatewayRunning()}>
+      <If when={props.desktop}>
         <View class="flex-col gap-1.5">
           <SectionLabel title={L("settings.sectionDevApi")} />
           <View class="rounded-2xl bg-card border border-border/80 overflow-hidden">
@@ -542,16 +538,34 @@ export function NetworkTab(props: SettingsModalProps) {
                   {L("settings.devApiTitle")}
                 </Text>
                 <Text class="text-xs text-muted-foreground mt-0.5">
-                  http://127.0.0.1:{DEFAULT_GATEWAY_PORT} · OpenAI / Anthropic
+                  http://127.0.0.1:{DEFAULT_GATEWAY_PORT} · stoa/auto · OpenAI / Anthropic
                 </Text>
               </View>
-              <Text class="text-xs text-muted-foreground">
-                {devApiExpanded() ? "▲" : "▼"}
-              </Text>
+              <Icon
+                name={devApiExpanded() ? "chevron-down" : "chevron-right"}
+                size={14}
+                tone="muted"
+              />
             </View>
 
             <If when={devApiExpanded()}>
               <View class="border-t border-border/60 flex-col">
+                <If when={!props.gatewayRunning()}>
+                  <View class="px-5 py-3 border-b border-border/50 flex-row items-center justify-between gap-3 bg-secondary/40">
+                    <Text class="text-xs text-muted-foreground flex-1">
+                      {L("settings.devApiStartHint")}
+                    </Text>
+                    <View
+                      role="button"
+                      class="px-3 py-1.5 rounded-lg bg-primary active:scale-95 shrink-0"
+                      onPress={props.onToggleGateway}
+                    >
+                      <Text class="text-xs font-medium text-primary-foreground">
+                        {props.t().start}
+                      </Text>
+                    </View>
+                  </View>
+                </If>
                 <View class="px-5 py-3 border-b border-border/50 flex-row items-center justify-between gap-3">
                   <View class="flex-1 min-w-0">
                     <Text class="text-xs font-medium text-foreground">Claude Code CLI</Text>
@@ -562,7 +576,7 @@ export function NetworkTab(props: SettingsModalProps) {
                         numberOfLines: 1,
                       }}
                     >
-                      ANTHROPIC_BASE_URL=http://127.0.0.1:{DEFAULT_GATEWAY_PORT} claude
+                      ANTHROPIC_BASE_URL=http://127.0.0.1:{DEFAULT_GATEWAY_PORT} ANTHROPIC_AUTH_TOKEN=••• claude
                     </Text>
                   </View>
                   <View
@@ -584,12 +598,12 @@ export function NetworkTab(props: SettingsModalProps) {
 
                 <View class="px-5 py-3 border-b border-border/50 flex-row items-center justify-between gap-3">
                   <View class="flex-1 min-w-0">
-                    <Text class="text-xs font-medium text-foreground">OpenAI Base URL</Text>
+                    <Text class="text-xs font-medium text-foreground">Cursor / OpenAI SDK (Auto-Router)</Text>
                     <Text
                       class="text-xs text-muted-foreground mt-0.5"
                       style={getMonoFontFamily() ? { fontFamily: getMonoFontFamily() } : {}}
                     >
-                      http://127.0.0.1:{DEFAULT_GATEWAY_PORT}/v1
+                      http://127.0.0.1:{DEFAULT_GATEWAY_PORT}/v1 · model: stoa/auto
                     </Text>
                   </View>
                   <View

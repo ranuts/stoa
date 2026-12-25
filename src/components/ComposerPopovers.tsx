@@ -1,8 +1,10 @@
-import { computed, keyboardFrame, Scroll, Text, View } from "nsh";
+import { computed, effect, keyboardFrame, Scroll, signal, Text, View } from "nsh";
+import { Input } from "nsh/base";
 import { CLOUD_PROVIDERS, detectCloudProvider, type CloudProviderId } from "../cloud-presets";
 import { commandDesc, commandLabel } from "../commands";
 import { tr, type I18nKey } from "../i18n";
 import type { ModelSpec } from "../models";
+import { isProviderCoolingDown, providerHealthVersion } from "../provider-pool";
 import { getMonoFontFamily } from "../theme";
 import type { ComposerProps } from "./Composer";
 import { Icon } from "./Icon";
@@ -30,22 +32,46 @@ export function ComposerPopovers(props: ComposerPopoversProps) {
         ? "max-h-60"
         : "max-h-72";
 
+  const modelFilter = signal("");
+  effect(() => {
+    if (!props.modelMenuOpen()) modelFilter.set("");
+  });
+
   const configuredCloudModels = computed(() => {
+    providerHealthVersion();
     const keys = props.cloudProviderKeys();
     const urls = props.cloudProviderUrls();
     const fetched = props.cloudProviderModels();
-    const out: Array<{ providerId: CloudProviderId; providerLabel: string; model: string }> = [];
+    const q = modelFilter().trim().toLowerCase();
+    const out: Array<{
+      providerId: CloudProviderId;
+      providerLabel: string;
+      model: string;
+      coolingDown: boolean;
+    }> = [];
     for (const prov of CLOUD_PROVIDERS) {
       const hasKey = Boolean(keys[prov.id]?.trim());
       const hasCustom = Boolean((prov.isCustom || prov.allowEmptyKey) && urls[prov.id]?.trim());
-      if (!hasKey && !hasCustom) continue;
+      const hasCliModels = prov.baseUrl.startsWith("cli://") && Boolean(fetched[prov.id]?.length);
+      if (!hasKey && !hasCustom && !hasCliModels) continue;
+      const coolingDown = isProviderCoolingDown(prov.id);
       const list = fetched[prov.id]?.length ? fetched[prov.id] : prov.models;
-      for (const m of list.slice(0, 4)) {
+      for (const m of list) {
+        if (
+          q &&
+          !m.toLowerCase().includes(q) &&
+          !prov.label.toLowerCase().includes(q) &&
+          !prov.id.toLowerCase().includes(q)
+        ) {
+          continue;
+        }
         out.push({
           providerId: prov.id,
           providerLabel: prov.isCustom ? L("composer.customProviderBadge") : prov.label,
           model: m,
+          coolingDown,
         });
+        if (out.length >= 40) return out;
       }
     }
     return out;
@@ -54,13 +80,16 @@ export function ComposerPopovers(props: ComposerPopoversProps) {
   const quickLocalModels = computed(() => {
     const runningId = props.runningModelId();
     const cached = props.cachedModels();
-    const list = [...props.allModels()];
+    const q = modelFilter().trim().toLowerCase();
+    const list = [...props.allModels()].filter(
+      (m) => !q || m.name.toLowerCase().includes(q) || m.id.toLowerCase().includes(q),
+    );
     list.sort((a, b) => {
       const score = (m: ModelSpec) =>
         m.id === runningId ? 3 : cached[m.id] ? 2 : m.isCustom ? 1 : 0;
       return score(b) - score(a);
     });
-    return list.slice(0, 6);
+    return q ? list : list.slice(0, 10);
   });
 
   const permissionOptions: Array<{
@@ -151,11 +180,75 @@ export function ComposerPopovers(props: ComposerPopoversProps) {
         </View>
       </If>
 
-      {/* Inline Quick Model Switcher with clear Running / Ready / Download / Cloud badges */}
+      {/* Inline Quick Model Switcher with Auto-Router toggle, search & health dots */}
       <If when={props.modelMenuOpen()}>
         <View
           class={`absolute z-30 ${anchorClass()} ${props.desktop ? "left-10 w-80" : "left-0 right-0"} rounded-2xl bg-popover border border-border shadow-xl p-1.5 overflow-hidden`}
         >
+          <View class="px-1 pt-0.5 pb-1.5 flex-col gap-1.5">
+            <Input
+              autoFocus
+              class="w-full h-8 px-2.5 rounded-xl bg-background border border-input text-xs text-foreground placeholder:text-muted-foreground"
+              placeholder={L("composer.filterModelsPlaceholder")}
+              value={modelFilter()}
+              onChange={(e) => modelFilter.set(e.value)}
+              onKeyDown={(e) => {
+                if (e.key === "Escape") {
+                  props.onCloseModelMenu();
+                  return;
+                }
+                if (e.key === "Enter") {
+                  const firstLocal = props.desktop ? quickLocalModels()[0] : undefined;
+                  const firstCloud = configuredCloudModels()[0];
+                  if (firstLocal) {
+                    props.onCloseModelMenu();
+                    props.onSelectLocalModel(firstLocal);
+                  } else if (firstCloud) {
+                    props.onCloseModelMenu();
+                    props.onActivateCloudModel(firstCloud.providerId, firstCloud.model);
+                  }
+                }
+              }}
+            />
+            <If when={props.desktop && Boolean(props.onToggleAutoRoute)}>
+              <View
+                role="button"
+                class={`px-2.5 py-2 rounded-xl border flex-row items-center justify-between gap-2 transition-colors ${
+                  props.autoRoute?.()
+                    ? "bg-accent/10 border-accent/40"
+                    : "bg-background border-border/60 hover:bg-muted/70"
+                }`}
+                onPress={() => {
+                  props.onToggleAutoRoute?.();
+                }}
+              >
+                <View class="flex-row items-center gap-2 flex-1 min-w-0">
+                  <Icon name="sparkles" size={14} tone={props.autoRoute?.() ? "accent" : "muted"} />
+                  <View class="flex-1 min-w-0">
+                    <Text class="text-xs font-semibold text-foreground" style={{ numberOfLines: 1 }}>
+                      {L("mobileHub.autoRouteTitle")}
+                    </Text>
+                    <Text class="text-xs text-muted-foreground" style={{ numberOfLines: 1 }}>
+                      {L("mobileHub.autoRouteDesc")}
+                    </Text>
+                  </View>
+                </View>
+                <View
+                  class={`px-2 py-0.5 rounded-full shrink-0 ${
+                    props.autoRoute?.() ? "bg-accent" : "bg-secondary"
+                  }`}
+                >
+                  <Text
+                    class={`text-xs font-semibold ${
+                      props.autoRoute?.() ? "text-primary-foreground" : "text-muted-foreground"
+                    }`}
+                  >
+                    {props.autoRoute?.() ? L("common.on") : L("common.off")}
+                  </Text>
+                </View>
+              </View>
+            </If>
+          </View>
           <Scroll class={scrollMaxClass()}>
             <View class="flex-col gap-0.5">
               <If when={props.desktop}>

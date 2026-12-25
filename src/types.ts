@@ -97,6 +97,8 @@ export interface MessageVersion {
   metrics?: TurnMetrics;
   plan?: PlanStep[];
   modelName?: string;
+  routeReason?: string;
+  failoverFrom?: string;
 }
 
 export interface ChatMessage {
@@ -115,6 +117,8 @@ export interface ChatMessage {
   metrics?: TurnMetrics;
   plan?: PlanStep[];
   modelName?: string;
+  routeReason?: string;
+  failoverFrom?: string;
   versions?: MessageVersion[];
   activeVersionIndex?: number;
   interrupted?: boolean;

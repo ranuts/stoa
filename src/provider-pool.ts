@@ -1,3 +1,4 @@
+import { signal, Storage } from "nsh";
 import { CLOUD_PROVIDERS, detectCloudProvider, type CloudProviderId } from "./cloud-presets";
 
 export interface ProviderHealthStats {
@@ -26,8 +27,46 @@ export interface DetectedLocalGateway {
   models: string[];
 }
 
+const PROVIDER_HEALTH_STORAGE_KEY = "stoa.provider-health.v1";
 const healthMap = new Map<string, ProviderHealthStats>();
+let healthHydrated = false;
 let customFailoverOrder: string[] = [];
+
+export const providerHealthVersion = signal(0);
+
+function ensureHealthHydrated(): void {
+  if (healthHydrated) return;
+  healthHydrated = true;
+  try {
+    void Storage.getItem(PROVIDER_HEALTH_STORAGE_KEY)
+      .then((raw) => {
+        if (!raw) return;
+        const parsed = JSON.parse(raw) as Record<string, ProviderHealthStats>;
+        if (!parsed || typeof parsed !== "object") return;
+        let changed = false;
+        for (const [id, st] of Object.entries(parsed)) {
+          if (st && typeof st.providerId === "string" && typeof st.dayKey === "string" && !healthMap.has(id)) {
+            healthMap.set(id, st);
+            changed = true;
+          }
+        }
+        if (changed) providerHealthVersion.update((v) => v + 1);
+      })
+      .catch(() => undefined);
+  } catch {
+    // ignore storage errors in test/headless environments
+  }
+}
+
+function persistHealthMap(): void {
+  try {
+    const obj: Record<string, ProviderHealthStats> = {};
+    for (const [id, st] of healthMap) obj[id] = st;
+    void Storage.setItem(PROVIDER_HEALTH_STORAGE_KEY, JSON.stringify(obj)).catch(() => undefined);
+  } catch {
+    // ignore
+  }
+}
 
 export function getProviderFailoverOrder(): string[] {
   return [...customFailoverOrder];
@@ -109,10 +148,12 @@ function getOrCreateStats(providerId: string, now = Date.now()): ProviderHealthS
 }
 
 export function getProviderHealth(providerId: string, now = Date.now()): ProviderHealthStats {
+  ensureHealthHydrated();
   return { ...getOrCreateStats(providerId, now) };
 }
 
 export function getAllProviderHealth(now = Date.now()): Record<string, ProviderHealthStats> {
+  ensureHealthHydrated();
   const out: Record<string, ProviderHealthStats> = {};
   for (const [id] of healthMap) {
     out[id] = getProviderHealth(id, now);
@@ -121,8 +162,21 @@ export function getAllProviderHealth(now = Date.now()): Record<string, ProviderH
 }
 
 export function isProviderCoolingDown(providerId: string, now = Date.now()): boolean {
+  ensureHealthHydrated();
   const st = healthMap.get(providerId);
   return Boolean(st && st.cooldownUntil > now);
+}
+
+export function resetProviderCooldown(providerId: string): void {
+  ensureHealthHydrated();
+  const st = healthMap.get(providerId);
+  if (st) {
+    st.cooldownUntil = 0;
+    st.consecutiveFailures = 0;
+    st.lastError = undefined;
+    persistHealthMap();
+    providerHealthVersion.update((v) => v + 1);
+  }
 }
 
 export function recordProviderSuccess(
@@ -130,6 +184,7 @@ export function recordProviderSuccess(
   metrics?: { wallMs?: number; predictedN?: number },
   now = Date.now(),
 ): void {
+  ensureHealthHydrated();
   const st = getOrCreateStats(providerId, now);
   st.requestsToday += 1;
   st.outputTokensToday += metrics?.predictedN ?? 0;
@@ -139,6 +194,8 @@ export function recordProviderSuccess(
   st.cooldownUntil = 0;
   st.consecutiveFailures = 0;
   st.lastError = undefined;
+  persistHealthMap();
+  providerHealthVersion.update((v) => v + 1);
 }
 
 export function isFailoverEligibleError(errMsg: string): boolean {
@@ -152,6 +209,7 @@ export function recordProviderFailure(
   errMsg: string,
   now = Date.now(),
 ): number {
+  ensureHealthHydrated();
   const st = getOrCreateStats(providerId, now);
   st.consecutiveFailures += 1;
   st.lastError = errMsg.slice(0, 140);
@@ -161,6 +219,8 @@ export function recordProviderFailure(
   const isRateLimit = /\b429\b|rate[\s_-]?limit|overloaded/i.test(errMsg);
   const cooldownMs = isQuota ? 5 * 60_000 : isRateLimit ? 60_000 : 30_000;
   st.cooldownUntil = now + cooldownMs;
+  persistHealthMap();
+  providerHealthVersion.update((v) => v + 1);
   return cooldownMs;
 }
 
@@ -176,6 +236,7 @@ export function buildCompliantFailoverCandidates(opts: {
   providerUrls?: Record<string, string>;
   providerModels?: Record<string, string[]>;
   excludeProviderIds?: Set<string>;
+  includeCoolingDown?: boolean;
   now?: number;
 }): FailoverCandidate[] {
   const now = opts.now ?? Date.now();
@@ -192,7 +253,7 @@ export function buildCompliantFailoverCandidates(opts: {
   const candidates: FailoverCandidate[] = [];
   for (const preset of orderedPresets) {
     if (excluded.has(preset.id)) continue;
-    if (isProviderCoolingDown(preset.id, now)) continue;
+    if (!opts.includeCoolingDown && isProviderCoolingDown(preset.id, now)) continue;
     const key = (opts.providerKeys[preset.id] ?? "").trim();
     const customUrl = (opts.providerUrls?.[preset.id] ?? "").trim();
     const baseUrl = customUrl || preset.baseUrl;
@@ -229,7 +290,16 @@ export interface DailyUsageSummary {
 // Blended flagship cloud output rate ($15 / 1M output tokens) for savings/spend estimates
 const BLENDED_CLOUD_USD_PER_1K_OUT = 0.015;
 
+const NON_PER_TOKEN_PROVIDERS = new Set([
+  "local",
+  "local-gateway",
+  "claude-cli",
+  "codex-cli",
+  "gemini-cli",
+]);
+
 export function getDailyUsageSummary(now = Date.now()): DailyUsageSummary {
+  ensureHealthHydrated();
   const day = currentDayKey(now);
   let localRequests = 0;
   let localOutputTokens = 0;
@@ -237,7 +307,7 @@ export function getDailyUsageSummary(now = Date.now()): DailyUsageSummary {
   let cloudOutputTokens = 0;
   for (const st of healthMap.values()) {
     if (st.dayKey !== day) continue;
-    if (st.providerId === "local") {
+    if (NON_PER_TOKEN_PROVIDERS.has(st.providerId)) {
       localRequests += st.requestsToday;
       localOutputTokens += st.outputTokensToday;
     } else {
@@ -257,5 +327,12 @@ export function getDailyUsageSummary(now = Date.now()): DailyUsageSummary {
 
 export function resetProviderPoolForTests(): void {
   healthMap.clear();
+  healthHydrated = true;
   customFailoverOrder = [];
+  try {
+    Storage.removeItem(PROVIDER_HEALTH_STORAGE_KEY);
+  } catch {
+    // ignore
+  }
+  providerHealthVersion.update((v) => v + 1);
 }

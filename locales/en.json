@@ -115,6 +115,7 @@
     "configureMoreCloudCta": "+ Configure Cloud Providers…",
     "manageAllModels": "Manage All Models / Import GGUF…",
     "customProviderBadge": "Custom",
+    "filterModelsPlaceholder": "Filter models or providers…",
     "openFolder": "Open Folder (⌘O)",
     "attachFiles": "Attach Files",
     "attachImages": "Attach Images",
@@ -230,7 +231,8 @@
     "pairPinLabel": "6-Digit Pair Code",
     "pairPinHint": "Enter these 6 digits in Stoa Mobile — works over Wi-Fi & 5G with E2EE.",
     "sectionDevApi": "Developer Local API",
-    "devApiTitle": "Use with Claude Code, Cursor & SDKs"
+    "devApiTitle": "Use with Claude Code, Cursor & SDKs",
+    "devApiStartHint": "Start Local Gateway to route Claude Code / Cursor requests through Stoa."
   },
   "models": {
     "localSubTab": "Local Models",
@@ -277,6 +279,10 @@
     "scanLocalGwFound": "Found {{count}} running local gateway(s)",
     "localGwConnected": "Connected to {{name}}",
     "cooldownLabel": "Cooldown {{sec}}s",
+    "cooldownReset": "{{sec}}s · Reset",
+    "failoverAutoTag": "429 / 5xx Auto-Failover",
+    "showAllModels": "Show all {{count}}",
+    "showFewerModels": "Show fewer",
     "cliBackendsTitle": "Official Subscription CLIs (Compliant Subprocess)",
     "cliBackendsDesc": "Invoke your locally installed claude / codex / gemini CLI directly — zero OAuth token extraction.",
     "cliScanBtn": "Detect CLIs",
@@ -517,7 +523,18 @@
     "copyLastReply": "Copy last reply",
     "deleteThread": "Delete current thread",
     "toggleThinking": "Toggle deep thinking",
-    "toggleWeb": "Toggle web search"
+    "toggleWeb": "Toggle web search",
+    "quickModelPicker": "Quick model switcher",
+    "chooseWorkspace": "Choose workspace folder",
+    "toggleWorkspaceDock": "Toggle workspace dock",
+    "thinkingOn": "Deep Thinking: ON",
+    "thinkingOff": "Deep Thinking: OFF",
+    "webSearchOn": "Web Search: ON",
+    "webSearchOff": "Web Search: OFF"
+  },
+  "topbar": {
+    "hideSidebar": "Hide sidebar",
+    "showSidebar": "Show sidebar"
   },
   "permissions": {
     "title": "System Permissions (macOS)",

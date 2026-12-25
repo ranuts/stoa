@@ -95,6 +95,8 @@ export interface ComposerProps {
   onFinishVoice?: () => void;
   onToggleVoice?: () => void;
   onOpenWorkspacePanel?: () => void;
+  autoRoute?: () => boolean;
+  onToggleAutoRoute?: () => void;
   isRemoteMode?: () => boolean;
   remoteAutoRoute?: () => boolean;
   remoteModelLabel?: () => string;
@@ -484,6 +486,7 @@ export function Composer(props: ComposerProps) {
                   <View
                     role="button"
                     accessibilityLabel={L("composer.attachOptions")}
+                    tooltip={props.desktop ? <Tooltip>{L("composer.attachOptions")}</Tooltip> : undefined}
                     class={`${props.desktop ? "w-8 h-8 -ml-2" : "w-9 h-9 bg-secondary border border-border/70"} rounded-full items-center justify-center transition-all duration-150 active:scale-95 focus-visible:ring-2 focus-visible:ring-ring ${
                       props.plusMenuOpen() ? "bg-muted" : "hover:bg-muted/70"
                     }`}
@@ -501,6 +504,13 @@ export function Composer(props: ComposerProps) {
                   <View
                     role="button"
                     accessibilityLabel={L("composer.switchModel")}
+                    tooltip={
+                      <Tooltip>
+                        {props.autoRoute?.()
+                          ? `${L("mobileHub.autoRouteTitle")} · ${props.currentModelDisplay()}`
+                          : props.currentModelDisplay()}
+                      </Tooltip>
+                    }
                     class={`h-8 px-2.5 rounded-full active:scale-95 flex-row items-center gap-1.5 transition-all duration-150 focus-visible:ring-2 focus-visible:ring-ring ${
                       props.modelMenuOpen() ? "bg-muted" : "hover:bg-muted/70"
                     }`}
@@ -511,27 +521,28 @@ export function Composer(props: ComposerProps) {
                     }}
                   >
                     <View
-                      class="w-1.5 h-1.5 rounded-full"
-                      style={{
-                        backgroundColor: props.startingModelId?.()
-                          ? "#d97706"
+                      class={`w-1.5 h-1.5 rounded-full ${
+                        props.startingModelId?.()
+                          ? "bg-amber-500"
                           : (props.routeTarget() === "local" && props.status().state === "online") ||
                               (props.routeTarget() === "cloud" &&
                                 (Boolean(props.cloudConfig().apiKey.trim()) ||
                                   props.cloudConfig().baseUrl.startsWith("cli://") ||
                                   props.cloudConfig().baseUrl.includes("127.0.0.1") ||
                                   props.cloudConfig().baseUrl.includes("localhost")))
-                            ? "#28a948"
-                            : "#8a8a94",
-                      }}
+                            ? "bg-emerald-500"
+                            : "bg-muted-foreground/50"
+                      }`}
                     />
                     <Text
                       class={`text-xs leading-4 font-medium text-foreground ${
-                        props.desktop || isWebPlatform() ? "max-w-40" : "max-w-28"
+                        props.desktop || isWebPlatform() ? "max-w-44" : "max-w-28"
                       }`}
                       style={{ numberOfLines: 1 }}
                     >
-                      {props.currentModelDisplay()}
+                      {props.autoRoute?.()
+                        ? `✨ ${props.currentModelDisplay()}`
+                        : props.currentModelDisplay()}
                     </Text>
                     <If when={Boolean(props.startingModelId?.())}>
                       <Text class="text-xs leading-4 text-muted-foreground">
@@ -705,6 +716,7 @@ export function Composer(props: ComposerProps) {
                         <View
                           role="button"
                           accessibilityLabel={L("composerBar.mic")}
+                          tooltip={<Tooltip>{L("composerBar.mic")}</Tooltip>}
                           class="w-8 h-8 rounded-full items-center justify-center transition-all duration-150 active:scale-95 hover:bg-muted/70"
                           onPress={() => props.onToggleVoice?.()}
                         >
@@ -740,6 +752,15 @@ export function Composer(props: ComposerProps) {
                       props.isGenerating() && !props.draft().trim()
                         ? L("composer.stopGeneration")
                         : L("composer.sendMessage")
+                    }
+                    tooltip={
+                      props.desktop ? (
+                        <Tooltip>
+                          {props.isGenerating() && !props.draft().trim()
+                            ? L("composer.stopGeneration")
+                            : L("composer.sendMessage")}
+                        </Tooltip>
+                      ) : undefined
                     }
                     class={`${props.desktop ? "w-8 h-8" : "w-9 h-9"} rounded-full items-center justify-center transition-all duration-150 active:scale-90 focus-visible:ring-2 focus-visible:ring-ring ${
                       props.isGenerating() && !props.draft().trim()

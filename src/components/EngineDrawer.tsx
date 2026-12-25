@@ -447,7 +447,7 @@ export function EngineDrawer(props: SettingsModalProps) {
           <View class="w-60 shrink-0 bg-sidebar border-r border-sidebar-border flex-col justify-between">
             <View class="flex-1 flex-col min-h-0">
               {/* macOS Traffic-Light Clearance + Back to Chat */}
-              <View class="px-3 pt-10 pb-2.5 flex-col gap-2.5">
+              <View class={`px-3 ${props.isMac ? "pt-10" : "pt-3"} pb-2.5 flex-col gap-2.5`}>
                 <View
                   role="button"
                   accessibilityLabel={L("settings.backToChat")}
