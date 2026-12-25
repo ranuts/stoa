@@ -112,7 +112,7 @@ export function WorkspacePanel(props: WorkspacePanelProps) {
     }
   });
 
-  const activeArtifactContent = () => {
+  const activeArtifactContent = computed(() => {
     const art = props.artifact();
     if (!art) return "";
     const ver = selectedArtifactVer();
@@ -121,7 +121,16 @@ export function WorkspacePanel(props: WorkspacePanelProps) {
       if (hit) return hit.content;
     }
     return art.content;
-  };
+  });
+
+  const artifactPreviewHtml = computed(() => {
+    const art = props.artifact();
+    if (!art || props.activeTab() !== "artifact" || artifactMode() !== "preview") return "";
+    return buildArtifactPreviewHtml(
+      { ...art, content: activeArtifactContent() },
+      colorScheme() === "dark",
+    );
+  });
 
   const wideDock = signal(false);
 
@@ -260,9 +269,10 @@ export function WorkspacePanel(props: WorkspacePanelProps) {
     }
   };
 
-  const artifactTokens = computed(() =>
-    tokenizeCode(activeArtifactContent(), props.artifact()?.lang ?? "text"),
-  );
+  const artifactTokens = computed(() => {
+    if (props.activeTab() !== "artifact" || artifactMode() !== "code") return [];
+    return tokenizeCode(activeArtifactContent(), props.artifact()?.lang ?? "text");
+  });
 
   effect(() => {
     const target = props.jumpToFile?.();
@@ -750,14 +760,7 @@ export function WorkspacePanel(props: WorkspacePanelProps) {
                 >
                   <WebView
                     class="flex-1 w-full"
-                    html={
-                      props.artifact()
-                        ? buildArtifactPreviewHtml(
-                            { ...props.artifact()!, content: activeArtifactContent() },
-                            colorScheme() === "dark",
-                          )
-                        : ""
-                    }
+                    html={artifactPreviewHtml()}
                   />
                 </If>
               </View>

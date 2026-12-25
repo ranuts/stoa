@@ -4,7 +4,6 @@ import { promptForUpdate } from "nsh/updater";
 import { restoreKvSlot, saveKvSlot } from "./src/client";
 import {
   CLOUD_PROVIDERS,
-  detectCloudProvider,
   isCloudConfigReady,
   type CloudProviderId,
 } from "./src/cloud-presets";
@@ -38,13 +37,10 @@ import { registerDesktopBridge } from "./src/desktop-bridge";
 import { formatDisplayRemoteHost } from "./src/remote-client";
 import { tr } from "./src/i18n";
 import {
-  isImageFilePath,
-  loadImageFromPath,
   pasteClipboardImage,
   pickLocalImages,
 } from "./src/images";
 import { saveCloudApiKeySecure } from "./src/keychain";
-import type { ModelSpec } from "./src/models";
 import {
   detectPlatform,
   isDesktopPlatform,
@@ -61,7 +57,6 @@ import {
   compactConversationHistory,
   mountFileFromPath,
   pickLocalDocuments,
-  type AttachedDocument,
 } from "./src/rag";
 import {
   createAppStore,
@@ -71,7 +66,7 @@ import {
 } from "./src/store/useAppStore";
 import { syncSystemBars } from "./src/system-bar";
 import { applyThemePreference } from "./src/theme";
-import type { ChatMessage, ImageAttachment, MessageVersion, Session } from "./src/types";
+import type { ChatMessage, Session } from "./src/types";
 
 const mainWindowOpen = signal<boolean>(true);
 const composerFocusNonce = signal(0);
@@ -143,8 +138,10 @@ function App() {
     if (store.drawerOpen() && store.drawerTab() === tab) {
       store.drawerOpen.set(false);
     } else {
-      store.drawerTab.set(tab);
-      store.drawerOpen.set(true);
+      batch(() => {
+        store.drawerTab.set(tab);
+        store.drawerOpen.set(true);
+      });
     }
   }
 
@@ -326,6 +323,26 @@ function App() {
       },
       showNotice,
       abortGeneration: () => abortActiveTurn(),
+      dismissNotifications: () => {
+        if (!notificationsOpen()) return false;
+        notificationsOpen.set(false);
+        return true;
+      },
+      dismissRemoteScreen: () => {
+        if (!remoteBridge.remoteScreenOpen()) return false;
+        remoteBridge.remoteScreenOpen.set(false);
+        return true;
+      },
+      dismissDeviceSwitcher: () => {
+        if (!remoteBridge.deviceSwitcherOpen()) return false;
+        remoteBridge.deviceSwitcherOpen.set(false);
+        return true;
+      },
+      dismissSourcesDrawer: () => {
+        if (!activeSourcesPanel()) return false;
+        activeSourcesPanel.set(null);
+        return true;
+      },
     });
     cleanup(dispose);
   });
@@ -645,19 +662,25 @@ function App() {
           generatingSessionId={store.generatingSessionId}
           pendingApproval={() => Boolean(store.pendingApproval())}
           onOpenSearch={() => {
-            if (mobile) store.sidebarOpen.set(false);
-            store.searchOpen.set(true);
+            batch(() => {
+              if (mobile) store.sidebarOpen.set(false);
+              store.searchOpen.set(true);
+            });
           }}
           onNewThread={() => {
-            if (mobile) store.sidebarOpen.set(false);
-            activeSourcesPanel.set(null);
-            openOrCreateEmptyThread(store);
+            batch(() => {
+              if (mobile) store.sidebarOpen.set(false);
+              activeSourcesPanel.set(null);
+              openOrCreateEmptyThread(store);
+            });
             focusComposer();
           }}
           onSelectSession={(id) => {
-            if (mobile) store.sidebarOpen.set(false);
-            activeSourcesPanel.set(null);
-            store.activeSessionId.set(id);
+            batch(() => {
+              if (mobile) store.sidebarOpen.set(false);
+              activeSourcesPanel.set(null);
+              store.activeSessionId.set(id);
+            });
             store.mainView.set("chat");
             const target = store.sessions().find((s) => s.id === id);
             if (target?.unread) {

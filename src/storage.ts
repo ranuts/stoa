@@ -287,22 +287,22 @@ export async function loadPersistedState(): Promise<PersistedState | null> {
       return null;
     }
     const activeId = parsed.activeSessionId ?? parsed.threads[0].id;
-    const sessions: Session[] = [];
-    for (let i = 0; i < parsed.threads.length; i++) {
-      const meta = parsed.threads[i];
-      const shouldEagerLoad = meta.id === activeId || i < EAGER_THREAD_LOAD_LIMIT;
-      const messages = shouldEagerLoad ? await loadThreadMessages(tDir, meta.id) : [];
-      sessions.push({
-        id: meta.id,
-        title: meta.title,
-        updatedAt: meta.updatedAt,
-        pinned: meta.pinned,
-        workspaceDir: meta.workspaceDir,
-        messages,
-        messagesLoaded: shouldEagerLoad,
-        searchSnippet: meta.searchSnippet ?? (shouldEagerLoad ? buildSearchSnippet(messages) : ""),
-      });
-    }
+    const sessions = await Promise.all(
+      parsed.threads.map(async (meta, i): Promise<Session> => {
+        const shouldEagerLoad = meta.id === activeId || i < EAGER_THREAD_LOAD_LIMIT;
+        const messages = shouldEagerLoad ? await loadThreadMessages(tDir, meta.id) : [];
+        return {
+          id: meta.id,
+          title: meta.title,
+          updatedAt: meta.updatedAt,
+          pinned: meta.pinned,
+          workspaceDir: meta.workspaceDir,
+          messages,
+          messagesLoaded: shouldEagerLoad,
+          searchSnippet: meta.searchSnippet ?? (shouldEagerLoad ? buildSearchSnippet(messages) : ""),
+        };
+      }),
+    );
     return {
       sessions,
       activeSessionId: activeId,
@@ -315,6 +315,7 @@ export async function loadPersistedState(): Promise<PersistedState | null> {
 
 const lastSavedMessageHash = new Map<string, string>();
 const lastSavedMessagesRef = new Map<string, ChatMessage[]>();
+const lastSavedMessagesMeta = new Map<string, { count: number; lastId: string }>();
 let lastSavedIndexJson = "";
 let saveQueue: Promise<void> = Promise.resolve();
 let tmpWriteSeq = 0;
@@ -330,6 +331,7 @@ export function deletePersistedThread(id: string): Promise<void> {
     .then(async () => {
       lastSavedMessageHash.delete(id);
       lastSavedMessagesRef.delete(id);
+      lastSavedMessagesMeta.delete(id);
       const tDir = threadsDirPath();
       if (!tDir) return;
       await fs.unlink(`${tDir}/${safeThreadFile(id)}`).catch(() => undefined);
@@ -391,12 +393,45 @@ export function savePersistedState(state: PersistedState): Promise<void> {
           if (!activeIds.has(cachedId)) {
             lastSavedMessageHash.delete(cachedId);
             lastSavedMessagesRef.delete(cachedId);
+            lastSavedMessagesMeta.delete(cachedId);
           }
         }
 
         for (const session of state.sessions) {
           if (session.messagesLoaded === false) continue;
           if (lastSavedMessagesRef.get(session.id) === session.messages) continue;
+          const prevRef = lastSavedMessagesRef.get(session.id);
+          const prevMeta = lastSavedMessagesMeta.get(session.id);
+          const threadPath = `${tDir}/${safeThreadFile(session.id)}`;
+
+          // Append-only fast path: when only new messages were appended after a previously saved prefix
+          const canAppendOnly =
+            Boolean(prevRef && prevMeta && prevMeta.count > 0 && session.messages.length > prevMeta.count) &&
+            prevRef!.every((m, idx) => session.messages[idx] === m) &&
+            session.messages[prevMeta!.count - 1]?.id === prevMeta!.lastId;
+
+          if (canAppendOnly) {
+            const appended = await externalizeMessageImages(session.messages.slice(prevMeta!.count));
+            const appendChunk = `\n${appended.map((m) => JSON.stringify(m)).join("\n")}`;
+            try {
+              const existing = await fs.readFile(threadPath, "utf8");
+              await atomicWriteText(threadPath, `${existing}${appendChunk}`);
+              const lastMsg = session.messages[session.messages.length - 1];
+              lastSavedMessagesRef.set(session.id, session.messages);
+              lastSavedMessagesMeta.set(session.id, {
+                count: session.messages.length,
+                lastId: lastMsg?.id ?? "",
+              });
+              lastSavedMessageHash.set(
+                session.id,
+                `${session.updatedAt ?? 0}:${session.messages.length}:append:${lastMsg?.id ?? ""}`,
+              );
+              continue;
+            } catch {
+              // Fall through to full atomic rewrite if file missing or append failed
+            }
+          }
+
           const prepared = await externalizeMessageImages(session.messages);
           const jsonl = prepared.map((m) => JSON.stringify(m)).join("\n");
           const hash = `${session.updatedAt ?? 0}:${session.messages.length}:${jsonl.length}:${jsonl.slice(-48)}`;
@@ -404,9 +439,13 @@ export function savePersistedState(state: PersistedState): Promise<void> {
             lastSavedMessagesRef.set(session.id, session.messages);
             continue;
           }
-          await atomicWriteText(`${tDir}/${safeThreadFile(session.id)}`, jsonl);
+          await atomicWriteText(threadPath, jsonl);
           lastSavedMessageHash.set(session.id, hash);
           lastSavedMessagesRef.set(session.id, session.messages);
+          lastSavedMessagesMeta.set(session.id, {
+            count: session.messages.length,
+            lastId: session.messages[session.messages.length - 1]?.id ?? "",
+          });
         }
       } catch {
         // Ignore storage errors in sandboxed/headless environments

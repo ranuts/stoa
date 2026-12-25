@@ -172,17 +172,27 @@ export function registerAppLifecycle(hooks: AppLifecycleHooks): void {
     const active = store.activeSession();
     if (!active || active.messagesLoaded !== false) return;
     const targetId = active.id;
+    let cancelled = false;
+    cleanup(() => {
+      cancelled = true;
+    });
     void hydrateSessionMessages(targetId)
       .then((msgs) => {
+        if (cancelled) return;
         store.sessions.update((list) =>
           list.map((s) =>
-            s.id === targetId ? { ...s, messages: msgs, messagesLoaded: true } : s,
+            s.id === targetId && s.messagesLoaded === false
+              ? { ...s, messages: msgs, messagesLoaded: true }
+              : s,
           ),
         );
       })
       .catch(() => {
+        if (cancelled) return;
         store.sessions.update((list) =>
-          list.map((s) => (s.id === targetId ? { ...s, messagesLoaded: true } : s)),
+          list.map((s) =>
+            s.id === targetId && s.messagesLoaded === false ? { ...s, messagesLoaded: true } : s,
+          ),
         );
       });
   });
@@ -234,14 +244,25 @@ export function registerAppLifecycle(hooks: AppLifecycleHooks): void {
       store.engineRssMb.set(null);
       return;
     }
+    let disposed = false;
+    let inFlight = false;
     const poll = () => {
-      void getEngineRssMb().then((mb) => {
-        if (store.runningModelId()) store.engineRssMb.set(mb);
-      });
+      if (disposed || inFlight) return;
+      inFlight = true;
+      void getEngineRssMb()
+        .then((mb) => {
+          if (!disposed && store.runningModelId()) store.engineRssMb.set(mb);
+        })
+        .finally(() => {
+          inFlight = false;
+        });
     };
     poll();
     const id = setInterval(poll, 5000);
-    cleanup(() => clearInterval(id));
+    cleanup(() => {
+      disposed = true;
+      clearInterval(id);
+    });
   });
 
   // 7. Background sleep auto-unload (after 2m hidden)
@@ -375,6 +396,13 @@ export function registerAppLifecycle(hooks: AppLifecycleHooks): void {
         }, Math.max(20, 180 - elapsed));
       }
     }
+    cleanup(() => {
+      if (remotePushTimer) {
+        clearTimeout(remotePushTimer);
+        remotePushTimer = null;
+      }
+      pendingRemoteSnapshot = null;
+    });
   });
 
   // 10. Mobile Companion -> Desktop live sync (WebSocket Hibernation for relay, HTTP poll for LAN)

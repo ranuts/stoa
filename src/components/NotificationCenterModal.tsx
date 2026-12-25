@@ -78,16 +78,8 @@ export function NotificationCenterModal(props: NotificationCenterModalProps) {
     if (!props.open()) return;
     nowTick.update((v) => v + 1);
     const tickTimer = setInterval(() => nowTick.update((v) => v + 1), 30_000);
-    const offEsc = keymap.bind(
-      "escape",
-      () => {
-        props.onClose();
-      },
-      { when: "always", overFocused: true },
-    );
     cleanup(() => {
       clearInterval(tickTimer);
-      offEsc();
     });
   });
 
@@ -110,7 +102,7 @@ export function NotificationCenterModal(props: NotificationCenterModalProps) {
             ? "bg-transparent items-end justify-start pt-14 pr-3.5"
             : "bg-black/35 justify-end"
         }`}
-        style={{ zIndex: 110 }}
+        style={{ zIndex: 90 }}
         onPress={props.onClose}
       >
         <View
@@ -122,6 +114,11 @@ export function NotificationCenterModal(props: NotificationCenterModalProps) {
           style={!props.desktop ? { paddingBottom: Math.max(safeArea().bottom, 12) } : undefined}
           onPress={() => {}}
         >
+          <If when={!props.desktop}>
+            <View class="items-center pt-2.5 pb-1">
+              <View class="w-9 h-1 rounded-full bg-border" />
+            </View>
+          </If>
           {/* Linear / Vercel-style Header */}
           <View class="px-4 pt-3.5 pb-2.5 flex-row items-center justify-between gap-2">
             <View class="flex-row items-center gap-2">
@@ -137,22 +134,6 @@ export function NotificationCenterModal(props: NotificationCenterModalProps) {
               </If>
             </View>
             <View class="flex-row items-center gap-1">
-              <View
-                role="button"
-                class="px-2 py-1 rounded-md hover:bg-secondary active:scale-95 transition-colors"
-                onPress={() => {
-                  pushAppNotification({
-                    category: "reply",
-                    title: L("notifications.testTitle"),
-                    body: L("notifications.testBody"),
-                    osNotify: true,
-                  });
-                }}
-              >
-                <Text class="text-xs font-medium text-muted-foreground">
-                  {L("notifications.testBtn")}
-                </Text>
-              </View>
               <If when={unreadNotificationCount() > 0}>
                 <View
                   role="button"

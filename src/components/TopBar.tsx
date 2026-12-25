@@ -182,7 +182,7 @@ export function TopBar(props: TopBarProps) {
           <View
             role="button"
             accessibilityLabel="Switch Desktop Device"
-            class="h-9 px-2.5 rounded-lg bg-secondary/90 hover:bg-muted active:scale-95 flex-row items-center gap-1.5 transition-all duration-150"
+            class="h-10 px-2.5 rounded-lg bg-secondary/90 hover:bg-muted active:scale-95 flex-row items-center gap-1.5 transition-all duration-150"
             onPress={props.onOpenDeviceSwitcher}
           >
             <View
@@ -205,7 +205,7 @@ export function TopBar(props: TopBarProps) {
           <View
             role="button"
             accessibilityLabel="Remote Screen"
-            class="w-9 h-9 rounded-lg bg-secondary/90 hover:bg-muted active:scale-95 items-center justify-center transition-all duration-150"
+            class="w-10 h-10 rounded-lg bg-secondary/90 hover:bg-muted active:scale-95 items-center justify-center transition-all duration-150"
             onPress={props.onOpenRemoteScreen}
           >
             <Icon name="terminal" size={15} tone="foreground" />
@@ -218,12 +218,14 @@ export function TopBar(props: TopBarProps) {
             role="button"
             accessibilityLabel={props.t().notificationsLabel}
             tooltip={<Tooltip>{props.t().notificationsLabel}</Tooltip>}
-            class={`relative ${props.desktop ? "w-7 h-7" : "w-9 h-9"} rounded-lg items-center justify-center hover:bg-muted/70 active:scale-95 transition-all duration-150 focus-visible:ring-2 focus-visible:ring-ring`}
+            class={`relative ${props.desktop ? "w-7 h-7" : "w-10 h-10"} rounded-lg items-center justify-center hover:bg-muted/70 active:scale-95 transition-all duration-150 focus-visible:ring-2 focus-visible:ring-ring`}
             onPress={props.onOpenNotifications}
           >
             <Icon name="bell" size={props.desktop ? 14 : 16} tone="muted" />
             <If when={(props.unreadNotifications?.() ?? 0) > 0}>
-              <View class="absolute top-1 right-1 w-2 h-2 rounded-full bg-accent border border-background" />
+              <View
+                class={`absolute ${props.desktop ? "top-1 right-1" : "top-2 right-2"} w-2 h-2 rounded-full bg-accent border border-background`}
+              />
             </If>
           </View>
         </If>

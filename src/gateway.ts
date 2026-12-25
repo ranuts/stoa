@@ -193,11 +193,24 @@ export async function startLocalGateway(opts: GatewayOptions): Promise<string> {
     relayRoomId,
   });
 
+  let gatewayReady = false;
+  let gatewayError = "";
+  let childExited = false;
+  let stderrTail = "";
+
+  child.on("stderr", (line) => {
+    if (stderrTail.length < 2048) {
+      stderrTail += `${line}\n`;
+    }
+  });
+
   child.on("stdout", (line) => {
     const trimmed = line.trim();
     if (!trimmed.startsWith("{")) return;
     try {
       const ev = JSON.parse(trimmed) as {
+        __stoa_ready?: boolean;
+        __stoa_error?: string;
         __stoa_lan?: string;
         __stoa_host?: string;
         __stoa_remote?: "prompt" | "approval" | "abort" | "add_memory";
@@ -210,6 +223,14 @@ export async function startLocalGateway(opts: GatewayOptions): Promise<string> {
         scope?: string;
         createdAt?: number;
       };
+      if (ev.__stoa_ready) {
+        gatewayReady = true;
+        return;
+      }
+      if (ev.__stoa_error) {
+        gatewayError = ev.__stoa_error;
+        return;
+      }
       if (ev.__stoa_lan || ev.__stoa_host) {
         if (ev.__stoa_lan) activeGatewayLanIp = ev.__stoa_lan;
         if (ev.__stoa_host) activeGatewayHostName = ev.__stoa_host;
@@ -246,6 +267,7 @@ export async function startLocalGateway(opts: GatewayOptions): Promise<string> {
   }
 
   child.on("exit", () => {
+    childExited = true;
     if (gatewayChild === child) {
       gatewayChild = null;
       activeGatewayToken = null;
@@ -261,11 +283,18 @@ export async function startLocalGateway(opts: GatewayOptions): Promise<string> {
 
   const healthUrl = `http://127.0.0.1:${port}/health`;
   for (let i = 0; i < 20; i++) {
-    try {
-      const res = await fetch(healthUrl);
-      if (res.ok) return `http://127.0.0.1:${port}/v1`;
-    } catch {
-      // wait for listen
+    if (gatewayError || childExited) {
+      stopLocalGateway();
+      const detail = gatewayError || stderrTail.trim() || "process exited early";
+      throw new Error(`Stoa Gateway failed to start on :${port} (${detail})`);
+    }
+    if (gatewayReady) {
+      try {
+        const res = await fetch(healthUrl, { signal: AbortSignal.timeout(1500) });
+        if (res.ok) return `http://127.0.0.1:${port}/v1`;
+      } catch {
+        // wait for listen
+      }
     }
     await new Promise((r) => setTimeout(r, 150));
   }

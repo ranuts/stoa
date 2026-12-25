@@ -32,9 +32,10 @@ async function mcpRpc<T>(
   }
   const ac = new AbortController();
   const timer = setTimeout(() => ac.abort(), timeoutMs);
-  let res: Response;
+  let rawJsonText: string;
+  let ct = "";
   try {
-    res = await fetch(url, {
+    const res = await fetch(url, {
       method: "POST",
       headers,
       signal: ac.signal,
@@ -45,14 +46,14 @@ async function mcpRpc<T>(
         ...(params ? { params } : {}),
       }),
     });
+    if (!res.ok) {
+      throw new Error(`MCP HTTP ${res.status}`);
+    }
+    ct = res.headers.get("content-type") ?? "";
+    rawJsonText = await res.text();
   } finally {
     clearTimeout(timer);
   }
-  if (!res.ok) {
-    throw new Error(`MCP HTTP ${res.status}`);
-  }
-  const ct = res.headers.get("content-type") ?? "";
-  let rawJsonText = await res.text();
   if (
     ct.includes("text/event-stream") ||
     rawJsonText.startsWith("event:") ||
@@ -99,10 +100,24 @@ export async function connectMcpServer(
     {
       protocolVersion: "2024-11-05",
       capabilities: {},
-      clientInfo: { name: "stoa", version: "0.1.3" },
+      clientInfo: { name: "stoa", version: "0.1.5" },
     },
     cleanToken,
   );
+
+  // Send JSON-RPC notification `notifications/initialized` (best-effort; strict MCP servers require it)
+  try {
+    const notifHeaders: Record<string, string> = { "Content-Type": "application/json" };
+    if (cleanToken) notifHeaders.Authorization = `Bearer ${cleanToken}`;
+    await fetch(url, {
+      method: "POST",
+      headers: notifHeaders,
+      signal: AbortSignal.timeout(5_000),
+      body: JSON.stringify({ jsonrpc: "2.0", method: "notifications/initialized" }),
+    });
+  } catch {
+    // non-fatal for servers that do not require the notification
+  }
 
   const listed = await mcpRpc<{ tools?: Array<Partial<McpToolInfo>> }>(
     url,

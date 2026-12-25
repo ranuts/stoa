@@ -707,8 +707,14 @@ export function Composer(props: ComposerProps) {
                           : "bg-muted/70"
                     }`}
                     onPress={() => {
-                      if (props.isGenerating() && !props.draft().trim()) props.onStop();
-                      else if (props.canSend() || props.draft().trim().length > 0) props.onSend();
+                      if (props.isGenerating() && !props.draft().trim()) {
+                        props.onStop();
+                      } else if (
+                        props.canSend() ||
+                        (props.isGenerating() && props.draft().trim().length > 0)
+                      ) {
+                        props.onSend();
+                      }
                     }}
                   >
                     <Icon
@@ -731,7 +737,7 @@ export function Composer(props: ComposerProps) {
             <View
               role="button"
               accessibilityLabel={L("voice.cancel")}
-              class="w-8 h-8 rounded-full bg-card items-center justify-center hover:bg-muted active:scale-95 transition-all"
+              class="w-8 h-8 rounded-full bg-secondary border border-border/60 items-center justify-center hover:bg-muted active:scale-95 transition-all"
               onPress={() => props.onCancelVoice?.()}
             >
               <Text class="text-sm text-muted-foreground">×</Text>
@@ -779,7 +785,7 @@ export function Composer(props: ComposerProps) {
                 <View
                   role="button"
                   accessibilityLabel="Switch speech language"
-                  class="h-7 px-2.5 rounded-full bg-card items-center justify-center hover:bg-muted active:scale-95 transition-all"
+                  class="h-7 px-2.5 rounded-full bg-secondary border border-border/60 items-center justify-center hover:bg-muted active:scale-95 transition-all"
                   onPress={() => props.onCycleVoiceLang?.()}
                 >
                   <Text class="text-xs font-medium text-muted-foreground">{voiceLangLabel()}</Text>

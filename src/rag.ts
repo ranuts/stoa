@@ -51,11 +51,12 @@ function tokenize(text: string): string[] {
     }
     if (isCjkChar(c)) {
       if (i + 1 < lower.length && isCjkChar(lower.charCodeAt(i + 1))) {
+        // Overlapping sliding bigrams so queries like "人工" / "智能" match "的人工智能"
         out.push(lower.slice(i, i + 2));
-        i += 2;
+        i += 1;
       } else {
         out.push(lower[i]);
-        i++;
+        i += 1;
       }
       continue;
     }
@@ -420,10 +421,23 @@ export async function retrieveFromDocumentsHybrid(
   const bm25Ranked = rankChunksBm25(allChunks, query);
   const bm25Order = bm25Ranked.map((r) => r.order);
 
+function fnv1aHex(text: string): string {
+  let h = 0x811c9dc5;
+  for (let i = 0; i < text.length; i++) {
+    h ^= text.charCodeAt(i);
+    h = Math.imul(h, 0x01000193);
+  }
+  return (h >>> 0).toString(16);
+}
+
+function makeEmbeddingCacheKey(model: string, c: TextChunk): string {
+  return `${model}:${c.sourceName ?? ""}:${c.index}:${c.text.length}:${fnv1aHex(c.text)}`;
+}
+
   const missingIdx: number[] = [];
   const missingTexts: string[] = [];
   const chunkVecs: Array<number[] | null> = allChunks.map((c, idx) => {
-    const key = `${embeddingConfig.model}:${c.sourceName ?? ""}:${c.index}:${c.text.slice(0, 64)}`;
+    const key = makeEmbeddingCacheKey(embeddingConfig.model, c);
     const cached = embeddingCache.get(key);
     if (cached) {
       // Touch for LRU ordering
@@ -463,7 +477,7 @@ export async function retrieveFromDocumentsHybrid(
     const vec = queryVecs[i + 1];
     chunkVecs[chunkIdx] = vec;
     const c = allChunks[chunkIdx];
-    const key = `${embeddingConfig.model}:${c.sourceName ?? ""}:${c.index}:${c.text.slice(0, 64)}`;
+    const key = makeEmbeddingCacheKey(embeddingConfig.model, c);
     if (embeddingCache.size >= MAX_EMBEDDING_CACHE) {
       const first = embeddingCache.keys().next().value;
       if (first) embeddingCache.delete(first);

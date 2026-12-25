@@ -33,6 +33,9 @@ export function ModelsTab(props: SettingsModalProps) {
   const showMoreModels = signal<boolean>(false);
   const expandedProviderId = signal<string | null>(null);
   const fetchingProviderId = signal<string | null>(null);
+  const activeCloudProviderId = computed(
+    () => detectCloudProvider(props.cloudConfig().baseUrl, props.cloudProviderUrls())?.id ?? null,
+  );
   const oauthConnecting = signal<boolean>(false);
   const scanningLocalGw = signal<boolean>(false);
   const detectedGateways = signal<DetectedLocalGateway[]>([]);
@@ -751,13 +754,12 @@ export function ModelsTab(props: SettingsModalProps) {
                             <View class="flex-row flex-wrap gap-1.5">
                               <Each of={availModels().slice(0, 10)} key={(id) => id}>
                                 {(modelId) => {
-                                  const isCurrent = () =>
-                                    props.routeTarget() === "cloud" &&
-                                    detectCloudProvider(
-                                      props.cloudConfig().baseUrl,
-                                      props.cloudProviderUrls(),
-                                    )?.id === prov().id &&
-                                    props.cloudConfig().model === modelId();
+                                  const isCurrent = computed(
+                                    () =>
+                                      props.routeTarget() === "cloud" &&
+                                      activeCloudProviderId() === prov().id &&
+                                      props.cloudConfig().model === modelId(),
+                                  );
                                   return (
                                     <View
                                       role="button"

@@ -31,9 +31,13 @@ export function syntaxColor(kind: SyntaxTokenKind, isDark: boolean): string {
   return isDark ? DARK_COLORS[kind] : LIGHT_COLORS[kind];
 }
 
+const TOKEN_CACHE_MAX = 128;
+const tokenCache = new Map<string, SyntaxToken[]>();
+
 /**
  * Deterministic zero-regex code tokenizer powered by `ranlexer` (native TS lexer
- * for TS/JS + O(n) character state machine for Python, Rust, Go, Bash, SQL, JSON, CSS).
+ * for TS/JS + O(n) character state machine for Python, Rust, Go, Bash, SQL, JSON, CSS),
+ * fronted by a bounded LRU cache so completed code blocks never re-lex during streaming.
  */
 export function tokenizeCode(code: string, lang: string): SyntaxToken[] {
   if (!code) return [];
@@ -41,8 +45,21 @@ export function tokenizeCode(code: string, lang: string): SyntaxToken[] {
   if (lower === "text" || lower === "txt" || lower === "plain" || code.length > 8000) {
     return [{ kind: "plain", text: code }];
   }
-  return ranTokenizeCode(code, lower).map((t) => ({
+  const cacheKey = `${lower}\0${code}`;
+  const cached = tokenCache.get(cacheKey);
+  if (cached) {
+    tokenCache.delete(cacheKey);
+    tokenCache.set(cacheKey, cached);
+    return cached;
+  }
+  const tokens = ranTokenizeCode(code, lower).map((t) => ({
     kind: t.kind === "punct" ? "plain" : t.kind,
     text: t.text,
   }));
+  if (tokenCache.size >= TOKEN_CACHE_MAX) {
+    const oldest = tokenCache.keys().next().value;
+    if (oldest !== undefined) tokenCache.delete(oldest);
+  }
+  tokenCache.set(cacheKey, tokens);
+  return tokens;
 }

@@ -96,15 +96,7 @@ export function RemoteScreenModal(props: RemoteScreenModalProps) {
       clearInteractionTimers();
       return;
     }
-    const offEsc = keymap.bind(
-      "escape",
-      () => {
-        props.onClose();
-      },
-      { when: "always", overFocused: true },
-    );
     cleanup(() => {
-      offEsc();
       clearInteractionTimers();
     });
   });

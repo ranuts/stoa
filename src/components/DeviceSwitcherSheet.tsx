@@ -21,7 +21,7 @@ export function DeviceSwitcherSheet(props: DeviceSwitcherSheetProps) {
     <If when={props.open()}>
       <View
         role="button"
-        class="absolute inset-0 z-50 bg-black/45 justify-end"
+        class="absolute inset-0 z-50 bg-black/35 justify-end"
         onPress={props.onClose}
       >
         <View
@@ -79,7 +79,7 @@ export function DeviceSwitcherSheet(props: DeviceSwitcherSheetProps) {
                       </View>
                     </View>
                     <If when={isActive()}>
-                      <Text class="text-xs font-medium text-emerald-600">✓</Text>
+                      <Text class="text-xs font-semibold text-emerald-500">✓</Text>
                     </If>
                   </View>
                 );

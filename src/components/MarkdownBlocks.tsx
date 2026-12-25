@@ -1,5 +1,5 @@
 import * as fs from "fs/promises";
-import { Clipboard, colorScheme, Scroll, signal, Text, View } from "nsh";
+import { cleanup, Clipboard, colorScheme, computed, effect, Scroll, signal, Text, View } from "nsh";
 import { Link } from "nsh/base";
 import { FileDialog, isAvailable as isDesktop } from "nsh/desktop";
 import { tr, type Locale, type UiStrings } from "../i18n";
@@ -204,6 +204,8 @@ export interface MarkdownBlocksProps {
   locale?: () => Locale;
   blocks: () => ContentBlock[];
   isStreaming: () => boolean;
+  /** Compact mode (`text-sm` body prose) for internal reasoning scratchpads. */
+  compact?: boolean;
   onOpenArtifact?: (artifact: ArtifactItem) => void;
   onOpenWorkspaceFile?: (path: string, line?: number) => void;
   onCopied: (label: string) => void;
@@ -215,6 +217,14 @@ export function MarkdownBlocks(props: MarkdownBlocksProps) {
   const copiedBlockKey = signal<string | null>(null);
 
   let blockCopyTimer: ReturnType<typeof setTimeout> | null = null;
+  effect(() => {
+    cleanup(() => {
+      if (blockCopyTimer) {
+        clearTimeout(blockCopyTimer);
+        blockCopyTimer = null;
+      }
+    });
+  });
   const setCopiedTransient = (key: string) => {
     copiedBlockKey.set(key);
     if (blockCopyTimer) clearTimeout(blockCopyTimer);
@@ -249,28 +259,33 @@ export function MarkdownBlocks(props: MarkdownBlocksProps) {
     <View class="flex-col gap-3">
       <Each of={props.blocks()} key="index">
         {(block, blockIdx) => {
-          const isActiveTailBlock = () =>
-            props.isStreaming() && blockIdx() === props.blocks().length - 1;
-          const isCodeBlock = () => block().type === "code";
-          const codeBlock = () => {
+          const isActiveTailBlock = computed(
+            () => props.isStreaming() && blockIdx() === props.blocks().length - 1,
+          );
+          const isCodeBlock = computed(() => block().type === "code");
+          const codeBlock = computed(() => {
             const b = block();
             return b.type === "code" ? b : { type: "code" as const, lang: "", content: "" };
-          };
-          const codeLines = () => codeBlock().content.split("\n");
-          const isLong = () => codeLines().length > FOLD_LINE_THRESHOLD;
-          const isFolded = () =>
-            isLong() && (foldedBlocks()[blockIdx()] ?? !isActiveTailBlock());
-          const displayCode = () => {
+          });
+          const codeLines = computed(() => codeBlock().content.split("\n"));
+          const isLong = computed(() => codeLines().length > FOLD_LINE_THRESHOLD);
+          const isFolded = computed(
+            () => isLong() && (foldedBlocks()[blockIdx()] ?? !isActiveTailBlock()),
+          );
+          const displayCode = computed(() => {
             const lines = codeLines();
             return isFolded()
               ? `${lines.slice(0, FOLD_PREVIEW_LINES).join("\n")}\n… (${lines.length - FOLD_PREVIEW_LINES} more lines)`
               : codeBlock().content;
-          };
-          const tokens = () => tokenizeCode(displayCode(), codeBlock().lang);
-          const isDiffLang = () => {
+          });
+          const isDiffLang = computed(() => {
             const l = codeBlock().lang.toLowerCase();
             return l === "diff" || l === "patch";
-          };
+          });
+          const tokens = computed(() => {
+            if (!isCodeBlock() || isActiveTailBlock() || isDiffLang()) return [];
+            return tokenizeCode(displayCode(), codeBlock().lang);
+          });
           const renderNonCode = () => {
             const b = block();
             if (b.type === "table") {
@@ -411,21 +426,25 @@ export function MarkdownBlocks(props: MarkdownBlocksProps) {
             }
             return renderInlineRuns(
               b.type === "text" ? (b.runs ?? parseInlineRuns(b.content)) : parseInlineRuns(""),
-              "text-base leading-6 text-foreground",
+              props.compact
+                ? "text-sm leading-5 text-muted-foreground"
+                : "text-base leading-6 text-foreground",
               isActiveTailBlock(),
               props.onOpenWorkspaceFile,
             );
           };
           return (
             <If when={isCodeBlock()} else={<View>{renderNonCode()}</View>}>
-              <View class="group rounded-2xl bg-secondary/80 overflow-hidden">
+              <View class="group rounded-2xl bg-secondary/80 border border-border/70 overflow-hidden">
                 <View class="px-3.5 py-2 border-b border-border/40 flex-row items-center justify-between">
                   <Text class="text-xs text-muted-foreground" style={monoFont()}>
                     {codeBlock().lang || "code"}
                     {isLong() ? ` · ${codeLines().length}L` : ""}
                   </Text>
                   <View
-                    class="flex-row items-center gap-3 opacity-55 group-hover:opacity-100 transition-opacity duration-150"
+                    class={`flex-row items-center gap-3 transition-opacity duration-150 ${
+                      isDesktop ? "opacity-55 group-hover:opacity-100" : "opacity-100"
+                    }`}
                     selectable={false}
                   >
                     <If when={isLong()}>

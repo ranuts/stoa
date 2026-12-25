@@ -19,9 +19,14 @@ const cfgPromise = new Promise((r) => { cfgResolve = r; });
 let latestDesktopState = null;
 
 // Exit cleanly if parent desktop process closes stdin (prevents orphan gateway + caffeinate)
-rl.on("close", () => { process.exit(0); });
-process.on("SIGTERM", () => { process.exit(0); });
-process.on("SIGINT", () => { process.exit(0); });
+let shutdownCleanup = null;
+const cleanExit = () => {
+  try { if (typeof shutdownCleanup === "function") shutdownCleanup(); } catch {}
+  process.exit(0);
+};
+rl.on("close", cleanExit);
+process.on("SIGTERM", cleanExit);
+process.on("SIGINT", cleanExit);
 
 rl.on("line", (line) => {
   const trimmed = line.trim();
@@ -98,20 +103,28 @@ async function getMacScreenSize() {
 }
 
 let captureInFlight = false;
-async function captureScreenFrame() {
+async function captureScreenFrame(previousHash = "") {
   if (process.platform !== "darwin") {
     return { dataUrl: "", width: 0, height: 0, ts: Date.now(), error: "Remote Screen is currently supported on macOS desktop." };
   }
   if (captureInFlight) return null;
   captureInFlight = true;
-  const tmpFile = path.join(os.tmpdir(), \`stoa-screen-\${process.pid}-\${++tmpSeq}.jpg\`);
+  const screenDir = DATA_DIR ? path.join(DATA_DIR, "screen-tmp") : path.join(os.tmpdir(), \`stoa-screen-\${process.pid}\`);
+  const randHex = crypto.randomBytes(8).toString("hex");
+  const tmpFile = path.join(screenDir, \`frame-\${++tmpSeq}-\${randHex}.jpg\`);
   try {
+    await fs.mkdir(screenDir, { recursive: true, mode: 0o700 });
     const { w, h } = await getMacScreenSize();
     await execFileAsync("/usr/sbin/screencapture", ["-x", "-t", "jpg", "-C", tmpFile], { timeout: 4000 });
     await execFileAsync("/usr/bin/sips", ["-Z", "1280", "-s", "formatOptions", "58", tmpFile, "--out", tmpFile], { timeout: 4000 });
     const buf = await fs.readFile(tmpFile);
+    const hash = crypto.createHash("sha1").update(buf).digest("hex");
+    if (previousHash && hash === previousHash) {
+      return { unchanged: true, hash, width: w, height: h, ts: Date.now() };
+    }
     return {
       dataUrl: \`data:image/jpeg;base64,\${buf.toString("base64")}\`,
+      hash,
       width: w,
       height: h,
       ts: Date.now(),
@@ -292,19 +305,23 @@ if (RELAY_ORIGIN && RELAY_ROOM_ID && COMPANION_TOKEN) {
 
     const sendScreenFrameNow = async (force = false) => {
       if (!ws || ws.readyState !== 1) return;
-      const frame = await captureScreenFrame();
+      const frame = await captureScreenFrame(force ? "" : lastScreenHash);
       if (!frame || !ws || ws.readyState !== 1) return;
-      const frameHash = frame.dataUrl
-        ? crypto.createHash("sha1").update(frame.dataUrl).digest("hex")
-        : "";
-      if (!force && frameHash && frameHash === lastScreenHash) {
+      if (frame.unchanged) {
         unchangedStreak++;
         return;
       }
       unchangedStreak = 0;
-      if (frameHash) lastScreenHash = frameHash;
+      if (frame.hash) lastScreenHash = frame.hash;
       try {
-        ws.send(JSON.stringify({ type: "screen_frame", ...frame }));
+        ws.send(JSON.stringify({
+          type: "screen_frame",
+          dataUrl: frame.dataUrl || "",
+          width: frame.width || 0,
+          height: frame.height || 0,
+          error: frame.error,
+          ts: frame.ts || Date.now(),
+        }));
       } catch {}
     };
 
@@ -314,6 +331,12 @@ if (RELAY_ORIGIN && RELAY_ROOM_ID && COMPANION_TOKEN) {
       unchangedStreak = 0;
       if (screenTimer) { clearTimeout(screenTimer); screenTimer = null; }
       if (screenIdleStopTimer) { clearTimeout(screenIdleStopTimer); screenIdleStopTimer = null; }
+    };
+
+    shutdownCleanup = () => {
+      stopScreenStream();
+      if (pingTimer) { clearInterval(pingTimer); pingTimer = null; }
+      try { if (ws && ws.readyState <= 1) ws.close(1000, "shutdown"); } catch {}
     };
 
     const scheduleNextFrame = () => {
@@ -602,7 +625,12 @@ function isCompanionAuthorized(req) {
 }
 
 async function handleRequest(req, res) {
-  const url = req.url || "/";
+  let url = "/";
+  try {
+    url = new URL(req.url || "/", "http://127.0.0.1").pathname;
+  } catch {
+    url = (req.url || "/").split("?")[0] || "/";
+  }
   if (!isAllowedHost(req.headers.host)) {
     res.writeHead(403, { "Content-Type": "application/json" });
     res.end(JSON.stringify({ error: { message: "Forbidden host" } }));
@@ -669,7 +697,7 @@ async function handleRequest(req, res) {
     }
     console.log(JSON.stringify({
       __stoa_remote: "prompt",
-      sessionId: typeof body.sessionId === "string" ? body.sessionId : undefined,
+      sessionId: typeof body.sessionId === "string" ? body.sessionId.slice(0, 128) : undefined,
       text,
     }));
     res.writeHead(202, { "Content-Type": "application/json" });
@@ -694,7 +722,7 @@ async function handleRequest(req, res) {
     console.log(JSON.stringify({
       __stoa_remote: "approval",
       decision,
-      feedback: typeof body.feedback === "string" ? body.feedback : undefined,
+      feedback: typeof body.feedback === "string" ? body.feedback.slice(0, 2000) : undefined,
     }));
     res.writeHead(200, { "Content-Type": "application/json" });
     res.end(JSON.stringify({ ok: true }));
@@ -1089,7 +1117,7 @@ async function handleRequest(req, res) {
       reply({
         protocolVersion: "2024-11-05",
         capabilities: { tools: {} },
-        serverInfo: { name: "stoa-memory-mcp", version: "0.1.3" },
+        serverInfo: { name: "stoa-memory-mcp", version: "0.1.5" },
       });
       return;
     }
@@ -1207,7 +1235,7 @@ async function handleRequest(req, res) {
   res.end(JSON.stringify({ error: { message: \`Unknown route: \${url}\` } }));
 }
 
-http.createServer((req, res) => {
+const server = http.createServer((req, res) => {
   handleRequest(req, res).catch((err) => {
     const code = Number(err?.statusCode) || 500;
     if (!res.headersSent) {
@@ -1215,5 +1243,12 @@ http.createServer((req, res) => {
     }
     res.end(JSON.stringify({ error: { message: String(err?.message || err) } }));
   });
-}).listen(PORT, HOST);
+});
+server.on("error", (err) => {
+  console.log(JSON.stringify({ __stoa_error: String(err?.code || err?.message || err) }));
+  process.exit(1);
+});
+server.listen(PORT, HOST, () => {
+  console.log(JSON.stringify({ __stoa_ready: true, port: PORT }));
+});
 `;

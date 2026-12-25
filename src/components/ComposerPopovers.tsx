@@ -73,73 +73,83 @@ export function ComposerPopovers(props: ComposerProps) {
       {/* Inline `@file` Reference Picker */}
       <If when={props.atMentionMatches().length > 0}>
         <View
-          class={`absolute ${anchorClass()} left-0 right-0 rounded-xl bg-card border border-border shadow-xl p-1 flex-col`}
+          class={`absolute z-30 ${anchorClass()} left-0 right-0 rounded-xl bg-popover border border-border shadow-xl p-1 overflow-hidden`}
         >
-          <Each of={props.atMentionMatches()} key={(item) => item.fullPath ?? item.label}>
-            {(item, i) => (
-              <View
-                role="button"
-                class={`px-3 py-1.5 rounded-lg flex-row items-center justify-between gap-2 transition-colors ${
-                  (props.mentionSelectedIdx?.() ?? 0) === i()
-                    ? "bg-muted"
-                    : "hover:bg-muted/80 active:bg-muted"
-                }`}
-                onPress={() => props.onInsertAtMention(item())}
-              >
-                <View class="flex-row items-center gap-2">
-                  <Icon name="paperclip" size={12} tone="muted" />
-                  <Text class="text-xs font-medium text-foreground">@{item().label}</Text>
-                </View>
-                <Text class="text-xs text-muted-foreground">
-                  {item().attached ? L("composer.mentionRag") : L("composer.mentionWorkspace")}
-                </Text>
-              </View>
-            )}
-          </Each>
+          <Scroll class="max-h-60">
+            <View class="flex-col">
+              <Each of={props.atMentionMatches()} key={(item) => item.fullPath ?? item.label}>
+                {(item, i) => (
+                  <View
+                    role="button"
+                    class={`px-3 py-1.5 rounded-lg flex-row items-center justify-between gap-2 transition-colors ${
+                      (props.mentionSelectedIdx?.() ?? 0) === i()
+                        ? "bg-muted"
+                        : "hover:bg-muted/80 active:bg-muted"
+                    }`}
+                    onPress={() => props.onInsertAtMention(item())}
+                  >
+                    <View class="flex-row items-center gap-2 flex-1 min-w-0">
+                      <Icon name="paperclip" size={12} tone="muted" />
+                      <Text class="text-xs font-medium text-foreground" style={{ numberOfLines: 1 }}>
+                        @{item().label}
+                      </Text>
+                    </View>
+                    <Text class="text-xs text-muted-foreground shrink-0">
+                      {item().attached ? L("composer.mentionRag") : L("composer.mentionWorkspace")}
+                    </Text>
+                  </View>
+                )}
+              </Each>
+            </View>
+          </Scroll>
         </View>
       </If>
 
       {/* Inline `/` Slash Command Menu */}
       <If when={props.slashMatches().length > 0}>
         <View
-          class={`absolute ${anchorClass()} left-0 right-0 rounded-xl bg-card border border-border shadow-xl p-1 flex-col`}
+          class={`absolute z-30 ${anchorClass()} left-0 right-0 rounded-xl bg-popover border border-border shadow-xl p-1 overflow-hidden`}
         >
-          <Each of={props.slashMatches()} key={(cmd) => cmd.command}>
-            {(cmd, i) => (
-              <View
-                role="button"
-                class={`px-3 py-2 rounded-lg flex-row items-center justify-between gap-3 transition-colors ${
-                  (props.slashSelectedIdx?.() ?? 0) === i()
-                    ? "bg-muted"
-                    : "hover:bg-muted/80 active:bg-muted"
-                }`}
-                onPress={() => props.onExecuteSlash(cmd())}
-              >
-                <View class="flex-row items-center gap-2.5">
-                  <Icon name={cmd().icon} size={13} tone="muted" />
-                  <Text
-                    class="text-xs font-medium text-foreground"
-                    style={getMonoFontFamily() ? { fontFamily: getMonoFontFamily() } : {}}
+          <Scroll class="max-h-64">
+            <View class="flex-col">
+              <Each of={props.slashMatches()} key={(cmd) => cmd.command}>
+                {(cmd, i) => (
+                  <View
+                    role="button"
+                    class={`px-3 py-2 rounded-lg flex-row items-center justify-between gap-3 transition-colors ${
+                      (props.slashSelectedIdx?.() ?? 0) === i()
+                        ? "bg-muted"
+                        : "hover:bg-muted/80 active:bg-muted"
+                    }`}
+                    onPress={() => props.onExecuteSlash(cmd())}
                   >
-                    {cmd().command}
-                  </Text>
-                  <Text class="text-xs text-muted-foreground">
-                    {commandLabel(cmd(), props.locale())}
-                  </Text>
-                </View>
-                <Text class="text-xs text-muted-foreground" style={{ numberOfLines: 1 }}>
-                  {commandDesc(cmd(), props.locale())}
-                </Text>
-              </View>
-            )}
-          </Each>
+                    <View class="flex-row items-center gap-2.5 shrink-0">
+                      <Icon name={cmd().icon} size={13} tone="muted" />
+                      <Text
+                        class="text-xs font-medium text-foreground"
+                        style={getMonoFontFamily() ? { fontFamily: getMonoFontFamily() } : {}}
+                      >
+                        {cmd().command}
+                      </Text>
+                      <Text class="text-xs text-muted-foreground">
+                        {commandLabel(cmd(), props.locale())}
+                      </Text>
+                    </View>
+                    <Text class="text-xs text-muted-foreground flex-1 min-w-0 text-right" style={{ numberOfLines: 1 }}>
+                      {commandDesc(cmd(), props.locale())}
+                    </Text>
+                  </View>
+                )}
+              </Each>
+            </View>
+          </Scroll>
         </View>
       </If>
 
       {/* Inline Quick Model Switcher with clear Running / Ready / Download / Cloud badges */}
       <If when={props.modelMenuOpen()}>
         <View
-          class={`absolute ${anchorClass()} ${props.desktop ? "left-10 w-80" : "left-0 right-0"} rounded-2xl bg-card border border-border shadow-xl p-1.5 overflow-hidden`}
+          class={`absolute z-30 ${anchorClass()} ${props.desktop ? "left-10 w-80" : "left-0 right-0"} rounded-2xl bg-popover border border-border shadow-xl p-1.5 overflow-hidden`}
         >
           <Scroll class={scrollMaxClass()}>
             <View class="flex-col gap-0.5">
@@ -315,7 +325,7 @@ export function ComposerPopovers(props: ComposerProps) {
       {/* Permission Mode Selector Popover */}
       <If when={props.permMenuOpen()}>
         <View
-          class={`absolute ${anchorClass()} ${props.desktop ? "left-24 w-72" : "left-0 right-0"} rounded-2xl bg-card border border-border shadow-xl p-1.5 flex-col gap-0.5`}
+          class={`absolute z-30 ${anchorClass()} ${props.desktop ? "left-24 w-72" : "left-0 right-0"} rounded-2xl bg-popover border border-border shadow-xl p-1.5 flex-col gap-0.5`}
         >
           <Text class="px-2.5 py-1 text-xs font-medium text-muted-foreground">
             {L("composer.permMenuTitle")}
@@ -354,7 +364,7 @@ export function ComposerPopovers(props: ComposerProps) {
       {/* Compact `+` Attachments & Modes Popover */}
       <If when={props.plusMenuOpen()}>
         <View
-          class={`absolute ${anchorClass()} left-0 w-60 rounded-2xl bg-card border border-border shadow-xl p-1.5 overflow-hidden`}
+          class={`absolute z-30 ${anchorClass()} left-0 w-60 rounded-2xl bg-popover border border-border shadow-xl p-1.5 overflow-hidden`}
         >
           <Scroll class={scrollMaxClass()}>
             <View class="flex-col gap-0.5">

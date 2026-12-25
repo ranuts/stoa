@@ -49,7 +49,8 @@
     "closeEsc": "Close (Esc)",
     "reply": "Reply",
     "browse": "Browse…",
-    "download": "Download"
+    "download": "Download",
+    "confirmDelete": "Confirm?"
   },
   "welcome": {
     "title": "What can I help you with?",

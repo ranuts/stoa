@@ -261,6 +261,7 @@ export async function executeSingleToolCall(
       const isMcp = extraOut === null && tc.name.startsWith("mcp__") && ctx.mcpConn !== null;
       const isChrome =
         extraOut === null && tc.name.startsWith("chrome__") && ctx.chromeMcpConn !== null;
+      let lastPartialSyncAt = 0;
       let rawOut: string;
       try {
         rawOut =
@@ -282,6 +283,9 @@ export async function executeSingleToolCall(
                             args: tc.args,
                             result: partial,
                           };
+                          const now = Date.now();
+                          if (now - lastPartialSyncAt < 120) return;
+                          lastPartialSyncAt = now;
                           ctx.updateSession(sessionId, (s) => ({
                             ...s,
                             messages: s.messages.map((m) =>

@@ -121,8 +121,9 @@ export function ToolActivityTimeline(props: ToolActivityTimelineProps) {
           onPress={() => groupOverride.set(!groupOpen())}
         >
           <View
-            class="w-1.5 h-1.5 rounded-full"
-            style={{ backgroundColor: props.running() ? "#28a948" : "#8a8a94" }}
+            class={`w-1.5 h-1.5 rounded-full ${
+              props.running() ? "bg-accent" : "bg-emerald-500/80"
+            }`}
           />
           <Text class="text-xs font-medium text-muted-foreground">
             {summarizeToolGroup(props.tools(), props.locale(), props.running())}
@@ -249,12 +250,14 @@ export function ToolActivityTimeline(props: ToolActivityTimelineProps) {
                           <Text class="text-xs font-medium uppercase tracking-wider text-muted-foreground/70">
                             Input
                           </Text>
-                          <Text
-                            class="text-xs leading-4 text-foreground/85"
-                            style={monoFont()}
-                          >
-                            {formattedArgs()}
-                          </Text>
+                          <Scroll class="max-h-40">
+                            <Text
+                              class="text-xs leading-4 text-foreground/85"
+                              style={monoFont()}
+                            >
+                              {formattedArgs()}
+                            </Text>
+                          </Scroll>
                         </View>
                       </If>
                       <View class="flex-col gap-0.5">

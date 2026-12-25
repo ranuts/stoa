@@ -1,5 +1,5 @@
 import { cleanup, Clipboard, colorScheme, computed, effect, Image, List, Text, View, signal, type ListRef } from "nsh";
-import { Input, Link, Tooltip } from "nsh/base";
+import { Input, Tooltip } from "nsh/base";
 import { stripLeakedToolCalls } from "../agent-runner";
 import { tr, type Locale, type UiStrings } from "../i18n";
 import { parseContentBlocks, type ContentBlock } from "../markdown";
@@ -87,6 +87,11 @@ function formatMetricsCompact(m: TurnMetrics, locale: Locale): string {
 export function MessageList(props: MessageListProps) {
   let listRef: ListRef | null = null;
   const showJumpBottom = signal(false);
+  const dynamicMinHeight = computed(() => {
+    const vh = viewportHeight();
+    if (vh <= 0) return 200;
+    return Math.max(120, Math.min(Math.round(vh * 0.52), Math.max(120, vh - 180)));
+  });
   const editingMsgId = signal<string | null>(null);
   const editingDraft = signal("");
   const copiedMsgId = signal<string | null>(null);
@@ -194,12 +199,23 @@ export function MessageList(props: MessageListProps) {
         </View>
       </If>
 
-      <If when={props.messagesLoaded?.() !== false} else={<View class="flex-1" />}>
+      <If
+        when={props.messagesLoaded?.() !== false}
+        else={
+          <View class="flex-1 items-center justify-center px-6">
+            <View class="w-full max-w-2xl flex-col gap-3 opacity-60">
+              <View class="h-4 w-48 rounded-md bg-muted self-end" />
+              <View class="h-4 w-full rounded-md bg-muted" />
+              <View class="h-4 w-3/4 rounded-md bg-muted" />
+            </View>
+          </View>
+        }
+      >
         <Each of={[listSessionKey()]} key={(k) => k}>
           {() => (
       <List
         class="flex-1"
-        contentClass="px-6 py-6"
+        contentClass={isDesktop ? "px-6 py-6" : "px-4 py-5"}
         each={visibleMessages()}
         keyExtractor={(m) => m.id}
         initialScrollAtEnd
@@ -212,14 +228,17 @@ export function MessageList(props: MessageListProps) {
           listRef = r;
         }}
         onLayout={(e) => {
-          if (e.bounds?.size?.height) viewportHeight.set(e.bounds.size.height);
+          const h = e.bounds?.size?.height;
+          if (h && h !== viewportHeight()) viewportHeight.set(h);
         }}
         onScroll={(e) => {
-          if (e.size?.height) viewportHeight.set(e.size.height);
+          const h = e.size?.height;
+          if (h && h !== viewportHeight()) viewportHeight.set(h);
           const offsetY = e.offset?.y ?? 0;
           const distFromBottom =
-            (e.contentSize?.height ?? 0) - (offsetY + (e.size?.height ?? 0));
-          showJumpBottom.set(distFromBottom > 140);
+            (e.contentSize?.height ?? 0) - (offsetY + (h ?? 0));
+          const shouldShowJump = distFromBottom > 140;
+          if (shouldShowJump !== showJumpBottom()) showJumpBottom.set(shouldShowJump);
           if (offsetY < 80 && hiddenCount() > 0) {
             const now = Date.now();
             if (now - lastAutoPageAt > 350) {
@@ -259,12 +278,6 @@ export function MessageList(props: MessageListProps) {
           const needsViewportSpace = computed(
             () => !isUser() && isLastMessage() && totalMessages() >= 3,
           );
-
-          const dynamicMinHeight = computed(() => {
-            const vh = viewportHeight();
-            if (vh <= 0) return 200;
-            return Math.max(120, Math.min(Math.round(vh * 0.52), Math.max(120, vh - 180)));
-          });
 
           return (
             <View
@@ -581,7 +594,7 @@ export function MessageList(props: MessageListProps) {
                 {/* Quiet Footer Actions: always visible on latest reply & mobile, hover-reveal on desktop history */}
                 <If when={!isEditing() && (isUser() || (!isStreamingThis() && Boolean(liveContent())))}>
                   <View
-                    class={`flex-row items-center mt-2 gap-3 transition-opacity duration-150 ${
+                    class={`flex-row flex-wrap items-center mt-2 gap-x-3 gap-y-1.5 transition-opacity duration-150 ${
                       isUser() ? "justify-end px-1" : "justify-between"
                     } ${
                       !isDesktop ||
@@ -590,10 +603,10 @@ export function MessageList(props: MessageListProps) {
                       copiedMsgId() === msg().id ||
                       props.speakingMsgId?.() === msg().id
                         ? "opacity-100"
-                        : "opacity-0 group-hover:opacity-100"
+                        : "opacity-0 group-hover:opacity-100 group-focus-within:opacity-100"
                     }`}
                   >
-                    <View class="flex-row items-center gap-1 -ml-1">
+                    <View class="flex-row flex-wrap items-center gap-1 -ml-1">
                       <View
                         role="button"
                         accessibilityLabel={props.t().copy}
@@ -649,7 +662,7 @@ export function MessageList(props: MessageListProps) {
                           class={`${isDesktop ? "w-7 h-7" : "w-9 h-9"} rounded-md items-center justify-center opacity-70 hover:opacity-100 hover:bg-muted/70 active:scale-95 transition-all duration-150 focus-visible:ring-2 focus-visible:ring-ring`}
                           onPress={() => props.onQuoteReply?.(liveContent())}
                         >
-                          <Icon name="pen-line" size={isDesktop ? 13 : 15} tone="muted" />
+                          <Icon name="quote" size={isDesktop ? 13 : 15} tone="muted" />
                         </View>
                       </If>
 
@@ -708,13 +721,23 @@ export function MessageList(props: MessageListProps) {
                           role="button"
                           class={`px-2 py-0.5 rounded-full flex-row items-center gap-1.5 active:scale-95 transition-all duration-150 ${
                             props.activeSourcesMsgId?.() === msg().id
-                              ? "bg-muted text-foreground"
+                              ? "bg-muted border border-border/80"
                               : "bg-secondary hover:bg-muted/80"
                           }`}
                           onPress={() => props.onToggleSources?.(msg().id, msg().sources ?? [])}
                         >
-                          <Icon name="book-open" size={11} tone="muted" />
-                          <Text class="text-xs font-medium text-muted-foreground">
+                          <Icon
+                            name="book-open"
+                            size={11}
+                            tone={props.activeSourcesMsgId?.() === msg().id ? "foreground" : "muted"}
+                          />
+                          <Text
+                            class={`text-xs font-medium ${
+                              props.activeSourcesMsgId?.() === msg().id
+                                ? "text-foreground"
+                                : "text-muted-foreground"
+                            }`}
+                          >
                             {tr(currentLocale(), "tools.sourcesCount", {
                               count: msg().sources?.length ?? 0,
                             })}

@@ -209,6 +209,8 @@ export function buildFinalSynthesisGuardMessage(opts: {
  */
 export function stripLeakedToolCalls(text: string): string {
   if (!text) return "";
+  // O(N) native fast path: skip ranlexer/stream state machine when no XML angle bracket exists
+  if (!text.includes("<")) return text.trim();
   return stripTags(text, ["tool_call", "function"], {
     respectCodeFences: true,
     stripUnclosed: true,
@@ -388,7 +390,8 @@ export async function executeAssistantTurn(ctx: AgentTurnContext): Promise<strin
           }
         }
       }
-    } catch {
+    } catch (groundErr) {
+      if (ctx.abortSignal.aborted) throw groundErr;
       // Offline or network timeout — proceed seamlessly with local inference.
     }
   }
@@ -482,14 +485,18 @@ export async function executeAssistantTurn(ctx: AgentTurnContext): Promise<strin
 
   let streamedContent = "";
   let streamedReasoning = "";
+  let lastStrippedContent = "";
   ctx.setStreamingOverlay({ msgId: assistantMsg.id, content: "", reasoning: "" });
 
   const pacer = createStreamPacer((contentDelta, reasoningDelta) => {
-    streamedContent += contentDelta;
+    if (contentDelta) {
+      streamedContent += contentDelta;
+      lastStrippedContent = stripLeakedToolCalls(streamedContent);
+    }
     streamedReasoning += reasoningDelta;
     ctx.setStreamingOverlay({
       msgId: assistantMsg.id,
-      content: stripLeakedToolCalls(streamedContent),
+      content: lastStrippedContent,
       reasoning: streamedReasoning,
     });
   }, 40);
@@ -624,6 +631,8 @@ export async function executeAssistantTurn(ctx: AgentTurnContext): Promise<strin
     }
   };
 
+  let finalized = false;
+  let finalizedContent = "";
   try {
     let res;
     try {
@@ -713,7 +722,6 @@ export async function executeAssistantTurn(ctx: AgentTurnContext): Promise<strin
       };
 
       const batchResults = new Array<string>(currentRes.toolCalls.length);
-      const parallelTasks: Array<Promise<void>> = [];
 
       const runSingleTool = async (
         idx: number,
@@ -747,21 +755,40 @@ export async function executeAssistantTurn(ctx: AgentTurnContext): Promise<strin
       };
 
       const guardChecks = currentRes.toolCalls.map((tc) => guard.check(tc.name, tc.args));
+      const settleParallel = async (tasks: Array<{ index: number; promise: Promise<void> }>) => {
+        if (tasks.length === 0) return;
+        const settled = await Promise.allSettled(tasks.map((t) => t.promise));
+        for (let k = 0; k < settled.length; k++) {
+          const r = settled[k];
+          if (r.status === "rejected" && batchResults[tasks[k].index] === undefined) {
+            batchResults[tasks[k].index] = `Error: ${r.reason instanceof Error ? r.reason.message : String(r.reason)}`;
+          }
+        }
+      };
+      const trackedParallel: Array<{ index: number; promise: Promise<void> }> = [];
       try {
         for (let i = 0; i < currentRes.toolCalls.length; i++) {
+          if (ctx.abortSignal.aborted) break;
           const tc = currentRes.toolCalls[i];
           const chk = guardChecks[i];
           if (!chk.repeated && canRunInParallel(tc)) {
-            parallelTasks.push(runSingleTool(i, tc, chk));
+            trackedParallel.push({ index: i, promise: runSingleTool(i, tc, chk) });
           } else {
-            if (parallelTasks.length > 0) {
-              await Promise.allSettled(parallelTasks.splice(0, parallelTasks.length));
+            if (trackedParallel.length > 0) {
+              await settleParallel(trackedParallel.splice(0, trackedParallel.length));
             }
-            await runSingleTool(i, tc, chk);
+            if (ctx.abortSignal.aborted) break;
+            try {
+              await runSingleTool(i, tc, chk);
+            } catch (toolErr) {
+              if (batchResults[i] === undefined) {
+                batchResults[i] = `Error: ${toolErr instanceof Error ? toolErr.message : String(toolErr)}`;
+              }
+            }
           }
         }
-        if (parallelTasks.length > 0) {
-          await Promise.allSettled(parallelTasks);
+        if (trackedParallel.length > 0) {
+          await settleParallel(trackedParallel);
         }
       } finally {
         // Orphan tool_call guard: ensure every emitted tool_call has a matching tool result
@@ -873,9 +900,12 @@ export async function executeAssistantTurn(ctx: AgentTurnContext): Promise<strin
         };
       }),
     }));
+    finalizedContent = cleanFinalContent;
+    finalized = true;
   } catch (err) {
     const msg = err instanceof Error ? err.message : String(err);
     const wasAborted = ctx.abortSignal.aborted;
+    const safeStreamed = stripLeakedToolCalls(streamedContent);
     ctx.updateSession(sessionId, (s) => ({
       ...s,
       messages: s.messages.map((m) =>
@@ -883,35 +913,40 @@ export async function executeAssistantTurn(ctx: AgentTurnContext): Promise<strin
           ? {
               ...m,
               content: wasAborted
-                ? stripLeakedToolCalls(streamedContent)
-                : stripLeakedToolCalls(streamedContent) || `Error: ${msg}`,
+                ? safeStreamed
+                : safeStreamed || `Error: ${msg}`,
               reasoning: streamedReasoning || undefined,
               interrupted: wasAborted || undefined,
             }
           : m,
       ),
     }));
+    finalizedContent = safeStreamed;
+    finalized = true;
   } finally {
     pacer.flushAll();
-    const safeStreamed = stripLeakedToolCalls(streamedContent);
-    const wasAborted = ctx.abortSignal.aborted;
-    if (safeStreamed || streamedReasoning || wasAborted) {
-      ctx.updateSession(sessionId, (s) => ({
-        ...s,
-        messages: s.messages.map((m) =>
-          m.id === assistantMsg.id
-            ? {
-                ...m,
-                content: m.content || safeStreamed,
-                reasoning: m.reasoning || streamedReasoning || undefined,
-                interrupted: m.interrupted || (wasAborted ? true : undefined),
-              }
-            : m,
-        ),
-      }));
+    if (!finalized) {
+      const safeStreamed = stripLeakedToolCalls(streamedContent);
+      finalizedContent = safeStreamed;
+      const wasAborted = ctx.abortSignal.aborted;
+      if (safeStreamed || streamedReasoning || wasAborted) {
+        ctx.updateSession(sessionId, (s) => ({
+          ...s,
+          messages: s.messages.map((m) =>
+            m.id === assistantMsg.id
+              ? {
+                  ...m,
+                  content: m.content || safeStreamed,
+                  reasoning: m.reasoning || streamedReasoning || undefined,
+                  interrupted: m.interrupted || (wasAborted ? true : undefined),
+                }
+              : m,
+          ),
+        }));
+      }
     }
     ctx.setStreamingOverlay(null);
   }
 
-  return stripLeakedToolCalls(streamedContent);
+  return finalizedContent;
 }

@@ -1,4 +1,4 @@
-import { keyboardFrame, safeArea, signal, Text, View } from "nsh";
+import { keyboardFrame, safeArea, Scroll, signal, Text, View } from "nsh";
 import { Input } from "nsh/base";
 import { tr, type I18nKey, type Locale } from "../i18n";
 import { isDesktopPlatform } from "../platform";
@@ -47,7 +47,7 @@ export function AskUserModal(props: AskUserModalProps) {
         style={{ backgroundColor: "rgba(0, 0, 0, 0.35)" }}
         onPress={dismiss}
       />
-      <View class="w-full max-w-md rounded-3xl bg-background border border-border shadow-2xl p-5 flex-col gap-3">
+      <View class="w-full max-w-md max-h-full rounded-3xl bg-background border border-border shadow-2xl p-5 flex-col gap-3">
         <View class="flex-row items-center justify-between gap-2">
           <View class="flex-row items-center gap-2">
             <Icon name="sparkles" size={16} tone="accent" />
@@ -67,28 +67,32 @@ export function AskUserModal(props: AskUserModalProps) {
           </View>
         </View>
 
-        <Text class="text-sm leading-5 text-foreground">
-          {props.pending()?.question ?? ""}
-        </Text>
+        <Scroll class="max-h-72">
+          <View class="flex-col gap-3">
+            <Text class="text-sm leading-5 text-foreground">
+              {props.pending()?.question ?? ""}
+            </Text>
 
-        <If when={(props.pending()?.options.length ?? 0) > 0}>
-          <View class="flex-col gap-1.5">
-            <Each of={props.pending()?.options ?? []} key={(opt) => opt}>
-              {(opt) => (
-                <View
-                  role="button"
-                  class={`px-3.5 ${desktop ? "py-2" : "py-2.5"} rounded-xl bg-secondary border border-border hover:bg-muted/80 active:scale-95 focus-visible:ring-2 focus-visible:ring-ring transition-all duration-150`}
-                  onPress={() => {
-                    customInput.set("");
-                    props.pending()?.resolve(opt());
-                  }}
-                >
-                  <Text class="text-sm font-medium text-foreground">{opt()}</Text>
-                </View>
-              )}
-            </Each>
+            <If when={(props.pending()?.options.length ?? 0) > 0}>
+              <View class="flex-col gap-1.5">
+                <Each of={props.pending()?.options ?? []} key={(opt, idx) => `${idx}:${opt}`}>
+                  {(opt) => (
+                    <View
+                      role="button"
+                      class={`px-3.5 ${desktop ? "py-2" : "py-2.5"} rounded-xl bg-secondary border border-border hover:bg-muted/80 active:scale-95 focus-visible:ring-2 focus-visible:ring-ring transition-all duration-150`}
+                      onPress={() => {
+                        customInput.set("");
+                        props.pending()?.resolve(opt());
+                      }}
+                    >
+                      <Text class="text-sm font-medium text-foreground">{opt()}</Text>
+                    </View>
+                  )}
+                </Each>
+              </View>
+            </If>
           </View>
-        </If>
+        </Scroll>
 
         <View class="flex-row items-center gap-2 pt-1">
           <Input

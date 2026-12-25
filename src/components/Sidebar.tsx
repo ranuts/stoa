@@ -1,5 +1,5 @@
-import { cleanup, colorScheme, computed, effect, Image, keymap, safeArea, Scroll, Text, View, signal } from "nsh";
-import { Input, Tooltip } from "nsh/base";
+import { batch, cleanup, colorScheme, computed, effect, Image, keymap, safeArea, Scroll, Text, View, signal } from "nsh";
+import { Input } from "nsh/base";
 import { Menu, isAvailable as isDesktop } from "nsh/desktop";
 import appIcon from "../../assets/logo-mark.png";
 import { tr, type I18nKey, type Locale, type UiStrings } from "../i18n";
@@ -103,16 +103,19 @@ export function Sidebar(props: SidebarProps) {
     cleanup(offEsc);
   });
 
-  const selectedCount = () =>
-    Object.values(selectedIds()).filter(Boolean).length;
+  const selectedCount = computed(() =>
+    Object.values(selectedIds()).filter(Boolean).length,
+  );
 
   const toggleSelectId = (id: string) => {
     selectedIds.update((prev) => ({ ...prev, [id]: !prev[id] }));
   };
 
   const exitMultiSelect = () => {
-    multiSelect.set(false);
-    selectedIds.set({});
+    batch(() => {
+      multiSelect.set(false);
+      selectedIds.set({});
+    });
   };
 
   const groups = computed(() =>
@@ -176,7 +179,7 @@ export function Sidebar(props: SidebarProps) {
     >
       {/* macOS Traffic-Light Clearance / Mobile SafeArea + Brand Mark */}
       <View
-        class={`px-5 ${isDesktop ? "pt-10" : ""} pb-2`}
+        class={`px-5 ${isDesktop && detectPlatform() === "macos" ? "pt-10" : isDesktop ? "pt-3" : ""} pb-2`}
         style={!isDesktop ? { paddingTop: Math.max(safeArea().top, 12) } : undefined}
       >
         <View class="h-9 flex-row items-center gap-2">
@@ -223,7 +226,7 @@ export function Sidebar(props: SidebarProps) {
 
         <View
           role="button"
-          class={`px-2.5 py-2 rounded-lg active:scale-95 flex-row items-center justify-between transition-all duration-150 focus-visible:ring-2 focus-visible:ring-ring ${
+          class={`px-2.5 ${isDesktop ? "py-2" : "py-2.5"} rounded-lg active:scale-95 flex-row items-center justify-between transition-all duration-150 focus-visible:ring-2 focus-visible:ring-ring ${
             props.mainView() === "scheduled" ? "bg-sidebar-accent shadow-xs" : "hover:bg-sidebar-accent/80"
           }`}
           onPress={props.onOpenScheduled}
@@ -275,7 +278,7 @@ export function Sidebar(props: SidebarProps) {
                             multiSelect() && selectedIds()[s().id]
                               ? "bg-accent/15 border-accent/30"
                               : active()
-                                ? "bg-card border-border/65 shadow-xs"
+                                ? "bg-sidebar-accent border-border/65 shadow-xs"
                                 : "border-transparent hover:bg-sidebar-accent/70"
                           }`}
                           onMouseEnter={() => hoveredId.set(s().id)}
@@ -509,7 +512,7 @@ export function Sidebar(props: SidebarProps) {
 
       {/* Bottom Footer: Multi-Select Action Bar OR Settings */}
       <View
-        class="p-2.5 border-t border-border/60"
+        class="p-2.5 border-t border-sidebar-border"
         style={!isDesktop ? { paddingBottom: Math.max(safeArea().bottom, 12) } : undefined}
       >
         <If

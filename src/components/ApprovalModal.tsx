@@ -138,12 +138,14 @@ export function ApprovalModal(props: ApprovalModalProps) {
         </Text>
 
         <Scroll class="max-h-60 rounded-xl bg-secondary border border-border" contentClass="p-3">
-          <Text
-            class="text-xs leading-4 text-foreground"
-            style={getMonoFontFamily() ? { fontFamily: getMonoFontFamily() } : {}}
-          >
-            {props.pending()?.req.detail ?? ""}
-          </Text>
+          <View selectable>
+            <Text
+              class="text-xs leading-4 text-foreground"
+              style={getMonoFontFamily() ? { fontFamily: getMonoFontFamily() } : {}}
+            >
+              {props.pending()?.req.detail ?? ""}
+            </Text>
+          </View>
         </Scroll>
 
         <Input

@@ -22,7 +22,7 @@ export function SourcesDrawer(props: SourcesDrawerProps) {
   const renderLinks = () => (
     <Scroll class="flex-1" contentClass="px-2 pt-1 pb-4">
       <View class="flex-col gap-1">
-        <Each of={props.sources()} key={(s) => s.url}>
+        <Each of={props.sources()} key={(s, idx) => `${idx}:${s.url}`}>
           {(src, idx) => {
             const host = () => {
               try {
@@ -34,7 +34,9 @@ export function SourcesDrawer(props: SourcesDrawerProps) {
             return (
               <Link
                 href={src().url || null}
-                class="px-2.5 py-2.5 rounded-xl hover:bg-sidebar-accent flex-col gap-1 transition-colors"
+                class={`px-2.5 py-2.5 rounded-xl flex-col gap-1 transition-colors ${
+                  desktop ? "hover:bg-sidebar-accent" : "hover:bg-muted/70"
+                }`}
               >
                 <View class="flex-row items-center justify-between gap-2">
                   <Text class="text-xs text-muted-foreground">
@@ -43,7 +45,9 @@ export function SourcesDrawer(props: SourcesDrawerProps) {
                   <Text class="text-xs text-muted-foreground">↗</Text>
                 </View>
                 <Text
-                  class="text-xs text-sidebar-foreground leading-5"
+                  class={`text-xs leading-5 ${
+                    desktop ? "text-sidebar-foreground" : "text-foreground"
+                  }`}
                   style={{ numberOfLines: 2 }}
                 >
                   {src().title}
@@ -61,7 +65,7 @@ export function SourcesDrawer(props: SourcesDrawerProps) {
       <If when={props.open()}>
         <View
           role="button"
-          class="absolute inset-0 z-40 bg-black/45 justify-end"
+          class="absolute inset-0 z-50 bg-black/35 justify-end"
           onPress={props.onClose}
         >
           <View

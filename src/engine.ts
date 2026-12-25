@@ -109,13 +109,21 @@ async function walkGgufFiles(dir: string, maxDepth = 3): Promise<string[]> {
   if (maxDepth < 0) return [];
   const results: string[] = [];
   try {
-    const entries = await fs.readdir(dir);
-    for (const name of entries) {
+    const entries = await fs.readdir(dir, { withFileTypes: true });
+    const subdirs: string[] = [];
+    for (const entry of entries) {
+      const name = typeof entry === "string" ? entry : entry.name;
       const full = `${dir}/${name}`;
       if (name.endsWith(".gguf")) {
         results.push(full);
       } else if (maxDepth > 0 && !name.startsWith(".")) {
-        const nested = await walkGgufFiles(full, maxDepth - 1);
+        const isDir = typeof entry === "string" ? true : entry.isDirectory();
+        if (isDir) subdirs.push(full);
+      }
+    }
+    if (subdirs.length > 0) {
+      const nestedLists = await Promise.all(subdirs.map((sub) => walkGgufFiles(sub, maxDepth - 1)));
+      for (const nested of nestedLists) {
         for (const n of nested) results.push(n);
       }
     }
@@ -146,15 +154,20 @@ export async function discoverExternalGgufs(): Promise<DiscoveredGguf[]> {
     roots.unshift({ dir: `${process.dataDir}/models`, source: "Stoa" });
   }
 
+  const perRoot = await Promise.all(
+    roots.map(async (root) => ({
+      source: root.source,
+      files: await walkGgufFiles(root.dir, 3),
+    })),
+  );
   const seen = new Set<string>();
   const out: DiscoveredGguf[] = [];
-  for (const root of roots) {
-    const files = await walkGgufFiles(root.dir, 3);
+  for (const { source, files } of perRoot) {
     for (const full of files) {
       const base = full.split("/").pop() ?? full;
       if (base.toLowerCase().includes("mmproj") || seen.has(full)) continue;
       seen.add(full);
-      out.push({ name: base, path: full, source: root.source });
+      out.push({ name: base, path: full, source });
     }
   }
   return out;

@@ -18,6 +18,7 @@ import paperclip from "../../assets/icons/paperclip.svg";
 import penLine from "../../assets/icons/pen-line.svg";
 import plug from "../../assets/icons/plug.svg";
 import plus from "../../assets/icons/plus.svg";
+import quote from "../../assets/icons/quote.svg";
 import rotateCcw from "../../assets/icons/rotate-ccw.svg";
 import search from "../../assets/icons/search.svg";
 import settings from "../../assets/icons/settings.svg";
@@ -59,6 +60,7 @@ const ICON_MAP = {
   search,
   "git-branch": gitBranch,
   "pen-line": penLine,
+  quote,
   terminal,
   "book-open": bookOpen,
 } as const;

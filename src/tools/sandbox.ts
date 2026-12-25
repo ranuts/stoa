@@ -334,6 +334,32 @@ export function resolveToolPath(rawPath: string, workspaceDir?: string): string 
   return normalizePosixPath(p);
 }
 
+/** Canonical home-relative sensitive paths shared between path checks and macOS Seatbelt profiles. */
+export const SENSITIVE_HOME_REL_PATHS = [
+  ".ssh",
+  ".aws",
+  ".gnupg",
+  ".kube",
+  ".azure",
+  ".docker",
+  ".config/gh",
+  ".config/gcloud",
+  ".netrc",
+  ".npmrc",
+  ".pypirc",
+  ".git-credentials",
+  "Library/Keychains",
+  "Library/Application Support/Google/Chrome",
+  "Library/Application Support/Arc",
+  "Library/Application Support/BraveSoftware",
+  "Library/Application Support/Microsoft Edge",
+  "Library/Application Support/Firefox",
+  "Library/Safari",
+  "Library/Cookies",
+  "Library/Mail",
+  "Library/Messages",
+] as const;
+
 const SENSITIVE_DIR_SEGMENTS = new Set([
   ".ssh",
   ".aws",

@@ -173,10 +173,8 @@ export async function inspectStorageUsage(
     voice,
     spills,
     tmpArtifacts,
-    partModels,
+    allModelsDir,
     runtimeDir,
-    ggufModels,
-    whisperModels,
     threads,
     attachments,
     indexStat,
@@ -187,17 +185,33 @@ export async function inspectStorageUsage(
     customTmpDir !== undefined || isDesktopPlatform()
       ? scanTempArtifactHtmls(customTmpDir)
       : Promise.resolve({ bytes: 0, count: 0, files: [] }),
-    scanFlatDir(`${dataDir}/models`, (name) => name.endsWith(".part")),
+    scanFlatDir(`${dataDir}/models`),
     scanDirRecursive(`${dataDir}/runtime`, 4),
-    scanFlatDir(`${dataDir}/models`, (name) => name.endsWith(".gguf")),
-    scanFlatDir(
-      `${dataDir}/models`,
-      (name) => name.startsWith("ggml-") && name.endsWith(".bin"),
-    ),
     scanFlatDir(`${dataDir}/threads`, (name) => name.endsWith(".jsonl")),
     scanFlatDir(`${dataDir}/attachments`),
     fs.stat(`${dataDir}/index.json`).catch(() => null),
   ]);
+
+  const partFiles = allModelsDir.files.filter((f) => f.name.endsWith(".part"));
+  const partModels = {
+    bytes: partFiles.reduce((acc, f) => acc + f.size, 0),
+    count: partFiles.length,
+    files: partFiles,
+  };
+  const ggufFiles = allModelsDir.files.filter((f) => f.name.endsWith(".gguf"));
+  const ggufModels = {
+    bytes: ggufFiles.reduce((acc, f) => acc + f.size, 0),
+    count: ggufFiles.length,
+    files: ggufFiles,
+  };
+  const whisperFiles = allModelsDir.files.filter(
+    (f) => f.name.startsWith("ggml-") && f.name.endsWith(".bin"),
+  );
+  const whisperModels = {
+    bytes: whisperFiles.reduce((acc, f) => acc + f.size, 0),
+    count: whisperFiles.length,
+    files: whisperFiles,
+  };
 
   const modelFiles: LocalModelFileEntry[] = [
     ...ggufModels.files.map((f) => ({

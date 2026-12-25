@@ -1,7 +1,7 @@
-import { cleanup, effect, keyboardFrame, keymap, safeArea, Scroll, Text, View, signal } from "nsh";
+import { cleanup, computed, effect, keyboardFrame, keymap, safeArea, Scroll, Text, View, signal } from "nsh";
 import { Input } from "nsh/base";
 import { tr, type I18nKey, type Locale, type UiStrings } from "../i18n";
-import { isDesktopPlatform } from "../platform";
+import { detectPlatform, isDesktopPlatform } from "../platform";
 import type { Session } from "../types";
 import { Icon, type IconName } from "./Icon";
 
@@ -53,7 +53,8 @@ export function CommandPalette(props: CommandPaletteProps) {
   const query = signal("");
   const selectedIdx = signal(0);
   const L = (k: I18nKey, p?: Record<string, string | number>) => tr(props.locale(), k, p);
-  const hits = () => findHits(props.sessions(), query());
+  const hits = computed(() => findHits(props.sessions(), query()));
+  const mod = detectPlatform() === "macos" ? "⌘" : "Ctrl+";
 
   const quickActions = (): Array<{
     id: string;
@@ -66,7 +67,7 @@ export function CommandPalette(props: CommandPaletteProps) {
       id: "new",
       icon: "plus",
       label: L("palette.actionNew"),
-      shortcut: "⌘N",
+      shortcut: `${mod}N`,
       run: () => {
         props.onNewThread();
         props.onClose();
@@ -76,7 +77,7 @@ export function CommandPalette(props: CommandPaletteProps) {
       id: "models",
       icon: "cpu",
       label: L("palette.actionModels"),
-      shortcut: "⌘⇧M",
+      shortcut: `${mod}⇧M`,
       run: () => {
         props.onClose();
         props.onOpenModels();
@@ -86,7 +87,7 @@ export function CommandPalette(props: CommandPaletteProps) {
       id: "web",
       icon: "plug",
       label: L("palette.actionWeb"),
-      shortcut: "⌘⇧W",
+      shortcut: `${mod}⇧W`,
       run: () => {
         props.onToggleWeb();
         props.onClose();
@@ -96,7 +97,7 @@ export function CommandPalette(props: CommandPaletteProps) {
       id: "settings",
       icon: "settings",
       label: L("palette.actionSettings"),
-      shortcut: "⌘,",
+      shortcut: `${mod},`,
       run: () => {
         props.onClose();
         props.onOpenSettings();
@@ -104,14 +105,14 @@ export function CommandPalette(props: CommandPaletteProps) {
     },
   ];
 
-  const filteredActions = () => {
+  const filteredActions = computed(() => {
     const q = query().trim().toLowerCase();
     const all = quickActions();
     if (!q) return all;
     return all.filter(
       (a) => a.label.toLowerCase().includes(q) || a.id.toLowerCase().includes(q),
     );
-  };
+  });
 
   const actionOffset = () => filteredActions().length;
   const totalCount = () => actionOffset() + hits().length;
@@ -159,7 +160,7 @@ export function CommandPalette(props: CommandPaletteProps) {
     <View
       class={`absolute inset-0 items-center ${desktop ? "justify-center p-6" : "justify-start px-3"}`}
       style={{
-        zIndex: 80,
+        zIndex: 70,
         paddingTop: desktop ? 24 : Math.max(safeArea().top + 12, 24),
         paddingBottom: Math.max(keyboardFrame().height, safeArea().bottom, 16),
       }}
@@ -169,10 +170,10 @@ export function CommandPalette(props: CommandPaletteProps) {
         focusable={false}
         accessibilityLabel="Close Command Palette"
         class="absolute inset-0"
-        style={{ backgroundColor: "rgba(0, 0, 0, 0.28)" }}
+        style={{ backgroundColor: "rgba(0, 0, 0, 0.35)" }}
         onPress={props.onClose}
       />
-      <View class="w-full max-w-xl h-96 max-h-full rounded-2xl bg-background border border-border shadow-2xl overflow-hidden flex-col">
+      <View class="w-full max-w-xl max-h-96 rounded-2xl bg-background border border-border shadow-2xl overflow-hidden flex-col">
         {/* Top Spotlight-style Search Input */}
         <View class="px-4 py-3.5 border-b border-border flex-row items-center gap-2.5">
           <Icon name="search" size={16} tone="muted" />

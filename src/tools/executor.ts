@@ -138,7 +138,19 @@ async function walkWorkspaceFiles(
   }
 }
 
-async function readClipboardCrossPlatform(): Promise<string> {
+const MAX_READ_TEXT_FILE_BYTES = 4 * 1024 * 1024; // 4 MB
+const MAX_CLIPBOARD_BYTES = 256 * 1024;
+const MAX_CHROME_TAB_BYTES = 32 * 1024;
+const SEARCH_WORKSPACE_DEADLINE_MS = 2500;
+
+function hasNestedQuantifierRisk(pattern: string): boolean {
+  // Reject classic catastrophic-backtracking patterns like (a+)+, (a*)*, ([a-z]+){2,}, (a|aa)+
+  return /\([^()]*[+*][^()]*\)\s*[+*{]/.test(pattern);
+}
+
+async function readClipboardCrossPlatform(
+  onSpawn?: (child: ReturnType<typeof spawn>) => void,
+): Promise<string> {
   const plat = detectPlatform();
   const cmd =
     plat === "windows"
@@ -151,10 +163,13 @@ async function readClipboardCrossPlatform(): Promise<string> {
     let buf = "";
     try {
       const child = spawn(cmd.bin, cmd.args, { lines: true });
+      onSpawn?.(child);
       child.on("stdout", (line) => {
-        buf += `${line}\n`;
+        if (buf.length < MAX_CLIPBOARD_BYTES) {
+          buf += `${line}\n`;
+        }
       });
-      child.on("exit", () => resolve(buf.trim()));
+      child.on("exit", () => resolve(buf.slice(0, MAX_CLIPBOARD_BYTES).trim()));
     } catch {
       resolve("");
     }
@@ -273,6 +288,9 @@ export async function executeLocalTool(
           if (query.length > 200) {
             return "Error: regex pattern is too long (max 200 chars)";
           }
+          if (hasNestedQuantifierRisk(query)) {
+            return "Error: regex pattern contains nested quantifiers that may cause excessive backtracking";
+          }
           try {
             matcher = new RegExp(query, "i");
           } catch (err) {
@@ -284,8 +302,9 @@ export async function executeLocalTool(
         await walkWorkspaceFiles(realBaseDir, "", allFiles, 400, 5);
 
         const hits: string[] = [];
+        const searchDeadline = Date.now() + SEARCH_WORKSPACE_DEADLINE_MS;
         for (const rel of allFiles) {
-          if (hits.length >= limit) break;
+          if (hits.length >= limit || Date.now() > searchDeadline) break;
           const dotIdx = rel.lastIndexOf(".");
           const ext = dotIdx >= 0 ? rel.slice(dotIdx).toLowerCase() : "";
           if (BINARY_EXTS.has(ext)) continue;
@@ -326,6 +345,10 @@ export async function executeLocalTool(
         if (workspaceDir && realPath !== filePath && !(await isRealPathInsideWorkspace(realPath, workspaceDir))) {
           return "Error: symlink pointing outside bound workspace is blocked";
         }
+        const fileStat = await fs.stat(realPath);
+        if (fileStat.size > MAX_READ_TEXT_FILE_BYTES) {
+          return `Error: file is too large to read directly (${Math.round(fileStat.size / (1024 * 1024))} MB > 4 MB limit). Use run_shell (head/tail/sed) or inspect a smaller file.`;
+        }
         const content = await fs.readFile(realPath, "utf8");
         const startLine =
           typeof args.startLine === "number" ? Math.max(1, Math.floor(args.startLine)) : undefined;
@@ -347,10 +370,14 @@ export async function executeLocalTool(
       }
 
       case "read_clipboard": {
+        let clipProc: ReturnType<typeof spawn> | null = null;
         const out = await withToolTimeout(
           "read_clipboard",
           options?.timeoutMs ?? 8_000,
-          () => readClipboardCrossPlatform(),
+          () => readClipboardCrossPlatform((c) => { clipProc = c; }),
+          () => {
+            try { clipProc?.kill(); } catch { /* ignore */ }
+          },
         );
         return compactToolOutput(out || "(clipboard is empty)");
       }
@@ -373,7 +400,9 @@ export async function executeLocalTool(
               );
               chromeProc = child;
               child.on("stdout", (line) => {
-                buf += line;
+                if (buf.length < MAX_CHROME_TAB_BYTES) {
+                  buf += line;
+                }
               });
               child.on("exit", () => resolve(buf.trim()));
             }),

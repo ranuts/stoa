@@ -49,10 +49,16 @@ export function PermissionsCard(props: { locale: () => Locale }) {
         : L("permissions.automationDesc");
 
   const permBadge = (status: SystemPermissionStatus["status"]) => {
-    if (status === "granted") return { text: L("permissions.granted"), color: "#28a948" };
-    if (status === "denied") return { text: L("permissions.denied"), color: "#d97706" };
-    if (status === "needs_setup") return { text: L("permissions.needsSetup"), color: "#d97706" };
-    return { text: L("permissions.onDemand"), color: "#8a8a94" };
+    if (status === "granted") {
+      return { text: L("permissions.granted"), dotClass: "bg-emerald-500", textClass: "text-emerald-500" };
+    }
+    if (status === "denied") {
+      return { text: L("permissions.denied"), dotClass: "bg-amber-500", textClass: "text-amber-500" };
+    }
+    if (status === "needs_setup") {
+      return { text: L("permissions.needsSetup"), dotClass: "bg-amber-500", textClass: "text-amber-500" };
+    }
+    return { text: L("permissions.onDemand"), dotClass: "bg-muted-foreground/50", textClass: "text-muted-foreground" };
   };
 
   return (
@@ -98,8 +104,7 @@ export function PermissionsCard(props: { locale: () => Locale }) {
                       <If when={item().status !== "granted"}>
                         <View class="flex-row items-center gap-1 px-1.5 py-0.5 rounded-md bg-secondary">
                           <View
-                            class="w-1.5 h-1.5 rounded-full"
-                            style={{ backgroundColor: badge().color }}
+                            class={`w-1.5 h-1.5 rounded-full ${badge().dotClass}`}
                           />
                           <Text class="text-xs font-medium text-muted-foreground">
                             {badge().text}
@@ -140,10 +145,7 @@ export function PermissionsCard(props: { locale: () => Locale }) {
                       class="px-2 py-1 rounded-md hover:bg-muted/60 flex-row items-center gap-1.5 transition-colors"
                       onPress={() => void openSystemPermissionSettings(item().settingsUrl)}
                     >
-                      <View
-                        class="w-1.5 h-1.5 rounded-full"
-                        style={{ backgroundColor: "#28a948" }}
-                      />
+                      <View class="w-1.5 h-1.5 rounded-full bg-emerald-500" />
                       <Text class="text-xs font-medium text-muted-foreground">
                         {L("permissions.granted")}
                       </Text>

@@ -31,12 +31,14 @@ const server = http.createServer((req, res) => {
   const expiresIn = Number(u.searchParams.get("expires_in") || "3600");
   const email = u.searchParams.get("email") || "";
   const err = u.searchParams.get("error") || "";
-  if (gotState !== state) {
-    res.writeHead(400, { "Content-Type": "text/plain; charset=utf-8" });
+  const gotBuf = Buffer.from(gotState, "utf8");
+  const expBuf = Buffer.from(state, "utf8");
+  if (gotBuf.length !== expBuf.length || !crypto.timingSafeEqual(gotBuf, expBuf)) {
+    res.writeHead(400, { "Content-Type": "text/plain; charset=utf-8", "Cache-Control": "no-store", "Referrer-Policy": "no-referrer" });
     res.end("Invalid OAuth state");
     return;
   }
-  res.writeHead(200, { "Content-Type": "text/html; charset=utf-8" });
+  res.writeHead(200, { "Content-Type": "text/html; charset=utf-8", "Cache-Control": "no-store", "Referrer-Policy": "no-referrer" });
   res.end(
     err
       ? "<!doctype html><html><body style='font-family:-apple-system,sans-serif;padding:48px;text-align:center'><h2>Google Gmail Authorization Cancelled</h2><p>You can close this tab and return to Stoa.</p></body></html>"
@@ -205,6 +207,7 @@ async function getValidGmailAccessToken(
       const res = await fetch(`${cleanOrigin}/desktop/refresh`, {
         method: "POST",
         headers: { "Content-Type": "application/json" },
+        signal: AbortSignal.timeout(10_000),
         body: JSON.stringify({ provider: "gmail", refresh_token: session.refreshToken }),
       });
       if (!res.ok) return isExpired ? null : session.accessToken;
@@ -351,7 +354,7 @@ export async function callGmailTool(name: string, rawArgs: string): Promise<stri
     if (q) params.set("q", q);
     const listRes = await fetch(
       `https://gmail.googleapis.com/gmail/v1/users/me/messages?${params.toString()}`,
-      { headers },
+      { headers, signal: AbortSignal.timeout(10_000) },
     );
     if (!listRes.ok) {
       return `Error: Gmail list failed (HTTP ${listRes.status}). Reconnect Google Gmail in Settings if expired.`;
@@ -364,7 +367,7 @@ export async function callGmailTool(name: string, rawArgs: string): Promise<stri
       ids.map(async (id) => {
         const r = await fetch(
           `https://gmail.googleapis.com/gmail/v1/users/me/messages/${encodeURIComponent(id)}?format=metadata&metadataHeaders=From&metadataHeaders=Subject&metadataHeaders=Date`,
-          { headers },
+          { headers, signal: AbortSignal.timeout(10_000) },
         );
         if (!r.ok) return { id, subject: "(unreadable)", from: "", date: "", snippet: "" };
         const d = (await r.json()) as {
@@ -395,7 +398,7 @@ export async function callGmailTool(name: string, rawArgs: string): Promise<stri
     if (!id) return "Error: id is required";
     const res = await fetch(
       `https://gmail.googleapis.com/gmail/v1/users/me/messages/${encodeURIComponent(id)}?format=full`,
-      { headers },
+      { headers, signal: AbortSignal.timeout(10_000) },
     );
     if (!res.ok) return `Error: Gmail read failed (HTTP ${res.status})`;
     const data = (await res.json()) as {
@@ -417,6 +420,7 @@ export async function callGmailTool(name: string, rawArgs: string): Promise<stri
     const res = await fetch("https://gmail.googleapis.com/gmail/v1/users/me/drafts", {
       method: "POST",
       headers: { ...headers, "Content-Type": "application/json" },
+      signal: AbortSignal.timeout(10_000),
       body: JSON.stringify({ message: { raw: encodeBase64UrlUtf8(mime) } }),
     });
     if (!res.ok) return `Error: Gmail create draft failed (HTTP ${res.status})`;

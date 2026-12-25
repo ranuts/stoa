@@ -184,20 +184,20 @@ export function ModalHost(props: ModalHostProps) {
         onSelect={remoteBridge.selectRemoteDevice}
         onAddDesktop={() => {
           remoteBridge.deviceSwitcherOpen.set(false);
-          openDrawer("privacy");
+          openDrawer("network");
         }}
         onClose={() => remoteBridge.deviceSwitcherOpen.set(false)}
       />
 
-      {/* Sonner / Linear-style floating Toast (top-right on desktop so it never overlaps Composer) */}
+      {/* Sonner / Linear-style floating Toast (bottom-right on desktop so it never collides with Notification Center) */}
       <If when={Boolean(store.notice())}>
         <View
           role="button"
           class={`absolute ${
-            desktop ? "top-14 right-5" : "left-4 right-4 items-center"
+            desktop ? "bottom-5 right-5" : "left-4 right-4 items-center"
           } active:scale-95 transition-all`}
           style={{
-            zIndex: 120,
+            zIndex: 110,
             ...(!desktop
               ? { bottom: Math.max(keyboardFrame().height, safeArea().bottom) + 76 }
               : {}),

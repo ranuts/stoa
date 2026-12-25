@@ -78,6 +78,22 @@ interface DesktopAttachment {
   lastSeenAt?: number;
 }
 
+const MAX_MOBILE_PAYLOAD_BYTES = 64 * 1024; // 64 KB
+const MAX_DESKTOP_PAYLOAD_BYTES = 2 * 1024 * 1024; // 2 MB
+const MAX_SCREEN_FRAME_CHARS = 1_500_000;
+
+async function readBoundedJson<T>(request: Request, maxBytes: number): Promise<T | null> {
+  const cl = Number(request.headers.get("content-length") ?? "0");
+  if (Number.isFinite(cl) && cl > maxBytes) return null;
+  const text = await request.text();
+  if (text.length > maxBytes) return null;
+  try {
+    return JSON.parse(text) as T;
+  } catch {
+    return null;
+  }
+}
+
 export class StoaRoom {
   private ctx: DurableObjectState;
   private env: Env;
@@ -93,7 +109,9 @@ export class StoaRoom {
     this.ctx = ctx;
     this.env = env;
     // Answer keepalive pings at the edge without waking the Durable Object from hibernation
-    this.ctx.setWebSocketAutoResponse(new WebSocketRequestResponsePair("ping", "pong"));
+    if (typeof WebSocketRequestResponsePair === "function") {
+      this.ctx.setWebSocketAutoResponse(new WebSocketRequestResponsePair("ping", "pong"));
+    }
   }
 
   private hydratePushMetaFromSockets(): void {
@@ -155,13 +173,16 @@ export class StoaRoom {
       modelName?: string;
     };
     const prevGenerating = this.lastWasGenerating;
+    const prevApprovalKey = this.lastApprovalKey;
     this.lastWasGenerating = Boolean(st.isGenerating);
     const approvalKey = st.pendingApproval
       ? `${st.pendingApproval.toolName ?? ""}:${st.pendingApproval.summary ?? ""}`
       : "";
-    const isNewApproval = Boolean(approvalKey && approvalKey !== this.lastApprovalKey);
+    const isNewApproval = Boolean(approvalKey && approvalKey !== prevApprovalKey);
     this.lastApprovalKey = approvalKey;
-    this.persistPushMetaToDesktopSockets();
+    if (this.lastWasGenerating !== prevGenerating || this.lastApprovalKey !== prevApprovalKey) {
+      this.persistPushMetaToDesktopSockets();
+    }
 
     const webhookUrl = (this.env.PUSH_WEBHOOK_URL ?? "").trim();
     if (!webhookUrl) return;
@@ -326,7 +347,10 @@ export class StoaRoom {
       } else if (!safeEqual(currentHash, incomingHash)) {
         return json({ error: { message: "Forbidden: token mismatch" } }, 403);
       }
-      const body = (await request.json().catch(() => null)) as { state?: unknown } | null;
+      const body = await readBoundedJson<{ state?: unknown }>(request, MAX_DESKTOP_PAYLOAD_BYTES);
+      if (body === null) {
+        return json({ error: { message: "Payload too large or invalid JSON" } }, 413);
+      }
       if (body && "state" in body) {
         this.latestState = body.state;
         this.broadcastToMobiles({ type: "status", ok: true, state: body.state });
@@ -349,15 +373,16 @@ export class StoaRoom {
     }
 
     if (path === "/stoa/v1/prompt" && request.method === "POST") {
-      const body = (await request.json().catch(() => ({}))) as {
+      const body = await readBoundedJson<{
         sessionId?: string;
         text?: string;
-      };
+      }>(request, MAX_MOBILE_PAYLOAD_BYTES);
+      if (!body) return json({ error: { message: "Payload too large or invalid JSON" } }, 413);
       const text = String(body.text ?? "").trim().slice(0, 32000);
       if (!text) return json({ error: { message: "text is required" } }, 400);
       this.dispatchCommandToDesktop({
         type: "prompt",
-        sessionId: typeof body.sessionId === "string" ? body.sessionId : undefined,
+        sessionId: typeof body.sessionId === "string" ? body.sessionId.slice(0, 128) : undefined,
         text,
         ts: Date.now(),
       });
@@ -365,10 +390,11 @@ export class StoaRoom {
     }
 
     if (path === "/stoa/v1/approval" && request.method === "POST") {
-      const body = (await request.json().catch(() => ({}))) as {
+      const body = await readBoundedJson<{
         decision?: string;
         feedback?: string;
-      };
+      }>(request, MAX_MOBILE_PAYLOAD_BYTES);
+      if (!body) return json({ error: { message: "Payload too large or invalid JSON" } }, 413);
       if (
         body.decision !== "allow-once" &&
         body.decision !== "allow-session" &&
@@ -379,7 +405,7 @@ export class StoaRoom {
       this.dispatchCommandToDesktop({
         type: "approval",
         decision: body.decision,
-        feedback: typeof body.feedback === "string" ? body.feedback : undefined,
+        feedback: typeof body.feedback === "string" ? body.feedback.slice(0, 2000) : undefined,
         ts: Date.now(),
       });
       return json({ ok: true });
@@ -404,15 +430,17 @@ export class StoaRoom {
       return;
     }
 
+    const tags = this.ctx.getTags(ws);
+    const isDesktop = tags.includes("desktop");
+    const maxChars = isDesktop ? MAX_DESKTOP_PAYLOAD_BYTES : MAX_MOBILE_PAYLOAD_BYTES;
+    if (message.length > maxChars) return;
+
     let parsed: Record<string, unknown>;
     try {
       parsed = JSON.parse(message) as Record<string, unknown>;
     } catch {
       return;
     }
-
-    const tags = this.ctx.getTags(ws);
-    const isDesktop = tags.includes("desktop");
 
     if (isDesktop) {
       this.lastDesktopSeenAt = Date.now();
@@ -422,12 +450,16 @@ export class StoaRoom {
         this.ctx.waitUntil(this.maybeSendOfflinePush(parsed.state));
       } else if (parsed.type === "screen_frame") {
         // Ephemeral screen frame: zero storage writes, pure real-time passthrough to mobiles
+        const dataUrl =
+          typeof parsed.dataUrl === "string" && parsed.dataUrl.length <= MAX_SCREEN_FRAME_CHARS
+            ? parsed.dataUrl
+            : "";
         this.broadcastToMobiles({
           type: "screen_frame",
-          dataUrl: typeof parsed.dataUrl === "string" ? parsed.dataUrl : "",
+          dataUrl,
           width: typeof parsed.width === "number" ? parsed.width : 0,
           height: typeof parsed.height === "number" ? parsed.height : 0,
-          error: typeof parsed.error === "string" ? parsed.error : undefined,
+          error: typeof parsed.error === "string" ? parsed.error.slice(0, 300) : undefined,
           ts: typeof parsed.ts === "number" ? parsed.ts : Date.now(),
         });
       }
@@ -440,7 +472,7 @@ export class StoaRoom {
       if (!text) return;
       this.dispatchCommandToDesktop({
         type: "prompt",
-        sessionId: typeof parsed.sessionId === "string" ? parsed.sessionId : undefined,
+        sessionId: typeof parsed.sessionId === "string" ? parsed.sessionId.slice(0, 128) : undefined,
         text,
         ts: Date.now(),
       });
@@ -450,7 +482,7 @@ export class StoaRoom {
       this.dispatchCommandToDesktop({
         type: "approval",
         decision,
-        feedback: typeof parsed.feedback === "string" ? parsed.feedback : undefined,
+        feedback: typeof parsed.feedback === "string" ? parsed.feedback.slice(0, 2000) : undefined,
         ts: Date.now(),
       });
     } else if (parsed.type === "abort") {
@@ -488,7 +520,7 @@ export class StoaRoom {
     }
   }
 
-  async webSocketClose(ws: WebSocket): Promise<void> {
+  private handleSocketDisconnect(ws: WebSocket): void {
     const tags = this.ctx.getTags(ws);
     if (
       tags.includes("desktop") &&
@@ -506,7 +538,12 @@ export class StoaRoom {
     }
   }
 
+  async webSocketClose(ws: WebSocket): Promise<void> {
+    this.handleSocketDisconnect(ws);
+  }
+
   async webSocketError(ws: WebSocket): Promise<void> {
+    this.handleSocketDisconnect(ws);
     try {
       ws.close(1011, "error");
     } catch {

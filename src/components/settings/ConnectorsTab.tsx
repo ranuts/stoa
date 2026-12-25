@@ -154,26 +154,22 @@ export function ConnectorsTab(props: SettingsModalProps) {
 
   return (
     <View class="flex-col gap-4">
-      <View class="flex-row items-start justify-between gap-2 border-b border-border/70 pb-3">
-        <View class="flex-1 min-w-0">
-          <Text class="text-lg font-semibold text-foreground tracking-tight">
-            {L("connectors.title")}
-          </Text>
-          <Text class="text-sm text-muted-foreground mt-0.5">
-            {L("connectors.subtitle")}
-          </Text>
-        </View>
-        <View
-          role="button"
-          class="px-2.5 py-1.5 rounded-lg bg-secondary border border-border hover:bg-muted/80 active:scale-95 flex-row items-center gap-1 transition-all duration-150 shrink-0"
-          onPress={() => openConnectorForm("mcp", props.mcpUrl())}
-        >
-          <Icon name="plus" size={12} tone="foreground" />
-          <Text class="text-xs font-medium text-foreground">
-            {L("connectors.customMcpBtn")}
-          </Text>
-        </View>
-      </View>
+      <SettingsPageHeader
+        title={L("connectors.title")}
+        subtitle={L("connectors.subtitle")}
+        right={
+          <View
+            role="button"
+            class="px-2.5 py-1.5 rounded-lg bg-secondary border border-border hover:bg-muted/80 active:scale-95 flex-row items-center gap-1 transition-all duration-150 shrink-0"
+            onPress={() => openConnectorForm("mcp", props.mcpUrl())}
+          >
+            <Icon name="plus" size={12} tone="foreground" />
+            <Text class="text-xs font-medium text-foreground">
+              {L("connectors.customMcpBtn")}
+            </Text>
+          </View>
+        }
+      />
 
       {/* Live Search Bar */}
       <View class="px-3 py-1.5 rounded-xl bg-card border border-border flex-row items-center gap-2">
@@ -263,7 +259,7 @@ export function ConnectorsTab(props: SettingsModalProps) {
       <View class="flex-col gap-2">
         <Each of={filteredConnectors()} key={(e) => e.id}>
           {(entry) => {
-            const rt = () => runtimeFor(entry());
+            const rt = computed(() => runtimeFor(entry()));
             return (
               <View class="rounded-xl bg-card border border-border px-3.5 py-3 flex-row items-center justify-between gap-3 hover:border-foreground/20 transition-colors">
                 <View class="flex-row items-center gap-3 flex-1 min-w-0">
@@ -414,18 +410,14 @@ export function ConnectorsTab(props: SettingsModalProps) {
               </Text>
             </View>
             <If when={props.searchApiKey().trim().length > 0}>
-              <View
-                role="button"
-                class="px-2.5 py-1.5 rounded-lg bg-secondary border border-border hover:bg-muted justify-center active:scale-95 transition-all duration-150"
-                onPress={() => {
+              <ConfirmActionButton
+                label={L("searchApi.clear")}
+                confirmLabel={L("common.confirmDelete")}
+                onConfirm={() => {
                   searchKeyDraft.set("");
                   props.onSaveSearchApiKey("");
                 }}
-              >
-                <Text class="text-xs text-muted-foreground">
-                  {L("searchApi.clear")}
-                </Text>
-              </View>
+              />
             </If>
           </View>
         </If>

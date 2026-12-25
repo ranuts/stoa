@@ -216,16 +216,20 @@ function speakWithOsNativeFallback(
       const voice = MACOS_DEFAULT_VOICES[detected];
       child = spawn("/usr/bin/say", ["-v", voice, clean], { lines: true });
     } else if (plat === "windows") {
-      const escaped = clean.replaceAll("'", "''");
       child = spawn(
         "powershell.exe",
         [
           "-NoProfile",
           "-Command",
-          `Add-Type -AssemblyName System.Speech; $s = New-Object System.Speech.Synthesis.SpeechSynthesizer; $s.Speak('${escaped}')`,
+          "Add-Type -AssemblyName System.Speech; $t = [Console]::In.ReadToEnd(); if ($t) { $s = New-Object System.Speech.Synthesis.SpeechSynthesizer; $s.Speak($t) }",
         ],
-        { lines: true },
+        { lines: true, stdin: "pipe" },
       );
+      try {
+        child.write(`${clean}\n`);
+      } catch {
+        // ignore if stdin closed early
+      }
     } else {
       child = spawn("spd-say", ["-l", detected, clean], { lines: true });
     }

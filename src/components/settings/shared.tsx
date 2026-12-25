@@ -15,7 +15,14 @@ import type { ThemePreference } from "../../theme";
 import type { SearchApiProvider } from "../../web";
 import type { CloudConfig, EngineBackend, MemoryItem, RouteTarget } from "../../types";
 
-export type SettingsTab = "general" | "memory" | "models" | "integrations" | "privacy" | "advanced";
+export type SettingsTab =
+  | "general"
+  | "memory"
+  | "models"
+  | "integrations"
+  | "privacy"
+  | "network"
+  | "advanced";
 
 export interface SettingsModalProps {
   t: () => UiStrings;
@@ -307,14 +314,14 @@ export function FormRow(p: {
         role="button"
         class={`px-3 py-1 rounded-lg border active:scale-95 transition-all duration-150 focus-visible:ring-2 focus-visible:ring-ring ${
           p.active
-            ? "bg-primary border-primary hover:opacity-90"
+            ? "bg-accent/10 border-accent/30 hover:bg-accent/15"
             : "bg-muted/80 border-border/80 hover:bg-muted"
         }`}
         onPress={p.onPress}
       >
         <Text
           class={`text-xs font-medium ${
-            p.active ? "text-primary-foreground" : "text-foreground"
+            p.active ? "text-accent" : "text-foreground"
           }`}
         >
           {p.value}

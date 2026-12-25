@@ -11,6 +11,10 @@ export interface GlobalShortcutContext {
   deleteActiveSession?: () => void;
   showNotice: (msg: string) => void;
   abortGeneration: () => void;
+  dismissNotifications?: () => boolean;
+  dismissRemoteScreen?: () => boolean;
+  dismissDeviceSwitcher?: () => boolean;
+  dismissSourcesDrawer?: () => boolean;
 }
 
 export function dismissTopOverlayOrAbort(ctx: GlobalShortcutContext): void {
@@ -21,17 +25,25 @@ export function dismissTopOverlayOrAbort(ctx: GlobalShortcutContext): void {
     store.pendingAskUser()?.resolve("User dismissed the prompt.");
   } else if (store.pendingWebSetup()) {
     store.pendingWebSetup()?.resolve("local-only");
+  } else if (ctx.dismissNotifications?.()) {
+    return;
   } else if (store.compareModalPrompt() !== null) {
     store.compareModalPrompt.set(null);
   } else if (store.searchOpen()) {
     store.searchOpen.set(false);
     ctx.focusComposer();
+  } else if (ctx.dismissRemoteScreen?.()) {
+    return;
+  } else if (ctx.dismissDeviceSwitcher?.()) {
+    return;
   } else if (store.plusMenuOpen()) {
     store.plusMenuOpen.set(false);
   } else if (store.modelMenuOpen()) {
     store.modelMenuOpen.set(false);
   } else if (store.permMenuOpen()) {
     store.permMenuOpen.set(false);
+  } else if (ctx.dismissSourcesDrawer?.()) {
+    return;
   } else if (store.drawerOpen()) {
     if (store.settingsSearchQuery().trim()) {
       store.settingsSearchQuery.set("");

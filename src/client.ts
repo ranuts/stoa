@@ -128,54 +128,99 @@ export interface StreamChatParams {
 
 export const DEFAULT_STREAM_IDLE_TIMEOUT_MS = 90_000;
 
-async function readChunkWithIdleTimeout(
-  reader: ReadableStreamDefaultReader<Uint8Array>,
+/**
+ * Consumes an SSE stream with a single reusable abort listener + idle watchdog
+ * instead of allocating a new Promise, timer, and listener per chunk.
+ */
+async function consumeSseStream(
+  body: ReadableStream<Uint8Array>,
   idleTimeoutMs: number,
   signal: AbortSignal,
-): Promise<ReadableStreamReadResult<Uint8Array>> {
-  if (!Number.isFinite(idleTimeoutMs) || idleTimeoutMs <= 0) {
-    return reader.read();
-  }
-  return new Promise<ReadableStreamReadResult<Uint8Array>>((resolve, reject) => {
-    let settled = false;
-    const onAbort = () => {
-      if (settled) return;
-      settled = true;
-      clearTimeout(timer);
-      void reader.cancel().catch(() => {});
-      reject(signal.reason ?? new Error("Aborted"));
-    };
-    const timer = setTimeout(() => {
-      if (settled) return;
-      settled = true;
-      signal.removeEventListener("abort", onAbort);
-      void reader.cancel().catch(() => {});
-      reject(new Error(`Stream stalled: no data received for ${Math.round(idleTimeoutMs / 1000)}s`));
-    }, idleTimeoutMs);
+  onLine: (line: string) => boolean | void,
+): Promise<void> {
+  const reader = body.getReader();
+  const decoder = new TextDecoder();
+  let buffer = "";
+  let cancelled = false;
+  let idleTimer: ReturnType<typeof setTimeout> | null = null;
+  let stallReject: ((err: Error) => void) | null = null;
 
-    if (signal.aborted) {
-      onAbort();
-      return;
+  const cancelReader = () => {
+    if (cancelled) return;
+    cancelled = true;
+    void reader.cancel().catch(() => {});
+  };
+
+  const clearWatchdog = () => {
+    if (idleTimer) {
+      clearTimeout(idleTimer);
+      idleTimer = null;
     }
-    signal.addEventListener("abort", onAbort, { once: true });
+  };
 
-    reader.read().then(
-      (res) => {
-        if (settled) return;
-        settled = true;
-        clearTimeout(timer);
-        signal.removeEventListener("abort", onAbort);
-        resolve(res);
-      },
-      (err) => {
-        if (settled) return;
-        settled = true;
-        clearTimeout(timer);
-        signal.removeEventListener("abort", onAbort);
-        reject(err);
-      },
-    );
-  });
+  const stallPromise =
+    Number.isFinite(idleTimeoutMs) && idleTimeoutMs > 0
+      ? new Promise<never>((_, reject) => {
+          stallReject = reject;
+        })
+      : null;
+
+  const armWatchdog = () => {
+    if (!stallReject) return;
+    clearWatchdog();
+    idleTimer = setTimeout(() => {
+      cancelReader();
+      stallReject?.(
+        new Error(`Stream stalled: no data received for ${Math.round(idleTimeoutMs / 1000)}s`),
+      );
+    }, idleTimeoutMs);
+  };
+
+  const onAbort = () => {
+    clearWatchdog();
+    cancelReader();
+    stallReject?.(signal.reason instanceof Error ? signal.reason : new Error("Aborted"));
+  };
+
+  if (signal.aborted) {
+    cancelReader();
+    reader.releaseLock();
+    throw signal.reason instanceof Error ? signal.reason : new Error("Aborted");
+  }
+  signal.addEventListener("abort", onAbort, { once: true });
+
+  try {
+    while (true) {
+      armWatchdog();
+      const readRes = stallPromise
+        ? await Promise.race([reader.read(), stallPromise])
+        : await reader.read();
+      clearWatchdog();
+      if (readRes.done) break;
+      buffer += decoder.decode(readRes.value, { stream: true });
+      const lines = buffer.split("\n");
+      buffer = lines.pop() ?? "";
+      for (const rawLine of lines) {
+        if (onLine(rawLine) === false) {
+          cancelReader();
+          return;
+        }
+      }
+    }
+    buffer += decoder.decode();
+    if (buffer.trim()) {
+      for (const rawLine of buffer.split("\n")) {
+        if (onLine(rawLine) === false) break;
+      }
+    }
+  } catch (err) {
+    cancelReader();
+    throw err;
+  } finally {
+    clearWatchdog();
+    signal.removeEventListener("abort", onAbort);
+    reader.releaseLock();
+  }
 }
 
 export interface StreamChatResult {
@@ -293,6 +338,10 @@ async function fetchWithTransientRetry(
         ? Math.min(8_000, retryAfter * 1000)
         : Math.min(4_000, 600 * 2 ** (attempt - 1));
     await new Promise<void>((resolve, reject) => {
+      if (init.signal?.aborted) {
+        reject(new DOMException("Aborted", "AbortError"));
+        return;
+      }
       const onAbort = () => {
         clearTimeout(t);
         reject(new DOMException("Aborted", "AbortError"));
@@ -495,26 +544,8 @@ async function streamAnthropicChat(params: StreamChatParams): Promise<StreamChat
   };
 
   if (response.body) {
-    const reader = response.body.getReader();
-    const decoder = new TextDecoder();
     const idleMs = params.streamIdleTimeoutMs ?? DEFAULT_STREAM_IDLE_TIMEOUT_MS;
-    let buffer = "";
-    try {
-      while (true) {
-        const { value, done } = await readChunkWithIdleTimeout(reader, idleMs, params.signal);
-        if (done) break;
-        buffer += decoder.decode(value, { stream: true });
-        const lines = buffer.split("\n");
-        buffer = lines.pop() ?? "";
-        for (const rawLine of lines) processAnthropicLine(rawLine);
-      }
-      buffer += decoder.decode();
-      if (buffer.trim()) {
-        for (const rawLine of buffer.split("\n")) processAnthropicLine(rawLine);
-      }
-    } finally {
-      reader.releaseLock();
-    }
+    await consumeSseStream(response.body, idleMs, params.signal, processAnthropicLine);
   }
 
   const wallMs = Date.now() - t0;
@@ -600,7 +631,7 @@ export async function streamChat(params: StreamChatParams): Promise<StreamChatRe
   let nextSyntheticToolIdx = 0;
   let streamChunkError: string | null = null;
 
-  const processOpenAiLine = (rawLine: string) => {
+  const processOpenAiLine = (rawLine: string): boolean | void => {
     const line = rawLine.trim();
     if (!line.startsWith("data:")) return;
     const data = line.slice(5).trim();
@@ -628,7 +659,7 @@ export async function streamChat(params: StreamChatParams): Promise<StreamChatRe
           typeof chunk.error === "string"
             ? chunk.error
             : chunk.error.message || "Upstream stream error";
-        return;
+        return false;
       }
       if (chunk.choices?.[0]?.finish_reason) {
         finishReason = chunk.choices[0].finish_reason;
@@ -673,27 +704,8 @@ export async function streamChat(params: StreamChatParams): Promise<StreamChatRe
   };
 
   if (response.body) {
-    const reader = response.body.getReader();
-    const decoder = new TextDecoder();
     const idleMs = params.streamIdleTimeoutMs ?? DEFAULT_STREAM_IDLE_TIMEOUT_MS;
-    let buffer = "";
-    try {
-      while (true) {
-        const { value, done } = await readChunkWithIdleTimeout(reader, idleMs, params.signal);
-        if (done) break;
-        buffer += decoder.decode(value, { stream: true });
-
-        const lines = buffer.split("\n");
-        buffer = lines.pop() ?? "";
-        for (const rawLine of lines) processOpenAiLine(rawLine);
-      }
-      buffer += decoder.decode();
-      if (buffer.trim()) {
-        for (const rawLine of buffer.split("\n")) processOpenAiLine(rawLine);
-      }
-    } finally {
-      reader.releaseLock();
-    }
+    await consumeSseStream(response.body, idleMs, params.signal, processOpenAiLine);
   } else {
     const json = (await response.json()) as {
       choices?: Array<{

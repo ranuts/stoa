@@ -295,7 +295,8 @@ test("renders ultra-minimal Stoa workbench and 2-column macOS Settings modal", a
   expect(app.texts()).toContain("Models");
   expect(app.texts()).toContain("Integrations");
   expect(app.texts()).toContain("Privacy & Access");
-  expect(app.texts()).toContain("Runtime & Engine");
+  expect(app.texts()).toContain("Network & Sync");
+  expect(app.texts()).toContain("Runtime & Storage");
 
   // Toggle Language to Chinese and back to English
   await app.press("简体中文");
@@ -322,8 +323,12 @@ test("renders ultra-minimal Stoa workbench and 2-column macOS Settings modal", a
   await app.press("Privacy & Access");
   expect(app.texts()).toContain("Default Agent Permission");
 
-  // Switch to Runtime & Engine tab and verify grouped form controls
-  await app.press("Runtime & Engine");
+  // Switch to Network & Sync tab
+  await app.press("Network & Sync");
+  expect(app.texts()).toContain("Local AI Gateway (:11435)");
+
+  // Switch to Runtime & Storage tab and verify grouped form controls
+  await app.press("Runtime & Storage");
   expect(app.texts()).toContain("Context & KV Quant");
   expect(app.texts()).toContain("32K Q8");
   await app.press("32K Q8");

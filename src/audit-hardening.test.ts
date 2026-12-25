@@ -8,10 +8,13 @@ import { buildAnthropicMessagesPayload } from "./client";
 import { isCloudConfigReady } from "./cloud-presets";
 import { EMBEDDED_GATEWAY_SCRIPT } from "./gateway";
 import { approvalScopeKey, assessToolRisk } from "./hitl";
+import { isSafeOAuthEndpoint } from "./mcp-oauth";
 import { mergeMemories, selectRelevantMemories } from "./memory";
 import { recordProviderFailure, resetProviderPoolForTests } from "./provider-pool";
+import { chunkDocument, rankChunksBm25 } from "./rag";
 import { parsePairingLink } from "./remote-client";
 import { maskSecretsForCloud } from "./secret-mask";
+import { executeLocalTool } from "./tools/executor";
 import { buildSeatbeltProfile } from "./tools/os-sandbox";
 import {
   detectPreferredResponseLang,
@@ -297,5 +300,39 @@ describe("Security & runtime hardening regressions", () => {
     expect(isSensitiveReadTool("read_chrome_tab")).toBe(true);
     expect(isReadOnlyParallelizableTool("read_clipboard")).toBe(false);
     expect(isReadOnlyParallelizableTool("read_chrome_tab")).toBe(false);
+  });
+
+  test("OAuth SSRF guard, CJK sliding bigram RAG recall, ReDoS rejection, Seatbelt shared paths & gateway ready IPC", async () => {
+    // 1. MCP OAuth endpoint guard blocks private/link-local/metadata IPs
+    expect(isSafeOAuthEndpoint("https://169.254.169.254/latest/meta-data")).toBe(false);
+    expect(isSafeOAuthEndpoint("https://10.0.0.1/oauth")).toBe(false);
+    expect(isSafeOAuthEndpoint("https://192.168.1.5/oauth")).toBe(false);
+    expect(isSafeOAuthEndpoint("https://172.20.0.1/oauth")).toBe(false);
+    expect(isSafeOAuthEndpoint("https://0.0.0.0/oauth")).toBe(false);
+    expect(isSafeOAuthEndpoint("https://auth.example.com/oauth")).toBe(true);
+    expect(isSafeOAuthEndpoint("http://127.0.0.1:8787/oauth", true)).toBe(true);
+
+    // 2. CJK sliding bigrams match mid-phrase terms ("人工" / "智能" inside "的人工智能")
+    const chunks = chunkDocument("关于最新的人工智能推理框架评测说明");
+    const ranked = rankChunksBm25(chunks, "人工智能");
+    expect(ranked[0]?.score ?? 0).toBeGreaterThan(0);
+
+    // 3. search_workspace rejects nested-quantifier ReDoS regexes
+    const redosRes = await executeLocalTool(
+      "search_workspace",
+      JSON.stringify({ query: "(a+)+$", isRegex: true, path: "/tmp" }),
+    );
+    expect(redosRes).toContain("nested quantifiers");
+
+    // 4. Seatbelt shares browser sensitive paths (Arc/Brave/Safari)
+    const profile = buildSeatbeltProfile("workspace-write", "/tmp/demo");
+    expect(profile).toContain("Library/Application Support/Arc");
+    expect(profile).toContain("Library/Safari");
+
+    // 5. Embedded gateway script emits ready/error IPC, uses version 0.1.5, and private screen-tmp
+    expect(EMBEDDED_GATEWAY_SCRIPT).toContain("__stoa_ready");
+    expect(EMBEDDED_GATEWAY_SCRIPT).toContain("__stoa_error");
+    expect(EMBEDDED_GATEWAY_SCRIPT).toContain('version: "0.1.5"');
+    expect(EMBEDDED_GATEWAY_SCRIPT).toContain("screen-tmp");
   });
 });

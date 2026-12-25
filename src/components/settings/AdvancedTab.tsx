@@ -10,6 +10,7 @@ import {
   type RuntimeDepStatus,
   type RuntimeEnvironment,
 } from "../../runtime-installer";
+import { StorageCard } from "./StorageCard";
 import {
   CTX_LABELS,
   FormRow,
@@ -104,10 +105,9 @@ export function AdvancedTab(props: SettingsModalProps) {
                 <View class="flex-row items-center justify-between gap-2">
                   <View class="flex-row items-center gap-2 flex-1 min-w-0">
                     <View
-                      class="w-2 h-2 rounded-full"
-                      style={{
-                        backgroundColor: dep().installed ? "#28a948" : "#8a8a94",
-                      }}
+                      class={`w-2 h-2 rounded-full ${
+                        dep().installed ? "bg-emerald-500" : "bg-muted-foreground/50"
+                      }`}
                     />
                     <View class="flex-col flex-1 min-w-0">
                       <Text class="text-xs font-medium text-foreground">
@@ -307,6 +307,9 @@ export function AdvancedTab(props: SettingsModalProps) {
           </If>
         </View>
       </View>
+
+      {/* Section 3: Local Storage, Cache Cleanup, Backups & Stored Credentials */}
+      <StorageCard {...props} />
     </View>
   );
 }

@@ -204,50 +204,45 @@ export function TurnProcessView(props: TurnProcessViewProps) {
   return (
     <If when={hasAny()}>
       <View class="mb-3.5 flex-col">
-        {/* Unified Turn Process header: live pulse while running, collapsible summary when settled */}
-        <If
-          when={!props.running()}
-          else={
-            <View class="w-full pb-2 border-b border-border/45 flex-row items-center gap-2">
-              <View class="w-1.5 h-1.5 rounded-full bg-accent" />
-              <Text class="text-sm font-medium text-foreground/85" style={monoFont()}>
-                {summaryHeaderLabel()}
-              </Text>
-              <If when={elapsedSec() > 0}>
-                <Text class="text-xs text-muted-foreground/75" style={monoFont()}>
-                  {elapsedSec()}s
-                </Text>
-              </If>
-            </View>
-          }
+        {/* Unified Turn Process header: collapsible both while running and when settled */}
+        <View
+          role="button"
+          class="w-full pb-2 border-b border-border/55 flex-row items-center gap-2 hover:opacity-85 transition-opacity"
+          onPress={() => {
+            if (isReasoningOnly()) {
+              const next = !props.reasoningExpanded();
+              processOverride.set(next);
+              props.onToggleReasoning();
+            } else {
+              processOverride.set(!processOpen());
+            }
+          }}
         >
-          <View
-            role="button"
-            class="w-full pb-2 border-b border-border/55 flex-row items-center gap-1.5 hover:opacity-85 active:scale-95 transition-opacity"
-            onPress={() => {
-              if (isReasoningOnly()) {
-                const next = !props.reasoningExpanded();
-                processOverride.set(next);
-                props.onToggleReasoning();
-              } else {
-                processOverride.set(!processOpen());
-              }
-            }}
+          <If when={props.running()}>
+            <View class="w-1.5 h-1.5 rounded-full bg-accent" />
+          </If>
+          <Text
+            class={`text-sm ${
+              props.running() ? "font-medium text-foreground/85" : "text-muted-foreground"
+            }`}
           >
-            <Text class="text-sm text-muted-foreground" style={monoFont()}>
-              {summaryHeaderLabel()}
+            {summaryHeaderLabel()}
+          </Text>
+          <If when={props.running() && elapsedSec() > 0}>
+            <Text class="text-xs text-muted-foreground/75" style={monoFont()}>
+              {elapsedSec()}s
             </Text>
-            <Icon
-              name={(isReasoningOnly() ? props.reasoningExpanded() : processOpen()) ? "chevron-down" : "chevron-right"}
-              size={12}
-              tone="muted"
-            />
-          </View>
-        </If>
+          </If>
+          <Icon
+            name={(isReasoningOnly() ? props.reasoningExpanded() : processOpen()) ? "chevron-down" : "chevron-right"}
+            size={12}
+            tone="muted"
+          />
+        </View>
 
         {/* Expanded (or live streaming) process body */}
-        <If when={isReasoningOnly() ? props.running() || props.reasoningExpanded() : processOpen()}>
-          <View class={`flex-col gap-2 ${props.running() ? "" : "pt-2.5 pb-1"}`}>
+        <If when={isReasoningOnly() ? props.reasoningExpanded() || (props.running() && processOverride() !== false) : processOpen()}>
+          <View class="flex-col gap-2 pt-2.5 pb-1">
             {/* Borderless Reasoning Row with live 1-line summary & Markdown body */}
             <If when={hasReasoning()}>
               <View class="flex-col">
@@ -287,6 +282,7 @@ export function TurnProcessView(props: TurnProcessViewProps) {
                       locale={props.locale}
                       blocks={reasoningBlocks}
                       isStreaming={props.running}
+                      compact
                       onOpenArtifact={props.onOpenArtifact}
                       onCopied={props.onCopied}
                     />

@@ -59,15 +59,34 @@ export async function tryReadLocalGhToken(): Promise<string | null> {
 }
 
 function isLoopbackHost(hostname: string): boolean {
-  const h = hostname.toLowerCase();
-  return h === "127.0.0.1" || h === "localhost" || h === "[::1]";
+  const h = hostname.toLowerCase().replace(/^\[|\]$/g, "");
+  return h === "127.0.0.1" || h === "localhost" || h === "::1" || h.startsWith("127.");
 }
 
-function isSafeOAuthEndpoint(rawUrl: string, allowLoopback = false): boolean {
+function isPrivateOrBlockedHost(hostname: string): boolean {
+  const h = hostname.toLowerCase().replace(/^\[|\]$/g, "");
+  if (!h) return true;
+  if (h === "0.0.0.0" || h === "::" || h === "localhost" || h.endsWith(".localhost")) return true;
+  if (h.startsWith("127.") || h.startsWith("10.") || h.startsWith("192.168.") || h.startsWith("169.254.")) {
+    return true;
+  }
+  const m172 = /^172\.(\d+)\./.exec(h);
+  if (m172) {
+    const second = Number(m172[1]);
+    if (second >= 16 && second <= 31) return true;
+  }
+  if (h.startsWith("fc") || h.startsWith("fd") || h.startsWith("fe80:") || h.startsWith("::ffff:")) {
+    return true;
+  }
+  return false;
+}
+
+export function isSafeOAuthEndpoint(rawUrl: string, allowLoopback = false): boolean {
   try {
     const u = new URL(rawUrl);
     if (u.protocol === "https:") {
-      if (!allowLoopback && isLoopbackHost(u.hostname)) return false;
+      if (allowLoopback && isLoopbackHost(u.hostname)) return true;
+      if (isPrivateOrBlockedHost(u.hostname)) return false;
       return true;
     }
     if (allowLoopback && u.protocol === "http:" && isLoopbackHost(u.hostname)) {
@@ -77,6 +96,37 @@ function isSafeOAuthEndpoint(rawUrl: string, allowLoopback = false): boolean {
   } catch {
     return false;
   }
+}
+
+const OAUTH_FETCH_TIMEOUT_MS = 10_000;
+
+async function fetchSafeOAuth(
+  rawUrl: string,
+  init: RequestInit = {},
+  allowLoopback = false,
+  maxRedirects = 3,
+): Promise<Response> {
+  let currentUrl = rawUrl;
+  for (let hop = 0; hop <= maxRedirects; hop++) {
+    if (!isSafeOAuthEndpoint(currentUrl, allowLoopback)) {
+      throw new Error(`Blocked unsafe OAuth endpoint: ${currentUrl}`);
+    }
+    const res = await fetch(currentUrl, {
+      ...init,
+      redirect: "manual",
+      signal: init.signal ?? AbortSignal.timeout(OAUTH_FETCH_TIMEOUT_MS),
+    });
+    if (res.status >= 300 && res.status < 400) {
+      const loc = res.headers.get("location");
+      if (!loc || hop === maxRedirects) {
+        throw new Error(`OAuth discovery redirect blocked (HTTP ${res.status})`);
+      }
+      currentUrl = new URL(loc, currentUrl).toString();
+      continue;
+    }
+    return res;
+  }
+  throw new Error("Too many OAuth redirects");
 }
 
 /**
@@ -98,11 +148,15 @@ export async function discoverMcpOAuthMetadata(mcpUrl: string): Promise<OAuthSer
 
   let resourceMetaUrl: string | null = null;
   try {
-    const probe = await fetch(mcpUrl, {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ jsonrpc: "2.0", id: 1, method: "initialize", params: {} }),
-    });
+    const probe = await fetchSafeOAuth(
+      mcpUrl,
+      {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ jsonrpc: "2.0", id: 1, method: "initialize", params: {} }),
+      },
+      allowLoopback,
+    );
     const wwwAuth = probe.headers.get("www-authenticate") ?? "";
     const candidate = parseWwwAuthenticateResourceMetadata(wwwAuth);
     if (candidate && isSafeOAuthEndpoint(candidate, allowLoopback)) {
@@ -120,7 +174,7 @@ export async function discoverMcpOAuthMetadata(mcpUrl: string): Promise<OAuthSer
   for (const url of resourceCandidates) {
     if (!isSafeOAuthEndpoint(url, allowLoopback)) continue;
     try {
-      const res = await fetch(url);
+      const res = await fetchSafeOAuth(url, {}, allowLoopback);
       if (!res.ok) continue;
       const data = (await res.json()) as { authorization_servers?: string[] };
       if (Array.isArray(data.authorization_servers) && data.authorization_servers[0]) {
@@ -143,7 +197,7 @@ export async function discoverMcpOAuthMetadata(mcpUrl: string): Promise<OAuthSer
   for (const url of metaCandidates) {
     if (!isSafeOAuthEndpoint(url, allowLoopback)) continue;
     try {
-      const res = await fetch(url);
+      const res = await fetchSafeOAuth(url, {}, allowLoopback);
       if (!res.ok) continue;
       const data = (await res.json()) as {
         authorization_endpoint?: string;
@@ -188,12 +242,14 @@ const server = http.createServer((req, res) => {
   const code = u.searchParams.get("code") || "";
   const gotState = u.searchParams.get("state") || "";
   const err = u.searchParams.get("error") || "";
-  if (gotState !== state) {
-    res.writeHead(400, { "Content-Type": "text/plain; charset=utf-8" });
+  const gotBuf = Buffer.from(gotState, "utf8");
+  const expBuf = Buffer.from(state, "utf8");
+  if (gotBuf.length !== expBuf.length || !crypto.timingSafeEqual(gotBuf, expBuf)) {
+    res.writeHead(400, { "Content-Type": "text/plain; charset=utf-8", "Cache-Control": "no-store", "Referrer-Policy": "no-referrer" });
     res.end("Invalid OAuth state");
     return;
   }
-  res.writeHead(200, { "Content-Type": "text/html; charset=utf-8" });
+  res.writeHead(200, { "Content-Type": "text/html; charset=utf-8", "Cache-Control": "no-store", "Referrer-Policy": "no-referrer" });
   res.end(
     err
       ? "<!doctype html><html><body style='font-family:-apple-system,sans-serif;padding:48px;text-align:center'><h2>Authorization Cancelled</h2><p>You can close this tab and return to Stoa.</p></body></html>"
@@ -285,6 +341,7 @@ export async function runMcpOAuthFlow(
             const regRes = await fetch(meta.registrationEndpoint!, {
               method: "POST",
               headers: { "Content-Type": "application/json" },
+              signal: AbortSignal.timeout(OAUTH_FETCH_TIMEOUT_MS),
               body: JSON.stringify({
                 client_name: "Stoa",
                 redirect_uris: [redirectUri],
@@ -346,6 +403,7 @@ export async function runMcpOAuthFlow(
                 "Content-Type": "application/x-www-form-urlencoded",
                 Accept: "application/json",
               },
+              signal: AbortSignal.timeout(OAUTH_FETCH_TIMEOUT_MS),
               body: body.toString(),
             });
             if (!tokRes.ok) {

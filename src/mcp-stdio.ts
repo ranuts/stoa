@@ -72,6 +72,16 @@ function sendNotification(method: string, params: Record<string, unknown> = {}) 
   }
 }
 
+function compareSemverDesc(a: string, b: string): number {
+  const pa = a.replace(/^v/i, "").split(".").map((n) => Number.parseInt(n, 10) || 0);
+  const pb = b.replace(/^v/i, "").split(".").map((n) => Number.parseInt(n, 10) || 0);
+  for (let i = 0; i < Math.max(pa.length, pb.length); i++) {
+    const diff = (pb[i] ?? 0) - (pa[i] ?? 0);
+    if (diff !== 0) return diff;
+  }
+  return 0;
+}
+
 async function resolveChromeMcpBinary(): Promise<{ cmd: string; args: string[] }> {
   const candidates = [
     "/opt/homebrew/bin/chrome-devtools-mcp",
@@ -81,6 +91,7 @@ async function resolveChromeMcpBinary(): Promise<{ cmd: string; args: string[] }
     const home = os.homedir();
     const nvmDir = `${home}/.nvm/versions/node`;
     const versions = await fs.readdir(nvmDir).catch(() => [] as string[]);
+    versions.sort(compareSemverDesc);
     for (const v of versions.reverse()) {
       candidates.unshift(`${nvmDir}/${v}/bin/chrome-devtools-mcp`);
     }
@@ -154,7 +165,8 @@ export async function connectChromeMcp(onExit?: () => void): Promise<StdioMcpCon
     const home = os.homedir();
     const nvmDir = `${home}/.nvm/versions/node`;
     const versions = await fs.readdir(nvmDir).catch(() => [] as string[]);
-    const latest = versions.sort().pop();
+    versions.sort(compareSemverDesc);
+    const latest = versions[0];
     if (latest) extraPath = `${nvmDir}/${latest}/bin:${extraPath}`;
   } catch {
     // ignore

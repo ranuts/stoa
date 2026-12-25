@@ -2,6 +2,7 @@ import * as fs from "fs/promises";
 import os from "os";
 import process from "process";
 import { detectPlatform } from "../platform";
+import { SENSITIVE_HOME_REL_PATHS } from "./sandbox";
 
 export type OsSandboxMode = "readonly" | "workspace-write" | "unrestricted";
 
@@ -16,6 +17,27 @@ function escapeSeatbeltString(raw: string): string {
   return raw.replaceAll("\\", "\\\\").replaceAll('"', '\\"');
 }
 
+function expandMacPrivateAlias(p: string): string[] {
+  const clean = p.trim();
+  if (!clean) return [];
+  if (clean.startsWith("/var/") || clean === "/var") return [clean, `/private${clean}`];
+  if (clean.startsWith("/tmp/") || clean === "/tmp") return [clean, `/private${clean}`];
+  if (clean.startsWith("/etc/") || clean === "/etc") return [clean, `/private${clean}`];
+  return [clean];
+}
+
+import { resolveSymlinkTarget } from "./sandbox";
+
+async function canonicalizePath(p?: string | null): Promise<string | undefined> {
+  const trimmed = p?.trim();
+  if (!trimmed) return undefined;
+  try {
+    return (await resolveSymlinkTarget(trimmed)) ?? trimmed;
+  } catch {
+    return trimmed;
+  }
+}
+
 /**
  * Generates a macOS Seatbelt (`sandbox-exec -p`) profile restricting file
  * writes to the bound workspace + temp dirs (`workspace-write`) or denying all
@@ -25,6 +47,7 @@ export function buildSeatbeltProfile(
   mode: OsSandboxMode,
   workspaceDir?: string,
   extraWritableDirs: string[] = [],
+  canonicalOverrides?: { homeDir?: string; dataDir?: string },
 ): string {
   if (mode === "unrestricted") return "(version 1)(allow default)";
 
@@ -36,35 +59,18 @@ export function buildSeatbeltProfile(
   ];
 
   // Block reads of sensitive credential containers and Stoa's own dataDir
-  let homeDir = "";
-  try {
-    homeDir = os.homedir();
-  } catch {
-    // ignore
+  let homeDir = canonicalOverrides?.homeDir ?? "";
+  if (!homeDir) {
+    try {
+      homeDir = os.homedir();
+    } catch {
+      // ignore
+    }
   }
+  const dataDir = canonicalOverrides?.dataDir ?? process.dataDir ?? "";
   const deniedReadSubpaths = [
-    ...(homeDir
-      ? [
-          `${homeDir}/.ssh`,
-          `${homeDir}/.aws`,
-          `${homeDir}/.gnupg`,
-          `${homeDir}/.kube`,
-          `${homeDir}/.azure`,
-          `${homeDir}/.docker`,
-          `${homeDir}/.config/gh`,
-          `${homeDir}/.config/gcloud`,
-          `${homeDir}/.netrc`,
-          `${homeDir}/.npmrc`,
-          `${homeDir}/.pypirc`,
-          `${homeDir}/.git-credentials`,
-          `${homeDir}/Library/Keychains`,
-          `${homeDir}/Library/Application Support/Google/Chrome`,
-          `${homeDir}/Library/Cookies`,
-          `${homeDir}/Library/Mail`,
-          `${homeDir}/Library/Messages`,
-        ]
-      : []),
-    ...(process.dataDir ? [process.dataDir] : []),
+    ...(homeDir ? SENSITIVE_HOME_REL_PATHS.map((rel) => `${homeDir}/${rel}`) : []),
+    ...expandMacPrivateAlias(dataDir),
   ];
   for (const dir of Array.from(new Set(deniedReadSubpaths))) {
     lines.push(`(deny file-read* (subpath "${escapeSeatbeltString(dir)}"))`);
@@ -76,8 +82,8 @@ export function buildSeatbeltProfile(
       "/private/tmp",
       "/var/folders",
       "/private/var/folders",
-      ...(workspaceDir?.trim() ? [workspaceDir.trim()] : []),
-      ...extraWritableDirs.filter(Boolean),
+      ...(workspaceDir?.trim() ? expandMacPrivateAlias(workspaceDir.trim()) : []),
+      ...extraWritableDirs.flatMap(expandMacPrivateAlias),
     ];
     for (const dir of Array.from(new Set(allowedSubpaths))) {
       lines.push(`(allow file-write* (subpath "${escapeSeatbeltString(dir)}"))`);
@@ -106,7 +112,25 @@ export async function wrapCommandWithOsSandbox(
   if (platform === "macos") {
     const hasSeatbelt = await fs.exists("/usr/bin/sandbox-exec").catch(() => false);
     if (hasSeatbelt) {
-      const profile = buildSeatbeltProfile(mode, workspaceDir);
+      let rawHome = "";
+      try {
+        rawHome = os.homedir();
+      } catch {
+        // ignore
+      }
+      const [realWorkspace, realHome, realDataDir] = await Promise.all([
+        canonicalizePath(workspaceDir),
+        canonicalizePath(rawHome),
+        canonicalizePath(process.dataDir),
+      ]);
+      const extraWritable =
+        workspaceDir?.trim() && realWorkspace && realWorkspace !== workspaceDir.trim()
+          ? [workspaceDir.trim()]
+          : [];
+      const profile = buildSeatbeltProfile(mode, realWorkspace ?? workspaceDir, extraWritable, {
+        homeDir: realHome,
+        dataDir: realDataDir,
+      });
       return {
         bin: "/usr/bin/sandbox-exec",
         args: ["-p", profile, "/bin/sh", "-c", fullCmd],

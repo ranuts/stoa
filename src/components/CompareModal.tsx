@@ -44,9 +44,13 @@ export function CompareModal(props: CompareModalProps) {
   const desktop = isDesktopPlatform();
   const activeMobilePane = signal<"A" | "B">("A");
 
-  // Reset draft and pane outputs cleanly whenever CompareModal opens
+  // Reset draft and pane outputs cleanly on open, and abort active streams on close (including Escape)
   effect(() => {
-    if (!props.open()) return;
+    if (!props.open()) {
+      abortCtrl?.abort();
+      abortCtrl = null;
+      return;
+    }
     abortCtrl?.abort();
     promptDraft.set(props.initialPrompt());
     paneA.set({ optionIdx: 0, content: "", running: false, error: "" });
@@ -100,10 +104,12 @@ export function CompareModal(props: CompareModalProps) {
         });
         setter.update((s) => ({ ...s, content: acc, running: false, metrics: res.metrics }));
       } catch (err) {
+        const isAbort =
+          sig.aborted || (err instanceof Error && err.name === "AbortError");
         setter.update((s) => ({
           ...s,
           running: false,
-          error: err instanceof Error ? err.message : String(err),
+          error: isAbort ? "" : err instanceof Error ? err.message : String(err),
         }));
       }
     };

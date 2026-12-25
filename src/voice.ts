@@ -171,11 +171,13 @@ export async function downloadWhisperBaseModel(): Promise<string> {
   const dir = process.dataDir ? `${process.dataDir}/models` : `${os.homedir()}/.cache/whisper`;
   await fs.mkdir(dir, { recursive: true });
   const dest = `${dir}/ggml-base.bin`;
+  const partDest = `${dest}.part`;
   const url = "https://huggingface.co/ggerganov/whisper.cpp/resolve/main/ggml-base.bin";
-  const res = await run("curl", ["-fSL", "-C", "-", "-o", dest, url], { timeoutMs: 300_000 });
+  const res = await run("curl", ["-fSL", "-C", "-", "-o", partDest, url], { timeoutMs: 300_000 });
   if (res.code !== 0) {
     throw new Error(res.stderr.trim() || `curl exit ${res.code}`);
   }
+  await fs.rename(partDest, dest);
   return dest;
 }
 
@@ -471,6 +473,8 @@ export async function ensureWarmWhisperServer(modelPath: string): Promise<boolea
       warmWhisperServer = child;
       warmWhisperModelPath = modelPath;
       warmWhisperReady = false;
+      child.on("stdout", () => {});
+      child.on("stderr", () => {});
       child.on("exit", () => {
         if (warmWhisperServer === child) {
           warmWhisperServer = null;

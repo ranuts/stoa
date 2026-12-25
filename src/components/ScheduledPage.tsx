@@ -3,6 +3,7 @@ import { Input, Switch } from "nsh/base";
 import { tr, type I18nKey, type Locale } from "../i18n";
 import type { ScheduledTask } from "../types";
 import { Icon, type IconName } from "./Icon";
+import { ConfirmActionButton } from "./settings/shared";
 
 export interface ScheduledPageProps {
   locale: () => Locale;
@@ -247,15 +248,11 @@ export function ScheduledPage(props: ScheduledPageProps) {
                           {L("scheduled.runNow")}
                         </Text>
                       </View>
-                      <View
-                        role="button"
-                        class="px-2 py-1 rounded-lg hover:bg-muted/80"
-                        onPress={() => props.onDeleteTask(tk().id)}
-                      >
-                        <Text class="text-xs text-muted-foreground">
-                          {L("common.delete")}
-                        </Text>
-                      </View>
+                      <ConfirmActionButton
+                        label={L("common.delete")}
+                        confirmLabel={L("common.confirmDelete")}
+                        onConfirm={() => props.onDeleteTask(tk().id)}
+                      />
                     </View>
                   </View>
                 </View>

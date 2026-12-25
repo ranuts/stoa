@@ -322,11 +322,15 @@ export function createTurnController(hooks: TurnControllerHooks) {
       showNotice(err instanceof Error ? err.message : String(err));
     } finally {
       turnLock = false;
-      const nextQueued = queuedEntries.shift();
-      syncQueuedLabels();
-      if (nextQueued) {
-        void sendPrompt(nextQueued.text, nextQueued.sessionId, nextQueued.images);
-      }
+      drainQueuedPrompt();
+    }
+  }
+
+  function drainQueuedPrompt() {
+    const nextQueued = queuedEntries.shift();
+    syncQueuedLabels();
+    if (nextQueued) {
+      void sendPrompt(nextQueued.text, nextQueued.sessionId, nextQueued.images);
     }
   }
 
@@ -350,6 +354,9 @@ export function createTurnController(hooks: TurnControllerHooks) {
                 sources: oldAssistant.sources,
                 metrics: oldAssistant.metrics,
                 plan: oldAssistant.plan,
+                deliverables: oldAssistant.deliverables,
+                artifacts: oldAssistant.artifacts,
+                modelName: oldAssistant.modelName,
               },
             ]
           : [];
@@ -359,6 +366,7 @@ export function createTurnController(hooks: TurnControllerHooks) {
       await runAssistantTurn(cur.id, prevUser.content, prevUser.images ?? [], priorVersions);
     } finally {
       turnLock = false;
+      drainQueuedPrompt();
     }
   }
 
@@ -377,6 +385,9 @@ export function createTurnController(hooks: TurnControllerHooks) {
           sources: v.sources,
           metrics: v.metrics,
           plan: v.plan,
+          deliverables: v.deliverables,
+          artifacts: v.artifacts,
+          modelName: v.modelName,
           activeVersionIndex: versionIndex,
         };
       }),
