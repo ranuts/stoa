@@ -45,10 +45,46 @@ function renderFadedText(text: string, fadeTail: boolean) {
   );
 }
 
+export function parseWorkspaceFileLink(
+  href: string | undefined,
+): { path: string; line?: number } | null {
+  if (!href) return null;
+  const raw = href.trim();
+  if (!raw || raw === "https://pending" || /^https?:\/\//i.test(raw) || /^mailto:/i.test(raw)) {
+    return null;
+  }
+  let cleaned = raw.startsWith("file://") ? decodeURIComponent(raw.slice(7)) : raw;
+  let line: number | undefined;
+  const hashLine = cleaned.match(/#L(\d+)(?:-L?\d+)?$/i);
+  if (hashLine) {
+    line = Number(hashLine[1]);
+    cleaned = cleaned.slice(0, hashLine.index);
+  } else {
+    const colonLine = cleaned.match(/:(\d+)(?::\d+)?$/);
+    if (colonLine) {
+      line = Number(colonLine[1]);
+      cleaned = cleaned.slice(0, colonLine.index);
+    }
+  }
+  if (!cleaned || cleaned.startsWith("#")) return null;
+  return { path: cleaned, line };
+}
+
+export function classifyDiffLine(line: string): "add" | "del" | "hunk" | "meta" | "ctx" {
+  if (line.startsWith("@@")) return "hunk";
+  if (line.startsWith("+++") || line.startsWith("---") || line.startsWith("diff --git")) {
+    return "meta";
+  }
+  if (line.startsWith("+")) return "add";
+  if (line.startsWith("-")) return "del";
+  return "ctx";
+}
+
 export function renderInlineRuns(
   runs: InlineRun[],
   baseClass = "text-[14.5px] leading-[25px] text-foreground",
   fadeTail = false,
+  onOpenWorkspaceFile?: (path: string, line?: number) => void,
 ) {
   return (
     <Text class={baseClass}>
@@ -58,7 +94,7 @@ export function renderInlineRuns(
           const isLastRun = fadeTail && runIdx() === runs.length - 1;
           if (r.type === "bold") {
             return (
-              <Text class="font-semibold text-foreground">
+              <Text class="font-medium text-foreground">
                 {renderFadedText(r.text, isLastRun)}
               </Text>
             );
@@ -71,6 +107,17 @@ export function renderInlineRuns(
             );
           }
           if (r.type === "link") {
+            const wsTarget = parseWorkspaceFileLink(r.url);
+            if (wsTarget && onOpenWorkspaceFile) {
+              return (
+                <Text
+                  class="text-accent underline"
+                  onPress={() => onOpenWorkspaceFile(wsTarget.path, wsTarget.line)}
+                >
+                  {r.text}
+                </Text>
+              );
+            }
             const targetUrl = r.url && r.url !== "https://pending" ? r.url : null;
             return (
               <Link
@@ -109,6 +156,7 @@ export interface MarkdownBlocksProps {
   blocks: () => ContentBlock[];
   isStreaming: () => boolean;
   onOpenArtifact?: (artifact: ArtifactItem) => void;
+  onOpenWorkspaceFile?: (path: string, line?: number) => void;
   onCopied: (label: string) => void;
 }
 
@@ -261,15 +309,71 @@ export function MarkdownBlocks(props: MarkdownBlocksProps) {
                 </View>
                 <Scroll horizontal>
                   <View class="p-3.5">
-                    <Text class="text-[13px] leading-[20px]" style={monoFont()}>
-                      <Each of={tokens()}>
-                        {(tok) => (
-                          <Text style={{ color: syntaxColor(tok().kind, isDark()) }}>
-                            {tok().text}
-                          </Text>
-                        )}
-                      </Each>
-                    </Text>
+                    <If
+                      when={
+                        (b.lang.toLowerCase() === "diff" || b.lang.toLowerCase() === "patch") &&
+                        !props.isStreaming()
+                      }
+                      else={
+                        <Text class="text-[13px] leading-[20px]" style={monoFont()}>
+                          <Each of={tokens()}>
+                            {(tok) => (
+                              <Text style={{ color: syntaxColor(tok().kind, isDark()) }}>
+                                {tok().text}
+                              </Text>
+                            )}
+                          </Each>
+                        </Text>
+                      }
+                    >
+                      <View class="flex-col">
+                        <Each of={displayCode().split("\n")}>
+                          {(line) => {
+                            const kind = () => classifyDiffLine(line());
+                            return (
+                              <View
+                                class="px-1.5 rounded-[4px]"
+                                style={{
+                                  backgroundColor:
+                                    kind() === "add"
+                                      ? isDark()
+                                        ? "rgba(74, 222, 128, 0.12)"
+                                        : "rgba(22, 163, 74, 0.10)"
+                                      : kind() === "del"
+                                        ? isDark()
+                                          ? "rgba(255, 103, 109, 0.14)"
+                                          : "rgba(215, 15, 47, 0.10)"
+                                        : "transparent",
+                                }}
+                              >
+                                <Text
+                                  class="text-[12.5px] leading-[19px]"
+                                  style={{
+                                    ...monoFont(),
+                                    color:
+                                      kind() === "add"
+                                        ? isDark()
+                                          ? "#4ade80"
+                                          : "#15803d"
+                                        : kind() === "del"
+                                          ? isDark()
+                                            ? "#ff676d"
+                                            : "#d70f2f"
+                                          : kind() === "hunk"
+                                            ? isDark()
+                                              ? "#48aeff"
+                                              : "#0a6cff"
+                                            : undefined,
+                                  }}
+                                >
+                                  {line() || " "}
+                                </Text>
+                              </View>
+                            );
+                          }}
+                        </Each>
+                      </View>
+                    </If>
                   </View>
                 </Scroll>
               </View>
@@ -391,7 +495,14 @@ export function MarkdownBlocks(props: MarkdownBlocksProps) {
                       <Text class="text-[13px] leading-[23px] text-muted-foreground">
                         {b.ordered ? `${idx() + 1}.` : "•"}
                       </Text>
-                      <View class="flex-1">{renderInlineRuns(item())}</View>
+                      <View class="flex-1">
+                        {renderInlineRuns(
+                          item(),
+                          "text-[14.5px] leading-[25px] text-foreground",
+                          false,
+                          props.onOpenWorkspaceFile,
+                        )}
+                      </View>
                     </View>
                   )}
                 </Each>
@@ -402,6 +513,7 @@ export function MarkdownBlocks(props: MarkdownBlocksProps) {
             b.runs ?? parseInlineRuns(b.content),
             "text-[14.5px] leading-[25px] text-foreground",
             isActiveTailBlock,
+            props.onOpenWorkspaceFile,
           );
         }}
       </Each>

@@ -4,6 +4,39 @@ import process from "process";
 
 export const MAX_AGENT_STEPS = 8;
 export const MAX_TOOL_OUTPUT_CHARS = 2400;
+export const DEFAULT_TOOL_TIMEOUT_MS = 20_000;
+export const DEFAULT_SHELL_TIMEOUT_MS = 60_000;
+
+/**
+ * Enforces a hard deadline on async tool execution so hanging network/MCP/CLI
+ * calls return a structured timeout error instead of stalling the agent loop.
+ */
+export async function withToolTimeout<T>(
+  toolName: string,
+  timeoutMs: number,
+  fn: () => Promise<T>,
+  onTimeout?: () => void,
+): Promise<T> {
+  if (timeoutMs <= 0) return fn();
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  try {
+    return await Promise.race([
+      fn(),
+      new Promise<T>((_, reject) => {
+        timer = setTimeout(() => {
+          try {
+            onTimeout?.();
+          } catch {
+            // ignore cleanup error on timeout
+          }
+          reject(new Error(`Tool "${toolName}" timed out after ${Math.round(timeoutMs / 1000)}s`));
+        }, timeoutMs);
+      }),
+    ]);
+  } finally {
+    if (timer !== undefined) clearTimeout(timer);
+  }
+}
 
 export type ApprovalDecision = "allow-once" | "allow-session" | "deny";
 

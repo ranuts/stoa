@@ -36,6 +36,7 @@ import {
 import {
   applyLocalRagIfLong,
   compactConversationHistory,
+  offloadHistoryImages,
   retrieveFromDocumentsHybrid,
   type AttachedDocument,
   type EmbeddingConfig,
@@ -46,6 +47,7 @@ import { createStreamPacer } from "./stream-smooth";
 import type {
   ChatMessage,
   CloudConfig,
+  DeliverableFile,
   ImageAttachment,
   MemoryItem,
   MessageVersion,
@@ -180,6 +182,22 @@ export async function executeAssistantTurn(ctx: AgentTurnContext): Promise<strin
   ctx.updateSession(sessionId, (s) => ({ ...s, messages: [...s.messages, assistantMsg] }));
 
   const executedTools: ToolCallRecord[] = [];
+  const deliverables: DeliverableFile[] = [];
+  const recordDeliverable = (toolName: string, rawArgs: string, toolCallId: string) => {
+    if (toolName !== "write_text_file" && toolName !== "edit_file") return;
+    try {
+      const parsed = JSON.parse(rawArgs || "{}") as { path?: string };
+      const p = String(parsed.path ?? "").trim();
+      if (!p) return;
+      const action: DeliverableFile["action"] = toolName === "edit_file" ? "edited" : "created";
+      const existingIdx = deliverables.findIndex((d) => d.path === p);
+      const item: DeliverableFile = { path: p, action, toolCallId, timestamp: Date.now() };
+      if (existingIdx >= 0) deliverables[existingIdx] = item;
+      else deliverables.push(item);
+    } catch {
+      // ignore malformed args
+    }
+  };
   const syncTools = () => {
     const snap = [...executedTools];
     ctx.updateSession(sessionId, (s) => ({
@@ -432,9 +450,23 @@ export async function executeAssistantTurn(ctx: AgentTurnContext): Promise<strin
       res = await invokeStream(messagesForApi);
     } catch (firstErr) {
       const firstMsg = firstErr instanceof Error ? firstErr.message : String(firstErr);
-      if (isContextOverflowError(firstMsg) && messagesForApi.length > 2) {
+      const isVisionRejected = /image|vision|multimodal|media/i.test(firstMsg);
+      if (isVisionRejected && messagesForApi.some((m) => m.images && m.images.length > 0)) {
+        const offloaded = offloadHistoryImages(messagesForApi, 0);
+        if (offloaded.offloadedCount > 0) {
+          ctx.showNotice(
+            ctx.locale === "zh"
+              ? `当前模型不支持图片，已降载 ${offloaded.offloadedCount} 张图片并重试`
+              : `Offloaded ${offloaded.offloadedCount} image(s) for text-only model & retrying`,
+          );
+          res = await invokeStream(offloaded.messages);
+        } else {
+          throw firstErr;
+        }
+      } else if (isContextOverflowError(firstMsg) && messagesForApi.length > 2) {
         ctx.showNotice(tr(ctx.locale, "notices.contextOverflowRetry"));
-        const compacted = compactConversationHistory(messagesForApi, 2000, 2);
+        const offloaded = offloadHistoryImages(messagesForApi, 1);
+        const compacted = compactConversationHistory(offloaded.messages, 2000, 2);
         ctx.updateSession(sessionId, (s) => ({
           ...s,
           messages: s.messages.map((m) =>
@@ -662,6 +694,9 @@ export async function executeAssistantTurn(ctx: AgentTurnContext): Promise<strin
                           : undefined,
                       );
             output = await spillAndCompactToolOutput(tc.name, rawOut);
+            if (!output.startsWith("Error")) {
+              recordDeliverable(tc.name, tc.args, tcId);
+            }
             if (liveIndex >= 0) {
               executedTools[liveIndex] = { id: tcId, name: tc.name, args: tc.args, result: output };
             }
@@ -685,30 +720,33 @@ export async function executeAssistantTurn(ctx: AgentTurnContext): Promise<strin
       };
 
       const guardChecks = currentRes.toolCalls.map((tc) => guard.check(tc.name, tc.args));
-      for (let i = 0; i < currentRes.toolCalls.length; i++) {
-        const tc = currentRes.toolCalls[i];
-        const chk = guardChecks[i];
-        if (!chk.repeated && canRunInParallel(tc)) {
-          parallelTasks.push(runSingleTool(i, tc, chk));
-        } else {
-          if (parallelTasks.length > 0) {
-            await Promise.all(parallelTasks.splice(0, parallelTasks.length));
+      try {
+        for (let i = 0; i < currentRes.toolCalls.length; i++) {
+          const tc = currentRes.toolCalls[i];
+          const chk = guardChecks[i];
+          if (!chk.repeated && canRunInParallel(tc)) {
+            parallelTasks.push(runSingleTool(i, tc, chk));
+          } else {
+            if (parallelTasks.length > 0) {
+              await Promise.all(parallelTasks.splice(0, parallelTasks.length));
+            }
+            await runSingleTool(i, tc, chk);
           }
-          await runSingleTool(i, tc, chk);
         }
-      }
-      if (parallelTasks.length > 0) {
-        await Promise.all(parallelTasks);
-      }
-
-      for (let i = 0; i < currentRes.toolCalls.length; i++) {
-        const tc = currentRes.toolCalls[i];
-        extraMessages.push({
-          role: "tool",
-          tool_call_id: tc.id,
-          name: tc.name,
-          content: batchResults[i] ?? "",
-        });
+        if (parallelTasks.length > 0) {
+          await Promise.all(parallelTasks);
+        }
+      } finally {
+        // Orphan tool_call guard: ensure every emitted tool_call has a matching tool result
+        for (let i = 0; i < currentRes.toolCalls.length; i++) {
+          const tc = currentRes.toolCalls[i];
+          extraMessages.push({
+            role: "tool",
+            tool_call_id: tc.id,
+            name: tc.name,
+            content: batchResults[i] ?? "[Aborted before tool execution completed]",
+          });
+        }
       }
 
       const allowMoreTools = step < MAX_AGENT_STEPS - 1;
@@ -732,11 +770,13 @@ export async function executeAssistantTurn(ctx: AgentTurnContext): Promise<strin
       messages: s.messages.map((m) => {
         if (m.id !== assistantMsg.id) return m;
         const finalTools = executedTools.length > 0 ? executedTools : m.toolCalls;
+        const finalDeliverables = deliverables.length > 0 ? [...deliverables] : m.deliverables;
         const finalPlan = latestPlan ?? m.plan;
         const nextVersion: MessageVersion = {
           content: cleanFinalContent,
           reasoning: streamedReasoning || undefined,
           toolCalls: finalTools,
+          deliverables: finalDeliverables,
           sources: m.sources,
           metrics: currentRes.metrics,
           plan: finalPlan,
@@ -751,6 +791,7 @@ export async function executeAssistantTurn(ctx: AgentTurnContext): Promise<strin
           content: cleanFinalContent,
           reasoning: streamedReasoning || undefined,
           toolCalls: finalTools,
+          deliverables: finalDeliverables,
           metrics: currentRes.metrics,
           plan: finalPlan,
           modelName: ctx.modelName,

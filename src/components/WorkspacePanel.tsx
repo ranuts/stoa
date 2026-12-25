@@ -2,13 +2,15 @@ import * as fs from "fs/promises";
 import { spawn } from "process";
 import { Clipboard, Scroll, Text, View, WebView, colorScheme, effect, signal } from "nsh";
 import { FileDialog, revealPath } from "nsh/desktop";
+import { hasUndoableBackup, undoFileWrite } from "../hitl";
 import { tr, type I18nKey, type Locale } from "../i18n";
+import { resolveToolPath } from "../harness";
 import { syntaxColor, tokenizeCode } from "../syntax";
 import { getMonoFontFamily } from "../theme";
-import type { ArtifactItem } from "../types";
+import type { ArtifactItem, DeliverableFile } from "../types";
 import { Icon } from "./Icon";
 
-export type RightDockTab = "files" | "artifact";
+export type RightDockTab = "files" | "changes" | "artifact";
 
 export interface WorkspacePanelProps {
   locale: () => Locale;
@@ -16,6 +18,8 @@ export interface WorkspacePanelProps {
   activeTab: () => RightDockTab;
   onSelectTab: (tab: RightDockTab) => void;
   artifact: () => ArtifactItem | null;
+  deliverables?: () => DeliverableFile[];
+  jumpToFile?: () => { path: string; line?: number } | null;
   onChooseFolder: () => void;
   onAttachFile: (fullPath: string) => void;
   onInsertMention: (fileName: string, fullPath: string) => void;
@@ -175,30 +179,76 @@ export function WorkspacePanel(props: WorkspacePanelProps) {
     }
   };
 
+  const previewFileAtLine = async (rawPath: string, targetLine?: number) => {
+    const resolved = resolveToolPath(rawPath, props.rootDir() || undefined);
+    if (!resolved) return;
+    previewName.set(
+      targetLine
+        ? `${resolved.split("/").pop() ?? resolved}:${targetLine}`
+        : (resolved.split("/").pop() ?? resolved),
+    );
+    try {
+      const raw = await fs.readFile(resolved, "utf8");
+      const allLines = raw.split(/\r?\n/);
+      const startIdx = targetLine ? Math.max(0, targetLine - 8) : 0;
+      const slice = allLines
+        .slice(startIdx, startIdx + 55)
+        .map((l, i) => {
+          const ln = startIdx + i + 1;
+          const marker = targetLine && ln === targetLine ? "▶ " : "  ";
+          return `${marker}${ln}: ${l}`;
+        })
+        .join("\n");
+      previewText.set(slice.slice(0, 3200));
+    } catch {
+      previewText.set(L("workspace.binaryPreview"));
+    }
+  };
+
+  effect(() => {
+    const target = props.jumpToFile?.();
+    if (!target?.path) return;
+    void previewFileAtLine(target.path, target.line);
+  });
+
   return (
     <View class="w-[310px] bg-secondary/70 border-l border-border flex-col">
-      {/* Header with Files | Artifact tabs */}
+      {/* Header with Files | Changes | Artifact tabs (concentric R8 outer / R6 inner) */}
       <View class="px-3 pt-10 pb-2.5 border-b border-border flex-row items-center justify-between gap-2">
         <View class="p-0.5 rounded-[8px] bg-muted flex-row">
           <View
             role="button"
-            class={`px-2.5 py-1 rounded-[6px] transition-colors ${
+            class={`px-2 py-1 rounded-[6px] transition-colors ${
               props.activeTab() === "files" ? "bg-card" : ""
             }`}
             onPress={() => props.onSelectTab("files")}
           >
-            <Text class="text-[11.5px] font-medium text-foreground">
+            <Text class="text-[11px] font-medium text-foreground">
               {L("workspace.filesTab")}
             </Text>
           </View>
           <View
             role="button"
-            class={`px-2.5 py-1 rounded-[6px] transition-colors ${
+            class={`px-2 py-1 rounded-[6px] transition-colors ${
+              props.activeTab() === "changes" ? "bg-card" : ""
+            }`}
+            onPress={() => props.onSelectTab("changes")}
+          >
+            <Text class="text-[11px] font-medium text-foreground">
+              {props.locale() === "zh" ? "改动" : "Changes"}
+              {(props.deliverables?.() ?? []).length > 0
+                ? ` (${(props.deliverables?.() ?? []).length})`
+                : ""}
+            </Text>
+          </View>
+          <View
+            role="button"
+            class={`px-2 py-1 rounded-[6px] transition-colors ${
               props.activeTab() === "artifact" ? "bg-card" : ""
             }`}
             onPress={() => props.onSelectTab("artifact")}
           >
-            <Text class="text-[11.5px] font-medium text-foreground">
+            <Text class="text-[11px] font-medium text-foreground">
               {L("workspace.artifactTab")}
             </Text>
           </View>
@@ -213,6 +263,89 @@ export function WorkspacePanel(props: WorkspacePanelProps) {
           <Text class="text-[13px] text-muted-foreground">×</Text>
         </View>
       </View>
+
+      {/* TAB 2: DELIVERABLES / CHANGES */}
+      <If when={props.activeTab() === "changes"}>
+        <Scroll class="flex-1 p-3">
+          <View class="flex-col gap-2">
+            <If when={(props.deliverables?.() ?? []).length === 0}>
+              <View class="py-10 items-center justify-center gap-2">
+                <Icon name="pen-line" size={18} tone="muted" />
+                <Text class="text-[12px] text-muted-foreground text-center">
+                  {props.locale() === "zh"
+                    ? "本会话暂未记录 Agent 修改的工作区文件"
+                    : "No workspace files modified by the Agent in this session yet"}
+                </Text>
+              </View>
+            </If>
+            <Each of={props.deliverables?.() ?? []}>
+              {(item) => {
+                const resolved = () => resolveToolPath(item().path, props.rootDir() || undefined);
+                const shortName = () => item().path.split("/").pop() ?? item().path;
+                const canUndo = () => hasUndoableBackup(item().toolCallId);
+                return (
+                  <View class="rounded-[12px] bg-card border border-border p-2.5 flex-col gap-1.5">
+                    <View class="flex-row items-center justify-between gap-2">
+                      <Text
+                        class="text-[12px] font-medium text-foreground flex-1"
+                        style={{ numberOfLines: 1 }}
+                      >
+                        {shortName()}
+                      </Text>
+                      <Text class="text-[10px] text-accent uppercase">{item().action}</Text>
+                    </View>
+                    <Text class="text-[10.5px] text-muted-foreground" style={{ numberOfLines: 1 }}>
+                      {item().path}
+                    </Text>
+                    <View class="flex-row items-center gap-1.5 pt-1">
+                      <View
+                        role="button"
+                        class="px-2 py-0.5 rounded-[6px] bg-muted hover:bg-muted/80"
+                        onPress={() => {
+                          props.onSelectTab("files");
+                          void previewFileAtLine(item().path);
+                        }}
+                      >
+                        <Text class="text-[10.5px] text-foreground">
+                          {props.locale() === "zh" ? "预览" : "Preview"}
+                        </Text>
+                      </View>
+                      <View
+                        role="button"
+                        class="px-2 py-0.5 rounded-[6px] bg-muted hover:bg-muted/80"
+                        onPress={() => {
+                          try {
+                            void revealPath(resolved());
+                          } catch {
+                            // ignore
+                          }
+                        }}
+                      >
+                        <Text class="text-[10.5px] text-foreground">Finder</Text>
+                      </View>
+                      <If when={canUndo()}>
+                        <View
+                          role="button"
+                          class="px-2 py-0.5 rounded-[6px] bg-muted hover:bg-muted/80"
+                          onPress={() => {
+                            void undoFileWrite(item().toolCallId).then((res) =>
+                              props.onNotice(res.message),
+                            );
+                          }}
+                        >
+                          <Text class="text-[10.5px] text-destructive">
+                            {props.locale() === "zh" ? "撤销" : "Undo"}
+                          </Text>
+                        </View>
+                      </If>
+                    </View>
+                  </View>
+                );
+              }}
+            </Each>
+          </View>
+        </Scroll>
+      </If>
 
       {/* TAB 1: WORKSPACE FILES */}
       <If when={props.activeTab() === "files"}>

@@ -699,6 +699,16 @@ function App() {
                       store.rightDockTab.set("artifact");
                       store.workspacePanelOpen.set(true);
                     }}
+                    onOpenWorkspaceFile={(filePath, line) => {
+                      store.jumpToFile.set({ path: filePath, line });
+                      store.rightDockTab.set("files");
+                      store.workspacePanelOpen.set(true);
+                    }}
+                    onOpenDeliverables={() => {
+                      store.rightDockTab.set("changes");
+                      store.workspacePanelOpen.set(true);
+                    }}
+                    forkOriginCount={() => store.activeSession().forkOriginCount}
                     onCopied={showNotice}
                   />
                   <View class="px-6 pb-5 pt-2">{renderComposer("up")}</View>
@@ -770,6 +780,16 @@ function App() {
           activeTab={store.rightDockTab}
           onSelectTab={(tab) => store.rightDockTab.set(tab)}
           artifact={store.activeArtifact}
+          deliverables={() => {
+            const seen = new Map<string, import("./src/types").DeliverableFile>();
+            for (const m of store.activeSession().messages) {
+              for (const d of m.deliverables ?? []) {
+                seen.set(d.path, d);
+              }
+            }
+            return Array.from(seen.values()).reverse();
+          }}
+          jumpToFile={store.jumpToFile}
           onChooseFolder={() => void actions.handleChooseWorkspaceDir()}
           onAttachFile={(fullPath) => {
             void mountFileFromPath(fullPath).then((doc) => {

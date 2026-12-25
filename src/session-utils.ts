@@ -58,6 +58,8 @@ export function forkSessionAtMessage(
       id: newId,
       title: `${session.title} (branch)`,
       messages: prefix,
+      workspaceDir: session.workspaceDir,
+      forkOriginCount: prefix.length > 0 ? prefix.length : undefined,
     },
     draftText: target.content,
   };

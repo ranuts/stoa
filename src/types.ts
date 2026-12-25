@@ -1,6 +1,14 @@
 export type Role = "user" | "assistant";
 export type RouteTarget = "local" | "cloud";
 export type EngineBackend = "llama.cpp" | "mlx";
+export type ProcessDisplayMode = "compact" | "standard" | "expanded";
+
+export interface DeliverableFile {
+  path: string;
+  action: "created" | "edited";
+  toolCallId: string;
+  timestamp: number;
+}
 
 export interface CloudConfig {
   baseUrl: string;
@@ -71,6 +79,7 @@ export interface MessageVersion {
   content: string;
   reasoning?: string;
   toolCalls?: ToolCallRecord[];
+  deliverables?: DeliverableFile[];
   sources?: WebSource[];
   metrics?: TurnMetrics;
   plan?: PlanStep[];
@@ -84,6 +93,7 @@ export interface ChatMessage {
   images?: ImageAttachment[];
   reasoning?: string;
   toolCalls?: ToolCallRecord[];
+  deliverables?: DeliverableFile[];
   sources?: WebSource[];
   metrics?: TurnMetrics;
   plan?: PlanStep[];
@@ -122,4 +132,5 @@ export interface Session {
   unread?: boolean;
   messagesLoaded?: boolean;
   searchSnippet?: string;
+  forkOriginCount?: number;
 }

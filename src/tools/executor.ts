@@ -10,10 +10,18 @@ import { detectPlatform } from "../platform";
 import { fetchWebPage } from "../web";
 import {
   compactToolOutput,
+  DEFAULT_SHELL_TIMEOUT_MS,
+  DEFAULT_TOOL_TIMEOUT_MS,
   isSensitivePath,
   resolveToolPath,
   safeCalculate,
+  withToolTimeout,
 } from "./sandbox";
+import {
+  isSandboxPermissionDenied,
+  wrapCommandWithOsSandbox,
+  type OsSandboxMode,
+} from "./os-sandbox";
 
 const SKIP_WALK_DIRS = new Set([
   "node_modules",
@@ -130,6 +138,7 @@ export async function executeLocalTool(
   rawArgs: string,
   workspaceDir?: string,
   onProgress?: (partial: string) => void,
+  options?: { sandboxMode?: OsSandboxMode; timeoutMs?: number },
 ): Promise<string> {
   let args: Record<string, unknown> = {};
   if (rawArgs.trim()) {
@@ -337,7 +346,11 @@ export async function executeLocalTool(
       case "fetch_url": {
         const url = String(args.url ?? "").trim();
         if (!url) return "Error: url is required";
-        const text = await fetchWebPage(url);
+        const text = await withToolTimeout(
+          "fetch_url",
+          options?.timeoutMs ?? DEFAULT_TOOL_TIMEOUT_MS,
+          () => fetchWebPage(url),
+        );
         return compactToolOutput(text || "(empty page)");
       }
 
@@ -405,30 +418,55 @@ export async function executeLocalTool(
         const fullCmd = workspaceDir
           ? `cd "${workspaceDir.replace(/"/g, '\\"')}" && ${command}`
           : command;
-        const output = await new Promise<string>((resolve) => {
-          let buf = "";
-          let lastEmit = 0;
-          const emit = () => {
-            if (!onProgress) return;
-            const now = Date.now();
-            if (now - lastEmit >= 120) {
-              lastEmit = now;
-              onProgress(buf.slice(-1600));
+        const sandboxMode: OsSandboxMode =
+          options?.sandboxMode ?? (workspaceDir ? "workspace-write" : "unrestricted");
+        const spec = await wrapCommandWithOsSandbox(fullCmd, sandboxMode, workspaceDir);
+        const timeoutMs = options?.timeoutMs ?? DEFAULT_SHELL_TIMEOUT_MS;
+        let activeProc: ReturnType<typeof spawn> | null = null;
+        const output = await withToolTimeout(
+          "run_shell",
+          timeoutMs,
+          () =>
+            new Promise<string>((resolve) => {
+              let buf = "";
+              let lastEmit = 0;
+              const emit = () => {
+                if (!onProgress) return;
+                const now = Date.now();
+                if (now - lastEmit >= 120) {
+                  lastEmit = now;
+                  onProgress(buf.slice(-1600));
+                }
+              };
+              const child = spawn(spec.bin, spec.args, { lines: true });
+              activeProc = child;
+              child.on("stdout", (line) => {
+                buf += `${line}\n`;
+                emit();
+              });
+              child.on("stderr", (line) => {
+                buf += `${line}\n`;
+                emit();
+              });
+              child.on("exit", (res) => {
+                const body = `${buf.trim()}\n[exit ${res.code ?? -1}]`.trim();
+                if (spec.sandboxed && (res.code ?? 0) !== 0 && isSandboxPermissionDenied(body)) {
+                  resolve(
+                    `${body}\n[Sandbox (${spec.backend}:${sandboxMode}) blocked a write outside the workspace.]`,
+                  );
+                } else {
+                  resolve(body);
+                }
+              });
+            }),
+          () => {
+            try {
+              activeProc?.kill();
+            } catch {
+              // ignore kill failure
             }
-          };
-          const child = spawn("sh", ["-c", fullCmd], { lines: true });
-          child.on("stdout", (line) => {
-            buf += `${line}\n`;
-            emit();
-          });
-          child.on("stderr", (line) => {
-            buf += `${line}\n`;
-            emit();
-          });
-          child.on("exit", (res) => {
-            resolve(`${buf.trim()}\n[exit ${res.code ?? -1}]`.trim());
-          });
-        });
+          },
+        );
         return compactToolOutput(output);
       }
 

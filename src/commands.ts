@@ -1,5 +1,6 @@
 import type { IconName } from "./components/Icon";
 import type { Locale } from "./i18n";
+import { rankSearchItems } from "./text-search";
 
 export type SlashCommandId =
   | "new"
@@ -171,8 +172,16 @@ export function matchSlashCommands(draft: string, customSkills: CustomSkill[] = 
   const trimmed = draft.trimStart();
   if (!trimmed.startsWith("/") || trimmed.includes("\n")) return [];
   if (trimmed.includes(" ")) return [];
-  const token = trimmed.split(/\s+/)[0].toLowerCase();
-  return allSlashItems(customSkills).filter((c) => c.command.startsWith(token));
+  const token = trimmed.split(/\s+/)[0].slice(1).trim();
+  const items = allSlashItems(customSkills);
+  if (!token) return items;
+  // Match names & labels only so descriptions never steal Enter default highlight
+  return rankSearchItems(
+    items,
+    token,
+    (c) => ({ names: [c.command, c.labelEn, c.labelZh] }),
+    { includeDescriptions: false },
+  );
 }
 
 export function resolveExactSlashCommand(

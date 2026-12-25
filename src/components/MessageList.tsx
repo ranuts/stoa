@@ -30,6 +30,9 @@ export interface MessageListProps {
   onSwitchVersion?: (msgId: string, versionIndex: number) => void;
   onQuickPrompt: (prompt: string) => void;
   onOpenArtifact?: (artifact: ArtifactItem) => void;
+  onOpenWorkspaceFile?: (path: string, line?: number) => void;
+  onOpenDeliverables?: () => void;
+  forkOriginCount?: () => number | undefined;
   onCopied: (label: string) => void;
 }
 
@@ -171,6 +174,26 @@ export function MessageList(props: MessageListProps) {
               class={`group max-w-[680px] w-full self-center ${needsViewportSpace() ? "mb-4" : "mb-7"}`}
               style={needsViewportSpace() ? { minHeight: dynamicMinHeight() } : undefined}
             >
+              {/* Inherited History Divider for branched sessions (dsh pattern) */}
+              <If
+                when={
+                  Boolean(props.forkOriginCount?.()) &&
+                  msgIdx() === props.forkOriginCount?.()
+                }
+              >
+                <View class="flex-row items-center gap-2.5 my-4 px-1">
+                  <View class="flex-1 h-[1px] bg-border/80" />
+                  <View class="flex-row items-center gap-1.5">
+                    <Icon name="git-branch" size={11} tone="muted" />
+                    <Text class="text-[11px] text-muted-foreground">
+                      {currentLocale() === "zh"
+                        ? "以上为继承的历史消息"
+                        : "Inherited history above"}
+                    </Text>
+                  </View>
+                  <View class="flex-1 h-[1px] bg-border/80" />
+                </View>
+              </If>
               <View class={isUser() ? "self-end max-w-[80%] flex-col items-end" : "self-start w-full py-1"}>
                 <If
                   when={isUser() && isEditing()}
@@ -302,8 +325,27 @@ export function MessageList(props: MessageListProps) {
                         blocks={blocks}
                         isStreaming={isStreamingThis}
                         onOpenArtifact={props.onOpenArtifact}
+                        onOpenWorkspaceFile={props.onOpenWorkspaceFile}
                         onCopied={props.onCopied}
                       />
+
+                      {/* Deliverables pill: 1-click jump to Changes tab */}
+                      <If when={!isUser() && Boolean(msg().deliverables && msg().deliverables!.length > 0)}>
+                        <View class="mt-2 flex-row flex-wrap items-center gap-1.5">
+                          <View
+                            role="button"
+                            class="px-2.5 py-1 rounded-[8px] bg-secondary border border-border hover:bg-muted flex-row items-center gap-1.5"
+                            onPress={() => props.onOpenDeliverables?.()}
+                          >
+                            <Icon name="pen-line" size={11} tone="accent" />
+                            <Text class="text-[11.5px] font-medium text-foreground">
+                              {currentLocale() === "zh"
+                                ? `已改动 ${msg().deliverables!.length} 个文件 · 查看 Changes`
+                                : `${msg().deliverables!.length} file(s) changed · View Changes`}
+                            </Text>
+                          </View>
+                        </View>
+                      </If>
 
                       {/* Subtle Stopped marker for user-aborted partial replies */}
                       <If when={!isUser() && !isStreamingThis() && Boolean(msg().interrupted) && Boolean(liveContent())}>

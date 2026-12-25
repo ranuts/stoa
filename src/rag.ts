@@ -534,18 +534,89 @@ export function applyLocalRagIfLong(prompt: string, thresholdChars = 4500): {
   };
 }
 
+/**
+ * Stage-1 Compaction (inspired by dsh `compaction-tool-result-pruner`):
+ * trims bulky tool call outputs from older turns before resorting to full
+ * conversation summarization, preserving much higher fidelity in 16K-32K models.
+ */
+export function pruneOldToolResults(
+  history: ChatMessage[],
+  keepRecent = 4,
+  maxOldResultChars = 220,
+): { messages: ChatMessage[]; prunedCount: number; savedChars: number } {
+  const cutoff = Math.max(0, history.length - keepRecent);
+  let prunedCount = 0;
+  let savedChars = 0;
+  const messages = history.map((m, idx) => {
+    if (idx >= cutoff || !m.toolCalls || m.toolCalls.length === 0) return m;
+    let changed = false;
+    const nextTools = m.toolCalls.map((tc) => {
+      if (!tc.result || tc.result.length <= maxOldResultChars) return tc;
+      changed = true;
+      prunedCount++;
+      const spillMatch = tc.result.match(/\[Full \d+-char output spilled to: [^\]]+\]/);
+      const compact = `${tc.result.slice(0, 120).replace(/\s+/g, " ")}… [pruned ${tc.result.length} chars${spillMatch ? ` · ${spillMatch[0]}` : ""}]`;
+      savedChars += Math.max(0, tc.result.length - compact.length);
+      return { ...tc, result: compact };
+    });
+    return changed ? { ...m, toolCalls: nextTools } : m;
+  });
+  return { messages, prunedCount, savedChars };
+}
+
+/**
+ * Image offload (inspired by dsh `compaction-image-offload`):
+ * replaces older/unaccepted multimodal image attachments with compact text
+ * placeholders so retries on text-only or budget-tight endpoints succeed.
+ */
+export function offloadHistoryImages(
+  history: ChatMessage[],
+  keepRecentImages = 0,
+): { messages: ChatMessage[]; offloadedCount: number } {
+  let remainingKeep = keepRecentImages;
+  let offloadedCount = 0;
+  const out = [...history];
+  for (let i = out.length - 1; i >= 0; i--) {
+    const m = out[i];
+    if (!m.images || m.images.length === 0) continue;
+    if (remainingKeep > 0) {
+      remainingKeep--;
+      continue;
+    }
+    const labels = m.images.map((img) => `[Image omitted: ${img.name || img.mimeType}]`).join(" ");
+    offloadedCount += m.images.length;
+    out[i] = {
+      ...m,
+      images: undefined,
+      content: m.content ? `${m.content}\n${labels}` : labels,
+    };
+  }
+  return { messages: out, offloadedCount };
+}
+
 export function compactConversationHistory(
   history: ChatMessage[],
   maxTotalChars = 12000,
   keepRecent = 6,
 ): ChatMessage[] {
-  const totalChars = history.reduce((sum, m) => sum + m.content.length, 0);
-  if (history.length <= keepRecent || totalChars <= maxTotalChars) {
-    return history;
+  // Stage 1: prune oversized tool results in older turns first
+  const pruned = pruneOldToolResults(history, Math.min(keepRecent, 4));
+  const stage1 = pruned.messages;
+
+  const totalChars = stage1.reduce(
+    (sum, m) =>
+      sum +
+      m.content.length +
+      (m.toolCalls?.reduce((ts, tc) => ts + (tc.result?.length ?? 0), 0) ?? 0),
+    0,
+  );
+  if (stage1.length <= keepRecent || totalChars <= maxTotalChars) {
+    return stage1;
   }
 
-  const older = history.slice(0, history.length - keepRecent);
-  const recent = history.slice(history.length - keepRecent);
+  // Stage 2: summarize older messages into a rolling digest
+  const older = stage1.slice(0, stage1.length - keepRecent);
+  const recent = stage1.slice(stage1.length - keepRecent);
   const digestLines = older.map((m) => {
     const snippet = m.content.replace(/\s+/g, " ").slice(0, 140);
     return `- ${m.role}: ${snippet}${m.content.length > 140 ? "…" : ""}`;

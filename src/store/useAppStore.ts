@@ -74,6 +74,7 @@ export function createAppStore(mobile: boolean) {
   const mainView = signal<"chat" | "scheduled">("chat");
   const rightDockTab = signal<RightDockTab>("files");
   const activeArtifact = signal<ArtifactItem | null>(null);
+  const jumpToFile = signal<{ path: string; line?: number } | null>(null);
   const memories = signal<MemoryItem[]>([]);
   const scheduledTasks = signal<ScheduledTask[]>([]);
   const sidebarOpen = signal<boolean>(!mobile);
@@ -215,6 +216,7 @@ export function createAppStore(mobile: boolean) {
     mainView,
     rightDockTab,
     activeArtifact,
+    jumpToFile,
     memories,
     scheduledTasks,
     sidebarOpen,

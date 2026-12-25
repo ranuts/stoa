@@ -1,0 +1,136 @@
+import { expect, test } from "nsh/test";
+import { matchSlashCommands } from "./commands";
+import { classifyDiffLine, parseWorkspaceFileLink } from "./components/MarkdownBlocks";
+import {
+  buildSeatbeltProfile,
+  isSandboxPermissionDenied,
+  withToolTimeout,
+} from "./harness";
+import { compactConversationHistory, offloadHistoryImages, pruneOldToolResults } from "./rag";
+import { forkSessionAtMessage } from "./session-utils";
+import { matchesWordStartSubsequence, rankSearchItems } from "./text-search";
+
+test("macOS Seatbelt sandbox profile restricts writes to workspace and detects denials", () => {
+  const ro = buildSeatbeltProfile("readonly");
+  expect(ro).toContain("(deny file-write*)");
+  expect(ro).not.toContain("/tmp");
+
+  const ws = buildSeatbeltProfile("workspace-write", "/Users/dev/project");
+  expect(ws).toContain("(deny file-write*)");
+  expect(ws).toContain('/Users/dev/project');
+  expect(ws).toContain('"/tmp"');
+
+  expect(isSandboxPermissionDenied("sh: /etc/hosts: Operation not permitted")).toBe(true);
+  expect(isSandboxPermissionDenied("ok exit 0")).toBe(false);
+});
+
+test("withToolTimeout resolves fast calls and aborts stalled calls with cleanup", async () => {
+  const fast = await withToolTimeout("fast", 500, async () => "ok");
+  expect(fast).toBe("ok");
+
+  let cleaned = false;
+  let caught = "";
+  try {
+    await withToolTimeout(
+      "slow_tool",
+      25,
+      () => new Promise<string>(() => {}),
+      () => {
+        cleaned = true;
+      },
+    );
+  } catch (err) {
+    caught = err instanceof Error ? err.message : String(err);
+  }
+  expect(cleaned).toBe(true);
+  expect(caught).toContain('Tool "slow_tool" timed out');
+});
+
+test("two-stage compaction prunes old bulky tool outputs first and offloads images cleanly", () => {
+  const bigOutput = "line of stdout ".repeat(80);
+  const history = [
+    {
+      id: "m1",
+      role: "assistant" as const,
+      content: "Checked logs.",
+      toolCalls: [{ id: "tc1", name: "run_shell", args: "{}", result: bigOutput }],
+    },
+    { id: "m2", role: "user" as const, content: "next" },
+    { id: "m3", role: "assistant" as const, content: "reply 2" },
+    { id: "m4", role: "user" as const, content: "latest" },
+  ];
+
+  const pruned = pruneOldToolResults(history, 2, 200);
+  expect(pruned.prunedCount).toBe(1);
+  expect(pruned.savedChars).toBeGreaterThan(500);
+  expect(pruned.messages[0].toolCalls?.[0].result).toContain("[pruned");
+
+  const compacted = compactConversationHistory(history, 5000, 2);
+  expect(compacted.length).toBe(4);
+  expect(compacted[0].toolCalls?.[0].result).toContain("[pruned");
+
+  const withImgs = [
+    {
+      id: "u1",
+      role: "user" as const,
+      content: "look",
+      images: [{ id: "i1", name: "screen.png", mimeType: "image/png", dataUrl: "data:image/png;base64,AA==" }],
+    },
+  ];
+  const off = offloadHistoryImages(withImgs, 0);
+  expect(off.offloadedCount).toBe(1);
+  expect(off.messages[0].images).toBeUndefined();
+  expect(off.messages[0].content).toContain("[Image omitted: screen.png]");
+});
+
+test("unified fuzzy search ranks prefix > substring > word-start fuzzy and slash ignores descriptions", () => {
+  expect(matchesWordStartSubsequence("compact", "cpt")).toBe(true);
+  expect(matchesWordStartSubsequence("compact", "xyz")).toBe(false);
+
+  const slashHits = matchSlashCommands("/cpt");
+  expect(slashHits.some((c) => c.command === "/compact")).toBe(true);
+
+  const ranked = rankSearchItems(
+    [
+      { name: "recompact", desc: "desc" },
+      { name: "compact", desc: "desc" },
+      { name: "other", desc: "compact summary" },
+    ],
+    "compact",
+    (x) => ({ names: [x.name], descriptions: [x.desc] }),
+  );
+  expect(ranked[0].name).toBe("compact");
+  expect(ranked[1].name).toBe("recompact");
+  expect(ranked[2].name).toBe("other");
+});
+
+test("diff fence classifier, workspace file/line links, and forkOriginCount work", () => {
+  expect(classifyDiffLine("@@ -1,3 +1,4 @@")).toBe("hunk");
+  expect(classifyDiffLine("+const x = 1;")).toBe("add");
+  expect(classifyDiffLine("-const x = 0;")).toBe("del");
+  expect(classifyDiffLine("+++ b/src/app.ts")).toBe("meta");
+  expect(classifyDiffLine(" unchanged")).toBe("ctx");
+
+  expect(parseWorkspaceFileLink("https://example.com")).toBeNull();
+  const f1 = parseWorkspaceFileLink("file:///Users/dev/stoa/App.tsx#L42-L50");
+  expect(f1?.path).toBe("/Users/dev/stoa/App.tsx");
+  expect(f1?.line).toBe(42);
+  const f2 = parseWorkspaceFileLink("src/agent-runner.ts:128");
+  expect(f2?.path).toBe("src/agent-runner.ts");
+  expect(f2?.line).toBe(128);
+
+  const forked = forkSessionAtMessage(
+    {
+      id: "s1",
+      title: "Demo",
+      messages: [
+        { id: "m1", role: "user", content: "hi" },
+        { id: "m2", role: "assistant", content: "hello" },
+        { id: "m3", role: "user", content: "edit me" },
+      ],
+    },
+    "m3",
+    "s2",
+  );
+  expect(forked?.forked.forkOriginCount).toBe(2);
+});

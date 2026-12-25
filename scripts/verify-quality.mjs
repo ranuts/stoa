@@ -1,0 +1,86 @@
+#!/usr/bin/env node
+/**
+ * Lightweight mechanical quality gate for Stoa (inspired by DeepSeek Harness verify-* scripts).
+ * Checks:
+ *  1. Locale key parity between locales/en.json and locales/zh-CN.json
+ *  2. Version parity between nsh.json and package.json
+ *  3. Zero legacy ./vendor/ranlexer imports
+ */
+import fs from "node:fs";
+import path from "node:path";
+
+const root = process.cwd();
+let failures = 0;
+
+function fail(msg) {
+  console.error(`✗ ${msg}`);
+  failures++;
+}
+
+function pass(msg) {
+  console.log(`✓ ${msg}`);
+}
+
+// 1. Locale key parity
+function flattenKeys(obj, prefix = "") {
+  const out = [];
+  for (const [k, v] of Object.entries(obj)) {
+    const full = prefix ? `${prefix}.${k}` : k;
+    if (v && typeof v === "object" && !Array.isArray(v)) {
+      out.push(...flattenKeys(v, full));
+    } else {
+      out.push(full);
+    }
+  }
+  return out;
+}
+
+const en = JSON.parse(fs.readFileSync(path.join(root, "locales/en.json"), "utf8"));
+const zh = JSON.parse(fs.readFileSync(path.join(root, "locales/zh-CN.json"), "utf8"));
+const enKeys = new Set(flattenKeys(en));
+const zhKeys = new Set(flattenKeys(zh));
+const missingInZh = [...enKeys].filter((k) => !zhKeys.has(k));
+const missingInEn = [...zhKeys].filter((k) => !enKeys.has(k));
+if (missingInZh.length > 0 || missingInEn.length > 0) {
+  fail(`Locale key drift: missing in zh-CN=[${missingInZh.join(", ")}], missing in en=[${missingInEn.join(", ")}]`);
+} else {
+  pass(`Locale key parity (${enKeys.size} keys matched across en.json & zh-CN.json)`);
+}
+
+// 2. Version parity
+const nshJson = JSON.parse(fs.readFileSync(path.join(root, "nsh.json"), "utf8"));
+const pkgJson = JSON.parse(fs.readFileSync(path.join(root, "package.json"), "utf8"));
+if (nshJson.version !== pkgJson.version) {
+  fail(`Version mismatch: nsh.json=${nshJson.version} vs package.json=${pkgJson.version}`);
+} else {
+  pass(`Version parity (${nshJson.version}, build ${nshJson.build})`);
+}
+
+// 3. No legacy vendor/ranlexer imports
+function scanTsFiles(dir, out = []) {
+  for (const entry of fs.readdirSync(dir, { withFileTypes: true })) {
+    if (entry.name.startsWith(".") || entry.name === "node_modules") continue;
+    const full = path.join(dir, entry.name);
+    if (entry.isDirectory()) scanTsFiles(full, out);
+    else if (/\.(ts|tsx)$/.test(entry.name)) out.push(full);
+  }
+  return out;
+}
+
+const srcFiles = [path.join(root, "App.tsx"), ...scanTsFiles(path.join(root, "src"))];
+const vendorHits = [];
+for (const file of srcFiles) {
+  const txt = fs.readFileSync(file, "utf8");
+  if (txt.includes("./vendor/ranlexer")) {
+    vendorHits.push(path.relative(root, file));
+  }
+}
+if (vendorHits.length > 0) {
+  fail(`Legacy ./vendor/ranlexer import found in: ${vendorHits.join(", ")}`);
+} else {
+  pass(`Zero legacy ./vendor/ranlexer imports (${srcFiles.length} TS/TSX files checked)`);
+}
+
+if (failures > 0) {
+  process.exit(1);
+}

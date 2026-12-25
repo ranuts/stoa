@@ -1,8 +1,8 @@
 {
   "name": "Stoa",
   "id": "com.chaxus.stoa",
-  "version": "0.1.4",
-  "build": 4,
+  "version": "0.1.5",
+  "build": 5,
   "icon": "assets/icon.png",
   "schemes": ["stoa"],
   "fileTypes": [
@@ -42,6 +42,8 @@
         "/usr/bin/env",
         "curl",
         "sh",
+        "/bin/sh",
+        "/usr/bin/sandbox-exec",
         "node",
         "/opt/homebrew/bin/node",
         "/usr/local/bin/node",
