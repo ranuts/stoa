@@ -433,31 +433,29 @@ export function ConnectorsTab(props: SettingsModalProps) {
       </View>
 
       {/* Multi-MCP Server Registry (mcp.json · HTTP + stdio) */}
-      <View class="rounded-[12px] bg-card border border-border p-3.5 flex-col gap-2.5">
+      <View class="rounded-xl bg-card border border-border p-3.5 flex-col gap-2.5">
         <View class="flex-row items-center justify-between gap-2">
           <View class="flex-1 min-w-0">
-            <Text class="text-[12.5px] font-medium text-foreground">
-              {zh() ? "多 MCP 服务器注册表 (mcp.json)" : "Multi-MCP Server Registry (mcp.json)"}
+            <Text class="text-xs font-medium text-foreground">
+              {L("mcpRegistry.title")}
             </Text>
-            <Text class="text-[11px] text-muted-foreground mt-0.5">
-              {zh()
-                ? "同时挂载多台 Streamable HTTP 或通用 stdio MCP 服务，独立启停"
-                : "Mount multiple Streamable HTTP or stdio MCP servers simultaneously"}
+            <Text class="text-xs text-muted-foreground mt-0.5">
+              {L("mcpRegistry.subtitle")}
             </Text>
           </View>
           <View
             role="button"
-            class="px-2.5 py-1 rounded-[8px] bg-secondary border border-border hover:bg-muted"
+            class="px-2.5 py-1 rounded-lg bg-secondary border border-border hover:bg-muted"
             onPress={() => regFormOpen.update((v) => !v)}
           >
-            <Text class="text-[11px] font-medium text-foreground">
-              {regFormOpen() ? (zh() ? "收起" : "Close") : zh() ? "+ 添加服务" : "+ Add Server"}
+            <Text class="text-xs font-medium text-foreground">
+              {regFormOpen() ? L("mcpRegistry.close") : L("mcpRegistry.addServer")}
             </Text>
           </View>
         </View>
 
         <If when={regFormOpen()}>
-          <View class="rounded-[10px] bg-secondary/70 border border-border p-2.5 flex-col gap-2">
+          <View class="rounded-lg bg-secondary/70 border border-border p-2.5 flex-col gap-2">
             <View class="flex-row gap-1.5">
               {(["http", "stdio"] as const).map((trMode) => (
                 <View
@@ -470,7 +468,7 @@ export function ConnectorsTab(props: SettingsModalProps) {
                   onPress={() => regTransport.set(trMode)}
                 >
                   <Text
-                    class={`text-[11px] font-medium ${
+                    class={`text-xs font-medium ${
                       regTransport() === trMode ? "text-primary-foreground" : "text-foreground"
                     }`}
                   >
@@ -480,31 +478,25 @@ export function ConnectorsTab(props: SettingsModalProps) {
               ))}
             </View>
             <Input
-              class="w-full px-2.5 py-1.5 rounded-[8px] bg-background border border-border text-[12px] text-foreground"
-              placeholder={zh() ? "名称（如 linear / filesystem）" : "Name (e.g. linear / filesystem)"}
+              class="w-full px-2.5 py-1.5 rounded-lg bg-background border border-border text-xs text-foreground"
+              placeholder={L("mcpRegistry.namePlaceholder")}
               value={regNameDraft()}
               onChange={(e) => regNameDraft.set(e.value)}
             />
             <Input
-              class="w-full px-2.5 py-1.5 rounded-[8px] bg-background border border-border text-[12px] text-foreground"
+              class="w-full px-2.5 py-1.5 rounded-lg bg-background border border-border text-xs text-foreground"
               placeholder={
                 regTransport() === "http"
                   ? "https://mcp.example.com/mcp"
-                  : zh()
-                    ? "命令（如 npx）"
-                    : "Command (e.g. npx)"
+                  : L("mcpRegistry.cmdPlaceholder")
               }
               value={regTargetDraft()}
               onChange={(e) => regTargetDraft.set(e.value)}
             />
             <If when={regTransport() === "stdio"}>
               <Input
-                class="w-full px-2.5 py-1.5 rounded-[8px] bg-background border border-border text-[12px] text-foreground"
-                placeholder={
-                  zh()
-                    ? "参数（空格分隔，如 -y @modelcontextprotocol/server-memory）"
-                    : "Args (space-separated, e.g. -y @modelcontextprotocol/server-memory)"
-                }
+                class="w-full px-2.5 py-1.5 rounded-lg bg-background border border-border text-xs text-foreground"
+                placeholder={L("mcpRegistry.argsPlaceholder")}
                 value={regArgsDraft()}
                 onChange={(e) => regArgsDraft.set(e.value)}
               />
@@ -512,7 +504,7 @@ export function ConnectorsTab(props: SettingsModalProps) {
             <View class="flex-row justify-end">
               <View
                 role="button"
-                class="px-3 py-1 rounded-[8px] bg-primary"
+                class="px-3 py-1 rounded-lg bg-primary"
                 onPress={() => {
                   const name = regNameDraft().trim();
                   const target = regTargetDraft().trim();
@@ -538,8 +530,8 @@ export function ConnectorsTab(props: SettingsModalProps) {
                   regFormOpen.set(false);
                 }}
               >
-                <Text class="text-[11px] font-medium text-primary-foreground">
-                  {zh() ? "保存并连接" : "Save & Connect"}
+                <Text class="text-xs font-medium text-primary-foreground">
+                  {L("mcpRegistry.saveConnect")}
                 </Text>
               </View>
             </View>
@@ -547,8 +539,8 @@ export function ConnectorsTab(props: SettingsModalProps) {
         </If>
 
         <If when={(props.mcpRegistryEntries?.() ?? []).length === 0}>
-          <Text class="text-[11px] text-muted-foreground">
-            {zh() ? "暂未添加自定义 MCP 服务。" : "No custom MCP servers registered yet."}
+          <Text class="text-xs text-muted-foreground">
+            {L("mcpRegistry.empty")}
           </Text>
         </If>
 
@@ -559,21 +551,17 @@ export function ConnectorsTab(props: SettingsModalProps) {
             return (
               <View class="py-1.5 border-t border-border/60 flex-row items-center justify-between gap-2">
                 <View class="flex-1 min-w-0">
-                  <Text class="text-[12px] font-medium text-foreground">
+                  <Text class="text-xs font-medium text-foreground">
                     {entry().name} · {entry().transport.toUpperCase()}
                   </Text>
-                  <Text class="text-[10.5px] text-muted-foreground" style={{ numberOfLines: 1 }}>
+                  <Text class="text-xs text-muted-foreground" style={{ numberOfLines: 1 }}>
                     {conn()?.status === "connected"
                       ? `${conn()!.tools.length} tools`
                       : conn()?.status === "error"
                         ? `Error: ${conn()!.error}`
                         : entry().enabled
-                          ? zh()
-                            ? "未连接"
-                            : "Disconnected"
-                          : zh()
-                            ? "已禁用"
-                            : "Disabled"}
+                          ? L("mcpRegistry.disconnected")
+                          : L("mcpRegistry.disabled")}
                     {" · "}
                     {entry().url || `${entry().command ?? ""} ${(entry().args ?? []).join(" ")}`}
                   </Text>
@@ -584,8 +572,8 @@ export function ConnectorsTab(props: SettingsModalProps) {
                     class="px-2 py-1 rounded-md bg-muted"
                     onPress={() => props.onToggleMcpRegistryEntry?.(entry().id)}
                   >
-                    <Text class="text-[10.5px] text-foreground">
-                      {entry().enabled ? (zh() ? "禁用" : "Disable") : zh() ? "启用" : "Enable"}
+                    <Text class="text-xs text-foreground">
+                      {entry().enabled ? L("mcpRegistry.disable") : L("mcpRegistry.enable")}
                     </Text>
                   </View>
                   <View
@@ -593,8 +581,8 @@ export function ConnectorsTab(props: SettingsModalProps) {
                     class="px-2 py-1 rounded-md bg-muted"
                     onPress={() => props.onRemoveMcpRegistryEntry?.(entry().id)}
                   >
-                    <Text class="text-[10.5px] text-destructive">
-                      {zh() ? "删除" : "Remove"}
+                    <Text class="text-xs text-destructive">
+                      {L("mcpRegistry.remove")}
                     </Text>
                   </View>
                 </View>

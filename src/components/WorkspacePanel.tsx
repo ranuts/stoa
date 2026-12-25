@@ -273,7 +273,7 @@ export function WorkspacePanel(props: WorkspacePanelProps) {
             onPress={() => props.onSelectTab("changes")}
           >
             <Text class="text-xs font-medium text-foreground">
-              {props.locale() === "zh" ? "改动" : "Changes"}
+              {L("changes.tab")}
               {(props.deliverables?.() ?? []).length > 0
                 ? ` (${(props.deliverables?.() ?? []).length})`
                 : ""}
@@ -309,10 +309,8 @@ export function WorkspacePanel(props: WorkspacePanelProps) {
             <If when={(props.deliverables?.() ?? []).length === 0}>
               <View class="py-10 items-center justify-center gap-2">
                 <Icon name="pen-line" size={18} tone="muted" />
-                <Text class="text-[12px] text-muted-foreground text-center">
-                  {props.locale() === "zh"
-                    ? "本会话暂未记录 Agent 修改的工作区文件"
-                    : "No workspace files modified by the Agent in this session yet"}
+                <Text class="text-xs text-muted-foreground text-center">
+                  {L("changes.empty")}
                 </Text>
               </View>
             </If>
@@ -344,8 +342,8 @@ export function WorkspacePanel(props: WorkspacePanelProps) {
                           void previewFileAtLine(item().path);
                         }}
                       >
-                        <Text class="text-[10.5px] text-foreground">
-                          {props.locale() === "zh" ? "预览" : "Preview"}
+                        <Text class="text-xs text-foreground">
+                          {L("changes.preview")}
                         </Text>
                       </View>
                       <View
@@ -371,8 +369,8 @@ export function WorkspacePanel(props: WorkspacePanelProps) {
                             );
                           }}
                         >
-                          <Text class="text-[10.5px] text-destructive">
-                            {props.locale() === "zh" ? "撤销" : "Undo"}
+                          <Text class="text-xs text-destructive">
+                            {L("changes.undo")}
                           </Text>
                         </View>
                       </If>

@@ -452,5 +452,69 @@
     "liveWorking": "正在处理…",
     "truncatedHint": "已达单次输出上限",
     "continueReply": "继续生成"
+  },
+  "composerBar": {
+    "think": "思考",
+    "web": "联网",
+    "mic": "语音",
+    "recording": "录音中"
+  },
+  "changes": {
+    "tab": "改动",
+    "empty": "本会话暂未记录 Agent 修改的工作区文件",
+    "preview": "预览",
+    "undo": "撤销"
+  },
+  "chatExtra": {
+    "inheritedHistory": "以上为继承的历史消息",
+    "artifactPreviewHint": "点击右侧预览",
+    "deliverablesChanged": "已改动 {{count}} 个文件 · 查看 Changes",
+    "continuePrompt": "请接着刚才中断的地方继续写完"
+  },
+  "compare": {
+    "title": "多模型并行对比 (Arena)",
+    "subtitle": "同时向两个本地/云端模型提问并对比速度与回答质量",
+    "switchModel": "切换模型",
+    "generating": "生成中…",
+    "streaming": "流式输出中",
+    "adoptReply": "采纳此回复",
+    "placeholder": "输入要对比的提示词…",
+    "runBtn": "开始对比",
+    "adoptedNotice": "已采纳 {{model}} 的对比回复"
+  },
+  "hf": {
+    "title": "搜索 HuggingFace GGUF 模型",
+    "placeholder": "如 Qwen3 / Llama-3.3 / DeepSeek-R1",
+    "searchBtn": "搜索",
+    "noRepos": "未找到匹配的 GGUF 仓库",
+    "loadingQuants": "读取量化列表中…",
+    "addDownload": "添加下载"
+  },
+  "mcpRegistry": {
+    "title": "多 MCP 服务器注册表 (mcp.json)",
+    "subtitle": "同时挂载多台 Streamable HTTP 或通用 stdio MCP 服务，独立启停",
+    "addServer": "+ 添加服务",
+    "close": "收起",
+    "namePlaceholder": "名称（如 linear / filesystem）",
+    "cmdPlaceholder": "命令（如 npx）",
+    "argsPlaceholder": "参数（空格分隔，如 -y @modelcontextprotocol/server-memory）",
+    "saveConnect": "保存并连接",
+    "empty": "暂未添加自定义 MCP 服务",
+    "disconnected": "未连接",
+    "disabled": "已禁用",
+    "enable": "启用",
+    "disable": "禁用",
+    "remove": "删除"
+  },
+  "voice": {
+    "stopping": "停止录音并转写中…",
+    "noAudio": "未录到音频",
+    "added": "语音转写已填入输入框",
+    "needRecorder": "离线语音需要安装 sox 或 ffmpeg（终端执行 brew install sox whisper-cpp）",
+    "needWhisper": "离线转写需要安装 whisper-cpp（终端执行 brew install whisper-cpp）",
+    "needModel": "未找到 Whisper 模型文件（请放入 ~/.cache/whisper/ggml-*.bin）",
+    "failed": "语音输入失败：{{error}}",
+    "recording": "正在录音，再次点击语音按钮停止并转写",
+    "unavailable": "语音输入不可用：{{error}}"
   }
 }

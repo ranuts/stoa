@@ -452,5 +452,69 @@
     "liveWorking": "Working…",
     "truncatedHint": "Reached output limit",
     "continueReply": "Continue"
+  },
+  "composerBar": {
+    "think": "Think",
+    "web": "Web",
+    "mic": "Mic",
+    "recording": "Rec"
+  },
+  "changes": {
+    "tab": "Changes",
+    "empty": "No workspace files modified by the Agent in this session yet",
+    "preview": "Preview",
+    "undo": "Undo"
+  },
+  "chatExtra": {
+    "inheritedHistory": "Inherited history above",
+    "artifactPreviewHint": "Click to preview",
+    "deliverablesChanged": "{{count}} file(s) changed · View Changes",
+    "continuePrompt": "Continue from where you stopped"
+  },
+  "compare": {
+    "title": "Side-by-Side Model Compare",
+    "subtitle": "Run the same prompt across two local/cloud models in parallel",
+    "switchModel": "Switch",
+    "generating": "Generating…",
+    "streaming": "Streaming",
+    "adoptReply": "Adopt Reply",
+    "placeholder": "Enter prompt to compare…",
+    "runBtn": "Compare",
+    "adoptedNotice": "Adopted reply from {{model}}"
+  },
+  "hf": {
+    "title": "Search HuggingFace GGUF Hub",
+    "placeholder": "e.g. Qwen3 / Llama-3.3 / DeepSeek-R1",
+    "searchBtn": "Search",
+    "noRepos": "No matching GGUF repos found",
+    "loadingQuants": "Loading quantizations…",
+    "addDownload": "Add & DL"
+  },
+  "mcpRegistry": {
+    "title": "Multi-MCP Server Registry (mcp.json)",
+    "subtitle": "Mount multiple Streamable HTTP or stdio MCP servers simultaneously",
+    "addServer": "+ Add Server",
+    "close": "Close",
+    "namePlaceholder": "Name (e.g. linear / filesystem)",
+    "cmdPlaceholder": "Command (e.g. npx)",
+    "argsPlaceholder": "Args (space-separated, e.g. -y @modelcontextprotocol/server-memory)",
+    "saveConnect": "Save & Connect",
+    "empty": "No custom MCP servers registered yet.",
+    "disconnected": "Disconnected",
+    "disabled": "Disabled",
+    "enable": "Enable",
+    "disable": "Disable",
+    "remove": "Remove"
+  },
+  "voice": {
+    "stopping": "Stopping & transcribing…",
+    "noAudio": "No audio recorded",
+    "added": "Voice transcript added",
+    "needRecorder": "Voice recording requires sox or ffmpeg (brew install sox whisper-cpp)",
+    "needWhisper": "Offline transcription requires whisper-cpp (brew install whisper-cpp)",
+    "needModel": "No Whisper model found (place ggml-*.bin in ~/.cache/whisper)",
+    "failed": "Voice failed: {{error}}",
+    "recording": "Recording… click Mic again to stop & transcribe",
+    "unavailable": "Voice unavailable: {{error}}"
   }
 }

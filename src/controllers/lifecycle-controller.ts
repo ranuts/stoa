@@ -11,6 +11,7 @@ import {
 } from "../keychain";
 import { connectChromeMcp, isChromeMcpConnected } from "../mcp-stdio";
 import type { ModelSpec } from "../models";
+import { loadUserDiskSkills } from "../skills-loader";
 import {
   hydrateSessionMessages,
   loadPersistedState,
@@ -81,6 +82,18 @@ export function registerAppLifecycle(hooks: AppLifecycleHooks): void {
         hooks.refreshHealth(),
         hooks.refreshModelsAndGgufs(),
         desktop ? hooks.loadMcpRegistry().catch(() => undefined) : Promise.resolve(),
+        desktop
+          ? loadUserDiskSkills()
+              .then((diskSkills) => {
+                if (diskSkills.length === 0) return;
+                store.customSkills.update((prev) => {
+                  const existingCmds = new Set(prev.map((s) => s.command.toLowerCase()));
+                  const fresh = diskSkills.filter((s) => !existingCmds.has(s.command.toLowerCase()));
+                  return fresh.length > 0 ? [...prev, ...fresh] : prev;
+                });
+              })
+              .catch(() => undefined)
+          : Promise.resolve(),
       ]);
 
       if (desktop && store.chromeMcpAutoConnect() && !isChromeMcpConnected()) {

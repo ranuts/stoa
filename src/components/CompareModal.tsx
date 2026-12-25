@@ -1,7 +1,7 @@
 import { cleanup, effect, keymap, Scroll, signal, Text, View } from "nsh";
 import { Input } from "nsh/base";
 import { streamChat } from "../client";
-import type { Locale } from "../i18n";
+import { tr, type I18nKey, type Locale } from "../i18n";
 import type { TurnMetrics } from "../types";
 
 export interface CompareModelOption {
@@ -37,7 +37,7 @@ export function CompareModal(props: CompareModalProps) {
   const paneB = signal<PaneState>({ optionIdx: 1, content: "", running: false, error: "" });
   let abortCtrl: AbortController | null = null;
 
-  const zh = () => props.locale() === "zh";
+  const L = (k: I18nKey) => tr(props.locale(), k);
 
   effect(() => {
     if (!props.open()) return;
@@ -123,7 +123,7 @@ export function CompareModal(props: CompareModalProps) {
               setter.update((s) => ({ ...s, optionIdx: (s.optionIdx + 1) % len }));
             }}
           >
-            <Text class="text-[10.5px] text-foreground">{zh() ? "切换模型" : "Switch"}</Text>
+            <Text class="text-xs text-foreground">{L("compare.switchModel")}</Text>
           </View>
         </View>
         <Scroll class="flex-1 p-3" style={{ minHeight: 220, maxHeight: 360 }}>
@@ -131,8 +131,8 @@ export function CompareModal(props: CompareModalProps) {
             <Text class="text-[12px] text-destructive">{state().error}</Text>
           </If>
           <If when={!state().error}>
-            <Text class="text-[12.5px] text-foreground leading-[1.6]">
-              {state().content || (state().running ? (zh() ? "生成中…" : "Generating…") : "—")}
+            <Text class="text-sm text-foreground leading-6">
+              {state().content || (state().running ? L("compare.generating") : "—")}
             </Text>
           </If>
         </Scroll>
@@ -145,9 +145,7 @@ export function CompareModal(props: CompareModalProps) {
                     : ""
                 }`
               : state().running
-                ? zh()
-                  ? "流式输出中"
-                  : "Streaming"
+                ? L("compare.streaming")
                 : ""}
           </Text>
           <If when={Boolean(state().content) && !state().running}>
@@ -160,8 +158,8 @@ export function CompareModal(props: CompareModalProps) {
                 props.onClose();
               }}
             >
-              <Text class="text-[11px] font-medium text-primary-foreground">
-                {zh() ? "采纳此回复" : "Adopt Reply"}
+              <Text class="text-xs font-medium text-primary-foreground">
+                {L("compare.adoptReply")}
               </Text>
             </View>
           </If>
@@ -190,13 +188,11 @@ export function CompareModal(props: CompareModalProps) {
         <View class="w-full max-w-[900px] rounded-[24px] bg-background border border-border shadow-xl p-4 flex-col gap-3">
           <View class="flex-row items-center justify-between">
             <View>
-              <Text class="text-[15px] font-medium text-foreground">
-                {zh() ? "多模型并行对比 (Arena)" : "Side-by-Side Model Compare"}
+              <Text class="text-sm font-medium text-foreground">
+                {L("compare.title")}
               </Text>
-              <Text class="text-[11.5px] text-muted-foreground">
-                {zh()
-                  ? "同时向两个本地/云端模型提问并对比速度与回答质量"
-                  : "Run the same prompt across two local/cloud models in parallel"}
+              <Text class="text-xs text-muted-foreground">
+                {L("compare.subtitle")}
               </Text>
             </View>
             <View
@@ -214,10 +210,7 @@ export function CompareModal(props: CompareModalProps) {
           <View class="flex-row gap-2">
             <Input
               class="flex-1 px-3 py-1.5 rounded-lg bg-card border border-border text-[12.5px] text-foreground"
-              placeholder={
-                props.initialPrompt() ||
-                (zh() ? "输入要对比的提示词…" : "Enter prompt to compare…")
-              }
+              placeholder={props.initialPrompt() || L("compare.placeholder")}
               value={promptDraft() || props.initialPrompt()}
               onChange={(e) => promptDraft.set(e.value)}
               onSubmit={() => void runBoth()}
@@ -227,8 +220,8 @@ export function CompareModal(props: CompareModalProps) {
               class="px-4 py-1.5 rounded-lg bg-primary justify-center"
               onPress={() => void runBoth()}
             >
-              <Text class="text-[12px] font-medium text-primary-foreground">
-                {zh() ? "开始对比" : "Compare"}
+              <Text class="text-xs font-medium text-primary-foreground">
+                {L("compare.runBtn")}
               </Text>
             </View>
           </View>

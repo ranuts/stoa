@@ -98,11 +98,11 @@ function App() {
       const h = voiceHandle;
       voiceHandle = null;
       voiceRecording.set(false);
-      showNotice(store.locale() === "zh" ? "停止录音并转写中…" : "Stopping & transcribing…");
+      showNotice(tr(store.locale(), "voice.stopping"));
       try {
         const wav = await h.stop();
         if (!wav) {
-          showNotice(store.locale() === "zh" ? "未录到音频" : "No audio recorded");
+          showNotice(tr(store.locale(), "voice.noAudio"));
           return;
         }
         const text = await transcribeAudioFile(wav, {
@@ -110,20 +110,18 @@ function App() {
         });
         if (text) {
           store.draft.update((d) => (d.trim() ? `${d.trim()} ${text}` : text));
-          showNotice(store.locale() === "zh" ? "语音转写已填入输入框" : "Voice transcript added");
+          showNotice(tr(store.locale(), "voice.added"));
         }
       } catch (err) {
         const msg = err instanceof Error ? err.message : String(err);
         showNotice(
-          store.locale() === "zh"
-            ? msg.includes("sox")
-              ? "离线语音需要安装 sox 或 ffmpeg（终端执行 brew install sox whisper-cpp）"
-              : msg.includes("whisper-cpp")
-                ? "离线转写需要安装 whisper-cpp（终端执行 brew install whisper-cpp）"
-                : msg.includes("ggml-")
-                  ? "未找到 Whisper 模型文件（请放入 ~/.cache/whisper/ggml-*.bin）"
-                  : `语音输入失败：${msg}`
-            : `Voice: ${msg}`,
+          msg.includes("sox")
+            ? tr(store.locale(), "voice.needRecorder")
+            : msg.includes("whisper-cpp")
+              ? tr(store.locale(), "voice.needWhisper")
+              : msg.includes("ggml-")
+                ? tr(store.locale(), "voice.needModel")
+                : tr(store.locale(), "voice.failed", { error: msg }),
         );
       }
       return;
@@ -131,20 +129,14 @@ function App() {
     try {
       voiceHandle = await startVoiceRecording();
       voiceRecording.set(true);
-      showNotice(
-        store.locale() === "zh"
-          ? "正在录音，再次点击语音按钮停止并转写"
-          : "Recording… click Mic again to stop & transcribe",
-      );
+      showNotice(tr(store.locale(), "voice.recording"));
     } catch (err) {
       voiceRecording.set(false);
       const msg = err instanceof Error ? err.message : String(err);
       showNotice(
-        store.locale() === "zh"
-          ? msg.includes("sox")
-            ? "离线语音需要安装 sox 或 ffmpeg（终端执行 brew install sox whisper-cpp）"
-            : `语音输入不可用：${msg}`
-          : `Voice: ${msg}`,
+        msg.includes("sox")
+          ? tr(store.locale(), "voice.needRecorder")
+          : tr(store.locale(), "voice.unavailable", { error: msg }),
       );
     }
   }
@@ -1175,11 +1167,7 @@ function App() {
             updatedAt: Date.now(),
             messages: [...s.messages, userMsg, assistantMsg],
           }));
-          showNotice(
-            store.locale() === "zh"
-              ? `已采纳 ${modelLabel} 的对比回复`
-              : `Adopted reply from ${modelLabel}`,
-          );
+          showNotice(tr(store.locale(), "compare.adoptedNotice", { model: modelLabel }));
         }}
         onClose={() => store.compareModalPrompt.set(null)}
       />

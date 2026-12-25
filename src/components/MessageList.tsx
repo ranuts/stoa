@@ -186,9 +186,7 @@ export function MessageList(props: MessageListProps) {
                   <View class="flex-row items-center gap-1.5">
                     <Icon name="git-branch" size={11} tone="muted" />
                     <Text class="text-xs text-muted-foreground">
-                      {currentLocale() === "zh"
-                        ? "以上为继承的历史消息"
-                        : "Inherited history above"}
+                      {tr(currentLocale(), "chatExtra.inheritedHistory")}
                     </Text>
                   </View>
                   <View class="flex-1 h-px bg-border/80" />
@@ -354,7 +352,7 @@ export function MessageList(props: MessageListProps) {
                                       {art().lang.toUpperCase()}
                                       {art().version ? ` · v${art().version}` : ""}
                                       {" · "}
-                                      {currentLocale() === "zh" ? "点击右侧预览" : "Click to preview"}
+                                      {tr(currentLocale(), "chatExtra.artifactPreviewHint")}
                                     </Text>
                                   </View>
                                 </View>
@@ -375,9 +373,9 @@ export function MessageList(props: MessageListProps) {
                           >
                             <Icon name="pen-line" size={11} tone="accent" />
                             <Text class="text-xs font-medium text-foreground">
-                              {currentLocale() === "zh"
-                                ? `已改动 ${msg().deliverables!.length} 个文件 · 查看 Changes`
-                                : `${msg().deliverables!.length} file(s) changed · View Changes`}
+                              {tr(currentLocale(), "chatExtra.deliverablesChanged", {
+                                count: msg().deliverables!.length,
+                              })}
                             </Text>
                           </View>
                         </View>
@@ -402,9 +400,7 @@ export function MessageList(props: MessageListProps) {
                             role="button"
                             class="px-2 py-0.5 rounded-md bg-primary active:scale-[0.96]"
                             onPress={() =>
-                              props.onQuickPrompt(
-                                currentLocale() === "zh" ? "请接着刚才中断的地方继续写完" : "Continue from where you stopped",
-                              )
+                              props.onQuickPrompt(tr(currentLocale(), "chatExtra.continuePrompt"))
                             }
                           >
                             <Text class="text-[11px] font-medium text-primary-foreground">

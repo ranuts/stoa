@@ -43,7 +43,7 @@ export function ModelsTab(props: SettingsModalProps) {
       const repos = await searchHuggingFaceGgufRepos(q, 6);
       hfRepos.set(repos);
       if (repos.length === 0) {
-        props.onNotice(zh() ? "未找到匹配的 GGUF 仓库" : "No matching GGUF repos found");
+        props.onNotice(L("hf.noRepos"));
       }
     } catch (err) {
       props.onNotice(`HF: ${err instanceof Error ? err.message : String(err)}`);
@@ -268,13 +268,13 @@ export function ModelsTab(props: SettingsModalProps) {
           {/* HuggingFace GGUF Hub Search + Live Fit Picker */}
           <If when={props.desktop}>
             <View class="rounded-xl bg-card border border-border p-3 flex-col gap-2">
-              <Text class="text-[12px] font-medium text-foreground">
-                {zh() ? "搜索 HuggingFace GGUF 模型" : "Search HuggingFace GGUF Hub"}
+              <Text class="text-xs font-medium text-foreground">
+                {L("hf.title")}
               </Text>
               <View class="flex-row gap-2">
                 <Input
-                  class="flex-1 px-2.5 py-1.5 rounded-lg bg-background border border-border text-[12px] text-foreground"
-                  placeholder={zh() ? "如 Qwen3 / Llama-3.3 / DeepSeek-R1" : "e.g. Qwen3 / Llama-3.3 / DeepSeek-R1"}
+                  class="flex-1 px-2.5 py-1.5 rounded-lg bg-background border border-border text-xs text-foreground"
+                  placeholder={L("hf.placeholder")}
                   value={hfQuery()}
                   onChange={(e) => hfQuery.set(e.value)}
                   onSubmit={() => void handleSearchHf()}
@@ -284,8 +284,8 @@ export function ModelsTab(props: SettingsModalProps) {
                   class="px-3 py-1.5 rounded-lg bg-primary justify-center"
                   onPress={() => void handleSearchHf()}
                 >
-                  <Text class="text-[11.5px] font-medium text-primary-foreground">
-                    {hfSearching() ? "…" : zh() ? "搜索" : "Search"}
+                  <Text class="text-xs font-medium text-primary-foreground">
+                    {hfSearching() ? "…" : L("hf.searchBtn")}
                   </Text>
                 </View>
               </View>
@@ -301,18 +301,18 @@ export function ModelsTab(props: SettingsModalProps) {
                             class="flex-row items-center justify-between gap-2"
                             onPress={() => void handleToggleHfRepo(repo().id)}
                           >
-                            <Text class="text-[12px] font-medium text-foreground flex-1" style={{ numberOfLines: 1 }}>
+                            <Text class="text-xs font-medium text-foreground flex-1" style={{ numberOfLines: 1 }}>
                               {repo().id}
                             </Text>
-                            <Text class="text-[10.5px] text-muted-foreground">
+                            <Text class="text-xs text-muted-foreground">
                               ↓ {repo().downloads.toLocaleString()} {open() ? "▲" : "▼"}
                             </Text>
                           </View>
                           <If when={open()}>
                             <View class="pl-2 pt-1 flex-col gap-1">
                               <If when={hfLoadingFiles()}>
-                                <Text class="text-[11px] text-muted-foreground">
-                                  {zh() ? "读取量化列表中…" : "Loading quantizations…"}
+                                <Text class="text-xs text-muted-foreground">
+                                  {L("hf.loadingQuants")}
                                 </Text>
                               </If>
                               <Each of={hfFiles()}>
@@ -326,10 +326,10 @@ export function ModelsTab(props: SettingsModalProps) {
                                   return (
                                     <View class="flex-row items-center justify-between gap-2 py-1">
                                       <View class="flex-1 min-w-0">
-                                        <Text class="text-[11px] text-foreground" style={{ numberOfLines: 1 }}>
+                                        <Text class="text-xs text-foreground" style={{ numberOfLines: 1 }}>
                                           {file().quant} · {file().sizeGb} GB ({fit().label})
                                         </Text>
-                                        <Text class="text-[10px] text-muted-foreground" style={{ numberOfLines: 1 }}>
+                                        <Text class="text-xs text-muted-foreground" style={{ numberOfLines: 1 }}>
                                           {file().fileName}
                                         </Text>
                                       </View>
@@ -342,8 +342,8 @@ export function ModelsTab(props: SettingsModalProps) {
                                           else props.onDownloadModel(spec);
                                         }}
                                       >
-                                        <Text class="text-[10.5px] font-medium text-foreground">
-                                          {zh() ? "添加下载" : "Add & DL"}
+                                        <Text class="text-xs font-medium text-foreground">
+                                          {L("hf.addDownload")}
                                         </Text>
                                       </View>
                                     </View>

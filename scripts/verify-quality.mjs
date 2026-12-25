@@ -81,6 +81,31 @@ if (vendorHits.length > 0) {
   pass(`Zero legacy ./vendor/ranlexer imports (${srcFiles.length} TS/TSX files checked)`);
 }
 
+// 4. Validate bundled skills/*/SKILL.md frontmatter
+const skillsDir = path.join(root, "skills");
+if (fs.existsSync(skillsDir)) {
+  const skillFolders = fs
+    .readdirSync(skillsDir, { withFileTypes: true })
+    .filter((d) => d.isDirectory() && !d.name.startsWith("."));
+  let validSkills = 0;
+  for (const folder of skillFolders) {
+    const mdPath = path.join(skillsDir, folder.name, "SKILL.md");
+    if (!fs.existsSync(mdPath)) {
+      fail(`Missing SKILL.md in skills/${folder.name}`);
+      continue;
+    }
+    const content = fs.readFileSync(mdPath, "utf8").trim();
+    if (!content.startsWith("---") || !content.includes("name:")) {
+      fail(`Invalid SKILL.md frontmatter in skills/${folder.name}/SKILL.md`);
+      continue;
+    }
+    validSkills++;
+  }
+  if (validSkills > 0) {
+    pass(`Validated ${validSkills} bundled skills/*/SKILL.md files`);
+  }
+}
+
 if (failures > 0) {
   process.exit(1);
 }

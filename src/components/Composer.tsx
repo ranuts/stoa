@@ -486,7 +486,7 @@ export function Composer(props: ComposerProps) {
                   props.enableThinking() ? "text-accent" : "text-muted-foreground"
                 }`}
               >
-                {props.locale() === "zh" ? "思考" : "Think"}
+                {L("composerBar.think")}
               </Text>
             </View>
 
@@ -511,7 +511,7 @@ export function Composer(props: ComposerProps) {
                   props.webSearchEnabled() ? "text-accent" : "text-muted-foreground"
                 }`}
               >
-                {props.locale() === "zh" ? "联网" : "Web"}
+                {L("composerBar.web")}
               </Text>
             </View>
           </View>
@@ -562,12 +562,8 @@ export function Composer(props: ComposerProps) {
                   }`}
                 >
                   {props.isVoiceRecording?.()
-                    ? props.locale() === "zh"
-                      ? "录音中"
-                      : "Rec"
-                    : props.locale() === "zh"
-                      ? "语音"
-                      : "Mic"}
+                    ? L("composerBar.recording")
+                    : L("composerBar.mic")}
                 </Text>
               </View>
             </If>

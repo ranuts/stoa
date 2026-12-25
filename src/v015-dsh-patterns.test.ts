@@ -10,6 +10,7 @@ import {
 } from "./harness";
 import { compactConversationHistory, offloadHistoryImages, pruneOldToolResults } from "./rag";
 import { forkSessionAtMessage } from "./session-utils";
+import { parseSkillMarkdown } from "./skills-loader";
 import { matchesWordStartSubsequence, rankSearchItems } from "./text-search";
 
 test("macOS Seatbelt sandbox profile restricts writes to workspace and detects denials", () => {
@@ -150,4 +151,19 @@ test("publish_artifact tool, /artifact skill, and WebView runtime error shim wor
   );
   expect(html).toContain("Runtime error:");
   expect(html).toContain("<h1>Hi</h1>");
+});
+
+test("parseSkillMarkdown parses YAML frontmatter and body for SKILL.md files", () => {
+  const raw = `---
+name: my-skill
+command: /my-skill
+label: My Skill
+labelZh: 我的技能
+---
+Do something awesome with the user request.`;
+  const parsed = parseSkillMarkdown(raw, "fallback", "user");
+  expect(parsed?.name).toBe("my-skill");
+  expect(parsed?.command).toBe("/my-skill");
+  expect(parsed?.labelZh).toBe("我的技能");
+  expect(parsed?.body).toContain("Do something awesome");
 });
