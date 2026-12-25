@@ -316,7 +316,7 @@ export function Sidebar(props: SidebarProps) {
                             </If>
                           </If>
                           <Text
-                            class={`flex-1 text-xs ${
+                            class={`flex-1 min-w-0 text-xs ${
                               active()
                                 ? "font-medium text-sidebar-foreground"
                                 : "text-sidebar-foreground/75"
@@ -325,11 +325,19 @@ export function Sidebar(props: SidebarProps) {
                           >
                             {s().title}
                           </Text>
-                          <If when={!multiSelect() && (active() || hoveredId() === s().id)}>
+                          <If when={!multiSelect()}>
                             <View
                               role="button"
                               accessibilityLabel="Thread actions"
-                              class="w-6 h-6 rounded-md items-center justify-center opacity-70 hover:opacity-100 hover:bg-muted/80 transition-opacity duration-150"
+                              class={`w-6 h-6 shrink-0 rounded-md items-center justify-center transition-opacity duration-150 ${
+                                active() || hoveredId() === s().id
+                                  ? "opacity-70 hover:opacity-100 hover:bg-muted/80"
+                                  : "opacity-0"
+                              }`}
+                              style={{
+                                pointerEvents:
+                                  active() || hoveredId() === s().id ? "auto" : "none",
+                              }}
                               onPress={(e) => {
                                 openThreadMenu(
                                   s(),
