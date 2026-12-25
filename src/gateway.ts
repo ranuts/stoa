@@ -1,6 +1,9 @@
 import * as fs from "fs/promises";
 import process, { type ChildProcess, spawn } from "process";
+import { loadCloudApiKeySecure, saveCloudApiKeySecure } from "./keychain";
 import { detectPlatform, isDesktopPlatform, resolveJsRuntimeBinary } from "./platform";
+
+const GATEWAY_COMPANION_KEYCHAIN_ACCOUNT = "gateway-companion-token";
 
 export const DEFAULT_GATEWAY_PORT = 11435;
 export const DEFAULT_GATEWAY_URL = `http://127.0.0.1:${DEFAULT_GATEWAY_PORT}/v1`;
@@ -10,6 +13,7 @@ export const DEFAULT_RELAY_ORIGIN = "";
 let gatewayChild: ChildProcess | null = null;
 let activeGatewayToken: string | null = null;
 let activeCompanionToken: string | null = null;
+let activePairPin: string | null = null;
 let activeGatewayLanIp: string | null = null;
 let activeGatewayHostName: string | null = null;
 let activeRelayOrigin: string | null = null;
@@ -52,6 +56,37 @@ export type RemoteIncomingCommand =
 
 export function getGatewayLanIp(): string | null {
   return activeGatewayLanIp;
+}
+
+export function getGatewayPairPin(): string | null {
+  return activePairPin;
+}
+
+function generatePairPin(): string {
+  const bytes = new Uint32Array(1);
+  if (typeof crypto !== "undefined" && typeof crypto.getRandomValues === "function") {
+    crypto.getRandomValues(bytes);
+    return String(100000 + (bytes[0] % 900000));
+  }
+  return String(100000 + Math.floor(Math.random() * 900000));
+}
+
+export async function loadOrCreateCompanionToken(forceRotate = false): Promise<string> {
+  if (!forceRotate) {
+    try {
+      const saved = (await loadCloudApiKeySecure(GATEWAY_COMPANION_KEYCHAIN_ACCOUNT)).trim();
+      if (saved.length >= 16) return saved;
+    } catch {
+      // fall through to generate new token
+    }
+  }
+  const fresh = generateGatewayToken();
+  try {
+    await saveCloudApiKeySecure(fresh, GATEWAY_COMPANION_KEYCHAIN_ACCOUNT);
+  } catch {
+    // non-fatal if keychain unavailable
+  }
+  return fresh;
 }
 
 export function revokeGatewayPeer(clientId: string): void {
@@ -167,6 +202,7 @@ export async function startLocalGateway(opts: GatewayOptions): Promise<string> {
   const authToken = opts.authToken?.trim() || generateGatewayToken();
   const companionToken =
     opts.companionToken?.trim() || (opts.authToken?.trim() ? authToken : generateGatewayToken());
+  const pairPin = generatePairPin();
   const rawRelay = (opts.relayOrigin ?? process.env.STOA_RELAY_URL ?? DEFAULT_RELAY_ORIGIN).trim();
   let relayOrigin = "";
   let relaySecret = "";
@@ -185,6 +221,7 @@ export async function startLocalGateway(opts: GatewayOptions): Promise<string> {
   const relayRoomId = relayOrigin ? generateGatewayToken().slice(0, 20) : "";
   activeGatewayToken = authToken;
   activeCompanionToken = companionToken;
+  activePairPin = pairPin;
   activeRelayOrigin = relayOrigin || null;
   activeRelaySecret = relaySecret || null;
   activeRelayRoomId = relayRoomId || null;
@@ -219,6 +256,7 @@ export async function startLocalGateway(opts: GatewayOptions): Promise<string> {
     cloudModel: opts.cloudModel ?? "gpt-4o-mini",
     authToken,
     companionToken,
+    pairPin,
     allowLan: opts.allowLan ?? true,
     keepAwake: opts.keepAwake ?? true,
     relayOrigin,
@@ -310,6 +348,7 @@ export async function startLocalGateway(opts: GatewayOptions): Promise<string> {
       gatewayChild = null;
       activeGatewayToken = null;
       activeCompanionToken = null;
+      activePairPin = null;
       activeGatewayLanIp = null;
       activeGatewayHostName = null;
       activeRelayOrigin = null;

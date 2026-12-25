@@ -145,6 +145,8 @@ export function createAppStore(mobile: boolean) {
     return list.find((d) => d.id === aid) ?? list[0] ?? null;
   });
   const remoteConnected = signal<boolean>(false);
+  const remoteLastError = signal<string>("");
+  const remoteRetryNonce = signal<number>(0);
   const customRelayUrl = signal<string>("");
   const compareModalPrompt = signal<string | null>(null);
   const gatewayRunning = signal<boolean>(isGatewayRunning());
@@ -305,6 +307,8 @@ export function createAppStore(mobile: boolean) {
     activeRemoteDeviceId,
     remoteDesktop,
     remoteConnected,
+    remoteLastError,
+    remoteRetryNonce,
     customRelayUrl,
     compareModalPrompt,
     gatewayRunning,

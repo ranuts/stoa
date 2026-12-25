@@ -4,6 +4,7 @@ import {
   DEFAULT_GATEWAY_PORT,
   getGatewayAuthToken,
   getGatewayLanIp,
+  getGatewayPairPin,
   getMobilePairingLink,
 } from "../../gateway";
 import { tr, type I18nKey } from "../../i18n";
@@ -143,6 +144,27 @@ export function NetworkTab(props: SettingsModalProps) {
                             : `127.0.0.1:${DEFAULT_GATEWAY_PORT}`}
                       </Text>
                     </View>
+                    <If when={Boolean(getGatewayPairPin())}>
+                      <View class="mt-0.5 px-3 py-2 rounded-xl bg-secondary/70 border border-border/60 flex-col gap-0.5">
+                        <View class="flex-row items-center justify-between gap-2">
+                          <Text class="text-xs text-muted-foreground">
+                            {L("settings.pairPinLabel")}
+                          </Text>
+                          <Text
+                            class="text-base font-bold text-foreground tracking-widest"
+                            style={getMonoFontFamily() ? { fontFamily: getMonoFontFamily() } : {}}
+                          >
+                            {(() => {
+                              const p = getGatewayPairPin() ?? "";
+                              return p.length === 6 ? `${p.slice(0, 3)} ${p.slice(3)}` : p;
+                            })()}
+                          </Text>
+                        </View>
+                        <Text class="text-xs text-muted-foreground/85">
+                          {L("settings.pairPinHint")}
+                        </Text>
+                      </View>
+                    </If>
                     <View class="flex-row items-center gap-2 pt-1 flex-wrap">
                       <View
                         role="button"

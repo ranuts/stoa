@@ -226,6 +226,8 @@
     "resetPairingBtn": "Reset QR Code",
     "resetPairingConfirm": "Reset?",
     "pairingResetNotice": "Pairing code rotated — previous QR links are now invalid",
+    "pairPinLabel": "6-Digit Pair Code",
+    "pairPinHint": "No camera needed — enter this IP & 6-digit code in Stoa Mobile.",
     "sectionDevApi": "Developer Local API",
     "devApiTitle": "Use with Claude Code, Cursor & SDKs"
   },
@@ -811,6 +813,15 @@
     "featureApproveDesc": "Review and approve shell commands or file writes triggered by desktop agents.",
     "reconnectingHint": "Waiting for desktop… Make sure Stoa is running on your computer with Phone Connection enabled.",
     "chatWithDesktop": "Chat with this Computer",
-    "pairedDevicesLabel": "Paired Computers"
+    "pairedDevicesLabel": "Other Paired Computers",
+    "pinTabTitle": "Connect with IP & 6-Digit Code",
+    "pinIpPlaceholder": "Computer IP (e.g. 192.168.31.161)",
+    "pinCodePlaceholder": "6-digit code (e.g. 482910)",
+    "pinConnectBtn": "Connect Now",
+    "pinConnectingBtn": "Connecting…",
+    "retryNowBtn": "Retry Connection",
+    "errorTokenExpired": "Pairing code expired on desktop. Enter the new 6-digit code or paste a fresh link.",
+    "errorRevoked": "Disconnected by desktop. Re-pair with the new 6-digit code to reconnect.",
+    "errorUnreachable": "Cannot reach {{host}}. Make sure your phone and computer are on the same Wi-Fi."
   }
 }

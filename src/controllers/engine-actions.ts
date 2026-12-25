@@ -12,6 +12,7 @@ import {
 import {
   getGatewayAuthToken,
   getGatewayLanIp,
+  loadOrCreateCompanionToken,
   revokeGatewayPeer,
   startLocalGateway,
   stopLocalGateway,
@@ -235,14 +236,19 @@ export function createEngineActions(hooks: EngineActionHooks) {
     }
   }
 
-  async function startGatewayWithCurrentConfig(preserveAuthToken?: string): Promise<string> {
+  async function startGatewayWithCurrentConfig(
+    preserveAuthToken?: string,
+    forceRotateCompanion = false,
+  ): Promise<string> {
     const relayOrigin = store.customRelayUrl().trim() || undefined;
+    const companionToken = await loadOrCreateCompanionToken(forceRotateCompanion);
     const url = await startLocalGateway({
       localUpstream: store.baseUrl(),
       cloudUpstream: store.cloudConfig().baseUrl,
       cloudApiKey: store.cloudConfig().apiKey,
       cloudModel: store.cloudConfig().model,
       authToken: preserveAuthToken || undefined,
+      companionToken,
       allowLan: true,
       relayOrigin,
       onRemoteCommand: hooks.onRemoteCommand,
@@ -270,7 +276,7 @@ export function createEngineActions(hooks: EngineActionHooks) {
     store.gatewayRunning.set(false);
     store.connectedMobilePeers.set([]);
     try {
-      await startGatewayWithCurrentConfig(existingAuthToken);
+      await startGatewayWithCurrentConfig(existingAuthToken, true);
       showNotice(tr(store.locale(), "settings.pairingResetNotice"));
     } catch (err) {
       showNotice(err instanceof Error ? err.message : String(err));

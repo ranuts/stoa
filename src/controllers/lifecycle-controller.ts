@@ -11,6 +11,7 @@ import { pushAppNotification } from "../notifications";
 import {
   connectRemoteDesktopWs,
   fetchRemoteDesktopStatus,
+  formatDisplayRemoteHost,
   isRelayRoomUrl,
   loadSavedCustomRelayUrl,
   loadSavedRemoteDevices,
@@ -408,11 +409,14 @@ export function registerAppLifecycle(hooks: AppLifecycleHooks): void {
 
   // 10. Mobile Companion -> Desktop live sync (WebSocket Hibernation for relay, HTTP poll for LAN)
   effect(() => {
+    store.remoteRetryNonce();
     const cfg = store.remoteDesktop();
     if (desktop || !cfg) {
       store.remoteConnected.set(false);
+      store.remoteLastError.set("");
       return;
     }
+    store.remoteLastError.set("");
 
     const applySnapshot = (st: RemoteDesktopSnapshot | null) => {
       if (!st) return;
@@ -522,6 +526,12 @@ export function registerAppLifecycle(hooks: AppLifecycleHooks): void {
         },
         onRevoked: (reason) => {
           store.remoteConnected.set(false);
+          store.remoteLastError.set(
+            tr(
+              store.locale(),
+              reason === "revoked" ? "mobileNav.errorRevoked" : "mobileNav.errorTokenExpired",
+            ),
+          );
           showNotice(
             tr(
               store.locale(),
@@ -544,12 +554,19 @@ export function registerAppLifecycle(hooks: AppLifecycleHooks): void {
         const res = await fetchRemoteDesktopStatus(cfg);
         if (cancelled) return;
         store.remoteConnected.set(true);
+        store.remoteLastError.set("");
         applySnapshot(res.state);
         if (res.state?.isGenerating) nextDelay = 350;
       } catch (err) {
         if (!cancelled) store.remoteConnected.set(false);
         if (err instanceof RemoteHttpError && (err.status === 401 || err.status === 403)) {
           cancelled = true;
+          store.remoteLastError.set(
+            tr(
+              store.locale(),
+              err.status === 403 ? "mobileNav.errorRevoked" : "mobileNav.errorTokenExpired",
+            ),
+          );
           showNotice(
             tr(
               store.locale(),
@@ -558,6 +575,10 @@ export function registerAppLifecycle(hooks: AppLifecycleHooks): void {
             ),
           );
           return;
+        }
+        if (!cancelled) {
+          const host = formatDisplayRemoteHost(cfg.url).host || cfg.url;
+          store.remoteLastError.set(tr(store.locale(), "mobileNav.errorUnreachable", { host }));
         }
         nextDelay = 2500;
       }

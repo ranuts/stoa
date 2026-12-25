@@ -226,6 +226,8 @@
     "resetPairingBtn": "重置配对码",
     "resetPairingConfirm": "确认重置？",
     "pairingResetNotice": "配对码已刷新，旧二维码和链接已全部失效",
+    "pairPinLabel": "6 位配对码",
+    "pairPinHint": "安卓免扫码：在手机端直接输入上方 IP 与 6 位数字即可秒连。",
     "sectionDevApi": "开发者接口（可选）",
     "devApiTitle": "供 Claude Code / Cursor / 第三方工具调用"
   },
@@ -811,6 +813,15 @@
     "featureApproveDesc": "电脑端执行命令或修改文件时，手机实时推送，一键批准或拒绝。",
     "reconnectingHint": "正在连接电脑… 请确认电脑端 Stoa 已打开并开启「允许手机连接」。",
     "chatWithDesktop": "前往对话",
-    "pairedDevicesLabel": "已配对的电脑"
+    "pairedDevicesLabel": "其他已配对的电脑",
+    "pinTabTitle": "输入电脑 IP 与 6 位配对码（推荐）",
+    "pinIpPlaceholder": "电脑 IP（如 192.168.31.161）",
+    "pinCodePlaceholder": "6 位数字配对码",
+    "pinConnectBtn": "立即连接",
+    "pinConnectingBtn": "正在连接…",
+    "retryNowBtn": "立即重连",
+    "errorTokenExpired": "电脑端配对码已更新，请重新输入 6 位配对码或粘贴新链接。",
+    "errorRevoked": "已被电脑端主动断开，请使用新配对码重新连接。",
+    "errorUnreachable": "无法连接 {{host}}，请确认手机与电脑在同一 Wi-Fi 且电脑端已开启允许连接。"
   }
 }

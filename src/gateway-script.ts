@@ -118,6 +118,8 @@ const CLOUD_HTTP_READY = Boolean(CLOUD_UPSTREAM && CLOUD_KEY && !CLOUD_UPSTREAM.
 const CLOUD_MODEL = String(cfg.cloudModel || process.env.STOA_CLOUD_MODEL || "gpt-4o-mini");
 const AUTH_TOKEN = String(cfg.authToken || "");
 const COMPANION_TOKEN = String(cfg.companionToken || AUTH_TOKEN);
+const PAIR_PIN = String(cfg.pairPin || "").replace(/\D/g, "").slice(0, 6);
+const pinAttemptsByIp = new Map();
 const RELAY_ORIGIN = trimSlash(String(cfg.relayOrigin || ""));
 const RELAY_SECRET = String(cfg.relaySecret || "");
 const RELAY_ROOM_ID = String(cfg.relayRoomId || "");
@@ -732,6 +734,47 @@ async function handleRequest(req, res) {
       port: PORT,
       authRequired: Boolean(AUTH_TOKEN),
       cloudConfigured: CLOUD_HTTP_READY,
+    }));
+    return;
+  }
+
+  if (url === "/stoa/v1/pair-pin" && req.method === "POST") {
+    if (!ALLOW_LAN || !PAIR_PIN || !COMPANION_TOKEN) {
+      res.writeHead(403, { "Content-Type": "application/json" });
+      res.end(JSON.stringify({ error: { message: "PIN pairing is not enabled" } }));
+      return;
+    }
+    const rawIp = String(req.socket?.remoteAddress || "").replace(/^::ffff:/, "") || "lan";
+    const now = Date.now();
+    const bucket = (pinAttemptsByIp.get(rawIp) || []).filter((ts) => now - ts < 60000);
+    if (bucket.length >= 6) {
+      res.writeHead(429, { "Content-Type": "application/json" });
+      res.end(JSON.stringify({ error: { message: "Too many PIN attempts. Wait 1 minute." } }));
+      return;
+    }
+    let body = {};
+    try {
+      body = JSON.parse((await readBody(req)).toString("utf8") || "{}");
+    } catch {
+      res.writeHead(400, { "Content-Type": "application/json" });
+      res.end(JSON.stringify({ error: { message: "Invalid JSON body" } }));
+      return;
+    }
+    const candidate = String(body.pin || "").replace(/\D/g, "").slice(0, 6);
+    if (!candidate || !safeEqualStr(candidate, PAIR_PIN)) {
+      bucket.push(now);
+      pinAttemptsByIp.set(rawIp, bucket);
+      res.writeHead(401, { "Content-Type": "application/json" });
+      res.end(JSON.stringify({ error: { message: "Invalid 6-digit pairing code" } }));
+      return;
+    }
+    pinAttemptsByIp.delete(rawIp);
+    res.writeHead(200, { "Content-Type": "application/json", "Cache-Control": "no-store" });
+    res.end(JSON.stringify({
+      ok: true,
+      token: COMPANION_TOKEN,
+      name: hostName || "Desktop",
+      lanIp: lanIp || null,
     }));
     return;
   }

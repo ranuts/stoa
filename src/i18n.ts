@@ -92,9 +92,10 @@ export function tr(
 ): string {
   const raw = FLAT_CATALOGS[locale]?.[key] ?? FLAT_CATALOGS.en[key] ?? key;
   if (!params) return raw;
-  return raw.replace(/\{\{(\w+)\}\}/g, (_, name: string) =>
-    params[name] !== undefined ? String(params[name]) : `{{${name}}}`,
-  );
+  return raw.replace(/\{\{(\w+)\}\}|\{(\w+)\}/g, (match, k1: string | undefined, k2: string | undefined) => {
+    const name = k1 ?? k2 ?? "";
+    return params[name] !== undefined ? String(params[name]) : match;
+  });
 }
 
 export function createTranslator(locale: Locale) {

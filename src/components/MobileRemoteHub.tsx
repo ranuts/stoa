@@ -11,8 +11,11 @@ export interface MobileRemoteHubProps {
   devices: () => RemoteDesktopConfig[];
   activeDevice: () => RemoteDesktopConfig | null;
   connected: () => boolean;
+  lastError?: () => string;
   pendingApproval: () => boolean;
   onPairDesktop: (rawLink: string) => void;
+  onPairByPin?: (hostOrIp: string, pin: string) => Promise<boolean>;
+  onRetryConnection?: () => void;
   onSelectDevice: (id: string) => void;
   onUnpairDevice: (id?: string) => void;
   onOpenRemoteScreen: () => void;
@@ -25,19 +28,36 @@ export interface MobileRemoteHubProps {
 
 /**
  * First-class Mobile Tab 2 ("Remote" / "远程"):
- * Unifies Desktop pairing (Camera QR + 1-tap clipboard), live connection status,
- * UU-style Remote Screen & Control launch, and multi-desktop management into
- * a single zero-nesting native screen.
+ * - Primary Android-friendly 6-digit PIN + IP pairing (zero QR / zero cross-device clipboard friction)
+ * - 1-tap clipboard & manual link fallback
+ * - Deduplicated active desktop card with real offline diagnostics + 1-tap Retry Connection
+ * - Prominent UU-style Remote Screen & Control launch
  */
 export function MobileRemoteHub(props: MobileRemoteHubProps) {
   const L = (k: I18nKey, p?: Record<string, string | number>) => tr(props.locale(), k, p);
   const showManualPair = signal(false);
+  const showAddForm = signal(false);
   const pairInput = signal("");
+  const hostInput = signal("");
+  const pinInput = signal("");
+  const pinBusy = signal(false);
 
   effect(() => {
     if (props.autoExpandManual?.()) {
       showManualPair.set(true);
+      if (props.devices().length > 0) showAddForm.set(true);
       props.onConsumeAutoExpandManual?.();
+    }
+  });
+
+  // Pre-fill last known LAN host when re-pairing an offline desktop
+  effect(() => {
+    const dev = props.activeDevice();
+    if (dev && !hostInput()) {
+      const info = formatDisplayRemoteHost(dev.url);
+      if (!info.isRelay && info.host) {
+        hostInput.set(info.host.replace(/:11435$/, ""));
+      }
     }
   });
 
@@ -50,6 +70,7 @@ export function MobileRemoteHub(props: MobileRemoteHubProps) {
         return;
       }
       props.onPairDesktop(trimmed);
+      showAddForm.set(false);
     });
   };
 
@@ -60,12 +81,135 @@ export function MobileRemoteHub(props: MobileRemoteHubProps) {
     props.onPairDesktop(v);
     pairInput.set("");
     showManualPair.set(false);
+    showAddForm.set(false);
+  };
+
+  const submitPinPair = () => {
+    if (pinBusy() || !props.onPairByPin) return;
+    hapticImpact("medium");
+    pinBusy.set(true);
+    void props
+      .onPairByPin(hostInput(), pinInput())
+      .then((ok) => {
+        if (ok) {
+          pinInput.set("");
+          showAddForm.set(false);
+        }
+      })
+      .finally(() => {
+        pinBusy.set(false);
+      });
   };
 
   const activeInfo = () => {
     const dev = props.activeDevice();
     return dev ? formatDisplayRemoteHost(dev.url) : null;
   };
+
+  const otherDevices = () => {
+    const activeId = props.activeDevice()?.id;
+    return props.devices().filter((d) => d.id !== activeId);
+  };
+
+  const renderPairingForm = () => (
+    <View class="w-full rounded-3xl bg-card border border-border/60 p-5 flex-col gap-3.5">
+      <View class="flex-row items-center gap-3">
+        <View class="w-11 h-11 rounded-2xl bg-accent/15 items-center justify-center shrink-0">
+          <Icon name="share" size={20} tone="accent" />
+        </View>
+        <View class="flex-1 min-w-0">
+          <Text class="text-base font-semibold text-foreground">
+            {L("mobileOnboard.desktopTitle")}
+          </Text>
+          <Text class="text-xs text-muted-foreground mt-0.5">
+            {L("mobileNav.pinTabTitle")}
+          </Text>
+        </View>
+      </View>
+
+      <If when={Boolean(props.onPairByPin)}>
+        <View class="flex-col gap-2.5">
+          <Input
+            class="w-full h-12 px-4 rounded-2xl bg-background border border-input text-sm text-foreground placeholder:text-muted-foreground"
+            placeholder={L("mobileNav.pinIpPlaceholder")}
+            value={hostInput()}
+            onChange={(e) => hostInput.set(e.value)}
+          />
+          <Input
+            class="w-full h-12 px-4 rounded-2xl bg-background border border-input text-sm text-foreground placeholder:text-muted-foreground"
+            placeholder={L("mobileNav.pinCodePlaceholder")}
+            value={pinInput()}
+            onChange={(e) => pinInput.set(e.value.replace(/\D/g, "").slice(0, 6))}
+            onSubmit={submitPinPair}
+          />
+          <View
+            role="button"
+            class={`w-full h-12 rounded-full bg-accent items-center justify-center active:opacity-85 transition-all ${
+              pinBusy() ? "opacity-60" : ""
+            }`}
+            onPress={submitPinPair}
+          >
+            <Text class="text-sm font-semibold text-white">
+              {pinBusy() ? L("mobileNav.pinConnectingBtn") : L("mobileNav.pinConnectBtn")}
+            </Text>
+          </View>
+        </View>
+      </If>
+
+      <View class="flex-row items-center gap-2 pt-1">
+        <View class="flex-1 h-px bg-border/60" />
+        <Text class="text-xs text-muted-foreground/75">OR</Text>
+        <View class="flex-1 h-px bg-border/60" />
+      </View>
+
+      <View
+        role="button"
+        class="w-full h-11 rounded-full bg-secondary border border-border/70 items-center justify-center active:bg-muted transition-all"
+        onPress={pasteAndPair}
+      >
+        <Text class="text-sm font-medium text-foreground">
+          {L("settings.mobilePastePair")}
+        </Text>
+      </View>
+
+      <If
+        when={showManualPair()}
+        else={
+          <View
+            role="button"
+            class="h-9 items-center justify-center active:opacity-70"
+            onPress={() => {
+              hapticSelection();
+              showManualPair.set(true);
+            }}
+          >
+            <Text class="text-xs text-muted-foreground">
+              {L("mobileOnboard.manualPairLink")}
+            </Text>
+          </View>
+        }
+      >
+        <View class="flex-row items-center gap-2 pt-1">
+          <Input
+            class="flex-1 h-11 px-3.5 rounded-2xl bg-background border border-input text-xs text-foreground placeholder:text-muted-foreground"
+            placeholder="stoa://pair?url=..."
+            value={pairInput()}
+            onChange={(e) => pairInput.set(e.value)}
+            onSubmit={submitManualPair}
+          />
+          <View
+            role="button"
+            class="h-11 px-4 rounded-2xl bg-secondary border border-border items-center justify-center active:scale-95"
+            onPress={submitManualPair}
+          >
+            <Text class="text-xs font-semibold text-foreground">
+              {L("settings.mobilePairBtn")}
+            </Text>
+          </View>
+        </View>
+      </If>
+    </View>
+  );
 
   return (
     <View class="flex-1 flex-col bg-background">
@@ -120,76 +264,10 @@ export function MobileRemoteHub(props: MobileRemoteHubProps) {
         <If
           when={props.devices().length > 0}
           else={
-            /* Unpaired State: Single-Screen Pairing Hero + Unlocked Capabilities */
+            /* Unpaired State: 6-Digit PIN + Clipboard Hero & Value Preview */
             <>
-              <View class="w-full rounded-3xl bg-card border border-border/60 p-5 flex-col gap-4">
-                <View class="flex-row items-center gap-3">
-                  <View class="w-11 h-11 rounded-2xl bg-accent/15 items-center justify-center shrink-0">
-                    <Icon name="share" size={20} tone="accent" />
-                  </View>
-                  <View class="flex-1 min-w-0">
-                    <Text class="text-base font-semibold text-foreground">
-                      {L("mobileOnboard.desktopTitle")}
-                    </Text>
-                    <Text class="text-xs text-muted-foreground mt-0.5">
-                      {L("mobileOnboard.desktopSub")}
-                    </Text>
-                  </View>
-                </View>
+              {renderPairingForm()}
 
-                <Text class="text-xs text-muted-foreground leading-5">
-                  {L("mobileOnboard.cameraQrHint")}
-                </Text>
-
-                <View
-                  role="button"
-                  class="w-full h-12 rounded-full bg-accent items-center justify-center active:opacity-85 transition-all"
-                  onPress={pasteAndPair}
-                >
-                  <Text class="text-sm font-semibold text-white">
-                    {L("settings.mobilePastePair")}
-                  </Text>
-                </View>
-
-                <If
-                  when={showManualPair()}
-                  else={
-                    <View
-                      role="button"
-                      class="h-9 items-center justify-center active:opacity-70"
-                      onPress={() => {
-                        hapticSelection();
-                        showManualPair.set(true);
-                      }}
-                    >
-                      <Text class="text-xs text-muted-foreground">
-                        {L("mobileOnboard.manualPairLink")}
-                      </Text>
-                    </View>
-                  }
-                >
-                  <View class="flex-row items-center gap-2 pt-1">
-                    <Input
-                      class="flex-1 h-11 px-3.5 rounded-2xl bg-background border border-input text-xs text-foreground placeholder:text-muted-foreground"
-                      placeholder="stoa://pair?url=..."
-                      value={pairInput()}
-                      onChange={(e) => pairInput.set(e.value)}
-                      onSubmit={submitManualPair}
-                    />
-                    <View
-                      role="button"
-                      class="h-11 px-4 rounded-2xl bg-secondary border border-border items-center justify-center active:scale-95"
-                      onPress={submitManualPair}
-                    >
-                      <Text class="text-xs font-semibold text-foreground">
-                        {L("settings.mobilePairBtn")}
-                      </Text>
-                    </View>
-                  </View>
-                </If>
-              </View>
-
-              {/* Clear Value Preview: What Connecting Unlocks */}
               <View class="w-full rounded-3xl bg-card border border-border/60 p-4 flex-col gap-3.5">
                 <Text class="text-xs font-medium text-muted-foreground px-1">
                   {L("mobileNav.unlocksTitle")}
@@ -240,9 +318,9 @@ export function MobileRemoteHub(props: MobileRemoteHubProps) {
             </>
           }
         >
-          {/* Paired State: UU-style Remote Control Hub */}
+          {/* Paired State: Deduplicated Single Hero Card */}
           <View class="w-full rounded-3xl bg-card border border-border/60 p-5 flex-col gap-4">
-            <View class="flex-row items-center justify-between gap-3">
+            <View class="flex-row items-center justify-between gap-2">
               <View class="flex-row items-center gap-3 flex-1 min-w-0">
                 <View
                   class={`w-11 h-11 rounded-2xl items-center justify-center shrink-0 ${
@@ -274,16 +352,49 @@ export function MobileRemoteHub(props: MobileRemoteHubProps) {
                   </View>
                 </View>
               </View>
+              <ConfirmActionButton
+                label={L("common.delete")}
+                confirmLabel={L("common.deleteShort")}
+                onConfirm={() => props.onUnpairDevice(props.activeDevice()?.id)}
+              />
             </View>
 
-            {/* Primary UU-style Remote Screen CTA */}
+            {/* Primary UU-style Remote Screen CTA or Real Offline Diagnostic + Retry */}
             <If
               when={props.connected()}
               else={
-                <View class="w-full rounded-2xl bg-secondary/70 px-4 py-3">
-                  <Text class="text-xs text-muted-foreground text-center leading-5">
-                    {L("mobileNav.reconnectingHint")}
+                <View class="w-full rounded-2xl bg-secondary/70 px-4 py-3.5 flex-col gap-3">
+                  <Text class="text-xs text-muted-foreground leading-5">
+                    {props.lastError?.() || L("mobileNav.reconnectingHint")}
                   </Text>
+                  <View class="flex-row items-center gap-2">
+                    <If when={Boolean(props.onRetryConnection)}>
+                      <View
+                        role="button"
+                        class="flex-1 h-10 rounded-full bg-accent items-center justify-center active:opacity-85"
+                        onPress={() => {
+                          hapticImpact("light");
+                          props.onRetryConnection?.();
+                        }}
+                      >
+                        <Text class="text-xs font-semibold text-white">
+                          {L("mobileNav.retryNowBtn")}
+                        </Text>
+                      </View>
+                    </If>
+                    <View
+                      role="button"
+                      class="flex-1 h-10 rounded-full bg-card border border-border items-center justify-center active:bg-muted"
+                      onPress={() => {
+                        hapticSelection();
+                        showAddForm.update((v) => !v);
+                      }}
+                    >
+                      <Text class="text-xs font-medium text-foreground">
+                        {L("mobileNav.pinConnectBtn")}
+                      </Text>
+                    </View>
+                  </View>
                 </View>
               }
             >
@@ -316,119 +427,73 @@ export function MobileRemoteHub(props: MobileRemoteHubProps) {
             </View>
           </View>
 
-          {/* Paired Devices Management List */}
-          <View class="flex-col gap-1.5">
-            <Text class="px-2 text-xs font-medium text-muted-foreground">
-              {L("mobileNav.pairedDevicesLabel")}
-            </Text>
-            <View class="rounded-3xl bg-card border border-border/60 overflow-hidden">
-              <Each of={props.devices()} key={(d) => d.id}>
-                {(dev, idx) => {
-                  const isActive = () => props.activeDevice()?.id === dev().id;
-                  const info = () => formatDisplayRemoteHost(dev().url);
-                  return (
-                    <View
-                      class={`px-4 min-h-14 py-2.5 flex-row items-center justify-between gap-2 ${
-                        idx() < props.devices().length - 1 ? "border-b border-border/50" : ""
-                      }`}
-                    >
+          {/* Other Paired Computers (only shown when 2+ desktops exist — zero duplication!) */}
+          <If when={otherDevices().length > 0}>
+            <View class="flex-col gap-1.5">
+              <Text class="px-2 text-xs font-medium text-muted-foreground">
+                {L("mobileNav.pairedDevicesLabel")}
+              </Text>
+              <View class="rounded-3xl bg-card border border-border/60 overflow-hidden">
+                <Each of={otherDevices()} key={(d) => d.id}>
+                  {(dev, idx) => {
+                    const info = () => formatDisplayRemoteHost(dev().url);
+                    return (
                       <View
-                        role="button"
-                        class="flex-1 min-w-0 flex-row items-center gap-2.5"
-                        onPress={() => {
-                          if (!isActive()) {
-                            hapticSelection();
-                            props.onSelectDevice(dev().id);
-                          }
-                        }}
+                        class={`px-4 min-h-14 py-2.5 flex-row items-center justify-between gap-2 ${
+                          idx() < otherDevices().length - 1 ? "border-b border-border/50" : ""
+                        }`}
                       >
                         <View
-                          class={`w-2 h-2 rounded-full shrink-0 ${
-                            isActive()
-                              ? props.connected()
-                                ? "bg-emerald-500"
-                                : "bg-amber-500"
-                              : "bg-muted-foreground/40"
-                          }`}
-                        />
-                        <View class="flex-1 min-w-0">
-                          <Text class="text-sm font-medium text-foreground" style={{ numberOfLines: 1 }}>
-                            {dev().name}
-                          </Text>
-                          <Text class="text-xs text-muted-foreground" style={{ numberOfLines: 1 }}>
-                            {info().isRelay ? "5G Relay" : "Wi-Fi"} · {info().host}
-                          </Text>
-                        </View>
-                      </View>
-                      <View class="flex-row items-center gap-1.5 shrink-0">
-                        <If when={isActive()}>
-                          <View class="px-2 py-0.5 rounded-full bg-emerald-500/15">
-                            <Text class="text-xs font-medium text-emerald-600">
-                              {L("remote.activeDevice")}
+                          role="button"
+                          class="flex-1 min-w-0 flex-row items-center gap-2.5"
+                          onPress={() => {
+                            hapticSelection();
+                            props.onSelectDevice(dev().id);
+                          }}
+                        >
+                          <View class="w-2 h-2 rounded-full bg-muted-foreground/40 shrink-0" />
+                          <View class="flex-1 min-w-0">
+                            <Text class="text-sm font-medium text-foreground" style={{ numberOfLines: 1 }}>
+                              {dev().name}
+                            </Text>
+                            <Text class="text-xs text-muted-foreground" style={{ numberOfLines: 1 }}>
+                              {info().isRelay ? "5G Relay" : "Wi-Fi"} · {info().host}
                             </Text>
                           </View>
-                        </If>
+                        </View>
                         <ConfirmActionButton
                           label={L("common.delete")}
                           confirmLabel={L("common.deleteShort")}
                           onConfirm={() => props.onUnpairDevice(dev().id)}
                         />
                       </View>
-                    </View>
-                  );
-                }}
-              </Each>
-            </View>
-          </View>
-
-          {/* Add Another Computer */}
-          <View class="flex-col gap-2">
-            <View
-              role="button"
-              class="w-full h-11 rounded-full bg-card border border-border/70 items-center justify-center active:bg-muted transition-all"
-              onPress={pasteAndPair}
-            >
-              <Text class="text-sm font-medium text-foreground">
-                {L("remote.addAnotherDesktop")}
-              </Text>
-            </View>
-            <If
-              when={showManualPair()}
-              else={
-                <View
-                  role="button"
-                  class="h-9 items-center justify-center active:opacity-70"
-                  onPress={() => {
-                    hapticSelection();
-                    showManualPair.set(true);
+                    );
                   }}
-                >
-                  <Text class="text-xs text-muted-foreground">
-                    {L("mobileOnboard.manualPairLink")}
-                  </Text>
-                </View>
-              }
-            >
-              <View class="flex-row items-center gap-2 pt-1">
-                <Input
-                  class="flex-1 h-11 px-3.5 rounded-2xl bg-card border border-input text-xs text-foreground placeholder:text-muted-foreground"
-                  placeholder="stoa://pair?url=..."
-                  value={pairInput()}
-                  onChange={(e) => pairInput.set(e.value)}
-                  onSubmit={submitManualPair}
-                />
-                <View
-                  role="button"
-                  class="h-11 px-4 rounded-2xl bg-secondary border border-border items-center justify-center active:scale-95"
-                  onPress={submitManualPair}
-                >
-                  <Text class="text-xs font-semibold text-foreground">
-                    {L("settings.mobilePairBtn")}
-                  </Text>
-                </View>
+                </Each>
               </View>
-            </If>
-          </View>
+            </View>
+          </If>
+
+          {/* Expandable Add / Re-pair Form */}
+          <If
+            when={showAddForm()}
+            else={
+              <View
+                role="button"
+                class="w-full h-11 rounded-full bg-card border border-border/70 items-center justify-center active:bg-muted transition-all"
+                onPress={() => {
+                  hapticSelection();
+                  showAddForm.set(true);
+                }}
+              >
+                <Text class="text-sm font-medium text-foreground">
+                  {L("remote.addAnotherDesktop")}
+                </Text>
+              </View>
+            }
+          >
+            {renderPairingForm()}
+          </If>
         </If>
       </Scroll>
     </View>

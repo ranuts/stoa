@@ -467,6 +467,54 @@ async function fetchRemoteJson<T>(
   }
 }
 
+export async function pairDesktopByPin(
+  rawHost: string,
+  rawPin: string,
+): Promise<RemoteDesktopConfig> {
+  const cleanHost = rawHost.trim().replace(/^https?:\/\//i, "").replace(/\/.*$/, "");
+  const cleanPin = rawPin.replace(/\D/g, "").slice(0, 6);
+  if (!cleanHost) {
+    throw new Error("Please enter your computer's IP address (e.g. 192.168.1.10)");
+  }
+  if (cleanPin.length !== 6) {
+    throw new Error("Please enter the 6-digit pairing code shown on desktop");
+  }
+  const hasPort = /:\d+$/.test(cleanHost);
+  const base = `http://${hasPort ? cleanHost : `${cleanHost}:11435`}`;
+  const ctrl = new AbortController();
+  const timer = setTimeout(() => ctrl.abort(), 5000);
+  try {
+    const res = await fetch(`${base}/stoa/v1/pair-pin`, {
+      method: "POST",
+      signal: ctrl.signal,
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ pin: cleanPin }),
+    });
+    if (!res.ok) {
+      let msg = `HTTP ${res.status}`;
+      try {
+        const errJson = (await res.json()) as { error?: { message?: string } };
+        if (errJson.error?.message) msg = errJson.error.message;
+      } catch {
+        // ignore
+      }
+      throw new RemoteHttpError(res.status, msg);
+    }
+    const data = (await res.json()) as { ok?: boolean; token?: string; name?: string };
+    if (!data.ok || !data.token) {
+      throw new Error("Desktop returned an invalid pairing response");
+    }
+    return {
+      id: makeDeviceId(base),
+      name: data.name?.trim() || cleanHost,
+      url: base,
+      token: data.token,
+    };
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
 export async function fetchRemoteDesktopStatus(
   cfg: RemoteDesktopConfig,
 ): Promise<{ ok: boolean; lanIp: string | null; state: RemoteDesktopSnapshot | null }> {

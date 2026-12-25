@@ -3,8 +3,10 @@ import { tr } from "../i18n";
 import {
   fetchRemoteDesktopStatus,
   isRelayRoomUrl,
+  pairDesktopByPin,
   parsePairingLink,
   saveRemoteDevices,
+  type RemoteDesktopConfig,
 } from "../remote-client";
 import type { AppStore } from "../store/useAppStore";
 
@@ -14,6 +16,8 @@ export interface RemoteBridgeController {
   deviceOnlineMap: Signal<Record<string, boolean>>;
   openDeviceSwitcher: () => void;
   pairDesktopFromLink: (raw: string) => boolean;
+  pairDesktopFromPin: (hostOrIp: string, pin: string) => Promise<boolean>;
+  retryRemoteConnection: () => void;
   selectRemoteDevice: (id: string) => void;
   unpairDesktop: (id?: string) => void;
 }
@@ -45,12 +49,7 @@ export function createRemoteBridgeController(opts: {
     }
   };
 
-  const pairDesktopFromLink = (raw: string): boolean => {
-    const parsed = parsePairingLink(raw);
-    if (!parsed) {
-      showNotice(tr(store.locale(), "remote.invalidPairLink"));
-      return false;
-    }
+  const savePairedDevice = (parsed: RemoteDesktopConfig) => {
     const prev = store.remoteDevices();
     // Match by exact URL, or replace stale 5G Relay room entry for the same desktop name
     const existing = prev.find(
@@ -65,10 +64,38 @@ export function createRemoteBridgeController(opts: {
     batch(() => {
       store.remoteDevices.set(nextList);
       store.activeRemoteDeviceId.set(nextDev.id);
+      store.remoteLastError.set("");
+      store.remoteRetryNonce.update((n) => n + 1);
     });
     void saveRemoteDevices(nextList, nextDev.id);
     showNotice(tr(store.locale(), "remote.pairedNotice", { name: nextDev.name }));
+  };
+
+  const pairDesktopFromLink = (raw: string): boolean => {
+    const parsed = parsePairingLink(raw);
+    if (!parsed) {
+      showNotice(tr(store.locale(), "remote.invalidPairLink"));
+      return false;
+    }
+    savePairedDevice(parsed);
     return true;
+  };
+
+  const pairDesktopFromPin = async (hostOrIp: string, pin: string): Promise<boolean> => {
+    try {
+      const paired = await pairDesktopByPin(hostOrIp, pin);
+      savePairedDevice(paired);
+      return true;
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : String(err);
+      showNotice(msg);
+      return false;
+    }
+  };
+
+  const retryRemoteConnection = () => {
+    store.remoteLastError.set("");
+    store.remoteRetryNonce.update((n) => n + 1);
   };
 
   const selectRemoteDevice = (id: string) => {
@@ -107,6 +134,8 @@ export function createRemoteBridgeController(opts: {
     deviceOnlineMap,
     openDeviceSwitcher,
     pairDesktopFromLink,
+    pairDesktopFromPin,
+    retryRemoteConnection,
     selectRemoteDevice,
     unpairDesktop,
   };

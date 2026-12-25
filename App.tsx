@@ -880,6 +880,7 @@ function App() {
             devices={store.remoteDevices}
             activeDevice={store.remoteDesktop}
             connected={store.remoteConnected}
+            lastError={store.remoteLastError}
             pendingApproval={() => Boolean(store.pendingApproval())}
             autoExpandManual={mobileAutoExpandManualPair}
             onConsumeAutoExpandManual={() => mobileAutoExpandManualPair.set(false)}
@@ -888,6 +889,12 @@ function App() {
                 hapticNotification("success");
               }
             }}
+            onPairByPin={async (host, pin) => {
+              const ok = await remoteBridge.pairDesktopFromPin(host, pin);
+              if (ok) hapticNotification("success");
+              return ok;
+            }}
+            onRetryConnection={remoteBridge.retryRemoteConnection}
             onSelectDevice={remoteBridge.selectRemoteDevice}
             onUnpairDevice={remoteBridge.unpairDesktop}
             onOpenRemoteScreen={() => remoteBridge.remoteScreenOpen.set(true)}
