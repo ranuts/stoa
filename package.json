@@ -1,6 +1,32 @@
 {
   "name": "stoa",
   "version": "0.1.5",
+  "description": "Native cross-platform local LLM & Agent workbench for macOS, Windows, Linux, iOS, Android & Web — llama.cpp / MLX inference, Mobile Companion remote desktop, Multi-MCP & Anthropic/OpenAI Gateway.",
+  "homepage": "https://stoa.chaxus.com",
+  "license": "MIT",
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/chaxus/stoa.git"
+  },
+  "bugs": {
+    "url": "https://github.com/chaxus/stoa/issues"
+  },
+  "keywords": [
+    "stoa",
+    "local-llm",
+    "ai-agent",
+    "llama-cpp",
+    "mlx",
+    "mcp",
+    "openai-gateway",
+    "anthropic",
+    "nsh",
+    "cross-platform",
+    "mobile-companion",
+    "remote-desktop",
+    "bun",
+    "typescript"
+  ],
   "private": true,
   "type": "module",
   "scripts": {
