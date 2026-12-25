@@ -4,6 +4,7 @@ import type { JSX } from "nsh/jsx-runtime";
 import type { CustomSkill } from "../../commands";
 import type { DiscoveredGguf, DownloadProgress, LocalModelPaths, SpecMode } from "../../engine";
 import type { ContextMode, HardwareProfile } from "../../fit";
+import type { ConnectedMobilePeer } from "../../gateway";
 import type { GmailSession } from "../../gmail";
 import type { Locale, UiStrings } from "../../i18n";
 import type { RemoteDesktopConfig } from "../../remote-client";
@@ -138,6 +139,9 @@ export interface SettingsModalProps {
   onSaveSearchApiKey: (apiKey: string) => void;
   gatewayRunning: () => boolean;
   onToggleGateway: () => void;
+  connectedMobilePeers?: () => ConnectedMobilePeer[];
+  onRevokeMobilePeer?: (clientId: string) => void;
+  onResetPairingCode?: () => void;
   baseUrl: () => string;
   onBaseUrlChange: (v: string) => void;
   cloudConfig: () => CloudConfig;

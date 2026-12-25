@@ -143,7 +143,7 @@ export function NetworkTab(props: SettingsModalProps) {
                             : `127.0.0.1:${DEFAULT_GATEWAY_PORT}`}
                       </Text>
                     </View>
-                    <View class="flex-row items-center pt-1">
+                    <View class="flex-row items-center gap-2 pt-1 flex-wrap">
                       <View
                         role="button"
                         class="px-3 py-1.5 rounded-lg bg-secondary border border-border hover:bg-muted/80 active:scale-95 transition-all"
@@ -153,8 +153,69 @@ export function NetworkTab(props: SettingsModalProps) {
                           {L("settings.copyPairLink")}
                         </Text>
                       </View>
+                      <If when={Boolean(props.onResetPairingCode)}>
+                        <ConfirmActionButton
+                          label={L("settings.resetPairingBtn")}
+                          confirmLabel={L("settings.resetPairingConfirm")}
+                          onConfirm={() => props.onResetPairingCode?.()}
+                        />
+                      </If>
                     </View>
                   </View>
+                </View>
+              </If>
+
+              {/* Connected Mobile Devices List (Desktop Many-to-Many Management) */}
+              <If when={props.gatewayRunning()}>
+                <View class="pt-3.5 border-t border-border/60 flex-col gap-2">
+                  <View class="flex-row items-center justify-between gap-2">
+                    <Text class="text-xs font-medium text-muted-foreground">
+                      {L("settings.connectedPhonesTitle", {
+                        count: props.connectedMobilePeers?.().length ?? 0,
+                      })}
+                    </Text>
+                  </View>
+                  <If
+                    when={(props.connectedMobilePeers?.().length ?? 0) > 0}
+                    else={
+                      <Text class="text-xs text-muted-foreground/80">
+                        {L("settings.connectedPhonesEmpty")}
+                      </Text>
+                    }
+                  >
+                    <View class="flex-col gap-1.5">
+                      <Each of={props.connectedMobilePeers?.() ?? []} key={(p) => p.id}>
+                        {(peer) => (
+                          <View class="px-3 py-2 rounded-xl bg-secondary/50 border border-border/60 flex-row items-center justify-between gap-2">
+                            <View class="flex-row items-center gap-2.5 flex-1 min-w-0">
+                              <View class="w-2 h-2 rounded-full bg-emerald-500 shrink-0" />
+                              <View class="flex-1 min-w-0">
+                                <Text
+                                  class="text-xs font-medium text-foreground"
+                                  style={{ numberOfLines: 1 }}
+                                >
+                                  {peer().name}
+                                </Text>
+                                <Text
+                                  class="text-xs text-muted-foreground"
+                                  style={{ numberOfLines: 1 }}
+                                >
+                                  {peer().transport === "relay" ? "5G Relay" : "Wi-Fi"} · {peer().ip}
+                                </Text>
+                              </View>
+                            </View>
+                            <If when={Boolean(props.onRevokeMobilePeer)}>
+                              <ConfirmActionButton
+                                label={L("settings.disconnectPeerBtn")}
+                                confirmLabel={L("settings.disconnectPeerConfirm")}
+                                onConfirm={() => props.onRevokeMobilePeer?.(peer().id)}
+                              />
+                            </If>
+                          </View>
+                        )}
+                      </Each>
+                    </View>
+                  </If>
                 </View>
               </If>
 

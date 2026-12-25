@@ -745,6 +745,21 @@ function App() {
               ? "w-60 opacity-100"
               : "w-0 opacity-0"
         }`}
+        onPanEnd={
+          mobile
+            ? (e) => {
+                if (
+                  !e.cancelled &&
+                  store.sidebarOpen() &&
+                  e.translation.x < -56 &&
+                  Math.abs(e.translation.x) > Math.abs(e.translation.y) * 1.4
+                ) {
+                  hapticSelection();
+                  store.sidebarOpen.set(false);
+                }
+              }
+            : undefined
+        }
       >
         <Sidebar
           t={store.t}
@@ -816,6 +831,23 @@ function App() {
                   mobile && isMobileNative && !tabBarHidden()
                     ? 0
                     : Math.max(keyboardFrame().height, safeArea().bottom),
+              }
+            : undefined
+        }
+        onPanEnd={
+          mobile
+            ? (e) => {
+                if (
+                  !e.cancelled &&
+                  mobileTab() === 0 &&
+                  !store.sidebarOpen() &&
+                  e.origin.x < 56 &&
+                  e.translation.x > 64 &&
+                  Math.abs(e.translation.x) > Math.abs(e.translation.y) * 1.4
+                ) {
+                  hapticSelection();
+                  store.sidebarOpen.set(true);
+                }
               }
             : undefined
         }

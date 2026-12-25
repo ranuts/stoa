@@ -1,5 +1,6 @@
 import { safeArea, Scroll, Text, View } from "nsh";
 import { tr, type I18nKey, type Locale } from "../i18n";
+import { hapticSelection } from "../mobile-haptics";
 import { formatDisplayRemoteHost, type RemoteDesktopConfig } from "../remote-client";
 
 export interface DeviceSwitcherSheetProps {
@@ -28,6 +29,16 @@ export function DeviceSwitcherSheet(props: DeviceSwitcherSheetProps) {
           class="w-full rounded-t-2xl bg-card border-t border-border px-4 pt-2.5 pb-6 flex-col gap-3"
           style={{ paddingBottom: Math.max(safeArea().bottom, 20) }}
           onPress={() => {}}
+          onPanEnd={(e) => {
+            if (
+              !e.cancelled &&
+              e.translation.y > 56 &&
+              Math.abs(e.translation.y) > Math.abs(e.translation.x) * 1.3
+            ) {
+              hapticSelection();
+              props.onClose();
+            }
+          }}
         >
           <View class="w-9 h-1 rounded-full bg-muted-foreground/30 self-center" />
           <View class="flex-row items-center justify-between">

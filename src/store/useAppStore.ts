@@ -9,7 +9,7 @@ import type { RightDockTab } from "../components/WorkspacePanel";
 import { cleanModelDisplayName } from "../desktop-bridge";
 import type { DiscoveredGguf, DownloadProgress, LocalModelPaths, SpecMode } from "../engine";
 import { buildHardwareProfile, type ContextMode, type HardwareProfile } from "../fit";
-import { isGatewayRunning } from "../gateway";
+import { isGatewayRunning, type ConnectedMobilePeer } from "../gateway";
 import type { GmailSession } from "../gmail";
 import type { RemoteDesktopConfig } from "../remote-client";
 import { detectDefaultLocale, getStrings, type Locale } from "../i18n";
@@ -148,6 +148,7 @@ export function createAppStore(mobile: boolean) {
   const customRelayUrl = signal<string>("");
   const compareModalPrompt = signal<string | null>(null);
   const gatewayRunning = signal<boolean>(isGatewayRunning());
+  const connectedMobilePeers = signal<ConnectedMobilePeer[]>([]);
   const maxTokens = signal<number>(PRESETS[0].maxTokens);
   const temperature = signal<number>(PRESETS[0].temperature);
   const systemPrompt = signal<string>(PRESETS[0].systemPrompt);
@@ -307,6 +308,7 @@ export function createAppStore(mobile: boolean) {
     customRelayUrl,
     compareModalPrompt,
     gatewayRunning,
+    connectedMobilePeers,
     maxTokens,
     temperature,
     systemPrompt,

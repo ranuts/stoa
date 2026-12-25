@@ -1,6 +1,7 @@
 import { keyboardFrame, safeArea, Scroll, signal, Text, View } from "nsh";
 import { Input } from "nsh/base";
 import { tr, type I18nKey, type Locale } from "../i18n";
+import { hapticSelection } from "../mobile-haptics";
 import { isDesktopPlatform } from "../platform";
 import { Icon } from "./Icon";
 
@@ -52,6 +53,20 @@ export function AskUserModal(props: AskUserModalProps) {
         style={
           !desktop
             ? { paddingBottom: Math.max(keyboardFrame().height, safeArea().bottom, 20) }
+            : undefined
+        }
+        onPanEnd={
+          !desktop
+            ? (e) => {
+                if (
+                  !e.cancelled &&
+                  e.translation.y > 56 &&
+                  Math.abs(e.translation.y) > Math.abs(e.translation.x) * 1.3
+                ) {
+                  hapticSelection();
+                  dismiss();
+                }
+              }
             : undefined
         }
       >

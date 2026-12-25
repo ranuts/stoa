@@ -11,6 +11,7 @@ import {
 } from "../engine";
 import {
   getGatewayLanIp,
+  revokeGatewayPeer,
   startLocalGateway,
   stopLocalGateway,
   type RemoteIncomingCommand,
@@ -243,16 +244,40 @@ export function createEngineActions(hooks: EngineActionHooks) {
       allowLan: true,
       relayOrigin,
       onRemoteCommand: hooks.onRemoteCommand,
-      onExit: () => store.gatewayRunning.set(false),
+      onPeersChange: (peers) => store.connectedMobilePeers.set(peers),
+      onExit: () => {
+        store.gatewayRunning.set(false);
+        store.connectedMobilePeers.set([]);
+      },
     });
     store.gatewayRunning.set(true);
     return url;
+  }
+
+  function handleRevokeMobilePeer(clientId: string) {
+    revokeGatewayPeer(clientId);
+    store.connectedMobilePeers.update((list) => list.filter((p) => p.id !== clientId));
+    showNotice(tr(store.locale(), "settings.peerRevokedNotice"));
+  }
+
+  async function handleResetPairingCode() {
+    if (!store.gatewayRunning()) return;
+    stopLocalGateway();
+    store.gatewayRunning.set(false);
+    store.connectedMobilePeers.set([]);
+    try {
+      await startGatewayWithCurrentConfig();
+      showNotice(tr(store.locale(), "settings.pairingResetNotice"));
+    } catch (err) {
+      showNotice(err instanceof Error ? err.message : String(err));
+    }
   }
 
   async function handleToggleGateway() {
     if (store.gatewayRunning()) {
       stopLocalGateway();
       store.gatewayRunning.set(false);
+      store.connectedMobilePeers.set([]);
       showNotice(tr(store.locale(), "notices.gatewayStopped"));
       return;
     }
@@ -464,6 +489,8 @@ export function createEngineActions(hooks: EngineActionHooks) {
     handleStopEngine,
     handleDownloadModel,
     handleToggleGateway,
+    handleRevokeMobilePeer,
+    handleResetPairingCode,
     handleSaveCustomRelayUrl,
     handleConnectMcp,
     handleLoadMcpRegistry,

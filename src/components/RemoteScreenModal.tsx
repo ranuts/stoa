@@ -13,7 +13,7 @@ import {
 import { Input } from "nsh/base";
 import type { PressEvent } from "nsh";
 import { tr, type I18nKey, type Locale } from "../i18n";
-import { hapticImpact } from "../mobile-haptics";
+import { hapticImpact, hapticSelection } from "../mobile-haptics";
 import {
   fetchRemoteScreenFrame,
   formatDisplayRemoteHost,
@@ -381,6 +381,12 @@ export function RemoteScreenModal(props: RemoteScreenModalProps) {
                   }}
                   onPress={handleScreenPress}
                   onLongPress={handleScreenLongPress}
+                  onPinchEnd={(e) => {
+                    if (e.scale > 1.15 && !zoomed()) {
+                      hapticSelection();
+                      zoomed.set(true);
+                    }
+                  }}
                 >
                   <Image src={frame()!.dataUrl} class="w-full h-full" />
                   <If when={Boolean(tapMarker())}>
@@ -420,6 +426,12 @@ export function RemoteScreenModal(props: RemoteScreenModalProps) {
                     }}
                     onPress={handleScreenPress}
                     onLongPress={handleScreenLongPress}
+                    onPinchEnd={(e) => {
+                      if (e.scale < 0.88 && zoomed()) {
+                        hapticSelection();
+                        zoomed.set(false);
+                      }
+                    }}
                   >
                     <Image src={frame()!.dataUrl} class="w-full h-full" />
                     <If when={Boolean(tapMarker())}>

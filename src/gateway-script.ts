@@ -17,6 +17,42 @@ const rl = readline.createInterface({ input: process.stdin, crlfDelay: Infinity 
 let cfgResolve;
 const cfgPromise = new Promise((r) => { cfgResolve = r; });
 let latestDesktopState = null;
+const connectedPeers = new Map();
+const revokedClientIds = new Set();
+let lastPeerEmitAt = 0;
+
+function emitPeers(force = false) {
+  const now = Date.now();
+  if (!force && now - lastPeerEmitAt < 4000) return;
+  lastPeerEmitAt = now;
+  const list = [];
+  for (const [id, info] of connectedPeers.entries()) {
+    if (now - info.lastSeenAt > 90000) {
+      connectedPeers.delete(id);
+      continue;
+    }
+    list.push({
+      id: info.id,
+      name: info.name,
+      platform: info.platform,
+      transport: info.transport,
+      ip: info.ip,
+      lastSeenAt: info.lastSeenAt,
+    });
+  }
+  console.log(JSON.stringify({ __stoa_peers: list }));
+}
+
+const peerPruneTimer = setInterval(() => {
+  if (connectedPeers.size === 0) return;
+  const before = connectedPeers.size;
+  const now = Date.now();
+  for (const [id, info] of connectedPeers.entries()) {
+    if (now - info.lastSeenAt > 90000) connectedPeers.delete(id);
+  }
+  if (connectedPeers.size !== before) emitPeers(true);
+}, 15000);
+if (peerPruneTimer && typeof peerPruneTimer.unref === "function") peerPruneTimer.unref();
 
 // Exit cleanly if parent desktop process closes stdin (prevents orphan gateway + caffeinate)
 let shutdownCleanup = null;
@@ -40,6 +76,10 @@ rl.on("line", (line) => {
     } else if (msg && msg.type === "state" && msg.snapshot) {
       latestDesktopState = msg.snapshot;
       if (typeof onDesktopStateChanged === "function") onDesktopStateChanged();
+    } else if (msg && msg.type === "revoke_peer" && typeof msg.clientId === "string" && msg.clientId) {
+      revokedClientIds.add(msg.clientId);
+      connectedPeers.delete(msg.clientId);
+      emitPeers(true);
     }
   } catch {
     // ignore malformed IPC line
@@ -668,6 +708,26 @@ async function handleRequest(req, res) {
       res.end(JSON.stringify({ error: { message: "Unauthorized: valid Companion token required" } }));
       return;
     }
+    const rawIp = String(req.socket?.remoteAddress || "").replace(/^::ffff:/, "");
+    const headerId = String(req.headers["x-stoa-client-id"] || "").trim().slice(0, 64);
+    const clientId = headerId || \`lan-\${rawIp || "mobile"}\`;
+    if (revokedClientIds.has(clientId)) {
+      res.writeHead(403, { "Content-Type": "application/json" });
+      res.end(JSON.stringify({ error: { message: "Device disconnected by desktop" } }));
+      return;
+    }
+    const rawName = String(req.headers["x-stoa-device-name"] || "").trim().slice(0, 48);
+    const rawPlatform = String(req.headers["x-stoa-platform"] || "mobile").trim().slice(0, 24);
+    const isNew = !connectedPeers.has(clientId);
+    connectedPeers.set(clientId, {
+      id: clientId,
+      name: rawName || "Stoa Mobile",
+      platform: rawPlatform || "mobile",
+      transport: "lan",
+      ip: rawIp || "LAN",
+      lastSeenAt: Date.now(),
+    });
+    emitPeers(isNew);
   } else if (!isAuthorized(req)) {
     res.writeHead(401, { "Content-Type": "application/json" });
     res.end(JSON.stringify({ error: { message: "Unauthorized: valid Bearer token required" } }));

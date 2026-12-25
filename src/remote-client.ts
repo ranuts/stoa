@@ -1,5 +1,16 @@
 import type { RemoteDesktopSnapshot } from "./gateway";
 import { loadCloudApiKeySecure, saveCloudApiKeySecure } from "./keychain";
+import { detectPlatform } from "./platform";
+
+let cachedMobileClientId: string | null = null;
+function getMobileClientIdentity(): { id: string; name: string; platform: string } {
+  if (!cachedMobileClientId) {
+    cachedMobileClientId = `mob-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 8)}`;
+  }
+  const plat = detectPlatform();
+  const name = plat === "ios" ? "iPhone" : plat === "android" ? "Android Phone" : "Stoa Mobile";
+  return { id: cachedMobileClientId, name, platform: plat };
+}
 
 const REMOTE_KEYCHAIN_ACCOUNT = "remote-desktop-pair";
 const CUSTOM_RELAY_KEYCHAIN_ACCOUNT = "custom-relay-url";
@@ -383,12 +394,16 @@ async function fetchRemoteJson<T>(
   const { base, key } = splitRemoteUrl(cfg.url);
   const ctrl = new AbortController();
   const timer = setTimeout(() => ctrl.abort(), timeoutMs);
+  const ident = getMobileClientIdentity();
   try {
     const res = await fetch(`${base}${path}`, {
       ...init,
       signal: ctrl.signal,
       headers: {
         Authorization: `Bearer ${cfg.token}`,
+        "X-Stoa-Client-Id": ident.id,
+        "X-Stoa-Device-Name": ident.name,
+        "X-Stoa-Platform": ident.platform,
         ...(key ? { "X-Relay-Secret": key } : {}),
         "Content-Type": "application/json",
         ...(init?.headers ?? {}),

@@ -54,6 +54,15 @@ export function getGatewayLanIp(): string | null {
   return activeGatewayLanIp;
 }
 
+export function revokeGatewayPeer(clientId: string): void {
+  if (!gatewayChild || !clientId) return;
+  try {
+    gatewayChild.write(`${JSON.stringify({ type: "revoke_peer", clientId })}\n`);
+  } catch {
+    // ignore if gateway process exited
+  }
+}
+
 export function getMobilePairingLink(port = DEFAULT_GATEWAY_PORT): string | null {
   const pairToken = activeCompanionToken || activeGatewayToken;
   if (!pairToken) return null;
@@ -118,6 +127,15 @@ export function stopLocalGateway(): void {
   activeRelayRoomId = null;
 }
 
+export interface ConnectedMobilePeer {
+  id: string;
+  name: string;
+  platform: string;
+  transport: "lan" | "relay";
+  ip: string;
+  lastSeenAt: number;
+}
+
 export interface GatewayOptions {
   port?: number;
   localUpstream: string;
@@ -130,6 +148,7 @@ export interface GatewayOptions {
   relayOrigin?: string;
   keepAwake?: boolean;
   onRemoteCommand?: (cmd: RemoteIncomingCommand) => void;
+  onPeersChange?: (peers: ConnectedMobilePeer[]) => void;
   onExit?: () => void;
 }
 
@@ -227,6 +246,7 @@ export async function startLocalGateway(opts: GatewayOptions): Promise<string> {
         __stoa_error?: string;
         __stoa_lan?: string;
         __stoa_host?: string;
+        __stoa_peers?: ConnectedMobilePeer[];
         __stoa_remote?: "prompt" | "approval" | "abort" | "add_memory";
         sessionId?: string;
         text?: string;
@@ -248,6 +268,10 @@ export async function startLocalGateway(opts: GatewayOptions): Promise<string> {
       if (ev.__stoa_lan || ev.__stoa_host) {
         if (ev.__stoa_lan) activeGatewayLanIp = ev.__stoa_lan;
         if (ev.__stoa_host) activeGatewayHostName = ev.__stoa_host;
+        return;
+      }
+      if (Array.isArray(ev.__stoa_peers)) {
+        opts.onPeersChange?.(ev.__stoa_peers);
         return;
       }
       if (ev.__stoa_remote === "prompt" && ev.text) {
