@@ -1,7 +1,7 @@
 import { cleanup, effect, Image, keymap, Scroll, Text, View, signal } from "nsh";
 import { Input, Tooltip } from "nsh/base";
 import { Menu, isAvailable as isDesktop } from "nsh/desktop";
-import appIcon from "../../assets/icon.png";
+import appIcon from "../../assets/logo-mark.png";
 import { tr, type I18nKey, type Locale, type UiStrings } from "../i18n";
 import type { Session } from "../types";
 import { Icon } from "./Icon";
