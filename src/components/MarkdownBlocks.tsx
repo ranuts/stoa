@@ -178,7 +178,7 @@ export function renderInlineRuns(
           if (r.type === "code") {
             return (
               <Text
-                class="text-[13px] px-1.5 py-0.5 rounded-[5px] bg-secondary/90 text-foreground"
+                class="text-sm px-1.5 py-0.5 rounded-md bg-secondary/90 text-foreground"
                 style={monoFont()}
               >
                 {r.text}
@@ -280,13 +280,13 @@ export function MarkdownBlocks(props: MarkdownBlocksProps) {
                     class="px-3 py-1.5 bg-secondary/70 border-b border-border flex-row items-center justify-between"
                     selectable={false}
                   >
-                    <Text class="text-[10.5px] text-muted-foreground" style={monoFont()}>
+                    <Text class="text-xs text-muted-foreground" style={monoFont()}>
                       {b.rows.length} × {b.headers.length}
                     </Text>
                     <View
                       role="button"
                       accessibilityLabel="Copy table"
-                      class={`px-1.5 py-0.5 rounded-[6px] flex-row items-center gap-1 active:scale-[0.94] transition-all duration-150 ${
+                      class={`px-1.5 py-0.5 rounded-md flex-row items-center gap-1 active:scale-95 transition-all duration-150 ${
                         copiedBlockKey() === `tbl-${blockIdx()}`
                           ? "bg-primary/10"
                           : "hover:bg-muted/80"
@@ -299,10 +299,10 @@ export function MarkdownBlocks(props: MarkdownBlocksProps) {
                         when={copiedBlockKey() === `tbl-${blockIdx()}`}
                         else={<Icon name="copy" size={11} tone="muted" />}
                       >
-                        <Text class="text-[11px] font-semibold text-accent">✓</Text>
+                        <Text class="text-xs font-semibold text-accent">✓</Text>
                       </If>
                       <Text
-                        class={`text-[11px] transition-colors ${
+                        class={`text-xs transition-colors ${
                           copiedBlockKey() === `tbl-${blockIdx()}`
                             ? "text-accent font-medium"
                             : "text-muted-foreground"
@@ -319,10 +319,10 @@ export function MarkdownBlocks(props: MarkdownBlocksProps) {
                       <View class="flex-row bg-secondary border-b border-border">
                         <Each of={b.headers} key="index">
                           {(hdr) => (
-                            <View class="flex-1 min-w-[110px] px-3 py-2">
+                            <View class="flex-1 min-w-28 px-3 py-2">
                               {renderInlineRuns(
                                 parseInlineRuns(hdr()),
-                                "text-[12px] font-semibold text-foreground",
+                                "text-xs font-semibold text-foreground",
                               )}
                             </View>
                           )}
@@ -337,10 +337,10 @@ export function MarkdownBlocks(props: MarkdownBlocksProps) {
                           >
                             <Each of={row()} key="index">
                               {(cell) => (
-                                <View class="flex-1 min-w-[110px] px-3 py-2">
+                                <View class="flex-1 min-w-28 px-3 py-2">
                                   {renderInlineRuns(
                                     parseInlineRuns(cell()),
-                                    "text-[13px] leading-[19px] text-foreground",
+                                    "text-sm leading-5 text-foreground",
                                   )}
                                 </View>
                               )}
@@ -355,8 +355,8 @@ export function MarkdownBlocks(props: MarkdownBlocksProps) {
             }
             if (b.type === "math") {
               return (
-                <View class="rounded-[12px] bg-secondary/70 border border-border px-4 py-3 items-center">
-                  <Text class="text-[14px] leading-[22px] text-foreground" style={monoFont()}>
+                <View class="rounded-xl bg-secondary/70 border border-border px-4 py-3 items-center">
+                  <Text class="text-sm leading-6 text-foreground" style={monoFont()}>
                     {b.content}
                   </Text>
                 </View>
@@ -371,7 +371,7 @@ export function MarkdownBlocks(props: MarkdownBlocksProps) {
                   ? "text-xl font-semibold tracking-tight text-foreground pt-3"
                   : b.level === 2
                     ? "text-lg font-semibold tracking-tight text-foreground pt-2.5"
-                    : "text-[15.5px] font-medium tracking-tight text-foreground pt-2";
+                    : "text-base font-medium tracking-tight text-foreground pt-2";
               return renderInlineRuns(b.runs, hClass, false, props.onOpenWorkspaceFile);
             }
             if (b.type === "quote") {
@@ -379,7 +379,7 @@ export function MarkdownBlocks(props: MarkdownBlocksProps) {
                 <View class="border-l-2 border-border pl-3.5 py-0.5">
                   {renderInlineRuns(
                     b.runs,
-                    "text-[14.5px] leading-[24px] text-muted-foreground",
+                    "text-base leading-6 text-muted-foreground",
                     false,
                     props.onOpenWorkspaceFile,
                   )}
@@ -392,13 +392,13 @@ export function MarkdownBlocks(props: MarkdownBlocksProps) {
                   <Each of={b.items} key="index">
                     {(item, idx) => (
                       <View class="flex-row items-start gap-2.5">
-                        <Text class="text-[15px] leading-[25px] text-muted-foreground min-w-[20px]">
+                        <Text class="text-base leading-6 text-muted-foreground min-w-5">
                           {b.ordered ? `${idx() + 1}.` : "•"}
                         </Text>
                         <View class="flex-1">
                           {renderInlineRuns(
                             item(),
-                            "text-[15px] leading-[25px] text-foreground",
+                            "text-base leading-6 text-foreground",
                             false,
                             props.onOpenWorkspaceFile,
                           )}
@@ -411,7 +411,7 @@ export function MarkdownBlocks(props: MarkdownBlocksProps) {
             }
             return renderInlineRuns(
               b.type === "text" ? (b.runs ?? parseInlineRuns(b.content)) : parseInlineRuns(""),
-              "text-[15px] leading-[25px] text-foreground",
+              "text-base leading-6 text-foreground",
               isActiveTailBlock(),
               props.onOpenWorkspaceFile,
             );
@@ -432,7 +432,7 @@ export function MarkdownBlocks(props: MarkdownBlocksProps) {
                       <View
                         role="button"
                         accessibilityLabel={isFolded() ? "Expand code" : "Collapse code"}
-                        class="hover:opacity-80 active:scale-[0.95] transition-all duration-150"
+                        class="hover:opacity-80 active:scale-95 transition-all duration-150"
                         onPress={() =>
                           foldedBlocks.update((prev) => ({
                             ...prev,
@@ -440,7 +440,7 @@ export function MarkdownBlocks(props: MarkdownBlocksProps) {
                           }))
                         }
                       >
-                        <Text class="text-[11px] text-muted-foreground">
+                        <Text class="text-xs text-muted-foreground">
                           {isFolded() ? props.t().show : props.t().hide}
                         </Text>
                       </View>
@@ -449,7 +449,7 @@ export function MarkdownBlocks(props: MarkdownBlocksProps) {
                       <View
                         role="button"
                         accessibilityLabel="Open in Artifacts"
-                        class="flex-row items-center gap-1 hover:opacity-80 active:scale-[0.95] transition-all duration-150"
+                        class="flex-row items-center gap-1 hover:opacity-80 active:scale-95 transition-all duration-150"
                         onPress={() =>
                           props.onOpenArtifact?.({
                             title: `${codeBlock().lang || "snippet"}.${codeBlock().lang || "txt"}`,
@@ -459,14 +459,14 @@ export function MarkdownBlocks(props: MarkdownBlocksProps) {
                         }
                       >
                         <Icon name="book-open" size={12} tone="muted" />
-                        <Text class="text-[11px] text-muted-foreground">Artifact</Text>
+                        <Text class="text-xs text-muted-foreground">Artifact</Text>
                       </View>
                     </If>
                     <If when={isDesktop}>
                       <View
                         role="button"
                         accessibilityLabel="Download code"
-                        class={`px-1.5 py-0.5 rounded-[6px] flex-row items-center gap-1 active:scale-[0.94] transition-all duration-150 ${
+                        class={`px-1.5 py-0.5 rounded-md flex-row items-center gap-1 active:scale-95 transition-all duration-150 ${
                           copiedBlockKey() === `dl-${blockIdx()}`
                             ? "bg-primary/10"
                             : "hover:bg-muted/80"
@@ -476,7 +476,7 @@ export function MarkdownBlocks(props: MarkdownBlocksProps) {
                         }
                       >
                         <Text
-                          class={`text-[11px] transition-colors ${
+                          class={`text-xs transition-colors ${
                             copiedBlockKey() === `dl-${blockIdx()}`
                               ? "text-accent font-medium"
                               : "text-muted-foreground"
@@ -491,7 +491,7 @@ export function MarkdownBlocks(props: MarkdownBlocksProps) {
                     <View
                       role="button"
                       accessibilityLabel="Copy code"
-                      class={`px-1.5 py-0.5 rounded-[6px] flex-row items-center gap-1 active:scale-[0.94] transition-all duration-150 ${
+                      class={`px-1.5 py-0.5 rounded-md flex-row items-center gap-1 active:scale-95 transition-all duration-150 ${
                         copiedBlockKey() === `code-${blockIdx()}`
                           ? "bg-primary/10"
                           : "hover:bg-muted/80"
@@ -502,10 +502,10 @@ export function MarkdownBlocks(props: MarkdownBlocksProps) {
                         when={copiedBlockKey() === `code-${blockIdx()}`}
                         else={<Icon name="copy" size={12} tone="muted" />}
                       >
-                        <Text class="text-[11px] font-semibold text-accent">✓</Text>
+                        <Text class="text-xs font-semibold text-accent">✓</Text>
                       </If>
                       <Text
-                        class={`text-[11px] transition-colors ${
+                        class={`text-xs transition-colors ${
                           copiedBlockKey() === `code-${blockIdx()}`
                             ? "text-accent font-medium"
                             : "text-muted-foreground"
@@ -526,7 +526,7 @@ export function MarkdownBlocks(props: MarkdownBlocksProps) {
                           <If
                             when={isDiffLang()}
                             else={
-                              <Text class="text-[13px] leading-[20px]" style={monoFont()}>
+                              <Text class="text-sm leading-5" style={monoFont()}>
                                 <Each of={tokens()} key="index">
                                   {(tok) => (
                                     <Text style={{ color: syntaxColor(tok().kind, isDark()) }}>
@@ -543,7 +543,7 @@ export function MarkdownBlocks(props: MarkdownBlocksProps) {
                             const kind = () => classifyDiffLine(line());
                             return (
                               <View
-                                class="px-1.5 rounded-[4px]"
+                                class="px-1.5 rounded"
                                 style={{
                                   backgroundColor:
                                     kind() === "add"
@@ -558,7 +558,7 @@ export function MarkdownBlocks(props: MarkdownBlocksProps) {
                                 }}
                               >
                                 <Text
-                                  class="text-[12.5px] leading-[19px]"
+                                  class="text-sm leading-5"
                                   style={{
                                     ...monoFont(),
                                     color:
@@ -587,7 +587,7 @@ export function MarkdownBlocks(props: MarkdownBlocksProps) {
                           </If>
                         }
                       >
-                        <Text class="text-[13px] leading-[20px] text-foreground" style={monoFont()}>
+                        <Text class="text-sm leading-5 text-foreground" style={monoFont()}>
                           {displayCode()}
                         </Text>
                       </If>
@@ -604,7 +604,7 @@ export function MarkdownBlocks(props: MarkdownBlocksProps) {
                         }))
                       }
                     >
-                      <Text class="text-[11px] font-medium text-muted-foreground">
+                      <Text class="text-xs font-medium text-muted-foreground">
                         {props.t().show} · {codeLines().length}L
                       </Text>
                     </View>

@@ -30,6 +30,7 @@ For release or structural changes, also verify `nsh build`.
 - Bidirectional parity between `changelogs/*.md` files and `changelogs/README.md` index links
 - Zero TypeScript type escapes (`@ts-ignore`, `@ts-expect-error`, `as any`)
 - Zero legacy `.js` / `.mjs` / `.cjs` files (100% Bun + TypeScript)
+- Zero Tailwind CSS arbitrary-value JIT syntax (`[...]`) — standard Tailwind design tokens only
 
 ## 3. Git & Commit Conventions
 
@@ -41,6 +42,7 @@ For release or structural changes, also verify `nsh build`.
 ## 4. Architecture & Security Invariants
 
 - **Zero type escapes**: keep `@ts-ignore`, `@ts-expect-error`, and `as any` at zero.
+- **Standard Tailwind CSS tokens only (Zero JIT arbitrary syntax)**: never use Tailwind arbitrary-value bracket syntax (e.g. `text-[13px]`, `rounded-[10px]`, `w-[384px]`, `bg-accent/[0.04]`, `active:scale-[0.96]`). Always use standard Tailwind design tokens (`text-sm`, `text-xs`, `rounded-xl`, `w-96`, `bg-accent/5`, `active:scale-95`, etc.).
 - **Fine-grained `nsh` reactivity**: memoize derived row/list signals with `computed()`, always provide stable `key` props on `<Each>`, and batch multi-signal hydration/preset updates with `batch()`.
 - **Security boundaries**:
   - Local Gateway (`src/gateway.ts`) must never use wildcard CORS (`*`), must validate `Host`/block cross-origin browser `Origin` requests, and must pass secrets via `stdin` (never CLI args).

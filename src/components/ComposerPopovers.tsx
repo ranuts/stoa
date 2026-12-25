@@ -79,7 +79,7 @@ export function ComposerPopovers(props: ComposerProps) {
             {(item, i) => (
               <View
                 role="button"
-                class={`px-3 py-1.5 rounded-[8px] flex-row items-center justify-between gap-2 transition-colors ${
+                class={`px-3 py-1.5 rounded-lg flex-row items-center justify-between gap-2 transition-colors ${
                   (props.mentionSelectedIdx?.() ?? 0) === i()
                     ? "bg-muted"
                     : "hover:bg-muted/80 active:bg-muted"
@@ -88,9 +88,9 @@ export function ComposerPopovers(props: ComposerProps) {
               >
                 <View class="flex-row items-center gap-2">
                   <Icon name="paperclip" size={12} tone="muted" />
-                  <Text class="text-[12px] font-medium text-foreground">@{item().label}</Text>
+                  <Text class="text-xs font-medium text-foreground">@{item().label}</Text>
                 </View>
-                <Text class="text-[11px] text-muted-foreground">
+                <Text class="text-xs text-muted-foreground">
                   {item().attached ? L("composer.mentionRag") : L("composer.mentionWorkspace")}
                 </Text>
               </View>
@@ -108,7 +108,7 @@ export function ComposerPopovers(props: ComposerProps) {
             {(cmd, i) => (
               <View
                 role="button"
-                class={`px-3 py-2 rounded-[8px] flex-row items-center justify-between gap-3 transition-colors ${
+                class={`px-3 py-2 rounded-lg flex-row items-center justify-between gap-3 transition-colors ${
                   (props.slashSelectedIdx?.() ?? 0) === i()
                     ? "bg-muted"
                     : "hover:bg-muted/80 active:bg-muted"
@@ -118,16 +118,16 @@ export function ComposerPopovers(props: ComposerProps) {
                 <View class="flex-row items-center gap-2.5">
                   <Icon name={cmd().icon} size={13} tone="muted" />
                   <Text
-                    class="text-[12px] font-medium text-foreground"
+                    class="text-xs font-medium text-foreground"
                     style={getMonoFontFamily() ? { fontFamily: getMonoFontFamily() } : {}}
                   >
                     {cmd().command}
                   </Text>
-                  <Text class="text-[12px] text-muted-foreground">
+                  <Text class="text-xs text-muted-foreground">
                     {commandLabel(cmd(), props.locale())}
                   </Text>
                 </View>
-                <Text class="text-[11px] text-muted-foreground" style={{ numberOfLines: 1 }}>
+                <Text class="text-xs text-muted-foreground" style={{ numberOfLines: 1 }}>
                   {commandDesc(cmd(), props.locale())}
                 </Text>
               </View>
@@ -143,7 +143,7 @@ export function ComposerPopovers(props: ComposerProps) {
         >
           <Scroll class={scrollMaxClass()}>
             <View class="flex-col gap-0.5">
-              <Text class="px-2.5 py-1 text-[11px] font-medium text-muted-foreground">
+              <Text class="px-2.5 py-1 text-xs font-medium text-muted-foreground">
                 {L("composer.localModelsHeader")}
               </Text>
               <Each of={quickLocalModels()} key={(m) => m.id}>
@@ -155,7 +155,7 @@ export function ComposerPopovers(props: ComposerProps) {
                     <View
                       role="button"
                       accessibilityLabel={`${m().name} (${isRun() ? "Running" : isCached() ? "Downloaded" : "Download required"})`}
-                      class={`px-2.5 py-2 rounded-[10px] flex-row items-center justify-between gap-2 transition-colors ${
+                      class={`px-2.5 py-2 rounded-xl flex-row items-center justify-between gap-2 transition-colors ${
                         isRun() ? "bg-muted" : "hover:bg-muted/70"
                       }`}
                       onPress={() => {
@@ -175,14 +175,14 @@ export function ComposerPopovers(props: ComposerProps) {
                           }}
                         />
                         <Text
-                          class="text-[12.5px] font-medium text-foreground flex-1"
+                          class="text-sm font-medium text-foreground flex-1"
                           style={{ numberOfLines: 1 }}
                         >
                           {m().name}
                         </Text>
                       </View>
                       <View
-                        class={`px-1.5 py-0.5 rounded-[6px] ${
+                        class={`px-1.5 py-0.5 rounded-md ${
                           isRun()
                             ? "bg-primary/10"
                             : isCached()
@@ -191,7 +191,7 @@ export function ComposerPopovers(props: ComposerProps) {
                         }`}
                       >
                         <Text
-                          class={`text-[10.5px] font-medium ${
+                          class={`text-xs font-medium ${
                             isRun()
                               ? "text-accent"
                               : isCached()
@@ -212,7 +212,7 @@ export function ComposerPopovers(props: ComposerProps) {
               </Each>
 
               <View class="h-px bg-border my-1" />
-              <Text class="px-2.5 py-0.5 text-[11px] font-medium text-muted-foreground">
+              <Text class="px-2.5 py-0.5 text-xs font-medium text-muted-foreground">
                 {L("composer.cloudModelsHeader")}
               </Text>
               <If
@@ -220,14 +220,14 @@ export function ComposerPopovers(props: ComposerProps) {
                 else={
                   <View
                     role="button"
-                    class="px-2.5 py-2 rounded-[10px] hover:bg-muted/70 flex-row items-center justify-between gap-2 transition-colors"
+                    class="px-2.5 py-2 rounded-xl hover:bg-muted/70 flex-row items-center justify-between gap-2 transition-colors"
                     onPress={() => {
                       props.onCloseModelMenu();
                       props.onOpenCloudSetup();
                     }}
                   >
                     <Text
-                      class="text-[12px] text-accent font-medium flex-1"
+                      class="text-xs text-accent font-medium flex-1"
                       style={{ numberOfLines: 1 }}
                     >
                       {L("composer.configureCloudCta")}
@@ -245,7 +245,7 @@ export function ComposerPopovers(props: ComposerProps) {
                     return (
                       <View
                         role="button"
-                        class={`px-2.5 py-1.5 rounded-[10px] flex-row items-center justify-between gap-2 transition-colors ${
+                        class={`px-2.5 py-1.5 rounded-xl flex-row items-center justify-between gap-2 transition-colors ${
                           isSelected() ? "bg-muted" : "hover:bg-muted/70"
                         }`}
                         onPress={() => {
@@ -259,14 +259,14 @@ export function ComposerPopovers(props: ComposerProps) {
                             style={{ backgroundColor: isSelected() ? "#28a948" : "#0a6cff" }}
                           />
                           <Text
-                            class="text-[12.5px] font-medium text-foreground flex-1"
+                            class="text-sm font-medium text-foreground flex-1"
                             style={{ numberOfLines: 1 }}
                           >
                             {item().model}
                           </Text>
                         </View>
-                        <View class="px-1.5 py-0.5 rounded-[6px] bg-secondary border border-border">
-                          <Text class="text-[10.5px] font-medium text-muted-foreground">
+                        <View class="px-1.5 py-0.5 rounded-md bg-secondary border border-border">
+                          <Text class="text-xs font-medium text-muted-foreground">
                             {item().providerLabel}
                           </Text>
                         </View>
@@ -276,14 +276,14 @@ export function ComposerPopovers(props: ComposerProps) {
                 </Each>
                 <View
                   role="button"
-                  class="px-2.5 py-1.5 rounded-[10px] hover:bg-muted/70 flex-row items-center justify-between"
+                  class="px-2.5 py-1.5 rounded-xl hover:bg-muted/70 flex-row items-center justify-between"
                   onPress={() => {
                     props.onCloseModelMenu();
                     props.onOpenCloudSetup();
                   }}
                 >
                   <Text
-                    class="text-[11.5px] text-muted-foreground flex-1"
+                    class="text-xs text-muted-foreground flex-1"
                     style={{ numberOfLines: 1 }}
                   >
                     {L("composer.configureMoreCloudCta")}
@@ -294,14 +294,14 @@ export function ComposerPopovers(props: ComposerProps) {
               <View class="h-px bg-border my-1" />
               <View
                 role="button"
-                class="px-2.5 py-1.5 rounded-[10px] hover:bg-muted/70 flex-row items-center justify-between"
+                class="px-2.5 py-1.5 rounded-xl hover:bg-muted/70 flex-row items-center justify-between"
                 onPress={() => {
                   props.onCloseModelMenu();
                   props.onOpenModels();
                 }}
               >
                 <Text
-                  class="text-[12px] text-muted-foreground flex-1"
+                  class="text-xs text-muted-foreground flex-1"
                   style={{ numberOfLines: 1 }}
                 >
                   {L("composer.manageAllModels")}
@@ -317,7 +317,7 @@ export function ComposerPopovers(props: ComposerProps) {
         <View
           class={`absolute ${anchorClass()} ${props.desktop ? "left-24 w-72" : "left-0 right-0"} rounded-2xl bg-card border border-border shadow-xl p-1.5 flex-col gap-0.5`}
         >
-          <Text class="px-2.5 py-1 text-[11px] font-medium text-muted-foreground">
+          <Text class="px-2.5 py-1 text-xs font-medium text-muted-foreground">
             {L("composer.permMenuTitle")}
           </Text>
           <Each of={permissionOptions} key={(opt) => opt.id}>
@@ -327,7 +327,7 @@ export function ComposerPopovers(props: ComposerProps) {
                 <View
                   role="button"
                   accessibilityLabel={L(opt().titleKey)}
-                  class={`px-2.5 py-2 rounded-[10px] flex-col gap-0.5 transition-colors ${
+                  class={`px-2.5 py-2 rounded-xl flex-col gap-0.5 transition-colors ${
                     active() ? "bg-muted" : "hover:bg-muted/70"
                   }`}
                   onPress={() => {
@@ -336,14 +336,14 @@ export function ComposerPopovers(props: ComposerProps) {
                   }}
                 >
                   <View class="flex-row items-center justify-between">
-                    <Text class="text-[12.5px] font-medium text-foreground">
+                    <Text class="text-sm font-medium text-foreground">
                       {L(opt().titleKey)}
                     </Text>
                     <If when={active()}>
-                      <Text class="text-[11px] font-semibold text-accent">✓</Text>
+                      <Text class="text-xs font-semibold text-accent">✓</Text>
                     </If>
                   </View>
-                  <Text class="text-[11px] text-muted-foreground">{L(opt().descKey)}</Text>
+                  <Text class="text-xs text-muted-foreground">{L(opt().descKey)}</Text>
                 </View>
               );
             }}
@@ -361,7 +361,7 @@ export function ComposerPopovers(props: ComposerProps) {
           <If when={props.desktop}>
             <View
               role="button"
-              class="px-3 py-2 rounded-[10px] hover:bg-muted/80 flex-row items-center justify-between gap-2 transition-colors"
+              class="px-3 py-2 rounded-xl hover:bg-muted/80 flex-row items-center justify-between gap-2 transition-colors"
               onPress={() => {
                 props.onClosePlusMenu();
                 props.onChooseWorkspaceDir();
@@ -369,68 +369,68 @@ export function ComposerPopovers(props: ComposerProps) {
             >
               <View class="flex-row items-center gap-2.5 flex-1 min-w-0">
                 <Icon name="folder" size={14} tone={props.workspaceDir() ? "accent" : "muted"} />
-                <Text class="text-[13px] text-foreground flex-1" style={{ numberOfLines: 1 }}>
+                <Text class="text-sm text-foreground flex-1" style={{ numberOfLines: 1 }}>
                   {props.workspaceDir()
                     ? props.workspaceDir().split(/[/\\]/).pop() ?? props.workspaceDir()
                     : L("composer.openFolder")}
                 </Text>
               </View>
               <If when={Boolean(props.workspaceDir())}>
-                <Text class="text-[11px] text-accent">{props.workspaceFiles().length}</Text>
+                <Text class="text-xs text-accent">{props.workspaceFiles().length}</Text>
               </If>
             </View>
           </If>
           <View
             role="button"
-            class="px-3 py-2 rounded-[10px] hover:bg-muted/80 flex-row items-center gap-2.5 transition-colors"
+            class="px-3 py-2 rounded-xl hover:bg-muted/80 flex-row items-center gap-2.5 transition-colors"
             onPress={() => {
               props.onClosePlusMenu();
               props.onPickDocs();
             }}
           >
             <Icon name="paperclip" size={14} tone="muted" />
-            <Text class="text-[13px] text-foreground">{L("composer.attachFiles")}</Text>
+            <Text class="text-sm text-foreground">{L("composer.attachFiles")}</Text>
           </View>
           <View
             role="button"
-            class="px-3 py-2 rounded-[10px] hover:bg-muted/80 flex-row items-center gap-2.5 transition-colors"
+            class="px-3 py-2 rounded-xl hover:bg-muted/80 flex-row items-center gap-2.5 transition-colors"
             onPress={() => {
               props.onClosePlusMenu();
               props.onPickImages();
             }}
           >
             <Icon name="image" size={14} tone="muted" />
-            <Text class="text-[13px] text-foreground">{L("composer.attachImages")}</Text>
+            <Text class="text-sm text-foreground">{L("composer.attachImages")}</Text>
           </View>
           <View
             role="button"
-            class="px-3 py-2 rounded-[10px] hover:bg-muted/80 flex-row items-center gap-2.5 transition-colors"
+            class="px-3 py-2 rounded-xl hover:bg-muted/80 flex-row items-center gap-2.5 transition-colors"
             onPress={() => {
               props.onClosePlusMenu();
               props.onPasteImage();
             }}
           >
             <Icon name="copy" size={14} tone="muted" />
-            <Text class="text-[13px] text-foreground">{L("composer.pasteScreenshot")}</Text>
+            <Text class="text-sm text-foreground">{L("composer.pasteScreenshot")}</Text>
           </View>
-          <View class="h-[1px] bg-border my-1" />
+          <View class="h-px bg-border my-1" />
           <View
             role="button"
-            class="px-3 py-1.5 rounded-[10px] hover:bg-muted/80 flex-row items-center justify-between transition-colors"
+            class="px-3 py-1.5 rounded-xl hover:bg-muted/80 flex-row items-center justify-between transition-colors"
             onPress={props.onCycleTemperature}
           >
-            <Text class="text-[12.5px] text-muted-foreground">{L("composer.temperature")}</Text>
-            <Text class="text-[11.5px] font-medium text-foreground">
+            <Text class="text-sm text-muted-foreground">{L("composer.temperature")}</Text>
+            <Text class="text-xs font-medium text-foreground">
               {props.temperature().toFixed(1)}
             </Text>
           </View>
           <View
             role="button"
-            class="px-3 py-1.5 rounded-[10px] hover:bg-muted/80 flex-row items-center justify-between transition-colors"
+            class="px-3 py-1.5 rounded-xl hover:bg-muted/80 flex-row items-center justify-between transition-colors"
             onPress={props.onCycleMaxTokens}
           >
-            <Text class="text-[12.5px] text-muted-foreground">{L("composer.maxTokens")}</Text>
-            <Text class="text-[11.5px] font-medium text-foreground">
+            <Text class="text-sm text-muted-foreground">{L("composer.maxTokens")}</Text>
+            <Text class="text-xs font-medium text-foreground">
               {props.maxTokens() <= 0 ? L("common.themeAuto") : String(props.maxTokens())}
             </Text>
           </View>

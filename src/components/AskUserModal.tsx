@@ -47,11 +47,11 @@ export function AskUserModal(props: AskUserModalProps) {
         style={{ backgroundColor: "rgba(0, 0, 0, 0.35)" }}
         onPress={dismiss}
       />
-      <View class="w-[460px] max-w-full rounded-[20px] bg-background border border-border shadow-2xl p-5 flex-col gap-3">
+      <View class="w-full max-w-md rounded-3xl bg-background border border-border shadow-2xl p-5 flex-col gap-3">
         <View class="flex-row items-center justify-between gap-2">
           <View class="flex-row items-center gap-2">
             <Icon name="sparkles" size={16} tone="accent" />
-            <Text class="text-[15px] font-medium text-foreground">
+            <Text class="text-base font-medium text-foreground">
               {L("hitl.askUserTitle")}
             </Text>
           </View>
@@ -61,13 +61,13 @@ export function AskUserModal(props: AskUserModalProps) {
             class="px-2 py-1 rounded-md bg-secondary hover:bg-muted/80 active:scale-95"
             onPress={dismiss}
           >
-            <Text class="text-[11px] text-muted-foreground">
+            <Text class="text-xs text-muted-foreground">
               {desktop ? `${L("common.cancel")} (Esc)` : L("common.cancel")}
             </Text>
           </View>
         </View>
 
-        <Text class="text-[13.5px] leading-[21px] text-foreground">
+        <Text class="text-sm leading-5 text-foreground">
           {props.pending()?.question ?? ""}
         </Text>
 
@@ -77,13 +77,13 @@ export function AskUserModal(props: AskUserModalProps) {
               {(opt) => (
                 <View
                   role="button"
-                  class={`px-3.5 ${desktop ? "py-2" : "py-2.5"} rounded-[10px] bg-secondary border border-border hover:bg-muted/80 active:scale-[0.99] focus-visible:ring-2 focus-visible:ring-ring transition-all duration-150`}
+                  class={`px-3.5 ${desktop ? "py-2" : "py-2.5"} rounded-xl bg-secondary border border-border hover:bg-muted/80 active:scale-95 focus-visible:ring-2 focus-visible:ring-ring transition-all duration-150`}
                   onPress={() => {
                     customInput.set("");
                     props.pending()?.resolve(opt());
                   }}
                 >
-                  <Text class="text-[12.5px] font-medium text-foreground">{opt()}</Text>
+                  <Text class="text-sm font-medium text-foreground">{opt()}</Text>
                 </View>
               )}
             </Each>
@@ -93,7 +93,7 @@ export function AskUserModal(props: AskUserModalProps) {
         <View class="flex-row items-center gap-2 pt-1">
           <Input
             autoFocus={desktop}
-            class="flex-1 px-3 py-2 rounded-[10px] bg-card border border-input text-[12.5px] text-foreground"
+            class="flex-1 px-3 py-2 rounded-xl bg-card border border-input text-sm text-foreground"
             placeholder={L("hitl.askUserPlaceholder")}
             value={customInput()}
             onChange={(e) => customInput.set(e.value)}
@@ -101,12 +101,12 @@ export function AskUserModal(props: AskUserModalProps) {
           />
           <View
             role="button"
-            class={`px-3.5 py-2 rounded-[10px] bg-primary active:scale-95 focus-visible:ring-2 focus-visible:ring-ring transition-all ${
+            class={`px-3.5 py-2 rounded-xl bg-primary active:scale-95 focus-visible:ring-2 focus-visible:ring-ring transition-all ${
               customInput().trim() ? "hover:opacity-90" : "opacity-50"
             }`}
             onPress={submitCustom}
           >
-            <Text class="text-[12px] font-medium text-primary-foreground">
+            <Text class="text-xs font-medium text-primary-foreground">
               {L("common.reply")}
             </Text>
           </View>

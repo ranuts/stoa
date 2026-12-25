@@ -67,7 +67,7 @@ export function TopBar(props: TopBarProps) {
   return (
     <View
       class={`${props.desktop ? "pt-2.5 pr-5" : "pr-3"} pb-1.5 ${
-        needsTrafficLightPad() ? "pl-[78px]" : props.desktop ? "pl-5" : "pl-3"
+        needsTrafficLightPad() ? "pl-20" : props.desktop ? "pl-5" : "pl-3"
       }`}
       style={!props.desktop ? { paddingTop: Math.max(safeArea().top, 12) } : undefined}
     >
@@ -142,14 +142,14 @@ export function TopBar(props: TopBarProps) {
             >
               <Input
                 autoFocus
-                class="flex-1 text-[13px] font-medium text-foreground bg-transparent border-0"
+                class="flex-1 text-sm font-medium text-foreground bg-transparent border-0"
                 value={titleDraft()}
                 onChange={(e) => titleDraft.set(e.value)}
                 onBlur={commitTitle}
                 onSubmit={commitTitle}
               />
               <View role="button" class="px-1" onPress={commitTitle}>
-                <Text class="text-[11px] font-semibold text-accent">✓</Text>
+                <Text class="text-xs font-semibold text-accent">✓</Text>
               </View>
             </View>
           </If>
@@ -191,7 +191,7 @@ export function TopBar(props: TopBarProps) {
               }`}
             />
             <Text
-              class="text-xs font-medium text-foreground max-w-[96px]"
+              class="text-xs font-medium text-foreground max-w-24"
               style={{ numberOfLines: 1 }}
             >
               {props.remoteDeviceName?.()}

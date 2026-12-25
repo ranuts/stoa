@@ -347,7 +347,8 @@ export function Composer(props: ComposerProps) {
           role="button"
           focusable={false}
           accessibilityLabel="Dismiss menu"
-          class="absolute -top-[2000px] -bottom-[2000px] -left-[2000px] -right-[2000px]"
+          class="absolute"
+          style={{ top: -2000, bottom: -2000, left: -2000, right: -2000 }}
           onPress={() => {
             props.onClosePlusMenu();
             props.onCloseModelMenu();
@@ -364,7 +365,7 @@ export function Composer(props: ComposerProps) {
 
       {/* Elevated Claude/Linear-grade Composer card (always crisp bg-card with ambient depth) */}
       <View
-        class={`w-full rounded-[24px] px-4 pt-3.5 pb-2.5 border transition-all duration-200 ease-out bg-card ${
+        class={`w-full rounded-3xl px-4 pt-3.5 pb-2.5 border transition-all duration-200 ease-out bg-card ${
           inputFocused() && !props.isVoiceRecording?.()
             ? "border-foreground/25 shadow-md"
             : "border-border/90 shadow-sm"
@@ -433,7 +434,7 @@ export function Composer(props: ComposerProps) {
                     class="absolute -top-1.5 -right-1.5 w-5 h-5 rounded-full bg-foreground/85 items-center justify-center hover:bg-foreground active:scale-90 transition-all"
                     onPress={() => props.onRemoveImage(img().id)}
                   >
-                    <Text class="text-[11px] font-medium text-background">×</Text>
+                    <Text class="text-xs font-medium text-background">×</Text>
                   </View>
                 </View>
               )}
@@ -522,7 +523,7 @@ export function Composer(props: ComposerProps) {
                     />
                     <Text
                       class={`text-xs leading-4 font-medium text-foreground ${
-                        props.desktop ? "max-w-[160px]" : "max-w-[116px]"
+                        props.desktop ? "max-w-40" : "max-w-28"
                       }`}
                       style={{ numberOfLines: 1 }}
                     >
@@ -787,7 +788,7 @@ export function Composer(props: ComposerProps) {
             </View>
 
             <View class="flex-row items-center gap-2">
-              <Text class="text-[11px] text-muted-foreground/70">Esc · ↵</Text>
+              <Text class="text-xs text-muted-foreground/70">Esc · ↵</Text>
               <View
                 role="button"
                 accessibilityLabel={L("voice.done")}

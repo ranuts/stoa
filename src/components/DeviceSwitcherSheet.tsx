@@ -55,7 +55,7 @@ export function DeviceSwitcherSheet(props: DeviceSwitcherSheetProps) {
                 return (
                   <View
                     role="button"
-                    class={`px-3.5 py-2.5 rounded-xl border flex-row items-center justify-between gap-2 active:scale-[0.99] ${
+                    class={`px-3.5 py-2.5 rounded-xl border flex-row items-center justify-between gap-2 active:scale-95 ${
                       isActive()
                         ? "bg-secondary border-foreground/20"
                         : "bg-background border-border/70"
@@ -69,10 +69,10 @@ export function DeviceSwitcherSheet(props: DeviceSwitcherSheetProps) {
                         }`}
                       />
                       <View class="flex-col min-w-0 flex-1">
-                        <Text class="text-[13px] font-medium text-foreground" style={{ numberOfLines: 1 }}>
+                        <Text class="text-sm font-medium text-foreground" style={{ numberOfLines: 1 }}>
                           {dev().name}
                         </Text>
-                        <Text class="text-[11px] text-muted-foreground" style={{ numberOfLines: 1 }}>
+                        <Text class="text-xs text-muted-foreground" style={{ numberOfLines: 1 }}>
                           {online() ? L("remote.online") : L("remote.offline")} ·{" "}
                           {info().isRelay ? "5G Relay" : "LAN"} ({info().host})
                         </Text>

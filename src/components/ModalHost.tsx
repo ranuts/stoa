@@ -57,9 +57,9 @@ export function ModalHost(props: ModalHostProps) {
           class="absolute inset-0 items-center justify-center p-8"
           style={{ backgroundColor: "rgba(10, 108, 255, 0.10)" }}
         >
-          <View class="px-6 py-4 rounded-[20px] bg-card border-2 border-accent shadow-lg items-center gap-2">
+          <View class="px-6 py-4 rounded-3xl bg-card border-2 border-accent shadow-lg items-center gap-2">
             <Icon name="paperclip" size={22} tone="accent" />
-            <Text class="text-[14px] font-medium text-foreground">{store.t().dropFilesHint}</Text>
+            <Text class="text-sm font-medium text-foreground">{store.t().dropFilesHint}</Text>
           </View>
         </View>
       </If>
@@ -204,7 +204,7 @@ export function ModalHost(props: ModalHostProps) {
           }}
           onPress={() => store.notice.set("")}
         >
-          <View class="px-3.5 py-2 rounded-xl bg-foreground shadow-lg flex-row items-center gap-2 max-w-[360px]">
+          <View class="px-3.5 py-2 rounded-xl bg-foreground shadow-lg flex-row items-center gap-2 max-w-sm">
             <View class="w-1.5 h-1.5 rounded-full bg-accent shrink-0" />
             <Text
               class="flex-1 min-w-0 text-xs leading-4 font-medium text-background"

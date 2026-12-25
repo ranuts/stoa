@@ -34,20 +34,20 @@ export function WebSetupModal(props: WebSetupModalProps) {
         style={{ backgroundColor: "rgba(0, 0, 0, 0.35)" }}
         onPress={() => props.pending()?.resolve("local-only")}
       />
-      <View class="w-[460px] max-w-full rounded-[20px] bg-background border border-border shadow-2xl p-5 flex-col gap-3">
+      <View class="w-full max-w-md rounded-3xl bg-background border border-border shadow-2xl p-5 flex-col gap-3">
         <View class="flex-row items-center gap-2">
           <Icon name="plug" size={16} tone="accent" />
-          <Text class="text-[15px] font-medium text-foreground">
+          <Text class="text-base font-medium text-foreground">
             {L("hitl.webSetupTitle")}
           </Text>
         </View>
 
-        <Text class="text-[13px] leading-[20px] text-muted-foreground">
+        <Text class="text-sm leading-5 text-muted-foreground">
           {L("hitl.webSetupBody", { query: props.pending()?.query ?? "" })}
         </Text>
 
-        <View class="p-3 rounded-[12px] bg-secondary border border-border">
-          <Text class="text-[12px] leading-[18px] text-muted-foreground">
+        <View class="p-3 rounded-xl bg-secondary border border-border">
+          <Text class="text-xs leading-4 text-muted-foreground">
             {L("hitl.webSetupNote")}
           </Text>
         </View>
@@ -55,26 +55,26 @@ export function WebSetupModal(props: WebSetupModalProps) {
         <View class="flex-row flex-wrap justify-end gap-2 pt-1">
           <View
             role="button"
-            class="px-3 py-2 rounded-[10px] bg-secondary border border-border hover:bg-muted/80 active:scale-95 transition-all focus-visible:ring-2 focus-visible:ring-ring"
+            class="px-3 py-2 rounded-xl bg-secondary border border-border hover:bg-muted/80 active:scale-95 transition-all focus-visible:ring-2 focus-visible:ring-ring"
             onPress={() => props.pending()?.resolve("local-only")}
           >
-            <Text class="text-[12px] text-foreground">{L("hitl.webSetupLocalOnly")}</Text>
+            <Text class="text-xs text-foreground">{L("hitl.webSetupLocalOnly")}</Text>
           </View>
           <View
             role="button"
-            class="px-3 py-2 rounded-[10px] bg-muted border border-border hover:bg-muted/80 active:scale-95 transition-all focus-visible:ring-2 focus-visible:ring-ring"
+            class="px-3 py-2 rounded-xl bg-muted border border-border hover:bg-muted/80 active:scale-95 transition-all focus-visible:ring-2 focus-visible:ring-ring"
             onPress={() => props.pending()?.resolve("open-settings")}
           >
-            <Text class="text-[12px] font-medium text-foreground">
+            <Text class="text-xs font-medium text-foreground">
               {L("hitl.webSetupSettings")}
             </Text>
           </View>
           <View
             role="button"
-            class="px-3 py-2 rounded-[10px] bg-primary hover:opacity-90 active:scale-95 transition-all focus-visible:ring-2 focus-visible:ring-ring"
+            class="px-3 py-2 rounded-xl bg-primary hover:opacity-90 active:scale-95 transition-all focus-visible:ring-2 focus-visible:ring-ring"
             onPress={() => props.pending()?.resolve("connect-chrome")}
           >
-            <Text class="text-[12px] font-medium text-primary-foreground">
+            <Text class="text-xs font-medium text-primary-foreground">
               {L("hitl.webSetupConnect")}
             </Text>
           </View>

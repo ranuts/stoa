@@ -172,13 +172,13 @@ export function CommandPalette(props: CommandPaletteProps) {
         style={{ backgroundColor: "rgba(0, 0, 0, 0.28)" }}
         onPress={props.onClose}
       />
-      <View class="w-[560px] max-w-full h-[420px] max-h-full rounded-[16px] bg-background border border-border shadow-2xl overflow-hidden flex-col">
+      <View class="w-full max-w-xl h-96 max-h-full rounded-2xl bg-background border border-border shadow-2xl overflow-hidden flex-col">
         {/* Top Spotlight-style Search Input */}
         <View class="px-4 py-3.5 border-b border-border flex-row items-center gap-2.5">
           <Icon name="search" size={16} tone="muted" />
           <Input
             autoFocus
-            class="flex-1 text-[14px] text-foreground bg-transparent border-0"
+            class="flex-1 text-sm text-foreground bg-transparent border-0"
             placeholder={L("palette.placeholder")}
             value={query()}
             onChange={(e) => {
@@ -189,7 +189,7 @@ export function CommandPalette(props: CommandPaletteProps) {
           />
           <View
             role="button"
-            class="px-2 py-0.5 rounded-[6px] bg-muted hover:bg-muted/80"
+            class="px-2 py-0.5 rounded-md bg-muted hover:bg-muted/80"
             onPress={() => {
               if (query().trim()) {
                 query.set("");
@@ -199,7 +199,7 @@ export function CommandPalette(props: CommandPaletteProps) {
               }
             }}
           >
-            <Text class="text-[11px] text-muted-foreground">Esc</Text>
+            <Text class="text-xs text-muted-foreground">Esc</Text>
           </View>
         </View>
 
@@ -207,23 +207,23 @@ export function CommandPalette(props: CommandPaletteProps) {
           {/* Quick Actions (filtered alongside threads) */}
           <If when={filteredActions().length > 0}>
             <View class="mb-3">
-              <Text class="px-2.5 py-1 text-[11px] font-medium text-muted-foreground">
+              <Text class="px-2.5 py-1 text-xs font-medium text-muted-foreground">
                 {L("palette.quickActions")}
               </Text>
               <Each of={filteredActions()} key={(a) => a.id}>
                 {(act, idx) => (
                   <View
                     role="button"
-                    class={`px-3 py-2 rounded-[10px] active:scale-[0.99] flex-row items-center justify-between gap-2.5 transition-all duration-150 ${
+                    class={`px-3 py-2 rounded-xl active:scale-95 flex-row items-center justify-between gap-2.5 transition-all duration-150 ${
                       selectedIdx() === idx() ? "bg-muted ring-1 ring-ring/50" : "hover:bg-muted/80"
                     }`}
                     onPress={act().run}
                   >
                     <View class="flex-row items-center gap-2.5">
                       <Icon name={act().icon} size={14} tone="muted" />
-                      <Text class="text-[13px] text-foreground">{act().label}</Text>
+                      <Text class="text-sm text-foreground">{act().label}</Text>
                     </View>
-                    <Text class="text-[11px] text-muted-foreground">{act().shortcut}</Text>
+                    <Text class="text-xs text-muted-foreground">{act().shortcut}</Text>
                   </View>
                 )}
               </Each>
@@ -232,7 +232,7 @@ export function CommandPalette(props: CommandPaletteProps) {
 
           {/* Matching Threads + Body Snippets */}
           <View>
-            <Text class="px-2.5 py-1 text-[11px] font-medium text-muted-foreground">
+            <Text class="px-2.5 py-1 text-xs font-medium text-muted-foreground">
               {query().trim()
                 ? L("palette.matchingThreads", { count: hits().length })
                 : L("palette.recentThreads")}
@@ -242,7 +242,7 @@ export function CommandPalette(props: CommandPaletteProps) {
               else={
                 <If when={filteredActions().length === 0}>
                   <View class="px-3 py-8 items-center">
-                    <Text class="text-[12.5px] text-muted-foreground">
+                    <Text class="text-sm text-muted-foreground">
                       {L("palette.noMatches")}
                     </Text>
                   </View>
@@ -256,7 +256,7 @@ export function CommandPalette(props: CommandPaletteProps) {
                   return (
                     <View
                       role="button"
-                      class={`px-3 py-2 mb-0.5 rounded-[10px] flex-col gap-0.5 active:scale-[0.99] transition-all duration-150 ${
+                      class={`px-3 py-2 mb-0.5 rounded-xl flex-col gap-0.5 active:scale-95 transition-all duration-150 ${
                         isSelected()
                           ? "bg-muted ring-1 ring-ring/50"
                           : isCurrent()
@@ -269,14 +269,14 @@ export function CommandPalette(props: CommandPaletteProps) {
                       }}
                     >
                       <Text
-                        class="text-[13px] font-medium text-foreground"
+                        class="text-sm font-medium text-foreground"
                         style={{ numberOfLines: 1 }}
                       >
                         {hit().session.title}
                       </Text>
                       <If when={Boolean(hit().snippet)}>
                         <Text
-                          class="text-[12px] text-muted-foreground leading-[17px]"
+                          class="text-xs text-muted-foreground leading-4"
                           style={{ numberOfLines: 2 }}
                         >
                           {hit().snippet ?? ""}
@@ -290,10 +290,10 @@ export function CommandPalette(props: CommandPaletteProps) {
           </View>
         </Scroll>
         <View class="px-4 py-2 border-t border-border/60 bg-secondary/40 flex-row items-center justify-between">
-          <Text class="text-[11px] text-muted-foreground/80">
+          <Text class="text-xs text-muted-foreground/80">
             {desktop ? L("palette.hintDesktop") : L("palette.hintMobile")}
           </Text>
-          <Text class="text-[11px] text-muted-foreground/70">
+          <Text class="text-xs text-muted-foreground/70">
             {L("palette.itemCount", { count: totalCount() })}
           </Text>
         </View>

@@ -171,7 +171,7 @@ export function Sidebar(props: SidebarProps) {
 
   return (
     <View
-      class={`${isDesktop ? "w-60" : "w-[272px]"} shrink-0 bg-sidebar border-r border-sidebar-border flex-col relative`}
+      class={`${isDesktop ? "w-60" : "w-64"} shrink-0 bg-sidebar border-r border-sidebar-border flex-col relative`}
     >
       {/* macOS Traffic-Light Clearance / Mobile SafeArea + Brand Mark */}
       <View
@@ -251,7 +251,7 @@ export function Sidebar(props: SidebarProps) {
           <Each of={groups()} key={(g) => g.label}>
             {(group) => (
               <View class="mb-3.5">
-                <Text class="px-2.5 pt-1.5 pb-1 text-[11px] leading-4 font-medium tracking-wide text-muted-foreground/65">
+                <Text class="px-2.5 pt-1.5 pb-1 text-xs leading-4 font-medium tracking-wide text-muted-foreground/65">
                   {group().label}
                 </Text>
               <Each of={group().items} key={(s) => s.id}>
@@ -296,14 +296,14 @@ export function Sidebar(props: SidebarProps) {
                         >
                           <If when={multiSelect()}>
                             <View
-                              class={`w-3.5 h-3.5 rounded-[4px] border items-center justify-center ${
+                              class={`w-3.5 h-3.5 rounded border items-center justify-center ${
                                 selectedIds()[s().id]
                                   ? "bg-primary border-primary"
                                   : "border-muted-foreground/50 bg-background"
                               }`}
                             >
                               <If when={Boolean(selectedIds()[s().id])}>
-                                <Text class="text-[9px] font-bold text-primary-foreground">✓</Text>
+                                <Text class="text-xs font-bold text-primary-foreground">✓</Text>
                               </If>
                             </View>
                           </If>
@@ -360,7 +360,7 @@ export function Sidebar(props: SidebarProps) {
                                 );
                               }}
                             >
-                              <Text class="text-[12px] font-medium text-muted-foreground">···</Text>
+                              <Text class="text-xs font-medium text-muted-foreground">···</Text>
                             </View>
                           </If>
                         </View>
@@ -374,7 +374,7 @@ export function Sidebar(props: SidebarProps) {
                         >
                           <Input
                             autoFocus
-                            class="flex-1 text-[13px] text-foreground bg-transparent border-0"
+                            class="flex-1 text-sm text-foreground bg-transparent border-0"
                             value={renameDraft()}
                             onChange={(e) => renameDraft.set(e.value)}
                             onBlur={() => {
@@ -398,7 +398,7 @@ export function Sidebar(props: SidebarProps) {
                               if (next && next !== s().title) props.onRenameSession(s().id, next);
                             }}
                           >
-                            <Text class="text-[11px] font-medium text-accent">✓</Text>
+                            <Text class="text-xs font-medium text-accent">✓</Text>
                           </View>
                         </View>
                     </If>
@@ -449,7 +449,7 @@ export function Sidebar(props: SidebarProps) {
             </Text>
             <View
               role="button"
-              class="px-3 py-2.5 rounded-xl bg-secondary active:scale-[0.99]"
+              class="px-3 py-2.5 rounded-xl bg-secondary active:scale-95"
               onPress={() => {
                 const s = mobileActionSession();
                 mobileActionSession.set(null);
@@ -463,7 +463,7 @@ export function Sidebar(props: SidebarProps) {
             </View>
             <View
               role="button"
-              class="px-3 py-2.5 rounded-xl bg-secondary active:scale-[0.99]"
+              class="px-3 py-2.5 rounded-xl bg-secondary active:scale-95"
               onPress={() => {
                 const s = mobileActionSession();
                 mobileActionSession.set(null);
@@ -476,7 +476,7 @@ export function Sidebar(props: SidebarProps) {
             </View>
             <View
               role="button"
-              class="px-3 py-2.5 rounded-xl bg-secondary active:scale-[0.99]"
+              class="px-3 py-2.5 rounded-xl bg-secondary active:scale-95"
               onPress={() => {
                 const s = mobileActionSession();
                 mobileActionSession.set(null);
@@ -488,7 +488,7 @@ export function Sidebar(props: SidebarProps) {
             <If when={props.sessions().length > 1}>
               <View
                 role="button"
-                class="px-3 py-2.5 rounded-xl bg-destructive/15 active:scale-[0.99]"
+                class="px-3 py-2.5 rounded-xl bg-destructive/15 active:scale-95"
                 onPress={() => {
                   const s = mobileActionSession();
                   mobileActionSession.set(null);
@@ -513,15 +513,15 @@ export function Sidebar(props: SidebarProps) {
             <View
               role="button"
               accessibilityLabel="Settings"
-              class={`px-2.5 ${isDesktop ? "py-2" : "py-2.5"} rounded-[9px] hover:bg-muted/70 active:scale-[0.98] flex-row items-center justify-between transition-all duration-150 focus-visible:ring-2 focus-visible:ring-ring`}
+              class={`px-2.5 ${isDesktop ? "py-2" : "py-2.5"} rounded-lg hover:bg-muted/70 active:scale-95 flex-row items-center justify-between transition-all duration-150 focus-visible:ring-2 focus-visible:ring-ring`}
               onPress={props.onOpenSettings}
             >
               <View class="flex-row items-center gap-2.5">
                 <Icon name="settings" size={14} tone="muted" />
-                <Text class="text-[13px] text-muted-foreground">{props.t().settingsLabel}</Text>
+                <Text class="text-sm text-muted-foreground">{props.t().settingsLabel}</Text>
               </View>
               <If when={isDesktop}>
-                <Text class="text-[11px] text-muted-foreground/70">⌘,</Text>
+                <Text class="text-xs text-muted-foreground/70">⌘,</Text>
               </If>
             </View>
           }
@@ -530,28 +530,28 @@ export function Sidebar(props: SidebarProps) {
             <View class="flex-row items-center justify-between gap-1.5">
               <View
                 role="button"
-                class="flex-1 py-1.5 rounded-[8px] bg-card border border-border/80 hover:bg-muted/70 items-center"
+                class="flex-1 py-1.5 rounded-lg bg-card border border-border/80 hover:bg-muted/70 items-center"
                 onPress={() => {
                   const all: Record<string, boolean> = {};
                   for (const item of props.sessions()) all[item.id] = true;
                   selectedIds.set(all);
                 }}
               >
-                <Text class="text-[11.5px] font-medium text-foreground">
+                <Text class="text-xs font-medium text-foreground">
                   {L("sidebar.selectAll")}
                 </Text>
               </View>
               <View
                 role="button"
-                class="flex-1 py-1.5 rounded-[8px] bg-card border border-border/80 hover:bg-muted/70 items-center"
+                class="flex-1 py-1.5 rounded-lg bg-card border border-border/80 hover:bg-muted/70 items-center"
                 onPress={exitMultiSelect}
               >
-                <Text class="text-[11.5px] text-muted-foreground">{props.t().cancel}</Text>
+                <Text class="text-xs text-muted-foreground">{props.t().cancel}</Text>
               </View>
             </View>
             <View
               role="button"
-              class={`w-full py-1.5 rounded-[8px] items-center active:scale-[0.97] transition-all ${
+              class={`w-full py-1.5 rounded-lg items-center active:scale-95 transition-all ${
                 selectedCount() > 0 ? "bg-destructive" : "bg-muted"
               }`}
               onPress={() => {
@@ -564,7 +564,7 @@ export function Sidebar(props: SidebarProps) {
               }}
             >
               <Text
-                class={`text-[12px] font-medium ${
+                class={`text-xs font-medium ${
                   selectedCount() > 0 ? "text-destructive-foreground" : "text-muted-foreground"
                 }`}
               >

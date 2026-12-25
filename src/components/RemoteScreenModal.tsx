@@ -307,7 +307,7 @@ export function RemoteScreenModal(props: RemoteScreenModalProps) {
                 {L("remote.screenTitle")}
                 {frame()?.width ? ` · ${frame()!.width}×${frame()!.height}` : ""}
               </Text>
-              <Text class="text-[10px] text-zinc-400" style={{ numberOfLines: 1 }}>
+              <Text class="text-xs text-zinc-400" style={{ numberOfLines: 1 }}>
                 {displayHost()} · {frameStatusText()}
               </Text>
             </View>
@@ -346,7 +346,7 @@ export function RemoteScreenModal(props: RemoteScreenModalProps) {
               class="px-2.5 py-1 rounded-md bg-zinc-700 active:scale-95"
               onPress={props.onClose}
             >
-              <Text class="text-[11px] font-medium text-white">{L("remote.done")}</Text>
+              <Text class="text-xs font-medium text-white">{L("remote.done")}</Text>
             </View>
           </View>
         </View>
@@ -448,7 +448,7 @@ export function RemoteScreenModal(props: RemoteScreenModalProps) {
           </If>
 
           <If when={Boolean(frame()?.dataUrl) && keyboardFrame().height === 0}>
-            <Text class="text-[10.5px] text-zinc-500 mt-2">{L("remote.gestureHint")}</Text>
+            <Text class="text-xs text-zinc-500 mt-2">{L("remote.gestureHint")}</Text>
           </If>
         </View>
 
@@ -483,7 +483,7 @@ export function RemoteScreenModal(props: RemoteScreenModalProps) {
                       })
                     }
                   >
-                    <Text class="text-[11px] font-medium text-zinc-200">{item().label}</Text>
+                    <Text class="text-xs font-medium text-zinc-200">{item().label}</Text>
                   </View>
                 )}
               </Each>

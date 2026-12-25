@@ -273,7 +273,7 @@ export function WorkspacePanel(props: WorkspacePanelProps) {
   return (
     <View
       class={`${
-        wideDock() ? "w-[520px]" : "w-80"
+        wideDock() ? "w-full max-w-lg" : "w-80"
       } bg-sidebar border-l border-sidebar-border flex-col transition-all duration-200 ease-out`}
     >
       {/* Header with Files | Changes | Artifact tabs (token concentric rounded-xl / p-1 / rounded-lg) */}
@@ -371,23 +371,23 @@ export function WorkspacePanel(props: WorkspacePanelProps) {
                 const shortName = () => item().path.split("/").pop() ?? item().path;
                 const canUndo = () => hasUndoableBackup(item().toolCallId);
                 return (
-                  <View class="rounded-[12px] bg-card border border-border p-2.5 flex-col gap-1.5">
+                  <View class="rounded-xl bg-card border border-border p-2.5 flex-col gap-1.5">
                     <View class="flex-row items-center justify-between gap-2">
                       <Text
-                        class="text-[12px] font-medium text-foreground flex-1"
+                        class="text-xs font-medium text-foreground flex-1"
                         style={{ numberOfLines: 1 }}
                       >
                         {shortName()}
                       </Text>
-                      <Text class="text-[10px] text-accent uppercase">{item().action}</Text>
+                      <Text class="text-xs text-accent uppercase">{item().action}</Text>
                     </View>
-                    <Text class="text-[10.5px] text-muted-foreground" style={{ numberOfLines: 1 }}>
+                    <Text class="text-xs text-muted-foreground" style={{ numberOfLines: 1 }}>
                       {item().path}
                     </Text>
                     <View class="flex-row items-center gap-1.5 pt-1">
                       <View
                         role="button"
-                        class="px-2 py-0.5 rounded-[6px] bg-muted hover:bg-muted/80"
+                        class="px-2 py-0.5 rounded-md bg-muted hover:bg-muted/80"
                         onPress={() => {
                           props.onSelectTab("files");
                           void previewFileAtLine(item().path);
@@ -399,7 +399,7 @@ export function WorkspacePanel(props: WorkspacePanelProps) {
                       </View>
                       <View
                         role="button"
-                        class="px-2 py-0.5 rounded-[6px] bg-muted hover:bg-muted/80"
+                        class="px-2 py-0.5 rounded-md bg-muted hover:bg-muted/80"
                         onPress={() => {
                           try {
                             void revealPath(resolved());
@@ -408,12 +408,12 @@ export function WorkspacePanel(props: WorkspacePanelProps) {
                           }
                         }}
                       >
-                        <Text class="text-[10.5px] text-foreground">Finder</Text>
+                        <Text class="text-xs text-foreground">Finder</Text>
                       </View>
                       <If when={canUndo()}>
                         <View
                           role="button"
-                          class="px-2 py-0.5 rounded-[6px] bg-muted hover:bg-muted/80"
+                          class="px-2 py-0.5 rounded-md bg-muted hover:bg-muted/80"
                           onPress={() => {
                             void undoFileWrite(item().toolCallId).then((res) =>
                               props.onNotice(res.message),
@@ -443,15 +443,15 @@ export function WorkspacePanel(props: WorkspacePanelProps) {
             else={
               <View class="flex-1 items-center justify-center p-6 gap-3">
                 <Icon name="folder" size={22} tone="muted" />
-                <Text class="text-[12.5px] text-muted-foreground text-center">
+                <Text class="text-sm text-muted-foreground text-center">
                   {L("workspace.emptyHint")}
                 </Text>
                 <View
                   role="button"
-                  class="px-3 py-1.5 rounded-[10px] bg-primary active:scale-[0.97] transition-all duration-150"
+                  class="px-3 py-1.5 rounded-xl bg-primary active:scale-95 transition-all duration-150"
                   onPress={props.onChooseFolder}
                 >
-                  <Text class="text-[12px] font-medium text-primary-foreground">
+                  <Text class="text-xs font-medium text-primary-foreground">
                     {L("workspace.chooseFolder")}
                   </Text>
                 </View>
@@ -459,31 +459,31 @@ export function WorkspacePanel(props: WorkspacePanelProps) {
             }
           >
             <View class="px-3 py-2 border-b border-border flex-row items-center justify-between gap-1">
-              <Text class="text-[12px] font-medium text-foreground flex-1" style={{ numberOfLines: 1 }}>
+              <Text class="text-xs font-medium text-foreground flex-1" style={{ numberOfLines: 1 }}>
                 {currentDir().split(/[/\\]/).pop()}
               </Text>
               <If when={detectPlatform() === "macos"}>
                 <View class="flex-row items-center gap-1">
                   <View
                     role="button"
-                    class="px-2 py-0.5 rounded-[6px] bg-muted/80 hover:bg-muted active:scale-[0.95]"
+                    class="px-2 py-0.5 rounded-md bg-muted/80 hover:bg-muted active:scale-95"
                     onPress={() => void revealPath(currentDir()).catch(() => undefined)}
                   >
-                    <Text class="text-[10.5px] text-foreground">Finder</Text>
+                    <Text class="text-xs text-foreground">Finder</Text>
                   </View>
                   <View
                     role="button"
-                    class="px-2 py-0.5 rounded-[6px] bg-muted/80 hover:bg-muted active:scale-[0.95]"
+                    class="px-2 py-0.5 rounded-md bg-muted/80 hover:bg-muted active:scale-95"
                     onPress={() => openExternalApp("Terminal", currentDir())}
                   >
-                    <Text class="text-[10.5px] text-foreground">Term</Text>
+                    <Text class="text-xs text-foreground">Term</Text>
                   </View>
                   <View
                     role="button"
-                    class="px-2 py-0.5 rounded-[6px] bg-muted/80 hover:bg-muted active:scale-[0.95]"
+                    class="px-2 py-0.5 rounded-md bg-muted/80 hover:bg-muted active:scale-95"
                     onPress={() => openExternalApp("Visual Studio Code", currentDir())}
                   >
-                    <Text class="text-[10.5px] text-foreground">Code</Text>
+                    <Text class="text-xs text-foreground">Code</Text>
                   </View>
                 </View>
               </If>
@@ -493,17 +493,17 @@ export function WorkspacePanel(props: WorkspacePanelProps) {
               <If when={canGoUp()}>
                 <View
                   role="button"
-                  class="px-2.5 py-1.5 mb-0.5 rounded-[8px] hover:bg-muted/70 flex-row items-center gap-2"
+                  class="px-2.5 py-1.5 mb-0.5 rounded-lg hover:bg-muted/70 flex-row items-center gap-2"
                   onPress={goUp}
                 >
                   <Icon name="folder" size={13} tone="muted" />
-                  <Text class="text-[12.5px] text-muted-foreground">..</Text>
+                  <Text class="text-sm text-muted-foreground">..</Text>
                 </View>
               </If>
 
               <Each of={entries()} key={(e) => e.fullPath}>
                 {(item) => (
-                  <View class="px-2 py-1.5 mb-0.5 rounded-[8px] hover:bg-muted/70 flex-row items-center justify-between gap-1.5">
+                  <View class="px-2 py-1.5 mb-0.5 rounded-lg hover:bg-muted/70 flex-row items-center justify-between gap-1.5">
                     <View
                       role="button"
                       class="flex-1 min-w-0 flex-row items-center gap-2"
@@ -522,7 +522,7 @@ export function WorkspacePanel(props: WorkspacePanelProps) {
                         tone={item().isDir ? "foreground" : "muted"}
                       />
                       <Text
-                        class={`text-[12.5px] flex-1 ${
+                        class={`text-sm flex-1 ${
                           item().isDir ? "font-medium text-foreground" : "text-foreground"
                         }`}
                         style={{ numberOfLines: 1 }}
@@ -533,10 +533,10 @@ export function WorkspacePanel(props: WorkspacePanelProps) {
                     <If when={!item().isDir}>
                       <View
                         role="button"
-                        class="px-1.5 py-0.5 rounded-[6px] bg-muted/80 hover:bg-muted active:scale-[0.95]"
+                        class="px-1.5 py-0.5 rounded-md bg-muted/80 hover:bg-muted active:scale-95"
                         onPress={() => props.onInsertMention(item().name, item().fullPath)}
                       >
-                        <Text class="text-[10.5px] font-medium text-foreground">@</Text>
+                        <Text class="text-xs font-medium text-foreground">@</Text>
                       </View>
                     </If>
                   </View>
@@ -545,9 +545,9 @@ export function WorkspacePanel(props: WorkspacePanelProps) {
             </Scroll>
 
             <If when={Boolean(previewName())}>
-              <View class="h-[190px] border-t border-border bg-background flex-col">
+              <View class="h-48 border-t border-border bg-background flex-col">
                 <View class="px-3 py-1.5 border-b border-border flex-row items-center justify-between">
-                  <Text class="text-[11.5px] font-medium text-foreground flex-1" style={{ numberOfLines: 1 }}>
+                  <Text class="text-xs font-medium text-foreground flex-1" style={{ numberOfLines: 1 }}>
                     {previewName()}
                   </Text>
                   <View
@@ -558,13 +558,13 @@ export function WorkspacePanel(props: WorkspacePanelProps) {
                       previewText.set("");
                     }}
                   >
-                    <Text class="text-[12px] text-muted-foreground">×</Text>
+                    <Text class="text-xs text-muted-foreground">×</Text>
                   </View>
                 </View>
                 <Scroll class="flex-1" contentClass="p-2.5">
                   <View selectable>
                     <Text
-                      class="text-[11px] leading-[17px] text-muted-foreground"
+                      class="text-xs leading-4 text-muted-foreground"
                       style={getMonoFontFamily() ? { fontFamily: getMonoFontFamily() } : {}}
                     >
                       {previewText()}
@@ -585,7 +585,7 @@ export function WorkspacePanel(props: WorkspacePanelProps) {
             else={
               <View class="flex-1 items-center justify-center p-6 gap-2">
                 <Icon name="book-open" size={20} tone="muted" />
-                <Text class="text-[12.5px] text-muted-foreground text-center">
+                <Text class="text-sm text-muted-foreground text-center">
                   {L("workspace.artifactEmptyHint")}
                 </Text>
               </View>
@@ -593,11 +593,11 @@ export function WorkspacePanel(props: WorkspacePanelProps) {
           >
             <View class="px-3 py-2 border-b border-border flex-col gap-1.5 bg-secondary/50">
               <View class="flex-row items-center justify-between gap-2">
-                <Text class="text-[12px] font-medium text-foreground flex-1" style={{ numberOfLines: 1 }}>
+                <Text class="text-xs font-medium text-foreground flex-1" style={{ numberOfLines: 1 }}>
                   {props.artifact()?.title ?? ""}
                 </Text>
                 <If when={(props.artifact()?.versions?.length ?? 0) > 1}>
-                  <View class="flex-row items-center gap-0.5 px-1 py-0.5 rounded-[6px] bg-muted">
+                  <View class="flex-row items-center gap-0.5 px-1 py-0.5 rounded-md bg-muted">
                     <View
                       role="button"
                       accessibilityLabel="Previous artifact version"
@@ -613,7 +613,7 @@ export function WorkspacePanel(props: WorkspacePanelProps) {
                     >
                       <Icon name="chevron-left" size={11} tone="muted" />
                     </View>
-                    <Text class="text-[10px] font-medium text-accent px-0.5">
+                    <Text class="text-xs font-medium text-accent px-0.5">
                       v{selectedArtifactVer() ?? props.artifact()?.version ?? 1}/
                       {props.artifact()?.versions?.length ?? 1}
                     </Text>
@@ -637,26 +637,26 @@ export function WorkspacePanel(props: WorkspacePanelProps) {
               </View>
               <View class="flex-row items-center justify-between gap-1.5">
                 <If when={isPreviewableArtifact(props.artifact())}>
-                  <View class="p-0.5 rounded-[7px] bg-muted flex-row">
+                  <View class="p-0.5 rounded-md bg-muted flex-row">
                     <View
                       role="button"
-                      class={`px-2 py-0.5 rounded-[5px] ${
+                      class={`px-2 py-0.5 rounded-md ${
                         artifactMode() === "code" ? "bg-card shadow-xs" : ""
                       }`}
                       onPress={() => artifactMode.set("code")}
                     >
-                      <Text class="text-[10.5px] font-medium text-foreground">
+                      <Text class="text-xs font-medium text-foreground">
                         {L("workspace.codeTab")}
                       </Text>
                     </View>
                     <View
                       role="button"
-                      class={`px-2 py-0.5 rounded-[5px] ${
+                      class={`px-2 py-0.5 rounded-md ${
                         artifactMode() === "preview" ? "bg-card shadow-xs" : ""
                       }`}
                       onPress={() => artifactMode.set("preview")}
                     >
-                      <Text class="text-[10.5px] font-medium text-foreground">
+                      <Text class="text-xs font-medium text-foreground">
                         {L("workspace.previewTab")}
                       </Text>
                     </View>
@@ -664,7 +664,7 @@ export function WorkspacePanel(props: WorkspacePanelProps) {
                 </If>
                 <View
                   role="button"
-                  class={`px-2 py-1 rounded-[6px] flex-row items-center gap-1 active:scale-[0.94] transition-all duration-150 ${
+                  class={`px-2 py-1 rounded-md flex-row items-center gap-1 active:scale-95 transition-all duration-150 ${
                     copiedArtifact() ? "bg-primary/10" : "bg-muted hover:bg-muted/80"
                   }`}
                   onPress={() => {
@@ -682,10 +682,10 @@ export function WorkspacePanel(props: WorkspacePanelProps) {
                   }}
                 >
                   <If when={copiedArtifact()}>
-                    <Text class="text-[11px] font-semibold text-accent">✓</Text>
+                    <Text class="text-xs font-semibold text-accent">✓</Text>
                   </If>
                   <Text
-                    class={`text-[11px] transition-colors ${
+                    class={`text-xs transition-colors ${
                       copiedArtifact() ? "text-accent font-medium" : "text-foreground"
                     }`}
                   >
@@ -694,10 +694,10 @@ export function WorkspacePanel(props: WorkspacePanelProps) {
                 </View>
                 <View
                   role="button"
-                  class="px-2 py-1 rounded-[6px] bg-primary active:scale-[0.95]"
+                  class="px-2 py-1 rounded-md bg-primary active:scale-95"
                   onPress={() => void handleSaveArtifact()}
                 >
-                  <Text class="text-[11px] font-medium text-primary-foreground">
+                  <Text class="text-xs font-medium text-primary-foreground">
                     {L("workspace.saveBtn")}
                   </Text>
                 </View>
@@ -709,7 +709,7 @@ export function WorkspacePanel(props: WorkspacePanelProps) {
                 <Scroll class="flex-1" contentClass="p-3.5">
                   <View selectable>
                     <Text
-                      class="text-[12.5px] leading-[19px]"
+                      class="text-sm leading-5"
                       style={getMonoFontFamily() ? { fontFamily: getMonoFontFamily() } : {}}
                     >
                       <Each of={artifactTokens()} key="index">
@@ -733,15 +733,15 @@ export function WorkspacePanel(props: WorkspacePanelProps) {
                   when={WebView.available()}
                   else={
                     <View class="flex-1 items-center justify-center p-6 gap-2.5">
-                      <Text class="text-[12px] text-muted-foreground text-center">
+                      <Text class="text-xs text-muted-foreground text-center">
                         {props.artifact()?.title ?? ""}
                       </Text>
                       <View
                         role="button"
-                        class="px-3 py-1.5 rounded-lg bg-primary active:scale-[0.96]"
+                        class="px-3 py-1.5 rounded-lg bg-primary active:scale-95"
                         onPress={() => void openArtifactInBrowser()}
                       >
-                        <Text class="text-[11.5px] font-medium text-primary-foreground">
+                        <Text class="text-xs font-medium text-primary-foreground">
                           {L("workspace.openBrowser")}
                         </Text>
                       </View>

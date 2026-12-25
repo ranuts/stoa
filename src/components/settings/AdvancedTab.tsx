@@ -200,18 +200,18 @@ export function AdvancedTab(props: SettingsModalProps) {
             onPress={() => proTuningOpen.update((v) => !v)}
           >
             <View class="flex-1 min-w-0">
-              <Text class="text-[13px] font-medium text-foreground">
+              <Text class="text-sm font-medium text-foreground">
                 {L("advanced.proTuningTitle")}
               </Text>
-              <Text class="text-[11.5px] text-muted-foreground mt-0.5">
+              <Text class="text-xs text-muted-foreground mt-0.5">
                 {SPEC_LABELS[props.specMode()]}
                 {props.ecoMode() ? " · Eco ON" : ""}
                 {props.strictJson() ? " · JSON ON" : ""}
                 {props.cpuMoeOffload() ? " · MoE Offload" : ""}
               </Text>
             </View>
-            <View class="px-2.5 py-1 rounded-[7px] bg-secondary border border-border/70">
-              <Text class="text-[11px] font-medium text-foreground">
+            <View class="px-2.5 py-1 rounded-md bg-secondary border border-border/70">
+              <Text class="text-xs font-medium text-foreground">
                 {proTuningOpen() ? L("common.hide") : L("common.configure")}
               </Text>
             </View>
@@ -261,24 +261,24 @@ export function AdvancedTab(props: SettingsModalProps) {
                 <View class="flex-row gap-2">
                   <View
                     role="button"
-                    class="flex-1 py-2 rounded-lg bg-card border border-border/80 hover:bg-muted/70 active:scale-[0.98] items-center transition-all duration-150"
+                    class="flex-1 py-2 rounded-lg bg-card border border-border/80 hover:bg-muted/70 active:scale-95 items-center transition-all duration-150"
                     onPress={props.onSaveKvSlot}
                   >
-                    <Text class="text-[12px] font-medium text-foreground">{props.t().saveKv}</Text>
+                    <Text class="text-xs font-medium text-foreground">{props.t().saveKv}</Text>
                   </View>
                   <View
                     role="button"
-                    class="flex-1 py-2 rounded-lg bg-card border border-border/80 hover:bg-muted/70 active:scale-[0.98] items-center transition-all duration-150"
+                    class="flex-1 py-2 rounded-lg bg-card border border-border/80 hover:bg-muted/70 active:scale-95 items-center transition-all duration-150"
                     onPress={props.onRestoreKvSlot}
                   >
-                    <Text class="text-[12px] font-medium text-foreground">{props.t().loadKv}</Text>
+                    <Text class="text-xs font-medium text-foreground">{props.t().loadKv}</Text>
                   </View>
                 </View>
 
                 <View>
-                  <Text class="text-[11px] text-muted-foreground mb-1">{props.t().localServerUrl}</Text>
+                  <Text class="text-xs text-muted-foreground mb-1">{props.t().localServerUrl}</Text>
                   <Input
-                    class="w-full px-3 py-1.5 rounded-lg bg-background border border-border/80 text-[12px] text-foreground"
+                    class="w-full px-3 py-1.5 rounded-lg bg-background border border-border/80 text-xs text-foreground"
                     value={props.baseUrl()}
                     onChange={(e) => props.onBaseUrlChange(e.value)}
                   />
@@ -286,7 +286,7 @@ export function AdvancedTab(props: SettingsModalProps) {
 
                 <If when={Boolean(props.engineLog())}>
                   <View class="rounded-lg bg-secondary/70 border border-border/70 px-3 py-2 flex-row items-center justify-between gap-2">
-                    <Text class="text-[11px] text-muted-foreground flex-1" style={{ numberOfLines: 2 }}>
+                    <Text class="text-xs text-muted-foreground flex-1" style={{ numberOfLines: 2 }}>
                       {props.engineLog()}
                     </Text>
                     <View
@@ -298,7 +298,7 @@ export function AdvancedTab(props: SettingsModalProps) {
                         });
                       }}
                     >
-                      <Text class="text-[10.5px] font-medium text-foreground">{L("common.copy")}</Text>
+                      <Text class="text-xs font-medium text-foreground">{L("common.copy")}</Text>
                     </View>
                   </View>
                 </If>

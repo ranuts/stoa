@@ -116,15 +116,15 @@ export function CompareModal(props: CompareModalProps) {
     const currentOpt = () =>
       opts().length > 0 ? opts()[state().optionIdx % opts().length] : null;
     return (
-      <View class="flex-1 min-w-0 rounded-[16px] bg-card border border-border flex-col overflow-hidden">
+      <View class="flex-1 min-w-0 rounded-2xl bg-card border border-border flex-col overflow-hidden">
         <View class="px-3 py-2 border-b border-border flex-row items-center justify-between gap-2 bg-secondary/40">
           <View class="flex-row items-center gap-1.5 flex-1 min-w-0">
-            <Text class="text-[12px] font-medium text-foreground" style={{ numberOfLines: 1 }}>
+            <Text class="text-xs font-medium text-foreground" style={{ numberOfLines: 1 }}>
               {title}: {currentOpt()?.label ?? "—"}
             </Text>
             <If when={Boolean(currentOpt())}>
               <View class="px-1.5 py-0.5 rounded bg-muted">
-                <Text class="text-[10px] text-muted-foreground">
+                <Text class="text-xs text-muted-foreground">
                   {currentOpt()?.route === "cloud" ? "Cloud" : "Local"}
                 </Text>
               </View>
@@ -143,7 +143,7 @@ export function CompareModal(props: CompareModalProps) {
         </View>
         <Scroll class="flex-1" contentClass="p-3" style={{ minHeight: 220, maxHeight: 360 }}>
           <If when={Boolean(state().error)}>
-            <Text class="text-[12px] text-destructive">{state().error}</Text>
+            <Text class="text-xs text-destructive">{state().error}</Text>
           </If>
           <If when={!state().error}>
             <If
@@ -165,7 +165,7 @@ export function CompareModal(props: CompareModalProps) {
           </If>
         </Scroll>
         <View class="px-3 py-2 border-t border-border flex-row items-center justify-between">
-          <Text class="text-[10.5px] text-muted-foreground">
+          <Text class="text-xs text-muted-foreground">
             {state().metrics
               ? `${(state().metrics!.wallMs / 1000).toFixed(1)}s${
                   typeof state().metrics?.predTps === "number"
@@ -217,7 +217,7 @@ export function CompareModal(props: CompareModalProps) {
             props.onClose();
           }}
         />
-        <View class="w-full max-w-[900px] max-h-full rounded-[24px] bg-background border border-border shadow-xl p-4 flex-col gap-3">
+        <View class="w-full max-w-4xl max-h-full rounded-3xl bg-background border border-border shadow-xl p-4 flex-col gap-3">
           <View class="flex-row items-center justify-between">
             <View class="flex-1 min-w-0">
               <Text class="text-sm font-medium text-foreground">
@@ -238,13 +238,13 @@ export function CompareModal(props: CompareModalProps) {
                 props.onClose();
               }}
             >
-              <Text class="text-[15px] text-muted-foreground">×</Text>
+              <Text class="text-base text-muted-foreground">×</Text>
             </View>
           </View>
 
           <View class="flex-row gap-2">
             <Input
-              class="flex-1 px-3 py-1.5 rounded-lg bg-card border border-border text-[12.5px] text-foreground"
+              class="flex-1 px-3 py-1.5 rounded-lg bg-card border border-border text-sm text-foreground"
               placeholder={L("compare.placeholder")}
               value={promptDraft()}
               onChange={(e) => promptDraft.set(e.value)}
@@ -280,17 +280,17 @@ export function CompareModal(props: CompareModalProps) {
           </View>
 
           <If when={!desktop}>
-            <View class="flex-row p-0.5 rounded-[10px] bg-muted self-start">
+            <View class="flex-row p-0.5 rounded-xl bg-muted self-start">
               <View
                 role="button"
-                class={`px-3 py-1 rounded-[8px] ${activeMobilePane() === "A" ? "bg-card shadow-xs" : ""}`}
+                class={`px-3 py-1 rounded-lg ${activeMobilePane() === "A" ? "bg-card shadow-xs" : ""}`}
                 onPress={() => activeMobilePane.set("A")}
               >
                 <Text class="text-xs font-medium text-foreground">{L("compare.modelA")}</Text>
               </View>
               <View
                 role="button"
-                class={`px-3 py-1 rounded-[8px] ${activeMobilePane() === "B" ? "bg-card shadow-xs" : ""}`}
+                class={`px-3 py-1 rounded-lg ${activeMobilePane() === "B" ? "bg-card shadow-xs" : ""}`}
                 onPress={() => activeMobilePane.set("B")}
               >
                 <Text class="text-xs font-medium text-foreground">{L("compare.modelB")}</Text>

@@ -138,6 +138,9 @@ export interface SettingsModalProps {
   onSetProviderFailoverOrder?: (order: string[]) => void;
   settingsSearchQuery?: () => string;
   onSetSettingsSearchQuery?: (q: string) => void;
+  onExportThreadsBackup?: () => void;
+  onPruneOldThreads?: () => void;
+  onCredentialsCleared?: () => void;
   onCheckUpdates: () => void;
   onClose: () => void;
   onNotice: (msg: string) => void;
@@ -164,9 +167,9 @@ export function SettingsPageHeader(p: {
   return (
     <View class="pb-4 mb-1 border-b border-border/65 flex-row items-start justify-between gap-3">
       <View class="flex-1 min-w-0">
-        <Text class="text-[18px] font-medium text-foreground tracking-tight">{p.title}</Text>
+        <Text class="text-lg font-medium text-foreground tracking-tight">{p.title}</Text>
         <If when={Boolean(p.subtitle)}>
-          <Text class="text-[12.5px] text-muted-foreground mt-1 leading-[18px]">
+          <Text class="text-sm text-muted-foreground mt-1 leading-4">
             {p.subtitle ?? ""}
           </Text>
         </If>
@@ -178,7 +181,7 @@ export function SettingsPageHeader(p: {
 
 export function SectionLabel(p: { title: string }) {
   return (
-    <Text class="text-[11px] font-medium uppercase tracking-wider text-muted-foreground/80 px-1 pt-2">
+    <Text class="text-xs font-medium uppercase tracking-wider text-muted-foreground/80 px-1 pt-2">
       {p.title}
     </Text>
   );
@@ -198,26 +201,26 @@ export function SegmentedRow<T extends string>(p: {
         p.last ? "" : "border-b border-border/70"
       }`}
     >
-      <View class="flex-1 min-w-[180px]">
-        <Text class="text-[13px] font-medium text-foreground">{p.label}</Text>
+      <View class="flex-1 min-w-44">
+        <Text class="text-sm font-medium text-foreground">{p.label}</Text>
         <If when={Boolean(p.desc)}>
-          <Text class="text-[11.5px] text-muted-foreground mt-0.5">{p.desc ?? ""}</Text>
+          <Text class="text-xs text-muted-foreground mt-0.5">{p.desc ?? ""}</Text>
         </If>
       </View>
-      <View class="p-0.5 rounded-[9px] bg-muted/90 flex-row gap-0.5">
+      <View class="p-0.5 rounded-lg bg-muted/90 flex-row gap-0.5">
         <Each of={p.options} key={(opt) => opt.id}>
           {(opt) => {
             const active = () => p.value() === opt().id;
             return (
               <View
                 role="button"
-                class={`px-2.5 py-1 rounded-[7px] transition-all duration-150 active:scale-[0.97] focus-visible:ring-2 focus-visible:ring-ring ${
+                class={`px-2.5 py-1 rounded-md transition-all duration-150 active:scale-95 focus-visible:ring-2 focus-visible:ring-ring ${
                   active() ? "bg-card shadow-xs" : "hover:bg-card/45"
                 }`}
                 onPress={() => p.onChange(opt().id)}
               >
                 <Text
-                  class={`text-[11.5px] ${
+                  class={`text-xs ${
                     active() ? "font-medium text-foreground" : "text-muted-foreground"
                   }`}
                 >
@@ -263,13 +266,13 @@ export function ConfirmActionButton(p: {
     <View
       role="button"
       accessibilityLabel={p.accessibilityLabel ?? p.label}
-      class={`px-2.5 py-1 rounded-[6px] transition-all duration-150 active:scale-95 focus-visible:ring-2 focus-visible:ring-ring ${
+      class={`px-2.5 py-1 rounded-md transition-all duration-150 active:scale-95 focus-visible:ring-2 focus-visible:ring-ring ${
         armed() ? "bg-destructive" : "hover:bg-muted/80"
       }`}
       onPress={handlePress}
     >
       <Text
-        class={`text-[11px] font-medium ${
+        class={`text-xs font-medium ${
           armed() ? "text-destructive-foreground" : "text-muted-foreground"
         }`}
       >
@@ -294,14 +297,14 @@ export function FormRow(p: {
       }`}
     >
       <View class="flex-1 min-w-0">
-        <Text class="text-[13px] font-medium text-foreground">{p.label}</Text>
+        <Text class="text-sm font-medium text-foreground">{p.label}</Text>
         <If when={Boolean(p.desc)}>
-          <Text class="text-[11px] text-muted-foreground mt-0.5">{p.desc ?? ""}</Text>
+          <Text class="text-xs text-muted-foreground mt-0.5">{p.desc ?? ""}</Text>
         </If>
       </View>
       <View
         role="button"
-        class={`px-3 py-1 rounded-[8px] border active:scale-[0.96] transition-all duration-150 focus-visible:ring-2 focus-visible:ring-ring ${
+        class={`px-3 py-1 rounded-lg border active:scale-95 transition-all duration-150 focus-visible:ring-2 focus-visible:ring-ring ${
           p.active
             ? "bg-primary border-primary hover:opacity-90"
             : "bg-muted/80 border-border/80 hover:bg-muted"
@@ -309,7 +312,7 @@ export function FormRow(p: {
         onPress={p.onPress}
       >
         <Text
-          class={`text-[12px] font-medium ${
+          class={`text-xs font-medium ${
             p.active ? "text-primary-foreground" : "text-foreground"
           }`}
         >
@@ -334,9 +337,9 @@ export function SwitchRow(p: {
       }`}
     >
       <View class="flex-1 min-w-0">
-        <Text class="text-[13px] font-medium text-foreground">{p.label}</Text>
+        <Text class="text-sm font-medium text-foreground">{p.label}</Text>
         <If when={Boolean(p.desc)}>
-          <Text class="text-[11px] text-muted-foreground mt-0.5">{p.desc ?? ""}</Text>
+          <Text class="text-xs text-muted-foreground mt-0.5">{p.desc ?? ""}</Text>
         </If>
       </View>
       <Switch

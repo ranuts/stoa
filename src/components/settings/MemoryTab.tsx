@@ -53,7 +53,7 @@ export function MemoryTab(props: SettingsModalProps) {
         <SectionLabel title={L("settings.sectionPersona")} />
         <View class="rounded-xl bg-card border border-border/80">
           <View class="px-4 py-3 border-b border-border/70 flex-col gap-2">
-            <Text class="text-[13px] font-medium text-foreground">{props.t().agentPreset}</Text>
+            <Text class="text-sm font-medium text-foreground">{props.t().agentPreset}</Text>
             <View class="flex-row flex-wrap gap-1.5">
               <Each of={PRESETS} key={(p) => p.id}>
                 {(p) => {
@@ -61,7 +61,7 @@ export function MemoryTab(props: SettingsModalProps) {
                   return (
                     <View
                       role="button"
-                      class={`px-2.5 py-1 rounded-[8px] border transition-all duration-150 active:scale-[0.96] focus-visible:ring-2 focus-visible:ring-ring ${
+                      class={`px-2.5 py-1 rounded-lg border transition-all duration-150 active:scale-95 focus-visible:ring-2 focus-visible:ring-ring ${
                         active()
                           ? "bg-primary border-primary"
                           : "bg-secondary/70 border-border/80 hover:bg-muted/80"
@@ -69,7 +69,7 @@ export function MemoryTab(props: SettingsModalProps) {
                       onPress={() => props.onSelectPreset(p().id)}
                     >
                       <Text
-                        class={`text-[11.5px] font-medium ${
+                        class={`text-xs font-medium ${
                           active() ? "text-primary-foreground" : "text-foreground"
                         }`}
                       >
@@ -83,10 +83,10 @@ export function MemoryTab(props: SettingsModalProps) {
           </View>
 
           <View class="px-4 py-3 flex-col gap-1.5">
-            <Text class="text-[13px] font-medium text-foreground">{L("settings.customSysPrompt")}</Text>
+            <Text class="text-sm font-medium text-foreground">{L("settings.customSysPrompt")}</Text>
             <Input
               multiline
-              class="w-full min-h-[58px] px-3 py-2 rounded-[9px] bg-background border border-border/80 text-[12px] text-foreground"
+              class="w-full min-h-14 px-3 py-2 rounded-lg bg-background border border-border/80 text-xs text-foreground"
               placeholder={L("settings.customSysPromptPlaceholder")}
               value={props.customSystemPrompt()}
               onChange={(e) => props.onCustomSystemPromptChange(e.value)}
@@ -101,7 +101,7 @@ export function MemoryTab(props: SettingsModalProps) {
         <View class="rounded-xl bg-card border border-border/80 p-3.5 flex-col gap-3">
           <View class="flex-row items-center gap-2">
             <Input
-              class="flex-1 px-3 py-1.5 rounded-[8px] bg-background border border-input text-[12.5px] text-foreground"
+              class="flex-1 px-3 py-1.5 rounded-lg bg-background border border-input text-sm text-foreground"
               placeholder={L("memory.placeholder")}
               value={draft()}
               onChange={(e) => draft.set(e.value)}
@@ -109,10 +109,10 @@ export function MemoryTab(props: SettingsModalProps) {
             />
             <View
               role="button"
-              class="px-3.5 py-1.5 rounded-[8px] bg-primary hover:opacity-90 active:scale-95 transition-all"
+              class="px-3.5 py-1.5 rounded-lg bg-primary hover:opacity-90 active:scale-95 transition-all"
               onPress={submitMemory}
             >
-              <Text class="text-[12px] font-medium text-primary-foreground">{L("common.add")}</Text>
+              <Text class="text-xs font-medium text-primary-foreground">{L("common.add")}</Text>
             </View>
           </View>
 
@@ -120,21 +120,21 @@ export function MemoryTab(props: SettingsModalProps) {
             when={props.memories().length > 0}
             else={
               <View class="py-3 items-center gap-2">
-                <Text class="text-[12px] text-muted-foreground">{L("memory.emptyHint")}</Text>
+                <Text class="text-xs text-muted-foreground">{L("memory.emptyHint")}</Text>
                 <View class="flex-row flex-wrap justify-center gap-1.5">
                   <View
                     role="button"
                     class="px-2.5 py-1 rounded-full bg-secondary hover:bg-muted/80"
                     onPress={() => props.onAddMemory(L("memory.starter1"))}
                   >
-                    <Text class="text-[11.5px] text-foreground">+ {L("memory.starter1")}</Text>
+                    <Text class="text-xs text-foreground">+ {L("memory.starter1")}</Text>
                   </View>
                   <View
                     role="button"
                     class="px-2.5 py-1 rounded-full bg-secondary hover:bg-muted/80"
                     onPress={() => props.onAddMemory(L("memory.starter2"))}
                   >
-                    <Text class="text-[11.5px] text-foreground">+ {L("memory.starter2")}</Text>
+                    <Text class="text-xs text-foreground">+ {L("memory.starter2")}</Text>
                   </View>
                 </View>
               </View>
@@ -150,14 +150,14 @@ export function MemoryTab(props: SettingsModalProps) {
                   >
                     <View class="flex-1 min-w-0 flex-col gap-0.5">
                       <Text
-                        class={`text-[12.5px] leading-[18px] ${
+                        class={`text-sm leading-4 ${
                           mem().enabled ? "text-foreground" : "text-muted-foreground line-through"
                         }`}
                       >
                         {mem().content}
                       </Text>
                       <If when={Boolean(mem().scope && mem().scope !== "global")}>
-                        <Text class="text-[10.5px] text-muted-foreground">
+                        <Text class="text-xs text-muted-foreground">
                           workspace: {mem().scope}
                         </Text>
                       </If>
@@ -192,10 +192,10 @@ export function MemoryTab(props: SettingsModalProps) {
             <View class="flex-col gap-1.5">
               <Each of={props.customSkills()} key={(sk) => sk.id}>
                 {(sk) => (
-                  <View class="px-3 py-2 rounded-[9px] bg-secondary/50 border border-border/60 flex-row items-center justify-between gap-2">
+                  <View class="px-3 py-2 rounded-lg bg-secondary/50 border border-border/60 flex-row items-center justify-between gap-2">
                     <View class="flex-1 min-w-0">
-                      <Text class="text-[12.5px] font-medium text-accent">{sk().command}</Text>
-                      <Text class="text-[11px] text-muted-foreground" style={{ numberOfLines: 1 }}>
+                      <Text class="text-sm font-medium text-accent">{sk().command}</Text>
+                      <Text class="text-xs text-muted-foreground" style={{ numberOfLines: 1 }}>
                         {sk().prompt}
                       </Text>
                     </View>
@@ -211,14 +211,14 @@ export function MemoryTab(props: SettingsModalProps) {
           </If>
           <View class={props.desktop ? "flex-row gap-2" : "flex-col gap-2"}>
             <Input
-              class={`${props.desktop ? "w-[104px]" : "w-full"} px-2.5 py-1.5 rounded-[8px] bg-background border border-input text-[12px] text-foreground`}
+              class={`${props.desktop ? "w-28" : "w-full"} px-2.5 py-1.5 rounded-lg bg-background border border-input text-xs text-foreground`}
               placeholder="/translate"
               value={newSkillCmd()}
               onChange={(e) => newSkillCmd.set(e.value)}
             />
             <View class="flex-1 flex-row gap-2">
               <Input
-                class="flex-1 px-2.5 py-1.5 rounded-[8px] bg-background border border-input text-[12px] text-foreground"
+                class="flex-1 px-2.5 py-1.5 rounded-lg bg-background border border-input text-xs text-foreground"
                 placeholder={L("settings.skillPromptPlaceholder")}
                 value={newSkillPrompt()}
                 onChange={(e) => newSkillPrompt.set(e.value)}
@@ -226,12 +226,12 @@ export function MemoryTab(props: SettingsModalProps) {
               />
               <View
                 role="button"
-                class={`px-3 py-1.5 rounded-[8px] bg-primary active:scale-95 transition-all ${
+                class={`px-3 py-1.5 rounded-lg bg-primary active:scale-95 transition-all ${
                   newSkillCmd().trim() && newSkillPrompt().trim() ? "hover:opacity-90" : "opacity-50"
                 }`}
                 onPress={submitSkill}
               >
-                <Text class="text-[11.5px] font-medium text-primary-foreground">{L("common.add")}</Text>
+                <Text class="text-xs font-medium text-primary-foreground">{L("common.add")}</Text>
               </View>
             </View>
           </View>

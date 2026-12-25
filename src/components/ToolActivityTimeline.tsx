@@ -117,14 +117,14 @@ export function ToolActivityTimeline(props: ToolActivityTimelineProps) {
       <If when={!props.embedded}>
         <View
           role="button"
-          class="self-start px-2.5 py-1 rounded-[8px] hover:bg-muted/60 active:scale-[0.98] flex-row items-center gap-2 transition-all duration-150"
+          class="self-start px-2.5 py-1 rounded-lg hover:bg-muted/60 active:scale-95 flex-row items-center gap-2 transition-all duration-150"
           onPress={() => groupOverride.set(!groupOpen())}
         >
           <View
             class="w-1.5 h-1.5 rounded-full"
             style={{ backgroundColor: props.running() ? "#28a948" : "#8a8a94" }}
           />
-          <Text class="text-[12px] font-medium text-muted-foreground">
+          <Text class="text-xs font-medium text-muted-foreground">
             {summarizeToolGroup(props.tools(), props.locale(), props.running())}
           </Text>
           <Icon name={groupOpen() ? "chevron-down" : "chevron-right"} size={12} tone="muted" />
@@ -164,7 +164,7 @@ export function ToolActivityTimeline(props: ToolActivityTimelineProps) {
               };
               return (
                 <View class="flex-col">
-                  <View class="px-2 py-1 rounded-[7px] hover:bg-muted/50 flex-row items-center justify-between gap-2 transition-colors">
+                  <View class="px-2 py-1 rounded-md hover:bg-muted/50 flex-row items-center justify-between gap-2 transition-colors">
                     <View
                       role="button"
                       class="flex-row items-center gap-2 flex-1 min-w-0"
@@ -185,10 +185,10 @@ export function ToolActivityTimeline(props: ToolActivityTimelineProps) {
                         }`}
                       />
                       <Icon name={desc().icon} size={12} tone="muted" />
-                      <Text class="text-[12px] font-medium text-foreground">{desc().verb}</Text>
+                      <Text class="text-xs font-medium text-foreground">{desc().verb}</Text>
                       <If when={Boolean(desc().summary)}>
                         <Text
-                          class="text-[12px] text-muted-foreground flex-1"
+                          class="text-xs text-muted-foreground flex-1"
                           style={{ numberOfLines: 1 }}
                         >
                           {desc().summary}
@@ -206,7 +206,7 @@ export function ToolActivityTimeline(props: ToolActivityTimelineProps) {
                         <View
                           role="button"
                           accessibilityLabel="Undo file write"
-                          class="px-2 py-0.5 rounded-[6px] bg-card border border-border hover:bg-muted focus-visible:ring-2 focus-visible:ring-ring"
+                          class="px-2 py-0.5 rounded-md bg-card border border-border hover:bg-muted focus-visible:ring-2 focus-visible:ring-ring"
                           onPress={() => {
                             void undoFileWrite(tc().id).then((res) => {
                               if (res.ok) {
@@ -219,7 +219,7 @@ export function ToolActivityTimeline(props: ToolActivityTimelineProps) {
                             });
                           }}
                         >
-                          <Text class="text-[10.5px] font-medium text-foreground">
+                          <Text class="text-xs font-medium text-foreground">
                             {tr(props.locale(), "common.undo")}
                           </Text>
                         </View>
@@ -243,14 +243,14 @@ export function ToolActivityTimeline(props: ToolActivityTimelineProps) {
                     </View>
                   </View>
                   <If when={open()}>
-                    <View class="mx-2 mb-1.5 mt-0.5 px-2.5 py-2 rounded-[8px] bg-secondary/70 border border-border/70 flex-col gap-2">
+                    <View class="mx-2 mb-1.5 mt-0.5 px-2.5 py-2 rounded-lg bg-secondary/70 border border-border/70 flex-col gap-2">
                       <If when={Boolean(formattedArgs())}>
                         <View class="flex-col gap-0.5">
-                          <Text class="text-[10px] font-medium uppercase tracking-wider text-muted-foreground/70">
+                          <Text class="text-xs font-medium uppercase tracking-wider text-muted-foreground/70">
                             Input
                           </Text>
                           <Text
-                            class="text-[11.5px] leading-[17px] text-foreground/85"
+                            class="text-xs leading-4 text-foreground/85"
                             style={monoFont()}
                           >
                             {formattedArgs()}
@@ -259,7 +259,7 @@ export function ToolActivityTimeline(props: ToolActivityTimelineProps) {
                       </If>
                       <View class="flex-col gap-0.5">
                         <View class="flex-row items-center justify-between">
-                          <Text class="text-[10px] font-medium uppercase tracking-wider text-muted-foreground/70">
+                          <Text class="text-xs font-medium uppercase tracking-wider text-muted-foreground/70">
                             Output
                           </Text>
                           <If when={Boolean(tc().result)}>
@@ -272,7 +272,7 @@ export function ToolActivityTimeline(props: ToolActivityTimelineProps) {
                                 });
                               }}
                             >
-                              <Text class="text-[10.5px] text-muted-foreground">
+                              <Text class="text-xs text-muted-foreground">
                                 {tr(props.locale(), "common.copy")}
                               </Text>
                             </View>
@@ -280,7 +280,7 @@ export function ToolActivityTimeline(props: ToolActivityTimelineProps) {
                         </View>
                         <Scroll class="max-h-48">
                           <Text
-                            class="text-[11.5px] leading-[17px] text-muted-foreground"
+                            class="text-xs leading-4 text-muted-foreground"
                             style={monoFont()}
                           >
                             {(tc().result ?? "").slice(0, 1200) || "…"}

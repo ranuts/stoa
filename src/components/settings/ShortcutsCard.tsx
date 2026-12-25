@@ -30,8 +30,8 @@ export function ShortcutsCard(props: { locale: () => Locale; isMac?: boolean }) 
               idx > 0 ? "border-t border-border/60" : ""
             }`}
           >
-            <Text class="text-[12.5px] text-foreground">{L(key)}</Text>
-            <Text class="text-[11px] font-medium text-muted-foreground px-1.5 py-0.5 rounded-[5px] bg-secondary">
+            <Text class="text-sm text-foreground">{L(key)}</Text>
+            <Text class="text-xs font-medium text-muted-foreground px-1.5 py-0.5 rounded-md bg-secondary">
               {fmt(combo)}
             </Text>
           </View>

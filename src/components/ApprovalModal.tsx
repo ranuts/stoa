@@ -102,7 +102,7 @@ export function ApprovalModal(props: ApprovalModalProps) {
         style={{ backgroundColor: "rgba(0, 0, 0, 0.35)" }}
       />
       <View
-        class={`w-[520px] max-w-full rounded-[20px] bg-background border shadow-2xl p-5 flex-col gap-3 ${
+        class={`w-full max-w-lg rounded-3xl bg-background border shadow-2xl p-5 flex-col gap-3 ${
           isHighRisk() ? "border-destructive/60" : "border-border"
         }`}
       >
@@ -119,27 +119,27 @@ export function ApprovalModal(props: ApprovalModalProps) {
                 tone={isHighRisk() ? "destructive-foreground" : "accent"}
               />
             </View>
-            <Text class="text-[15px] font-medium text-foreground">
+            <Text class="text-base font-medium text-foreground">
               {props.t().approvalTitle}
             </Text>
           </View>
           <If when={isHighRisk()}>
-            <View class="px-2 py-0.5 rounded-[6px] bg-destructive">
-              <Text class="text-[11px] font-medium text-destructive-foreground">
+            <View class="px-2 py-0.5 rounded-md bg-destructive">
+              <Text class="text-xs font-medium text-destructive-foreground">
                 {L("hitl.highRiskBadge")}
               </Text>
             </View>
           </If>
         </View>
 
-        <Text class="text-[13px] text-muted-foreground">
+        <Text class="text-sm text-muted-foreground">
           {props.pending()?.req.summary} ({props.pending()?.req.toolName})
           {props.pending()?.req.riskReason ? ` · ${props.pending()?.req.riskReason}` : ""}
         </Text>
 
-        <Scroll class="max-h-[240px] rounded-[12px] bg-secondary border border-border" contentClass="p-3">
+        <Scroll class="max-h-60 rounded-xl bg-secondary border border-border" contentClass="p-3">
           <Text
-            class="text-[12px] leading-[18px] text-foreground"
+            class="text-xs leading-4 text-foreground"
             style={getMonoFontFamily() ? { fontFamily: getMonoFontFamily() } : {}}
           >
             {props.pending()?.req.detail ?? ""}
@@ -147,7 +147,7 @@ export function ApprovalModal(props: ApprovalModalProps) {
         </Scroll>
 
         <Input
-          class="w-full px-3 py-1.5 rounded-[10px] bg-card border border-input text-[12px] text-foreground"
+          class="w-full px-3 py-1.5 rounded-xl bg-card border border-input text-xs text-foreground"
           placeholder={L("hitl.denyFeedbackPlaceholder")}
           value={feedback()}
           onChange={(e) => feedback.set(e.value)}
@@ -156,27 +156,27 @@ export function ApprovalModal(props: ApprovalModalProps) {
 
         <View class="flex-row flex-wrap items-center justify-between gap-2 pt-1">
           <If when={desktop}>
-            <Text class="text-[11px] text-muted-foreground/75">
+            <Text class="text-xs text-muted-foreground/75">
               {isMac ? "Esc · ⌘↵" : "Esc · Ctrl+↵"}
             </Text>
           </If>
           <View class="flex-row flex-wrap justify-end gap-2 flex-1">
             <View
               role="button"
-              class={`px-3 ${desktop ? "py-1.5" : "py-2.5"} rounded-[10px] bg-secondary border border-border hover:bg-muted/80 active:scale-95 transition-all focus-visible:ring-2 focus-visible:ring-ring`}
+              class={`px-3 ${desktop ? "py-1.5" : "py-2.5"} rounded-xl bg-secondary border border-border hover:bg-muted/80 active:scale-95 transition-all focus-visible:ring-2 focus-visible:ring-ring`}
               onPress={() => finish("deny")}
             >
-              <Text class="text-[12px] text-foreground">
+              <Text class="text-xs text-foreground">
                 {feedback().trim() ? L("hitl.denyWithFeedback") : props.t().deny}
               </Text>
             </View>
             <If when={canAllowSession()}>
               <View
                 role="button"
-                class={`px-3 ${desktop ? "py-1.5" : "py-2.5"} rounded-[10px] bg-muted border border-border hover:bg-muted/80 active:scale-95 transition-all focus-visible:ring-2 focus-visible:ring-ring`}
+                class={`px-3 ${desktop ? "py-1.5" : "py-2.5"} rounded-xl bg-muted border border-border hover:bg-muted/80 active:scale-95 transition-all focus-visible:ring-2 focus-visible:ring-ring`}
                 onPress={() => finish("allow-session")}
               >
-                <Text class="text-[12px] font-medium text-foreground">
+                <Text class="text-xs font-medium text-foreground">
                   {props.pending()?.req.scopeLabel
                     ? `${props.t().allowSession} (${props.pending()?.req.scopeLabel})`
                     : props.t().allowSession}
@@ -185,13 +185,13 @@ export function ApprovalModal(props: ApprovalModalProps) {
             </If>
             <View
               role="button"
-              class={`px-3 ${desktop ? "py-1.5" : "py-2.5"} rounded-[10px] hover:opacity-90 active:scale-95 transition-all focus-visible:ring-2 focus-visible:ring-ring ${
+              class={`px-3 ${desktop ? "py-1.5" : "py-2.5"} rounded-xl hover:opacity-90 active:scale-95 transition-all focus-visible:ring-2 focus-visible:ring-ring ${
                 isHighRisk() ? "bg-destructive" : "bg-primary"
               }`}
               onPress={() => finish("allow-once")}
             >
               <Text
-                class={`text-[12px] font-medium ${
+                class={`text-xs font-medium ${
                   isHighRisk() ? "text-destructive-foreground" : "text-primary-foreground"
                 }`}
               >

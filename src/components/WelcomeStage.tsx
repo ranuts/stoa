@@ -23,8 +23,8 @@ export function WelcomeStage(props: WelcomeStageProps) {
         mobileKeyboardOpen()
           ? "flex-1 items-center justify-end px-3 pb-3 pt-2"
           : props.desktop
-            ? "flex-1 items-center justify-start pt-[12%] px-6 pb-8"
-            : "flex-1 items-center justify-start pt-[10%] px-4 pb-6"
+            ? "flex-1 items-center justify-start pt-24 px-6 pb-8"
+            : "flex-1 items-center justify-start pt-16 px-4 pb-6"
       }
     >
       <View class="w-full max-w-2xl items-center">

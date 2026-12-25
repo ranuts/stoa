@@ -65,7 +65,7 @@ export function SourcesDrawer(props: SourcesDrawerProps) {
           onPress={props.onClose}
         >
           <View
-            class="w-full max-h-[75%] rounded-t-2xl bg-card border-t border-border px-3 pt-2.5 flex-col gap-2"
+            class="w-full h-3/4 rounded-t-2xl bg-card border-t border-border px-3 pt-2.5 flex-col gap-2"
             style={{ paddingBottom: Math.max(safeArea().bottom, 16) }}
             onPress={() => {}}
           >

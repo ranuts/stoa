@@ -210,11 +210,11 @@ export function TurnProcessView(props: TurnProcessViewProps) {
           else={
             <View class="w-full pb-2 border-b border-border/45 flex-row items-center gap-2">
               <View class="w-1.5 h-1.5 rounded-full bg-accent" />
-              <Text class="text-[12.5px] font-medium text-foreground/85" style={monoFont()}>
+              <Text class="text-sm font-medium text-foreground/85" style={monoFont()}>
                 {summaryHeaderLabel()}
               </Text>
               <If when={elapsedSec() > 0}>
-                <Text class="text-[11.5px] text-muted-foreground/75" style={monoFont()}>
+                <Text class="text-xs text-muted-foreground/75" style={monoFont()}>
                   {elapsedSec()}s
                 </Text>
               </If>
@@ -223,7 +223,7 @@ export function TurnProcessView(props: TurnProcessViewProps) {
         >
           <View
             role="button"
-            class="w-full pb-2 border-b border-border/55 flex-row items-center gap-1.5 hover:opacity-85 active:scale-[0.995] transition-opacity"
+            class="w-full pb-2 border-b border-border/55 flex-row items-center gap-1.5 hover:opacity-85 active:scale-95 transition-opacity"
             onPress={() => {
               if (isReasoningOnly()) {
                 const next = !props.reasoningExpanded();
@@ -234,7 +234,7 @@ export function TurnProcessView(props: TurnProcessViewProps) {
               }
             }}
           >
-            <Text class="text-[12.5px] text-muted-foreground" style={monoFont()}>
+            <Text class="text-sm text-muted-foreground" style={monoFont()}>
               {summaryHeaderLabel()}
             </Text>
             <Icon
@@ -254,11 +254,11 @@ export function TurnProcessView(props: TurnProcessViewProps) {
                 <If when={hasTools() || hasRecalledContext() || props.running()}>
                   <View
                     role="button"
-                    class="py-1 px-1.5 -ml-1.5 rounded-[8px] hover:bg-muted/50 flex-row items-center gap-2 transition-colors"
+                    class="py-1 px-1.5 -ml-1.5 rounded-lg hover:bg-muted/50 flex-row items-center gap-2 transition-colors"
                     onPress={props.onToggleReasoning}
                   >
                     <Icon name="sparkles" size={13} tone="muted" />
-                    <Text class="text-[12.5px] text-muted-foreground">
+                    <Text class="text-sm text-muted-foreground">
                       {props.running()
                         ? tr(props.locale(), "process.thinking")
                         : tr(props.locale(), "process.thoughtProcess")}
@@ -266,7 +266,7 @@ export function TurnProcessView(props: TurnProcessViewProps) {
                     <If when={!props.reasoningExpanded() && Boolean(reasoningSummary())}>
                       <View class="w-1 h-1 rounded-full bg-muted-foreground/40" />
                       <Text
-                        class="text-[12px] text-muted-foreground/80 flex-1"
+                        class="text-xs text-muted-foreground/80 flex-1"
                         style={{ numberOfLines: 1 }}
                       >
                         {reasoningSummary()}
@@ -281,7 +281,7 @@ export function TurnProcessView(props: TurnProcessViewProps) {
                 </If>
 
                 <If when={props.reasoningExpanded()}>
-                  <Scroll class="mt-1.5 ml-1.5 max-h-[320px] pl-3.5 border-l border-border/75 opacity-85">
+                  <Scroll class="mt-1.5 ml-1.5 max-h-80 pl-3.5 border-l border-border/75 opacity-85">
                     <MarkdownBlocks
                       t={props.t}
                       locale={props.locale}
@@ -312,14 +312,14 @@ export function TurnProcessView(props: TurnProcessViewProps) {
               <View class="flex-col">
                 <View
                   role="button"
-                  class="py-1 px-1.5 -ml-1.5 rounded-[8px] hover:bg-muted/50 flex-row items-center gap-2 transition-colors"
+                  class="py-1 px-1.5 -ml-1.5 rounded-lg hover:bg-muted/50 flex-row items-center gap-2 transition-colors"
                   onPress={() => contextExpanded.update((v) => !v)}
                 >
                   <Icon name="book-open" size={13} tone="muted" />
-                  <Text class="text-[12.5px] text-muted-foreground">
+                  <Text class="text-sm text-muted-foreground">
                     {tr(props.locale(), "process.recalledContext")}
                   </Text>
-                  <Text class="text-[11.5px] text-muted-foreground/75" style={monoFont()}>
+                  <Text class="text-xs text-muted-foreground/75" style={monoFont()}>
                     {[
                       memories().length > 0
                         ? tr(props.locale(), "process.memoriesUsed", { count: memories().length })
@@ -343,18 +343,18 @@ export function TurnProcessView(props: TurnProcessViewProps) {
                     <Each of={memories()} key={(m) => `mem:${m}`}>
                       {(mem) => (
                         <View class="flex-row items-start gap-1.5">
-                          <Text class="text-[11.5px] text-muted-foreground">•</Text>
-                          <Text class="text-[12px] text-muted-foreground flex-1">{mem()}</Text>
+                          <Text class="text-xs text-muted-foreground">•</Text>
+                          <Text class="text-xs text-muted-foreground flex-1">{mem()}</Text>
                         </View>
                       )}
                     </Each>
                     <Each of={ragExcerpts()} key={(ex) => `rag:${ex.source}:${ex.snippet.slice(0, 24)}`}>
                       {(ex) => (
                         <View class="flex-col gap-0.5 py-1 px-2 rounded-lg bg-secondary/60 border border-border/50">
-                          <Text class="text-[11px] font-medium text-foreground/85" style={monoFont()}>
+                          <Text class="text-xs font-medium text-foreground/85" style={monoFont()}>
                             {ex().source}
                           </Text>
-                          <Text class="text-[11.5px] text-muted-foreground" style={{ numberOfLines: 2 }}>
+                          <Text class="text-xs text-muted-foreground" style={{ numberOfLines: 2 }}>
                             {ex().snippet}
                           </Text>
                         </View>

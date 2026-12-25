@@ -172,6 +172,28 @@ if (strayJsFiles.length > 0) {
   pass("Zero legacy .js/.mjs/.cjs files (100% TypeScript + Bun)");
 }
 
+// 8. Zero Tailwind CSS arbitrary-value JIT syntax ([...]) — enforce standard Tailwind design tokens
+const jitTokenRe =
+  /(?<![A-Za-z0-9_-])(?:[a-z0-9-]+:)*(?:!)?(?:-)?(?:text|w|h|min-w|max-w|min-h|max-h|p|px|py|pt|pb|pl|pr|m|mx|my|mt|mb|ml|mr|gap|rounded|rounded-t|rounded-b|rounded-l|rounded-r|top|bottom|left|right|inset|bg|border|leading|tracking|scale|translate-x|translate-y|z|space-x|space-y|size|basis|shadow|ring|outline|opacity)(?:-[a-z0-9-]+)*-(?:\[[^\]]+\]|(?:[a-z0-9-]+\/\[[^\]]+\]))/g;
+const jitHits: string[] = [];
+for (const file of srcFiles.filter((f) => f.endsWith(".tsx"))) {
+  const txt = fs.readFileSync(file, "utf8");
+  for (const line of txt.split("\n")) {
+    const trimmed = line.trim();
+    if (trimmed.startsWith("//") || trimmed.startsWith("*")) continue;
+    const matches = line.match(jitTokenRe);
+    if (matches && matches.length > 0) {
+      jitHits.push(`${path.relative(root, file)} (${matches[0]})`);
+      break;
+    }
+  }
+}
+if (jitHits.length > 0) {
+  fail(`Tailwind arbitrary JIT syntax found (use standard Tailwind tokens instead): ${jitHits.join(", ")}`);
+} else {
+  pass(`Zero Tailwind arbitrary JIT tokens (${srcFiles.filter((f) => f.endsWith(".tsx")).length} TSX files checked)`);
+}
+
 if (failures > 0) {
   process.exit(1);
 }
