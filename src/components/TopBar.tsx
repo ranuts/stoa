@@ -37,7 +37,6 @@ export interface TopBarProps {
 }
 
 export function TopBar(props: TopBarProps) {
-  const exported = signal(false);
   const editingTitle = signal(false);
   const titleDraft = signal("");
   let lastTitleClick = 0;
@@ -178,29 +177,6 @@ export function TopBar(props: TopBarProps) {
           </View>
         </If>
 
-        <If when={!props.isEmptyThread() && Boolean(props.onExportMarkdown)}>
-          <View
-            role="button"
-            accessibilityLabel={props.t().exportMd}
-            tooltip={<Tooltip>{props.t().exportMd}</Tooltip>}
-            class={`h-7 px-2 rounded-lg flex-row items-center gap-1 active:scale-95 transition-all duration-150 focus-visible:ring-2 focus-visible:ring-ring ${
-              exported() ? "bg-accent/10" : "hover:bg-muted/70"
-            }`}
-            onPress={() => {
-              props.onExportMarkdown?.();
-              exported.set(true);
-              setTimeout(() => exported.set(false), 1600);
-            }}
-          >
-            <If when={exported()} else={<Icon name="share" size={13} tone="muted" />}>
-              <Text class="text-xs font-medium text-accent">✓</Text>
-            </If>
-            <If when={exported()}>
-              <Text class="text-xs font-medium text-accent">{props.t().copied}</Text>
-            </If>
-          </View>
-        </If>
-
         {/* Mobile Desktop Device Switcher pill (when 1+ desktops paired) */}
         <If when={!props.desktop && Boolean(props.remoteDeviceName?.()) && Boolean(props.onOpenDeviceSwitcher)}>
           <View
@@ -236,7 +212,7 @@ export function TopBar(props: TopBarProps) {
           </View>
         </If>
 
-        {/* Notification Center Bell button (all platforms) */}
+        {/* Notification Center Bell button (all platforms) — sleek cutout dot badge */}
         <If when={Boolean(props.onOpenNotifications)}>
           <View
             role="button"
@@ -247,13 +223,7 @@ export function TopBar(props: TopBarProps) {
           >
             <Icon name="bell" size={props.desktop ? 14 : 16} tone="muted" />
             <If when={(props.unreadNotifications?.() ?? 0) > 0}>
-              <View class="absolute top-0.5 right-0.5 min-w-[14px] h-[14px] px-1 rounded-full bg-accent items-center justify-center">
-                <Text class="text-[9px] font-bold text-accent-foreground">
-                  {(props.unreadNotifications?.() ?? 0) > 9
-                    ? "9+"
-                    : String(props.unreadNotifications?.() ?? 0)}
-                </Text>
-              </View>
+              <View class="absolute top-1 right-1 w-2 h-2 rounded-full bg-accent border border-background" />
             </If>
           </View>
         </If>
