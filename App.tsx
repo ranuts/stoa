@@ -884,6 +884,8 @@ function App() {
             activeDevice={store.remoteDesktop}
             connected={store.remoteConnected}
             lastError={store.remoteLastError}
+            customRelayUrl={store.customRelayUrl}
+            onSaveCustomRelayUrl={(url) => void actions.handleSaveCustomRelayUrl(url)}
             pendingApproval={() => Boolean(store.pendingApproval())}
             autoExpandManual={mobileAutoExpandManualPair}
             onConsumeAutoExpandManual={() => mobileAutoExpandManualPair.set(false)}
@@ -892,8 +894,8 @@ function App() {
                 hapticNotification("success");
               }
             }}
-            onPairByRelayCode={async (code) => {
-              const ok = await remoteBridge.pairDesktopFromRelayCode(code);
+            onPairByRelayCode={async (code, relayUrl) => {
+              const ok = await remoteBridge.pairDesktopFromRelayCode(code, relayUrl);
               if (ok) hapticNotification("success");
               return ok;
             }}

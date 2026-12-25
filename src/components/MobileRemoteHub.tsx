@@ -12,9 +12,11 @@ export interface MobileRemoteHubProps {
   activeDevice: () => RemoteDesktopConfig | null;
   connected: () => boolean;
   lastError?: () => string;
+  customRelayUrl?: () => string;
+  onSaveCustomRelayUrl?: (url: string) => void;
   pendingApproval: () => boolean;
   onPairDesktop: (rawLink: string) => void;
-  onPairByRelayCode?: (code: string) => Promise<boolean>;
+  onPairByRelayCode?: (code: string, relayUrl?: string) => Promise<boolean>;
   onPairByPin?: (hostOrIp: string, pin: string) => Promise<boolean>;
   onRetryConnection?: () => void;
   onSelectDevice: (id: string) => void;
@@ -52,14 +54,11 @@ export function MobileRemoteHub(props: MobileRemoteHubProps) {
     }
   });
 
-  // Pre-fill last known LAN host when re-pairing an offline desktop
+  // Pre-fill saved personal 5G Relay URL (never overwrite with stale LAN IP)
   effect(() => {
-    const dev = props.activeDevice();
-    if (dev && !hostInput()) {
-      const info = formatDisplayRemoteHost(dev.url);
-      if (!info.isRelay && info.host) {
-        hostInput.set(info.host.replace(/:11435$/, ""));
-      }
+    const savedRelay = props.customRelayUrl?.().trim() ?? "";
+    if (savedRelay && !hostInput()) {
+      hostInput.set(savedRelay);
     }
   });
 
@@ -88,12 +87,16 @@ export function MobileRemoteHub(props: MobileRemoteHubProps) {
 
   const submitPinPair = () => {
     if (pinBusy()) return;
-    const useLan = showLanOptions() && Boolean(hostInput().trim());
-    if (useLan && props.onPairByPin) {
+    const rawTarget = hostInput().trim();
+    const isRelayTarget = /^https?:\/\//i.test(rawTarget);
+    if (isRelayTarget && props.onPairByRelayCode) {
       hapticImpact("medium");
       pinBusy.set(true);
+      if (rawTarget !== (props.customRelayUrl?.().trim() ?? "")) {
+        props.onSaveCustomRelayUrl?.(rawTarget);
+      }
       void props
-        .onPairByPin(hostInput(), pinInput())
+        .onPairByRelayCode(pinInput(), rawTarget)
         .then((ok) => {
           if (ok) {
             pinInput.set("");
@@ -105,20 +108,23 @@ export function MobileRemoteHub(props: MobileRemoteHubProps) {
         });
       return;
     }
-    if (!props.onPairByRelayCode) return;
-    hapticImpact("medium");
-    pinBusy.set(true);
-    void props
-      .onPairByRelayCode(pinInput())
-      .then((ok) => {
-        if (ok) {
-          pinInput.set("");
-          showAddForm.set(false);
-        }
-      })
-      .finally(() => {
-        pinBusy.set(false);
-      });
+    if (rawTarget && props.onPairByPin) {
+      hapticImpact("medium");
+      pinBusy.set(true);
+      void props
+        .onPairByPin(rawTarget, pinInput())
+        .then((ok) => {
+          if (ok) {
+            pinInput.set("");
+            showAddForm.set(false);
+          }
+        })
+        .finally(() => {
+          pinBusy.set(false);
+        });
+      return;
+    }
+    props.onNotice(L("settings.relayRequiredNotice"));
   };
 
   const activeInfo = () => {
