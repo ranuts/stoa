@@ -1,7 +1,16 @@
 import "@fontsource-variable/ysabeau";
 import "@fontsource/newsreader/400-italic.css";
 import "ranui/style";
-import { getTheme, initTheme, setTheme } from "ranui/theme";
+import { initTheme, setTheme } from "ranui/theme";
+import {
+  ATMOSPHERES,
+  ATMOSPHERE_ORDER,
+  STORAGE_ATMO_KEY,
+  loadAtmosphere,
+  mountStoaScene,
+  type AtmosphereId,
+  type StoaSceneHandle,
+} from "./stoa-scene";
 import { escapeHtml, renderMarkdown } from "./web-markdown";
 import {
   WEB_PROVIDERS,
@@ -24,6 +33,14 @@ import {
 type Lang = "zh" | "en";
 type SettingsTab = "cloud" | "relay" | "general";
 
+interface CmdEntry {
+  kind: "action" | "link" | "thread";
+  id: string;
+  label: string;
+  meta: string;
+  href?: string;
+}
+
 const STORAGE_THREADS_KEY = "stoa.web.threads.v1";
 const STORAGE_SETTINGS_KEY = "stoa.web.settings.v1";
 const STORAGE_ACTIVE_KEY = "stoa.web.activeThread.v1";
@@ -31,31 +48,45 @@ const STORAGE_LANG_KEY = "stoa-lang";
 
 const COPY = {
   zh: {
-    newChat: "新对话",
-    search: "搜索对话",
-    settings: "设置",
+    vertTop: "斯多亚",
+    vertSub: "stoa · web",
+    colophonTitle: "斯多亚柱廊",
+    colophonSub: "Portico of Local Mind · v0.1.5",
+    motto: "思行明镜中",
+    mottoReflect: "虚实互映 · 本机直连",
+    navSanctuary: "柱廊",
+    navThreads: "会话",
+    navSearch: "检索",
+    navRelay: "中继",
+    navDownload: "下载",
+    navSettings: "设置",
     getApp: "下载客户端",
-    welcomePre: "今天想聊点",
-    welcomeItalic: "什么？",
-    welcomeSub: "Stoa 浏览器工作台 · 自带云端 API Key 即刻对话，或通过 5G 中继直连桌面端。",
-    placeholder: "发消息给 Stoa…（Enter 发送，Shift+Enter 换行，支持粘贴图片）",
-    setupHintPre: "当前为预览模式 ·",
-    setupHintCta: "配置云端 API Key 或配对 5G 桌面端 →",
+    newChat: "新建会话",
+    search: "检索对话",
+    settings: "系统设置",
+    placeholder: "在柱廊中提问，或粘贴图片、拖入代码…",
+    emptySidebar: "对话记录仅保存在当前浏览器，发一条消息即可留痕。",
+    nodes: [
+      { cls: "n-1", zh: "写作", en: "POLISH", action: "starter", idx: 0 },
+      { cls: "n-2", zh: "代码", en: "DEBUG", action: "starter", idx: 1 },
+      { cls: "n-3", zh: "原理", en: "EXPLAIN", action: "starter", idx: 2 },
+      { cls: "n-4", zh: "中继", en: "5G RELAY", action: "open-settings-relay", idx: -1 },
+      { cls: "n-5", zh: "五端", en: "DOWNLOAD", action: "link", href: "/download", idx: -1 },
+    ],
     starters: [
       { label: "润色文字", prompt: "帮我把这段技术方案润色得更简洁、有说服力：" },
       { label: "排查代码", prompt: "帮我分析一下 TypeScript 中为什么会出现闭包陈旧状态，并给出最小复现和修复方式。" },
       { label: "解释概念", prompt: "用通俗易懂的例子解释一下 KV Cache 量化和大模型投机解码的工作原理。" },
     ],
-    groupToday: "今天",
-    groupYesterday: "昨天",
+    groupToday: "今日",
+    groupYesterday: "昨日",
     groupEarlier: "更早",
-    untitled: "新对话",
+    untitled: "新会话",
     copy: "复制",
     copied: "已复制",
     regenerate: "重新生成",
     thinking: "思考过程",
     thinkingLive: "思考中…",
-    dockNote: "密钥与对话记录仅保存在你的浏览器 localStorage 中，直连模型厂商。",
     popCloudHeader: "云端模型 · 浏览器直连",
     popRelayHeader: "5G 远程桌面",
     popConfigure: "配置 API Key / 更多模型…",
@@ -86,15 +117,18 @@ const COPY = {
     tempLabel: "采样温度（Temperature）",
     exportAllBtn: "导出全部对话 (.json)",
     clearAllBtn: "清空本地对话记录",
-    cmdPlaceholder: "搜索对话或执行快捷命令…",
+    cmdPlaceholder: "检索历史对话或执行快捷命令…",
     cmdActions: "快捷操作",
     cmdThreads: "历史对话",
-    cmdNewChat: "新建对话",
+    cmdNewChat: "返回柱廊 / 新建对话",
     cmdOpenSettings: "配置云端 API Key",
     cmdPairRelay: "配对 5G 桌面端",
     cmdDownload: "下载五端原生客户端（macOS / Win / Linux / iOS / Android）",
-    cmdToggleTheme: "切换浅色 / 深色主题",
+    cmdCycleAtmo: "切换柱廊天色（明 / 暗 / 霁 / 曦）",
     cmdToggleLang: "Switch to English",
+    cmdHintNav: "↑↓ 移动",
+    cmdHintRun: "↵ 执行",
+    cmdHintEsc: "Esc 关闭",
     attachTooltip: "上传图片或代码/文本文件",
     previewBtnKey: "配置 API Key",
     previewBtnApp: "下载原生客户端 →",
@@ -104,16 +138,31 @@ const COPY = {
     oauthSuccess: "OpenRouter 授权成功，已自动填入 API Key",
   },
   en: {
-    newChat: "New chat",
+    vertTop: "STOA",
+    vertSub: "atelier · web",
+    colophonTitle: "STOA PORTICO",
+    colophonSub: "Sanctuary of Local Mind · v0.1.5",
+    motto: "MIND IN STILL WATER",
+    mottoReflect: "LOCAL FIRST · ZERO PROXY",
+    navSanctuary: "Portico",
+    navThreads: "Threads",
+    navSearch: "Search",
+    navRelay: "Relay",
+    navDownload: "Download",
+    navSettings: "Settings",
+    getApp: "Get App",
+    newChat: "New thread",
     search: "Search",
     settings: "Settings",
-    getApp: "Get App",
-    welcomePre: "What can I help you ",
-    welcomeItalic: "with?",
-    welcomeSub: "Stoa Web Workbench · Bring your own Cloud API key, or pair your Desktop over 5G Relay.",
-    placeholder: "Message Stoa… (Enter to send, Shift+Enter for newline, paste images)",
-    setupHintPre: "Preview mode ·",
-    setupHintCta: "Add Cloud API Key or pair 5G Desktop →",
+    placeholder: "Ask beneath the colonnade, paste an image, or drop code…",
+    emptySidebar: "Threads stay locally in this browser. Send a message to begin.",
+    nodes: [
+      { cls: "n-1", zh: "Polish", en: "01", action: "starter", idx: 0 },
+      { cls: "n-2", zh: "Debug", en: "02", action: "starter", idx: 1 },
+      { cls: "n-3", zh: "Explain", en: "03", action: "starter", idx: 2 },
+      { cls: "n-4", zh: "Relay", en: "5G", action: "open-settings-relay", idx: -1 },
+      { cls: "n-5", zh: "Native", en: "APPS", action: "link", href: "/download", idx: -1 },
+    ],
     starters: [
       { label: "Polish writing", prompt: "Polish this technical note to be clearer, tighter, and more concrete:\n\n" },
       { label: "Debug code", prompt: "Explain why stale closures happen in TypeScript reactive UIs and show a minimal fix." },
@@ -122,13 +171,12 @@ const COPY = {
     groupToday: "Today",
     groupYesterday: "Yesterday",
     groupEarlier: "Earlier",
-    untitled: "New chat",
+    untitled: "New thread",
     copy: "Copy",
     copied: "Copied",
     regenerate: "Regenerate",
     thinking: "Reasoning",
     thinkingLive: "Thinking…",
-    dockNote: "API keys and threads stay in your browser's localStorage — requests go directly to your provider.",
     popCloudHeader: "Cloud Models · Direct from Browser",
     popRelayHeader: "5G Desktop Relay",
     popConfigure: "Configure API Key / Providers…",
@@ -162,12 +210,15 @@ const COPY = {
     cmdPlaceholder: "Search threads or run a command…",
     cmdActions: "Quick Actions",
     cmdThreads: "Threads",
-    cmdNewChat: "New chat",
+    cmdNewChat: "Return to Portico / New Thread",
     cmdOpenSettings: "Configure Cloud API Key",
     cmdPairRelay: "Pair 5G Desktop",
     cmdDownload: "Download Native Apps (macOS / Win / Linux / iOS / Android)",
-    cmdToggleTheme: "Toggle Light / Dark Theme",
+    cmdCycleAtmo: "Cycle Sanctuary Atmosphere (Day / Night / Mist / Dawn)",
     cmdToggleLang: "切换到简体中文",
+    cmdHintNav: "↑↓ Navigate",
+    cmdHintRun: "↵ Run",
+    cmdHintEsc: "Esc Close",
     attachTooltip: "Attach image or code/text file",
     previewBtnKey: "Configure API Key",
     previewBtnApp: "Download Native App →",
@@ -179,13 +230,12 @@ const COPY = {
 } as const;
 
 const ICONS = {
-  sidebar: `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="3" width="18" height="18" rx="3"/><path d="M9 3v18"/></svg>`,
+  dome: `<svg viewBox="0 0 24 16" fill="none" stroke="currentColor" stroke-width="1.2"><path d="M2 14h20M5 14a7 7 0 0 1 14 0M12 2v3"/></svg>`,
+  drawer: `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="3" width="18" height="18" rx="3"/><path d="M9 3v18"/></svg>`,
   newChat: `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M12 20h9"/><path d="M16.5 3.5a2.12 2.12 0 1 1 3 3L7 19l-4 1 1-4Z"/></svg>`,
   search: `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><circle cx="11" cy="11" r="7"/><path d="m21 21-4.3-4.3"/></svg>`,
-  settings: `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 0 1-4 0v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 0 1 0-4h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06a1.65 1.65 0 0 0 1.82.33H9a1.65 1.65 0 0 0 1-1.51V3a2 2 0 0 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82V9c.26.6.85 1 1.51 1H21a2 2 0 0 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1z"/></svg>`,
+  settings: `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 0 1-4 0v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 1 1-2.83-2.83l-.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 0 1 0-4h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06a1.65 1.65 0 0 0 1.82.33H9a1.65 1.65 0 0 0 1-1.51V3a2 2 0 0 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82V9c.26.6.85 1 1.51 1H21a2 2 0 0 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1z"/></svg>`,
   download: `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><polyline points="7 10 12 15 17 10"/><line x1="12" y1="15" x2="12" y2="3"/></svg>`,
-  moon: `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M21 12.79A9 9 0 1 1 11.21 3 7 7 0 0 0 21 12.79z"/></svg>`,
-  sun: `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="4"/><path d="M12 2v2m0 16v2M4.93 4.93l1.41 1.41m11.32 11.32 1.41 1.41M2 12h2m16 0h2M4.93 19.07l1.41-1.41m11.32-11.32 1.41-1.41"/></svg>`,
   plus: `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M12 5v14M5 12h14"/></svg>`,
   chevronDown: `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="m6 9 6 6 6-6"/></svg>`,
   arrowUp: `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 19V5M5 12l7-7 7 7"/></svg>`,
@@ -194,28 +244,27 @@ const ICONS = {
   refresh: `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M3 12a9 9 0 0 1 9-9 9.75 9.75 0 0 1 6.74 2.74L21 8"/><path d="M21 3v5h-5"/><path d="M21 12a9 9 0 0 1-9 9 9.75 9.75 0 0 1-6.74-2.74L3 16"/><path d="M8 16H3v5"/></svg>`,
   trash: `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M3 6h18M8 6V4h8v2M19 6l-1 14H6L5 6"/></svg>`,
   close: `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M18 6 6 18M6 6l12 12"/></svg>`,
-  spark: `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="m12 3-1.9 5.8a2 2 0 0 1-1.3 1.3L3 12l5.8 1.9a2 2 0 0 1 1.3 1.3L12 21l1.9-5.8a2 2 0 0 1 1.3-1.3L21 12l-5.8-1.9a2 2 0 0 1-1.3-1.3Z"/></svg>`,
-  code: `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><polyline points="16 18 22 12 16 6"/><polyline points="8 6 2 12 8 18"/></svg>`,
-  book: `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M2 3h6a4 4 0 0 1 4 4v14a3 3 0 0 0-3-3H2z"/><path d="M22 3h-6a4 4 0 0 0-4 4v14a3 3 0 0 1 3-3h7z"/></svg>`,
 };
 
 // State
 let lang: Lang = loadLang();
+let atmosphere: AtmosphereId = loadAtmosphere();
 let settings: WebSettings = loadSettings();
 let threads: WebThread[] = loadThreads();
 let activeThreadId: string = loadActiveThreadId();
 let draft = "";
 let attachments: WebAttachment[] = [];
-let sidebarCollapsed = false;
-let mobileSidebarOpen = false;
+let drawerOpen = false;
 let modelMenuOpen = false;
 let settingsOpen = false;
 let settingsTab: SettingsTab = "cloud";
 let cmdOpen = false;
 let cmdQuery = "";
+let cmdActiveIdx = 0;
 let isStreaming = false;
 let activeAbort: AbortController | null = null;
 let toastTimer: number | null = null;
+let sceneHandle: StoaSceneHandle | null = null;
 
 function uid(): string {
   return `${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 8)}`;
@@ -258,7 +307,6 @@ function loadThreads(): WebThread[] {
 }
 
 function saveThreads(): void {
-  // Trim inline image dataUrls if payload gets large so localStorage stays reliable
   const trimmed = threads.slice(0, 40).map((t) => ({
     ...t,
     messages: t.messages.slice(-80),
@@ -273,7 +321,7 @@ function saveThreads(): void {
     try {
       localStorage.setItem(STORAGE_THREADS_KEY, JSON.stringify(textOnly));
     } catch {
-      // ignore quota error
+      // ignore
     }
   }
   localStorage.setItem(STORAGE_ACTIVE_KEY, activeThreadId);
@@ -300,6 +348,37 @@ function getActiveThread(): WebThread {
   return threads.find((t) => t.id === activeThreadId) ?? threads[0];
 }
 
+function applyAtmosphere(next: AtmosphereId): void {
+  atmosphere = next;
+  localStorage.setItem(STORAGE_ATMO_KEY, next);
+  document.documentElement.setAttribute("data-stoa-atmo", next);
+  setTheme(ATMOSPHERES[next].isDark ? "dark" : "light");
+  sceneHandle?.setAtmosphere(next);
+}
+
+function formatClock(): { hm: string; dateStr: string } {
+  const d = new Date();
+  const hm = `${String(d.getHours()).padStart(2, "0")}:${String(d.getMinutes()).padStart(2, "0")}`;
+  if (lang === "zh") {
+    const zhNums = ["零", "一", "二", "三", "四", "五", "六", "七", "八", "九", "十"];
+    const toZh = (n: number): string => {
+      if (n <= 10) return zhNums[n];
+      if (n < 20) return `十${zhNums[n - 10]}`;
+      const tens = Math.floor(n / 10);
+      const ones = n % 10;
+      return `${zhNums[tens]}十${ones > 0 ? zhNums[ones] : ""}`;
+    };
+    const wk = ["星期日", "星期一", "星期二", "星期三", "星期四", "星期五", "星期六"][d.getDay()];
+    return { hm, dateStr: `${toZh(d.getMonth() + 1)}月${toZh(d.getDate())}日  ${wk}` };
+  }
+  const dateStr = d.toLocaleDateString("en-US", {
+    month: "short",
+    day: "numeric",
+    weekday: "short",
+  });
+  return { hm, dateStr };
+}
+
 function showToast(msg: string): void {
   const el = document.getElementById("toast");
   if (!el) return;
@@ -307,19 +386,6 @@ function showToast(msg: string): void {
   el.classList.add("show");
   if (toastTimer) window.clearTimeout(toastTimer);
   toastTimer = window.setTimeout(() => el.classList.remove("show"), 2200);
-}
-
-function isDarkTheme(): boolean {
-  const attr = document.documentElement.getAttribute("data-ran-theme");
-  if (attr === "dark") return true;
-  if (attr === "light") return false;
-  return window.matchMedia("(prefers-color-scheme: dark)").matches;
-}
-
-function toggleTheme(): void {
-  const next = isDarkTheme() ? "light" : "dark";
-  setTheme(next);
-  render();
 }
 
 function toggleLang(): void {
@@ -340,7 +406,7 @@ function newThread(): void {
     activeThreadId = t.id;
   }
   attachments = [];
-  mobileSidebarOpen = false;
+  drawerOpen = false;
   saveThreads();
   render();
   focusComposer();
@@ -348,13 +414,13 @@ function newThread(): void {
 
 function selectThread(id: string): void {
   if (id === activeThreadId) {
-    mobileSidebarOpen = false;
+    drawerOpen = false;
     render();
     return;
   }
   stopStreaming();
   activeThreadId = id;
-  mobileSidebarOpen = false;
+  drawerOpen = false;
   saveThreads();
   render();
 }
@@ -421,7 +487,7 @@ function focusComposer(): void {
 
 function autoResizeTextarea(ta: HTMLTextAreaElement): void {
   ta.style.height = "auto";
-  ta.style.height = `${Math.min(ta.scrollHeight, 200)}px`;
+  ta.style.height = `${Math.min(ta.scrollHeight, 190)}px`;
 }
 
 async function handleFiles(fileList: FileList | File[]): Promise<void> {
@@ -462,19 +528,17 @@ async function sendPrompt(overrideText?: string): Promise<void> {
   if (!text && attachments.length === 0) return;
 
   const thread = getActiveThread();
-  const isFirst = thread.messages.length === 0;
-  if (isFirst && text) {
+  if (thread.messages.length === 0 && text) {
     thread.title = text.replace(/\s+/g, " ").slice(0, 36);
   }
 
-  const userMsg: WebMessage = {
+  thread.messages.push({
     id: uid(),
     role: "user",
     content: text,
     attachments: attachments.length > 0 ? [...attachments] : undefined,
     createdAt: Date.now(),
-  };
-  thread.messages.push(userMsg);
+  });
 
   const configured = isWebConfigured(settings);
   const endpointInfo = getActiveEndpointLabel(settings, lang);
@@ -512,24 +576,24 @@ async function sendPrompt(overrideText?: string): Promise<void> {
   try {
     if (configured) {
       await streamWebCompletion(thread, settings, activeAbort.signal, {
-        onReasoning: (chunk) => {
-          assistantMsg.reasoning = (assistantMsg.reasoning ?? "") + chunk;
+        onReasoning: (c) => {
+          assistantMsg.reasoning = (assistantMsg.reasoning ?? "") + c;
           scheduleStreamPaint();
         },
-        onDelta: (chunk) => {
-          assistantMsg.content += chunk;
+        onDelta: (c) => {
+          assistantMsg.content += c;
           scheduleStreamPaint();
         },
         onDone: () => undefined,
       });
     } else {
       await streamPreviewDemo(text, lang, activeAbort.signal, {
-        onReasoning: (chunk) => {
-          assistantMsg.reasoning = (assistantMsg.reasoning ?? "") + chunk;
+        onReasoning: (c) => {
+          assistantMsg.reasoning = (assistantMsg.reasoning ?? "") + c;
           scheduleStreamPaint();
         },
-        onDelta: (chunk) => {
-          assistantMsg.content += chunk;
+        onDelta: (c) => {
+          assistantMsg.content += c;
           scheduleStreamPaint();
         },
         onDone: () => undefined,
@@ -552,16 +616,13 @@ async function sendPrompt(overrideText?: string): Promise<void> {
 async function regenerateLast(): Promise<void> {
   if (isStreaming) return;
   const thread = getActiveThread();
-  const lastAssistantIdx = [...thread.messages].reverse().findIndex((m) => m.role === "assistant");
-  if (lastAssistantIdx === -1) return;
-  const actualIdx = thread.messages.length - 1 - lastAssistantIdx;
-  const prevUser = thread.messages
-    .slice(0, actualIdx)
-    .reverse()
-    .find((m) => m.role === "user");
+  const revIdx = [...thread.messages].reverse().findIndex((m) => m.role === "assistant");
+  if (revIdx === -1) return;
+  const idx = thread.messages.length - 1 - revIdx;
+  const prevUser = thread.messages.slice(0, idx).reverse().find((m) => m.role === "user");
   if (!prevUser) return;
-  thread.messages = thread.messages.slice(0, actualIdx);
-  // Re-run against the existing user message without duplicating it
+  thread.messages = thread.messages.slice(0, idx);
+
   const configured = isWebConfigured(settings);
   const endpointInfo = getActiveEndpointLabel(settings, lang);
   const assistantMsg: WebMessage = {
@@ -642,12 +703,13 @@ function scrollToBottom(onlyIfNearBottom = false): void {
   scroller.scrollTop = scroller.scrollHeight;
 }
 
-function groupThreads(): Array<{ label: string; items: WebThread[] }> {
+function groupNonEmptyThreads(): Array<{ label: string; items: WebThread[] }> {
   const dict = COPY[lang];
+  const nonEmpty = threads.filter((t) => t.messages.length > 0);
   const now = new Date();
   const startToday = new Date(now.getFullYear(), now.getMonth(), now.getDate()).getTime();
   const startYesterday = startToday - 86_400_000;
-  const sorted = [...threads].sort((a, b) => b.updatedAt - a.updatedAt);
+  const sorted = [...nonEmpty].sort((a, b) => b.updatedAt - a.updatedAt);
   const today: WebThread[] = [];
   const yesterday: WebThread[] = [];
   const earlier: WebThread[] = [];
@@ -663,6 +725,51 @@ function groupThreads(): Array<{ label: string; items: WebThread[] }> {
   return out;
 }
 
+function getCmdEntries(): CmdEntry[] {
+  const dict = COPY[lang];
+  const q = cmdQuery.trim().toLowerCase();
+  const entries: CmdEntry[] = [];
+  const actionList: CmdEntry[] = [
+    { kind: "action", id: "new-chat", label: dict.cmdNewChat, meta: "⌘N" },
+    { kind: "action", id: "open-settings-cloud", label: dict.cmdOpenSettings, meta: "⌘," },
+    { kind: "action", id: "open-settings-relay", label: dict.cmdPairRelay, meta: "5G" },
+    { kind: "action", id: "cycle-atmo", label: dict.cmdCycleAtmo, meta: "" },
+    { kind: "action", id: "toggle-lang", label: dict.cmdToggleLang, meta: "" },
+    { kind: "link", id: "download", label: dict.cmdDownload, meta: "/download", href: "/download" },
+  ];
+  for (const a of actionList) {
+    if (!q || a.label.toLowerCase().includes(q) || a.meta.toLowerCase().includes(q)) entries.push(a);
+  }
+  const matchedThreads = threads
+    .filter(
+      (t) =>
+        t.messages.length > 0 &&
+        (!q ||
+          t.title.toLowerCase().includes(q) ||
+          t.messages.some((m) => m.content.toLowerCase().includes(q))),
+    )
+    .slice(0, 10);
+  for (const t of matchedThreads) {
+    entries.push({ kind: "thread", id: t.id, label: t.title, meta: String(t.messages.length) });
+  }
+  return entries;
+}
+
+function executeCmdEntry(entry: CmdEntry): void {
+  cmdOpen = false;
+  cmdQuery = "";
+  cmdActiveIdx = 0;
+  if (entry.kind === "link" && entry.href) {
+    window.location.assign(entry.href);
+    return;
+  }
+  if (entry.kind === "thread") {
+    selectThread(entry.id);
+    return;
+  }
+  runAction(entry.id);
+}
+
 function renderAssistantInnerHtml(msg: WebMessage, live: boolean): string {
   const dict = COPY[lang];
   const parts: string[] = [];
@@ -676,9 +783,10 @@ function renderAssistantInnerHtml(msg: WebMessage, live: boolean): string {
   if (msg.error) {
     parts.push(`<div class="msg-error">${escapeHtml(msg.error)}</div>`);
   } else if (msg.content) {
-    parts.push(renderMarkdown(msg.content, dict.copy));
+    const rendered = renderMarkdown(msg.content, dict.copy);
+    parts.push(live ? `${rendered}<span class="stream-caret" aria-hidden="true"></span>` : rendered);
   } else if (live) {
-    parts.push(`<p class="md-p" style="color:var(--fg-faint)">…</p>`);
+    parts.push(`<span class="stream-caret" aria-hidden="true"></span>`);
   }
   if (msg.isPreview && !live && !msg.error) {
     parts.push(
@@ -720,19 +828,13 @@ function renderModelPopoverHtml(): string {
       );
     }
   }
-  if (!hasAnyKey) {
-    rows.push(
-      `<button type="button" class="pop-item" data-action="open-settings-cloud"><span class="pop-item-left"><span class="status-dot preview"></span><span class="pop-item-name">${escapeHtml(
-        dict.popConfigure,
-      )}</span></span><span class="pop-badge">BYOK</span></button>`,
-    );
-  } else {
-    rows.push(
-      `<button type="button" class="pop-item" data-action="open-settings-cloud"><span class="pop-item-left"><span class="pop-item-name" style="color:var(--fg-muted)">${escapeHtml(
-        dict.popConfigure,
-      )}</span></span></button>`,
-    );
-  }
+  rows.push(
+    `<button type="button" class="pop-item" data-action="open-settings-cloud"><span class="pop-item-left">${
+      !hasAnyKey ? `<span class="status-dot preview"></span>` : ""
+    }<span class="pop-item-name" style="color:${
+      hasAnyKey ? "var(--fg-muted)" : "var(--fg)"
+    }">${escapeHtml(dict.popConfigure)}</span></span>${!hasAnyKey ? `<span class="pop-badge">BYOK</span>` : ""}</button>`,
+  );
 
   rows.push(`<div class="pop-sep"></div>`);
   rows.push(`<div class="pop-section">${escapeHtml(dict.popRelayHeader)}</div>`);
@@ -805,6 +907,64 @@ function renderComposerHtml(): string {
       }">${isStreaming ? ICONS.stop : ICONS.arrowUp}</button>
     </div>
   </div>`;
+}
+
+function renderDrawerHtml(): string {
+  const dict = COPY[lang];
+  const grouped = groupNonEmptyThreads();
+  const listHtml =
+    grouped.length === 0
+      ? `<div class="sb-empty">${escapeHtml(dict.emptySidebar)}</div>`
+      : grouped
+          .map(
+            (g) =>
+              `<div class="sb-group-label">${escapeHtml(g.label)}</div>` +
+              g.items
+                .map(
+                  (t) =>
+                    `<div class="sb-thread-row${
+                      t.id === activeThreadId ? " active" : ""
+                    }" data-select-thread="${t.id}">
+                      <span class="sb-thread-title">${escapeHtml(t.title)}</span>
+                      <span class="sb-thread-tools">
+                        <button type="button" class="sb-mini-btn" data-export-thread="${t.id}" title="${escapeHtml(
+                          dict.exportMd,
+                        )}">${ICONS.download}</button>
+                        <button type="button" class="sb-mini-btn" data-delete-thread="${t.id}" title="Delete">${
+                          ICONS.trash
+                        }</button>
+                      </span>
+                    </div>`,
+                )
+                .join(""),
+          )
+          .join("");
+
+  return `
+    <div class="drawer-backdrop${drawerOpen ? " open" : ""}" data-action="close-drawer"></div>
+    <aside class="threads-drawer${drawerOpen ? " open" : ""}" aria-label="Conversations Drawer">
+      <div class="drawer-head">
+        <span class="drawer-brand"><img src="/download/logo.png" alt="Stoa" width="20" height="20" /><span>STOA</span></span>
+        <button type="button" class="tb-icon-btn" data-action="close-drawer" aria-label="Close">${ICONS.close}</button>
+      </div>
+      <div class="drawer-actions">
+        <button type="button" class="sb-action-btn" data-action="new-chat">
+          <span class="sb-action-left">${ICONS.newChat}<span>${escapeHtml(dict.newChat)}</span></span>
+          <span class="sb-kbd">⌘N</span>
+        </button>
+        <button type="button" class="sb-action-btn" data-action="open-cmd">
+          <span class="sb-action-left">${ICONS.search}<span>${escapeHtml(dict.search)}</span></span>
+          <span class="sb-kbd">⌘K</span>
+        </button>
+      </div>
+      <nav class="drawer-list" aria-label="Conversations">${listHtml}</nav>
+      <div class="drawer-foot">
+        <button type="button" class="sb-action-btn" data-action="open-settings-cloud">
+          <span class="sb-action-left">${ICONS.settings}<span>${escapeHtml(dict.settings)}</span></span>
+          <span class="sb-kbd">⌘,</span>
+        </button>
+      </div>
+    </aside>`;
 }
 
 function renderSettingsModalHtml(): string {
@@ -967,64 +1127,43 @@ function renderSettingsModalHtml(): string {
 function renderCmdModalHtml(): string {
   if (!cmdOpen) return "";
   const dict = COPY[lang];
-  const q = cmdQuery.trim().toLowerCase();
-  const matchedThreads = threads.filter(
-    (t) =>
-      !q ||
-      t.title.toLowerCase().includes(q) ||
-      t.messages.some((m) => m.content.toLowerCase().includes(q)),
-  );
+  const entries = getCmdEntries();
+  if (cmdActiveIdx >= entries.length) cmdActiveIdx = 0;
 
-  const actions = [
-    { id: "new-chat", label: dict.cmdNewChat, kbd: "⌘N" },
-    { id: "open-settings-cloud", label: dict.cmdOpenSettings, kbd: "⌘," },
-    { id: "open-settings-relay", label: dict.cmdPairRelay, kbd: "" },
-    { id: "toggle-theme", label: dict.cmdToggleTheme, kbd: "" },
-    { id: "toggle-lang", label: dict.cmdToggleLang, kbd: "" },
-  ].filter((a) => !q || a.label.toLowerCase().includes(q));
-
-  const showDownload = !q || dict.cmdDownload.toLowerCase().includes(q) || "download".includes(q);
+  let hasActionHeader = false;
+  let hasThreadHeader = false;
+  const rowsHtml = entries
+    .map((entry, idx) => {
+      let header = "";
+      if (entry.kind !== "thread" && !hasActionHeader) {
+        hasActionHeader = true;
+        header = `<div class="pop-section">${escapeHtml(dict.cmdActions)}</div>`;
+      } else if (entry.kind === "thread" && !hasThreadHeader) {
+        hasThreadHeader = true;
+        header = `<div class="pop-section">${escapeHtml(dict.cmdThreads)}</div>`;
+      }
+      const cls = `pop-item${idx === cmdActiveIdx ? " kb-active" : ""}`;
+      if (entry.kind === "link" && entry.href) {
+        return `${header}<a class="${cls}" href="${entry.href}"><span class="pop-item-name">${escapeHtml(
+          entry.label,
+        )}</span><span class="pop-badge">${escapeHtml(entry.meta)}</span></a>`;
+      }
+      return `${header}<button type="button" class="${cls}" data-cmd-idx="${idx}"><span class="pop-item-name">${escapeHtml(
+        entry.label,
+      )}</span>${entry.meta ? `<span class="sb-kbd">${escapeHtml(entry.meta)}</span>` : ""}</button>`;
+    })
+    .join("");
 
   return `<div class="modal-overlay open" data-close-modal="cmd">
     <div class="modal-card" role="dialog" aria-modal="true" aria-label="Command Palette">
       <input id="cmd-input" class="cmd-input" type="text" placeholder="${escapeHtml(
         dict.cmdPlaceholder,
       )}" value="${escapeHtml(cmdQuery)}" autocomplete="off" />
-      <div class="cmd-list">
-        ${
-          actions.length || showDownload
-            ? `<div class="pop-section">${escapeHtml(dict.cmdActions)}</div>`
-            : ""
-        }
-        ${actions
-          .map(
-            (a) =>
-              `<button type="button" class="pop-item" data-cmd-action="${a.id}"><span class="pop-item-name">${escapeHtml(
-                a.label,
-              )}</span>${a.kbd ? `<span class="sb-kbd">${a.kbd}</span>` : ""}</button>`,
-          )
-          .join("")}
-        ${
-          showDownload
-            ? `<a class="pop-item" href="/download"><span class="pop-item-name">${escapeHtml(
-                dict.cmdDownload,
-              )}</span><span class="pop-badge">/download</span></a>`
-            : ""
-        }
-        ${
-          matchedThreads.length
-            ? `<div class="pop-section">${escapeHtml(dict.cmdThreads)}</div>` +
-              matchedThreads
-                .slice(0, 10)
-                .map(
-                  (t) =>
-                    `<button type="button" class="pop-item" data-cmd-thread="${t.id}"><span class="pop-item-name">${escapeHtml(
-                      t.title,
-                    )}</span><span class="sb-kbd">${t.messages.length}</span></button>`,
-                )
-                .join("")
-            : ""
-        }
+      <div class="cmd-list">${rowsHtml}</div>
+      <div class="cmd-foot">
+        <span>${escapeHtml(dict.cmdHintNav)}</span>
+        <span>${escapeHtml(dict.cmdHintRun)}</span>
+        <span>${escapeHtml(dict.cmdHintEsc)}</span>
       </div>
     </div>
   </div>`;
@@ -1035,183 +1174,169 @@ function render(): void {
   if (!app) return;
   const dict = COPY[lang];
   const thread = getActiveThread();
-  const isWelcome = thread.messages.length === 0;
-  const configured = isWebConfigured(settings);
-  const ep = getActiveEndpointLabel(settings, lang);
-  const dark = isDarkTheme();
+  const isSanctuary = thread.messages.length === 0;
+  sceneHandle?.setSubdued(!isSanctuary);
 
-  app.className = `wb-shell${sidebarCollapsed ? " sidebar-collapsed" : ""}${
-    mobileSidebarOpen ? " mobile-sidebar-open" : ""
-  }`;
+  const atmoBtnsHtml = ATMOSPHERE_ORDER.map(
+    (id) =>
+      `<button type="button" class="hud-atmo-btn${
+        atmosphere === id ? " active" : ""
+      }" data-set-atmo="${id}">${escapeHtml(
+        lang === "zh" ? ATMOSPHERES[id].labelZh : ATMOSPHERES[id].labelEn,
+      )}</button>`,
+  ).join("");
 
-  const groupsHtml = groupThreads()
-    .map(
-      (g) =>
-        `<div class="sb-group-label">${escapeHtml(g.label)}</div>` +
-        g.items
-          .map(
-            (t) =>
-              `<div class="sb-thread-row${
-                t.id === activeThreadId ? " active" : ""
-              }" data-select-thread="${t.id}">
-                <span class="sb-thread-title">${escapeHtml(t.title)}</span>
-                <span class="sb-thread-tools">
-                  <button type="button" class="sb-mini-btn" data-export-thread="${t.id}" title="${escapeHtml(
-                    dict.exportMd,
-                  )}">${ICONS.download}</button>
-                  <button type="button" class="sb-mini-btn" data-delete-thread="${t.id}" title="Delete">${
-                    ICONS.trash
-                  }</button>
-                </span>
-              </div>`,
-          )
-          .join(""),
-    )
-    .join("");
-
-  const starterIcons = [ICONS.spark, ICONS.code, ICONS.book];
-  const welcomeHtml = `<div class="welcome-wrap">
-    <img class="welcome-mark" src="/download/logo.png" alt="Stoa" width="44" height="44" />
-    <h1 class="welcome-h1">${escapeHtml(dict.welcomePre)}<em>${escapeHtml(dict.welcomeItalic)}</em></h1>
-    <p class="welcome-sub">${escapeHtml(dict.welcomeSub)}</p>
-    <div class="welcome-composer-slot">${renderComposerHtml()}</div>
-    <div class="starter-row">
-      ${dict.starters
-        .map(
-          (s, idx) =>
-            `<button type="button" class="starter-chip" data-starter-idx="${idx}">${
-              starterIcons[idx] ?? ICONS.spark
-            }<span>${escapeHtml(s.label)}</span></button>`,
-        )
-        .join("")}
-    </div>
-    ${
-      !configured
-        ? `<button type="button" class="setup-hint" data-action="open-settings-cloud">
-            <span class="status-dot ${ep.tone}"></span>
-            <span>${escapeHtml(dict.setupHintPre)}</span>
-            <strong>${escapeHtml(dict.setupHintCta)}</strong>
-          </button>`
-        : ""
-    }
-  </div>`;
-
-  const feedHtml = `<div class="msg-feed">
-    ${thread.messages
-      .map((m, idx) => {
-        if (m.role === "user") {
-          const attHtml = m.attachments?.length
-            ? `<div class="msg-attachments">${m.attachments
-                .map((a) =>
-                  a.kind === "image" && a.dataUrl
-                    ? `<img class="msg-att-img" src="${escapeHtml(a.dataUrl)}" alt="${escapeHtml(a.name)}" />`
-                    : `<span class="msg-att-file">${escapeHtml(a.name)}</span>`,
-                )
-                .join("")}</div>`
-            : "";
-          return `<div class="msg-row user">${attHtml}<div class="msg-user-bubble">${escapeHtml(
-            m.content,
-          )}</div></div>`;
+  if (isSanctuary) {
+    const { hm, dateStr } = formatClock();
+    const nodesHtml = dict.nodes
+      .map((n) => {
+        if (n.action === "link" && "href" in n) {
+          return `<a class="s-node ${n.cls}" href="${n.href}">
+            <span class="s-node-line"></span>
+            <span class="s-node-dot"></span>
+            <span class="s-node-label">${escapeHtml(n.zh)}</span>
+            <span class="s-node-en">${escapeHtml(n.en)}</span>
+          </a>`;
         }
-        const isLastStreaming = isStreaming && idx === thread.messages.length - 1;
-        return `<div class="msg-row assistant">
-          <div class="msg-assistant-body" id="msg-body-${m.id}">${renderAssistantInnerHtml(
-            m,
-            isLastStreaming,
-          )}</div>
-          ${
-            !isLastStreaming
-              ? `<div class="msg-meta-bar">
-                  <button type="button" class="msg-action-btn" data-copy-msg="${m.id}">${ICONS.copy}<span>${escapeHtml(
-                    dict.copy,
-                  )}</span></button>
-                  ${
-                    idx === thread.messages.length - 1
-                      ? `<button type="button" class="msg-action-btn" data-action="regenerate">${ICONS.refresh}<span>${escapeHtml(
-                          dict.regenerate,
-                        )}</span></button>`
-                      : ""
-                  }
-                  ${m.model ? `<span class="msg-model-tag">${escapeHtml(m.model)}</span>` : ""}
-                </div>`
-              : ""
-          }
-        </div>`;
+        const attr =
+          n.action === "starter"
+            ? `data-starter-idx="${n.idx}"`
+            : `data-action="${n.action}"`;
+        return `<button type="button" class="s-node ${n.cls}" ${attr}>
+          <span class="s-node-line"></span>
+          <span class="s-node-dot"></span>
+          <span class="s-node-label">${escapeHtml(n.zh)}</span>
+          <span class="s-node-en">${escapeHtml(n.en)}</span>
+        </button>`;
       })
-      .join("")}
-  </div>`;
+      .join("");
 
-  app.innerHTML = `
-    <div class="wb-backdrop" data-action="close-mobile-sidebar"></div>
-    <aside class="wb-sidebar" aria-label="Sidebar">
-      <div class="sb-head">
-        <a class="sb-brand" href="/">
-          <img src="/download/logo.png" alt="Stoa" width="22" height="22" />
-          <span>Stoa</span>
-        </a>
-        <button type="button" class="tb-icon-btn" data-action="toggle-sidebar" title="Toggle sidebar (⌘\\)" aria-label="Toggle sidebar">${ICONS.sidebar}</button>
+    app.innerHTML = `
+      <div class="sanctuary-tl">
+        <span class="vertical-label">${escapeHtml(dict.vertTop)}</span>
+        <span class="vertical-sub">${escapeHtml(dict.vertSub)}</span>
       </div>
-      <div class="sb-actions">
-        <button type="button" class="sb-action-btn" data-action="new-chat">
-          <span class="sb-action-left">${ICONS.newChat}<span>${escapeHtml(dict.newChat)}</span></span>
-          <span class="sb-kbd">⌘N</span>
-        </button>
-        <button type="button" class="sb-action-btn" data-action="open-cmd">
-          <span class="sb-action-left">${ICONS.search}<span>${escapeHtml(dict.search)}</span></span>
-          <span class="sb-kbd">⌘K</span>
-        </button>
-      </div>
-      <nav class="sb-threads" aria-label="Conversations">${groupsHtml}</nav>
-      <div class="sb-foot">
-        <button type="button" class="sb-action-btn" data-action="open-settings-cloud">
-          <span class="sb-action-left">${ICONS.settings}<span>${escapeHtml(dict.settings)}</span></span>
-          <span class="sb-kbd">⌘,</span>
-        </button>
-      </div>
-    </aside>
 
-    <div class="wb-main">
-      <header class="wb-topbar">
-        <div class="tb-left">
-          <button type="button" class="tb-icon-btn" data-action="toggle-sidebar" title="Toggle sidebar (⌘\\)" aria-label="Toggle sidebar">${ICONS.sidebar}</button>
-          ${
-            !isWelcome
-              ? `<button type="button" class="tb-title-btn" data-rename-thread="${thread.id}" title="${escapeHtml(
-                  dict.renamePrompt,
-                )}">${escapeHtml(thread.title)}</button>`
-              : ""
-          }
-        </div>
-        <div class="tb-right">
-          <a class="c-download-link" href="/download">
-            ${ICONS.download}
-            <span>${escapeHtml(dict.getApp)}</span>
-          </a>
-          <span class="c-util-sep" aria-hidden="true"></span>
-          <button type="button" class="c-lang-btn" data-action="toggle-lang" aria-label="Switch language">${
+      <div class="sanctuary-tr">
+        <div class="colophon-top">${ICONS.dome}<span>${escapeHtml(dict.colophonTitle)}</span></div>
+        <div class="colophon-sub">${escapeHtml(dict.colophonSub)}</div>
+      </div>
+
+      <nav class="spatial-nodes" aria-label="Sanctuary Chambers">${nodesHtml}</nav>
+
+      <div class="horizon-motto" aria-hidden="true">
+        <div class="horizon-motto-main">${escapeHtml(dict.motto)}</div>
+        <div class="horizon-motto-reflect">${escapeHtml(dict.mottoReflect)}</div>
+      </div>
+
+      <div class="sanctuary-composer-zone">${renderComposerHtml()}</div>
+
+      <footer class="hud-bottom">
+        <div class="hud-left">
+          <span class="hud-clock" id="hud-clock">${escapeHtml(hm)}</span>
+          <span class="hud-date">${escapeHtml(dateStr)}</span>
+          <span class="hud-atmo-group" role="group" aria-label="Atmosphere">${atmoBtnsHtml}</span>
+          <button type="button" class="hud-atmo-btn" data-action="toggle-lang">${
             lang === "zh" ? "EN" : "中"
           }</button>
-          <button type="button" class="tb-icon-btn" data-action="toggle-theme" aria-label="Toggle theme">${
-            dark ? ICONS.sun : ICONS.moon
+        </div>
+        <nav class="hud-right" aria-label="Primary Navigation">
+          <button type="button" class="hud-nav-item active" data-action="open-drawer">${escapeHtml(
+            dict.navThreads,
+          )}</button>
+          <button type="button" class="hud-nav-item" data-action="open-cmd">${escapeHtml(
+            dict.navSearch,
+          )}</button>
+          <button type="button" class="hud-nav-item" data-action="open-settings-relay">${escapeHtml(
+            dict.navRelay,
+          )}</button>
+          <a class="hud-nav-item" href="/download">${escapeHtml(dict.navDownload)}</a>
+          <button type="button" class="hud-nav-item" data-action="open-settings-cloud">${escapeHtml(
+            dict.navSettings,
+          )}</button>
+        </nav>
+      </footer>
+
+      ${renderDrawerHtml()}
+      ${renderSettingsModalHtml()}
+      ${renderCmdModalHtml()}
+    `;
+  } else {
+    const feedHtml = `<div class="msg-feed">
+      ${thread.messages
+        .map((m, idx) => {
+          if (m.role === "user") {
+            const attHtml = m.attachments?.length
+              ? `<div class="msg-attachments">${m.attachments
+                  .map((a) =>
+                    a.kind === "image" && a.dataUrl
+                      ? `<img class="msg-att-img" src="${escapeHtml(a.dataUrl)}" alt="${escapeHtml(a.name)}" />`
+                      : `<span class="msg-att-file">${escapeHtml(a.name)}</span>`,
+                  )
+                  .join("")}</div>`
+              : "";
+            return `<div class="msg-row user">${attHtml}<div class="msg-user-bubble">${escapeHtml(
+              m.content,
+            )}</div></div>`;
+          }
+          const isLastStreaming = isStreaming && idx === thread.messages.length - 1;
+          return `<div class="msg-row assistant">
+            <div class="msg-assistant-card" id="msg-body-${m.id}">${renderAssistantInnerHtml(
+              m,
+              isLastStreaming,
+            )}</div>
+            ${
+              !isLastStreaming
+                ? `<div class="msg-meta-bar">
+                    <button type="button" class="msg-action-btn" data-copy-msg="${m.id}">${ICONS.copy}<span>${escapeHtml(
+                      dict.copy,
+                    )}</span></button>
+                    ${
+                      idx === thread.messages.length - 1
+                        ? `<button type="button" class="msg-action-btn" data-action="regenerate">${ICONS.refresh}<span>${escapeHtml(
+                            dict.regenerate,
+                          )}</span></button>`
+                        : ""
+                    }
+                    ${m.model ? `<span class="msg-model-tag">${escapeHtml(m.model)}</span>` : ""}
+                  </div>`
+                : ""
+            }
+          </div>`;
+        })
+        .join("")}
+    </div>`;
+
+    app.innerHTML = `
+      <header class="chat-topbar">
+        <div class="chat-tb-left">
+          <button type="button" class="tb-icon-btn" data-action="open-drawer" title="Threads (⌘\\)" aria-label="Threads">${ICONS.drawer}</button>
+          <button type="button" class="tb-pill-btn" data-action="new-chat">${escapeHtml(
+            dict.navSanctuary,
+          )}</button>
+          <button type="button" class="tb-title-btn" data-rename-thread="${thread.id}" title="${escapeHtml(
+            dict.renamePrompt,
+          )}">${escapeHtml(thread.title)}</button>
+        </div>
+        <div class="chat-tb-right">
+          <span class="hud-atmo-group">${atmoBtnsHtml}</span>
+          <a class="tb-pill-btn" href="/download">${ICONS.download}<span>${escapeHtml(
+            dict.getApp,
+          )}</span></a>
+          <button type="button" class="hud-atmo-btn" data-action="toggle-lang">${
+            lang === "zh" ? "EN" : "中"
           }</button>
         </div>
       </header>
 
-      <main class="wb-scroll${isWelcome ? " is-welcome" : ""}" id="wb-scroll">
-        ${isWelcome ? welcomeHtml : feedHtml}
-      </main>
+      <main class="wb-scroll" id="wb-scroll">${feedHtml}</main>
+      <div class="wb-dock"><div class="wb-dock-inner">${renderComposerHtml()}</div></div>
 
-      ${
-        !isWelcome
-          ? `<div class="wb-dock"><div class="wb-dock-inner">${renderComposerHtml()}<div class="dock-note">${escapeHtml(
-              dict.dockNote,
-            )}</div></div></div>`
-          : ""
-      }
-    </div>
-    ${renderSettingsModalHtml()}
-    ${renderCmdModalHtml()}
-  `;
+      ${renderDrawerHtml()}
+      ${renderSettingsModalHtml()}
+      ${renderCmdModalHtml()}
+    `;
+  }
 
   bindDynamicElements();
 }
@@ -1287,17 +1412,32 @@ function bindDynamicElements(): void {
     cmdInput.setSelectionRange(cmdInput.value.length, cmdInput.value.length);
     cmdInput.addEventListener("input", () => {
       cmdQuery = cmdInput.value;
+      cmdActiveIdx = 0;
       render();
+    });
+    cmdInput.addEventListener("keydown", (e) => {
+      const entries = getCmdEntries();
+      if (e.key === "ArrowDown" && entries.length > 0) {
+        e.preventDefault();
+        cmdActiveIdx = (cmdActiveIdx + 1) % entries.length;
+        render();
+      } else if (e.key === "ArrowUp" && entries.length > 0) {
+        e.preventDefault();
+        cmdActiveIdx = (cmdActiveIdx - 1 + entries.length) % entries.length;
+        render();
+      } else if (e.key === "Enter" && entries.length > 0 && !e.isComposing) {
+        e.preventDefault();
+        const chosen = entries[cmdActiveIdx] ?? entries[0];
+        if (chosen) executeCmdEntry(chosen);
+      }
     });
   }
 }
 
-// Delegated click handler (leaves real `<a href="/download">` navigation 100% native!)
 document.addEventListener("click", (e) => {
   const target = e.target as HTMLElement | null;
   if (!target) return;
 
-  // Close modal on backdrop click
   const overlay = target.closest("[data-close-modal]") as HTMLElement | null;
   if (overlay && target === overlay) {
     settingsOpen = false;
@@ -1306,10 +1446,17 @@ document.addEventListener("click", (e) => {
     return;
   }
 
-  // Close model popover on outside click
   if (modelMenuOpen && !target.closest("#model-popover") && !target.closest('[data-action="toggle-model-menu"]')) {
     modelMenuOpen = false;
     render();
+  }
+
+  const atmoBtn = target.closest("[data-set-atmo]") as HTMLElement | null;
+  if (atmoBtn) {
+    const next = atmoBtn.getAttribute("data-set-atmo") as AtmosphereId;
+    applyAtmosphere(next);
+    render();
+    return;
   }
 
   const copyCodeBtn = target.closest("[data-copy-code]") as HTMLElement | null;
@@ -1328,9 +1475,7 @@ document.addEventListener("click", (e) => {
   if (copyMsgBtn) {
     const id = copyMsgBtn.getAttribute("data-copy-msg");
     const msg = getActiveThread().messages.find((m) => m.id === id);
-    if (msg) {
-      void navigator.clipboard.writeText(msg.content).then(() => showToast(COPY[lang].copied));
-    }
+    if (msg) void navigator.clipboard.writeText(msg.content).then(() => showToast(COPY[lang].copied));
     return;
   }
 
@@ -1396,7 +1541,6 @@ document.addEventListener("click", (e) => {
   const settingsProvBtn = target.closest("[data-settings-provider]") as HTMLElement | null;
   if (settingsProvBtn) {
     const prov = settingsProvBtn.getAttribute("data-settings-provider") as WebProviderId;
-    // Save current input key before switching tab
     const curKeyEl = document.getElementById("set-api-key") as HTMLInputElement | null;
     if (curKeyEl) settings.keys[settings.providerId] = curKeyEl.value.trim();
     settings.providerId = prov;
@@ -1415,21 +1559,11 @@ document.addEventListener("click", (e) => {
     return;
   }
 
-  const cmdThreadBtn = target.closest("[data-cmd-thread]") as HTMLElement | null;
-  if (cmdThreadBtn) {
-    const id = cmdThreadBtn.getAttribute("data-cmd-thread");
-    cmdOpen = false;
-    cmdQuery = "";
-    if (id) selectThread(id);
-    return;
-  }
-
-  const cmdActBtn = target.closest("[data-cmd-action]") as HTMLElement | null;
-  if (cmdActBtn) {
-    const act = cmdActBtn.getAttribute("data-cmd-action");
-    cmdOpen = false;
-    cmdQuery = "";
-    if (act) runAction(act);
+  const cmdIdxBtn = target.closest("[data-cmd-idx]") as HTMLElement | null;
+  if (cmdIdxBtn) {
+    const idx = Number(cmdIdxBtn.getAttribute("data-cmd-idx"));
+    const chosen = getCmdEntries()[idx];
+    if (chosen) executeCmdEntry(chosen);
     return;
   }
 
@@ -1442,13 +1576,12 @@ document.addEventListener("click", (e) => {
 
 function runAction(act: string): void {
   switch (act) {
-    case "toggle-sidebar":
-      if (window.innerWidth <= 820) mobileSidebarOpen = !mobileSidebarOpen;
-      else sidebarCollapsed = !sidebarCollapsed;
+    case "open-drawer":
+      drawerOpen = !drawerOpen;
       render();
       break;
-    case "close-mobile-sidebar":
-      mobileSidebarOpen = false;
+    case "close-drawer":
+      drawerOpen = false;
       render();
       break;
     case "new-chat":
@@ -1457,16 +1590,20 @@ function runAction(act: string): void {
     case "open-cmd":
       cmdOpen = true;
       cmdQuery = "";
+      cmdActiveIdx = 0;
+      drawerOpen = false;
       render();
       break;
     case "open-settings-cloud":
       modelMenuOpen = false;
+      drawerOpen = false;
       settingsTab = "cloud";
       settingsOpen = true;
       render();
       break;
     case "open-settings-relay":
       modelMenuOpen = false;
+      drawerOpen = false;
       settingsTab = "relay";
       settingsOpen = true;
       render();
@@ -1476,9 +1613,12 @@ function runAction(act: string): void {
       cmdOpen = false;
       render();
       break;
-    case "toggle-theme":
-      toggleTheme();
+    case "cycle-atmo": {
+      const idx = ATMOSPHERE_ORDER.indexOf(atmosphere);
+      applyAtmosphere(ATMOSPHERE_ORDER[(idx + 1) % ATMOSPHERE_ORDER.length]);
+      render();
       break;
+    }
     case "toggle-lang":
       toggleLang();
       break;
@@ -1578,13 +1718,13 @@ function runAction(act: string): void {
   }
 }
 
-// Web-native global keyboard shortcuts
 document.addEventListener("keydown", (e) => {
   const mod = e.metaKey || e.ctrlKey;
   if (mod && e.key.toLowerCase() === "k") {
     e.preventDefault();
     cmdOpen = !cmdOpen;
     cmdQuery = "";
+    cmdActiveIdx = 0;
     settingsOpen = false;
     render();
     return;
@@ -1596,7 +1736,8 @@ document.addEventListener("keydown", (e) => {
   }
   if (mod && e.key === "\\") {
     e.preventDefault();
-    runAction("toggle-sidebar");
+    drawerOpen = !drawerOpen;
+    render();
     return;
   }
   if (mod && e.key === ",") {
@@ -1607,10 +1748,11 @@ document.addEventListener("keydown", (e) => {
     return;
   }
   if (e.key === "Escape") {
-    if (cmdOpen || settingsOpen || modelMenuOpen) {
+    if (cmdOpen || settingsOpen || modelMenuOpen || drawerOpen) {
       cmdOpen = false;
       settingsOpen = false;
       modelMenuOpen = false;
+      drawerOpen = false;
       render();
     } else if (isStreaming) {
       stopStreaming();
@@ -1619,13 +1761,25 @@ document.addEventListener("keydown", (e) => {
   }
 });
 
-// Boot
 async function boot(): Promise<void> {
   initTheme();
   document.documentElement.lang = lang === "zh" ? "zh-CN" : "en";
+  document.documentElement.setAttribute("data-stoa-atmo", atmosphere);
+  setTheme(ATMOSPHERES[atmosphere].isDark ? "dark" : "light");
+
+  const canvas = document.getElementById("stoa-canvas") as HTMLCanvasElement | null;
+  if (canvas) {
+    sceneHandle = mountStoaScene(canvas, atmosphere);
+  }
+
   render();
 
-  // Complete OpenRouter OAuth PKCE callback if returning from openrouter.ai
+  // Keep HUD clock ticking cleanly every 15s
+  window.setInterval(() => {
+    const el = document.getElementById("hud-clock");
+    if (el) el.textContent = formatClock().hm;
+  }, 15_000);
+
   try {
     const key = await completeOpenRouterOAuthIfPresent();
     if (key) {
@@ -1639,11 +1793,6 @@ async function boot(): Promise<void> {
   } catch (err) {
     showToast(err instanceof Error ? err.message : "OAuth error");
   }
-
-  // Sync theme if system preference changes while set to auto
-  window.matchMedia("(prefers-color-scheme: dark)").addEventListener("change", () => {
-    if (getTheme() === "system") render();
-  });
 }
 
 void boot();

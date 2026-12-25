@@ -1,4 +1,5 @@
 #!/usr/bin/env bun
+import crypto from "node:crypto";
 import fs from "node:fs";
 import path from "node:path";
 import {
@@ -93,14 +94,8 @@ const ssrWorkbenchHtml = `<div class="wb-main" style="width:100%">
   </main>
 </div>`;
 
-const wbTemplate = fs.readFileSync(path.join(publicDir, "workbench.html"), "utf8");
-fs.writeFileSync(
-  path.join(distDir, "index.html"),
-  wbTemplate.replace("<!--__JSONLD__-->", jsonLdBlock).replace("<!--__SSR_WORKBENCH__-->", ssrWorkbenchHtml),
-);
-
-// 3. Bundle Monochrome Editorial Download Page into `/download/`
-console.log("==> Building Monochrome Editorial /download page");
+// 3. Bundle Architectural Blueprint /download page
+console.log("==> Building Architectural Blueprint /download page");
 const dlBuild = await Bun.build({
   entrypoints: [path.join(siteDir, "src/main.ts")],
   outdir: downloadDistDir,
@@ -112,9 +107,15 @@ if (!dlBuild.success) {
   process.exit(1);
 }
 
+function fileHash(filePath: string): string {
+  const data = fs.readFileSync(filePath);
+  return crypto.createHash("sha256").update(data).digest("hex").slice(0, 8);
+}
+
 const staticAssets = [
   "logo.png",
   "favicon.png",
+  "favicon.svg",
   "screenshot-light.png",
   "screenshot-dark.png",
   "maple-mono.woff2",
@@ -122,9 +123,29 @@ const staticAssets = [
 for (const asset of staticAssets) {
   fs.copyFileSync(path.join(publicDir, asset), path.join(downloadDistDir, asset));
 }
-// Also expose OG images & favicon at site root
+// Also expose OG images & transparent favicons at site root
 fs.copyFileSync(path.join(publicDir, "screenshot-dark.png"), path.join(distDir, "screenshot-dark.png"));
 fs.copyFileSync(path.join(publicDir, "favicon.png"), path.join(distDir, "favicon.png"));
+fs.copyFileSync(path.join(publicDir, "favicon.svg"), path.join(distDir, "favicon.svg"));
+
+const webJsVer = fileHash(path.join(distDir, "web-app.js"));
+const webCssVer = fileHash(path.join(distDir, "web-app.css"));
+const favSvgVer = fileHash(path.join(distDir, "favicon.svg"));
+const favPngVer = fileHash(path.join(distDir, "favicon.png"));
+const dlJsVer = fileHash(path.join(downloadDistDir, "main.js"));
+const dlCssVer = fileHash(path.join(downloadDistDir, "main.css"));
+
+const wbTemplate = fs.readFileSync(path.join(publicDir, "workbench.html"), "utf8");
+fs.writeFileSync(
+  path.join(distDir, "index.html"),
+  wbTemplate
+    .replace("<!--__JSONLD__-->", jsonLdBlock)
+    .replace("<!--__SSR_WORKBENCH__-->", ssrWorkbenchHtml)
+    .replace('href="/web-app.css"', `href="/web-app.css?v=${webCssVer}"`)
+    .replace('src="/web-app.js"', `src="/web-app.js?v=${webJsVer}"`)
+    .replace('href="/favicon.svg"', `href="/favicon.svg?v=${favSvgVer}"`)
+    .replace('href="/favicon.png"', `href="/favicon.png?v=${favPngVer}"`),
+);
 
 const ssrRowsHtml = ALL_PLATFORMS.map(
   (p) => `<div class="folio-row">
@@ -167,7 +188,13 @@ const ssrDownloadHtml = `<main class="spine">
 const dlTemplate = fs.readFileSync(path.join(publicDir, "index.html"), "utf8");
 fs.writeFileSync(
   path.join(downloadDistDir, "index.html"),
-  dlTemplate.replace("<!--__JSONLD__-->", jsonLdBlock).replace("<!--__SSR_APP__-->", ssrDownloadHtml),
+  dlTemplate
+    .replace("<!--__JSONLD__-->", jsonLdBlock)
+    .replace("<!--__SSR_APP__-->", ssrDownloadHtml)
+    .replace('href="/download/main.css"', `href="/download/main.css?v=${dlCssVer}"`)
+    .replace('src="/download/main.js"', `src="/download/main.js?v=${dlJsVer}"`)
+    .replace('href="/favicon.svg"', `href="/favicon.svg?v=${favSvgVer}"`)
+    .replace('href="/favicon.png"', `href="/favicon.png?v=${favPngVer}"`),
 );
 
 // 4. Emit Agent-friendly /llms.txt & /releases.json at root
@@ -269,6 +296,7 @@ const requiredRoot = [
   "sitemap.xml",
   "screenshot-dark.png",
   "favicon.png",
+  "favicon.svg",
 ];
 const requiredDownload = ["index.html", "main.js", "main.css", ...staticAssets];
 for (const file of requiredRoot) {

@@ -1,7 +1,7 @@
 import "@fontsource-variable/ysabeau";
 import "@fontsource/newsreader/400-italic.css";
 import "ranui/style";
-import { getTheme, initTheme, setTheme } from "ranui/theme";
+import { initTheme, setTheme } from "ranui/theme";
 import {
   computed,
   createRoot,
@@ -12,7 +12,6 @@ import {
   Main,
   Nav,
   Section,
-  Show,
   signal,
   Span,
   View,
@@ -34,11 +33,21 @@ import {
   type PlatformId,
   type PlatformSpec,
 } from "./content";
+import {
+  ATMOSPHERES,
+  ATMOSPHERE_ORDER,
+  STORAGE_ATMO_KEY,
+  loadAtmosphere,
+  mountStoaScene,
+  type AtmosphereId,
+} from "./stoa-scene";
 
 interface ReleaseAssetInfo {
   url: string;
   size: number;
 }
+
+const STORAGE_LANG_KEY = "stoa-lang";
 
 const OS_SVG: Record<PlatformId, string> = {
   macos:
@@ -53,10 +62,6 @@ const OS_SVG: Record<PlatformId, string> = {
     '<svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="6" y="2" width="12" height="20" rx="3"/><line x1="12" y1="18" x2="12.01" y2="18"/></svg>',
 };
 
-const THEME_ICONS_SVG =
-  '<svg class="ico-moon" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M21 12.79A9 9 0 1 1 11.21 3 7 7 0 0 0 21 12.79z"/></svg>' +
-  '<svg class="ico-sun" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="4"/><path d="M12 2v2m0 16v2M4.93 4.93l1.41 1.41m11.32 11.32 1.41 1.41M2 12h2m16 0h2M6.34 17.66l-1.41 1.41M19.07 4.93l-1.41 1.41"/></svg>';
-
 function detectOs(): PlatformSpec {
   const ua = navigator.userAgent || "";
   if (/android/i.test(ua)) return ALL_PLATFORMS[3];
@@ -67,20 +72,25 @@ function detectOs(): PlatformSpec {
   return ALL_PLATFORMS[0];
 }
 
-function resolveIsDark(): boolean {
-  const dt = document.documentElement.getAttribute("data-ran-theme") || "";
-  if (dt === "dark") return true;
-  if (dt === "light") return false;
-  return window.matchMedia?.("(prefers-color-scheme: dark)").matches ?? false;
+function loadSavedLang(): Lang {
+  const saved = localStorage.getItem(STORAGE_LANG_KEY);
+  if (saved === "zh" || saved === "en") return saved;
+  return (navigator.language || "").toLowerCase().startsWith("zh") ? "zh" : "en";
 }
 
 initTheme();
 
+const initialAtmo = loadAtmosphere();
+document.documentElement.setAttribute("data-stoa-atmo", initialAtmo);
+setTheme(ATMOSPHERES[initialAtmo].isDark ? "dark" : "light");
+
+const canvasEl = document.getElementById("stoa-canvas") as HTMLCanvasElement | null;
+const scene = canvasEl ? mountStoaScene(canvasEl, initialAtmo) : null;
+scene?.setSubdued(true);
+
 const detected = detectOs();
-const [lang, setLang] = signal<Lang>(
-  (navigator.language || "").toLowerCase().startsWith("zh") ? "zh" : "en",
-);
-const [isDark, setIsDark] = signal<boolean>(resolveIsDark());
+const [lang, setLang] = signal<Lang>(loadSavedLang());
+const [atmo, setAtmo] = signal<AtmosphereId>(initialAtmo);
 const [releaseTag, setReleaseTag] = signal<string>(DEFAULT_TAG);
 const [releaseDate, setReleaseDate] = signal<string>("");
 const [releaseHtmlUrl, setReleaseHtmlUrl] = signal<string>(RELEASES_BASE);
@@ -88,23 +98,17 @@ const [liveAssets, setLiveAssets] = signal<Record<string, ReleaseAssetInfo>>({})
 const [assetsLoaded, setAssetsLoaded] = signal<boolean>(false);
 const [copiedBrew, setCopiedBrew] = signal<boolean>(false);
 
+document.documentElement.lang = lang() === "zh" ? "zh-CN" : "en";
 const dict = computed<Dict>(() => I18N[lang()]);
+const isDark = computed<boolean>(() => ATMOSPHERES[atmo()].isDark);
 
-function toggleTheme(): void {
-  const darkNow = resolveIsDark();
-  const next = darkNow ? "light" : "dark";
-  setTheme(next);
-  setIsDark(!darkNow);
+function switchAtmosphere(next: AtmosphereId): void {
+  setAtmo(next);
+  localStorage.setItem(STORAGE_ATMO_KEY, next);
+  document.documentElement.setAttribute("data-stoa-atmo", next);
+  setTheme(ATMOSPHERES[next].isDark ? "dark" : "light");
+  scene?.setAtmosphere(next);
 }
-
-const themeObserver = new MutationObserver(() => setIsDark(resolveIsDark()));
-themeObserver.observe(document.documentElement, {
-  attributes: true,
-  attributeFilter: ["data-ran-theme", "theme"],
-});
-window.matchMedia?.("(prefers-color-scheme: dark)").addEventListener("change", () => {
-  if (!getTheme() || getTheme() === "system") setIsDark(resolveIsDark());
-});
 
 function assetDownloadUrl(assetName: string): string {
   const hit = liveAssets()[assetName];
@@ -153,46 +157,41 @@ async function hydrateLatestRelease(): Promise<void> {
   }
 }
 
-function renderFolioRow(p: PlatformSpec) {
+function renderChamber(p: PlatformSpec, indexLabel: string) {
   const isCurrent = p.id === detected.id;
   return Div()
-    .class(isCurrent ? "folio-row is-current" : "folio-row")
+    .class(isCurrent ? "chamber is-current" : "chamber")
     .children(
-      Div()
-        .class("folio-left")
-        .children(
-          Span().class("folio-ico").unsafeHtml(OS_SVG[p.id]),
-          Div().children(
-            Div()
-              .class("folio-name")
-              .children(
-                Span().text(p.name),
-                Show({
-                  when: () => isCurrent,
-                  children: () => Span().class("folio-cur-dot"),
-                }),
-              ),
-            Div().class("folio-arch").text(p.arch),
-          ),
-        ),
       Div().children(
         Div()
-          .class("folio-desc")
-          .text(() => dict()[p.descKey]),
-        Div()
-          .class("folio-file")
-          .text(() => {
-            const sz = assetSizeLabel(p.asset);
-            return sz ? `${p.asset} · ${sz}` : p.asset;
-          }),
+          .class("chamber-top")
+          .children(
+            Span()
+              .class("chamber-idx")
+              .children(Span().class("chamber-square"), Span().text(indexLabel)),
+            Span().class("chamber-ico").unsafeHtml(OS_SVG[p.id]),
+          ),
+        Div().class("chamber-name").text(p.name),
+        Div().class("chamber-arch").text(p.arch),
+        Div().class("chamber-desc").text(() => dict()[p.descKey]),
       ),
-      View("a")
-        .class("folio-action")
-        .attr("href", () => assetDownloadUrl(p.asset))
-        .text(() => {
-          if (assetsLoaded() && !liveAssets()[p.asset]) return dict().viewRelease;
-          return `↓ ${p.format}`;
-        }),
+      Div()
+        .class("chamber-foot")
+        .children(
+          Span()
+            .class("chamber-file")
+            .text(() => {
+              const sz = assetSizeLabel(p.asset);
+              return sz ? `${p.asset} · ${sz}` : p.asset;
+            }),
+          View("a")
+            .class("chamber-btn")
+            .attr("href", () => assetDownloadUrl(p.asset))
+            .text(() => {
+              if (assetsLoaded() && !liveAssets()[p.asset]) return dict().viewRelease;
+              return `↓ ${p.format}`;
+            }),
+        ),
     );
 }
 
@@ -210,8 +209,8 @@ if (appRoot) {
                 .class("c-brand")
                 .attr("href", "/")
                 .children(
-                  View("img").attr("src", "/download/logo.png").attr("alt", "Stoa"),
-                  Span().text("Stoa"),
+                  View("img").attr("src", "/favicon.svg").attr("alt", "Stoa"),
+                  Span().text("STOA"),
                 ),
               Div()
                 .class("c-nav-wrap")
@@ -221,7 +220,7 @@ if (appRoot) {
                     .children(
                       View("a")
                         .attr("href", "/")
-                        .text(() => (lang() === "zh" ? "网页版" : "Web App")),
+                        .text(() => (lang() === "zh" ? "柱廊网页版" : "Web Portico")),
                       View("a")
                         .class("c-hide-sm")
                         .attr("href", () => releaseHtmlUrl())
@@ -240,26 +239,30 @@ if (appRoot) {
                         .text("GitHub"),
                     ),
                   Div()
-                    .class("c-tools")
+                    .class("c-atmo-group")
                     .children(
+                      For({
+                        each: () => ATMOSPHERE_ORDER,
+                        key: (id) => id,
+                        render: (id) =>
+                          View("button")
+                            .class(() => (atmo() === id ? "c-atmo-btn active" : "c-atmo-btn"))
+                            .attr("type", "button")
+                            .on("click", () => switchAtmosphere(id))
+                            .text(() =>
+                              lang() === "zh" ? ATMOSPHERES[id].labelZh : ATMOSPHERES[id].labelEn,
+                            ),
+                      }),
                       View("button")
-                        .class("c-lang-btn")
+                        .class("c-atmo-btn")
                         .attr("type", "button")
-                        .attr("aria-label", () => (lang() === "zh" ? "Switch to English" : "切换中文"))
                         .on("click", () => {
                           const next: Lang = lang() === "zh" ? "en" : "zh";
                           setLang(next);
+                          localStorage.setItem(STORAGE_LANG_KEY, next);
                           document.documentElement.lang = next === "zh" ? "zh-CN" : "en";
                         })
                         .text(() => (lang() === "zh" ? "EN" : "中")),
-                      View("button")
-                        .class("c-ico-btn c-theme-btn")
-                        .attr("type", "button")
-                        .attr("aria-label", () =>
-                          lang() === "zh" ? "切换明暗主题" : "Toggle color theme",
-                        )
-                        .on("click", toggleTheme)
-                        .unsafeHtml(THEME_ICONS_SVG),
                     ),
                 ),
             ),
@@ -287,9 +290,7 @@ if (appRoot) {
                   Span().text(() => dict().heroTitlePre),
                   View("em").text(() => dict().heroTitleItalic),
                 ),
-              View("p")
-                .class("hero-sub")
-                .text(() => dict().heroSub),
+              View("p").class("hero-sub").text(() => dict().heroSub),
               Div()
                 .class("cta-row")
                 .children(
@@ -307,7 +308,7 @@ if (appRoot) {
                   View("a")
                     .class("btn-quiet")
                     .attr("href", "/")
-                    .text(() => (lang() === "zh" ? "打开网页版 →" : "Open Web App →")),
+                    .text(() => (lang() === "zh" ? "进入网页柱廊 →" : "Enter Web Portico →")),
                 ),
               Div()
                 .class("brew-line")
@@ -320,9 +321,42 @@ if (appRoot) {
                     .on("click", copyBrewCommand)
                     .text(() => (copiedBrew() ? dict().copied : dict().copy)),
                 ),
+              Div().class("hero-note").text(() => dict().slimNote),
+            ),
+
+          Section()
+            .id("downloads")
+            .class("section")
+            .children(
               Div()
-                .class("hero-note")
-                .text(() => dict().slimNote),
+                .class("section-head")
+                .children(
+                  Div().children(
+                    Div().class("section-kicker").text(() => dict().dlIndex),
+                    View("h2").class("section-h2").text(() => dict().dlTitle),
+                    View("p").class("section-desc").text(() => dict().dlDesc),
+                  ),
+                ),
+              Div().class("blueprint-group-label").text(() => dict().groupDesktop),
+              Div()
+                .class("blueprint-grid cols-3")
+                .children(
+                  For({
+                    each: () => DESKTOP_PLATFORMS,
+                    key: (p) => p.id,
+                    render: (p, idx) => renderChamber(p, `0${idx() + 1}`),
+                  }),
+                ),
+              Div().class("blueprint-group-label").text(() => dict().groupMobile),
+              Div()
+                .class("blueprint-grid cols-2")
+                .children(
+                  For({
+                    each: () => MOBILE_PLATFORMS,
+                    key: (p) => p.id,
+                    render: (p, idx) => renderChamber(p, `0${idx() + 4}`),
+                  }),
+                ),
             ),
 
           Div()
@@ -343,37 +377,8 @@ if (appRoot) {
             ),
 
           Section()
-            .id("downloads")
-            .class("section")
-            .children(
-              Div().class("section-kicker").text(() => dict().dlIndex),
-              View("h2").class("section-h2").text(() => dict().dlTitle),
-              View("p").class("section-desc").text(() => dict().dlDesc),
-              Div().class("folio-group").text(() => dict().groupDesktop),
-              Div()
-                .class("folio-list")
-                .children(
-                  For({
-                    each: () => DESKTOP_PLATFORMS,
-                    key: (p) => p.id,
-                    render: renderFolioRow,
-                  }),
-                ),
-              Div().class("folio-group").text(() => dict().groupMobile),
-              Div()
-                .class("folio-list")
-                .children(
-                  For({
-                    each: () => MOBILE_PLATFORMS,
-                    key: (p) => p.id,
-                    render: renderFolioRow,
-                  }),
-                ),
-            ),
-
-          Section()
             .id("specs")
-            .class("section")
+            .class("monograph-sheet")
             .children(
               Div().class("section-kicker").text(() => dict().specIndex),
               View("h2").class("section-h2").text(() => dict().specTitle),
@@ -413,11 +418,11 @@ if (appRoot) {
           Footer()
             .class("site-footer")
             .children(
-              Div().text("© 2026 Stoa · MIT · ranui / ranview / ranuts"),
+              Div().text("© 2026 Stoa · MIT · ranui / ranview / ranuts / ranlexer"),
               Div()
                 .class("footer-links")
                 .children(
-                  View("a").attr("href", "/").text("web"),
+                  View("a").attr("href", "/").text("portico"),
                   View("a").attr("href", REPO_URL).attr("target", "_blank").attr("rel", "noreferrer").text("github"),
                   View("a").attr("href", RELEASES_BASE).attr("target", "_blank").attr("rel", "noreferrer").text("releases"),
                   View("a").attr("href", "/llms.txt").text("llms.txt"),

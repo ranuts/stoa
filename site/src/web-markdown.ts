@@ -1,7 +1,10 @@
+import { tokenizeCode } from "ranlexer/stream";
+
 /**
- * Fast, safe, zero-dependency Markdown renderer for Stoa Web.
- * Escapes all raw HTML first, renders fenced code blocks with language headers
- * & copy buttons, headings, lists, blockquotes, inline code, links, bold/italic.
+ * Fast, safe Markdown renderer for Stoa Web powered by `ranlexer` syntax highlighting.
+ * Escapes all raw HTML first; renders fenced code blocks with language headers,
+ * syntax token spans & 1-click Copy buttons, headings, lists, blockquotes, tables,
+ * horizontal rules, inline code, links, bold/italic.
  */
 
 export function escapeHtml(str: string): string {
@@ -13,9 +16,47 @@ export function escapeHtml(str: string): string {
     .replaceAll("'", "&#39;");
 }
 
+const TOKEN_CACHE_MAX = 96;
+const highlightCache = new Map<string, string>();
+
+function highlightCode(code: string, lang: string): string {
+  const lower = (lang || "").trim().toLowerCase();
+  if (!code || lower === "text" || lower === "txt" || lower === "plain" || code.length > 10_000) {
+    return escapeHtml(code);
+  }
+  const cacheKey = `${lower}\0${code}`;
+  const cached = highlightCache.get(cacheKey);
+  if (cached !== undefined) {
+    highlightCache.delete(cacheKey);
+    highlightCache.set(cacheKey, cached);
+    return cached;
+  }
+
+  let html = "";
+  try {
+    const tokens = tokenizeCode(code, lower);
+    for (const tok of tokens) {
+      const escaped = escapeHtml(tok.text);
+      if (tok.kind === "plain" || tok.kind === "punct") {
+        html += escaped;
+      } else {
+        html += `<span class="tok-${tok.kind}">${escaped}</span>`;
+      }
+    }
+  } catch {
+    html = escapeHtml(code);
+  }
+
+  if (highlightCache.size >= TOKEN_CACHE_MAX) {
+    const oldest = highlightCache.keys().next().value;
+    if (oldest !== undefined) highlightCache.delete(oldest);
+  }
+  highlightCache.set(cacheKey, html);
+  return html;
+}
+
 function renderInline(raw: string): string {
   let out = escapeHtml(raw);
-  // Inline code spans first so inner markdown isn't formatted
   const codePlaceholders: string[] = [];
   out = out.replace(/`([^`\n]+)`/g, (_, code: string) => {
     const idx = codePlaceholders.length;
@@ -23,7 +64,6 @@ function renderInline(raw: string): string {
     return `\u0000CODE${idx}\u0000`;
   });
 
-  // Links [text](https://... or /...)
   out = out.replace(
     /\[([^\]]+)\]\(((?:https?:\/\/|\/)[^\s)]+)\)/g,
     (_, label: string, href: string) => {
@@ -32,15 +72,22 @@ function renderInline(raw: string): string {
       return `<a class="md-link" href="${href}"${extra}>${label}</a>`;
     },
   );
-  // Bold
   out = out.replace(/\*\*([^*]+)\*\*/g, "<strong>$1</strong>");
-  // Italic
   out = out.replace(/(^|[^*])\*([^*\n]+)\*(?!\*)/g, "$1<em>$2</em>");
 
   for (let i = 0; i < codePlaceholders.length; i++) {
     out = out.replaceAll(`\u0000CODE${i}\u0000`, codePlaceholders[i]);
   }
   return out;
+}
+
+function splitTableRow(line: string): string[] {
+  return line
+    .trim()
+    .replace(/^\|/, "")
+    .replace(/\|$/, "")
+    .split("|")
+    .map((c) => c.trim());
 }
 
 export function renderMarkdown(md: string, copyLabel: string): string {
@@ -51,7 +98,7 @@ export function renderMarkdown(md: string, copyLabel: string): string {
   while (i < lines.length) {
     const line = lines[i];
 
-    // Fenced code block (including unclosed streaming fence)
+    // Fenced code block (including streaming unclosed fence)
     const fenceMatch = line.match(/^```([\w.+-]*)\s*$/);
     if (fenceMatch) {
       const lang = fenceMatch[1] || "text";
@@ -63,21 +110,47 @@ export function renderMarkdown(md: string, copyLabel: string): string {
       }
       if (i < lines.length) i++;
       const codeRaw = codeLines.join("\n");
+      const highlighted = highlightCode(codeRaw, lang);
       blocks.push(
         `<div class="md-code-wrap"><div class="md-code-head"><span class="md-code-lang">${escapeHtml(
           lang,
         )}</span><button type="button" class="md-code-copy" data-copy-code="${escapeHtml(
           codeRaw,
-        )}">${escapeHtml(copyLabel)}</button></div><pre class="md-pre"><code>${escapeHtml(
-          codeRaw,
-        )}</code></pre></div>`,
+        )}">${escapeHtml(copyLabel)}</button></div><pre class="md-pre"><code>${highlighted}</code></pre></div>`,
       );
       continue;
     }
 
-    // Blank line
     if (!line.trim()) {
       i++;
+      continue;
+    }
+
+    // Horizontal rule
+    if (/^(-{3,}|\*{3,}|_{3,})\s*$/.test(line.trim())) {
+      blocks.push(`<hr class="md-hr" />`);
+      i++;
+      continue;
+    }
+
+    // Markdown table
+    if (
+      line.includes("|") &&
+      i + 1 < lines.length &&
+      /^\s*\|?[\s:-]+\|[\s|:-]*$/.test(lines[i + 1])
+    ) {
+      const headers = splitTableRow(line);
+      i += 2;
+      const bodyRows: string[][] = [];
+      while (i < lines.length && lines[i].includes("|") && lines[i].trim()) {
+        bodyRows.push(splitTableRow(lines[i]));
+        i++;
+      }
+      const thead = `<thead><tr>${headers.map((h) => `<th>${renderInline(h)}</th>`).join("")}</tr></thead>`;
+      const tbody = `<tbody>${bodyRows
+        .map((r) => `<tr>${r.map((c) => `<td>${renderInline(c)}</td>`).join("")}</tr>`)
+        .join("")}</tbody>`;
+      blocks.push(`<div class="md-table-wrap"><table class="md-table">${thead}${tbody}</table></div>`);
       continue;
     }
 
@@ -85,7 +158,9 @@ export function renderMarkdown(md: string, copyLabel: string): string {
     const headingMatch = line.match(/^(#{1,4})\s+(.+)$/);
     if (headingMatch) {
       const level = headingMatch[1].length;
-      blocks.push(`<h${level + 1} class="md-h md-h${level}">${renderInline(headingMatch[2])}</h${level + 1}>`);
+      blocks.push(
+        `<h${level + 1} class="md-h md-h${level}">${renderInline(headingMatch[2])}</h${level + 1}>`,
+      );
       i++;
       continue;
     }
@@ -132,12 +207,15 @@ export function renderMarkdown(md: string, copyLabel: string): string {
       !/^#{1,4}\s+/.test(lines[i]) &&
       !/^>\s?/.test(lines[i]) &&
       !/^\d+\.\s+/.test(lines[i]) &&
-      !/^[-*]\s+/.test(lines[i])
+      !/^[-*]\s+/.test(lines[i]) &&
+      !/^(-{3,}|\*{3,}|_{3,})\s*$/.test(lines[i].trim())
     ) {
       paraLines.push(lines[i]);
       i++;
     }
-    blocks.push(`<p class="md-p">${renderInline(paraLines.join("\n")).replaceAll("\n", "<br />")}</p>`);
+    blocks.push(
+      `<p class="md-p">${renderInline(paraLines.join("\n")).replaceAll("\n", "<br />")}</p>`,
+    );
   }
 
   return blocks.join("\n");
