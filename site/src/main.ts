@@ -1,9 +1,8 @@
 import "@fontsource/newsreader/400-italic.css";
 import "@fontsource/newsreader/500.css";
 import "ranui/style";
-import "ranui/theme-switch";
 import "ranui/state-dot";
-import { initTheme } from "ranui/theme";
+import { getTheme, initTheme, setTheme, type RanThemeName } from "ranui/theme";
 import {
   computed,
   createRoot,
@@ -57,6 +56,15 @@ const OS_SVG: Record<PlatformId, string> = {
 const ARROW_DOWN_SVG =
   '<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 5v14"/><polyline points="19 12 12 19 5 12"/></svg>';
 
+const THEME_SVG: Record<"light" | "dark" | "system", string> = {
+  light:
+    '<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="4"/><path d="M12 2v2m0 16v2M4.93 4.93l1.41 1.41m11.32 11.32 1.41 1.41M2 12h2m16 0h2M6.34 17.66l-1.41 1.41M19.07 4.93l-1.41 1.41"/></svg>',
+  dark:
+    '<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M21 12.79A9 9 0 1 1 11.21 3 7 7 0 0 0 21 12.79z"/></svg>',
+  system:
+    '<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="9"/><path d="M12 3v18a9 9 0 0 0 0-18z" fill="currentColor"/></svg>',
+};
+
 function detectOs(): PlatformSpec {
   const ua = navigator.userAgent || "";
   if (/android/i.test(ua)) return ALL_PLATFORMS[3];
@@ -80,7 +88,26 @@ const detected = detectOs();
 const [lang, setLang] = signal<Lang>(
   (navigator.language || "").toLowerCase().startsWith("zh") ? "zh" : "en",
 );
+const [themeMode, setThemeMode] = signal<"light" | "dark" | "system">(
+  (getTheme() as "light" | "dark" | "system" | undefined) ?? "system",
+);
 const [isDark, setIsDark] = signal<boolean>(resolveIsDark());
+
+function cycleTheme(): void {
+  const cur = themeMode();
+  const next: RanThemeName = cur === "system" ? "light" : cur === "light" ? "dark" : "system";
+  setTheme(next);
+  setThemeMode(next as "light" | "dark" | "system");
+  setIsDark(resolveIsDark());
+}
+
+function themeLabel(): string {
+  const m = themeMode();
+  if (lang() === "zh") {
+    return m === "dark" ? "深色主题" : m === "light" ? "浅色主题" : "跟随系统";
+  }
+  return m === "dark" ? "Dark theme" : m === "light" ? "Light theme" : "System theme";
+}
 const [releaseTag, setReleaseTag] = signal<string>(DEFAULT_TAG);
 const [releaseDate, setReleaseDate] = signal<string>("");
 const [releaseHtmlUrl, setReleaseHtmlUrl] = signal<string>(RELEASES_BASE);
@@ -231,12 +258,24 @@ if (appRoot) {
                       .attr("target", "_blank")
                       .attr("rel", "noreferrer")
                       .text("GitHub"),
-                    View("button")
-                      .class("stoa-lang-btn")
-                      .attr("type", "button")
-                      .on("click", () => setLang(lang() === "zh" ? "en" : "zh"))
-                      .text(() => (lang() === "zh" ? "EN" : "中文")),
-                    View("r-theme-switch"),
+                    View("span").class("stoa-nav-sep stoa-hide-sm"),
+                    Div()
+                      .class("stoa-nav-tools")
+                      .children(
+                        View("button")
+                          .class("stoa-tool-btn")
+                          .attr("type", "button")
+                          .attr("aria-label", () => (lang() === "zh" ? "Switch to English" : "切换为中文"))
+                          .on("click", () => setLang(lang() === "zh" ? "en" : "zh"))
+                          .text(() => (lang() === "zh" ? "EN" : "中")),
+                        View("button")
+                          .class("stoa-tool-btn is-icon")
+                          .attr("type", "button")
+                          .attr("title", themeLabel)
+                          .attr("aria-label", themeLabel)
+                          .on("click", cycleTheme)
+                          .unsafeHtml(() => THEME_SVG[themeMode()]),
+                      ),
                   ),
               ),
           ),

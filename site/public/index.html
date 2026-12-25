@@ -166,7 +166,13 @@
     .stoa-nav-right {
       display: flex;
       align-items: center;
-      gap: 6px;
+      gap: 4px;
+    }
+    .stoa-nav-sep {
+      width: 1px;
+      height: 14px;
+      background: var(--stoa-rule-strong);
+      margin: 0 6px;
     }
     .stoa-nav-link {
       font-size: 13px;
@@ -182,19 +188,39 @@
       font-size: 11.5px;
       color: var(--stoa-ink-3);
     }
-    .stoa-lang-btn {
+    .stoa-nav-tools {
+      display: inline-flex;
+      align-items: center;
+      gap: 6px;
+    }
+    .stoa-tool-btn {
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      gap: 5px;
+      height: 30px;
+      min-width: 30px;
+      padding: 0 9px;
+      border-radius: 8px;
+      border: 1px solid var(--stoa-rule);
+      background: transparent;
+      color: var(--stoa-ink-2);
+      font-family: var(--stoa-sans);
       font-size: 12px;
       font-weight: 500;
-      height: 28px;
-      padding: 0 9px;
-      border-radius: 7px;
-      border: 1px solid var(--stoa-rule);
-      background: var(--stoa-surface);
-      color: var(--stoa-ink-2);
+      line-height: 1;
       cursor: pointer;
-      transition: color 0.15s, border-color 0.15s;
+      transition: color 0.15s, background 0.15s, border-color 0.15s;
     }
-    .stoa-lang-btn:hover { color: var(--stoa-ink); border-color: var(--stoa-rule-strong); }
+    .stoa-tool-btn:hover {
+      color: var(--stoa-ink);
+      background: var(--stoa-subtle);
+      border-color: var(--stoa-rule-strong);
+    }
+    .stoa-tool-btn.is-icon {
+      width: 30px;
+      padding: 0;
+    }
     @media (max-width: 640px) {
       .stoa-hide-sm { display: none; }
     }
