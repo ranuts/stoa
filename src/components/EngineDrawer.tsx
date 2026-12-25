@@ -293,19 +293,19 @@ export function EngineDrawer(props: SettingsModalProps) {
             <If
               when={mobileDetailOpen()}
               else={
-                <Scroll class="flex-1 bg-background" contentClass="p-4 pb-10 flex-col gap-5">
+                <Scroll class="flex-1 bg-background" contentClass="p-4 pb-10 flex-col gap-6">
                   {/* Group 1: Connection & Models */}
                   <View class="flex-col gap-1.5">
                     <Text class="px-2 text-xs font-medium text-muted-foreground">
                       {L("settings.groupWorkbench")}
                     </Text>
-                    <View class="rounded-2xl bg-card border border-border overflow-hidden">
+                    <View class="rounded-2xl bg-card border border-border/60 overflow-hidden">
                       <Each of={MOBILE_PRIMARY_NAV} key={(item) => item.id}>
                         {(item, idx) => (
                           <View
                             role="button"
                             class={`px-4 h-12 flex-row items-center justify-between gap-3 active:bg-muted/70 ${
-                              idx() < MOBILE_PRIMARY_NAV.length - 1 ? "border-b border-border/70" : ""
+                              idx() < MOBILE_PRIMARY_NAV.length - 1 ? "border-b border-border/50" : ""
                             }`}
                             onPress={() => {
                               props.onSelectTab(item().id);
@@ -313,7 +313,7 @@ export function EngineDrawer(props: SettingsModalProps) {
                             }}
                           >
                             <View class="flex-row items-center gap-3 flex-1 min-w-0">
-                              <View class="w-7 h-7 rounded-lg bg-secondary items-center justify-center">
+                              <View class="w-7 h-7 rounded-lg bg-secondary/80 items-center justify-center">
                                 <Icon name={item().icon} size={15} tone="foreground" />
                               </View>
                               <Text class="text-sm font-medium text-foreground">
@@ -343,13 +343,13 @@ export function EngineDrawer(props: SettingsModalProps) {
                     <Text class="px-2 text-xs font-medium text-muted-foreground">
                       {L("settings.groupSystem")}
                     </Text>
-                    <View class="rounded-2xl bg-card border border-border overflow-hidden">
+                    <View class="rounded-2xl bg-card border border-border/60 overflow-hidden">
                       <Each of={MOBILE_PREFS_NAV} key={(item) => item.id}>
                         {(item, idx) => (
                           <View
                             role="button"
                             class={`px-4 h-12 flex-row items-center justify-between gap-3 active:bg-muted/70 ${
-                              idx() < MOBILE_PREFS_NAV.length - 1 ? "border-b border-border/70" : ""
+                              idx() < MOBILE_PREFS_NAV.length - 1 ? "border-b border-border/50" : ""
                             }`}
                             onPress={() => {
                               props.onSelectTab(item().id);
@@ -357,7 +357,7 @@ export function EngineDrawer(props: SettingsModalProps) {
                             }}
                           >
                             <View class="flex-row items-center gap-3 flex-1 min-w-0">
-                              <View class="w-7 h-7 rounded-lg bg-secondary items-center justify-center">
+                              <View class="w-7 h-7 rounded-lg bg-secondary/80 items-center justify-center">
                                 <Icon name={item().icon} size={15} tone="foreground" />
                               </View>
                               <Text class="text-sm font-medium text-foreground">

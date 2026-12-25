@@ -112,47 +112,41 @@ export function WelcomeStage(props: WelcomeStageProps) {
             </>
           }
         >
-          {/* Mobile Companion First-Run 2-Path Onboarding */}
-          <Text class="text-xl font-semibold text-foreground mb-1 tracking-tight text-center">
+          {/* Mobile Companion Flagship Zero-Scroll 2-Path Onboarding */}
+          <Text class="text-xl font-semibold text-foreground mb-1.5 tracking-tight text-center">
             {L("mobileOnboard.title")}
           </Text>
-          <Text class="text-xs text-muted-foreground mb-5 text-center leading-5">
+          <Text class="text-xs text-muted-foreground mb-6 text-center leading-5 px-2">
             {L("mobileOnboard.subtitle")}
           </Text>
 
           <View class="w-full flex-col gap-3">
-            {/* Path 1 (Recommended): Connect to Desktop Stoa */}
-            <View class="w-full rounded-2xl bg-card border border-border p-4 flex-col gap-3">
+            {/* Path 1 (Recommended): Airy Desktop Companion Card */}
+            <View class="w-full rounded-3xl bg-card border border-border/70 p-4 flex-col gap-3.5 shadow-sm">
               <View class="flex-row items-center justify-between gap-2">
-                <View class="flex-row items-center gap-2.5 flex-1 min-w-0">
-                  <View class="w-8 h-8 rounded-xl bg-accent/15 items-center justify-center shrink-0">
-                    <Icon name="share" size={16} tone="accent" />
+                <View class="flex-row items-center gap-3 flex-1 min-w-0">
+                  <View class="w-9 h-9 rounded-2xl bg-accent/15 items-center justify-center shrink-0">
+                    <Icon name="share" size={17} tone="accent" />
                   </View>
                   <View class="flex-col flex-1 min-w-0">
                     <Text class="text-sm font-semibold text-foreground">
                       {L("mobileOnboard.desktopTitle")}
                     </Text>
-                    <Text class="text-xs text-muted-foreground" style={{ numberOfLines: 1 }}>
+                    <Text class="text-xs text-muted-foreground mt-0.5" style={{ numberOfLines: 1 }}>
                       {L("mobileOnboard.desktopSub")}
                     </Text>
                   </View>
                 </View>
-                <View class="px-2 py-0.5 rounded-full bg-accent/15 shrink-0">
+                <View class="px-2.5 py-0.5 rounded-full bg-accent/15 shrink-0">
                   <Text class="text-xs font-medium text-accent">
                     {L("mobileOnboard.recommended")}
                   </Text>
                 </View>
               </View>
 
-              <View class="rounded-xl bg-secondary/70 px-3 py-2.5 flex-col gap-1">
-                <Text class="text-xs text-foreground leading-5">{L("mobileOnboard.step1")}</Text>
-                <Text class="text-xs text-foreground leading-5">{L("mobileOnboard.step2")}</Text>
-                <Text class="text-xs text-foreground leading-5">{L("mobileOnboard.step3")}</Text>
-              </View>
-
               <View
                 role="button"
-                class="w-full h-11 rounded-xl bg-accent items-center justify-center active:opacity-85 transition-all"
+                class="w-full h-11 rounded-full bg-accent items-center justify-center active:opacity-85 transition-all"
                 onPress={() => props.onPastePairDesktop?.()}
               >
                 <Text class="text-sm font-semibold text-white">
@@ -162,7 +156,7 @@ export function WelcomeStage(props: WelcomeStageProps) {
 
               <View
                 role="button"
-                class="py-1 items-center justify-center active:opacity-70"
+                class="py-0.5 items-center justify-center active:opacity-70"
                 onPress={() => props.onOpenNetwork?.()}
               >
                 <Text class="text-xs text-muted-foreground">
@@ -174,12 +168,12 @@ export function WelcomeStage(props: WelcomeStageProps) {
             {/* Path 2: Standalone Cloud API */}
             <View
               role="button"
-              class="w-full rounded-2xl bg-card border border-border px-4 py-3.5 flex-row items-center justify-between gap-3 active:bg-muted/70 transition-all"
+              class="w-full rounded-3xl bg-card border border-border/70 px-4 py-3.5 flex-row items-center justify-between gap-3 active:bg-muted/70 transition-all"
               onPress={() => props.onOpenModels?.()}
             >
               <View class="flex-row items-center gap-3 flex-1 min-w-0">
-                <View class="w-8 h-8 rounded-xl bg-secondary items-center justify-center shrink-0">
-                  <Icon name="cpu" size={16} tone="foreground" />
+                <View class="w-9 h-9 rounded-2xl bg-secondary items-center justify-center shrink-0">
+                  <Icon name="cpu" size={17} tone="foreground" />
                 </View>
                 <View class="flex-col flex-1 min-w-0">
                   <Text class="text-sm font-medium text-foreground">

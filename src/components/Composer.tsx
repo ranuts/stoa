@@ -357,12 +357,14 @@ export function Composer(props: ComposerProps) {
         mentionSelectedIdx={mentionIdx}
       />
 
-      {/* Elevated Claude/Linear-grade Composer card (always crisp bg-card with ambient depth) */}
+      {/* Elevated Claude/Linear-grade Composer card (Desktop) / Sleek Floating Pill (Mobile) */}
       <View
-        class={`w-full rounded-3xl px-4 pt-3.5 pb-2.5 border transition-all duration-200 ease-out bg-card ${
+        class={`w-full rounded-3xl border transition-all duration-200 ease-out bg-card ${
+          props.desktop ? "px-4 pt-3.5 pb-2.5" : "px-3.5 pt-2.5 pb-2"
+        } ${
           inputFocused() && !props.isVoiceRecording?.()
             ? "border-foreground/25 shadow-md"
-            : "border-border/90 shadow-sm"
+            : "border-border/80 shadow-sm"
         }`}
       >
         {/* Bound Folder / Attached Docs / Images Row (only shown when non-empty) */}
@@ -762,8 +764,8 @@ export function Composer(props: ComposerProps) {
         </If>
       </View>
 
-      {/* Quiet AI Disclaimer with reserved single-line height to prevent layout jump */}
-      <If when={props.showDisclaimer ? props.showDisclaimer() : true}>
+      {/* Quiet AI Disclaimer on Desktop only (mobile stays ultra-clean in thumb zone) */}
+      <If when={props.desktop && (props.showDisclaimer ? props.showDisclaimer() : true)}>
         <View class="h-4 justify-center">
           <Text class="text-xs text-muted-foreground/70 text-center">
             {props.t().aiDisclaimer}

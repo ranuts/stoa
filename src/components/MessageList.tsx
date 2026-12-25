@@ -310,7 +310,9 @@ export function MessageList(props: MessageListProps) {
                       selectable
                       class={
                         isUser()
-                          ? "px-4 py-2.5 rounded-2xl rounded-tr-sm bg-secondary/90 border border-border/50"
+                          ? isDesktop
+                            ? "px-4 py-2.5 rounded-2xl rounded-tr-sm bg-secondary/90 border border-border/50"
+                            : "px-4 py-2.5 rounded-3xl rounded-tr-md bg-secondary border border-border/60"
                           : "w-full"
                       }
                     >
