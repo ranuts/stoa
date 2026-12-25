@@ -87,6 +87,7 @@ export interface ChatMessage {
   plan?: PlanStep[];
   versions?: MessageVersion[];
   activeVersionIndex?: number;
+  interrupted?: boolean;
   error?: string;
 }
 

@@ -630,14 +630,18 @@ export async function executeAssistantTurn(ctx: AgentTurnContext): Promise<strin
     }));
   } catch (err) {
     const msg = err instanceof Error ? err.message : String(err);
+    const wasAborted = ctx.abortSignal.aborted;
     ctx.updateSession(sessionId, (s) => ({
       ...s,
       messages: s.messages.map((m) =>
         m.id === assistantMsg.id
           ? {
               ...m,
-              content: stripLeakedToolCalls(streamedContent) || `Error: ${msg}`,
+              content: wasAborted
+                ? stripLeakedToolCalls(streamedContent)
+                : stripLeakedToolCalls(streamedContent) || `Error: ${msg}`,
               reasoning: streamedReasoning || undefined,
+              interrupted: wasAborted || undefined,
             }
           : m,
       ),
@@ -645,7 +649,8 @@ export async function executeAssistantTurn(ctx: AgentTurnContext): Promise<strin
   } finally {
     pacer.flushAll();
     const safeStreamed = stripLeakedToolCalls(streamedContent);
-    if (safeStreamed || streamedReasoning) {
+    const wasAborted = ctx.abortSignal.aborted;
+    if (safeStreamed || streamedReasoning || wasAborted) {
       ctx.updateSession(sessionId, (s) => ({
         ...s,
         messages: s.messages.map((m) =>
@@ -654,6 +659,7 @@ export async function executeAssistantTurn(ctx: AgentTurnContext): Promise<strin
                 ...m,
                 content: m.content || safeStreamed,
                 reasoning: m.reasoning || streamedReasoning || undefined,
+                interrupted: m.interrupted || (wasAborted ? true : undefined),
               }
             : m,
         ),

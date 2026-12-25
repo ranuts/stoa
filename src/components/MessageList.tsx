@@ -1,5 +1,5 @@
-import { Clipboard, effect, Image, List, Text, View, openUrl, signal, type ListRef } from "nsh";
-import { Input } from "nsh/base";
+import { Clipboard, effect, Image, List, Text, View, signal, type ListRef } from "nsh";
+import { Input, Link } from "nsh/base";
 import { stripLeakedToolCalls } from "../agent-runner";
 import { tr, type Locale, type UiStrings } from "../i18n";
 import { parseContentBlocks, type ContentBlock } from "../markdown";
@@ -8,7 +8,7 @@ import { getMonoFontFamily } from "../theme";
 import type { ArtifactItem, ChatMessage, TurnMetrics } from "../types";
 import { Icon } from "./Icon";
 import { MarkdownBlocks } from "./MarkdownBlocks";
-import { ToolActivityTimeline } from "./ToolActivityTimeline";
+import { formatDurationCompact, TurnProcessView } from "./TurnProcessView";
 
 export interface StreamingOverlay {
   msgId: string;
@@ -64,6 +64,13 @@ function formatMetrics(m: TurnMetrics, locale: Locale): string {
   return parts.join(" · ");
 }
 
+function formatMetricsCompact(m: TurnMetrics, locale: Locale): string {
+  const parts: string[] = [];
+  if (m.predTps) parts.push(tr(locale, "metrics.tokPerSec", { rate: m.predTps.toFixed(1) }));
+  parts.push(formatDurationCompact(m.wallMs));
+  return parts.join(" · ");
+}
+
 export function MessageList(props: MessageListProps) {
   let listRef: ListRef | null = null;
   const showJumpBottom = signal(false);
@@ -71,6 +78,7 @@ export function MessageList(props: MessageListProps) {
   const editingDraft = signal("");
   const copiedMsgId = signal<string | null>(null);
   const expandedSources = signal<Record<string, boolean>>({});
+  const expandedMetrics = signal<Record<string, boolean>>({});
   const viewportHeight = signal<number>(0);
   let prevMsgCount = 0;
 
@@ -160,7 +168,7 @@ export function MessageList(props: MessageListProps) {
 
           return (
             <View
-              class={`max-w-[680px] w-full self-center ${needsViewportSpace() ? "mb-4" : "mb-7"}`}
+              class={`group max-w-[680px] w-full self-center ${needsViewportSpace() ? "mb-4" : "mb-7"}`}
               style={needsViewportSpace() ? { minHeight: dynamicMinHeight() } : undefined}
             >
               <View class={isUser() ? "self-end max-w-[80%] flex-col items-end" : "self-start w-full py-1"}>
@@ -185,34 +193,22 @@ export function MessageList(props: MessageListProps) {
                         </View>
                       </If>
 
-                      {/* Quiet Collapsible Thinking Disclosure (R16) */}
-                      <If when={!isUser() && Boolean(liveReasoning())}>
-                        <View class="mb-3 rounded-[16px] bg-secondary border border-border">
-                          <View
-                            role="button"
-                            class="px-3.5 py-2 flex-row items-center justify-between"
-                            onPress={() => props.onToggleThinkingCard(msg().id)}
-                          >
-                            <View class="flex-row items-center gap-1.5">
-                              <Icon name="sparkles" size={13} tone="muted" />
-                              <Text class="text-[12px] font-medium text-muted-foreground">
-                                {tr(currentLocale(), "metrics.thinkingChars", {
-                                  count: liveReasoning().length,
-                                })}
-                              </Text>
-                            </View>
-                            <Text class="text-[11px] text-muted-foreground">
-                              {showThink() ? props.t().hide : props.t().show}
-                            </Text>
-                          </View>
-                          <If when={showThink()}>
-                            <View class="px-3.5 pb-3 border-t border-border">
-                              <Text class="text-[12px] leading-[19px] text-muted-foreground mt-2">
-                                {liveReasoning()}
-                              </Text>
-                            </View>
-                          </If>
-                        </View>
+                      {/* Unified Turn Process: Borderless Reasoning + Tool Steps */}
+                      <If when={!isUser()}>
+                        <TurnProcessView
+                          messageId={msg().id}
+                          reasoning={liveReasoning}
+                          tools={() => msg().toolCalls ?? []}
+                          metrics={() => msg().metrics}
+                          interrupted={() => Boolean(msg().interrupted)}
+                          running={isStreamingThis}
+                          locale={currentLocale}
+                          t={props.t}
+                          reasoningExpanded={showThink}
+                          onToggleReasoning={() => props.onToggleThinkingCard(msg().id)}
+                          onOpenArtifact={props.onOpenArtifact}
+                          onCopied={props.onCopied}
+                        />
                       </If>
 
                       {/* Live Agent Task Plan Checklist */}
@@ -258,17 +254,6 @@ export function MessageList(props: MessageListProps) {
                             )}
                           </Each>
                         </View>
-                      </If>
-
-                      {/* Grouped Collapsible Activity Timeline */}
-                      <If when={!isUser() && Boolean(msg().toolCalls && msg().toolCalls!.length > 0)}>
-                        <ToolActivityTimeline
-                          messageId={msg().id}
-                          tools={() => msg().toolCalls ?? []}
-                          locale={currentLocale}
-                          running={isStreamingThis}
-                          onNotice={props.onCopied}
-                        />
                       </If>
 
                       {/* Interrupted empty reply recovery button */}
@@ -318,6 +303,15 @@ export function MessageList(props: MessageListProps) {
                         onOpenArtifact={props.onOpenArtifact}
                         onCopied={props.onCopied}
                       />
+
+                      {/* Subtle Stopped marker for user-aborted partial replies */}
+                      <If when={!isUser() && !isStreamingThis() && Boolean(msg().interrupted) && Boolean(liveContent())}>
+                        <View class="mt-1.5 self-start px-2 py-0.5 rounded-md bg-secondary/80">
+                          <Text class="text-[11px] text-muted-foreground">
+                            {tr(currentLocale(), "process.stopped")}
+                          </Text>
+                        </View>
+                      </If>
                     </View>
                   }
                 >
@@ -354,11 +348,18 @@ export function MessageList(props: MessageListProps) {
                   </View>
                 </If>
 
-                {/* Quiet Footer Actions (per-button hover only; metrics stay calm) */}
+                {/* Quiet Footer Actions: always visible on latest reply, hover-reveal on history */}
                 <If when={!isEditing() && (isUser() || (!isStreamingThis() && Boolean(liveContent())))}>
                   <View
-                    class={`flex-row items-center mt-2 gap-3 ${
+                    class={`flex-row items-center mt-2 gap-3 transition-opacity duration-150 ${
                       isUser() ? "justify-end px-1" : "justify-between"
+                    } ${
+                      isLastMessage() ||
+                      Boolean(expandedSources()[msg().id]) ||
+                      Boolean(expandedMetrics()[msg().id]) ||
+                      copiedMsgId() === msg().id
+                        ? "opacity-100"
+                        : "opacity-0 group-hover:opacity-100"
                     }`}
                   >
                     <View class="flex-row items-center gap-1.5">
@@ -486,9 +487,29 @@ export function MessageList(props: MessageListProps) {
                     </View>
 
                     <If when={Boolean(msg().metrics)}>
-                      <Text class="text-[11px] text-muted-foreground/75" style={monoFont()}>
-                        {msg().metrics ? formatMetrics(msg().metrics!, currentLocale()) : ""}
-                      </Text>
+                      <View
+                        role="button"
+                        class="px-1.5 py-0.5 rounded-[6px] hover:bg-muted/60 flex-row items-center gap-1 transition-colors"
+                        onPress={() =>
+                          expandedMetrics.update((prev) => ({
+                            ...prev,
+                            [msg().id]: !prev[msg().id],
+                          }))
+                        }
+                      >
+                        <Text class="text-[11px] text-muted-foreground/75" style={monoFont()}>
+                          {msg().metrics
+                            ? expandedMetrics()[msg().id]
+                              ? formatMetrics(msg().metrics!, currentLocale())
+                              : formatMetricsCompact(msg().metrics!, currentLocale())
+                            : ""}
+                        </Text>
+                        <Icon
+                          name={expandedMetrics()[msg().id] ? "chevron-down" : "chevron-right"}
+                          size={10}
+                          tone="muted"
+                        />
+                      </View>
                     </If>
                   </View>
 
@@ -511,12 +532,10 @@ export function MessageList(props: MessageListProps) {
                             }
                           };
                           return (
-                            <View
-                              role="button"
+                            <Link
+                              href={src().url || null}
+                              title={src().title}
                               class="px-2.5 py-1.5 rounded-lg hover:bg-card flex-row items-center justify-between gap-3 transition-colors"
-                              onPress={() => {
-                                if (src().url) void openUrl(src().url).catch(() => undefined);
-                              }}
                             >
                               <View class="flex-row items-center gap-2 flex-1 min-w-0">
                                 <Text
@@ -533,7 +552,7 @@ export function MessageList(props: MessageListProps) {
                                 </Text>
                               </View>
                               <Text class="text-[11px] text-muted-foreground">{host()} ↗</Text>
-                            </View>
+                            </Link>
                           );
                         }}
                       </Each>

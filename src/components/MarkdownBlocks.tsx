@@ -1,5 +1,6 @@
 import * as fs from "fs/promises";
-import { Clipboard, colorScheme, openUrl, signal, Text, View } from "nsh";
+import { Clipboard, colorScheme, signal, Text, View } from "nsh";
+import { Link } from "nsh/base";
 import { FileDialog, isAvailable as isDesktop } from "nsh/desktop";
 import type { UiStrings } from "../i18n";
 import { parseInlineRuns, type ContentBlock, type InlineRun } from "../markdown";
@@ -70,18 +71,15 @@ export function renderInlineRuns(
             );
           }
           if (r.type === "link") {
-            const targetUrl = r.url;
+            const targetUrl = r.url && r.url !== "https://pending" ? r.url : null;
             return (
-              <Text
-                class="text-accent underline"
-                onPress={() => {
-                  if (targetUrl && targetUrl !== "https://pending") {
-                    void openUrl(targetUrl).catch(() => undefined);
-                  }
-                }}
+              <Link
+                href={targetUrl}
+                disabled={!targetUrl}
+                class="align-text-bottom hover:opacity-80"
               >
-                {r.text}
-              </Text>
+                <Text class="text-accent underline">{r.text}</Text>
+              </Link>
             );
           }
           if (r.type === "code") {

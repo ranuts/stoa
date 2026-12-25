@@ -427,5 +427,16 @@
     "savedBadge": "Keychain Ready",
     "save": "Save Key",
     "clear": "Clear"
+  },
+  "process": {
+    "thinking": "Thinking",
+    "thoughtProcess": "Reasoning",
+    "workedFor": "Worked for {{duration}}",
+    "thoughtFor": "Thought for {{duration}}",
+    "worked": "Thought process",
+    "stopped": "Stopped",
+    "searchSuffix": "{{count}} searches",
+    "stepsSuffix": "{{count}} steps",
+    "liveWorking": "Working…"
   }
 }

@@ -427,5 +427,16 @@
     "savedBadge": "已配置钥匙串",
     "save": "保存密钥",
     "clear": "清除"
+  },
+  "process": {
+    "thinking": "思考中",
+    "thoughtProcess": "思考过程",
+    "workedFor": "已思考 {{duration}}",
+    "thoughtFor": "已思考 {{duration}}",
+    "worked": "思考与执行过程",
+    "stopped": "已停止",
+    "searchSuffix": "{{count}} 次检索",
+    "stepsSuffix": "{{count}} 项操作",
+    "liveWorking": "正在处理…"
   }
 }

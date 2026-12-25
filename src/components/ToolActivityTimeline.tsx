@@ -88,6 +88,7 @@ export interface ToolActivityTimelineProps {
   tools: () => ToolCallRecord[];
   locale: () => Locale;
   running: () => boolean;
+  embedded?: boolean;
   onNotice: (msg: string) => void;
 }
 
@@ -101,6 +102,7 @@ export function ToolActivityTimeline(props: ToolActivityTimelineProps) {
   const undoneTools = signal<Record<string, boolean>>({});
 
   const groupOpen = () => {
+    if (props.embedded) return true;
     const ov = groupOverride();
     return ov !== null ? ov : props.running();
   };
@@ -111,24 +113,32 @@ export function ToolActivityTimeline(props: ToolActivityTimelineProps) {
   };
 
   return (
-    <View class="mb-3 flex-col">
-      <View
-        role="button"
-        class="self-start px-2.5 py-1 rounded-[8px] hover:bg-muted/60 active:scale-[0.98] flex-row items-center gap-2 transition-all duration-150"
-        onPress={() => groupOverride.set(!groupOpen())}
-      >
+    <View class={props.embedded ? "flex-col" : "mb-3 flex-col"}>
+      <If when={!props.embedded}>
         <View
-          class="w-1.5 h-1.5 rounded-full"
-          style={{ backgroundColor: props.running() ? "#28a948" : "#8a8a94" }}
-        />
-        <Text class="text-[12px] font-medium text-muted-foreground">
-          {summarizeToolGroup(props.tools(), props.locale(), props.running())}
-        </Text>
-        <Icon name={groupOpen() ? "chevron-down" : "chevron-right"} size={12} tone="muted" />
-      </View>
+          role="button"
+          class="self-start px-2.5 py-1 rounded-[8px] hover:bg-muted/60 active:scale-[0.98] flex-row items-center gap-2 transition-all duration-150"
+          onPress={() => groupOverride.set(!groupOpen())}
+        >
+          <View
+            class="w-1.5 h-1.5 rounded-full"
+            style={{ backgroundColor: props.running() ? "#28a948" : "#8a8a94" }}
+          />
+          <Text class="text-[12px] font-medium text-muted-foreground">
+            {summarizeToolGroup(props.tools(), props.locale(), props.running())}
+          </Text>
+          <Icon name={groupOpen() ? "chevron-down" : "chevron-right"} size={12} tone="muted" />
+        </View>
+      </If>
 
       <If when={groupOpen()}>
-        <View class="mt-1.5 ml-2 pl-3 border-l border-border/80 flex-col gap-1">
+        <View
+          class={
+            props.embedded
+              ? "ml-1.5 pl-3 border-l border-border/75 flex-col gap-1"
+              : "mt-1.5 ml-2 pl-3 border-l border-border/80 flex-col gap-1"
+          }
+        >
           <Each of={props.tools()}>
             {(tc) => {
               const open = () => Boolean(expandedTools()[tc().id]);

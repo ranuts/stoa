@@ -66,4 +66,9 @@ Following the `v0.1.3` UI overhaul, real-world macOS testing surfaced a cluster 
 2. **i18n Cleanup & Silent Chrome Pre-connect**: Migrated the final hardcoded locale ternaries in `MessageList.tsx`, `engine-actions.ts`, `slash-actions.ts`, and `App.tsx` into `locales/{en,zh-CN}.json`, and added silent background Chrome MCP pre-connect on launch when previously enabled.
 3. **Optional Cloud Search API Channel (Tavily / Brave Search)**: Added Keychain-backed `saveSearchApiKeySecure` / `loadSearchApiKeySecure`, `searchViaCloudApi` in `src/web.ts`, fallback grounding in `src/agent-runner.ts`, and a Cloud Search API card in `ConnectorsTab.tsx` for users who prefer zero macOS Full Disk Access / zero Chrome connection.
 4. **Modularity Slimming**: Extracted `src/controllers/turn-controller.ts` out of `App.tsx` and split `PermissionsCard.tsx` + `ShortcutsCard.tsx` out of `GeneralTab.tsx`.
-5. **Verification**: `nsh check && nsh test` passed (`0` errors, `11/11` tests).
+5. **Turn Process, Borderless Reasoning, Compact Metrics & Native `<Link>` Cursor**:
+   - Added `src/components/TurnProcessView.tsx` unifying model reasoning and tool steps under a hairline-separated collapsible process header (`Thought for 4.2s · 1 search ›`, auto-collapsed once settled, live-expanded while streaming).
+   - Replaced the heavy gray thinking box with a borderless single-line reasoning row showing a live paragraph summary while streaming and full `MarkdownBlocks` rendering when expanded.
+   - Added `interrupted` state + quiet `Stopped` marker for user-aborted partial replies; changed historical message footer actions to hover-reveal (`group-hover:opacity-100`) and collapsed verbose 5-part metrics into a clickable compact pill (`53.8 tok/s · 4.2s ›`).
+   - Migrated Markdown hyperlinks and reference source items to native `nsh/base` `<Link>` so only links display the macOS pointing-hand cursor and URL hover hints while native buttons keep the standard arrow cursor.
+6. **Verification**: `nsh check && nsh test` passed (`0` errors, `11/11` tests).

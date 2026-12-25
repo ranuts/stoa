@@ -35,6 +35,11 @@ import {
 import { isAnthropicEndpoint } from "./src/client";
 import { getLocaleKeys, SUPPORTED_LOCALES, tr } from "./src/i18n";
 import { parseStoaUrl } from "./src/url-handler";
+import {
+  cleanReasoningText,
+  extractReasoningSummary,
+  formatDurationCompact,
+} from "./src/components/TurnProcessView";
 import { buildWebGroundingContext, filterRelevantResults, rewriteSearchQuery } from "./src/web";
 
 test("auto-router selects vision, hard logic, cloud, and fast daily tiers", () => {
@@ -492,4 +497,15 @@ test("guards workspace queries from web search, caches streaming blocks, formats
   });
   expect(emptyOutcome.provider).toBe("none");
   expect(emptyOutcome.sources.length).toBe(0);
+
+  // Reasoning summary & compact duration helpers
+  expect(cleanReasoningText("<signature>abc</signature>\n\n**Plan**\nStep 1")).toBe("**Plan**\nStep 1");
+  expect(extractReasoningSummary("**Step 1**: analyze\nmore text\n\n**Step 2**: verify\ndone", true)).toBe(
+    "Step 2: verify",
+  );
+  expect(extractReasoningSummary("**Step 1**: analyze\n\n**Step 2**: verify", false)).toBe(
+    "Step 1: analyze",
+  );
+  expect(formatDurationCompact(4230)).toBe("4.2s");
+  expect(formatDurationCompact(75000)).toBe("1m 15s");
 });
