@@ -6,6 +6,7 @@
       "name": "stoa-web",
       "dependencies": {
         "@alixex/ranview": "^0.2.6",
+        "@fontsource/newsreader": "^5.3.1",
         "ranui": "^1.0.1",
         "ranuts": "^0.5.8",
       },
@@ -13,6 +14,8 @@
   },
   "packages": {
     "@alixex/ranview": ["@alixex/ranview@0.2.6", "", { "dependencies": { "ranuts": "0.5.8" } }, "sha512-JrSciVqnYlM9rvOjpPT3NEFjsrFm9hxGUKtzjQmyWvO4SnG7RIfuKnDOQPycHJBWo2Ol65OqEzBxhGhpHtu/Gg=="],
+
+    "@fontsource/newsreader": ["@fontsource/newsreader@5.3.1", "", {}, "sha512-J5p6/1kMOBRwz09Jg+7S2TI3nIe/zYrIIW9ZK1LA4Xm2onRR2vd5BYMoisQ3/jeu/i9bzbTuf6i8b6BJCrdRdw=="],
 
     "@shikijs/core": ["@shikijs/core@4.6.0", "", { "dependencies": { "@shikijs/primitive": "4.6.0", "@shikijs/types": "4.6.0", "@shikijs/vscode-textmate": "^10.1.0", "@types/hast": "^3.0.5", "hast-util-to-html": "^9.0.6" } }, "sha512-bfd4OKgvoyXYiYmMRuleA656P4V7M/Du9lcTl38Ngm6KszMj7bq4J1IGZwSYR4c95Tv5UQALtYNWUwaI9UT3xw=="],
 
