@@ -1,4 +1,4 @@
-import { stripHtmlToText, stripTags as stripXmlTags } from "./vendor/ranlexer/stream/tags";
+import { stripHtmlToText, stripTags as stripXmlTags } from "ranlexer/stream";
 
 export interface WebSearchResult {
   title: string;

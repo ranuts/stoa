@@ -15,6 +15,11 @@ jobs:
     runs-on: ubuntu-24.04
     steps:
       - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+      - name: Install npm dependencies
+        run: npm ci
       - name: Install NSH CLI
         run: curl -fsSL https://nsh.dev/install.sh | sh && echo "$HOME/.nsh/bin" >> "$GITHUB_PATH"
       - name: Type-check, test, and build bytecode
@@ -39,6 +44,11 @@ jobs:
     runs-on: ${{ matrix.os }}
     steps:
       - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+      - name: Install npm dependencies
+        run: npm ci
       - name: Install NSH CLI (Unix)
         if: runner.os != 'Windows'
         run: curl -fsSL https://nsh.dev/install.sh | sh && echo "$HOME/.nsh/bin" >> "$GITHUB_PATH"

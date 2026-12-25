@@ -3,7 +3,7 @@ import {
   parseInlineMarkdown,
   parseMarkdown,
   type MarkdownInline,
-} from "./vendor/ranlexer/markdown";
+} from "ranlexer/markdown";
 
 export type InlineRun =
   | { type: "text"; text: string }

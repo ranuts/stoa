@@ -1,4 +1,4 @@
-import { tokenizeCode as ranTokenizeCode } from "./vendor/ranlexer/stream/code";
+import { tokenizeCode as ranTokenizeCode } from "ranlexer/stream";
 
 export type SyntaxTokenKind = "plain" | "keyword" | "string" | "comment" | "number" | "type" | "property";
 

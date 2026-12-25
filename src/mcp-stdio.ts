@@ -2,7 +2,7 @@ import * as fs from "fs/promises";
 import os from "os";
 import { spawn, type ChildProcess } from "process";
 import type { OpenAIToolDef } from "./harness";
-import { extractJsonArray } from "./vendor/ranlexer/stream/json";
+import { extractJsonArray } from "ranlexer/stream";
 import type { WebSearchResult } from "./web";
 
 export interface StdioMcpTool {
