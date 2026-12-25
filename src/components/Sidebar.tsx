@@ -144,7 +144,7 @@ export function Sidebar(props: SidebarProps) {
   };
 
   return (
-    <View class="w-60 bg-sidebar flex-col">
+    <View class="w-60 shrink-0 bg-sidebar flex-col">
       {/* macOS Traffic-Light Clearance + Brand Mark (locked to shared pt-10 + h-9 baseline & 20px left rail) */}
       <View class="px-5 pt-10 pb-2">
         <View class="h-9 flex-row items-center gap-2">

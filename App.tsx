@@ -103,6 +103,7 @@ function App() {
     msgId: string;
     sources: NonNullable<ChatMessage["sources"]>;
   } | null>(null);
+  const lastSourcesSnapshot = signal<NonNullable<ChatMessage["sources"]>>([]);
   const sessionApprovedTools = new Set<string>();
 
   effect(() => {
@@ -718,7 +719,11 @@ function App() {
         });
       }}
     >
-      <If when={store.sidebarOpen()}>
+      <View
+        class={`overflow-hidden flex-row transition-all duration-200 ease-out ${
+          store.sidebarOpen() ? "w-60 opacity-100" : "w-0 opacity-0"
+        }`}
+      >
         <Sidebar
           t={store.t}
           locale={store.locale}
@@ -759,7 +764,7 @@ function App() {
           }
           onOpenSettings={() => openDrawer("general")}
         />
-      </If>
+      </View>
 
       {/* Main Column */}
       <View class="flex-1 flex-col min-w-0 bg-background relative">
@@ -845,6 +850,7 @@ function App() {
                         activeSourcesPanel.set(null);
                       } else {
                         store.workspacePanelOpen.set(false);
+                        lastSourcesSnapshot.set(sources);
                         activeSourcesPanel.set({ msgId, sources });
                       }
                     }}
@@ -905,16 +911,22 @@ function App() {
         </If>
       </View>
 
-      {/* Full-Height Symmetrical Right Sources Column (locked to shared pt-10 + h-9 baseline & 16px rails) */}
-      <If when={Boolean(activeSourcesPanel()) && !store.workspacePanelOpen()}>
-        <View class="w-72 bg-sidebar flex-col">
+      {/* Full-Height Symmetrical Right Sources Column (smooth width + opacity slide, zero text squish) */}
+      <View
+        class={`overflow-hidden flex-row transition-all duration-200 ease-out ${
+          Boolean(activeSourcesPanel()) && !store.workspacePanelOpen()
+            ? "w-72 opacity-100"
+            : "w-0 opacity-0"
+        }`}
+      >
+        <View class="w-72 shrink-0 bg-sidebar flex-col">
           <View class="px-4 pt-10 pb-2">
             <View class="h-9 flex-row items-center justify-between">
               <View class="flex-row items-center gap-2">
                 <Icon name="book-open" size={13} tone="muted" />
                 <Text class="text-sm font-medium text-sidebar-foreground">
                   {tr(store.locale(), "tools.sourcesCount", {
-                    count: activeSourcesPanel()?.sources.length ?? 0,
+                    count: (activeSourcesPanel()?.sources ?? lastSourcesSnapshot()).length,
                   })}
                 </Text>
               </View>
@@ -930,7 +942,7 @@ function App() {
           </View>
           <Scroll class="flex-1 px-2 pb-4">
             <View class="flex-col gap-1">
-              <Each of={activeSourcesPanel()?.sources ?? []}>
+              <Each of={activeSourcesPanel()?.sources ?? lastSourcesSnapshot()}>
                 {(src, idx) => {
                   const host = () => {
                     try {
@@ -963,7 +975,7 @@ function App() {
             </View>
           </Scroll>
         </View>
-      </If>
+      </View>
 
       {/* Right Workspace & Artifacts Dock */}
       <If when={desktop && store.workspacePanelOpen()}>
