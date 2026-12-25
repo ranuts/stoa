@@ -71,22 +71,39 @@ export function ConnectorsTab(props: SettingsModalProps) {
         return {
           connected: isGh,
           statusText: isGh ? L("connectors.toolsCount", { count: conn?.tools.length ?? 0 }) : "",
-          actionLabel: isGh ? L("common.connected") : L("common.configure"),
-          onAction: () =>
-            openConnectorForm("github", entry.defaultMcpUrl ?? "https://api.githubcopilot.com/mcp/"),
+          actionLabel: isGh ? L("common.connected") : L("common.connect"),
+          onAction: () => {
+            props.onConnectMcp(entry.defaultMcpUrl ?? "https://api.githubcopilot.com/mcp/");
+          },
           helperLabel: "",
           onHelper: () => {},
         };
       }
       case "gmail": {
         const conn = props.mcpConn();
-        const isGm = Boolean(conn) && props.mcpUrl().toLowerCase().includes("gmail");
+        const isGmMcp = Boolean(conn) && props.mcpUrl().toLowerCase().includes("gmail");
+        const viaChrome = Boolean(props.chromeMcpConn());
         return {
-          connected: isGm,
-          statusText: isGm ? L("connectors.toolsCount", { count: conn?.tools.length ?? 0 }) : "",
-          actionLabel: isGm ? L("common.connected") : L("common.configure"),
-          onAction: () =>
-            openConnectorForm("gmail", entry.defaultMcpUrl ?? "https://mcp.gmail.com/mcp"),
+          connected: isGmMcp || viaChrome,
+          statusText: isGmMcp
+            ? L("connectors.toolsCount", { count: conn?.tools.length ?? 0 })
+            : viaChrome
+              ? zh()
+                ? "Chrome 会话就绪"
+                : "Chrome Session Ready"
+              : "",
+          actionLabel: isGmMcp
+            ? L("common.connected")
+            : viaChrome
+              ? L("common.configure")
+              : L("common.connect"),
+          onAction: () => {
+            if (!viaChrome && !isGmMcp) {
+              props.onToggleChromeMcp();
+            } else {
+              openConnectorForm("gmail", "");
+            }
+          },
           helperLabel: "",
           onHelper: () => {},
         };
@@ -201,7 +218,11 @@ export function ConnectorsTab(props: SettingsModalProps) {
           <View class="flex-col gap-2">
             <Input
               class="w-full px-3 py-1.5 rounded-[8px] bg-background border border-border text-[12px] text-foreground"
-              placeholder="https://api.githubcopilot.com/mcp/"
+              placeholder={
+                expandedForm() === "gmail"
+                  ? "https://your-gmail-mcp-endpoint/mcp (OAuth 2.1 supported)"
+                  : "https://api.githubcopilot.com/mcp/"
+              }
               value={mcpUrlDraft()}
               onChange={(e) => mcpUrlDraft.set(e.value)}
             />
@@ -209,9 +230,9 @@ export function ConnectorsTab(props: SettingsModalProps) {
               <Input
                 class="flex-1 px-3 py-1.5 rounded-[8px] bg-background border border-border text-[12px] text-foreground"
                 placeholder={
-                  expandedForm() === "github"
-                    ? "GitHub PAT (ghp_… · Keychain)"
-                    : "Bearer Token (optional · Keychain)"
+                  zh()
+                    ? "留空则自动走浏览器 OAuth 2.1 授权（也可手填 Token）"
+                    : "Leave blank for browser OAuth 2.1 (or paste Token)"
                 }
                 value={mcpTokenDraft()}
                 onChange={(e) => mcpTokenDraft.set(e.value)}

@@ -41,6 +41,7 @@ import {
   formatDurationCompact,
 } from "./src/components/TurnProcessView";
 import { buildArtifactPreviewHtml } from "./src/components/WorkspacePanel";
+import { parseWwwAuthenticateResourceMetadata } from "./src/mcp-oauth";
 import { extractExplicitMemory, selectRelevantMemories } from "./src/memory";
 import { buildWebGroundingContext, filterRelevantResults, rewriteSearchQuery } from "./src/web";
 
@@ -523,4 +524,9 @@ test("guards workspace queries from web search, caches streaming blocks, formats
   expect(buildArtifactPreviewHtml({ title: "chart.svg", lang: "svg", content: "<svg/>" }, false)).toContain("<svg/>");
   expect(CONNECTOR_CATALOG.some((c) => c.id === "github")).toBe(true);
   expect(CONNECTOR_CATALOG.some((c) => c.id === "gmail")).toBe(true);
+  expect(
+    parseWwwAuthenticateResourceMetadata(
+      'Bearer resource_metadata="https://api.githubcopilot.com/.well-known/oauth-protected-resource"',
+    ),
+  ).toBe("https://api.githubcopilot.com/.well-known/oauth-protected-resource");
 });

@@ -11,7 +11,9 @@ import {
 } from "../engine";
 import { startLocalGateway, stopLocalGateway } from "../gateway";
 import { tr } from "../i18n";
+import { loadCloudApiKeySecure, saveCloudApiKeySecure } from "../keychain";
 import { connectMcpServer } from "../mcp";
+import { runMcpOAuthFlow, tryReadLocalGhToken } from "../mcp-oauth";
 import { connectChromeMcp, disconnectChromeMcp } from "../mcp-stdio";
 import { createCustomModelSpec, type ModelSpec } from "../models";
 import { PRESETS } from "../presets";
@@ -216,10 +218,44 @@ export function createEngineActions(hooks: EngineActionHooks) {
       store.mcpConn.set(null);
       return;
     }
+
+    const isGithub = url.toLowerCase().includes("github");
+    const keychainSlot = isGithub ? "mcp-github" : url.toLowerCase().includes("gmail") ? "mcp-gmail" : "mcp-custom";
+    let token = authToken?.trim() || "";
+
     try {
-      const conn = await connectMcpServer(url, authToken);
-      store.mcpConn.set(conn);
-      showNotice(`MCP connected: ${conn.serverName} (${conn.tools.length} tools)`);
+      if (!token && isGithub) {
+        token = (await loadCloudApiKeySecure("mcp-github")).trim();
+        if (!token) {
+          const ghTok = await tryReadLocalGhToken();
+          if (ghTok) {
+            token = ghTok;
+            showNotice(
+              store.locale() === "zh"
+                ? "已自动复用本机 GitHub CLI (gh) 登录态"
+                : "Reused local GitHub CLI (gh) auth",
+            );
+          }
+        }
+      }
+
+      try {
+        const conn = await connectMcpServer(url, token || undefined);
+        store.mcpConn.set(conn);
+        showNotice(`MCP connected: ${conn.serverName} (${conn.tools.length} tools)`);
+        return;
+      } catch (firstErr) {
+        const errText = firstErr instanceof Error ? firstErr.message : String(firstErr);
+        const needsOAuth = !token && (errText.includes("401") || errText.includes("403") || isGithub);
+        if (!needsOAuth) throw firstErr;
+
+        // Standard MCP OAuth 2.1 + PKCE browser sign-in
+        const oauth = await runMcpOAuthFlow(url, (status) => showNotice(status));
+        await saveCloudApiKeySecure(oauth.accessToken, keychainSlot);
+        const conn = await connectMcpServer(url, oauth.accessToken);
+        store.mcpConn.set(conn);
+        showNotice(`MCP connected: ${conn.serverName} (${conn.tools.length} tools)`);
+      }
     } catch (err) {
       showNotice(`MCP error: ${err instanceof Error ? err.message : String(err)}`);
     }

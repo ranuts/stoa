@@ -62,7 +62,10 @@
         "/usr/bin/pbpaste",
         "/usr/bin/pbcopy",
         "chrome-devtools-mcp",
-        "npx"
+        "npx",
+        "gh",
+        "/opt/homebrew/bin/gh",
+        "/usr/local/bin/gh"
       ]
     }
   },

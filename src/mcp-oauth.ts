@@ -1,0 +1,334 @@
+import * as fs from "fs/promises";
+import { openUrl } from "nsh";
+import process, { run, spawn } from "process";
+import { detectPlatform } from "./platform";
+
+export interface OAuthTokenResult {
+  accessToken: string;
+  refreshToken?: string;
+}
+
+export interface OAuthServerMetadata {
+  authorizationEndpoint: string;
+  tokenEndpoint: string;
+  registrationEndpoint?: string;
+}
+
+/**
+ * Extracts `resource_metadata="..."` from an RFC 9728 `WWW-Authenticate` header
+ * without fragile regexes.
+ */
+export function parseWwwAuthenticateResourceMetadata(header: string): string | null {
+  if (!header) return null;
+  const key = "resource_metadata=";
+  const idx = header.toLowerCase().indexOf(key);
+  if (idx === -1) return null;
+  let rest = header.slice(idx + key.length).trim();
+  if (rest.startsWith('"')) {
+    const end = rest.indexOf('"', 1);
+    return end > 1 ? rest.slice(1, end).trim() : null;
+  }
+  const stop = rest.search(/[\s,]/);
+  return (stop === -1 ? rest : rest.slice(0, stop)).trim() || null;
+}
+
+/**
+ * Zero-config GitHub credential discovery: reads the already-authenticated
+ * token from local `gh` (GitHub CLI) if installed and signed in.
+ */
+export async function tryReadLocalGhToken(): Promise<string | null> {
+  const candidates = ["/opt/homebrew/bin/gh", "/usr/local/bin/gh", "gh"];
+  for (const bin of candidates) {
+    try {
+      const out = await run(bin, ["auth", "token"], { timeoutMs: 2500 });
+      const tok = out.stdout.trim();
+      if (tok && tok.length >= 12 && !tok.includes(" ")) {
+        return tok;
+      }
+    } catch {
+      // try next candidate
+    }
+  }
+  return null;
+}
+
+async function resolveNodeBinary(): Promise<string> {
+  const candidates = ["/opt/homebrew/bin/node", "/usr/local/bin/node", "/usr/bin/node"];
+  for (const c of candidates) {
+    if (await fs.exists(c).catch(() => false)) return c;
+  }
+  return "node";
+}
+
+/**
+ * Discovers OAuth 2.1 Authorization Server metadata for a Streamable HTTP MCP
+ * endpoint following RFC 9728 + RFC 8414.
+ */
+export async function discoverMcpOAuthMetadata(mcpUrl: string): Promise<OAuthServerMetadata> {
+  const parsed = new URL(mcpUrl);
+  const origin = parsed.origin;
+
+  let resourceMetaUrl: string | null = null;
+  try {
+    const probe = await fetch(mcpUrl, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ jsonrpc: "2.0", id: 1, method: "initialize", params: {} }),
+    });
+    const wwwAuth = probe.headers.get("www-authenticate") ?? "";
+    resourceMetaUrl = parseWwwAuthenticateResourceMetadata(wwwAuth);
+  } catch {
+    // fallback to well-known origin discovery
+  }
+
+  let authServerOrigin = origin;
+  const resourceCandidates = [
+    ...(resourceMetaUrl ? [resourceMetaUrl] : []),
+    `${origin}/.well-known/oauth-protected-resource`,
+  ];
+  for (const url of resourceCandidates) {
+    try {
+      const res = await fetch(url);
+      if (!res.ok) continue;
+      const data = (await res.json()) as { authorization_servers?: string[] };
+      if (Array.isArray(data.authorization_servers) && data.authorization_servers[0]) {
+        authServerOrigin = data.authorization_servers[0].replace(/\/+$/, "");
+        break;
+      }
+    } catch {
+      // continue
+    }
+  }
+
+  const metaCandidates = [
+    `${authServerOrigin}/.well-known/oauth-authorization-server`,
+    `${authServerOrigin}/.well-known/openid-configuration`,
+  ];
+  for (const url of metaCandidates) {
+    try {
+      const res = await fetch(url);
+      if (!res.ok) continue;
+      const data = (await res.json()) as {
+        authorization_endpoint?: string;
+        token_endpoint?: string;
+        registration_endpoint?: string;
+      };
+      if (data.authorization_endpoint && data.token_endpoint) {
+        return {
+          authorizationEndpoint: data.authorization_endpoint,
+          tokenEndpoint: data.token_endpoint,
+          registrationEndpoint: data.registration_endpoint,
+        };
+      }
+    } catch {
+      // continue
+    }
+  }
+
+  throw new Error("This MCP server does not advertise OAuth 2.1 discovery metadata.");
+}
+
+const OAUTH_LOOPBACK_SCRIPT = `import http from "node:http";
+import crypto from "node:crypto";
+
+const verifier = crypto.randomBytes(32).toString("base64url");
+const challenge = crypto.createHash("sha256").update(verifier).digest("base64url");
+const state = crypto.randomBytes(16).toString("hex");
+
+const server = http.createServer((req, res) => {
+  const u = new URL(req.url || "/", "http://127.0.0.1");
+  if (u.pathname !== "/callback") {
+    res.writeHead(404);
+    res.end("Not found");
+    return;
+  }
+  const code = u.searchParams.get("code") || "";
+  const gotState = u.searchParams.get("state") || "";
+  const err = u.searchParams.get("error") || "";
+  res.writeHead(200, { "Content-Type": "text/html; charset=utf-8" });
+  res.end(
+    err
+      ? "<!doctype html><html><body style='font-family:-apple-system,sans-serif;padding:48px;text-align:center'><h2>Authorization Cancelled</h2><p>You can close this tab and return to Stoa.</p></body></html>"
+      : "<!doctype html><html><body style='font-family:-apple-system,sans-serif;padding:48px;text-align:center'><h2>Authorized with Stoa</h2><p>You can close this tab and return to Stoa.</p></body></html>"
+  );
+  console.log(JSON.stringify({ event: "callback", code, state: gotState, error: err }));
+  setTimeout(() => { server.close(); process.exit(0); }, 150);
+});
+
+server.listen(0, "127.0.0.1", () => {
+  const addr = server.address();
+  const port = typeof addr === "object" && addr ? addr.port : 0;
+  console.log(JSON.stringify({ event: "ready", port, verifier, challenge, state }));
+});
+
+setTimeout(() => {
+  console.log(JSON.stringify({ event: "timeout" }));
+  server.close();
+  process.exit(1);
+}, 120000);
+`;
+
+async function openBrowserUrl(url: string): Promise<void> {
+  if (detectPlatform() === "macos") {
+    try {
+      spawn("/usr/bin/open", [url], { lines: true });
+      return;
+    } catch {
+      // fallback
+    }
+  }
+  await openUrl(url);
+}
+
+/**
+ * Executes a full standard MCP OAuth 2.1 + PKCE + Dynamic Client Registration
+ * browser sign-in flow using an ephemeral local 127.0.0.1 callback server.
+ */
+export async function runMcpOAuthFlow(
+  mcpUrl: string,
+  onStatus?: (msg: string) => void,
+): Promise<OAuthTokenResult> {
+  onStatus?.("Discovering OAuth server…");
+  const meta = await discoverMcpOAuthMetadata(mcpUrl);
+  if (!meta.registrationEndpoint) {
+    throw new Error("OAuth server does not support Dynamic Client Registration (DCR).");
+  }
+
+  const dir = process.dataDir ?? process.env.TMPDIR ?? "/tmp";
+  await fs.mkdir(dir, { recursive: true }).catch(() => undefined);
+  const scriptPath = `${dir}/stoa-oauth-callback.mjs`;
+  await fs.writeFile(scriptPath, OAUTH_LOOPBACK_SCRIPT);
+  const nodeBin = await resolveNodeBinary();
+
+  return await new Promise<OAuthTokenResult>((resolve, reject) => {
+    const child = spawn("/usr/bin/env", [nodeBin, scriptPath], { lines: true });
+    let verifier = "";
+    let expectedState = "";
+    let redirectUri = "";
+    let clientId = "";
+    let settled = false;
+
+    const fail = (err: Error) => {
+      if (settled) return;
+      settled = true;
+      try {
+        child.kill();
+      } catch {
+        // ignore
+      }
+      reject(err);
+    };
+
+    child.on("stdout", (line) => {
+      let msg: Record<string, unknown>;
+      try {
+        msg = JSON.parse(line) as Record<string, unknown>;
+      } catch {
+        return;
+      }
+
+      if (msg.event === "ready") {
+        const port = Number(msg.port || 0);
+        verifier = String(msg.verifier || "");
+        const challenge = String(msg.challenge || "");
+        expectedState = String(msg.state || "");
+        redirectUri = `http://127.0.0.1:${port}/callback`;
+
+        void (async () => {
+          try {
+            onStatus?.("Registering OAuth client…");
+            const regRes = await fetch(meta.registrationEndpoint!, {
+              method: "POST",
+              headers: { "Content-Type": "application/json" },
+              body: JSON.stringify({
+                client_name: "Stoa",
+                redirect_uris: [redirectUri],
+                grant_types: ["authorization_code", "refresh_token"],
+                response_types: ["code"],
+                token_endpoint_auth_method: "none",
+              }),
+            });
+            if (!regRes.ok) {
+              throw new Error(`OAuth client registration failed (HTTP ${regRes.status})`);
+            }
+            const reg = (await regRes.json()) as { client_id?: string };
+            if (!reg.client_id) throw new Error("OAuth registration returned no client_id");
+            clientId = reg.client_id;
+
+            const authUrl = new URL(meta.authorizationEndpoint);
+            authUrl.searchParams.set("response_type", "code");
+            authUrl.searchParams.set("client_id", clientId);
+            authUrl.searchParams.set("redirect_uri", redirectUri);
+            authUrl.searchParams.set("code_challenge", challenge);
+            authUrl.searchParams.set("code_challenge_method", "S256");
+            authUrl.searchParams.set("state", expectedState);
+
+            onStatus?.("Waiting for browser authorization…");
+            await openBrowserUrl(authUrl.toString());
+          } catch (e) {
+            fail(e instanceof Error ? e : new Error(String(e)));
+          }
+        })();
+        return;
+      }
+
+      if (msg.event === "callback") {
+        const err = String(msg.error || "");
+        const code = String(msg.code || "");
+        const gotState = String(msg.state || "");
+        if (err) {
+          fail(new Error(`OAuth cancelled: ${err}`));
+          return;
+        }
+        if (!code || gotState !== expectedState) {
+          fail(new Error("Invalid OAuth callback state or missing authorization code"));
+          return;
+        }
+        void (async () => {
+          try {
+            onStatus?.("Exchanging OAuth token…");
+            const body = new URLSearchParams({
+              grant_type: "authorization_code",
+              code,
+              redirect_uri: redirectUri,
+              client_id: clientId,
+              code_verifier: verifier,
+            });
+            const tokRes = await fetch(meta.tokenEndpoint, {
+              method: "POST",
+              headers: {
+                "Content-Type": "application/x-www-form-urlencoded",
+                Accept: "application/json",
+              },
+              body: body.toString(),
+            });
+            if (!tokRes.ok) {
+              throw new Error(`OAuth token exchange failed (HTTP ${tokRes.status})`);
+            }
+            const tok = (await tokRes.json()) as {
+              access_token?: string;
+              refresh_token?: string;
+            };
+            if (!tok.access_token) throw new Error("OAuth response missing access_token");
+            settled = true;
+            resolve({
+              accessToken: tok.access_token,
+              refreshToken: tok.refresh_token,
+            });
+          } catch (e) {
+            fail(e instanceof Error ? e : new Error(String(e)));
+          }
+        })();
+        return;
+      }
+
+      if (msg.event === "timeout") {
+        fail(new Error("Browser OAuth timed out after 2 minutes"));
+      }
+    });
+
+    child.on("exit", () => {
+      if (!settled) fail(new Error("OAuth callback server exited unexpectedly"));
+    });
+  });
+}
