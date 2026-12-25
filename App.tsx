@@ -86,6 +86,7 @@ function App() {
   let lastActivityAt = Date.now();
   let idleUnloadedModelId: string | null = null;
   let voiceHandle: VoiceRecordingHandle | null = null;
+  const voiceRecording = signal<boolean>(false);
   const sessionApprovedTools = new Set<string>();
 
   async function handleToggleVoiceDictation() {
@@ -96,6 +97,7 @@ function App() {
     if (voiceHandle) {
       const h = voiceHandle;
       voiceHandle = null;
+      voiceRecording.set(false);
       showNotice(store.locale() === "zh" ? "停止录音并转写中…" : "Stopping & transcribing…");
       try {
         const wav = await h.stop();
@@ -117,12 +119,14 @@ function App() {
     }
     try {
       voiceHandle = await startVoiceRecording();
+      voiceRecording.set(true);
       showNotice(
         store.locale() === "zh"
-          ? "正在录音… 再次输入 /voice 停止并转写"
-          : "Recording… run /voice again to stop & transcribe",
+          ? "正在录音… 再次点击语音按钮停止并转写"
+          : "Recording… click Mic again to stop & transcribe",
       );
     } catch (err) {
+      voiceRecording.set(false);
       showNotice(`Voice: ${err instanceof Error ? err.message : String(err)}`);
     }
   }
@@ -570,6 +574,19 @@ function App() {
           showNotice(tr(store.locale(), "notices.compactedHistory", { count: compacted.length }));
         }
       }}
+      promptHistory={() =>
+        store
+          .activeSession()
+          .messages.filter((m) => m.role === "user" && m.content.trim().length > 0)
+          .map((m) => m.content.trim())
+          .reverse()
+      }
+      isVoiceRecording={voiceRecording}
+      onToggleVoice={() => void handleToggleVoiceDictation()}
+      onOpenWorkspacePanel={() => {
+        store.rightDockTab.set("files");
+        store.workspacePanelOpen.set(true);
+      }}
       onSend={() => void sendPrompt()}
       onStop={() => abortActiveTurn()}
     />
@@ -763,12 +780,6 @@ function App() {
             }
             onBackToChat={() => store.mainView.set("chat")}
           />
-        </If>
-
-        <If when={Boolean(store.notice())}>
-          <View class="absolute top-12 self-center px-4 py-1.5 rounded-full bg-card border border-border/70 shadow-lg">
-            <Text class="text-[12px] font-medium text-foreground">{store.notice()}</Text>
-          </View>
         </If>
       </View>
 
@@ -1154,6 +1165,18 @@ function App() {
         }}
         onClose={() => store.compareModalPrompt.set(null)}
       />
+
+      {/* Shell-level Toast overlay (survives and floats above all modals/drawers) */}
+      <If when={Boolean(store.notice())}>
+        <View
+          class="absolute top-12 left-0 right-0 items-center"
+          style={{ zIndex: 120 }}
+        >
+          <View class="px-4 py-1.5 rounded-full bg-card border border-border/80 shadow-lg">
+            <Text class="text-[12px] font-medium text-foreground">{store.notice()}</Text>
+          </View>
+        </View>
+      </If>
     </View>
   );
 }

@@ -148,7 +148,7 @@ export function Sidebar(props: SidebarProps) {
       {/* macOS Traffic-Light Clearance + Brand Mark */}
       <View class="px-3.5 pt-10 pb-2.5 flex-row items-center gap-2">
         <Image src={appIcon} class="w-5 h-5 rounded-md" />
-        <Text class="text-[13.5px] font-semibold text-foreground tracking-tight">Stoa</Text>
+        <Text class="text-[13.5px] font-medium text-foreground tracking-tight">Stoa</Text>
       </View>
 
       {/* Primary Action Stack (New Chat -> Search -> Scheduled): borderless ghost rows */}

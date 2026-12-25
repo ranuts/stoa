@@ -125,6 +125,11 @@ export function createTurnController(hooks: TurnControllerHooks) {
             store.memories.set(merged);
           }
         },
+        onPublishArtifact: (artifact) => {
+          store.activeArtifact.set(artifact);
+          store.rightDockTab.set("artifact");
+          if (desktop) store.workspacePanelOpen.set(true);
+        },
       });
     } finally {
       store.isGenerating.set(false);

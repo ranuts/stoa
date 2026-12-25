@@ -1,3 +1,4 @@
+import { ARTIFACT_TOOL_DESCRIPTION } from "../artifact-skill";
 import { detectPlatform } from "../platform";
 
 export interface OpenAIToolDef {
@@ -281,6 +282,35 @@ export const CURATED_TOOLS: OpenAIToolDef[] = [
           },
         },
         required: ["path", "old_str", "new_str"],
+        additionalProperties: false,
+      },
+    },
+  },
+  {
+    type: "function",
+    function: {
+      name: "publish_artifact",
+      description: ARTIFACT_TOOL_DESCRIPTION,
+      parameters: {
+        type: "object",
+        properties: {
+          id: {
+            type: "string",
+            description: "Stable slug id (e.g. 'pricing-calc'); reuse to create v2/v3",
+          },
+          title: { type: "string", description: "Short human-readable title" },
+          kind: {
+            type: "string",
+            enum: ["html", "svg", "mermaid", "markdown", "code"],
+            description: "Artifact format",
+          },
+          lang: {
+            type: "string",
+            description: "Optional language tag when kind is 'code' (e.g. 'ts', 'python')",
+          },
+          content: { type: "string", description: "Complete self-contained artifact source" },
+        },
+        required: ["title", "kind", "content"],
         additionalProperties: false,
       },
     },

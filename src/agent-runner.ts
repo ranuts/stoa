@@ -45,6 +45,7 @@ import { recommendRoute } from "./router";
 import { isContextOverflowError, maskSecretsForCloud } from "./secret-mask";
 import { createStreamPacer } from "./stream-smooth";
 import type {
+  ArtifactItem,
   ChatMessage,
   CloudConfig,
   DeliverableFile,
@@ -113,6 +114,7 @@ export interface AgentTurnContext {
   showNotice: (msg: string) => void;
   onSuggestedLocalModel?: (modelId: string, reason: string) => Promise<boolean> | void;
   onAutoExtractMemories?: (userText: string, assistantText: string) => void;
+  onPublishArtifact?: (artifact: ArtifactItem) => void;
 }
 
 /**
@@ -183,6 +185,7 @@ export async function executeAssistantTurn(ctx: AgentTurnContext): Promise<strin
 
   const executedTools: ToolCallRecord[] = [];
   const deliverables: DeliverableFile[] = [];
+  const publishedArtifacts: ArtifactItem[] = [];
   const recordDeliverable = (toolName: string, rawArgs: string, toolCallId: string) => {
     if (toolName !== "write_text_file" && toolName !== "edit_file") return;
     try {
@@ -548,6 +551,56 @@ export async function executeAssistantTurn(ctx: AgentTurnContext): Promise<strin
           } catch {
             output = "Error: invalid steps JSON for update_plan";
           }
+        } else if (tc.name === "publish_artifact") {
+          try {
+            const parsed = JSON.parse(tc.args || "{}") as {
+              id?: string;
+              title?: string;
+              kind?: string;
+              lang?: string;
+              content?: string;
+            };
+            const title = String(parsed.title ?? "Artifact").trim() || "Artifact";
+            const kind = String(parsed.kind ?? "html").trim().toLowerCase();
+            const lang = kind === "code" ? String(parsed.lang ?? "txt").trim() || "txt" : kind;
+            const content = String(parsed.content ?? "");
+            if (!content.trim()) {
+              output = "Error: artifact content must be non-empty";
+            } else {
+              const id =
+                String(parsed.id ?? title)
+                  .toLowerCase()
+                  .replace(/[^a-z0-9_-]+/g, "-")
+                  .slice(0, 40) || "artifact";
+              const existingIdx = publishedArtifacts.findIndex((a) => a.id === id);
+              const prev = existingIdx >= 0 ? publishedArtifacts[existingIdx] : undefined;
+              const nextVer = (prev?.version ?? 0) + 1;
+              const versions = [
+                ...(prev?.versions ?? []),
+                { version: nextVer, content, createdAt: Date.now() },
+              ];
+              const item: ArtifactItem = {
+                id,
+                title,
+                lang,
+                content,
+                version: nextVer,
+                versions,
+              };
+              if (existingIdx >= 0) publishedArtifacts[existingIdx] = item;
+              else publishedArtifacts.push(item);
+              ctx.onPublishArtifact?.(item);
+              ctx.updateSession(sessionId, (s) => ({
+                ...s,
+                messages: s.messages.map((m) =>
+                  m.id === assistantMsg.id ? { ...m, artifacts: [...publishedArtifacts] } : m,
+                ),
+              }));
+              output = JSON.stringify({ ok: true, id, title, lang, version: nextVer });
+            }
+          } catch {
+            output = "Error: invalid JSON for publish_artifact";
+          }
         } else if (tc.name === "ask_user") {
           let question = "Please clarify how you would like me to proceed.";
           let options: string[] = [];
@@ -771,12 +824,14 @@ export async function executeAssistantTurn(ctx: AgentTurnContext): Promise<strin
         if (m.id !== assistantMsg.id) return m;
         const finalTools = executedTools.length > 0 ? executedTools : m.toolCalls;
         const finalDeliverables = deliverables.length > 0 ? [...deliverables] : m.deliverables;
+        const finalArtifacts = publishedArtifacts.length > 0 ? [...publishedArtifacts] : m.artifacts;
         const finalPlan = latestPlan ?? m.plan;
         const nextVersion: MessageVersion = {
           content: cleanFinalContent,
           reasoning: streamedReasoning || undefined,
           toolCalls: finalTools,
           deliverables: finalDeliverables,
+          artifacts: finalArtifacts,
           sources: m.sources,
           metrics: currentRes.metrics,
           plan: finalPlan,
@@ -792,6 +847,7 @@ export async function executeAssistantTurn(ctx: AgentTurnContext): Promise<strin
           reasoning: streamedReasoning || undefined,
           toolCalls: finalTools,
           deliverables: finalDeliverables,
+          artifacts: finalArtifacts,
           metrics: currentRes.metrics,
           plan: finalPlan,
           modelName: ctx.modelName,

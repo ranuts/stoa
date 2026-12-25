@@ -329,6 +329,42 @@ export function MessageList(props: MessageListProps) {
                         onCopied={props.onCopied}
                       />
 
+                      {/* Inline Published Artifact Cards (R16 card + R10 icon tile) */}
+                      <If when={!isUser() && Boolean(msg().artifacts && msg().artifacts!.length > 0)}>
+                        <View class="mt-2.5 flex-col gap-2">
+                          <Each of={msg().artifacts ?? []}>
+                            {(art) => (
+                              <View
+                                role="button"
+                                class="rounded-[16px] bg-card border border-border p-3 hover:bg-secondary/60 flex-row items-center justify-between gap-3 transition-colors"
+                                onPress={() => props.onOpenArtifact?.(art())}
+                              >
+                                <View class="flex-row items-center gap-2.5 flex-1 min-w-0">
+                                  <View class="w-9 h-9 rounded-[10px] bg-secondary border border-border/80 items-center justify-center">
+                                    <Icon name="sparkles" size={15} tone="accent" />
+                                  </View>
+                                  <View class="flex-1 min-w-0">
+                                    <Text
+                                      class="text-[13px] font-medium text-foreground"
+                                      style={{ numberOfLines: 1 }}
+                                    >
+                                      {art().title}
+                                    </Text>
+                                    <Text class="text-[11px] text-muted-foreground">
+                                      {art().lang.toUpperCase()}
+                                      {art().version ? ` · v${art().version}` : ""}
+                                      {" · "}
+                                      {currentLocale() === "zh" ? "点击右侧预览" : "Click to preview"}
+                                    </Text>
+                                  </View>
+                                </View>
+                                <Icon name="chevron-right" size={14} tone="muted" />
+                              </View>
+                            )}
+                          </Each>
+                        </View>
+                      </If>
+
                       {/* Deliverables pill: 1-click jump to Changes tab */}
                       <If when={!isUser() && Boolean(msg().deliverables && msg().deliverables!.length > 0)}>
                         <View class="mt-2 flex-row flex-wrap items-center gap-1.5">

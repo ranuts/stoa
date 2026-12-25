@@ -14,7 +14,7 @@ export function GeneralTab(props: SettingsModalProps) {
 
   return (
     <View class="flex-col gap-3.5 pb-4">
-      <Text class="text-[15px] font-semibold text-foreground">{L("settings.tabGeneral")}</Text>
+      <Text class="text-[15px] font-medium text-foreground">{L("settings.tabGeneral")}</Text>
 
       {/* Section 1: Appearance & Language */}
       <View class="flex-col gap-1.5">

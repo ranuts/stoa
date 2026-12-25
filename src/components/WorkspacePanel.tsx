@@ -2,6 +2,7 @@ import * as fs from "fs/promises";
 import { spawn } from "process";
 import { Clipboard, Scroll, Text, View, WebView, colorScheme, effect, signal } from "nsh";
 import { FileDialog, revealPath } from "nsh/desktop";
+import { buildArtifactThemeStyleTag } from "../artifact-skill";
 import { hasUndoableBackup, undoFileWrite } from "../hitl";
 import { tr, type I18nKey, type Locale } from "../i18n";
 import { resolveToolPath } from "../harness";
@@ -55,24 +56,38 @@ function isPreviewableArtifact(art: ArtifactItem | null): boolean {
   );
 }
 
+const ARTIFACT_ERROR_SHIM = `<script>window.addEventListener("error",function(e){var d=document.createElement("div");d.style.cssText="position:fixed;bottom:8px;left:8px;right:8px;padding:8px 12px;border-radius:8px;background:#fef2f2;color:#b91c1c;border:1px solid #fecaca;font:12px/1.4 -apple-system,monospace;z-index:99999";d.textContent="Runtime error: "+(e.message||e.error);document.body&&document.body.appendChild(d);});</script>`;
+
 export function buildArtifactPreviewHtml(art: ArtifactItem, dark: boolean): string {
   const lang = (art.lang || "").toLowerCase();
-  const bg = dark ? "#161618" : "#ffffff";
-  const fg = dark ? "#f4f4f6" : "#18181b";
+  const bg = dark ? "#0e0e11" : "#fbfbfa";
+  const fg = dark ? "#f0f0f2" : "#141416";
+  const themeTag = buildArtifactThemeStyleTag(dark);
   if (lang === "html" || lang === "htm") {
-    return art.content;
+    let html = art.content;
+    if (html.includes("<head>")) {
+      html = html.replace("<head>", `<head>${themeTag}`);
+    } else if (html.includes("<html>")) {
+      html = html.replace("<html>", `<html><head>${themeTag}</head>`);
+    } else {
+      html = `<!doctype html><html><head><meta charset="utf-8">${themeTag}</head><body>${html}</body></html>`;
+    }
+    if (html.includes("</body>")) {
+      return html.replace("</body>", `${ARTIFACT_ERROR_SHIM}</body>`);
+    }
+    return `${html}${ARTIFACT_ERROR_SHIM}`;
   }
   if (lang === "svg") {
-    return `<!doctype html><html><head><meta charset="utf-8"><style>html,body{margin:0;padding:16px;background:${bg};color:${fg};display:flex;align-items:center;justify-content:center;min-height:100vh;box-sizing:border-box;}svg{max-width:100%;height:auto;}</style></head><body>${art.content}</body></html>`;
+    return `<!doctype html><html><head><meta charset="utf-8">${themeTag}<style>html,body{margin:0;padding:16px;background:${bg};color:${fg};display:flex;align-items:center;justify-content:center;min-height:100vh;box-sizing:border-box;}svg{max-width:100%;height:auto;}</style></head><body>${art.content}</body></html>`;
   }
   if (lang === "mermaid") {
     const escaped = art.content
       .replaceAll("&", "&amp;")
       .replaceAll("<", "&lt;")
       .replaceAll(">", "&gt;");
-    return `<!doctype html><html><head><meta charset="utf-8"><script src="https://cdn.jsdelivr.net/npm/mermaid@11/dist/mermaid.min.js"></script><style>html,body{margin:0;padding:16px;background:${bg};color:${fg};font-family:-apple-system,sans-serif;}.mermaid{display:flex;justify-content:center;}</style></head><body><div class="mermaid">${escaped}</div><script>mermaid.initialize({startOnLoad:true,theme:"${dark ? "dark" : "default"}"});</script></body></html>`;
+    return `<!doctype html><html><head><meta charset="utf-8">${themeTag}<script src="https://cdn.jsdelivr.net/npm/mermaid@11/dist/mermaid.min.js"></script><style>html,body{margin:0;padding:16px;background:${bg};color:${fg};font-family:-apple-system,sans-serif;}.mermaid{display:flex;justify-content:center;}</style></head><body><div class="mermaid">${escaped}</div><script>mermaid.initialize({startOnLoad:true,theme:"${dark ? "dark" : "default"}"});</script>${ARTIFACT_ERROR_SHIM}</body></html>`;
   }
-  return `<!doctype html><html><body style="background:${bg};color:${fg};font-family:monospace;white-space:pre-wrap;padding:16px;">${art.content}</body></html>`;
+  return `<!doctype html><html><head><meta charset="utf-8">${themeTag}</head><body style="background:${bg};color:${fg};font-family:monospace;white-space:pre-wrap;padding:16px;">${art.content}</body></html>`;
 }
 
 export function WorkspacePanel(props: WorkspacePanelProps) {
@@ -82,7 +97,30 @@ export function WorkspacePanel(props: WorkspacePanelProps) {
   const previewName = signal<string>("");
   const previewText = signal<string>("");
   const copiedArtifact = signal<boolean>(false);
-  const artifactMode = signal<"code" | "preview">("code");
+  const artifactMode = signal<"code" | "preview">("preview");
+  const selectedArtifactVer = signal<number | null>(null);
+
+  effect(() => {
+    const art = props.artifact();
+    if (!art) return;
+    selectedArtifactVer.set(art.version ?? null);
+    if (isPreviewableArtifact(art)) {
+      artifactMode.set("preview");
+    } else {
+      artifactMode.set("code");
+    }
+  });
+
+  const activeArtifactContent = () => {
+    const art = props.artifact();
+    if (!art) return "";
+    const ver = selectedArtifactVer();
+    if (ver && art.versions && art.versions.length > 0) {
+      const hit = art.versions.find((v) => v.version === ver);
+      if (hit) return hit.content;
+    }
+    return art.content;
+  };
 
   const openArtifactInBrowser = async () => {
     const art = props.artifact();
@@ -213,12 +251,12 @@ export function WorkspacePanel(props: WorkspacePanelProps) {
 
   return (
     <View class="w-[310px] bg-secondary/70 border-l border-border flex-col">
-      {/* Header with Files | Changes | Artifact tabs (concentric R8 outer / R6 inner) */}
+      {/* Header with Files | Changes | Artifact tabs (concentric R12 outer / 4px inset / R8 inner) */}
       <View class="px-3 pt-10 pb-2.5 border-b border-border flex-row items-center justify-between gap-2">
-        <View class="p-0.5 rounded-[8px] bg-muted flex-row">
+        <View class="p-1 rounded-[12px] bg-muted flex-row">
           <View
             role="button"
-            class={`px-2 py-1 rounded-[6px] transition-colors ${
+            class={`px-2 py-1 rounded-[8px] transition-colors ${
               props.activeTab() === "files" ? "bg-card" : ""
             }`}
             onPress={() => props.onSelectTab("files")}
@@ -229,7 +267,7 @@ export function WorkspacePanel(props: WorkspacePanelProps) {
           </View>
           <View
             role="button"
-            class={`px-2 py-1 rounded-[6px] transition-colors ${
+            class={`px-2 py-1 rounded-[8px] transition-colors ${
               props.activeTab() === "changes" ? "bg-card" : ""
             }`}
             onPress={() => props.onSelectTab("changes")}
@@ -243,7 +281,7 @@ export function WorkspacePanel(props: WorkspacePanelProps) {
           </View>
           <View
             role="button"
-            class={`px-2 py-1 rounded-[6px] transition-colors ${
+            class={`px-2 py-1 rounded-[8px] transition-colors ${
               props.activeTab() === "artifact" ? "bg-card" : ""
             }`}
             onPress={() => props.onSelectTab("artifact")}
@@ -503,9 +541,29 @@ export function WorkspacePanel(props: WorkspacePanelProps) {
             }
           >
             <View class="px-3 py-2 border-b border-border flex-row items-center justify-between gap-2 bg-secondary/50">
-              <Text class="text-[12px] font-medium text-foreground flex-1" style={{ numberOfLines: 1 }}>
-                {props.artifact()?.title ?? ""}
-              </Text>
+              <View class="flex-row items-center gap-1.5 flex-1 min-w-0">
+                <Text class="text-[12px] font-medium text-foreground flex-1" style={{ numberOfLines: 1 }}>
+                  {props.artifact()?.title ?? ""}
+                </Text>
+                <If when={(props.artifact()?.versions?.length ?? 0) > 1}>
+                  <View
+                    role="button"
+                    class="px-1.5 py-0.5 rounded-[6px] bg-muted hover:bg-muted/80"
+                    onPress={() => {
+                      const vers = props.artifact()?.versions ?? [];
+                      if (vers.length < 2) return;
+                      const cur = selectedArtifactVer() ?? vers[vers.length - 1].version;
+                      const idx = vers.findIndex((v) => v.version === cur);
+                      const next = vers[(idx + 1) % vers.length];
+                      selectedArtifactVer.set(next.version);
+                    }}
+                  >
+                    <Text class="text-[10px] font-medium text-accent">
+                      v{selectedArtifactVer() ?? props.artifact()?.version ?? 1}
+                    </Text>
+                  </View>
+                </If>
+              </View>
               <View class="flex-row items-center gap-1.5">
                 <If when={isPreviewableArtifact(props.artifact())}>
                   <View class="p-0.5 rounded-[7px] bg-muted flex-row">
@@ -581,7 +639,7 @@ export function WorkspacePanel(props: WorkspacePanelProps) {
                     >
                       <Each
                         of={tokenizeCode(
-                          props.artifact()?.content ?? "",
+                          activeArtifactContent(),
                           props.artifact()?.lang ?? "text",
                         )}
                       >

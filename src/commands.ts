@@ -1,3 +1,4 @@
+import { ARTIFACT_SKILL_PROMPT } from "./artifact-skill";
 import type { IconName } from "./components/Icon";
 import type { Locale } from "./i18n";
 import { rankSearchItems } from "./text-search";
@@ -97,6 +98,16 @@ export const SLASH_COMMANDS: SlashCommand[] = [
     labelZh: "记住一条偏好",
     descEn: "Save a durable preference or project fact (/remember ...)",
     descZh: "将偏好或项目约定写入长期记忆（/remember 内容）",
+  },
+  {
+    id: "artifact",
+    command: "/artifact",
+    icon: "sparkles",
+    labelEn: "Create Artifact",
+    labelZh: "生成交互产物",
+    descEn: "Generate a live previewable HTML/SVG/Mermaid artifact",
+    descZh: "调用 publish_artifact 生成可实时预览的 HTML/SVG/Mermaid 产物",
+    skillPrompt: ARTIFACT_SKILL_PROMPT,
   },
   {
     id: "compare",

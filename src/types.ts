@@ -53,10 +53,19 @@ export interface ScheduledTask {
   lastRunAt?: number;
 }
 
+export interface ArtifactVersion {
+  version: number;
+  content: string;
+  createdAt: number;
+}
+
 export interface ArtifactItem {
+  id?: string;
   title: string;
   lang: string;
   content: string;
+  version?: number;
+  versions?: ArtifactVersion[];
 }
 
 export interface TurnMetrics {
@@ -80,6 +89,7 @@ export interface MessageVersion {
   reasoning?: string;
   toolCalls?: ToolCallRecord[];
   deliverables?: DeliverableFile[];
+  artifacts?: ArtifactItem[];
   sources?: WebSource[];
   metrics?: TurnMetrics;
   plan?: PlanStep[];
@@ -94,6 +104,7 @@ export interface ChatMessage {
   reasoning?: string;
   toolCalls?: ToolCallRecord[];
   deliverables?: DeliverableFile[];
+  artifacts?: ArtifactItem[];
   sources?: WebSource[];
   metrics?: TurnMetrics;
   plan?: PlanStep[];

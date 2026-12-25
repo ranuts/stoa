@@ -35,7 +35,7 @@ export function EngineDrawer(props: SettingsModalProps) {
         {/* Left Navigation Column (macOS Sequoia Settings Style) */}
         <View class="w-[168px] bg-secondary/75 border-r border-border/65 p-3 flex-col justify-between">
           <View class="flex-col gap-0.5">
-            <Text class="px-2.5 pt-1.5 pb-2.5 text-[13.5px] font-semibold text-foreground tracking-tight">
+            <Text class="px-2.5 pt-1.5 pb-2.5 text-[13.5px] font-medium text-foreground tracking-tight">
               {props.t().settingsLabel}
             </Text>
             <Each of={NAV_ITEMS}>

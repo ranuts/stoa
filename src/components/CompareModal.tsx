@@ -1,4 +1,4 @@
-import { Scroll, signal, Text, View } from "nsh";
+import { cleanup, effect, keymap, Scroll, signal, Text, View } from "nsh";
 import { Input } from "nsh/base";
 import { streamChat } from "../client";
 import type { Locale } from "../i18n";
@@ -38,6 +38,19 @@ export function CompareModal(props: CompareModalProps) {
   let abortCtrl: AbortController | null = null;
 
   const zh = () => props.locale() === "zh";
+
+  effect(() => {
+    if (!props.open()) return;
+    const off = keymap.bind(
+      "escape",
+      () => {
+        abortCtrl?.abort();
+        props.onClose();
+      },
+      { when: "always", overFocused: true },
+    );
+    cleanup(() => off());
+  });
 
   const runBoth = async () => {
     const opts = props.options();
@@ -97,7 +110,7 @@ export function CompareModal(props: CompareModalProps) {
     const currentOpt = () =>
       opts().length > 0 ? opts()[state().optionIdx % opts().length] : null;
     return (
-      <View class="flex-1 min-w-0 rounded-xl bg-card border border-border flex-col overflow-hidden">
+      <View class="flex-1 min-w-0 rounded-[16px] bg-card border border-border flex-col overflow-hidden">
         <View class="px-3 py-2 border-b border-border flex-row items-center justify-between gap-2 bg-secondary/40">
           <Text class="text-[12px] font-medium text-foreground">
             {title}: {currentOpt()?.label ?? "—"}
@@ -161,9 +174,20 @@ export function CompareModal(props: CompareModalProps) {
     <If when={props.open()}>
       <View
         class="absolute inset-0 items-center justify-center p-6"
-        style={{ backgroundColor: "rgba(0,0,0,0.45)", zIndex: 90 }}
+        style={{ zIndex: 90 }}
       >
-        <View class="w-full max-w-[900px] rounded-2xl bg-background border border-border p-4 flex-col gap-3">
+        <View
+          role="button"
+          focusable={false}
+          accessibilityLabel="Close compare modal"
+          class="absolute inset-0"
+          style={{ backgroundColor: "rgba(0,0,0,0.45)" }}
+          onPress={() => {
+            abortCtrl?.abort();
+            props.onClose();
+          }}
+        />
+        <View class="w-full max-w-[900px] rounded-[24px] bg-background border border-border shadow-xl p-4 flex-col gap-3">
           <View class="flex-row items-center justify-between">
             <View>
               <Text class="text-[15px] font-medium text-foreground">

@@ -15,7 +15,7 @@ export function AdvancedTab(props: SettingsModalProps) {
 
   return (
     <View class="flex-col gap-3.5 pb-4">
-      <Text class="text-[15px] font-semibold text-foreground">{L("advanced.title")}</Text>
+      <Text class="text-[15px] font-medium text-foreground">{L("advanced.title")}</Text>
 
       {/* Section 1: Engine & Memory */}
       <View class="flex-col gap-1.5">

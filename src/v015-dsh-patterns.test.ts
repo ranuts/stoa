@@ -1,8 +1,10 @@
 import { expect, test } from "nsh/test";
 import { matchSlashCommands } from "./commands";
 import { classifyDiffLine, parseWorkspaceFileLink } from "./components/MarkdownBlocks";
+import { buildArtifactPreviewHtml } from "./components/WorkspacePanel";
 import {
   buildSeatbeltProfile,
+  CURATED_TOOLS,
   isSandboxPermissionDenied,
   withToolTimeout,
 } from "./harness";
@@ -133,4 +135,19 @@ test("diff fence classifier, workspace file/line links, and forkOriginCount work
     "s2",
   );
   expect(forked?.forked.forkOriginCount).toBe(2);
+});
+
+test("publish_artifact tool, /artifact skill, and WebView runtime error shim work", () => {
+  const tool = CURATED_TOOLS.find((t) => t.function.name === "publish_artifact");
+  expect(Boolean(tool)).toBe(true);
+
+  const artSlash = matchSlashCommands("/art");
+  expect(artSlash.some((c) => c.command === "/artifact")).toBe(true);
+
+  const html = buildArtifactPreviewHtml(
+    { title: "Demo", lang: "html", content: "<html><body><h1>Hi</h1></body></html>" },
+    false,
+  );
+  expect(html).toContain("Runtime error:");
+  expect(html).toContain("<h1>Hi</h1>");
 });
