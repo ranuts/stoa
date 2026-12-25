@@ -409,13 +409,39 @@ export function registerAppLifecycle(hooks: AppLifecycleHooks): void {
       }
     }
 
+    const activeSess = store.activeSession();
+    const lastAssist = activeSess.messages
+      .slice()
+      .reverse()
+      .find((m) => m.role === "assistant");
+    const runningTool = lastAssist?.toolCalls?.slice().reverse().find((tc) => tc.result === undefined);
+    const overlay = store.streamingOverlay();
+    const activeToolLabel = !store.isGenerating()
+      ? ""
+      : pending
+        ? pending.req.toolName
+        : runningTool
+          ? runningTool.name
+          : overlay?.reasoning && !overlay.content
+            ? "thinking"
+            : "";
+    const mcpServerCount =
+      store.mcpRegistryConns().length +
+      (store.mcpConn() ? 1 : 0) +
+      (store.chromeMcpConn() ? 1 : 0);
+
     const snapshot: RemoteDesktopSnapshot = {
       modelName: store.currentModelDisplay(),
       availableModels,
       workspaceDir: store.workspaceDir(),
+      permissionMode: store.permissionMode(),
+      engineRssMb: store.engineRssMb(),
+      contextOccupancyLabel: store.contextOccupancyLabel(),
+      activeToolLabel,
+      mcpServerCount,
       isGenerating: store.isGenerating(),
       activeSessionId: store.activeSessionId(),
-      streamingOverlay: store.streamingOverlay(),
+      streamingOverlay: overlay,
       pendingApproval: pending
         ? {
             toolName: pending.req.toolName,
@@ -482,11 +508,26 @@ export function registerAppLifecycle(hooks: AppLifecycleHooks): void {
         curPending!.detail === incoming!.detail;
       batch(() => {
         store.isGenerating.set(st.isGenerating);
+        store.generatingSessionId.set(st.isGenerating ? st.activeSessionId : null);
         store.streamingOverlay.set(st.streamingOverlay);
         if (st.modelName) store.remoteModelName.set(st.modelName);
         if (Array.isArray(st.availableModels)) {
           store.remoteAvailableModels.set(st.availableModels);
         }
+        store.remoteWorkspaceDir.set(st.workspaceDir || "");
+        if (
+          st.permissionMode === "readonly" ||
+          st.permissionMode === "ask" ||
+          st.permissionMode === "auto"
+        ) {
+          store.remotePermissionMode.set(st.permissionMode);
+        }
+        if (st.engineRssMb !== undefined) store.remoteEngineRssMb.set(st.engineRssMb);
+        if (typeof st.contextOccupancyLabel === "string") {
+          store.remoteContextLabel.set(st.contextOccupancyLabel);
+        }
+        store.remoteActiveToolLabel.set(st.activeToolLabel || "");
+        if (typeof st.mcpServerCount === "number") store.remoteMcpCount.set(st.mcpServerCount);
         if (st.sessions.length > 0) {
           store.sessions.set(
             st.sessions.map((s) => ({
@@ -553,33 +594,34 @@ export function registerAppLifecycle(hooks: AppLifecycleHooks): void {
           if (!connected) {
             sawDisconnect = true;
             store.remoteConnected.set(false);
+            store.remoteRttMs.set(null);
             return;
           }
-          if (sawDisconnect) {
-            sawDisconnect = false;
-            // Reconnect delta-sync: pull latest desktop state immediately and notify Notification Center
-            void fetchRemoteDesktopStatus(cfg)
-              .then((res) => {
-                if (!res.ok || !res.state) return;
-                store.remoteConnected.set(true);
-                applySnapshot(res.state);
-                const hasPending = Boolean(res.state.pendingApproval);
-                pushAppNotification({
-                  category: hasPending ? "approval" : "system",
-                  title: tr(
-                    store.locale(),
-                    hasPending
-                      ? "notifications.remoteReconnectedPending"
-                      : "notifications.remoteReconnected",
-                    { name: cfg.name },
-                  ),
-                  body: res.state.pendingApproval?.summary ?? "",
-                  sessionId: res.state.activeSessionId,
-                  osNotify: hasPending,
-                });
-              })
-              .catch(() => undefined);
-          }
+          // Measure initial or reconnected RTT + delta-sync
+          void fetchRemoteDesktopStatus(cfg)
+            .then((res) => {
+              if (res.rttMs) store.remoteRttMs.set(res.rttMs);
+              if (!sawDisconnect) return;
+              sawDisconnect = false;
+              if (!res.ok || !res.state) return;
+              store.remoteConnected.set(true);
+              applySnapshot(res.state);
+              const hasPending = Boolean(res.state.pendingApproval);
+              pushAppNotification({
+                category: hasPending ? "approval" : "system",
+                title: tr(
+                  store.locale(),
+                  hasPending
+                    ? "notifications.remoteReconnectedPending"
+                    : "notifications.remoteReconnected",
+                  { name: cfg.name },
+                ),
+                body: res.state.pendingApproval?.summary ?? "",
+                sessionId: res.state.activeSessionId,
+                osNotify: hasPending,
+              });
+            })
+            .catch(() => undefined);
         },
         onRevoked: (reason) => {
           store.remoteConnected.set(false);
@@ -612,6 +654,7 @@ export function registerAppLifecycle(hooks: AppLifecycleHooks): void {
         if (cancelled) return;
         store.remoteConnected.set(true);
         store.remoteLastError.set("");
+        if (res.rttMs) store.remoteRttMs.set(res.rttMs);
         applySnapshot(res.state);
         if (res.state?.isGenerating) nextDelay = 350;
       } catch (err) {

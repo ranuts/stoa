@@ -390,6 +390,7 @@ if (RELAY_ORIGIN && RELAY_ROOM_ID && COMPANION_TOKEN) {
         sessionId: cmd.sessionId,
         text: cmd.text,
         modelId: cmd.modelId,
+        mode: cmd.mode,
         decision: cmd.decision,
         feedback: cmd.feedback,
       }));
@@ -1027,6 +1028,26 @@ async function handleRequest(req, res) {
       return;
     }
     console.log(JSON.stringify({ __stoa_remote: "select_model", modelId }));
+    res.writeHead(200, { "Content-Type": "application/json" });
+    res.end(JSON.stringify({ ok: true }));
+    return;
+  }
+  if (url === "/stoa/v1/set-permission" && req.method === "POST") {
+    let body = {};
+    try {
+      body = JSON.parse((await readBody(req)).toString("utf8") || "{}");
+    } catch {
+      res.writeHead(400, { "Content-Type": "application/json" });
+      res.end(JSON.stringify({ error: { message: "Invalid JSON body" } }));
+      return;
+    }
+    const mode = String(body.mode || "").trim();
+    if (mode !== "readonly" && mode !== "ask" && mode !== "auto") {
+      res.writeHead(400, { "Content-Type": "application/json" });
+      res.end(JSON.stringify({ error: { message: "mode must be readonly, ask, or auto" } }));
+      return;
+    }
+    console.log(JSON.stringify({ __stoa_remote: "set_permission", mode }));
     res.writeHead(200, { "Content-Type": "application/json" });
     res.end(JSON.stringify({ ok: true }));
     return;

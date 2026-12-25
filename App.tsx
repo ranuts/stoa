@@ -16,6 +16,7 @@ import {
 import { matchSlashCommands, type SlashCommand } from "./src/commands";
 import { Composer } from "./src/components/Composer";
 import type { SettingsTab } from "./src/components/EngineDrawer";
+import { Icon } from "./src/components/Icon";
 import { MessageList } from "./src/components/MessageList";
 import { MobileRemoteHub } from "./src/components/MobileRemoteHub";
 import { ModalHost } from "./src/components/ModalHost";
@@ -47,6 +48,8 @@ import {
   createRemoteDesktopSession,
   formatDisplayRemoteHost,
   selectRemoteDesktopModel,
+  sendRemoteAbort,
+  setRemoteDesktopPermission,
 } from "./src/remote-client";
 import { tr } from "./src/i18n";
 import {
@@ -296,6 +299,8 @@ function App() {
         abortActiveTurn();
       } else if (cmd.type === "new_session") {
         openOrCreateEmptyThread(store);
+      } else if (cmd.type === "set_permission") {
+        setPermissionMode(cmd.mode);
       } else if (cmd.type === "select_model") {
         if (cmd.modelId.startsWith("local:")) {
           const targetId = cmd.modelId.slice("local:".length);
@@ -831,6 +836,8 @@ function App() {
           activeSessionId={store.activeSessionId}
           generatingSessionId={store.generatingSessionId}
           pendingApproval={() => Boolean(store.pendingApproval())}
+          remoteDeviceName={() => (mobile && store.remoteConnected() ? store.remoteDesktop()?.name ?? null : null)}
+          remoteModelCount={() => store.remoteAvailableModels().length}
           onOpenSearch={() => {
             batch(() => {
               if (mobile) store.sidebarOpen.set(false);
@@ -926,6 +933,47 @@ function App() {
             customRelayUrl={store.customRelayUrl}
             onSaveCustomRelayUrl={(url) => void actions.handleSaveCustomRelayUrl(url)}
             pendingApproval={() => Boolean(store.pendingApproval())}
+            pendingApprovalDetail={() => {
+              const p = store.pendingApproval();
+              return p ? { toolName: p.req.toolName, summary: p.req.summary } : null;
+            }}
+            modelName={store.remoteModelName}
+            availableModelCount={() => store.remoteAvailableModels().length}
+            workspaceDir={store.remoteWorkspaceDir}
+            permissionMode={store.remotePermissionMode}
+            engineRssMb={store.remoteEngineRssMb}
+            contextLabel={store.remoteContextLabel}
+            mcpCount={store.remoteMcpCount}
+            rttMs={store.remoteRttMs}
+            isGenerating={store.isGenerating}
+            activeToolLabel={store.remoteActiveToolLabel}
+            sessionCount={() => store.sessions().length}
+            onOpenModelPicker={() => remoteModelSheetOpen.set(true)}
+            onCyclePermission={() => {
+              const cfg = store.remoteDesktop();
+              if (!cfg) return;
+              const cur = store.remotePermissionMode();
+              const next: "readonly" | "ask" | "auto" =
+                cur === "ask" ? "auto" : cur === "auto" ? "readonly" : "ask";
+              store.remotePermissionMode.set(next);
+              void setRemoteDesktopPermission(cfg, next).catch(() => undefined);
+              showNotice(
+                tr(store.locale(), "mobileHub.permissionSwitched", {
+                  mode: tr(
+                    store.locale(),
+                    next === "auto"
+                      ? "mobileHub.permAuto"
+                      : next === "readonly"
+                        ? "mobileHub.permReadonly"
+                        : "mobileHub.permAsk",
+                  ),
+                }),
+              );
+            }}
+            onStopGeneration={() => {
+              const cfg = store.remoteDesktop();
+              if (cfg) void sendRemoteAbort(cfg).catch(() => undefined);
+            }}
             autoExpandManual={mobileAutoExpandManualPair}
             onConsumeAutoExpandManual={() => mobileAutoExpandManualPair.set(false)}
             onPairDesktop={(raw) => {
@@ -1041,6 +1089,106 @@ function App() {
           }
           onOpenSettings={() => openDrawer("general")}
         />
+
+        {/* P0 Mobile Connected Context Strip: Workspace + Live Tool Activity + Remote Permission */}
+        <If when={mobile && store.remoteConnected()}>
+          <View class="px-3 py-1.5 border-b border-border/40 bg-background flex-row items-center justify-between gap-2">
+            <View
+              role="button"
+              class="flex-row items-center gap-1.5 flex-1 min-w-0 active:opacity-75"
+              onPress={() => {
+                hapticSelection();
+                const full = store.remoteWorkspaceDir().trim();
+                showNotice(full || tr(store.locale(), "mobileHub.noWorkspace"));
+              }}
+            >
+              <Icon name="folder" size={12} tone="muted" />
+              <Text class="text-xs text-muted-foreground shrink" style={{ numberOfLines: 1 }}>
+                {(() => {
+                  const raw = store.remoteWorkspaceDir().trim().replace(/[\\/]+$/, "");
+                  if (!raw) return tr(store.locale(), "mobileHub.noWorkspace");
+                  const parts = raw.split(/[\\/]/);
+                  return parts[parts.length - 1] || raw;
+                })()}
+              </Text>
+              <If when={store.isGenerating()}>
+                <View class="w-1.5 h-1.5 rounded-full bg-emerald-500 shrink-0 ml-1" />
+                <Text class="text-xs font-medium text-emerald-500 shrink" style={{ numberOfLines: 1 }}>
+                  {(() => {
+                    const tool = store.remoteActiveToolLabel().trim();
+                    if (tool === "thinking") return tr(store.locale(), "mobileHub.statusThinking");
+                    if (tool) return tr(store.locale(), "mobileHub.statusTool", { tool });
+                    return tr(store.locale(), "mobileHub.statusGenerating");
+                  })()}
+                </Text>
+              </If>
+            </View>
+
+            <View class="flex-row items-center gap-1.5 shrink-0">
+              <If when={store.isGenerating()}>
+                <View
+                  role="button"
+                  class="h-6 px-2 rounded-full bg-destructive/15 border border-destructive/30 items-center justify-center active:scale-95"
+                  onPress={() => {
+                    hapticImpact("medium");
+                    const cfg = store.remoteDesktop();
+                    if (cfg) void sendRemoteAbort(cfg).catch(() => undefined);
+                  }}
+                >
+                  <Text class="text-xs font-medium text-destructive">
+                    {tr(store.locale(), "mobileHub.stopBtn")}
+                  </Text>
+                </View>
+              </If>
+              <View
+                role="button"
+                class="h-6 px-2 rounded-full bg-secondary/80 border border-border/60 flex-row items-center gap-1 active:scale-95"
+                onPress={() => {
+                  hapticSelection();
+                  const cfg = store.remoteDesktop();
+                  if (!cfg) return;
+                  const cur = store.remotePermissionMode();
+                  const next: "readonly" | "ask" | "auto" =
+                    cur === "ask" ? "auto" : cur === "auto" ? "readonly" : "ask";
+                  store.remotePermissionMode.set(next);
+                  void setRemoteDesktopPermission(cfg, next).catch(() => undefined);
+                  showNotice(
+                    tr(store.locale(), "mobileHub.permissionSwitched", {
+                      mode: tr(
+                        store.locale(),
+                        next === "auto"
+                          ? "mobileHub.permAuto"
+                          : next === "readonly"
+                            ? "mobileHub.permReadonly"
+                            : "mobileHub.permAsk",
+                      ),
+                    }),
+                  );
+                }}
+              >
+                <View
+                  class={`w-1.5 h-1.5 rounded-full ${
+                    store.remotePermissionMode() === "auto"
+                      ? "bg-emerald-500"
+                      : store.remotePermissionMode() === "readonly"
+                        ? "bg-muted-foreground"
+                        : "bg-amber-500"
+                  }`}
+                />
+                <Text class="text-xs text-muted-foreground">
+                  {tr(
+                    store.locale(),
+                    store.remotePermissionMode() === "auto"
+                      ? "mobileHub.permAuto"
+                      : store.remotePermissionMode() === "readonly"
+                        ? "mobileHub.permReadonly"
+                        : "mobileHub.permAsk",
+                  )}
+                </Text>
+              </View>
+            </View>
+          </View>
+        </If>
 
         <If
           when={store.mainView() === "scheduled"}

@@ -154,6 +154,13 @@ export function createAppStore(mobile: boolean) {
   const remoteRetryNonce = signal<number>(0);
   const remoteAvailableModels = signal<RemoteAvailableModel[]>([]);
   const remoteModelName = signal<string>("");
+  const remoteWorkspaceDir = signal<string>("");
+  const remotePermissionMode = signal<"readonly" | "ask" | "auto">("ask");
+  const remoteEngineRssMb = signal<number | null>(null);
+  const remoteContextLabel = signal<string>("");
+  const remoteActiveToolLabel = signal<string>("");
+  const remoteMcpCount = signal<number>(0);
+  const remoteRttMs = signal<number | null>(null);
   const customRelayUrl = signal<string>("");
   const compareModalPrompt = signal<string | null>(null);
   const gatewayRunning = signal<boolean>(isGatewayRunning());
@@ -319,6 +326,13 @@ export function createAppStore(mobile: boolean) {
     remoteRetryNonce,
     remoteAvailableModels,
     remoteModelName,
+    remoteWorkspaceDir,
+    remotePermissionMode,
+    remoteEngineRssMb,
+    remoteContextLabel,
+    remoteActiveToolLabel,
+    remoteMcpCount,
+    remoteRttMs,
     customRelayUrl,
     compareModalPrompt,
     gatewayRunning,

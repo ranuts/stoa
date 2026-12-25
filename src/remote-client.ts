@@ -644,8 +644,19 @@ export async function pairDesktopByPin(
 
 export async function fetchRemoteDesktopStatus(
   cfg: RemoteDesktopConfig,
-): Promise<{ ok: boolean; lanIp: string | null; state: RemoteDesktopSnapshot | null }> {
-  return fetchRemoteJson(cfg, "/stoa/v1/status", { method: "GET" }, 4000);
+): Promise<{
+  ok: boolean;
+  lanIp: string | null;
+  state: RemoteDesktopSnapshot | null;
+  rttMs?: number;
+}> {
+  const t0 = Date.now();
+  const res = await fetchRemoteJson<{
+    ok: boolean;
+    lanIp: string | null;
+    state: RemoteDesktopSnapshot | null;
+  }>(cfg, "/stoa/v1/status", { method: "GET" }, 4000);
+  return { ...res, rttMs: Math.max(1, Date.now() - t0) };
 }
 
 export async function sendRemotePrompt(
@@ -704,6 +715,21 @@ export async function selectRemoteDesktopModel(
     cfg,
     "/stoa/v1/select-model",
     { method: "POST", body: JSON.stringify({ modelId }) },
+    5000,
+  );
+}
+
+export async function setRemoteDesktopPermission(
+  cfg: RemoteDesktopConfig,
+  mode: "readonly" | "ask" | "auto",
+): Promise<void> {
+  if (isRelayRoomUrl(cfg.url) && trySendOverWs(cfg, { type: "set_permission", mode })) {
+    return;
+  }
+  await fetchRemoteJson(
+    cfg,
+    "/stoa/v1/set-permission",
+    { method: "POST", body: JSON.stringify({ mode }) },
     5000,
   );
 }

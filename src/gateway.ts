@@ -36,6 +36,11 @@ export interface RemoteDesktopSnapshot {
   modelName: string;
   availableModels?: RemoteAvailableModel[];
   workspaceDir: string;
+  permissionMode?: "readonly" | "ask" | "auto";
+  engineRssMb?: number | null;
+  contextOccupancyLabel?: string;
+  activeToolLabel?: string;
+  mcpServerCount?: number;
   isGenerating: boolean;
   activeSessionId: string;
   streamingOverlay: { msgId: string; content: string; reasoning: string } | null;
@@ -66,6 +71,7 @@ export type RemoteIncomingCommand =
   | { type: "approval"; decision: "allow-once" | "allow-session" | "deny"; feedback?: string }
   | { type: "abort" }
   | { type: "select_model"; modelId: string }
+  | { type: "set_permission"; mode: "readonly" | "ask" | "auto" }
   | { type: "new_session" }
   | { type: "add_memory"; id: string; content: string; scope: string; createdAt: number };
 
@@ -333,10 +339,18 @@ export async function startLocalGateway(opts: GatewayOptions): Promise<string> {
         __stoa_lan?: string;
         __stoa_host?: string;
         __stoa_peers?: ConnectedMobilePeer[];
-        __stoa_remote?: "prompt" | "approval" | "abort" | "add_memory" | "select_model" | "new_session";
+        __stoa_remote?:
+          | "prompt"
+          | "approval"
+          | "abort"
+          | "add_memory"
+          | "select_model"
+          | "set_permission"
+          | "new_session";
         sessionId?: string;
         text?: string;
         modelId?: string;
+        mode?: "readonly" | "ask" | "auto";
         decision?: "allow-once" | "allow-session" | "deny";
         feedback?: string;
         id?: string;
@@ -373,6 +387,11 @@ export async function startLocalGateway(opts: GatewayOptions): Promise<string> {
         opts.onRemoteCommand?.({ type: "abort" });
       } else if (ev.__stoa_remote === "select_model" && ev.modelId) {
         opts.onRemoteCommand?.({ type: "select_model", modelId: ev.modelId });
+      } else if (
+        ev.__stoa_remote === "set_permission" &&
+        (ev.mode === "readonly" || ev.mode === "ask" || ev.mode === "auto")
+      ) {
+        opts.onRemoteCommand?.({ type: "set_permission", mode: ev.mode });
       } else if (ev.__stoa_remote === "new_session") {
         opts.onRemoteCommand?.({ type: "new_session" });
       } else if (ev.__stoa_remote === "add_memory" && ev.content) {

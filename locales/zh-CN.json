@@ -840,5 +840,31 @@
     "errorTokenExpired": "电脑端配对码已更新，请重新输入 6 位配对码或粘贴新链接。",
     "errorRevoked": "已被电脑端主动断开，请使用新配对码重新连接。",
     "errorUnreachable": "无法连接 {{host}}，请确认手机与电脑在同一 Wi-Fi 且电脑端已开启允许连接。"
+  },
+  "mobileHub": {
+    "cardModel": "当前模型",
+    "modelsReadyCount": "{{count}} 个可用",
+    "cardWorkspace": "工作区",
+    "noWorkspace": "未挂载目录",
+    "workspaceHint": "在电脑端选择项目目录",
+    "cardEngine": "引擎与上下文",
+    "cloudMode": "云端 / CLI 模式",
+    "sessionsCount": "{{count}} 个会话",
+    "cardPermission": "权限模式",
+    "permReadonly": "只读",
+    "permAsk": "每次询问",
+    "permAuto": "全自动",
+    "permissionSwitched": "电脑端权限已切换为：{{mode}}",
+    "approvalToolTitle": "待审批 · {{tool}}",
+    "statusThinking": "深度思考中…",
+    "statusTool": "正在执行 {{tool}}…",
+    "statusGenerating": "电脑正在生成回复…",
+    "stopBtn": "停止",
+    "sidebarGenerating": "运行中…",
+    "sidebarNeedsApproval": "等待审批",
+    "timeJustNow": "刚刚",
+    "timeMinsAgo": "{{count}} 分钟前",
+    "timeHoursAgo": "{{count}} 小时前",
+    "msgCount": "{{count}} 条消息"
   }
 }

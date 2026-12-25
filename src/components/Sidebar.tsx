@@ -14,6 +14,8 @@ export interface SidebarProps {
   activeSessionId: () => string;
   generatingSessionId?: () => string | null;
   pendingApproval?: () => boolean;
+  remoteDeviceName?: () => string | null;
+  remoteModelCount?: () => number;
   onOpenSearch: () => void;
   onNewThread: () => void;
   onSelectSession: (id: string) => void;
@@ -130,6 +132,32 @@ export function Sidebar(props: SidebarProps) {
 
   const mobileActionSession = signal<Session | null>(null);
 
+  const formatSessionMeta = (s: Session): string => {
+    const parts: string[] = [];
+    if (props.generatingSessionId?.() === s.id) {
+      parts.push(
+        props.pendingApproval?.()
+          ? L("mobileHub.sidebarNeedsApproval")
+          : L("mobileHub.sidebarGenerating"),
+      );
+    } else if (typeof s.updatedAt === "number" && s.updatedAt > 0) {
+      const diffMs = Math.max(0, Date.now() - s.updatedAt);
+      const mins = Math.floor(diffMs / 60000);
+      if (mins < 1) parts.push(L("mobileHub.timeJustNow"));
+      else if (mins < 60) parts.push(L("mobileHub.timeMinsAgo", { count: mins }));
+      else if (mins < 1440) parts.push(L("mobileHub.timeHoursAgo", { count: Math.floor(mins / 60) }));
+      else {
+        const d = new Date(s.updatedAt);
+        parts.push(`${d.getMonth() + 1}/${d.getDate()}`);
+      }
+    }
+    const msgCount = s.messages.length;
+    if (msgCount > 0) {
+      parts.push(L("mobileHub.msgCount", { count: msgCount }));
+    }
+    return parts.join(" · ");
+  };
+
   const openThreadMenu = (s: Session, pos?: { x: number; y: number }) => {
     if (!isDesktop) {
       mobileActionSession.set(s);
@@ -185,7 +213,17 @@ export function Sidebar(props: SidebarProps) {
       >
         <View class="h-9 flex-row items-center gap-2 placeholder:text-muted-foreground">
           <Image src={appIcon} class="w-5 h-5 rounded-md" />
-          <Text class="text-sm font-medium text-sidebar-foreground tracking-tight">Stoa</Text>
+          <View class="flex-1 min-w-0">
+            <Text class="text-sm font-medium text-sidebar-foreground tracking-tight">Stoa</Text>
+            <If when={!isDesktop && Boolean(props.remoteDeviceName?.())}>
+              <Text class="text-xs text-muted-foreground" style={{ numberOfLines: 1 }}>
+                {props.remoteDeviceName!()}
+                {(props.remoteModelCount?.() ?? 0) > 0
+                  ? ` · ${L("mobileHub.modelsReadyCount", { count: props.remoteModelCount!() })}`
+                  : ""}
+              </Text>
+            </If>
+          </View>
         </View>
       </View>
 
@@ -277,7 +315,7 @@ export function Sidebar(props: SidebarProps) {
                       else={
                         <View
                           role="button"
-                          class={`group px-2.5 ${isDesktop ? "h-8" : "h-11"} mb-0.5 rounded-lg border flex-row items-center justify-between gap-1.5 transition-colors duration-150 focus-visible:ring-2 focus-visible:ring-ring ${
+                          class={`group px-2.5 ${isDesktop ? "h-8" : "min-h-12 py-1.5"} mb-0.5 rounded-lg border flex-row items-center justify-between gap-1.5 transition-colors duration-150 focus-visible:ring-2 focus-visible:ring-ring ${
                             multiSelect() && selectedIds()[s().id]
                               ? "bg-accent/15 border-accent/30"
                               : active()
@@ -340,16 +378,32 @@ export function Sidebar(props: SidebarProps) {
                               <Icon name="folder" size={11} tone="muted" />
                             </If>
                           </If>
-                          <Text
-                            class={`flex-1 min-w-0 text-xs ${
-                              active()
-                                ? "font-medium text-sidebar-foreground"
-                                : "text-sidebar-foreground/75"
-                            }`}
-                            style={{ numberOfLines: 1 }}
-                          >
-                            {s().title}
-                          </Text>
+                          <View class="flex-1 min-w-0 flex-col">
+                            <Text
+                              class={`text-xs ${
+                                active()
+                                  ? "font-medium text-sidebar-foreground"
+                                  : "text-sidebar-foreground/75"
+                              }`}
+                              style={{ numberOfLines: 1 }}
+                            >
+                              {s().title}
+                            </Text>
+                            <If when={!isDesktop && Boolean(formatSessionMeta(s()))}>
+                              <Text
+                                class={`text-xs mt-0.5 ${
+                                  props.generatingSessionId?.() === s().id
+                                    ? props.pendingApproval?.()
+                                      ? "text-amber-500"
+                                      : "text-emerald-500"
+                                    : "text-muted-foreground/70"
+                                }`}
+                                style={{ numberOfLines: 1 }}
+                              >
+                                {formatSessionMeta(s())}
+                              </Text>
+                            </If>
+                          </View>
                           <If when={!multiSelect()}>
                             <View
                               role="button"

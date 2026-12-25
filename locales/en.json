@@ -840,5 +840,31 @@
     "errorTokenExpired": "Pairing code expired on desktop. Enter the new 6-digit code or paste a fresh link.",
     "errorRevoked": "Disconnected by desktop. Re-pair with the new 6-digit code to reconnect.",
     "errorUnreachable": "Cannot reach {{host}}. Make sure your phone and computer are on the same Wi-Fi."
+  },
+  "mobileHub": {
+    "cardModel": "Active Model",
+    "modelsReadyCount": "{{count}} ready",
+    "cardWorkspace": "Workspace",
+    "noWorkspace": "No folder",
+    "workspaceHint": "Mount on desktop",
+    "cardEngine": "Engine & Context",
+    "cloudMode": "Cloud / CLI",
+    "sessionsCount": "{{count}} chats",
+    "cardPermission": "Permission",
+    "permReadonly": "Read-only",
+    "permAsk": "Ask",
+    "permAuto": "Auto",
+    "permissionSwitched": "Desktop permission → {{mode}}",
+    "approvalToolTitle": "Approval needed · {{tool}}",
+    "statusThinking": "Thinking…",
+    "statusTool": "Running {{tool}}…",
+    "statusGenerating": "Generating on desktop…",
+    "stopBtn": "Stop",
+    "sidebarGenerating": "Running…",
+    "sidebarNeedsApproval": "Waiting approval",
+    "timeJustNow": "Just now",
+    "timeMinsAgo": "{{count}}m ago",
+    "timeHoursAgo": "{{count}}h ago",
+    "msgCount": "{{count}} msgs"
   }
 }
