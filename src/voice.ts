@@ -339,7 +339,16 @@ export async function ensureWarmWhisperServer(modelPath: string): Promise<boolea
   try {
     const child = spawn(
       serverBin,
-      ["-m", modelPath, "--host", "127.0.0.1", "--port", String(WHISPER_SERVER_PORT)],
+      [
+        "-m",
+        modelPath,
+        "-l",
+        "auto",
+        "--host",
+        "127.0.0.1",
+        "--port",
+        String(WHISPER_SERVER_PORT),
+      ],
       { lines: true },
     );
     warmWhisperServer = child;
@@ -422,7 +431,11 @@ export async function transcribeAudioFile(
           `file=@${wavPath}`,
           "-F",
           "response_format=json",
-          ...(lang !== "auto" ? ["-F", `language=${lang}`] : []),
+          "-F",
+          `language=${lang}`,
+          "-F",
+          "translate=false",
+          ...(lang === "zh" ? ["-F", "prompt=以下是简体中文普通话。"] : []),
         ],
         { timeoutMs: 25_000 },
       );
