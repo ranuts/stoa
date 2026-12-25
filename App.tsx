@@ -18,6 +18,7 @@ import { DeviceSwitcherSheet } from "./src/components/DeviceSwitcherSheet";
 import { EngineDrawer, type SettingsTab } from "./src/components/EngineDrawer";
 import { Icon } from "./src/components/Icon";
 import { MessageList } from "./src/components/MessageList";
+import { NotificationCenterModal } from "./src/components/NotificationCenterModal";
 import { RemoteScreenModal } from "./src/components/RemoteScreenModal";
 import { ScheduledPage } from "./src/components/ScheduledPage";
 import { Sidebar } from "./src/components/Sidebar";
@@ -68,6 +69,12 @@ import {
 } from "./src/platform";
 import { QuickAskPanel } from "./src/QuickAsk";
 import {
+  hydrateNotifications,
+  inferNoticeCategory,
+  pushAppNotification,
+  unreadNotificationCount,
+} from "./src/notifications";
+import {
   compactConversationHistory,
   mountFileFromPath,
   pickLocalDocuments,
@@ -106,12 +113,23 @@ function App() {
   let noticeTimer: ReturnType<typeof setTimeout> | null = null;
   function showNotice(msg: string) {
     store.notice.set(msg);
+    if (msg.trim()) {
+      pushAppNotification({
+        category: inferNoticeCategory(msg),
+        title: msg,
+        sessionId: store.activeSessionId(),
+      });
+    }
     if (noticeTimer) clearTimeout(noticeTimer);
     noticeTimer = setTimeout(() => {
       if (store.notice() === msg) store.notice.set("");
       noticeTimer = null;
     }, 3500);
   }
+
+  effect(() => {
+    void hydrateNotifications();
+  });
 
   const {
     voiceRecording,
@@ -128,6 +146,7 @@ function App() {
 
   const remoteScreenOpen = signal(false);
   const deviceSwitcherOpen = signal(false);
+  const notificationsOpen = signal(false);
   const deviceOnlineMap = signal<Record<string, boolean>>({});
 
   const openDeviceSwitcher = () => {
@@ -208,6 +227,13 @@ function App() {
     if (req.scopeKey && req.riskLevel !== "high" && sessionApprovedTools.has(req.scopeKey)) {
       return Promise.resolve({ decision: "allow-session" });
     }
+    pushAppNotification({
+      category: "approval",
+      title: store.locale() === "zh" ? `需要审批：${req.toolName}` : `Approval needed: ${req.toolName}`,
+      body: req.summary,
+      sessionId: store.activeSessionId(),
+      osNotify: true,
+    });
     return new Promise<ApprovalOutcome>((resolve) => {
       approvalQueue.push({ req, resolve });
       pumpApprovalQueue();
@@ -800,6 +826,8 @@ function App() {
           remoteDeviceName={() => store.remoteDesktop()?.name ?? null}
           remoteDeviceCount={() => store.remoteDevices().length}
           remoteConnected={store.remoteConnected}
+          unreadNotifications={unreadNotificationCount}
+          onOpenNotifications={() => notificationsOpen.update((v) => !v)}
           onOpenDeviceSwitcher={openDeviceSwitcher}
           onOpenRemoteScreen={() => remoteScreenOpen.set(true)}
           onToggleSidebar={() => store.sidebarOpen.update((v) => !v)}
@@ -1397,6 +1425,20 @@ function App() {
         locale={store.locale}
         remoteConfig={store.remoteDesktop}
         onClose={() => remoteScreenOpen.set(false)}
+        onNotice={showNotice}
+      />
+
+      <NotificationCenterModal
+        open={notificationsOpen}
+        desktop={desktop}
+        locale={store.locale}
+        onSelectSession={(id) => {
+          if (store.sessions().some((s) => s.id === id)) {
+            store.activeSessionId.set(id);
+            store.mainView.set("chat");
+          }
+        }}
+        onClose={() => notificationsOpen.set(false)}
         onNotice={showNotice}
       />
 

@@ -17,6 +17,7 @@ import {
 } from "../gateway";
 import { tr } from "../i18n";
 import { loadCloudApiKeySecure, saveCloudApiKeySecure } from "../keychain";
+import { pushAppNotification } from "../notifications";
 import { formatDisplayRemoteHost, saveCustomRelayUrl } from "../remote-client";
 import { connectMcpServer } from "../mcp";
 import {
@@ -47,15 +48,21 @@ export function createEngineActions(hooks: EngineActionHooks) {
   const { desktop, store, showNotice, onActivity, onSendPrompt } = hooks;
 
   function notifyIfBackground(title: string, body: string) {
-    if (!desktop) return;
-    try {
-      const focused = Window.get("main")?.state()?.focused ?? true;
-      if (!focused) {
-        void Notifications.show({ id: nextId("notif"), title, body: body.slice(0, 160) });
+    let focused = true;
+    if (desktop) {
+      try {
+        focused = Window.get("main")?.state()?.focused ?? true;
+      } catch {
+        focused = true;
       }
-    } catch {
-      // Notifications unavailable in headless test runner
     }
+    pushAppNotification({
+      category: "reply",
+      title,
+      body: body.slice(0, 180),
+      sessionId: store.activeSessionId(),
+      osNotify: !focused,
+    });
   }
 
   function handleSelectPreset(presetId: string) {

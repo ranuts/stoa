@@ -21,6 +21,8 @@ export interface TopBarProps {
   remoteDeviceName?: () => string | null;
   remoteDeviceCount?: () => number;
   remoteConnected?: () => boolean;
+  unreadNotifications?: () => number;
+  onOpenNotifications?: () => void;
   onOpenDeviceSwitcher?: () => void;
   onOpenRemoteScreen?: () => void;
   onToggleSidebar: () => void;
@@ -231,6 +233,28 @@ export function TopBar(props: TopBarProps) {
             onPress={props.onOpenRemoteScreen}
           >
             <Icon name="terminal" size={15} tone="foreground" />
+          </View>
+        </If>
+
+        {/* Notification Center Bell button (all platforms) */}
+        <If when={Boolean(props.onOpenNotifications)}>
+          <View
+            role="button"
+            accessibilityLabel="Notifications"
+            tooltip={<Tooltip>Notifications</Tooltip>}
+            class={`relative ${props.desktop ? "w-7 h-7" : "w-9 h-9"} rounded-lg items-center justify-center hover:bg-muted/70 active:scale-95 transition-all duration-150 focus-visible:ring-2 focus-visible:ring-ring`}
+            onPress={props.onOpenNotifications}
+          >
+            <Icon name="bell" size={props.desktop ? 14 : 16} tone="muted" />
+            <If when={(props.unreadNotifications?.() ?? 0) > 0}>
+              <View class="absolute top-0.5 right-0.5 min-w-[14px] h-[14px] px-1 rounded-full bg-accent items-center justify-center">
+                <Text class="text-[9px] font-bold text-accent-foreground">
+                  {(props.unreadNotifications?.() ?? 0) > 9
+                    ? "9+"
+                    : String(props.unreadNotifications?.() ?? 0)}
+                </Text>
+              </View>
+            </If>
           </View>
         </If>
 

@@ -6,6 +6,7 @@ import { detectHardwareProfile } from "../fit";
 import { pushRemoteDesktopState, type RemoteDesktopSnapshot } from "../gateway";
 import { loadGoogleGmailSession } from "../gmail";
 import { tr } from "../i18n";
+import { pushAppNotification } from "../notifications";
 import {
   connectRemoteDesktopWs,
   fetchRemoteDesktopStatus,
@@ -335,6 +336,13 @@ export function registerAppLifecycle(hooks: AppLifecycleHooks): void {
 
     const applySnapshot = (st: RemoteDesktopSnapshot | null) => {
       if (!st) return;
+      const wasGenerating = store.isGenerating();
+      const curPending = store.pendingApproval()?.req;
+      const incoming = st.pendingApproval;
+      const samePending =
+        Boolean(curPending && incoming) &&
+        curPending!.toolName === incoming!.toolName &&
+        curPending!.detail === incoming!.detail;
       batch(() => {
         store.isGenerating.set(st.isGenerating);
         store.streamingOverlay.set(st.streamingOverlay);
@@ -352,12 +360,6 @@ export function registerAppLifecycle(hooks: AppLifecycleHooks): void {
             store.activeSessionId.set(st.activeSessionId || st.sessions[0].id);
           }
         }
-        const curPending = store.pendingApproval()?.req;
-        const incoming = st.pendingApproval;
-        const samePending =
-          Boolean(curPending && incoming) &&
-          curPending!.toolName === incoming!.toolName &&
-          curPending!.detail === incoming!.detail;
         if (incoming && !samePending) {
           store.pendingApproval.set({
             req: incoming,
@@ -370,6 +372,35 @@ export function registerAppLifecycle(hooks: AppLifecycleHooks): void {
           store.pendingApproval.set(null);
         }
       });
+      if (wasGenerating && !st.isGenerating) {
+        const activeSession = st.sessions.find((s) => s.id === st.activeSessionId);
+        const lastAssistant = activeSession?.messages
+          .slice()
+          .reverse()
+          .find((m) => m.role === "assistant");
+        pushAppNotification({
+          category: "reply",
+          title:
+            store.locale() === "zh"
+              ? `桌面端已完成回复 · ${activeSession?.title ?? "Stoa"}`
+              : `Desktop reply ready · ${activeSession?.title ?? "Stoa"}`,
+          body: (lastAssistant?.content ?? "").slice(0, 140),
+          sessionId: st.activeSessionId,
+          osNotify: true,
+        });
+      }
+      if (incoming && !samePending) {
+        pushAppNotification({
+          category: "approval",
+          title:
+            store.locale() === "zh"
+              ? `桌面端等待审批：${incoming.toolName}`
+              : `Desktop approval needed: ${incoming.toolName}`,
+          body: incoming.summary,
+          sessionId: st.activeSessionId,
+          osNotify: true,
+        });
+      }
     };
 
     if (isRelayRoomUrl(cfg.url) && typeof WebSocket !== "undefined") {

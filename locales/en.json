@@ -632,5 +632,18 @@
     "pairedNotice": "Paired with Desktop: {{name}}",
     "switchedNotice": "Switched desktop to {{name}}",
     "removedNotice": "Removed paired desktop"
+  },
+  "notifications": {
+    "title": "Notifications",
+    "markAllRead": "Mark all read",
+    "clearAll": "Clear",
+    "filterAll": "All",
+    "filterUnread": "Unread",
+    "filterAlerts": "Alerts",
+    "enableOsHint": "Enable system notifications so you never miss replies or approvals.",
+    "enableOsBtn": "Enable",
+    "enabledNotice": "System notifications enabled",
+    "deniedNotice": "System notifications are blocked in OS Settings",
+    "empty": "You're all caught up"
   }
 }

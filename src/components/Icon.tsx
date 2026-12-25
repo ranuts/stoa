@@ -1,5 +1,6 @@
 import { Image, token } from "nsh";
 import arrowUp from "../../assets/icons/arrow-up.svg";
+import bell from "../../assets/icons/bell.svg";
 import bookOpen from "../../assets/icons/book-open.svg";
 import chevronDown from "../../assets/icons/chevron-down.svg";
 import chevronLeft from "../../assets/icons/chevron-left.svg";
@@ -42,6 +43,7 @@ const ICON_MAP = {
   image,
   mic,
   "arrow-up": arrowUp,
+  bell,
   square,
   "chevron-down": chevronDown,
   "chevron-left": chevronLeft,
