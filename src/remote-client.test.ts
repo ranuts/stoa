@@ -54,10 +54,13 @@ describe("Mobile Companion remote bridge, multi-desktop & deep links", () => {
     expect(parsed.pairName).toBe("Mac-Studio");
   });
 
-  test("embedded gateway includes remote screen endpoints and macOS caffeinate keep-awake", () => {
+  test("embedded gateway includes remote screen endpoints, display wake, and black-frame guard", () => {
     expect(EMBEDDED_GATEWAY_SCRIPT.includes("/stoa/v1/screen/frame")).toBe(true);
     expect(EMBEDDED_GATEWAY_SCRIPT.includes("/stoa/v1/screen/input")).toBe(true);
     expect(EMBEDDED_GATEWAY_SCRIPT.includes("/usr/bin/caffeinate")).toBe(true);
+    expect(EMBEDDED_GATEWAY_SCRIPT.includes("wakeMacDisplay")).toBe(true);
+    expect(EMBEDDED_GATEWAY_SCRIPT.includes("isMostlyBlackJpeg")).toBe(true);
+    expect(EMBEDDED_GATEWAY_SCRIPT.includes('action === "wake"')).toBe(true);
     expect(EMBEDDED_GATEWAY_SCRIPT.includes("screen_frame")).toBe(true);
     expect(EMBEDDED_GATEWAY_SCRIPT.includes("screen_control")).toBe(true);
   });

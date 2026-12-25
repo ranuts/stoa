@@ -211,6 +211,62 @@ if (KEEP_AWAKE && process.platform === "darwin") {
 
 // Remote Desktop screen capture & input synthesis (macOS native, zero external deps)
 let cachedScreenSize = { w: 1440, h: 900, at: 0 };
+let lastDisplayWakeAt = 0;
+function wakeMacDisplay(seconds = 20) {
+  if (process.platform !== "darwin") return;
+  const now = Date.now();
+  if (now - lastDisplayWakeAt < 8000) return;
+  lastDisplayWakeAt = now;
+  try {
+    const child = spawnChild("/usr/bin/caffeinate", ["-u", "-t", String(Math.max(5, Math.min(60, seconds)))], {
+      stdio: "ignore",
+      detached: false,
+    });
+    child.on("error", () => {});
+  } catch {}
+}
+
+async function isMacDisplayAsleep() {
+  if (process.platform !== "darwin") return false;
+  try {
+    const { stdout } = await execFileAsync("/usr/bin/osascript", [
+      "-l", "JavaScript", "-e",
+      'ObjC.import("CoreGraphics"); JSON.stringify({ asleep: Boolean($.CGDisplayIsAsleep($.CGMainDisplayID())) });',
+    ], { timeout: 2000 });
+    return Boolean(JSON.parse(stdout.trim())?.asleep);
+  } catch {
+    return false;
+  }
+}
+
+async function isMostlyBlackJpeg(jpgPath, jpgBytes) {
+  // Normal 1280px desktop screenshots are 40KB-250KB; solid-black captures are tiny (<24KB).
+  if (jpgBytes >= 24000) return false;
+  const bmpPath = jpgPath + ".luma.bmp";
+  try {
+    await execFileAsync("/usr/bin/sips", ["-z", "8", "12", "-s", "format", "bmp", jpgPath, "--out", bmpPath], { timeout: 2500 });
+    const bmp = await fs.readFile(bmpPath);
+    if (bmp.length < 70) return false;
+    const offset = bmp.readUInt32LE(10);
+    if (offset >= bmp.length) return false;
+    let maxCh = 0;
+    let sum = 0;
+    let count = 0;
+    for (let i = offset; i < bmp.length; i++) {
+      const v = bmp[i];
+      if (v > maxCh) maxCh = v;
+      sum += v;
+      count++;
+    }
+    const avg = count > 0 ? sum / count : 0;
+    return maxCh < 14 || avg < 3.5;
+  } catch {
+    return false;
+  } finally {
+    await fs.unlink(bmpPath).catch(() => {});
+  }
+}
+
 async function getMacScreenSize() {
   if (Date.now() - cachedScreenSize.at < 30000 && cachedScreenSize.w > 0) {
     return { w: cachedScreenSize.w, h: cachedScreenSize.h };
@@ -242,10 +298,34 @@ async function captureScreenFrame(previousHash = "") {
   const tmpFile = path.join(screenDir, \`frame-\${++tmpSeq}-\${randHex}.jpg\`);
   try {
     await fs.mkdir(screenDir, { recursive: true, mode: 0o700 });
+    const wasAsleep = await isMacDisplayAsleep();
+    wakeMacDisplay(25);
+    if (wasAsleep) {
+      await new Promise((r) => setTimeout(r, 550));
+    }
     const { w, h } = await getMacScreenSize();
-    await execFileAsync("/usr/sbin/screencapture", ["-x", "-t", "jpg", "-C", tmpFile], { timeout: 4000 });
-    await execFileAsync("/usr/bin/sips", ["-Z", "1280", "-s", "formatOptions", "58", tmpFile, "--out", tmpFile], { timeout: 4000 });
-    const buf = await fs.readFile(tmpFile);
+    const runCapture = async () => {
+      await execFileAsync("/usr/sbin/screencapture", ["-x", "-t", "jpg", "-C", tmpFile], { timeout: 4000 });
+      await execFileAsync("/usr/bin/sips", ["-Z", "1280", "-s", "formatOptions", "58", tmpFile, "--out", tmpFile], { timeout: 4000 });
+      return fs.readFile(tmpFile);
+    };
+    let buf = await runCapture();
+    if (await isMostlyBlackJpeg(tmpFile, buf.length)) {
+      // Display may still be waking from sleep — force wake once and retry capture
+      lastDisplayWakeAt = 0;
+      wakeMacDisplay(30);
+      await new Promise((r) => setTimeout(r, 700));
+      buf = await runCapture();
+      if (await isMostlyBlackJpeg(tmpFile, buf.length)) {
+        return {
+          dataUrl: "",
+          width: w,
+          height: h,
+          ts: Date.now(),
+          error: "Mac screen captured black — display may be locked/asleep, or re-enable Screen Recording for Stoa in macOS System Settings → Privacy & Security.",
+        };
+      }
+    }
     const hash = crypto.createHash("sha1").update(buf).digest("hex");
     if (previousHash && hash === previousHash) {
       return { unchanged: true, hash, width: w, height: h, ts: Date.now() };
@@ -289,6 +369,12 @@ async function executeScreenInput(cmd) {
   }
   try {
     const action = String(cmd.action || "");
+    lastDisplayWakeAt = 0;
+    wakeMacDisplay(30);
+    if (action === "wake") {
+      await new Promise((r) => setTimeout(r, 500));
+      return { ok: true };
+    }
     if (action === "click" || action === "double_click" || action === "right_click") {
       const { w, h } = await getMacScreenSize();
       const nx = Math.max(0, Math.min(1, Number(cmd.x ?? 0.5)));

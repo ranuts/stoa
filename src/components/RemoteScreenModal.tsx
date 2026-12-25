@@ -55,7 +55,9 @@ export function RemoteScreenModal(props: RemoteScreenModalProps) {
   const frame = signal<RemoteScreenFrame | null>(null);
   const slotAUrl = signal("");
   const slotBUrl = signal("");
-  const activeSlot = signal<0 | 1>(0);
+  const visibleSlot = signal<0 | 1>(0);
+  const hasDecodedOnce = signal(false);
+  const imageError = signal<string | null>(null);
   const liveMode = signal(false);
   const zoomed = signal(false);
   const textDraft = signal("");
@@ -66,15 +68,40 @@ export function RemoteScreenModal(props: RemoteScreenModalProps) {
 
   const applyFrame = (next: RemoteScreenFrame) => {
     if (next.dataUrl) {
-      if (activeSlot() === 0) {
-        slotBUrl.set(next.dataUrl);
-        activeSlot.set(1);
-      } else {
+      imageError.set(null);
+      if (!hasDecodedOnce()) {
+        // First frame goes straight into slot 0 and becomes visible as soon as it loads
         slotAUrl.set(next.dataUrl);
-        activeSlot.set(0);
+        visibleSlot.set(0);
+      } else if (visibleSlot() === 0) {
+        if (next.dataUrl !== slotAUrl()) {
+          if (next.dataUrl === slotBUrl()) {
+            visibleSlot.set(1);
+          } else {
+            // Write into hidden back slot 1; onLoad will promote it atomically with zero black flash
+            slotBUrl.set(next.dataUrl);
+          }
+        }
+      } else if (next.dataUrl !== slotBUrl()) {
+        if (next.dataUrl === slotAUrl()) {
+          visibleSlot.set(0);
+        } else {
+          // Write into hidden back slot 0; onLoad will promote it atomically with zero black flash
+          slotAUrl.set(next.dataUrl);
+        }
       }
     }
     frame.set(next);
+  };
+
+  const handleSlotLoaded = (slot: 0 | 1) => {
+    imageError.set(null);
+    hasDecodedOnce.set(true);
+    visibleSlot.set(slot);
+  };
+
+  const handleSlotError = (msg: string) => {
+    if (msg) imageError.set(msg);
   };
 
   const L = (k: I18nKey, p?: Record<string, string | number>) => tr(props.locale(), k, p);
@@ -106,6 +133,9 @@ export function RemoteScreenModal(props: RemoteScreenModalProps) {
       frame.set(null);
       slotAUrl.set("");
       slotBUrl.set("");
+      visibleSlot.set(0);
+      hasDecodedOnce.set(false);
+      imageError.set(null);
       liveMode.set(false);
       zoomed.set(false);
     }
@@ -119,6 +149,9 @@ export function RemoteScreenModal(props: RemoteScreenModalProps) {
       frame.set(null);
       slotAUrl.set("");
       slotBUrl.set("");
+      visibleSlot.set(0);
+      hasDecodedOnce.set(false);
+      imageError.set(null);
       return;
     }
     cleanup(() => {
@@ -392,15 +425,29 @@ export function RemoteScreenModal(props: RemoteScreenModalProps) {
         {/* Interactive Screen Viewport (supports 1x fit & 2x scrollable zoom) */}
         <View class="flex-1 items-center justify-center px-2 py-2 overflow-hidden">
           <If
-            when={Boolean(frame()?.dataUrl)}
+            when={Boolean(frame()?.dataUrl) && !imageError()}
             else={
-              <View class="px-5 py-4 rounded-2xl bg-zinc-900 border border-zinc-800 max-w-sm items-center gap-2">
+              <View class="px-5 py-4 rounded-2xl bg-zinc-900 border border-zinc-800 max-w-sm items-center gap-2.5">
                 <Text class="text-sm font-medium text-zinc-100">
-                  {frame()?.error ? L("remote.captureUnavailable") : L("remote.connectingScreen")}
+                  {imageError() || frame()?.error ? L("remote.captureUnavailable") : L("remote.connectingScreen")}
                 </Text>
                 <Text class="text-xs text-zinc-400 text-center">
-                  {frame()?.error ?? L("remote.gestureHint")}
+                  {imageError() ?? frame()?.error ?? L("remote.gestureHint")}
                 </Text>
+                <If when={Boolean(imageError() || frame()?.error)}>
+                  <View
+                    role="button"
+                    class="mt-1 px-4 py-2 rounded-full bg-sky-500 active:scale-95"
+                    onPress={() => {
+                      hapticSelection();
+                      imageError.set(null);
+                      triggerInput({ action: "wake" });
+                      setTimeout(() => requestManualSnapshot(), 650);
+                    }}
+                  >
+                    <Text class="text-xs font-medium text-white">{L("remote.wakeAndRetry")}</Text>
+                  </View>
+                </If>
               </View>
             }
           >
@@ -431,19 +478,33 @@ export function RemoteScreenModal(props: RemoteScreenModalProps) {
                     }
                   }}
                 >
-                  {/* Double-buffered image slots prevent Android black-flash during JPEG decode */}
+                  {/* True onLoad-gated double buffering + fadeDuration=0 prevents Android 300ms black-fade */}
                   <If when={Boolean(slotAUrl())}>
                     <Image
                       src={slotAUrl()}
+                      fadeDuration={0}
                       class="absolute inset-0 w-full h-full"
-                      style={{ zIndex: activeSlot() === 0 ? 2 : 1 }}
+                      style={{
+                        objectFit: "contain",
+                        zIndex: visibleSlot() === 0 ? 2 : 1,
+                        opacity: visibleSlot() === 0 ? 1 : 0,
+                      }}
+                      onLoad={() => handleSlotLoaded(0)}
+                      onError={(e) => handleSlotError(e.message)}
                     />
                   </If>
                   <If when={Boolean(slotBUrl())}>
                     <Image
                       src={slotBUrl()}
+                      fadeDuration={0}
                       class="absolute inset-0 w-full h-full"
-                      style={{ zIndex: activeSlot() === 1 ? 2 : 1 }}
+                      style={{
+                        objectFit: "contain",
+                        zIndex: visibleSlot() === 1 ? 2 : 1,
+                        opacity: visibleSlot() === 1 ? 1 : 0,
+                      }}
+                      onLoad={() => handleSlotLoaded(1)}
+                      onError={(e) => handleSlotError(e.message)}
                     />
                   </If>
                   <If when={Boolean(tapMarker())}>
@@ -490,19 +551,33 @@ export function RemoteScreenModal(props: RemoteScreenModalProps) {
                       }
                     }}
                   >
-                    {/* Double-buffered image slots prevent Android black-flash during JPEG decode */}
+                    {/* True onLoad-gated double buffering + fadeDuration=0 prevents Android 300ms black-fade */}
                   <If when={Boolean(slotAUrl())}>
                     <Image
                       src={slotAUrl()}
+                      fadeDuration={0}
                       class="absolute inset-0 w-full h-full"
-                      style={{ zIndex: activeSlot() === 0 ? 2 : 1 }}
+                      style={{
+                        objectFit: "contain",
+                        zIndex: visibleSlot() === 0 ? 2 : 1,
+                        opacity: visibleSlot() === 0 ? 1 : 0,
+                      }}
+                      onLoad={() => handleSlotLoaded(0)}
+                      onError={(e) => handleSlotError(e.message)}
                     />
                   </If>
                   <If when={Boolean(slotBUrl())}>
                     <Image
                       src={slotBUrl()}
+                      fadeDuration={0}
                       class="absolute inset-0 w-full h-full"
-                      style={{ zIndex: activeSlot() === 1 ? 2 : 1 }}
+                      style={{
+                        objectFit: "contain",
+                        zIndex: visibleSlot() === 1 ? 2 : 1,
+                        opacity: visibleSlot() === 1 ? 1 : 0,
+                      }}
+                      onLoad={() => handleSlotLoaded(1)}
+                      onError={(e) => handleSlotError(e.message)}
                     />
                   </If>
                     <If when={Boolean(tapMarker())}>

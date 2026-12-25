@@ -85,7 +85,7 @@ export interface RemoteScreenFrame {
 }
 
 export interface RemoteScreenInputPayload {
-  action: "click" | "double_click" | "right_click" | "scroll" | "type" | "key";
+  action: "click" | "double_click" | "right_click" | "scroll" | "type" | "key" | "wake";
   x?: number;
   y?: number;
   dx?: number;
