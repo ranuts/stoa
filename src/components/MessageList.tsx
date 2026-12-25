@@ -646,20 +646,21 @@ export function MessageList(props: MessageListProps) {
         }}
       </List>
 
-      {/* Floating Sources Overlay Sheet (zero layout shift on the message stream) */}
+      {/* ChatGPT-style Right Sources Side Sheet (definite top-0 bottom-0 height, 0px message reflow) */}
       <If when={Boolean(activeSourcesSheet())}>
         <View
           role="button"
           focusable={false}
           accessibilityLabel="Close sources"
           class="absolute inset-0"
+          style={{ backgroundColor: "rgba(15, 17, 21, 0.08)" }}
           onPress={() => activeSourcesSheet.set(null)}
         />
-        <View class="absolute bottom-3 right-6 w-96 max-w-full max-h-72 rounded-2xl bg-popover border border-border/70 shadow-lg flex-col overflow-hidden">
-          <View class="px-3.5 py-2.5 flex-row items-center justify-between border-b border-border/50">
-            <View class="flex-row items-center gap-1.5">
-              <Icon name="book-open" size={12} tone="muted" />
-              <Text class="text-xs font-medium text-foreground">
+        <View class="absolute top-0 bottom-0 right-0 w-80 max-w-full bg-card shadow-xl flex-col">
+          <View class="px-4 py-3 flex-row items-center justify-between">
+            <View class="flex-row items-center gap-2">
+              <Icon name="book-open" size={13} tone="muted" />
+              <Text class="text-sm font-medium text-foreground">
                 {tr(currentLocale(), "tools.sourcesCount", {
                   count: activeSourcesSheet()?.sources.length ?? 0,
                 })}
@@ -668,14 +669,14 @@ export function MessageList(props: MessageListProps) {
             <View
               role="button"
               accessibilityLabel="Close sources"
-              class="w-6 h-6 rounded-md items-center justify-center hover:bg-muted"
+              class="w-7 h-7 rounded-lg items-center justify-center hover:bg-muted"
               onPress={() => activeSourcesSheet.set(null)}
             >
-              <Text class="text-xs text-muted-foreground">×</Text>
+              <Text class="text-sm text-muted-foreground">×</Text>
             </View>
           </View>
-          <Scroll class="flex-1 p-1.5">
-            <View class="flex-col gap-0.5">
+          <Scroll class="flex-1 px-2.5 pb-4">
+            <View class="flex-col gap-1">
               <Each of={activeSourcesSheet()?.sources ?? []}>
                 {(src, idx) => {
                   const host = () => {
@@ -688,23 +689,20 @@ export function MessageList(props: MessageListProps) {
                   return (
                     <Link
                       href={src().url || null}
-                      class="px-2.5 py-2 rounded-xl hover:bg-secondary flex-row items-center justify-between gap-3 transition-colors"
+                      class="px-3 py-2.5 rounded-xl hover:bg-secondary flex-col gap-1 transition-colors"
                     >
-                      <View class="flex-row items-center gap-2 flex-1 min-w-0">
-                        <Text
-                          class="text-xs font-medium text-muted-foreground w-4"
-                          style={monoFont()}
-                        >
-                          {idx() + 1}.
+                      <View class="flex-row items-center justify-between gap-2">
+                        <Text class="text-xs font-medium text-muted-foreground">
+                          {idx() + 1}. {host()}
                         </Text>
-                        <Text
-                          class="text-xs text-foreground flex-1"
-                          style={{ numberOfLines: 1 }}
-                        >
-                          {src().title}
-                        </Text>
+                        <Text class="text-xs text-muted-foreground">↗</Text>
                       </View>
-                      <Text class="text-xs text-muted-foreground">{host()} ↗</Text>
+                      <Text
+                        class="text-xs text-foreground leading-5"
+                        style={{ numberOfLines: 2 }}
+                      >
+                        {src().title}
+                      </Text>
                     </Link>
                   );
                 }}
