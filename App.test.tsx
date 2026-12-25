@@ -325,7 +325,7 @@ test("renders ultra-minimal Stoa workbench and 2-column macOS Settings modal", a
 
   // Switch to Network & Sync tab
   await app.press("Network & Sync");
-  expect(app.texts()).toContain("Local AI Gateway (:11435)");
+  expect(app.texts()).toContain("Allow Phone Connection");
 
   // Switch to Runtime & Storage tab and verify grouped form controls
   await app.press("Runtime & Storage");

@@ -23,9 +23,9 @@ export function NetworkTab(props: SettingsModalProps) {
   const showManualPair = signal(false);
   const relayExpanded = signal(false);
   const relayDraft = signal("");
-  const showQr = signal(true);
+  const devApiExpanded = signal(false);
   const pairingQrDataUrl = () => {
-    if (!showQr() || !props.gatewayRunning()) return "";
+    if (!props.gatewayRunning()) return "";
     const link = getMobilePairingLink(DEFAULT_GATEWAY_PORT);
     if (!link) return "";
     try {
@@ -75,26 +75,33 @@ export function NetworkTab(props: SettingsModalProps) {
         subtitle={L("settings.networkSubtitle")}
       />
 
-      {/* Section 3: Local AI Gateway & Mobile Companion Bridge */}
+      {/* Card 1: Mobile Companion Connection (Plain-Language, Zero Nested Boxes) */}
       <View class="flex-col gap-1.5">
-        <SectionLabel title={L("settings.sectionGateway")} />
-        <View class="rounded-xl bg-card border border-border/80">
+        <SectionLabel title={L("settings.sectionMobileSync")} />
+        <View class="rounded-2xl bg-card border border-border/80">
           <If when={props.desktop}>
-            <View class="px-4 py-3.5 flex-col gap-2.5">
+            <View class="px-5 py-4 flex-col gap-4">
               <View class="flex-row items-center justify-between gap-3">
-                <View class="flex-1 min-w-0">
-                  <Text class="text-sm font-medium text-foreground">
-                    {L("connectors.gatewayTitle")}
-                  </Text>
-                  <Text class="text-xs text-muted-foreground mt-0.5">
-                    {L("settings.gatewayAnthropicDesc")}
-                  </Text>
+                <View class="flex-row items-center gap-2.5 flex-1 min-w-0">
+                  <View
+                    class={`w-2 h-2 rounded-full shrink-0 ${
+                      props.gatewayRunning() ? "bg-emerald-500" : "bg-muted-foreground/40"
+                    }`}
+                  />
+                  <View class="flex-1 min-w-0">
+                    <Text class="text-sm font-medium text-foreground">
+                      {L("settings.mobileBridgeHostTitle")}
+                    </Text>
+                    <Text class="text-xs text-muted-foreground mt-0.5">
+                      {L("settings.mobileBridgeHostDesc")}
+                    </Text>
+                  </View>
                 </View>
                 <View
                   role="button"
-                  class={`px-3 py-1.5 rounded-lg active:scale-95 transition-all ${
+                  class={`px-3.5 py-1.5 rounded-lg active:scale-95 transition-all ${
                     props.gatewayRunning()
-                      ? "bg-muted border border-border"
+                      ? "bg-secondary border border-border hover:bg-muted/80"
                       : "bg-primary hover:opacity-90"
                   }`}
                   onPress={props.onToggleGateway}
@@ -109,127 +116,47 @@ export function NetworkTab(props: SettingsModalProps) {
                 </View>
               </View>
 
-              <If when={props.gatewayRunning()}>
-                <View class="px-3 py-2.5 rounded-xl bg-secondary/70 border border-border/60 flex-col gap-2.5">
-                  <View class="flex-row items-center justify-between gap-2 flex-wrap">
-                    <View class="flex-col gap-0.5 flex-1 min-w-48">
-                      <Text class="text-xs font-medium text-foreground">
-                        {relayInfo().host
-                          ? `5G Relay: ${relayInfo().host}${relayInfo().hasSecret ? " · Auth" : ""}`
-                          : getGatewayLanIp()
-                            ? `LAN: http://${getGatewayLanIp()}:${DEFAULT_GATEWAY_PORT}`
-                            : `http://127.0.0.1:${DEFAULT_GATEWAY_PORT}`}
-                      </Text>
+              {/* Flat, serene QR Pairing Area (zero Russian-doll nesting) */}
+              <If when={props.gatewayRunning() && Boolean(pairingQrDataUrl())}>
+                <View class="pt-4 border-t border-border/60 flex-row items-center gap-5">
+                  <View class="p-2 rounded-xl bg-white border border-border/60 shrink-0 shadow-xs">
+                    <Image src={pairingQrDataUrl()} class="w-36 h-36" />
+                  </View>
+                  <View class="flex-1 min-w-0 flex-col gap-2">
+                    <Text class="text-sm font-semibold text-foreground">
+                      {L("remote.qrTitle")}
+                    </Text>
+                    <Text class="text-xs text-muted-foreground leading-5">
+                      {L("remote.qrDesc")}
+                    </Text>
+                    <View class="flex-row items-center gap-1.5 pt-0.5">
+                      <View class="w-1.5 h-1.5 rounded-full bg-emerald-500" />
                       <Text class="text-xs text-muted-foreground">
-                        Bearer / x-api-key:{" "}
-                        {getGatewayAuthToken()
-                          ? `${getGatewayAuthToken()!.slice(0, 8)}••••`
-                          : "Auto"}
+                        {relayInfo().host
+                          ? `5G · ${relayInfo().host}`
+                          : getGatewayLanIp()
+                            ? `Wi-Fi · ${getGatewayLanIp()}`
+                            : `127.0.0.1:${DEFAULT_GATEWAY_PORT}`}
                       </Text>
                     </View>
-                    <View class="flex-row flex-wrap items-center gap-1.5">
+                    <View class="flex-row items-center pt-1">
                       <View
                         role="button"
-                        class="px-2.5 py-1 rounded-md bg-primary hover:opacity-90 active:scale-95"
-                        onPress={() => {
-                          const tok = getGatewayAuthToken() ?? "";
-                          const cmd = `ANTHROPIC_BASE_URL=http://127.0.0.1:${DEFAULT_GATEWAY_PORT} ANTHROPIC_AUTH_TOKEN=${tok} claude`;
-                          void Clipboard.writeText(cmd).then(() => {
-                            props.onNotice(L("settings.copiedClaudeCodeCmd"));
-                          });
-                        }}
-                      >
-                        <Text class="text-xs font-medium text-primary-foreground">
-                          {L("settings.copyClaudeCodeCmd")}
-                        </Text>
-                      </View>
-                      <View
-                        role="button"
-                        class="px-2.5 py-1 rounded-md bg-card border border-border hover:bg-muted/80 active:scale-95"
-                        onPress={() => {
-                          const url = `http://127.0.0.1:${DEFAULT_GATEWAY_PORT}/v1`;
-                          void Clipboard.writeText(url).then(() => {
-                            props.onNotice(L("connectors.copiedGatewayUrl", { url }));
-                          });
-                        }}
-                      >
-                        <Text class="text-xs font-medium text-foreground">
-                          {L("settings.copyOpenAiUrl")}
-                        </Text>
-                      </View>
-                      <View
-                        role="button"
-                        class="px-2.5 py-1 rounded-md bg-card border border-border hover:bg-muted/80 active:scale-95"
-                        onPress={() => {
-                          const tok = getGatewayAuthToken() ?? "";
-                          if (!tok) return;
-                          void Clipboard.writeText(tok).then(() => {
-                            props.onNotice(L("common.copied"));
-                          });
-                        }}
-                      >
-                        <Text class="text-xs font-medium text-foreground">
-                          {L("settings.copyGatewayToken")}
-                        </Text>
-                      </View>
-                      <View
-                        role="button"
-                        class="px-2.5 py-1 rounded-md bg-card border border-border hover:bg-muted/80 active:scale-95"
+                        class="px-3 py-1.5 rounded-lg bg-secondary border border-border hover:bg-muted/80 active:scale-95 transition-all"
                         onPress={copyDesktopPairingLink}
                       >
                         <Text class="text-xs font-medium text-foreground">
                           {L("settings.copyPairLink")}
                         </Text>
                       </View>
-                      <View
-                        role="button"
-                        class={`px-2.5 py-1 rounded-md border active:scale-95 ${
-                          showQr()
-                            ? "bg-primary border-primary"
-                            : "bg-card border-border hover:bg-muted/80"
-                        }`}
-                        onPress={() => showQr.update((v) => !v)}
-                      >
-                        <Text
-                          class={`text-xs font-medium ${
-                            showQr() ? "text-primary-foreground" : "text-foreground"
-                          }`}
-                        >
-                          {L("remote.qrBtn")}
-                        </Text>
-                      </View>
                     </View>
-                  </View>
-
-                  <If when={showQr() && Boolean(pairingQrDataUrl())}>
-                    <View class="p-3 rounded-xl bg-background border border-border/70 flex-row items-center gap-3.5">
-                      <View class="p-1.5 rounded-lg bg-white border border-border/60 shrink-0">
-                        <Image src={pairingQrDataUrl()} class="w-36 h-36" />
-                      </View>
-                      <View class="flex-1 min-w-0 flex-col gap-1">
-                        <Text class="text-sm font-medium text-foreground">
-                          {L("remote.qrTitle")}
-                        </Text>
-                        <Text class="text-xs text-muted-foreground leading-4">
-                          {L("remote.qrDesc")}
-                        </Text>
-                      </View>
-                    </View>
-                  </If>
-                  <View class="px-2.5 py-1.5 rounded-md bg-background/80 border border-border/60">
-                    <Text
-                      class="text-xs text-muted-foreground"
-                      style={getMonoFontFamily() ? { fontFamily: getMonoFontFamily() } : {}}
-                    >
-                      ANTHROPIC_BASE_URL=http://127.0.0.1:{DEFAULT_GATEWAY_PORT} ANTHROPIC_AUTH_TOKEN=•••• claude
-                    </Text>
                   </View>
                 </View>
               </If>
 
               {/* Progressive-Disclosure 5G Self-Hosted Relay Configuration */}
               <If when={Boolean(props.onSaveCustomRelayUrl)}>
-                <View class="pt-2.5 border-t border-border/60 flex-col gap-2">
+                <View class="pt-3.5 border-t border-border/60 flex-col gap-2">
                   <View class="flex-row items-center justify-between gap-2">
                     <View class="flex-1 min-w-0">
                       <Text class="text-sm font-medium text-foreground">
@@ -491,6 +418,121 @@ export function NetworkTab(props: SettingsModalProps) {
           </If>
         </View>
       </View>
+
+      {/* Card 2 (Desktop only): Progressive-Disclosure Developer Local API */}
+      <If when={props.desktop && props.gatewayRunning()}>
+        <View class="flex-col gap-1.5">
+          <SectionLabel title={L("settings.sectionDevApi")} />
+          <View class="rounded-2xl bg-card border border-border/80 overflow-hidden">
+            <View
+              role="button"
+              class="px-5 py-3.5 flex-row items-center justify-between gap-3 hover:bg-muted/40 transition-colors"
+              onPress={() => devApiExpanded.update((v) => !v)}
+            >
+              <View class="flex-1 min-w-0">
+                <Text class="text-sm font-medium text-foreground">
+                  {L("settings.devApiTitle")}
+                </Text>
+                <Text class="text-xs text-muted-foreground mt-0.5">
+                  http://127.0.0.1:{DEFAULT_GATEWAY_PORT} · OpenAI / Anthropic
+                </Text>
+              </View>
+              <Text class="text-xs text-muted-foreground">
+                {devApiExpanded() ? "▲" : "▼"}
+              </Text>
+            </View>
+
+            <If when={devApiExpanded()}>
+              <View class="border-t border-border/60 flex-col">
+                <View class="px-5 py-3 border-b border-border/50 flex-row items-center justify-between gap-3">
+                  <View class="flex-1 min-w-0">
+                    <Text class="text-xs font-medium text-foreground">Claude Code CLI</Text>
+                    <Text
+                      class="text-xs text-muted-foreground mt-0.5"
+                      style={{
+                        ...(getMonoFontFamily() ? { fontFamily: getMonoFontFamily() } : {}),
+                        numberOfLines: 1,
+                      }}
+                    >
+                      ANTHROPIC_BASE_URL=http://127.0.0.1:{DEFAULT_GATEWAY_PORT} claude
+                    </Text>
+                  </View>
+                  <View
+                    role="button"
+                    class="px-2.5 py-1 rounded-lg bg-secondary border border-border hover:bg-muted/80 active:scale-95 shrink-0"
+                    onPress={() => {
+                      const tok = getGatewayAuthToken() ?? "";
+                      const cmd = `ANTHROPIC_BASE_URL=http://127.0.0.1:${DEFAULT_GATEWAY_PORT} ANTHROPIC_AUTH_TOKEN=${tok} claude`;
+                      void Clipboard.writeText(cmd).then(() => {
+                        props.onNotice(L("settings.copiedClaudeCodeCmd"));
+                      });
+                    }}
+                  >
+                    <Text class="text-xs font-medium text-foreground">
+                      {L("common.copy")}
+                    </Text>
+                  </View>
+                </View>
+
+                <View class="px-5 py-3 border-b border-border/50 flex-row items-center justify-between gap-3">
+                  <View class="flex-1 min-w-0">
+                    <Text class="text-xs font-medium text-foreground">OpenAI Base URL</Text>
+                    <Text
+                      class="text-xs text-muted-foreground mt-0.5"
+                      style={getMonoFontFamily() ? { fontFamily: getMonoFontFamily() } : {}}
+                    >
+                      http://127.0.0.1:{DEFAULT_GATEWAY_PORT}/v1
+                    </Text>
+                  </View>
+                  <View
+                    role="button"
+                    class="px-2.5 py-1 rounded-lg bg-secondary border border-border hover:bg-muted/80 active:scale-95 shrink-0"
+                    onPress={() => {
+                      const url = `http://127.0.0.1:${DEFAULT_GATEWAY_PORT}/v1`;
+                      void Clipboard.writeText(url).then(() => {
+                        props.onNotice(L("connectors.copiedGatewayUrl", { url }));
+                      });
+                    }}
+                  >
+                    <Text class="text-xs font-medium text-foreground">
+                      {L("common.copy")}
+                    </Text>
+                  </View>
+                </View>
+
+                <View class="px-5 py-3 flex-row items-center justify-between gap-3">
+                  <View class="flex-1 min-w-0">
+                    <Text class="text-xs font-medium text-foreground">API Token</Text>
+                    <Text
+                      class="text-xs text-muted-foreground mt-0.5"
+                      style={getMonoFontFamily() ? { fontFamily: getMonoFontFamily() } : {}}
+                    >
+                      {getGatewayAuthToken()
+                        ? `${getGatewayAuthToken()!.slice(0, 8)}••••••••`
+                        : "Auto"}
+                    </Text>
+                  </View>
+                  <View
+                    role="button"
+                    class="px-2.5 py-1 rounded-lg bg-secondary border border-border hover:bg-muted/80 active:scale-95 shrink-0"
+                    onPress={() => {
+                      const tok = getGatewayAuthToken() ?? "";
+                      if (!tok) return;
+                      void Clipboard.writeText(tok).then(() => {
+                        props.onNotice(L("common.copied"));
+                      });
+                    }}
+                  >
+                    <Text class="text-xs font-medium text-foreground">
+                      {L("common.copy")}
+                    </Text>
+                  </View>
+                </View>
+              </View>
+            </If>
+          </View>
+        </View>
+      </If>
     </View>
   );
 }

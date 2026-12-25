@@ -214,7 +214,12 @@
     "mobilePairBtn": "配对",
     "tabNetwork": "网络与同步",
     "networkSubtitle": "本地 AI 网关、5G 自建中继、扫码配对与多电脑同步",
-    "mobileSummaryNotConnected": "未连接"
+    "mobileSummaryNotConnected": "未连接",
+    "sectionMobileSync": "手机连接",
+    "mobileBridgeHostTitle": "允许手机连接这台电脑",
+    "mobileBridgeHostDesc": "开启后，手机扫码即可远程对话、审批操作和查看电脑屏幕。",
+    "sectionDevApi": "开发者接口（可选）",
+    "devApiTitle": "供 Claude Code / Cursor / 第三方工具调用"
   },
   "models": {
     "localSubTab": "本地模型",
