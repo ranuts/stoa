@@ -27,6 +27,7 @@ export function AdvancedTab(props: SettingsModalProps) {
   const runtimeDeps = signal<RuntimeDepStatus[]>([]);
   const installingDep = signal<string | null>(null);
   const installDetail = signal<string>("");
+  const proTuningOpen = signal(false);
 
   const refreshRuntime = () => {
     if (!props.desktop) return;
@@ -184,104 +185,129 @@ export function AdvancedTab(props: SettingsModalProps) {
             desc={L("advanced.contextKvDesc")}
             value={CTX_LABELS[props.contextMode()]}
             active={props.contextMode() !== "16k"}
+            last
             onPress={props.onCycleContextMode}
           />
-          <FormRow
-            label={L("advanced.specDecode")}
-            desc={L("advanced.specDecodeDesc")}
-            value={SPEC_LABELS[props.specMode()]}
-            active
-            onPress={props.onCycleSpecMode}
-          />
-          <SwitchRow
-            label={L("advanced.moeOffload")}
-            desc={L("advanced.moeOffloadDesc")}
-            checked={props.cpuMoeOffload()}
-            last={!props.isMac}
-            onToggle={props.onToggleCpuMoe}
-          />
-          <If when={props.isMac}>
-            <FormRow
-              label={L("models.wiredLimitLabel")}
-              value={L("models.copyCmd")}
-              last
-              onPress={() => {
-                void Clipboard.writeText(wiredLimitCommand(props.hardware())).then(() => {
-                  props.onNotice(L("models.copiedWiredLimit"));
-                });
-              }}
-            />
-          </If>
         </View>
       </View>
 
-      {/* Section 2: On-Demand Modes */}
+      {/* Progressive Disclosure: Pro / Low-Level Tuning, Eco/JSON Modes & KV Snapshots */}
       <View class="flex-col gap-1.5">
-        <SectionLabel title={L("advanced.onDemandHeader")} />
-        <View class="rounded-xl bg-card border border-border/80">
-          <SwitchRow
-            label={L("advanced.ecoMode")}
-            desc={L("advanced.ecoModeDesc")}
-            checked={props.ecoMode()}
-            onToggle={props.onToggleEcoMode}
-          />
-          <SwitchRow
-            label={L("advanced.strictJson")}
-            desc={L("advanced.strictJsonDesc")}
-            checked={props.strictJson()}
-            last
-            onToggle={props.onToggleStrictJson}
-          />
-        </View>
-      </View>
-
-      {/* Section 3: KV Snapshots, Endpoint & Engine Log */}
-      <View class="flex-col gap-1.5">
-        <SectionLabel title={L("advanced.sectionKvPort")} />
-        <View class="flex-row gap-2">
+        <View class="rounded-xl bg-card border border-border/80 overflow-hidden">
           <View
             role="button"
-            class="flex-1 py-2 rounded-xl bg-card border border-border/80 hover:bg-muted/70 active:scale-[0.98] items-center transition-all duration-150"
-            onPress={props.onSaveKvSlot}
+            class="px-4 py-3 flex-row items-center justify-between gap-3 hover:bg-muted/40 active:opacity-80 transition-colors"
+            onPress={() => proTuningOpen.update((v) => !v)}
           >
-            <Text class="text-[12px] font-medium text-foreground">{props.t().saveKv}</Text>
-          </View>
-          <View
-            role="button"
-            class="flex-1 py-2 rounded-xl bg-card border border-border/80 hover:bg-muted/70 active:scale-[0.98] items-center transition-all duration-150"
-            onPress={props.onRestoreKvSlot}
-          >
-            <Text class="text-[12px] font-medium text-foreground">{props.t().loadKv}</Text>
-          </View>
-        </View>
-
-        <View class="rounded-xl bg-card border border-border/80 p-3.5 mt-1">
-          <Text class="text-[11px] text-muted-foreground mb-1.5">{props.t().localServerUrl}</Text>
-          <Input
-            class="w-full px-3 py-1.5 rounded-lg bg-background border border-border/80 text-[12px] text-foreground"
-            value={props.baseUrl()}
-            onChange={(e) => props.onBaseUrlChange(e.value)}
-          />
-        </View>
-
-        <If when={Boolean(props.engineLog())}>
-          <View class="rounded-xl bg-secondary/60 border border-border/70 px-3.5 py-2.5 flex-row items-center justify-between gap-2">
-            <Text class="text-[11.5px] text-muted-foreground flex-1" style={{ numberOfLines: 2 }}>
-              {props.engineLog()}
-            </Text>
-            <View
-              role="button"
-              class="px-2 py-1 rounded-md bg-card border border-border hover:bg-muted/80"
-              onPress={() => {
-                void Clipboard.writeText(props.engineLog()).then(() => {
-                  props.onNotice(L("common.copied"));
-                });
-              }}
-            >
-              <Text class="text-[10.5px] font-medium text-foreground">{L("common.copy")}</Text>
+            <View class="flex-1 min-w-0">
+              <Text class="text-[13px] font-medium text-foreground">
+                {props.locale() === "zh" ? "高级引擎调优与 KV 快照" : "Advanced Engine Tuning & KV Snapshots"}
+              </Text>
+              <Text class="text-[11.5px] text-muted-foreground mt-0.5">
+                {SPEC_LABELS[props.specMode()]}
+                {props.ecoMode() ? " · Eco ON" : ""}
+                {props.strictJson() ? " · JSON ON" : ""}
+                {props.cpuMoeOffload() ? " · MoE Offload" : ""}
+              </Text>
+            </View>
+            <View class="px-2.5 py-1 rounded-[7px] bg-secondary border border-border/70">
+              <Text class="text-[11px] font-medium text-foreground">
+                {proTuningOpen()
+                  ? props.locale() === "zh" ? "收起" : "Hide"
+                  : props.locale() === "zh" ? "展开" : "Configure"}
+              </Text>
             </View>
           </View>
-        </If>
+
+          <If when={proTuningOpen()}>
+            <View class="border-t border-border/60 flex-col">
+              <FormRow
+                label={L("advanced.specDecode")}
+                desc={L("advanced.specDecodeDesc")}
+                value={SPEC_LABELS[props.specMode()]}
+                active
+                onPress={props.onCycleSpecMode}
+              />
+              <SwitchRow
+                label={L("advanced.moeOffload")}
+                desc={L("advanced.moeOffloadDesc")}
+                checked={props.cpuMoeOffload()}
+                onToggle={props.onToggleCpuMoe}
+              />
+              <If when={props.isMac}>
+                <FormRow
+                  label={L("models.wiredLimitLabel")}
+                  value={L("models.copyCmd")}
+                  onPress={() => {
+                    void Clipboard.writeText(wiredLimitCommand(props.hardware())).then(() => {
+                      props.onNotice(L("models.copiedWiredLimit"));
+                    });
+                  }}
+                />
+              </If>
+              <SwitchRow
+                label={L("advanced.ecoMode")}
+                desc={L("advanced.ecoModeDesc")}
+                checked={props.ecoMode()}
+                onToggle={props.onToggleEcoMode}
+              />
+              <SwitchRow
+                label={L("advanced.strictJson")}
+                desc={L("advanced.strictJsonDesc")}
+                checked={props.strictJson()}
+                last
+                onToggle={props.onToggleStrictJson}
+              />
+
+              <View class="px-4 py-3 border-t border-border/60 flex-col gap-2.5 bg-secondary/25">
+                <View class="flex-row gap-2">
+                  <View
+                    role="button"
+                    class="flex-1 py-2 rounded-lg bg-card border border-border/80 hover:bg-muted/70 active:scale-[0.98] items-center transition-all duration-150"
+                    onPress={props.onSaveKvSlot}
+                  >
+                    <Text class="text-[12px] font-medium text-foreground">{props.t().saveKv}</Text>
+                  </View>
+                  <View
+                    role="button"
+                    class="flex-1 py-2 rounded-lg bg-card border border-border/80 hover:bg-muted/70 active:scale-[0.98] items-center transition-all duration-150"
+                    onPress={props.onRestoreKvSlot}
+                  >
+                    <Text class="text-[12px] font-medium text-foreground">{props.t().loadKv}</Text>
+                  </View>
+                </View>
+
+                <View>
+                  <Text class="text-[11px] text-muted-foreground mb-1">{props.t().localServerUrl}</Text>
+                  <Input
+                    class="w-full px-3 py-1.5 rounded-lg bg-background border border-border/80 text-[12px] text-foreground"
+                    value={props.baseUrl()}
+                    onChange={(e) => props.onBaseUrlChange(e.value)}
+                  />
+                </View>
+
+                <If when={Boolean(props.engineLog())}>
+                  <View class="rounded-lg bg-secondary/70 border border-border/70 px-3 py-2 flex-row items-center justify-between gap-2">
+                    <Text class="text-[11px] text-muted-foreground flex-1" style={{ numberOfLines: 2 }}>
+                      {props.engineLog()}
+                    </Text>
+                    <View
+                      role="button"
+                      class="px-2 py-1 rounded-md bg-card border border-border hover:bg-muted/80"
+                      onPress={() => {
+                        void Clipboard.writeText(props.engineLog()).then(() => {
+                          props.onNotice(L("common.copied"));
+                        });
+                      }}
+                    >
+                      <Text class="text-[10.5px] font-medium text-foreground">{L("common.copy")}</Text>
+                    </View>
+                  </View>
+                </If>
+              </View>
+            </View>
+          </If>
+        </View>
       </View>
     </View>
   );

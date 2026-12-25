@@ -62,13 +62,15 @@ const SETTINGS_SEARCH_INDEX: SettingsSearchEntry[] = [
   { tab: "memory", titleEn: "Custom Slash Skills (/skills)", titleZh: "自定义斜杠指令 (/skills)", keywords: "slash command skill prompt template" },
   { tab: "memory", titleEn: "Auto-Route & Local RAG", titleZh: "智能路由与本地 RAG", keywords: "autoroute rag document embedding retrieval" },
   { tab: "models", titleEn: "Local GGUF Models & HuggingFace Hub", titleZh: "本地 GGUF 模型与 HuggingFace 搜索", keywords: "local gguf download qwen llama mlx huggingface import" },
-  { tab: "models", titleEn: "Cloud APIs, OpenRouter OAuth & Coding Plans", titleZh: "云端 API、OpenRouter 登录与编程套餐", keywords: "cloud api key openrouter oauth deepseek openai claude glm kimi grok magpie ollama failover" },
+  { tab: "models", titleEn: "Official CLI Backends (Claude / Codex / Gemini)", titleZh: "官方 CLI 订阅后端 (Claude / Codex / Gemini)", keywords: "cli claude codex gemini subscription oauth subprocess" },
+  { tab: "models", titleEn: "Cloud APIs, OpenRouter OAuth & Failover Chain", titleZh: "云端 API、OpenRouter 登录与容灾优先级链", keywords: "cloud api key openrouter oauth deepseek openai claude glm kimi grok magpie ollama lmstudio litellm failover priority" },
   { tab: "integrations", titleEn: "Chrome, Gmail, GitHub & Context7 Connectors", titleZh: "Chrome、Gmail、GitHub 与文档连接器", keywords: "chrome gmail github context7 browser mcp connector" },
   { tab: "integrations", titleEn: "Web Search API (Tavily / Brave)", titleZh: "联网搜索 API (Tavily / Brave)", keywords: "web search tavily brave grounding" },
   { tab: "integrations", titleEn: "Custom MCP Servers (mcp.json)", titleZh: "自定义 MCP 服务器 (mcp.json)", keywords: "mcp server stdio http json" },
-  { tab: "privacy", titleEn: "Agent Permission Policy (Ask / Read-Only / Auto)", titleZh: "Agent 执行权限策略与本地工具", keywords: "permission ask readonly auto hitl sandbox tools" },
-  { tab: "privacy", titleEn: "macOS System Permissions", titleZh: "macOS 系统权限诊断", keywords: "macos tcc full disk access files automation privacy" },
-  { tab: "privacy", titleEn: "Local AI Gateway & Mobile Companion Pairing", titleZh: "本地 AI 网关与手机端配对", keywords: "gateway 11435 mobile pair relay lan remote" },
+  { tab: "privacy", titleEn: "Agent Permission Policy (Ask / Read-Only / Auto)", titleZh: "Agent 执行权限策略与本地工具", keywords: "permission ask readonly auto hitl sandbox seatbelt tools" },
+  { tab: "privacy", titleEn: "macOS System Permissions (Screen / Accessibility)", titleZh: "macOS 系统权限诊断（录屏 / 辅助功能）", keywords: "macos tcc full disk access screen recording accessibility files automation privacy" },
+  { tab: "privacy", titleEn: "Local AI Gateway (OpenAI & Anthropic /v1/messages)", titleZh: "本地 AI 网关与 Claude Code 复用", keywords: "gateway 11435 anthropic claude code token bearer" },
+  { tab: "privacy", titleEn: "5G Remote Relay, Multi-Desktop & Remote Screen", titleZh: "5G 远程中继、多电脑切换与远程桌面", keywords: "mobile pair 5g relay cloudflare remote screen desktop lan caffeinate" },
   { tab: "advanced", titleEn: "Runtime Dependencies (llama-server / ffmpeg / whisper)", titleZh: "运行时依赖安装 (llama-server / ffmpeg / whisper)", keywords: "runtime dependency install llama-server ffmpeg whisper voice" },
   { tab: "advanced", titleEn: "Context Window, KV Quant & Speculative Decode", titleZh: "上下文窗口、KV 量化与投机解码", keywords: "context kv quant 32k 64k speculative mtp draft moe wired limit" },
   { tab: "advanced", titleEn: "Eco Mode, Strict JSON & KV Snapshots", titleZh: "省电模式、严格 JSON 与 KV 快照", keywords: "eco battery strict json gbnf kv slot endpoint url" },
@@ -150,6 +152,9 @@ export function EngineDrawer(props: SettingsModalProps) {
     const selected = () => props.activeTab() === item().id;
     const badge = () => {
       if (item().id === "models" && props.runningModelId()) return "dot-green";
+      if (item().id === "privacy" && (props.gatewayRunning() || props.remoteConnected?.())) {
+        return "dot-green";
+      }
       if (item().id === "integrations" && connectedConnectorsCount() > 0) {
         return String(connectedConnectorsCount());
       }

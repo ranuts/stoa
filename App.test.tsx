@@ -333,6 +333,9 @@ test("renders ultra-minimal Stoa workbench and 2-column macOS Settings modal", a
   await app.press("64K Q4");
   expect(app.texts()).toContain("16K");
 
+  if (app.texts().includes("Configure")) {
+    await app.press("Configure");
+  }
   await app.press("N-gram");
   expect(app.texts()).toContain("Draft");
   await app.press("Draft");
