@@ -145,10 +145,12 @@ export function Sidebar(props: SidebarProps) {
 
   return (
     <View class="w-60 bg-sidebar flex-col">
-      {/* macOS Traffic-Light Clearance + Brand Mark */}
-      <View class="px-4 pt-11 pb-3 flex-row items-center gap-2">
-        <Image src={appIcon} class="w-5 h-5 rounded-md" />
-        <Text class="text-sm font-medium text-sidebar-foreground tracking-tight">Stoa</Text>
+      {/* macOS Traffic-Light Clearance + Brand Mark (locked to shared pt-10 + h-9 baseline & 20px left rail) */}
+      <View class="px-5 pt-10 pb-2">
+        <View class="h-9 flex-row items-center gap-2">
+          <Image src={appIcon} class="w-5 h-5 rounded-md" />
+          <Text class="text-sm font-medium text-sidebar-foreground tracking-tight">Stoa</Text>
+        </View>
       </View>
 
       {/* Primary Action Stack (New Chat -> Search -> Scheduled): borderless ghost rows */}

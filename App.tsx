@@ -905,28 +905,30 @@ function App() {
         </If>
       </View>
 
-      {/* Full-Height Symmetrical Right Sources Column (matches Left Sidebar bg-sidebar, zero backdrop) */}
+      {/* Full-Height Symmetrical Right Sources Column (locked to shared pt-10 + h-9 baseline & 16px rails) */}
       <If when={Boolean(activeSourcesPanel()) && !store.workspacePanelOpen()}>
         <View class="w-72 bg-sidebar flex-col">
-          <View class="px-4 pt-11 pb-3 flex-row items-center justify-between">
-            <View class="flex-row items-center gap-2">
-              <Icon name="book-open" size={13} tone="muted" />
-              <Text class="text-sm font-medium text-sidebar-foreground">
-                {tr(store.locale(), "tools.sourcesCount", {
-                  count: activeSourcesPanel()?.sources.length ?? 0,
-                })}
-              </Text>
-            </View>
-            <View
-              role="button"
-              accessibilityLabel="Close sources"
-              class="w-7 h-7 rounded-lg items-center justify-center hover:bg-sidebar-accent transition-colors"
-              onPress={() => activeSourcesPanel.set(null)}
-            >
-              <Text class="text-sm text-muted-foreground">×</Text>
+          <View class="px-4 pt-10 pb-2">
+            <View class="h-9 flex-row items-center justify-between">
+              <View class="flex-row items-center gap-2">
+                <Icon name="book-open" size={13} tone="muted" />
+                <Text class="text-sm font-medium text-sidebar-foreground">
+                  {tr(store.locale(), "tools.sourcesCount", {
+                    count: activeSourcesPanel()?.sources.length ?? 0,
+                  })}
+                </Text>
+              </View>
+              <View
+                role="button"
+                accessibilityLabel="Close sources"
+                class="w-7 h-7 -mr-1.5 rounded-lg items-center justify-center hover:bg-sidebar-accent transition-colors"
+                onPress={() => activeSourcesPanel.set(null)}
+              >
+                <Text class="text-sm text-muted-foreground">×</Text>
+              </View>
             </View>
           </View>
-          <Scroll class="flex-1 px-3 pb-4">
+          <Scroll class="flex-1 px-2 pb-4">
             <View class="flex-col gap-1">
               <Each of={activeSourcesPanel()?.sources ?? []}>
                 {(src, idx) => {
@@ -940,7 +942,7 @@ function App() {
                   return (
                     <Link
                       href={src().url || null}
-                      class="px-3 py-2.5 rounded-xl hover:bg-sidebar-accent flex-col gap-1 transition-colors"
+                      class="px-2 py-2.5 rounded-xl hover:bg-sidebar-accent flex-col gap-1 transition-colors"
                     >
                       <View class="flex-row items-center justify-between gap-2">
                         <Text class="text-xs text-muted-foreground">

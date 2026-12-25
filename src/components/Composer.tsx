@@ -453,7 +453,7 @@ export function Composer(props: ComposerProps) {
                   <View
                     role="button"
                     accessibilityLabel={L("composer.attachOptions")}
-                    class={`w-8 h-8 rounded-full items-center justify-center transition-all duration-150 active:scale-95 focus-visible:ring-2 focus-visible:ring-ring ${
+                    class={`w-8 h-8 -ml-1.5 rounded-full items-center justify-center transition-all duration-150 active:scale-95 focus-visible:ring-2 focus-visible:ring-ring ${
                       props.plusMenuOpen() ? "bg-muted" : "hover:bg-muted/70"
                     }`}
                     onPress={() => {
@@ -518,9 +518,9 @@ export function Composer(props: ComposerProps) {
                   <View
                     role="button"
                     accessibilityLabel={props.t().thinkingOn}
-                    class={`h-7 px-2 rounded-lg flex-row items-center gap-1 transition-all duration-150 active:scale-95 ${
+                    class={`h-8 px-2.5 rounded-full flex-row items-center gap-1 transition-all duration-150 active:scale-95 ${
                       props.enableThinking()
-                        ? "bg-accent/10 border border-accent/25"
+                        ? "bg-accent/10"
                         : "hover:bg-muted/70"
                     }`}
                     onPress={props.onToggleThinking}
@@ -543,9 +543,9 @@ export function Composer(props: ComposerProps) {
                   <View
                     role="button"
                     accessibilityLabel="Toggle web search"
-                    class={`h-7 px-2 rounded-lg flex-row items-center gap-1 transition-all duration-150 active:scale-95 ${
+                    class={`h-8 px-2.5 rounded-full flex-row items-center gap-1 transition-all duration-150 active:scale-95 ${
                       props.webSearchEnabled()
-                        ? "bg-accent/10 border border-accent/25"
+                        ? "bg-accent/10"
                         : "hover:bg-muted/70"
                     }`}
                     onPress={props.onToggleWebSearch}
@@ -595,7 +595,7 @@ export function Composer(props: ComposerProps) {
                         <View
                           role="button"
                           accessibilityLabel="Voice dictation"
-                          class="h-7 px-2 rounded-lg items-center justify-center flex-row gap-1 transition-all duration-150 active:scale-95 hover:bg-muted/70"
+                          class="h-8 px-2.5 rounded-full items-center justify-center flex-row gap-1 transition-all duration-150 active:scale-95 hover:bg-muted/70"
                           onPress={() => props.onToggleVoice?.()}
                         >
                           <Text class="text-xs font-medium text-muted-foreground">
@@ -604,7 +604,7 @@ export function Composer(props: ComposerProps) {
                         </View>
                       }
                     >
-                      <View class="h-7 px-2.5 rounded-lg bg-accent/10 border border-accent/25 flex-row items-center gap-1.5">
+                      <View class="h-8 px-2.5 rounded-full bg-accent/10 flex-row items-center gap-1.5">
                         <View class="w-1.5 h-1.5 rounded-full bg-accent" />
                         <Text class="text-xs font-medium text-accent">
                           {L("voice.transcribing")}

@@ -52,7 +52,8 @@ export function TopBar(props: TopBarProps) {
     cleanup(offEsc);
   });
   return (
-    <View class="px-5 pt-4 pb-2.5 flex-row items-center justify-between gap-2">
+    <View class="px-6 pt-10 pb-2">
+      <View class="h-9 flex-row items-center justify-between gap-2">
       <View class="flex-1 min-w-0 flex-row items-center gap-2">
         <View
           role="button"
@@ -179,6 +180,7 @@ export function TopBar(props: TopBarProps) {
             />
           </View>
         </If>
+      </View>
       </View>
     </View>
   );

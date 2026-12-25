@@ -461,7 +461,7 @@ export function MessageList(props: MessageListProps) {
                         : "opacity-0 group-hover:opacity-100"
                     }`}
                   >
-                    <View class="flex-row items-center gap-1.5">
+                    <View class="flex-row items-center gap-1.5 -ml-1.5">
                       <View
                         role="button"
                         class={`px-1.5 py-0.5 rounded-[6px] flex-row items-center gap-1 active:scale-[0.94] transition-all duration-150 ${
