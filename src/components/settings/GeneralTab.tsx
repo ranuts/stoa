@@ -1,5 +1,6 @@
 import { signal, Text, View } from "nsh";
 import { Input } from "nsh/base";
+import pkg from "../../../package.json";
 import { SUPPORTED_LOCALES, tr, type I18nKey } from "../../i18n";
 import { PRESETS } from "../../presets";
 import { PermissionsCard } from "./PermissionsCard";
@@ -308,7 +309,7 @@ export function GeneralTab(props: SettingsModalProps) {
 
       {/* Quiet Version & Update Footer */}
       <View class="px-1 pt-1 flex-row items-center justify-between">
-        <Text class="text-[11px] text-muted-foreground/75">Stoa v0.1.3</Text>
+        <Text class="text-[11px] text-muted-foreground/75">Stoa v{pkg.version}</Text>
         <View
           role="button"
           class="px-2.5 py-1 rounded-[7px] hover:bg-muted/70 active:scale-[0.96] transition-all duration-150"

@@ -1,9 +1,9 @@
-import { signal, Text, View } from "nsh";
+import { cleanup, effect, keymap, Scroll, signal, Text, View } from "nsh";
 import { Input } from "nsh/base";
 import type { ApprovalOutcome, ApprovalRequest } from "../harness";
 import { tr, type I18nKey, type Locale, type UiStrings } from "../i18n";
 import { getMonoFontFamily } from "../theme";
-import { Icon } from "./Icon";
+import { Icon, type IconName } from "./Icon";
 
 /**
  * Formats a human-readable preview of a mutating tool call's arguments
@@ -21,10 +21,28 @@ export function formatApprovalDetail(name: string, raw: string): string {
       const lines = c.split(/\r?\n/).length;
       return `File: ${p} (${lines} lines, ${c.length} bytes)\n\n${c.slice(0, 520)}${c.length > 520 ? "\n…" : ""}`;
     }
+    if (name === "edit_file") {
+      const p = String(parsed.path ?? "");
+      const oldStr = String(parsed.old_str ?? "");
+      const newStr = String(parsed.new_str ?? "");
+      const oldLines = oldStr.split(/\r?\n/).map((l) => `- ${l}`).join("\n");
+      const newLines = newStr.split(/\r?\n/).map((l) => `+ ${l}`).join("\n");
+      return `Edit: ${p}\n\n${oldLines.slice(0, 320)}\n${newLines.slice(0, 320)}`;
+    }
   } catch {
     // Fall back to raw JSON preview when arguments are malformed.
   }
   return raw.slice(0, 600);
+}
+
+function approvalToolIcon(toolName?: string): IconName {
+  if (!toolName) return "shield";
+  if (toolName === "write_text_file" || toolName === "edit_file") return "pen-line";
+  if (toolName === "run_shell" || toolName === "run_applescript") return "terminal";
+  if (toolName.startsWith("chrome__") || toolName.startsWith("mcp__") || toolName.startsWith("gmail__")) {
+    return "plug";
+  }
+  return "shield";
 }
 
 export interface PendingApprovalState {
@@ -50,16 +68,42 @@ export function ApprovalModal(props: ApprovalModalProps) {
     props.pending()?.resolve({ decision, feedback: note || undefined });
   };
 
+  effect(() => {
+    if (!props.pending()) return;
+    const offEsc = keymap.bind("escape", () => finish("deny"), { when: "always", overFocused: true });
+    const offCmdEnter = keymap.bind("cmd+enter", () => finish("allow-once"), {
+      when: "always",
+      overFocused: true,
+    });
+    const offCtrlEnter = keymap.bind("ctrl+enter", () => finish("allow-once"), {
+      when: "always",
+      overFocused: true,
+    });
+    cleanup(() => {
+      offEsc();
+      offCmdEnter();
+      offCtrlEnter();
+    });
+  });
+
   return (
     <View class="absolute inset-0 items-center justify-center p-6">
       <View
         class="absolute inset-0"
         style={{ backgroundColor: "rgba(0, 0, 0, 0.35)" }}
       />
-      <View class="w-[500px] max-w-full rounded-[20px] bg-background border border-border shadow-2xl p-5 flex-col gap-3">
+      <View
+        class={`w-[520px] max-w-full rounded-[20px] bg-background border shadow-2xl p-5 flex-col gap-3 ${
+          isHighRisk() ? "border-destructive/60" : "border-border"
+        }`}
+      >
         <View class="flex-row items-center justify-between gap-2">
           <View class="flex-row items-center gap-2">
-            <Icon name="terminal" size={16} tone="accent" />
+            <Icon
+              name={approvalToolIcon(props.pending()?.req.toolName)}
+              size={16}
+              tone={isHighRisk() ? "destructive-foreground" : "accent"}
+            />
             <Text class="text-[15px] font-medium text-foreground">
               {props.t().approvalTitle}
             </Text>
@@ -78,14 +122,14 @@ export function ApprovalModal(props: ApprovalModalProps) {
           {props.pending()?.req.riskReason ? ` · ${props.pending()?.req.riskReason}` : ""}
         </Text>
 
-        <View class="p-3 rounded-[12px] bg-secondary border border-border max-h-[220px]">
+        <Scroll class="max-h-[240px] rounded-[12px] bg-secondary border border-border" contentClass="p-3">
           <Text
             class="text-[12px] leading-[18px] text-foreground"
             style={getMonoFontFamily() ? { fontFamily: getMonoFontFamily() } : {}}
           >
             {props.pending()?.req.detail ?? ""}
           </Text>
-        </View>
+        </Scroll>
 
         <Input
           class="w-full px-3 py-1.5 rounded-[10px] bg-card border border-input text-[12px] text-foreground"
@@ -95,37 +139,46 @@ export function ApprovalModal(props: ApprovalModalProps) {
           onSubmit={() => finish("deny")}
         />
 
-        <View class="flex-row justify-end gap-2 pt-1">
-          <View
-            role="button"
-            class="px-3 py-1.5 rounded-[10px] bg-secondary border border-border focus-visible:ring-2 focus-visible:ring-ring"
-            onPress={() => finish("deny")}
-          >
-            <Text class="text-[12px] text-foreground">
-              {feedback().trim() ? L("hitl.denyWithFeedback") : props.t().deny}
-            </Text>
-          </View>
-          <If when={canAllowSession()}>
+        <View class="flex-row items-center justify-between gap-2 pt-1">
+          <Text class="text-[11px] text-muted-foreground/75">Esc · ⌘↵</Text>
+          <View class="flex-row justify-end gap-2">
             <View
               role="button"
-              class="px-3 py-1.5 rounded-[10px] bg-muted border border-border focus-visible:ring-2 focus-visible:ring-ring"
-              onPress={() => finish("allow-session")}
+              class="px-3 py-1.5 rounded-[10px] bg-secondary border border-border hover:bg-muted/80 active:scale-95 transition-all focus-visible:ring-2 focus-visible:ring-ring"
+              onPress={() => finish("deny")}
             >
-              <Text class="text-[12px] font-medium text-foreground">
-                {props.pending()?.req.scopeLabel
-                  ? `${props.t().allowSession} (${props.pending()?.req.scopeLabel})`
-                  : props.t().allowSession}
+              <Text class="text-[12px] text-foreground">
+                {feedback().trim() ? L("hitl.denyWithFeedback") : props.t().deny}
               </Text>
             </View>
-          </If>
-          <View
-            role="button"
-            class="px-3 py-1.5 rounded-[10px] bg-primary focus-visible:ring-2 focus-visible:ring-ring"
-            onPress={() => finish("allow-once")}
-          >
-            <Text class="text-[12px] font-medium text-primary-foreground">
-              {props.t().allowOnce}
-            </Text>
+            <If when={canAllowSession()}>
+              <View
+                role="button"
+                class="px-3 py-1.5 rounded-[10px] bg-muted border border-border hover:bg-muted/80 active:scale-95 transition-all focus-visible:ring-2 focus-visible:ring-ring"
+                onPress={() => finish("allow-session")}
+              >
+                <Text class="text-[12px] font-medium text-foreground">
+                  {props.pending()?.req.scopeLabel
+                    ? `${props.t().allowSession} (${props.pending()?.req.scopeLabel})`
+                    : props.t().allowSession}
+                </Text>
+              </View>
+            </If>
+            <View
+              role="button"
+              class={`px-3 py-1.5 rounded-[10px] hover:opacity-90 active:scale-95 transition-all focus-visible:ring-2 focus-visible:ring-ring ${
+                isHighRisk() ? "bg-destructive" : "bg-primary"
+              }`}
+              onPress={() => finish("allow-once")}
+            >
+              <Text
+                class={`text-[12px] font-medium ${
+                  isHighRisk() ? "text-destructive-foreground" : "text-primary-foreground"
+                }`}
+              >
+                {props.t().allowOnce}
+              </Text>
+            </View>
           </View>
         </View>
       </View>

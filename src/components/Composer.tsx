@@ -1,5 +1,5 @@
 import { cleanup, effect, Image, keymap, signal, Text, View, type InputRef } from "nsh";
-import { Input } from "nsh/base";
+import { Input, Tooltip } from "nsh/base";
 import type { CloudProviderId } from "../cloud-presets";
 import type { SlashCommand } from "../commands";
 import type { LocalModelPaths } from "../engine";
@@ -418,18 +418,21 @@ export function Composer(props: ComposerProps) {
                 </View>
               )}
             </Each>
-            <Each of={props.pendingImages()}>
+            <Each of={props.pendingImages()} key={(img) => img.id}>
               {(img) => (
-                <View class="flex-row items-center gap-1.5 px-2 py-1 rounded-lg bg-muted">
-                  <Image src={img().dataUrl} class="w-4 h-4 rounded-sm" />
-                  <Text class="text-xs text-foreground">{img().name}</Text>
+                <View class="relative group">
+                  <Image
+                    src={img().dataUrl}
+                    class="w-12 h-12 rounded-xl border border-border/80 bg-muted"
+                  />
                   <View
                     role="button"
                     accessibilityLabel={`Remove ${img().name}`}
-                    class="w-5 h-5 rounded items-center justify-center hover:bg-background/60"
+                    tooltip={<Tooltip>{img().name}</Tooltip>}
+                    class="absolute -top-1.5 -right-1.5 w-5 h-5 rounded-full bg-foreground/85 items-center justify-center hover:bg-foreground active:scale-90 transition-all"
                     onPress={() => props.onRemoveImage(img().id)}
                   >
-                    <Text class="text-xs text-muted-foreground">×</Text>
+                    <Text class="text-[11px] font-medium text-background">×</Text>
                   </View>
                 </View>
               )}
@@ -448,7 +451,7 @@ export function Composer(props: ComposerProps) {
                 autoFocus
                 multiline
                 submitBehavior="submit"
-                class="w-full min-h-9 max-h-36 py-1 bg-transparent text-sm text-foreground"
+                class="w-full min-h-9 max-h-56 py-1 bg-transparent text-sm text-foreground"
                 placeholder={
                   props.routeTarget() === "cloud"
                     ? L("composer.placeholderCloud", { model: props.currentModelDisplay() })
@@ -527,8 +530,13 @@ export function Composer(props: ComposerProps) {
                   <View
                     role="button"
                     accessibilityLabel={L("composer.choosePermission")}
-                    class={`h-8 px-2.5 rounded-full active:scale-95 flex-row items-center gap-1 transition-all duration-150 focus-visible:ring-2 focus-visible:ring-ring ${
-                      props.permMenuOpen() ? "bg-muted" : "hover:bg-muted/70"
+                    tooltip={<Tooltip>{L("composer.permMenuTitle")}</Tooltip>}
+                    class={`h-8 px-2.5 rounded-full active:scale-95 flex-row items-center gap-1.5 transition-all duration-150 focus-visible:ring-2 focus-visible:ring-ring ${
+                      props.permMenuOpen()
+                        ? "bg-muted"
+                        : props.permissionMode() === "auto"
+                          ? "bg-amber-500/10 hover:bg-amber-500/15"
+                          : "hover:bg-muted/70"
                     }`}
                     onPress={() => {
                       props.onClosePlusMenu();
@@ -536,60 +544,75 @@ export function Composer(props: ComposerProps) {
                       props.onTogglePermMenu();
                     }}
                   >
-                    <Text class="text-xs leading-4 text-muted-foreground">
+                    <Icon
+                      name={
+                        props.permissionMode() === "auto"
+                          ? "zap"
+                          : props.permissionMode() === "readonly"
+                            ? "lock"
+                            : "shield"
+                      }
+                      size={12}
+                      tone={props.permissionMode() === "auto" ? "accent" : "muted"}
+                    />
+                    <Text
+                      class={`text-xs leading-4 ${
+                        props.permissionMode() === "auto"
+                          ? "font-medium text-foreground"
+                          : "text-muted-foreground"
+                      }`}
+                    >
                       {permissionLabel()}
                     </Text>
-                    <Icon name="chevron-down" size={13} tone="muted" />
+                    <Icon name="chevron-down" size={12} tone="muted" />
                   </View>
 
-                  {/* Direct 1-click Thinking toggle */}
+                  {/* Direct 1-click Thinking toggle: icon-only when off, labeled pill when on */}
                   <View
                     role="button"
                     accessibilityLabel={props.t().thinkingOn}
-                    class={`h-8 px-2.5 rounded-full flex-row items-center gap-1 transition-all duration-150 active:scale-95 ${
+                    tooltip={<Tooltip>{props.t().thinkingOn}</Tooltip>}
+                    class={`h-8 rounded-full flex-row items-center justify-center gap-1 transition-all duration-150 active:scale-95 focus-visible:ring-2 focus-visible:ring-ring ${
                       props.enableThinking()
-                        ? "bg-accent/10"
-                        : "hover:bg-muted/70"
+                        ? "px-2.5 bg-accent/10"
+                        : "w-8 hover:bg-muted/70"
                     }`}
                     onPress={props.onToggleThinking}
                   >
                     <Icon
                       name="sparkles"
-                      size={12}
+                      size={13}
                       tone={props.enableThinking() ? "accent" : "muted"}
                     />
-                    <Text
-                      class={`text-xs leading-4 font-medium ${
-                        props.enableThinking() ? "text-accent" : "text-muted-foreground"
-                      }`}
-                    >
-                      {L("composerBar.think")}
-                    </Text>
+                    <If when={props.enableThinking()}>
+                      <Text class="text-xs leading-4 font-medium text-accent">
+                        {L("composerBar.think")}
+                      </Text>
+                    </If>
                   </View>
 
-                  {/* Direct 1-click Web Search toggle */}
+                  {/* Direct 1-click Web Search toggle: icon-only when off, labeled pill when on */}
                   <View
                     role="button"
                     accessibilityLabel="Toggle web search"
-                    class={`h-8 px-2.5 rounded-full flex-row items-center gap-1 transition-all duration-150 active:scale-95 ${
+                    tooltip={<Tooltip>{L("composer.webSearchMenu")}</Tooltip>}
+                    class={`h-8 rounded-full flex-row items-center justify-center gap-1 transition-all duration-150 active:scale-95 focus-visible:ring-2 focus-visible:ring-ring ${
                       props.webSearchEnabled()
-                        ? "bg-accent/10"
-                        : "hover:bg-muted/70"
+                        ? "px-2.5 bg-accent/10"
+                        : "w-8 hover:bg-muted/70"
                     }`}
                     onPress={props.onToggleWebSearch}
                   >
                     <Icon
                       name="search"
-                      size={12}
+                      size={13}
                       tone={props.webSearchEnabled() ? "accent" : "muted"}
                     />
-                    <Text
-                      class={`text-xs leading-4 font-medium ${
-                        props.webSearchEnabled() ? "text-accent" : "text-muted-foreground"
-                      }`}
-                    >
-                      {L("composerBar.web")}
-                    </Text>
+                    <If when={props.webSearchEnabled()}>
+                      <Text class="text-xs leading-4 font-medium text-accent">
+                        {L("composerBar.web")}
+                      </Text>
+                    </If>
                   </View>
                 </View>
 
@@ -681,9 +704,8 @@ export function Composer(props: ComposerProps) {
             <View class="flex-1 flex-row items-center justify-center gap-4">
               <View class="flex-row items-center gap-2">
                 <View
-                  class="w-2 h-2 rounded-full transition-opacity duration-150"
+                  class="w-2 h-2 rounded-full bg-destructive transition-opacity duration-150"
                   style={{
-                    backgroundColor: "#ec1313",
                     opacity: wavePhase() % 12 < 6 ? 1 : 0.4,
                   }}
                 />
@@ -726,13 +748,16 @@ export function Composer(props: ComposerProps) {
               </If>
             </View>
 
-            <View
-              role="button"
-              accessibilityLabel={L("voice.done")}
-              class="w-8 h-8 rounded-full bg-primary items-center justify-center hover:opacity-90 active:scale-95 transition-all"
-              onPress={() => props.onFinishVoice?.()}
-            >
-              <Text class="text-xs font-medium text-primary-foreground">✓</Text>
+            <View class="flex-row items-center gap-2">
+              <Text class="text-[11px] text-muted-foreground/70">Esc · ↵</Text>
+              <View
+                role="button"
+                accessibilityLabel={L("voice.done")}
+                class="w-8 h-8 rounded-full bg-primary items-center justify-center hover:opacity-90 active:scale-95 transition-all"
+                onPress={() => props.onFinishVoice?.()}
+              >
+                <Text class="text-xs font-medium text-primary-foreground">✓</Text>
+              </View>
             </View>
           </View>
         </If>

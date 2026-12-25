@@ -165,7 +165,7 @@ export function Sidebar(props: SidebarProps) {
   };
 
   return (
-    <View class="w-60 shrink-0 bg-sidebar flex-col">
+    <View class="w-60 shrink-0 bg-sidebar border-r border-sidebar-border flex-col">
       {/* macOS Traffic-Light Clearance + Brand Mark (locked to shared pt-10 + h-9 baseline & 20px left rail) */}
       <View class="px-5 pt-10 pb-2">
         <View class="h-9 flex-row items-center gap-2">
@@ -211,7 +211,7 @@ export function Sidebar(props: SidebarProps) {
         >
           <View class="flex-row items-center gap-2.5">
             <Icon
-              name="sliders"
+              name="clock"
               size={14}
               tone={props.mainView() === "scheduled" ? "foreground" : "muted"}
             />
@@ -325,17 +325,12 @@ export function Sidebar(props: SidebarProps) {
                           >
                             {s().title}
                           </Text>
-                          <If when={!multiSelect()}>
+                          <If when={!multiSelect() && (active() || hoveredId() === s().id)}>
                             <View
                               role="button"
                               accessibilityLabel="Thread actions"
-                              class={`w-6 h-6 rounded-md items-center justify-center hover:bg-muted/80 transition-opacity duration-150 ${
-                                active() || hoveredId() === s().id
-                                  ? "opacity-70 hover:opacity-100"
-                                  : "opacity-0"
-                              }`}
+                              class="w-6 h-6 rounded-md items-center justify-center opacity-70 hover:opacity-100 hover:bg-muted/80 transition-opacity duration-150"
                               onPress={(e) => {
-                                if (!active() && hoveredId() !== s().id) return;
                                 openThreadMenu(
                                   s(),
                                   (e as unknown as { pagePosition?: { x: number; y: number } })
@@ -422,7 +417,7 @@ export function Sidebar(props: SidebarProps) {
             <View
               role="button"
               accessibilityLabel="Settings"
-              class="px-2.5 py-2 rounded-[9px] hover:bg-muted/70 active:scale-[0.98] flex-row items-center justify-between transition-all duration-150"
+              class="px-2.5 py-2 rounded-[9px] hover:bg-muted/70 active:scale-[0.98] flex-row items-center justify-between transition-all duration-150 focus-visible:ring-2 focus-visible:ring-ring"
               onPress={props.onOpenSettings}
             >
               <View class="flex-row items-center gap-2.5">

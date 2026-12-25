@@ -123,11 +123,16 @@ export function WorkspacePanel(props: WorkspacePanelProps) {
     return art.content;
   };
 
+  const wideDock = signal(false);
+
   const openArtifactInBrowser = async () => {
     const art = props.artifact();
     if (!art || detectPlatform() !== "macos") return;
     try {
-      const html = buildArtifactPreviewHtml(art, colorScheme() === "dark");
+      const html = buildArtifactPreviewHtml(
+        { ...art, content: activeArtifactContent() },
+        colorScheme() === "dark",
+      );
       const tmpPath = `/tmp/stoa-artifact-${Date.now().toString(36)}.html`;
       await fs.writeFile(tmpPath, html);
       spawn("/usr/bin/open", [tmpPath], { lines: true });
@@ -220,7 +225,7 @@ export function WorkspacePanel(props: WorkspacePanelProps) {
         title: L("workspace.saveTitle", { title: art.title }),
       });
       if (!dest) return;
-      await fs.writeFile(dest, art.content);
+      await fs.writeFile(dest, activeArtifactContent());
       props.onNotice(L("workspace.savedNotice", { name: dest.split("/").pop() ?? dest }));
     } catch {
       // cancelled
@@ -266,9 +271,13 @@ export function WorkspacePanel(props: WorkspacePanelProps) {
   });
 
   return (
-    <View class="w-80 bg-sidebar border-l border-sidebar-border flex-col">
+    <View
+      class={`${
+        wideDock() ? "w-[520px]" : "w-80"
+      } bg-sidebar border-l border-sidebar-border flex-col transition-all duration-200 ease-out`}
+    >
       {/* Header with Files | Changes | Artifact tabs (token concentric rounded-xl / p-1 / rounded-lg) */}
-      <View class="px-3 pt-10 pb-2.5 border-b border-sidebar-border flex-row items-center justify-between gap-2">
+      <View class="px-3 pt-2.5 pb-2 border-b border-sidebar-border flex-row items-center justify-between gap-2">
         <View class="p-1 rounded-xl bg-muted flex-row">
           <View
             role="button"
@@ -560,25 +569,57 @@ export function WorkspacePanel(props: WorkspacePanelProps) {
                   {props.artifact()?.title ?? ""}
                 </Text>
                 <If when={(props.artifact()?.versions?.length ?? 0) > 1}>
-                  <View
-                    role="button"
-                    class="px-1.5 py-0.5 rounded-[6px] bg-muted hover:bg-muted/80"
-                    onPress={() => {
-                      const vers = props.artifact()?.versions ?? [];
-                      if (vers.length < 2) return;
-                      const cur = selectedArtifactVer() ?? vers[vers.length - 1].version;
-                      const idx = vers.findIndex((v) => v.version === cur);
-                      const next = vers[(idx + 1) % vers.length];
-                      selectedArtifactVer.set(next.version);
-                    }}
-                  >
-                    <Text class="text-[10px] font-medium text-accent">
-                      v{selectedArtifactVer() ?? props.artifact()?.version ?? 1}
+                  <View class="flex-row items-center gap-0.5 px-1 py-0.5 rounded-[6px] bg-muted">
+                    <View
+                      role="button"
+                      accessibilityLabel="Previous artifact version"
+                      class="px-0.5 hover:opacity-75"
+                      onPress={() => {
+                        const vers = props.artifact()?.versions ?? [];
+                        if (vers.length < 2) return;
+                        const cur = selectedArtifactVer() ?? vers[vers.length - 1].version;
+                        const idx = vers.findIndex((v) => v.version === cur);
+                        const prev = vers[(idx - 1 + vers.length) % vers.length];
+                        selectedArtifactVer.set(prev.version);
+                      }}
+                    >
+                      <Icon name="chevron-left" size={11} tone="muted" />
+                    </View>
+                    <Text class="text-[10px] font-medium text-accent px-0.5">
+                      v{selectedArtifactVer() ?? props.artifact()?.version ?? 1}/
+                      {props.artifact()?.versions?.length ?? 1}
                     </Text>
+                    <View
+                      role="button"
+                      accessibilityLabel="Next artifact version"
+                      class="px-0.5 hover:opacity-75"
+                      onPress={() => {
+                        const vers = props.artifact()?.versions ?? [];
+                        if (vers.length < 2) return;
+                        const cur = selectedArtifactVer() ?? vers[vers.length - 1].version;
+                        const idx = vers.findIndex((v) => v.version === cur);
+                        const next = vers[(idx + 1) % vers.length];
+                        selectedArtifactVer.set(next.version);
+                      }}
+                    >
+                      <Icon name="chevron-right" size={11} tone="muted" />
+                    </View>
                   </View>
                 </If>
               </View>
               <View class="flex-row items-center gap-1.5">
+                <View
+                  role="button"
+                  accessibilityLabel={wideDock() ? "Collapse dock width" : "Expand dock width"}
+                  class="px-1.5 py-1 rounded-[6px] bg-muted hover:bg-muted/80 active:scale-95 transition-all"
+                  onPress={() => wideDock.update((v) => !v)}
+                >
+                  <Icon
+                    name={wideDock() ? "chevron-right" : "chevron-left"}
+                    size={11}
+                    tone="muted"
+                  />
+                </View>
                 <If when={isPreviewableArtifact(props.artifact())}>
                   <View class="p-0.5 rounded-[7px] bg-muted flex-row">
                     <View
@@ -613,7 +654,7 @@ export function WorkspacePanel(props: WorkspacePanelProps) {
                   onPress={() => {
                     const art = props.artifact();
                     if (art) {
-                      void Clipboard.writeText(art.content).then(() => {
+                      void Clipboard.writeText(activeArtifactContent()).then(() => {
                         copiedArtifact.set(true);
                         if (copyArtifactTimer) clearTimeout(copyArtifactTimer);
                         copyArtifactTimer = setTimeout(() => {
@@ -695,7 +736,10 @@ export function WorkspacePanel(props: WorkspacePanelProps) {
                     class="flex-1 w-full"
                     html={
                       props.artifact()
-                        ? buildArtifactPreviewHtml(props.artifact()!, colorScheme() === "dark")
+                        ? buildArtifactPreviewHtml(
+                            { ...props.artifact()!, content: activeArtifactContent() },
+                            colorScheme() === "dark",
+                          )
                         : ""
                     }
                   />

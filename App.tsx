@@ -722,6 +722,7 @@ function App() {
           engineRssMb={store.engineRssMb}
           contextOccupancyLabel={store.contextOccupancyLabel}
           workspaceDir={store.workspaceDir}
+          hasRightDockContent={() => Boolean(store.activeArtifact()) || activeDeliverables().length > 0}
           workspacePanelOpen={store.workspacePanelOpen}
           settingsActive={() => store.drawerOpen() && store.drawerTab() !== "models"}
           onToggleSidebar={() => store.sidebarOpen.update((v) => !v)}
@@ -807,6 +808,23 @@ function App() {
             >
               <WelcomeStage
                 t={store.t}
+                isReady={() =>
+                  (store.routeTarget() === "local" && store.status().state === "online") ||
+                  (store.routeTarget() === "cloud" && Boolean(store.cloudConfig().apiKey.trim()))
+                }
+                readinessLabel={() => {
+                  const ready =
+                    (store.routeTarget() === "local" && store.status().state === "online") ||
+                    (store.routeTarget() === "cloud" && Boolean(store.cloudConfig().apiKey.trim()));
+                  if (ready) {
+                    const modeTag = store.routeTarget() === "cloud" ? "Cloud" : "Local";
+                    return `${modeTag} · ${store.currentModelDisplay()}`;
+                  }
+                  return store.locale() === "zh"
+                    ? "选择本地模型或连接云端 API"
+                    : "Choose a local model or connect Cloud";
+                }}
+                onOpenModels={() => openDrawer("models")}
                 onSelectStarter={(prompt) => {
                   if (prompt.endsWith("\n\n")) {
                     store.draft.set(prompt);
@@ -864,9 +882,9 @@ function App() {
             : "w-0 opacity-0"
         }`}
       >
-        <View class="w-72 shrink-0 bg-sidebar flex-col">
-          <View class="px-4 pt-10 pb-2">
-            <View class="h-9 flex-row items-center justify-between">
+        <View class="w-72 shrink-0 bg-sidebar border-l border-sidebar-border flex-col">
+          <View class="px-4 pt-2.5 pb-1.5">
+            <View class="h-8 flex-row items-center justify-between">
               <View class="flex-row items-center gap-2">
                 <Icon name="book-open" size={13} tone="muted" />
                 <Text class="text-sm font-medium text-sidebar-foreground">
@@ -887,7 +905,7 @@ function App() {
           </View>
           <Scroll class="flex-1" contentClass="px-2 pt-1 pb-4">
             <View class="flex-col gap-1">
-              <Each of={activeSourcesPanel()?.sources ?? lastSourcesSnapshot()}>
+              <Each of={activeSourcesPanel()?.sources ?? lastSourcesSnapshot()} key={(s) => s.url}>
                 {(src, idx) => {
                   const host = () => {
                     try {
@@ -1347,13 +1365,16 @@ function App() {
         onClose={() => store.compareModalPrompt.set(null)}
       />
 
-      {/* Sonner / DeepSeek-Harness style floating Toast at bottom-right (never obstructs TopBar title) */}
+      {/* Sonner / DeepSeek-Harness style floating Toast above Composer (click to dismiss) */}
       <If when={Boolean(store.notice())}>
         <View
-          class="absolute bottom-6 right-6"
+          role="button"
+          class="absolute bottom-20 right-6 active:scale-95 transition-all"
           style={{ zIndex: 120 }}
+          onPress={() => store.notice.set("")}
         >
-          <View class="px-3.5 py-2 rounded-full bg-foreground shadow-lg">
+          <View class="px-3.5 py-2 rounded-full bg-foreground shadow-lg flex-row items-center gap-2">
+            <View class="w-1.5 h-1.5 rounded-full bg-accent" />
             <Text class="text-xs font-medium text-background">{store.notice()}</Text>
           </View>
         </View>

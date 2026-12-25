@@ -135,7 +135,7 @@ export function renderInlineRuns(
           }
           if (r.type === "italic") {
             return (
-              <Text class="text-muted-foreground">
+              <Text class="italic text-foreground/90">
                 {renderFadedText(r.text, isLastRun)}
               </Text>
             );
@@ -177,7 +177,10 @@ export function renderInlineRuns(
           }
           if (r.type === "code") {
             return (
-              <Text class="text-xs text-accent" style={monoFont()}>
+              <Text
+                class="text-[13px] px-1.5 py-0.5 rounded-[5px] bg-secondary/90 text-foreground"
+                style={monoFont()}
+              >
                 {r.text}
               </Text>
             );
@@ -311,38 +314,42 @@ export function MarkdownBlocks(props: MarkdownBlocksProps) {
                       </Text>
                     </View>
                   </View>
-                  <View class="flex-row bg-secondary border-b border-border">
-                    <Each of={b.headers} key="index">
-                      {(hdr) => (
-                        <View class="flex-1 px-3 py-2">
-                          {renderInlineRuns(
-                            parseInlineRuns(hdr()),
-                            "text-[12px] font-semibold text-foreground",
-                          )}
-                        </View>
-                      )}
-                    </Each>
-                  </View>
-                  <Each of={b.rows} key="index">
-                    {(row, rowIdx) => (
-                      <View
-                        class={`flex-row ${
-                          rowIdx() % 2 === 1 ? "bg-secondary/25" : ""
-                        } ${rowIdx() < b.rows.length - 1 ? "border-b border-border" : ""}`}
-                      >
-                        <Each of={row()} key="index">
-                          {(cell) => (
-                            <View class="flex-1 px-3 py-2">
+                  <Scroll horizontal>
+                    <View class="flex-col min-w-full">
+                      <View class="flex-row bg-secondary border-b border-border">
+                        <Each of={b.headers} key="index">
+                          {(hdr) => (
+                            <View class="flex-1 min-w-[110px] px-3 py-2">
                               {renderInlineRuns(
-                                parseInlineRuns(cell()),
-                                "text-[13px] leading-[19px] text-foreground",
+                                parseInlineRuns(hdr()),
+                                "text-[12px] font-semibold text-foreground",
                               )}
                             </View>
                           )}
                         </Each>
                       </View>
-                    )}
-                  </Each>
+                      <Each of={b.rows} key="index">
+                        {(row, rowIdx) => (
+                          <View
+                            class={`flex-row ${
+                              rowIdx() % 2 === 1 ? "bg-secondary/25" : ""
+                            } ${rowIdx() < b.rows.length - 1 ? "border-b border-border" : ""}`}
+                          >
+                            <Each of={row()} key="index">
+                              {(cell) => (
+                                <View class="flex-1 min-w-[110px] px-3 py-2">
+                                  {renderInlineRuns(
+                                    parseInlineRuns(cell()),
+                                    "text-[13px] leading-[19px] text-foreground",
+                                  )}
+                                </View>
+                              )}
+                            </Each>
+                          </View>
+                        )}
+                      </Each>
+                    </View>
+                  </Scroll>
                 </View>
               );
             }
@@ -361,10 +368,10 @@ export function MarkdownBlocks(props: MarkdownBlocksProps) {
             if (b.type === "heading") {
               const hClass =
                 b.level === 1
-                  ? "text-xl font-semibold text-foreground pt-3"
+                  ? "text-xl font-semibold tracking-tight text-foreground pt-3"
                   : b.level === 2
-                    ? "text-lg font-semibold text-foreground pt-2.5"
-                    : "text-base font-medium text-foreground pt-2";
+                    ? "text-lg font-semibold tracking-tight text-foreground pt-2.5"
+                    : "text-[15.5px] font-medium tracking-tight text-foreground pt-2";
               return renderInlineRuns(b.runs, hClass);
             }
             if (b.type === "quote") {
@@ -372,24 +379,24 @@ export function MarkdownBlocks(props: MarkdownBlocksProps) {
                 <View class="border-l-2 border-border pl-3.5 py-0.5">
                   {renderInlineRuns(
                     b.runs,
-                    "text-sm leading-6 text-muted-foreground",
+                    "text-[14.5px] leading-[24px] text-muted-foreground",
                   )}
                 </View>
               );
             }
             if (b.type === "list") {
               return (
-                <View class="flex-col gap-2 pl-1">
+                <View class="flex-col gap-1.5 pl-1">
                   <Each of={b.items} key="index">
                     {(item, idx) => (
                       <View class="flex-row items-start gap-2.5">
-                        <Text class="text-sm leading-7 text-muted-foreground">
+                        <Text class="text-[15px] leading-[25px] text-muted-foreground">
                           {b.ordered ? `${idx() + 1}.` : "•"}
                         </Text>
                         <View class="flex-1">
                           {renderInlineRuns(
                             item(),
-                            "text-sm leading-7 text-foreground",
+                            "text-[15px] leading-[25px] text-foreground",
                             false,
                             props.onOpenWorkspaceFile,
                           )}
@@ -402,7 +409,7 @@ export function MarkdownBlocks(props: MarkdownBlocksProps) {
             }
             return renderInlineRuns(
               b.type === "text" ? (b.runs ?? parseInlineRuns(b.content)) : parseInlineRuns(""),
-              "text-sm leading-7 text-foreground",
+              "text-[15px] leading-[25px] text-foreground",
               isActiveTailBlock(),
               props.onOpenWorkspaceFile,
             );
@@ -512,10 +519,10 @@ export function MarkdownBlocks(props: MarkdownBlocksProps) {
                 <Scroll horizontal>
                   <View class="p-3.5">
                       <If
-                        when={isActiveTailBlock()}
+                        when={isActiveTailBlock() && !isDiffLang()}
                         else={
                           <If
-                            when={isDiffLang() && !props.isStreaming()}
+                            when={isDiffLang()}
                             else={
                               <Text class="text-[13px] leading-[20px]" style={monoFont()}>
                                 <Each of={tokens()} key="index">
@@ -584,6 +591,22 @@ export function MarkdownBlocks(props: MarkdownBlocksProps) {
                       </If>
                     </View>
                   </Scroll>
+                  <If when={isFolded()}>
+                    <View
+                      role="button"
+                      class="px-3.5 py-1.5 border-t border-border/50 bg-secondary/95 hover:bg-muted/80 items-center justify-center transition-colors"
+                      onPress={() =>
+                        foldedBlocks.update((prev) => ({
+                          ...prev,
+                          [blockIdx()]: false,
+                        }))
+                      }
+                    >
+                      <Text class="text-[11px] font-medium text-muted-foreground">
+                        {props.t().show} · {codeLines().length}L
+                      </Text>
+                    </View>
+                  </If>
                 </View>
               </If>
             );

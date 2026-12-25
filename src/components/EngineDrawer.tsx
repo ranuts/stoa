@@ -1,4 +1,4 @@
-import { Scroll, Text, View } from "nsh";
+import { cleanup, effect, keymap, Scroll, Text, View } from "nsh";
 import { tr, type I18nKey } from "../i18n";
 import { Icon, type IconName } from "./Icon";
 import { AdvancedTab } from "./settings/AdvancedTab";
@@ -19,6 +19,13 @@ const NAV_ITEMS: Array<{ id: SettingsTab; icon: IconName; labelKey: I18nKey }> =
 ];
 
 export function EngineDrawer(props: SettingsModalProps) {
+  effect(() => {
+    const offEsc = keymap.bind("escape", () => props.onClose(), {
+      when: "always",
+      overFocused: true,
+    });
+    cleanup(offEsc);
+  });
 
   return (
     /* Centered macOS System Settings Sheet Overlay (click backdrop to dismiss) */
@@ -38,7 +45,7 @@ export function EngineDrawer(props: SettingsModalProps) {
             <Text class="px-2.5 pt-1.5 pb-2.5 text-[13.5px] font-medium text-foreground tracking-tight">
               {props.t().settingsLabel}
             </Text>
-            <Each of={NAV_ITEMS}>
+            <Each of={NAV_ITEMS} key={(item) => item.id}>
               {(item) => {
                 const selected = () => props.activeTab() === item().id;
                 return (

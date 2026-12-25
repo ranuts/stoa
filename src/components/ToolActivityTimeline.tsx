@@ -1,4 +1,4 @@
-import { Text, View, signal } from "nsh";
+import { Clipboard, Text, View, signal } from "nsh";
 import { hasUndoableBackup, undoFileWrite } from "../hitl";
 import { tr, type I18nKey, type Locale } from "../i18n";
 import { getMonoFontFamily } from "../theme";
@@ -139,10 +139,29 @@ export function ToolActivityTimeline(props: ToolActivityTimelineProps) {
               : "mt-1.5 ml-2 pl-3 border-l border-border/80 flex-col gap-1"
           }
         >
-          <Each of={props.tools()}>
+          <Each of={props.tools()} key={(tc) => tc.id}>
             {(tc) => {
               const open = () => Boolean(expandedTools()[tc().id]);
               const desc = () => describeToolCall(tc(), props.locale());
+              const statusTone = () => {
+                const res = tc().result ?? "";
+                if (!res && props.running()) return "running";
+                if (/^(Error:|Tool .* timed out|\[Denied|\[Aborted)/i.test(res.trim())) return "error";
+                return "done";
+              };
+              const formattedArgs = () => {
+                const raw = (tc().args ?? "").trim();
+                if (!raw || raw === "{}") return "";
+                try {
+                  const obj = JSON.parse(raw) as Record<string, unknown>;
+                  if (tc().name === "run_shell" && typeof obj.command === "string") {
+                    return `$ ${obj.command}`;
+                  }
+                  return JSON.stringify(obj, null, 2).slice(0, 600);
+                } catch {
+                  return raw.slice(0, 600);
+                }
+              };
               return (
                 <View class="flex-col">
                   <View
@@ -156,6 +175,15 @@ export function ToolActivityTimeline(props: ToolActivityTimelineProps) {
                     }
                   >
                     <View class="flex-row items-center gap-2 flex-1 min-w-0">
+                      <View
+                        class={`w-1.5 h-1.5 rounded-full ${
+                          statusTone() === "error"
+                            ? "bg-destructive"
+                            : statusTone() === "running"
+                              ? "bg-accent"
+                              : "bg-emerald-500/80"
+                        }`}
+                      />
                       <Icon name={desc().icon} size={12} tone="muted" />
                       <Text class="text-[12px] font-medium text-foreground">{desc().verb}</Text>
                       <If when={Boolean(desc().summary)}>
@@ -204,13 +232,48 @@ export function ToolActivityTimeline(props: ToolActivityTimelineProps) {
                     </View>
                   </View>
                   <If when={open()}>
-                    <View class="mx-2 mb-1.5 mt-0.5 px-2.5 py-2 rounded-[8px] bg-secondary/70 border border-border/70">
-                      <Text
-                        class="text-[11.5px] leading-[17px] text-muted-foreground"
-                        style={monoFont()}
-                      >
-                        {(tc().result ?? "").slice(0, 1200)}
-                      </Text>
+                    <View class="mx-2 mb-1.5 mt-0.5 px-2.5 py-2 rounded-[8px] bg-secondary/70 border border-border/70 flex-col gap-2">
+                      <If when={Boolean(formattedArgs())}>
+                        <View class="flex-col gap-0.5">
+                          <Text class="text-[10px] font-medium uppercase tracking-wider text-muted-foreground/70">
+                            Input
+                          </Text>
+                          <Text
+                            class="text-[11.5px] leading-[17px] text-foreground/85"
+                            style={monoFont()}
+                          >
+                            {formattedArgs()}
+                          </Text>
+                        </View>
+                      </If>
+                      <View class="flex-col gap-0.5">
+                        <View class="flex-row items-center justify-between">
+                          <Text class="text-[10px] font-medium uppercase tracking-wider text-muted-foreground/70">
+                            Output
+                          </Text>
+                          <If when={Boolean(tc().result)}>
+                            <View
+                              role="button"
+                              class="px-1.5 py-0.5 rounded hover:bg-muted/80"
+                              onPress={() => {
+                                void Clipboard.writeText(tc().result ?? "").then(() => {
+                                  props.onNotice(tr(props.locale(), "common.copied"));
+                                });
+                              }}
+                            >
+                              <Text class="text-[10.5px] text-muted-foreground">
+                                {tr(props.locale(), "common.copy")}
+                              </Text>
+                            </View>
+                          </If>
+                        </View>
+                        <Text
+                          class="text-[11.5px] leading-[17px] text-muted-foreground"
+                          style={monoFont()}
+                        >
+                          {(tc().result ?? "").slice(0, 1200) || "…"}
+                        </Text>
+                      </View>
                     </View>
                   </If>
                 </View>

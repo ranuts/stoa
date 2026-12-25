@@ -491,59 +491,50 @@ export function MessageList(props: MessageListProps) {
                         : "opacity-0 group-hover:opacity-100"
                     }`}
                   >
-                    <View class="flex-row items-center gap-1.5 -ml-1.5">
+                    <View class="flex-row items-center gap-1 -ml-1">
                       <View
                         role="button"
-                        class={`px-1.5 py-0.5 rounded-[6px] flex-row items-center gap-1 active:scale-[0.94] transition-all duration-150 ${
+                        accessibilityLabel={props.t().copy}
+                        tooltip={<Tooltip>{copiedMsgId() === msg().id ? props.t().copied : props.t().copy}</Tooltip>}
+                        class={`h-[26px] min-w-[26px] px-1.5 rounded-md flex-row items-center justify-center gap-1 active:scale-[0.94] transition-all duration-150 focus-visible:ring-2 focus-visible:ring-ring ${
                           copiedMsgId() === msg().id
-                            ? "opacity-100 bg-primary/10"
+                            ? "opacity-100 bg-accent/10"
                             : "opacity-70 hover:opacity-100 hover:bg-muted/70"
                         }`}
                         onPress={() => triggerMsgCopy(msg().id, msg().content)}
                       >
                         <If
                           when={copiedMsgId() === msg().id}
-                          else={<Icon name="copy" size={12} tone="muted" />}
+                          else={<Icon name="copy" size={13} tone="muted" />}
                         >
                           <Text class="text-[11px] font-semibold text-accent">✓</Text>
                         </If>
-                        <Text
-                          class={`text-[11px] transition-colors ${
-                            copiedMsgId() === msg().id
-                              ? "text-accent font-medium"
-                              : "text-muted-foreground"
-                          }`}
-                        >
-                          {copiedMsgId() === msg().id ? props.t().copied : props.t().copy}
-                        </Text>
                       </View>
                       <If
                         when={isUser()}
                         else={
                           <View
                             role="button"
-                            class="px-1.5 py-0.5 rounded-[6px] flex-row items-center gap-1 opacity-70 hover:opacity-100 hover:bg-muted/70 active:scale-[0.96] transition-all duration-150"
+                            accessibilityLabel={props.t().regenerate}
+                            tooltip={<Tooltip>{props.t().regenerate}</Tooltip>}
+                            class="w-[26px] h-[26px] rounded-md items-center justify-center opacity-70 hover:opacity-100 hover:bg-muted/70 active:scale-[0.96] transition-all duration-150 focus-visible:ring-2 focus-visible:ring-ring"
                             onPress={() => props.onRegenerate(msg().id)}
                           >
-                            <Icon name="rotate-ccw" size={12} tone="muted" />
-                            <Text class="text-[11px] text-muted-foreground">
-                              {props.t().regenerate}
-                            </Text>
+                            <Icon name="rotate-ccw" size={13} tone="muted" />
                           </View>
                         }
                       >
                         <View
                           role="button"
-                          class="px-1.5 py-0.5 rounded-[6px] flex-row items-center gap-1 opacity-70 hover:opacity-100 hover:bg-muted/70 active:scale-[0.96] transition-all duration-150"
+                          accessibilityLabel={props.t().editBranch}
+                          tooltip={<Tooltip>{props.t().editBranch}</Tooltip>}
+                          class="w-[26px] h-[26px] rounded-md items-center justify-center opacity-70 hover:opacity-100 hover:bg-muted/70 active:scale-[0.96] transition-all duration-150 focus-visible:ring-2 focus-visible:ring-ring"
                           onPress={() => {
                             editingMsgId.set(msg().id);
                             editingDraft.set(msg().content);
                           }}
                         >
-                          <Icon name="git-branch" size={12} tone="muted" />
-                          <Text class="text-[11px] text-muted-foreground">
-                            {props.t().editBranch}
-                          </Text>
+                          <Icon name="git-branch" size={13} tone="muted" />
                         </View>
                       </If>
 
@@ -551,30 +542,35 @@ export function MessageList(props: MessageListProps) {
                       <If when={!isUser() && Boolean(props.onToggleSpeak)}>
                         <View
                           role="button"
-                          class={`px-1.5 py-0.5 rounded-md flex-row items-center gap-1 active:scale-95 transition-all duration-150 ${
+                          accessibilityLabel={tr(
+                            currentLocale(),
+                            props.speakingMsgId?.() === msg().id ? "voice.stopSpeaking" : "voice.speak",
+                          )}
+                          tooltip={
+                            <Tooltip>
+                              {tr(
+                                currentLocale(),
+                                props.speakingMsgId?.() === msg().id ? "voice.stopSpeaking" : "voice.speak",
+                              )}
+                            </Tooltip>
+                          }
+                          class={`h-[26px] min-w-[26px] px-1.5 rounded-md flex-row items-center justify-center gap-1 active:scale-95 transition-all duration-150 focus-visible:ring-2 focus-visible:ring-ring ${
                             props.speakingMsgId?.() === msg().id
                               ? "opacity-100 bg-accent/10 border border-accent/25"
                               : "opacity-70 hover:opacity-100 hover:bg-muted/70"
                           }`}
                           onPress={() => props.onToggleSpeak?.(msg().id, liveContent())}
                         >
+                          <Icon
+                            name={props.speakingMsgId?.() === msg().id ? "square" : "volume-2"}
+                            size={props.speakingMsgId?.() === msg().id ? 10 : 13}
+                            tone={props.speakingMsgId?.() === msg().id ? "accent" : "muted"}
+                          />
                           <If when={props.speakingMsgId?.() === msg().id}>
-                            <View class="w-1.5 h-1.5 rounded-full bg-accent" />
+                            <Text class="text-[11px] font-medium text-accent">
+                              {tr(currentLocale(), "voice.stopSpeaking")}
+                            </Text>
                           </If>
-                          <Text
-                            class={`text-xs ${
-                              props.speakingMsgId?.() === msg().id
-                                ? "text-accent font-medium"
-                                : "text-muted-foreground"
-                            }`}
-                          >
-                            {tr(
-                              currentLocale(),
-                              props.speakingMsgId?.() === msg().id
-                                ? "voice.stopSpeaking"
-                                : "voice.speak",
-                            )}
-                          </Text>
                         </View>
                       </If>
 

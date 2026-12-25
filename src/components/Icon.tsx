@@ -4,11 +4,13 @@ import bookOpen from "../../assets/icons/book-open.svg";
 import chevronDown from "../../assets/icons/chevron-down.svg";
 import chevronLeft from "../../assets/icons/chevron-left.svg";
 import chevronRight from "../../assets/icons/chevron-right.svg";
+import clock from "../../assets/icons/clock.svg";
 import copy from "../../assets/icons/copy.svg";
 import cpu from "../../assets/icons/cpu.svg";
 import folder from "../../assets/icons/folder.svg";
 import gitBranch from "../../assets/icons/git-branch.svg";
 import image from "../../assets/icons/image.svg";
+import lock from "../../assets/icons/lock.svg";
 import mic from "../../assets/icons/mic.svg";
 import panelLeft from "../../assets/icons/panel-left.svg";
 import paperclip from "../../assets/icons/paperclip.svg";
@@ -18,10 +20,14 @@ import plus from "../../assets/icons/plus.svg";
 import rotateCcw from "../../assets/icons/rotate-ccw.svg";
 import search from "../../assets/icons/search.svg";
 import settings from "../../assets/icons/settings.svg";
+import share from "../../assets/icons/share.svg";
+import shield from "../../assets/icons/shield.svg";
 import sliders from "../../assets/icons/sliders.svg";
 import sparkles from "../../assets/icons/sparkles.svg";
 import square from "../../assets/icons/square.svg";
 import terminal from "../../assets/icons/terminal.svg";
+import volume2 from "../../assets/icons/volume-2.svg";
+import zap from "../../assets/icons/zap.svg";
 
 const ICON_MAP = {
   "panel-left": panelLeft,
@@ -40,7 +46,13 @@ const ICON_MAP = {
   "chevron-down": chevronDown,
   "chevron-left": chevronLeft,
   "chevron-right": chevronRight,
+  clock,
   copy,
+  lock,
+  share,
+  shield,
+  "volume-2": volume2,
+  zap,
   "rotate-ccw": rotateCcw,
   search,
   "git-branch": gitBranch,

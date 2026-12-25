@@ -1,8 +1,10 @@
-import { cleanup, effect, keymap, Scroll, signal, Text, View } from "nsh";
+import { cleanup, computed, effect, keymap, Scroll, signal, Text, View } from "nsh";
 import { Input } from "nsh/base";
 import { streamChat } from "../client";
-import { tr, type I18nKey, type Locale } from "../i18n";
+import { getStrings, tr, type I18nKey, type Locale } from "../i18n";
+import { parseStreamingBlocksCached } from "../stream-smooth";
 import type { TurnMetrics } from "../types";
+import { MarkdownBlocks } from "./MarkdownBlocks";
 
 export interface CompareModelOption {
   id: string;
@@ -112,9 +114,18 @@ export function CompareModal(props: CompareModalProps) {
     return (
       <View class="flex-1 min-w-0 rounded-[16px] bg-card border border-border flex-col overflow-hidden">
         <View class="px-3 py-2 border-b border-border flex-row items-center justify-between gap-2 bg-secondary/40">
-          <Text class="text-[12px] font-medium text-foreground">
-            {title}: {currentOpt()?.label ?? "—"}
-          </Text>
+          <View class="flex-row items-center gap-1.5 flex-1 min-w-0">
+            <Text class="text-[12px] font-medium text-foreground" style={{ numberOfLines: 1 }}>
+              {title}: {currentOpt()?.label ?? "—"}
+            </Text>
+            <If when={Boolean(currentOpt())}>
+              <View class="px-1.5 py-0.5 rounded bg-muted">
+                <Text class="text-[10px] text-muted-foreground">
+                  {currentOpt()?.route === "cloud" ? "Cloud" : "Local"}
+                </Text>
+              </View>
+            </If>
+          </View>
           <View
             role="button"
             class="px-2 py-0.5 rounded-md bg-muted hover:bg-muted/80"
@@ -131,9 +142,22 @@ export function CompareModal(props: CompareModalProps) {
             <Text class="text-[12px] text-destructive">{state().error}</Text>
           </If>
           <If when={!state().error}>
-            <Text class="text-sm text-foreground leading-6">
-              {state().content || (state().running ? L("compare.generating") : "—")}
-            </Text>
+            <If
+              when={Boolean(state().content)}
+              else={
+                <Text class="text-sm text-muted-foreground leading-6">
+                  {state().running ? L("compare.generating") : "—"}
+                </Text>
+              }
+            >
+              <MarkdownBlocks
+                t={() => getStrings(props.locale())}
+                locale={props.locale}
+                blocks={computed(() => parseStreamingBlocksCached(state().content))}
+                isStreaming={() => state().running}
+                onCopied={() => undefined}
+              />
+            </If>
           </If>
         </Scroll>
         <View class="px-3 py-2 border-t border-border flex-row items-center justify-between">
@@ -217,11 +241,25 @@ export function CompareModal(props: CompareModalProps) {
             />
             <View
               role="button"
-              class="px-4 py-1.5 rounded-lg bg-primary justify-center"
-              onPress={() => void runBoth()}
+              class={`px-4 py-1.5 rounded-lg justify-center active:scale-95 transition-all ${
+                paneA().running || paneB().running ? "bg-destructive" : "bg-primary"
+              }`}
+              onPress={() => {
+                if (paneA().running || paneB().running) {
+                  abortCtrl?.abort();
+                } else {
+                  void runBoth();
+                }
+              }}
             >
-              <Text class="text-xs font-medium text-primary-foreground">
-                {L("compare.runBtn")}
+              <Text
+                class={`text-xs font-medium ${
+                  paneA().running || paneB().running
+                    ? "text-destructive-foreground"
+                    : "text-primary-foreground"
+                }`}
+              >
+                {paneA().running || paneB().running ? getStrings(props.locale()).stop : L("compare.runBtn")}
               </Text>
             </View>
           </View>

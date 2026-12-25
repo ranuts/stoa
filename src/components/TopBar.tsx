@@ -1,7 +1,7 @@
 import { cleanup, effect, keymap, signal, Text, View } from "nsh";
-import { Input } from "nsh/base";
+import { Input, Tooltip } from "nsh/base";
 import type { UiStrings } from "../i18n";
-import { getMonoFontFamily } from "../theme";
+import { detectPlatform } from "../platform";
 import { Icon } from "./Icon";
 
 export interface TopBarProps {
@@ -15,6 +15,7 @@ export interface TopBarProps {
   engineRssMb: () => number | null;
   contextOccupancyLabel: () => string;
   workspaceDir: () => string;
+  hasRightDockContent?: () => boolean;
   workspacePanelOpen: () => boolean;
   settingsActive: () => boolean;
   onToggleSidebar: () => void;
@@ -51,13 +52,19 @@ export function TopBar(props: TopBarProps) {
     );
     cleanup(offEsc);
   });
+  const isMac = detectPlatform() === "macos";
+  const needsTrafficLightPad = () => props.desktop && isMac && !props.sidebarOpen?.();
+
   return (
-    <View class="px-6 pt-10 pb-2">
-      <View class="h-9 flex-row items-center justify-between gap-2">
+    <View
+      class={`${!props.desktop ? "pt-12" : "pt-2.5"} pb-1.5 pr-5 ${needsTrafficLightPad() ? "pl-[78px]" : "pl-5"}`}
+    >
+      <View class="h-8 flex-row items-center justify-between gap-2">
       <View class="flex-1 min-w-0 flex-row items-center gap-2">
         <View
           role="button"
           accessibilityLabel="Toggle Sidebar"
+          tooltip={<Tooltip>{props.sidebarOpen?.() ? "Hide sidebar (⌘\\)" : "Show sidebar (⌘\\)"}</Tooltip>}
           class="w-7 h-7 rounded-lg hover:bg-muted/70 active:scale-95 items-center justify-center transition-all duration-150 focus-visible:ring-2 focus-visible:ring-ring"
           onPress={props.onToggleSidebar}
         >
@@ -70,7 +77,8 @@ export function TopBar(props: TopBarProps) {
             else={
               <View
                 role="button"
-                class="px-2 py-0.5 rounded-md hover:bg-muted/60 transition-colors max-w-md"
+                tooltip={<Tooltip>{props.t().renameThread} (2× click)</Tooltip>}
+                class="group px-2 py-0.5 rounded-md hover:bg-muted/60 transition-colors max-w-md flex-row items-center gap-1.5 focus-visible:ring-2 focus-visible:ring-ring"
                 onPress={() => {
                   const now = Date.now();
                   if (now - lastTitleClick < 340 && props.onRenameSession) {
@@ -88,6 +96,11 @@ export function TopBar(props: TopBarProps) {
                 >
                   {props.sessionTitle()}
                 </Text>
+                <If when={Boolean(props.onRenameSession)}>
+                  <View class="opacity-0 group-hover:opacity-60 transition-opacity">
+                    <Icon name="pen-line" size={11} tone="muted" />
+                  </View>
+                </If>
               </View>
             }
           >
@@ -114,7 +127,7 @@ export function TopBar(props: TopBarProps) {
 
         <If when={props.isGenerating()}>
           <View class="px-2 py-0.5 rounded-full bg-muted/70 flex-row items-center gap-1.5">
-            <View class="w-1.5 h-1.5 rounded-full" style={{ backgroundColor: "#0a6cff" }} />
+            <View class="w-1.5 h-1.5 rounded-full bg-accent" />
             <Text class="text-[11px] text-muted-foreground">
               {props.t().streamingLabel}
               {props.progressDots()}
@@ -124,10 +137,11 @@ export function TopBar(props: TopBarProps) {
       </View>
 
       <View class="flex-row items-center gap-1">
-        <If when={props.desktop && Boolean(props.workspaceDir())}>
+        <If when={props.desktop && (Boolean(props.workspaceDir()) || Boolean(props.hasRightDockContent?.()))}>
           <View
             role="button"
             accessibilityLabel="Toggle Workspace Dock"
+            tooltip={<Tooltip>{props.t().workspaceFolder}</Tooltip>}
             class={`w-7 h-7 rounded-lg items-center justify-center transition-all duration-150 active:scale-95 focus-visible:ring-2 focus-visible:ring-ring ${
               props.workspacePanelOpen() ? "bg-muted" : "hover:bg-muted/70"
             }`}
@@ -145,7 +159,8 @@ export function TopBar(props: TopBarProps) {
           <View
             role="button"
             accessibilityLabel={props.t().exportMd}
-            class={`h-7 px-2 rounded-lg flex-row items-center gap-1 active:scale-95 transition-all duration-150 ${
+            tooltip={<Tooltip>{props.t().exportMd}</Tooltip>}
+            class={`h-7 px-2 rounded-lg flex-row items-center gap-1 active:scale-95 transition-all duration-150 focus-visible:ring-2 focus-visible:ring-ring ${
               exported() ? "bg-accent/10" : "hover:bg-muted/70"
             }`}
             onPress={() => {
@@ -154,7 +169,7 @@ export function TopBar(props: TopBarProps) {
               setTimeout(() => exported.set(false), 1600);
             }}
           >
-            <If when={exported()} else={<Icon name="copy" size={13} tone="muted" />}>
+            <If when={exported()} else={<Icon name="share" size={13} tone="muted" />}>
               <Text class="text-xs font-medium text-accent">✓</Text>
             </If>
             <If when={exported()}>

@@ -1,4 +1,4 @@
-import { cleanup, effect, Text, View, signal } from "nsh";
+import { cleanup, effect, Scroll, Text, View, signal } from "nsh";
 import { tr, type Locale, type UiStrings } from "../i18n";
 import { parseStreamingBlocksCached } from "../stream-smooth";
 import { getMonoFontFamily } from "../theme";
@@ -190,8 +190,23 @@ export function TurnProcessView(props: TurnProcessViewProps) {
   return (
     <If when={hasAny()}>
       <View class="mb-3.5 flex-col">
-        {/* Settled unified Turn Process header with hairline bottom divider */}
-        <If when={!props.running()}>
+        {/* Unified Turn Process header: live pulse while running, collapsible summary when settled */}
+        <If
+          when={!props.running()}
+          else={
+            <View class="w-full pb-2 border-b border-border/45 flex-row items-center gap-2">
+              <View class="w-1.5 h-1.5 rounded-full bg-accent" />
+              <Text class="text-[12.5px] font-medium text-foreground/85" style={monoFont()}>
+                {summaryHeaderLabel()}
+              </Text>
+              <If when={elapsedSec() > 0}>
+                <Text class="text-[11.5px] text-muted-foreground/75" style={monoFont()}>
+                  {elapsedSec()}s
+                </Text>
+              </If>
+            </View>
+          }
+        >
           <View
             role="button"
             class="w-full pb-2 border-b border-border/55 flex-row items-center gap-1.5 hover:opacity-85 active:scale-[0.995] transition-opacity"
@@ -247,7 +262,7 @@ export function TurnProcessView(props: TurnProcessViewProps) {
                 </View>
 
                 <If when={props.reasoningExpanded()}>
-                  <View class="mt-1.5 ml-1.5 pl-3.5 border-l border-border/75 opacity-85">
+                  <Scroll class="mt-1.5 ml-1.5 max-h-[320px] pl-3.5 border-l border-border/75 opacity-85">
                     <MarkdownBlocks
                       t={props.t}
                       locale={props.locale}
@@ -256,7 +271,7 @@ export function TurnProcessView(props: TurnProcessViewProps) {
                       onOpenArtifact={props.onOpenArtifact}
                       onCopied={props.onCopied}
                     />
-                  </View>
+                  </Scroll>
                 </If>
               </View>
             </If>

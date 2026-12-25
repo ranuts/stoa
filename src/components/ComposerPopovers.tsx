@@ -296,12 +296,12 @@ export function ComposerPopovers(props: ComposerProps) {
       {/* Permission Mode Selector Popover */}
       <If when={props.permMenuOpen()}>
         <View
-          class={`absolute ${anchorClass()} left-36 w-72 rounded-2xl bg-card border border-border shadow-xl p-1.5 flex-col gap-0.5`}
+          class={`absolute ${anchorClass()} left-24 w-72 rounded-2xl bg-card border border-border shadow-xl p-1.5 flex-col gap-0.5`}
         >
           <Text class="px-2.5 py-1 text-[11px] font-medium text-muted-foreground">
             {L("composer.permMenuTitle")}
           </Text>
-          <Each of={permissionOptions}>
+          <Each of={permissionOptions} key={(opt) => opt.id}>
             {(opt) => {
               const active = () => props.permissionMode() === opt().id;
               return (
@@ -393,41 +393,6 @@ export function ComposerPopovers(props: ComposerProps) {
           >
             <Icon name="copy" size={14} tone="muted" />
             <Text class="text-[13px] text-foreground">{L("composer.pasteScreenshot")}</Text>
-          </View>
-          <View class="h-[1px] bg-border my-1" />
-          <View
-            role="button"
-            class="px-3 py-2 rounded-[10px] hover:bg-muted/80 flex-row items-center justify-between transition-colors"
-            onPress={props.onToggleThinking}
-          >
-            <View class="flex-row items-center gap-2.5">
-              <Icon name="sparkles" size={14} tone={props.enableThinking() ? "accent" : "muted"} />
-              <Text class="text-[13px] text-foreground">{props.t().thinkingOn}</Text>
-            </View>
-            <Text
-              class={`text-[11.5px] font-medium ${
-                props.enableThinking() ? "text-accent" : "text-muted-foreground"
-              }`}
-            >
-              {props.enableThinking() ? "ON" : "OFF"}
-            </Text>
-          </View>
-          <View
-            role="button"
-            class="px-3 py-2 rounded-[10px] hover:bg-muted/80 flex-row items-center justify-between transition-colors"
-            onPress={props.onToggleWebSearch}
-          >
-            <View class="flex-row items-center gap-2.5">
-              <Icon name="plug" size={14} tone={props.webSearchEnabled() ? "accent" : "muted"} />
-              <Text class="text-[13px] text-foreground">{L("composer.webSearchMenu")}</Text>
-            </View>
-            <Text
-              class={`text-[11.5px] font-medium ${
-                props.webSearchEnabled() ? "text-accent" : "text-muted-foreground"
-              }`}
-            >
-              {props.webSearchEnabled() ? "ON" : "OFF"}
-            </Text>
           </View>
           <View class="h-[1px] bg-border my-1" />
           <View

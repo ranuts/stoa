@@ -103,14 +103,23 @@ export function CommandPalette(props: CommandPaletteProps) {
     },
   ];
 
-  const actionOffset = () => (!query().trim() ? quickActions().length : 0);
+  const filteredActions = () => {
+    const q = query().trim().toLowerCase();
+    const all = quickActions();
+    if (!q) return all;
+    return all.filter(
+      (a) => a.label.toLowerCase().includes(q) || a.id.toLowerCase().includes(q),
+    );
+  };
+
+  const actionOffset = () => filteredActions().length;
   const totalCount = () => actionOffset() + hits().length;
 
   const activateSelected = () => {
     const idx = selectedIdx();
     const offset = actionOffset();
     if (offset > 0 && idx < offset) {
-      quickActions()[idx]?.run();
+      filteredActions()[idx]?.run();
       return;
     }
     const targetHit = hits()[idx - offset] ?? hits()[0];
@@ -121,6 +130,18 @@ export function CommandPalette(props: CommandPaletteProps) {
   };
 
   effect(() => {
+    const offEsc = keymap.bind(
+      "escape",
+      () => {
+        if (query().trim()) {
+          query.set("");
+          selectedIdx.set(0);
+        } else {
+          props.onClose();
+        }
+      },
+      { when: "always", overFocused: true },
+    );
     const offDown = keymap.bind(
       "down",
       () => {
@@ -138,6 +159,7 @@ export function CommandPalette(props: CommandPaletteProps) {
       { when: "always", overFocused: true },
     );
     cleanup(() => {
+      offEsc();
       offDown();
       offUp();
     });
@@ -181,13 +203,13 @@ export function CommandPalette(props: CommandPaletteProps) {
         </View>
 
         <Scroll class="flex-1" contentClass="p-2.5">
-          {/* Quick Actions (when query is empty) */}
-          <If when={!query().trim()}>
+          {/* Quick Actions (filtered alongside threads) */}
+          <If when={filteredActions().length > 0}>
             <View class="mb-3">
               <Text class="px-2.5 py-1 text-[11px] font-medium text-muted-foreground">
                 {L("palette.quickActions")}
               </Text>
-              <Each of={quickActions()}>
+              <Each of={filteredActions()} key={(a) => a.id}>
                 {(act, idx) => (
                   <View
                     role="button"
@@ -217,14 +239,16 @@ export function CommandPalette(props: CommandPaletteProps) {
             <If
               when={hits().length > 0}
               else={
-                <View class="px-3 py-8 items-center">
-                  <Text class="text-[12.5px] text-muted-foreground">
-                    {L("palette.noMatches")}
-                  </Text>
-                </View>
+                <If when={filteredActions().length === 0}>
+                  <View class="px-3 py-8 items-center">
+                    <Text class="text-[12.5px] text-muted-foreground">
+                      {L("palette.noMatches")}
+                    </Text>
+                  </View>
+                </If>
               }
             >
-              <Each of={hits()}>
+              <Each of={hits()} key={(h) => h.session.id}>
                 {(hit, hitIdx) => {
                   const isCurrent = () => hit().session.id === props.activeSessionId();
                   const isSelected = () => selectedIdx() === actionOffset() + hitIdx();
@@ -264,6 +288,10 @@ export function CommandPalette(props: CommandPaletteProps) {
             </If>
           </View>
         </Scroll>
+        <View class="px-4 py-2 border-t border-border/60 bg-secondary/40 flex-row items-center justify-between">
+          <Text class="text-[11px] text-muted-foreground/80">↑↓ Navigate · ↵ Open · Esc Close</Text>
+          <Text class="text-[11px] text-muted-foreground/70">{totalCount()} items</Text>
+        </View>
       </View>
     </View>
   );
