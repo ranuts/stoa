@@ -21,6 +21,8 @@ export function dismissTopOverlayOrAbort(ctx: GlobalShortcutContext): void {
     store.pendingAskUser()?.resolve("User dismissed the prompt.");
   } else if (store.pendingWebSetup()) {
     store.pendingWebSetup()?.resolve("local-only");
+  } else if (store.compareModalPrompt() !== null) {
+    store.compareModalPrompt.set(null);
   } else if (store.searchOpen()) {
     store.searchOpen.set(false);
     ctx.focusComposer();

@@ -358,10 +358,10 @@ export function PrivacyTab(props: SettingsModalProps) {
                               }`}
                             />
                             <View class="flex-col min-w-0 flex-1">
-                              <Text class="text-[12px] font-medium text-foreground">
+                              <Text class="text-[12px] font-medium text-foreground" style={{ numberOfLines: 1 }}>
                                 {dev().name}
                               </Text>
-                              <Text class="text-[10.5px] text-muted-foreground">
+                              <Text class="text-[10.5px] text-muted-foreground" style={{ numberOfLines: 1 }}>
                                 {info().isRelay ? "5G Relay" : "LAN"} · {info().host}
                               </Text>
                             </View>

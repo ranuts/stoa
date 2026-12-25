@@ -1,4 +1,4 @@
-import { Image, keyboardFrame, Text, View } from "nsh";
+import { Image, keyboardFrame, Scroll, Text, View } from "nsh";
 import type { JSX } from "nsh/jsx-runtime";
 import appIcon from "../../assets/logo-mark.png";
 import type { UiStrings } from "../i18n";
@@ -45,26 +45,16 @@ export function WelcomeStage(props: WelcomeStageProps) {
             {props.t().welcomeSub}
           </Text>
 
-          {/* Ambient Model Readiness / First-Run Onboarding Pill */}
-          <If when={Boolean(props.readinessLabel?.())}>
+          {/* Ambient First-Run Onboarding Pill (only shown when no model is ready, avoiding duplication with Composer pill) */}
+          <If when={Boolean(props.readinessLabel?.()) && !props.isReady?.()}>
             <View
               role="button"
-              class={`h-7 px-3 mb-5 rounded-full flex-row items-center gap-1.5 transition-all duration-150 active:scale-95 focus-visible:ring-2 focus-visible:ring-ring ${
-                props.isReady?.()
-                  ? "bg-secondary/80 hover:bg-muted/80"
-                  : "bg-amber-500/10 hover:bg-amber-500/15 border border-amber-500/25"
-              }`}
+              class="h-7 px-3 mb-5 rounded-full flex-row items-center gap-1.5 transition-all duration-150 active:scale-95 focus-visible:ring-2 focus-visible:ring-ring bg-amber-500/10 hover:bg-amber-500/15 border border-amber-500/25"
               onPress={() => props.onOpenModels?.()}
             >
-              <View
-                class={`w-1.5 h-1.5 rounded-full ${
-                  props.isReady?.() ? "bg-emerald-500" : "bg-amber-500"
-                }`}
-              />
+              <View class="w-1.5 h-1.5 rounded-full bg-amber-500" />
               <Text class="text-xs text-muted-foreground">{props.readinessLabel?.()}</Text>
-              <If when={!props.isReady?.()}>
-                <Icon name="chevron-right" size={11} tone="muted" />
-              </If>
+              <Icon name="chevron-right" size={11} tone="muted" />
             </View>
           </If>
         </If>

@@ -147,6 +147,8 @@ export function RemoteScreenModal(props: RemoteScreenModalProps) {
     }, 380);
   };
 
+  let pendingClickTimer: ReturnType<typeof setTimeout> | null = null;
+
   const handleScreenPress = (e: PressEvent) => {
     const size = canvasSize();
     if (size.w <= 0 || size.h <= 0) return;
@@ -157,13 +159,25 @@ export function RemoteScreenModal(props: RemoteScreenModalProps) {
     const now = Date.now();
     const isDouble =
       e.clickCount >= 2 ||
-      (now - lastTapAt < 320 &&
+      (now - lastTapAt < 260 &&
         Math.abs(lx - lastTapPos.x) < 28 &&
         Math.abs(ly - lastTapPos.y) < 28);
     lastTapAt = now;
     lastTapPos = { x: lx, y: ly };
     showTapFeedback(lx, ly, false);
-    triggerInput({ action: isDouble ? "double_click" : "click", x: nx, y: ny });
+    if (isDouble) {
+      if (pendingClickTimer) {
+        clearTimeout(pendingClickTimer);
+        pendingClickTimer = null;
+      }
+      triggerInput({ action: "double_click", x: nx, y: ny });
+    } else {
+      if (pendingClickTimer) clearTimeout(pendingClickTimer);
+      pendingClickTimer = setTimeout(() => {
+        pendingClickTimer = null;
+        triggerInput({ action: "click", x: nx, y: ny });
+      }, 220);
+    }
   };
 
   const handleScreenLongPress = (e: PressEvent) => {
@@ -232,42 +246,28 @@ export function RemoteScreenModal(props: RemoteScreenModalProps) {
           <View class="flex-row items-center gap-1.5">
             <View
               role="button"
-              class={`px-2 py-1 rounded-md active:scale-95 ${
+              class={`px-2.5 py-1.5 rounded-lg active:scale-95 ${
                 zoomed() ? "bg-sky-500/80" : "bg-zinc-800"
               }`}
               onPress={() => zoomed.update((v) => !v)}
             >
-              <Text class="text-[11px] font-medium text-zinc-100">
+              <Text class="text-xs font-medium text-zinc-100">
                 {zoomed() ? "2×" : "1×"}
               </Text>
             </View>
             <View
               role="button"
-              class="px-2 py-1 rounded-md bg-zinc-800 active:scale-95"
-              onPress={() => triggerInput({ action: "scroll", dy: 5 })}
-            >
-              <Text class="text-[11px] text-zinc-200">↑</Text>
-            </View>
-            <View
-              role="button"
-              class="px-2 py-1 rounded-md bg-zinc-800 active:scale-95"
-              onPress={() => triggerInput({ action: "scroll", dy: -5 })}
-            >
-              <Text class="text-[11px] text-zinc-200">↓</Text>
-            </View>
-            <View
-              role="button"
-              class="px-2 py-1 rounded-md bg-zinc-800 active:scale-95"
+              class="px-2.5 py-1.5 rounded-lg bg-zinc-800 active:scale-95"
               onPress={requestManualSnapshot}
             >
-              <Text class="text-[11px] text-zinc-200">{L("remote.sync")}</Text>
+              <Text class="text-xs text-zinc-200">{L("remote.sync")}</Text>
             </View>
             <View
               role="button"
-              class="px-2 py-1 rounded-md bg-zinc-800 active:scale-95"
+              class="px-2.5 py-1.5 rounded-lg bg-zinc-800 active:scale-95"
               onPress={() => paused.update((v) => !v)}
             >
-              <Text class="text-[11px] text-zinc-200">
+              <Text class="text-xs text-zinc-200">
                 {paused() ? L("remote.play") : L("remote.pause")}
               </Text>
             </View>
@@ -377,7 +377,7 @@ export function RemoteScreenModal(props: RemoteScreenModalProps) {
             </If>
           </If>
 
-          <If when={Boolean(frame()?.dataUrl)}>
+          <If when={Boolean(frame()?.dataUrl) && keyboardFrame().height === 0}>
             <Text class="text-[10.5px] text-zinc-500 mt-2">{L("remote.gestureHint")}</Text>
           </If>
         </View>
@@ -386,11 +386,25 @@ export function RemoteScreenModal(props: RemoteScreenModalProps) {
         <View class="border-t border-zinc-800/90 bg-zinc-900/95 px-3 pt-2 pb-2.5 flex-col gap-2">
           <Scroll horizontal>
             <View class="flex-row items-center gap-1.5">
+              <View
+                role="button"
+                class="px-3 py-1.5 rounded-lg bg-zinc-800 border border-zinc-700/80 active:scale-95"
+                onPress={() => triggerInput({ action: "scroll", dy: 5 })}
+              >
+                <Text class="text-xs font-medium text-zinc-200">Scroll ↑</Text>
+              </View>
+              <View
+                role="button"
+                class="px-3 py-1.5 rounded-lg bg-zinc-800 border border-zinc-700/80 active:scale-95"
+                onPress={() => triggerInput({ action: "scroll", dy: -5 })}
+              >
+                <Text class="text-xs font-medium text-zinc-200">Scroll ↓</Text>
+              </View>
               <Each of={QUICK_KEYS} key={(k) => k.label}>
                 {(item) => (
                   <View
                     role="button"
-                    class="px-2.5 py-1 rounded-md bg-zinc-800 border border-zinc-700/80 active:scale-95"
+                    class="px-3 py-1.5 rounded-lg bg-zinc-800 border border-zinc-700/80 active:scale-95"
                     onPress={() =>
                       triggerInput({
                         action: "key",

@@ -1,7 +1,8 @@
-import { cleanup, effect, keymap, Scroll, signal, Text, View } from "nsh";
+import { cleanup, effect, keyboardFrame, keymap, safeArea, Scroll, signal, Text, View } from "nsh";
 import { Input } from "nsh/base";
 import type { ApprovalOutcome, ApprovalRequest } from "../harness";
 import { tr, type I18nKey, type Locale, type UiStrings } from "../i18n";
+import { detectPlatform, isDesktopPlatform } from "../platform";
 import { getMonoFontFamily } from "../theme";
 import { Icon, type IconName } from "./Icon";
 
@@ -68,9 +69,11 @@ export function ApprovalModal(props: ApprovalModalProps) {
     props.pending()?.resolve({ decision, feedback: note || undefined });
   };
 
+  const desktop = isDesktopPlatform();
+  const isMac = detectPlatform() === "macos";
+
   effect(() => {
     if (!props.pending()) return;
-    const offEsc = keymap.bind("escape", () => finish("deny"), { when: "always", overFocused: true });
     const offCmdEnter = keymap.bind("cmd+enter", () => finish("allow-once"), {
       when: "always",
       overFocused: true,
@@ -80,14 +83,20 @@ export function ApprovalModal(props: ApprovalModalProps) {
       overFocused: true,
     });
     cleanup(() => {
-      offEsc();
       offCmdEnter();
       offCtrlEnter();
     });
   });
 
   return (
-    <View class="absolute inset-0 items-center justify-center p-6">
+    <View
+      class="absolute inset-0 items-center justify-center p-4"
+      style={{
+        zIndex: 100,
+        paddingTop: Math.max(safeArea().top, 16),
+        paddingBottom: Math.max(keyboardFrame().height, safeArea().bottom, 16),
+      }}
+    >
       <View
         class="absolute inset-0"
         style={{ backgroundColor: "rgba(0, 0, 0, 0.35)" }}
@@ -99,11 +108,17 @@ export function ApprovalModal(props: ApprovalModalProps) {
       >
         <View class="flex-row items-center justify-between gap-2">
           <View class="flex-row items-center gap-2">
-            <Icon
-              name={approvalToolIcon(props.pending()?.req.toolName)}
-              size={16}
-              tone={isHighRisk() ? "destructive-foreground" : "accent"}
-            />
+            <View
+              class={`w-6 h-6 rounded-md items-center justify-center ${
+                isHighRisk() ? "bg-destructive" : "bg-accent/15"
+              }`}
+            >
+              <Icon
+                name={approvalToolIcon(props.pending()?.req.toolName)}
+                size={14}
+                tone={isHighRisk() ? "destructive-foreground" : "accent"}
+              />
+            </View>
             <Text class="text-[15px] font-medium text-foreground">
               {props.t().approvalTitle}
             </Text>
@@ -139,12 +154,16 @@ export function ApprovalModal(props: ApprovalModalProps) {
           onSubmit={() => finish("deny")}
         />
 
-        <View class="flex-row items-center justify-between gap-2 pt-1">
-          <Text class="text-[11px] text-muted-foreground/75">Esc · ⌘↵</Text>
-          <View class="flex-row justify-end gap-2">
+        <View class="flex-row flex-wrap items-center justify-between gap-2 pt-1">
+          <If when={desktop}>
+            <Text class="text-[11px] text-muted-foreground/75">
+              {isMac ? "Esc · ⌘↵" : "Esc · Ctrl+↵"}
+            </Text>
+          </If>
+          <View class="flex-row flex-wrap justify-end gap-2 flex-1">
             <View
               role="button"
-              class="px-3 py-1.5 rounded-[10px] bg-secondary border border-border hover:bg-muted/80 active:scale-95 transition-all focus-visible:ring-2 focus-visible:ring-ring"
+              class={`px-3 ${desktop ? "py-1.5" : "py-2.5"} rounded-[10px] bg-secondary border border-border hover:bg-muted/80 active:scale-95 transition-all focus-visible:ring-2 focus-visible:ring-ring`}
               onPress={() => finish("deny")}
             >
               <Text class="text-[12px] text-foreground">
@@ -154,7 +173,7 @@ export function ApprovalModal(props: ApprovalModalProps) {
             <If when={canAllowSession()}>
               <View
                 role="button"
-                class="px-3 py-1.5 rounded-[10px] bg-muted border border-border hover:bg-muted/80 active:scale-95 transition-all focus-visible:ring-2 focus-visible:ring-ring"
+                class={`px-3 ${desktop ? "py-1.5" : "py-2.5"} rounded-[10px] bg-muted border border-border hover:bg-muted/80 active:scale-95 transition-all focus-visible:ring-2 focus-visible:ring-ring`}
                 onPress={() => finish("allow-session")}
               >
                 <Text class="text-[12px] font-medium text-foreground">
@@ -166,7 +185,7 @@ export function ApprovalModal(props: ApprovalModalProps) {
             </If>
             <View
               role="button"
-              class={`px-3 py-1.5 rounded-[10px] hover:opacity-90 active:scale-95 transition-all focus-visible:ring-2 focus-visible:ring-ring ${
+              class={`px-3 ${desktop ? "py-1.5" : "py-2.5"} rounded-[10px] hover:opacity-90 active:scale-95 transition-all focus-visible:ring-2 focus-visible:ring-ring ${
                 isHighRisk() ? "bg-destructive" : "bg-primary"
               }`}
               onPress={() => finish("allow-once")}

@@ -1,6 +1,7 @@
-import { cleanup, effect, keymap, Scroll, Text, View, signal } from "nsh";
+import { cleanup, effect, keyboardFrame, keymap, safeArea, Scroll, Text, View, signal } from "nsh";
 import { Input } from "nsh/base";
 import { tr, type I18nKey, type Locale, type UiStrings } from "../i18n";
+import { isDesktopPlatform } from "../platform";
 import type { Session } from "../types";
 import { Icon, type IconName } from "./Icon";
 
@@ -129,19 +130,9 @@ export function CommandPalette(props: CommandPaletteProps) {
     }
   };
 
+  const desktop = isDesktopPlatform();
+
   effect(() => {
-    const offEsc = keymap.bind(
-      "escape",
-      () => {
-        if (query().trim()) {
-          query.set("");
-          selectedIdx.set(0);
-        } else {
-          props.onClose();
-        }
-      },
-      { when: "always", overFocused: true },
-    );
     const offDown = keymap.bind(
       "down",
       () => {
@@ -159,14 +150,20 @@ export function CommandPalette(props: CommandPaletteProps) {
       { when: "always", overFocused: true },
     );
     cleanup(() => {
-      offEsc();
       offDown();
       offUp();
     });
   });
 
   return (
-    <View class="absolute inset-0 items-center justify-center p-6">
+    <View
+      class={`absolute inset-0 items-center ${desktop ? "justify-center p-6" : "justify-start px-3"}`}
+      style={{
+        zIndex: 80,
+        paddingTop: desktop ? 24 : Math.max(safeArea().top + 12, 24),
+        paddingBottom: Math.max(keyboardFrame().height, safeArea().bottom, 16),
+      }}
+    >
       <View
         role="button"
         focusable={false}
@@ -194,8 +191,12 @@ export function CommandPalette(props: CommandPaletteProps) {
             role="button"
             class="px-2 py-0.5 rounded-[6px] bg-muted hover:bg-muted/80"
             onPress={() => {
-              if (query().trim()) query.set("");
-              else props.onClose();
+              if (query().trim()) {
+                query.set("");
+                selectedIdx.set(0);
+              } else {
+                props.onClose();
+              }
             }}
           >
             <Text class="text-[11px] text-muted-foreground">Esc</Text>
@@ -289,8 +290,18 @@ export function CommandPalette(props: CommandPaletteProps) {
           </View>
         </Scroll>
         <View class="px-4 py-2 border-t border-border/60 bg-secondary/40 flex-row items-center justify-between">
-          <Text class="text-[11px] text-muted-foreground/80">↑↓ Navigate · ↵ Open · Esc Close</Text>
-          <Text class="text-[11px] text-muted-foreground/70">{totalCount()} items</Text>
+          <Text class="text-[11px] text-muted-foreground/80">
+            {desktop
+              ? props.locale() === "zh"
+                ? "↑↓ 选择 · ↵ 打开 · Esc 关闭"
+                : "↑↓ Navigate · ↵ Open · Esc Close"
+              : props.locale() === "zh"
+                ? "点击条目跳转"
+                : "Tap an item to open"}
+          </Text>
+          <Text class="text-[11px] text-muted-foreground/70">
+            {props.locale() === "zh" ? `${totalCount()} 项` : `${totalCount()} items`}
+          </Text>
         </View>
       </View>
     </View>

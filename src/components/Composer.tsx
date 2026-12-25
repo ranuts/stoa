@@ -6,6 +6,7 @@ import type { LocalModelPaths } from "../engine";
 import { tr, type I18nKey, type Locale, type UiStrings } from "../i18n";
 import type { ModelSpec } from "../models";
 import type { AttachedDocument } from "../rag";
+import { getMonoFontFamily } from "../theme";
 import type { CloudConfig, ImageAttachment, RouteTarget, ServerStatus } from "../types";
 import type { SpeechLang } from "../voice";
 import { ComposerPopovers } from "./ComposerPopovers";
@@ -519,7 +520,12 @@ export function Composer(props: ComposerProps) {
                             : "#8a8a94",
                       }}
                     />
-                    <Text class="text-xs leading-4 font-medium text-foreground">
+                    <Text
+                      class={`text-xs leading-4 font-medium text-foreground ${
+                        props.desktop ? "max-w-[160px]" : "max-w-[116px]"
+                      }`}
+                      style={{ numberOfLines: 1 }}
+                    >
                       {props.currentModelDisplay()}
                     </Text>
                     <If when={Boolean(props.startingModelId?.())}>
@@ -626,11 +632,24 @@ export function Composer(props: ComposerProps) {
                 </View>
 
                 <View class="flex-row items-center gap-1.5">
-                  {/* Compact Context Occupancy pill */}
-                  <If when={(props.contextPercent?.() ?? 0) >= 10 && Boolean(props.onCompactContext)}>
+                  {/* Compact Context Occupancy pill (hidden when >=75% banner is already shown) */}
+                  <If
+                    when={
+                      (props.contextPercent?.() ?? 0) >= 10 &&
+                      (props.contextPercent?.() ?? 0) < 75 &&
+                      Boolean(props.onCompactContext)
+                    }
+                  >
                     <View
                       role="button"
                       accessibilityLabel="Compact context"
+                      tooltip={
+                        <Tooltip>
+                          {props.locale() === "zh"
+                            ? `上下文占用 ${props.contextPercent?.() ?? 0}% · 点击压缩历史释放空间`
+                            : `Context usage ${props.contextPercent?.() ?? 0}% · Click to compact history`}
+                        </Tooltip>
+                      }
                       class="h-8 px-2.5 rounded-full hover:bg-muted/70 flex-row items-center gap-1"
                       onPress={props.onCompactContext}
                     >
@@ -671,27 +690,46 @@ export function Composer(props: ComposerProps) {
                     </If>
                   </If>
 
+                  {/* Secondary Stop button when user types a queued follow-up while generating */}
+                  <If when={props.isGenerating() && props.draft().trim().length > 0}>
+                    <View
+                      role="button"
+                      accessibilityLabel={L("composer.stopGeneration")}
+                      tooltip={<Tooltip>{L("composer.stopGeneration")}</Tooltip>}
+                      class={`${props.desktop ? "w-8 h-8" : "w-10 h-10"} rounded-full bg-destructive/90 hover:opacity-90 items-center justify-center active:scale-90 transition-all`}
+                      onPress={() => props.onStop()}
+                    >
+                      <Icon name="square" size={13} tone="destructive-foreground" />
+                    </View>
+                  </If>
+
                   <View
                     role="button"
                     accessibilityLabel={
-                      props.isGenerating() ? L("composer.stopGeneration") : L("composer.sendMessage")
+                      props.isGenerating() && !props.draft().trim()
+                        ? L("composer.stopGeneration")
+                        : L("composer.sendMessage")
                     }
-                    class={`w-8 h-8 rounded-full items-center justify-center transition-all duration-150 active:scale-90 focus-visible:ring-2 focus-visible:ring-ring ${
-                      props.isGenerating()
+                    class={`${props.desktop ? "w-8 h-8" : "w-10 h-10"} rounded-full items-center justify-center transition-all duration-150 active:scale-90 focus-visible:ring-2 focus-visible:ring-ring ${
+                      props.isGenerating() && !props.draft().trim()
                         ? "bg-destructive shadow-xs hover:opacity-90"
-                        : props.canSend()
+                        : props.canSend() || (props.isGenerating() && props.draft().trim().length > 0)
                           ? "bg-primary shadow-xs hover:opacity-90"
                           : "bg-muted/70"
                     }`}
                     onPress={() => {
-                      if (props.isGenerating()) props.onStop();
-                      else if (props.canSend()) props.onSend();
+                      if (props.isGenerating() && !props.draft().trim()) props.onStop();
+                      else if (props.canSend() || props.draft().trim().length > 0) props.onSend();
                     }}
                   >
                     <Icon
-                      name={props.isGenerating() ? "square" : "arrow-up"}
-                      size={14}
-                      tone={props.isGenerating() || props.canSend() ? "primary-foreground" : "muted"}
+                      name={props.isGenerating() && !props.draft().trim() ? "square" : "arrow-up"}
+                      size={props.desktop ? 14 : 16}
+                      tone={
+                        props.isGenerating() || props.canSend()
+                          ? "primary-foreground"
+                          : "muted"
+                      }
                     />
                   </View>
                 </View>
@@ -718,7 +756,10 @@ export function Composer(props: ComposerProps) {
                     opacity: wavePhase() % 12 < 6 ? 1 : 0.4,
                   }}
                 />
-                <Text class="text-xs font-medium text-foreground">
+                <Text
+                  class="text-xs font-medium text-foreground"
+                  style={getMonoFontFamily() ? { fontFamily: getMonoFontFamily() } : {}}
+                >
                   {formatRecTimer(props.voiceElapsedSec?.() ?? 0)}
                 </Text>
               </View>

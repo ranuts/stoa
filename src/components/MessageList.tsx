@@ -3,6 +3,7 @@ import { Input, Link, Tooltip } from "nsh/base";
 import { stripLeakedToolCalls } from "../agent-runner";
 import { tr, type Locale, type UiStrings } from "../i18n";
 import { parseContentBlocks, type ContentBlock } from "../markdown";
+import { isDesktopPlatform } from "../platform";
 import { parseStreamingBlocksCached } from "../stream-smooth";
 import { getMonoFontFamily } from "../theme";
 import type { ArtifactItem, ChatMessage, TurnMetrics } from "../types";
@@ -134,6 +135,7 @@ export function MessageList(props: MessageListProps) {
 
   const currentLocale = (): Locale => props.locale?.() ?? "en";
 
+  const isDesktop = isDesktopPlatform();
   const monoFont = () => {
     const fam = getMonoFontFamily();
     return fam ? { fontFamily: fam } : {};
@@ -448,8 +450,9 @@ export function MessageList(props: MessageListProps) {
                   }
                 >
                   {/* Inline Message Editor */}
-                  <View class="w-[520px] max-w-full rounded-2xl bg-card border border-accent p-3 flex-col gap-2">
+                  <View class={`${isDesktop ? "w-[520px]" : "w-full"} max-w-full rounded-2xl bg-card border border-accent p-3 flex-col gap-2`}>
                     <Input
+                      autoFocus
                       class="min-h-16 max-h-40 text-sm text-foreground bg-transparent border-0"
                       multiline
                       value={editingDraft()}
@@ -480,12 +483,13 @@ export function MessageList(props: MessageListProps) {
                   </View>
                 </If>
 
-                {/* Quiet Footer Actions: always visible on latest reply, hover-reveal on history */}
+                {/* Quiet Footer Actions: always visible on latest reply & mobile, hover-reveal on desktop history */}
                 <If when={!isEditing() && (isUser() || (!isStreamingThis() && Boolean(liveContent())))}>
                   <View
                     class={`flex-row items-center mt-2 gap-3 transition-opacity duration-150 ${
                       isUser() ? "justify-end px-1" : "justify-between"
                     } ${
+                      !isDesktop ||
                       isLastMessage() ||
                       props.activeSourcesMsgId?.() === msg().id ||
                       copiedMsgId() === msg().id ||
@@ -499,16 +503,16 @@ export function MessageList(props: MessageListProps) {
                         role="button"
                         accessibilityLabel={props.t().copy}
                         tooltip={<Tooltip>{copiedMsgId() === msg().id ? props.t().copied : props.t().copy}</Tooltip>}
-                        class={`h-[26px] min-w-[26px] px-1.5 rounded-md flex-row items-center justify-center gap-1 active:scale-[0.94] transition-all duration-150 focus-visible:ring-2 focus-visible:ring-ring ${
+                        class={`${isDesktop ? "h-[26px] min-w-[26px]" : "h-9 min-w-9"} px-1.5 rounded-md flex-row items-center justify-center gap-1 active:scale-[0.94] transition-all duration-150 focus-visible:ring-2 focus-visible:ring-ring ${
                           copiedMsgId() === msg().id
                             ? "opacity-100 bg-accent/10"
                             : "opacity-70 hover:opacity-100 hover:bg-muted/70"
                         }`}
-                        onPress={() => triggerMsgCopy(msg().id, msg().content)}
+                        onPress={() => triggerMsgCopy(msg().id, isUser() ? msg().content : liveContent())}
                       >
                         <If
                           when={copiedMsgId() === msg().id}
-                          else={<Icon name="copy" size={13} tone="muted" />}
+                          else={<Icon name="copy" size={isDesktop ? 13 : 15} tone="muted" />}
                         >
                           <Text class="text-[11px] font-semibold text-accent">✓</Text>
                         </If>
@@ -520,10 +524,10 @@ export function MessageList(props: MessageListProps) {
                             role="button"
                             accessibilityLabel={props.t().regenerate}
                             tooltip={<Tooltip>{props.t().regenerate}</Tooltip>}
-                            class="w-[26px] h-[26px] rounded-md items-center justify-center opacity-70 hover:opacity-100 hover:bg-muted/70 active:scale-[0.96] transition-all duration-150 focus-visible:ring-2 focus-visible:ring-ring"
+                            class={`${isDesktop ? "w-[26px] h-[26px]" : "w-9 h-9"} rounded-md items-center justify-center opacity-70 hover:opacity-100 hover:bg-muted/70 active:scale-[0.96] transition-all duration-150 focus-visible:ring-2 focus-visible:ring-ring`}
                             onPress={() => props.onRegenerate(msg().id)}
                           >
-                            <Icon name="rotate-ccw" size={13} tone="muted" />
+                            <Icon name="rotate-ccw" size={isDesktop ? 13 : 15} tone="muted" />
                           </View>
                         }
                       >
@@ -531,13 +535,13 @@ export function MessageList(props: MessageListProps) {
                           role="button"
                           accessibilityLabel={props.t().editBranch}
                           tooltip={<Tooltip>{props.t().editBranch}</Tooltip>}
-                          class="w-[26px] h-[26px] rounded-md items-center justify-center opacity-70 hover:opacity-100 hover:bg-muted/70 active:scale-[0.96] transition-all duration-150 focus-visible:ring-2 focus-visible:ring-ring"
+                          class={`${isDesktop ? "w-[26px] h-[26px]" : "w-9 h-9"} rounded-md items-center justify-center opacity-70 hover:opacity-100 hover:bg-muted/70 active:scale-[0.96] transition-all duration-150 focus-visible:ring-2 focus-visible:ring-ring`}
                           onPress={() => {
                             editingMsgId.set(msg().id);
                             editingDraft.set(msg().content);
                           }}
                         >
-                          <Icon name="git-branch" size={13} tone="muted" />
+                          <Icon name="pen-line" size={isDesktop ? 13 : 15} tone="muted" />
                         </View>
                       </If>
 
@@ -557,7 +561,7 @@ export function MessageList(props: MessageListProps) {
                               )}
                             </Tooltip>
                           }
-                          class={`h-[26px] min-w-[26px] px-1.5 rounded-md flex-row items-center justify-center gap-1 active:scale-95 transition-all duration-150 focus-visible:ring-2 focus-visible:ring-ring ${
+                          class={`${isDesktop ? "h-[26px] min-w-[26px]" : "h-9 min-w-9"} px-1.5 rounded-md flex-row items-center justify-center gap-1 active:scale-95 transition-all duration-150 focus-visible:ring-2 focus-visible:ring-ring ${
                             props.speakingMsgId?.() === msg().id
                               ? "opacity-100 bg-accent/10 border border-accent/25"
                               : "opacity-70 hover:opacity-100 hover:bg-muted/70"
@@ -689,18 +693,20 @@ export function MessageList(props: MessageListProps) {
         }}
       />
 
-      {/* Floating Jump-to-Bottom Button */}
+      {/* Floating Jump-to-Bottom Button (centered on reading axis) */}
       <If when={showJumpBottom()}>
-        <View
-          role="button"
-          accessibilityLabel="Scroll to latest message"
-          class="absolute bottom-4 right-6 w-8 h-8 rounded-full bg-card border border-border shadow-md items-center justify-center hover:bg-muted active:scale-[0.95] transition-transform"
-          onPress={() => {
-            listRef?.scrollToEnd({ animated: true });
-            showJumpBottom.set(false);
-          }}
-        >
-          <Icon name="chevron-down" size={15} tone="foreground" />
+        <View class="absolute bottom-4 left-0 right-0 items-center" style={{ pointerEvents: "box-none" }}>
+          <View
+            role="button"
+            accessibilityLabel="Scroll to latest message"
+            class={`${isDesktop ? "w-8 h-8" : "w-10 h-10"} rounded-full bg-card border border-border shadow-md items-center justify-center hover:bg-muted active:scale-[0.95] transition-transform`}
+            onPress={() => {
+              listRef?.scrollToEnd({ animated: true });
+              showJumpBottom.set(false);
+            }}
+          >
+            <Icon name="chevron-down" size={isDesktop ? 15 : 17} tone="foreground" />
+          </View>
         </View>
       </If>
     </View>

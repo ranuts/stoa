@@ -1,4 +1,4 @@
-import { cleanup, colorScheme, computed, effect, Image, keymap, Scroll, Text, View, signal } from "nsh";
+import { cleanup, colorScheme, computed, effect, Image, keymap, safeArea, Scroll, Text, View, signal } from "nsh";
 import { Input, Tooltip } from "nsh/base";
 import { Menu, isAvailable as isDesktop } from "nsh/desktop";
 import appIcon from "../../assets/logo-mark.png";
@@ -123,8 +123,13 @@ export function Sidebar(props: SidebarProps) {
     }),
   );
 
+  const mobileActionSession = signal<Session | null>(null);
+
   const openThreadMenu = (s: Session, pos?: { x: number; y: number }) => {
-    if (!isDesktop) return;
+    if (!isDesktop) {
+      mobileActionSession.set(s);
+      return;
+    }
     const t = props.t();
     void Menu.popup(
       [
@@ -165,9 +170,14 @@ export function Sidebar(props: SidebarProps) {
   };
 
   return (
-    <View class="w-60 shrink-0 bg-sidebar border-r border-sidebar-border flex-col">
-      {/* macOS Traffic-Light Clearance + Brand Mark (locked to shared pt-10 + h-9 baseline & 20px left rail) */}
-      <View class="px-5 pt-10 pb-2">
+    <View
+      class={`${isDesktop ? "w-60" : "w-[272px]"} shrink-0 bg-sidebar border-r border-sidebar-border flex-col relative`}
+    >
+      {/* macOS Traffic-Light Clearance / Mobile SafeArea + Brand Mark */}
+      <View
+        class={`px-5 ${isDesktop ? "pt-10" : ""} pb-2`}
+        style={!isDesktop ? { paddingTop: Math.max(safeArea().top, 12) } : undefined}
+      >
         <View class="h-9 flex-row items-center gap-2">
           <Image src={appIcon} class="w-5 h-5 rounded-md" />
           <Text class="text-sm font-medium text-sidebar-foreground tracking-tight">Stoa</Text>
@@ -178,19 +188,21 @@ export function Sidebar(props: SidebarProps) {
       <View class="px-2.5 pb-2.5 flex-col gap-0.5">
         <View
           role="button"
-          class="px-2.5 py-2 rounded-lg hover:bg-sidebar-accent/80 active:scale-95 flex-row items-center justify-between transition-all duration-150 focus-visible:ring-2 focus-visible:ring-ring"
+          class={`px-2.5 ${isDesktop ? "py-2" : "py-2.5"} rounded-lg hover:bg-sidebar-accent/80 active:scale-95 flex-row items-center justify-between transition-all duration-150 focus-visible:ring-2 focus-visible:ring-ring`}
           onPress={props.onNewThread}
         >
           <View class="flex-row items-center gap-2.5">
             <Icon name="pen-line" size={14} tone="foreground" />
             <Text class="text-sm font-medium text-sidebar-foreground">{props.t().newThread}</Text>
           </View>
-          <Text class="text-xs text-muted-foreground/60">⌘N</Text>
+          <If when={isDesktop}>
+            <Text class="text-xs text-muted-foreground/60">⌘N</Text>
+          </If>
         </View>
 
         <View
           role="button"
-          class="px-2.5 py-2 rounded-lg hover:bg-sidebar-accent/80 active:scale-95 flex-row items-center justify-between transition-all duration-150 focus-visible:ring-2 focus-visible:ring-ring"
+          class={`px-2.5 ${isDesktop ? "py-2" : "py-2.5"} rounded-lg hover:bg-sidebar-accent/80 active:scale-95 flex-row items-center justify-between transition-all duration-150 focus-visible:ring-2 focus-visible:ring-ring`}
           onPress={props.onOpenSearch}
         >
           <View class="flex-row items-center gap-2.5 flex-1 min-w-0">
@@ -233,7 +245,7 @@ export function Sidebar(props: SidebarProps) {
 
       {/* Grouped Thread List with Soft Edge Fade Overlays (GPUI-native linear gradient) */}
       <View class="flex-1 relative">
-        <Scroll class="flex-1" contentClass="px-2.5 pt-3 pb-4">
+        <Scroll class="flex-1" contentClass="px-2.5 pt-4 pb-4">
           <Each of={groups()} key={(g) => g.label}>
             {(group) => (
               <View class="mb-3">
@@ -242,7 +254,8 @@ export function Sidebar(props: SidebarProps) {
                 </Text>
               <Each of={group().items} key={(s) => s.id}>
                 {(s) => {
-                  const active = () => props.activeSessionId() === s().id;
+                  const active = () =>
+                    props.mainView() === "chat" && props.activeSessionId() === s().id;
                   const isRenaming = () => renamingId() === s().id;
 
                   return (
@@ -251,8 +264,7 @@ export function Sidebar(props: SidebarProps) {
                       else={
                         <View
                           role="button"
-                          tooltip={<Tooltip>{s().title}</Tooltip>}
-                          class={`px-2.5 h-8 mb-0.5 rounded-lg flex-row items-center justify-between gap-1.5 transition-colors duration-150 focus-visible:ring-2 focus-visible:ring-ring ${
+                          class={`group px-2.5 ${isDesktop ? "h-8" : "h-11"} mb-0.5 rounded-lg flex-row items-center justify-between gap-1.5 transition-colors duration-150 focus-visible:ring-2 focus-visible:ring-ring ${
                             multiSelect() && selectedIds()[s().id]
                               ? "bg-accent/15"
                               : active()
@@ -329,14 +341,14 @@ export function Sidebar(props: SidebarProps) {
                             <View
                               role="button"
                               accessibilityLabel="Thread actions"
-                              class={`w-6 h-6 shrink-0 rounded-md items-center justify-center transition-opacity duration-150 ${
-                                active() || hoveredId() === s().id
-                                  ? "opacity-70 hover:opacity-100 hover:bg-muted/80"
+                              class={`${isDesktop ? "w-6 h-6" : "w-8 h-8"} shrink-0 rounded-md items-center justify-center transition-opacity duration-150 ${
+                                !isDesktop || active() || hoveredId() === s().id
+                                  ? "opacity-75 hover:opacity-100 hover:bg-muted/80"
                                   : "opacity-0"
                               }`}
                               style={{
                                 pointerEvents:
-                                  active() || hoveredId() === s().id ? "auto" : "none",
+                                  !isDesktop || active() || hoveredId() === s().id ? "auto" : "none",
                               }}
                               onPress={(e) => {
                                 openThreadMenu(
@@ -353,7 +365,7 @@ export function Sidebar(props: SidebarProps) {
                       }
                     >
                         <View
-                          class="px-2 h-9 mb-0.5 rounded-lg bg-background border border-accent flex-row items-center gap-1"
+                          class="px-2 h-8 mb-0.5 rounded-lg bg-background border border-accent flex-row items-center gap-1"
                           onKeyDown={(e) => {
                             if (e.key === "Escape") renamingId.set(null);
                           }}
@@ -396,7 +408,7 @@ export function Sidebar(props: SidebarProps) {
         </Each>
         </Scroll>
         <View
-          class="absolute top-0 left-0 right-0 h-6 z-10"
+          class="absolute top-0 left-0 right-0 h-3 z-10"
           style={{
             pointerEvents: "none",
             backgroundImage:
@@ -406,7 +418,7 @@ export function Sidebar(props: SidebarProps) {
           }}
         />
         <View
-          class="absolute bottom-0 left-0 right-0 h-6 z-10"
+          class="absolute bottom-0 left-0 right-0 h-5 z-10"
           style={{
             pointerEvents: "none",
             backgroundImage:
@@ -417,22 +429,98 @@ export function Sidebar(props: SidebarProps) {
         />
       </View>
 
+      {/* Mobile Thread Action Sheet */}
+      <If when={!isDesktop && Boolean(mobileActionSession())}>
+        <View
+          class="absolute inset-0 z-40 bg-black/40 justify-end"
+          role="button"
+          onPress={() => mobileActionSession.set(null)}
+        >
+          <View
+            class="bg-card border-t border-border rounded-t-2xl p-3 flex-col gap-1.5"
+            style={{ paddingBottom: Math.max(safeArea().bottom, 16) }}
+            onPress={() => {}}
+          >
+            <View class="w-8 h-1 rounded-full bg-muted-foreground/30 self-center mb-1" />
+            <Text class="px-2 pb-1 text-xs font-medium text-muted-foreground" style={{ numberOfLines: 1 }}>
+              {mobileActionSession()?.title ?? ""}
+            </Text>
+            <View
+              role="button"
+              class="px-3 py-2.5 rounded-xl bg-secondary active:scale-[0.99]"
+              onPress={() => {
+                const s = mobileActionSession();
+                mobileActionSession.set(null);
+                if (s) {
+                  renamingId.set(s.id);
+                  renameDraft.set(s.title);
+                }
+              }}
+            >
+              <Text class="text-sm text-foreground">{props.t().renameThread}</Text>
+            </View>
+            <View
+              role="button"
+              class="px-3 py-2.5 rounded-xl bg-secondary active:scale-[0.99]"
+              onPress={() => {
+                const s = mobileActionSession();
+                mobileActionSession.set(null);
+                if (s) props.onTogglePinSession(s.id);
+              }}
+            >
+              <Text class="text-sm text-foreground">
+                {mobileActionSession()?.pinned ? props.t().unpinThread : props.t().pinThread}
+              </Text>
+            </View>
+            <View
+              role="button"
+              class="px-3 py-2.5 rounded-xl bg-secondary active:scale-[0.99]"
+              onPress={() => {
+                const s = mobileActionSession();
+                mobileActionSession.set(null);
+                if (s) props.onExportSession(s.id);
+              }}
+            >
+              <Text class="text-sm text-foreground">{props.t().exportMd}</Text>
+            </View>
+            <If when={props.sessions().length > 1}>
+              <View
+                role="button"
+                class="px-3 py-2.5 rounded-xl bg-destructive/15 active:scale-[0.99]"
+                onPress={() => {
+                  const s = mobileActionSession();
+                  mobileActionSession.set(null);
+                  if (s) props.onDeleteSession(s.id);
+                }}
+              >
+                <Text class="text-sm font-medium text-destructive">{props.t().deleteThread}</Text>
+              </View>
+            </If>
+          </View>
+        </View>
+      </If>
+
       {/* Bottom Footer: Multi-Select Action Bar OR Settings */}
-      <View class="p-2.5 border-t border-border/60">
+      <View
+        class="p-2.5 border-t border-border/60"
+        style={!isDesktop ? { paddingBottom: Math.max(safeArea().bottom, 12) } : undefined}
+      >
         <If
           when={multiSelect()}
           else={
             <View
               role="button"
               accessibilityLabel="Settings"
-              class="px-2.5 py-2 rounded-[9px] hover:bg-muted/70 active:scale-[0.98] flex-row items-center justify-between transition-all duration-150 focus-visible:ring-2 focus-visible:ring-ring"
+              class={`px-2.5 ${isDesktop ? "py-2" : "py-2.5"} rounded-[9px] hover:bg-muted/70 active:scale-[0.98] flex-row items-center justify-between transition-all duration-150 focus-visible:ring-2 focus-visible:ring-ring`}
               onPress={props.onOpenSettings}
             >
               <View class="flex-row items-center gap-2.5">
                 <Icon name="settings" size={14} tone="muted" />
                 <Text class="text-[13px] text-muted-foreground">{props.t().settingsLabel}</Text>
               </View>
-              <Text class="text-[11px] text-muted-foreground/70">⌘,</Text>
+              <If when={isDesktop}>
+                <Text class="text-[11px] text-muted-foreground/70">⌘,</Text>
+              </If>
             </View>
           }
         >

@@ -286,7 +286,11 @@ export function WorkspacePanel(props: WorkspacePanelProps) {
             }`}
             onPress={() => props.onSelectTab("files")}
           >
-            <Text class="text-xs font-medium text-foreground">
+            <Text
+              class={`text-xs font-medium ${
+                props.activeTab() === "files" ? "text-foreground" : "text-muted-foreground"
+              }`}
+            >
               {L("workspace.filesTab")}
             </Text>
           </View>
@@ -297,7 +301,11 @@ export function WorkspacePanel(props: WorkspacePanelProps) {
             }`}
             onPress={() => props.onSelectTab("changes")}
           >
-            <Text class="text-xs font-medium text-foreground">
+            <Text
+              class={`text-xs font-medium ${
+                props.activeTab() === "changes" ? "text-foreground" : "text-muted-foreground"
+              }`}
+            >
               {L("changes.tab")}
               {(props.deliverables?.() ?? []).length > 0
                 ? ` (${(props.deliverables?.() ?? []).length})`
@@ -311,19 +319,37 @@ export function WorkspacePanel(props: WorkspacePanelProps) {
             }`}
             onPress={() => props.onSelectTab("artifact")}
           >
-            <Text class="text-xs font-medium text-foreground">
+            <Text
+              class={`text-xs font-medium ${
+                props.activeTab() === "artifact" ? "text-foreground" : "text-muted-foreground"
+              }`}
+            >
               {L("workspace.artifactTab")}
             </Text>
           </View>
         </View>
 
-        <View
-          role="button"
-          accessibilityLabel={L("workspace.closePanel")}
-          class="w-6 h-6 rounded-md items-center justify-center hover:bg-muted/80"
-          onPress={props.onClose}
-        >
-          <Text class="text-sm text-muted-foreground">×</Text>
+        <View class="flex-row items-center gap-1">
+          <View
+            role="button"
+            accessibilityLabel={wideDock() ? "Collapse dock width" : "Expand dock width"}
+            class="w-6 h-6 rounded-md items-center justify-center hover:bg-muted/80 active:scale-95 transition-all"
+            onPress={() => wideDock.update((v) => !v)}
+          >
+            <Icon
+              name={wideDock() ? "chevron-right" : "chevron-left"}
+              size={12}
+              tone="muted"
+            />
+          </View>
+          <View
+            role="button"
+            accessibilityLabel={L("workspace.closePanel")}
+            class="w-6 h-6 rounded-md items-center justify-center hover:bg-muted/80"
+            onPress={props.onClose}
+          >
+            <Text class="text-sm text-muted-foreground">×</Text>
+          </View>
         </View>
       </View>
 
@@ -339,7 +365,7 @@ export function WorkspacePanel(props: WorkspacePanelProps) {
                 </Text>
               </View>
             </If>
-            <Each of={props.deliverables?.() ?? []}>
+            <Each of={props.deliverables?.() ?? []} key={(d) => `${d.toolCallId}:${d.path}`}>
               {(item) => {
                 const resolved = () => resolveToolPath(item().path, props.rootDir() || undefined);
                 const shortName = () => item().path.split("/").pop() ?? item().path;
@@ -563,8 +589,8 @@ export function WorkspacePanel(props: WorkspacePanelProps) {
               </View>
             }
           >
-            <View class="px-3 py-2 border-b border-border flex-row items-center justify-between gap-2 bg-secondary/50">
-              <View class="flex-row items-center gap-1.5 flex-1 min-w-0">
+            <View class="px-3 py-2 border-b border-border flex-col gap-1.5 bg-secondary/50">
+              <View class="flex-row items-center justify-between gap-2">
                 <Text class="text-[12px] font-medium text-foreground flex-1" style={{ numberOfLines: 1 }}>
                   {props.artifact()?.title ?? ""}
                 </Text>
@@ -607,19 +633,7 @@ export function WorkspacePanel(props: WorkspacePanelProps) {
                   </View>
                 </If>
               </View>
-              <View class="flex-row items-center gap-1.5">
-                <View
-                  role="button"
-                  accessibilityLabel={wideDock() ? "Collapse dock width" : "Expand dock width"}
-                  class="px-1.5 py-1 rounded-[6px] bg-muted hover:bg-muted/80 active:scale-95 transition-all"
-                  onPress={() => wideDock.update((v) => !v)}
-                >
-                  <Icon
-                    name={wideDock() ? "chevron-right" : "chevron-left"}
-                    size={11}
-                    tone="muted"
-                  />
-                </View>
+              <View class="flex-row items-center justify-between gap-1.5">
                 <If when={isPreviewableArtifact(props.artifact())}>
                   <View class="p-0.5 rounded-[7px] bg-muted flex-row">
                     <View

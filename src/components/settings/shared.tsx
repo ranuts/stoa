@@ -1,4 +1,4 @@
-import { signal, Text, View } from "nsh";
+import { cleanup, signal, Text, View } from "nsh";
 import { Switch } from "nsh/base";
 import type { JSX } from "nsh/jsx-runtime";
 import type { CustomSkill } from "../../commands";
@@ -240,6 +240,10 @@ export function ConfirmActionButton(p: {
 }) {
   const armed = signal(false);
   let armTimer: ReturnType<typeof setTimeout> | null = null;
+  cleanup(() => {
+    if (armTimer) clearTimeout(armTimer);
+    armTimer = null;
+  });
   const handlePress = () => {
     if (armed()) {
       armed.set(false);
@@ -259,7 +263,7 @@ export function ConfirmActionButton(p: {
     <View
       role="button"
       accessibilityLabel={p.accessibilityLabel ?? p.label}
-      class={`px-2 py-0.5 rounded-[6px] transition-all duration-150 active:scale-95 focus-visible:ring-2 focus-visible:ring-ring ${
+      class={`px-2.5 py-1 rounded-[6px] transition-all duration-150 active:scale-95 focus-visible:ring-2 focus-visible:ring-ring ${
         armed() ? "bg-destructive" : "hover:bg-muted/80"
       }`}
       onPress={handlePress}

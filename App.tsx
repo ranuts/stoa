@@ -691,7 +691,7 @@ function App() {
 
   return (
     <View
-      class="flex-1 flex-row bg-background pt-[env(safe-area-inset-top)] pb-[env(safe-area-inset-bottom)] relative"
+      class="flex-1 flex-row bg-background relative"
       onFileDragEnter={() => store.isFileDragOver.set(true)}
       onFileDragLeave={() => store.isFileDragOver.set(false)}
       onFileDrop={(e) => {
@@ -717,7 +717,7 @@ function App() {
         class={`overflow-hidden flex-row transition-all duration-200 ease-out ${
           mobile
             ? store.sidebarOpen()
-              ? "absolute top-0 bottom-0 left-0 z-30 w-60 opacity-100 shadow-2xl"
+              ? "absolute top-0 bottom-0 left-0 z-30 w-[272px] max-w-[80%] opacity-100 shadow-2xl"
               : "w-0 opacity-0"
             : store.sidebarOpen()
               ? "w-60 opacity-100"
@@ -731,12 +731,19 @@ function App() {
           activeSessionId={store.activeSessionId}
           generatingSessionId={store.generatingSessionId}
           pendingApproval={() => Boolean(store.pendingApproval())}
-          onOpenSearch={() => store.searchOpen.set(true)}
+          onOpenSearch={() => {
+            if (mobile) store.sidebarOpen.set(false);
+            store.searchOpen.set(true);
+          }}
           onNewThread={() => {
+            if (mobile) store.sidebarOpen.set(false);
+            activeSourcesPanel.set(null);
             openOrCreateEmptyThread(store);
             focusComposer();
           }}
           onSelectSession={(id) => {
+            if (mobile) store.sidebarOpen.set(false);
+            activeSourcesPanel.set(null);
             store.activeSessionId.set(id);
             store.mainView.set("chat");
             const target = store.sessions().find((s) => s.id === id);
@@ -759,10 +766,15 @@ function App() {
           onExportSession={(id) => void actions.handleExportSession(id)}
           mainView={store.mainView}
           scheduledCount={() => store.scheduledTasks().filter((tk) => tk.enabled).length}
-          onOpenScheduled={() =>
-            store.mainView.set(store.mainView() === "scheduled" ? "chat" : "scheduled")
-          }
-          onOpenSettings={() => openDrawer("general")}
+          onOpenScheduled={() => {
+            if (mobile) store.sidebarOpen.set(false);
+            activeSourcesPanel.set(null);
+            store.mainView.set(store.mainView() === "scheduled" ? "chat" : "scheduled");
+          }}
+          onOpenSettings={() => {
+            if (mobile) store.sidebarOpen.set(false);
+            openDrawer("general");
+          }}
         />
       </View>
 
@@ -803,6 +815,12 @@ function App() {
             }
           }}
           onToggleWorkspacePanel={() => store.workspacePanelOpen.update((v) => !v)}
+          mainView={store.mainView}
+          onNewThread={() => {
+            activeSourcesPanel.set(null);
+            openOrCreateEmptyThread(store);
+            focusComposer();
+          }}
           onExportMarkdown={() => void actions.handleExportSession()}
           onRenameSession={(title) =>
             updateSession(store.activeSession().id, (s) => ({
@@ -1401,13 +1419,22 @@ function App() {
       <If when={Boolean(store.notice())}>
         <View
           role="button"
-          class="absolute bottom-20 right-6 active:scale-95 transition-all"
-          style={{ zIndex: 120 }}
+          class={`absolute ${
+            desktop ? "bottom-20 right-6" : "left-4 right-4 items-center"
+          } active:scale-95 transition-all`}
+          style={{
+            zIndex: 120,
+            ...(!desktop
+              ? { bottom: Math.max(keyboardFrame().height, safeArea().bottom) + 76 }
+              : {}),
+          }}
           onPress={() => store.notice.set("")}
         >
-          <View class="px-3.5 py-2 rounded-full bg-foreground shadow-lg flex-row items-center gap-2">
-            <View class="w-1.5 h-1.5 rounded-full bg-accent" />
-            <Text class="text-xs font-medium text-background">{store.notice()}</Text>
+          <View class="px-3.5 py-2 rounded-full bg-foreground shadow-lg flex-row items-center gap-2 max-w-sm">
+            <View class="w-1.5 h-1.5 rounded-full bg-accent shrink-0" />
+            <Text class="text-xs font-medium text-background" style={{ numberOfLines: 2 }}>
+              {store.notice()}
+            </Text>
           </View>
         </View>
       </If>

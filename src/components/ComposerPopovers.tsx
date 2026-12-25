@@ -1,4 +1,4 @@
-import { computed, Scroll, Text, View } from "nsh";
+import { computed, keyboardFrame, Scroll, Text, View } from "nsh";
 import { CLOUD_PROVIDERS, detectCloudProvider, type CloudProviderId } from "../cloud-presets";
 import { commandDesc, commandLabel } from "../commands";
 import { tr, type I18nKey } from "../i18n";
@@ -14,10 +14,16 @@ import { Icon } from "./Icon";
  */
 export function ComposerPopovers(props: ComposerProps) {
   const L = (k: I18nKey, p?: Record<string, string | number>) => tr(props.locale(), k, p);
+  const effectivePlacement = () =>
+    !props.desktop && keyboardFrame().height > 0 ? "up" : props.popoverPlacement;
   const anchorClass = () =>
-    props.popoverPlacement === "down" ? "top-full mt-2" : "bottom-full mb-2";
+    effectivePlacement() === "down" ? "top-full mt-2" : "bottom-full mb-2";
   const scrollMaxClass = () =>
-    props.popoverPlacement === "down" ? "max-h-60" : "max-h-72";
+    !props.desktop && keyboardFrame().height > 0
+      ? "max-h-48"
+      : effectivePlacement() === "down"
+        ? "max-h-60"
+        : "max-h-72";
 
   const configuredCloudModels = computed(() => {
     const keys = props.cloudProviderKeys();

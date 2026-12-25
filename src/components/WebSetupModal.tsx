@@ -1,4 +1,4 @@
-import { Text, View } from "nsh";
+import { keyboardFrame, safeArea, Text, View } from "nsh";
 import { tr, type I18nKey, type Locale } from "../i18n";
 import { Icon } from "./Icon";
 
@@ -18,7 +18,14 @@ export function WebSetupModal(props: WebSetupModalProps) {
   const L = (k: I18nKey, p?: Record<string, string | number>) => tr(props.locale(), k, p);
 
   return (
-    <View class="absolute inset-0 items-center justify-center p-6">
+    <View
+      class="absolute inset-0 items-center justify-center p-4"
+      style={{
+        zIndex: 100,
+        paddingTop: Math.max(safeArea().top, 16),
+        paddingBottom: Math.max(keyboardFrame().height, safeArea().bottom, 16),
+      }}
+    >
       <View
         role="button"
         focusable={false}
@@ -45,17 +52,17 @@ export function WebSetupModal(props: WebSetupModalProps) {
           </Text>
         </View>
 
-        <View class="flex-row justify-end gap-2 pt-1">
+        <View class="flex-row flex-wrap justify-end gap-2 pt-1">
           <View
             role="button"
-            class="px-3 py-1.5 rounded-[10px] bg-secondary border border-border hover:bg-muted/80 focus-visible:ring-2 focus-visible:ring-ring"
+            class="px-3 py-2 rounded-[10px] bg-secondary border border-border hover:bg-muted/80 active:scale-95 transition-all focus-visible:ring-2 focus-visible:ring-ring"
             onPress={() => props.pending()?.resolve("local-only")}
           >
             <Text class="text-[12px] text-foreground">{L("hitl.webSetupLocalOnly")}</Text>
           </View>
           <View
             role="button"
-            class="px-3 py-1.5 rounded-[10px] bg-muted border border-border hover:bg-muted/80 focus-visible:ring-2 focus-visible:ring-ring"
+            class="px-3 py-2 rounded-[10px] bg-muted border border-border hover:bg-muted/80 active:scale-95 transition-all focus-visible:ring-2 focus-visible:ring-ring"
             onPress={() => props.pending()?.resolve("open-settings")}
           >
             <Text class="text-[12px] font-medium text-foreground">
@@ -64,7 +71,7 @@ export function WebSetupModal(props: WebSetupModalProps) {
           </View>
           <View
             role="button"
-            class="px-3 py-1.5 rounded-[10px] bg-primary hover:opacity-90 focus-visible:ring-2 focus-visible:ring-ring"
+            class="px-3 py-2 rounded-[10px] bg-primary hover:opacity-90 active:scale-95 transition-all focus-visible:ring-2 focus-visible:ring-ring"
             onPress={() => props.pending()?.resolve("connect-chrome")}
           >
             <Text class="text-[12px] font-medium text-primary-foreground">

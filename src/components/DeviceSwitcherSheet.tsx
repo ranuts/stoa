@@ -1,4 +1,4 @@
-import { safeArea, Text, View } from "nsh";
+import { safeArea, Scroll, Text, View } from "nsh";
 import { tr, type I18nKey, type Locale } from "../i18n";
 import { formatDisplayRemoteHost, type RemoteDesktopConfig } from "../remote-client";
 
@@ -25,17 +25,18 @@ export function DeviceSwitcherSheet(props: DeviceSwitcherSheetProps) {
         onPress={props.onClose}
       >
         <View
-          class="w-full rounded-t-2xl bg-card border-t border-border px-4 pt-3.5 pb-6 flex-col gap-3"
+          class="w-full rounded-t-2xl bg-card border-t border-border px-4 pt-2.5 pb-6 flex-col gap-3"
           style={{ paddingBottom: Math.max(safeArea().bottom, 20) }}
           onPress={() => {}}
         >
+          <View class="w-9 h-1 rounded-full bg-muted-foreground/30 self-center" />
           <View class="flex-row items-center justify-between">
             <Text class="text-sm font-semibold text-foreground">
               {L("remote.switchDesktopTitle")}
             </Text>
             <View
               role="button"
-              class="px-2.5 py-1 rounded-lg bg-secondary active:scale-95"
+              class="px-3 py-1.5 rounded-lg bg-secondary active:scale-95"
               onPress={props.onAddDesktop}
             >
               <Text class="text-xs font-medium text-foreground">
@@ -43,6 +44,7 @@ export function DeviceSwitcherSheet(props: DeviceSwitcherSheetProps) {
               </Text>
             </View>
           </View>
+          <Scroll class="max-h-72">
           <View class="flex-col gap-1.5">
             <Each of={props.devices()} key={(d) => d.id}>
               {(dev) => {
@@ -67,10 +69,10 @@ export function DeviceSwitcherSheet(props: DeviceSwitcherSheetProps) {
                         }`}
                       />
                       <View class="flex-col min-w-0 flex-1">
-                        <Text class="text-[13px] font-medium text-foreground">
+                        <Text class="text-[13px] font-medium text-foreground" style={{ numberOfLines: 1 }}>
                           {dev().name}
                         </Text>
-                        <Text class="text-[11px] text-muted-foreground">
+                        <Text class="text-[11px] text-muted-foreground" style={{ numberOfLines: 1 }}>
                           {online() ? L("remote.online") : L("remote.offline")} ·{" "}
                           {info().isRelay ? "5G Relay" : "LAN"} ({info().host})
                         </Text>
@@ -84,6 +86,7 @@ export function DeviceSwitcherSheet(props: DeviceSwitcherSheetProps) {
               }}
             </Each>
           </View>
+          </Scroll>
         </View>
       </View>
     </If>

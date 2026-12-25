@@ -2,8 +2,10 @@ import { Clipboard, Image, Scroll, signal, Text, View } from "nsh";
 import { Input } from "nsh/base";
 import { Window } from "nsh/desktop";
 import { streamChat } from "./client";
+import { MarkdownBlocks } from "./components/MarkdownBlocks";
 import { tr, type I18nKey, type Locale, type UiStrings } from "./i18n";
 import { pasteClipboardImage, pickLocalImages } from "./images";
+import { parseStreamingBlocksCached } from "./stream-smooth";
 import type { CloudConfig, ImageAttachment, RouteTarget, TurnMetrics } from "./types";
 
 export interface QuickAskProps {
@@ -159,7 +161,7 @@ export function QuickAskPanel(props: QuickAskProps) {
 
         <If when={attachments().length > 0}>
           <View class="flex-row gap-2 flex-wrap">
-            <Each of={attachments()}>
+            <Each of={attachments()} key={(img) => img.id}>
               {(img) => (
                 <View class="flex-row items-center gap-1.5 rounded-md border border-border bg-muted/30 p-1">
                   <Image src={img().dataUrl} class="w-10 h-10 rounded" />
@@ -194,7 +196,9 @@ export function QuickAskPanel(props: QuickAskProps) {
               <View
                 role="button"
                 onPress={() => void runQuickAsk()}
-                class="rounded-lg bg-primary px-3.5 py-2"
+                class={`rounded-lg bg-primary px-3.5 py-2 active:scale-95 transition-all ${
+                  prompt().trim() || attachments().length > 0 ? "hover:opacity-90" : "opacity-50"
+                }`}
               >
                 <Text class="text-xs font-medium text-primary-foreground">
                   {props.t().quickAskSend}
@@ -216,16 +220,30 @@ export function QuickAskPanel(props: QuickAskProps) {
         </View>
 
         <Scroll class="flex-1 rounded-lg border border-border bg-muted/20">
-          <View class="p-3 gap-2">
+          <View selectable class="p-3 gap-2">
             <If when={Boolean(answer())}>
-              <Text class="text-sm text-foreground">{answer()}</Text>
+              <MarkdownBlocks
+                blocks={() => parseStreamingBlocksCached(answer())}
+                locale={() => props.locale?.() ?? "en"}
+                t={props.t}
+                isStreaming={running}
+                onCopied={() => copied.set(true)}
+              />
+            </If>
+            <If when={running() && !answer()}>
+              <View class="flex-row items-center gap-2 py-1">
+                <View class="w-1.5 h-1.5 rounded-full bg-accent" />
+                <Text class="text-xs text-muted-foreground">
+                  {(props.locale?.() ?? "en") === "zh" ? "正在思考…" : "Thinking…"}
+                </Text>
+              </View>
             </If>
             <If when={Boolean(error())}>
               <Text class="text-xs text-destructive">
                 {error()}
               </Text>
             </If>
-            <If when={!answer() && !error()}>
+            <If when={!running() && !answer() && !error()}>
               <Text class="text-xs text-muted-foreground">{L("quickAsk.tip")}</Text>
             </If>
           </View>

@@ -372,7 +372,7 @@ export function MarkdownBlocks(props: MarkdownBlocksProps) {
                   : b.level === 2
                     ? "text-lg font-semibold tracking-tight text-foreground pt-2.5"
                     : "text-[15.5px] font-medium tracking-tight text-foreground pt-2";
-              return renderInlineRuns(b.runs, hClass);
+              return renderInlineRuns(b.runs, hClass, false, props.onOpenWorkspaceFile);
             }
             if (b.type === "quote") {
               return (
@@ -380,6 +380,8 @@ export function MarkdownBlocks(props: MarkdownBlocksProps) {
                   {renderInlineRuns(
                     b.runs,
                     "text-[14.5px] leading-[24px] text-muted-foreground",
+                    false,
+                    props.onOpenWorkspaceFile,
                   )}
                 </View>
               );
@@ -390,7 +392,7 @@ export function MarkdownBlocks(props: MarkdownBlocksProps) {
                   <Each of={b.items} key="index">
                     {(item, idx) => (
                       <View class="flex-row items-start gap-2.5">
-                        <Text class="text-[15px] leading-[25px] text-muted-foreground">
+                        <Text class="text-[15px] leading-[25px] text-muted-foreground min-w-[20px]">
                           {b.ordered ? `${idx() + 1}.` : "•"}
                         </Text>
                         <View class="flex-1">

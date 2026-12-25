@@ -1,4 +1,16 @@
-import { cleanup, computed, effect, keymap, Scroll, signal, Text, View, type InputRef } from "nsh";
+import {
+  cleanup,
+  computed,
+  effect,
+  keyboardFrame,
+  keymap,
+  safeArea,
+  Scroll,
+  signal,
+  Text,
+  View,
+  type InputRef,
+} from "nsh";
 import { Input } from "nsh/base";
 import pkg from "../../package.json";
 import { tr, type I18nKey } from "../i18n";
@@ -97,6 +109,8 @@ export function EngineDrawer(props: SettingsModalProps) {
 
   const activeMemoriesCount = computed(() => props.memories().filter((m) => m.enabled).length);
 
+  const selectedHitIdx = signal(0);
+
   effect(() => {
     const offFind = keymap.bind(
       "mod+f",
@@ -105,8 +119,30 @@ export function EngineDrawer(props: SettingsModalProps) {
       },
       { when: "always", overFocused: true },
     );
+    const offDown = keymap.bind(
+      "down",
+      () => {
+        const hits = searchHits();
+        if (searchQuery().trim() && hits.length > 0) {
+          selectedHitIdx.set((selectedHitIdx() + 1) % hits.length);
+        }
+      },
+      { when: "always", overFocused: true },
+    );
+    const offUp = keymap.bind(
+      "up",
+      () => {
+        const hits = searchHits();
+        if (searchQuery().trim() && hits.length > 0) {
+          selectedHitIdx.set((selectedHitIdx() - 1 + hits.length) % hits.length);
+        }
+      },
+      { when: "always", overFocused: true },
+    );
     cleanup(() => {
       offFind();
+      offDown();
+      offUp();
     });
   });
 
@@ -165,8 +201,16 @@ export function EngineDrawer(props: SettingsModalProps) {
         when={props.desktop}
         else={
           /* Mobile Full-Screen Settings with Top Back Bar + Horizontal Tab Strip */
-          <View class="flex-1 flex-col bg-background">
-            <View class="bg-sidebar border-b border-sidebar-border px-3.5 pt-11 pb-2.5 flex-col gap-2.5">
+          <View
+            class="flex-1 flex-col bg-background"
+            style={{
+              paddingBottom: Math.max(keyboardFrame().height, safeArea().bottom),
+            }}
+          >
+            <View
+              class="bg-sidebar border-b border-sidebar-border px-3.5 pb-2.5 flex-col gap-2.5"
+              style={{ paddingTop: Math.max(safeArea().top, 12) }}
+            >
               <View class="flex-row items-center justify-between">
                 <View
                   role="button"
@@ -269,12 +313,17 @@ export function EngineDrawer(props: SettingsModalProps) {
                     class="flex-1 text-[12px] text-foreground bg-transparent border-0"
                     placeholder={L("settings.searchPlaceholder")}
                     value={searchQuery()}
-                    onChange={(e) => setSearchQuery(e.value)}
+                    onChange={(e) => {
+                      setSearchQuery(e.value);
+                      selectedHitIdx.set(0);
+                    }}
                     onSubmit={() => {
-                      const first = searchHits()[0];
-                      if (first) {
-                        props.onSelectTab(first.tab);
+                      const hits = searchHits();
+                      const target = hits[selectedHitIdx()] ?? hits[0];
+                      if (target) {
+                        props.onSelectTab(target.tab);
                         setSearchQuery("");
+                        selectedHitIdx.set(0);
                       }
                     }}
                   />

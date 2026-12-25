@@ -87,8 +87,10 @@ export function GeneralTab(props: SettingsModalProps) {
         </View>
       </View>
 
-      {/* Section 3: Platform-Aware Keyboard Shortcuts */}
-      <ShortcutsCard locale={props.locale} isMac={props.isMac} />
+      {/* Section 3: Platform-Aware Keyboard Shortcuts (desktop only) */}
+      <If when={props.desktop}>
+        <ShortcutsCard locale={props.locale} isMac={props.isMac} />
+      </If>
     </View>
   );
 }

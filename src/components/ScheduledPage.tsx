@@ -95,11 +95,21 @@ export function ScheduledPage(props: ScheduledPageProps) {
   };
 
   return (
-    <Scroll class="flex-1" contentClass="px-8 py-6">
+    <Scroll class="flex-1" contentClass="px-4 sm:px-8 py-6">
       <View class="max-w-[700px] w-full self-center flex-col gap-6 pb-12">
-        {/* Editorial Page Header */}
-        <View class="flex-row items-end justify-between gap-4">
-          <View class="flex-1">
+        {/* Editorial Page Header with Back to Chat button */}
+        <View class="flex-row flex-wrap items-end justify-between gap-3">
+          <View class="flex-1 min-w-[200px]">
+            <View
+              role="button"
+              class="self-start flex-row items-center gap-1 px-2 py-1 -ml-2 mb-1 rounded-lg hover:bg-muted/70 active:scale-95 transition-all"
+              onPress={props.onBackToChat}
+            >
+              <Icon name="chevron-left" size={14} tone="muted" />
+              <Text class="text-xs font-medium text-muted-foreground">
+                {L("settings.backToChat")}
+              </Text>
+            </View>
             <Text class="text-[22px] font-medium text-foreground">{L("scheduled.title")}</Text>
             <Text class="text-[13px] text-muted-foreground mt-1">{L("scheduled.subtitle")}</Text>
           </View>
@@ -118,12 +128,12 @@ export function ScheduledPage(props: ScheduledPageProps) {
         {/* Inline Creation Composer Card (only shown when user clicks New Task) */}
         <If when={creating()}>
           <View class="rounded-[16px] bg-card border border-border shadow-md p-4 flex-col gap-3">
-            <View class="flex-row items-center justify-between">
+            <View class="flex-row flex-wrap items-center justify-between gap-2">
               <Text class="text-[13.5px] font-medium text-foreground">
                 {L("scheduled.createTitle")}
               </Text>
-              <View class="flex-row items-center gap-1">
-                <Each of={INTERVAL_OPTIONS}>
+              <View class="flex-row flex-wrap items-center gap-1">
+                <Each of={INTERVAL_OPTIONS} key={(o) => String(o.mins)}>
                   {(opt) => {
                     const active = () => intervalDraft() === opt().mins;
                     return (
@@ -151,6 +161,7 @@ export function ScheduledPage(props: ScheduledPageProps) {
             </View>
 
             <Input
+              autoFocus
               class="w-full px-3 py-2 rounded-[10px] bg-background border border-border text-[13px] text-foreground"
               placeholder={L("scheduled.titlePlaceholder")}
               value={titleDraft()}
@@ -175,7 +186,9 @@ export function ScheduledPage(props: ScheduledPageProps) {
               </View>
               <View
                 role="button"
-                class="px-3.5 py-1.5 rounded-[10px] bg-primary hover:opacity-90 active:scale-[0.97] transition-all duration-150"
+                class={`px-3.5 py-1.5 rounded-[10px] bg-primary active:scale-[0.97] transition-all duration-150 ${
+                  titleDraft().trim() && promptDraft().trim() ? "hover:opacity-90" : "opacity-50"
+                }`}
                 onPress={submitTask}
               >
                 <Text class="text-[12px] font-medium text-primary-foreground">
@@ -192,7 +205,7 @@ export function ScheduledPage(props: ScheduledPageProps) {
             <Text class="text-[11.5px] font-medium text-muted-foreground px-1">
               {L("scheduled.activeTasks", { count: props.tasks().length })}
             </Text>
-            <Each of={props.tasks()}>
+            <Each of={props.tasks()} key={(tk) => tk.id}>
               {(tk) => (
                 <View class="rounded-[16px] bg-card border border-border p-4 flex-col gap-2.5 hover:border-foreground/20 transition-colors">
                   <View class="flex-row items-start justify-between gap-3">
@@ -257,7 +270,7 @@ export function ScheduledPage(props: ScheduledPageProps) {
             {L("scheduled.starterHeader")}
           </Text>
           <View class="flex-col gap-2">
-            <Each of={STARTER_TEMPLATES}>
+            <Each of={STARTER_TEMPLATES} key={(tpl) => tpl.titleEn}>
               {(tpl) => {
                 const isZh = () => props.locale() === "zh";
                 return (

@@ -66,6 +66,7 @@ export type IconTone =
   | "foreground"
   | "muted"
   | "primary-foreground"
+  | "destructive"
   | "destructive-foreground"
   | "accent";
 
@@ -78,6 +79,7 @@ export function Icon(props: { name: IconName; size?: number; tone?: IconTone }) 
     const tone = props.tone ?? "muted";
     if (tone === "foreground") return String(token("foreground"));
     if (tone === "primary-foreground") return String(token("primary-foreground"));
+    if (tone === "destructive") return String(token("destructive"));
     if (tone === "destructive-foreground") return String(token("destructive-foreground"));
     if (tone === "accent") return String(token("accent"));
     return String(token("muted-foreground"));

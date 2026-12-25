@@ -1,4 +1,4 @@
-import { Clipboard, Text, View, signal } from "nsh";
+import { Clipboard, Scroll, Text, View, signal } from "nsh";
 import { hasUndoableBackup, undoFileWrite } from "../hitl";
 import { tr, type I18nKey, type Locale } from "../i18n";
 import { getMonoFontFamily } from "../theme";
@@ -164,17 +164,17 @@ export function ToolActivityTimeline(props: ToolActivityTimelineProps) {
               };
               return (
                 <View class="flex-col">
-                  <View
-                    role="button"
-                    class="px-2 py-1 rounded-[7px] hover:bg-muted/50 flex-row items-center justify-between gap-2 transition-colors"
-                    onPress={() =>
-                      expandedTools.update((prev) => ({
-                        ...prev,
-                        [tc().id]: !prev[tc().id],
-                      }))
-                    }
-                  >
-                    <View class="flex-row items-center gap-2 flex-1 min-w-0">
+                  <View class="px-2 py-1 rounded-[7px] hover:bg-muted/50 flex-row items-center justify-between gap-2 transition-colors">
+                    <View
+                      role="button"
+                      class="flex-row items-center gap-2 flex-1 min-w-0"
+                      onPress={() =>
+                        expandedTools.update((prev) => ({
+                          ...prev,
+                          [tc().id]: !prev[tc().id],
+                        }))
+                      }
+                    >
                       <View
                         class={`w-1.5 h-1.5 rounded-full ${
                           statusTone() === "error"
@@ -224,11 +224,22 @@ export function ToolActivityTimeline(props: ToolActivityTimelineProps) {
                           </Text>
                         </View>
                       </If>
-                      <Icon
-                        name={open() ? "chevron-down" : "chevron-right"}
-                        size={11}
-                        tone="muted"
-                      />
+                      <View
+                        role="button"
+                        class="p-1"
+                        onPress={() =>
+                          expandedTools.update((prev) => ({
+                            ...prev,
+                            [tc().id]: !prev[tc().id],
+                          }))
+                        }
+                      >
+                        <Icon
+                          name={open() ? "chevron-down" : "chevron-right"}
+                          size={11}
+                          tone="muted"
+                        />
+                      </View>
                     </View>
                   </View>
                   <If when={open()}>
@@ -267,12 +278,17 @@ export function ToolActivityTimeline(props: ToolActivityTimelineProps) {
                             </View>
                           </If>
                         </View>
-                        <Text
-                          class="text-[11.5px] leading-[17px] text-muted-foreground"
-                          style={monoFont()}
-                        >
-                          {(tc().result ?? "").slice(0, 1200) || "…"}
-                        </Text>
+                        <Scroll class="max-h-48">
+                          <Text
+                            class="text-[11.5px] leading-[17px] text-muted-foreground"
+                            style={monoFont()}
+                          >
+                            {(tc().result ?? "").slice(0, 1200) || "…"}
+                            {(tc().result?.length ?? 0) > 1200
+                              ? `\n… (${(tc().result?.length ?? 0) - 1200} chars truncated)`
+                              : ""}
+                          </Text>
+                        </Scroll>
                       </View>
                     </View>
                   </If>

@@ -1,4 +1,4 @@
-import { cleanup, effect, keymap, signal, Text, View } from "nsh";
+import { cleanup, effect, keymap, safeArea, signal, Text, View } from "nsh";
 import { Input, Tooltip } from "nsh/base";
 import type { UiStrings } from "../i18n";
 import { detectPlatform } from "../platform";
@@ -27,6 +27,8 @@ export interface TopBarProps {
   onOpenModels: () => void;
   onOpenAdvanced: () => void;
   onToggleWorkspacePanel: () => void;
+  mainView?: () => "chat" | "scheduled";
+  onNewThread?: () => void;
   onExportMarkdown?: () => void;
   onRenameSession?: (title: string) => void;
   onOpenSettings: () => void;
@@ -59,34 +61,56 @@ export function TopBar(props: TopBarProps) {
   });
   const isMac = detectPlatform() === "macos";
   const needsTrafficLightPad = () => props.desktop && isMac && !props.sidebarOpen?.();
+  const isScheduledView = () => props.mainView?.() === "scheduled";
 
   return (
     <View
-      class={`${!props.desktop ? "pt-12" : "pt-2.5"} pb-1.5 pr-5 ${needsTrafficLightPad() ? "pl-[78px]" : "pl-5"}`}
+      class={`${props.desktop ? "pt-2.5 pr-5" : "pr-3"} pb-1.5 ${
+        needsTrafficLightPad() ? "pl-[78px]" : props.desktop ? "pl-5" : "pl-3"
+      }`}
+      style={!props.desktop ? { paddingTop: Math.max(safeArea().top, 12) } : undefined}
     >
-      <View class="h-8 flex-row items-center justify-between gap-2">
-      <View class="flex-1 min-w-0 flex-row items-center gap-2">
+      <View class={`${props.desktop ? "h-8" : "h-10"} flex-row items-center justify-between gap-2`}>
+      <View class="flex-1 min-w-0 flex-row items-center gap-1.5">
         <View
           role="button"
           accessibilityLabel="Toggle Sidebar"
-          tooltip={<Tooltip>{props.sidebarOpen?.() ? "Hide sidebar (⌘\\)" : "Show sidebar (⌘\\)"}</Tooltip>}
-          class="w-7 h-7 rounded-lg hover:bg-muted/70 active:scale-95 items-center justify-center transition-all duration-150 focus-visible:ring-2 focus-visible:ring-ring"
+          tooltip={<Tooltip>{props.sidebarOpen?.() ? (isMac ? "Hide sidebar (⌘\\)" : "Hide sidebar (Ctrl+\\)") : (isMac ? "Show sidebar (⌘\\)" : "Show sidebar (Ctrl+\\)")}</Tooltip>}
+          class={`${props.desktop ? "w-7 h-7" : "w-10 h-10"} rounded-lg hover:bg-muted/70 active:scale-95 items-center justify-center transition-all duration-150 focus-visible:ring-2 focus-visible:ring-ring`}
           onPress={props.onToggleSidebar}
         >
-          <Icon name="panel-left" size={15} tone="muted" />
+          <Icon name="panel-left" size={props.desktop ? 15 : 17} tone="muted" />
         </View>
 
-        <If when={!props.isEmptyThread()}>
+        <If when={!props.sidebarOpen?.() && Boolean(props.onNewThread)}>
+          <View
+            role="button"
+            accessibilityLabel={props.t().newThread}
+            tooltip={<Tooltip>{props.t().newThread} ({isMac ? "⌘N" : "Ctrl+N"})</Tooltip>}
+            class={`${props.desktop ? "w-7 h-7" : "w-10 h-10"} rounded-lg hover:bg-muted/70 active:scale-95 items-center justify-center transition-all duration-150 focus-visible:ring-2 focus-visible:ring-ring`}
+            onPress={props.onNewThread}
+          >
+            <Icon name="pen-line" size={props.desktop ? 14 : 16} tone="muted" />
+          </View>
+        </If>
+
+        <If when={!isScheduledView() && !props.isEmptyThread()}>
           <If
             when={editingTitle()}
             else={
               <View
                 role="button"
-                tooltip={<Tooltip>{props.t().renameThread} (2× click)</Tooltip>}
-                class="group px-2 py-0.5 rounded-md hover:bg-muted/60 transition-colors max-w-md flex-row items-center gap-1.5 focus-visible:ring-2 focus-visible:ring-ring"
+                tooltip={<Tooltip>{props.t().renameThread}</Tooltip>}
+                class="group px-2 py-0.5 rounded-md hover:bg-muted/60 transition-colors max-w-md min-w-0 shrink flex-row items-center gap-1.5 focus-visible:ring-2 focus-visible:ring-ring"
                 onPress={() => {
+                  if (!props.onRenameSession) return;
+                  if (props.desktop) {
+                    titleDraft.set(props.sessionTitle());
+                    editingTitle.set(true);
+                    return;
+                  }
                   const now = Date.now();
-                  if (now - lastTitleClick < 340 && props.onRenameSession) {
+                  if (now - lastTitleClick < 340) {
                     lastTitleClick = 0;
                     titleDraft.set(props.sessionTitle());
                     editingTitle.set(true);
@@ -188,7 +212,7 @@ export function TopBar(props: TopBarProps) {
           <View
             role="button"
             accessibilityLabel="Switch Desktop Device"
-            class="h-7 px-2 rounded-lg bg-secondary/90 hover:bg-muted active:scale-95 flex-row items-center gap-1.5 transition-all duration-150"
+            class="h-9 px-2.5 rounded-lg bg-secondary/90 hover:bg-muted active:scale-95 flex-row items-center gap-1.5 transition-all duration-150"
             onPress={props.onOpenDeviceSwitcher}
           >
             <View
@@ -196,7 +220,10 @@ export function TopBar(props: TopBarProps) {
                 props.remoteConnected?.() ? "bg-emerald-500" : "bg-amber-500"
               }`}
             />
-            <Text class="text-[11px] font-medium text-foreground">
+            <Text
+              class="text-xs font-medium text-foreground max-w-[96px]"
+              style={{ numberOfLines: 1 }}
+            >
               {props.remoteDeviceName?.()}
             </Text>
             <Icon name="chevron-down" size={11} tone="muted" />
@@ -208,10 +235,10 @@ export function TopBar(props: TopBarProps) {
           <View
             role="button"
             accessibilityLabel="Remote Screen"
-            class="h-7 px-2 rounded-lg bg-secondary/90 hover:bg-muted active:scale-95 flex-row items-center gap-1.5 transition-all duration-150"
+            class="w-9 h-9 rounded-lg bg-secondary/90 hover:bg-muted active:scale-95 items-center justify-center transition-all duration-150"
             onPress={props.onOpenRemoteScreen}
           >
-            <Icon name="terminal" size={13} tone="foreground" />
+            <Icon name="terminal" size={15} tone="foreground" />
           </View>
         </If>
 
@@ -220,14 +247,15 @@ export function TopBar(props: TopBarProps) {
           <View
             role="button"
             accessibilityLabel="Settings"
-            class={`w-7 h-7 rounded-lg items-center justify-center transition-all duration-150 active:scale-95 focus-visible:ring-2 focus-visible:ring-ring ${
+            tooltip={<Tooltip>{props.t().settingsLabel} ({isMac ? "⌘," : "Ctrl+,"})</Tooltip>}
+            class={`${props.desktop ? "w-7 h-7" : "w-10 h-10"} rounded-lg items-center justify-center transition-all duration-150 active:scale-95 focus-visible:ring-2 focus-visible:ring-ring ${
               props.settingsActive() ? "bg-muted" : "hover:bg-muted/70"
             }`}
             onPress={props.onOpenSettings}
           >
             <Icon
               name="settings"
-              size={14}
+              size={props.desktop ? 14 : 16}
               tone={props.settingsActive() ? "foreground" : "muted"}
             />
           </View>

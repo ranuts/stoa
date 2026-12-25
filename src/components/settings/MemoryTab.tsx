@@ -209,26 +209,30 @@ export function MemoryTab(props: SettingsModalProps) {
               </Each>
             </View>
           </If>
-          <View class="flex-row gap-2">
+          <View class={props.desktop ? "flex-row gap-2" : "flex-col gap-2"}>
             <Input
-              class="w-[104px] px-2.5 py-1.5 rounded-[8px] bg-background border border-input text-[12px] text-foreground"
+              class={`${props.desktop ? "w-[104px]" : "w-full"} px-2.5 py-1.5 rounded-[8px] bg-background border border-input text-[12px] text-foreground`}
               placeholder="/translate"
               value={newSkillCmd()}
               onChange={(e) => newSkillCmd.set(e.value)}
             />
-            <Input
-              class="flex-1 px-2.5 py-1.5 rounded-[8px] bg-background border border-input text-[12px] text-foreground"
-              placeholder={L("settings.skillPromptPlaceholder")}
-              value={newSkillPrompt()}
-              onChange={(e) => newSkillPrompt.set(e.value)}
-              onSubmit={submitSkill}
-            />
-            <View
-              role="button"
-              class="px-3 py-1.5 rounded-[8px] bg-primary hover:opacity-90 active:scale-95 transition-all"
-              onPress={submitSkill}
-            >
-              <Text class="text-[11.5px] font-medium text-primary-foreground">{L("common.add")}</Text>
+            <View class="flex-1 flex-row gap-2">
+              <Input
+                class="flex-1 px-2.5 py-1.5 rounded-[8px] bg-background border border-input text-[12px] text-foreground"
+                placeholder={L("settings.skillPromptPlaceholder")}
+                value={newSkillPrompt()}
+                onChange={(e) => newSkillPrompt.set(e.value)}
+                onSubmit={submitSkill}
+              />
+              <View
+                role="button"
+                class={`px-3 py-1.5 rounded-[8px] bg-primary active:scale-95 transition-all ${
+                  newSkillCmd().trim() && newSkillPrompt().trim() ? "hover:opacity-90" : "opacity-50"
+                }`}
+                onPress={submitSkill}
+              >
+                <Text class="text-[11.5px] font-medium text-primary-foreground">{L("common.add")}</Text>
+              </View>
             </View>
           </View>
         </View>

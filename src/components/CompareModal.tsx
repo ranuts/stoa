@@ -1,7 +1,8 @@
-import { cleanup, computed, effect, keymap, Scroll, signal, Text, View } from "nsh";
+import { computed, effect, keyboardFrame, safeArea, Scroll, signal, Text, View } from "nsh";
 import { Input } from "nsh/base";
 import { streamChat } from "../client";
 import { getStrings, tr, type I18nKey, type Locale } from "../i18n";
+import { isDesktopPlatform } from "../platform";
 import { parseStreamingBlocksCached } from "../stream-smooth";
 import type { TurnMetrics } from "../types";
 import { MarkdownBlocks } from "./MarkdownBlocks";
@@ -40,23 +41,26 @@ export function CompareModal(props: CompareModalProps) {
   let abortCtrl: AbortController | null = null;
 
   const L = (k: I18nKey) => tr(props.locale(), k);
+  const desktop = isDesktopPlatform();
+  const activeMobilePane = signal<"A" | "B">("A");
 
+  // Reset draft and pane outputs cleanly whenever CompareModal opens
   effect(() => {
     if (!props.open()) return;
-    const off = keymap.bind(
-      "escape",
-      () => {
-        abortCtrl?.abort();
-        props.onClose();
-      },
-      { when: "always", overFocused: true },
-    );
-    cleanup(() => off());
+    abortCtrl?.abort();
+    promptDraft.set(props.initialPrompt());
+    paneA.set({ optionIdx: 0, content: "", running: false, error: "" });
+    paneB.set({
+      optionIdx: props.options().length > 1 ? 1 : 0,
+      content: "",
+      running: false,
+      error: "",
+    });
   });
 
   const runBoth = async () => {
     const opts = props.options();
-    const prompt = (promptDraft() || props.initialPrompt()).trim();
+    const prompt = promptDraft().trim();
     if (!prompt || opts.length === 0) return;
 
     abortCtrl?.abort();
@@ -195,8 +199,12 @@ export function CompareModal(props: CompareModalProps) {
   return (
     <If when={props.open()}>
       <View
-        class="absolute inset-0 items-center justify-center p-6"
-        style={{ zIndex: 90 }}
+        class={`absolute inset-0 items-center justify-center ${desktop ? "p-6" : "p-3"}`}
+        style={{
+          zIndex: 90,
+          paddingTop: desktop ? 24 : Math.max(safeArea().top, 12),
+          paddingBottom: Math.max(keyboardFrame().height, safeArea().bottom, 12),
+        }}
       >
         <View
           role="button"
@@ -209,19 +217,24 @@ export function CompareModal(props: CompareModalProps) {
             props.onClose();
           }}
         />
-        <View class="w-full max-w-[900px] rounded-[24px] bg-background border border-border shadow-xl p-4 flex-col gap-3">
+        <View class="w-full max-w-[900px] max-h-full rounded-[24px] bg-background border border-border shadow-xl p-4 flex-col gap-3">
           <View class="flex-row items-center justify-between">
-            <View>
+            <View class="flex-1 min-w-0">
               <Text class="text-sm font-medium text-foreground">
                 {L("compare.title")}
               </Text>
               <Text class="text-xs text-muted-foreground">
-                {L("compare.subtitle")}
+                {props.options().length < 2
+                  ? props.locale() === "zh"
+                    ? "当前仅检测到 1 个可用模型；配置云端 API 或第二个本地模型后可并排对比"
+                    : "Only 1 model configured — add a Cloud API or 2nd local model to compare side-by-side"
+                  : L("compare.subtitle")}
               </Text>
             </View>
             <View
               role="button"
-              class="w-7 h-7 rounded-lg items-center justify-center hover:bg-muted"
+              accessibilityLabel="Close compare modal"
+              class={`${desktop ? "w-7 h-7" : "w-9 h-9"} rounded-lg items-center justify-center hover:bg-muted active:scale-95`}
               onPress={() => {
                 abortCtrl?.abort();
                 props.onClose();
@@ -234,15 +247,19 @@ export function CompareModal(props: CompareModalProps) {
           <View class="flex-row gap-2">
             <Input
               class="flex-1 px-3 py-1.5 rounded-lg bg-card border border-border text-[12.5px] text-foreground"
-              placeholder={props.initialPrompt() || L("compare.placeholder")}
-              value={promptDraft() || props.initialPrompt()}
+              placeholder={L("compare.placeholder")}
+              value={promptDraft()}
               onChange={(e) => promptDraft.set(e.value)}
               onSubmit={() => void runBoth()}
             />
             <View
               role="button"
               class={`px-4 py-1.5 rounded-lg justify-center active:scale-95 transition-all ${
-                paneA().running || paneB().running ? "bg-destructive" : "bg-primary"
+                paneA().running || paneB().running
+                  ? "bg-destructive"
+                  : promptDraft().trim()
+                    ? "bg-primary"
+                    : "bg-primary opacity-50"
               }`}
               onPress={() => {
                 if (paneA().running || paneB().running) {
@@ -264,10 +281,40 @@ export function CompareModal(props: CompareModalProps) {
             </View>
           </View>
 
-          <View class="flex-row gap-3">
-            {renderPane("A", paneA, paneA)}
-            {renderPane("B", paneB, paneB)}
-          </View>
+          <If when={!desktop}>
+            <View class="flex-row p-0.5 rounded-[10px] bg-muted self-start">
+              <View
+                role="button"
+                class={`px-3 py-1 rounded-[8px] ${activeMobilePane() === "A" ? "bg-card shadow-xs" : ""}`}
+                onPress={() => activeMobilePane.set("A")}
+              >
+                <Text class="text-xs font-medium text-foreground">Model A</Text>
+              </View>
+              <View
+                role="button"
+                class={`px-3 py-1 rounded-[8px] ${activeMobilePane() === "B" ? "bg-card shadow-xs" : ""}`}
+                onPress={() => activeMobilePane.set("B")}
+              >
+                <Text class="text-xs font-medium text-foreground">Model B</Text>
+              </View>
+            </View>
+          </If>
+
+          <If
+            when={desktop}
+            else={
+              <View class="flex-1 flex-col">
+                <If when={activeMobilePane() === "A"} else={renderPane("B", paneB, paneB)}>
+                  {renderPane("A", paneA, paneA)}
+                </If>
+              </View>
+            }
+          >
+            <View class="flex-row gap-3">
+              {renderPane("A", paneA, paneA)}
+              {renderPane("B", paneB, paneB)}
+            </View>
+          </If>
         </View>
       </View>
     </If>

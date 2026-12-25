@@ -210,13 +210,21 @@ export function TurnProcessView(props: TurnProcessViewProps) {
           <View
             role="button"
             class="w-full pb-2 border-b border-border/55 flex-row items-center gap-1.5 hover:opacity-85 active:scale-[0.995] transition-opacity"
-            onPress={() => processOverride.set(!processOpen())}
+            onPress={() => {
+              if (hasReasoning() && !hasTools()) {
+                const next = !props.reasoningExpanded();
+                processOverride.set(next);
+                props.onToggleReasoning();
+              } else {
+                processOverride.set(!processOpen());
+              }
+            }}
           >
             <Text class="text-[12.5px] text-muted-foreground" style={monoFont()}>
               {summaryHeaderLabel()}
             </Text>
             <Icon
-              name={processOpen() ? "chevron-down" : "chevron-right"}
+              name={(hasReasoning() && !hasTools() ? props.reasoningExpanded() : processOpen()) ? "chevron-down" : "chevron-right"}
               size={12}
               tone="muted"
             />
@@ -224,42 +232,39 @@ export function TurnProcessView(props: TurnProcessViewProps) {
         </If>
 
         {/* Expanded (or live streaming) process body */}
-        <If when={processOpen()}>
+        <If when={hasReasoning() && !hasTools() ? props.running() || props.reasoningExpanded() : processOpen()}>
           <View class={`flex-col gap-2 ${props.running() ? "" : "pt-2.5 pb-1"}`}>
             {/* Borderless Reasoning Row with live 1-line summary & Markdown body */}
             <If when={hasReasoning()}>
               <View class="flex-col">
-                <View
-                  role="button"
-                  class="py-1 px-1.5 -ml-1.5 rounded-[8px] hover:bg-muted/50 flex-row items-center gap-2 transition-colors"
-                  onPress={props.onToggleReasoning}
-                >
-                  <Icon name="sparkles" size={13} tone="muted" />
-                  <Text class="text-[12.5px] text-muted-foreground">
-                    {props.running()
-                      ? tr(props.locale(), "process.thinking")
-                      : tr(props.locale(), "process.thoughtProcess")}
-                  </Text>
-                  <If when={props.running() && elapsedSec() > 0}>
-                    <Text class="text-[11.5px] text-muted-foreground/75" style={monoFont()}>
-                      {elapsedSec()}s
+                <If when={hasTools() || props.running()}>
+                  <View
+                    role="button"
+                    class="py-1 px-1.5 -ml-1.5 rounded-[8px] hover:bg-muted/50 flex-row items-center gap-2 transition-colors"
+                    onPress={props.onToggleReasoning}
+                  >
+                    <Icon name="sparkles" size={13} tone="muted" />
+                    <Text class="text-[12.5px] text-muted-foreground">
+                      {props.running()
+                        ? tr(props.locale(), "process.thinking")
+                        : tr(props.locale(), "process.thoughtProcess")}
                     </Text>
-                  </If>
-                  <If when={!props.reasoningExpanded() && Boolean(reasoningSummary())}>
-                    <View class="w-1 h-1 rounded-full bg-muted-foreground/40" />
-                    <Text
-                      class="text-[12px] text-muted-foreground/80 flex-1"
-                      style={{ numberOfLines: 1 }}
-                    >
-                      {reasoningSummary()}
-                    </Text>
-                  </If>
-                  <Icon
-                    name={props.reasoningExpanded() ? "chevron-down" : "chevron-right"}
-                    size={11}
-                    tone="muted"
-                  />
-                </View>
+                    <If when={!props.reasoningExpanded() && Boolean(reasoningSummary())}>
+                      <View class="w-1 h-1 rounded-full bg-muted-foreground/40" />
+                      <Text
+                        class="text-[12px] text-muted-foreground/80 flex-1"
+                        style={{ numberOfLines: 1 }}
+                      >
+                        {reasoningSummary()}
+                      </Text>
+                    </If>
+                    <Icon
+                      name={props.reasoningExpanded() ? "chevron-down" : "chevron-right"}
+                      size={11}
+                      tone="muted"
+                    />
+                  </View>
+                </If>
 
                 <If when={props.reasoningExpanded()}>
                   <Scroll class="mt-1.5 ml-1.5 max-h-[320px] pl-3.5 border-l border-border/75 opacity-85">
