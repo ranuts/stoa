@@ -2,3 +2,5 @@
 node_modules/
 target/
 assets/bin/
+.wrangler/
+site/dist/

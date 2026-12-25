@@ -1,0 +1,111 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>Stoa — Local-First Native AI Workbench</title>
+  <meta name="description" content="Native cross-platform local-first AI workbench for macOS, Windows, Linux, Android, and iOS." />
+  <link rel="canonical" href="https://stoa.chaxus.com/" />
+  <meta property="og:type" content="website" />
+  <meta property="og:url" content="https://stoa.chaxus.com/" />
+  <meta property="og:title" content="Stoa — Local-First Native AI Workbench" />
+  <meta property="og:description" content="Native cross-platform local-first AI workbench for macOS, Windows, Linux, Android, and iOS." />
+  <meta property="og:image" content="https://stoa.chaxus.com/favicon.png" />
+  <meta name="twitter:card" content="summary" />
+  <link rel="icon" type="image/png" href="./favicon.png" />
+  <link rel="stylesheet" href="./main.css" />
+  <style>
+    * { box-sizing: border-box; margin: 0; padding: 0; }
+    body {
+      font-family: -apple-system, BlinkMacSystemFont, "SF Pro Text", "Inter", "PingFang SC", "Hiragino Sans GB", "Microsoft YaHei", sans-serif;
+      background: var(--ran-bg, #ffffff);
+      color: var(--ran-fg, #0f1115);
+      line-height: 1.6;
+      -webkit-font-smoothing: antialiased;
+    }
+    a { color: inherit; text-decoration: none; }
+    .stoa-container { max-width: 980px; margin: 0 auto; padding: 0 24px; }
+    .stoa-header {
+      position: sticky; top: 0; z-index: 20;
+      backdrop-filter: blur(14px);
+      -webkit-backdrop-filter: blur(14px);
+      background: color-mix(in srgb, var(--ran-bg, #ffffff) 82%, transparent);
+      border-bottom: 1px solid var(--ran-border, #e5e9f0);
+    }
+    .stoa-nav { height: 60px; display: flex; align-items: center; justify-content: space-between; gap: 12px; }
+    .stoa-brand { display: flex; align-items: center; gap: 10px; font-weight: 600; font-size: 16px; letter-spacing: -0.01em; }
+    .stoa-brand img { width: 28px; height: 28px; border-radius: 7px; }
+    .stoa-nav-right { display: flex; align-items: center; gap: 12px; }
+    .stoa-nav-link { font-size: 13px; font-weight: 500; color: var(--ran-muted-fg, #61666b); }
+    .stoa-nav-link:hover { color: var(--ran-fg, #0f1115); }
+    .stoa-hero { padding: 72px 0 40px; text-align: center; }
+    .stoa-version-badge {
+      display: inline-flex; align-items: center; gap: 8px;
+      padding: 5px 12px; border-radius: 999px;
+      background: var(--ran-surface-2, #f5f7fa);
+      border: 1px solid var(--ran-border, #e5e9f0);
+      font-size: 12px; font-weight: 500; color: var(--ran-muted-fg, #61666b);
+      margin-bottom: 20px;
+    }
+    .stoa-h1 {
+      font-size: clamp(32px, 5vw, 50px);
+      font-weight: 650; letter-spacing: -0.03em; line-height: 1.12;
+      margin-bottom: 16px;
+    }
+    .stoa-subtitle { max-width: 620px; margin: 0 auto 28px; font-size: 16px; color: var(--ran-muted-fg, #61666b); }
+    .stoa-cta-row { display: flex; flex-wrap: wrap; align-items: center; justify-content: center; gap: 12px; margin-bottom: 16px; }
+    .stoa-cta-link { display: inline-flex; }
+    .stoa-hero-meta { font-size: 12px; color: var(--ran-muted-fg, #61666b); }
+    .stoa-brew-box {
+      max-width: 520px; margin: 20px auto 0;
+      display: flex; align-items: center; justify-content: space-between; gap: 10px;
+      padding: 8px 10px 8px 16px; border-radius: 12px;
+      background: var(--ran-surface-2, #f5f7fa);
+      border: 1px solid var(--ran-border, #e5e9f0);
+      font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+      font-size: 13px;
+    }
+    .stoa-brew-box code { overflow-x: auto; white-space: nowrap; }
+    .stoa-section { padding: 34px 0; }
+    .stoa-section-title { font-size: 20px; font-weight: 600; letter-spacing: -0.02em; margin-bottom: 6px; }
+    .stoa-section-desc { font-size: 14px; color: var(--ran-muted-fg, #61666b); margin-bottom: 20px; }
+    .stoa-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(260px, 1fr)); gap: 14px; }
+    .stoa-card { display: block; height: 100%; }
+    .stoa-card.is-recommended { outline: 1.5px solid var(--ran-accent, #4176e6); border-radius: 12px; }
+    .stoa-card-inner { display: flex; flex-direction: column; justify-content: space-between; gap: 12px; padding: 18px; height: 100%; }
+    .stoa-card-head { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
+    .stoa-card-title { font-size: 16px; font-weight: 600; }
+    .stoa-tag {
+      font-size: 11px; font-weight: 600; padding: 2px 8px; border-radius: 999px;
+      background: var(--ran-surface-2, #f5f7fa);
+      color: var(--ran-muted-fg, #61666b);
+      border: 1px solid var(--ran-border, #e5e9f0);
+    }
+    .stoa-tag.is-accent {
+      color: var(--ran-accent, #4176e6);
+      border-color: color-mix(in srgb, var(--ran-accent, #4176e6) 35%, transparent);
+    }
+    .stoa-card-desc { font-size: 13px; color: var(--ran-muted-fg, #61666b); flex: 1; }
+    .stoa-card-meta { font-size: 12px; color: var(--ran-muted-fg, #61666b); font-family: ui-monospace, SFMono-Regular, Menlo, monospace; }
+    .stoa-dl-anchor { display: block; }
+    .stoa-dl-btn { width: 100%; }
+    .stoa-features { display: grid; grid-template-columns: repeat(auto-fit, minmax(210px, 1fr)); gap: 14px; }
+    .stoa-feat-card { display: block; height: 100%; }
+    .stoa-feat-inner { padding: 16px; display: flex; flex-direction: column; gap: 6px; }
+    .stoa-feat-inner h3 { font-size: 14px; font-weight: 600; }
+    .stoa-feat-inner p { font-size: 13px; color: var(--ran-muted-fg, #61666b); }
+    .stoa-footer {
+      margin-top: 32px; padding: 26px 0 44px;
+      border-top: 1px solid var(--ran-border, #e5e9f0);
+      display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 12px;
+      font-size: 13px; color: var(--ran-muted-fg, #61666b);
+    }
+    .stoa-footer-links { display: flex; gap: 18px; }
+    .stoa-footer-links a:hover { color: var(--ran-fg, #0f1115); }
+  </style>
+</head>
+<body>
+  <div id="app"></div>
+  <script type="module" src="./main.js"></script>
+</body>
+</html>

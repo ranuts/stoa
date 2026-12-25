@@ -1,0 +1,13 @@
+{
+  "name": "stoa-web",
+  "compatibility_date": "2026-06-01",
+  "assets": {
+    "directory": "./dist"
+  },
+  "routes": [
+    {
+      "pattern": "stoa.chaxus.com",
+      "custom_domain": true
+    }
+  ]
+}

@@ -1,0 +1,15 @@
+{
+  "name": "stoa-web",
+  "version": "0.1.5",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "build": "bun scripts/build.ts",
+    "deploy": "bun scripts/build.ts && bunx wrangler deploy"
+  },
+  "dependencies": {
+    "@alixex/ranview": "^0.2.6",
+    "ranui": "^1.0.1",
+    "ranuts": "^0.5.8"
+  }
+}
