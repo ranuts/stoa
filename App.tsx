@@ -145,6 +145,7 @@ function App() {
   const notificationsOpen = signal(false);
   const mobileTab = signal<0 | 1 | 2>(0);
   const mobileSettingsDetailOpen = signal(false);
+  const mobileAutoExpandManualPair = signal(false);
 
   const tabBarHidden = () =>
     !mobile ||
@@ -158,6 +159,8 @@ function App() {
     Boolean(store.compareModalPrompt()) ||
     Boolean(store.pendingApproval()) ||
     Boolean(store.pendingAskUser()) ||
+    Boolean(store.pendingWebSetup()) ||
+    Boolean(activeSourcesPanel()) ||
     (mobileTab() === 2 && mobileSettingsDetailOpen());
 
   const TAB_CHAT_SVG =
@@ -171,8 +174,27 @@ function App() {
   effect(() => {
     if (!mobile || !isMobileNative) return;
     const offBack = BackHandler.on("press", () => {
+      const pendingAppr = store.pendingApproval();
+      if (pendingAppr) {
+        pendingAppr.resolve({ decision: "deny" });
+        return true;
+      }
+      const pendingAsk = store.pendingAskUser();
+      if (pendingAsk) {
+        pendingAsk.resolve("");
+        return true;
+      }
+      const pendingWeb = store.pendingWebSetup();
+      if (pendingWeb) {
+        pendingWeb.resolve("local-only");
+        return true;
+      }
       if (remoteBridge.remoteScreenOpen()) {
         remoteBridge.remoteScreenOpen.set(false);
+        return true;
+      }
+      if (activeSourcesPanel()) {
+        activeSourcesPanel.set(null);
         return true;
       }
       if (remoteBridge.deviceSwitcherOpen()) {
@@ -618,8 +640,7 @@ function App() {
       }}
       onOpenCloudSetup={() => {
         store.modelsSubTab.set("cloud");
-        store.drawerTab.set("models");
-        store.drawerOpen.set(true);
+        openDrawer("models");
       }}
       workspaceDir={store.workspaceDir}
       workspaceFiles={store.workspaceFiles}
@@ -841,6 +862,7 @@ function App() {
                   !e.cancelled &&
                   mobileTab() === 0 &&
                   !store.sidebarOpen() &&
+                  !tabBarHidden() &&
                   e.origin.x < 56 &&
                   e.translation.x > 64 &&
                   Math.abs(e.translation.x) > Math.abs(e.translation.y) * 1.4
@@ -859,9 +881,12 @@ function App() {
             activeDevice={store.remoteDesktop}
             connected={store.remoteConnected}
             pendingApproval={() => Boolean(store.pendingApproval())}
+            autoExpandManual={mobileAutoExpandManualPair}
+            onConsumeAutoExpandManual={() => mobileAutoExpandManualPair.set(false)}
             onPairDesktop={(raw) => {
-              remoteBridge.pairDesktopFromLink(raw);
-              hapticNotification("success");
+              if (remoteBridge.pairDesktopFromLink(raw)) {
+                hapticNotification("success");
+              }
             }}
             onSelectDevice={remoteBridge.selectRemoteDevice}
             onUnpairDevice={remoteBridge.unpairDesktop}
@@ -1056,7 +1081,10 @@ function App() {
                     if (!desktop) store.modelsSubTab.set("cloud");
                     openDrawer("models");
                   }}
-                  onOpenNetwork={() => openDrawer("network")}
+                  onOpenNetwork={() => {
+                    mobileAutoExpandManualPair.set(true);
+                    openDrawer("network");
+                  }}
                   onPastePairDesktop={() => {
                     void Clipboard.readText().then((raw) => {
                       const trimmed = (raw ?? "").trim();

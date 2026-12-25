@@ -10,6 +10,7 @@ import {
   stopManagedEngine,
 } from "../engine";
 import {
+  getGatewayAuthToken,
   getGatewayLanIp,
   revokeGatewayPeer,
   startLocalGateway,
@@ -234,13 +235,14 @@ export function createEngineActions(hooks: EngineActionHooks) {
     }
   }
 
-  async function startGatewayWithCurrentConfig(): Promise<string> {
+  async function startGatewayWithCurrentConfig(preserveAuthToken?: string): Promise<string> {
     const relayOrigin = store.customRelayUrl().trim() || undefined;
     const url = await startLocalGateway({
       localUpstream: store.baseUrl(),
       cloudUpstream: store.cloudConfig().baseUrl,
       cloudApiKey: store.cloudConfig().apiKey,
       cloudModel: store.cloudConfig().model,
+      authToken: preserveAuthToken || undefined,
       allowLan: true,
       relayOrigin,
       onRemoteCommand: hooks.onRemoteCommand,
@@ -262,11 +264,13 @@ export function createEngineActions(hooks: EngineActionHooks) {
 
   async function handleResetPairingCode() {
     if (!store.gatewayRunning()) return;
+    // Preserve developer API authToken so Cursor / Claude Code / MCP stay connected
+    const existingAuthToken = getGatewayAuthToken() ?? undefined;
     stopLocalGateway();
     store.gatewayRunning.set(false);
     store.connectedMobilePeers.set([]);
     try {
-      await startGatewayWithCurrentConfig();
+      await startGatewayWithCurrentConfig(existingAuthToken);
       showNotice(tr(store.locale(), "settings.pairingResetNotice"));
     } catch (err) {
       showNotice(err instanceof Error ? err.message : String(err));
@@ -304,8 +308,11 @@ export function createEngineActions(hooks: EngineActionHooks) {
     await saveCustomRelayUrl(clean);
     store.customRelayUrl.set(clean);
     if (store.gatewayRunning()) {
+      const existingAuthToken = getGatewayAuthToken() ?? undefined;
+      store.gatewayRunning.set(false);
+      store.connectedMobilePeers.set([]);
       try {
-        await startGatewayWithCurrentConfig();
+        await startGatewayWithCurrentConfig(existingAuthToken);
         const info = formatDisplayRemoteHost(clean);
         showNotice(
           info.host

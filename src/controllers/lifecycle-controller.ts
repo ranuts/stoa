@@ -14,6 +14,7 @@ import {
   isRelayRoomUrl,
   loadSavedCustomRelayUrl,
   loadSavedRemoteDevices,
+  RemoteHttpError,
   sendRemoteApproval,
 } from "../remote-client";
 import {
@@ -519,6 +520,16 @@ export function registerAppLifecycle(hooks: AppLifecycleHooks): void {
               .catch(() => undefined);
           }
         },
+        onRevoked: (reason) => {
+          store.remoteConnected.set(false);
+          showNotice(
+            tr(
+              store.locale(),
+              reason === "revoked" ? "notices.remoteRevoked" : "notices.remoteUnauthorized",
+              { name: cfg.name },
+            ),
+          );
+        },
       });
       cleanup(disconnect);
       return;
@@ -535,8 +546,19 @@ export function registerAppLifecycle(hooks: AppLifecycleHooks): void {
         store.remoteConnected.set(true);
         applySnapshot(res.state);
         if (res.state?.isGenerating) nextDelay = 350;
-      } catch {
+      } catch (err) {
         if (!cancelled) store.remoteConnected.set(false);
+        if (err instanceof RemoteHttpError && (err.status === 401 || err.status === 403)) {
+          cancelled = true;
+          showNotice(
+            tr(
+              store.locale(),
+              err.status === 403 ? "notices.remoteRevoked" : "notices.remoteUnauthorized",
+              { name: cfg.name },
+            ),
+          );
+          return;
+        }
         nextDelay = 2500;
       }
       if (!cancelled) {

@@ -1,6 +1,7 @@
 import { safeArea, Scroll, Text, View } from "nsh";
 import { Link } from "nsh/base";
 import { tr, type Locale } from "../i18n";
+import { hapticSelection } from "../mobile-haptics";
 import { isDesktopPlatform } from "../platform";
 import { Icon } from "./Icon";
 
@@ -72,6 +73,16 @@ export function SourcesDrawer(props: SourcesDrawerProps) {
             class="w-full h-3/4 rounded-t-2xl bg-card border-t border-border px-3 pt-2.5 flex-col gap-2"
             style={{ paddingBottom: Math.max(safeArea().bottom, 16) }}
             onPress={() => {}}
+            onPanEnd={(e) => {
+              if (
+                !e.cancelled &&
+                e.translation.y > 56 &&
+                Math.abs(e.translation.y) > Math.abs(e.translation.x) * 1.3
+              ) {
+                hapticSelection();
+                props.onClose();
+              }
+            }}
           >
             <View class="w-9 h-1 rounded-full bg-muted-foreground/30 self-center" />
             <View class="px-2 py-1 flex-row items-center justify-between">

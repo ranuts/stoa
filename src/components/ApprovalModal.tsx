@@ -73,6 +73,12 @@ export function ApprovalModal(props: ApprovalModalProps) {
   const isMac = detectPlatform() === "macos";
 
   effect(() => {
+    // Clear stale feedback whenever the active approval changes or closes (e.g. Esc / BackHandler)
+    props.pending();
+    feedback.set("");
+  });
+
+  effect(() => {
     if (!props.pending()) return;
     const offCmdEnter = keymap.bind("cmd+enter", () => finish("allow-once"), {
       when: "always",
@@ -102,7 +108,7 @@ export function ApprovalModal(props: ApprovalModalProps) {
         style={{ backgroundColor: desktop ? "rgba(0, 0, 0, 0.35)" : "rgba(0, 0, 0, 0.5)" }}
       />
       <View
-        class={`w-full ${desktop ? "max-w-lg rounded-3xl border p-5" : "rounded-t-3xl border-t px-4 pt-3"} bg-card shadow-2xl flex-col gap-3 ${
+        class={`w-full max-h-full ${desktop ? "max-w-lg rounded-3xl border p-5" : "rounded-t-3xl border-t px-4 pt-3"} bg-card shadow-2xl flex-col gap-3 overflow-hidden ${
           isHighRisk() ? "border-destructive/60" : "border-border"
         }`}
         style={

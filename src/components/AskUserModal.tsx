@@ -49,7 +49,7 @@ export function AskUserModal(props: AskUserModalProps) {
         onPress={dismiss}
       />
       <View
-        class={`w-full ${desktop ? "max-w-md max-h-full rounded-3xl border p-5" : "rounded-t-3xl border-t px-4 pt-3"} bg-card border-border shadow-2xl flex-col gap-3`}
+        class={`w-full max-h-full ${desktop ? "max-w-md rounded-3xl border p-5" : "rounded-t-3xl border-t px-4 pt-3"} bg-card border-border shadow-2xl flex-col gap-3 overflow-hidden`}
         style={
           !desktop
             ? { paddingBottom: Math.max(keyboardFrame().height, safeArea().bottom, 20) }

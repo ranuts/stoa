@@ -46,7 +46,7 @@ const mockServer = Bun.serve({
 const gwPort = 18000 + Math.floor(Math.random() * 9000);
 const token = "stoa-e2e-secret-token-123456";
 
-const gwProc = Bun.spawn(["node", "--input-type=module", "-e", EMBEDDED_GATEWAY_SCRIPT], {
+const gwProc = Bun.spawn([process.execPath, "-e", EMBEDDED_GATEWAY_SCRIPT], {
   stdin: "pipe",
   stdout: "pipe",
   stderr: "pipe",
@@ -80,7 +80,7 @@ try {
     const { value, done } = await reader.read();
     if (done) break;
     buf += dec.decode(value, { stream: true });
-    if (buf.includes("__stoa_host") || buf.includes("__stoa_lan")) {
+    if (buf.includes("__stoa_ready")) {
       ready = true;
       break;
     }

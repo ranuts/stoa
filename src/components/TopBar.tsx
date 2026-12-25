@@ -146,14 +146,14 @@ export function TopBar(props: TopBarProps) {
               <If when={Boolean(props.remoteConnected?.()) && Boolean(props.onOpenRemoteScreen)}>
                 <View
                   role="button"
-                  accessibilityLabel="Remote Screen"
-                  class="h-8 px-2.5 rounded-full bg-secondary border border-border/80 active:bg-muted active:scale-95 flex-row items-center gap-1 transition-all"
-                  onPress={props.onOpenRemoteScreen}
+                  accessibilityLabel={tr(props.locale?.() ?? "en", "remote.screenTitle")}
+                  class="w-11 h-11 rounded-xl active:bg-muted/70 active:scale-95 items-center justify-center transition-all"
+                  onPress={() => {
+                    hapticSelection();
+                    props.onOpenRemoteScreen?.();
+                  }}
                 >
-                  <Icon name="terminal" size={13} tone="foreground" />
-                  <Text class="text-xs font-medium text-foreground">
-                    {tr(props.locale?.() ?? "en", "remote.screenTitle")}
-                  </Text>
+                  <Icon name="terminal" size={18} tone="foreground" />
                 </View>
               </If>
               <If when={Boolean(props.onNewThread) && !props.isEmptyThread()}>

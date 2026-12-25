@@ -18,19 +18,34 @@ let cfgResolve;
 const cfgPromise = new Promise((r) => { cfgResolve = r; });
 let latestDesktopState = null;
 const connectedPeers = new Map();
+const relayPeers = new Map();
 const revokedClientIds = new Set();
 let lastPeerEmitAt = 0;
+let forwardRevokeToRelay = null;
 
 function emitPeers(force = false) {
   const now = Date.now();
   if (!force && now - lastPeerEmitAt < 4000) return;
   lastPeerEmitAt = now;
   const list = [];
+  const seen = new Set();
+  for (const [id, info] of relayPeers.entries()) {
+    seen.add(id);
+    list.push({
+      id: info.id,
+      name: info.name,
+      platform: info.platform,
+      transport: "relay",
+      ip: info.ip || "5G",
+      lastSeenAt: info.lastSeenAt || now,
+    });
+  }
   for (const [id, info] of connectedPeers.entries()) {
     if (now - info.lastSeenAt > 90000) {
       connectedPeers.delete(id);
       continue;
     }
+    if (seen.has(id)) continue;
     list.push({
       id: info.id,
       name: info.name,
@@ -79,6 +94,8 @@ rl.on("line", (line) => {
     } else if (msg && msg.type === "revoke_peer" && typeof msg.clientId === "string" && msg.clientId) {
       revokedClientIds.add(msg.clientId);
       connectedPeers.delete(msg.clientId);
+      relayPeers.delete(msg.clientId);
+      if (typeof forwardRevokeToRelay === "function") forwardRevokeToRelay(msg.clientId);
       emitPeers(true);
     }
   } catch {
@@ -411,6 +428,13 @@ if (RELAY_ORIGIN && RELAY_ROOM_ID && COMPANION_TOKEN) {
       }
     };
     onDesktopStateChanged = sendStateNow;
+    forwardRevokeToRelay = (clientId) => {
+      if (ws && ws.readyState === 1) {
+        try {
+          ws.send(JSON.stringify({ type: "revoke_peer", clientId }));
+        } catch {}
+      }
+    };
 
     let reconnectTimer = null;
     let pongTimer = null;
@@ -445,6 +469,16 @@ if (RELAY_ORIGIN && RELAY_ROOM_ID && COMPANION_TOKEN) {
             const msg = JSON.parse(raw);
             if (msg && msg.type === "request_state") {
               sendStateNow();
+              return;
+            }
+            if (msg && msg.type === "peers" && Array.isArray(msg.peers)) {
+              relayPeers.clear();
+              for (const p of msg.peers) {
+                if (p && typeof p.id === "string" && !revokedClientIds.has(p.id)) {
+                  relayPeers.set(p.id, p);
+                }
+              }
+              emitPeers(true);
               return;
             }
             if (msg && msg.type === "command" && msg.command) {

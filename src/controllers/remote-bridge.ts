@@ -2,6 +2,7 @@ import { batch, signal, type Signal } from "nsh";
 import { tr } from "../i18n";
 import {
   fetchRemoteDesktopStatus,
+  isRelayRoomUrl,
   parsePairingLink,
   saveRemoteDevices,
 } from "../remote-client";
@@ -12,7 +13,7 @@ export interface RemoteBridgeController {
   deviceSwitcherOpen: Signal<boolean>;
   deviceOnlineMap: Signal<Record<string, boolean>>;
   openDeviceSwitcher: () => void;
-  pairDesktopFromLink: (raw: string) => void;
+  pairDesktopFromLink: (raw: string) => boolean;
   selectRemoteDevice: (id: string) => void;
   unpairDesktop: (id?: string) => void;
 }
@@ -44,15 +45,19 @@ export function createRemoteBridgeController(opts: {
     }
   };
 
-  const pairDesktopFromLink = (raw: string) => {
+  const pairDesktopFromLink = (raw: string): boolean => {
     const parsed = parsePairingLink(raw);
     if (!parsed) {
       showNotice(tr(store.locale(), "remote.invalidPairLink"));
-      return;
+      return false;
     }
     const prev = store.remoteDevices();
-    // Match strictly by URL (never overwrite a different desktop solely by hostname collision)
-    const existing = prev.find((d) => d.url === parsed.url);
+    // Match by exact URL, or replace stale 5G Relay room entry for the same desktop name
+    const existing = prev.find(
+      (d) =>
+        d.url === parsed.url ||
+        (isRelayRoomUrl(d.url) && isRelayRoomUrl(parsed.url) && d.name === parsed.name),
+    );
     const nextDev = existing ? { ...parsed, id: existing.id } : parsed;
     const nextList = existing
       ? prev.map((d) => (d.id === existing.id ? nextDev : d))
@@ -63,6 +68,7 @@ export function createRemoteBridgeController(opts: {
     });
     void saveRemoteDevices(nextList, nextDev.id);
     showNotice(tr(store.locale(), "remote.pairedNotice", { name: nextDev.name }));
+    return true;
   };
 
   const selectRemoteDevice = (id: string) => {

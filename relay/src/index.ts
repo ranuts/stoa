@@ -103,6 +103,64 @@ export class StoaRoom {
   private lastWasGenerating = false;
   private lastApprovalKey = "";
   private pushMetaHydrated = false;
+  private revokedClientIds = new Set<string>();
+
+  private listMobilePeers(): Array<{
+    id: string;
+    name: string;
+    platform: string;
+    transport: "relay";
+    ip: string;
+    lastSeenAt: number;
+  }> {
+    const out: Array<{
+      id: string;
+      name: string;
+      platform: string;
+      transport: "relay";
+      ip: string;
+      lastSeenAt: number;
+    }> = [];
+    const seen = new Set<string>();
+    for (const sock of this.ctx.getWebSockets("mobile")) {
+      let att: {
+        clientId?: string;
+        name?: string;
+        platform?: string;
+        ip?: string;
+        connectedAt?: number;
+      } | null = null;
+      try {
+        att = sock.deserializeAttachment() as typeof att;
+      } catch {
+        att = null;
+      }
+      const id = att?.clientId || "relay-mobile";
+      if (seen.has(id)) continue;
+      seen.add(id);
+      out.push({
+        id,
+        name: att?.name || "Stoa Mobile",
+        platform: att?.platform || "mobile",
+        transport: "relay",
+        ip: att?.ip || "5G",
+        lastSeenAt: att?.connectedAt || Date.now(),
+      });
+    }
+    return out;
+  }
+
+  private pushPeersToDesktop(): void {
+    const peers = this.listMobilePeers();
+    const msg = JSON.stringify({ type: "peers", peers });
+    for (const sock of this.ctx.getWebSockets("desktop")) {
+      try {
+        sock.send(msg);
+      } catch {
+        // ignore closed desktop socket
+      }
+    }
+  }
   private commands: QueuedCommand[] = [];
 
   constructor(ctx: DurableObjectState, env: Env) {
@@ -293,6 +351,10 @@ export class StoaRoom {
         if (!currentHash || !safeEqual(currentHash, incomingHash)) {
           return json({ error: { message: "Unauthorized or desktop offline" } }, 401);
         }
+        const incomingClientId = (url.searchParams.get("clientId") ?? "").trim().slice(0, 64);
+        if (incomingClientId && this.revokedClientIds.has(incomingClientId)) {
+          return json({ error: { message: "Device disconnected by desktop" } }, 403);
+        }
       }
 
       const pair = new WebSocketPair();
@@ -322,7 +384,27 @@ export class StoaRoom {
             }
           }
         }
+        this.pushPeersToDesktop();
       } else {
+        const clientId =
+          (url.searchParams.get("clientId") ?? "").trim().slice(0, 64) ||
+          `relay-${Date.now().toString(36)}`;
+        const name =
+          (url.searchParams.get("deviceName") ?? "").trim().slice(0, 48) || "Stoa Mobile";
+        const platform =
+          (url.searchParams.get("platform") ?? "").trim().slice(0, 24) || "mobile";
+        const ip = (request.headers.get("CF-Connecting-IP") ?? "5G").slice(0, 48);
+        try {
+          server.serializeAttachment({
+            clientId,
+            name,
+            platform,
+            ip,
+            connectedAt: Date.now(),
+          });
+        } catch {
+          // ignore if attachment serialization unavailable in test mock
+        }
         // Send immediate snapshot to newly connected mobile client; if DO woke from
         // hibernation with empty RAM state, ask desktop WS to push a fresh snapshot immediately.
         const online = this.isDesktopOnline();
@@ -335,6 +417,7 @@ export class StoaRoom {
         if (online && !state) {
           this.requestDesktopStateSync();
         }
+        this.pushPeersToDesktop();
       }
 
       return new Response(null, { status: 101, webSocket: client });
@@ -462,6 +545,25 @@ export class StoaRoom {
           error: typeof parsed.error === "string" ? parsed.error.slice(0, 300) : undefined,
           ts: typeof parsed.ts === "number" ? parsed.ts : Date.now(),
         });
+      } else if (parsed.type === "revoke_peer" && typeof parsed.clientId === "string" && parsed.clientId) {
+        const targetId = parsed.clientId.slice(0, 64);
+        this.revokedClientIds.add(targetId);
+        for (const sock of this.ctx.getWebSockets("mobile")) {
+          let att: { clientId?: string } | null = null;
+          try {
+            att = sock.deserializeAttachment() as { clientId?: string } | null;
+          } catch {
+            att = null;
+          }
+          if (att?.clientId === targetId) {
+            try {
+              sock.close(4003, "revoked");
+            } catch {
+              // ignore
+            }
+          }
+        }
+        this.pushPeersToDesktop();
       }
       return;
     }
@@ -529,12 +631,12 @@ export class StoaRoom {
       this.lastDesktopSeenAt = 0;
       this.latestState = null;
       this.broadcastToMobiles({ type: "status", ok: false, state: null });
-    } else if (
-      tags.includes("mobile") &&
-      this.ctx.getWebSockets("mobile").filter((s) => s !== ws).length === 0
-    ) {
-      // Stop desktop screen capture automatically when last mobile viewer disconnects
-      this.dispatchCommandToDesktop({ type: "screen_control", action: "stop", ts: Date.now() });
+    } else if (tags.includes("mobile")) {
+      if (this.ctx.getWebSockets("mobile").filter((s) => s !== ws).length === 0) {
+        // Stop desktop screen capture automatically when last mobile viewer disconnects
+        this.dispatchCommandToDesktop({ type: "screen_control", action: "stop", ts: Date.now() });
+      }
+      this.pushPeersToDesktop();
     }
   }
 

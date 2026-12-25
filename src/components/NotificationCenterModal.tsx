@@ -1,5 +1,6 @@
 import { cleanup, computed, effect, keymap, safeArea, Scroll, signal, Text, View } from "nsh";
 import { tr, type I18nKey, type Locale } from "../i18n";
+import { hapticSelection } from "../mobile-haptics";
 import {
   appNotifications,
   clearAllNotifications,
@@ -113,6 +114,20 @@ export function NotificationCenterModal(props: NotificationCenterModalProps) {
           }
           style={!props.desktop ? { paddingBottom: Math.max(safeArea().bottom, 12) } : undefined}
           onPress={() => {}}
+          onPanEnd={
+            !props.desktop
+              ? (e) => {
+                  if (
+                    !e.cancelled &&
+                    e.translation.y > 56 &&
+                    Math.abs(e.translation.y) > Math.abs(e.translation.x) * 1.3
+                  ) {
+                    hapticSelection();
+                    props.onClose();
+                  }
+                }
+              : undefined
+          }
         >
           <If when={!props.desktop}>
             <View class="items-center pt-2.5 pb-1">
@@ -303,7 +318,7 @@ export function NotificationCenterModal(props: NotificationCenterModalProps) {
                             <View
                               role="button"
                               accessibilityLabel={L("common.close")}
-                              class="w-5 h-5 rounded-md items-center justify-center hover:bg-muted active:scale-90"
+                              class={`${props.desktop ? "w-5 h-5" : "w-8 h-8"} rounded-md items-center justify-center hover:bg-muted active:scale-90`}
                               onPress={() => dismissNotification(item().id)}
                             >
                               <Text class="text-xs text-muted-foreground/70">×</Text>

@@ -177,30 +177,35 @@ export function EngineDrawer(props: SettingsModalProps) {
       },
       { when: "always", overFocused: true },
     );
-    const offDown = keymap.bind(
-      "down",
-      () => {
-        const hits = searchHits();
-        if (searchQuery().trim() && hits.length > 0) {
-          selectedHitIdx.set((selectedHitIdx() + 1) % hits.length);
-        }
-      },
-      { when: "always", overFocused: true },
-    );
-    const offUp = keymap.bind(
-      "up",
-      () => {
-        const hits = searchHits();
-        if (searchQuery().trim() && hits.length > 0) {
-          selectedHitIdx.set((selectedHitIdx() - 1 + hits.length) % hits.length);
-        }
-      },
-      { when: "always", overFocused: true },
-    );
+    const hasQuery = searchQuery().trim().length > 0;
+    const offDown = hasQuery
+      ? keymap.bind(
+          "down",
+          () => {
+            const hits = searchHits();
+            if (hits.length > 0) {
+              selectedHitIdx.set((selectedHitIdx() + 1) % hits.length);
+            }
+          },
+          { when: "always", overFocused: true },
+        )
+      : null;
+    const offUp = hasQuery
+      ? keymap.bind(
+          "up",
+          () => {
+            const hits = searchHits();
+            if (hits.length > 0) {
+              selectedHitIdx.set((selectedHitIdx() - 1 + hits.length) % hits.length);
+            }
+          },
+          { when: "always", overFocused: true },
+        )
+      : null;
     cleanup(() => {
       offFind();
-      offDown();
-      offUp();
+      offDown?.();
+      offUp?.();
     });
   });
 

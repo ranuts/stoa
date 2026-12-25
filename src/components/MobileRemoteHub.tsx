@@ -1,4 +1,4 @@
-import { Clipboard, safeArea, Scroll, signal, Text, View } from "nsh";
+import { Clipboard, effect, safeArea, Scroll, signal, Text, View } from "nsh";
 import { Input } from "nsh/base";
 import { tr, type I18nKey, type Locale } from "../i18n";
 import { hapticImpact, hapticSelection } from "../mobile-haptics";
@@ -19,6 +19,8 @@ export interface MobileRemoteHubProps {
   onOpenDeviceSwitcher: () => void;
   onGoToChat: () => void;
   onNotice: (msg: string) => void;
+  autoExpandManual?: () => boolean;
+  onConsumeAutoExpandManual?: () => void;
 }
 
 /**
@@ -31,6 +33,13 @@ export function MobileRemoteHub(props: MobileRemoteHubProps) {
   const L = (k: I18nKey, p?: Record<string, string | number>) => tr(props.locale(), k, p);
   const showManualPair = signal(false);
   const pairInput = signal("");
+
+  effect(() => {
+    if (props.autoExpandManual?.()) {
+      showManualPair.set(true);
+      props.onConsumeAutoExpandManual?.();
+    }
+  });
 
   const pasteAndPair = () => {
     hapticImpact("medium");

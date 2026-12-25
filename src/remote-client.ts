@@ -1,15 +1,45 @@
+import { Storage } from "nsh";
 import type { RemoteDesktopSnapshot } from "./gateway";
 import { loadCloudApiKeySecure, saveCloudApiKeySecure } from "./keychain";
 import { detectPlatform } from "./platform";
 
+const MOBILE_CLIENT_ID_STORAGE_KEY = "stoa_mobile_client_id_v1";
 let cachedMobileClientId: string | null = null;
+let mobileClientIdHydrating = false;
+
+function hydrateMobileClientId(): void {
+  if (mobileClientIdHydrating) return;
+  mobileClientIdHydrating = true;
+  void Storage.getItem(MOBILE_CLIENT_ID_STORAGE_KEY)
+    .then((saved) => {
+      const trimmed = (saved ?? "").trim();
+      if (trimmed) {
+        cachedMobileClientId = trimmed;
+      } else if (cachedMobileClientId) {
+        void Storage.setItem(MOBILE_CLIENT_ID_STORAGE_KEY, cachedMobileClientId).catch(() => undefined);
+      }
+    })
+    .catch(() => undefined);
+}
+
 function getMobileClientIdentity(): { id: string; name: string; platform: string } {
   if (!cachedMobileClientId) {
     cachedMobileClientId = `mob-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 8)}`;
+    void Storage.setItem(MOBILE_CLIENT_ID_STORAGE_KEY, cachedMobileClientId).catch(() => undefined);
   }
+  hydrateMobileClientId();
   const plat = detectPlatform();
   const name = plat === "ios" ? "iPhone" : plat === "android" ? "Android Phone" : "Stoa Mobile";
   return { id: cachedMobileClientId, name, platform: plat };
+}
+
+export class RemoteHttpError extends Error {
+  readonly status: number;
+  constructor(status: number, message?: string) {
+    super(message ?? `Desktop bridge HTTP ${status}`);
+    this.name = "RemoteHttpError";
+    this.status = status;
+  }
 }
 
 const REMOTE_KEYCHAIN_ACCOUNT = "remote-desktop-pair";
@@ -208,8 +238,9 @@ function toRelayWsUrl(cfg: RemoteDesktopConfig): string {
     : base.startsWith("http://")
       ? `ws://${base.slice("http://".length)}`
       : base;
+  const ident = getMobileClientIdentity();
   const keyParam = key ? `&key=${encodeURIComponent(key)}` : "";
-  return `${wsBase}/stoa/v1/ws?role=mobile&token=${encodeURIComponent(cfg.token)}${keyParam}`;
+  return `${wsBase}/stoa/v1/ws?role=mobile&token=${encodeURIComponent(cfg.token)}&clientId=${encodeURIComponent(ident.id)}&deviceName=${encodeURIComponent(ident.name)}&platform=${encodeURIComponent(ident.platform)}${keyParam}`;
 }
 
 let activeMobileWs: WebSocket | null = null;
@@ -228,6 +259,7 @@ export function connectRemoteDesktopWs(
   handlers: {
     onStatus: (online: boolean, state: RemoteDesktopSnapshot | null) => void;
     onConnectionChange?: (connected: boolean) => void;
+    onRevoked?: (reason: "revoked" | "unauthorized") => void;
   },
 ): () => void {
   let closed = false;
@@ -335,7 +367,24 @@ export function connectRemoteDesktopWs(
         backoffMs = Math.min(backoffMs * 2, 20000);
         retryTimer = setTimeout(openSocket, wait);
       };
-      ws.addEventListener("close", onDisconnect);
+      ws.addEventListener("close", (ev) => {
+        const code =
+          ev && typeof ev === "object" && "code" in ev
+            ? Number((ev as { code?: unknown }).code)
+            : 0;
+        if (code === 4003 || code === 4001) {
+          closed = true;
+          clearTimers();
+          if (activeMobileWs === ws) {
+            activeMobileWs = null;
+            activeMobileWsUrl = null;
+          }
+          handlers.onConnectionChange?.(false);
+          handlers.onRevoked?.(code === 4003 ? "revoked" : "unauthorized");
+          return;
+        }
+        onDisconnect();
+      });
       ws.addEventListener("error", () => {
         try {
           ws.close();
@@ -410,7 +459,7 @@ async function fetchRemoteJson<T>(
       },
     });
     if (!res.ok) {
-      throw new Error(`Desktop bridge HTTP ${res.status}`);
+      throw new RemoteHttpError(res.status, `Desktop bridge HTTP ${res.status}`);
     }
     return (await res.json()) as T;
   } finally {

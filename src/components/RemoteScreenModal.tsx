@@ -89,12 +89,16 @@ export function RemoteScreenModal(props: RemoteScreenModalProps) {
     if (devId !== lastDeviceId) {
       lastDeviceId = devId;
       frame.set(null);
+      paused.set(false);
+      zoomed.set(false);
     }
   });
 
   effect(() => {
     if (!props.open()) {
       clearInteractionTimers();
+      paused.set(false);
+      zoomed.set(false);
       return;
     }
     cleanup(() => {
@@ -297,8 +301,8 @@ export function RemoteScreenModal(props: RemoteScreenModalProps) {
                     : "bg-zinc-500"
               }`}
             />
-            <View class="flex-col min-w-0">
-              <Text class="text-xs font-medium text-zinc-100">
+            <View class="flex-col min-w-0 flex-1">
+              <Text class="text-xs font-medium text-zinc-100" style={{ numberOfLines: 1 }}>
                 {L("remote.screenTitle")}
                 {frame()?.width ? ` · ${frame()!.width}×${frame()!.height}` : ""}
               </Text>
@@ -308,13 +312,16 @@ export function RemoteScreenModal(props: RemoteScreenModalProps) {
             </View>
           </View>
 
-          <View class="flex-row items-center gap-1.5">
+          <View class="flex-row items-center gap-1.5 shrink-0">
             <View
               role="button"
-              class={`px-2.5 py-1.5 rounded-lg active:scale-95 ${
+              class={`h-9 px-2.5 rounded-lg items-center justify-center active:scale-95 ${
                 zoomed() ? "bg-sky-500/80" : "bg-zinc-800"
               }`}
-              onPress={() => zoomed.update((v) => !v)}
+              onPress={() => {
+                hapticSelection();
+                zoomed.update((v) => !v);
+              }}
             >
               <Text class="text-xs font-medium text-zinc-100">
                 {zoomed() ? "2×" : "1×"}
@@ -322,15 +329,21 @@ export function RemoteScreenModal(props: RemoteScreenModalProps) {
             </View>
             <View
               role="button"
-              class="px-2.5 py-1.5 rounded-lg bg-zinc-800 active:scale-95"
-              onPress={requestManualSnapshot}
+              class="h-9 px-2.5 rounded-lg bg-zinc-800 items-center justify-center active:scale-95"
+              onPress={() => {
+                hapticSelection();
+                requestManualSnapshot();
+              }}
             >
               <Text class="text-xs text-zinc-200">{L("remote.sync")}</Text>
             </View>
             <View
               role="button"
-              class="px-2.5 py-1.5 rounded-lg bg-zinc-800 active:scale-95"
-              onPress={() => paused.update((v) => !v)}
+              class="h-9 px-2.5 rounded-lg bg-zinc-800 items-center justify-center active:scale-95"
+              onPress={() => {
+                hapticSelection();
+                paused.update((v) => !v);
+              }}
             >
               <Text class="text-xs text-zinc-200">
                 {paused() ? L("remote.play") : L("remote.pause")}
@@ -338,8 +351,11 @@ export function RemoteScreenModal(props: RemoteScreenModalProps) {
             </View>
             <View
               role="button"
-              class="px-2.5 py-1 rounded-md bg-zinc-700 active:scale-95"
-              onPress={props.onClose}
+              class="h-9 px-3 rounded-lg bg-zinc-700 items-center justify-center active:scale-95"
+              onPress={() => {
+                hapticSelection();
+                props.onClose();
+              }}
             >
               <Text class="text-xs font-medium text-white">{L("remote.done")}</Text>
             </View>
