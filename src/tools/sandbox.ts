@@ -133,18 +133,49 @@ export async function cleanupOldSpillFiles(maxAgeMs = 7 * 24 * 60 * 60_000): Pro
 }
 
 /**
+ * Detects whether the user's prompt expects Chinese (`"zh"`) or English (`"en"`),
+ * falling back to the active UI locale when the prompt has no strong script signal.
+ */
+export function detectPreferredResponseLang(
+  userText: string,
+  uiLocale: "en" | "zh" = "en",
+): "zh" | "en" {
+  const cjkCount = (userText.match(/[\u4e00-\u9fff\u3400-\u4dbf]/g) ?? []).length;
+  if (cjkCount >= 2) return "zh";
+  const latinCount = (userText.match(/[A-Za-z]/g) ?? []).length;
+  if (cjkCount === 1 && latinCount < 4) return "zh";
+  if (latinCount >= 4 && cjkCount === 0) return "en";
+  return uiLocale;
+}
+
+/**
  * Loop-hygiene guard preventing local 9B/12B models from spinning on identical
- * repeated tool calls.
+ * repeated tool calls. Uses language-matched advisories to prevent cross-lingual
+ * context drift (Marchisio et al., 2024).
  */
 export class RepeatCallGuard {
   private seen = new Set<string>();
+  private repeatCount = 0;
+  private lang: "zh" | "en";
+
+  constructor(lang: "zh" | "en" = "en") {
+    this.lang = lang;
+  }
+
+  getRepeatCount(): number {
+    return this.repeatCount;
+  }
 
   check(name: string, rawArgs: string): { repeated: boolean; advisory?: string } {
     const key = `${name}::${rawArgs.trim()}`;
     if (this.seen.has(key)) {
+      this.repeatCount++;
       return {
         repeated: true,
-        advisory: `Guard: "${name}" was already called with identical arguments in this turn. Do not repeat it; synthesize your final answer now.`,
+        advisory:
+          this.lang === "zh"
+            ? `【防循环熔断】本轮已使用相同参数调用过「${name}」，禁止重复调用。若尚未获取到所需的实时数据，请直接如实告知用户未查到，严禁凭日期或常识猜测编造。`
+            : `Guard: "${name}" was already called with identical arguments in this turn. Do not repeat it. If the required live data was not retrieved, state clearly that you could not retrieve it—do not guess or fabricate facts.`,
       };
     }
     this.seen.add(key);

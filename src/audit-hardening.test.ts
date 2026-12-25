@@ -1,4 +1,9 @@
 import { describe, expect, test } from "nsh/test";
+import {
+  buildDynamicTurnReminder,
+  buildFinalSynthesisGuardMessage,
+  buildStaticSystemPrompt,
+} from "./agent-runner";
 import { buildAnthropicMessagesPayload } from "./client";
 import { isCloudConfigReady } from "./cloud-presets";
 import { EMBEDDED_GATEWAY_SCRIPT } from "./gateway";
@@ -7,7 +12,12 @@ import { selectRelevantMemories } from "./memory";
 import { recordProviderFailure, resetProviderPoolForTests } from "./provider-pool";
 import { maskSecretsForCloud } from "./secret-mask";
 import { buildSeatbeltProfile } from "./tools/os-sandbox";
-import { normalizePosixPath, resolveToolPath } from "./tools/sandbox";
+import {
+  detectPreferredResponseLang,
+  normalizePosixPath,
+  RepeatCallGuard,
+  resolveToolPath,
+} from "./tools/sandbox";
 import { isMutatingTool, selectToolsForTurn, type OpenAIToolDef } from "./tools/schema";
 import { parseStoaUrl } from "./url-handler";
 
@@ -144,6 +154,8 @@ describe("Security & runtime hardening regressions", () => {
     expect(EMBEDDED_GATEWAY_SCRIPT).toContain("maskOutboundPayload");
     expect(EMBEDDED_GATEWAY_SCRIPT).toContain("input_json_delta");
     expect(EMBEDDED_GATEWAY_SCRIPT).toContain("pongTimer");
+    expect(EMBEDDED_GATEWAY_SCRIPT).toContain("lastScreenHash");
+    expect(EMBEDDED_GATEWAY_SCRIPT).toContain("unchangedStreak");
     expect(EMBEDDED_GATEWAY_SCRIPT).toContain("Cross-origin browser requests are blocked");
   });
 
@@ -199,5 +211,31 @@ describe("Security & runtime hardening regressions", () => {
     resetProviderPoolForTests();
     const cd = recordProviderFailure("claude-cli", "You hit your usage limit", 1_700_000_000_000);
     expect(cd).toBe(5 * 60_000);
+  });
+
+  test("language-matched prompts, RepeatCallGuard circuit breaker, and abstention synthesis anchor prevent small-model drift", () => {
+    expect(detectPreferredResponseLang("今天股市怎么样", "en")).toBe("zh");
+    expect(detectPreferredResponseLang("How is the stock market today?", "zh")).toBe("en");
+    expect(detectPreferredResponseLang("2026-12-25", "zh")).toBe("zh");
+
+    const now = new Date("2026-12-25T15:30:00");
+    const zhSys = buildStaticSystemPrompt("你是 Stoa。", now, "zh");
+    expect(zhSys).toContain("[当前日期]");
+    expect(zhSys).toContain("严禁凭日期");
+    expect(zhSys).not.toContain("Today is");
+
+    const zhRem = buildDynamicTurnReminder({ now, memories: [], lang: "zh" });
+    expect(zhRem).toContain("当前本地时间");
+
+    const guard = new RepeatCallGuard("zh");
+    expect(guard.check("read_chrome_tab", "{}").repeated).toBe(false);
+    const second = guard.check("read_chrome_tab", "{}");
+    expect(second.repeated).toBe(true);
+    expect(second.advisory).toContain("防循环熔断");
+    expect(guard.getRepeatCount()).toBe(1);
+
+    const synth = buildFinalSynthesisGuardMessage({ lang: "zh", reason: "repeat-loop" });
+    expect(synth).toContain("严禁切换为英文");
+    expect(synth).toContain("未能获取到最新实时数据");
   });
 });

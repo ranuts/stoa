@@ -378,7 +378,8 @@ export const CURATED_TOOLS: OpenAIToolDef[] = [
     type: "function",
     function: {
       name: "open_app_or_url",
-      description: "Open a macOS application, local file, or https URL via `open` (requires user approval).",
+      description:
+        "Open a macOS application, local file, or an explicit https URL given by the user (requires approval). Never guess or invent URLs to look up live news, weather, or stock prices—use web_search instead, or honestly tell the user if web search is disabled.",
       parameters: {
         type: "object",
         properties: {

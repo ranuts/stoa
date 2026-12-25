@@ -374,11 +374,23 @@ if (RELAY_ORIGIN && RELAY_ROOM_ID && AUTH_TOKEN) {
     let screenStreaming = false;
     let screenTimer = null;
     let screenIdleStopTimer = null;
+    let lastScreenHash = "";
+    let lastScreenInputAt = 0;
+    let unchangedStreak = 0;
 
-    const sendScreenFrameNow = async () => {
+    const sendScreenFrameNow = async (force = false) => {
       if (!ws || ws.readyState !== 1) return;
       const frame = await captureScreenFrame();
       if (!frame || !ws || ws.readyState !== 1) return;
+      const frameHash = frame.dataUrl
+        ? crypto.createHash("sha1").update(frame.dataUrl).digest("hex")
+        : "";
+      if (!force && frameHash && frameHash === lastScreenHash) {
+        unchangedStreak++;
+        return;
+      }
+      unchangedStreak = 0;
+      if (frameHash) lastScreenHash = frameHash;
       try {
         ws.send(JSON.stringify({ type: "screen_frame", ...frame }));
       } catch {}
@@ -386,16 +398,21 @@ if (RELAY_ORIGIN && RELAY_ROOM_ID && AUTH_TOKEN) {
 
     const stopScreenStream = () => {
       screenStreaming = false;
+      lastScreenHash = "";
+      unchangedStreak = 0;
       if (screenTimer) { clearTimeout(screenTimer); screenTimer = null; }
       if (screenIdleStopTimer) { clearTimeout(screenIdleStopTimer); screenIdleStopTimer = null; }
     };
 
     const scheduleNextFrame = () => {
       if (!screenStreaming || !ws || ws.readyState !== 1) return;
+      // Adaptive FPS: ~3 FPS right after user input, 0.5 FPS when screen is static, 1.3 FPS normal
+      const sinceInput = Date.now() - lastScreenInputAt;
+      const intervalMs = sinceInput < 3500 ? 350 : unchangedStreak >= 3 ? 2000 : 750;
       screenTimer = setTimeout(async () => {
-        await sendScreenFrameNow();
+        await sendScreenFrameNow(false);
         scheduleNextFrame();
-      }, 750);
+      }, intervalMs);
     };
 
     const startScreenStream = () => {
@@ -404,7 +421,9 @@ if (RELAY_ORIGIN && RELAY_ROOM_ID && AUTH_TOKEN) {
       screenIdleStopTimer = setTimeout(stopScreenStream, 180000);
       if (screenStreaming) return;
       screenStreaming = true;
-      void sendScreenFrameNow().then(() => scheduleNextFrame());
+      lastScreenHash = "";
+      unchangedStreak = 0;
+      void sendScreenFrameNow(true).then(() => scheduleNextFrame());
     };
 
     const sendStateNow = () => {
@@ -454,14 +473,16 @@ if (RELAY_ORIGIN && RELAY_ROOM_ID && AUTH_TOKEN) {
               if (cmd.type === "screen_control") {
                 if (cmd.action === "start") startScreenStream();
                 else if (cmd.action === "stop") stopScreenStream();
-                else if (cmd.action === "snapshot") void sendScreenFrameNow();
+                else if (cmd.action === "snapshot") void sendScreenFrameNow(true);
               } else if (cmd.type === "screen_input") {
+                lastScreenInputAt = Date.now();
+                unchangedStreak = 0;
                 if (screenIdleStopTimer) {
                   clearTimeout(screenIdleStopTimer);
                   screenIdleStopTimer = setTimeout(stopScreenStream, 180000);
                 }
                 void executeScreenInput(cmd).then(() => {
-                  setTimeout(() => void sendScreenFrameNow(), 220);
+                  setTimeout(() => void sendScreenFrameNow(false), 200);
                 });
               } else {
                 emitRemoteCmd(cmd);

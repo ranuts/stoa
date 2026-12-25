@@ -213,6 +213,22 @@ export function RemoteScreenModal(props: RemoteScreenModalProps) {
     return cfg ? formatDisplayRemoteHost(cfg.url).host : "";
   };
 
+  const nowTick = signal(Date.now());
+  effect(() => {
+    if (!props.open()) return;
+    const t = setInterval(() => nowTick.set(Date.now()), 1000);
+    cleanup(() => clearInterval(t));
+  });
+
+  const frameStatusText = () => {
+    if (paused()) return props.locale() === "zh" ? "已暂停" : "Paused";
+    const f = frame();
+    if (!f?.dataUrl) return props.locale() === "zh" ? "连接中…" : "Connecting…";
+    const ageSec = Math.max(0, Math.floor((nowTick() - f.ts) / 1000));
+    if (ageSec <= 4) return "Live";
+    return props.locale() === "zh" ? `静止 · ${ageSec}s` : `Idle · ${ageSec}s`;
+  };
+
   return (
     <If when={props.open()}>
       <View
@@ -239,7 +255,9 @@ export function RemoteScreenModal(props: RemoteScreenModalProps) {
                 {L("remote.screenTitle")}
                 {frame()?.width ? ` · ${frame()!.width}×${frame()!.height}` : ""}
               </Text>
-              <Text class="text-[10px] text-zinc-400">{displayHost()}</Text>
+              <Text class="text-[10px] text-zinc-400" style={{ numberOfLines: 1 }}>
+                {displayHost()} · {frameStatusText()}
+              </Text>
             </View>
           </View>
 

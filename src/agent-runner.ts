@@ -2,6 +2,7 @@ import { streamChat } from "./client";
 import { formatApprovalDetail } from "./components/ApprovalModal";
 import type { StreamingOverlay } from "./components/MessageList";
 import type { WebSetupDecision } from "./components/WebSetupModal";
+import { detectPreferredResponseLang } from "./tools/sandbox";
 import {
   checkReadPathSecurity,
   executeLocalTool,
@@ -131,9 +132,20 @@ export interface AgentTurnContext {
 /**
  * Builds a 100% static system prompt per calendar day so llama-server's
  * `cache_prompt` / KV slot and cloud prompt caches never invalidate every minute.
+ * Matches user language when `lang === "zh"` to prevent cross-lingual drift on
+ * 7B–14B local models (Marchisio et al., 2024).
  */
-export function buildStaticSystemPrompt(basePrompt: string, now: Date = new Date()): string {
+export function buildStaticSystemPrompt(
+  basePrompt: string,
+  now: Date = new Date(),
+  lang: "zh" | "en" = "en",
+): string {
   const pad2 = (n: number) => String(n).padStart(2, "0");
+  if (lang === "zh") {
+    const weekdaysZh = ["星期日", "星期一", "星期二", "星期三", "星期四", "星期五", "星期六"];
+    const dateZh = `${now.getFullYear()}年${now.getMonth() + 1}月${now.getDate()}日（${weekdaysZh[now.getDay()]}）`;
+    return `${basePrompt.trim()}\n\n[当前日期]\n今天是 ${dateZh}。\n[回答准则]\n1. 请严格使用简体中文回答，禁止中途切换为英文。\n2. 涉及实时行情、新闻、天气或未验证事实时，若工具未返回确凿数据，必须直接如实告知未获取到，严禁凭日期、训练记忆或常识猜测编造。`;
+  }
   const weekdays = ["Sunday", "Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday"];
   const dateOnly = `${now.getFullYear()}-${pad2(now.getMonth() + 1)}-${pad2(now.getDate())} (${weekdays[now.getDay()]})`;
   return `${basePrompt.trim()}\n\n[Date]\nToday is ${dateOnly}.`;
@@ -149,22 +161,55 @@ export function buildDynamicTurnReminder(opts: {
   memories: MemoryItem[];
   workspaceDir?: string;
   workspaceFiles?: string[];
+  lang?: "zh" | "en";
 }): string {
   const now = opts.now ?? new Date();
   const pad2 = (n: number) => String(n).padStart(2, "0");
+  const isZh = opts.lang === "zh";
   const parts: string[] = [
-    `Local time: ${pad2(now.getHours())}:${pad2(now.getMinutes())}`,
+    isZh
+      ? `当前本地时间：${pad2(now.getHours())}:${pad2(now.getMinutes())}`
+      : `Local time: ${pad2(now.getHours())}:${pad2(now.getMinutes())}`,
   ];
   if (opts.memories.length > 0) {
-    parts.push(`User memory:\n${opts.memories.map((m) => `- ${m.content}`).join("\n")}`);
+    parts.push(
+      isZh
+        ? `用户长期记忆：\n${opts.memories.map((m) => `- ${m.content}`).join("\n")}`
+        : `User memory:\n${opts.memories.map((m) => `- ${m.content}`).join("\n")}`,
+    );
   }
   if (opts.workspaceDir) {
     const files = opts.workspaceFiles ?? [];
     parts.push(
-      `Bound workspace: ${opts.workspaceDir} (${files.length} top-level entries: ${files.slice(0, 20).join(", ")}). Use glob_files, search_workspace, list_directory, and read_text_file to inspect it.`,
+      isZh
+        ? `已绑定工作区：${opts.workspaceDir}（共 ${files.length} 个顶层条目：${files.slice(0, 20).join(", ")}）。请使用 glob_files、search_workspace、list_directory、read_text_file 查看。`
+        : `Bound workspace: ${opts.workspaceDir} (${files.length} top-level entries: ${files.slice(0, 20).join(", ")}). Use glob_files, search_workspace, list_directory, and read_text_file to inspect it.`,
     );
   }
   return `<system-reminder>\n${parts.join("\n")}\n</system-reminder>`;
+}
+
+/**
+ * Builds a recency-anchored final synthesis directive (CRAG / Self-RAG abstention
+ * escape hatch + Marchisio et al. recency language anchor) placed at the very end
+ * of a halted tool loop so small local models neither hallucinate nor drift languages.
+ */
+export function buildFinalSynthesisGuardMessage(opts: {
+  lang: "zh" | "en";
+  reason: "repeat-loop" | "step-limit";
+}): string {
+  if (opts.lang === "zh") {
+    const reasonText =
+      opts.reason === "repeat-loop"
+        ? "检测到重复调用相同工具且未获得新信息，已终止工具循环。"
+        : "工具调用步数已达上限，已停止继续调用工具。";
+    return `【系统指令 · 最终答复】${reasonText}请不要再输出 <tool_call> 或调用任何工具。\n1. 语言要求：请全程严格使用简体中文回答，严禁切换为英文。\n2. 事实与拒答要求：如果上方工具结果中没有包含用户询问的实时数据（如股市行情、新闻、天气）或确凿证据，请直接如实说明“当前未能获取到最新实时数据”，并建议用户开启联网搜索（点击输入框下方的搜索图标）或提供具体网页链接；严禁凭当前日期或常识猜测编造结论。`;
+  }
+  const reasonText =
+    opts.reason === "repeat-loop"
+      ? "Repeated identical tool calls produced no new information; tool execution has been halted."
+      : "Tool call limit reached; no further tool calls are allowed.";
+  return `[System · Final Answer] ${reasonText} Do NOT emit <tool_call> XML or call any more tools.\n1. Language: Respond strictly in English.\n2. Grounding & Abstention: If the tool outputs above do not contain the live data or concrete evidence needed (e.g. live stock prices, news, weather), honestly state that you could not retrieve the live data and suggest enabling Web Search or providing a specific URL. Never guess or fabricate facts from the date or prior knowledge.`;
 }
 
 /**
@@ -373,12 +418,14 @@ export async function executeAssistantTurn(ctx: AgentTurnContext): Promise<strin
   }
 
   const now = new Date();
+  const responseLang = detectPreferredResponseLang(userText, ctx.locale);
   const activeMemories = selectRelevantMemories(ctx.memories, userText, ctx.workspaceDir, 8);
   const dynamicReminder = buildDynamicTurnReminder({
     now,
     memories: activeMemories,
     workspaceDir: ctx.workspaceDir || undefined,
     workspaceFiles: ctx.workspaceFiles,
+    lang: responseLang,
   });
   const finalUserPrompt = `${promptToSend}\n\n${dynamicReminder}`;
 
@@ -411,6 +458,7 @@ export async function executeAssistantTurn(ctx: AgentTurnContext): Promise<strin
   const effectiveSystem = buildStaticSystemPrompt(
     ctx.customSystemPrompt.trim() || ctx.systemPrompt,
     now,
+    responseLang,
   );
 
   let streamedContent = "";
@@ -565,7 +613,7 @@ export async function executeAssistantTurn(ctx: AgentTurnContext): Promise<strin
       }
     }
 
-    const guard = new RepeatCallGuard();
+    const guard = new RepeatCallGuard(responseLang);
     const extraMessages: Array<Record<string, unknown>> = [];
     let latestPlan: PlanStep[] | undefined;
     let currentRes = res;
@@ -896,12 +944,17 @@ export async function executeAssistantTurn(ctx: AgentTurnContext): Promise<strin
         streamedContent += "\n\n";
       }
 
-      const allowMoreTools = step < MAX_AGENT_STEPS - 1;
+      const allRepeatedThisStep =
+        guardChecks.length > 0 && guardChecks.every((chk) => chk.repeated);
+      const hitRepeatBreaker = allRepeatedThisStep || guard.getRepeatCount() >= 2;
+      const allowMoreTools = !hitRepeatBreaker && step < MAX_AGENT_STEPS - 1;
       if (!allowMoreTools) {
         extraMessages.push({
           role: "user",
-          content:
-            "[System] Tool call limit reached. Do NOT emit <tool_call> XML or call any more tools. Provide your final answer directly based on the tool outputs above.",
+          content: buildFinalSynthesisGuardMessage({
+            lang: responseLang,
+            reason: hitRepeatBreaker ? "repeat-loop" : "step-limit",
+          }),
         });
       }
       try {
