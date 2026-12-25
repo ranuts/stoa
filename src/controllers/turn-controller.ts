@@ -9,6 +9,7 @@ import { tr } from "../i18n";
 import { extractExplicitMemory, extractImplicitMemories, mergeMemories, workspaceScopeName } from "../memory";
 import { callRegistryMcpTool, registryToolsToOpenAI } from "../mcp-registry";
 import type { ModelSpec } from "../models";
+import { sendRemoteAbort, sendRemotePrompt } from "../remote-client";
 import { nextId, type AppStore } from "../store/useAppStore";
 import type { ChatMessage, ImageAttachment, MessageVersion, Session } from "../types";
 
@@ -164,6 +165,20 @@ export function createTurnController(hooks: TurnControllerHooks) {
     const text = (overrideText ?? store.draft()).trim();
     const hasPendingImages = !overrideText && store.pendingImages().length > 0;
     if (!text && !hasPendingImages) return;
+
+    // Mobile Companion Mode: forward prompt directly to paired Desktop Stoa for execution
+    const remoteCfg = !desktop ? store.remoteDesktop() : null;
+    if (remoteCfg && text) {
+      if (!overrideText) store.draft.set("");
+      try {
+        await sendRemotePrompt(remoteCfg, text, targetSessionId ?? store.activeSession().id);
+        showNotice(store.locale() === "zh" ? "已发送至桌面端 Stoa 执行…" : "Sent to Desktop Stoa…");
+      } catch (err) {
+        const msg = err instanceof Error ? err.message : String(err);
+        showNotice(`Desktop bridge: ${msg}`);
+      }
+      return;
+    }
 
     const intendedSessionId = targetSessionId ?? store.activeSession().id;
 
@@ -323,6 +338,11 @@ export function createTurnController(hooks: TurnControllerHooks) {
   }
 
   function abortActiveTurn() {
+    const remoteCfg = !desktop ? store.remoteDesktop() : null;
+    if (remoteCfg) {
+      void sendRemoteAbort(remoteCfg).catch(() => undefined);
+      return;
+    }
     activeAbort?.abort();
   }
 

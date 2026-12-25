@@ -3,8 +3,10 @@ import { restoreKvSlot, saveKvSlot } from "../client";
 import { CLOUD_PROVIDERS, detectCloudProvider } from "../cloud-presets";
 import { getEngineRssMb } from "../engine";
 import { detectHardwareProfile } from "../fit";
+import { pushRemoteDesktopState } from "../gateway";
 import { loadGoogleGmailSession } from "../gmail";
 import { tr } from "../i18n";
+import { fetchRemoteDesktopStatus, loadSavedRemoteDesktop, sendRemoteApproval } from "../remote-client";
 import {
   loadAllProviderApiKeys,
   loadCloudApiKeySecure,
@@ -54,18 +56,20 @@ export function registerAppLifecycle(hooks: AppLifecycleHooks): void {
   // 1. Hydrate persisted state + hardware + Keychain + MCP Registry + Auto-Start
   effect(() => {
     void (async () => {
-      const [persisted, hw, secureKey, providerKeys, searchKey, gmailSess] = await Promise.all([
+      const [persisted, hw, secureKey, providerKeys, searchKey, gmailSess, remoteCfg] = await Promise.all([
         loadPersistedState(),
         detectHardwareProfile(),
         loadCloudApiKeySecure(),
         loadAllProviderApiKeys(CLOUD_PROVIDERS.map((p) => p.id)),
         loadSearchApiKeySecure(),
         loadGoogleGmailSession(),
+        !desktop ? loadSavedRemoteDesktop() : Promise.resolve(null),
       ]);
       store.hardware.set(hw);
       store.cloudProviderKeys.set(providerKeys);
       store.searchApiKey.set(searchKey);
       store.gmailSession.set(gmailSess);
+      if (remoteCfg) store.remoteDesktop.set(remoteCfg);
       hydrateAppStore(store, persisted, secureKey, (dir) => {
         void hooks.refreshWorkspaceFiles(dir);
       });
@@ -260,5 +264,111 @@ export function registerAppLifecycle(hooks: AppLifecycleHooks): void {
       }
     }, 30_000);
     cleanup(() => clearInterval(id));
+  });
+
+  // 9. Desktop -> Gateway Remote Companion state push (for Mobile Companion clients)
+  effect(() => {
+    if (!desktop || !store.gatewayRunning()) return;
+    const pending = store.pendingApproval();
+    const snapshot = {
+      modelName: store.currentModelDisplay(),
+      workspaceDir: store.workspaceDir(),
+      isGenerating: store.isGenerating(),
+      activeSessionId: store.activeSessionId(),
+      streamingOverlay: store.streamingOverlay(),
+      pendingApproval: pending
+        ? {
+            toolName: pending.req.toolName,
+            summary: pending.req.summary,
+            detail: pending.req.detail,
+            riskLevel: pending.req.riskLevel,
+            riskReason: pending.req.riskReason,
+          }
+        : null,
+      sessions: store.sessions().slice(0, 20).map((s) => ({
+        id: s.id,
+        title: s.title,
+        updatedAt: s.updatedAt,
+        messages: s.messages.slice(-40).map((m) => ({
+          id: m.id,
+          role: m.role,
+          content: m.content,
+          reasoning: m.reasoning,
+          modelName: m.modelName,
+          toolCalls: m.toolCalls?.map((tc) => ({
+            id: tc.id,
+            name: tc.name,
+            args: tc.args,
+            result: tc.result?.slice(0, 800),
+          })),
+        })),
+      })),
+    };
+    const timer = setTimeout(() => {
+      pushRemoteDesktopState(snapshot);
+    }, 120);
+    cleanup(() => clearTimeout(timer));
+  });
+
+  // 10. Mobile Companion -> Desktop live sync (mirrors sessions, streaming & HITL approval)
+  effect(() => {
+    const cfg = store.remoteDesktop();
+    if (desktop || !cfg) {
+      store.remoteConnected.set(false);
+      return;
+    }
+    let cancelled = false;
+    let timer: ReturnType<typeof setTimeout> | null = null;
+    const poll = async () => {
+      if (cancelled) return;
+      let nextDelay = 1200;
+      try {
+        const res = await fetchRemoteDesktopStatus(cfg);
+        if (cancelled) return;
+        store.remoteConnected.set(true);
+        const st = res.state;
+        if (st) {
+          store.isGenerating.set(st.isGenerating);
+          store.streamingOverlay.set(st.streamingOverlay);
+          if (st.sessions.length > 0) {
+            store.sessions.set(
+              st.sessions.map((s) => ({
+                id: s.id,
+                title: s.title,
+                updatedAt: s.updatedAt,
+                messages: s.messages,
+                messagesLoaded: true,
+              })),
+            );
+            if (!st.sessions.some((s) => s.id === store.activeSessionId())) {
+              store.activeSessionId.set(st.activeSessionId || st.sessions[0].id);
+            }
+          }
+          if (st.pendingApproval && !store.pendingApproval()) {
+            store.pendingApproval.set({
+              req: st.pendingApproval,
+              resolve: (outcome) => {
+                store.pendingApproval.set(null);
+                void sendRemoteApproval(cfg, outcome.decision, outcome.feedback).catch(() => undefined);
+              },
+            });
+          } else if (!st.pendingApproval && store.pendingApproval()) {
+            store.pendingApproval.set(null);
+          }
+          if (st.isGenerating) nextDelay = 350;
+        }
+      } catch {
+        if (!cancelled) store.remoteConnected.set(false);
+        nextDelay = 2500;
+      }
+      if (!cancelled) {
+        timer = setTimeout(() => void poll(), nextDelay);
+      }
+    };
+    void poll();
+    cleanup(() => {
+      cancelled = true;
+      if (timer) clearTimeout(timer);
+    });
   });
 }

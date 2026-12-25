@@ -1,0 +1,19 @@
+{
+  "name": "stoa-relay",
+  "main": "src/index.ts",
+  "compatibility_date": "2026-06-01",
+  "durable_objects": {
+    "bindings": [
+      {
+        "name": "STOA_ROOM",
+        "class_name": "StoaRoom"
+      }
+    ]
+  },
+  "migrations": [
+    {
+      "tag": "v1",
+      "new_sqlite_classes": ["StoaRoom"]
+    }
+  ]
+}

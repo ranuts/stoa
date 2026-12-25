@@ -1,14 +1,17 @@
 export interface ParsedStoaUrl {
-  action: "ask" | "quick-ask" | "new" | "unknown";
+  action: "ask" | "quick-ask" | "new" | "pair" | "unknown";
   query?: string;
+  pairUrl?: string;
+  pairToken?: string;
 }
 
 /**
  * Parses `stoa://` deep links triggered from Raycast, Alfred, Apple Shortcuts,
- * or browser links:
- * - `stoa://ask?q=hello` -> sends or prefills prompt in main window
- * - `stoa://quick-ask`   -> opens floating Quick Ask panel
- * - `stoa://new`         -> starts a fresh thread
+ * mobile pairing, or browser links:
+ * - `stoa://ask?q=hello`               -> sends or prefills prompt in main window
+ * - `stoa://quick-ask`                 -> opens floating Quick Ask panel
+ * - `stoa://new`                       -> starts a fresh thread
+ * - `stoa://pair?url=...&token=...`    -> pairs Mobile Companion with Desktop Stoa
  */
 const MAX_DEEP_LINK_QUERY_LEN = 4000;
 
@@ -18,20 +21,26 @@ export function parseStoaUrl(rawUrl: string): ParsedStoaUrl {
     if (!clean.toLowerCase().startsWith("stoa://")) return { action: "unknown" };
     const withoutScheme = clean.slice("stoa://".length);
     const qIdx = withoutScheme.indexOf("?");
-    const hostPart = qIdx >= 0 ? withoutScheme.slice(0, qIdx) : withoutScheme;
+    let hostPart = qIdx >= 0 ? withoutScheme.slice(0, qIdx) : withoutScheme;
     const queryPart = qIdx >= 0 ? withoutScheme.slice(qIdx + 1) : "";
-    const action = (hostPart || "").replace(/\/+$/, "").toLowerCase();
+    while (hostPart.endsWith("/")) hostPart = hostPart.slice(0, -1);
+    const action = hostPart.toLowerCase();
 
     let query: string | undefined;
+    let pairUrl: string | undefined;
+    let pairToken: string | undefined;
     if (queryPart) {
       for (const pair of queryPart.split("&")) {
         const eqIdx = pair.indexOf("=");
         if (eqIdx < 0) continue;
         const k = pair.slice(0, eqIdx);
-        const v = pair.slice(eqIdx + 1);
+        const v = decodeURIComponent(pair.slice(eqIdx + 1).replaceAll("+", " "));
         if (k === "q" || k === "prompt") {
-          query = decodeURIComponent(v.replace(/\+/g, " ")).slice(0, MAX_DEEP_LINK_QUERY_LEN);
-          break;
+          query = v.slice(0, MAX_DEEP_LINK_QUERY_LEN);
+        } else if (k === "url") {
+          pairUrl = v.trim();
+        } else if (k === "token") {
+          pairToken = v.trim();
         }
       }
     }
@@ -39,6 +48,9 @@ export function parseStoaUrl(rawUrl: string): ParsedStoaUrl {
     if (action === "ask") return { action: "ask", query };
     if (action === "quick-ask") return { action: "quick-ask", query };
     if (action === "new") return { action: "new" };
+    if (action === "pair" && pairUrl && pairToken) {
+      return { action: "pair", pairUrl, pairToken };
+    }
     return { action: "unknown" };
   } catch {
     return { action: "unknown" };

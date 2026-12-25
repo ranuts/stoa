@@ -35,6 +35,7 @@ import { cancelActiveDownload, type SpecMode } from "./src/engine";
 import type { ContextMode } from "./src/fit";
 import { connectGoogleGmailOneClick, disconnectGoogleGmail } from "./src/gmail";
 import type { ApprovalOutcome, ApprovalRequest } from "./src/harness";
+import { parsePairingLink, saveRemoteDesktopConfig } from "./src/remote-client";
 import { tr } from "./src/i18n";
 import {
   isImageFilePath,
@@ -204,6 +205,21 @@ function App() {
       lastActivityAt = Date.now();
     },
     onSendPrompt: (text) => void sendPrompt(text),
+    onRemoteCommand: (cmd) => {
+      if (cmd.type === "prompt") {
+        if (cmd.sessionId && store.sessions().some((s) => s.id === cmd.sessionId)) {
+          store.activeSessionId.set(cmd.sessionId);
+        }
+        void sendPrompt(cmd.text, cmd.sessionId);
+      } else if (cmd.type === "approval") {
+        const pending = store.pendingApproval();
+        if (pending) {
+          pending.resolve({ decision: cmd.decision, feedback: cmd.feedback });
+        }
+      } else if (cmd.type === "abort") {
+        abortActiveTurn();
+      }
+    },
   });
 
   function executeSlashCommand(cmd: SlashCommand, trailingText = "") {
@@ -631,9 +647,24 @@ function App() {
         });
       }}
     >
+      <If when={mobile && store.sidebarOpen()}>
+        <View
+          role="button"
+          accessibilityLabel="Close sidebar"
+          class="absolute inset-0 z-20"
+          style={{ backgroundColor: "rgba(0, 0, 0, 0.28)" }}
+          onPress={() => store.sidebarOpen.set(false)}
+        />
+      </If>
       <View
         class={`overflow-hidden flex-row transition-all duration-200 ease-out ${
-          store.sidebarOpen() ? "w-60 opacity-100" : "w-0 opacity-0"
+          mobile
+            ? store.sidebarOpen()
+              ? "absolute top-0 bottom-0 left-0 z-30 w-60 opacity-100 shadow-2xl"
+              : "w-0 opacity-0"
+            : store.sidebarOpen()
+              ? "w-60 opacity-100"
+              : "w-0 opacity-0"
         }`}
       >
         <Sidebar
@@ -1145,6 +1176,32 @@ function App() {
                 const msg = err instanceof Error ? err.message : String(err);
                 showNotice(`Google Gmail: ${msg}`);
               });
+          }}
+          remoteDesktop={store.remoteDesktop}
+          remoteConnected={store.remoteConnected}
+          onPairDesktop={(raw) => {
+            const parsed = parsePairingLink(raw);
+            if (!parsed) {
+              showNotice(
+                store.locale() === "zh"
+                  ? "无效的配对链接（应以 stoa://pair?url=...&token=... 开头）"
+                  : "Invalid pairing link (expected stoa://pair?url=...&token=...)",
+              );
+              return;
+            }
+            store.remoteDesktop.set(parsed);
+            void saveRemoteDesktopConfig(parsed);
+            showNotice(
+              store.locale() === "zh"
+                ? `已配对桌面端（${parsed.url}）`
+                : `Paired with Desktop (${parsed.url})`,
+            );
+          }}
+          onUnpairDesktop={() => {
+            store.remoteDesktop.set(null);
+            store.remoteConnected.set(false);
+            void saveRemoteDesktopConfig(null);
+            showNotice(store.locale() === "zh" ? "已断开桌面端配对" : "Unpaired from Desktop");
           }}
           searchApiProvider={store.searchApiProvider}
           searchApiKey={store.searchApiKey}

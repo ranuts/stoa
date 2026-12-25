@@ -5,6 +5,7 @@ import type { DiscoveredGguf, DownloadProgress, LocalModelPaths, SpecMode } from
 import type { ContextMode, HardwareProfile } from "../../fit";
 import type { GmailSession } from "../../gmail";
 import type { Locale, UiStrings } from "../../i18n";
+import type { RemoteDesktopConfig } from "../../remote-client";
 import type { McpServerConnection } from "../../mcp";
 import type { McpRegistryConnection, McpRegistryEntry } from "../../mcp-registry";
 import type { StdioMcpConnection } from "../../mcp-stdio";
@@ -114,6 +115,10 @@ export interface SettingsModalProps {
   onToggleChromeMcp: () => void;
   gmailSession?: () => GmailSession | null;
   onToggleGmail?: () => void;
+  remoteDesktop?: () => RemoteDesktopConfig | null;
+  remoteConnected?: () => boolean;
+  onPairDesktop?: (rawLink: string) => void;
+  onUnpairDesktop?: () => void;
   searchApiProvider: () => SearchApiProvider;
   searchApiKey: () => string;
   onSetSearchApiProvider: (provider: SearchApiProvider) => void;

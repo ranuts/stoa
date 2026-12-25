@@ -5,7 +5,7 @@ import {
   filterConnectorCatalog,
   type ConnectorCatalogEntry,
 } from "../../connectors";
-import { DEFAULT_MCP_SERVER_URL } from "../../gateway";
+import { DEFAULT_MCP_SERVER_URL, getMobilePairingLink } from "../../gateway";
 import { tr, type I18nKey } from "../../i18n";
 import { loadCloudApiKeySecure, saveCloudApiKeySecure } from "../../keychain";
 import { Icon } from "../Icon";
@@ -32,6 +32,7 @@ export function ConnectorsTab(props: SettingsModalProps) {
   const regTargetDraft = signal("");
   const regArgsDraft = signal("");
   const regFormOpen = signal(false);
+  const pairLinkDraft = signal("");
   const L = (k: I18nKey, p?: Record<string, string | number>) => tr(props.locale(), k, p);
 
   const openConnectorForm = (kind: "mcp" | "github" | "gmail", defaultUrl: string) => {
@@ -115,13 +116,20 @@ export function ConnectorsTab(props: SettingsModalProps) {
       }
       case "gateway": {
         const running = props.gatewayRunning();
+        const pairLink = running ? getMobilePairingLink() : null;
         return {
           connected: running,
-          statusText: running ? ":11435 · API + MCP" : "",
+          statusText: running ? ":11435 · API + Mobile" : "",
           actionLabel: running ? L("common.stop") : L("common.start"),
           onAction: () => props.onToggleGateway(),
-          helperLabel: running ? DEFAULT_MCP_SERVER_URL : "",
-          onHelper: () => copyHelper("gateway", DEFAULT_MCP_SERVER_URL),
+          helperLabel: pairLink
+            ? zh()
+              ? "复制手机配对链接"
+              : "Copy Mobile Pair Link"
+            : running
+              ? DEFAULT_MCP_SERVER_URL
+              : "",
+          onHelper: () => copyHelper("gateway", pairLink || DEFAULT_MCP_SERVER_URL),
         };
       }
       case "mcp-custom": {
@@ -164,6 +172,72 @@ export function ConnectorsTab(props: SettingsModalProps) {
           </Text>
         </View>
       </View>
+
+      {/* Mobile Companion -> Desktop Stoa Pairing Card */}
+      <If when={!props.desktop}>
+        <View class="rounded-[12px] bg-secondary/70 border border-border p-3.5 flex-col gap-2">
+          <View class="flex-row items-center justify-between">
+            <View class="flex-row items-center gap-2">
+              <Icon name="terminal" size={14} tone="foreground" />
+              <Text class="text-[13px] font-medium text-foreground">
+                {zh() ? "桌面端 Stoa 远程执行" : "Desktop Stoa Remote Bridge"}
+              </Text>
+              <If when={Boolean(props.remoteDesktop?.())}>
+                <View
+                  class="w-2 h-2 rounded-full"
+                  style={{ backgroundColor: props.remoteConnected?.() ? "#28a948" : "#d97706" }}
+                />
+              </If>
+            </View>
+            <If when={Boolean(props.remoteDesktop?.())}>
+              <View
+                role="button"
+                class="px-2.5 py-1 rounded-[7px] bg-card border border-border"
+                onPress={() => props.onUnpairDesktop?.()}
+              >
+                <Text class="text-[11.5px] text-foreground">{L("common.disconnect")}</Text>
+              </View>
+            </If>
+          </View>
+          <Text class="text-[11.5px] text-muted-foreground">
+            {props.remoteDesktop?.()
+              ? props.remoteConnected?.()
+                ? zh()
+                  ? `已连接桌面端（${props.remoteDesktop?.()?.url}），发出的消息将由桌面端执行`
+                  : `Connected to Desktop (${props.remoteDesktop?.()?.url}); prompts run on your Mac`
+                : zh()
+                  ? `正在等待桌面端上线（${props.remoteDesktop?.()?.url}）…`
+                  : `Waiting for Desktop (${props.remoteDesktop?.()?.url})…`
+              : zh()
+                ? "在桌面端启动「Local AI Gateway」并复制配对链接（stoa://pair?...）粘贴到下方即可远程控制桌面端执行。"
+                : "Start Local AI Gateway on Desktop, copy the Mobile Pair Link (stoa://pair?...), and paste below."}
+          </Text>
+          <If when={!props.remoteDesktop?.()}>
+            <View class="flex-row gap-2">
+              <Input
+                class="flex-1 px-3 py-1.5 rounded-[8px] bg-background border border-border text-[12px] text-foreground"
+                placeholder="stoa://pair?url=http://192.168.x.x:11435&token=..."
+                value={pairLinkDraft()}
+                onChange={(e) => pairLinkDraft.set(e.value)}
+              />
+              <View
+                role="button"
+                class="px-3 py-1.5 rounded-[8px] bg-primary items-center justify-center"
+                onPress={() => {
+                  const raw = pairLinkDraft().trim();
+                  if (!raw) return;
+                  props.onPairDesktop?.(raw);
+                  pairLinkDraft.set("");
+                }}
+              >
+                <Text class="text-[12px] font-medium text-primary-foreground">
+                  {L("common.connect")}
+                </Text>
+              </View>
+            </View>
+          </If>
+        </View>
+      </If>
 
       {/* Live Search Bar */}
       <View class="px-3 py-1.5 rounded-[10px] bg-card border border-border flex-row items-center gap-2">

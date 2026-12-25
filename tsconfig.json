@@ -3,5 +3,6 @@
   "compilerOptions": {
     "resolveJsonModule": true
   },
-  "include": ["**/*.ts", "**/*.tsx", "locales/**/*.json"]
+  "include": ["App.tsx", "App.test.tsx", "src/**/*.ts", "src/**/*.tsx", "locales/**/*.json"],
+  "exclude": ["relay"]
 }
