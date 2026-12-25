@@ -541,11 +541,7 @@ export function Composer(props: ComposerProps) {
                     accessibilityLabel={L("composer.choosePermission")}
                     tooltip={<Tooltip>{L("composer.permMenuTitle")}</Tooltip>}
                     class={`h-8 ${props.desktop ? "px-2.5" : "w-8 justify-center"} rounded-full active:scale-95 flex-row items-center gap-1.5 transition-all duration-150 focus-visible:ring-2 focus-visible:ring-ring ${
-                      props.permMenuOpen()
-                        ? "bg-muted"
-                        : props.permissionMode() === "auto"
-                          ? "bg-amber-500/10 hover:bg-amber-500/15"
-                          : "hover:bg-muted/70"
+                      props.permMenuOpen() ? "bg-muted" : "hover:bg-muted/70"
                     }`}
                     onPress={() => {
                       props.onClosePlusMenu();
@@ -562,16 +558,10 @@ export function Composer(props: ComposerProps) {
                             : "shield"
                       }
                       size={12}
-                      tone={props.permissionMode() === "auto" ? "accent" : "muted"}
+                      tone="muted"
                     />
                     <If when={props.desktop}>
-                      <Text
-                        class={`text-xs leading-4 ${
-                          props.permissionMode() === "auto"
-                            ? "font-medium text-foreground"
-                            : "text-muted-foreground"
-                        }`}
-                      >
+                      <Text class="text-xs leading-4 text-muted-foreground">
                         {permissionLabel()}
                       </Text>
                       <Icon name="chevron-down" size={12} tone="muted" />
