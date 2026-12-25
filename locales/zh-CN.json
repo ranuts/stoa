@@ -751,5 +751,31 @@
     "chooseModelOrCloud": "选择本地模型或连接云端 API",
     "moreLines": "…（还有 {count} 行）",
     "switchSpeechLang": "切换语音识别语言"
+  },
+  "web": {
+    "getNativeApp": "下载客户端",
+    "nativeCardTitle": "下载 Stoa 原生客户端",
+    "nativeCardDesc": "macOS · Win · Linux · iOS · Android — 解锁本地 GGUF/MLX 模型与离线语音",
+    "welcomeSetupKey": "配置云端 API Key 开始对话",
+    "welcomeNativeHint": "当前为网页版（支持自带 API Key 与 5G 远程连接）· ",
+    "welcomeNativeLink": "下载桌面/移动端运行本地模型 →",
+    "modelsLocalBannerTitle": "本地 GGUF / MLX 推理需使用原生客户端",
+    "modelsLocalBannerDesc": "浏览器无法直接运行本地 llama-server 或 Apple MLX。你可以在下方配置云端 API Key 立即对话，或下载 macOS / Windows / Linux / 移动端原生客户端。",
+    "modelsDownloadCta": "前往下载页面",
+    "localModelsPill": "本地模型",
+    "localModelsTooltip": "下载 Stoa 桌面端以运行本地 GGUF / MLX 模型"
+  },
+  "mobileOnboard": {
+    "title": "欢迎使用 Stoa",
+    "subtitle": "连接你的电脑即可随时远程对话、审批与看屏；也可直接配置云端 API 独立使用。",
+    "recommended": "推荐",
+    "desktopTitle": "连接我的电脑",
+    "desktopSub": "同 Wi-Fi 零配置直连，或 5G 远程中继",
+    "step1": "1. 在电脑端 Stoa 打开「设置 → 网络与同步」并开启本地网关",
+    "step2": "2. 用手机相机扫描桌面端二维码，或复制配对链接",
+    "step3": "3. 点击下方按钮一键完成配对",
+    "manualPairLink": "手动输入配对链接",
+    "cloudTitle": "独立配置云端 API",
+    "cloudSub": "直接填写 OpenAI、Claude、DeepSeek 或 OpenRouter"
   }
 }

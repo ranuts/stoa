@@ -11,6 +11,7 @@ import {
 import { evaluateModelFit, wiredLimitCommand } from "../../fit";
 import { tr, type I18nKey } from "../../i18n";
 import { MODELS, type ModelSpec } from "../../models";
+import { isWebPlatform, openDownloadPage } from "../../platform";
 import { connectOpenRouterOAuthPkce } from "../../openrouter-oauth";
 import {
   buildCompliantFailoverCandidates,
@@ -30,6 +31,11 @@ const PRIMARY_MODELS = MODELS.slice(0, 3);
 const EXTRA_MODELS = MODELS.slice(3);
 
 export function ModelsTab(props: SettingsModalProps) {
+  const isWeb = isWebPlatform();
+  const cloudOnly = isWeb || !props.desktop;
+  const visibleCloudProviders = computed(() =>
+    cloudOnly ? CLOUD_PROVIDERS.filter((p) => !p.allowEmptyKey) : CLOUD_PROVIDERS,
+  );
   const showMoreModels = signal<boolean>(false);
   const expandedProviderId = signal<string | null>(null);
   const fetchingProviderId = signal<string | null>(null);
@@ -270,10 +276,12 @@ export function ModelsTab(props: SettingsModalProps) {
                     : "Local · Standby"}
               </Text>
               <Text class="text-xs text-muted-foreground mt-0.5">
-                {props.engineRssMb() !== null
+                {!cloudOnly && props.engineRssMb() !== null
                   ? `RSS ${((props.engineRssMb() ?? 0) / 1024).toFixed(1)} GB · `
                   : ""}
-                {props.hardware().usableBudgetGb} / {props.hardware().totalRamGb} GB RAM
+                {!cloudOnly
+                  ? `${props.hardware().usableBudgetGb} / ${props.hardware().totalRamGb} GB RAM`
+                  : L("models.cloudSubTab")}
                 {configuredProviderCount() >= 2
                   ? ` · Failover (${configuredProviderCount()})`
                   : ""}
@@ -294,6 +302,7 @@ export function ModelsTab(props: SettingsModalProps) {
               })()}
             </View>
           </View>
+          <If when={!cloudOnly}>
           <View class="p-0.5 rounded-xl bg-muted flex-row">
             <View
               role="button"
@@ -318,18 +327,21 @@ export function ModelsTab(props: SettingsModalProps) {
               </Text>
             </View>
           </View>
+          </If>
         </View>
-        <SwitchRow
-          label={L("advanced.autoRoute")}
-          desc={L("settings.autoRouteDesc")}
-          checked={props.autoRoute()}
-          last
-          onToggle={props.onToggleAutoRoute}
-        />
+        <If when={!cloudOnly}>
+          <SwitchRow
+            label={L("advanced.autoRoute")}
+            desc={L("settings.autoRouteDesc")}
+            checked={props.autoRoute()}
+            last
+            onToggle={props.onToggleAutoRoute}
+          />
+        </If>
       </View>
 
       {/* SUB-TAB 1: LOCAL MODELS */}
-      <If when={props.modelsSubTab() === "local"}>
+      <If when={!cloudOnly && props.modelsSubTab() === "local"}>
         <View class="flex-col gap-3">
           <If when={Boolean(props.downloadProgress())}>
             <View class="rounded-xl bg-card border border-border p-3 flex-col gap-2">
@@ -428,8 +440,30 @@ export function ModelsTab(props: SettingsModalProps) {
       </If>
 
       {/* SUB-TAB 2: CLOUD PROVIDERS (Official CLI Backends, OpenRouter OAuth, Official APIs, Coding Plans & Local Gateway) */}
-      <If when={props.modelsSubTab() === "cloud"}>
+      <If when={cloudOnly || props.modelsSubTab() === "cloud"}>
         <View class="flex-col gap-3">
+          <If when={isWeb}>
+            <View class="rounded-xl bg-secondary/70 border border-border/80 px-4 py-3 flex-row items-center justify-between gap-3">
+              <View class="flex-1 min-w-0 flex-col gap-0.5">
+                <Text class="text-sm font-medium text-foreground">
+                  {L("web.modelsLocalBannerTitle")}
+                </Text>
+                <Text class="text-xs text-muted-foreground leading-4">
+                  {L("web.modelsLocalBannerDesc")}
+                </Text>
+              </View>
+              <View
+                role="button"
+                class="px-3 py-1.5 rounded-lg bg-primary active:scale-95 shrink-0 transition-all"
+                onPress={openDownloadPage}
+              >
+                <Text class="text-xs font-medium text-primary-foreground">
+                  {L("web.modelsDownloadCta")}
+                </Text>
+              </View>
+            </View>
+          </If>
+
           <Text class="text-xs text-muted-foreground">{L("models.cloudIntro")}</Text>
 
           {/* Official Subscription CLI Backends (Route B: spawns native `claude` / `codex` / `gemini` binaries) */}
@@ -459,7 +493,7 @@ export function ModelsTab(props: SettingsModalProps) {
           />
 
           <View class="rounded-xl bg-card border border-border overflow-hidden">
-            <Each of={CLOUD_PROVIDERS} key={(p) => p.id}>
+            <Each of={visibleCloudProviders()} key={(p) => p.id}>
               {(prov, idx) => {
                 const savedKey = () => props.cloudProviderKeys()[prov().id] ?? "";
                 const hasKey = () => savedKey().trim().length > 0;

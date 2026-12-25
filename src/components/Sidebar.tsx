@@ -3,7 +3,7 @@ import { Input } from "nsh/base";
 import { Menu, isAvailable as isDesktop } from "nsh/desktop";
 import appIcon from "../../assets/logo-mark.png";
 import { tr, type I18nKey, type Locale, type UiStrings } from "../i18n";
-import { detectPlatform } from "../platform";
+import { detectPlatform, isWebPlatform, openDownloadPage } from "../platform";
 import type { Session } from "../types";
 import { Icon } from "./Icon";
 
@@ -81,6 +81,7 @@ function groupSessionsByDate(
 }
 
 export function Sidebar(props: SidebarProps) {
+  const isWeb = isWebPlatform();
   const renamingId = signal<string | null>(null);
   const renameDraft = signal("");
   const hoveredId = signal<string | null>(null);
@@ -224,6 +225,7 @@ export function Sidebar(props: SidebarProps) {
           </If>
         </View>
 
+        <If when={isDesktop}>
         <View
           role="button"
           class={`px-2.5 ${isDesktop ? "py-2" : "py-2.5"} rounded-lg active:scale-95 flex-row items-center justify-between transition-all duration-150 focus-visible:ring-2 focus-visible:ring-ring ${
@@ -251,6 +253,7 @@ export function Sidebar(props: SidebarProps) {
             <Text class="text-xs font-medium text-accent">{props.scheduledCount()}</Text>
           </If>
         </View>
+        </If>
       </View>
 
       {/* Grouped Thread List with Soft Edge Fade Overlays (GPUI-native linear gradient) */}
@@ -510,11 +513,32 @@ export function Sidebar(props: SidebarProps) {
         </View>
       </If>
 
-      {/* Bottom Footer: Multi-Select Action Bar OR Settings */}
+      {/* Bottom Footer: Web Native-App Download Card + Settings */}
       <View
-        class="p-2.5 border-t border-sidebar-border"
-        style={!isDesktop ? { paddingBottom: Math.max(safeArea().bottom, 12) } : undefined}
+        class="p-2.5 border-t border-sidebar-border flex-col gap-2"
+        style={!isDesktop && !isWeb ? { paddingBottom: Math.max(safeArea().bottom, 12) } : undefined}
       >
+        <If when={isWeb && !multiSelect()}>
+          <View
+            role="button"
+            accessibilityLabel={L("web.nativeCardTitle")}
+            class="px-3 py-2.5 rounded-xl bg-card border border-border/80 hover:border-foreground/25 active:scale-95 flex-col gap-1 transition-all duration-150"
+            onPress={openDownloadPage}
+          >
+            <View class="flex-row items-center justify-between gap-2">
+              <View class="flex-row items-center gap-1.5">
+                <Icon name="download" size={12} tone="foreground" />
+                <Text class="text-xs font-medium text-foreground">
+                  {L("web.nativeCardTitle")}
+                </Text>
+              </View>
+              <Icon name="chevron-right" size={11} tone="muted" />
+            </View>
+            <Text class="text-xs text-muted-foreground leading-4">
+              {L("web.nativeCardDesc")}
+            </Text>
+          </View>
+        </If>
         <If
           when={multiSelect()}
           else={

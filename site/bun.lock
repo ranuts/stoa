@@ -6,6 +6,7 @@
       "name": "stoa-web",
       "dependencies": {
         "@alixex/ranview": "^0.2.6",
+        "@fontsource-variable/ysabeau": "^5.3.1",
         "@fontsource/newsreader": "^5.3.1",
         "ranui": "^1.0.1",
         "ranuts": "^0.5.8",
@@ -14,6 +15,8 @@
   },
   "packages": {
     "@alixex/ranview": ["@alixex/ranview@0.2.6", "", { "dependencies": { "ranuts": "0.5.8" } }, "sha512-JrSciVqnYlM9rvOjpPT3NEFjsrFm9hxGUKtzjQmyWvO4SnG7RIfuKnDOQPycHJBWo2Ol65OqEzBxhGhpHtu/Gg=="],
+
+    "@fontsource-variable/ysabeau": ["@fontsource-variable/ysabeau@5.3.1", "", {}, "sha512-6k4pHqobQRjKTcpsFGOh7BO2N5nFsOc32FsslD2tvJFd5ejGmJ5sISus+3beDqJSlcnXt8n5Pu/P9le8CeEwAQ=="],
 
     "@fontsource/newsreader": ["@fontsource/newsreader@5.3.1", "", {}, "sha512-J5p6/1kMOBRwz09Jg+7S2TI3nIe/zYrIIW9ZK1LA4Xm2onRR2vd5BYMoisQ3/jeu/i9bzbTuf6i8b6BJCrdRdw=="],
 

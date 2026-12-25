@@ -1,11 +1,12 @@
 import { cleanup, effect, keymap, safeArea, signal, Text, View } from "nsh";
 import { Input, Tooltip } from "nsh/base";
-import type { UiStrings } from "../i18n";
-import { detectPlatform } from "../platform";
+import { tr, type Locale, type UiStrings } from "../i18n";
+import { detectPlatform, isWebPlatform, openDownloadPage } from "../platform";
 import { Icon } from "./Icon";
 
 export interface TopBarProps {
   t: () => UiStrings;
+  locale?: () => Locale;
   desktop: boolean;
   sidebarOpen?: () => boolean;
   isEmptyThread: () => boolean;
@@ -64,19 +65,21 @@ export function TopBar(props: TopBarProps) {
     cleanup(offEsc);
   });
   const isMac = detectPlatform() === "macos";
+  const isWeb = isWebPlatform();
+  const useDesktopBar = props.desktop || isWeb;
   const needsTrafficLightPad = () => props.desktop && isMac && !props.sidebarOpen?.();
   const isScheduledView = () => props.mainView?.() === "scheduled";
 
   return (
     <View
-      class={`${props.desktop ? "pt-2.5 pr-5" : "pr-3"} pb-1.5 ${
-        needsTrafficLightPad() ? "pl-20" : props.desktop ? "pl-5" : "pl-3"
+      class={`${useDesktopBar ? "pt-2.5 pr-5" : "pr-3"} pb-1.5 ${
+        needsTrafficLightPad() ? "pl-20" : useDesktopBar ? "pl-5" : "pl-3"
       }`}
-      style={!props.desktop ? { paddingTop: Math.max(safeArea().top, 12) } : undefined}
+      style={!useDesktopBar ? { paddingTop: Math.max(safeArea().top, 12) } : undefined}
     >
-      <View class={`${props.desktop ? "h-8" : "h-11"} flex-row items-center justify-between gap-2`}>
+      <View class={`${useDesktopBar ? "h-8" : "h-11"} flex-row items-center justify-between gap-2`}>
       <If
-        when={props.desktop}
+        when={useDesktopBar}
         else={
           /* Mobile Native TopBar: [Sidebar]  [Centered Model/Desktop Pill]  [New + Screen + Bell] */
           <>
@@ -134,10 +137,13 @@ export function TopBar(props: TopBarProps) {
                 <View
                   role="button"
                   accessibilityLabel="Remote Screen"
-                  class="w-10 h-10 rounded-xl active:bg-muted/70 active:scale-95 items-center justify-center transition-all"
+                  class="h-8 px-2.5 rounded-full bg-secondary border border-border/80 active:bg-muted active:scale-95 flex-row items-center gap-1 transition-all"
                   onPress={props.onOpenRemoteScreen}
                 >
-                  <Icon name="terminal" size={16} tone="foreground" />
+                  <Icon name="terminal" size={13} tone="foreground" />
+                  <Text class="text-xs font-medium text-foreground">
+                    {tr(props.locale?.() ?? "en", "remote.screenTitle")}
+                  </Text>
                 </View>
               </If>
               <If when={Boolean(props.onNewThread) && !props.isEmptyThread()}>
@@ -304,6 +310,21 @@ export function TopBar(props: TopBarProps) {
             onPress={props.onOpenRemoteScreen}
           >
             <Icon name="terminal" size={15} tone="foreground" />
+          </View>
+        </If>
+
+        {/* Prominent native app download pill in Web mode */}
+        <If when={isWeb}>
+          <View
+            role="button"
+            accessibilityLabel={tr(props.locale?.() ?? "en", "web.getNativeApp")}
+            class="h-7 px-2.5 rounded-full bg-card border border-border/80 hover:bg-muted/80 active:scale-95 flex-row items-center gap-1.5 transition-all duration-150 focus-visible:ring-2 focus-visible:ring-ring mr-1"
+            onPress={openDownloadPage}
+          >
+            <Icon name="download" size={12} tone="foreground" />
+            <Text class="text-xs font-medium text-foreground">
+              {tr(props.locale?.() ?? "en", "web.getNativeApp")}
+            </Text>
           </View>
         </If>
 

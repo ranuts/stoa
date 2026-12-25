@@ -14,6 +14,7 @@ import {
 import { Input } from "nsh/base";
 import pkg from "../../package.json";
 import { tr, type I18nKey } from "../i18n";
+import { isWebPlatform } from "../platform";
 import { Icon, type IconName } from "./Icon";
 import { AdvancedTab } from "./settings/AdvancedTab";
 import { ConnectorsTab } from "./settings/ConnectorsTab";
@@ -45,6 +46,9 @@ const NAV_ITEMS: NavItemDef[] = [
 
 const WORKBENCH_NAV = NAV_ITEMS.filter((n) => n.group === "workbench");
 const SYSTEM_NAV = NAV_ITEMS.filter((n) => n.group === "system");
+const WEB_ALLOWED_TABS = new Set<SettingsTab>(["general", "memory", "models", "network"]);
+const WEB_WORKBENCH_NAV = WORKBENCH_NAV.filter((n) => WEB_ALLOWED_TABS.has(n.id));
+const WEB_SYSTEM_NAV = SYSTEM_NAV.filter((n) => WEB_ALLOWED_TABS.has(n.id));
 const MOBILE_PRIMARY_NAV: NavItemDef[] = [
   { id: "network", icon: "share", labelKey: "settings.tabNetwork", group: "system" },
   { id: "models", icon: "cpu", labelKey: "settings.tabModels", group: "workbench" },
@@ -101,14 +105,16 @@ export function EngineDrawer(props: SettingsModalProps) {
   const zh = () => props.locale() === "zh";
   const L = (k: I18nKey, p?: Record<string, string | number>) => tr(props.locale(), k, p);
 
+  const isWeb = isWebPlatform();
   const searchHits = computed(() => {
     const q = searchQuery().trim().toLowerCase();
     if (!q) return [] as SettingsSearchEntry[];
     return SETTINGS_SEARCH_INDEX.filter(
       (item) =>
-        item.titleEn.toLowerCase().includes(q) ||
-        item.titleZh.toLowerCase().includes(q) ||
-        item.keywords.includes(q),
+        (!isWeb || WEB_ALLOWED_TABS.has(item.tab)) &&
+        (item.titleEn.toLowerCase().includes(q) ||
+          item.titleZh.toLowerCase().includes(q) ||
+          item.keywords.includes(q)),
     ).slice(0, 6);
   });
 
@@ -247,7 +253,7 @@ export function EngineDrawer(props: SettingsModalProps) {
     /* Full-Window Settings View (Claude Desktop / Linear style — zero modal backdrop clutter) */
     <View class="absolute inset-0 bg-background flex-col" style={{ zIndex: 60 }}>
       <If
-        when={props.desktop}
+        when={props.desktop || isWeb}
         else={
           /* Mobile Native Master-Detail Settings (iOS / Material 3 Inset Grouped List -> Push Detail) */
           <View
@@ -474,7 +480,7 @@ export function EngineDrawer(props: SettingsModalProps) {
                         <Text class="px-2.5 py-1 text-xs font-medium uppercase tracking-wider text-muted-foreground/70">
                           {L("settings.groupWorkbench")}
                         </Text>
-                        <Each of={WORKBENCH_NAV} key={(item) => item.id}>
+                        <Each of={isWeb ? WEB_WORKBENCH_NAV : WORKBENCH_NAV} key={(item) => item.id}>
                           {(item) => renderNavRow(item)}
                         </Each>
                       </View>
@@ -482,7 +488,7 @@ export function EngineDrawer(props: SettingsModalProps) {
                         <Text class="px-2.5 py-1 text-xs font-medium uppercase tracking-wider text-muted-foreground/70">
                           {L("settings.groupSystem")}
                         </Text>
-                        <Each of={SYSTEM_NAV} key={(item) => item.id}>
+                        <Each of={isWeb ? WEB_SYSTEM_NAV : SYSTEM_NAV} key={(item) => item.id}>
                           {(item) => renderNavRow(item)}
                         </Each>
                       </View>

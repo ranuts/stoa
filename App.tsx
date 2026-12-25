@@ -1,4 +1,4 @@
-import { batch, cleanup, computed, effect, keyboardFrame, mount, safeArea, signal, Text, View } from "nsh";
+import { batch, cleanup, Clipboard, computed, effect, keyboardFrame, mount, safeArea, signal, Text, View } from "nsh";
 import { Application, Window } from "nsh/desktop";
 import { promptForUpdate } from "nsh/updater";
 import { restoreKvSlot, saveKvSlot } from "./src/client";
@@ -45,6 +45,7 @@ import {
   detectPlatform,
   isDesktopPlatform,
   isMobilePlatform,
+  isWebPlatform,
   quickAskShortcutLabel,
 } from "./src/platform";
 import {
@@ -76,6 +77,7 @@ function App() {
   const platform = detectPlatform();
   const desktop = isDesktopPlatform();
   const mobile = isMobilePlatform();
+  const web = isWebPlatform();
   const shortcutLabel = quickAskShortcutLabel();
 
   const store = createAppStore(mobile);
@@ -647,7 +649,7 @@ function App() {
         class={`overflow-hidden flex-row transition-all duration-200 ease-out ${
           mobile
             ? store.sidebarOpen()
-              ? "absolute top-0 bottom-0 left-0 z-30 w-64 max-w-xl opacity-100 shadow-2xl"
+              ? "absolute top-0 bottom-0 left-0 z-30 w-72 max-w-xl opacity-100 shadow-2xl"
               : "w-0 opacity-0"
             : store.sidebarOpen()
               ? "w-60 opacity-100"
@@ -721,6 +723,7 @@ function App() {
       >
         <TopBar
           t={store.t}
+          locale={store.locale}
           desktop={desktop}
           sidebarOpen={store.sidebarOpen}
           isEmptyThread={store.isEmptyThread}
@@ -856,14 +859,17 @@ function App() {
               <View class="flex-1 flex-col">
                 <WelcomeStage
                   t={store.t}
+                  locale={store.locale}
                   desktop={desktop}
                   isReady={() =>
+                    Boolean(mobile && store.remoteDesktop()) ||
                     (store.routeTarget() === "local" && store.status().state === "online") ||
                     (store.routeTarget() === "cloud" &&
                       isCloudConfigReady(store.cloudConfig(), store.cloudProviderUrls()))
                   }
                   readinessLabel={() => {
                     const ready =
+                      Boolean(mobile && store.remoteDesktop()) ||
                       (store.routeTarget() === "local" && store.status().state === "online") ||
                       (store.routeTarget() === "cloud" &&
                         isCloudConfigReady(store.cloudConfig(), store.cloudProviderUrls()));
@@ -871,9 +877,23 @@ function App() {
                       const modeTag = store.routeTarget() === "cloud" ? "Cloud" : "Local";
                       return `${modeTag} · ${store.currentModelDisplay()}`;
                     }
-                    return tr(store.locale(), "a11y.chooseModelOrCloud");
+                    return tr(store.locale(), web ? "web.welcomeSetupKey" : "a11y.chooseModelOrCloud");
                   }}
-                  onOpenModels={() => openDrawer("models")}
+                  onOpenModels={() => {
+                    if (!desktop) store.modelsSubTab.set("cloud");
+                    openDrawer("models");
+                  }}
+                  onOpenNetwork={() => openDrawer("network")}
+                  onPastePairDesktop={() => {
+                    void Clipboard.readText().then((raw) => {
+                      const trimmed = (raw ?? "").trim();
+                      if (!trimmed) {
+                        showNotice(tr(store.locale(), "settings.clipboardEmpty"));
+                        return;
+                      }
+                      remoteBridge.pairDesktopFromLink(trimmed);
+                    });
+                  }}
                   onSelectStarter={(prompt) => {
                     if (prompt.endsWith("\n\n")) {
                       store.draft.set(prompt);

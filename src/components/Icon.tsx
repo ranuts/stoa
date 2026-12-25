@@ -8,6 +8,7 @@ import chevronRight from "../../assets/icons/chevron-right.svg";
 import clock from "../../assets/icons/clock.svg";
 import copy from "../../assets/icons/copy.svg";
 import cpu from "../../assets/icons/cpu.svg";
+import download from "../../assets/icons/download.svg";
 import folder from "../../assets/icons/folder.svg";
 import gitBranch from "../../assets/icons/git-branch.svg";
 import image from "../../assets/icons/image.svg";
@@ -51,6 +52,7 @@ const ICON_MAP = {
   "chevron-right": chevronRight,
   clock,
   copy,
+  download,
   lock,
   share,
   shield,

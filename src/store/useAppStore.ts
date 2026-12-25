@@ -17,6 +17,7 @@ import type { McpServerConnection } from "../mcp";
 import type { McpRegistryConnection, McpRegistryEntry } from "../mcp-registry";
 import type { StdioMcpConnection } from "../mcp-stdio";
 import { MODELS, type ModelSpec } from "../models";
+import { isWebPlatform } from "../platform";
 import { DEFAULT_BASE_URL, PRESETS } from "../presets";
 import { setProviderFailoverOrder } from "../provider-pool";
 import type { AttachedDocument } from "../rag";
@@ -70,14 +71,15 @@ export function parsePort(url: string): number {
 }
 
 export function createAppStore(mobile: boolean) {
-  const firstSession = makeSession("Local Workbench");
+  const web = isWebPlatform();
+  const firstSession = makeSession(web ? "Stoa Web" : "Local Workbench");
   const sessions = signal<Session[]>([firstSession]);
   const activeSessionId = signal<string>(firstSession.id);
   const searchOpen = signal<boolean>(false);
   const plusMenuOpen = signal<boolean>(false);
   const modelMenuOpen = signal<boolean>(false);
   const permMenuOpen = signal<boolean>(false);
-  const modelsSubTab = signal<"local" | "cloud">("local");
+  const modelsSubTab = signal<"local" | "cloud">(web ? "cloud" : "local");
   const mainView = signal<"chat" | "scheduled">("chat");
   const rightDockTab = signal<RightDockTab>("files");
   const activeArtifact = signal<ArtifactItem | null>(null);
@@ -92,7 +94,7 @@ export function createAppStore(mobile: boolean) {
   const t = computed(() => getStrings(locale()));
 
   const baseUrl = signal<string>(DEFAULT_BASE_URL);
-  const routeTarget = signal<RouteTarget>("local");
+  const routeTarget = signal<RouteTarget>(web ? "cloud" : "local");
   const engineBackend = signal<EngineBackend>("llama.cpp");
   const cloudConfig = signal<CloudConfig>({
     baseUrl: "https://api.deepseek.com",
@@ -113,11 +115,11 @@ export function createAppStore(mobile: boolean) {
   const ecoMode = signal<boolean>(false);
   const idleUnloadMins = signal<number>(10);
   const specMode = signal<SpecMode>("ngram");
-  const autoRoute = signal<boolean>(true);
-  const localRag = signal<boolean>(true);
+  const autoRoute = signal<boolean>(!web);
+  const localRag = signal<boolean>(!web);
   const strictJson = signal<boolean>(false);
-  const toolsEnabled = signal<boolean>(true);
-  const webSearchEnabled = signal<boolean>(true);
+  const toolsEnabled = signal<boolean>(!web);
+  const webSearchEnabled = signal<boolean>(!web);
   const chromeMcpAutoConnect = signal<boolean>(false);
   const searchApiProvider = signal<SearchApiProvider>("none");
   const searchApiKey = signal<string>("");
@@ -384,7 +386,8 @@ export function hydrateAppStore(
     applyThemePreference(s.themePref);
   }
   store.baseUrl.set(s.baseUrl || DEFAULT_BASE_URL);
-  store.routeTarget.set(s.routeTarget);
+  store.routeTarget.set(isWebPlatform() ? "cloud" : s.routeTarget);
+  if (isWebPlatform()) store.modelsSubTab.set("cloud");
   store.engineBackend.set(s.engineBackend);
   store.cloudConfig.set({
     baseUrl: s.cloud.baseUrl,

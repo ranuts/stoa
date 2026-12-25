@@ -751,5 +751,31 @@
     "chooseModelOrCloud": "Choose a local model or connect Cloud",
     "moreLines": "… ({count} more lines)",
     "switchSpeechLang": "Switch speech language"
+  },
+  "web": {
+    "getNativeApp": "Get App",
+    "nativeCardTitle": "Get Stoa Native App",
+    "nativeCardDesc": "macOS · Win · Linux · iOS · Android — local GGUF/MLX & offline voice",
+    "welcomeSetupKey": "Add your Cloud API Key to start chatting",
+    "welcomeNativeHint": "Using Stoa Web (BYOK Cloud API & 5G Relay) · ",
+    "welcomeNativeLink": "Download native app for local models →",
+    "modelsLocalBannerTitle": "Local GGUF / MLX requires the native app",
+    "modelsLocalBannerDesc": "Browsers cannot run local llama-server or Apple MLX. Use your own Cloud API key below, or download Stoa for macOS, Windows, Linux, Android & iOS.",
+    "modelsDownloadCta": "Download Native App",
+    "localModelsPill": "Local",
+    "localModelsTooltip": "Download Stoa Desktop to run local GGUF / MLX models"
+  },
+  "mobileOnboard": {
+    "title": "Welcome to Stoa",
+    "subtitle": "Connect your computer for full local AI & remote control, or use Cloud APIs directly.",
+    "recommended": "Recommended",
+    "desktopTitle": "Connect Your Computer",
+    "desktopSub": "Same Wi-Fi (zero setup) or 5G Relay",
+    "step1": "1. Open Stoa on Mac/PC → Settings → Network → Start Gateway",
+    "step2": "2. Scan the QR code with your phone camera, or copy the pairing link",
+    "step3": "3. Tap below to pair instantly",
+    "manualPairLink": "Enter pairing link manually",
+    "cloudTitle": "Use Cloud API Directly",
+    "cloudSub": "Connect OpenAI, Claude, DeepSeek, or OpenRouter"
   }
 }

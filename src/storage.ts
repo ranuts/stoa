@@ -1,4 +1,5 @@
 import * as fs from "fs/promises";
+import { Storage } from "nsh";
 import process from "process";
 import type { CustomSkill } from "./commands";
 import type { SpecMode } from "./engine";
@@ -276,10 +277,28 @@ function buildSearchSnippet(messages: ChatMessage[]): string {
     .slice(0, 600);
 }
 
+const WEB_STATE_STORAGE_KEY = "stoa.web.state.v2";
+
 export async function loadPersistedState(): Promise<PersistedState | null> {
   const idxPath = indexFilePath();
   const tDir = threadsDirPath();
-  if (!idxPath || !tDir) return null;
+  if (!idxPath || !tDir) {
+    try {
+      const raw = await Storage.getItem(WEB_STATE_STORAGE_KEY);
+      if (!raw) return null;
+      const parsed = JSON.parse(raw) as Partial<PersistedState>;
+      if (!Array.isArray(parsed.sessions) || parsed.sessions.length === 0 || !parsed.settings) {
+        return null;
+      }
+      return {
+        sessions: parsed.sessions.map((s) => ({ ...s, messagesLoaded: true })),
+        activeSessionId: parsed.activeSessionId ?? parsed.sessions[0].id,
+        settings: normalizeSettings(parsed.settings),
+      };
+    } catch {
+      return null;
+    }
+  }
   try {
     const raw = await fs.readFile(idxPath, "utf8");
     const parsed = JSON.parse(raw) as Partial<PersistedIndex>;
@@ -362,7 +381,26 @@ export function savePersistedState(state: PersistedState): Promise<void> {
     .then(async () => {
       const idxPath = indexFilePath();
       const tDir = threadsDirPath();
-      if (!idxPath || !tDir || !process.dataDir) return;
+      if (!idxPath || !tDir || !process.dataDir) {
+        try {
+          const compact: PersistedState = {
+            activeSessionId: state.activeSessionId,
+            settings: state.settings,
+            sessions: state.sessions.slice(0, 30).map((s) => ({
+              ...s,
+              messagesLoaded: true,
+              messages: s.messages.slice(-60).map((m) => ({
+                ...m,
+                images: undefined,
+              })),
+            })),
+          };
+          await Storage.setItem(WEB_STATE_STORAGE_KEY, JSON.stringify(compact));
+        } catch {
+          // Ignore browser storage quota/private-mode errors
+        }
+        return;
+      }
       try {
         await fs.mkdir(tDir, { recursive: true });
         const activeIds = new Set(state.sessions.map((s) => s.id));

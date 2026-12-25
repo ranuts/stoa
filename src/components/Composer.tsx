@@ -5,6 +5,7 @@ import type { SlashCommand } from "../commands";
 import type { LocalModelPaths } from "../engine";
 import { tr, type I18nKey, type Locale, type UiStrings } from "../i18n";
 import type { ModelSpec } from "../models";
+import { isWebPlatform, openDownloadPage } from "../platform";
 import type { AttachedDocument } from "../rag";
 import { getMonoFontFamily } from "../theme";
 import type { CloudConfig, ImageAttachment, RouteTarget, ServerStatus } from "../types";
@@ -489,8 +490,8 @@ export function Composer(props: ComposerProps) {
                     <Icon name="plus" size={props.desktop ? 16 : 18} tone="foreground" />
                   </View>
 
-                  {/* On mobile, model switcher lives in centered TopBar pill; keep only active mode chips here */}
-                  <If when={props.desktop}>
+                  {/* On mobile, model switcher lives in centered TopBar pill; keep model switcher on desktop & web */}
+                  <If when={props.desktop || isWebPlatform()}>
                   <View
                     role="button"
                     accessibilityLabel={L("composer.switchModel")}
@@ -520,7 +521,7 @@ export function Composer(props: ComposerProps) {
                     />
                     <Text
                       class={`text-xs leading-4 font-medium text-foreground ${
-                        props.desktop ? "max-w-40" : "max-w-28"
+                        props.desktop || isWebPlatform() ? "max-w-40" : "max-w-28"
                       }`}
                       style={{ numberOfLines: 1 }}
                     >
@@ -533,7 +534,25 @@ export function Composer(props: ComposerProps) {
                     </If>
                     <Icon name="chevron-down" size={13} tone="muted" />
                   </View>
+                  </If>
 
+                  {/* Contextual native-app trigger on Web: Local GGUF/MLX models require Desktop/Mobile */}
+                  <If when={isWebPlatform()}>
+                    <View
+                      role="button"
+                      accessibilityLabel={L("web.localModelsTooltip")}
+                      tooltip={<Tooltip>{L("web.localModelsTooltip")}</Tooltip>}
+                      class="h-8 px-2.5 rounded-full hover:bg-muted/70 active:scale-95 flex-row items-center gap-1.5 transition-all duration-150 focus-visible:ring-2 focus-visible:ring-ring"
+                      onPress={openDownloadPage}
+                    >
+                      <Icon name="lock" size={11} tone="muted" />
+                      <Text class="text-xs leading-4 text-muted-foreground">
+                        {L("web.localModelsPill")}
+                      </Text>
+                    </View>
+                  </If>
+
+                  <If when={props.desktop}>
                   <View
                     role="button"
                     accessibilityLabel={L("composer.choosePermission")}

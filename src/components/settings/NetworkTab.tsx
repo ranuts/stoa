@@ -20,6 +20,7 @@ import {
 export function NetworkTab(props: SettingsModalProps) {
   const L = (k: I18nKey, p?: Record<string, string | number>) => tr(props.locale(), k, p);
   const pairInput = signal("");
+  const showManualPair = signal(false);
   const relayExpanded = signal(false);
   const relayDraft = signal("");
   const showQr = signal(false);
@@ -414,47 +415,78 @@ export function NetworkTab(props: SettingsModalProps) {
                 </View>
               </If>
 
-              {/* 1-Tap Clipboard Pair (adds another desktop or updates existing) */}
+              {/* 3-Step Plain-Language Guide on Mobile */}
+              <If when={(props.remoteDevices?.().length ?? 0) === 0}>
+                <View class="rounded-xl bg-secondary/70 px-3 py-2.5 flex-col gap-1">
+                  <Text class="text-xs text-foreground leading-5">
+                    {L("mobileOnboard.step1")}
+                  </Text>
+                  <Text class="text-xs text-foreground leading-5">
+                    {L("mobileOnboard.step2")}
+                  </Text>
+                  <Text class="text-xs text-foreground leading-5">
+                    {L("mobileOnboard.step3")}
+                  </Text>
+                </View>
+              </If>
+
+              {/* 1-Tap Clipboard Pair (soft accent CTA instead of harsh blinding white slab) */}
               <View
                 role="button"
-                class="w-full py-2.5 px-3 rounded-lg bg-primary items-center justify-center active:scale-95 transition-all"
+                class="w-full h-11 px-4 rounded-xl bg-accent items-center justify-center active:opacity-85 transition-all"
                 onPress={pasteAndPairFromClipboard}
               >
-                <Text class="text-sm font-medium text-primary-foreground">
+                <Text class="text-sm font-semibold text-white">
                   {(props.remoteDevices?.().length ?? 0) > 0
                     ? L("remote.addAnotherDesktop")
                     : L("settings.mobilePastePair")}
                 </Text>
               </View>
 
-              <View class="flex-row items-center gap-2">
-                <Input
-                  class="flex-1 px-3 py-1.5 rounded-lg bg-background border border-input text-xs text-foreground placeholder:text-muted-foreground"
-                  placeholder="stoa://pair?url=..."
-                  value={pairInput()}
-                  onChange={(e) => pairInput.set(e.value)}
-                  onSubmit={() => {
-                    const v = pairInput().trim();
-                    if (!v) return;
-                    props.onPairDesktop?.(v);
-                    pairInput.set("");
-                  }}
-                />
-                <View
-                  role="button"
-                  class="px-3 py-1.5 rounded-lg bg-card border border-border active:scale-95"
-                  onPress={() => {
-                    const v = pairInput().trim();
-                    if (!v) return;
-                    props.onPairDesktop?.(v);
-                    pairInput.set("");
-                  }}
-                >
-                  <Text class="text-xs font-medium text-foreground">
-                    {L("settings.mobilePairBtn")}
-                  </Text>
+              {/* Progressive Disclosure for Manual Pairing Link */}
+              <If
+                when={showManualPair()}
+                else={
+                  <View
+                    role="button"
+                    class="py-1 items-center justify-center active:opacity-70"
+                    onPress={() => showManualPair.set(true)}
+                  >
+                    <Text class="text-xs text-muted-foreground">
+                      {L("mobileOnboard.manualPairLink")}
+                    </Text>
+                  </View>
+                }
+              >
+                <View class="flex-row items-center gap-2 pt-1">
+                  <Input
+                    class="flex-1 h-10 px-3 rounded-xl bg-background border border-input text-xs text-foreground placeholder:text-muted-foreground"
+                    placeholder="stoa://pair?url=..."
+                    value={pairInput()}
+                    onChange={(e) => pairInput.set(e.value)}
+                    onSubmit={() => {
+                      const v = pairInput().trim();
+                      if (!v) return;
+                      props.onPairDesktop?.(v);
+                      pairInput.set("");
+                    }}
+                  />
+                  <View
+                    role="button"
+                    class="h-10 px-3.5 rounded-xl bg-secondary border border-border items-center justify-center active:scale-95"
+                    onPress={() => {
+                      const v = pairInput().trim();
+                      if (!v) return;
+                      props.onPairDesktop?.(v);
+                      pairInput.set("");
+                    }}
+                  >
+                    <Text class="text-xs font-medium text-foreground">
+                      {L("settings.mobilePairBtn")}
+                    </Text>
+                  </View>
                 </View>
-              </View>
+              </If>
             </View>
           </If>
         </View>

@@ -132,7 +132,7 @@ export async function saveCloudApiKeySecure(
     }
   }
 
-  if (platform === "ios" || platform === "android") {
+  if (platform === "ios" || platform === "android" || platform === "web") {
     const key = `stoa.secure.${acct}`;
     try {
       if (!trimmed) {
@@ -196,7 +196,7 @@ export async function loadCloudApiKeySecure(providerId?: string): Promise<string
     }
   }
 
-  if (platform === "ios" || platform === "android") {
+  if (platform === "ios" || platform === "android" || platform === "web") {
     const key = `stoa.secure.${acct}`;
     try {
       return (await Storage.getItem(key))?.trim() ?? "";

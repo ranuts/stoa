@@ -1,4 +1,5 @@
 import * as fs from "fs/promises";
+import { openUrl } from "nsh";
 import os from "os";
 import process, { spawn } from "process";
 
@@ -18,6 +19,21 @@ export function isDesktopPlatform(p: StoaPlatform = detectPlatform()): boolean {
 
 export function isMobilePlatform(p: StoaPlatform = detectPlatform()): boolean {
   return p === "ios" || p === "android";
+}
+
+export function isWebPlatform(p: StoaPlatform = detectPlatform()): boolean {
+  return p === "web";
+}
+
+export function openDownloadPage(): void {
+  if (isWebPlatform()) {
+    const loc = (globalThis as { location?: { assign?: (url: string) => void } }).location;
+    if (loc && typeof loc.assign === "function") {
+      loc.assign("/download");
+      return;
+    }
+  }
+  void openUrl("https://stoa.chaxus.com/download").catch(() => undefined);
 }
 
 export function quickAskShortcutLabel(p: StoaPlatform = detectPlatform()): string {

@@ -15,37 +15,34 @@ import {
 } from "../src/content";
 
 const siteDir = path.resolve(import.meta.dir, "..");
+const repoRoot = path.resolve(siteDir, "..");
 const distDir = path.join(siteDir, "dist");
+const downloadDistDir = path.join(distDir, "download");
 const publicDir = path.join(siteDir, "public");
+const webPkgTmpDir = path.join(repoRoot, ".nsh/out/web-site");
 
 fs.rmSync(distDir, { recursive: true, force: true });
-fs.mkdirSync(distDir, { recursive: true });
+fs.mkdirSync(downloadDistDir, { recursive: true });
 
-// 1. Bundle TypeScript + ranui + @alixex/ranview + ranuts + Newsreader font for browser
-const buildRes = await Bun.build({
-  entrypoints: [path.join(siteDir, "src/main.ts")],
-  outdir: distDir,
-  target: "browser",
-  minify: true,
+// 1. Package Stoa nsh Web Workbench into root `/` (site/dist/)
+console.log("==> Packaging Stoa nsh Web Workbench for /");
+fs.rmSync(webPkgTmpDir, { recursive: true, force: true });
+const nshBin = fs.existsSync(`${process.env.HOME ?? ""}/.local/bin/nsh`)
+  ? `${process.env.HOME}/.local/bin/nsh`
+  : "nsh";
+const pkgProc = Bun.spawnSync([nshBin, "package", "--target", "web", "-o", webPkgTmpDir], {
+  cwd: repoRoot,
+  stdout: "inherit",
+  stderr: "inherit",
 });
-if (!buildRes.success) {
-  for (const log of buildRes.logs) console.error(log);
+if (pkgProc.exitCode !== 0) {
+  console.error("✗ nsh package --target web failed");
   process.exit(1);
 }
+const nshWebOut = path.join(webPkgTmpDir, "Stoa");
+fs.cpSync(nshWebOut, distDir, { recursive: true });
 
-// 2. Copy static assets
-const staticAssets = [
-  "logo.png",
-  "favicon.png",
-  "screenshot-light.png",
-  "screenshot-dark.png",
-  "maple-mono.woff2",
-];
-for (const asset of staticAssets) {
-  fs.copyFileSync(path.join(publicDir, asset), path.join(distDir, asset));
-}
-
-// 3. Build structured JSON-LD (SoftwareApplication + FAQPage) for SEO & GEO
+// 2. Build structured JSON-LD (SoftwareApplication + FAQPage) for SEO & GEO
 const en = I18N.en;
 const zh = I18N.zh;
 const today = new Date().toISOString().slice(0, 10);
@@ -56,18 +53,14 @@ const softwareJsonLd = {
   name: "Stoa",
   alternateName: "Stoa Local-First AI Workbench",
   url: `${SITE_ORIGIN}/`,
-  downloadUrl: `${RELEASES_BASE}/tag/${DEFAULT_TAG}`,
+  downloadUrl: `${SITE_ORIGIN}/download`,
   softwareVersion: DEFAULT_VERSION,
   datePublished: today,
   applicationCategory: "DeveloperApplication",
-  operatingSystem: "macOS, Windows, Linux, Android, iOS",
+  operatingSystem: "macOS, Windows, Linux, Android, iOS, Web",
   license: "https://opensource.org/licenses/MIT",
   isAccessibleForFree: true,
-  offers: {
-    "@type": "Offer",
-    price: "0",
-    priceCurrency: "USD",
-  },
+  offers: { "@type": "Offer", price: "0", priceCurrency: "USD" },
   codeRepository: REPO_URL,
   screenshot: `${SITE_ORIGIN}/screenshot-dark.png`,
   description: en.heroSub,
@@ -79,10 +72,7 @@ const faqJsonLd = {
   mainEntity: FAQ_ITEMS.map((item) => ({
     "@type": "Question",
     name: en[item.qKey],
-    acceptedAnswer: {
-      "@type": "Answer",
-      text: en[item.aKey],
-    },
+    acceptedAnswer: { "@type": "Answer", text: en[item.aKey] },
   })),
 };
 
@@ -91,77 +81,109 @@ const jsonLdBlock = [
   `<script type="application/ld+json">${JSON.stringify(faqJsonLd)}</script>`,
 ].join("\n  ");
 
-// 4. Emit full semantic zero-JS SSR HTML inside #app for crawlers, LLMs & instant first paint
+// 3. Inject SEO/GEO/Agent metadata into root `/` nsh Web index.html
+const rootIndexPath = path.join(distDir, "index.html");
+let rootHtml = fs.readFileSync(rootIndexPath, "utf8");
+const rootHeadInject = [
+  `<meta name="description" content="Stoa Web — Local-first AI workbench in your browser (BYOK Cloud API & 5G Relay). Download native macOS, Windows, Linux, Android & iOS apps at /download." />`,
+  `<link rel="canonical" href="${SITE_ORIGIN}/" />`,
+  `<link rel="alternate" type="text/markdown" href="/llms.txt" title="LLM-friendly summary (llms.txt)" />`,
+  `<link rel="alternate" type="application/json" href="/releases.json" title="Machine-readable release manifest" />`,
+  `<meta property="og:type" content="website" />`,
+  `<meta property="og:title" content="Stoa — Local-First Native AI Workbench" />`,
+  `<meta property="og:description" content="Use Stoa in your browser with your own API key, or download native macOS, Windows, Linux, Android & iOS apps." />`,
+  `<meta property="og:image" content="${SITE_ORIGIN}/screenshot-dark.png" />`,
+  `<meta name="twitter:card" content="summary_large_image" />`,
+  jsonLdBlock,
+].join("\n  ");
+rootHtml = rootHtml.replace("</head>", `  ${rootHeadInject}\n</head>`);
+// Provide zero-JS crawler / agent noscript links inside root Web app
+const rootNoscript = `<noscript><main style="max-width:740px;margin:48px auto;padding:0 24px;font-family:sans-serif"><h1>Stoa — Local-First Native AI Workbench (${DEFAULT_TAG})</h1><p>${en.heroSub}</p><p><a href="/download">Download native apps for macOS, Windows, Linux, Android &amp; iOS</a> · <a href="/llms.txt">llms.txt</a> · <a href="/releases.json">releases.json</a></p></main></noscript>`;
+rootHtml = rootHtml.replace("</body>", `${rootNoscript}\n</body>`);
+fs.writeFileSync(rootIndexPath, rootHtml);
+
+// 4. Bundle Monochrome Editorial Download Page into `/download/`
+console.log("==> Building Monochrome Editorial /download page");
+const dlBuild = await Bun.build({
+  entrypoints: [path.join(siteDir, "src/main.ts")],
+  outdir: downloadDistDir,
+  target: "browser",
+  minify: true,
+});
+if (!dlBuild.success) {
+  for (const log of dlBuild.logs) console.error(log);
+  process.exit(1);
+}
+
+const staticAssets = [
+  "logo.png",
+  "favicon.png",
+  "screenshot-light.png",
+  "screenshot-dark.png",
+  "maple-mono.woff2",
+];
+for (const asset of staticAssets) {
+  fs.copyFileSync(path.join(publicDir, asset), path.join(downloadDistDir, asset));
+}
+// Also expose OG images at site root
+fs.copyFileSync(path.join(publicDir, "screenshot-dark.png"), path.join(distDir, "screenshot-dark.png"));
+fs.copyFileSync(path.join(publicDir, "favicon.png"), path.join(distDir, "favicon.png"));
+
 function esc(s: string): string {
   return s.replaceAll("&", "&amp;").replaceAll("<", "&lt;").replaceAll(">", "&gt;").replaceAll('"', "&quot;");
 }
 
 const ssrRowsHtml = ALL_PLATFORMS.map(
-  (p) => `<div class="stoa-row">
-    <div class="stoa-row-os">
-      <div><div class="stoa-os-name">${esc(p.name)}</div><div class="stoa-os-arch">${esc(p.arch)} · ${esc(p.format)}</div></div>
-    </div>
-    <div><div class="stoa-row-desc">${esc(zh[p.descKey])}</div><div class="stoa-row-file">${esc(p.asset)}</div></div>
-    <a class="stoa-row-cta" href="${RELEASES_BASE}/latest/download/${encodeURIComponent(p.asset)}">${esc(zh[p.btnKey])}</a>
+  (p) => `<div class="folio-row">
+    <div class="folio-left"><div><div class="folio-name">${esc(p.name)}</div><div class="folio-arch">${esc(p.arch)}</div></div></div>
+    <div><div class="folio-desc">${esc(zh[p.descKey])}</div><div class="folio-file">${esc(p.asset)}</div></div>
+    <a class="folio-action" href="${RELEASES_BASE}/latest/download/${encodeURIComponent(p.asset)}">↓ ${esc(p.format)}</a>
   </div>`,
 ).join("\n");
 
 const ssrSpecsHtml = SPEC_ROWS.map(
-  (r) => `<div class="stoa-spec-item"><dt class="stoa-spec-dt">${esc(zh[r.labelKey])}</dt><dd class="stoa-spec-dd">${esc(zh[r.valueKey])}</dd></div>`,
+  (r) => `<div class="spec-row"><dt class="spec-dt">${esc(zh[r.labelKey])}</dt><dd class="spec-dd">${esc(zh[r.valueKey])}</dd></div>`,
 ).join("\n");
 
 const ssrFaqHtml = FAQ_ITEMS.map(
-  (f, i) => `<details class="stoa-faq-item"${i === 0 ? " open" : ""}><summary>${esc(zh[f.qKey])}</summary><p class="stoa-faq-body">${esc(zh[f.aKey])}</p></details>`,
+  (f, i) => `<details class="faq-item"${i === 0 ? " open" : ""}><summary>${esc(zh[f.qKey])}</summary><p class="faq-body">${esc(zh[f.aKey])}</p></details>`,
 ).join("\n");
 
-const ssrAppHtml = `<div class="stoa-shell"><div class="stoa-frame"><main class="stoa-inner">
-  <section class="stoa-hero">
-    <div class="stoa-eyebrow">${esc(zh.eyebrow)} · ${DEFAULT_TAG}</div>
-    <h1 class="stoa-h1">${esc(zh.heroTitlePre)}<span class="stoa-h1-serif">${esc(zh.heroTitleItalic)}</span></h1>
-    <p class="stoa-sub">${esc(zh.heroSub)}</p>
-    <div class="stoa-actions">
-      <a class="stoa-btn-cta" href="${RELEASES_BASE}/tag/${DEFAULT_TAG}">Download Stoa ${DEFAULT_TAG}</a>
-      <div class="stoa-brew"><span class="stoa-brew-prefix">$</span><code>${esc(BREW_CMD)}</code></div>
-    </div>
-    <div class="stoa-meta-line">${esc(zh.slimNote)}</div>
-    <div class="stoa-stage"><img class="stoa-stage-img" src="./screenshot-dark.png" alt="Stoa Local-First Native AI Workbench" /></div>
+const ssrDownloadHtml = `<main class="spine">
+  <section class="hero">
+    <div class="kicker">${DEFAULT_TAG} · ${esc(zh.eyebrow)}</div>
+    <h1 class="hero-h1">${esc(zh.heroTitlePre)}<em>${esc(zh.heroTitleItalic)}</em></h1>
+    <p class="hero-sub">${esc(zh.heroSub)}</p>
+    <div class="cta-row"><a class="btn-ink" href="${RELEASES_BASE}/tag/${DEFAULT_TAG}">Download Stoa ${DEFAULT_TAG}</a><a class="btn-quiet" href="/">Open Web App →</a></div>
+    <div class="brew-line"><span>$</span><code>${esc(BREW_CMD)}</code></div>
+    <div class="hero-note">${esc(zh.slimNote)}</div>
   </section>
-  <section id="downloads" class="stoa-band">
-    <div class="stoa-index">${esc(zh.dlIndex)}</div>
-    <h2 class="stoa-h2">${esc(zh.dlTitle)}</h2>
-    <p class="stoa-band-desc">${esc(zh.dlDesc)}</p>
-    <div class="stoa-matrix">${ssrRowsHtml}</div>
+  <section id="downloads" class="section">
+    <div class="section-kicker">${esc(zh.dlIndex)}</div>
+    <h2 class="section-h2">${esc(zh.dlTitle)}</h2>
+    <div class="folio-list">${ssrRowsHtml}</div>
   </section>
-  <section id="specs" class="stoa-band">
-    <div class="stoa-index">${esc(zh.specIndex)}</div>
-    <h2 class="stoa-h2">${esc(zh.specTitle)}</h2>
-    <div class="stoa-two-col">
-      <dl class="stoa-spec-list">${ssrSpecsHtml}</dl>
-      <div class="stoa-faq-list">${ssrFaqHtml}</div>
-    </div>
-    <div class="stoa-agent-strip">
-      <span>${esc(zh.agentBarLabel)}</span>
-      <div class="stoa-agent-links">
-        <a class="stoa-agent-pill" href="/llms.txt">/llms.txt</a>
-        <a class="stoa-agent-pill" href="/releases.json">/releases.json</a>
-        <a class="stoa-agent-pill" href="/sitemap.xml">/sitemap.xml</a>
-      </div>
-    </div>
+  <section id="specs" class="section">
+    <div class="section-kicker">${esc(zh.specIndex)}</div>
+    <h2 class="section-h2">${esc(zh.specTitle)}</h2>
+    <dl class="spec-grid">${ssrSpecsHtml}</dl>
+    <div class="faq-list">${ssrFaqHtml}</div>
   </section>
-</main></div></div>`;
+</main>`;
 
-const template = fs.readFileSync(path.join(publicDir, "index.html"), "utf8");
-const finalHtml = template
-  .replace("<!--__JSONLD__-->", jsonLdBlock)
-  .replace("<!--__SSR_APP__-->", ssrAppHtml);
-fs.writeFileSync(path.join(distDir, "index.html"), finalHtml);
+const dlTemplate = fs.readFileSync(path.join(publicDir, "index.html"), "utf8");
+fs.writeFileSync(
+  path.join(downloadDistDir, "index.html"),
+  dlTemplate.replace("<!--__JSONLD__-->", jsonLdBlock).replace("<!--__SSR_APP__-->", ssrDownloadHtml),
+);
 
-// 5. Emit Agent-friendly /llms.txt (llmstxt.org standard)
+// 5. Emit Agent-friendly /llms.txt & /releases.json at root
 const llmsTxt = `# Stoa
 
-> Local-first native AI workbench (~14 MB, non-Electron) for macOS, Windows, Linux, Android, and iOS. Unifies local llama.cpp / Apple MLX inference, multi-provider Cloud APIs, official CLIs (Claude Code / Codex / Gemini), and 5G Mobile Companion remote control.
+> Local-first native AI workbench (~14 MB, non-Electron) for macOS, Windows, Linux, Android, iOS, and Web. Unifies local llama.cpp / Apple MLX inference, multi-provider Cloud APIs, official CLIs (Claude Code / Codex / Gemini), and 5G Mobile Companion remote control.
 
-- Homepage: ${SITE_ORIGIN}/
+- Web App (BYOK Cloud API & 5G Relay): ${SITE_ORIGIN}/
+- Downloads Page: ${SITE_ORIGIN}/download
 - Repository: ${REPO_URL}
 - License: MIT
 - Latest Version: ${DEFAULT_TAG} (${today})
@@ -187,14 +209,14 @@ ${FAQ_ITEMS.map((f) => `### ${en[f.qKey]}\n${en[f.aKey]}`).join("\n\n")}
 `;
 fs.writeFileSync(path.join(distDir, "llms.txt"), llmsTxt);
 
-// 6. Emit Machine-readable /releases.json
 const releasesJson = {
   name: "Stoa",
   version: DEFAULT_VERSION,
   tag: DEFAULT_TAG,
   date: today,
   license: "MIT",
-  homepage: `${SITE_ORIGIN}/`,
+  webAppUrl: `${SITE_ORIGIN}/`,
+  downloadPageUrl: `${SITE_ORIGIN}/download`,
   repository: REPO_URL,
   releaseUrl: `${RELEASES_BASE}/tag/${DEFAULT_TAG}`,
   llmsTxt: `${SITE_ORIGIN}/llms.txt`,
@@ -212,7 +234,7 @@ const releasesJson = {
 };
 fs.writeFileSync(path.join(distDir, "releases.json"), JSON.stringify(releasesJson, null, 2));
 
-// 7. Emit robots.txt & sitemap.xml (SEO + GEO + AI crawler friendly)
+// 6. Emit robots.txt & sitemap.xml
 fs.writeFileSync(
   path.join(distDir, "robots.txt"),
   `User-agent: *\nAllow: /\n\nSitemap: ${SITE_ORIGIN}/sitemap.xml\n# LLM-friendly summary: ${SITE_ORIGIN}/llms.txt\n# Release manifest: ${SITE_ORIGIN}/releases.json\n`,
@@ -228,6 +250,12 @@ fs.writeFileSync(
     <priority>1.0</priority>
   </url>
   <url>
+    <loc>${SITE_ORIGIN}/download</loc>
+    <lastmod>${today}</lastmod>
+    <changefreq>weekly</changefreq>
+    <priority>0.95</priority>
+  </url>
+  <url>
     <loc>${SITE_ORIGIN}/llms.txt</loc>
     <lastmod>${today}</lastmod>
     <changefreq>weekly</changefreq>
@@ -237,30 +265,34 @@ fs.writeFileSync(
 `,
 );
 
-// 8. Post-build verification (atlas/ranpress verify pattern)
-const required = [
-  "index.html",
-  "main.js",
-  "main.css",
-  ...staticAssets,
-  "llms.txt",
-  "releases.json",
-  "robots.txt",
-  "sitemap.xml",
-];
-for (const file of required) {
+// 7. Post-build verification
+const requiredRoot = ["index.html", "llms.txt", "releases.json", "robots.txt", "sitemap.xml", "screenshot-dark.png"];
+const requiredDownload = ["index.html", "main.js", "main.css", ...staticAssets];
+for (const file of requiredRoot) {
   const full = path.join(distDir, file);
   if (!fs.existsSync(full) || fs.statSync(full).size === 0) {
-    console.error(`✗ Missing or empty dist artifact: ${file}`);
+    console.error(`✗ Missing root dist artifact: ${file}`);
     process.exit(1);
   }
 }
-const htmlOut = fs.readFileSync(path.join(distDir, "index.html"), "utf8");
-for (const ref of ["./main.js", "./main.css", "./favicon.png", "application/ld+json", "FAQPage", "SoftwareApplication", "/llms.txt", "/releases.json"]) {
-  if (!htmlOut.includes(ref)) {
-    console.error(`✗ index.html missing expected marker: ${ref}`);
+for (const file of requiredDownload) {
+  const full = path.join(downloadDistDir, file);
+  const st = fs.existsSync(full) ? fs.statSync(full) : null;
+  if (!st || st.size === 0) {
+    console.error(`✗ Missing /download dist artifact: ${file}`);
+    process.exit(1);
+  }
+  if ((file === "main.css" || file === "main.js") && st.size > 1024 * 1024) {
+    console.error(`✗ /download/${file} too large (${(st.size / (1024 * 1024)).toFixed(1)} MB > 1 MB)`);
+    process.exit(1);
+  }
+}
+const dlHtml = fs.readFileSync(path.join(downloadDistDir, "index.html"), "utf8");
+for (const ref of ["/download/main.js", "/download/main.css", "SoftwareApplication", "FAQPage", "Stoa-macos.dmg"]) {
+  if (!dlHtml.includes(ref)) {
+    console.error(`✗ /download/index.html missing expected marker: ${ref}`);
     process.exit(1);
   }
 }
 JSON.parse(fs.readFileSync(path.join(distDir, "releases.json"), "utf8"));
-console.log(`✓ Built & verified stoa.chaxus.com (${required.length} dist artifacts, SSR + JSON-LD + llms.txt + releases.json)`);
+console.log(`✓ Built & verified stoa.chaxus.com (/ = nsh Web Workbench, /download = Monochrome Editorial, llms.txt + releases.json)`);
