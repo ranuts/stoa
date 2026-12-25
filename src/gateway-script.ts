@@ -406,7 +406,7 @@ if (RELAY_ORIGIN && RELAY_ROOM_ID && COMPANION_TOKEN) {
         code: PAIR_PIN,
         roomId: RELAY_ROOM_ID,
         token: COMPANION_TOKEN,
-        name: cleanHostName || "Desktop",
+        name: String(os.hostname() || "").trim().replace(/\.local$/, "") || "Desktop",
         e2eeKey: E2EE_KEY,
       }),
     }).catch(() => {});
