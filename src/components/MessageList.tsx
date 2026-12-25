@@ -1,4 +1,4 @@
-import { Clipboard, effect, Image, List, Scroll, Text, View, signal, type ListRef } from "nsh";
+import { Clipboard, effect, Image, List, Text, View, signal, type ListRef } from "nsh";
 import { Input, Link, Tooltip } from "nsh/base";
 import { stripLeakedToolCalls } from "../agent-runner";
 import { tr, type Locale, type UiStrings } from "../i18n";
@@ -35,6 +35,8 @@ export interface MessageListProps {
   forkOriginCount?: () => number | undefined;
   speakingMsgId?: () => string | null;
   onToggleSpeak?: (msgId: string, text: string) => void;
+  activeSourcesMsgId?: () => string | null;
+  onToggleSources?: (msgId: string, sources: NonNullable<ChatMessage["sources"]>) => void;
   onCopied: (label: string) => void;
 }
 
@@ -82,10 +84,6 @@ export function MessageList(props: MessageListProps) {
   const editingMsgId = signal<string | null>(null);
   const editingDraft = signal("");
   const copiedMsgId = signal<string | null>(null);
-  const activeSourcesSheet = signal<{
-    msgId: string;
-    sources: NonNullable<ChatMessage["sources"]>;
-  } | null>(null);
   const viewportHeight = signal<number>(0);
   let prevMsgCount = 0;
 
@@ -456,7 +454,7 @@ export function MessageList(props: MessageListProps) {
                       isUser() ? "justify-end px-1" : "justify-between"
                     } ${
                       isLastMessage() ||
-                      activeSourcesSheet()?.msgId === msg().id ||
+                      props.activeSourcesMsgId?.() === msg().id ||
                       copiedMsgId() === msg().id ||
                       props.speakingMsgId?.() === msg().id
                         ? "opacity-100"
@@ -550,25 +548,16 @@ export function MessageList(props: MessageListProps) {
                         </View>
                       </If>
 
-                      {/* Quiet Footer Sources Trigger (opens floating overlay sheet with 0px layout shift) */}
+                      {/* Quiet Footer Sources Trigger (opens full-height right panel in App shell) */}
                       <If when={!isUser() && Boolean(msg().sources && msg().sources!.length > 0)}>
                         <View
                           role="button"
                           class={`px-2 py-0.5 rounded-full flex-row items-center gap-1.5 active:scale-95 transition-all duration-150 ${
-                            activeSourcesSheet()?.msgId === msg().id
+                            props.activeSourcesMsgId?.() === msg().id
                               ? "bg-muted text-foreground"
                               : "bg-secondary hover:bg-muted/80"
                           }`}
-                          onPress={() => {
-                            if (activeSourcesSheet()?.msgId === msg().id) {
-                              activeSourcesSheet.set(null);
-                            } else {
-                              activeSourcesSheet.set({
-                                msgId: msg().id,
-                                sources: msg().sources ?? [],
-                              });
-                            }
-                          }}
+                          onPress={() => props.onToggleSources?.(msg().id, msg().sources ?? [])}
                         >
                           <Icon name="book-open" size={11} tone="muted" />
                           <Text class="text-xs font-medium text-muted-foreground">
@@ -645,72 +634,6 @@ export function MessageList(props: MessageListProps) {
           );
         }}
       </List>
-
-      {/* ChatGPT-style Right Sources Side Sheet (definite top-0 bottom-0 height, 0px message reflow) */}
-      <If when={Boolean(activeSourcesSheet())}>
-        <View
-          role="button"
-          focusable={false}
-          accessibilityLabel="Close sources"
-          class="absolute inset-0"
-          style={{ backgroundColor: "rgba(15, 17, 21, 0.08)" }}
-          onPress={() => activeSourcesSheet.set(null)}
-        />
-        <View class="absolute top-0 bottom-0 right-0 w-80 max-w-full bg-card shadow-xl flex-col">
-          <View class="px-4 py-3 flex-row items-center justify-between">
-            <View class="flex-row items-center gap-2">
-              <Icon name="book-open" size={13} tone="muted" />
-              <Text class="text-sm font-medium text-foreground">
-                {tr(currentLocale(), "tools.sourcesCount", {
-                  count: activeSourcesSheet()?.sources.length ?? 0,
-                })}
-              </Text>
-            </View>
-            <View
-              role="button"
-              accessibilityLabel="Close sources"
-              class="w-7 h-7 rounded-lg items-center justify-center hover:bg-muted"
-              onPress={() => activeSourcesSheet.set(null)}
-            >
-              <Text class="text-sm text-muted-foreground">×</Text>
-            </View>
-          </View>
-          <Scroll class="flex-1 px-2.5 pb-4">
-            <View class="flex-col gap-1">
-              <Each of={activeSourcesSheet()?.sources ?? []}>
-                {(src, idx) => {
-                  const host = () => {
-                    try {
-                      return new URL(src().url).hostname.replace(/^www\./, "");
-                    } catch {
-                      return "web";
-                    }
-                  };
-                  return (
-                    <Link
-                      href={src().url || null}
-                      class="px-3 py-2.5 rounded-xl hover:bg-secondary flex-col gap-1 transition-colors"
-                    >
-                      <View class="flex-row items-center justify-between gap-2">
-                        <Text class="text-xs font-medium text-muted-foreground">
-                          {idx() + 1}. {host()}
-                        </Text>
-                        <Text class="text-xs text-muted-foreground">↗</Text>
-                      </View>
-                      <Text
-                        class="text-xs text-foreground leading-5"
-                        style={{ numberOfLines: 2 }}
-                      >
-                        {src().title}
-                      </Text>
-                    </Link>
-                  );
-                }}
-              </Each>
-            </View>
-          </Scroll>
-        </View>
-      </If>
 
       {/* Floating Jump-to-Bottom Button */}
       <If when={showJumpBottom()}>

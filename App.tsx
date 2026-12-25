@@ -1,4 +1,5 @@
-import { cleanup, computed, effect, mount, signal, Text, View } from "nsh";
+import { cleanup, computed, effect, mount, Scroll, signal, Text, View } from "nsh";
+import { Link } from "nsh/base";
 import { Application, Window } from "nsh/desktop";
 import { promptForUpdate } from "nsh/updater";
 import { restoreKvSlot, saveKvSlot } from "./src/client";
@@ -98,6 +99,10 @@ function App() {
   const voiceElapsedSec = signal<number>(0);
   const voiceLang = signal<SpeechLang>("auto");
   const speakingMsgId = signal<string | null>(null);
+  const activeSourcesPanel = signal<{
+    msgId: string;
+    sources: NonNullable<ChatMessage["sources"]>;
+  } | null>(null);
   const sessionApprovedTools = new Set<string>();
 
   effect(() => {
@@ -834,6 +839,15 @@ function App() {
                     forkOriginCount={() => store.activeSession().forkOriginCount}
                     speakingMsgId={speakingMsgId}
                     onToggleSpeak={desktop ? handleToggleSpeak : undefined}
+                    activeSourcesMsgId={() => activeSourcesPanel()?.msgId ?? null}
+                    onToggleSources={(msgId, sources) => {
+                      if (activeSourcesPanel()?.msgId === msgId) {
+                        activeSourcesPanel.set(null);
+                      } else {
+                        store.workspacePanelOpen.set(false);
+                        activeSourcesPanel.set({ msgId, sources });
+                      }
+                    }}
                     onCopied={showNotice}
                   />
                   <View class="px-6 pb-5 pt-2">{renderComposer("up")}</View>
@@ -890,6 +904,64 @@ function App() {
           />
         </If>
       </View>
+
+      {/* Full-Height Symmetrical Right Sources Column (matches Left Sidebar bg-sidebar, zero backdrop) */}
+      <If when={Boolean(activeSourcesPanel()) && !store.workspacePanelOpen()}>
+        <View class="w-72 bg-sidebar flex-col">
+          <View class="px-4 pt-11 pb-3 flex-row items-center justify-between">
+            <View class="flex-row items-center gap-2">
+              <Icon name="book-open" size={13} tone="muted" />
+              <Text class="text-sm font-medium text-sidebar-foreground">
+                {tr(store.locale(), "tools.sourcesCount", {
+                  count: activeSourcesPanel()?.sources.length ?? 0,
+                })}
+              </Text>
+            </View>
+            <View
+              role="button"
+              accessibilityLabel="Close sources"
+              class="w-7 h-7 rounded-lg items-center justify-center hover:bg-sidebar-accent transition-colors"
+              onPress={() => activeSourcesPanel.set(null)}
+            >
+              <Text class="text-sm text-muted-foreground">×</Text>
+            </View>
+          </View>
+          <Scroll class="flex-1 px-3 pb-4">
+            <View class="flex-col gap-1">
+              <Each of={activeSourcesPanel()?.sources ?? []}>
+                {(src, idx) => {
+                  const host = () => {
+                    try {
+                      return new URL(src().url).hostname.replace(/^www\./, "");
+                    } catch {
+                      return "web";
+                    }
+                  };
+                  return (
+                    <Link
+                      href={src().url || null}
+                      class="px-3 py-2.5 rounded-xl hover:bg-sidebar-accent flex-col gap-1 transition-colors"
+                    >
+                      <View class="flex-row items-center justify-between gap-2">
+                        <Text class="text-xs text-muted-foreground">
+                          {idx() + 1}. {host()}
+                        </Text>
+                        <Text class="text-xs text-muted-foreground">↗</Text>
+                      </View>
+                      <Text
+                        class="text-xs text-sidebar-foreground leading-5"
+                        style={{ numberOfLines: 2 }}
+                      >
+                        {src().title}
+                      </Text>
+                    </Link>
+                  );
+                }}
+              </Each>
+            </View>
+          </Scroll>
+        </View>
+      </If>
 
       {/* Right Workspace & Artifacts Dock */}
       <If when={desktop && store.workspacePanelOpen()}>
