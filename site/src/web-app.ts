@@ -1,0 +1,1649 @@
+import "@fontsource-variable/ysabeau";
+import "@fontsource/newsreader/400-italic.css";
+import "ranui/style";
+import { getTheme, initTheme, setTheme } from "ranui/theme";
+import { escapeHtml, renderMarkdown } from "./web-markdown";
+import {
+  WEB_PROVIDERS,
+  completeOpenRouterOAuthIfPresent,
+  defaultWebSettings,
+  getActiveEndpointLabel,
+  getProviderPreset,
+  isWebConfigured,
+  parsePairingLink,
+  startOpenRouterOAuth,
+  streamPreviewDemo,
+  streamWebCompletion,
+  type WebAttachment,
+  type WebMessage,
+  type WebProviderId,
+  type WebSettings,
+  type WebThread,
+} from "./web-providers";
+
+type Lang = "zh" | "en";
+type SettingsTab = "cloud" | "relay" | "general";
+
+const STORAGE_THREADS_KEY = "stoa.web.threads.v1";
+const STORAGE_SETTINGS_KEY = "stoa.web.settings.v1";
+const STORAGE_ACTIVE_KEY = "stoa.web.activeThread.v1";
+const STORAGE_LANG_KEY = "stoa-lang";
+
+const COPY = {
+  zh: {
+    newChat: "新对话",
+    search: "搜索对话",
+    settings: "设置",
+    getApp: "下载客户端",
+    welcomePre: "今天想聊点",
+    welcomeItalic: "什么？",
+    welcomeSub: "Stoa 浏览器工作台 · 自带云端 API Key 即刻对话，或通过 5G 中继直连桌面端。",
+    placeholder: "发消息给 Stoa…（Enter 发送，Shift+Enter 换行，支持粘贴图片）",
+    setupHintPre: "当前为预览模式 ·",
+    setupHintCta: "配置云端 API Key 或配对 5G 桌面端 →",
+    starters: [
+      { label: "润色文字", prompt: "帮我把这段技术方案润色得更简洁、有说服力：" },
+      { label: "排查代码", prompt: "帮我分析一下 TypeScript 中为什么会出现闭包陈旧状态，并给出最小复现和修复方式。" },
+      { label: "解释概念", prompt: "用通俗易懂的例子解释一下 KV Cache 量化和大模型投机解码的工作原理。" },
+    ],
+    groupToday: "今天",
+    groupYesterday: "昨天",
+    groupEarlier: "更早",
+    untitled: "新对话",
+    copy: "复制",
+    copied: "已复制",
+    regenerate: "重新生成",
+    thinking: "思考过程",
+    thinkingLive: "思考中…",
+    dockNote: "密钥与对话记录仅保存在你的浏览器 localStorage 中，直连模型厂商。",
+    popCloudHeader: "云端模型 · 浏览器直连",
+    popRelayHeader: "5G 远程桌面",
+    popConfigure: "配置 API Key / 更多模型…",
+    popPairDesktop: "配对桌面端（5G 中继）…",
+    popNativeApp: "需要本地 GGUF / MLX 离线推理与语音？下载桌面端 →",
+    settingsTitle: "Stoa Web 设置",
+    tabCloud: "云端 API (BYOK)",
+    tabRelay: "5G 远程桌面",
+    tabGeneral: "通用与数据",
+    providerLabel: "选择模型服务商",
+    apiKeyLabel: "API Key（仅存本机浏览器）",
+    modelLabel: "模型",
+    customBaseLabel: "兼容 OpenAI 的 Base URL",
+    customModelLabel: "模型 ID",
+    orOAuthBtn: "OpenRouter 一键 OAuth 登录",
+    saveBtn: "保存并启用",
+    savedToast: "设置已保存",
+    privacyNote: "Stoa Web 是纯静态浏览器应用，没有后端代理。你的 API Key 仅存储在当前浏览器的 localStorage，请求由浏览器直接发往你选择的服务商。",
+    relayPasteLabel: "粘贴桌面端配对链接（stoa://pair?...）",
+    relayPastePlaceholder: "在桌面端 Stoa → 设置 → 网络与接入 复制配对链接粘贴到这里",
+    relayUrlLabel: "中继 / 网关地址",
+    relayTokenLabel: "访问令牌 (Bearer Token)",
+    relayNameLabel: "电脑名称（可选）",
+    relayConnectBtn: "启用 5G 桌面模式",
+    relayDisconnectBtn: "切回云端模式",
+    relayGuide: "连接后，Web 端将直接把请求路由到你家里的 Mac / Windows / Linux 桌面端 Stoa，远程调用本地 llama.cpp 与 Apple MLX 模型。",
+    sysPromptLabel: "系统提示词（System Prompt）",
+    tempLabel: "采样温度（Temperature）",
+    exportAllBtn: "导出全部对话 (.json)",
+    clearAllBtn: "清空本地对话记录",
+    cmdPlaceholder: "搜索对话或执行快捷命令…",
+    cmdActions: "快捷操作",
+    cmdThreads: "历史对话",
+    cmdNewChat: "新建对话",
+    cmdOpenSettings: "配置云端 API Key",
+    cmdPairRelay: "配对 5G 桌面端",
+    cmdDownload: "下载五端原生客户端（macOS / Win / Linux / iOS / Android）",
+    cmdToggleTheme: "切换浅色 / 深色主题",
+    cmdToggleLang: "Switch to English",
+    attachTooltip: "上传图片或代码/文本文件",
+    previewBtnKey: "配置 API Key",
+    previewBtnApp: "下载原生客户端 →",
+    exportMd: "导出 Markdown",
+    renamePrompt: "重命名对话：",
+    deleteConfirm: "确定清空所有本地浏览器对话吗？",
+    oauthSuccess: "OpenRouter 授权成功，已自动填入 API Key",
+  },
+  en: {
+    newChat: "New chat",
+    search: "Search",
+    settings: "Settings",
+    getApp: "Get App",
+    welcomePre: "What can I help you ",
+    welcomeItalic: "with?",
+    welcomeSub: "Stoa Web Workbench · Bring your own Cloud API key, or pair your Desktop over 5G Relay.",
+    placeholder: "Message Stoa… (Enter to send, Shift+Enter for newline, paste images)",
+    setupHintPre: "Preview mode ·",
+    setupHintCta: "Add Cloud API Key or pair 5G Desktop →",
+    starters: [
+      { label: "Polish writing", prompt: "Polish this technical note to be clearer, tighter, and more concrete:\n\n" },
+      { label: "Debug code", prompt: "Explain why stale closures happen in TypeScript reactive UIs and show a minimal fix." },
+      { label: "Explain concept", prompt: "Explain how KV cache quantization and speculative decoding speed up local LLM inference." },
+    ],
+    groupToday: "Today",
+    groupYesterday: "Yesterday",
+    groupEarlier: "Earlier",
+    untitled: "New chat",
+    copy: "Copy",
+    copied: "Copied",
+    regenerate: "Regenerate",
+    thinking: "Reasoning",
+    thinkingLive: "Thinking…",
+    dockNote: "API keys and threads stay in your browser's localStorage — requests go directly to your provider.",
+    popCloudHeader: "Cloud Models · Direct from Browser",
+    popRelayHeader: "5G Desktop Relay",
+    popConfigure: "Configure API Key / Providers…",
+    popPairDesktop: "Pair Desktop (5G Relay)…",
+    popNativeApp: "Need local GGUF / MLX models & offline voice? Get Desktop App →",
+    settingsTitle: "Stoa Web Settings",
+    tabCloud: "Cloud API (BYOK)",
+    tabRelay: "5G Desktop Relay",
+    tabGeneral: "General & Data",
+    providerLabel: "Provider",
+    apiKeyLabel: "API Key (stored locally in browser)",
+    modelLabel: "Model",
+    customBaseLabel: "OpenAI-compatible Base URL",
+    customModelLabel: "Model ID",
+    orOAuthBtn: "Sign in with OpenRouter OAuth",
+    saveBtn: "Save & Activate",
+    savedToast: "Settings saved",
+    privacyNote: "Stoa Web is a pure static browser app with zero proxy backend. Your API keys stay in localStorage and requests go directly from your browser to the chosen provider.",
+    relayPasteLabel: "Paste Desktop Pair Link (stoa://pair?...)",
+    relayPastePlaceholder: "Copy from Desktop Stoa → Settings → Network & Access",
+    relayUrlLabel: "Relay / Gateway URL",
+    relayTokenLabel: "Access Token (Bearer)",
+    relayNameLabel: "Desktop Name (optional)",
+    relayConnectBtn: "Use 5G Desktop Mode",
+    relayDisconnectBtn: "Switch to Cloud Mode",
+    relayGuide: "When connected, Stoa Web routes prompts to your home Mac / Windows / Linux Desktop Stoa to run your local llama.cpp & Apple MLX models remotely.",
+    sysPromptLabel: "System Prompt",
+    tempLabel: "Temperature",
+    exportAllBtn: "Export All Threads (.json)",
+    clearAllBtn: "Clear Local Threads",
+    cmdPlaceholder: "Search threads or run a command…",
+    cmdActions: "Quick Actions",
+    cmdThreads: "Threads",
+    cmdNewChat: "New chat",
+    cmdOpenSettings: "Configure Cloud API Key",
+    cmdPairRelay: "Pair 5G Desktop",
+    cmdDownload: "Download Native Apps (macOS / Win / Linux / iOS / Android)",
+    cmdToggleTheme: "Toggle Light / Dark Theme",
+    cmdToggleLang: "切换到简体中文",
+    attachTooltip: "Attach image or code/text file",
+    previewBtnKey: "Configure API Key",
+    previewBtnApp: "Download Native App →",
+    exportMd: "Export Markdown",
+    renamePrompt: "Rename thread:",
+    deleteConfirm: "Clear all threads stored in this browser?",
+    oauthSuccess: "Signed in with OpenRouter — API key saved",
+  },
+} as const;
+
+const ICONS = {
+  sidebar: `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="3" width="18" height="18" rx="3"/><path d="M9 3v18"/></svg>`,
+  newChat: `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M12 20h9"/><path d="M16.5 3.5a2.12 2.12 0 1 1 3 3L7 19l-4 1 1-4Z"/></svg>`,
+  search: `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><circle cx="11" cy="11" r="7"/><path d="m21 21-4.3-4.3"/></svg>`,
+  settings: `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 0 1-4 0v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 0 1 0-4h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06a1.65 1.65 0 0 0 1.82.33H9a1.65 1.65 0 0 0 1-1.51V3a2 2 0 0 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82V9c.26.6.85 1 1.51 1H21a2 2 0 0 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1z"/></svg>`,
+  download: `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><polyline points="7 10 12 15 17 10"/><line x1="12" y1="15" x2="12" y2="3"/></svg>`,
+  moon: `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M21 12.79A9 9 0 1 1 11.21 3 7 7 0 0 0 21 12.79z"/></svg>`,
+  sun: `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="4"/><path d="M12 2v2m0 16v2M4.93 4.93l1.41 1.41m11.32 11.32 1.41 1.41M2 12h2m16 0h2M4.93 19.07l1.41-1.41m11.32-11.32 1.41-1.41"/></svg>`,
+  plus: `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M12 5v14M5 12h14"/></svg>`,
+  chevronDown: `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="m6 9 6 6 6-6"/></svg>`,
+  arrowUp: `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 19V5M5 12l7-7 7 7"/></svg>`,
+  stop: `<svg viewBox="0 0 24 24" fill="currentColor"><rect x="6" y="6" width="12" height="12" rx="2"/></svg>`,
+  copy: `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><rect x="9" y="9" width="13" height="13" rx="2"/><path d="M5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1"/></svg>`,
+  refresh: `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M3 12a9 9 0 0 1 9-9 9.75 9.75 0 0 1 6.74 2.74L21 8"/><path d="M21 3v5h-5"/><path d="M21 12a9 9 0 0 1-9 9 9.75 9.75 0 0 1-6.74-2.74L3 16"/><path d="M8 16H3v5"/></svg>`,
+  trash: `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M3 6h18M8 6V4h8v2M19 6l-1 14H6L5 6"/></svg>`,
+  close: `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M18 6 6 18M6 6l12 12"/></svg>`,
+  spark: `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="m12 3-1.9 5.8a2 2 0 0 1-1.3 1.3L3 12l5.8 1.9a2 2 0 0 1 1.3 1.3L12 21l1.9-5.8a2 2 0 0 1 1.3-1.3L21 12l-5.8-1.9a2 2 0 0 1-1.3-1.3Z"/></svg>`,
+  code: `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><polyline points="16 18 22 12 16 6"/><polyline points="8 6 2 12 8 18"/></svg>`,
+  book: `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M2 3h6a4 4 0 0 1 4 4v14a3 3 0 0 0-3-3H2z"/><path d="M22 3h-6a4 4 0 0 0-4 4v14a3 3 0 0 1 3-3h7z"/></svg>`,
+};
+
+// State
+let lang: Lang = loadLang();
+let settings: WebSettings = loadSettings();
+let threads: WebThread[] = loadThreads();
+let activeThreadId: string = loadActiveThreadId();
+let draft = "";
+let attachments: WebAttachment[] = [];
+let sidebarCollapsed = false;
+let mobileSidebarOpen = false;
+let modelMenuOpen = false;
+let settingsOpen = false;
+let settingsTab: SettingsTab = "cloud";
+let cmdOpen = false;
+let cmdQuery = "";
+let isStreaming = false;
+let activeAbort: AbortController | null = null;
+let toastTimer: number | null = null;
+
+function uid(): string {
+  return `${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 8)}`;
+}
+
+function loadLang(): Lang {
+  const saved = localStorage.getItem(STORAGE_LANG_KEY);
+  if (saved === "zh" || saved === "en") return saved;
+  return navigator.language.toLowerCase().startsWith("zh") ? "zh" : "en";
+}
+
+function loadSettings(): WebSettings {
+  try {
+    const raw = localStorage.getItem(STORAGE_SETTINGS_KEY);
+    if (raw) {
+      const parsed = JSON.parse(raw) as Partial<WebSettings>;
+      return { ...defaultWebSettings(), ...parsed, keys: { ...(parsed.keys ?? {}) } };
+    }
+  } catch {
+    // ignore
+  }
+  return defaultWebSettings();
+}
+
+function saveSettings(): void {
+  localStorage.setItem(STORAGE_SETTINGS_KEY, JSON.stringify(settings));
+}
+
+function loadThreads(): WebThread[] {
+  try {
+    const raw = localStorage.getItem(STORAGE_THREADS_KEY);
+    if (raw) {
+      const parsed = JSON.parse(raw) as WebThread[];
+      if (Array.isArray(parsed) && parsed.length > 0) return parsed;
+    }
+  } catch {
+    // ignore
+  }
+  return [createEmptyThread()];
+}
+
+function saveThreads(): void {
+  // Trim inline image dataUrls if payload gets large so localStorage stays reliable
+  const trimmed = threads.slice(0, 40).map((t) => ({
+    ...t,
+    messages: t.messages.slice(-80),
+  }));
+  try {
+    localStorage.setItem(STORAGE_THREADS_KEY, JSON.stringify(trimmed));
+  } catch {
+    const textOnly = trimmed.map((t) => ({
+      ...t,
+      messages: t.messages.map((m) => ({ ...m, attachments: undefined })),
+    }));
+    try {
+      localStorage.setItem(STORAGE_THREADS_KEY, JSON.stringify(textOnly));
+    } catch {
+      // ignore quota error
+    }
+  }
+  localStorage.setItem(STORAGE_ACTIVE_KEY, activeThreadId);
+}
+
+function createEmptyThread(): WebThread {
+  const now = Date.now();
+  return {
+    id: uid(),
+    title: COPY[lang].untitled,
+    messages: [],
+    createdAt: now,
+    updatedAt: now,
+  };
+}
+
+function loadActiveThreadId(): string {
+  const saved = localStorage.getItem(STORAGE_ACTIVE_KEY);
+  if (saved && threads.some((t) => t.id === saved)) return saved;
+  return threads[0].id;
+}
+
+function getActiveThread(): WebThread {
+  return threads.find((t) => t.id === activeThreadId) ?? threads[0];
+}
+
+function showToast(msg: string): void {
+  const el = document.getElementById("toast");
+  if (!el) return;
+  el.textContent = msg;
+  el.classList.add("show");
+  if (toastTimer) window.clearTimeout(toastTimer);
+  toastTimer = window.setTimeout(() => el.classList.remove("show"), 2200);
+}
+
+function isDarkTheme(): boolean {
+  const attr = document.documentElement.getAttribute("data-ran-theme");
+  if (attr === "dark") return true;
+  if (attr === "light") return false;
+  return window.matchMedia("(prefers-color-scheme: dark)").matches;
+}
+
+function toggleTheme(): void {
+  const next = isDarkTheme() ? "light" : "dark";
+  setTheme(next);
+  render();
+}
+
+function toggleLang(): void {
+  lang = lang === "zh" ? "en" : "zh";
+  localStorage.setItem(STORAGE_LANG_KEY, lang);
+  document.documentElement.lang = lang === "zh" ? "zh-CN" : "en";
+  render();
+}
+
+function newThread(): void {
+  stopStreaming();
+  const existingEmpty = threads.find((t) => t.messages.length === 0);
+  if (existingEmpty) {
+    activeThreadId = existingEmpty.id;
+  } else {
+    const t = createEmptyThread();
+    threads.unshift(t);
+    activeThreadId = t.id;
+  }
+  attachments = [];
+  mobileSidebarOpen = false;
+  saveThreads();
+  render();
+  focusComposer();
+}
+
+function selectThread(id: string): void {
+  if (id === activeThreadId) {
+    mobileSidebarOpen = false;
+    render();
+    return;
+  }
+  stopStreaming();
+  activeThreadId = id;
+  mobileSidebarOpen = false;
+  saveThreads();
+  render();
+}
+
+function deleteThread(id: string): void {
+  if (threads.length <= 1) {
+    threads = [createEmptyThread()];
+    activeThreadId = threads[0].id;
+  } else {
+    threads = threads.filter((t) => t.id !== id);
+    if (activeThreadId === id) activeThreadId = threads[0].id;
+  }
+  saveThreads();
+  render();
+}
+
+function renameThread(id: string): void {
+  const t = threads.find((x) => x.id === id);
+  if (!t) return;
+  const next = window.prompt(COPY[lang].renamePrompt, t.title)?.trim();
+  if (!next) return;
+  t.title = next;
+  saveThreads();
+  render();
+}
+
+function exportThreadMarkdown(id: string): void {
+  const t = threads.find((x) => x.id === id);
+  if (!t) return;
+  const md = [
+    `# ${t.title}`,
+    "",
+    ...t.messages.map((m) =>
+      m.role === "user" ? `## User\n\n${m.content}\n` : `## Stoa\n\n${m.content}\n`,
+    ),
+  ].join("\n");
+  downloadBlob(`${t.title.replace(/[^\w\u4e00-\u9fa5-]+/g, "_") || "stoa-chat"}.md`, md, "text/markdown");
+}
+
+function downloadBlob(filename: string, content: string, mime: string): void {
+  const blob = new Blob([content], { type: mime });
+  const url = URL.createObjectURL(blob);
+  const a = document.createElement("a");
+  a.href = url;
+  a.download = filename;
+  a.click();
+  setTimeout(() => URL.revokeObjectURL(url), 1000);
+}
+
+function stopStreaming(): void {
+  if (activeAbort) {
+    activeAbort.abort();
+    activeAbort = null;
+  }
+  isStreaming = false;
+}
+
+function focusComposer(): void {
+  window.requestAnimationFrame(() => {
+    const ta = document.getElementById("composer-ta") as HTMLTextAreaElement | null;
+    ta?.focus();
+  });
+}
+
+function autoResizeTextarea(ta: HTMLTextAreaElement): void {
+  ta.style.height = "auto";
+  ta.style.height = `${Math.min(ta.scrollHeight, 200)}px`;
+}
+
+async function handleFiles(fileList: FileList | File[]): Promise<void> {
+  const files = Array.from(fileList).slice(0, 6);
+  for (const file of files) {
+    if (file.type.startsWith("image/")) {
+      const dataUrl = await new Promise<string>((resolve) => {
+        const reader = new FileReader();
+        reader.onload = () => resolve(String(reader.result ?? ""));
+        reader.readAsDataURL(file);
+      });
+      attachments.push({
+        id: uid(),
+        name: file.name || "pasted-image.png",
+        kind: "image",
+        dataUrl,
+        size: file.size,
+      });
+    } else if (file.size <= 300_000) {
+      const textContent = await file.text().catch(() => "");
+      if (textContent) {
+        attachments.push({
+          id: uid(),
+          name: file.name,
+          kind: "text",
+          textContent: textContent.slice(0, 40_000),
+          size: file.size,
+        });
+      }
+    }
+  }
+  render();
+}
+
+async function sendPrompt(overrideText?: string): Promise<void> {
+  if (isStreaming) return;
+  const text = (overrideText ?? draft).trim();
+  if (!text && attachments.length === 0) return;
+
+  const thread = getActiveThread();
+  const isFirst = thread.messages.length === 0;
+  if (isFirst && text) {
+    thread.title = text.replace(/\s+/g, " ").slice(0, 36);
+  }
+
+  const userMsg: WebMessage = {
+    id: uid(),
+    role: "user",
+    content: text,
+    attachments: attachments.length > 0 ? [...attachments] : undefined,
+    createdAt: Date.now(),
+  };
+  thread.messages.push(userMsg);
+
+  const configured = isWebConfigured(settings);
+  const endpointInfo = getActiveEndpointLabel(settings, lang);
+  const assistantMsg: WebMessage = {
+    id: uid(),
+    role: "assistant",
+    content: "",
+    reasoning: "",
+    model: configured ? endpointInfo.label : lang === "zh" ? "预览模式" : "Preview",
+    isPreview: !configured,
+    createdAt: Date.now(),
+  };
+  thread.messages.push(assistantMsg);
+  thread.updatedAt = Date.now();
+
+  if (overrideText === undefined) draft = "";
+  attachments = [];
+  modelMenuOpen = false;
+  isStreaming = true;
+  activeAbort = new AbortController();
+  saveThreads();
+  render();
+  scrollToBottom();
+
+  let rafScheduled = false;
+  const scheduleStreamPaint = () => {
+    if (rafScheduled) return;
+    rafScheduled = true;
+    window.requestAnimationFrame(() => {
+      rafScheduled = false;
+      updateStreamingMessageDom(assistantMsg);
+    });
+  };
+
+  try {
+    if (configured) {
+      await streamWebCompletion(thread, settings, activeAbort.signal, {
+        onReasoning: (chunk) => {
+          assistantMsg.reasoning = (assistantMsg.reasoning ?? "") + chunk;
+          scheduleStreamPaint();
+        },
+        onDelta: (chunk) => {
+          assistantMsg.content += chunk;
+          scheduleStreamPaint();
+        },
+        onDone: () => undefined,
+      });
+    } else {
+      await streamPreviewDemo(text, lang, activeAbort.signal, {
+        onReasoning: (chunk) => {
+          assistantMsg.reasoning = (assistantMsg.reasoning ?? "") + chunk;
+          scheduleStreamPaint();
+        },
+        onDelta: (chunk) => {
+          assistantMsg.content += chunk;
+          scheduleStreamPaint();
+        },
+        onDone: () => undefined,
+      });
+    }
+  } catch (err) {
+    if (!(err instanceof DOMException && err.name === "AbortError")) {
+      assistantMsg.error = err instanceof Error ? err.message : String(err);
+    }
+  } finally {
+    isStreaming = false;
+    activeAbort = null;
+    thread.updatedAt = Date.now();
+    saveThreads();
+    render();
+    scrollToBottom();
+  }
+}
+
+async function regenerateLast(): Promise<void> {
+  if (isStreaming) return;
+  const thread = getActiveThread();
+  const lastAssistantIdx = [...thread.messages].reverse().findIndex((m) => m.role === "assistant");
+  if (lastAssistantIdx === -1) return;
+  const actualIdx = thread.messages.length - 1 - lastAssistantIdx;
+  const prevUser = thread.messages
+    .slice(0, actualIdx)
+    .reverse()
+    .find((m) => m.role === "user");
+  if (!prevUser) return;
+  thread.messages = thread.messages.slice(0, actualIdx);
+  // Re-run against the existing user message without duplicating it
+  const configured = isWebConfigured(settings);
+  const endpointInfo = getActiveEndpointLabel(settings, lang);
+  const assistantMsg: WebMessage = {
+    id: uid(),
+    role: "assistant",
+    content: "",
+    reasoning: "",
+    model: configured ? endpointInfo.label : lang === "zh" ? "预览模式" : "Preview",
+    isPreview: !configured,
+    createdAt: Date.now(),
+  };
+  thread.messages.push(assistantMsg);
+  isStreaming = true;
+  activeAbort = new AbortController();
+  render();
+
+  let rafScheduled = false;
+  const scheduleStreamPaint = () => {
+    if (rafScheduled) return;
+    rafScheduled = true;
+    window.requestAnimationFrame(() => {
+      rafScheduled = false;
+      updateStreamingMessageDom(assistantMsg);
+    });
+  };
+  try {
+    if (configured) {
+      await streamWebCompletion(thread, settings, activeAbort.signal, {
+        onReasoning: (c) => {
+          assistantMsg.reasoning = (assistantMsg.reasoning ?? "") + c;
+          scheduleStreamPaint();
+        },
+        onDelta: (c) => {
+          assistantMsg.content += c;
+          scheduleStreamPaint();
+        },
+        onDone: () => undefined,
+      });
+    } else {
+      await streamPreviewDemo(prevUser.content, lang, activeAbort.signal, {
+        onReasoning: (c) => {
+          assistantMsg.reasoning = (assistantMsg.reasoning ?? "") + c;
+          scheduleStreamPaint();
+        },
+        onDelta: (c) => {
+          assistantMsg.content += c;
+          scheduleStreamPaint();
+        },
+        onDone: () => undefined,
+      });
+    }
+  } catch (err) {
+    if (!(err instanceof DOMException && err.name === "AbortError")) {
+      assistantMsg.error = err instanceof Error ? err.message : String(err);
+    }
+  } finally {
+    isStreaming = false;
+    activeAbort = null;
+    saveThreads();
+    render();
+  }
+}
+
+function updateStreamingMessageDom(msg: WebMessage): void {
+  const container = document.getElementById(`msg-body-${msg.id}`);
+  if (!container) return;
+  container.innerHTML = renderAssistantInnerHtml(msg, true);
+  scrollToBottom(true);
+}
+
+function scrollToBottom(onlyIfNearBottom = false): void {
+  const scroller = document.getElementById("wb-scroll");
+  if (!scroller) return;
+  if (onlyIfNearBottom) {
+    const dist = scroller.scrollHeight - scroller.scrollTop - scroller.clientHeight;
+    if (dist > 140) return;
+  }
+  scroller.scrollTop = scroller.scrollHeight;
+}
+
+function groupThreads(): Array<{ label: string; items: WebThread[] }> {
+  const dict = COPY[lang];
+  const now = new Date();
+  const startToday = new Date(now.getFullYear(), now.getMonth(), now.getDate()).getTime();
+  const startYesterday = startToday - 86_400_000;
+  const sorted = [...threads].sort((a, b) => b.updatedAt - a.updatedAt);
+  const today: WebThread[] = [];
+  const yesterday: WebThread[] = [];
+  const earlier: WebThread[] = [];
+  for (const t of sorted) {
+    if (t.updatedAt >= startToday) today.push(t);
+    else if (t.updatedAt >= startYesterday) yesterday.push(t);
+    else earlier.push(t);
+  }
+  const out: Array<{ label: string; items: WebThread[] }> = [];
+  if (today.length) out.push({ label: dict.groupToday, items: today });
+  if (yesterday.length) out.push({ label: dict.groupYesterday, items: yesterday });
+  if (earlier.length) out.push({ label: dict.groupEarlier, items: earlier });
+  return out;
+}
+
+function renderAssistantInnerHtml(msg: WebMessage, live: boolean): string {
+  const dict = COPY[lang];
+  const parts: string[] = [];
+  if (msg.reasoning) {
+    parts.push(
+      `<details class="thinking-box"${live && !msg.content ? " open" : ""}><summary>${
+        live && !msg.content ? escapeHtml(dict.thinkingLive) : escapeHtml(dict.thinking)
+      }</summary><div class="thinking-content">${escapeHtml(msg.reasoning)}</div></details>`,
+    );
+  }
+  if (msg.error) {
+    parts.push(`<div class="msg-error">${escapeHtml(msg.error)}</div>`);
+  } else if (msg.content) {
+    parts.push(renderMarkdown(msg.content, dict.copy));
+  } else if (live) {
+    parts.push(`<p class="md-p" style="color:var(--fg-faint)">…</p>`);
+  }
+  if (msg.isPreview && !live && !msg.error) {
+    parts.push(
+      `<div class="preview-cta-row"><button type="button" class="btn-ink-sm" data-action="open-settings-cloud">${escapeHtml(
+        dict.previewBtnKey,
+      )}</button><a class="btn-quiet-sm" href="/download">${escapeHtml(dict.previewBtnApp)}</a></div>`,
+    );
+  }
+  return parts.join("");
+}
+
+function renderModelPopoverHtml(): string {
+  const dict = COPY[lang];
+  const rows: string[] = [];
+
+  rows.push(`<div class="pop-section">${escapeHtml(dict.popCloudHeader)}</div>`);
+  let hasAnyKey = false;
+  for (const p of WEB_PROVIDERS) {
+    const key = (settings.keys[p.id] ?? "").trim();
+    const isCustomReady = p.id === "custom" && Boolean(settings.customBaseUrl.trim());
+    if (!key && !isCustomReady) continue;
+    hasAnyKey = true;
+    const modelList =
+      p.id === "custom" ? [settings.customModel.trim() || "custom-model"] : p.models;
+    for (const m of modelList) {
+      const selected =
+        settings.mode === "cloud" &&
+        settings.providerId === p.id &&
+        (p.id === "custom" ? true : settings.model === m);
+      const shortName = m.includes("/") ? m.split("/").pop() ?? m : m;
+      rows.push(
+        `<button type="button" class="pop-item${
+          selected ? " selected" : ""
+        }" data-select-model="${p.id}" data-model-name="${escapeHtml(m)}"><span class="pop-item-left"><span class="status-dot ${
+          selected ? "ready" : "preview"
+        }"></span><span class="pop-item-name">${escapeHtml(shortName)}</span></span><span class="pop-badge">${escapeHtml(
+          p.label,
+        )}</span></button>`,
+      );
+    }
+  }
+  if (!hasAnyKey) {
+    rows.push(
+      `<button type="button" class="pop-item" data-action="open-settings-cloud"><span class="pop-item-left"><span class="status-dot preview"></span><span class="pop-item-name">${escapeHtml(
+        dict.popConfigure,
+      )}</span></span><span class="pop-badge">BYOK</span></button>`,
+    );
+  } else {
+    rows.push(
+      `<button type="button" class="pop-item" data-action="open-settings-cloud"><span class="pop-item-left"><span class="pop-item-name" style="color:var(--fg-muted)">${escapeHtml(
+        dict.popConfigure,
+      )}</span></span></button>`,
+    );
+  }
+
+  rows.push(`<div class="pop-sep"></div>`);
+  rows.push(`<div class="pop-section">${escapeHtml(dict.popRelayHeader)}</div>`);
+  if (settings.relayUrl.trim()) {
+    const selected = settings.mode === "relay";
+    rows.push(
+      `<button type="button" class="pop-item${
+        selected ? " selected" : ""
+      }" data-action="activate-relay"><span class="pop-item-left"><span class="status-dot ${
+        selected ? "live" : "preview"
+      }"></span><span class="pop-item-name">${escapeHtml(
+        settings.relayName.trim() || settings.relayUrl.trim(),
+      )}</span></span><span class="pop-badge">5G Relay</span></button>`,
+    );
+  }
+  rows.push(
+    `<button type="button" class="pop-item" data-action="open-settings-relay"><span class="pop-item-left"><span class="pop-item-name" style="color:var(--fg-muted)">${escapeHtml(
+      dict.popPairDesktop,
+    )}</span></span></button>`,
+  );
+
+  rows.push(`<div class="pop-sep"></div>`);
+  rows.push(
+    `<a class="pop-native-link" href="/download"><span>${escapeHtml(dict.popNativeApp)}</span></a>`,
+  );
+
+  return `<div class="model-popover${modelMenuOpen ? " open" : ""}" id="model-popover">${rows.join("")}</div>`;
+}
+
+function renderComposerHtml(): string {
+  const dict = COPY[lang];
+  const ep = getActiveEndpointLabel(settings, lang);
+  const canSend = Boolean(draft.trim() || attachments.length > 0);
+  const chipsHtml =
+    attachments.length > 0
+      ? `<div class="composer-chips">${attachments
+          .map(
+            (a) =>
+              `<span class="composer-chip">${
+                a.kind === "image" && a.dataUrl ? `<img src="${escapeHtml(a.dataUrl)}" alt="" />` : ""
+              }<span>${escapeHtml(a.name)}</span><button type="button" data-remove-att="${a.id}" aria-label="Remove">×</button></span>`,
+          )
+          .join("")}</div>`
+      : "";
+
+  return `<div class="composer-card" id="composer-card">
+    ${renderModelPopoverHtml()}
+    ${chipsHtml}
+    <textarea id="composer-ta" class="composer-textarea" rows="1" placeholder="${escapeHtml(
+      dict.placeholder,
+    )}">${escapeHtml(draft)}</textarea>
+    <input id="file-picker" type="file" multiple accept="image/*,.txt,.md,.json,.ts,.tsx,.js,.py,.rs,.go,.css,.html,.csv,.log" hidden />
+    <div class="composer-bar">
+      <div class="composer-bar-left">
+        <button type="button" class="composer-plus" data-action="attach" title="${escapeHtml(
+          dict.attachTooltip,
+        )}" aria-label="${escapeHtml(dict.attachTooltip)}">${ICONS.plus}</button>
+        <button type="button" class="model-pill${
+          modelMenuOpen ? " open" : ""
+        }" data-action="toggle-model-menu" aria-expanded="${modelMenuOpen}">
+          <span class="status-dot ${ep.tone}"></span>
+          <span class="model-pill-text">${escapeHtml(ep.label)}</span>
+          ${ICONS.chevronDown}
+        </button>
+      </div>
+      <button type="button" class="composer-send${
+        isStreaming ? " streaming" : canSend ? " ready" : ""
+      }" data-action="${isStreaming ? "stop" : "send"}" aria-label="${
+        isStreaming ? "Stop" : "Send"
+      }">${isStreaming ? ICONS.stop : ICONS.arrowUp}</button>
+    </div>
+  </div>`;
+}
+
+function renderSettingsModalHtml(): string {
+  if (!settingsOpen) return "";
+  const dict = COPY[lang];
+  const preset = getProviderPreset(settings.providerId);
+  const currentKey = settings.keys[settings.providerId] ?? "";
+
+  let tabBody = "";
+  if (settingsTab === "cloud") {
+    const providerPills = WEB_PROVIDERS.map(
+      (p) =>
+        `<button type="button" class="provider-pill${
+          settings.providerId === p.id ? " active" : ""
+        }" data-settings-provider="${p.id}">${escapeHtml(p.label)}</button>`,
+    ).join("");
+
+    const modelSelector =
+      settings.providerId === "custom"
+        ? `<div>
+            <label class="field-label">${escapeHtml(dict.customBaseLabel)}</label>
+            <input id="set-custom-url" class="field-input field-mono" type="url" placeholder="https://api.example.com/v1" value="${escapeHtml(
+              settings.customBaseUrl,
+            )}" />
+          </div>
+          <div>
+            <label class="field-label">${escapeHtml(dict.customModelLabel)}</label>
+            <input id="set-custom-model" class="field-input field-mono" type="text" placeholder="gpt-4o" value="${escapeHtml(
+              settings.customModel,
+            )}" />
+          </div>`
+        : `<div>
+            <label class="field-label">${escapeHtml(dict.modelLabel)}</label>
+            <select id="set-model-select" class="field-select field-mono">
+              ${preset.models
+                .map(
+                  (m) =>
+                    `<option value="${escapeHtml(m)}"${
+                      settings.model === m ? " selected" : ""
+                    }>${escapeHtml(m)}</option>`,
+                )
+                .join("")}
+            </select>
+          </div>`;
+
+    tabBody = `
+      <div>
+        <span class="field-label">${escapeHtml(dict.providerLabel)}</span>
+        <div class="provider-pills">${providerPills}</div>
+        <p class="field-help">${escapeHtml(
+          lang === "zh" ? preset.corsNoteZh ?? "" : preset.corsNoteEn ?? "",
+        )}</p>
+      </div>
+      ${
+        preset.supportsOAuth
+          ? `<div class="row-actions">
+              <button type="button" class="btn-ink-sm" data-action="openrouter-oauth">${escapeHtml(
+                dict.orOAuthBtn,
+              )}</button>
+            </div>`
+          : ""
+      }
+      <div>
+        <label class="field-label">${escapeHtml(dict.apiKeyLabel)}</label>
+        <input id="set-api-key" class="field-input field-mono" type="password" autocomplete="off" placeholder="${escapeHtml(
+          preset.keyPlaceholder,
+        )}" value="${escapeHtml(currentKey)}" />
+      </div>
+      ${modelSelector}
+      <div class="privacy-box">${escapeHtml(dict.privacyNote)}</div>
+      <div class="row-actions">
+        <button type="button" class="btn-ink-sm" data-action="save-cloud">${escapeHtml(
+          dict.saveBtn,
+        )}</button>
+      </div>`;
+  } else if (settingsTab === "relay") {
+    tabBody = `
+      <div class="privacy-box">${escapeHtml(dict.relayGuide)}</div>
+      <div>
+        <label class="field-label">${escapeHtml(dict.relayPasteLabel)}</label>
+        <input id="set-pair-paste" class="field-input field-mono" type="text" placeholder="${escapeHtml(
+          dict.relayPastePlaceholder,
+        )}" />
+      </div>
+      <div>
+        <label class="field-label">${escapeHtml(dict.relayUrlLabel)}</label>
+        <input id="set-relay-url" class="field-input field-mono" type="url" placeholder="https://your-relay.workers.dev/room/..." value="${escapeHtml(
+          settings.relayUrl,
+        )}" />
+      </div>
+      <div>
+        <label class="field-label">${escapeHtml(dict.relayTokenLabel)}</label>
+        <input id="set-relay-token" class="field-input field-mono" type="password" value="${escapeHtml(
+          settings.relayToken,
+        )}" />
+      </div>
+      <div>
+        <label class="field-label">${escapeHtml(dict.relayNameLabel)}</label>
+        <input id="set-relay-name" class="field-input" type="text" placeholder="MacBook Pro" value="${escapeHtml(
+          settings.relayName,
+        )}" />
+      </div>
+      <div class="row-actions">
+        <button type="button" class="btn-ink-sm" data-action="save-relay">${escapeHtml(
+          dict.relayConnectBtn,
+        )}</button>
+        ${
+          settings.mode === "relay"
+            ? `<button type="button" class="btn-quiet-sm" data-action="disconnect-relay">${escapeHtml(
+                dict.relayDisconnectBtn,
+              )}</button>`
+            : ""
+        }
+      </div>`;
+  } else {
+    tabBody = `
+      <div>
+        <label class="field-label">${escapeHtml(dict.sysPromptLabel)}</label>
+        <textarea id="set-sys-prompt" class="field-textarea" rows="3" placeholder="You are a concise, precise assistant...">${escapeHtml(
+          settings.systemPrompt,
+        )}</textarea>
+      </div>
+      <div>
+        <label class="field-label">${escapeHtml(dict.tempLabel)}: <span id="temp-val">${settings.temperature.toFixed(
+          1,
+        )}</span></label>
+        <input id="set-temp" type="range" min="0" max="1.5" step="0.1" value="${
+          settings.temperature
+        }" style="width:100%" />
+      </div>
+      <div class="row-actions">
+        <button type="button" class="btn-ink-sm" data-action="save-general">${escapeHtml(
+          dict.saveBtn,
+        )}</button>
+        <button type="button" class="btn-quiet-sm" data-action="export-all">${escapeHtml(
+          dict.exportAllBtn,
+        )}</button>
+        <button type="button" class="btn-quiet-sm" style="color:var(--danger)" data-action="clear-all">${escapeHtml(
+          dict.clearAllBtn,
+        )}</button>
+      </div>`;
+  }
+
+  return `<div class="modal-overlay open" data-close-modal="settings">
+    <div class="modal-card" role="dialog" aria-modal="true" aria-label="${escapeHtml(dict.settingsTitle)}">
+      <div class="modal-head">
+        <h2 class="modal-title">${escapeHtml(dict.settingsTitle)}</h2>
+        <button type="button" class="tb-icon-btn" data-action="close-modals" aria-label="Close">${ICONS.close}</button>
+      </div>
+      <div class="modal-tabs">
+        <button type="button" class="modal-tab${settingsTab === "cloud" ? " active" : ""}" data-settings-tab="cloud">${escapeHtml(dict.tabCloud)}</button>
+        <button type="button" class="modal-tab${settingsTab === "relay" ? " active" : ""}" data-settings-tab="relay">${escapeHtml(dict.tabRelay)}</button>
+        <button type="button" class="modal-tab${settingsTab === "general" ? " active" : ""}" data-settings-tab="general">${escapeHtml(dict.tabGeneral)}</button>
+      </div>
+      <div class="modal-body">${tabBody}</div>
+    </div>
+  </div>`;
+}
+
+function renderCmdModalHtml(): string {
+  if (!cmdOpen) return "";
+  const dict = COPY[lang];
+  const q = cmdQuery.trim().toLowerCase();
+  const matchedThreads = threads.filter(
+    (t) =>
+      !q ||
+      t.title.toLowerCase().includes(q) ||
+      t.messages.some((m) => m.content.toLowerCase().includes(q)),
+  );
+
+  const actions = [
+    { id: "new-chat", label: dict.cmdNewChat, kbd: "⌘N" },
+    { id: "open-settings-cloud", label: dict.cmdOpenSettings, kbd: "⌘," },
+    { id: "open-settings-relay", label: dict.cmdPairRelay, kbd: "" },
+    { id: "toggle-theme", label: dict.cmdToggleTheme, kbd: "" },
+    { id: "toggle-lang", label: dict.cmdToggleLang, kbd: "" },
+  ].filter((a) => !q || a.label.toLowerCase().includes(q));
+
+  const showDownload = !q || dict.cmdDownload.toLowerCase().includes(q) || "download".includes(q);
+
+  return `<div class="modal-overlay open" data-close-modal="cmd">
+    <div class="modal-card" role="dialog" aria-modal="true" aria-label="Command Palette">
+      <input id="cmd-input" class="cmd-input" type="text" placeholder="${escapeHtml(
+        dict.cmdPlaceholder,
+      )}" value="${escapeHtml(cmdQuery)}" autocomplete="off" />
+      <div class="cmd-list">
+        ${
+          actions.length || showDownload
+            ? `<div class="pop-section">${escapeHtml(dict.cmdActions)}</div>`
+            : ""
+        }
+        ${actions
+          .map(
+            (a) =>
+              `<button type="button" class="pop-item" data-cmd-action="${a.id}"><span class="pop-item-name">${escapeHtml(
+                a.label,
+              )}</span>${a.kbd ? `<span class="sb-kbd">${a.kbd}</span>` : ""}</button>`,
+          )
+          .join("")}
+        ${
+          showDownload
+            ? `<a class="pop-item" href="/download"><span class="pop-item-name">${escapeHtml(
+                dict.cmdDownload,
+              )}</span><span class="pop-badge">/download</span></a>`
+            : ""
+        }
+        ${
+          matchedThreads.length
+            ? `<div class="pop-section">${escapeHtml(dict.cmdThreads)}</div>` +
+              matchedThreads
+                .slice(0, 10)
+                .map(
+                  (t) =>
+                    `<button type="button" class="pop-item" data-cmd-thread="${t.id}"><span class="pop-item-name">${escapeHtml(
+                      t.title,
+                    )}</span><span class="sb-kbd">${t.messages.length}</span></button>`,
+                )
+                .join("")
+            : ""
+        }
+      </div>
+    </div>
+  </div>`;
+}
+
+function render(): void {
+  const app = document.getElementById("app");
+  if (!app) return;
+  const dict = COPY[lang];
+  const thread = getActiveThread();
+  const isWelcome = thread.messages.length === 0;
+  const configured = isWebConfigured(settings);
+  const ep = getActiveEndpointLabel(settings, lang);
+  const dark = isDarkTheme();
+
+  app.className = `wb-shell${sidebarCollapsed ? " sidebar-collapsed" : ""}${
+    mobileSidebarOpen ? " mobile-sidebar-open" : ""
+  }`;
+
+  const groupsHtml = groupThreads()
+    .map(
+      (g) =>
+        `<div class="sb-group-label">${escapeHtml(g.label)}</div>` +
+        g.items
+          .map(
+            (t) =>
+              `<div class="sb-thread-row${
+                t.id === activeThreadId ? " active" : ""
+              }" data-select-thread="${t.id}">
+                <span class="sb-thread-title">${escapeHtml(t.title)}</span>
+                <span class="sb-thread-tools">
+                  <button type="button" class="sb-mini-btn" data-export-thread="${t.id}" title="${escapeHtml(
+                    dict.exportMd,
+                  )}">${ICONS.download}</button>
+                  <button type="button" class="sb-mini-btn" data-delete-thread="${t.id}" title="Delete">${
+                    ICONS.trash
+                  }</button>
+                </span>
+              </div>`,
+          )
+          .join(""),
+    )
+    .join("");
+
+  const starterIcons = [ICONS.spark, ICONS.code, ICONS.book];
+  const welcomeHtml = `<div class="welcome-wrap">
+    <img class="welcome-mark" src="/download/logo.png" alt="Stoa" width="44" height="44" />
+    <h1 class="welcome-h1">${escapeHtml(dict.welcomePre)}<em>${escapeHtml(dict.welcomeItalic)}</em></h1>
+    <p class="welcome-sub">${escapeHtml(dict.welcomeSub)}</p>
+    <div class="welcome-composer-slot">${renderComposerHtml()}</div>
+    <div class="starter-row">
+      ${dict.starters
+        .map(
+          (s, idx) =>
+            `<button type="button" class="starter-chip" data-starter-idx="${idx}">${
+              starterIcons[idx] ?? ICONS.spark
+            }<span>${escapeHtml(s.label)}</span></button>`,
+        )
+        .join("")}
+    </div>
+    ${
+      !configured
+        ? `<button type="button" class="setup-hint" data-action="open-settings-cloud">
+            <span class="status-dot ${ep.tone}"></span>
+            <span>${escapeHtml(dict.setupHintPre)}</span>
+            <strong>${escapeHtml(dict.setupHintCta)}</strong>
+          </button>`
+        : ""
+    }
+  </div>`;
+
+  const feedHtml = `<div class="msg-feed">
+    ${thread.messages
+      .map((m, idx) => {
+        if (m.role === "user") {
+          const attHtml = m.attachments?.length
+            ? `<div class="msg-attachments">${m.attachments
+                .map((a) =>
+                  a.kind === "image" && a.dataUrl
+                    ? `<img class="msg-att-img" src="${escapeHtml(a.dataUrl)}" alt="${escapeHtml(a.name)}" />`
+                    : `<span class="msg-att-file">${escapeHtml(a.name)}</span>`,
+                )
+                .join("")}</div>`
+            : "";
+          return `<div class="msg-row user">${attHtml}<div class="msg-user-bubble">${escapeHtml(
+            m.content,
+          )}</div></div>`;
+        }
+        const isLastStreaming = isStreaming && idx === thread.messages.length - 1;
+        return `<div class="msg-row assistant">
+          <div class="msg-assistant-body" id="msg-body-${m.id}">${renderAssistantInnerHtml(
+            m,
+            isLastStreaming,
+          )}</div>
+          ${
+            !isLastStreaming
+              ? `<div class="msg-meta-bar">
+                  <button type="button" class="msg-action-btn" data-copy-msg="${m.id}">${ICONS.copy}<span>${escapeHtml(
+                    dict.copy,
+                  )}</span></button>
+                  ${
+                    idx === thread.messages.length - 1
+                      ? `<button type="button" class="msg-action-btn" data-action="regenerate">${ICONS.refresh}<span>${escapeHtml(
+                          dict.regenerate,
+                        )}</span></button>`
+                      : ""
+                  }
+                  ${m.model ? `<span class="msg-model-tag">${escapeHtml(m.model)}</span>` : ""}
+                </div>`
+              : ""
+          }
+        </div>`;
+      })
+      .join("")}
+  </div>`;
+
+  app.innerHTML = `
+    <div class="wb-backdrop" data-action="close-mobile-sidebar"></div>
+    <aside class="wb-sidebar" aria-label="Sidebar">
+      <div class="sb-head">
+        <a class="sb-brand" href="/">
+          <img src="/download/logo.png" alt="Stoa" width="22" height="22" />
+          <span>Stoa</span>
+        </a>
+        <button type="button" class="tb-icon-btn" data-action="toggle-sidebar" title="Toggle sidebar (⌘\\)" aria-label="Toggle sidebar">${ICONS.sidebar}</button>
+      </div>
+      <div class="sb-actions">
+        <button type="button" class="sb-action-btn" data-action="new-chat">
+          <span class="sb-action-left">${ICONS.newChat}<span>${escapeHtml(dict.newChat)}</span></span>
+          <span class="sb-kbd">⌘N</span>
+        </button>
+        <button type="button" class="sb-action-btn" data-action="open-cmd">
+          <span class="sb-action-left">${ICONS.search}<span>${escapeHtml(dict.search)}</span></span>
+          <span class="sb-kbd">⌘K</span>
+        </button>
+      </div>
+      <nav class="sb-threads" aria-label="Conversations">${groupsHtml}</nav>
+      <div class="sb-foot">
+        <button type="button" class="sb-action-btn" data-action="open-settings-cloud">
+          <span class="sb-action-left">${ICONS.settings}<span>${escapeHtml(dict.settings)}</span></span>
+          <span class="sb-kbd">⌘,</span>
+        </button>
+      </div>
+    </aside>
+
+    <div class="wb-main">
+      <header class="wb-topbar">
+        <div class="tb-left">
+          <button type="button" class="tb-icon-btn" data-action="toggle-sidebar" title="Toggle sidebar (⌘\\)" aria-label="Toggle sidebar">${ICONS.sidebar}</button>
+          ${
+            !isWelcome
+              ? `<button type="button" class="tb-title-btn" data-rename-thread="${thread.id}" title="${escapeHtml(
+                  dict.renamePrompt,
+                )}">${escapeHtml(thread.title)}</button>`
+              : ""
+          }
+        </div>
+        <div class="tb-right">
+          <a class="c-download-link" href="/download">
+            ${ICONS.download}
+            <span>${escapeHtml(dict.getApp)}</span>
+          </a>
+          <span class="c-util-sep" aria-hidden="true"></span>
+          <button type="button" class="c-lang-btn" data-action="toggle-lang" aria-label="Switch language">${
+            lang === "zh" ? "EN" : "中"
+          }</button>
+          <button type="button" class="tb-icon-btn" data-action="toggle-theme" aria-label="Toggle theme">${
+            dark ? ICONS.sun : ICONS.moon
+          }</button>
+        </div>
+      </header>
+
+      <main class="wb-scroll${isWelcome ? " is-welcome" : ""}" id="wb-scroll">
+        ${isWelcome ? welcomeHtml : feedHtml}
+      </main>
+
+      ${
+        !isWelcome
+          ? `<div class="wb-dock"><div class="wb-dock-inner">${renderComposerHtml()}<div class="dock-note">${escapeHtml(
+              dict.dockNote,
+            )}</div></div></div>`
+          : ""
+      }
+    </div>
+    ${renderSettingsModalHtml()}
+    ${renderCmdModalHtml()}
+  `;
+
+  bindDynamicElements();
+}
+
+function bindDynamicElements(): void {
+  const ta = document.getElementById("composer-ta") as HTMLTextAreaElement | null;
+  if (ta) {
+    autoResizeTextarea(ta);
+    ta.addEventListener("input", () => {
+      draft = ta.value;
+      autoResizeTextarea(ta);
+      const sendBtn = document.querySelector(".composer-send");
+      if (sendBtn && !isStreaming) {
+        sendBtn.classList.toggle("ready", Boolean(draft.trim() || attachments.length > 0));
+      }
+    });
+    ta.addEventListener("keydown", (e) => {
+      if (e.key === "Enter" && !e.shiftKey && !e.isComposing) {
+        e.preventDefault();
+        void sendPrompt();
+      }
+    });
+    ta.addEventListener("paste", (e) => {
+      const items = e.clipboardData?.files;
+      if (items && items.length > 0) {
+        e.preventDefault();
+        void handleFiles(items);
+      }
+    });
+  }
+
+  const card = document.getElementById("composer-card");
+  if (card) {
+    card.addEventListener("dragover", (e) => {
+      e.preventDefault();
+      card.classList.add("drag-over");
+    });
+    card.addEventListener("dragleave", () => card.classList.remove("drag-over"));
+    card.addEventListener("drop", (e) => {
+      e.preventDefault();
+      card.classList.remove("drag-over");
+      if (e.dataTransfer?.files?.length) void handleFiles(e.dataTransfer.files);
+    });
+  }
+
+  const picker = document.getElementById("file-picker") as HTMLInputElement | null;
+  picker?.addEventListener("change", () => {
+    if (picker.files?.length) void handleFiles(picker.files);
+    picker.value = "";
+  });
+
+  const pairPaste = document.getElementById("set-pair-paste") as HTMLInputElement | null;
+  pairPaste?.addEventListener("input", () => {
+    const parsed = parsePairingLink(pairPaste.value);
+    if (!parsed) return;
+    const urlEl = document.getElementById("set-relay-url") as HTMLInputElement | null;
+    const tokEl = document.getElementById("set-relay-token") as HTMLInputElement | null;
+    const nameEl = document.getElementById("set-relay-name") as HTMLInputElement | null;
+    if (urlEl) urlEl.value = parsed.url;
+    if (tokEl && parsed.token) tokEl.value = parsed.token;
+    if (nameEl && parsed.name) nameEl.value = parsed.name;
+  });
+
+  const tempRange = document.getElementById("set-temp") as HTMLInputElement | null;
+  tempRange?.addEventListener("input", () => {
+    const lbl = document.getElementById("temp-val");
+    if (lbl) lbl.textContent = Number(tempRange.value).toFixed(1);
+  });
+
+  const cmdInput = document.getElementById("cmd-input") as HTMLInputElement | null;
+  if (cmdInput) {
+    cmdInput.focus();
+    cmdInput.setSelectionRange(cmdInput.value.length, cmdInput.value.length);
+    cmdInput.addEventListener("input", () => {
+      cmdQuery = cmdInput.value;
+      render();
+    });
+  }
+}
+
+// Delegated click handler (leaves real `<a href="/download">` navigation 100% native!)
+document.addEventListener("click", (e) => {
+  const target = e.target as HTMLElement | null;
+  if (!target) return;
+
+  // Close modal on backdrop click
+  const overlay = target.closest("[data-close-modal]") as HTMLElement | null;
+  if (overlay && target === overlay) {
+    settingsOpen = false;
+    cmdOpen = false;
+    render();
+    return;
+  }
+
+  // Close model popover on outside click
+  if (modelMenuOpen && !target.closest("#model-popover") && !target.closest('[data-action="toggle-model-menu"]')) {
+    modelMenuOpen = false;
+    render();
+  }
+
+  const copyCodeBtn = target.closest("[data-copy-code]") as HTMLElement | null;
+  if (copyCodeBtn) {
+    const code = copyCodeBtn.getAttribute("data-copy-code") ?? "";
+    void navigator.clipboard.writeText(code).then(() => {
+      copyCodeBtn.textContent = COPY[lang].copied;
+      setTimeout(() => {
+        copyCodeBtn.textContent = COPY[lang].copy;
+      }, 1500);
+    });
+    return;
+  }
+
+  const copyMsgBtn = target.closest("[data-copy-msg]") as HTMLElement | null;
+  if (copyMsgBtn) {
+    const id = copyMsgBtn.getAttribute("data-copy-msg");
+    const msg = getActiveThread().messages.find((m) => m.id === id);
+    if (msg) {
+      void navigator.clipboard.writeText(msg.content).then(() => showToast(COPY[lang].copied));
+    }
+    return;
+  }
+
+  const removeAtt = target.closest("[data-remove-att]") as HTMLElement | null;
+  if (removeAtt) {
+    const id = removeAtt.getAttribute("data-remove-att");
+    attachments = attachments.filter((a) => a.id !== id);
+    render();
+    return;
+  }
+
+  const starterBtn = target.closest("[data-starter-idx]") as HTMLElement | null;
+  if (starterBtn) {
+    const idx = Number(starterBtn.getAttribute("data-starter-idx"));
+    const starter = COPY[lang].starters[idx];
+    if (starter) void sendPrompt(starter.prompt);
+    return;
+  }
+
+  const exportThreadBtn = target.closest("[data-export-thread]") as HTMLElement | null;
+  if (exportThreadBtn) {
+    e.stopPropagation();
+    const id = exportThreadBtn.getAttribute("data-export-thread");
+    if (id) exportThreadMarkdown(id);
+    return;
+  }
+
+  const deleteThreadBtn = target.closest("[data-delete-thread]") as HTMLElement | null;
+  if (deleteThreadBtn) {
+    e.stopPropagation();
+    const id = deleteThreadBtn.getAttribute("data-delete-thread");
+    if (id) deleteThread(id);
+    return;
+  }
+
+  const renameBtn = target.closest("[data-rename-thread]") as HTMLElement | null;
+  if (renameBtn) {
+    const id = renameBtn.getAttribute("data-rename-thread");
+    if (id) renameThread(id);
+    return;
+  }
+
+  const threadRow = target.closest("[data-select-thread]") as HTMLElement | null;
+  if (threadRow) {
+    const id = threadRow.getAttribute("data-select-thread");
+    if (id) selectThread(id);
+    return;
+  }
+
+  const modelBtn = target.closest("[data-select-model]") as HTMLElement | null;
+  if (modelBtn) {
+    const prov = modelBtn.getAttribute("data-select-model") as WebProviderId;
+    const model = modelBtn.getAttribute("data-model-name") ?? "";
+    settings.mode = "cloud";
+    settings.providerId = prov;
+    if (prov !== "custom" && model) settings.model = model;
+    modelMenuOpen = false;
+    saveSettings();
+    render();
+    return;
+  }
+
+  const settingsProvBtn = target.closest("[data-settings-provider]") as HTMLElement | null;
+  if (settingsProvBtn) {
+    const prov = settingsProvBtn.getAttribute("data-settings-provider") as WebProviderId;
+    // Save current input key before switching tab
+    const curKeyEl = document.getElementById("set-api-key") as HTMLInputElement | null;
+    if (curKeyEl) settings.keys[settings.providerId] = curKeyEl.value.trim();
+    settings.providerId = prov;
+    const preset = getProviderPreset(prov);
+    if (prov !== "custom" && !preset.models.includes(settings.model)) {
+      settings.model = preset.defaultModel;
+    }
+    render();
+    return;
+  }
+
+  const settingsTabBtn = target.closest("[data-settings-tab]") as HTMLElement | null;
+  if (settingsTabBtn) {
+    settingsTab = settingsTabBtn.getAttribute("data-settings-tab") as SettingsTab;
+    render();
+    return;
+  }
+
+  const cmdThreadBtn = target.closest("[data-cmd-thread]") as HTMLElement | null;
+  if (cmdThreadBtn) {
+    const id = cmdThreadBtn.getAttribute("data-cmd-thread");
+    cmdOpen = false;
+    cmdQuery = "";
+    if (id) selectThread(id);
+    return;
+  }
+
+  const cmdActBtn = target.closest("[data-cmd-action]") as HTMLElement | null;
+  if (cmdActBtn) {
+    const act = cmdActBtn.getAttribute("data-cmd-action");
+    cmdOpen = false;
+    cmdQuery = "";
+    if (act) runAction(act);
+    return;
+  }
+
+  const actEl = target.closest("[data-action]") as HTMLElement | null;
+  if (actEl) {
+    const act = actEl.getAttribute("data-action");
+    if (act) runAction(act);
+  }
+});
+
+function runAction(act: string): void {
+  switch (act) {
+    case "toggle-sidebar":
+      if (window.innerWidth <= 820) mobileSidebarOpen = !mobileSidebarOpen;
+      else sidebarCollapsed = !sidebarCollapsed;
+      render();
+      break;
+    case "close-mobile-sidebar":
+      mobileSidebarOpen = false;
+      render();
+      break;
+    case "new-chat":
+      newThread();
+      break;
+    case "open-cmd":
+      cmdOpen = true;
+      cmdQuery = "";
+      render();
+      break;
+    case "open-settings-cloud":
+      modelMenuOpen = false;
+      settingsTab = "cloud";
+      settingsOpen = true;
+      render();
+      break;
+    case "open-settings-relay":
+      modelMenuOpen = false;
+      settingsTab = "relay";
+      settingsOpen = true;
+      render();
+      break;
+    case "close-modals":
+      settingsOpen = false;
+      cmdOpen = false;
+      render();
+      break;
+    case "toggle-theme":
+      toggleTheme();
+      break;
+    case "toggle-lang":
+      toggleLang();
+      break;
+    case "toggle-model-menu":
+      modelMenuOpen = !modelMenuOpen;
+      render();
+      break;
+    case "attach":
+      (document.getElementById("file-picker") as HTMLInputElement | null)?.click();
+      break;
+    case "send":
+      void sendPrompt();
+      break;
+    case "stop":
+      stopStreaming();
+      render();
+      break;
+    case "regenerate":
+      void regenerateLast();
+      break;
+    case "openrouter-oauth":
+      void startOpenRouterOAuth();
+      break;
+    case "activate-relay":
+      settings.mode = "relay";
+      modelMenuOpen = false;
+      saveSettings();
+      render();
+      break;
+    case "save-cloud": {
+      const keyEl = document.getElementById("set-api-key") as HTMLInputElement | null;
+      if (keyEl) settings.keys[settings.providerId] = keyEl.value.trim();
+      if (settings.providerId === "custom") {
+        settings.customBaseUrl =
+          (document.getElementById("set-custom-url") as HTMLInputElement | null)?.value.trim() ?? "";
+        settings.customModel =
+          (document.getElementById("set-custom-model") as HTMLInputElement | null)?.value.trim() ?? "";
+      } else {
+        const sel = document.getElementById("set-model-select") as HTMLSelectElement | null;
+        if (sel) settings.model = sel.value;
+      }
+      settings.mode = "cloud";
+      saveSettings();
+      settingsOpen = false;
+      showToast(COPY[lang].savedToast);
+      render();
+      break;
+    }
+    case "save-relay": {
+      settings.relayUrl =
+        (document.getElementById("set-relay-url") as HTMLInputElement | null)?.value.trim() ?? "";
+      settings.relayToken =
+        (document.getElementById("set-relay-token") as HTMLInputElement | null)?.value.trim() ?? "";
+      settings.relayName =
+        (document.getElementById("set-relay-name") as HTMLInputElement | null)?.value.trim() ?? "";
+      if (settings.relayUrl) settings.mode = "relay";
+      saveSettings();
+      settingsOpen = false;
+      showToast(COPY[lang].savedToast);
+      render();
+      break;
+    }
+    case "disconnect-relay":
+      settings.mode = "cloud";
+      saveSettings();
+      settingsOpen = false;
+      showToast(COPY[lang].savedToast);
+      render();
+      break;
+    case "save-general":
+      settings.systemPrompt =
+        (document.getElementById("set-sys-prompt") as HTMLTextAreaElement | null)?.value ?? "";
+      settings.temperature = Number(
+        (document.getElementById("set-temp") as HTMLInputElement | null)?.value ?? 0.7,
+      );
+      saveSettings();
+      settingsOpen = false;
+      showToast(COPY[lang].savedToast);
+      render();
+      break;
+    case "export-all":
+      downloadBlob(
+        `stoa-web-threads-${new Date().toISOString().slice(0, 10)}.json`,
+        JSON.stringify(threads, null, 2),
+        "application/json",
+      );
+      break;
+    case "clear-all":
+      if (window.confirm(COPY[lang].deleteConfirm)) {
+        threads = [createEmptyThread()];
+        activeThreadId = threads[0].id;
+        saveThreads();
+        settingsOpen = false;
+        render();
+      }
+      break;
+  }
+}
+
+// Web-native global keyboard shortcuts
+document.addEventListener("keydown", (e) => {
+  const mod = e.metaKey || e.ctrlKey;
+  if (mod && e.key.toLowerCase() === "k") {
+    e.preventDefault();
+    cmdOpen = !cmdOpen;
+    cmdQuery = "";
+    settingsOpen = false;
+    render();
+    return;
+  }
+  if (mod && e.key.toLowerCase() === "n") {
+    e.preventDefault();
+    newThread();
+    return;
+  }
+  if (mod && e.key === "\\") {
+    e.preventDefault();
+    runAction("toggle-sidebar");
+    return;
+  }
+  if (mod && e.key === ",") {
+    e.preventDefault();
+    settingsOpen = !settingsOpen;
+    cmdOpen = false;
+    render();
+    return;
+  }
+  if (e.key === "Escape") {
+    if (cmdOpen || settingsOpen || modelMenuOpen) {
+      cmdOpen = false;
+      settingsOpen = false;
+      modelMenuOpen = false;
+      render();
+    } else if (isStreaming) {
+      stopStreaming();
+      render();
+    }
+  }
+});
+
+// Boot
+async function boot(): Promise<void> {
+  initTheme();
+  document.documentElement.lang = lang === "zh" ? "zh-CN" : "en";
+  render();
+
+  // Complete OpenRouter OAuth PKCE callback if returning from openrouter.ai
+  try {
+    const key = await completeOpenRouterOAuthIfPresent();
+    if (key) {
+      settings.keys.openrouter = key;
+      settings.providerId = "openrouter";
+      settings.mode = "cloud";
+      saveSettings();
+      showToast(COPY[lang].oauthSuccess);
+      render();
+    }
+  } catch (err) {
+    showToast(err instanceof Error ? err.message : "OAuth error");
+  }
+
+  // Sync theme if system preference changes while set to auto
+  window.matchMedia("(prefers-color-scheme: dark)").addEventListener("change", () => {
+    if (getTheme() === "system") render();
+  });
+}
+
+void boot();

@@ -15,34 +15,14 @@ import {
 } from "../src/content";
 
 const siteDir = path.resolve(import.meta.dir, "..");
-const repoRoot = path.resolve(siteDir, "..");
 const distDir = path.join(siteDir, "dist");
 const downloadDistDir = path.join(distDir, "download");
 const publicDir = path.join(siteDir, "public");
-const webPkgTmpDir = path.join(repoRoot, ".nsh/out/web-site");
 
 fs.rmSync(distDir, { recursive: true, force: true });
 fs.mkdirSync(downloadDistDir, { recursive: true });
 
-// 1. Package Stoa nsh Web Workbench into root `/` (site/dist/)
-console.log("==> Packaging Stoa nsh Web Workbench for /");
-fs.rmSync(webPkgTmpDir, { recursive: true, force: true });
-const nshBin = fs.existsSync(`${process.env.HOME ?? ""}/.local/bin/nsh`)
-  ? `${process.env.HOME}/.local/bin/nsh`
-  : "nsh";
-const pkgProc = Bun.spawnSync([nshBin, "package", "--target", "web", "-o", webPkgTmpDir], {
-  cwd: repoRoot,
-  stdout: "inherit",
-  stderr: "inherit",
-});
-if (pkgProc.exitCode !== 0) {
-  console.error("✗ nsh package --target web failed");
-  process.exit(1);
-}
-const nshWebOut = path.join(webPkgTmpDir, "Stoa");
-fs.cpSync(nshWebOut, distDir, { recursive: true });
-
-// 2. Build structured JSON-LD (SoftwareApplication + FAQPage) for SEO & GEO
+// 1. Build structured JSON-LD (SoftwareApplication + FAQPage) for SEO & GEO
 const en = I18N.en;
 const zh = I18N.zh;
 const today = new Date().toISOString().slice(0, 10);
@@ -81,28 +61,45 @@ const jsonLdBlock = [
   `<script type="application/ld+json">${JSON.stringify(faqJsonLd)}</script>`,
 ].join("\n  ");
 
-// 3. Inject SEO/GEO/Agent metadata into root `/` nsh Web index.html
-const rootIndexPath = path.join(distDir, "index.html");
-let rootHtml = fs.readFileSync(rootIndexPath, "utf8");
-const rootHeadInject = [
-  `<meta name="description" content="Stoa Web — Local-first AI workbench in your browser (BYOK Cloud API & 5G Relay). Download native macOS, Windows, Linux, Android & iOS apps at /download." />`,
-  `<link rel="canonical" href="${SITE_ORIGIN}/" />`,
-  `<link rel="alternate" type="text/markdown" href="/llms.txt" title="LLM-friendly summary (llms.txt)" />`,
-  `<link rel="alternate" type="application/json" href="/releases.json" title="Machine-readable release manifest" />`,
-  `<meta property="og:type" content="website" />`,
-  `<meta property="og:title" content="Stoa — Local-First Native AI Workbench" />`,
-  `<meta property="og:description" content="Use Stoa in your browser with your own API key, or download native macOS, Windows, Linux, Android & iOS apps." />`,
-  `<meta property="og:image" content="${SITE_ORIGIN}/screenshot-dark.png" />`,
-  `<meta name="twitter:card" content="summary_large_image" />`,
-  jsonLdBlock,
-].join("\n  ");
-rootHtml = rootHtml.replace("</head>", `  ${rootHeadInject}\n</head>`);
-// Provide zero-JS crawler / agent noscript links inside root Web app
-const rootNoscript = `<noscript><main style="max-width:740px;margin:48px auto;padding:0 24px;font-family:sans-serif"><h1>Stoa — Local-First Native AI Workbench (${DEFAULT_TAG})</h1><p>${en.heroSub}</p><p><a href="/download">Download native apps for macOS, Windows, Linux, Android &amp; iOS</a> · <a href="/llms.txt">llms.txt</a> · <a href="/releases.json">releases.json</a></p></main></noscript>`;
-rootHtml = rootHtml.replace("</body>", `${rootNoscript}\n</body>`);
-fs.writeFileSync(rootIndexPath, rootHtml);
+function esc(s: string): string {
+  return s.replaceAll("&", "&amp;").replaceAll("<", "&lt;").replaceAll(">", "&gt;").replaceAll('"', "&quot;");
+}
 
-// 4. Bundle Monochrome Editorial Download Page into `/download/`
+// 2. Bundle Web-Native Stoa Workbench for `/` (zero nsh.wasm overhead, real DOM, real <a> links, instant SSR)
+console.log("==> Building Web-Native Stoa Workbench for /");
+const webAppBuild = await Bun.build({
+  entrypoints: [path.join(siteDir, "src/web-app.ts")],
+  outdir: distDir,
+  target: "browser",
+  minify: true,
+});
+if (!webAppBuild.success) {
+  for (const log of webAppBuild.logs) console.error(log);
+  process.exit(1);
+}
+
+const ssrWorkbenchHtml = `<div class="wb-main" style="width:100%">
+  <header class="wb-topbar">
+    <div class="tb-left"><a class="sb-brand" href="/"><img src="/download/logo.png" alt="Stoa" width="22" height="22" /><span>Stoa</span></a></div>
+    <div class="tb-right"><a class="c-download-link" href="/download"><span>Download App</span></a></div>
+  </header>
+  <main class="wb-scroll is-welcome">
+    <div class="welcome-wrap">
+      <img class="welcome-mark" src="/download/logo.png" alt="Stoa" width="44" height="44" />
+      <h1 class="welcome-h1">Stoa — <em>Local-First AI Workbench</em></h1>
+      <p class="welcome-sub">${esc(en.heroSub)}</p>
+      <div class="preview-cta-row"><a class="btn-ink-sm" href="/download">Download Native Apps (${DEFAULT_TAG})</a><a class="btn-quiet-sm" href="/llms.txt">llms.txt</a></div>
+    </div>
+  </main>
+</div>`;
+
+const wbTemplate = fs.readFileSync(path.join(publicDir, "workbench.html"), "utf8");
+fs.writeFileSync(
+  path.join(distDir, "index.html"),
+  wbTemplate.replace("<!--__JSONLD__-->", jsonLdBlock).replace("<!--__SSR_WORKBENCH__-->", ssrWorkbenchHtml),
+);
+
+// 3. Bundle Monochrome Editorial Download Page into `/download/`
 console.log("==> Building Monochrome Editorial /download page");
 const dlBuild = await Bun.build({
   entrypoints: [path.join(siteDir, "src/main.ts")],
@@ -125,13 +122,9 @@ const staticAssets = [
 for (const asset of staticAssets) {
   fs.copyFileSync(path.join(publicDir, asset), path.join(downloadDistDir, asset));
 }
-// Also expose OG images at site root
+// Also expose OG images & favicon at site root
 fs.copyFileSync(path.join(publicDir, "screenshot-dark.png"), path.join(distDir, "screenshot-dark.png"));
 fs.copyFileSync(path.join(publicDir, "favicon.png"), path.join(distDir, "favicon.png"));
-
-function esc(s: string): string {
-  return s.replaceAll("&", "&amp;").replaceAll("<", "&lt;").replaceAll(">", "&gt;").replaceAll('"', "&quot;");
-}
 
 const ssrRowsHtml = ALL_PLATFORMS.map(
   (p) => `<div class="folio-row">
@@ -177,7 +170,7 @@ fs.writeFileSync(
   dlTemplate.replace("<!--__JSONLD__-->", jsonLdBlock).replace("<!--__SSR_APP__-->", ssrDownloadHtml),
 );
 
-// 5. Emit Agent-friendly /llms.txt & /releases.json at root
+// 4. Emit Agent-friendly /llms.txt & /releases.json at root
 const llmsTxt = `# Stoa
 
 > Local-first native AI workbench (~14 MB, non-Electron) for macOS, Windows, Linux, Android, iOS, and Web. Unifies local llama.cpp / Apple MLX inference, multi-provider Cloud APIs, official CLIs (Claude Code / Codex / Gemini), and 5G Mobile Companion remote control.
@@ -234,7 +227,7 @@ const releasesJson = {
 };
 fs.writeFileSync(path.join(distDir, "releases.json"), JSON.stringify(releasesJson, null, 2));
 
-// 6. Emit robots.txt & sitemap.xml
+// 5. Emit robots.txt & sitemap.xml
 fs.writeFileSync(
   path.join(distDir, "robots.txt"),
   `User-agent: *\nAllow: /\n\nSitemap: ${SITE_ORIGIN}/sitemap.xml\n# LLM-friendly summary: ${SITE_ORIGIN}/llms.txt\n# Release manifest: ${SITE_ORIGIN}/releases.json\n`,
@@ -265,13 +258,28 @@ fs.writeFileSync(
 `,
 );
 
-// 7. Post-build verification
-const requiredRoot = ["index.html", "llms.txt", "releases.json", "robots.txt", "sitemap.xml", "screenshot-dark.png"];
+// 6. Post-build verification & asset size guard
+const requiredRoot = [
+  "index.html",
+  "web-app.js",
+  "web-app.css",
+  "llms.txt",
+  "releases.json",
+  "robots.txt",
+  "sitemap.xml",
+  "screenshot-dark.png",
+  "favicon.png",
+];
 const requiredDownload = ["index.html", "main.js", "main.css", ...staticAssets];
 for (const file of requiredRoot) {
   const full = path.join(distDir, file);
-  if (!fs.existsSync(full) || fs.statSync(full).size === 0) {
+  const st = fs.existsSync(full) ? fs.statSync(full) : null;
+  if (!st || st.size === 0) {
     console.error(`✗ Missing root dist artifact: ${file}`);
+    process.exit(1);
+  }
+  if ((file === "web-app.js" || file === "web-app.css") && st.size > 1024 * 1024) {
+    console.error(`✗ /${file} too large (${(st.size / (1024 * 1024)).toFixed(1)} MB > 1 MB)`);
     process.exit(1);
   }
 }
@@ -287,6 +295,13 @@ for (const file of requiredDownload) {
     process.exit(1);
   }
 }
+const rootHtml = fs.readFileSync(path.join(distDir, "index.html"), "utf8");
+for (const ref of ["/web-app.js", "/web-app.css", 'href="/download"', "SoftwareApplication", "FAQPage"]) {
+  if (!rootHtml.includes(ref)) {
+    console.error(`✗ /index.html missing expected marker: ${ref}`);
+    process.exit(1);
+  }
+}
 const dlHtml = fs.readFileSync(path.join(downloadDistDir, "index.html"), "utf8");
 for (const ref of ["/download/main.js", "/download/main.css", "SoftwareApplication", "FAQPage", "Stoa-macos.dmg"]) {
   if (!dlHtml.includes(ref)) {
@@ -295,4 +310,6 @@ for (const ref of ["/download/main.js", "/download/main.css", "SoftwareApplicati
   }
 }
 JSON.parse(fs.readFileSync(path.join(distDir, "releases.json"), "utf8"));
-console.log(`✓ Built & verified stoa.chaxus.com (/ = nsh Web Workbench, /download = Monochrome Editorial, llms.txt + releases.json)`);
+const webJsKb = (fs.statSync(path.join(distDir, "web-app.js")).size / 1024).toFixed(1);
+const webCssKb = (fs.statSync(path.join(distDir, "web-app.css")).size / 1024).toFixed(1);
+console.log(`✓ Built & verified stoa.chaxus.com (/ = Web-Native Workbench ${webJsKb} KB JS + ${webCssKb} KB CSS, /download = Monochrome Editorial)`);
