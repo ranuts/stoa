@@ -356,7 +356,14 @@
     "chromeConnected": "Connected to Local Chrome ({{count}} tools)",
     "enterProviderKeyFirst": "Please enter an API Key for {{provider}} first",
     "searchApiSaved": "Saved {{provider}} Search API Key to Keychain",
-    "searchApiCleared": "Cleared Cloud Search API Key"
+    "searchApiCleared": "Cleared Cloud Search API Key",
+    "desktopOnlyEngine": "Local engine launching is desktop-only.",
+    "gatewayStopped": "Local AI Gateway stopped",
+    "exportedMarkdown": "Exported thread Markdown to clipboard",
+    "branchedEdited": "Branched thread with edited message",
+    "branchedTurn": "Branched thread at selected turn",
+    "checkedUpdates": "Checked for Stoa updates",
+    "downloadCancelled": "Download cancelled"
   },
   "tools": {
     "taskPlan": "Task Plan",

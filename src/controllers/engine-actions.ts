@@ -122,7 +122,7 @@ export function createEngineActions(hooks: EngineActionHooks) {
 
   async function handleStartModel(model: ModelSpec) {
     if (!desktop) {
-      showNotice("Local engine launching is desktop-only.");
+      showNotice(tr(store.locale(), "notices.desktopOnlyEngine"));
       return;
     }
     store.busyModelId.set(model.id);
@@ -187,7 +187,7 @@ export function createEngineActions(hooks: EngineActionHooks) {
     if (store.gatewayRunning()) {
       stopLocalGateway();
       store.gatewayRunning.set(false);
-      showNotice("Local AI Gateway stopped");
+      showNotice(tr(store.locale(), "notices.gatewayStopped"));
       return;
     }
     try {
@@ -245,7 +245,7 @@ export function createEngineActions(hooks: EngineActionHooks) {
       : store.activeSession();
     const md = exportSessionToMarkdown(target);
     await Clipboard.writeText(md);
-    showNotice("Exported thread Markdown to clipboard");
+    showNotice(tr(store.locale(), "notices.exportedMarkdown"));
   }
 
   function handleEditAndBranch(msgId: string, editedContent?: string) {
@@ -255,11 +255,11 @@ export function createEngineActions(hooks: EngineActionHooks) {
     store.sessions.set([forked, ...store.sessions()]);
     store.activeSessionId.set(forked.id);
     if (editedContent !== undefined) {
-      showNotice("Branched thread with edited message");
+      showNotice(tr(store.locale(), "notices.branchedEdited"));
       onSendPrompt(editedContent);
     } else {
       store.draft.set(res.draftText);
-      showNotice("Branched thread at selected turn");
+      showNotice(tr(store.locale(), "notices.branchedTurn"));
     }
   }
 

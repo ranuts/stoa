@@ -72,6 +72,8 @@ Because mobile OS sandboxes restrict spawning desktop `llama-server` binaries, b
 
 ## Highlights
 
+- **Unified Turn Process & Borderless Reasoning** — Streaming reasoning and tool steps unfold cleanly in a live timeline with a real-time elapsed timer, then quietly collapse into a single hairline header (`Thought for 4.2s · 1 search ›`) once settled, paired with deterministic `ranlexer` AST Markdown/LaTeX rendering and native `<Link>` hover cursors.
+- **Dual-Channel Live Web Search & Workspace Read Sandbox** — Ground answers via your open local Chrome (`chrome-devtools-mcp`) or an optional Keychain-stored Cloud Search API (Tavily / Brave Search, requiring zero macOS Full Disk Access), protected by a workspace read sandbox that guards sensitive files (`.env`, `.ssh`, keychains) against indirect prompt injection, plus one-click macOS System Permissions diagnostics in Settings.
 - **Seamless Auto-Lifecycle & Background Menu Bar Mode**
   - Automatically warms up your last used local model on launch and restores its KV slot.
   - Closing the main window hides Stoa to the macOS Menu Bar (`⌘⇧K` Quick Ask & Local AI Gateway stay ready); idle/background sleep saves KV to SSD and frees 6–9 GB RAM, then auto-wakes on your next prompt.

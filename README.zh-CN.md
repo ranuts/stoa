@@ -72,6 +72,8 @@ brew install --cask --no-quarantine https://raw.githubusercontent.com/chaxus/sto
 
 ## 核心能力
 
+- **统一「思考与执行过程」链 & 无边框推理体验**：流式思考实时展示单行段落摘要与秒表计时，完成后自动收敛为回答上方的极简细线顶栏（如 `已思考 4.2s · 1 次检索 ›`），搭配确定性 `ranlexer` AST Markdown/公式渲染与原生 `<Link>` 悬停交互。
+- **双通道实时联网搜索 & 工作区安全沙箱**：支持直连本地 Chrome（`chrome-devtools-mcp`）或可选系统钥匙串加密的云端搜索 API（Tavily / Brave Search，免 macOS 磁盘权限）；内置工作区只读沙箱与敏感路径（`.env` / `.ssh` / 凭证）防提示词注入拦截，并在设置中提供 macOS 系统权限一键自检。
 - **无感自动启停 + 后台菜单栏常驻**
   - 启动自动预热上次使用的本地模型并恢复 SSD KV Cache，无需手动启停；
   - 关闭主窗口退居 macOS 顶部菜单栏（`⌘⇧K` 快捷提问与 `:11435` 网关保持待命），空闲/后台自动存 KV 释放 6–9 GB 内存，下次发消息自动秒级拉起。

@@ -356,7 +356,14 @@
     "chromeConnected": "已连接本地 Chrome（{{count}} 个工具）",
     "enterProviderKeyFirst": "请先为 {{provider}} 配置 API Key",
     "searchApiSaved": "已将 {{provider}} 搜索 API Key 存入系统钥匙串",
-    "searchApiCleared": "已清除云端搜索 API Key"
+    "searchApiCleared": "已清除云端搜索 API Key",
+    "desktopOnlyEngine": "本地推理引擎启动仅支持桌面端",
+    "gatewayStopped": "已停止本地 AI 网关",
+    "exportedMarkdown": "已复制会话 Markdown 到剪贴板",
+    "branchedEdited": "已基于修改后的消息创建分支会话",
+    "branchedTurn": "已从该轮对话创建分支会话",
+    "checkedUpdates": "已检查 Stoa 更新",
+    "downloadCancelled": "已取消模型下载"
   },
   "tools": {
     "taskPlan": "任务进度",

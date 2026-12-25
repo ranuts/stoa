@@ -400,7 +400,7 @@ function App() {
       onToggleGateway: () => void actions.handleToggleGateway(),
       onStopEngine: actions.handleStopEngine,
       onCheckUpdates: () => {
-        void promptForUpdate().then(() => showNotice("Checked for Stoa updates"));
+        void promptForUpdate().then(() => showNotice(tr(store.locale(), "notices.checkedUpdates")));
       },
     });
   });
@@ -921,7 +921,7 @@ function App() {
           onCancelDownload={() => {
             cancelActiveDownload();
             store.downloadProgress.set(null);
-            showNotice("Download cancelled");
+            showNotice(tr(store.locale(), "notices.downloadCancelled"));
           }}
           customModels={store.customModels}
           onImportLocalGguf={() => void actions.handleImportLocalGguf()}
@@ -1091,7 +1091,7 @@ function App() {
             if (patch.apiKey !== undefined) void saveCloudApiKeySecure(patch.apiKey);
           }}
           onCheckUpdates={() => {
-            void promptForUpdate().then(() => showNotice("Checked for Stoa updates"));
+            void promptForUpdate().then(() => showNotice(tr(store.locale(), "notices.checkedUpdates")));
           }}
           onClose={() => store.drawerOpen.set(false)}
           onNotice={showNotice}
