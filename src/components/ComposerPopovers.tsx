@@ -446,7 +446,9 @@ export function ComposerPopovers(props: ComposerProps) {
             onPress={props.onCycleMaxTokens}
           >
             <Text class="text-[12.5px] text-muted-foreground">{L("composer.maxTokens")}</Text>
-            <Text class="text-[11.5px] font-medium text-foreground">{props.maxTokens()}</Text>
+            <Text class="text-[11.5px] font-medium text-foreground">
+              {props.maxTokens() <= 0 ? L("common.themeAuto") : String(props.maxTokens())}
+            </Text>
           </View>
             </View>
           </Scroll>

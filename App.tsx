@@ -640,9 +640,9 @@ function App() {
       }}
       maxTokens={store.maxTokens}
       onCycleMaxTokens={() => {
-        const order = [1024, 2048, 4096, 8192];
-        const cur = store.maxTokens();
-        const next = order.find((v) => v > cur) ?? order[0];
+        const order = [0, 2048, 4096, 8192];
+        const idx = order.indexOf(store.maxTokens());
+        const next = order[(idx + 1) % order.length];
         store.maxTokens.set(next);
       }}
       isGenerating={store.isGenerating}

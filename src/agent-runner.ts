@@ -264,9 +264,7 @@ export async function executeAssistantTurn(ctx: AgentTurnContext): Promise<strin
   if (ctx.autoRoute) {
     const rec = recommendRoute(userText, images.length > 0);
     effectiveThinking = rec.enableThinking;
-    effectiveMaxTokens = Math.max(ctx.maxTokens, rec.maxTokens);
     ctx.setEnableThinking(rec.enableThinking);
-    ctx.setMaxTokens(effectiveMaxTokens);
     if (rec.suggestedRoute === "cloud" && ctx.cloudConfig.apiKey) {
       effectiveRoute = "cloud";
     }

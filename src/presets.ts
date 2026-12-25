@@ -6,10 +6,10 @@ export const PRESETS: PresetProfile[] = [
   {
     id: "fast-9b",
     label: "Fast 9B",
-    subtitle: "Thinking OFF · 4096 cap · daily chat & code",
+    subtitle: "Thinking OFF · Auto length · daily chat & code",
     enableThinking: false,
     cachePrompt: true,
-    maxTokens: 4096,
+    maxTokens: 0,
     temperature: 0.3,
     systemPrompt:
       "You are a concise, accurate local assistant running offline on the user's machine. Answer directly without filler.",
@@ -17,10 +17,10 @@ export const PRESETS: PresetProfile[] = [
   {
     id: "deep-think",
     label: "Deep Think",
-    subtitle: "Thinking ON · 8192 cap · debugging & math",
+    subtitle: "Thinking ON · Auto length · debugging & math",
     enableThinking: true,
     cachePrompt: true,
-    maxTokens: 8192,
+    maxTokens: 0,
     temperature: 0.6,
     systemPrompt:
       "You are a rigorous engineering assistant. Think step by step for concurrency, edge cases, and math, then provide a clean final answer.",
@@ -31,7 +31,7 @@ export const PRESETS: PresetProfile[] = [
     subtitle: "Thinking OFF · fast lookup & doc scan",
     enableThinking: false,
     cachePrompt: true,
-    maxTokens: 2048,
+    maxTokens: 0,
     temperature: 0.2,
     systemPrompt:
       "Extract exact facts, numbers, and structure concisely from the user's input.",
@@ -39,10 +39,10 @@ export const PRESETS: PresetProfile[] = [
   {
     id: "logic-12b",
     label: "Logic 12B",
-    subtitle: "Thinking OFF · 4096 cap · single-file fixes",
+    subtitle: "Thinking OFF · Auto length · single-file fixes",
     enableThinking: false,
     cachePrompt: true,
-    maxTokens: 4096,
+    maxTokens: 0,
     temperature: 0.3,
     systemPrompt:
       "You are a precise code and logic reviewer. Identify subtle bugs and return clean, minimal fixes.",

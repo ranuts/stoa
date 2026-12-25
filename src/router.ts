@@ -23,7 +23,7 @@ export function recommendRoute(prompt: string, hasImages: boolean): RouteAdvice 
       suggestedRoute: "local",
       suggestedModelId: "gemma4-e4b",
       enableThinking: false,
-      maxTokens: 2048,
+      maxTokens: 0,
       reason: "Image attached -> Gemma4-E4B (2.7s offline vision)",
     };
   }
@@ -32,7 +32,7 @@ export function recommendRoute(prompt: string, hasImages: boolean): RouteAdvice 
     return {
       suggestedRoute: "cloud",
       enableThinking: false,
-      maxTokens: 4096,
+      maxTokens: 0,
       reason: "Very long multi-file input (>14K chars) -> Cloud or RAG recommended",
     };
   }
@@ -42,8 +42,8 @@ export function recommendRoute(prompt: string, hasImages: boolean): RouteAdvice 
       suggestedRoute: "local",
       suggestedModelId: "gemma4-12b",
       enableThinking: true,
-      maxTokens: 8192,
-      reason: "Debugging / concurrency / math -> Thinking ON (8192) or 12B",
+      maxTokens: 0,
+      reason: "Debugging / concurrency / math -> Thinking ON (Auto) or 12B",
     };
   }
 
@@ -51,7 +51,7 @@ export function recommendRoute(prompt: string, hasImages: boolean): RouteAdvice 
     suggestedRoute: "local",
     suggestedModelId: "qwen3.5-9b",
     enableThinking: false,
-    maxTokens: 4096,
+    maxTokens: 0,
     reason: "Standard edit / chat -> Fast 9B (Thinking OFF + N-gram)",
   };
 }

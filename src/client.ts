@@ -190,7 +190,7 @@ async function streamAnthropicChat(params: StreamChatParams): Promise<StreamChat
 
   const payload: Record<string, unknown> = {
     model: params.modelId?.trim() || "claude-sonnet-4-20250514",
-    max_tokens: params.maxTokens,
+    max_tokens: params.maxTokens > 0 ? params.maxTokens : 16384,
     temperature: params.temperature,
     system: params.systemPrompt,
     stream: true,
@@ -323,7 +323,7 @@ export async function streamChat(params: StreamChatParams): Promise<StreamChatRe
     model: params.route === "cloud" ? params.modelId?.trim() || "gpt-4o-mini" : "local",
     stream: true,
     temperature: params.temperature,
-    max_tokens: params.maxTokens,
+    ...(params.maxTokens > 0 ? { max_tokens: params.maxTokens } : {}),
     messages,
   };
 
