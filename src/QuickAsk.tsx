@@ -234,7 +234,7 @@ export function QuickAskPanel(props: QuickAskProps) {
               <View class="flex-row items-center gap-2 py-1">
                 <View class="w-1.5 h-1.5 rounded-full bg-accent" />
                 <Text class="text-xs text-muted-foreground">
-                  {(props.locale?.() ?? "en") === "zh" ? "正在思考…" : "Thinking…"}
+                  {L("quickAsk.thinking")}
                 </Text>
               </View>
             </If>

@@ -47,7 +47,14 @@ function categoryMeta(cat: NotificationCategory): {
 
 export function NotificationCenterModal(props: NotificationCenterModalProps) {
   const filter = signal<FilterMode>("all");
+  const nowTick = signal(0);
   const L = (k: I18nKey, p?: Record<string, string | number>) => tr(props.locale(), k, p);
+
+  const FILTER_TABS: ReadonlyArray<{ id: FilterMode; labelKey: I18nKey }> = [
+    { id: "all", labelKey: "notifications.filterAll" },
+    { id: "unread", labelKey: "notifications.filterUnread" },
+    { id: "alerts", labelKey: "notifications.filterAlerts" },
+  ];
 
   const filteredItems = computed<AppNotificationItem[]>(() => {
     const all = appNotifications();
@@ -61,6 +68,8 @@ export function NotificationCenterModal(props: NotificationCenterModalProps) {
 
   effect(() => {
     if (!props.open()) return;
+    nowTick.update((v) => v + 1);
+    const tickTimer = setInterval(() => nowTick.update((v) => v + 1), 30_000);
     const offEsc = keymap.bind(
       "escape",
       () => {
@@ -68,7 +77,10 @@ export function NotificationCenterModal(props: NotificationCenterModalProps) {
       },
       { when: "always", overFocused: true },
     );
-    cleanup(offEsc);
+    cleanup(() => {
+      clearInterval(tickTimer);
+      offEsc();
+    });
   });
 
   const handleEnableOsNotifications = () => {
@@ -145,13 +157,7 @@ export function NotificationCenterModal(props: NotificationCenterModalProps) {
 
             {/* Refined Segmented Filter Control (no heavy black pills) */}
             <View class="p-0.5 rounded-[10px] bg-secondary/85 border border-border/50 flex-row items-center">
-              {(
-                [
-                  { id: "all" as const, label: L("notifications.filterAll") },
-                  { id: "unread" as const, label: L("notifications.filterUnread") },
-                  { id: "alerts" as const, label: L("notifications.filterAlerts") },
-                ] as const
-              ).map((tab) => (
+              {FILTER_TABS.map((tab) => (
                 <View
                   role="button"
                   class={`flex-1 py-1 rounded-[8px] items-center justify-center transition-all duration-150 ${
@@ -166,7 +172,7 @@ export function NotificationCenterModal(props: NotificationCenterModalProps) {
                         : "font-normal text-muted-foreground"
                     }`}
                   >
-                    {tab.label}
+                    {L(tab.labelKey)}
                   </Text>
                 </View>
               ))}
@@ -204,9 +210,7 @@ export function NotificationCenterModal(props: NotificationCenterModalProps) {
                     {L("notifications.empty")}
                   </Text>
                   <Text class="text-[11px] text-muted-foreground text-center leading-4">
-                    {props.locale() === "zh"
-                      ? "后台回复、高危审批与系统状态更新会汇总在这里"
-                      : "Background replies, approvals, and status updates appear here"}
+                    {L("notifications.emptyHint")}
                   </Text>
                 </View>
               }
@@ -256,7 +260,10 @@ export function NotificationCenterModal(props: NotificationCenterModalProps) {
                             </Text>
                           </View>
                           <Text class="text-[10.5px] text-muted-foreground/80 shrink-0">
-                            {formatNotificationRelativeTime(item().createdAt, props.locale())}
+                            {(() => {
+                              nowTick();
+                              return formatNotificationRelativeTime(item().createdAt, props.locale());
+                            })()}
                           </Text>
                         </View>
                         <If when={Boolean(item().body)}>

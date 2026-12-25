@@ -580,9 +580,13 @@ export async function extractDocumentText(filePath: string): Promise<string> {
 
 export async function mountFileFromPath(filePath: string): Promise<AttachedDocument | null> {
   try {
-    const cleanPath = filePath.startsWith("file://")
-      ? decodeURIComponent(filePath.replace(/^file:\/\//, ""))
-      : filePath;
+    let cleanPath = filePath;
+    if (cleanPath.startsWith("file://")) {
+      cleanPath = decodeURIComponent(cleanPath.replace(/^file:\/\//, ""));
+      if (/^\/[A-Za-z]:\//.test(cleanPath)) {
+        cleanPath = cleanPath.slice(1);
+      }
+    }
     const text = await extractDocumentText(cleanPath);
     if (!text) return null;
     const name = cleanPath.split(/[/\\]/).pop() ?? "document.txt";

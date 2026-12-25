@@ -209,5 +209,36 @@ describe("Official CLI subprocess backends (Route B: claude / codex / gemini)", 
     expect(iFlags.length).toBe(2);
     expect(codexImgSpec.args).toContain("/tmp/a.png");
     expect(codexImgSpec.args).toContain("/tmp/b.jpg");
+
+    const codexResumeSpec = buildCliSpawnArgs({
+      agent: "codex",
+      binaryPath: "/opt/homebrew/bin/codex",
+      model: "gpt-5.4",
+      prompt: "Next step",
+      resumeSessionId: "thr_codex_99",
+      persistSession: true,
+    });
+    expect(codexResumeSpec.args.slice(0, 3)).toEqual(["exec", "resume", "thr_codex_99"]);
+    expect(codexResumeSpec.args).not.toContain("--ephemeral");
+
+    const codexThreadEvt = parseCodexStreamLine(
+      JSON.stringify({ type: "thread.started", thread_id: "thr_codex_99" }),
+    );
+    expect(codexThreadEvt?.sessionId).toBe("thr_codex_99");
+
+    const geminiResumeSpec = buildCliSpawnArgs({
+      agent: "gemini",
+      binaryPath: "/usr/local/bin/gemini",
+      model: "gemini-2.5-pro",
+      prompt: "Continue",
+      resumeSessionId: "gem_sess_42",
+    });
+    expect(geminiResumeSpec.args).toContain("--resume");
+    expect(geminiResumeSpec.args).toContain("gem_sess_42");
+
+    const geminiInitEvt = parseGeminiStreamLine(
+      JSON.stringify({ type: "init", session_id: "gem_sess_42" }),
+    );
+    expect(geminiInitEvt?.sessionId).toBe("gem_sess_42");
   });
 });

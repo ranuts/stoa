@@ -1,0 +1,220 @@
+import { keyboardFrame, safeArea, Text, View } from "nsh";
+import { CLOUD_PROVIDERS } from "../cloud-presets";
+import type { RemoteBridgeController } from "../controllers/remote-bridge";
+import { tr } from "../i18n";
+import { QuickAskPanel } from "../QuickAsk";
+import { nextId, openOrCreateEmptyThread, type AppStore } from "../store/useAppStore";
+import type { ChatMessage, Session } from "../types";
+import { ApprovalModal } from "./ApprovalModal";
+import { AskUserModal } from "./AskUserModal";
+import { CommandPalette } from "./CommandPalette";
+import { CompareModal, type CompareModelOption } from "./CompareModal";
+import type { SettingsTab } from "./EngineDrawer";
+import { Icon } from "./Icon";
+import { NotificationCenterModal } from "./NotificationCenterModal";
+import { RemoteScreenModal } from "./RemoteScreenModal";
+import { DeviceSwitcherSheet } from "./DeviceSwitcherSheet";
+import { WebSetupModal } from "./WebSetupModal";
+
+export interface ModalHostProps {
+  desktop: boolean;
+  store: AppStore;
+  remoteBridge: RemoteBridgeController;
+  notificationsOpen: () => boolean;
+  setNotificationsOpen: (open: boolean) => void;
+  openDrawer: (tab: SettingsTab) => void;
+  focusComposer: () => void;
+  updateSession: (id: string, fn: (s: Session) => Session) => void;
+  showNotice: (msg: string) => void;
+}
+
+/**
+ * Centralized overlay & modal host extracted from App.tsx:
+ * QuickAsk, File Drop Overlay, Command Palette, HITL Modals, Compare Arena,
+ * Remote Screen, Notification Center, Mobile Device Switcher, and Toast.
+ */
+export function ModalHost(props: ModalHostProps) {
+  const { desktop, store, remoteBridge, openDrawer, focusComposer, updateSession, showNotice } =
+    props;
+
+  return (
+    <>
+      <If when={desktop}>
+        <QuickAskPanel
+          t={store.t}
+          locale={store.locale}
+          open={store.quickAskOpen}
+          onClose={() => store.quickAskOpen.set(false)}
+          route={store.routeTarget}
+          baseUrl={store.baseUrl}
+          cloud={store.cloudConfig}
+          modelName={store.currentModelDisplay}
+        />
+      </If>
+
+      <If when={store.isFileDragOver()}>
+        <View
+          class="absolute inset-0 items-center justify-center p-8"
+          style={{ backgroundColor: "rgba(10, 108, 255, 0.10)" }}
+        >
+          <View class="px-6 py-4 rounded-[20px] bg-card border-2 border-accent shadow-lg items-center gap-2">
+            <Icon name="paperclip" size={22} tone="accent" />
+            <Text class="text-[14px] font-medium text-foreground">{store.t().dropFilesHint}</Text>
+          </View>
+        </View>
+      </If>
+
+      <If when={store.searchOpen()}>
+        <CommandPalette
+          t={store.t}
+          locale={store.locale}
+          sessions={store.sessions}
+          activeSessionId={store.activeSessionId}
+          onSelectSession={(id) => store.activeSessionId.set(id)}
+          onNewThread={() => {
+            openOrCreateEmptyThread(store);
+            focusComposer();
+          }}
+          onOpenModels={() => openDrawer("models")}
+          onToggleWeb={() => {
+            store.webSearchEnabled.update((v) => !v);
+            showNotice(store.webSearchEnabled() ? "Web Search: ON" : "Web Search: OFF");
+          }}
+          onOpenSettings={() => openDrawer("general")}
+          onClose={() => store.searchOpen.set(false)}
+        />
+      </If>
+
+      <If when={Boolean(store.pendingApproval())}>
+        <ApprovalModal t={store.t} locale={store.locale} pending={store.pendingApproval} />
+      </If>
+
+      <If when={Boolean(store.pendingAskUser())}>
+        <AskUserModal locale={store.locale} pending={store.pendingAskUser} />
+      </If>
+
+      <If when={Boolean(store.pendingWebSetup())}>
+        <WebSetupModal locale={store.locale} pending={store.pendingWebSetup} />
+      </If>
+
+      <CompareModal
+        open={() => store.compareModalPrompt() !== null}
+        locale={store.locale}
+        initialPrompt={() => store.compareModalPrompt() ?? ""}
+        systemPrompt={() => store.customSystemPrompt().trim() || store.systemPrompt()}
+        options={() => {
+          const list: CompareModelOption[] = [
+            {
+              id: "local-active",
+              label: `Local · ${store.currentModelDisplay()}`,
+              route: "local",
+              baseUrl: store.baseUrl(),
+            },
+          ];
+          const keys = store.cloudProviderKeys();
+          const urls = store.cloudProviderUrls();
+          const models = store.cloudProviderModels();
+          for (const prov of CLOUD_PROVIDERS) {
+            const key = (keys[prov.id] ?? "").trim();
+            const url = (urls[prov.id] ?? prov.baseUrl).trim();
+            if (!key && !prov.isCustom) continue;
+            if (!url) continue;
+            const provModels = models[prov.id]?.length ? models[prov.id] : prov.models;
+            for (const m of provModels.slice(0, 2)) {
+              list.push({
+                id: `${prov.id}:${m}`,
+                label: `${prov.label} · ${m}`,
+                route: "cloud",
+                baseUrl: url,
+                apiKey: key || undefined,
+                modelId: m,
+              });
+            }
+          }
+          return list;
+        }}
+        onAdopt={(prompt, content, modelLabel) => {
+          const active = store.activeSession();
+          const userMsg: ChatMessage = { id: nextId("msg"), role: "user", content: prompt };
+          const assistantMsg: ChatMessage = {
+            id: nextId("msg"),
+            role: "assistant",
+            content,
+            modelName: modelLabel,
+          };
+          updateSession(active.id, (s) => ({
+            ...s,
+            updatedAt: Date.now(),
+            messages: [...s.messages, userMsg, assistantMsg],
+          }));
+          showNotice(tr(store.locale(), "compare.adoptedNotice", { model: modelLabel }));
+        }}
+        onClose={() => store.compareModalPrompt.set(null)}
+      />
+
+      <RemoteScreenModal
+        open={remoteBridge.remoteScreenOpen}
+        locale={store.locale}
+        remoteConfig={store.remoteDesktop}
+        onClose={() => remoteBridge.remoteScreenOpen.set(false)}
+        onNotice={showNotice}
+      />
+
+      <NotificationCenterModal
+        open={props.notificationsOpen}
+        desktop={desktop}
+        locale={store.locale}
+        onSelectSession={(id) => {
+          if (store.sessions().some((s) => s.id === id)) {
+            store.activeSessionId.set(id);
+            store.mainView.set("chat");
+          }
+        }}
+        onClose={() => props.setNotificationsOpen(false)}
+        onNotice={showNotice}
+      />
+
+      <DeviceSwitcherSheet
+        open={() => !desktop && remoteBridge.deviceSwitcherOpen()}
+        locale={store.locale}
+        devices={store.remoteDevices}
+        activeDevice={store.remoteDesktop}
+        activeConnected={store.remoteConnected}
+        onlineMap={remoteBridge.deviceOnlineMap}
+        onSelect={remoteBridge.selectRemoteDevice}
+        onAddDesktop={() => {
+          remoteBridge.deviceSwitcherOpen.set(false);
+          openDrawer("privacy");
+        }}
+        onClose={() => remoteBridge.deviceSwitcherOpen.set(false)}
+      />
+
+      {/* Sonner / Linear-style floating Toast (top-right on desktop so it never overlaps Composer) */}
+      <If when={Boolean(store.notice())}>
+        <View
+          role="button"
+          class={`absolute ${
+            desktop ? "top-14 right-5" : "left-4 right-4 items-center"
+          } active:scale-95 transition-all`}
+          style={{
+            zIndex: 120,
+            ...(!desktop
+              ? { bottom: Math.max(keyboardFrame().height, safeArea().bottom) + 76 }
+              : {}),
+          }}
+          onPress={() => store.notice.set("")}
+        >
+          <View class="px-3.5 py-2 rounded-xl bg-foreground shadow-lg flex-row items-center gap-2 max-w-[360px]">
+            <View class="w-1.5 h-1.5 rounded-full bg-accent shrink-0" />
+            <Text
+              class="flex-1 min-w-0 text-xs leading-4 font-medium text-background"
+              style={{ numberOfLines: 2 }}
+            >
+              {store.notice()}
+            </Text>
+          </View>
+        </View>
+      </If>
+    </>
+  );
+}

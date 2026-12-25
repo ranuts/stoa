@@ -225,9 +225,7 @@ export function CompareModal(props: CompareModalProps) {
               </Text>
               <Text class="text-xs text-muted-foreground">
                 {props.options().length < 2
-                  ? props.locale() === "zh"
-                    ? "当前仅检测到 1 个可用模型；配置云端 API 或第二个本地模型后可并排对比"
-                    : "Only 1 model configured — add a Cloud API or 2nd local model to compare side-by-side"
+                  ? L("compare.singleModelHint")
                   : L("compare.subtitle")}
               </Text>
             </View>
@@ -288,14 +286,14 @@ export function CompareModal(props: CompareModalProps) {
                 class={`px-3 py-1 rounded-[8px] ${activeMobilePane() === "A" ? "bg-card shadow-xs" : ""}`}
                 onPress={() => activeMobilePane.set("A")}
               >
-                <Text class="text-xs font-medium text-foreground">Model A</Text>
+                <Text class="text-xs font-medium text-foreground">{L("compare.modelA")}</Text>
               </View>
               <View
                 role="button"
                 class={`px-3 py-1 rounded-[8px] ${activeMobilePane() === "B" ? "bg-card shadow-xs" : ""}`}
                 onPress={() => activeMobilePane.set("B")}
               >
-                <Text class="text-xs font-medium text-foreground">Model B</Text>
+                <Text class="text-xs font-medium text-foreground">{L("compare.modelB")}</Text>
               </View>
             </View>
           </If>

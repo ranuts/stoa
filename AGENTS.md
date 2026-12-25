@@ -15,19 +15,21 @@ Every feature, optimization, security hardening, or non-trivial bugfix commit **
 Before committing or claiming work is complete, always run and confirm passing output for:
 
 ```bash
-node scripts/verify-quality.mjs
+bun scripts/verify-quality.ts
 nsh check
 nsh test
 ```
 
 For release or structural changes, also verify `nsh build`.
 
-`scripts/verify-quality.mjs` mechanically enforces:
+`scripts/verify-quality.ts` mechanically enforces:
 - Locale key parity between `locales/en.json` and `locales/zh-CN.json`
 - Version parity between `nsh.json` and `package.json`
 - Zero legacy `./vendor/ranlexer` imports
 - Valid frontmatter in bundled `skills/*/SKILL.md`
 - Bidirectional parity between `changelogs/*.md` files and `changelogs/README.md` index links
+- Zero TypeScript type escapes (`@ts-ignore`, `@ts-expect-error`, `as any`)
+- Zero legacy `.js` / `.mjs` / `.cjs` files (100% Bun + TypeScript)
 
 ## 3. Git & Commit Conventions
 

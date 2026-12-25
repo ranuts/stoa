@@ -148,14 +148,13 @@ export function createTurnController(hooks: TurnControllerHooks) {
           const spec = store.allModels().find((m) => m.id === suggestedId);
           if (cached && spec) {
             const lower = reason.toLowerCase();
-            const isZh = store.locale() === "zh";
             const shortReason = lower.includes("vision") || lower.includes("image")
-              ? isZh ? "视觉识图" : "Vision"
+              ? tr(store.locale(), "notices.routeVision")
               : lower.includes("hard") || lower.includes("logic") || lower.includes("reason")
-                ? isZh ? "深度推理" : "Deep Think"
+                ? tr(store.locale(), "notices.routeDeepThink")
                 : lower.includes("cloud")
-                  ? isZh ? "云端路由" : "Cloud"
-                  : isZh ? "快速对话" : "Fast Chat";
+                  ? tr(store.locale(), "notices.routeCloud")
+                  : tr(store.locale(), "notices.routeFastChat");
             showNotice(tr(store.locale(), "notices.autoRouted", { model: spec.name, reason: shortReason }));
             await hooks.onStartModel(spec);
             return true;
@@ -208,7 +207,7 @@ export function createTurnController(hooks: TurnControllerHooks) {
       if (!overrideText) store.draft.set("");
       try {
         await sendRemotePrompt(remoteCfg, text, targetSessionId ?? store.activeSession().id);
-        showNotice(store.locale() === "zh" ? "已发送至桌面端 Stoa 执行…" : "Sent to Desktop Stoa…");
+        showNotice(tr(store.locale(), "remote.sentToDesktop"));
       } catch (err) {
         const msg = err instanceof Error ? err.message : String(err);
         showNotice(`Desktop bridge: ${msg}`);

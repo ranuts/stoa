@@ -228,7 +228,7 @@ export function PrivacyTab(props: SettingsModalProps) {
                             showQr() ? "text-primary-foreground" : "text-foreground"
                           }`}
                         >
-                          {props.locale() === "zh" ? "扫码配对" : "QR Code"}
+                          {L("remote.qrBtn")}
                         </Text>
                       </View>
                     </View>
@@ -241,14 +241,10 @@ export function PrivacyTab(props: SettingsModalProps) {
                       </View>
                       <View class="flex-1 min-w-0 flex-col gap-1">
                         <Text class="text-[12.5px] font-medium text-foreground">
-                          {props.locale() === "zh"
-                            ? "手机扫码一键配对"
-                            : "Scan with Phone Camera to Pair"}
+                          {L("remote.qrTitle")}
                         </Text>
                         <Text class="text-[11px] text-muted-foreground leading-4">
-                          {props.locale() === "zh"
-                            ? "用 iPhone / 安卓相机扫描此二维码，会自动拉起 Stoa 移动端并加密保存凭证。"
-                            : "Point your iPhone or Android camera here to open Stoa Mobile and pair automatically."}
+                          {L("remote.qrDesc")}
                         </Text>
                       </View>
                     </View>
@@ -426,14 +422,14 @@ export function PrivacyTab(props: SettingsModalProps) {
                                   onPress={() => props.onSelectRemoteDevice?.(dev().id)}
                                 >
                                   <Text class="text-[10.5px] font-medium text-foreground">
-                                    {props.locale() === "zh" ? "切换" : "Use"}
+                                    {L("remote.switchDevice")}
                                   </Text>
                                 </View>
                               }
                             >
                               <View class="px-2 py-0.5 rounded-full bg-emerald-500/15">
                                 <Text class="text-[10px] font-medium text-emerald-600">
-                                  {props.locale() === "zh" ? "当前" : "Active"}
+                                  {L("remote.activeDevice")}
                                 </Text>
                               </View>
                             </If>
@@ -460,9 +456,7 @@ export function PrivacyTab(props: SettingsModalProps) {
               >
                 <Text class="text-[12.5px] font-medium text-primary-foreground">
                   {(props.remoteDevices?.().length ?? 0) > 0
-                    ? props.locale() === "zh"
-                      ? "从剪贴板添加另一台电脑"
-                      : "Add Another Desktop from Clipboard"
+                    ? L("remote.addAnotherDesktop")
                     : L("settings.mobilePastePair")}
                 </Text>
               </View>

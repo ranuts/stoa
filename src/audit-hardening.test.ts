@@ -8,18 +8,21 @@ import { buildAnthropicMessagesPayload } from "./client";
 import { isCloudConfigReady } from "./cloud-presets";
 import { EMBEDDED_GATEWAY_SCRIPT } from "./gateway";
 import { approvalScopeKey, assessToolRisk } from "./hitl";
-import { selectRelevantMemories } from "./memory";
+import { mergeMemories, selectRelevantMemories } from "./memory";
 import { recordProviderFailure, resetProviderPoolForTests } from "./provider-pool";
+import { parsePairingLink } from "./remote-client";
 import { maskSecretsForCloud } from "./secret-mask";
 import { buildSeatbeltProfile } from "./tools/os-sandbox";
 import {
   detectPreferredResponseLang,
+  isSensitivePath,
   normalizePosixPath,
   RepeatCallGuard,
   resolveToolPath,
 } from "./tools/sandbox";
 import { isMutatingTool, selectToolsForTurn, type OpenAIToolDef } from "./tools/schema";
 import { parseStoaUrl } from "./url-handler";
+import { fetchWebPage } from "./web";
 
 describe("Security & runtime hardening regressions", () => {
   test("approvalScopeKey rejects compound/metacharacter shell commands and unbound file writes", () => {
@@ -237,5 +240,49 @@ describe("Security & runtime hardening regressions", () => {
     const synth = buildFinalSynthesisGuardMessage({ lang: "zh", reason: "repeat-loop" });
     expect(synth).toContain("严禁切换为英文");
     expect(synth).toContain("未能获取到最新实时数据");
+  });
+
+  test("tilde expansion, sensitive paths, SSRF guard, empty Anthropic turns, and scoped memory dedup", async () => {
+    // Tilde path outside bound workspace must be classified high-risk
+    expect(
+      assessToolRisk("write_text_file", JSON.stringify({ path: "~/.zshrc", content: "x" }), "/tmp/ws").level,
+    ).toBe("high");
+    expect(assessToolRisk("run_applescript", JSON.stringify({ script: "beep" })).level).toBe("high");
+    expect(approvalScopeKey("run_shell", JSON.stringify({ command: "find . -exec id +" })).key).toBeNull();
+    expect(approvalScopeKey("run_shell", JSON.stringify({ command: "git -c core.sshCommand=id fetch" })).key).toBeNull();
+
+    // Expanded sensitive path coverage
+    expect(isSensitivePath("/tmp/project/.env.staging")).toBe(true);
+    expect(isSensitivePath("/Users/alice/.git-credentials")).toBe(true);
+    expect(isSensitivePath("/Users/alice/AppData/Local/Stoa/cloud-api-key.dpapi")).toBe(true);
+
+    // SSRF guard blocks loopback and cloud metadata IPs
+    await expect(fetchWebPage("http://127.0.0.1:11435/health")).rejects.toThrow(/SSRF/i);
+    await expect(fetchWebPage("http://169.254.169.254/latest/meta-data/")).rejects.toThrow(/SSRF/i);
+
+    // Pairing links reject non-http(s) schemes
+    expect(parseStoaUrl("stoa://pair?url=javascript:alert(1)&token=abc").action).toBe("unknown");
+    expect(parsePairingLink("stoa://pair?url=file:///etc/passwd&token=abc")).toBeNull();
+
+    // Empty aborted assistant turns are omitted from Anthropic payload
+    const anthropicPayload = buildAnthropicMessagesPayload([
+      { id: "u1", role: "user", content: "hi" },
+      { id: "a1", role: "assistant", content: "", interrupted: true },
+      { id: "u2", role: "user", content: "again" },
+    ]);
+    expect(anthropicPayload.length).toBe(1);
+    expect(anthropicPayload[0].role).toBe("user");
+
+    // Memory deduplication isolates distinct workspace scopes
+    const merged = mergeMemories(
+      [{ id: "m1", content: "Use pnpm", enabled: true, createdAt: 1, scope: "repo-a" }],
+      [{ id: "m2", content: "Use pnpm", enabled: true, createdAt: 2, scope: "repo-b" }],
+    );
+    expect(merged.length).toBe(2);
+
+    // Embedded gateway strips Authorization on local upstream and rejects missing Host
+    expect(EMBEDDED_GATEWAY_SCRIPT).toContain("if (!hostHeader) return false");
+    expect(EMBEDDED_GATEWAY_SCRIPT).toContain("Object.hasOwn(MAC_KEY_CODES, key)");
+    expect(EMBEDDED_GATEWAY_SCRIPT).not.toContain("else if (req.headers.authorization)");
   });
 });

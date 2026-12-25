@@ -119,7 +119,8 @@
     "pasteScreenshot": "粘贴剪贴板截图",
     "webSearchMenu": "官方联网检索",
     "temperature": "采样温度 (Temp)",
-    "maxTokens": "最大输出长度"
+    "maxTokens": "最大输出长度",
+    "contextTooltip": "上下文占用 {percent}% · 点击压缩历史释放空间"
   },
   "metrics": {
     "tokPerSec": "{{rate}} 字/秒",
@@ -270,7 +271,9 @@
     "cliConnected": "已启用 {{name}}",
     "cliCopyLogin": "登录命令",
     "cliCopyInstall": "安装命令",
-    "cliSessionHint": "直接调用本机官方 CLI 的原生登录态，无需 API Key，不读取或转发任何 Token。"
+    "cliSessionHint": "直接调用本机官方 CLI 的原生登录态，无需 API Key，不读取或转发任何 Token。",
+    "dailyUsageLine": "今日用量 · 本地 {{localTok}} tok（省约 ${{saved}}）· 云端 {{cloudTok}} tok（约 ${{cost}}）",
+    "primaryBadge": "主通道"
   },
   "memory": {
     "title": "长期记忆",
@@ -299,7 +302,10 @@
     "localServerUrl": "本地服务地址",
     "cloudBaseUrl": "云端 API 地址",
     "cloudModel": "云端模型名",
-    "cloudApiKey": "云端 API Key（系统 Keychain / DPAPI 加密）"
+    "cloudApiKey": "云端 API Key（系统 Keychain / DPAPI 加密）",
+    "gmailChromeReuseHint": "已通过 Google Chrome 自动复用 Gmail 登录态，无需填写以下内容；仅在使用外部远程 Gmail MCP 时填写。",
+    "oauthOrTokenPlaceholder": "留空则自动走浏览器 OAuth 2.1 授权（也可手填 Token）",
+    "githubGhReused": "已自动复用本机 GitHub CLI (gh) 登录态"
   },
   "advanced": {
     "title": "高级调优",
@@ -324,7 +330,8 @@
     "routingRagHarness": "路由、RAG 与工具",
     "sectionEngine": "推理与显存管理",
     "sectionIntelligence": "智能增强与工具",
-    "sectionKvPort": "KV 快照与本地端点"
+    "sectionKvPort": "KV 快照与本地端点",
+    "proTuningTitle": "高级引擎调优与 KV 快照"
   },
   "palette": {
     "placeholder": "搜索历史会话、消息正文或快捷操作…",
@@ -335,7 +342,10 @@
     "actionSettings": "打开偏好设置",
     "matchingThreads": "命中会话 ({{count}})",
     "recentThreads": "最近会话",
-    "noMatches": "未找到匹配的会话或消息内容"
+    "noMatches": "未找到匹配的会话或消息内容",
+    "hintDesktop": "↑↓ 选择 · ↵ 打开 · Esc 关闭",
+    "hintMobile": "点击条目跳转",
+    "itemCount": "{count} 项"
   },
   "scheduled": {
     "title": "定时任务",
@@ -383,7 +393,8 @@
     "send": "提问 ↑",
     "screenshotPrompt": "请简洁描述这张截图并提取关键文字信息。",
     "tip": "提示：在任意应用中按 ⌘⇧K 随时唤起快捷提问，支持直接粘贴剪贴板截图离线识图。",
-    "footerDefault": "极速直出 · KV 缓存已开启"
+    "footerDefault": "极速直出 · KV 缓存已开启",
+    "thinking": "正在思考…"
   },
   "workspace": {
     "filesTab": "文件",
@@ -440,7 +451,12 @@
     "checkedUpdates": "已检查 Stoa 更新",
     "downloadCancelled": "已取消模型下载",
     "memorySaved": "已存入长期记忆（{{scope}}）",
-    "memoryUsageHint": "用法：/remember <需要长期记住的偏好或项目约定>"
+    "memoryUsageHint": "用法：/remember <需要长期记住的偏好或项目约定>",
+    "missingLlamaServer": "未检测到本地引擎 llama-server，请在「运行环境」中点击一键安装",
+    "routeVision": "视觉识图",
+    "routeDeepThink": "深度推理",
+    "routeCloud": "云端路由",
+    "routeFastChat": "快速对话"
   },
   "tools": {
     "taskPlan": "任务进度",
@@ -546,7 +562,9 @@
     "inheritedHistory": "以上为继承的历史消息",
     "artifactPreviewHint": "点击右侧预览",
     "deliverablesChanged": "已改动 {{count}} 个文件 · 查看 Changes",
-    "continuePrompt": "请接着刚才中断的地方继续写完"
+    "continuePrompt": "请接着刚才中断的地方继续写完",
+    "forkBranch": "从此处分叉新对话",
+    "forkedNotice": "已从该回复分叉出新的分支对话"
   },
   "compare": {
     "title": "多模型并行对比 (Arena)",
@@ -557,7 +575,10 @@
     "adoptReply": "采纳此回复",
     "placeholder": "输入要对比的提示词…",
     "runBtn": "开始对比",
-    "adoptedNotice": "已采纳 {{model}} 的对比回复"
+    "adoptedNotice": "已采纳 {{model}} 的对比回复",
+    "singleModelHint": "当前仅检测到 1 个可用模型；配置云端 API 或第二个本地模型后可并排对比",
+    "modelA": "模型 A",
+    "modelB": "模型 B"
   },
   "hf": {
     "title": "搜索 HuggingFace GGUF 模型",
@@ -636,7 +657,20 @@
     "invalidPairLink": "无效的配对链接（应以 stoa://pair?url=...&token=... 开头）",
     "pairedNotice": "已配对桌面端：{{name}}",
     "switchedNotice": "已切换到桌面端：{{name}}",
-    "removedNotice": "已移除该桌面端配对"
+    "removedNotice": "已移除该桌面端配对",
+    "qrBtn": "扫码配对",
+    "qrTitle": "手机扫码一键配对",
+    "qrDesc": "用 iPhone / 安卓相机扫描此二维码，会自动拉起 Stoa 移动端并加密保存凭证。",
+    "switchDevice": "切换",
+    "activeDevice": "当前",
+    "addAnotherDesktop": "从剪贴板添加另一台电脑",
+    "copyPairLink": "复制手机配对链接",
+    "invalidRelayUrl": "中继地址需以 https:// 或 http:// 开头",
+    "switchedRelay": "已切换 5G 中继（{host}），请重新复制配对链接",
+    "switchedLan": "已切回局域网直连模式",
+    "savedRelay": "已保存 5G 中继地址（已加密存入钥匙串），启动网关即生效",
+    "clearedRelay": "已清除自定义中继，将使用局域网直连",
+    "sentToDesktop": "已发送至桌面端 Stoa 执行…"
   },
   "notifications": {
     "title": "通知中心",
@@ -649,6 +683,10 @@
     "enableOsBtn": "开启通知",
     "enabledNotice": "已开启系统通知",
     "deniedNotice": "系统通知已被系统设置拦截，请在系统偏好中开启",
-    "empty": "暂无未读通知"
+    "empty": "暂无未读通知",
+    "emptyHint": "后台回复、高危审批与系统状态更新会汇总在这里",
+    "remoteReplyDone": "桌面端已完成回复 · {title}",
+    "remoteApprovalWaiting": "桌面端等待审批：{tool}",
+    "approvalRequired": "需要审批：{tool}"
   }
 }

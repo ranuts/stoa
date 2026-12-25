@@ -379,10 +379,14 @@ export function EngineDrawer(props: SettingsModalProps) {
                       }
                     >
                       <Each of={searchHits()} key={(h) => `${h.tab}:${h.titleEn}`}>
-                        {(hit) => (
+                        {(hit, idx) => (
                           <View
                             role="button"
-                            class="px-2.5 py-2 rounded-lg hover:bg-sidebar-accent/80 flex-col gap-0.5 transition-colors"
+                            class={`px-2.5 py-2 rounded-lg flex-col gap-0.5 transition-colors ${
+                              idx() === selectedHitIdx()
+                                ? "bg-sidebar-accent"
+                                : "hover:bg-sidebar-accent/80"
+                            }`}
                             onPress={() => {
                               props.onSelectTab(hit().tab);
                               setSearchQuery("");

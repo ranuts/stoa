@@ -8,7 +8,7 @@ Lightweight, zero-idle-cost Cloudflare Workers + Durable Objects relay (WebSocke
 
 ```bash
 cd relay
-npx wrangler deploy
+bunx wrangler deploy
 ```
 
 Wrangler prints your private Worker URL, e.g. `https://stoa-relay.<your-subdomain>.workers.dev` (or bind your own custom domain in Cloudflare Dashboard).
@@ -19,7 +19,7 @@ Set an encrypted Worker secret so nobody else can create rooms or consume your f
 
 ```bash
 cd relay
-npx wrangler secret put RELAY_SECRET
+bunx wrangler secret put RELAY_SECRET
 ```
 
 When `RELAY_SECRET` is set, every `/room/*` request must include `X-Relay-Secret: <secret>` or `?key=<secret>`, otherwise the Worker immediately returns `403 Forbidden` at the edge before touching any Durable Object.
@@ -30,7 +30,7 @@ While Stoa Mobile is running, it receives instant local notifications over WebSo
 
 ```bash
 cd relay
-npx wrangler secret put PUSH_WEBHOOK_URL
+bunx wrangler secret put PUSH_WEBHOOK_URL
 ```
 
 Whenever Desktop finishes a reply or requests an HITL tool approval and no mobile WebSocket is connected, `stoa-relay` posts `{ title, body, source: "stoa-relay", ts }` to your webhook.

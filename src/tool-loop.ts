@@ -1,0 +1,304 @@
+import { formatApprovalDetail } from "./components/ApprovalModal";
+import {
+  checkReadPathSecurity,
+  executeLocalTool,
+  isMutatingTool,
+  isReadFsTool,
+  spillAndCompactToolOutput,
+  type ApprovalOutcome,
+  type ApprovalRequest,
+} from "./harness";
+import {
+  approvalScopeKey,
+  assessToolRisk,
+  buildWriteFileDiffPreview,
+  captureWriteBackup,
+} from "./hitl";
+import { callMcpTool, type McpServerConnection } from "./mcp";
+import { callChromeMcpTool, type StdioMcpConnection } from "./mcp-stdio";
+import type { ArtifactItem, PlanStep, Session, ToolCallRecord } from "./types";
+
+export interface SingleToolExecutionContext {
+  sessionId: string;
+  assistantMsgId: string;
+  permissionMode: "ask" | "readonly" | "auto";
+  workspaceDir: string;
+  mcpConn: McpServerConnection | null;
+  chromeMcpConn: StdioMcpConnection | null;
+  callExtraMcpTool?: (toolName: string, rawArgs: string) => Promise<string | null>;
+  executedTools: ToolCallRecord[];
+  publishedArtifacts: ArtifactItem[];
+  nextId: (prefix: string) => string;
+  updateSession: (id: string, fn: (s: Session) => Session) => void;
+  requestToolApproval: (req: ApprovalRequest) => Promise<ApprovalOutcome>;
+  requestAskUser: (question: string, options: string[]) => Promise<string>;
+  onPublishArtifact?: (artifact: ArtifactItem) => void;
+  onUpdatePlan: (steps: PlanStep[]) => void;
+  onRecordDeliverable: (toolName: string, rawArgs: string, toolCallId: string) => void;
+}
+
+/**
+ * Dispatches one model-emitted tool call through repeat-call guard, built-in
+ * UI tools (`update_plan`, `publish_artifact`, `ask_user`), read/write HITL
+ * security policy, backup capture, live shell output streaming, and MCP/Chrome/local
+ * execution. Returns the compacted tool output string for the next model turn.
+ */
+export async function executeSingleToolCall(
+  ctx: SingleToolExecutionContext,
+  tc: { id: string; name: string; args: string },
+  check: { repeated: boolean; advisory?: string },
+): Promise<string> {
+  const { sessionId, assistantMsgId, executedTools, publishedArtifacts, nextId } = ctx;
+  const tcId = tc.id || nextId("tc");
+  let output: string;
+
+  if (check.repeated && check.advisory) {
+    output = check.advisory;
+  } else if (tc.name === "update_plan") {
+    try {
+      const parsed = JSON.parse(tc.args) as { steps?: Array<{ title?: string; status?: string }> };
+      const validSteps: PlanStep[] = (parsed.steps ?? [])
+        .filter((s) => typeof s?.title === "string" && s.title.trim())
+        .slice(0, 12)
+        .map((s) => ({
+          title: String(s.title).trim(),
+          status: s.status === "done" || s.status === "in_progress" ? s.status : "pending",
+        }));
+      ctx.onUpdatePlan(validSteps);
+      ctx.updateSession(sessionId, (s) => ({
+        ...s,
+        messages: s.messages.map((m) =>
+          m.id === assistantMsgId ? { ...m, plan: validSteps } : m,
+        ),
+      }));
+      const doneCount = validSteps.filter((s) => s.status === "done").length;
+      output = JSON.stringify({ ok: true, total: validSteps.length, done: doneCount });
+    } catch {
+      output = "Error: invalid steps JSON for update_plan";
+    }
+  } else if (tc.name === "publish_artifact") {
+    try {
+      const parsed = JSON.parse(tc.args || "{}") as {
+        id?: string;
+        title?: string;
+        kind?: string;
+        lang?: string;
+        content?: string;
+      };
+      const title = String(parsed.title ?? "Artifact").trim() || "Artifact";
+      const kind = String(parsed.kind ?? "html").trim().toLowerCase();
+      const lang = kind === "code" ? String(parsed.lang ?? "txt").trim() || "txt" : kind;
+      const content = String(parsed.content ?? "");
+      if (!content.trim()) {
+        output = "Error: artifact content must be non-empty";
+      } else {
+        const id =
+          String(parsed.id ?? title)
+            .toLowerCase()
+            .replace(/[^a-z0-9_-]+/g, "-")
+            .slice(0, 40) || "artifact";
+        const existingIdx = publishedArtifacts.findIndex((a) => a.id === id);
+        const prev = existingIdx >= 0 ? publishedArtifacts[existingIdx] : undefined;
+        const nextVer = (prev?.version ?? 0) + 1;
+        const versions = [
+          ...(prev?.versions ?? []),
+          { version: nextVer, content, createdAt: Date.now() },
+        ];
+        const item: ArtifactItem = {
+          id,
+          title,
+          lang,
+          content,
+          version: nextVer,
+          versions,
+        };
+        if (existingIdx >= 0) publishedArtifacts[existingIdx] = item;
+        else publishedArtifacts.push(item);
+        ctx.onPublishArtifact?.(item);
+        ctx.updateSession(sessionId, (s) => ({
+          ...s,
+          messages: s.messages.map((m) =>
+            m.id === assistantMsgId ? { ...m, artifacts: [...publishedArtifacts] } : m,
+          ),
+        }));
+        output = JSON.stringify({ ok: true, id, title, lang, version: nextVer });
+      }
+    } catch {
+      output = "Error: invalid JSON for publish_artifact";
+    }
+  } else if (tc.name === "ask_user") {
+    let question = "Please clarify how you would like me to proceed.";
+    let options: string[] = [];
+    try {
+      const parsed = JSON.parse(tc.args) as { question?: string; options?: unknown };
+      if (typeof parsed.question === "string" && parsed.question.trim()) {
+        question = parsed.question.trim();
+      }
+      if (Array.isArray(parsed.options)) {
+        options = parsed.options.map((o) => String(o)).filter(Boolean).slice(0, 5);
+      }
+    } catch {
+      // fallback
+    }
+    const userAnswer = await ctx.requestAskUser(question, options);
+    output = JSON.stringify({ question, user_answer: userAnswer });
+  } else {
+    let approved = true;
+    let denialFeedback: string | undefined;
+    let blockedSensitive = false;
+
+    if (isReadFsTool(tc.name)) {
+      let rawTargetPath = "";
+      try {
+        const parsed = JSON.parse(tc.args || "{}") as { path?: string };
+        rawTargetPath = String(parsed.path ?? ctx.workspaceDir ?? "");
+      } catch {
+        rawTargetPath = "";
+      }
+      const readGuard = checkReadPathSecurity(rawTargetPath, ctx.workspaceDir || undefined);
+      if (readGuard.requiresApproval) {
+        if (ctx.permissionMode === "readonly" && readGuard.isSensitive) {
+          approved = false;
+          blockedSensitive = true;
+        } else {
+          const outcome = await ctx.requestToolApproval({
+            toolName: tc.name,
+            summary:
+              tc.name === "read_text_file"
+                ? "Read local file"
+                : tc.name === "search_workspace"
+                  ? "Search local directory"
+                  : tc.name === "glob_files"
+                    ? "Find files in directory"
+                    : "List local directory",
+            detail: readGuard.resolvedPath || rawTargetPath,
+            riskLevel: readGuard.isSensitive ? "high" : "normal",
+            riskReason: readGuard.reason,
+            scopeKey: readGuard.isSensitive ? null : `read:${readGuard.resolvedPath}`,
+            scopeLabel: readGuard.isSensitive ? undefined : readGuard.resolvedPath,
+          });
+          approved = outcome.decision !== "deny";
+          denialFeedback = outcome.feedback;
+        }
+      }
+    } else if (isMutatingTool(tc.name)) {
+      if (ctx.permissionMode === "readonly") {
+        approved = false;
+      } else if (ctx.permissionMode === "ask") {
+        const risk = assessToolRisk(tc.name, tc.args, ctx.workspaceDir || undefined);
+        const scope = approvalScopeKey(tc.name, tc.args, ctx.workspaceDir || undefined);
+        const diffDetail =
+          tc.name === "write_text_file" || tc.name === "edit_file"
+            ? await buildWriteFileDiffPreview(tc.args, ctx.workspaceDir || undefined)
+            : null;
+        const outcome = await ctx.requestToolApproval({
+          toolName: tc.name,
+          summary:
+            tc.name === "run_shell"
+              ? "Run shell command"
+              : tc.name === "run_applescript"
+                ? "Run AppleScript"
+                : tc.name === "open_app_or_url"
+                  ? "Open app or URL"
+                  : tc.name === "edit_file"
+                    ? "Edit local file"
+                    : "Write local file",
+          detail: diffDetail ?? formatApprovalDetail(tc.name, tc.args),
+          riskLevel: risk.level,
+          riskReason: risk.reason,
+          scopeKey: scope.key,
+          scopeLabel: scope.label,
+        });
+        approved = outcome.decision !== "deny";
+        denialFeedback = outcome.feedback;
+      }
+    }
+
+    if (!approved) {
+      output = blockedSensitive
+        ? `Blocked: sensitive path access denied ("${tc.name}").`
+        : ctx.permissionMode === "readonly"
+          ? `Blocked: Stoa is in Read-Only permission mode ("${tc.name}" denied).`
+          : denialFeedback
+            ? `User denied "${tc.name}" with feedback: "${denialFeedback}". Adjust your approach based on this guidance.`
+            : `User denied execution of "${tc.name}". Continue without running this tool.`;
+    } else {
+      if (tc.name === "write_text_file" || tc.name === "edit_file") {
+        await captureWriteBackup(tcId, tc.args, ctx.workspaceDir || undefined);
+      }
+      let liveIndex = -1;
+      if (tc.name === "run_shell") {
+        liveIndex = executedTools.length;
+        executedTools.push({ id: tcId, name: tc.name, args: tc.args, result: "Running…" });
+        ctx.updateSession(sessionId, (s) => ({
+          ...s,
+          messages: s.messages.map((m) =>
+            m.id === assistantMsgId ? { ...m, toolCalls: [...executedTools] } : m,
+          ),
+        }));
+      }
+      const extraOut = ctx.callExtraMcpTool ? await ctx.callExtraMcpTool(tc.name, tc.args) : null;
+      const isMcp = extraOut === null && tc.name.startsWith("mcp__") && ctx.mcpConn !== null;
+      const isChrome =
+        extraOut === null && tc.name.startsWith("chrome__") && ctx.chromeMcpConn !== null;
+      let rawOut: string;
+      try {
+        rawOut =
+          extraOut !== null
+            ? extraOut
+            : isMcp
+              ? await callMcpTool(ctx.mcpConn!.url, tc.name, tc.args, ctx.mcpConn!.authToken)
+              : isChrome
+                ? await callChromeMcpTool(tc.name, tc.args)
+                : await executeLocalTool(
+                    tc.name,
+                    tc.args,
+                    ctx.workspaceDir || undefined,
+                    liveIndex >= 0
+                      ? (partial) => {
+                          executedTools[liveIndex] = {
+                            id: tcId,
+                            name: tc.name,
+                            args: tc.args,
+                            result: partial,
+                          };
+                          ctx.updateSession(sessionId, (s) => ({
+                            ...s,
+                            messages: s.messages.map((m) =>
+                              m.id === assistantMsgId
+                                ? { ...m, toolCalls: [...executedTools] }
+                                : m,
+                            ),
+                          }));
+                        }
+                      : undefined,
+                  );
+      } catch (toolErr) {
+        rawOut = `Error running ${tc.name}: ${toolErr instanceof Error ? toolErr.message : String(toolErr)}`;
+      }
+      output = await spillAndCompactToolOutput(tc.name, rawOut);
+      if (!output.startsWith("Error")) {
+        ctx.onRecordDeliverable(tc.name, tc.args, tcId);
+      }
+      if (liveIndex >= 0) {
+        executedTools[liveIndex] = { id: tcId, name: tc.name, args: tc.args, result: output };
+      }
+    }
+  }
+
+  if (!executedTools.some((item) => item.id === tcId)) {
+    executedTools.push({
+      id: tcId,
+      name: tc.name,
+      args: tc.args,
+      result: output,
+    });
+  }
+  ctx.updateSession(sessionId, (s) => ({
+    ...s,
+    messages: s.messages.map((m) =>
+      m.id === assistantMsgId ? { ...m, toolCalls: [...executedTools] } : m,
+    ),
+  }));
+  return output;
+}

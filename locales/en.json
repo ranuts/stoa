@@ -119,7 +119,8 @@
     "pasteScreenshot": "Paste Screenshot",
     "webSearchMenu": "Web Search",
     "temperature": "Temperature",
-    "maxTokens": "Max Tokens"
+    "maxTokens": "Max Tokens",
+    "contextTooltip": "Context usage {percent}% · Click to compact history"
   },
   "metrics": {
     "tokPerSec": "{{rate}} tok/s",
@@ -270,7 +271,9 @@
     "cliConnected": "Activated {{name}}",
     "cliCopyLogin": "Login cmd",
     "cliCopyInstall": "Install cmd",
-    "cliSessionHint": "Runs your local official CLI binary directly using its own login session — no API key needed."
+    "cliSessionHint": "Runs your local official CLI binary directly using its own login session — no API key needed.",
+    "dailyUsageLine": "Today · Local {{localTok}} tok (~${{saved}} saved) · Cloud {{cloudTok}} tok (~${{cost}})",
+    "primaryBadge": "PRIMARY"
   },
   "memory": {
     "title": "Memory",
@@ -299,7 +302,10 @@
     "localServerUrl": "Local Server URL",
     "cloudBaseUrl": "Cloud Base URL",
     "cloudModel": "Cloud Model",
-    "cloudApiKey": "Cloud API Key (OS Keychain / DPAPI)"
+    "cloudApiKey": "Cloud API Key (OS Keychain / DPAPI)",
+    "gmailChromeReuseHint": "Already using your signed-in Google Chrome Gmail session (no setup needed). Fill below only for an external Gmail MCP.",
+    "oauthOrTokenPlaceholder": "Leave blank for browser OAuth 2.1 (or paste Token)",
+    "githubGhReused": "Reused local GitHub CLI (gh) auth"
   },
   "advanced": {
     "title": "Advanced",
@@ -324,7 +330,8 @@
     "routingRagHarness": "Routing, RAG & Harness",
     "sectionEngine": "Engine & Memory",
     "sectionIntelligence": "Intelligence & Tools",
-    "sectionKvPort": "KV Snapshots & Endpoint"
+    "sectionKvPort": "KV Snapshots & Endpoint",
+    "proTuningTitle": "Advanced Engine Tuning & KV Snapshots"
   },
   "palette": {
     "placeholder": "Search threads, message text, or actions…",
@@ -335,7 +342,10 @@
     "actionSettings": "Open Settings",
     "matchingThreads": "Matching Threads ({{count}})",
     "recentThreads": "Recent Threads",
-    "noMatches": "No matching threads or messages"
+    "noMatches": "No matching threads or messages",
+    "hintDesktop": "↑↓ Navigate · ↵ Open · Esc Close",
+    "hintMobile": "Tap an item to open",
+    "itemCount": "{count} items"
   },
   "scheduled": {
     "title": "Scheduled Tasks",
@@ -383,7 +393,8 @@
     "send": "Ask ↑",
     "screenshotPrompt": "Describe this screenshot and extract key text concisely.",
     "tip": "Tip: Press ⌘⇧K from any app to open Quick Ask. Paste a screenshot for instant offline vision.",
-    "footerDefault": "Fast Reply · KV Cache ON"
+    "footerDefault": "Fast Reply · KV Cache ON",
+    "thinking": "Thinking…"
   },
   "workspace": {
     "filesTab": "Files",
@@ -440,7 +451,12 @@
     "checkedUpdates": "Checked for Stoa updates",
     "downloadCancelled": "Download cancelled",
     "memorySaved": "Saved to memory ({{scope}})",
-    "memoryUsageHint": "Usage: /remember <preference or project fact>"
+    "memoryUsageHint": "Usage: /remember <preference or project fact>",
+    "missingLlamaServer": "Local llama-server not found — click Install in Runtime & Engine",
+    "routeVision": "Vision",
+    "routeDeepThink": "Deep Think",
+    "routeCloud": "Cloud",
+    "routeFastChat": "Fast Chat"
   },
   "tools": {
     "taskPlan": "Task Plan",
@@ -546,7 +562,9 @@
     "inheritedHistory": "Inherited history above",
     "artifactPreviewHint": "Click to preview",
     "deliverablesChanged": "{{count}} file(s) changed · View Changes",
-    "continuePrompt": "Continue from where you stopped"
+    "continuePrompt": "Continue from where you stopped",
+    "forkBranch": "Fork to new thread",
+    "forkedNotice": "Forked into a new branch thread"
   },
   "compare": {
     "title": "Side-by-Side Model Compare",
@@ -557,7 +575,10 @@
     "adoptReply": "Adopt Reply",
     "placeholder": "Enter prompt to compare…",
     "runBtn": "Compare",
-    "adoptedNotice": "Adopted reply from {{model}}"
+    "adoptedNotice": "Adopted reply from {{model}}",
+    "singleModelHint": "Only 1 model configured — add a Cloud API or 2nd local model to compare side-by-side",
+    "modelA": "Model A",
+    "modelB": "Model B"
   },
   "hf": {
     "title": "Search HuggingFace GGUF Hub",
@@ -636,7 +657,20 @@
     "invalidPairLink": "Invalid pairing link (expected stoa://pair?url=...&token=...)",
     "pairedNotice": "Paired with Desktop: {{name}}",
     "switchedNotice": "Switched desktop to {{name}}",
-    "removedNotice": "Removed paired desktop"
+    "removedNotice": "Removed paired desktop",
+    "qrBtn": "QR Code",
+    "qrTitle": "Scan with Phone Camera to Pair",
+    "qrDesc": "Point your iPhone or Android camera here to open Stoa Mobile and pair automatically.",
+    "switchDevice": "Use",
+    "activeDevice": "Active",
+    "addAnotherDesktop": "Add Another Desktop from Clipboard",
+    "copyPairLink": "Copy Mobile Pair Link",
+    "invalidRelayUrl": "Relay URL must start with https:// or http://",
+    "switchedRelay": "5G Relay active ({host}) — copy a fresh pairing link",
+    "switchedLan": "Switched back to LAN Wi-Fi direct mode",
+    "savedRelay": "Saved 5G Relay URL in Keychain — start Gateway to activate",
+    "clearedRelay": "Cleared custom relay — using LAN Wi-Fi direct mode",
+    "sentToDesktop": "Sent to Desktop Stoa…"
   },
   "notifications": {
     "title": "Notifications",
@@ -649,6 +683,10 @@
     "enableOsBtn": "Enable",
     "enabledNotice": "System notifications enabled",
     "deniedNotice": "System notifications are blocked in OS Settings",
-    "empty": "You're all caught up"
+    "empty": "You're all caught up",
+    "emptyHint": "Background replies, approvals, and status updates appear here",
+    "remoteReplyDone": "Desktop reply ready · {title}",
+    "remoteApprovalWaiting": "Desktop approval needed: {tool}",
+    "approvalRequired": "Approval needed: {tool}"
   }
 }

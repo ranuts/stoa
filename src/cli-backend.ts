@@ -362,14 +362,24 @@ export function buildCliSpawnArgs(params: {
   }
 
   if (agent === "codex") {
-    const args: string[] = [
-      "exec",
-      "--json",
-      "--ephemeral",
-      "--skip-git-repo-check",
-      "-s",
-      permissionMode === "auto" ? "workspace-write" : "read-only",
-    ];
+    const args: string[] = resumeSessionId
+      ? [
+          "exec",
+          "resume",
+          resumeSessionId,
+          "--json",
+          "--skip-git-repo-check",
+          "-s",
+          permissionMode === "auto" ? "workspace-write" : "read-only",
+        ]
+      : [
+          "exec",
+          "--json",
+          ...(persistSession ? [] : ["--ephemeral"]),
+          "--skip-git-repo-check",
+          "-s",
+          permissionMode === "auto" ? "workspace-write" : "read-only",
+        ];
     if (cleanModel) {
       args.push("-m", cleanModel);
     }
@@ -386,6 +396,9 @@ export function buildCliSpawnArgs(params: {
 
   // Google Gemini CLI
   const args: string[] = ["--output-format", "stream-json"];
+  if (resumeSessionId) {
+    args.push("--resume", resumeSessionId);
+  }
   if (cleanModel) {
     args.push("-m", cleanModel);
   }
@@ -495,6 +508,9 @@ export function parseCodexStreamLine(line: string): ParsedCliDelta | null {
   }
 
   const type = String(obj.type ?? "");
+  if (type === "thread.started" && typeof obj.thread_id === "string" && obj.thread_id.trim()) {
+    return { sessionId: obj.thread_id.trim() };
+  }
   if (
     (type === "item.completed" || type === "item.updated") &&
     obj.item &&
@@ -559,8 +575,15 @@ export function parseGeminiStreamLine(line: string): ParsedCliDelta | null {
   }
 
   const type = String(obj.type ?? "");
+  const sessionId =
+    typeof obj.session_id === "string" && obj.session_id.trim() ? obj.session_id.trim() : undefined;
+  if (type === "init" && sessionId) {
+    return { sessionId };
+  }
   if (type === "message" && obj.role === "assistant" && typeof obj.content === "string") {
-    return obj.delta === true ? { contentDelta: obj.content } : { finalContent: obj.content };
+    return obj.delta === true
+      ? { contentDelta: obj.content, sessionId }
+      : { finalContent: obj.content, sessionId };
   }
   if (type === "result") {
     if (obj.status === "error") {
@@ -569,6 +592,7 @@ export function parseGeminiStreamLine(line: string): ParsedCliDelta | null {
     const stats = obj.stats as { input_tokens?: number; output_tokens?: number } | undefined;
     return {
       finalContent: typeof obj.response === "string" ? obj.response : undefined,
+      sessionId,
       promptTokens: typeof stats?.input_tokens === "number" ? stats.input_tokens : undefined,
       outputTokens: typeof stats?.output_tokens === "number" ? stats.output_tokens : undefined,
     };
@@ -655,7 +679,7 @@ export async function streamCliBackend(
   const tempImagePaths = await materializeLatestImages(params.history);
 
   const runOnce = (resumeId?: string): Promise<StreamChatResult> => {
-    const useResume = params.agent === "claude" && Boolean(resumeId);
+    const useResume = Boolean(resumeId);
     const latestTurn = maskedHistory[maskedHistory.length - 1];
     const promptText =
       useResume && latestTurn
@@ -673,7 +697,7 @@ export async function streamCliBackend(
       workspaceDir: params.workspaceDir,
       permissionMode: params.permissionMode,
       resumeSessionId: useResume ? resumeId : undefined,
-      persistSession: params.agent === "claude" && Boolean(params.onSessionId),
+      persistSession: Boolean(params.onSessionId),
       imagePaths: tempImagePaths,
     });
 

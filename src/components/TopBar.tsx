@@ -216,8 +216,8 @@ export function TopBar(props: TopBarProps) {
         <If when={Boolean(props.onOpenNotifications)}>
           <View
             role="button"
-            accessibilityLabel="Notifications"
-            tooltip={<Tooltip>Notifications</Tooltip>}
+            accessibilityLabel={props.t().notificationsLabel}
+            tooltip={<Tooltip>{props.t().notificationsLabel}</Tooltip>}
             class={`relative ${props.desktop ? "w-7 h-7" : "w-9 h-9"} rounded-lg items-center justify-center hover:bg-muted/70 active:scale-95 transition-all duration-150 focus-visible:ring-2 focus-visible:ring-ring`}
             onPress={props.onOpenNotifications}
           >

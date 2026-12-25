@@ -3,6 +3,13 @@
   "version": "0.1.5",
   "private": true,
   "type": "module",
+  "scripts": {
+    "verify": "bun scripts/verify-quality.ts",
+    "check": "nsh check",
+    "test": "nsh test",
+    "build": "nsh build",
+    "dev": "nsh dev"
+  },
   "dependencies": {
     "ranlexer": "^0.3.0"
   }

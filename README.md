@@ -8,7 +8,7 @@
 
 Native cross-platform local LLM & Agent workbench built with [Longbridge NSH (Native Shell)](https://github.com/longbridge/nsh) and [`llama.cpp`](https://github.com/ggml-org/llama.cpp) — running natively across **macOS, Windows, Linux, iOS, and Android**.
 
-Stoa combines a **native lightweight footprint** (AppKit / Win32 / GTK4 / UIKit / Android + Rust runtime, self-contained macOS bundle with embedded `llama-server` + Metal backends, zero Electron tax), **maximum out-of-the-box local performance** (`32K Q8` KV cache, zero-VRAM `N-gram` speculative decoding, SSD KV slot persistence, seamless auto-start/auto-unload), and a **Mobile Companion & Remote Desktop bridge** so your iPhone/Android can run prompts, approve HITL tool calls, switch across multiple computers, and view/control your Mac screen over LAN Wi-Fi or a self-hosted 5G Cloudflare Worker relay.
+Stoa combines a **native lightweight footprint** (AppKit / Win32 / GTK4 / UIKit / Android + Rust runtime, slim on-demand desktop bundles with 1-click `llama-server` install, zero Electron tax), **maximum out-of-the-box local performance** (`32K Q8` KV cache, zero-VRAM `N-gram` speculative decoding, SSD KV slot persistence, seamless auto-start/auto-unload), and a **Mobile Companion & Remote Desktop bridge** so your iPhone/Android can run prompts, approve HITL tool calls, switch across multiple computers, and view/control your Mac screen over LAN Wi-Fi or a self-hosted 5G Cloudflare Worker relay.
 
 <p align="center">
   <picture>
@@ -22,7 +22,7 @@ Stoa combines a **native lightweight footprint** (AppKit / Win32 / GTK4 / UIKit 
 
 ### macOS (Apple Silicon) — Zero Dependencies
 
-> **Everything is bundled inside `Stoa.app`** (`llama-server` + Metal GPU / Accelerate / Apple Silicon CPU backends). **No Homebrew or separate `llama.cpp` install required.** Only GGUF model weights are downloaded on first launch (or automatically reused from existing Ollama / LM Studio / HuggingFace caches).
+> **Slim native macOS bundle (`Stoa.app`)** with automatic 1-click on-demand `llama-server` install (or instant reuse of existing Homebrew `llama.cpp`, Ollama, LM Studio, or HuggingFace GGUF caches).
 
 **Option 1 — One-line install (recommended)**
 
@@ -95,7 +95,8 @@ brew install --cask --no-quarantine https://raw.githubusercontent.com/chaxus/sto
 Requires [NSH CLI](https://nsh.dev/docs/installation) (`brew install longbridge/tap/nsh`) and `llama.cpp` (`brew install llama.cpp`):
 
 ```bash
-node scripts/verify-quality.mjs
+bun install
+bun scripts/verify-quality.ts
 nsh check
 nsh test
 nsh run

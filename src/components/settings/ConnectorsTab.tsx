@@ -125,9 +125,7 @@ export function ConnectorsTab(props: SettingsModalProps) {
           actionLabel: running ? L("common.stop") : L("common.start"),
           onAction: () => props.onToggleGateway(),
           helperLabel: pairLink
-            ? zh()
-              ? "复制手机配对链接"
-              : "Copy Mobile Pair Link"
+            ? L("remote.copyPairLink")
             : running
               ? DEFAULT_MCP_SERVER_URL
               : "",
@@ -220,9 +218,7 @@ export function ConnectorsTab(props: SettingsModalProps) {
           </View>
           <If when={expandedForm() === "gmail" && Boolean(props.chromeMcpConn())}>
             <Text class="text-[11.5px] text-accent">
-              {zh()
-                ? "已通过 Google Chrome 自动复用 Gmail 登录态，无需填写以下内容；仅在使用外部远程 Gmail MCP 时填写。"
-                : "Already using your signed-in Google Chrome Gmail session (no setup needed). Fill below only for an external Gmail MCP."}
+              {L("connectors.gmailChromeReuseHint")}
             </Text>
           </If>
           <View class="flex-col gap-2">
@@ -240,11 +236,7 @@ export function ConnectorsTab(props: SettingsModalProps) {
               <Input
                 class="flex-1 px-3 py-1.5 rounded-[8px] bg-background border border-border text-[12px] text-foreground"
                 masked
-                placeholder={
-                  zh()
-                    ? "留空则自动走浏览器 OAuth 2.1 授权（也可手填 Token）"
-                    : "Leave blank for browser OAuth 2.1 (or paste Token)"
-                }
+                placeholder={L("connectors.oauthOrTokenPlaceholder")}
                 value={mcpTokenDraft()}
                 onChange={(e) => mcpTokenDraft.set(e.value)}
               />

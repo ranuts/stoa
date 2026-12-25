@@ -217,6 +217,44 @@ export function buildCompliantFailoverCandidates(opts: {
   return candidates;
 }
 
+export interface DailyUsageSummary {
+  localRequests: number;
+  localOutputTokens: number;
+  cloudRequests: number;
+  cloudOutputTokens: number;
+  estimatedCloudUsd: number;
+  estimatedLocalSavedUsd: number;
+}
+
+// Blended flagship cloud output rate ($15 / 1M output tokens) for savings/spend estimates
+const BLENDED_CLOUD_USD_PER_1K_OUT = 0.015;
+
+export function getDailyUsageSummary(now = Date.now()): DailyUsageSummary {
+  const day = currentDayKey(now);
+  let localRequests = 0;
+  let localOutputTokens = 0;
+  let cloudRequests = 0;
+  let cloudOutputTokens = 0;
+  for (const st of healthMap.values()) {
+    if (st.dayKey !== day) continue;
+    if (st.providerId === "local") {
+      localRequests += st.requestsToday;
+      localOutputTokens += st.outputTokensToday;
+    } else {
+      cloudRequests += st.requestsToday;
+      cloudOutputTokens += st.outputTokensToday;
+    }
+  }
+  return {
+    localRequests,
+    localOutputTokens,
+    cloudRequests,
+    cloudOutputTokens,
+    estimatedCloudUsd: (cloudOutputTokens / 1000) * BLENDED_CLOUD_USD_PER_1K_OUT,
+    estimatedLocalSavedUsd: (localOutputTokens / 1000) * BLENDED_CLOUD_USD_PER_1K_OUT,
+  };
+}
+
 export function resetProviderPoolForTests(): void {
   healthMap.clear();
   customFailoverOrder = [];

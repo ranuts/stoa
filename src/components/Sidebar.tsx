@@ -211,7 +211,9 @@ export function Sidebar(props: SidebarProps) {
               {props.t().searchThreads}
             </Text>
           </View>
-          <Text class="text-xs text-muted-foreground/60">⌘K</Text>
+          <If when={isDesktop}>
+            <Text class="text-xs text-muted-foreground/60">⌘K</Text>
+          </If>
         </View>
 
         <View

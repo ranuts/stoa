@@ -136,6 +136,7 @@ export interface UiStrings {
   moreModels: string;
   generalSection: string;
   settingsLabel: string;
+  notificationsLabel: string;
   quickAskTitle: string;
   quickAskPlaceholder: string;
   quickAskPaste: string;
@@ -246,6 +247,7 @@ export function getStrings(locale: Locale): UiStrings {
     moreModels: t("models.moreModels"),
     generalSection: t("settings.generalSection"),
     settingsLabel: t("settings.title"),
+    notificationsLabel: t("notifications.title"),
     quickAskTitle: t("quickAsk.title"),
     quickAskPlaceholder: t("quickAsk.placeholder"),
     quickAskPaste: t("quickAsk.paste"),

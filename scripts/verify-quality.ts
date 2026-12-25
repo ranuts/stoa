@@ -1,33 +1,35 @@
-#!/usr/bin/env node
-/**
- * Lightweight mechanical quality gate for Stoa (inspired by DeepSeek Harness verify-* scripts).
- * Checks:
- *  1. Locale key parity between locales/en.json and locales/zh-CN.json
- *  2. Version parity between nsh.json and package.json
- *  3. Zero legacy ./vendor/ranlexer imports
- */
+#!/usr/bin/env bun
+// Lightweight mechanical quality gate for Stoa (runs natively on Bun + TypeScript).
+// Checks:
+//  1. Locale key parity between locales/en.json and locales/zh-CN.json
+//  2. Version parity between nsh.json and package.json
+//  3. Zero legacy ./vendor/ranlexer imports
+//  4. Valid frontmatter in bundled skills/*/SKILL.md
+//  5. Bidirectional parity between changelogs/*.md and changelogs/README.md
+//  6. Zero TypeScript type escapes (@ts-ignore, @ts-expect-error, as any)
+//  7. Zero stray .js / .mjs / .cjs files in repository source & scripts
 import fs from "node:fs";
 import path from "node:path";
 
 const root = process.cwd();
 let failures = 0;
 
-function fail(msg) {
+function fail(msg: string): void {
   console.error(`✗ ${msg}`);
   failures++;
 }
 
-function pass(msg) {
+function pass(msg: string): void {
   console.log(`✓ ${msg}`);
 }
 
 // 1. Locale key parity
-function flattenKeys(obj, prefix = "") {
-  const out = [];
+function flattenKeys(obj: Record<string, unknown>, prefix = ""): string[] {
+  const out: string[] = [];
   for (const [k, v] of Object.entries(obj)) {
     const full = prefix ? `${prefix}.${k}` : k;
     if (v && typeof v === "object" && !Array.isArray(v)) {
-      out.push(...flattenKeys(v, full));
+      out.push(...flattenKeys(v as Record<string, unknown>, full));
     } else {
       out.push(full);
     }
@@ -35,8 +37,8 @@ function flattenKeys(obj, prefix = "") {
   return out;
 }
 
-const en = JSON.parse(fs.readFileSync(path.join(root, "locales/en.json"), "utf8"));
-const zh = JSON.parse(fs.readFileSync(path.join(root, "locales/zh-CN.json"), "utf8"));
+const en = JSON.parse(fs.readFileSync(path.join(root, "locales/en.json"), "utf8")) as Record<string, unknown>;
+const zh = JSON.parse(fs.readFileSync(path.join(root, "locales/zh-CN.json"), "utf8")) as Record<string, unknown>;
 const enKeys = new Set(flattenKeys(en));
 const zhKeys = new Set(flattenKeys(zh));
 const missingInZh = [...enKeys].filter((k) => !zhKeys.has(k));
@@ -48,27 +50,41 @@ if (missingInZh.length > 0 || missingInEn.length > 0) {
 }
 
 // 2. Version parity
-const nshJson = JSON.parse(fs.readFileSync(path.join(root, "nsh.json"), "utf8"));
-const pkgJson = JSON.parse(fs.readFileSync(path.join(root, "package.json"), "utf8"));
+const nshJson = JSON.parse(fs.readFileSync(path.join(root, "nsh.json"), "utf8")) as {
+  version: string;
+  build?: number;
+};
+const pkgJson = JSON.parse(fs.readFileSync(path.join(root, "package.json"), "utf8")) as {
+  version: string;
+};
 if (nshJson.version !== pkgJson.version) {
   fail(`Version mismatch: nsh.json=${nshJson.version} vs package.json=${pkgJson.version}`);
 } else {
-  pass(`Version parity (${nshJson.version}, build ${nshJson.build})`);
+  pass(`Version parity (${nshJson.version}, build ${nshJson.build ?? 0})`);
 }
 
 // 3. No legacy vendor/ranlexer imports
-function scanTsFiles(dir, out = []) {
+function scanFiles(dir: string, matcher: (name: string) => boolean, out: string[] = []): string[] {
   for (const entry of fs.readdirSync(dir, { withFileTypes: true })) {
-    if (entry.name.startsWith(".") || entry.name === "node_modules") continue;
+    if (
+      entry.name.startsWith(".") ||
+      entry.name === "node_modules" ||
+      entry.name === "dist"
+    ) {
+      continue;
+    }
     const full = path.join(dir, entry.name);
-    if (entry.isDirectory()) scanTsFiles(full, out);
-    else if (/\.(ts|tsx)$/.test(entry.name)) out.push(full);
+    if (entry.isDirectory()) scanFiles(full, matcher, out);
+    else if (matcher(entry.name)) out.push(full);
   }
   return out;
 }
 
-const srcFiles = [path.join(root, "App.tsx"), ...scanTsFiles(path.join(root, "src"))];
-const vendorHits = [];
+const srcFiles = [
+  path.join(root, "App.tsx"),
+  ...scanFiles(path.join(root, "src"), (name) => /\.(ts|tsx)$/.test(name)),
+];
+const vendorHits: string[] = [];
 for (const file of srcFiles) {
   const txt = fs.readFileSync(file, "utf8");
   if (txt.includes("./vendor/ranlexer")) {
@@ -116,7 +132,7 @@ if (fs.existsSync(changelogsDir) && fs.existsSync(changelogIndexPath)) {
       .readdirSync(changelogsDir)
       .filter((name) => name.endsWith(".md") && name !== "README.md"),
   );
-  const linkedFiles = new Set();
+  const linkedFiles = new Set<string>();
   for (const match of indexText.matchAll(/\]\(([0-9]{4}-[0-9]{2}-[0-9]{2}-[^)\s]+\.md)\)/g)) {
     linkedFiles.add(match[1]);
   }
@@ -132,7 +148,7 @@ if (fs.existsSync(changelogsDir) && fs.existsSync(changelogIndexPath)) {
 }
 
 // 6. Zero TypeScript type escapes (@ts-ignore, @ts-expect-error, as any)
-const escapeHits = [];
+const escapeHits: string[] = [];
 const escapeRe = /@ts-ignore|@ts-expect-error|\bas any\b/;
 for (const file of srcFiles) {
   const txt = fs.readFileSync(file, "utf8");
@@ -144,6 +160,16 @@ if (escapeHits.length > 0) {
   fail(`TypeScript type escape found in: ${escapeHits.join(", ")}`);
 } else {
   pass(`Zero TypeScript type escapes (${srcFiles.length} TS/TSX files checked)`);
+}
+
+// 7. Zero legacy JavaScript (.js / .mjs / .cjs) files in project source & scripts
+const strayJsFiles = scanFiles(root, (name) => /\.(js|mjs|cjs)$/.test(name)).map((f) =>
+  path.relative(root, f),
+);
+if (strayJsFiles.length > 0) {
+  fail(`Stray JS file(s) found (use Bun + TypeScript instead): ${strayJsFiles.join(", ")}`);
+} else {
+  pass("Zero legacy .js/.mjs/.cjs files (100% TypeScript + Bun)");
 }
 
 if (failures > 0) {

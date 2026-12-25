@@ -26,6 +26,7 @@ import { connectOpenRouterOAuthPkce } from "../../openrouter-oauth";
 import {
   buildCompliantFailoverCandidates,
   detectLocalGateways,
+  getDailyUsageSummary,
   getProviderFailoverOrder,
   getProviderHealth,
   setProviderFailoverOrder,
@@ -358,6 +359,20 @@ export function ModelsTab(props: SettingsModalProps) {
                   ? ` · Failover (${configuredProviderCount()})`
                   : ""}
               </Text>
+              {(() => {
+                const u = getDailyUsageSummary();
+                if (u.localRequests + u.cloudRequests === 0) return null;
+                return (
+                  <Text class="text-[11px] text-muted-foreground mt-0.5" style={{ numberOfLines: 1 }}>
+                    {L("models.dailyUsageLine", {
+                      localTok: u.localOutputTokens.toLocaleString(),
+                      saved: u.estimatedLocalSavedUsd.toFixed(2),
+                      cloudTok: u.cloudOutputTokens.toLocaleString(),
+                      cost: u.estimatedCloudUsd.toFixed(2),
+                    })}
+                  </Text>
+                );
+              })()}
             </View>
           </View>
           <View class="p-0.5 rounded-[10px] bg-muted flex-row">
@@ -691,7 +706,7 @@ export function ModelsTab(props: SettingsModalProps) {
               <View class="flex-col gap-1.5">
                 <View class="px-2.5 py-1.5 rounded-[8px] bg-accent/10 border border-accent/25 flex-row items-center justify-between gap-2">
                   <View class="flex-row items-center gap-2 flex-1 min-w-0">
-                    <Text class="text-[10.5px] font-semibold text-accent">PRIMARY</Text>
+                    <Text class="text-[10.5px] font-semibold text-accent">{L("models.primaryBadge")}</Text>
                     <Text class="text-[12px] font-medium text-foreground" style={{ numberOfLines: 1 }}>
                       {detectCloudProvider(props.cloudConfig().baseUrl, props.cloudProviderUrls())?.label ?? "Cloud"}
                       {props.cloudConfig().model ? ` · ${props.cloudConfig().model}` : ""}

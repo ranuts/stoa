@@ -1,5 +1,5 @@
 import * as fs from "fs/promises";
-import { batch, Clipboard, Notifications } from "nsh";
+import { batch, Clipboard } from "nsh";
 import { FileDialog, Window } from "nsh/desktop";
 import { checkServerHealth, restoreKvSlot, saveKvSlot } from "../client";
 import {
@@ -195,11 +195,7 @@ export function createEngineActions(hooks: EngineActionHooks) {
       if (msg.toLowerCase().includes("not found") || msg.toLowerCase().includes("llama-server")) {
         store.drawerTab.set("advanced");
         store.drawerOpen.set(true);
-        showNotice(
-          store.locale() === "zh"
-            ? "未检测到本地引擎 llama-server，请在「运行环境」中点击一键安装"
-            : "Local llama-server not found — click Install in Runtime & Engine",
-        );
+        showNotice(tr(store.locale(), "notices.missingLlamaServer"));
       }
     } finally {
       modelStartInFlight = false;
@@ -277,11 +273,7 @@ export function createEngineActions(hooks: EngineActionHooks) {
   async function handleSaveCustomRelayUrl(nextUrl: string) {
     const clean = nextUrl.trim();
     if (clean && !clean.startsWith("https://") && !clean.startsWith("http://")) {
-      showNotice(
-        store.locale() === "zh"
-          ? "中继地址需以 https:// 或 http:// 开头"
-          : "Relay URL must start with https:// or http://",
-      );
+      showNotice(tr(store.locale(), "remote.invalidRelayUrl"));
       return;
     }
     await saveCustomRelayUrl(clean);
@@ -292,12 +284,8 @@ export function createEngineActions(hooks: EngineActionHooks) {
         const info = formatDisplayRemoteHost(clean);
         showNotice(
           info.host
-            ? store.locale() === "zh"
-              ? `已切换 5G 中继（${info.host}），请重新复制配对链接`
-              : `5G Relay active (${info.host}) — copy a fresh pairing link`
-            : store.locale() === "zh"
-              ? "已切回局域网直连模式"
-              : "Switched back to LAN Wi-Fi direct mode",
+            ? tr(store.locale(), "remote.switchedRelay", { host: info.host })
+            : tr(store.locale(), "remote.switchedLan"),
         );
       } catch (err) {
         showNotice(err instanceof Error ? err.message : String(err));
@@ -305,12 +293,8 @@ export function createEngineActions(hooks: EngineActionHooks) {
     } else {
       showNotice(
         clean
-          ? store.locale() === "zh"
-            ? "已保存 5G 中继地址（已加密存入钥匙串），启动网关即生效"
-            : "Saved 5G Relay URL in Keychain — start Gateway to activate"
-          : store.locale() === "zh"
-            ? "已清除自定义中继，将使用局域网直连"
-            : "Cleared custom relay — using LAN Wi-Fi direct mode",
+          ? tr(store.locale(), "remote.savedRelay")
+          : tr(store.locale(), "remote.clearedRelay"),
       );
     }
   }
@@ -334,11 +318,7 @@ export function createEngineActions(hooks: EngineActionHooks) {
           const ghTok = await tryReadLocalGhToken();
           if (ghTok) {
             token = ghTok;
-            showNotice(
-              store.locale() === "zh"
-                ? "已自动复用本机 GitHub CLI (gh) 登录态"
-                : "Reused local GitHub CLI (gh) auth",
-            );
+            showNotice(tr(store.locale(), "connectors.githubGhReused"));
           }
         }
       }

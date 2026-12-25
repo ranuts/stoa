@@ -291,16 +291,10 @@ export function CommandPalette(props: CommandPaletteProps) {
         </Scroll>
         <View class="px-4 py-2 border-t border-border/60 bg-secondary/40 flex-row items-center justify-between">
           <Text class="text-[11px] text-muted-foreground/80">
-            {desktop
-              ? props.locale() === "zh"
-                ? "↑↓ 选择 · ↵ 打开 · Esc 关闭"
-                : "↑↓ Navigate · ↵ Open · Esc Close"
-              : props.locale() === "zh"
-                ? "点击条目跳转"
-                : "Tap an item to open"}
+            {desktop ? L("palette.hintDesktop") : L("palette.hintMobile")}
           </Text>
           <Text class="text-[11px] text-muted-foreground/70">
-            {props.locale() === "zh" ? `${totalCount()} 项` : `${totalCount()} items`}
+            {L("palette.itemCount", { count: totalCount() })}
           </Text>
         </View>
       </View>

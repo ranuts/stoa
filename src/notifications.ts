@@ -65,8 +65,15 @@ export async function hydrateNotifications(): Promise<void> {
               Boolean(x && typeof x === "object" && "id" in x && "title" in x),
           )
           .slice(0, MAX_NOTIFICATIONS);
-        appNotifications.set(valid);
-        void syncOsBadge(valid.filter((n) => !n.read).length);
+        // Merge with any notifications pushed before async storage hydration completed
+        const existing = appNotifications();
+        const seenIds = new Set(existing.map((n) => n.id));
+        const merged = [
+          ...existing,
+          ...valid.filter((n) => !seenIds.has(n.id)),
+        ].slice(0, MAX_NOTIFICATIONS);
+        appNotifications.set(merged);
+        void syncOsBadge(merged.filter((n) => !n.read).length);
       }
     }
   } catch {

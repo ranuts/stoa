@@ -36,7 +36,7 @@ function renderFadedText(text: string, fadeTail: boolean) {
       <If when={settled.length > 0}>
         <Text>{settled}</Text>
       </If>
-      <Each of={tailChars}>
+      <Each of={tailChars} key="index">
         {(ch, idx) => (
           <Text style={{ opacity: TAIL_OPACITIES[idx()] ?? 0.25 }}>{ch()}</Text>
         )}
@@ -122,7 +122,7 @@ export function renderInlineRuns(
 ) {
   return (
     <Text class={baseClass}>
-      <Each of={runs}>
+      <Each of={runs} key="index">
         {(run, runIdx) => {
           const r = run();
           const isLastRun = fadeTail && runIdx() === runs.length - 1;

@@ -9,30 +9,24 @@ import {
   type CloudProviderId,
 } from "./src/cloud-presets";
 import { matchSlashCommands, type SlashCommand } from "./src/commands";
-import { ApprovalModal } from "./src/components/ApprovalModal";
-import { AskUserModal } from "./src/components/AskUserModal";
-import { CommandPalette } from "./src/components/CommandPalette";
-import { CompareModal, type CompareModelOption } from "./src/components/CompareModal";
 import { Composer } from "./src/components/Composer";
-import { DeviceSwitcherSheet } from "./src/components/DeviceSwitcherSheet";
 import { EngineDrawer, type SettingsTab } from "./src/components/EngineDrawer";
-import { Icon } from "./src/components/Icon";
 import { MessageList } from "./src/components/MessageList";
-import { NotificationCenterModal } from "./src/components/NotificationCenterModal";
-import { RemoteScreenModal } from "./src/components/RemoteScreenModal";
+import { ModalHost } from "./src/components/ModalHost";
 import { ScheduledPage } from "./src/components/ScheduledPage";
 import { Sidebar } from "./src/components/Sidebar";
 import { SourcesDrawer } from "./src/components/SourcesDrawer";
 import { TopBar } from "./src/components/TopBar";
-import { WebSetupModal } from "./src/components/WebSetupModal";
 import { WelcomeStage } from "./src/components/WelcomeStage";
 import { WorkspacePanel } from "./src/components/WorkspacePanel";
 import { createEngineActions } from "./src/controllers/engine-actions";
 import { registerAppLifecycle } from "./src/controllers/lifecycle-controller";
 import { createModalQueues } from "./src/controllers/modal-queues";
+import { createRemoteBridgeController } from "./src/controllers/remote-bridge";
 import {
   batchDeleteSessionsByIds,
   deleteSessionById,
+  forkSessionAtMessage,
   handleDroppedFileUris,
 } from "./src/controllers/session-actions";
 import { registerGlobalKeymap } from "./src/controllers/shortcuts";
@@ -43,12 +37,7 @@ import { registerDesktopBridge } from "./src/desktop-bridge";
 import { cancelActiveDownload, type SpecMode } from "./src/engine";
 import type { ContextMode } from "./src/fit";
 import { connectGoogleGmailOneClick, disconnectGoogleGmail } from "./src/gmail";
-import {
-  fetchRemoteDesktopStatus,
-  formatDisplayRemoteHost,
-  parsePairingLink,
-  saveRemoteDevices,
-} from "./src/remote-client";
+import { formatDisplayRemoteHost } from "./src/remote-client";
 import { tr } from "./src/i18n";
 import {
   isImageFilePath,
@@ -67,7 +56,6 @@ import {
   isMobilePlatform,
   quickAskShortcutLabel,
 } from "./src/platform";
-import { QuickAskPanel } from "./src/QuickAsk";
 import {
   hydrateNotifications,
   inferNoticeCategory,
@@ -112,12 +100,16 @@ function App() {
   let noticeTimer: ReturnType<typeof setTimeout> | null = null;
   function showNotice(msg: string) {
     store.notice.set(msg);
-    if (msg.trim()) {
-      pushAppNotification({
-        category: inferNoticeCategory(msg),
-        title: msg,
-        sessionId: store.activeSessionId(),
-      });
+    const trimmed = msg.trim();
+    if (trimmed) {
+      const cat = inferNoticeCategory(trimmed);
+      if (cat !== "system") {
+        pushAppNotification({
+          category: cat,
+          title: trimmed,
+          sessionId: store.activeSessionId(),
+        });
+      }
     }
     if (noticeTimer) clearTimeout(noticeTimer);
     noticeTimer = setTimeout(() => {
@@ -128,6 +120,12 @@ function App() {
 
   effect(() => {
     void hydrateNotifications();
+    cleanup(() => {
+      if (noticeTimer) {
+        clearTimeout(noticeTimer);
+        noticeTimer = null;
+      }
+    });
   });
 
   const {
@@ -143,54 +141,8 @@ function App() {
     handleToggleSpeak,
   } = createVoiceController({ desktop, store, focusComposer, showNotice });
 
-  const remoteScreenOpen = signal(false);
-  const deviceSwitcherOpen = signal(false);
+  const remoteBridge = createRemoteBridgeController({ store, showNotice });
   const notificationsOpen = signal(false);
-  const deviceOnlineMap = signal<Record<string, boolean>>({});
-
-  const openDeviceSwitcher = () => {
-    deviceSwitcherOpen.set(true);
-    const list = store.remoteDevices();
-    // On-demand lightweight status probe only when switcher sheet opens
-    for (const dev of list) {
-      void fetchRemoteDesktopStatus(dev)
-        .then((res) => {
-          deviceOnlineMap.update((m) => ({ ...m, [dev.id]: Boolean(res.ok) }));
-        })
-        .catch(() => {
-          deviceOnlineMap.update((m) => ({ ...m, [dev.id]: false }));
-        });
-    }
-  };
-
-  const pairDesktopFromLink = (raw: string) => {
-    const parsed = parsePairingLink(raw);
-    if (!parsed) {
-      showNotice(tr(store.locale(), "remote.invalidPairLink"));
-      return;
-    }
-    const prev = store.remoteDevices();
-    const existing = prev.find((d) => d.name === parsed.name || d.url === parsed.url);
-    const nextDev = existing ? { ...parsed, id: existing.id } : parsed;
-    const nextList = existing
-      ? prev.map((d) => (d.id === existing.id ? nextDev : d))
-      : [...prev, nextDev];
-    store.remoteDevices.set(nextList);
-    store.activeRemoteDeviceId.set(nextDev.id);
-    void saveRemoteDevices(nextList, nextDev.id);
-    showNotice(tr(store.locale(), "remote.pairedNotice", { name: nextDev.name }));
-  };
-
-  const selectRemoteDevice = (id: string) => {
-    const list = store.remoteDevices();
-    const target = list.find((d) => d.id === id);
-    if (!target) return;
-    store.activeRemoteDeviceId.set(target.id);
-    store.remoteConnected.set(false);
-    void saveRemoteDevices(list, target.id);
-    deviceSwitcherOpen.set(false);
-    showNotice(tr(store.locale(), "remote.switchedNotice", { name: target.name }));
-  };
 
   function openDrawer(tab: SettingsTab) {
     if (store.drawerOpen() && store.drawerTab() === tab) {
@@ -287,7 +239,7 @@ function App() {
     startModel: (m) => actions.handleStartModel(m),
     stopEngine: () => actions.handleStopEngine(),
     sendPrompt: (text) => void sendPrompt(text),
-    onPairDeepLink: pairDesktopFromLink,
+    onPairDeepLink: remoteBridge.pairDesktopFromLink,
   });
 
   // Native macOS Menu Bar, Tray, and Quit Mode
@@ -752,8 +704,8 @@ function App() {
           remoteConnected={store.remoteConnected}
           unreadNotifications={unreadNotificationCount}
           onOpenNotifications={() => notificationsOpen.update((v) => !v)}
-          onOpenDeviceSwitcher={openDeviceSwitcher}
-          onOpenRemoteScreen={() => remoteScreenOpen.set(true)}
+          onOpenDeviceSwitcher={remoteBridge.openDeviceSwitcher}
+          onOpenRemoteScreen={() => remoteBridge.remoteScreenOpen.set(true)}
           onToggleSidebar={() => store.sidebarOpen.update((v) => !v)}
           onOpenModels={() => openDrawer("models")}
           onOpenAdvanced={() => {
@@ -805,6 +757,7 @@ function App() {
                       store.expandedThinking.update((prev) => ({ ...prev, [id]: !prev[id] }))
                     }
                     onEditAndBranch={actions.handleEditAndBranch}
+                    onForkFromMessage={(id) => forkSessionAtMessage(store, id, showNotice)}
                     onRegenerate={(id) => void handleRegenerate(id)}
                     onSwitchVersion={handleSwitchVersion}
                     onQuickPrompt={(p) => void sendPrompt(p)}
@@ -1184,22 +1137,9 @@ function App() {
           remoteConnected={store.remoteConnected}
           customRelayUrl={store.customRelayUrl}
           onSaveCustomRelayUrl={(url) => void actions.handleSaveCustomRelayUrl(url)}
-          onPairDesktop={pairDesktopFromLink}
-          onSelectRemoteDevice={selectRemoteDevice}
-          onUnpairDesktop={(id) => {
-            const prev = store.remoteDevices();
-            const targetId = id ?? store.remoteDesktop()?.id ?? null;
-            const nextList = targetId ? prev.filter((d) => d.id !== targetId) : [];
-            const nextActive =
-              store.activeRemoteDeviceId() === targetId
-                ? (nextList[0]?.id ?? null)
-                : store.activeRemoteDeviceId();
-            store.remoteDevices.set(nextList);
-            store.activeRemoteDeviceId.set(nextActive);
-            if (nextList.length === 0) store.remoteConnected.set(false);
-            void saveRemoteDevices(nextList, nextActive);
-            showNotice(tr(store.locale(), "remote.removedNotice"));
-          }}
+          onPairDesktop={remoteBridge.pairDesktopFromLink}
+          onSelectRemoteDevice={remoteBridge.selectRemoteDevice}
+          onUnpairDesktop={remoteBridge.unpairDesktop}
           searchApiProvider={store.searchApiProvider}
           searchApiKey={store.searchApiKey}
           onSetSearchApiProvider={(prov) => store.searchApiProvider.set(prov)}
@@ -1235,182 +1175,17 @@ function App() {
         />
       </If>
 
-      <If when={desktop}>
-        <QuickAskPanel
-          t={store.t}
-          locale={store.locale}
-          open={store.quickAskOpen}
-          onClose={() => store.quickAskOpen.set(false)}
-          route={store.routeTarget}
-          baseUrl={store.baseUrl}
-          cloud={store.cloudConfig}
-          modelName={store.currentModelDisplay}
-        />
-      </If>
-
-      <If when={store.isFileDragOver()}>
-        <View
-          class="absolute inset-0 items-center justify-center p-8"
-          style={{ backgroundColor: "rgba(10, 108, 255, 0.10)" }}
-        >
-          <View class="px-6 py-4 rounded-[20px] bg-card border-2 border-accent shadow-lg items-center gap-2">
-            <Icon name="paperclip" size={22} tone="accent" />
-            <Text class="text-[14px] font-medium text-foreground">{store.t().dropFilesHint}</Text>
-          </View>
-        </View>
-      </If>
-
-      <If when={store.searchOpen()}>
-        <CommandPalette
-          t={store.t}
-          locale={store.locale}
-          sessions={store.sessions}
-          activeSessionId={store.activeSessionId}
-          onSelectSession={(id) => store.activeSessionId.set(id)}
-          onNewThread={() => {
-            openOrCreateEmptyThread(store);
-            focusComposer();
-          }}
-          onOpenModels={() => openDrawer("models")}
-          onToggleWeb={() => {
-            store.webSearchEnabled.update((v) => !v);
-            showNotice(store.webSearchEnabled() ? "Web Search: ON" : "Web Search: OFF");
-          }}
-          onOpenSettings={() => openDrawer("general")}
-          onClose={() => store.searchOpen.set(false)}
-        />
-      </If>
-
-      <If when={Boolean(store.pendingApproval())}>
-        <ApprovalModal t={store.t} locale={store.locale} pending={store.pendingApproval} />
-      </If>
-
-      <If when={Boolean(store.pendingAskUser())}>
-        <AskUserModal locale={store.locale} pending={store.pendingAskUser} />
-      </If>
-
-      <If when={Boolean(store.pendingWebSetup())}>
-        <WebSetupModal locale={store.locale} pending={store.pendingWebSetup} />
-      </If>
-
-      <CompareModal
-        open={() => store.compareModalPrompt() !== null}
-        locale={store.locale}
-        initialPrompt={() => store.compareModalPrompt() ?? ""}
-        systemPrompt={() => store.customSystemPrompt().trim() || store.systemPrompt()}
-        options={() => {
-          const list: CompareModelOption[] = [
-            {
-              id: "local-active",
-              label: `Local · ${store.currentModelDisplay()}`,
-              route: "local",
-              baseUrl: store.baseUrl(),
-            },
-          ];
-          const keys = store.cloudProviderKeys();
-          const urls = store.cloudProviderUrls();
-          const models = store.cloudProviderModels();
-          for (const prov of CLOUD_PROVIDERS) {
-            const key = (keys[prov.id] ?? "").trim();
-            const url = (urls[prov.id] ?? prov.baseUrl).trim();
-            if (!key && !prov.isCustom) continue;
-            if (!url) continue;
-            const provModels = models[prov.id]?.length ? models[prov.id] : prov.models;
-            for (const m of provModels.slice(0, 2)) {
-              list.push({
-                id: `${prov.id}:${m}`,
-                label: `${prov.label} · ${m}`,
-                route: "cloud",
-                baseUrl: url,
-                apiKey: key || undefined,
-                modelId: m,
-              });
-            }
-          }
-          return list;
-        }}
-        onAdopt={(prompt, content, modelLabel) => {
-          const active = store.activeSession();
-          const userMsg: ChatMessage = { id: nextId("msg"), role: "user", content: prompt };
-          const assistantMsg: ChatMessage = {
-            id: nextId("msg"),
-            role: "assistant",
-            content,
-            modelName: modelLabel,
-          };
-          updateSession(active.id, (s) => ({
-            ...s,
-            updatedAt: Date.now(),
-            messages: [...s.messages, userMsg, assistantMsg],
-          }));
-          showNotice(tr(store.locale(), "compare.adoptedNotice", { model: modelLabel }));
-        }}
-        onClose={() => store.compareModalPrompt.set(null)}
-      />
-
-      <RemoteScreenModal
-        open={remoteScreenOpen}
-        locale={store.locale}
-        remoteConfig={store.remoteDesktop}
-        onClose={() => remoteScreenOpen.set(false)}
-        onNotice={showNotice}
-      />
-
-      <NotificationCenterModal
-        open={notificationsOpen}
+      <ModalHost
         desktop={desktop}
-        locale={store.locale}
-        onSelectSession={(id) => {
-          if (store.sessions().some((s) => s.id === id)) {
-            store.activeSessionId.set(id);
-            store.mainView.set("chat");
-          }
-        }}
-        onClose={() => notificationsOpen.set(false)}
-        onNotice={showNotice}
+        store={store}
+        remoteBridge={remoteBridge}
+        notificationsOpen={notificationsOpen}
+        setNotificationsOpen={(v) => notificationsOpen.set(v)}
+        openDrawer={openDrawer}
+        focusComposer={focusComposer}
+        updateSession={updateSession}
+        showNotice={showNotice}
       />
-
-      <DeviceSwitcherSheet
-        open={() => !desktop && deviceSwitcherOpen()}
-        locale={store.locale}
-        devices={store.remoteDevices}
-        activeDevice={store.remoteDesktop}
-        activeConnected={store.remoteConnected}
-        onlineMap={deviceOnlineMap}
-        onSelect={selectRemoteDevice}
-        onAddDesktop={() => {
-          deviceSwitcherOpen.set(false);
-          openDrawer("privacy");
-        }}
-        onClose={() => deviceSwitcherOpen.set(false)}
-      />
-
-      {/* Sonner / Linear-style floating Toast (top-right on desktop so it never overlaps Composer) */}
-      <If when={Boolean(store.notice())}>
-        <View
-          role="button"
-          class={`absolute ${
-            desktop ? "top-14 right-5" : "left-4 right-4 items-center"
-          } active:scale-95 transition-all`}
-          style={{
-            zIndex: 120,
-            ...(!desktop
-              ? { bottom: Math.max(keyboardFrame().height, safeArea().bottom) + 76 }
-              : {}),
-          }}
-          onPress={() => store.notice.set("")}
-        >
-          <View class="px-3.5 py-2 rounded-xl bg-foreground shadow-lg flex-row items-center gap-2 max-w-[360px]">
-            <View class="w-1.5 h-1.5 rounded-full bg-accent shrink-0" />
-            <Text
-              class="flex-1 min-w-0 text-xs leading-4 font-medium text-background"
-              style={{ numberOfLines: 2 }}
-            >
-              {store.notice()}
-            </Text>
-          </View>
-        </View>
-      </If>
     </View>
   );
 }

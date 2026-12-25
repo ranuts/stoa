@@ -2,8 +2,38 @@ import { tr } from "../i18n";
 import { isImageFilePath, loadImageFromPath } from "../images";
 import { mountFileFromPath, type AttachedDocument } from "../rag";
 import { deletePersistedThread } from "../storage";
-import { makeSession, type AppStore } from "../store/useAppStore";
+import { makeSession, nextId, type AppStore } from "../store/useAppStore";
 import type { ImageAttachment } from "../types";
+
+/**
+ * Forks the active session up to (and including) `msgId` into a new branched
+ * thread with `forkOriginCount` so the inherited-history divider renders cleanly.
+ */
+export function forkSessionAtMessage(
+  store: AppStore,
+  msgId: string,
+  showNotice: (msg: string) => void,
+): void {
+  const cur = store.activeSession();
+  const idx = cur.messages.findIndex((m) => m.id === msgId);
+  if (idx < 0) return;
+  const sliced = cur.messages.slice(0, idx + 1).map((m) => ({
+    ...m,
+    id: nextId("msg"),
+  }));
+  const branchTitle = cur.title.endsWith(" (branch)") ? cur.title : `${cur.title} (branch)`;
+  const forked = {
+    ...makeSession(branchTitle),
+    messages: sliced,
+    workspaceDir: cur.workspaceDir,
+    forkOriginCount: sliced.length,
+    updatedAt: Date.now(),
+  };
+  store.sessions.set([forked, ...store.sessions()]);
+  store.activeSessionId.set(forked.id);
+  store.mainView.set("chat");
+  showNotice(tr(store.locale(), "chatExtra.forkedNotice"));
+}
 
 /**
  * Pure session & workspace drop helpers extracted from App.tsx to keep

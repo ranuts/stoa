@@ -201,7 +201,7 @@ export function AdvancedTab(props: SettingsModalProps) {
           >
             <View class="flex-1 min-w-0">
               <Text class="text-[13px] font-medium text-foreground">
-                {props.locale() === "zh" ? "高级引擎调优与 KV 快照" : "Advanced Engine Tuning & KV Snapshots"}
+                {L("advanced.proTuningTitle")}
               </Text>
               <Text class="text-[11.5px] text-muted-foreground mt-0.5">
                 {SPEC_LABELS[props.specMode()]}
@@ -212,9 +212,7 @@ export function AdvancedTab(props: SettingsModalProps) {
             </View>
             <View class="px-2.5 py-1 rounded-[7px] bg-secondary border border-border/70">
               <Text class="text-[11px] font-medium text-foreground">
-                {proTuningOpen()
-                  ? props.locale() === "zh" ? "收起" : "Hide"
-                  : props.locale() === "zh" ? "展开" : "Configure"}
+                {proTuningOpen() ? L("common.hide") : L("common.configure")}
               </Text>
             </View>
           </View>

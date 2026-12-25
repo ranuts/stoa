@@ -49,14 +49,18 @@ export function makeSession(title = "New Thread"): Session {
 export function openOrCreateEmptyThread(store: AppStore): Session {
   const existingEmpty = store.sessions().find((s) => s.messages.length === 0);
   if (existingEmpty) {
-    store.activeSessionId.set(existingEmpty.id);
-    store.mainView.set("chat");
+    batch(() => {
+      store.activeSessionId.set(existingEmpty.id);
+      store.mainView.set("chat");
+    });
     return existingEmpty;
   }
   const s = makeSession(store.t().newThread);
-  store.sessions.set([s, ...store.sessions()]);
-  store.activeSessionId.set(s.id);
-  store.mainView.set("chat");
+  batch(() => {
+    store.sessions.set([s, ...store.sessions()]);
+    store.activeSessionId.set(s.id);
+    store.mainView.set("chat");
+  });
   return s;
 }
 

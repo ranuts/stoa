@@ -1,5 +1,6 @@
 import type { WebSetupDecision } from "../components/WebSetupModal";
 import type { ApprovalOutcome, ApprovalRequest } from "../harness";
+import { tr } from "../i18n";
 import { pushAppNotification } from "../notifications";
 import type { AppStore } from "../store/useAppStore";
 
@@ -50,10 +51,7 @@ export function createModalQueues(
     }
     pushAppNotification({
       category: "approval",
-      title:
-        store.locale() === "zh"
-          ? `需要审批：${req.toolName}`
-          : `Approval needed: ${req.toolName}`,
+      title: tr(store.locale(), "notifications.approvalRequired", { tool: req.toolName }),
       body: req.summary,
       sessionId: store.activeSessionId(),
       osNotify: true,

@@ -71,6 +71,17 @@ export async function detectRuntimeEnvironment(): Promise<RuntimeEnvironment> {
   let arch: CpuArch = "x64";
   let gpu: GpuBackend = "cpu";
 
+  if (platform === "ios" || platform === "android") {
+    return {
+      platform,
+      arch: "arm64",
+      gpu: "cpu",
+      runtimeBinDir: getRuntimeBinDir(),
+      modelsDir: getRuntimeModelsDir(),
+      label: platform === "ios" ? "iOS arm64" : "Android arm64",
+    };
+  }
+
   if (platform === "windows") {
     const envArch = (process.env.PROCESSOR_ARCHITECTURE ?? "").toLowerCase();
     arch = envArch.includes("arm") ? "arm64" : "x64";
@@ -92,10 +103,16 @@ export async function detectRuntimeEnvironment(): Promise<RuntimeEnvironment> {
     if (platform === "macos") {
       gpu = arch === "arm64" ? "metal" : "cpu";
     } else if (platform === "linux") {
+      let hasCuda = false;
       try {
         const nv = await run("nvidia-smi", ["-L"], { timeoutMs: 1500 });
-        if (nv.code === 0) gpu = "cuda";
+        hasCuda = nv.code === 0;
       } catch {
+        hasCuda = false;
+      }
+      if (hasCuda) {
+        gpu = "cuda";
+      } else {
         const hasDri = await fs.exists("/dev/dri").catch(() => false);
         gpu = hasDri ? "vulkan" : "cpu";
       }
@@ -417,13 +434,13 @@ async function installSingleDependency(
     } else if (env.platform === "windows") {
       const escArchive = archivePath.replaceAll("'", "''");
       const escDest = env.runtimeBinDir.replaceAll("'", "''");
+      const psScript = [
+        `Expand-Archive -Force '${escArchive}' '${escDest}'`,
+        `Get-ChildItem -Path '${escDest}' -Recurse -File -Include '*.exe','*.dll' | ForEach-Object { if ($_.DirectoryName -ne '${escDest}') { Move-Item -Force $_.FullName '${escDest}' } }`,
+      ].join("; ");
       const ext = await run(
         "powershell.exe",
-        [
-          "-NoProfile",
-          "-Command",
-          `Expand-Archive -Force '${escArchive}' '${escDest}'`,
-        ],
+        ["-NoProfile", "-Command", psScript],
         { timeoutMs: 60_000 },
       );
       extractCode = ext.code ?? -1;

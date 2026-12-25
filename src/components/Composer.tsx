@@ -635,9 +635,7 @@ export function Composer(props: ComposerProps) {
                       accessibilityLabel="Compact context"
                       tooltip={
                         <Tooltip>
-                          {props.locale() === "zh"
-                            ? `上下文占用 ${props.contextPercent?.() ?? 0}% · 点击压缩历史释放空间`
-                            : `Context usage ${props.contextPercent?.() ?? 0}% · Click to compact history`}
+                          {L("composer.contextTooltip", { percent: props.contextPercent?.() ?? 0 })}
                         </Tooltip>
                       }
                       class="h-8 px-2.5 rounded-full hover:bg-muted/70 flex-row items-center gap-1"

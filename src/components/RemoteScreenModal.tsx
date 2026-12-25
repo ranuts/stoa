@@ -3,6 +3,7 @@ import {
   effect,
   Image,
   keyboardFrame,
+  keymap,
   safeArea,
   Scroll,
   signal,
@@ -61,6 +62,52 @@ export function RemoteScreenModal(props: RemoteScreenModalProps) {
   let lastTapPos = { x: 0, y: 0 };
 
   const L = (k: I18nKey, p?: Record<string, string | number>) => tr(props.locale(), k, p);
+
+  let pendingClickTimer: ReturnType<typeof setTimeout> | null = null;
+  let tapMarkerTimer: ReturnType<typeof setTimeout> | null = null;
+  let lanRefreshTimer: ReturnType<typeof setTimeout> | null = null;
+  let lastDeviceId = "";
+
+  const clearInteractionTimers = () => {
+    if (pendingClickTimer) {
+      clearTimeout(pendingClickTimer);
+      pendingClickTimer = null;
+    }
+    if (tapMarkerTimer) {
+      clearTimeout(tapMarkerTimer);
+      tapMarkerTimer = null;
+    }
+    if (lanRefreshTimer) {
+      clearTimeout(lanRefreshTimer);
+      lanRefreshTimer = null;
+    }
+  };
+
+  effect(() => {
+    const devId = props.remoteConfig()?.id ?? "";
+    if (devId !== lastDeviceId) {
+      lastDeviceId = devId;
+      frame.set(null);
+    }
+  });
+
+  effect(() => {
+    if (!props.open()) {
+      clearInteractionTimers();
+      return;
+    }
+    const offEsc = keymap.bind(
+      "escape",
+      () => {
+        props.onClose();
+      },
+      { when: "always", overFocused: true },
+    );
+    cleanup(() => {
+      offEsc();
+      clearInteractionTimers();
+    });
+  });
 
   // Start/stop remote screen streaming cleanly on open/close/pause
   effect(() => {
@@ -125,11 +172,16 @@ export function RemoteScreenModal(props: RemoteScreenModalProps) {
       .then((res) => {
         if (!res.ok && res.error) {
           props.onNotice(res.error);
-        } else if (!isRelayRoomUrl(cfg.url) && !paused()) {
+        } else if (!isRelayRoomUrl(cfg.url) && !paused() && props.open()) {
           // Fast refresh on LAN after tap/input
-          setTimeout(() => {
+          if (lanRefreshTimer) clearTimeout(lanRefreshTimer);
+          lanRefreshTimer = setTimeout(() => {
+            lanRefreshTimer = null;
+            if (!props.open()) return;
             void fetchRemoteScreenFrame(cfg)
-              .then((next) => frame.set(next))
+              .then((next) => {
+                if (props.open()) frame.set(next);
+              })
               .catch(() => undefined);
           }, 220);
         }
@@ -141,13 +193,13 @@ export function RemoteScreenModal(props: RemoteScreenModalProps) {
 
   const showTapFeedback = (x: number, y: number, right = false) => {
     tapMarker.set({ x, y, right });
-    setTimeout(() => {
+    if (tapMarkerTimer) clearTimeout(tapMarkerTimer);
+    tapMarkerTimer = setTimeout(() => {
+      tapMarkerTimer = null;
       const cur = tapMarker();
       if (cur && cur.x === x && cur.y === y) tapMarker.set(null);
     }, 380);
   };
-
-  let pendingClickTimer: ReturnType<typeof setTimeout> | null = null;
 
   const handleScreenPress = (e: PressEvent) => {
     const size = canvasSize();

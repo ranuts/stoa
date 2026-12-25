@@ -4,6 +4,11 @@ import { isLiveFactQuery } from "./agent-runner";
 import type { WebSetupDecision } from "./components/WebSetupModal";
 import { createModalQueues } from "./controllers/modal-queues";
 import type { ApprovalOutcome, ApprovalRequest } from "./harness";
+import {
+  getDailyUsageSummary,
+  recordProviderSuccess,
+  resetProviderPoolForTests,
+} from "./provider-pool";
 import { selectToolsForTurn } from "./tools/schema";
 
 describe("Modal queues & local small-model optimizations", () => {
@@ -94,5 +99,19 @@ describe("Modal queues & local small-model optimizations", () => {
     });
     expect(a2.decision).toBe("allow-session");
     expect(pendingApproval()).toBeNull();
+  });
+
+  test("getDailyUsageSummary aggregates local token savings vs cloud spend", () => {
+    resetProviderPoolForTests();
+    const now = Date.now();
+    recordProviderSuccess("local", { wallMs: 500, predictedN: 2000 }, now);
+    recordProviderSuccess("openai", { wallMs: 800, predictedN: 1000 }, now);
+    const summary = getDailyUsageSummary(now);
+    expect(summary.localRequests).toBe(1);
+    expect(summary.localOutputTokens).toBe(2000);
+    expect(summary.cloudRequests).toBe(1);
+    expect(summary.cloudOutputTokens).toBe(1000);
+    expect(summary.estimatedLocalSavedUsd).toBeCloseTo(0.03, 4);
+    expect(summary.estimatedCloudUsd).toBeCloseTo(0.015, 4);
   });
 });

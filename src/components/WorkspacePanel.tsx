@@ -462,29 +462,31 @@ export function WorkspacePanel(props: WorkspacePanelProps) {
               <Text class="text-[12px] font-medium text-foreground flex-1" style={{ numberOfLines: 1 }}>
                 {currentDir().split(/[/\\]/).pop()}
               </Text>
-              <View class="flex-row items-center gap-1">
-                <View
-                  role="button"
-                  class="px-2 py-0.5 rounded-[6px] bg-muted/80 hover:bg-muted active:scale-[0.95]"
-                  onPress={() => void revealPath(currentDir()).catch(() => undefined)}
-                >
-                  <Text class="text-[10.5px] text-foreground">Finder</Text>
+              <If when={detectPlatform() === "macos"}>
+                <View class="flex-row items-center gap-1">
+                  <View
+                    role="button"
+                    class="px-2 py-0.5 rounded-[6px] bg-muted/80 hover:bg-muted active:scale-[0.95]"
+                    onPress={() => void revealPath(currentDir()).catch(() => undefined)}
+                  >
+                    <Text class="text-[10.5px] text-foreground">Finder</Text>
+                  </View>
+                  <View
+                    role="button"
+                    class="px-2 py-0.5 rounded-[6px] bg-muted/80 hover:bg-muted active:scale-[0.95]"
+                    onPress={() => openExternalApp("Terminal", currentDir())}
+                  >
+                    <Text class="text-[10.5px] text-foreground">Term</Text>
+                  </View>
+                  <View
+                    role="button"
+                    class="px-2 py-0.5 rounded-[6px] bg-muted/80 hover:bg-muted active:scale-[0.95]"
+                    onPress={() => openExternalApp("Visual Studio Code", currentDir())}
+                  >
+                    <Text class="text-[10.5px] text-foreground">Code</Text>
+                  </View>
                 </View>
-                <View
-                  role="button"
-                  class="px-2 py-0.5 rounded-[6px] bg-muted/80 hover:bg-muted active:scale-[0.95]"
-                  onPress={() => openExternalApp("Terminal", currentDir())}
-                >
-                  <Text class="text-[10.5px] text-foreground">Term</Text>
-                </View>
-                <View
-                  role="button"
-                  class="px-2 py-0.5 rounded-[6px] bg-muted/80 hover:bg-muted active:scale-[0.95]"
-                  onPress={() => openExternalApp("Visual Studio Code", currentDir())}
-                >
-                  <Text class="text-[10.5px] text-foreground">Code</Text>
-                </View>
-              </View>
+              </If>
             </View>
 
             <Scroll class="flex-1" contentClass="px-2 py-2">
@@ -499,7 +501,7 @@ export function WorkspacePanel(props: WorkspacePanelProps) {
                 </View>
               </If>
 
-              <Each of={entries()}>
+              <Each of={entries()} key={(e) => e.fullPath}>
                 {(item) => (
                   <View class="px-2 py-1.5 mb-0.5 rounded-[8px] hover:bg-muted/70 flex-row items-center justify-between gap-1.5">
                     <View

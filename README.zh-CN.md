@@ -95,7 +95,8 @@ brew install --cask --no-quarantine https://raw.githubusercontent.com/chaxus/sto
 需安装 [NSH CLI](https://nsh.dev/docs/installation)（`brew install longbridge/tap/nsh`）与 `llama.cpp`（`brew install llama.cpp`）：
 
 ```bash
-node scripts/verify-quality.mjs
+bun install
+bun scripts/verify-quality.ts
 nsh check
 nsh test
 nsh run

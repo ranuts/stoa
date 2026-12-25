@@ -29,6 +29,7 @@ export interface MessageListProps {
   expandedThinking: () => Record<string, boolean>;
   onToggleThinkingCard: (msgId: string) => void;
   onEditAndBranch: (msgId: string, editedContent?: string) => void;
+  onForkFromMessage?: (msgId: string) => void;
   onRegenerate: (msgId: string) => void;
   onSwitchVersion?: (msgId: string, versionIndex: number) => void;
   onQuickPrompt: (prompt: string) => void;
@@ -288,7 +289,7 @@ export function MessageList(props: MessageListProps) {
                               {(msg().plan ?? []).length}
                             </Text>
                           </View>
-                          <Each of={msg().plan ?? []} key={(s) => s.title}>
+                          <Each of={msg().plan ?? []} key="index">
                             {(step) => (
                               <View class="flex-row items-center gap-2">
                                 <Text
@@ -578,6 +579,19 @@ export function MessageList(props: MessageListProps) {
                           }}
                         >
                           <Icon name="pen-line" size={isDesktop ? 13 : 15} tone="muted" />
+                        </View>
+                      </If>
+
+                      {/* Fork a new branched session from this assistant reply */}
+                      <If when={!isUser() && Boolean(props.onForkFromMessage)}>
+                        <View
+                          role="button"
+                          accessibilityLabel={tr(currentLocale(), "chatExtra.forkBranch")}
+                          tooltip={<Tooltip>{tr(currentLocale(), "chatExtra.forkBranch")}</Tooltip>}
+                          class={`${isDesktop ? "w-[26px] h-[26px]" : "w-9 h-9"} rounded-md items-center justify-center opacity-70 hover:opacity-100 hover:bg-muted/70 active:scale-[0.96] transition-all duration-150 focus-visible:ring-2 focus-visible:ring-ring`}
+                          onPress={() => props.onForkFromMessage?.(msg().id)}
+                        >
+                          <Icon name="git-branch" size={isDesktop ? 13 : 15} tone="muted" />
                         </View>
                       </If>
 

@@ -421,10 +421,9 @@ export function registerAppLifecycle(hooks: AppLifecycleHooks): void {
           .find((m) => m.role === "assistant");
         pushAppNotification({
           category: "reply",
-          title:
-            store.locale() === "zh"
-              ? `桌面端已完成回复 · ${activeSession?.title ?? "Stoa"}`
-              : `Desktop reply ready · ${activeSession?.title ?? "Stoa"}`,
+          title: tr(store.locale(), "notifications.remoteReplyDone", {
+            title: activeSession?.title ?? "Stoa",
+          }),
           body: (lastAssistant?.content ?? "").slice(0, 140),
           sessionId: st.activeSessionId,
           osNotify: true,
@@ -433,10 +432,9 @@ export function registerAppLifecycle(hooks: AppLifecycleHooks): void {
       if (incoming && !samePending) {
         pushAppNotification({
           category: "approval",
-          title:
-            store.locale() === "zh"
-              ? `桌面端等待审批：${incoming.toolName}`
-              : `Desktop approval needed: ${incoming.toolName}`,
+          title: tr(store.locale(), "notifications.remoteApprovalWaiting", {
+            tool: incoming.toolName,
+          }),
           body: incoming.summary,
           sessionId: st.activeSessionId,
           osNotify: true,
