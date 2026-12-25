@@ -23,6 +23,7 @@ jobs:
       - name: Type-check, test, and build bytecode
         run: |
           bun scripts/verify-quality.ts
+          bun scripts/test-gateway-e2e.ts
           nsh check
           nsh test
           nsh build
