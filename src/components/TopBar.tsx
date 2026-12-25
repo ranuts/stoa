@@ -155,11 +155,10 @@ export function TopBar(props: TopBarProps) {
         </If>
 
         <If when={props.isGenerating()}>
-          <View class="px-2 py-0.5 rounded-full bg-muted/70 flex-row items-center gap-1.5">
-            <View class="w-1.5 h-1.5 rounded-full bg-accent" />
+          <View class="px-2 py-0.5 rounded-full bg-muted/70 flex-row items-center gap-1.5 shrink-0">
+            <View class="w-1.5 h-1.5 rounded-full bg-accent shrink-0" />
             <Text class="text-[11px] text-muted-foreground">
-              {props.t().streamingLabel}
-              {props.progressDots()}
+              {props.t().streamingLabel}…
             </Text>
           </View>
         </If>

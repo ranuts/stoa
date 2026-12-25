@@ -123,7 +123,16 @@ export function createTurnController(hooks: TurnControllerHooks) {
           const cached = store.cachedModels()[suggestedId];
           const spec = store.allModels().find((m) => m.id === suggestedId);
           if (cached && spec) {
-            showNotice(tr(store.locale(), "notices.autoRouted", { model: spec.name, reason }));
+            const lower = reason.toLowerCase();
+            const isZh = store.locale() === "zh";
+            const shortReason = lower.includes("vision") || lower.includes("image")
+              ? isZh ? "视觉识图" : "Vision"
+              : lower.includes("hard") || lower.includes("logic") || lower.includes("reason")
+                ? isZh ? "深度推理" : "Deep Think"
+                : lower.includes("cloud")
+                  ? isZh ? "云端路由" : "Cloud"
+                  : isZh ? "快速对话" : "Fast Chat";
+            showNotice(tr(store.locale(), "notices.autoRouted", { model: spec.name, reason: shortReason }));
             await hooks.onStartModel(spec);
             return true;
           }

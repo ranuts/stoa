@@ -1415,12 +1415,12 @@ function App() {
         onClose={() => deviceSwitcherOpen.set(false)}
       />
 
-      {/* Sonner / DeepSeek-Harness style floating Toast above Composer (click to dismiss) */}
+      {/* Sonner / Linear-style floating Toast (top-right on desktop so it never overlaps Composer) */}
       <If when={Boolean(store.notice())}>
         <View
           role="button"
           class={`absolute ${
-            desktop ? "bottom-20 right-6" : "left-4 right-4 items-center"
+            desktop ? "top-14 right-5" : "left-4 right-4 items-center"
           } active:scale-95 transition-all`}
           style={{
             zIndex: 120,
@@ -1430,9 +1430,12 @@ function App() {
           }}
           onPress={() => store.notice.set("")}
         >
-          <View class="px-3.5 py-2 rounded-full bg-foreground shadow-lg flex-row items-center gap-2 max-w-sm">
+          <View class="px-3.5 py-2 rounded-xl bg-foreground shadow-lg flex-row items-center gap-2 max-w-[360px]">
             <View class="w-1.5 h-1.5 rounded-full bg-accent shrink-0" />
-            <Text class="text-xs font-medium text-background" style={{ numberOfLines: 2 }}>
+            <Text
+              class="flex-1 min-w-0 text-xs leading-4 font-medium text-background"
+              style={{ numberOfLines: 2 }}
+            >
               {store.notice()}
             </Text>
           </View>
