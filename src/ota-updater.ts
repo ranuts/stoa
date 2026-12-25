@@ -1,0 +1,118 @@
+import { signal } from "nsh";
+import {
+  checkForPackage,
+  downloadPackage,
+  promptForUpdate,
+  restartToPackage,
+  runningPackage,
+  shellInfo,
+} from "nsh/updater";
+import { tr, type Locale } from "./i18n";
+import { isWebPlatform } from "./platform";
+import pkg from "../package.json";
+
+export type OtaState = "idle" | "checking" | "downloading" | "ready" | "up-to-date" | "error";
+
+export const otaState = signal<OtaState>("idle");
+export const otaProgressPct = signal<number>(0);
+export const otaReadyInfo = signal<{ version: string; build: number } | null>(null);
+
+export function getRunningBuildLabel(): string {
+  try {
+    const running = runningPackage();
+    if (running) {
+      return `v${running.version} · #${running.build}`;
+    }
+    const shell = shellInfo();
+    if (shell?.version && typeof shell.build === "number") {
+      return `v${shell.version} · #${shell.build}`;
+    }
+  } catch {
+    // web / dev / test fallback
+  }
+  return `v${pkg.version}`;
+}
+
+export async function applyDownloadedOta(
+  locale: Locale,
+  desktop: boolean,
+  onNotice: (msg: string) => void,
+): Promise<void> {
+  if (!desktop) {
+    onNotice(tr(locale, "ota.reopenToApply"));
+    return;
+  }
+  try {
+    await restartToPackage();
+  } catch (err) {
+    const msg = err instanceof Error ? err.message : String(err);
+    onNotice(tr(locale, "ota.restartFailed", { error: msg.slice(0, 100) }));
+  }
+}
+
+export async function checkAndDownloadOta(opts: {
+  locale: Locale;
+  desktop: boolean;
+  quiet?: boolean;
+  onNotice: (msg: string) => void;
+}): Promise<OtaState> {
+  if (isWebPlatform()) {
+    if (!opts.quiet) opts.onNotice(tr(opts.locale, "notices.checkedUpdates"));
+    return "up-to-date";
+  }
+  if (otaState() === "checking" || otaState() === "downloading") {
+    return otaState();
+  }
+  if (otaState() === "ready" && otaReadyInfo()) {
+    await applyDownloadedOta(opts.locale, opts.desktop, opts.onNotice);
+    return "ready";
+  }
+
+  const bcp47 = opts.locale === "zh" ? "zh-CN" : "en";
+  otaState.set("checking");
+  otaProgressPct.set(0);
+  try {
+    const pkgUpdate = await checkForPackage({ locale: bcp47 });
+    if (pkgUpdate) {
+      otaState.set("downloading");
+      otaReadyInfo.set({ version: pkgUpdate.version, build: pkgUpdate.build });
+      if (!opts.quiet) {
+        opts.onNotice(
+          tr(opts.locale, "ota.downloading", {
+            version: pkgUpdate.version,
+            build: pkgUpdate.build,
+          }),
+        );
+      }
+      await downloadPackage((prog) => {
+        if (prog.total && prog.total > 0) {
+          otaProgressPct.set(Math.min(100, Math.round((prog.received / prog.total) * 100)));
+        }
+      });
+      otaProgressPct.set(100);
+      otaState.set("ready");
+      opts.onNotice(
+        tr(
+          opts.locale,
+          opts.desktop ? "ota.readyDesktop" : "ota.readyMobile",
+          { version: pkgUpdate.version, build: pkgUpdate.build },
+        ),
+      );
+      return "ready";
+    }
+
+    otaState.set("up-to-date");
+    if (!opts.quiet) {
+      await promptForUpdate({ locale: bcp47, quiet: false }).catch(() => undefined);
+      opts.onNotice(tr(opts.locale, "ota.upToDate"));
+    }
+    return "up-to-date";
+  } catch (err) {
+    otaState.set("error");
+    if (!opts.quiet) {
+      const msg = err instanceof Error ? err.message : String(err);
+      opts.onNotice(tr(opts.locale, "ota.checkFailed", { error: msg.slice(0, 100) }));
+    }
+    return "error";
+  }
+}

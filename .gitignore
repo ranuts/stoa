@@ -4,3 +4,4 @@ target/
 assets/bin/
 .wrangler/
 site/dist/
+site/public/ota/

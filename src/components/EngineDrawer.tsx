@@ -15,6 +15,12 @@ import { Input } from "nsh/base";
 import pkg from "../../package.json";
 import { tr, type I18nKey } from "../i18n";
 import { hapticSelection } from "../mobile-haptics";
+import {
+  getRunningBuildLabel,
+  otaProgressPct,
+  otaReadyInfo,
+  otaState,
+} from "../ota-updater";
 import { isWebPlatform } from "../platform";
 import { Icon, type IconName } from "./Icon";
 import { AdvancedTab } from "./settings/AdvancedTab";
@@ -409,9 +415,36 @@ export function EngineDrawer(props: SettingsModalProps) {
                     </View>
                   </View>
 
-                  <Text class="text-xs text-muted-foreground/70 text-center pt-2">
-                    Stoa v{pkg.version}
-                  </Text>
+                  {/* Mobile OTA Hot-Update Card */}
+                  <View class="rounded-3xl bg-card border border-border/60 overflow-hidden">
+                    <View
+                      role="button"
+                      class="px-4 min-h-14 py-2.5 flex-row items-center justify-between gap-3 active:bg-muted/70"
+                      onPress={() => {
+                        hapticSelection();
+                        props.onCheckUpdates();
+                      }}
+                    >
+                      <View class="flex-row items-center gap-3 flex-1 min-w-0">
+                        <View class="w-7 h-7 rounded-lg bg-accent/15 items-center justify-center">
+                          <Icon name="sparkles" size={15} tone="accent" />
+                        </View>
+                        <View class="flex-1 min-w-0">
+                          <Text class="text-sm font-medium text-foreground">
+                            {otaState() === "ready" && otaReadyInfo()
+                              ? L("ota.readyPill", { build: otaReadyInfo()!.build })
+                              : otaState() === "downloading"
+                                ? L("ota.downloadingPct", { pct: otaProgressPct() })
+                                : L("settings.checkUpdates")}
+                          </Text>
+                          <Text class="text-xs text-muted-foreground mt-0.5">
+                            Stoa {getRunningBuildLabel()}
+                          </Text>
+                        </View>
+                      </View>
+                      <Icon name="chevron-right" size={14} tone="muted" />
+                    </View>
+                  </View>
                 </Scroll>
               }
             >
@@ -567,15 +600,35 @@ export function EngineDrawer(props: SettingsModalProps) {
               </Scroll>
             </View>
 
-            {/* Quiet Version Footer */}
-            <View class="px-4 py-3 border-t border-sidebar-border/70 flex-row items-center justify-between">
-              <Text class="text-xs text-muted-foreground/75">Stoa v{pkg.version}</Text>
+            {/* Quiet Version & OTA Hot-Update Footer */}
+            <View class="px-4 py-3 border-t border-sidebar-border/70 flex-row items-center justify-between gap-2">
+              <Text class="text-xs text-muted-foreground/75" style={{ numberOfLines: 1 }}>
+                Stoa {getRunningBuildLabel()}
+              </Text>
               <View
                 role="button"
-                class="px-2 py-0.5 rounded-md hover:bg-sidebar-accent/80 transition-colors"
+                class={`px-2 py-0.5 rounded-md transition-colors shrink-0 ${
+                  otaState() === "ready"
+                    ? "bg-accent/15 hover:bg-accent/25"
+                    : "hover:bg-sidebar-accent/80"
+                }`}
                 onPress={props.onCheckUpdates}
               >
-                <Text class="text-xs text-muted-foreground">{L("settings.checkUpdates")}</Text>
+                <Text
+                  class={`text-xs ${
+                    otaState() === "ready"
+                      ? "font-semibold text-accent"
+                      : "text-muted-foreground"
+                  }`}
+                >
+                  {otaState() === "ready" && otaReadyInfo()
+                    ? L("ota.restartPill", { build: otaReadyInfo()!.build })
+                    : otaState() === "downloading"
+                      ? L("ota.downloadingPct", { pct: otaProgressPct() })
+                      : otaState() === "checking"
+                        ? L("ota.checking")
+                        : L("settings.checkUpdates")}
+                </Text>
               </View>
             </View>
           </View>

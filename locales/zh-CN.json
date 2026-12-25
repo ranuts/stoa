@@ -696,6 +696,7 @@
     "newThreadWithModelNotice": "已在电脑端用 {{model}} 新建对话",
     "done": "关闭",
     "captureUnavailable": "无法获取桌面画面",
+    "wakeAndRetry": "唤醒 Mac 并重试",
     "connectingScreen": "正在连接 Mac 屏幕…",
     "gestureHint": "轻点 = 左键 · 双击 = 双击 · 长按 = 右键",
     "typePlaceholder": "输入文字发送到 Mac 当前光标处…",
@@ -897,5 +898,18 @@
     "cliModelsHeader": "CLI 订阅渠道（电脑端）",
     "cloudModelsHeader": "云端 API 模型（电脑端）",
     "desktopOfflineBar": "{{name}} 已离线"
+  },
+  "ota": {
+    "checking": "检查中…",
+    "downloading": "正在下载热更新 v{{version}} (#{{build}})…",
+    "downloadingPct": "更新中 {{pct}}%",
+    "readyDesktop": "热更新 v{{version}} (#{{build}}) 已就绪，在设置左下角点击「重启生效」。",
+    "readyMobile": "热更新 v{{version}} (#{{build}}) 已下载完成，重启 Stoa 即可自动生效。",
+    "readyPill": "热更新 #{{build}} 已就绪（重启生效）",
+    "restartPill": "重启应用 #{{build}}",
+    "reopenToApply": "彻底关闭并重新打开 Stoa 即可自动应用新版本。",
+    "restartFailed": "重启失败：{{error}}",
+    "upToDate": "当前已是最新版本。",
+    "checkFailed": "检查更新失败：{{error}}"
   }
 }

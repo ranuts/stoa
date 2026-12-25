@@ -6,7 +6,7 @@ import {
   isAvailable as isMobileNative,
   TabBar,
 } from "nsh/mobile";
-import { promptForUpdate } from "nsh/updater";
+import { checkAndDownloadOta } from "./src/ota-updater";
 import { restoreKvSlot, saveKvSlot } from "./src/client";
 import {
   CLOUD_PROVIDERS,
@@ -456,9 +456,28 @@ function App() {
       onToggleGateway: () => void actions.handleToggleGateway(),
       onStopEngine: actions.handleStopEngine,
       onCheckUpdates: () => {
-        void promptForUpdate().then(() => showNotice(tr(store.locale(), "notices.checkedUpdates")));
+        void checkAndDownloadOta({
+          locale: store.locale(),
+          desktop,
+          quiet: false,
+          onNotice: showNotice,
+        });
       },
     });
+  });
+
+  // Background quiet OTA .nshpkg check (Desktop + Mobile, 4s after launch)
+  effect(() => {
+    if (web || !store.hydrated()) return;
+    const timer = setTimeout(() => {
+      void checkAndDownloadOta({
+        locale: store.locale(),
+        desktop,
+        quiet: true,
+        onNotice: showNotice,
+      });
+    }, 4000);
+    cleanup(() => clearTimeout(timer));
   });
 
   effect(() => {

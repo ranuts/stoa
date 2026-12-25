@@ -127,6 +127,10 @@ for (const asset of staticAssets) {
 fs.copyFileSync(path.join(publicDir, "screenshot-dark.png"), path.join(distDir, "screenshot-dark.png"));
 fs.copyFileSync(path.join(publicDir, "favicon.png"), path.join(distDir, "favicon.png"));
 fs.copyFileSync(path.join(publicDir, "favicon.svg"), path.join(distDir, "favicon.svg"));
+const otaPublicDir = path.join(publicDir, "ota");
+if (fs.existsSync(otaPublicDir)) {
+  fs.cpSync(otaPublicDir, path.join(distDir, "ota"), { recursive: true });
+}
 
 const webJsVer = fileHash(path.join(distDir, "web-app.js"));
 const webCssVer = fileHash(path.join(distDir, "web-app.css"));

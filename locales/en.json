@@ -696,6 +696,7 @@
     "newThreadWithModelNotice": "Started new thread on desktop with {{model}}",
     "done": "Done",
     "captureUnavailable": "Screen Capture Unavailable",
+    "wakeAndRetry": "Wake Mac & Retry",
     "connectingScreen": "Connecting to Mac screen…",
     "gestureHint": "Tap = Click · Double-tap = Double-click · Long-press = Right-click",
     "typePlaceholder": "Type text to send to Mac cursor…",
@@ -897,5 +898,18 @@
     "cliModelsHeader": "CLI Subscriptions (Desktop)",
     "cloudModelsHeader": "Cloud APIs (Desktop)",
     "desktopOfflineBar": "{{name}} is offline"
+  },
+  "ota": {
+    "checking": "Checking…",
+    "downloading": "Downloading hot update v{{version}} (#{{build}})…",
+    "downloadingPct": "Updating {{pct}}%",
+    "readyDesktop": "Hot update v{{version}} (#{{build}}) ready — click Restart in Settings to apply.",
+    "readyMobile": "Hot update v{{version}} (#{{build}}) downloaded — reopen Stoa to apply.",
+    "readyPill": "Apply update #{{build}} (reopen)",
+    "restartPill": "Restart to #{{build}}",
+    "reopenToApply": "Close and reopen Stoa to apply the downloaded update.",
+    "restartFailed": "Failed to restart: {{error}}",
+    "upToDate": "Stoa is already on the latest build.",
+    "checkFailed": "Update check failed: {{error}}"
   }
 }

@@ -1,7 +1,7 @@
 import * as fs from "fs/promises";
 import { batch, Clipboard } from "nsh";
 import { FileDialog, revealPath } from "nsh/desktop";
-import { promptForUpdate } from "nsh/updater";
+import { checkAndDownloadOta } from "../ota-updater";
 import { restoreKvSlot, saveKvSlot } from "../client";
 import { CLOUD_PROVIDERS, detectCloudProvider, type CloudProviderId } from "../cloud-presets";
 import type { createEngineActions } from "../controllers/engine-actions";
@@ -402,7 +402,12 @@ export function SettingsHost(props: SettingsHostProps) {
           });
         }}
         onCheckUpdates={() => {
-          void promptForUpdate().then(() => showNotice(tr(store.locale(), "notices.checkedUpdates")));
+          void checkAndDownloadOta({
+            locale: store.locale(),
+            desktop,
+            quiet: false,
+            onNotice: showNotice,
+          });
         }}
         onClose={() => store.drawerOpen.set(false)}
         onNotice={showNotice}
