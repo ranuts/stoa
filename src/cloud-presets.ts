@@ -1,4 +1,7 @@
 export type CloudProviderId =
+  | "claude-cli"
+  | "codex-cli"
+  | "gemini-cli"
   | "openrouter"
   | "deepseek"
   | "openai"
@@ -9,7 +12,12 @@ export type CloudProviderId =
   | "local-gateway"
   | "custom";
 
-export type CloudProviderCategory = "aggregator" | "official" | "coding-plan" | "local-gateway";
+export type CloudProviderCategory =
+  | "cli-agent"
+  | "aggregator"
+  | "official"
+  | "coding-plan"
+  | "local-gateway";
 
 export interface CloudProviderPreset {
   id: CloudProviderId;
@@ -35,6 +43,45 @@ export interface CloudProviderPreset {
  * - Open Local Gateway bridge (Ollama, LM Studio, LiteLLM, Magpie, vLLM)
  */
 export const CLOUD_PROVIDERS: CloudProviderPreset[] = [
+  {
+    id: "claude-cli",
+    label: "Claude Code CLI (Subscription)",
+    labelZh: "Claude Code CLI（官方订阅）",
+    subtitleZh: "直接调用本机官方 claude CLI 子进程，零 Token 提取，安全使用 Claude Pro/Max 订阅",
+    subtitleEn: "Spawns your local official `claude` CLI binary — uses Claude Pro/Max subscription without touching OAuth tokens",
+    category: "cli-agent",
+    baseUrl: "cli://claude",
+    defaultModel: "sonnet",
+    models: ["sonnet", "opus", "haiku"],
+    keyPlaceholder: "(uses local `claude login` session)",
+    allowEmptyKey: true,
+  },
+  {
+    id: "codex-cli",
+    label: "OpenAI Codex CLI (Subscription)",
+    labelZh: "OpenAI Codex CLI（官方订阅）",
+    subtitleZh: "直接调用本机官方 codex exec 子进程，零 Token 提取，安全使用 ChatGPT Plus/Pro 订阅",
+    subtitleEn: "Spawns your local official `codex exec` binary — uses ChatGPT Plus/Pro subscription without touching OAuth tokens",
+    category: "cli-agent",
+    baseUrl: "cli://codex",
+    defaultModel: "gpt-5.4",
+    models: ["gpt-5.4", "gpt-5.3-codex", "o3"],
+    keyPlaceholder: "(uses local `codex login` session)",
+    allowEmptyKey: true,
+  },
+  {
+    id: "gemini-cli",
+    label: "Google Gemini CLI (Subscription)",
+    labelZh: "Google Gemini CLI（官方订阅）",
+    subtitleZh: "直接调用本机官方 gemini CLI 子进程，零 Token 提取，安全使用 Google 订阅额度",
+    subtitleEn: "Spawns your local official `gemini` CLI binary — uses your Google subscription without touching OAuth tokens",
+    category: "cli-agent",
+    baseUrl: "cli://gemini",
+    defaultModel: "gemini-2.5-pro",
+    models: ["gemini-2.5-pro", "gemini-2.5-flash"],
+    keyPlaceholder: "(uses local `gemini` CLI login session)",
+    allowEmptyKey: true,
+  },
   {
     id: "openrouter",
     label: "OpenRouter (300+ Models)",
@@ -155,6 +202,9 @@ export function detectCloudProvider(
     }
   }
   const byId = (id: CloudProviderId) => CLOUD_PROVIDERS.find((p) => p.id === id) ?? CLOUD_PROVIDERS[CLOUD_PROVIDERS.length - 1];
+  if (lower === "cli://claude" || lower.startsWith("cli://claude/")) return byId("claude-cli");
+  if (lower === "cli://codex" || lower.startsWith("cli://codex/")) return byId("codex-cli");
+  if (lower === "cli://gemini" || lower.startsWith("cli://gemini/")) return byId("gemini-cli");
   if (lower.includes("openrouter.ai")) return byId("openrouter");
   if (lower.includes("deepseek")) return byId("deepseek");
   if (lower.includes("openai.com")) return byId("openai");
@@ -174,6 +224,10 @@ export async function fetchProviderModels(
   apiKey: string,
 ): Promise<{ ok: boolean; models: string[]; error?: string }> {
   const clean = baseUrl.trim().replace(/\/+$/, "");
+  if (clean.toLowerCase().startsWith("cli://")) {
+    const preset = detectCloudProvider(clean);
+    return { ok: true, models: preset?.models ?? [] };
+  }
   const isAnthropic = clean.toLowerCase().includes("anthropic.com");
   const endpoint = clean.endsWith("/v1") ? `${clean}/models` : `${clean}/v1/models`;
   const ctrl = new AbortController();

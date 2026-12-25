@@ -118,6 +118,8 @@ export interface SettingsModalProps {
   onToggleGmail?: () => void;
   remoteDesktop?: () => RemoteDesktopConfig | null;
   remoteConnected?: () => boolean;
+  customRelayUrl?: () => string;
+  onSaveCustomRelayUrl?: (url: string) => void;
   onPairDesktop?: (rawLink: string) => void;
   onUnpairDesktop?: () => void;
   searchApiProvider: () => SearchApiProvider;

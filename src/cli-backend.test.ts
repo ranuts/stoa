@@ -1,0 +1,179 @@
+import { describe, expect, test } from "nsh/test";
+import {
+  buildCliConversationPrompt,
+  buildCliSpawnArgs,
+  isCliBackendUrl,
+  parseClaudeStreamLine,
+  parseCliBaseUrl,
+  parseCodexStreamLine,
+  parseGeminiStreamLine,
+} from "./cli-backend";
+import { detectCloudProvider } from "./cloud-presets";
+import {
+  buildCompliantFailoverCandidates,
+  isFailoverEligibleError,
+  resetProviderPoolForTests,
+} from "./provider-pool";
+
+describe("Official CLI subprocess backends (Route B: claude / codex / gemini)", () => {
+  test("parses cli:// URLs and maps them to built-in cli-agent presets", () => {
+    expect(parseCliBaseUrl("cli://claude")).toBe("claude");
+    expect(parseCliBaseUrl("cli://codex")).toBe("codex");
+    expect(parseCliBaseUrl("cli://gemini")).toBe("gemini");
+    expect(parseCliBaseUrl("https://api.openai.com")).toBeNull();
+    expect(isCliBackendUrl("cli://claude")).toBe(true);
+    expect(isCliBackendUrl("http://127.0.0.1:11434/v1")).toBe(false);
+
+    expect(detectCloudProvider("cli://claude")?.id).toBe("claude-cli");
+    expect(detectCloudProvider("cli://codex")?.id).toBe("codex-cli");
+    expect(detectCloudProvider("cli://gemini")?.id).toBe("gemini-cli");
+  });
+
+  test("formats multi-turn Stoa history into a self-contained stateless CLI prompt", () => {
+    const prompt = buildCliConversationPrompt(
+      [
+        { id: "1", role: "user", content: "What is 2+2?" },
+        { id: "2", role: "assistant", content: "4" },
+        { id: "3", role: "user", content: "Multiply by 3" },
+      ],
+      "Be concise.",
+    );
+    expect(prompt).toContain("[System Instructions]\nBe concise.");
+    expect(prompt).toContain("[Conversation History]");
+    expect(prompt).toContain("User:\nWhat is 2+2?");
+    expect(prompt).toContain("Assistant:\n4");
+    expect(prompt).toContain("[Current User Message]\nMultiply by 3");
+  });
+
+  test("builds safe argv arrays for claude, codex, and gemini respecting permissionMode and workspaceDir", () => {
+    const claudeSpec = buildCliSpawnArgs({
+      agent: "claude",
+      binaryPath: "/opt/homebrew/bin/claude",
+      model: "sonnet",
+      systemPrompt: "Use TS",
+      prompt: "Hello",
+      workspaceDir: "/tmp/repo",
+      permissionMode: "readonly",
+    });
+    expect(claudeSpec.args).toContain("-p");
+    expect(claudeSpec.args).toContain("--no-session-persistence");
+    expect(claudeSpec.args).toContain("--include-partial-messages");
+    expect(claudeSpec.args).toContain("plan");
+    expect(claudeSpec.args).toContain("--add-dir");
+    expect(claudeSpec.args).toContain("/tmp/repo");
+    expect(claudeSpec.stdinText).toBe("Hello");
+
+    const codexSpec = buildCliSpawnArgs({
+      agent: "codex",
+      binaryPath: "/opt/homebrew/bin/codex",
+      model: "gpt-5.4",
+      prompt: "Fix tests",
+      workspaceDir: "/tmp/repo",
+      permissionMode: "auto",
+    });
+    expect(codexSpec.args[0]).toBe("exec");
+    expect(codexSpec.args).toContain("--json");
+    expect(codexSpec.args).toContain("--ephemeral");
+    expect(codexSpec.args).toContain("workspace-write");
+    expect(codexSpec.args).toContain("-C");
+    expect(codexSpec.args[codexSpec.args.length - 1]).toBe("-");
+
+    const geminiSpec = buildCliSpawnArgs({
+      agent: "gemini",
+      binaryPath: "/usr/local/bin/gemini",
+      model: "gemini-2.5-pro",
+      prompt: "Summarize",
+    });
+    expect(geminiSpec.args).toContain("--output-format");
+    expect(geminiSpec.args).toContain("stream-json");
+    expect(geminiSpec.args).toContain("gemini-2.5-pro");
+  });
+
+  test("parses Claude, Codex, and Gemini stream-json events including deltas, reasoning, usage, and errors", () => {
+    const claudeDelta = parseClaudeStreamLine(
+      JSON.stringify({
+        type: "stream_event",
+        event: { type: "content_block_delta", delta: { type: "text_delta", text: "Hello " } },
+      }),
+    );
+    expect(claudeDelta?.contentDelta).toBe("Hello ");
+
+    const claudeThinking = parseClaudeStreamLine(
+      JSON.stringify({
+        type: "stream_event",
+        event: {
+          type: "content_block_delta",
+          delta: { type: "thinking_delta", thinking: "Step 1" },
+        },
+      }),
+    );
+    expect(claudeThinking?.reasoningDelta).toBe("Step 1");
+
+    const claudeResult = parseClaudeStreamLine(
+      JSON.stringify({
+        type: "result",
+        is_error: false,
+        result: "Hello world",
+        usage: { input_tokens: 120, output_tokens: 45 },
+      }),
+    );
+    expect(claudeResult?.finalContent).toBe("Hello world");
+    expect(claudeResult?.promptTokens).toBe(120);
+    expect(claudeResult?.outputTokens).toBe(45);
+
+    const codexReasoning = parseCodexStreamLine(
+      JSON.stringify({
+        type: "item.completed",
+        item: { type: "reasoning", text: "Checking files" },
+      }),
+    );
+    expect(codexReasoning?.reasoningDelta).toContain("Checking files");
+
+    const codexMsg = parseCodexStreamLine(
+      JSON.stringify({
+        type: "item.completed",
+        item: { type: "agent_message", text: "All tests pass." },
+      }),
+    );
+    expect(codexMsg?.finalContent).toBe("All tests pass.");
+
+    const codexUsage = parseCodexStreamLine(
+      JSON.stringify({
+        type: "turn.completed",
+        usage: { input_tokens: 500, output_tokens: 80 },
+      }),
+    );
+    expect(codexUsage?.outputTokens).toBe(80);
+
+    const geminiDelta = parseGeminiStreamLine(
+      JSON.stringify({
+        type: "message",
+        role: "assistant",
+        delta: true,
+        content: "Hi from Gemini",
+      }),
+    );
+    expect(geminiDelta?.contentDelta).toBe("Hi from Gemini");
+  });
+
+  test("subscription usage limits trigger compliant failover between CLI and API backups", () => {
+    resetProviderPoolForTests();
+    expect(isFailoverEligibleError("Claude Code CLI: You hit your usage limit")).toBe(true);
+    expect(isFailoverEligibleError("OpenAI Codex CLI: rate limit reached")).toBe(true);
+
+    const candidates = buildCompliantFailoverCandidates({
+      primaryBaseUrl: "cli://claude",
+      primaryModel: "sonnet",
+      providerKeys: {
+        "claude-cli": "cli-session",
+        "codex-cli": "cli-session",
+        openrouter: "sk-or-1",
+      },
+      providerUrls: {
+        "claude-cli": "cli://claude",
+        "codex-cli": "cli://codex",
+      },
+    });
+    expect(candidates.map((c) => c.providerId)).toEqual(["codex-cli", "openrouter"]);
+  });
+});

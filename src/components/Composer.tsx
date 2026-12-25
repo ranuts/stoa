@@ -511,7 +511,10 @@ export function Composer(props: ComposerProps) {
                           ? "#d97706"
                           : (props.routeTarget() === "local" && props.status().state === "online") ||
                               (props.routeTarget() === "cloud" &&
-                                Boolean(props.cloudConfig().apiKey.trim()))
+                                (Boolean(props.cloudConfig().apiKey.trim()) ||
+                                  props.cloudConfig().baseUrl.startsWith("cli://") ||
+                                  props.cloudConfig().baseUrl.includes("127.0.0.1") ||
+                                  props.cloudConfig().baseUrl.includes("localhost")))
                             ? "#28a948"
                             : "#8a8a94",
                       }}

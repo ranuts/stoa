@@ -1,7 +1,14 @@
 import { Clipboard, signal, Text, View } from "nsh";
 import { Input } from "nsh/base";
-import { DEFAULT_GATEWAY_PORT, getGatewayAuthToken, getGatewayLanIp } from "../../gateway";
+import {
+  DEFAULT_GATEWAY_PORT,
+  getGatewayAuthToken,
+  getGatewayLanIp,
+  getMobilePairingLink,
+} from "../../gateway";
 import { tr, type I18nKey } from "../../i18n";
+import { formatDisplayRemoteHost } from "../../remote-client";
+import { getMonoFontFamily } from "../../theme";
 import { PermissionsCard } from "./PermissionsCard";
 import {
   ConfirmActionButton,
@@ -15,26 +22,39 @@ import {
 export function PrivacyTab(props: SettingsModalProps) {
   const L = (k: I18nKey, p?: Record<string, string | number>) => tr(props.locale(), k, p);
   const pairInput = signal("");
+  const relayExpanded = signal(false);
+  const relayDraft = signal("");
+
+  const relayInfo = () => formatDisplayRemoteHost(props.customRelayUrl?.() ?? "");
+
+  const openRelayEditor = () => {
+    relayDraft.set(props.customRelayUrl?.() ?? "");
+    relayExpanded.set(true);
+  };
 
   const copyDesktopPairingLink = () => {
-    const token = getGatewayAuthToken();
-    const host = getGatewayLanIp() || "127.0.0.1";
-    if (!props.gatewayRunning() || !token) {
-      props.onNotice(
-        props.locale() === "zh"
-          ? "请先启动本地 AI 网关后再复制配对链接"
-          : "Start Local AI Gateway first to generate a pairing link",
-      );
+    const link = getMobilePairingLink(DEFAULT_GATEWAY_PORT);
+    if (!props.gatewayRunning() || !link) {
+      props.onNotice(L("settings.startGatewayFirst"));
       return;
     }
-    const url = `http://${host}:${DEFAULT_GATEWAY_PORT}`;
-    const link = `stoa://pair?url=${encodeURIComponent(url)}&token=${encodeURIComponent(token)}`;
     void Clipboard.writeText(link).then(() => {
       props.onNotice(
-        props.locale() === "zh"
-          ? "已复制手机端配对链接"
-          : "Copied Mobile Companion pairing link",
+        relayInfo().host
+          ? L("settings.copiedRelayPairLink", { host: relayInfo().host })
+          : L("settings.copiedLanPairLink"),
       );
+    });
+  };
+
+  const pasteAndPairFromClipboard = () => {
+    void Clipboard.readText().then((raw) => {
+      const trimmed = (raw ?? "").trim();
+      if (!trimmed) {
+        props.onNotice(L("settings.clipboardEmpty"));
+        return;
+      }
+      props.onPairDesktop?.(trimmed);
     });
   };
 
@@ -110,40 +130,198 @@ export function PrivacyTab(props: SettingsModalProps) {
               </View>
 
               <If when={props.gatewayRunning()}>
-                <View class="px-3 py-2 rounded-[10px] bg-secondary/70 border border-border/60 flex-row items-center justify-between gap-2 flex-wrap">
-                  <View class="flex-col gap-0.5 flex-1 min-w-[200px]">
-                    <Text class="text-[11px] font-medium text-foreground">
-                      {getGatewayLanIp() ? `LAN: http://${getGatewayLanIp()}:11435` : "http://127.0.0.1:11435"}
-                    </Text>
-                    <Text class="text-[10.5px] text-muted-foreground">
-                      Bearer Token: {getGatewayAuthToken() ? `${getGatewayAuthToken()!.slice(0, 8)}••••` : "Auto"}
+                <View class="px-3 py-2.5 rounded-[10px] bg-secondary/70 border border-border/60 flex-col gap-2.5">
+                  <View class="flex-row items-center justify-between gap-2 flex-wrap">
+                    <View class="flex-col gap-0.5 flex-1 min-w-[200px]">
+                      <Text class="text-[11.5px] font-medium text-foreground">
+                        {relayInfo().host
+                          ? `5G Relay: ${relayInfo().host}${relayInfo().hasSecret ? " · Auth" : ""}`
+                          : getGatewayLanIp()
+                            ? `LAN: http://${getGatewayLanIp()}:${DEFAULT_GATEWAY_PORT}`
+                            : `http://127.0.0.1:${DEFAULT_GATEWAY_PORT}`}
+                      </Text>
+                      <Text class="text-[10.5px] text-muted-foreground">
+                        Bearer / x-api-key:{" "}
+                        {getGatewayAuthToken()
+                          ? `${getGatewayAuthToken()!.slice(0, 8)}••••`
+                          : "Auto"}
+                      </Text>
+                    </View>
+                    <View class="flex-row flex-wrap items-center gap-1.5">
+                      <View
+                        role="button"
+                        class="px-2.5 py-1 rounded-[7px] bg-primary hover:opacity-90 active:scale-95"
+                        onPress={() => {
+                          const tok = getGatewayAuthToken() ?? "";
+                          const cmd = `ANTHROPIC_BASE_URL=http://127.0.0.1:${DEFAULT_GATEWAY_PORT} ANTHROPIC_AUTH_TOKEN=${tok} claude`;
+                          void Clipboard.writeText(cmd).then(() => {
+                            props.onNotice(L("settings.copiedClaudeCodeCmd"));
+                          });
+                        }}
+                      >
+                        <Text class="text-[11px] font-medium text-primary-foreground">
+                          {L("settings.copyClaudeCodeCmd")}
+                        </Text>
+                      </View>
+                      <View
+                        role="button"
+                        class="px-2.5 py-1 rounded-[7px] bg-card border border-border hover:bg-muted/80 active:scale-95"
+                        onPress={() => {
+                          const url = `http://127.0.0.1:${DEFAULT_GATEWAY_PORT}/v1`;
+                          void Clipboard.writeText(url).then(() => {
+                            props.onNotice(L("connectors.copiedGatewayUrl", { url }));
+                          });
+                        }}
+                      >
+                        <Text class="text-[11px] font-medium text-foreground">
+                          {L("settings.copyOpenAiUrl")}
+                        </Text>
+                      </View>
+                      <View
+                        role="button"
+                        class="px-2.5 py-1 rounded-[7px] bg-card border border-border hover:bg-muted/80 active:scale-95"
+                        onPress={() => {
+                          const tok = getGatewayAuthToken() ?? "";
+                          if (!tok) return;
+                          void Clipboard.writeText(tok).then(() => {
+                            props.onNotice(L("common.copied"));
+                          });
+                        }}
+                      >
+                        <Text class="text-[11px] font-medium text-foreground">
+                          {L("settings.copyGatewayToken")}
+                        </Text>
+                      </View>
+                      <View
+                        role="button"
+                        class="px-2.5 py-1 rounded-[7px] bg-card border border-border hover:bg-muted/80 active:scale-95"
+                        onPress={copyDesktopPairingLink}
+                      >
+                        <Text class="text-[11px] font-medium text-foreground">
+                          {L("settings.copyPairLink")}
+                        </Text>
+                      </View>
+                    </View>
+                  </View>
+                  <View class="px-2.5 py-1.5 rounded-[7px] bg-background/80 border border-border/60">
+                    <Text
+                      class="text-[10.5px] text-muted-foreground"
+                      style={getMonoFontFamily() ? { fontFamily: getMonoFontFamily() } : {}}
+                    >
+                      ANTHROPIC_BASE_URL=http://127.0.0.1:{DEFAULT_GATEWAY_PORT} ANTHROPIC_AUTH_TOKEN=•••• claude
                     </Text>
                   </View>
-                  <View
-                    role="button"
-                    class="px-2.5 py-1 rounded-[7px] bg-card border border-border hover:bg-muted/80 active:scale-95"
-                    onPress={copyDesktopPairingLink}
-                  >
-                    <Text class="text-[11px] font-medium text-foreground">
-                      {L("settings.copyPairLink")}
-                    </Text>
+                </View>
+              </If>
+
+              {/* Progressive-Disclosure 5G Self-Hosted Relay Configuration */}
+              <If when={Boolean(props.onSaveCustomRelayUrl)}>
+                <View class="pt-2.5 border-t border-border/60 flex-col gap-2">
+                  <View class="flex-row items-center justify-between gap-2">
+                    <View class="flex-1 min-w-0">
+                      <Text class="text-[12.5px] font-medium text-foreground">
+                        {L("settings.relayTitle")}
+                      </Text>
+                      <Text class="text-[11px] text-muted-foreground mt-0.5">
+                        {relayInfo().host
+                          ? L("settings.relayConfiguredStatus", {
+                              host: relayInfo().host,
+                              auth: relayInfo().hasSecret ? " · Keychain Auth" : "",
+                            })
+                          : L("settings.relayLanOnlyStatus")}
+                      </Text>
+                    </View>
+                    <View
+                      role="button"
+                      class="px-2.5 py-1 rounded-[7px] bg-card border border-border hover:bg-muted/80 active:scale-95"
+                      onPress={() => {
+                        if (relayExpanded()) {
+                          relayExpanded.set(false);
+                        } else {
+                          openRelayEditor();
+                        }
+                      }}
+                    >
+                      <Text class="text-[11px] font-medium text-foreground">
+                        {relayExpanded()
+                          ? L("common.cancel")
+                          : relayInfo().host
+                            ? L("settings.relayEdit")
+                            : L("settings.relayConfigure")}
+                      </Text>
+                    </View>
                   </View>
+
+                  <If when={relayExpanded()}>
+                    <View class="p-2.5 rounded-[9px] bg-secondary/60 border border-border/60 flex-col gap-2">
+                      <Input
+                        class="w-full px-3 py-1.5 rounded-[8px] bg-background border border-input text-[12px] text-foreground"
+                        placeholder="https://your-relay.workers.dev?key=..."
+                        value={relayDraft()}
+                        onChange={(e) => relayDraft.set(e.value)}
+                        onSubmit={() => {
+                          props.onSaveCustomRelayUrl?.(relayDraft().trim());
+                          relayExpanded.set(false);
+                        }}
+                      />
+                      <View class="flex-row items-center justify-between gap-2 flex-wrap">
+                        <Text class="text-[10.5px] text-muted-foreground flex-1 min-w-[180px]">
+                          {L("settings.relayHint")}
+                        </Text>
+                        <View class="flex-row items-center gap-1.5">
+                          <If when={Boolean(relayInfo().host)}>
+                            <View
+                              role="button"
+                              class="px-2.5 py-1 rounded-[7px] bg-card border border-border hover:bg-muted/80 active:scale-95"
+                              onPress={() => {
+                                props.onSaveCustomRelayUrl?.("");
+                                relayDraft.set("");
+                                relayExpanded.set(false);
+                              }}
+                            >
+                              <Text class="text-[11px] font-medium text-muted-foreground">
+                                {L("settings.relayClear")}
+                              </Text>
+                            </View>
+                          </If>
+                          <View
+                            role="button"
+                            class="px-3 py-1 rounded-[7px] bg-primary hover:opacity-90 active:scale-95"
+                            onPress={() => {
+                              props.onSaveCustomRelayUrl?.(relayDraft().trim());
+                              relayExpanded.set(false);
+                            }}
+                          >
+                            <Text class="text-[11px] font-medium text-primary-foreground">
+                              {props.gatewayRunning()
+                                ? L("settings.relaySaveReconnect")
+                                : L("settings.relaySave")}
+                            </Text>
+                          </View>
+                        </View>
+                      </View>
+                    </View>
+                  </If>
                 </View>
               </If>
             </View>
           </If>
 
           <If when={!props.desktop && Boolean(props.onPairDesktop)}>
-            <View class="px-4 py-3.5 flex-col gap-2.5">
+            <View class="px-4 py-3.5 flex-col gap-3">
               <View class="flex-row items-center justify-between gap-2">
                 <View class="flex-1 min-w-0">
                   <Text class="text-[13px] font-medium text-foreground">
                     {L("settings.mobileBridgeTitle")}
                   </Text>
                   <Text class="text-[11.5px] text-muted-foreground mt-0.5">
-                    {props.remoteDesktop?.()
-                      ? `${props.remoteConnected?.() ? "● Connected" : "○ Offline"} · ${props.remoteDesktop()!.url}`
-                      : L("settings.mobileBridgeDesc")}
+                    {(() => {
+                      const remote = props.remoteDesktop?.();
+                      if (!remote) return L("settings.mobileBridgeDesc");
+                      const info = formatDisplayRemoteHost(remote.url);
+                      const mode = info.isRelay ? "5G Relay" : "LAN";
+                      return `${props.remoteConnected?.() ? "● Connected" : "○ Waiting"} · ${mode} (${info.host})`;
+                    })()}
                   </Text>
                 </View>
                 <If when={Boolean(props.remoteDesktop?.()) && Boolean(props.onUnpairDesktop)}>
@@ -154,6 +332,18 @@ export function PrivacyTab(props: SettingsModalProps) {
                   />
                 </If>
               </View>
+
+              {/* 1-Tap Clipboard Pair (fastest mobile UX) */}
+              <View
+                role="button"
+                class="w-full py-2.5 px-3 rounded-[9px] bg-primary items-center justify-center active:scale-[0.99] transition-all"
+                onPress={pasteAndPairFromClipboard}
+              >
+                <Text class="text-[12.5px] font-medium text-primary-foreground">
+                  {L("settings.mobilePastePair")}
+                </Text>
+              </View>
+
               <View class="flex-row items-center gap-2">
                 <Input
                   class="flex-1 px-3 py-1.5 rounded-[8px] bg-background border border-input text-[12px] text-foreground"
@@ -169,7 +359,7 @@ export function PrivacyTab(props: SettingsModalProps) {
                 />
                 <View
                   role="button"
-                  class="px-3 py-1.5 rounded-[8px] bg-primary active:scale-95"
+                  class="px-3 py-1.5 rounded-[8px] bg-card border border-border active:scale-95"
                   onPress={() => {
                     const v = pairInput().trim();
                     if (!v) return;
@@ -177,7 +367,9 @@ export function PrivacyTab(props: SettingsModalProps) {
                     pairInput.set("");
                   }}
                 >
-                  <Text class="text-[11.5px] font-medium text-primary-foreground">Pair</Text>
+                  <Text class="text-[11.5px] font-medium text-foreground">
+                    {L("settings.mobilePairBtn")}
+                  </Text>
                 </View>
               </View>
             </View>

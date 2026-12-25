@@ -10,6 +10,7 @@ import {
   connectRemoteDesktopWs,
   fetchRemoteDesktopStatus,
   isRelayRoomUrl,
+  loadSavedCustomRelayUrl,
   loadSavedRemoteDesktop,
   sendRemoteApproval,
 } from "../remote-client";
@@ -62,20 +63,23 @@ export function registerAppLifecycle(hooks: AppLifecycleHooks): void {
   // 1. Hydrate persisted state + hardware + Keychain + MCP Registry + Auto-Start
   effect(() => {
     void (async () => {
-      const [persisted, hw, secureKey, providerKeys, searchKey, gmailSess, remoteCfg] = await Promise.all([
-        loadPersistedState(),
-        detectHardwareProfile(),
-        loadCloudApiKeySecure(),
-        loadAllProviderApiKeys(CLOUD_PROVIDERS.map((p) => p.id)),
-        loadSearchApiKeySecure(),
-        loadGoogleGmailSession(),
-        !desktop ? loadSavedRemoteDesktop() : Promise.resolve(null),
-      ]);
+      const [persisted, hw, secureKey, providerKeys, searchKey, gmailSess, remoteCfg, savedRelayUrl] =
+        await Promise.all([
+          loadPersistedState(),
+          detectHardwareProfile(),
+          loadCloudApiKeySecure(),
+          loadAllProviderApiKeys(CLOUD_PROVIDERS.map((p) => p.id)),
+          loadSearchApiKeySecure(),
+          loadGoogleGmailSession(),
+          !desktop ? loadSavedRemoteDesktop() : Promise.resolve(null),
+          desktop ? loadSavedCustomRelayUrl() : Promise.resolve(""),
+        ]);
       store.hardware.set(hw);
       store.cloudProviderKeys.set(providerKeys);
       store.searchApiKey.set(searchKey);
       store.gmailSession.set(gmailSess);
       if (remoteCfg) store.remoteDesktop.set(remoteCfg);
+      if (savedRelayUrl) store.customRelayUrl.set(savedRelayUrl);
       hydrateAppStore(store, persisted, secureKey, (dir) => {
         void hooks.refreshWorkspaceFiles(dir);
       });

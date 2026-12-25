@@ -35,7 +35,11 @@ import { cancelActiveDownload, type SpecMode } from "./src/engine";
 import type { ContextMode } from "./src/fit";
 import { connectGoogleGmailOneClick, disconnectGoogleGmail } from "./src/gmail";
 import type { ApprovalOutcome, ApprovalRequest } from "./src/harness";
-import { parsePairingLink, saveRemoteDesktopConfig } from "./src/remote-client";
+import {
+  formatDisplayRemoteHost,
+  parsePairingLink,
+  saveRemoteDesktopConfig,
+} from "./src/remote-client";
 import { tr } from "./src/i18n";
 import {
   isImageFilePath,
@@ -1201,6 +1205,8 @@ function App() {
           }}
           remoteDesktop={store.remoteDesktop}
           remoteConnected={store.remoteConnected}
+          customRelayUrl={store.customRelayUrl}
+          onSaveCustomRelayUrl={(url) => void actions.handleSaveCustomRelayUrl(url)}
           onPairDesktop={(raw) => {
             const parsed = parsePairingLink(raw);
             if (!parsed) {
@@ -1213,10 +1219,11 @@ function App() {
             }
             store.remoteDesktop.set(parsed);
             void saveRemoteDesktopConfig(parsed);
+            const hostInfo = formatDisplayRemoteHost(parsed.url);
             showNotice(
               store.locale() === "zh"
-                ? `已配对桌面端（${parsed.url}）`
-                : `Paired with Desktop (${parsed.url})`,
+                ? `已配对桌面端（${hostInfo.host}）`
+                : `Paired with Desktop (${hostInfo.host})`,
             );
           }}
           onUnpairDesktop={() => {

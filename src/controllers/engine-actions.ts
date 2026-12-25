@@ -17,6 +17,7 @@ import {
 } from "../gateway";
 import { tr } from "../i18n";
 import { loadCloudApiKeySecure, saveCloudApiKeySecure } from "../keychain";
+import { formatDisplayRemoteHost, saveCustomRelayUrl } from "../remote-client";
 import { connectMcpServer } from "../mcp";
 import {
   connectMcpRegistryEntry,
@@ -219,6 +220,22 @@ export function createEngineActions(hooks: EngineActionHooks) {
     }
   }
 
+  async function startGatewayWithCurrentConfig(): Promise<string> {
+    const relayOrigin = store.customRelayUrl().trim() || undefined;
+    const url = await startLocalGateway({
+      localUpstream: store.baseUrl(),
+      cloudUpstream: store.cloudConfig().baseUrl,
+      cloudApiKey: store.cloudConfig().apiKey,
+      cloudModel: store.cloudConfig().model,
+      allowLan: true,
+      relayOrigin,
+      onRemoteCommand: hooks.onRemoteCommand,
+      onExit: () => store.gatewayRunning.set(false),
+    });
+    store.gatewayRunning.set(true);
+    return url;
+  }
+
   async function handleToggleGateway() {
     if (store.gatewayRunning()) {
       stopLocalGateway();
@@ -227,20 +244,57 @@ export function createEngineActions(hooks: EngineActionHooks) {
       return;
     }
     try {
-      const url = await startLocalGateway({
-        localUpstream: store.baseUrl(),
-        cloudUpstream: store.cloudConfig().baseUrl,
-        cloudApiKey: store.cloudConfig().apiKey,
-        cloudModel: store.cloudConfig().model,
-        allowLan: true,
-        onRemoteCommand: hooks.onRemoteCommand,
-        onExit: () => store.gatewayRunning.set(false),
-      });
-      store.gatewayRunning.set(true);
+      const url = await startGatewayWithCurrentConfig();
+      const relayInfo = formatDisplayRemoteHost(store.customRelayUrl());
       const lan = getGatewayLanIp();
-      showNotice(lan ? `Gateway online (${lan}:11435 · Mobile Companion ready)` : `Gateway online at ${url}`);
+      if (relayInfo.host) {
+        showNotice(`Gateway online · 5G Relay (${relayInfo.host})`);
+      } else {
+        showNotice(lan ? `Gateway online (${lan}:11435 · Mobile Companion ready)` : `Gateway online at ${url}`);
+      }
     } catch (err) {
       showNotice(err instanceof Error ? err.message : String(err));
+    }
+  }
+
+  async function handleSaveCustomRelayUrl(nextUrl: string) {
+    const clean = nextUrl.trim();
+    if (clean && !clean.startsWith("https://") && !clean.startsWith("http://")) {
+      showNotice(
+        store.locale() === "zh"
+          ? "中继地址需以 https:// 或 http:// 开头"
+          : "Relay URL must start with https:// or http://",
+      );
+      return;
+    }
+    await saveCustomRelayUrl(clean);
+    store.customRelayUrl.set(clean);
+    if (store.gatewayRunning()) {
+      try {
+        await startGatewayWithCurrentConfig();
+        const info = formatDisplayRemoteHost(clean);
+        showNotice(
+          info.host
+            ? store.locale() === "zh"
+              ? `已切换 5G 中继（${info.host}），请重新复制配对链接`
+              : `5G Relay active (${info.host}) — copy a fresh pairing link`
+            : store.locale() === "zh"
+              ? "已切回局域网直连模式"
+              : "Switched back to LAN Wi-Fi direct mode",
+        );
+      } catch (err) {
+        showNotice(err instanceof Error ? err.message : String(err));
+      }
+    } else {
+      showNotice(
+        clean
+          ? store.locale() === "zh"
+            ? "已保存 5G 中继地址（已加密存入钥匙串），启动网关即生效"
+            : "Saved 5G Relay URL in Keychain — start Gateway to activate"
+          : store.locale() === "zh"
+            ? "已清除自定义中继，将使用局域网直连"
+            : "Cleared custom relay — using LAN Wi-Fi direct mode",
+      );
     }
   }
 
@@ -413,6 +467,7 @@ export function createEngineActions(hooks: EngineActionHooks) {
     handleStopEngine,
     handleDownloadModel,
     handleToggleGateway,
+    handleSaveCustomRelayUrl,
     handleConnectMcp,
     handleLoadMcpRegistry,
     handleAddMcpRegistryEntry,

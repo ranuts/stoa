@@ -34,6 +34,7 @@ import {
   type StdioMcpConnection,
 } from "./mcp-stdio";
 import { detectCloudProvider } from "./cloud-presets";
+import { parseCliBaseUrl, streamCliBackend } from "./cli-backend";
 import {
   buildCompliantFailoverCandidates,
   isFailoverEligibleError,
@@ -443,26 +444,41 @@ export async function executeAssistantTurn(ctx: AgentTurnContext): Promise<strin
     while (true) {
       let emittedAnyDelta = false;
       try {
-        const result = await streamChat({
-          route: effectiveRoute,
-          baseUrl: activeBaseUrl,
-          apiKey: activeApiKey,
-          modelId: activeModelId,
-          history: hist,
-          extraMessages: extra,
-          systemPrompt: effectiveSystem,
-          enableThinking: effectiveThinking,
-          cachePrompt: ctx.cachePrompt,
-          strictJson: ctx.strictJson,
-          maxTokens: effectiveMaxTokens,
-          temperature: ctx.temperature,
-          tools: allowTools && openAiTools.length > 0 ? openAiTools : undefined,
-          signal: ctx.abortSignal,
-          onDelta: (delta) => {
-            emittedAnyDelta = true;
-            pacer.push(delta.content ?? "", delta.reasoning ?? "");
-          },
-        });
+        const cliAgent = effectiveRoute === "cloud" ? parseCliBaseUrl(activeBaseUrl) : null;
+        const result = cliAgent
+          ? await streamCliBackend({
+              agent: cliAgent,
+              modelId: activeModelId,
+              history: hist,
+              systemPrompt: effectiveSystem,
+              workspaceDir: ctx.workspaceDir,
+              permissionMode: ctx.permissionMode,
+              signal: ctx.abortSignal,
+              onDelta: (delta) => {
+                emittedAnyDelta = true;
+                pacer.push(delta.content ?? "", delta.reasoning ?? "");
+              },
+            })
+          : await streamChat({
+              route: effectiveRoute,
+              baseUrl: activeBaseUrl,
+              apiKey: activeApiKey,
+              modelId: activeModelId,
+              history: hist,
+              extraMessages: extra,
+              systemPrompt: effectiveSystem,
+              enableThinking: effectiveThinking,
+              cachePrompt: ctx.cachePrompt,
+              strictJson: ctx.strictJson,
+              maxTokens: effectiveMaxTokens,
+              temperature: ctx.temperature,
+              tools: allowTools && openAiTools.length > 0 ? openAiTools : undefined,
+              signal: ctx.abortSignal,
+              onDelta: (delta) => {
+                emittedAnyDelta = true;
+                pacer.push(delta.content ?? "", delta.reasoning ?? "");
+              },
+            });
         pacer.flushAll();
         if (effectiveRoute === "cloud") {
           recordProviderSuccess(activeProviderId, result.metrics);

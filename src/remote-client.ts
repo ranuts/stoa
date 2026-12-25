@@ -2,10 +2,43 @@ import type { RemoteDesktopSnapshot } from "./gateway";
 import { loadCloudApiKeySecure, saveCloudApiKeySecure } from "./keychain";
 
 const REMOTE_KEYCHAIN_ACCOUNT = "remote-desktop-pair";
+const CUSTOM_RELAY_KEYCHAIN_ACCOUNT = "custom-relay-url";
 
 export interface RemoteDesktopConfig {
   url: string;
   token: string;
+}
+
+export async function loadSavedCustomRelayUrl(): Promise<string> {
+  try {
+    return (await loadCloudApiKeySecure(CUSTOM_RELAY_KEYCHAIN_ACCOUNT)).trim();
+  } catch {
+    return "";
+  }
+}
+
+export async function saveCustomRelayUrl(url: string): Promise<void> {
+  await saveCloudApiKeySecure(url.trim(), CUSTOM_RELAY_KEYCHAIN_ACCOUNT);
+}
+
+/**
+ * Formats a relay or LAN URL for display without leaking any `?key=` secret.
+ */
+export function formatDisplayRemoteHost(raw: string): {
+  host: string;
+  isRelay: boolean;
+  hasSecret: boolean;
+} {
+  const trimmed = raw.trim();
+  if (!trimmed) return { host: "", isRelay: false, hasSecret: false };
+  try {
+    const u = new URL(trimmed);
+    const hasSecret = Boolean((u.searchParams.get("key") ?? "").trim());
+    const isRelay = u.protocol === "https:" || u.pathname.includes("/room/");
+    return { host: u.host || trimmed, isRelay, hasSecret };
+  } catch {
+    return { host: trimmed, isRelay: trimmed.includes("/room/"), hasSecret: false };
+  }
 }
 
 export async function loadSavedRemoteDesktop(): Promise<RemoteDesktopConfig | null> {

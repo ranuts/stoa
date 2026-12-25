@@ -1,6 +1,11 @@
 import { Clipboard, colorScheme, signal, Text, View } from "nsh";
 import { Input } from "nsh/base";
 import {
+  CLI_AGENT_DEFINITIONS,
+  detectInstalledCliAgents,
+  type DetectedCliAgent,
+} from "../../cli-backend";
+import {
   CLOUD_PROVIDERS,
   detectCloudProvider,
   fetchProviderModels,
@@ -17,7 +22,14 @@ import {
 import { tr, type I18nKey } from "../../i18n";
 import { MODELS, type ModelSpec } from "../../models";
 import { connectOpenRouterOAuthPkce } from "../../openrouter-oauth";
-import { getProviderHealth } from "../../provider-pool";
+import {
+  buildCompliantFailoverCandidates,
+  detectLocalGateways,
+  getProviderFailoverOrder,
+  getProviderHealth,
+  setProviderFailoverOrder,
+  type DetectedLocalGateway,
+} from "../../provider-pool";
 import { FormRow, SettingsPageHeader, SwitchRow, type SettingsModalProps } from "./shared";
 
 const PRIMARY_MODELS = MODELS.slice(0, 3);
@@ -28,6 +40,11 @@ export function ModelsTab(props: SettingsModalProps) {
   const expandedProviderId = signal<string | null>(null);
   const fetchingProviderId = signal<string | null>(null);
   const oauthConnecting = signal<boolean>(false);
+  const scanningLocalGw = signal<boolean>(false);
+  const detectedGateways = signal<DetectedLocalGateway[]>([]);
+  const scanningClis = signal<boolean>(false);
+  const detectedClis = signal<DetectedCliAgent[]>([]);
+  const failoverOrderNonce = signal<number>(0);
   const customModelDraft = signal<string>("");
   const hfQuery = signal<string>("");
   const hfSearching = signal<boolean>(false);
@@ -61,6 +78,83 @@ export function ModelsTab(props: SettingsModalProps) {
       if (k) return true;
       return Boolean(p.allowEmptyKey && u);
     }).length;
+
+  const failoverChain = () => {
+    failoverOrderNonce();
+    return buildCompliantFailoverCandidates({
+      primaryBaseUrl: props.cloudConfig().baseUrl,
+      primaryModel: props.cloudConfig().model,
+      providerKeys: props.cloudProviderKeys(),
+      providerUrls: props.cloudProviderUrls(),
+      providerModels: props.cloudProviderModels(),
+    });
+  };
+
+  const moveFailoverProvider = (providerId: string, dir: -1 | 1) => {
+    const currentIds = failoverChain().map((c) => c.providerId);
+    const existing = getProviderFailoverOrder();
+    const base = Array.from(new Set([...existing, ...currentIds]));
+    const idx = base.indexOf(providerId);
+    const nextIdx = idx + dir;
+    if (idx < 0 || nextIdx < 0 || nextIdx >= base.length) return;
+    const copy = [...base];
+    [copy[idx], copy[nextIdx]] = [copy[nextIdx], copy[idx]];
+    setProviderFailoverOrder(copy);
+    failoverOrderNonce.update((n) => n + 1);
+  };
+
+  const handleScanLocalGateways = async () => {
+    if (scanningLocalGw()) return;
+    scanningLocalGw.set(true);
+    try {
+      const found = await detectLocalGateways();
+      detectedGateways.set(found);
+      if (found.length === 0) {
+        props.onNotice(L("models.scanLocalGwNone"));
+      } else {
+        props.onNotice(L("models.scanLocalGwFound", { count: found.length }));
+      }
+    } finally {
+      scanningLocalGw.set(false);
+    }
+  };
+
+  const handleConnectDetectedGateway = (gw: DetectedLocalGateway) => {
+    props.onSaveProviderUrl("local-gateway", gw.baseUrl);
+    if (gw.models.length > 0) {
+      props.onSetProviderModels("local-gateway", gw.models);
+      props.onActivateCloudModel("local-gateway", gw.baseUrl, gw.models[0]);
+    }
+    props.onNotice(L("models.localGwConnected", { name: gw.name }));
+  };
+
+  const handleDetectClis = async () => {
+    if (scanningClis()) return;
+    scanningClis.set(true);
+    try {
+      const found = await detectInstalledCliAgents();
+      detectedClis.set(found);
+      const installedCount = found.filter((c) => c.installed).length;
+      props.onNotice(
+        installedCount > 0
+          ? L("models.cliScanFound", { count: installedCount })
+          : L("models.cliScanNone"),
+      );
+    } finally {
+      scanningClis.set(false);
+    }
+  };
+
+  const handleConnectCliAgent = (cli: DetectedCliAgent) => {
+    const def = CLI_AGENT_DEFINITIONS[cli.id];
+    props.onSaveProviderUrl(def.providerId, def.baseUrl);
+    props.onSaveProviderKey(def.providerId, "cli-session");
+    props.onSetProviderModels(def.providerId, def.models);
+    props.onActivateCloudModel(def.providerId, def.baseUrl, def.defaultModel);
+    props.onNotice(
+      L("models.cliConnected", { name: zh() ? cli.labelZh : cli.label }),
+    );
+  };
 
   const handleSearchHf = async () => {
     const q = hfQuery().trim();
@@ -469,17 +563,164 @@ export function ModelsTab(props: SettingsModalProps) {
         </View>
       </If>
 
-      {/* SUB-TAB 2: CLOUD PROVIDERS (Official APIs, OpenRouter OAuth, Coding Plans & Local Gateway) */}
+      {/* SUB-TAB 2: CLOUD PROVIDERS (Official CLI Backends, OpenRouter OAuth, Official APIs, Coding Plans & Local Gateway) */}
       <If when={props.modelsSubTab() === "cloud"}>
         <View class="flex-col gap-3">
           <Text class="text-[12px] text-muted-foreground">{L("models.cloudIntro")}</Text>
 
-          <If when={configuredProviderCount() >= 2}>
-            <View class="px-3 py-2 rounded-xl bg-accent/10 border border-accent/20 flex-row items-center justify-between gap-2">
-              <Text class="text-[11.5px] font-medium text-accent">
-                {L("models.failoverPoolActive", { count: configuredProviderCount() })}
-              </Text>
-              <Text class="text-[10.5px] text-muted-foreground">429 / 5xx Auto-Failover</Text>
+          {/* Official Subscription CLI Backends (Route B: spawns native `claude` / `codex` / `gemini` binaries) */}
+          <If when={props.desktop}>
+            <View class="rounded-xl bg-card border border-border/80 p-3.5 flex-col gap-2.5">
+              <View class="flex-row items-center justify-between gap-2">
+                <View class="flex-1 min-w-0">
+                  <Text class="text-[12.5px] font-semibold text-foreground">
+                    {L("models.cliBackendsTitle")}
+                  </Text>
+                  <Text class="text-[11px] text-muted-foreground mt-0.5">
+                    {L("models.cliBackendsDesc")}
+                  </Text>
+                </View>
+                <View
+                  role="button"
+                  class="px-3 py-1.5 rounded-[8px] bg-primary hover:opacity-90 active:scale-[0.97] transition-all"
+                  onPress={() => void handleDetectClis()}
+                >
+                  <Text class="text-[11px] font-medium text-primary-foreground">
+                    {scanningClis() ? L("models.scanningBtn") : L("models.cliScanBtn")}
+                  </Text>
+                </View>
+              </View>
+              <If when={detectedClis().length > 0}>
+                <View class="flex-col gap-1.5 pt-1 border-t border-border/60">
+                  <Each of={detectedClis()} key={(c) => c.id}>
+                    {(cli) => {
+                      const isActiveCli = () =>
+                        props.routeTarget() === "cloud" &&
+                        props.cloudConfig().baseUrl === CLI_AGENT_DEFINITIONS[cli().id].baseUrl;
+                      return (
+                        <View class="px-2.5 py-2 rounded-[8px] bg-secondary/70 border border-border/60 flex-row items-center justify-between gap-2">
+                          <View class="flex-row items-center gap-2 flex-1 min-w-0">
+                            <View
+                              class="w-2 h-2 rounded-full"
+                              style={{
+                                backgroundColor: cli().installed ? "#28a948" : "#9a9aa4",
+                              }}
+                            />
+                            <View class="flex-1 min-w-0">
+                              <Text
+                                class="text-[12px] font-medium text-foreground"
+                                style={{ numberOfLines: 1 }}
+                              >
+                                {zh() ? cli().labelZh : cli().label}
+                              </Text>
+                              <Text
+                                class="text-[10.5px] text-muted-foreground"
+                                style={{ numberOfLines: 1 }}
+                              >
+                                {cli().installed
+                                  ? `${cli().version || cli().binaryPath} · ${cli().loginCmd}`
+                                  : cli().installCmd}
+                              </Text>
+                            </View>
+                          </View>
+                          <View class="flex-row items-center gap-1.5">
+                            <View
+                              role="button"
+                              class="px-2 py-1 rounded-[6px] bg-card border border-border hover:bg-muted/80 active:scale-95"
+                              onPress={() => {
+                                const cmd = cli().installed ? cli().loginCmd : cli().installCmd;
+                                void Clipboard.writeText(cmd).then(() =>
+                                  props.onNotice(L("connectors.copiedGatewayUrl", { url: cmd })),
+                                );
+                              }}
+                            >
+                              <Text class="text-[10.5px] text-muted-foreground">
+                                {cli().installed
+                                  ? L("models.cliCopyLogin")
+                                  : L("models.cliCopyInstall")}
+                              </Text>
+                            </View>
+                            <If when={cli().installed}>
+                              <View
+                                role="button"
+                                class={`px-2.5 py-1 rounded-[6px] active:scale-95 ${
+                                  isActiveCli() ? "bg-emerald-600" : "bg-primary"
+                                }`}
+                                onPress={() => handleConnectCliAgent(cli())}
+                              >
+                                <Text class="text-[10.5px] font-medium text-primary-foreground">
+                                  {isActiveCli() ? L("common.connected") : L("common.connect")}
+                                </Text>
+                              </View>
+                            </If>
+                          </View>
+                        </View>
+                      );
+                    }}
+                  </Each>
+                </View>
+              </If>
+            </View>
+          </If>
+
+          {/* Visual Failover Chain Card (shows exact Primary -> Backup 1 -> Backup 2 order) */}
+          <If when={configuredProviderCount() >= 1}>
+            <View class="rounded-xl bg-card border border-border/80 p-3.5 flex-col gap-2.5">
+              <View class="flex-row items-center justify-between gap-2">
+                <Text class="text-[12px] font-medium text-foreground">
+                  {configuredProviderCount() >= 2
+                    ? L("models.failoverPoolActive", { count: configuredProviderCount() })
+                    : L("models.failoverSingleHint")}
+                </Text>
+                <Text class="text-[10.5px] text-muted-foreground">429 / 5xx Auto-Failover</Text>
+              </View>
+              <View class="flex-col gap-1.5">
+                <View class="px-2.5 py-1.5 rounded-[8px] bg-accent/10 border border-accent/25 flex-row items-center justify-between gap-2">
+                  <View class="flex-row items-center gap-2 flex-1 min-w-0">
+                    <Text class="text-[10.5px] font-semibold text-accent">PRIMARY</Text>
+                    <Text class="text-[12px] font-medium text-foreground" style={{ numberOfLines: 1 }}>
+                      {detectCloudProvider(props.cloudConfig().baseUrl, props.cloudProviderUrls())?.label ?? "Cloud"}
+                      {props.cloudConfig().model ? ` · ${props.cloudConfig().model}` : ""}
+                    </Text>
+                  </View>
+                </View>
+                <Each of={failoverChain()} key={(c) => c.providerId}>
+                  {(cand, cIdx) => (
+                    <View class="px-2.5 py-1.5 rounded-[8px] bg-secondary/70 border border-border/60 flex-row items-center justify-between gap-2">
+                      <View class="flex-row items-center gap-2 flex-1 min-w-0">
+                        <Text class="text-[10.5px] font-medium text-muted-foreground">
+                          #{cIdx() + 1}
+                        </Text>
+                        <Text class="text-[12px] text-foreground" style={{ numberOfLines: 1 }}>
+                          {cand().label} · {cand().model}
+                        </Text>
+                      </View>
+                      <View class="flex-row items-center gap-1">
+                        <If when={cIdx() > 0}>
+                          <View
+                            role="button"
+                            accessibilityLabel="Move failover up"
+                            class="px-1.5 py-0.5 rounded bg-card border border-border hover:bg-muted/80"
+                            onPress={() => moveFailoverProvider(cand().providerId, -1)}
+                          >
+                            <Text class="text-[10px] text-muted-foreground">↑</Text>
+                          </View>
+                        </If>
+                        <If when={cIdx() < failoverChain().length - 1}>
+                          <View
+                            role="button"
+                            accessibilityLabel="Move failover down"
+                            class="px-1.5 py-0.5 rounded bg-card border border-border hover:bg-muted/80"
+                            onPress={() => moveFailoverProvider(cand().providerId, 1)}
+                          >
+                            <Text class="text-[10px] text-muted-foreground">↓</Text>
+                          </View>
+                        </If>
+                      </View>
+                    </View>
+                  )}
+                </Each>
+              </View>
             </View>
           </If>
 
@@ -608,7 +849,84 @@ export function ModelsTab(props: SettingsModalProps) {
                             </View>
                           </View>
                         </If>
-                        {/* API Key + Fetch */}
+                        <If when={prov().id === "local-gateway" && props.desktop}>
+                          <View class="flex-col gap-2 px-3 py-2.5 rounded-[10px] bg-card border border-border">
+                            <View class="flex-row items-center justify-between gap-2">
+                              <Text class="text-[11.5px] text-muted-foreground flex-1">
+                                {L("models.scanLocalGwHint")}
+                              </Text>
+                              <View
+                                role="button"
+                                class="px-3 py-1 rounded-[8px] bg-primary hover:opacity-90 active:scale-[0.97] transition-all"
+                                onPress={() => void handleScanLocalGateways()}
+                              >
+                                <Text class="text-[11px] font-medium text-primary-foreground">
+                                  {scanningLocalGw()
+                                    ? L("models.scanningBtn")
+                                    : L("models.scanLocalGwBtn")}
+                                </Text>
+                              </View>
+                            </View>
+                            <If when={detectedGateways().length > 0}>
+                              <View class="flex-col gap-1.5 pt-1 border-t border-border/60">
+                                <Each of={detectedGateways()} key={(g) => String(g.port)}>
+                                  {(gw) => (
+                                    <View class="flex-row items-center justify-between gap-2 px-2.5 py-1.5 rounded-[8px] bg-secondary/70">
+                                      <View class="flex-row items-center gap-2 flex-1 min-w-0">
+                                        <View class="w-1.5 h-1.5 rounded-full bg-emerald-500" />
+                                        <Text class="text-[11.5px] font-medium text-foreground">
+                                          {gw().name}
+                                        </Text>
+                                        <Text class="text-[11px] text-muted-foreground">
+                                          :{gw().port} · {gw().models.length} models
+                                        </Text>
+                                      </View>
+                                      <View
+                                        role="button"
+                                        class="px-2.5 py-0.5 rounded-[6px] bg-primary active:scale-95"
+                                        onPress={() => handleConnectDetectedGateway(gw())}
+                                      >
+                                        <Text class="text-[10.5px] font-medium text-primary-foreground">
+                                          {L("common.connect")}
+                                        </Text>
+                                      </View>
+                                    </View>
+                                  )}
+                                </Each>
+                              </View>
+                            </If>
+                          </View>
+                        </If>
+                        {/* Official CLI Session Banner (no API key or Base URL needed) */}
+                        <If when={prov().category === "cli-agent"}>
+                          <View class="flex-row items-center justify-between gap-2 px-3 py-2 rounded-[10px] bg-card border border-border">
+                            <Text class="text-[11.5px] text-muted-foreground flex-1">
+                              {L("models.cliSessionHint")}
+                            </Text>
+                            <View
+                              role="button"
+                              class="px-2.5 py-1 rounded-[8px] bg-secondary border border-border hover:bg-muted/80 active:scale-95"
+                              onPress={() => {
+                                const agentId =
+                                  prov().id === "claude-cli"
+                                    ? "claude"
+                                    : prov().id === "codex-cli"
+                                      ? "codex"
+                                      : "gemini";
+                                const cmd = CLI_AGENT_DEFINITIONS[agentId].loginCmd;
+                                void Clipboard.writeText(cmd).then(() =>
+                                  props.onNotice(L("connectors.copiedGatewayUrl", { url: cmd })),
+                                );
+                              }}
+                            >
+                              <Text class="text-[11px] font-medium text-foreground">
+                                {L("models.cliCopyLogin")}
+                              </Text>
+                            </View>
+                          </View>
+                        </If>
+                        {/* API Key + Fetch (non-CLI HTTP providers) */}
+                        <If when={prov().category !== "cli-agent"}>
                         <View class="flex-col gap-1">
                           <Text class="text-[11px] font-medium text-muted-foreground">
                             {L("models.apiKeyLabel")}
@@ -655,6 +973,7 @@ export function ModelsTab(props: SettingsModalProps) {
                             onChange={(e) => props.onSaveProviderUrl(prov().id, e.value)}
                           />
                         </View>
+                        </If>
 
                         {/* Model Pills + Manual Model ID Input */}
                         <View class="flex-col gap-1.5">

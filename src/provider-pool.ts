@@ -19,7 +19,67 @@ export interface FailoverCandidate {
   model: string;
 }
 
+export interface DetectedLocalGateway {
+  name: string;
+  baseUrl: string;
+  port: number;
+  models: string[];
+}
+
 const healthMap = new Map<string, ProviderHealthStats>();
+let customFailoverOrder: string[] = [];
+
+export function getProviderFailoverOrder(): string[] {
+  return [...customFailoverOrder];
+}
+
+export function setProviderFailoverOrder(order: string[]): void {
+  customFailoverOrder = Array.from(new Set(order.filter(Boolean)));
+}
+
+const KNOWN_LOCAL_GATEWAY_PROBES: Array<{ port: number; name: string; baseUrl: string }> = [
+  { port: 11434, name: "Ollama", baseUrl: "http://127.0.0.1:11434/v1" },
+  { port: 1234, name: "LM Studio", baseUrl: "http://127.0.0.1:1234/v1" },
+  { port: 4000, name: "LiteLLM / Magpie", baseUrl: "http://127.0.0.1:4000/v1" },
+  { port: 8317, name: "Magpie / CLIProxy", baseUrl: "http://127.0.0.1:8317/v1" },
+  { port: 8787, name: "Local Gateway :8787", baseUrl: "http://127.0.0.1:8787/v1" },
+  { port: 3000, name: "Local Gateway :3000", baseUrl: "http://127.0.0.1:3000/v1" },
+];
+
+/**
+ * Probes well-known localhost ports in parallel with a short timeout to auto-discover
+ * running Ollama, LM Studio, LiteLLM, or Magpie gateways without manual port guessing.
+ */
+export async function detectLocalGateways(timeoutMs = 900): Promise<DetectedLocalGateway[]> {
+  const results = await Promise.all(
+    KNOWN_LOCAL_GATEWAY_PROBES.map(async (probe): Promise<DetectedLocalGateway | null> => {
+      const ctrl = new AbortController();
+      const timer = setTimeout(() => ctrl.abort(), timeoutMs);
+      try {
+        const res = await fetch(`${probe.baseUrl}/models`, {
+          headers: { Accept: "application/json" },
+          signal: ctrl.signal,
+        });
+        if (!res.ok) return null;
+        const data = (await res.json()) as { data?: Array<{ id?: string }> };
+        const models = Array.isArray(data?.data)
+          ? data.data.map((m) => String(m?.id ?? "")).filter(Boolean).slice(0, 16)
+          : [];
+        return {
+          name: probe.name,
+          baseUrl: probe.baseUrl,
+          port: probe.port,
+          models,
+        };
+      } catch {
+        return null;
+      } finally {
+        clearTimeout(timer);
+      }
+    }),
+  );
+  return results.filter((r): r is DetectedLocalGateway => r !== null);
+}
 
 function currentDayKey(now = Date.now()): string {
   return new Date(now).toISOString().slice(0, 10);
@@ -82,7 +142,7 @@ export function recordProviderSuccess(
 }
 
 export function isFailoverEligibleError(errMsg: string): boolean {
-  return /\b(429|500|502|503|504|529)\b|rate[\s_-]?limit|quota|insufficient_quota|overloaded|temporarily unavailable|fetch failed|econnrefused|network|timed out/i.test(
+  return /\b(429|500|502|503|504|529)\b|rate[\s_-]?limit|usage[\s_-]?limit|limit reached|hit your limit|quota|insufficient_quota|overloaded|temporarily unavailable|fetch failed|econnrefused|network|timed out/i.test(
     errMsg,
   );
 }
@@ -121,8 +181,14 @@ export function buildCompliantFailoverCandidates(opts: {
   const excluded = new Set(opts.excludeProviderIds ?? []);
   if (primary) excluded.add(primary.id);
 
+  const orderRank = (id: string): number => {
+    const idx = customFailoverOrder.indexOf(id);
+    return idx >= 0 ? idx : 999;
+  };
+  const orderedPresets = [...CLOUD_PROVIDERS].sort((a, b) => orderRank(a.id) - orderRank(b.id));
+
   const candidates: FailoverCandidate[] = [];
-  for (const preset of CLOUD_PROVIDERS) {
+  for (const preset of orderedPresets) {
     if (excluded.has(preset.id)) continue;
     if (isProviderCoolingDown(preset.id, now)) continue;
     const key = (opts.providerKeys[preset.id] ?? "").trim();
@@ -151,4 +217,5 @@ export function buildCompliantFailoverCandidates(opts: {
 
 export function resetProviderPoolForTests(): void {
   healthMap.clear();
+  customFailoverOrder = [];
 }

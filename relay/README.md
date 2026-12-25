@@ -24,14 +24,12 @@ npx wrangler secret put RELAY_SECRET
 
 When `RELAY_SECRET` is set, every `/room/*` request must include `X-Relay-Secret: <secret>` or `?key=<secret>`, otherwise the Worker immediately returns `403 Forbidden` at the edge before touching any Durable Object.
 
-## 3. Connect Stoa Desktop & Mobile
+## 3. Connect Stoa Desktop & Mobile (Zero Terminal Needed)
 
-1. Start Stoa Desktop with your private relay URL (including `?key=<secret>` if `RELAY_SECRET` is set):
-   ```bash
-   STOA_RELAY_URL="https://stoa-relay.<your-subdomain>.workers.dev?key=<your-secret>" open -a Stoa
-   ```
-2. Open **Settings → Privacy & Security → Local AI Gateway**, click **Start**, and click **Copy Pairing Link**.
-3. Open Stoa on your iPhone/Android → **Settings** → paste the `stoa://pair?...` link and tap **Connect**.
+1. Open Stoa Desktop → **Settings → Privacy & Access → 5G Remote Relay (Optional)** → click **Configure**.
+2. Paste your private Worker URL (including `?key=<secret>` if `RELAY_SECRET` is set) and click **Save** (stored encrypted in your OS Keychain).
+3. Click **Start** on **Local AI Gateway**, then click **Copy Pair Link**.
+4. Open Stoa on your iPhone/Android → **Settings → Privacy & Access** → tap **Paste from Clipboard & Connect**.
 
 ## Protocol & Free Tier Efficiency
 - **WebSocket Hibernation** (`GET /room/<roomId>/stoa/v1/ws?role=desktop|mobile&token=<token>`):

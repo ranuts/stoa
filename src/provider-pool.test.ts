@@ -3,12 +3,14 @@ import { CLOUD_PROVIDERS, detectCloudProvider } from "./cloud-presets";
 import { EMBEDDED_GATEWAY_SCRIPT } from "./gateway";
 import {
   buildCompliantFailoverCandidates,
+  getProviderFailoverOrder,
   getProviderHealth,
   isFailoverEligibleError,
   isProviderCoolingDown,
   recordProviderFailure,
   recordProviderSuccess,
   resetProviderPoolForTests,
+  setProviderFailoverOrder,
 } from "./provider-pool";
 
 describe("Compliant multi-provider pool, presets & gateway translation", () => {
@@ -68,6 +70,28 @@ describe("Compliant multi-provider pool, presets & gateway translation", () => {
       now: now + 65_000,
     });
     expect(afterCooldown.map((c) => c.providerId)).toEqual(["deepseek", "glm"]);
+  });
+
+  test("setProviderFailoverOrder customizes backup provider priority and resets cleanly", () => {
+    resetProviderPoolForTests();
+    setProviderFailoverOrder(["kimi", "glm"]);
+    expect(getProviderFailoverOrder()).toEqual(["kimi", "glm"]);
+
+    const candidates = buildCompliantFailoverCandidates({
+      primaryBaseUrl: "https://openrouter.ai/api/v1",
+      primaryModel: "anthropic/claude-sonnet-4",
+      providerKeys: {
+        openrouter: "sk-or-1",
+        deepseek: "sk-ds-1",
+        glm: "zhipu-key-1",
+        kimi: "sk-kimi-1",
+      },
+      now: 1_700_000_000_000,
+    });
+    expect(candidates.map((c) => c.providerId)).toEqual(["kimi", "glm", "deepseek"]);
+
+    resetProviderPoolForTests();
+    expect(getProviderFailoverOrder()).toEqual([]);
   });
 
   test("recordProviderSuccess tracks daily requests, output tokens, and clears cooldown", () => {

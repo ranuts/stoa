@@ -129,6 +129,7 @@ export function createAppStore(mobile: boolean) {
   const gmailSession = signal<GmailSession | null>(null);
   const remoteDesktop = signal<RemoteDesktopConfig | null>(null);
   const remoteConnected = signal<boolean>(false);
+  const customRelayUrl = signal<string>("");
   const compareModalPrompt = signal<string | null>(null);
   const gatewayRunning = signal<boolean>(isGatewayRunning());
   const maxTokens = signal<number>(PRESETS[0].maxTokens);
@@ -269,6 +270,7 @@ export function createAppStore(mobile: boolean) {
     gmailSession,
     remoteDesktop,
     remoteConnected,
+    customRelayUrl,
     compareModalPrompt,
     gatewayRunning,
     maxTokens,
