@@ -154,14 +154,7 @@ export function TopBar(props: TopBarProps) {
           </If>
         </If>
 
-        <If when={props.isGenerating()}>
-          <View class="px-2 py-0.5 rounded-full bg-muted/70 flex-row items-center gap-1.5 shrink-0">
-            <View class="w-1.5 h-1.5 rounded-full bg-accent shrink-0" />
-            <Text class="text-[11px] text-muted-foreground">
-              {props.t().streamingLabel}…
-            </Text>
-          </View>
-        </If>
+        {/* Keep TopBar calm during active generation (live status lives in MessageList & Sidebar dot) */}
       </View>
 
       <View class="flex-row items-center gap-1">

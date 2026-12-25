@@ -248,8 +248,8 @@ export function Sidebar(props: SidebarProps) {
         <Scroll class="flex-1" contentClass="px-2.5 pt-4 pb-4">
           <Each of={groups()} key={(g) => g.label}>
             {(group) => (
-              <View class="mb-3">
-                <Text class="px-2.5 py-1 text-xs leading-4 font-medium text-muted-foreground/70">
+              <View class="mb-3.5">
+                <Text class="px-2.5 pt-1.5 pb-1 text-[11px] leading-4 font-medium tracking-wide text-muted-foreground/65">
                   {group().label}
                 </Text>
               <Each of={group().items} key={(s) => s.id}>
@@ -264,12 +264,12 @@ export function Sidebar(props: SidebarProps) {
                       else={
                         <View
                           role="button"
-                          class={`group px-2.5 ${isDesktop ? "h-8" : "h-11"} mb-0.5 rounded-lg flex-row items-center justify-between gap-1.5 transition-colors duration-150 focus-visible:ring-2 focus-visible:ring-ring ${
+                          class={`group px-2.5 ${isDesktop ? "h-8" : "h-11"} mb-0.5 rounded-lg border flex-row items-center justify-between gap-1.5 transition-colors duration-150 focus-visible:ring-2 focus-visible:ring-ring ${
                             multiSelect() && selectedIds()[s().id]
-                              ? "bg-accent/15"
+                              ? "bg-accent/15 border-accent/30"
                               : active()
-                                ? "bg-sidebar-accent"
-                                : "hover:bg-sidebar-accent/60"
+                                ? "bg-card border-border/65 shadow-xs"
+                                : "border-transparent hover:bg-sidebar-accent/70"
                           }`}
                           onMouseEnter={() => hoveredId.set(s().id)}
                           onMouseLeave={() => {

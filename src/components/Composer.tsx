@@ -362,12 +362,12 @@ export function Composer(props: ComposerProps) {
         mentionSelectedIdx={mentionIdx}
       />
 
-      {/* Tonal Composer Surface with subtle Claude/Linear focus elevation */}
+      {/* Elevated Claude/Linear-grade Composer card (always crisp bg-card with ambient depth) */}
       <View
-        class={`w-full rounded-3xl px-4 pt-3.5 pb-2.5 border transition-all duration-200 ease-out ${
+        class={`w-full rounded-[24px] px-4 pt-3.5 pb-2.5 border transition-all duration-200 ease-out bg-card ${
           inputFocused() && !props.isVoiceRecording?.()
-            ? "bg-card border-border/90 shadow-xs"
-            : "bg-secondary/85 border-transparent"
+            ? "border-foreground/25 shadow-md"
+            : "border-border/90 shadow-sm"
         }`}
       >
         {/* Bound Folder / Attached Docs / Images Row (only shown when non-empty) */}
@@ -696,10 +696,10 @@ export function Composer(props: ComposerProps) {
                       role="button"
                       accessibilityLabel={L("composer.stopGeneration")}
                       tooltip={<Tooltip>{L("composer.stopGeneration")}</Tooltip>}
-                      class={`${props.desktop ? "w-8 h-8" : "w-10 h-10"} rounded-full bg-destructive/90 hover:opacity-90 items-center justify-center active:scale-90 transition-all`}
+                      class={`${props.desktop ? "w-8 h-8" : "w-10 h-10"} rounded-full bg-foreground hover:opacity-85 items-center justify-center active:scale-90 transition-all`}
                       onPress={() => props.onStop()}
                     >
-                      <Icon name="square" size={13} tone="destructive-foreground" />
+                      <Icon name="square" size={11} tone="primary-foreground" />
                     </View>
                   </If>
 
@@ -712,7 +712,7 @@ export function Composer(props: ComposerProps) {
                     }
                     class={`${props.desktop ? "w-8 h-8" : "w-10 h-10"} rounded-full items-center justify-center transition-all duration-150 active:scale-90 focus-visible:ring-2 focus-visible:ring-ring ${
                       props.isGenerating() && !props.draft().trim()
-                        ? "bg-destructive shadow-xs hover:opacity-90"
+                        ? "bg-foreground shadow-xs hover:opacity-85"
                         : props.canSend() || (props.isGenerating() && props.draft().trim().length > 0)
                           ? "bg-primary shadow-xs hover:opacity-90"
                           : "bg-muted/70"
@@ -724,7 +724,7 @@ export function Composer(props: ComposerProps) {
                   >
                     <Icon
                       name={props.isGenerating() && !props.draft().trim() ? "square" : "arrow-up"}
-                      size={props.desktop ? 14 : 16}
+                      size={props.isGenerating() && !props.draft().trim() ? 11 : props.desktop ? 14 : 16}
                       tone={
                         props.isGenerating() || props.canSend()
                           ? "primary-foreground"

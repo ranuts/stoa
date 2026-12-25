@@ -235,7 +235,11 @@ export function MessageList(props: MessageListProps) {
                   else={
                     <View
                       selectable
-                      class={isUser() ? "px-4 py-2.5 rounded-2xl bg-secondary" : "w-full"}
+                      class={
+                        isUser()
+                          ? "px-4 py-2.5 rounded-2xl rounded-tr-sm bg-secondary/90 border border-border/50"
+                          : "w-full"
+                      }
                     >
                       {/* Attached Images */}
                       <If when={Boolean(msg().images && msg().images!.length > 0)}>
@@ -344,12 +348,12 @@ export function MessageList(props: MessageListProps) {
                           !liveReasoning()
                         }
                       >
-                        <View class="flex-row items-center gap-2 py-1">
-                          <Icon name="sparkles" size={14} tone="muted" />
-                          <Text class="text-[13px] text-muted-foreground">
+                        <View class="self-start px-3 py-1.5 rounded-full bg-secondary/75 border border-border/50 flex-row items-center gap-2 my-1">
+                          <Icon name="sparkles" size={13} tone="accent" />
+                          <Text class="text-[12.5px] font-medium text-muted-foreground">
                             {(msg().toolCalls?.length ?? 0) > 0
                               ? tr(currentLocale(), "tools.synthesizing")
-                              : `${props.t().generatingLabel}${props.progressDots()}`}
+                              : `${props.t().generatingLabel}…`}
                           </Text>
                         </View>
                       </If>

@@ -61,18 +61,18 @@ export function WelcomeStage(props: WelcomeStageProps) {
 
         <View class="w-full relative z-20">{props.children}</View>
 
-        {/* Borderless Tonal Starter Chips (consistent with Surface-over-Stroke system) */}
+        {/* Elevated hairline Starter Chips (Claude Desktop / Linear surface craft) */}
         <If when={!mobileKeyboardOpen()}>
           <View class="flex-row flex-wrap items-center justify-center gap-2 mt-4">
             <Each of={props.t().starterChips} key={(c) => c.label}>
               {(chip) => (
                 <View
                   role="button"
-                  class="h-8 px-3.5 rounded-full bg-secondary/85 hover:bg-muted active:scale-95 flex-row items-center gap-1.5 transition-all duration-150 focus-visible:ring-2 focus-visible:ring-ring"
+                  class="h-8 px-3.5 rounded-full bg-card border border-border/80 shadow-xs hover:border-foreground/25 hover:bg-secondary/50 active:scale-95 flex-row items-center gap-1.5 transition-all duration-150 focus-visible:ring-2 focus-visible:ring-ring"
                   onPress={() => props.onSelectStarter(chip().prompt)}
                 >
                   <Icon name={chip().icon} size={13} tone="muted" />
-                  <Text class="text-xs leading-4 text-foreground/85">{chip().label}</Text>
+                  <Text class="text-xs leading-4 font-medium text-foreground/85">{chip().label}</Text>
                 </View>
               )}
             </Each>
