@@ -200,11 +200,7 @@ export function MessageList(props: MessageListProps) {
                   else={
                     <View
                       selectable
-                      class={
-                        isUser()
-                          ? "px-4 py-2.5 rounded-2xl bg-secondary border border-border/50"
-                          : "w-full"
-                      }
+                      class={isUser() ? "px-4 py-2.5 rounded-2xl bg-secondary" : "w-full"}
                     >
                       {/* Attached Images */}
                       <If when={Boolean(msg().images && msg().images!.length > 0)}>
@@ -557,10 +553,10 @@ export function MessageList(props: MessageListProps) {
                       <If when={!isUser() && Boolean(msg().sources && msg().sources!.length > 0)}>
                         <View
                           role="button"
-                          class={`px-2 py-0.5 rounded-full border flex-row items-center gap-1.5 active:scale-[0.96] transition-all duration-150 ${
+                          class={`px-2 py-0.5 rounded-full flex-row items-center gap-1.5 active:scale-95 transition-all duration-150 ${
                             expandedSources()[msg().id]
-                              ? "bg-muted border-border text-foreground"
-                              : "bg-secondary/70 border-border/70 hover:bg-muted/80"
+                              ? "bg-muted text-foreground"
+                              : "bg-secondary hover:bg-muted/80"
                           }`}
                           onPress={() =>
                             expandedSources.update((prev) => ({
@@ -654,16 +650,16 @@ export function MessageList(props: MessageListProps) {
                     </If>
                   </View>
 
-                  {/* Expanded Telemetry Detail Strip (shown cleanly on its own quiet row when clicked) */}
+                  {/* Expanded Telemetry Detail Strip (borderless quiet row) */}
                   <If when={!isUser() && Boolean(msg().metrics) && Boolean(expandedMetrics()[msg().id])}>
-                    <View class="mt-1.5 px-2.5 py-1.5 rounded-lg bg-secondary/60 border border-border/60">
-                      <Text class="text-xs text-muted-foreground" style={monoFont()}>
+                    <View class="mt-1.5 px-1">
+                      <Text class="text-xs text-muted-foreground/75" style={monoFont()}>
                         {formatMetrics(msg().metrics!, currentLocale())}
                       </Text>
                     </View>
                   </If>
 
-                  {/* Expandable Numbered Reference List below Message Footer (no overlapping hover popover) */}
+                  {/* Expandable Numbered Reference List (borderless tonal surface) */}
                   <If
                     when={
                       !isUser() &&
@@ -671,7 +667,7 @@ export function MessageList(props: MessageListProps) {
                       Boolean(msg().sources && msg().sources!.length > 0)
                     }
                   >
-                    <View class="mt-2.5 mb-1 rounded-xl bg-secondary/70 border border-border/70 p-2 flex-col gap-0.5">
+                    <View class="mt-2.5 mb-1 rounded-2xl bg-secondary/75 p-1.5 flex-col gap-0.5">
                       <Each of={msg().sources ?? []}>
                         {(src, idx) => {
                           const host = () => {

@@ -222,8 +222,8 @@ export function MarkdownBlocks(props: MarkdownBlocksProps) {
                 : b.content;
             const tokens = () => tokenizeCode(displayCode(), b.lang);
             return (
-              <View class="rounded-2xl bg-secondary border border-border/80 overflow-hidden">
-                <View class="px-3.5 py-2 border-b border-border/80 flex-row items-center justify-between">
+              <View class="rounded-2xl bg-secondary/80 overflow-hidden">
+                <View class="px-3.5 py-2 border-b border-border/40 flex-row items-center justify-between">
                   <Text class="text-xs text-muted-foreground" style={monoFont()}>
                     {b.lang || "code"}
                     {isLong ? ` · ${lines.length}L` : ""}
@@ -393,7 +393,7 @@ export function MarkdownBlocks(props: MarkdownBlocksProps) {
           }
           if (b.type === "table") {
             return (
-              <View class="rounded-[16px] bg-card border border-border overflow-hidden">
+              <View class="rounded-2xl bg-secondary/65 overflow-hidden">
                 <View
                   class="px-3 py-1.5 bg-secondary/70 border-b border-border flex-row items-center justify-between"
                   selectable={false}

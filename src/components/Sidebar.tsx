@@ -144,7 +144,7 @@ export function Sidebar(props: SidebarProps) {
   };
 
   return (
-    <View class="w-60 bg-sidebar border-r border-sidebar-border/80 flex-col">
+    <View class="w-60 bg-sidebar flex-col">
       {/* macOS Traffic-Light Clearance + Brand Mark */}
       <View class="px-4 pt-11 pb-3 flex-row items-center gap-2">
         <Image src={appIcon} class="w-5 h-5 rounded-md" />
@@ -208,10 +208,8 @@ export function Sidebar(props: SidebarProps) {
         </View>
       </View>
 
-      <View class="mx-3 h-px bg-sidebar-border mb-2" />
-
       {/* Grouped Thread List with Right-Click Context Menu */}
-      <Scroll class="flex-1 px-2.5 py-1">
+      <Scroll class="flex-1 px-2.5 pt-2 pb-1">
         <Each of={groups()}>
           {(group) => (
             <View class="mb-3">
