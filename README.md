@@ -12,9 +12,9 @@ Stoa combines a **native lightweight footprint** (AppKit / Win32 / GTK4 / UIKit 
 
 <p align="center">
   <picture>
-    <source media="(prefers-color-scheme: dark)" srcset="assets/screenshot-dark.png" />
-    <source media="(prefers-color-scheme: light)" srcset="assets/screenshot-light.png" />
-    <img src="assets/screenshot-light.png" alt="Stoa Native Local LLM Workbench" width="880" />
+    <source media="(prefers-color-scheme: dark)" srcset="docs/screenshot-dark.png" />
+    <source media="(prefers-color-scheme: light)" srcset="docs/screenshot-light.png" />
+    <img src="docs/screenshot-light.png" alt="Stoa Native Local LLM Workbench" width="880" />
   </picture>
 </p>
 

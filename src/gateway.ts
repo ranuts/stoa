@@ -9,6 +9,7 @@ export const DEFAULT_RELAY_ORIGIN = "";
 
 let gatewayChild: ChildProcess | null = null;
 let activeGatewayToken: string | null = null;
+let activeCompanionToken: string | null = null;
 let activeGatewayLanIp: string | null = null;
 let activeGatewayHostName: string | null = null;
 let activeRelayOrigin: string | null = null;
@@ -53,15 +54,16 @@ export function getGatewayLanIp(): string | null {
 }
 
 export function getMobilePairingLink(port = DEFAULT_GATEWAY_PORT): string | null {
-  if (!activeGatewayToken) return null;
+  const pairToken = activeCompanionToken || activeGatewayToken;
+  if (!pairToken) return null;
   const nameParam = activeGatewayHostName ? `&name=${encodeURIComponent(activeGatewayHostName)}` : "";
   if (activeRelayOrigin && activeRelayRoomId) {
     const keySuffix = activeRelaySecret ? `?key=${encodeURIComponent(activeRelaySecret)}` : "";
     const relayUrl = `${activeRelayOrigin}/room/${activeRelayRoomId}${keySuffix}`;
-    return `stoa://pair?url=${encodeURIComponent(relayUrl)}&token=${encodeURIComponent(activeGatewayToken)}${nameParam}`;
+    return `stoa://pair?url=${encodeURIComponent(relayUrl)}&token=${encodeURIComponent(pairToken)}${nameParam}`;
   }
   const host = activeGatewayLanIp || "127.0.0.1";
-  return `stoa://pair?url=${encodeURIComponent(`http://${host}:${port}`)}&token=${encodeURIComponent(activeGatewayToken)}${nameParam}`;
+  return `stoa://pair?url=${encodeURIComponent(`http://${host}:${port}`)}&token=${encodeURIComponent(pairToken)}${nameParam}`;
 }
 
 export function pushRemoteDesktopState(snapshot: RemoteDesktopSnapshot): void {
@@ -84,6 +86,10 @@ function generateGatewayToken(): string {
 
 export function getGatewayAuthToken(): string | null {
   return activeGatewayToken;
+}
+
+export function getGatewayCompanionToken(): string | null {
+  return activeCompanionToken;
 }
 
 /**
@@ -143,6 +149,7 @@ const CLOUD_KEY = String(cfg.cloudApiKey || "");
 const CLOUD_HTTP_READY = Boolean(CLOUD_UPSTREAM && CLOUD_KEY && !CLOUD_UPSTREAM.toLowerCase().startsWith("cli://"));
 const CLOUD_MODEL = String(cfg.cloudModel || process.env.STOA_CLOUD_MODEL || "gpt-4o-mini");
 const AUTH_TOKEN = String(cfg.authToken || "");
+const COMPANION_TOKEN = String(cfg.companionToken || AUTH_TOKEN);
 const RELAY_ORIGIN = trimSlash(String(cfg.relayOrigin || ""));
 const RELAY_SECRET = String(cfg.relaySecret || "");
 const RELAY_ROOM_ID = String(cfg.relayRoomId || "");
@@ -346,7 +353,7 @@ $.CGEventPost($.kCGHIDEventTap, ev);
   }
 }
 
-if (RELAY_ORIGIN && RELAY_ROOM_ID && AUTH_TOKEN) {
+if (RELAY_ORIGIN && RELAY_ROOM_ID && COMPANION_TOKEN) {
   const emitRemoteCmd = (cmd) => {
     if (cmd && cmd.type) {
       console.log(JSON.stringify({
@@ -366,7 +373,7 @@ if (RELAY_ORIGIN && RELAY_ROOM_ID && AUTH_TOKEN) {
         ? "ws://" + RELAY_ORIGIN.slice("http://".length)
         : RELAY_ORIGIN;
     const keyParam = RELAY_SECRET ? \`&key=\${encodeURIComponent(RELAY_SECRET)}\` : "";
-    const wsUrl = \`\${wsScheme}/room/\${RELAY_ROOM_ID}/stoa/v1/ws?role=desktop&token=\${encodeURIComponent(AUTH_TOKEN)}\${keyParam}\`;
+    const wsUrl = \`\${wsScheme}/room/\${RELAY_ROOM_ID}/stoa/v1/ws?role=desktop&token=\${encodeURIComponent(COMPANION_TOKEN)}\${keyParam}\`;
     let ws = null;
     let backoffMs = 2000;
     let pingTimer = null;
@@ -523,7 +530,7 @@ if (RELAY_ORIGIN && RELAY_ROOM_ID && AUTH_TOKEN) {
         const r = await fetch(pushUrl, {
           method: "POST",
           headers: {
-            Authorization: \`Bearer \${AUTH_TOKEN}\`,
+            Authorization: \`Bearer \${COMPANION_TOKEN}\`,
             ...(RELAY_SECRET ? { "X-Relay-Secret": RELAY_SECRET } : {}),
             "Content-Type": "application/json",
           },
@@ -677,6 +684,13 @@ function isAuthorized(req) {
   return safeEqualStr(auth, \`Bearer \${AUTH_TOKEN}\`) || safeEqualStr(xKey, AUTH_TOKEN);
 }
 
+function isCompanionAuthorized(req) {
+  if (!COMPANION_TOKEN) return true;
+  const auth = String(req.headers.authorization || "");
+  const xKey = String(req.headers["x-api-key"] || "");
+  return safeEqualStr(auth, \`Bearer \${COMPANION_TOKEN}\`) || safeEqualStr(xKey, COMPANION_TOKEN);
+}
+
 async function handleRequest(req, res) {
   const url = req.url || "/";
   if (!isAllowedHost(req.headers.host)) {
@@ -710,7 +724,13 @@ async function handleRequest(req, res) {
     return;
   }
 
-  if (!isAuthorized(req)) {
+  if (url.startsWith("/stoa/v1/")) {
+    if (!isCompanionAuthorized(req)) {
+      res.writeHead(401, { "Content-Type": "application/json" });
+      res.end(JSON.stringify({ error: { message: "Unauthorized: valid Companion token required" } }));
+      return;
+    }
+  } else if (!isAuthorized(req)) {
     res.writeHead(401, { "Content-Type": "application/json" });
     res.end(JSON.stringify({ error: { message: "Unauthorized: valid Bearer token required" } }));
     return;
@@ -1293,6 +1313,7 @@ export function stopLocalGateway(): void {
     gatewayChild = null;
   }
   activeGatewayToken = null;
+  activeCompanionToken = null;
   activeGatewayLanIp = null;
   activeGatewayHostName = null;
   activeRelayOrigin = null;
@@ -1307,6 +1328,7 @@ export interface GatewayOptions {
   cloudApiKey?: string;
   cloudModel?: string;
   authToken?: string;
+  companionToken?: string;
   allowLan?: boolean;
   relayOrigin?: string;
   keepAwake?: boolean;
@@ -1335,6 +1357,8 @@ export async function startLocalGateway(opts: GatewayOptions): Promise<string> {
   const port = opts.port ?? DEFAULT_GATEWAY_PORT;
   const nodeBin = await resolveNodeBinary();
   const authToken = opts.authToken?.trim() || generateGatewayToken();
+  const companionToken =
+    opts.companionToken?.trim() || (opts.authToken?.trim() ? authToken : generateGatewayToken());
   const rawRelay = (opts.relayOrigin ?? process.env.STOA_RELAY_URL ?? DEFAULT_RELAY_ORIGIN).trim();
   let relayOrigin = "";
   let relaySecret = "";
@@ -1352,6 +1376,7 @@ export async function startLocalGateway(opts: GatewayOptions): Promise<string> {
   }
   const relayRoomId = relayOrigin ? generateGatewayToken().slice(0, 20) : "";
   activeGatewayToken = authToken;
+  activeCompanionToken = companionToken;
   activeRelayOrigin = relayOrigin || null;
   activeRelaySecret = relaySecret || null;
   activeRelayRoomId = relayRoomId || null;
@@ -1371,6 +1396,7 @@ export async function startLocalGateway(opts: GatewayOptions): Promise<string> {
     cloudApiKey: opts.cloudApiKey ?? "",
     cloudModel: opts.cloudModel ?? "gpt-4o-mini",
     authToken,
+    companionToken,
     allowLan: opts.allowLan ?? true,
     keepAwake: opts.keepAwake ?? true,
     relayOrigin,
@@ -1422,6 +1448,7 @@ export async function startLocalGateway(opts: GatewayOptions): Promise<string> {
     if (gatewayChild === child) {
       gatewayChild = null;
       activeGatewayToken = null;
+      activeCompanionToken = null;
       activeGatewayLanIp = null;
       activeGatewayHostName = null;
       activeRelayOrigin = null;

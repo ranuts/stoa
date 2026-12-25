@@ -159,6 +159,86 @@ function normalizeSettings(raw?: Partial<PersistedSettings>): PersistedSettings 
   };
 }
 
+const ATTACHMENT_PREFIX = "attachment://";
+const EXTERNALIZE_IMAGE_THRESHOLD = 8192;
+
+function attachmentsDirPath(): string | null {
+  if (!process.dataDir) return null;
+  return `${process.dataDir}/attachments`;
+}
+
+function safeAttachmentFile(id: string): string {
+  return `${id.replace(/[^a-zA-Z0-9_-]/g, "_").slice(0, 64)}.b64`;
+}
+
+async function externalizeMessageImages(messages: ChatMessage[]): Promise<ChatMessage[]> {
+  const aDir = attachmentsDirPath();
+  if (!aDir) return messages;
+  let dirEnsured = false;
+  const out: ChatMessage[] = [];
+  for (const m of messages) {
+    if (!m.images || m.images.length === 0) {
+      out.push(m);
+      continue;
+    }
+    let changed = false;
+    const nextImgs = [];
+    for (const img of m.images) {
+      if (
+        img.dataUrl.startsWith("data:") &&
+        img.dataUrl.length > EXTERNALIZE_IMAGE_THRESHOLD
+      ) {
+        const fileName = safeAttachmentFile(img.id);
+        const fullPath = `${aDir}/${fileName}`;
+        try {
+          if (!dirEnsured) {
+            await fs.mkdir(aDir, { recursive: true });
+            dirEnsured = true;
+          }
+          if (!(await fs.exists(fullPath).catch(() => false))) {
+            await fs.writeFile(fullPath, img.dataUrl);
+          }
+          nextImgs.push({ ...img, dataUrl: `${ATTACHMENT_PREFIX}${fileName}` });
+          changed = true;
+          continue;
+        } catch {
+          // fallback to inline dataUrl
+        }
+      }
+      nextImgs.push(img);
+    }
+    out.push(changed ? { ...m, images: nextImgs } : m);
+  }
+  return out;
+}
+
+async function hydrateMessageImages(messages: ChatMessage[]): Promise<ChatMessage[]> {
+  const aDir = attachmentsDirPath();
+  if (!aDir) return messages;
+  const out: ChatMessage[] = [];
+  for (const m of messages) {
+    if (!m.images || !m.images.some((i) => i.dataUrl.startsWith(ATTACHMENT_PREFIX))) {
+      out.push(m);
+      continue;
+    }
+    const nextImgs = await Promise.all(
+      m.images.map(async (img) => {
+        if (!img.dataUrl.startsWith(ATTACHMENT_PREFIX)) return img;
+        const fileName = img.dataUrl.slice(ATTACHMENT_PREFIX.length);
+        if (!fileName || fileName.includes("/") || fileName.includes("..")) return img;
+        try {
+          const restored = await fs.readFile(`${aDir}/${fileName}`, "utf8");
+          return restored ? { ...img, dataUrl: restored } : img;
+        } catch {
+          return img;
+        }
+      }),
+    );
+    out.push({ ...m, images: nextImgs });
+  }
+  return out;
+}
+
 async function loadThreadMessages(dir: string, id: string): Promise<ChatMessage[]> {
   try {
     const raw = await fs.readFile(`${dir}/${safeThreadFile(id)}`, "utf8");
@@ -172,7 +252,7 @@ async function loadThreadMessages(dir: string, id: string): Promise<ChatMessage[
         // Skip corrupted line without breaking the rest of the thread
       }
     }
-    return messages;
+    return await hydrateMessageImages(messages);
   } catch {
     return [];
   }
@@ -317,7 +397,8 @@ export function savePersistedState(state: PersistedState): Promise<void> {
         for (const session of state.sessions) {
           if (session.messagesLoaded === false) continue;
           if (lastSavedMessagesRef.get(session.id) === session.messages) continue;
-          const jsonl = session.messages.map((m) => JSON.stringify(m)).join("\n");
+          const prepared = await externalizeMessageImages(session.messages);
+          const jsonl = prepared.map((m) => JSON.stringify(m)).join("\n");
           const hash = `${session.updatedAt ?? 0}:${session.messages.length}:${jsonl.length}:${jsonl.slice(-48)}`;
           if (lastSavedMessageHash.get(session.id) === hash) {
             lastSavedMessagesRef.set(session.id, session.messages);

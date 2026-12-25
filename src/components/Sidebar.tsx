@@ -3,6 +3,7 @@ import { Input, Tooltip } from "nsh/base";
 import { Menu, isAvailable as isDesktop } from "nsh/desktop";
 import appIcon from "../../assets/logo-mark.png";
 import { tr, type I18nKey, type Locale, type UiStrings } from "../i18n";
+import { detectPlatform } from "../platform";
 import type { Session } from "../types";
 import { Icon } from "./Icon";
 
@@ -196,7 +197,9 @@ export function Sidebar(props: SidebarProps) {
             <Text class="text-sm font-medium text-sidebar-foreground">{props.t().newThread}</Text>
           </View>
           <If when={isDesktop}>
-            <Text class="text-xs text-muted-foreground/60">⌘N</Text>
+            <Text class="text-xs text-muted-foreground/60">
+              {detectPlatform() === "macos" ? "⌘N" : "Ctrl+N"}
+            </Text>
           </If>
         </View>
 
@@ -212,7 +215,9 @@ export function Sidebar(props: SidebarProps) {
             </Text>
           </View>
           <If when={isDesktop}>
-            <Text class="text-xs text-muted-foreground/60">⌘K</Text>
+            <Text class="text-xs text-muted-foreground/60">
+              {detectPlatform() === "macos" ? "⌘K" : "Ctrl+K"}
+            </Text>
           </If>
         </View>
 
@@ -521,7 +526,9 @@ export function Sidebar(props: SidebarProps) {
                 <Text class="text-sm text-muted-foreground">{props.t().settingsLabel}</Text>
               </View>
               <If when={isDesktop}>
-                <Text class="text-xs text-muted-foreground/70">⌘,</Text>
+                <Text class="text-xs text-muted-foreground/70">
+                  {detectPlatform() === "macos" ? "⌘," : "Ctrl+,"}
+                </Text>
               </If>
             </View>
           }

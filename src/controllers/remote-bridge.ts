@@ -1,4 +1,4 @@
-import { signal, type Signal } from "nsh";
+import { batch, signal, type Signal } from "nsh";
 import { tr } from "../i18n";
 import {
   fetchRemoteDesktopStatus,
@@ -51,13 +51,16 @@ export function createRemoteBridgeController(opts: {
       return;
     }
     const prev = store.remoteDevices();
-    const existing = prev.find((d) => d.name === parsed.name || d.url === parsed.url);
+    // Match strictly by URL (never overwrite a different desktop solely by hostname collision)
+    const existing = prev.find((d) => d.url === parsed.url);
     const nextDev = existing ? { ...parsed, id: existing.id } : parsed;
     const nextList = existing
       ? prev.map((d) => (d.id === existing.id ? nextDev : d))
       : [...prev, nextDev];
-    store.remoteDevices.set(nextList);
-    store.activeRemoteDeviceId.set(nextDev.id);
+    batch(() => {
+      store.remoteDevices.set(nextList);
+      store.activeRemoteDeviceId.set(nextDev.id);
+    });
     void saveRemoteDevices(nextList, nextDev.id);
     showNotice(tr(store.locale(), "remote.pairedNotice", { name: nextDev.name }));
   };
@@ -66,10 +69,12 @@ export function createRemoteBridgeController(opts: {
     const list = store.remoteDevices();
     const target = list.find((d) => d.id === id);
     if (!target) return;
-    store.activeRemoteDeviceId.set(target.id);
-    store.remoteConnected.set(false);
+    batch(() => {
+      store.activeRemoteDeviceId.set(target.id);
+      store.remoteConnected.set(false);
+      deviceSwitcherOpen.set(false);
+    });
     void saveRemoteDevices(list, target.id);
-    deviceSwitcherOpen.set(false);
     showNotice(tr(store.locale(), "remote.switchedNotice", { name: target.name }));
   };
 
@@ -81,9 +86,11 @@ export function createRemoteBridgeController(opts: {
       store.activeRemoteDeviceId() === targetId
         ? (nextList[0]?.id ?? null)
         : store.activeRemoteDeviceId();
-    store.remoteDevices.set(nextList);
-    store.activeRemoteDeviceId.set(nextActive);
-    if (nextList.length === 0) store.remoteConnected.set(false);
+    batch(() => {
+      store.remoteDevices.set(nextList);
+      store.activeRemoteDeviceId.set(nextActive);
+      if (nextList.length === 0) store.remoteConnected.set(false);
+    });
     void saveRemoteDevices(nextList, nextActive);
     showNotice(tr(store.locale(), "remote.removedNotice"));
   };

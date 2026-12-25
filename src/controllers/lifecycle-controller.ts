@@ -296,10 +296,12 @@ export function registerAppLifecycle(hooks: AppLifecycleHooks): void {
     cleanup(() => clearInterval(id));
   });
 
-  // 9. Desktop -> Gateway Remote Companion state push (leading/trailing 180ms throttle so streaming never starves mobile)
+  // 9. Desktop -> Gateway Remote Companion state push (leading/trailing 180ms throttle + cached sessions snapshot)
   let lastRemotePushAt = 0;
   let pendingRemoteSnapshot: RemoteDesktopSnapshot | null = null;
   let remotePushTimer: ReturnType<typeof setTimeout> | null = null;
+  let cachedRemoteSessionsRef: ReturnType<AppStore["sessions"]> | null = null;
+  let cachedRemoteSessionsSnap: RemoteDesktopSnapshot["sessions"] = [];
   effect(() => {
     if (!desktop || !store.gatewayRunning()) {
       if (remotePushTimer) {
@@ -310,22 +312,10 @@ export function registerAppLifecycle(hooks: AppLifecycleHooks): void {
       return;
     }
     const pending = store.pendingApproval();
-    const snapshot: RemoteDesktopSnapshot = {
-      modelName: store.currentModelDisplay(),
-      workspaceDir: store.workspaceDir(),
-      isGenerating: store.isGenerating(),
-      activeSessionId: store.activeSessionId(),
-      streamingOverlay: store.streamingOverlay(),
-      pendingApproval: pending
-        ? {
-            toolName: pending.req.toolName,
-            summary: pending.req.summary,
-            detail: pending.req.detail,
-            riskLevel: pending.req.riskLevel,
-            riskReason: pending.req.riskReason,
-          }
-        : null,
-      sessions: store.sessions().slice(0, 20).map((s) => ({
+    const rawSessions = store.sessions();
+    if (rawSessions !== cachedRemoteSessionsRef) {
+      cachedRemoteSessionsRef = rawSessions;
+      cachedRemoteSessionsSnap = rawSessions.slice(0, 20).map((s) => ({
         id: s.id,
         title: s.title,
         updatedAt: s.updatedAt,
@@ -342,7 +332,24 @@ export function registerAppLifecycle(hooks: AppLifecycleHooks): void {
             result: tc.result?.slice(0, 800),
           })),
         })),
-      })),
+      }));
+    }
+    const snapshot: RemoteDesktopSnapshot = {
+      modelName: store.currentModelDisplay(),
+      workspaceDir: store.workspaceDir(),
+      isGenerating: store.isGenerating(),
+      activeSessionId: store.activeSessionId(),
+      streamingOverlay: store.streamingOverlay(),
+      pendingApproval: pending
+        ? {
+            toolName: pending.req.toolName,
+            summary: pending.req.summary,
+            detail: pending.req.detail,
+            riskLevel: pending.req.riskLevel,
+            riskReason: pending.req.riskReason,
+          }
+        : null,
+      sessions: cachedRemoteSessionsSnap,
     };
     const now = Date.now();
     const elapsed = now - lastRemotePushAt;

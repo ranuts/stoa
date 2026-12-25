@@ -4,6 +4,7 @@ import {
   executeLocalTool,
   isMutatingTool,
   isReadFsTool,
+  isSensitiveReadTool,
   spillAndCompactToolOutput,
   type ApprovalOutcome,
   type ApprovalRequest,
@@ -180,6 +181,25 @@ export async function executeSingleToolCall(
           approved = outcome.decision !== "deny";
           denialFeedback = outcome.feedback;
         }
+      }
+    } else if (isSensitiveReadTool(tc.name)) {
+      if (ctx.permissionMode === "ask") {
+        const outcome = await ctx.requestToolApproval({
+          toolName: tc.name,
+          summary:
+            tc.name === "read_clipboard"
+              ? "Read system clipboard"
+              : "Read active Chrome browser tab",
+          detail:
+            tc.name === "read_clipboard"
+              ? "May contain passwords, OTP codes, or private snippets."
+              : "Reads the title, URL, and text of your active Chrome tab.",
+          riskLevel: "normal",
+          scopeKey: tc.name,
+          scopeLabel: tc.name,
+        });
+        approved = outcome.decision !== "deny";
+        denialFeedback = outcome.feedback;
       }
     } else if (isMutatingTool(tc.name)) {
       if (ctx.permissionMode === "readonly") {

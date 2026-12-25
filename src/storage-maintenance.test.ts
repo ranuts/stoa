@@ -10,6 +10,7 @@ import {
   exportAllThreadsBackup,
   formatBytes,
   inspectStorageUsage,
+  parseThreadsBackupJson,
   pruneOldUnpinnedThreads,
   runStartupStorageMaintenance,
   summarizeExternalModelCaches,
@@ -145,12 +146,19 @@ describe("Local storage inspection & cache cleanup", () => {
       { id: "stale-unpinned", title: "Stale", updatedAt: oldTs, messages: [] },
       { id: "recent-unpinned", title: "Recent", updatedAt: recentTs, messages: [] },
     ];
-    const backup = JSON.parse(exportAllThreadsBackup(sessions)) as {
+    const backupStr = exportAllThreadsBackup(sessions);
+    const backup = JSON.parse(backupStr) as {
       app: string;
       threadCount: number;
     };
     expect(backup.app).toBe("Stoa");
     expect(backup.threadCount).toBe(4);
+
+    // Round-trip restore via parseThreadsBackupJson
+    const restored = parseThreadsBackupJson(backupStr);
+    expect(restored.length).toBe(4);
+    expect(restored[0].id).toBe("active-old");
+    expect(() => parseThreadsBackupJson('{"invalid":true}')).toThrow();
 
     const pruned = pruneOldUnpinnedThreads(sessions, 30, "active-old", now);
     expect(pruned.removedIds).toEqual(["stale-unpinned"]);

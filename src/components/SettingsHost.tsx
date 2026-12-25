@@ -1,5 +1,6 @@
+import * as fs from "fs/promises";
 import { batch, Clipboard } from "nsh";
-import { revealPath } from "nsh/desktop";
+import { FileDialog, revealPath } from "nsh/desktop";
 import { promptForUpdate } from "nsh/updater";
 import { restoreKvSlot, saveKvSlot } from "../client";
 import { CLOUD_PROVIDERS, detectCloudProvider, type CloudProviderId } from "../cloud-presets";
@@ -13,6 +14,7 @@ import { saveCloudApiKeySecure, saveSearchApiKeySecure } from "../keychain";
 import { deletePersistedThread } from "../storage";
 import {
   exportAllThreadsBackup,
+  parseThreadsBackupJson,
   pruneOldUnpinnedThreads,
   saveThreadsBackupFile,
 } from "../storage-maintenance";
@@ -320,6 +322,46 @@ export function SettingsHost(props: SettingsHostProps) {
           } else {
             void Clipboard.writeText(exportAllThreadsBackup(all)).then(() => {
               showNotice(tr(store.locale(), "storage.backupCopiedNotice", { count: all.length }));
+            });
+          }
+        }}
+        onImportThreadsBackup={() => {
+          const mergeImported = (rawText: string) => {
+            try {
+              const incoming = parseThreadsBackupJson(rawText);
+              if (incoming.length === 0) {
+                showNotice(tr(store.locale(), "storage.invalidBackupNotice"));
+                return;
+              }
+              const existingIds = new Set(store.sessions().map((s) => s.id));
+              const fresh = incoming.filter((s) => !existingIds.has(s.id));
+              if (fresh.length > 0) {
+                store.sessions.update((prev) => [...fresh, ...prev]);
+              }
+              showNotice(tr(store.locale(), "storage.importedThreadsNotice", { count: fresh.length }));
+            } catch {
+              showNotice(tr(store.locale(), "storage.invalidBackupNotice"));
+            }
+          };
+          if (desktop) {
+            void FileDialog.openFiles({ title: "Import Stoa Threads Backup (JSON)" })
+              .then(async (paths) => {
+                const first = paths?.[0];
+                if (!first) return;
+                const clean = first.startsWith("file://")
+                  ? decodeURIComponent(first.replace(/^file:\/\//, ""))
+                  : first;
+                const text = await fs.readFile(clean, "utf8");
+                mergeImported(text);
+              })
+              .catch(() => undefined);
+          } else {
+            void Clipboard.readText().then((raw) => {
+              if (!raw?.trim()) {
+                showNotice(tr(store.locale(), "storage.invalidBackupNotice"));
+                return;
+              }
+              mergeImported(raw);
             });
           }
         }}

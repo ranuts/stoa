@@ -139,6 +139,7 @@ export interface SettingsModalProps {
   settingsSearchQuery?: () => string;
   onSetSettingsSearchQuery?: (q: string) => void;
   onExportThreadsBackup?: () => void;
+  onImportThreadsBackup?: () => void;
   onPruneOldThreads?: () => void;
   onCredentialsCleared?: () => void;
   onCheckUpdates: () => void;

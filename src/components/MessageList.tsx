@@ -124,7 +124,40 @@ export function MessageList(props: MessageListProps) {
       `${props.sessionId?.() ?? "default"}:${props.messagesLoaded?.() === false ? "loading" : "ready"}`,
   );
 
+  // Paginated windowing on top of native virtualized <List>: renders the latest 40 messages
+  // immediately and expands upward by +40 on scroll-to-top or button press so 200+ turn threads stay instant.
+  const PAGE_SIZE = 40;
+  const visibleLimit = signal(PAGE_SIZE);
+  let lastPagedSessionId = "";
+  effect(() => {
+    const sid = props.sessionId?.() ?? "default";
+    if (sid !== lastPagedSessionId) {
+      lastPagedSessionId = sid;
+      visibleLimit.set(PAGE_SIZE);
+    }
+  });
+  const totalMessages = computed(() => props.messages().length);
+  const hiddenCount = computed(() => Math.max(0, totalMessages() - visibleLimit()));
+  const visibleMessages = computed(() => {
+    const all = props.messages();
+    const skip = hiddenCount();
+    return skip > 0 ? all.slice(skip) : all;
+  });
+  let lastAutoPageAt = 0;
+  const loadEarlierPage = () => {
+    if (hiddenCount() <= 0) return;
+    visibleLimit.update((n) => n + PAGE_SIZE);
+  };
+
   let copyTimer: ReturnType<typeof setTimeout> | null = null;
+  effect(() => {
+    cleanup(() => {
+      if (copyTimer) {
+        clearTimeout(copyTimer);
+        copyTimer = null;
+      }
+    });
+  });
   const triggerMsgCopy = (id: string, text: string) => {
     void Clipboard.writeText(text).then(() => {
       copiedMsgId.set(id);
@@ -146,13 +179,28 @@ export function MessageList(props: MessageListProps) {
 
   return (
     <View class="flex-1 relative">
+      {/* Load-earlier-messages pill when conversation exceeds current window */}
+      <If when={hiddenCount() > 0}>
+        <View class="absolute top-2.5 left-0 right-0 items-center z-20" style={{ pointerEvents: "box-none" }}>
+          <View
+            role="button"
+            class="px-3 py-1 rounded-full bg-card border border-border/80 shadow-sm hover:bg-muted active:scale-95 transition-all"
+            onPress={loadEarlierPage}
+          >
+            <Text class="text-xs font-medium text-muted-foreground">
+              {tr(currentLocale(), "storage.loadEarlierMessages", { count: hiddenCount() })}
+            </Text>
+          </View>
+        </View>
+      </If>
+
       <If when={props.messagesLoaded?.() !== false} else={<View class="flex-1" />}>
         <Each of={[listSessionKey()]} key={(k) => k}>
           {() => (
       <List
         class="flex-1"
         contentClass="px-6 py-6"
-        each={props.messages()}
+        each={visibleMessages()}
         keyExtractor={(m) => m.id}
         initialScrollAtEnd
         maintainVisibleContentPosition={
@@ -168,12 +216,21 @@ export function MessageList(props: MessageListProps) {
         }}
         onScroll={(e) => {
           if (e.size?.height) viewportHeight.set(e.size.height);
+          const offsetY = e.offset?.y ?? 0;
           const distFromBottom =
-            (e.contentSize?.height ?? 0) - ((e.offset?.y ?? 0) + (e.size?.height ?? 0));
+            (e.contentSize?.height ?? 0) - (offsetY + (e.size?.height ?? 0));
           showJumpBottom.set(distFromBottom > 140);
+          if (offsetY < 80 && hiddenCount() > 0) {
+            const now = Date.now();
+            if (now - lastAutoPageAt > 350) {
+              lastAutoPageAt = now;
+              loadEarlierPage();
+            }
+          }
         }}
       >
         {(msg, msgIdx) => {
+          const globalIdx = computed(() => hiddenCount() + msgIdx());
           const isUser = computed(() => msg().role === "user");
           const liveOverlay = computed(() => {
             const ov = props.streamingOverlay?.();
@@ -186,7 +243,7 @@ export function MessageList(props: MessageListProps) {
             return isUser() ? raw : stripLeakedToolCalls(raw);
           });
           const liveReasoning = computed(() => liveOverlay()?.reasoning ?? msg().reasoning ?? "");
-          const isLastMessage = computed(() => msgIdx() === props.messages().length - 1);
+          const isLastMessage = computed(() => globalIdx() === totalMessages() - 1);
           const isStreamingThis = computed(
             () => !isUser() && props.isGenerating() && isLastMessage(),
           );
@@ -200,7 +257,7 @@ export function MessageList(props: MessageListProps) {
           // Push newly sent turn cleanly into view with ample reading canvas below,
           // matching ChatGPT / Claude / DeepSeek conversation spacing.
           const needsViewportSpace = computed(
-            () => !isUser() && isLastMessage() && props.messages().length >= 3,
+            () => !isUser() && isLastMessage() && totalMessages() >= 3,
           );
 
           const dynamicMinHeight = computed(() => {
@@ -218,7 +275,7 @@ export function MessageList(props: MessageListProps) {
               <If
                 when={
                   Boolean(props.forkOriginCount?.()) &&
-                  msgIdx() === props.forkOriginCount?.()
+                  globalIdx() === props.forkOriginCount?.()
                 }
               >
                 <View class="flex-row items-center gap-2.5 my-4 px-1">

@@ -178,6 +178,7 @@ export async function inspectStorageUsage(
     ggufModels,
     whisperModels,
     threads,
+    attachments,
     indexStat,
   ] = await Promise.all([
     scanFlatDir(`${dataDir}/kv-slots`),
@@ -194,6 +195,7 @@ export async function inspectStorageUsage(
       (name) => name.startsWith("ggml-") && name.endsWith(".bin"),
     ),
     scanFlatDir(`${dataDir}/threads`, (name) => name.endsWith(".jsonl")),
+    scanFlatDir(`${dataDir}/attachments`),
     fs.stat(`${dataDir}/index.json`).catch(() => null),
   ]);
 
@@ -216,7 +218,7 @@ export async function inspectStorageUsage(
   const modelsCount = modelFiles.length;
   const tempCacheBytes = voice.bytes + spills.bytes + tmpArtifacts.bytes;
   const tempCacheCount = voice.count + spills.count + tmpArtifacts.count;
-  const threadsBytes = threads.bytes + (indexStat?.isFile() ? indexStat.size : 0);
+  const threadsBytes = threads.bytes + attachments.bytes + (indexStat?.isFile() ? indexStat.size : 0);
   const reclaimableBytes = kvSlots.bytes + tempCacheBytes + partModels.bytes;
   const totalBytes = reclaimableBytes + runtimeDir.bytes + modelsBytes + threadsBytes;
 
@@ -350,6 +352,47 @@ export function exportAllThreadsBackup(sessions: Session[]): string {
     null,
     2,
   );
+}
+
+/**
+ * Parses and validates a JSON backup created by `exportAllThreadsBackup`.
+ * Returns normalized sessions ready to merge into the store.
+ */
+export function parseThreadsBackupJson(raw: string): Session[] {
+  const parsed = JSON.parse(raw) as { sessions?: unknown } | unknown;
+  const list = Array.isArray(parsed)
+    ? parsed
+    : parsed && typeof parsed === "object" && "sessions" in parsed && Array.isArray((parsed as { sessions?: unknown }).sessions)
+      ? (parsed as { sessions: unknown[] }).sessions
+      : null;
+  if (!list) {
+    throw new Error("Invalid Stoa thread backup format");
+  }
+  const out: Session[] = [];
+  for (const item of list) {
+    if (!item || typeof item !== "object") continue;
+    const rec = item as Partial<Session>;
+    if (typeof rec.id !== "string" || !rec.id.trim() || !Array.isArray(rec.messages)) continue;
+    const validMsgs = rec.messages.filter(
+      (m): m is Session["messages"][number] =>
+        Boolean(
+          m &&
+            typeof m === "object" &&
+            typeof m.id === "string" &&
+            (m.role === "user" || m.role === "assistant") &&
+            typeof m.content === "string",
+        ),
+    );
+    out.push({
+      ...rec,
+      id: rec.id.trim(),
+      title: typeof rec.title === "string" && rec.title.trim() ? rec.title.trim() : "Imported Thread",
+      messages: validMsgs,
+      messagesLoaded: true,
+      updatedAt: typeof rec.updatedAt === "number" ? rec.updatedAt : Date.now(),
+    });
+  }
+  return out;
 }
 
 /**

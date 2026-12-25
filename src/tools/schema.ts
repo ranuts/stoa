@@ -62,15 +62,17 @@ export function isReadFsTool(name: string): boolean {
   );
 }
 
+export function isSensitiveReadTool(name: string): boolean {
+  return name === "read_clipboard" || name === "read_chrome_tab";
+}
+
 export function isReadOnlyParallelizableTool(name: string): boolean {
   return (
     isReadFsTool(name) ||
     name === "get_system_info" ||
     name === "calculate" ||
     name === "web_search" ||
-    name === "fetch_url" ||
-    name === "read_clipboard" ||
-    name === "read_chrome_tab"
+    name === "fetch_url"
   );
 }
 

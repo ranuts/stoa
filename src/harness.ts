@@ -3,6 +3,7 @@ export {
   isMutatingTool,
   isReadFsTool,
   isReadOnlyParallelizableTool,
+  isSensitiveReadTool,
   selectToolsForTurn,
   WEB_TOOLS,
   type OpenAIToolDef,

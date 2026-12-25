@@ -20,7 +20,13 @@ import {
   RepeatCallGuard,
   resolveToolPath,
 } from "./tools/sandbox";
-import { isMutatingTool, selectToolsForTurn, type OpenAIToolDef } from "./tools/schema";
+import {
+  isMutatingTool,
+  isReadOnlyParallelizableTool,
+  isSensitiveReadTool,
+  selectToolsForTurn,
+  type OpenAIToolDef,
+} from "./tools/schema";
 import { parseStoaUrl } from "./url-handler";
 import { fetchWebPage } from "./web";
 
@@ -280,9 +286,16 @@ describe("Security & runtime hardening regressions", () => {
     );
     expect(merged.length).toBe(2);
 
-    // Embedded gateway strips Authorization on local upstream and rejects missing Host
+    // Embedded gateway strips Authorization on local upstream, rejects missing Host, and isolates Companion token
     expect(EMBEDDED_GATEWAY_SCRIPT).toContain("if (!hostHeader) return false");
     expect(EMBEDDED_GATEWAY_SCRIPT).toContain("Object.hasOwn(MAC_KEY_CODES, key)");
     expect(EMBEDDED_GATEWAY_SCRIPT).not.toContain("else if (req.headers.authorization)");
+    expect(EMBEDDED_GATEWAY_SCRIPT).toContain("isCompanionAuthorized(req)");
+
+    // Sensitive read tools require HITL approval in ask mode and are not silently parallelized
+    expect(isSensitiveReadTool("read_clipboard")).toBe(true);
+    expect(isSensitiveReadTool("read_chrome_tab")).toBe(true);
+    expect(isReadOnlyParallelizableTool("read_clipboard")).toBe(false);
+    expect(isReadOnlyParallelizableTool("read_chrome_tab")).toBe(false);
   });
 });

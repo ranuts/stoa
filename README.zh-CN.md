@@ -12,9 +12,9 @@ Stoa 围绕三大核心体验打造：**极致轻量的原生自包含桌面端*
 
 <p align="center">
   <picture>
-    <source media="(prefers-color-scheme: dark)" srcset="assets/screenshot-dark.png" />
-    <source media="(prefers-color-scheme: light)" srcset="assets/screenshot-light.png" />
-    <img src="assets/screenshot-light.png" alt="Stoa 原生本地大模型工作台" width="880" />
+    <source media="(prefers-color-scheme: dark)" srcset="docs/screenshot-dark.png" />
+    <source media="(prefers-color-scheme: light)" srcset="docs/screenshot-light.png" />
+    <img src="docs/screenshot-light.png" alt="Stoa 原生本地大模型工作台" width="880" />
   </picture>
 </p>
 

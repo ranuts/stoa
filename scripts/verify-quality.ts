@@ -194,6 +194,35 @@ if (jitHits.length > 0) {
   pass(`Zero Tailwind arbitrary JIT tokens (${srcFiles.filter((f) => f.endsWith(".tsx")).length} TSX files checked)`);
 }
 
+// 9. Homebrew Cask version parity
+const caskPath = path.join(root, "packaging/homebrew/stoa.rb");
+if (fs.existsSync(caskPath)) {
+  const caskMatch = fs.readFileSync(caskPath, "utf8").match(/^\s*version\s+"([^"]+)"/m);
+  const caskVer = caskMatch?.[1] ?? "";
+  if (caskVer !== nshJson.version) {
+    fail(`Homebrew Cask version drift: stoa.rb=${caskVer} vs nsh.json=${nshJson.version}`);
+  } else {
+    pass(`Homebrew Cask version parity (${caskVer})`);
+  }
+}
+
+// 10. Explicit `key` prop on all <Each> lists (AGENTS.md §4)
+const unkeyedEachHits: string[] = [];
+for (const file of srcFiles.filter((f) => f.endsWith(".tsx"))) {
+  const txt = fs.readFileSync(file, "utf8");
+  for (const m of txt.matchAll(/<Each\b([^>]*)>/g)) {
+    if (!/\bkey\s*=/.test(m[1])) {
+      unkeyedEachHits.push(path.relative(root, file));
+      break;
+    }
+  }
+}
+if (unkeyedEachHits.length > 0) {
+  fail(`Unkeyed <Each> found in: ${unkeyedEachHits.join(", ")}`);
+} else {
+  pass("All <Each> lists declare explicit key props");
+}
+
 if (failures > 0) {
   process.exit(1);
 }
