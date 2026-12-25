@@ -74,12 +74,17 @@ function resolveIsDark(): boolean {
   return window.matchMedia?.("(prefers-color-scheme: dark)").matches ?? false;
 }
 
+function loadSavedLang(): Lang {
+  const saved = localStorage.getItem("stoa-lang");
+  if (saved === "zh" || saved === "en") return saved;
+  return (navigator.language || "").toLowerCase().startsWith("zh") ? "zh" : "en";
+}
+
 initTheme();
 
 const detected = detectOs();
-const [lang, setLang] = signal<Lang>(
-  (navigator.language || "").toLowerCase().startsWith("zh") ? "zh" : "en",
-);
+const [lang, setLang] = signal<Lang>(loadSavedLang());
+document.documentElement.lang = lang() === "zh" ? "zh-CN" : "en";
 const [isDark, setIsDark] = signal<boolean>(resolveIsDark());
 const [releaseTag, setReleaseTag] = signal<string>(DEFAULT_TAG);
 const [releaseDate, setReleaseDate] = signal<string>("");
@@ -210,7 +215,7 @@ if (appRoot) {
                 .class("c-brand")
                 .attr("href", "/")
                 .children(
-                  View("img").attr("src", "/download/logo.png").attr("alt", "Stoa"),
+                  View("img").attr("src", "/favicon.svg").attr("alt", "Stoa"),
                   Span().text("Stoa"),
                 ),
               Div()
@@ -249,6 +254,7 @@ if (appRoot) {
                         .on("click", () => {
                           const next: Lang = lang() === "zh" ? "en" : "zh";
                           setLang(next);
+                          localStorage.setItem("stoa-lang", next);
                           document.documentElement.lang = next === "zh" ? "zh-CN" : "en";
                         })
                         .text(() => (lang() === "zh" ? "EN" : "中")),

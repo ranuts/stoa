@@ -22,7 +22,8 @@
   <meta name="twitter:title" content="Download Stoa — Local-First Native AI Workbench" />
   <meta name="twitter:description" content="Download Stoa v0.1.5 for macOS, Windows, Linux, Android & iOS." />
   <meta name="twitter:image" content="https://stoa.chaxus.com/screenshot-dark.png" />
-  <link rel="icon" type="image/png" href="/download/favicon.png" />
+  <link rel="icon" type="image/svg+xml" href="/favicon.svg" />
+  <link rel="icon" type="image/png" href="/favicon.png" />
   <link rel="stylesheet" href="/download/main.css" />
   <!--__JSONLD__-->
   <style>
@@ -45,16 +46,16 @@
       --gutter: 24px;
       --sticky-top: 60px;
 
-      --bg: var(--ran-color-bg, #ffffff);
-      --bg-soft: var(--ran-color-bg-subtle, #f7f7f8);
-      --bg-code: var(--ran-color-bg-muted, #f0f0f2);
-      --fg: var(--ran-color-text, #111113);
-      --fg-muted: var(--ran-color-text-secondary, #55555e);
-      --fg-faint: var(--ran-color-text-disabled, #8a8a94);
-      --rule: var(--ran-color-border-secondary, #e2e2e6);
-      --rule-strong: var(--ran-color-border, #d4d4da);
-      --accent: var(--ran-color-primary, #111113);
-      --accent-fg: var(--ran-color-primary-text, #ffffff);
+      --bg: #faf9f6;
+      --bg-soft: #f1f0ec;
+      --bg-code: #f0efe9;
+      --fg: #1a1918;
+      --fg-muted: #5f5e5a;
+      --fg-faint: #8e8d87;
+      --rule: rgba(26, 25, 24, 0.09);
+      --rule-strong: rgba(26, 25, 24, 0.16);
+      --accent: #1a1918;
+      --accent-fg: #faf9f6;
       --live: var(--ran-blue-700, #0a6cff);
 
       --font-body: "Ysabeau Variable", "LXGW WenKai GB", "Kaiti SC", "STKaiti", "PingFang SC", Georgia, serif;
@@ -73,8 +74,35 @@
       text-rendering: optimizeLegibility;
     }
 
+    @media (prefers-color-scheme: dark) {
+      :root:not([data-ran-theme="light"]) {
+        --bg: #191918;
+        --bg-soft: #232321;
+        --bg-code: #21211f;
+        --fg: #f2f1ec;
+        --fg-muted: #a4a39d;
+        --fg-faint: #706f6a;
+        --rule: rgba(242, 241, 236, 0.09);
+        --rule-strong: rgba(242, 241, 236, 0.16);
+        --accent: #f2f1ec;
+        --accent-fg: #191918;
+      }
+    }
+
     html[data-ran-theme="light"] { color-scheme: light; }
-    html[data-ran-theme="dark"] { color-scheme: dark; }
+    html[data-ran-theme="dark"] {
+      color-scheme: dark;
+      --bg: #191918;
+      --bg-soft: #232321;
+      --bg-code: #21211f;
+      --fg: #f2f1ec;
+      --fg-muted: #a4a39d;
+      --fg-faint: #706f6a;
+      --rule: rgba(242, 241, 236, 0.09);
+      --rule-strong: rgba(242, 241, 236, 0.16);
+      --accent: #f2f1ec;
+      --accent-fg: #191918;
+    }
 
     html:lang(zh) {
       text-autospace: normal;
@@ -83,6 +111,11 @@
     html:lang(zh) :is(h1, h2, h3, .c-brand, .folio-name) {
       font-family: var(--font-heading-zh);
       font-synthesis-weight: none;
+    }
+    html:lang(zh) .hero-h1 em {
+      font-family: var(--font-heading-zh);
+      font-style: normal;
+      font-weight: 500;
     }
 
     *, *::before, *::after { box-sizing: border-box; margin: 0; padding: 0; }
