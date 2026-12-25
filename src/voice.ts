@@ -1,6 +1,6 @@
 import * as fs from "fs/promises";
 import os from "os";
-import process, { type ChildProcess, spawn } from "process";
+import process, { type ChildProcess, run, spawn } from "process";
 import { detectPlatform } from "./platform";
 
 export interface VoiceRecordingHandle {
@@ -18,13 +18,18 @@ export interface CliDependencyStatus {
 
 let activeRecorder: ChildProcess | null = null;
 
-async function findFirstExisting(candidates: string[]): Promise<string | null> {
+async function findFirstExisting(
+  candidates: string[],
+  probeArgs: string[] = ["--version"],
+): Promise<string | null> {
   for (const c of candidates) {
-    if (!c.includes("/")) return c;
     try {
-      if (await fs.exists(c)) return c;
+      const res = await run(c, probeArgs, { timeoutMs: 1500 });
+      if (res.code === 0 || (res.stdout + res.stderr).trim().length > 0) {
+        return c;
+      }
     } catch {
-      // continue
+      // binary not installed or not executable
     }
   }
   return null;
@@ -32,22 +37,30 @@ async function findFirstExisting(candidates: string[]): Promise<string | null> {
 
 export async function checkExternalCliDependencies(): Promise<CliDependencyStatus> {
   const [nodeBin, npxBin, ghBin, recorder, whisperCli] = await Promise.all([
-    findFirstExisting(["/opt/homebrew/bin/node", "/usr/local/bin/node", "/usr/bin/node"]),
-    findFirstExisting(["/opt/homebrew/bin/npx", "/usr/local/bin/npx", "/usr/bin/npx"]),
-    findFirstExisting(["/opt/homebrew/bin/gh", "/usr/local/bin/gh", "/usr/bin/gh"]),
-    findFirstExisting([
-      "/opt/homebrew/bin/rec",
-      "/usr/local/bin/rec",
-      "/opt/homebrew/bin/sox",
-      "/opt/homebrew/bin/ffmpeg",
-      "/usr/local/bin/ffmpeg",
-      "/usr/bin/ffmpeg",
-    ]),
-    findFirstExisting([
-      "/opt/homebrew/bin/whisper-cli",
-      "/usr/local/bin/whisper-cli",
-      "/usr/bin/whisper-cli",
-    ]),
+    findFirstExisting(["/opt/homebrew/bin/node", "/usr/local/bin/node", "/usr/bin/node", "node"]),
+    findFirstExisting(["/opt/homebrew/bin/npx", "/usr/local/bin/npx", "/usr/bin/npx", "npx"]),
+    findFirstExisting(["/opt/homebrew/bin/gh", "/usr/local/bin/gh", "gh"]),
+    findFirstExisting(
+      [
+        "/opt/homebrew/bin/rec",
+        "/usr/local/bin/rec",
+        "/opt/homebrew/bin/sox",
+        "/opt/homebrew/bin/ffmpeg",
+        "/usr/local/bin/ffmpeg",
+        "/usr/bin/ffmpeg",
+        "ffmpeg",
+      ],
+      ["-version"],
+    ),
+    findFirstExisting(
+      [
+        "/opt/homebrew/bin/whisper-cli",
+        "/usr/local/bin/whisper-cli",
+        "/usr/bin/whisper-cli",
+        "whisper-cli",
+      ],
+      ["-h"],
+    ),
   ]);
   return {
     node: Boolean(nodeBin),

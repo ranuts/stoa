@@ -538,14 +538,14 @@ export function Composer(props: ComposerProps) {
               </View>
             </If>
 
-            {/* Desktop Offline Voice Dictation button */}
+            {/* Desktop Offline Voice Dictation button (ghost-first, pulsing red when recording) */}
             <If when={props.desktop && Boolean(props.onToggleVoice)}>
               <View
                 role="button"
                 accessibilityLabel="Voice dictation"
-                class={`h-8 px-2.5 rounded-full items-center justify-center flex-row gap-1 transition-all duration-150 active:scale-[0.94] ${
+                class={`h-7 px-2 rounded-[8px] items-center justify-center flex-row gap-1 transition-all duration-150 active:scale-[0.95] ${
                   props.isVoiceRecording?.()
-                    ? "bg-destructive/15 border border-destructive/40"
+                    ? "bg-destructive/12 border border-destructive/35"
                     : "hover:bg-muted/70"
                 }`}
                 onPress={() => props.onToggleVoice?.()}

@@ -113,7 +113,18 @@ function App() {
           showNotice(store.locale() === "zh" ? "语音转写已填入输入框" : "Voice transcript added");
         }
       } catch (err) {
-        showNotice(`Voice: ${err instanceof Error ? err.message : String(err)}`);
+        const msg = err instanceof Error ? err.message : String(err);
+        showNotice(
+          store.locale() === "zh"
+            ? msg.includes("sox")
+              ? "离线语音需要安装 sox 或 ffmpeg（终端执行 brew install sox whisper-cpp）"
+              : msg.includes("whisper-cpp")
+                ? "离线转写需要安装 whisper-cpp（终端执行 brew install whisper-cpp）"
+                : msg.includes("ggml-")
+                  ? "未找到 Whisper 模型文件（请放入 ~/.cache/whisper/ggml-*.bin）"
+                  : `语音输入失败：${msg}`
+            : `Voice: ${msg}`,
+        );
       }
       return;
     }
@@ -122,12 +133,19 @@ function App() {
       voiceRecording.set(true);
       showNotice(
         store.locale() === "zh"
-          ? "正在录音… 再次点击语音按钮停止并转写"
+          ? "正在录音，再次点击语音按钮停止并转写"
           : "Recording… click Mic again to stop & transcribe",
       );
     } catch (err) {
       voiceRecording.set(false);
-      showNotice(`Voice: ${err instanceof Error ? err.message : String(err)}`);
+      const msg = err instanceof Error ? err.message : String(err);
+      showNotice(
+        store.locale() === "zh"
+          ? msg.includes("sox")
+            ? "离线语音需要安装 sox 或 ffmpeg（终端执行 brew install sox whisper-cpp）"
+            : `语音输入不可用：${msg}`
+          : `Voice: ${msg}`,
+      );
     }
   }
 
@@ -1166,10 +1184,10 @@ function App() {
         onClose={() => store.compareModalPrompt.set(null)}
       />
 
-      {/* Shell-level Toast overlay (survives and floats above all modals/drawers) */}
+      {/* Shell-level Toast overlay (clears TopBar cleanly and floats above modals) */}
       <If when={Boolean(store.notice())}>
         <View
-          class="absolute top-12 left-0 right-0 items-center"
+          class="absolute top-[60px] left-0 right-0 items-center"
           style={{ zIndex: 120 }}
         >
           <View class="px-4 py-1.5 rounded-full bg-card border border-border/80 shadow-lg">
