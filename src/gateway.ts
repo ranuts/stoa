@@ -1,6 +1,6 @@
 import * as fs from "fs/promises";
 import process, { type ChildProcess, spawn } from "process";
-import { isDesktopPlatform, resolveJsRuntimeBinary } from "./platform";
+import { detectPlatform, isDesktopPlatform, resolveJsRuntimeBinary } from "./platform";
 
 export const DEFAULT_GATEWAY_PORT = 11435;
 export const DEFAULT_GATEWAY_URL = `http://127.0.0.1:${DEFAULT_GATEWAY_PORT}/v1`;
@@ -170,11 +170,25 @@ export async function startLocalGateway(opts: GatewayOptions): Promise<string> {
   activeRelaySecret = relaySecret || null;
   activeRelayRoomId = relayRoomId || null;
 
-  const child = spawn(
-    nodeBin,
-    ["--input-type=module", "-e", EMBEDDED_GATEWAY_SCRIPT],
-    { lines: true, stdin: "pipe" },
-  );
+  const isBunRuntime = /(^|[\\/])bun(\.exe)?$/i.test(nodeBin);
+  const evalArgs = isBunRuntime
+    ? ["-e", EMBEDDED_GATEWAY_SCRIPT]
+    : ["--input-type=module", "-e", EMBEDDED_GATEWAY_SCRIPT];
+  const directGranted = new Set([
+    "bun",
+    "/opt/homebrew/bin/bun",
+    "/usr/local/bin/bun",
+    "/usr/bin/bun",
+    "bun.exe",
+    "node",
+    "/opt/homebrew/bin/node",
+    "/usr/local/bin/node",
+    "/usr/bin/node",
+  ]);
+  const useEnvWrapper = detectPlatform() !== "windows" && !directGranted.has(nodeBin);
+  const child = useEnvWrapper
+    ? spawn("/usr/bin/env", [nodeBin, ...evalArgs], { lines: true, stdin: "pipe" })
+    : spawn(nodeBin, evalArgs, { lines: true, stdin: "pipe" });
   gatewayChild = child;
 
   const configPayload = JSON.stringify({

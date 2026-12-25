@@ -23,7 +23,7 @@ export function NetworkTab(props: SettingsModalProps) {
   const showManualPair = signal(false);
   const relayExpanded = signal(false);
   const relayDraft = signal("");
-  const showQr = signal(false);
+  const showQr = signal(true);
   const pairingQrDataUrl = () => {
     if (!showQr() || !props.gatewayRunning()) return "";
     const link = getMobilePairingLink(DEFAULT_GATEWAY_PORT);

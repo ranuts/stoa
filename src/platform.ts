@@ -81,10 +81,10 @@ export async function resolveJsRuntimeBinary(): Promise<string> {
   }
 
   const bunCandidates = [
-    `${os.homedir()}/.bun/bin/bun`,
     "/opt/homebrew/bin/bun",
     "/usr/local/bin/bun",
     "/usr/bin/bun",
+    `${os.homedir()}/.bun/bin/bun`,
   ];
   for (const c of bunCandidates) {
     try {
