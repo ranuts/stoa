@@ -785,5 +785,22 @@
     "manualPairLink": "手动输入配对链接",
     "cloudTitle": "独立配置云端 API",
     "cloudSub": "直接填写 OpenAI、Claude、DeepSeek 或 OpenRouter"
+  },
+  "mobileNav": {
+    "tabChat": "对话",
+    "tabRemote": "远程",
+    "tabSettings": "设置",
+    "remoteTitle": "远程电脑",
+    "pendingApprovalBanner": "电脑端 Agent 有待你审批的操作",
+    "unlocksTitle": "连接电脑后即可解锁",
+    "featureScreenTitle": "实时远程桌面与操控",
+    "featureScreenDesc": "像 UU 远程一样在手机上实时看屏、点击、双击、长按右键与输入文字。",
+    "featureModelsTitle": "调用电脑本地模型与 CLI",
+    "featureModelsDesc": "直接复用电脑上的本地大模型，以及 Claude Code / Codex / Gemini 订阅。",
+    "featureApproveTitle": "高危操作随时审批",
+    "featureApproveDesc": "电脑端执行命令或修改文件时，手机实时推送，一键批准或拒绝。",
+    "reconnectingHint": "正在连接电脑… 请确认电脑端 Stoa 已打开并开启「允许手机连接」。",
+    "chatWithDesktop": "前往对话",
+    "pairedDevicesLabel": "已配对的电脑"
   }
 }

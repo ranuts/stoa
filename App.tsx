@@ -1,5 +1,11 @@
 import { batch, cleanup, Clipboard, computed, effect, keyboardFrame, mount, safeArea, signal, Text, View } from "nsh";
 import { Application, Window } from "nsh/desktop";
+import {
+  BackHandler,
+  Icon as MobileTabIcon,
+  isAvailable as isMobileNative,
+  TabBar,
+} from "nsh/mobile";
 import { promptForUpdate } from "nsh/updater";
 import { restoreKvSlot, saveKvSlot } from "./src/client";
 import {
@@ -11,6 +17,7 @@ import { matchSlashCommands, type SlashCommand } from "./src/commands";
 import { Composer } from "./src/components/Composer";
 import type { SettingsTab } from "./src/components/EngineDrawer";
 import { MessageList } from "./src/components/MessageList";
+import { MobileRemoteHub } from "./src/components/MobileRemoteHub";
 import { ModalHost } from "./src/components/ModalHost";
 import { ScheduledPage } from "./src/components/ScheduledPage";
 import { SettingsHost } from "./src/components/SettingsHost";
@@ -34,6 +41,7 @@ import { dispatchSlashCommand } from "./src/controllers/slash-actions";
 import { createTurnController } from "./src/controllers/turn-controller";
 import { createVoiceController } from "./src/controllers/voice-controller";
 import { registerDesktopBridge } from "./src/desktop-bridge";
+import { hapticImpact, hapticNotification, hapticSelection } from "./src/mobile-haptics";
 import { formatDisplayRemoteHost } from "./src/remote-client";
 import { tr } from "./src/i18n";
 import {
@@ -135,8 +143,87 @@ function App() {
 
   const remoteBridge = createRemoteBridgeController({ store, showNotice });
   const notificationsOpen = signal(false);
+  const mobileTab = signal<0 | 1 | 2>(0);
+  const mobileSettingsDetailOpen = signal(false);
+
+  const tabBarHidden = () =>
+    !mobile ||
+    !isMobileNative ||
+    keyboardFrame().height > 0 ||
+    remoteBridge.remoteScreenOpen() ||
+    remoteBridge.deviceSwitcherOpen() ||
+    store.sidebarOpen() ||
+    notificationsOpen() ||
+    store.searchOpen() ||
+    Boolean(store.compareModalPrompt()) ||
+    Boolean(store.pendingApproval()) ||
+    Boolean(store.pendingAskUser()) ||
+    (mobileTab() === 2 && mobileSettingsDetailOpen());
+
+  const TAB_CHAT_SVG =
+    '<svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M21 15a2 2 0 0 1-2 2H7l-4 4V5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2z"/></svg>';
+  const TAB_REMOTE_SVG =
+    '<svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect width="20" height="14" x="2" y="3" rx="2"/><line x1="8" x2="16" y1="21" y2="21"/><line x1="12" x2="12" y1="17" y2="21"/></svg>';
+  const TAB_SETTINGS_SVG =
+    '<svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 0 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 0 1-4 0v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 0 1-2.83-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 0 1 0-4h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 0 1 2.83-2.83l.06.06a1.65 1.65 0 0 0 1.82.33H9a1.65 1.65 0 0 0 1-1.51V3a2 2 0 0 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 0 1 2.83 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82V9a1.65 1.65 0 0 0 1.51 1H21a2 2 0 0 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1z"/></svg>';
+
+  // Android native system back-button stack (Modal -> Detail -> Drawer -> Tab 0 -> Exit)
+  effect(() => {
+    if (!mobile || !isMobileNative) return;
+    const offBack = BackHandler.on("press", () => {
+      if (remoteBridge.remoteScreenOpen()) {
+        remoteBridge.remoteScreenOpen.set(false);
+        return true;
+      }
+      if (remoteBridge.deviceSwitcherOpen()) {
+        remoteBridge.deviceSwitcherOpen.set(false);
+        return true;
+      }
+      if (notificationsOpen()) {
+        notificationsOpen.set(false);
+        return true;
+      }
+      if (store.searchOpen()) {
+        store.searchOpen.set(false);
+        return true;
+      }
+      if (store.compareModalPrompt()) {
+        store.compareModalPrompt.set(null);
+        return true;
+      }
+      if (store.sidebarOpen()) {
+        store.sidebarOpen.set(false);
+        return true;
+      }
+      if (mobileTab() === 2 && mobileSettingsDetailOpen()) {
+        mobileSettingsDetailOpen.set(false);
+        return true;
+      }
+      if (mobileTab() !== 0) {
+        mobileTab.set(0);
+        return true;
+      }
+      return false;
+    });
+    cleanup(offBack);
+  });
 
   function openDrawer(tab: SettingsTab) {
+    if (mobile && isMobileNative) {
+      if (tab === "network") {
+        batch(() => {
+          mobileTab.set(1);
+          mobileSettingsDetailOpen.set(false);
+        });
+        return;
+      }
+      batch(() => {
+        store.drawerTab.set(tab);
+        mobileTab.set(2);
+        mobileSettingsDetailOpen.set(tab !== "general");
+      });
+      return;
+    }
     if (store.drawerOpen() && store.drawerTab() === tab) {
       store.drawerOpen.set(false);
     } else {
@@ -616,7 +703,10 @@ function App() {
         store.rightDockTab.set("files");
         store.workspacePanelOpen.set(true);
       }}
-      onSend={() => void sendPrompt()}
+      onSend={() => {
+        hapticImpact("light");
+        void sendPrompt();
+      }}
       onStop={() => abortActiveTurn()}
     />
   );
@@ -719,8 +809,55 @@ function App() {
       {/* Main Column */}
       <View
         class="flex-1 flex-col min-w-0 bg-background relative"
-        style={!desktop ? { paddingBottom: Math.max(keyboardFrame().height, safeArea().bottom) } : undefined}
+        style={
+          !desktop
+            ? {
+                paddingBottom:
+                  mobile && isMobileNative && !tabBarHidden()
+                    ? 0
+                    : Math.max(keyboardFrame().height, safeArea().bottom),
+              }
+            : undefined
+        }
       >
+        <If when={mobile && isMobileNative && mobileTab() === 1}>
+          <MobileRemoteHub
+            locale={store.locale}
+            devices={store.remoteDevices}
+            activeDevice={store.remoteDesktop}
+            connected={store.remoteConnected}
+            pendingApproval={() => Boolean(store.pendingApproval())}
+            onPairDesktop={(raw) => {
+              remoteBridge.pairDesktopFromLink(raw);
+              hapticNotification("success");
+            }}
+            onSelectDevice={remoteBridge.selectRemoteDevice}
+            onUnpairDevice={remoteBridge.unpairDesktop}
+            onOpenRemoteScreen={() => remoteBridge.remoteScreenOpen.set(true)}
+            onOpenDeviceSwitcher={remoteBridge.openDeviceSwitcher}
+            onGoToChat={() => mobileTab.set(0)}
+            onNotice={showNotice}
+          />
+        </If>
+
+        <If when={mobile && isMobileNative && mobileTab() === 2}>
+          <SettingsHost
+            embedded
+            mobileDetailOpen={mobileSettingsDetailOpen}
+            onSetMobileDetailOpen={(v) => mobileSettingsDetailOpen.set(v)}
+            desktop={desktop}
+            isMac={platform === "macos"}
+            shortcutLabel={shortcutLabel}
+            store={store}
+            actions={actions}
+            remoteBridge={remoteBridge}
+            setPermissionMode={setPermissionMode}
+            activateCloudModel={activateCloudModel}
+            showNotice={showNotice}
+          />
+        </If>
+
+        <If when={!mobile || !isMobileNative || mobileTab() === 0}>
         <TopBar
           t={store.t}
           locale={store.locale}
@@ -958,6 +1095,40 @@ function App() {
             onBackToChat={() => store.mainView.set("chat")}
           />
         </If>
+        </If>
+
+        {/* Native OS Bottom TabBar on Mobile (iOS UITabBar / Android Material 3 Expressive) */}
+        <If when={mobile && isMobileNative}>
+          <TabBar
+            class="bg-sidebar border-t border-sidebar-border"
+            selectedIndex={mobileTab()}
+            hidden={tabBarHidden()}
+            items={[
+              {
+                title: tr(store.locale(), "mobileNav.tabChat"),
+                icon: <MobileTabIcon symbol="bubble.left" svg={TAB_CHAT_SVG} />,
+              },
+              {
+                title: tr(store.locale(), "mobileNav.tabRemote"),
+                icon: <MobileTabIcon symbol="desktopcomputer" svg={TAB_REMOTE_SVG} />,
+                badge: store.pendingApproval() ? "1" : null,
+              },
+              {
+                title: tr(store.locale(), "mobileNav.tabSettings"),
+                icon: <MobileTabIcon symbol="gearshape" svg={TAB_SETTINGS_SVG} />,
+              },
+            ]}
+            onChange={(e) => {
+              const next = e.index as 0 | 1 | 2;
+              if (next === mobileTab()) return;
+              hapticSelection();
+              batch(() => {
+                mobileTab.set(next);
+                if (next !== 2) mobileSettingsDetailOpen.set(false);
+              });
+            }}
+          />
+        </If>
       </View>
 
       {/* Full-Height Symmetrical Right Sources Column */}
@@ -995,18 +1166,20 @@ function App() {
         />
       </If>
 
-      {/* 2-Column Settings Sheet */}
-      <SettingsHost
-        desktop={desktop}
-        isMac={platform === "macos"}
-        shortcutLabel={shortcutLabel}
-        store={store}
-        actions={actions}
-        remoteBridge={remoteBridge}
-        setPermissionMode={setPermissionMode}
-        activateCloudModel={activateCloudModel}
-        showNotice={showNotice}
-      />
+      {/* 2-Column Settings Sheet (Desktop / Web / non-native fallback) */}
+      <If when={!mobile || !isMobileNative}>
+        <SettingsHost
+          desktop={desktop}
+          isMac={platform === "macos"}
+          shortcutLabel={shortcutLabel}
+          store={store}
+          actions={actions}
+          remoteBridge={remoteBridge}
+          setPermissionMode={setPermissionMode}
+          activateCloudModel={activateCloudModel}
+          showNotice={showNotice}
+        />
+      </If>
 
       <ModalHost
         desktop={desktop}

@@ -3,7 +3,7 @@ import { Input } from "nsh/base";
 import { Menu, isAvailable as isDesktop } from "nsh/desktop";
 import appIcon from "../../assets/logo-mark.png";
 import { tr, type I18nKey, type Locale, type UiStrings } from "../i18n";
-import { detectPlatform, isWebPlatform, openDownloadPage } from "../platform";
+import { detectPlatform, isMobilePlatform, isWebPlatform, openDownloadPage } from "../platform";
 import type { Session } from "../types";
 import { Icon } from "./Icon";
 
@@ -542,22 +542,24 @@ export function Sidebar(props: SidebarProps) {
         <If
           when={multiSelect()}
           else={
-            <View
-              role="button"
-              accessibilityLabel="Settings"
-              class={`px-2.5 ${isDesktop ? "py-2" : "py-2.5"} rounded-lg hover:bg-muted/70 active:scale-95 flex-row items-center justify-between transition-all duration-150 focus-visible:ring-2 focus-visible:ring-ring`}
-              onPress={props.onOpenSettings}
-            >
-              <View class="flex-row items-center gap-2.5">
-                <Icon name="settings" size={14} tone="muted" />
-                <Text class="text-sm text-muted-foreground">{props.t().settingsLabel}</Text>
+            <If when={!isMobilePlatform()}>
+              <View
+                role="button"
+                accessibilityLabel="Settings"
+                class={`px-2.5 ${isDesktop ? "py-2" : "py-2.5"} rounded-lg hover:bg-muted/70 active:scale-95 flex-row items-center justify-between transition-all duration-150 focus-visible:ring-2 focus-visible:ring-ring`}
+                onPress={props.onOpenSettings}
+              >
+                <View class="flex-row items-center gap-2.5">
+                  <Icon name="settings" size={14} tone="muted" />
+                  <Text class="text-sm text-muted-foreground">{props.t().settingsLabel}</Text>
+                </View>
+                <If when={isDesktop}>
+                  <Text class="text-xs text-muted-foreground/70">
+                    {detectPlatform() === "macos" ? "⌘," : "Ctrl+,"}
+                  </Text>
+                </If>
               </View>
-              <If when={isDesktop}>
-                <Text class="text-xs text-muted-foreground/70">
-                  {detectPlatform() === "macos" ? "⌘," : "Ctrl+,"}
-                </Text>
-              </If>
-            </View>
+            </If>
           }
         >
           <View class="flex-col gap-1.5">

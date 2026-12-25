@@ -1,6 +1,7 @@
 import { cleanup, effect, keymap, safeArea, signal, Text, View } from "nsh";
 import { Input, Tooltip } from "nsh/base";
 import { tr, type Locale, type UiStrings } from "../i18n";
+import { hapticSelection } from "../mobile-haptics";
 import { detectPlatform, isWebPlatform, openDownloadPage } from "../platform";
 import { Icon } from "./Icon";
 
@@ -78,20 +79,23 @@ export function TopBar(props: TopBarProps) {
       }`}
       style={!useDesktopBar ? { paddingTop: Math.max(safeArea().top, 12) } : undefined}
     >
-      <View class={`${useDesktopBar ? "h-8" : "h-11"} flex-row items-center justify-between gap-2`}>
+      <View class={`${useDesktopBar ? "h-8" : "h-12"} flex-row items-center justify-between gap-2`}>
       <If
         when={useDesktopBar}
         else={
-          /* Mobile Native TopBar: [Sidebar]  [Centered Model/Desktop Pill]  [New + Screen + Bell] */
+          /* Mobile Native TopBar: [Sidebar 44px]  [Centered Status Pill]  [Screen + New + Bell 44px] */
           <>
             <View class="flex-row items-center gap-1">
               <View
                 role="button"
                 accessibilityLabel="Toggle Sidebar"
-                class="w-10 h-10 rounded-xl active:bg-muted/70 active:scale-95 items-center justify-center transition-all"
-                onPress={props.onToggleSidebar}
+                class="w-11 h-11 rounded-xl active:bg-muted/70 active:scale-95 items-center justify-center transition-all"
+                onPress={() => {
+                  hapticSelection();
+                  props.onToggleSidebar();
+                }}
               >
-                <Icon name="panel-left" size={18} tone="foreground" />
+                <Icon name="panel-left" size={19} tone="foreground" />
               </View>
             </View>
 
@@ -99,8 +103,9 @@ export function TopBar(props: TopBarProps) {
               <View
                 role="button"
                 accessibilityLabel="Switch Model or Desktop"
-                class="h-9 px-3 rounded-full bg-card border border-border/80 active:bg-muted active:scale-95 flex-row items-center gap-1.5 max-w-full transition-all"
+                class="h-10 px-3.5 rounded-full bg-card border border-border/80 active:bg-muted active:scale-95 flex-row items-center gap-1.5 max-w-full transition-all"
                 onPress={() => {
+                  hapticSelection();
                   if (props.remoteDeviceName?.() && props.onOpenDeviceSwitcher) {
                     props.onOpenDeviceSwitcher();
                   } else if (props.isModelReady?.()) {
@@ -155,22 +160,28 @@ export function TopBar(props: TopBarProps) {
                 <View
                   role="button"
                   accessibilityLabel={props.t().newThread}
-                  class="w-10 h-10 rounded-xl active:bg-muted/70 active:scale-95 items-center justify-center transition-all"
-                  onPress={props.onNewThread}
+                  class="w-11 h-11 rounded-xl active:bg-muted/70 active:scale-95 items-center justify-center transition-all"
+                  onPress={() => {
+                    hapticSelection();
+                    props.onNewThread?.();
+                  }}
                 >
-                  <Icon name="pen-line" size={17} tone="foreground" />
+                  <Icon name="pen-line" size={18} tone="foreground" />
                 </View>
               </If>
               <If when={Boolean(props.onOpenNotifications)}>
                 <View
                   role="button"
                   accessibilityLabel={props.t().notificationsLabel}
-                  class="relative w-10 h-10 rounded-xl active:bg-muted/70 active:scale-95 items-center justify-center transition-all"
-                  onPress={props.onOpenNotifications}
+                  class="relative w-11 h-11 rounded-xl active:bg-muted/70 active:scale-95 items-center justify-center transition-all"
+                  onPress={() => {
+                    hapticSelection();
+                    props.onOpenNotifications?.();
+                  }}
                 >
-                  <Icon name="bell" size={17} tone="foreground" />
+                  <Icon name="bell" size={18} tone="foreground" />
                   <If when={(props.unreadNotifications?.() ?? 0) > 0}>
-                    <View class="absolute top-2 right-2 w-2 h-2 rounded-full bg-accent border border-background" />
+                    <View class="absolute top-2.5 right-2.5 w-2 h-2 rounded-full bg-accent border border-background" />
                   </If>
                 </View>
               </If>

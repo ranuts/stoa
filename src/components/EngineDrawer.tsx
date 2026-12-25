@@ -14,6 +14,7 @@ import {
 import { Input } from "nsh/base";
 import pkg from "../../package.json";
 import { tr, type I18nKey } from "../i18n";
+import { hapticSelection } from "../mobile-haptics";
 import { isWebPlatform } from "../platform";
 import { Icon, type IconName } from "./Icon";
 import { AdvancedTab } from "./settings/AdvancedTab";
@@ -50,7 +51,6 @@ const WEB_ALLOWED_TABS = new Set<SettingsTab>(["general", "memory", "models", "n
 const WEB_WORKBENCH_NAV = WORKBENCH_NAV.filter((n) => WEB_ALLOWED_TABS.has(n.id));
 const WEB_SYSTEM_NAV = SYSTEM_NAV.filter((n) => WEB_ALLOWED_TABS.has(n.id));
 const MOBILE_PRIMARY_NAV: NavItemDef[] = [
-  { id: "network", icon: "share", labelKey: "settings.tabNetwork", group: "system" },
   { id: "models", icon: "cpu", labelKey: "settings.tabModels", group: "workbench" },
 ];
 const MOBILE_PREFS_NAV: NavItemDef[] = [
@@ -131,7 +131,13 @@ export function EngineDrawer(props: SettingsModalProps) {
   const activeMemoriesCount = computed(() => props.memories().filter((m) => m.enabled).length);
 
   const selectedHitIdx = signal(0);
-  const mobileDetailOpen = signal(false);
+  const localMobileDetailOpen = signal(false);
+  const mobileDetailOpen = () =>
+    props.mobileDetailOpen ? props.mobileDetailOpen() : localMobileDetailOpen();
+  const setMobileDetailOpen = (v: boolean) => {
+    if (props.onSetMobileDetailOpen) props.onSetMobileDetailOpen(v);
+    else localMobileDetailOpen.set(v);
+  };
 
   const mobileRowSummary = (id: SettingsTab): string => {
     if (id === "network") {
@@ -250,66 +256,84 @@ export function EngineDrawer(props: SettingsModalProps) {
   };
 
   return (
-    /* Full-Window Settings View (Claude Desktop / Linear style — zero modal backdrop clutter) */
-    <View class="absolute inset-0 bg-background flex-col" style={{ zIndex: 60 }}>
+    /* Full-Window Settings View on Desktop/Modal, or Inline Flex Tab on Mobile Tab 3 */
+    <View
+      class={props.embedded ? "flex-1 bg-background flex-col" : "absolute inset-0 bg-background flex-col"}
+      style={props.embedded ? undefined : { zIndex: 60 }}
+    >
       <If
         when={props.desktop || isWeb}
         else={
           /* Mobile Native Master-Detail Settings (iOS / Material 3 Inset Grouped List -> Push Detail) */
           <View
             class="flex-1 flex-col bg-background"
-            style={{
-              paddingBottom: Math.max(keyboardFrame().height, safeArea().bottom),
-            }}
+            style={
+              props.embedded
+                ? undefined
+                : { paddingBottom: Math.max(keyboardFrame().height, safeArea().bottom) }
+            }
           >
             <View
-              class="bg-sidebar border-b border-sidebar-border px-3.5 pb-3"
-              style={{ paddingTop: Math.max(safeArea().top, 12) }}
+              class="bg-background border-b border-border/50 px-4 pb-3"
+              style={{ paddingTop: Math.max(safeArea().top, 14) }}
             >
-              <View class="h-10 flex-row items-center justify-between">
-                <View
-                  role="button"
-                  class="flex-row items-center gap-1 px-2 py-1.5 -ml-2 rounded-lg active:bg-sidebar-accent/70 active:scale-95"
-                  onPress={() => {
-                    if (mobileDetailOpen()) {
-                      mobileDetailOpen.set(false);
-                    } else {
-                      props.onClose();
-                    }
-                  }}
-                >
-                  <Icon name="chevron-left" size={16} tone="foreground" />
-                  <Text class="text-sm font-medium text-foreground">
-                    {mobileDetailOpen() ? props.t().settingsLabel : L("settings.backToChat")}
+              <If
+                when={mobileDetailOpen() || !props.embedded}
+                else={
+                  <View class="h-10 flex-row items-center justify-between">
+                    <Text class="text-xl font-semibold text-foreground tracking-tight">
+                      {props.t().settingsLabel}
+                    </Text>
+                  </View>
+                }
+              >
+                <View class="h-11 flex-row items-center justify-between">
+                  <View
+                    role="button"
+                    class="h-11 flex-row items-center gap-1 px-2 -ml-2 rounded-xl active:bg-muted/70 active:scale-95"
+                    onPress={() => {
+                      hapticSelection();
+                      if (mobileDetailOpen()) {
+                        setMobileDetailOpen(false);
+                      } else {
+                        props.onClose();
+                      }
+                    }}
+                  >
+                    <Icon name="chevron-left" size={18} tone="foreground" />
+                    <Text class="text-sm font-medium text-foreground">
+                      {mobileDetailOpen() ? props.t().settingsLabel : L("settings.backToChat")}
+                    </Text>
+                  </View>
+                  <Text class="text-base font-semibold text-foreground tracking-tight">
+                    {mobileDetailOpen() ? activeNavTitle() : props.t().settingsLabel}
                   </Text>
+                  <View class="w-16" />
                 </View>
-                <Text class="text-sm font-semibold text-foreground tracking-tight">
-                  {mobileDetailOpen() ? activeNavTitle() : props.t().settingsLabel}
-                </Text>
-                <View class="w-16" />
-              </View>
+              </If>
             </View>
 
             <If
               when={mobileDetailOpen()}
               else={
-                <Scroll class="flex-1 bg-background" contentClass="p-4 pb-10 flex-col gap-6">
-                  {/* Group 1: Connection & Models */}
+                <Scroll class="flex-1 bg-background" contentClass="p-4 pb-8 flex-col gap-5">
+                  {/* Group 1: Cloud Models */}
                   <View class="flex-col gap-1.5">
                     <Text class="px-2 text-xs font-medium text-muted-foreground">
                       {L("settings.groupWorkbench")}
                     </Text>
-                    <View class="rounded-2xl bg-card border border-border/60 overflow-hidden">
+                    <View class="rounded-3xl bg-card border border-border/60 overflow-hidden">
                       <Each of={MOBILE_PRIMARY_NAV} key={(item) => item.id}>
                         {(item, idx) => (
                           <View
                             role="button"
-                            class={`px-4 h-12 flex-row items-center justify-between gap-3 active:bg-muted/70 ${
+                            class={`px-4 min-h-14 py-2.5 flex-row items-center justify-between gap-3 active:bg-muted/70 ${
                               idx() < MOBILE_PRIMARY_NAV.length - 1 ? "border-b border-border/50" : ""
                             }`}
                             onPress={() => {
+                              hapticSelection();
                               props.onSelectTab(item().id);
-                              mobileDetailOpen.set(true);
+                              setMobileDetailOpen(true);
                             }}
                           >
                             <View class="flex-row items-center gap-3 flex-1 min-w-0">
@@ -343,17 +367,18 @@ export function EngineDrawer(props: SettingsModalProps) {
                     <Text class="px-2 text-xs font-medium text-muted-foreground">
                       {L("settings.groupSystem")}
                     </Text>
-                    <View class="rounded-2xl bg-card border border-border/60 overflow-hidden">
+                    <View class="rounded-3xl bg-card border border-border/60 overflow-hidden">
                       <Each of={MOBILE_PREFS_NAV} key={(item) => item.id}>
                         {(item, idx) => (
                           <View
                             role="button"
-                            class={`px-4 h-12 flex-row items-center justify-between gap-3 active:bg-muted/70 ${
+                            class={`px-4 min-h-14 py-2.5 flex-row items-center justify-between gap-3 active:bg-muted/70 ${
                               idx() < MOBILE_PREFS_NAV.length - 1 ? "border-b border-border/50" : ""
                             }`}
                             onPress={() => {
+                              hapticSelection();
                               props.onSelectTab(item().id);
-                              mobileDetailOpen.set(true);
+                              setMobileDetailOpen(true);
                             }}
                           >
                             <View class="flex-row items-center gap-3 flex-1 min-w-0">

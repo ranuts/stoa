@@ -34,6 +34,9 @@ export interface SettingsHostProps {
   setPermissionMode: (mode: "ask" | "readonly" | "auto") => void;
   activateCloudModel: (providerId: CloudProviderId, model: string, baseUrl?: string) => void;
   showNotice: (msg: string) => void;
+  embedded?: boolean;
+  mobileDetailOpen?: () => boolean;
+  onSetMobileDetailOpen?: (open: boolean) => void;
 }
 
 /**
@@ -54,8 +57,11 @@ export function SettingsHost(props: SettingsHostProps) {
   } = props;
 
   return (
-    <If when={store.drawerOpen()}>
+    <If when={Boolean(props.embedded) || store.drawerOpen()}>
       <EngineDrawer
+        embedded={props.embedded}
+        mobileDetailOpen={props.mobileDetailOpen}
+        onSetMobileDetailOpen={props.onSetMobileDetailOpen}
         t={store.t}
         locale={store.locale}
         desktop={desktop}

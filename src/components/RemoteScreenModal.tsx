@@ -13,6 +13,7 @@ import {
 import { Input } from "nsh/base";
 import type { PressEvent } from "nsh";
 import { tr, type I18nKey, type Locale } from "../i18n";
+import { hapticImpact } from "../mobile-haptics";
 import {
   fetchRemoteScreenFrame,
   formatDisplayRemoteHost,
@@ -208,6 +209,7 @@ export function RemoteScreenModal(props: RemoteScreenModalProps) {
         Math.abs(ly - lastTapPos.y) < 28);
     lastTapAt = now;
     lastTapPos = { x: lx, y: ly };
+    hapticImpact("light");
     showTapFeedback(lx, ly, false);
     if (isDouble) {
       if (pendingClickTimer) {
@@ -229,6 +231,7 @@ export function RemoteScreenModal(props: RemoteScreenModalProps) {
     if (size.w <= 0 || size.h <= 0) return;
     const lx = Math.max(0, Math.min(size.w, e.position.x));
     const ly = Math.max(0, Math.min(size.h, e.position.y));
+    hapticImpact("medium");
     showTapFeedback(lx, ly, true);
     triggerInput({ action: "right_click", x: lx / size.w, y: ly / size.h });
   };

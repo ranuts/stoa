@@ -153,6 +153,9 @@ export interface SettingsModalProps {
   onCheckUpdates: () => void;
   onClose: () => void;
   onNotice: (msg: string) => void;
+  embedded?: boolean;
+  mobileDetailOpen?: () => boolean;
+  onSetMobileDetailOpen?: (open: boolean) => void;
 }
 
 export const CTX_LABELS: Record<ContextMode, string> = {

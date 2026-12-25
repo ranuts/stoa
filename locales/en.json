@@ -785,5 +785,22 @@
     "manualPairLink": "Enter pairing link manually",
     "cloudTitle": "Use Cloud API Directly",
     "cloudSub": "Connect OpenAI, Claude, DeepSeek, or OpenRouter"
+  },
+  "mobileNav": {
+    "tabChat": "Chat",
+    "tabRemote": "Remote",
+    "tabSettings": "Settings",
+    "remoteTitle": "Remote Computer",
+    "pendingApprovalBanner": "Desktop Agent is waiting for your approval",
+    "unlocksTitle": "Once connected, you can",
+    "featureScreenTitle": "Live Remote Screen & Control",
+    "featureScreenDesc": "View your desktop live, tap, double-click, right-click, and type from your phone.",
+    "featureModelsTitle": "Use Desktop Local Models & CLI",
+    "featureModelsDesc": "Run your Mac/PC GGUF models, Claude Code, Codex, and Gemini remotely.",
+    "featureApproveTitle": "Approve Sensitive Actions Anywhere",
+    "featureApproveDesc": "Review and approve shell commands or file writes triggered by desktop agents.",
+    "reconnectingHint": "Waiting for desktop… Make sure Stoa is running on your computer with Phone Connection enabled.",
+    "chatWithDesktop": "Chat with this Computer",
+    "pairedDevicesLabel": "Paired Computers"
   }
 }
