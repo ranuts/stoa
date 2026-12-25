@@ -108,8 +108,34 @@ jobs:
             .nsh/out/Stoa-linux-x64.tar.gz
           if-no-files-found: warn
 
+  package-android:
+    needs: verify
+    if: github.event_name == 'workflow_dispatch' || startsWith(github.ref, 'refs/tags/v')
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+      - name: Install npm dependencies
+        run: npm ci
+      - name: Install NSH CLI & Android runtime component
+        run: |
+          curl -fsSL https://nsh.dev/install.sh | sh
+          echo "$HOME/.nsh/bin" >> "$GITHUB_PATH"
+          "$HOME/.nsh/bin/nsh" component add android || true
+      - name: Package Android APK
+        run: |
+          nsh package --target android
+          cp .nsh/out/Stoa.apk .nsh/out/Stoa-android.apk
+      - name: Upload Android APK artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: stoa-android
+          path: .nsh/out/Stoa-android.apk
+
   release:
-    needs: package-desktop
+    needs: [package-desktop, package-android]
     if: startsWith(github.ref, 'refs/tags/v')
     runs-on: ubuntu-24.04
     steps:
@@ -119,7 +145,7 @@ jobs:
       - name: Collect release binaries
         run: |
           mkdir -p release-files
-          find release-artifacts -type f \( -name "*.dmg" -o -name "*.zip" -o -name "*.tar.gz" \) -exec cp {} release-files/ \;
+          find release-artifacts -type f \( -name "*.dmg" -o -name "*.zip" -o -name "*.tar.gz" -o -name "*.apk" \) -exec cp {} release-files/ \;
           ls -la release-files
       - name: Publish GitHub Release
         uses: softprops/action-gh-release@v2

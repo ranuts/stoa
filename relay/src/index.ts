@@ -1,15 +1,19 @@
 /**
- * Stoa Remote Relay (Cloudflare Workers + Durable Objects)
- * Inspired by huacnlee/noop & yetone/alma: zero-cost personal relay so Mobile
+ * Stoa Remote Relay (Cloudflare Workers + Durable Objects with WebSocket Hibernation)
+ * Inspired by huacnlee/noop & yetone/alma: zero-idle-cost personal relay so Mobile
  * Stoa can send prompts and approve desktop HITL tools over 5G from anywhere.
  *
- * Protocol mirrors Stoa's local gateway (`/stoa/v1/*`) so `src/remote-client.ts`
- * works identically over LAN Wi-Fi (`http://192.168.x.x:11435`) and 5G Relay
- * (`https://relay.chaxus.com/room/<roomId>`).
+ * Transport:
+ * - Primary: WebSocket Hibernation (`/room/<roomId>/stoa/v1/ws?role=desktop|mobile&token=...`)
+ *   - Idle connections hibernate on Cloudflare edge (0 polling requests, 0 GB-s billed).
+ *   - `"ping"` -> `"pong"` auto-responded without waking the Durable Object.
+ * - Fallback: HTTP endpoints (`/room/<roomId>/stoa/v1/*`) mirror Stoa's LAN gateway 1-to-1.
  */
 
 export interface Env {
   STOA_ROOM: DurableObjectNamespace;
+  /** Optional shared secret (`wrangler secret put RELAY_SECRET`) to lock this relay to its owner. */
+  RELAY_SECRET?: string;
 }
 
 interface QueuedCommand {
@@ -43,47 +47,172 @@ function json(body: unknown, status = 200): Response {
   });
 }
 
+function extractToken(request: Request, url: URL): string {
+  const auth = request.headers.get("Authorization") ?? "";
+  if (auth.startsWith("Bearer ")) {
+    const t = auth.slice("Bearer ".length).trim();
+    if (t.length >= 16) return t;
+  }
+  const q = (url.searchParams.get("token") ?? "").trim();
+  if (q.length >= 16) return q;
+  return "";
+}
+
 export class StoaRoom {
+  private ctx: DurableObjectState;
   private tokenHash: string | null = null;
   private latestState: unknown = null;
   private lastDesktopSeenAt = 0;
   private commands: QueuedCommand[] = [];
 
+  constructor(ctx: DurableObjectState) {
+    this.ctx = ctx;
+    // Answer keepalive pings at the edge without waking the Durable Object from hibernation
+    this.ctx.setWebSocketAutoResponse(new WebSocketRequestResponsePair("ping", "pong"));
+  }
+
+  private async getTokenHash(): Promise<string | null> {
+    if (this.tokenHash) return this.tokenHash;
+    const stored = await this.ctx.storage.get<string>("tokenHash");
+    if (stored) this.tokenHash = stored;
+    return this.tokenHash;
+  }
+
+  private async setTokenHash(hash: string): Promise<void> {
+    this.tokenHash = hash;
+    await this.ctx.storage.put("tokenHash", hash);
+  }
+
+  private async getLatestState(): Promise<unknown> {
+    if (this.latestState !== null) return this.latestState;
+    const stored = await this.ctx.storage.get<unknown>("latestState");
+    if (stored !== undefined) this.latestState = stored;
+    return this.latestState;
+  }
+
+  private isDesktopOnline(): boolean {
+    if (this.ctx.getWebSockets("desktop").length > 0) return true;
+    return Date.now() - this.lastDesktopSeenAt < 15_000;
+  }
+
+  private broadcastToMobiles(payload: unknown): void {
+    const raw = JSON.stringify(payload);
+    for (const ws of this.ctx.getWebSockets("mobile")) {
+      try {
+        ws.send(raw);
+      } catch {
+        // closed socket will be cleaned up by runtime
+      }
+    }
+  }
+
+  private dispatchCommandToDesktop(cmd: QueuedCommand): boolean {
+    const desktops = this.ctx.getWebSockets("desktop");
+    if (desktops.length > 0) {
+      const raw = JSON.stringify({ type: "command", command: cmd });
+      let delivered = false;
+      for (const ws of desktops) {
+        try {
+          ws.send(raw);
+          delivered = true;
+        } catch {
+          // ignore dead socket
+        }
+      }
+      if (delivered) return true;
+    }
+    this.commands.push(cmd);
+    if (this.commands.length > 50) this.commands.shift();
+    return false;
+  }
+
   async fetch(request: Request): Promise<Response> {
     const url = new URL(request.url);
-    const auth = request.headers.get("Authorization") ?? "";
-    if (!auth.startsWith("Bearer ") || auth.length < 24) {
+    const token = extractToken(request, url);
+    if (!token) {
       return json({ error: { message: "Unauthorized" } }, 401);
     }
-    const incomingHash = await sha256Hex(auth.slice("Bearer ".length).trim());
-
-    // Path inside DO is `/stoa/v1/...`
+    const incomingHash = await sha256Hex(token);
+    const currentHash = await this.getTokenHash();
     const path = url.pathname;
 
-    // Desktop heartbeat & state push: claims room on first push, returns queued mobile commands
+    // WebSocket Hibernation endpoint: /stoa/v1/ws?role=desktop|mobile&token=...
+    if (path === "/stoa/v1/ws") {
+      if (request.headers.get("Upgrade")?.toLowerCase() !== "websocket") {
+        return json({ error: { message: "Expected WebSocket upgrade" } }, 426);
+      }
+      const role = url.searchParams.get("role") === "desktop" ? "desktop" : "mobile";
+
+      if (role === "desktop") {
+        if (!currentHash) {
+          await this.setTokenHash(incomingHash);
+        } else if (!safeEqual(currentHash, incomingHash)) {
+          return json({ error: { message: "Forbidden: token mismatch" } }, 403);
+        }
+      } else {
+        if (!currentHash || !safeEqual(currentHash, incomingHash)) {
+          return json({ error: { message: "Unauthorized or desktop offline" } }, 401);
+        }
+      }
+
+      const pair = new WebSocketPair();
+      const [client, server] = Object.values(pair);
+      this.ctx.acceptWebSocket(server, [role]);
+
+      if (role === "desktop") {
+        this.lastDesktopSeenAt = Date.now();
+        // Flush any queued mobile commands immediately upon desktop reconnect
+        if (this.commands.length > 0) {
+          const pending = this.commands.splice(0, this.commands.length);
+          for (const cmd of pending) {
+            try {
+              server.send(JSON.stringify({ type: "command", command: cmd }));
+            } catch {
+              // ignore
+            }
+          }
+        }
+      } else {
+        // Send immediate snapshot to newly connected mobile client
+        const online = this.isDesktopOnline();
+        const state = online ? await this.getLatestState() : null;
+        try {
+          server.send(JSON.stringify({ type: "status", ok: online, state }));
+        } catch {
+          // ignore
+        }
+      }
+
+      return new Response(null, { status: 101, webSocket: client });
+    }
+
+    // HTTP Desktop heartbeat & state push (legacy/fallback)
     if (path === "/stoa/v1/desktop/push" && request.method === "POST") {
-      if (!this.tokenHash) {
-        this.tokenHash = incomingHash;
-      } else if (!safeEqual(this.tokenHash, incomingHash)) {
+      if (!currentHash) {
+        await this.setTokenHash(incomingHash);
+      } else if (!safeEqual(currentHash, incomingHash)) {
         return json({ error: { message: "Forbidden: token mismatch" } }, 403);
       }
       const body = (await request.json().catch(() => null)) as { state?: unknown } | null;
       if (body && "state" in body) {
         this.latestState = body.state;
+        await this.ctx.storage.put("latestState", body.state);
+        this.broadcastToMobiles({ type: "status", ok: true, state: body.state });
       }
       this.lastDesktopSeenAt = Date.now();
       const pending = this.commands.splice(0, this.commands.length);
       return json({ ok: true, commands: pending });
     }
 
-    // All Mobile endpoints require matching room token
-    if (!this.tokenHash || !safeEqual(this.tokenHash, incomingHash)) {
+    // All Mobile HTTP endpoints require matching room token
+    if (!currentHash || !safeEqual(currentHash, incomingHash)) {
       return json({ error: { message: "Unauthorized or desktop offline" } }, 401);
     }
 
     if (path === "/stoa/v1/status" && request.method === "GET") {
-      const online = Date.now() - this.lastDesktopSeenAt < 15_000;
-      return json({ ok: online, lanIp: null, state: online ? this.latestState : null });
+      const online = this.isDesktopOnline();
+      const state = online ? await this.getLatestState() : null;
+      return json({ ok: online, lanIp: null, state });
     }
 
     if (path === "/stoa/v1/prompt" && request.method === "POST") {
@@ -93,13 +222,12 @@ export class StoaRoom {
       };
       const text = String(body.text ?? "").trim();
       if (!text) return json({ error: { message: "text is required" } }, 400);
-      this.commands.push({
+      this.dispatchCommandToDesktop({
         type: "prompt",
         sessionId: typeof body.sessionId === "string" ? body.sessionId : undefined,
         text,
         ts: Date.now(),
       });
-      if (this.commands.length > 50) this.commands.shift();
       return json({ ok: true, accepted: true }, 202);
     }
 
@@ -115,7 +243,7 @@ export class StoaRoom {
       ) {
         return json({ error: { message: "invalid decision" } }, 400);
       }
-      this.commands.push({
+      this.dispatchCommandToDesktop({
         type: "approval",
         decision: body.decision,
         feedback: typeof body.feedback === "string" ? body.feedback : undefined,
@@ -125,11 +253,78 @@ export class StoaRoom {
     }
 
     if (path === "/stoa/v1/abort" && request.method === "POST") {
-      this.commands.push({ type: "abort", ts: Date.now() });
+      this.dispatchCommandToDesktop({ type: "abort", ts: Date.now() });
       return json({ ok: true });
     }
 
     return json({ error: { message: "Not found" } }, 404);
+  }
+
+  async webSocketMessage(ws: WebSocket, message: string | ArrayBuffer): Promise<void> {
+    if (typeof message !== "string") return;
+    if (message === "ping") {
+      try {
+        ws.send("pong");
+      } catch {
+        // ignore
+      }
+      return;
+    }
+
+    let parsed: Record<string, unknown>;
+    try {
+      parsed = JSON.parse(message) as Record<string, unknown>;
+    } catch {
+      return;
+    }
+
+    const tags = this.ctx.getTags(ws);
+    const isDesktop = tags.includes("desktop");
+
+    if (isDesktop) {
+      this.lastDesktopSeenAt = Date.now();
+      if (parsed.type === "state" && "state" in parsed) {
+        this.latestState = parsed.state;
+        await this.ctx.storage.put("latestState", parsed.state);
+        this.broadcastToMobiles({ type: "status", ok: true, state: parsed.state });
+      }
+      return;
+    }
+
+    // Mobile -> Desktop command forwarding
+    if (parsed.type === "prompt") {
+      const text = String(parsed.text ?? "").trim();
+      if (!text) return;
+      this.dispatchCommandToDesktop({
+        type: "prompt",
+        sessionId: typeof parsed.sessionId === "string" ? parsed.sessionId : undefined,
+        text,
+        ts: Date.now(),
+      });
+    } else if (parsed.type === "approval") {
+      const decision = parsed.decision;
+      if (decision !== "allow-once" && decision !== "allow-session" && decision !== "deny") return;
+      this.dispatchCommandToDesktop({
+        type: "approval",
+        decision,
+        feedback: typeof parsed.feedback === "string" ? parsed.feedback : undefined,
+        ts: Date.now(),
+      });
+    } else if (parsed.type === "abort") {
+      this.dispatchCommandToDesktop({ type: "abort", ts: Date.now() });
+    }
+  }
+
+  async webSocketClose(ws: WebSocket): Promise<void> {
+    const tags = this.ctx.getTags(ws);
+    if (tags.includes("desktop") && this.ctx.getWebSockets("desktop").length <= 1) {
+      this.lastDesktopSeenAt = 0;
+      this.broadcastToMobiles({ type: "status", ok: false, state: null });
+    }
+  }
+
+  async webSocketError(ws: WebSocket): Promise<void> {
+    await this.webSocketClose(ws);
   }
 }
 
@@ -137,7 +332,22 @@ export default {
   async fetch(request: Request, env: Env): Promise<Response> {
     const url = new URL(request.url);
     if (url.pathname === "/health") {
-      return json({ ok: true, service: "stoa-relay" });
+      return json({
+        ok: true,
+        service: "stoa-relay",
+        transport: "ws-hibernation+http",
+        authRequired: Boolean(env.RELAY_SECRET),
+      });
+    }
+
+    // Optional owner-only gate at Worker edge (blocks unauthorized traffic before touching any DO)
+    if (env.RELAY_SECRET) {
+      const provided =
+        (request.headers.get("X-Relay-Secret") ?? "").trim() ||
+        (url.searchParams.get("key") ?? "").trim();
+      if (!provided || !safeEqual(provided, env.RELAY_SECRET)) {
+        return json({ error: { message: "Forbidden: invalid relay secret" } }, 403);
+      }
     }
 
     // Route: /room/<roomId>/stoa/v1/...

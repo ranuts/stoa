@@ -5,11 +5,13 @@ import { isDesktopPlatform } from "./platform";
 export const DEFAULT_GATEWAY_PORT = 11435;
 export const DEFAULT_GATEWAY_URL = `http://127.0.0.1:${DEFAULT_GATEWAY_PORT}/v1`;
 export const DEFAULT_MCP_SERVER_URL = `http://127.0.0.1:${DEFAULT_GATEWAY_PORT}/mcp`;
-export const DEFAULT_RELAY_ORIGIN = "https://stoa-relay.chaxus.com";
+export const DEFAULT_RELAY_ORIGIN = "";
 
 let gatewayChild: ChildProcess | null = null;
 let activeGatewayToken: string | null = null;
 let activeGatewayLanIp: string | null = null;
+let activeRelayOrigin: string | null = null;
+let activeRelaySecret: string | null = null;
 let activeRelayRoomId: string | null = null;
 
 export interface RemoteDesktopSnapshot {
@@ -51,8 +53,9 @@ export function getGatewayLanIp(): string | null {
 
 export function getMobilePairingLink(port = DEFAULT_GATEWAY_PORT): string | null {
   if (!activeGatewayToken) return null;
-  if (activeRelayRoomId) {
-    const relayUrl = `${DEFAULT_RELAY_ORIGIN}/room/${activeRelayRoomId}`;
+  if (activeRelayOrigin && activeRelayRoomId) {
+    const keySuffix = activeRelaySecret ? `?key=${encodeURIComponent(activeRelaySecret)}` : "";
+    const relayUrl = `${activeRelayOrigin}/room/${activeRelayRoomId}${keySuffix}`;
     return `stoa://pair?url=${encodeURIComponent(relayUrl)}&token=${encodeURIComponent(activeGatewayToken)}`;
   }
   const host = activeGatewayLanIp || "127.0.0.1";
@@ -109,11 +112,14 @@ rl.on("line", (line) => {
       r(msg);
     } else if (msg && msg.type === "state" && msg.snapshot) {
       latestDesktopState = msg.snapshot;
+      if (typeof onDesktopStateChanged === "function") onDesktopStateChanged();
     }
   } catch {
     // ignore malformed IPC line
   }
 });
+
+let onDesktopStateChanged = null;
 
 const cfg = await cfgPromise;
 const PORT = Number(cfg.port || process.env.STOA_GATEWAY_PORT || 11435);
@@ -127,47 +133,122 @@ const CLOUD_KEY = String(cfg.cloudApiKey || "");
 const CLOUD_MODEL = String(cfg.cloudModel || process.env.STOA_CLOUD_MODEL || "gpt-4o-mini");
 const AUTH_TOKEN = String(cfg.authToken || "");
 const RELAY_ORIGIN = trimSlash(String(cfg.relayOrigin || ""));
+const RELAY_SECRET = String(cfg.relaySecret || "");
 const RELAY_ROOM_ID = String(cfg.relayRoomId || "");
 const MAX_BODY_BYTES = 10 * 1024 * 1024;
 let tmpSeq = 0;
 
 if (RELAY_ORIGIN && RELAY_ROOM_ID && AUTH_TOKEN) {
-  const pushUrl = \`\${RELAY_ORIGIN}/room/\${RELAY_ROOM_ID}/stoa/v1/desktop/push\`;
-  let relayBusy = false;
-  setInterval(async () => {
-    if (relayBusy) return;
-    relayBusy = true;
-    try {
-      const r = await fetch(pushUrl, {
-        method: "POST",
-        headers: {
-          Authorization: \`Bearer \${AUTH_TOKEN}\`,
-          "Content-Type": "application/json",
-        },
-        body: JSON.stringify({ state: latestDesktopState }),
-      });
-      if (r.ok) {
-        const data = await r.json();
-        if (Array.isArray(data?.commands)) {
-          for (const cmd of data.commands) {
-            if (cmd && cmd.type) {
-              console.log(JSON.stringify({
-                __stoa_remote: cmd.type,
-                sessionId: cmd.sessionId,
-                text: cmd.text,
-                decision: cmd.decision,
-                feedback: cmd.feedback,
-              }));
-            }
-          }
+  const emitRemoteCmd = (cmd) => {
+    if (cmd && cmd.type) {
+      console.log(JSON.stringify({
+        __stoa_remote: cmd.type,
+        sessionId: cmd.sessionId,
+        text: cmd.text,
+        decision: cmd.decision,
+        feedback: cmd.feedback,
+      }));
+    }
+  };
+
+  if (typeof globalThis.WebSocket === "function") {
+    const wsScheme = RELAY_ORIGIN.startsWith("https://")
+      ? "wss://" + RELAY_ORIGIN.slice("https://".length)
+      : RELAY_ORIGIN.startsWith("http://")
+        ? "ws://" + RELAY_ORIGIN.slice("http://".length)
+        : RELAY_ORIGIN;
+    const keyParam = RELAY_SECRET ? \`&key=\${encodeURIComponent(RELAY_SECRET)}\` : "";
+    const wsUrl = \`\${wsScheme}/room/\${RELAY_ROOM_ID}/stoa/v1/ws?role=desktop&token=\${encodeURIComponent(AUTH_TOKEN)}\${keyParam}\`;
+    let ws = null;
+    let backoffMs = 2000;
+    let pingTimer = null;
+
+    const sendStateNow = () => {
+      if (ws && ws.readyState === 1) {
+        try {
+          ws.send(JSON.stringify({ type: "state", state: latestDesktopState }));
+        } catch {
+          // reconnect will sync state
         }
       }
-    } catch {
-      // retry next tick
-    } finally {
-      relayBusy = false;
-    }
-  }, 1500);
+    };
+    onDesktopStateChanged = sendStateNow;
+
+    const connectRelayWs = () => {
+      try {
+        const sock = new globalThis.WebSocket(wsUrl);
+        ws = sock;
+        sock.addEventListener("open", () => {
+          backoffMs = 2000;
+          sendStateNow();
+          if (pingTimer) clearInterval(pingTimer);
+          // "ping" is answered at Cloudflare edge without waking Durable Object from hibernation
+          pingTimer = setInterval(() => {
+            if (sock.readyState === 1) {
+              try { sock.send("ping"); } catch {}
+            }
+          }, 30000);
+        });
+        sock.addEventListener("message", (ev) => {
+          const raw = typeof ev.data === "string" ? ev.data : "";
+          if (!raw || raw === "pong") return;
+          try {
+            const msg = JSON.parse(raw);
+            if (msg && msg.type === "command" && msg.command) {
+              emitRemoteCmd(msg.command);
+            }
+          } catch {}
+        });
+        const scheduleReconnect = () => {
+          if (pingTimer) { clearInterval(pingTimer); pingTimer = null; }
+          if (ws === sock) ws = null;
+          const wait = backoffMs;
+          backoffMs = Math.min(backoffMs * 2, 30000);
+          setTimeout(connectRelayWs, wait);
+        };
+        sock.addEventListener("close", scheduleReconnect);
+        sock.addEventListener("error", () => {
+          try { sock.close(); } catch {}
+        });
+      } catch {
+        const wait = backoffMs;
+        backoffMs = Math.min(backoffMs * 2, 30000);
+        setTimeout(connectRelayWs, wait);
+      }
+    };
+    connectRelayWs();
+  } else {
+    // Fallback for Node runtimes without global WebSocket: adaptive push-on-change
+    const pushUrl = \`\${RELAY_ORIGIN}/room/\${RELAY_ROOM_ID}/stoa/v1/desktop/push\`;
+    let relayBusy = false;
+    const pushOnce = async () => {
+      if (relayBusy) return;
+      relayBusy = true;
+      try {
+        const r = await fetch(pushUrl, {
+          method: "POST",
+          headers: {
+            Authorization: \`Bearer \${AUTH_TOKEN}\`,
+            ...(RELAY_SECRET ? { "X-Relay-Secret": RELAY_SECRET } : {}),
+            "Content-Type": "application/json",
+          },
+          body: JSON.stringify({ state: latestDesktopState }),
+        });
+        if (r.ok) {
+          const data = await r.json();
+          if (Array.isArray(data?.commands)) {
+            for (const cmd of data.commands) emitRemoteCmd(cmd);
+          }
+        }
+      } catch {
+        // retry next tick
+      } finally {
+        relayBusy = false;
+      }
+    };
+    onDesktopStateChanged = () => { void pushOnce(); };
+    setInterval(() => { void pushOnce(); }, 10000);
+  }
 }
 
 function detectLanIpv4() {
@@ -767,6 +848,8 @@ export function stopLocalGateway(): void {
   }
   activeGatewayToken = null;
   activeGatewayLanIp = null;
+  activeRelayOrigin = null;
+  activeRelaySecret = null;
   activeRelayRoomId = null;
 }
 
@@ -778,6 +861,7 @@ export interface GatewayOptions {
   cloudModel?: string;
   authToken?: string;
   allowLan?: boolean;
+  relayOrigin?: string;
   onRemoteCommand?: (cmd: RemoteIncomingCommand) => void;
   onExit?: () => void;
 }
@@ -803,9 +887,26 @@ export async function startLocalGateway(opts: GatewayOptions): Promise<string> {
   const port = opts.port ?? DEFAULT_GATEWAY_PORT;
   const nodeBin = await resolveNodeBinary();
   const authToken = opts.authToken?.trim() || generateGatewayToken();
-  const relayRoomId = generateGatewayToken().slice(0, 20);
+  const rawRelay = (opts.relayOrigin ?? process.env.STOA_RELAY_URL ?? DEFAULT_RELAY_ORIGIN).trim();
+  let relayOrigin = "";
+  let relaySecret = "";
+  if (rawRelay) {
+    try {
+      const parsed = new URL(rawRelay);
+      relaySecret = (parsed.searchParams.get("key") ?? "").trim();
+      parsed.search = "";
+      relayOrigin = parsed.toString();
+      while (relayOrigin.endsWith("/")) relayOrigin = relayOrigin.slice(0, -1);
+    } catch {
+      relayOrigin = rawRelay;
+      while (relayOrigin.endsWith("/")) relayOrigin = relayOrigin.slice(0, -1);
+    }
+  }
+  const relayRoomId = relayOrigin ? generateGatewayToken().slice(0, 20) : "";
   activeGatewayToken = authToken;
-  activeRelayRoomId = relayRoomId;
+  activeRelayOrigin = relayOrigin || null;
+  activeRelaySecret = relaySecret || null;
+  activeRelayRoomId = relayRoomId || null;
 
   const child = spawn(
     nodeBin,
@@ -823,7 +924,8 @@ export async function startLocalGateway(opts: GatewayOptions): Promise<string> {
     cloudModel: opts.cloudModel ?? "gpt-4o-mini",
     authToken,
     allowLan: opts.allowLan ?? true,
-    relayOrigin: DEFAULT_RELAY_ORIGIN,
+    relayOrigin,
+    relaySecret,
     relayRoomId,
   });
 
@@ -870,6 +972,7 @@ export async function startLocalGateway(opts: GatewayOptions): Promise<string> {
       gatewayChild = null;
       activeGatewayToken = null;
       activeGatewayLanIp = null;
+      activeRelayOrigin = null;
       activeRelayRoomId = null;
     }
     opts.onExit?.();

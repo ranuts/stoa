@@ -49,10 +49,157 @@ export function parsePairingLink(raw: string): RemoteDesktopConfig | null {
   return null;
 }
 
-function normalizeRemoteUrl(url: string): string {
-  let clean = url.trim();
-  while (clean.endsWith("/")) clean = clean.slice(0, -1);
-  return clean;
+function splitRemoteUrl(raw: string): { base: string; key: string } {
+  const trimmed = raw.trim();
+  try {
+    const u = new URL(trimmed);
+    const key = (u.searchParams.get("key") ?? "").trim();
+    u.search = "";
+    let base = u.toString();
+    while (base.endsWith("/")) base = base.slice(0, -1);
+    return { base, key };
+  } catch {
+    let base = trimmed;
+    while (base.endsWith("/")) base = base.slice(0, -1);
+    return { base, key: "" };
+  }
+}
+
+export function isRelayRoomUrl(url: string): boolean {
+  return splitRemoteUrl(url).base.includes("/room/");
+}
+
+function toRelayWsUrl(cfg: RemoteDesktopConfig): string {
+  const { base, key } = splitRemoteUrl(cfg.url);
+  const wsBase = base.startsWith("https://")
+    ? `wss://${base.slice("https://".length)}`
+    : base.startsWith("http://")
+      ? `ws://${base.slice("http://".length)}`
+      : base;
+  const keyParam = key ? `&key=${encodeURIComponent(key)}` : "";
+  return `${wsBase}/stoa/v1/ws?role=mobile&token=${encodeURIComponent(cfg.token)}${keyParam}`;
+}
+
+let activeMobileWs: WebSocket | null = null;
+
+export function connectRemoteDesktopWs(
+  cfg: RemoteDesktopConfig,
+  handlers: {
+    onStatus: (online: boolean, state: RemoteDesktopSnapshot | null) => void;
+    onConnectionChange?: (connected: boolean) => void;
+  },
+): () => void {
+  let closed = false;
+  let sock: WebSocket | null = null;
+  let pingTimer: ReturnType<typeof setInterval> | null = null;
+  let retryTimer: ReturnType<typeof setTimeout> | null = null;
+  let backoffMs = 1500;
+
+  const clearTimers = () => {
+    if (pingTimer) {
+      clearInterval(pingTimer);
+      pingTimer = null;
+    }
+    if (retryTimer) {
+      clearTimeout(retryTimer);
+      retryTimer = null;
+    }
+  };
+
+  const openSocket = () => {
+    if (closed) return;
+    try {
+      const ws = new WebSocket(toRelayWsUrl(cfg));
+      sock = ws;
+      ws.addEventListener("open", () => {
+        if (closed) {
+          ws.close();
+          return;
+        }
+        activeMobileWs = ws;
+        backoffMs = 1500;
+        handlers.onConnectionChange?.(true);
+        pingTimer = setInterval(() => {
+          if (ws.readyState === 1) {
+            try {
+              ws.send("ping");
+            } catch {
+              // ignore
+            }
+          }
+        }, 30000);
+      });
+      ws.addEventListener("message", (ev) => {
+        if (closed) return;
+        const data = "data" in ev ? (ev as { data?: unknown }).data : undefined;
+        const raw = typeof data === "string" ? data : "";
+        if (!raw || raw === "pong") return;
+        try {
+          const msg = JSON.parse(raw) as {
+            type?: string;
+            ok?: boolean;
+            state?: RemoteDesktopSnapshot | null;
+          };
+          if (msg.type === "status") {
+            handlers.onStatus(Boolean(msg.ok), msg.state ?? null);
+          }
+        } catch {
+          // ignore malformed WS payload
+        }
+      });
+      const onDisconnect = () => {
+        clearTimers();
+        if (activeMobileWs === ws) activeMobileWs = null;
+        if (sock === ws) sock = null;
+        if (closed) return;
+        handlers.onConnectionChange?.(false);
+        const wait = backoffMs;
+        backoffMs = Math.min(backoffMs * 2, 20000);
+        retryTimer = setTimeout(openSocket, wait);
+      };
+      ws.addEventListener("close", onDisconnect);
+      ws.addEventListener("error", () => {
+        try {
+          ws.close();
+        } catch {
+          // ignore
+        }
+      });
+    } catch {
+      if (!closed) {
+        handlers.onConnectionChange?.(false);
+        const wait = backoffMs;
+        backoffMs = Math.min(backoffMs * 2, 20000);
+        retryTimer = setTimeout(openSocket, wait);
+      }
+    }
+  };
+
+  openSocket();
+
+  return () => {
+    closed = true;
+    clearTimers();
+    if (sock) {
+      if (activeMobileWs === sock) activeMobileWs = null;
+      try {
+        sock.close();
+      } catch {
+        // ignore
+      }
+      sock = null;
+    }
+  };
+}
+
+function trySendOverWs(payload: Record<string, unknown>): boolean {
+  if (!activeMobileWs || activeMobileWs.readyState !== 1) return false;
+  try {
+    activeMobileWs.send(JSON.stringify(payload));
+    return true;
+  } catch {
+    return false;
+  }
 }
 
 async function fetchRemoteJson<T>(
@@ -61,14 +208,16 @@ async function fetchRemoteJson<T>(
   init?: RequestInit,
   timeoutMs = 5000,
 ): Promise<T> {
+  const { base, key } = splitRemoteUrl(cfg.url);
   const ctrl = new AbortController();
   const timer = setTimeout(() => ctrl.abort(), timeoutMs);
   try {
-    const res = await fetch(`${normalizeRemoteUrl(cfg.url)}${path}`, {
+    const res = await fetch(`${base}${path}`, {
       ...init,
       signal: ctrl.signal,
       headers: {
         Authorization: `Bearer ${cfg.token}`,
+        ...(key ? { "X-Relay-Secret": key } : {}),
         "Content-Type": "application/json",
         ...(init?.headers ?? {}),
       },
@@ -93,6 +242,9 @@ export async function sendRemotePrompt(
   text: string,
   sessionId?: string,
 ): Promise<void> {
+  if (isRelayRoomUrl(cfg.url) && trySendOverWs({ type: "prompt", text, sessionId })) {
+    return;
+  }
   await fetchRemoteJson(
     cfg,
     "/stoa/v1/prompt",
@@ -109,6 +261,9 @@ export async function sendRemoteApproval(
   decision: "allow-once" | "allow-session" | "deny",
   feedback?: string,
 ): Promise<void> {
+  if (isRelayRoomUrl(cfg.url) && trySendOverWs({ type: "approval", decision, feedback })) {
+    return;
+  }
   await fetchRemoteJson(
     cfg,
     "/stoa/v1/approval",
@@ -121,5 +276,8 @@ export async function sendRemoteApproval(
 }
 
 export async function sendRemoteAbort(cfg: RemoteDesktopConfig): Promise<void> {
+  if (isRelayRoomUrl(cfg.url) && trySendOverWs({ type: "abort" })) {
+    return;
+  }
   await fetchRemoteJson(cfg, "/stoa/v1/abort", { method: "POST" }, 4000);
 }

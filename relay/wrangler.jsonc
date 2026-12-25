@@ -2,8 +2,7 @@
   "name": "stoa-relay",
   "main": "src/index.ts",
   "compatibility_date": "2026-06-01",
-  "routes": [{ "pattern": "stoa-relay.chaxus.com", "custom_domain": true }],
-  "workers_dev": false,
+  "workers_dev": true,
   "durable_objects": {
     "bindings": [
       {

@@ -1,19 +1,42 @@
-# Stoa Relay (`stoa-relay.chaxus.com`)
+# Stoa Self-Hosted 5G Relay
 
-Lightweight, self-hosted Cloudflare Workers + Durable Objects relay (same pattern as `huacnlee/noop` & `yetone/alma`) that bridges **Stoa Mobile** over 5G to your **Stoa Desktop** running at home/office without port forwarding or VPN.
+Lightweight, zero-idle-cost Cloudflare Workers + Durable Objects relay (WebSocket Hibernation, inspired by `huacnlee/noop` & `yetone/alma`) that bridges **Stoa Mobile** over 5G to your **Stoa Desktop** running at home/office without port forwarding or VPN.
 
-## Protocol
-Mirrors Stoa's local LAN gateway (`/stoa/v1/*`) 1-to-1:
-- `GET  /health` — Relay health check (`{"ok":true,"service":"stoa-relay"}`)
-- `POST /room/<roomId>/stoa/v1/desktop/push` — Desktop pushes state snapshot & drains queued mobile commands
-- `GET  /room/<roomId>/stoa/v1/status` — Mobile polls live desktop state
-- `POST /room/<roomId>/stoa/v1/prompt` — Mobile sends a prompt for Desktop to execute
-- `POST /room/<roomId>/stoa/v1/approval` — Mobile approves/denies a pending Desktop HITL tool call
-- `POST /room/<roomId>/stoa/v1/abort` — Mobile stops active Desktop generation
+> **Security by default**: Stoa does **not** hardcode any public shared relay. On the same Wi-Fi, Stoa pairs directly over LAN (`http://<lan-ip>:11435`) with zero cloud traffic. For 5G / remote access, deploy your own private relay in 10 seconds on Cloudflare Workers Free Tier below.
 
-## Deploy (Cloudflare Workers Free Tier)
+## 1. Deploy Your Own Private Relay (Free Tier)
+
 ```bash
 cd relay
 npx wrangler deploy
 ```
-Custom domain `stoa-relay.chaxus.com` is configured directly in `wrangler.jsonc`.
+
+Wrangler prints your private Worker URL, e.g. `https://stoa-relay.<your-subdomain>.workers.dev` (or bind your own custom domain in Cloudflare Dashboard).
+
+## 2. Lock It to Yourself Only (Recommended)
+
+Set an encrypted Worker secret so nobody else can create rooms or consume your free quota even if they guess your URL:
+
+```bash
+cd relay
+npx wrangler secret put RELAY_SECRET
+```
+
+When `RELAY_SECRET` is set, every `/room/*` request must include `X-Relay-Secret: <secret>` or `?key=<secret>`, otherwise the Worker immediately returns `403 Forbidden` at the edge before touching any Durable Object.
+
+## 3. Connect Stoa Desktop & Mobile
+
+1. Start Stoa Desktop with your private relay URL (including `?key=<secret>` if `RELAY_SECRET` is set):
+   ```bash
+   STOA_RELAY_URL="https://stoa-relay.<your-subdomain>.workers.dev?key=<your-secret>" open -a Stoa
+   ```
+2. Open **Settings → Privacy & Security → Local AI Gateway**, click **Start**, and click **Copy Pairing Link**.
+3. Open Stoa on your iPhone/Android → **Settings** → paste the `stoa://pair?...` link and tap **Connect**.
+
+## Protocol & Free Tier Efficiency
+- **WebSocket Hibernation** (`GET /room/<roomId>/stoa/v1/ws?role=desktop|mobile&token=<token>`):
+  - Idle connections hibernate at the Cloudflare edge (**0 polling requests**, **0 GB-s billed**).
+  - Keepalive `"ping"` -> `"pong"` is handled via `setWebSocketAutoResponse` without waking the Durable Object.
+  - Real-time prompt / streaming / HITL approval push with millisecond latency.
+- **HTTP Fallback** (`/room/<roomId>/stoa/v1/*`): mirrors Stoa's local LAN gateway 1-to-1 (`desktop/push`, `status`, `prompt`, `approval`, `abort`).
+- **Health Check**: `GET /health` -> `{"ok":true,"service":"stoa-relay","transport":"ws-hibernation+http","authRequired":true|false}`.

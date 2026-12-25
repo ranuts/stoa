@@ -3,10 +3,16 @@ import { restoreKvSlot, saveKvSlot } from "../client";
 import { CLOUD_PROVIDERS, detectCloudProvider } from "../cloud-presets";
 import { getEngineRssMb } from "../engine";
 import { detectHardwareProfile } from "../fit";
-import { pushRemoteDesktopState } from "../gateway";
+import { pushRemoteDesktopState, type RemoteDesktopSnapshot } from "../gateway";
 import { loadGoogleGmailSession } from "../gmail";
 import { tr } from "../i18n";
-import { fetchRemoteDesktopStatus, loadSavedRemoteDesktop, sendRemoteApproval } from "../remote-client";
+import {
+  connectRemoteDesktopWs,
+  fetchRemoteDesktopStatus,
+  isRelayRoomUrl,
+  loadSavedRemoteDesktop,
+  sendRemoteApproval,
+} from "../remote-client";
 import {
   loadAllProviderApiKeys,
   loadCloudApiKeySecure,
@@ -310,13 +316,59 @@ export function registerAppLifecycle(hooks: AppLifecycleHooks): void {
     cleanup(() => clearTimeout(timer));
   });
 
-  // 10. Mobile Companion -> Desktop live sync (mirrors sessions, streaming & HITL approval)
+  // 10. Mobile Companion -> Desktop live sync (WebSocket Hibernation for relay, HTTP poll for LAN)
   effect(() => {
     const cfg = store.remoteDesktop();
     if (desktop || !cfg) {
       store.remoteConnected.set(false);
       return;
     }
+
+    const applySnapshot = (st: RemoteDesktopSnapshot | null) => {
+      if (!st) return;
+      store.isGenerating.set(st.isGenerating);
+      store.streamingOverlay.set(st.streamingOverlay);
+      if (st.sessions.length > 0) {
+        store.sessions.set(
+          st.sessions.map((s) => ({
+            id: s.id,
+            title: s.title,
+            updatedAt: s.updatedAt,
+            messages: s.messages,
+            messagesLoaded: true,
+          })),
+        );
+        if (!st.sessions.some((s) => s.id === store.activeSessionId())) {
+          store.activeSessionId.set(st.activeSessionId || st.sessions[0].id);
+        }
+      }
+      if (st.pendingApproval && !store.pendingApproval()) {
+        store.pendingApproval.set({
+          req: st.pendingApproval,
+          resolve: (outcome) => {
+            store.pendingApproval.set(null);
+            void sendRemoteApproval(cfg, outcome.decision, outcome.feedback).catch(() => undefined);
+          },
+        });
+      } else if (!st.pendingApproval && store.pendingApproval()) {
+        store.pendingApproval.set(null);
+      }
+    };
+
+    if (isRelayRoomUrl(cfg.url) && typeof WebSocket !== "undefined") {
+      const disconnect = connectRemoteDesktopWs(cfg, {
+        onStatus: (online, st) => {
+          store.remoteConnected.set(online);
+          applySnapshot(st);
+        },
+        onConnectionChange: (connected) => {
+          if (!connected) store.remoteConnected.set(false);
+        },
+      });
+      cleanup(disconnect);
+      return;
+    }
+
     let cancelled = false;
     let timer: ReturnType<typeof setTimeout> | null = null;
     const poll = async () => {
@@ -326,37 +378,8 @@ export function registerAppLifecycle(hooks: AppLifecycleHooks): void {
         const res = await fetchRemoteDesktopStatus(cfg);
         if (cancelled) return;
         store.remoteConnected.set(true);
-        const st = res.state;
-        if (st) {
-          store.isGenerating.set(st.isGenerating);
-          store.streamingOverlay.set(st.streamingOverlay);
-          if (st.sessions.length > 0) {
-            store.sessions.set(
-              st.sessions.map((s) => ({
-                id: s.id,
-                title: s.title,
-                updatedAt: s.updatedAt,
-                messages: s.messages,
-                messagesLoaded: true,
-              })),
-            );
-            if (!st.sessions.some((s) => s.id === store.activeSessionId())) {
-              store.activeSessionId.set(st.activeSessionId || st.sessions[0].id);
-            }
-          }
-          if (st.pendingApproval && !store.pendingApproval()) {
-            store.pendingApproval.set({
-              req: st.pendingApproval,
-              resolve: (outcome) => {
-                store.pendingApproval.set(null);
-                void sendRemoteApproval(cfg, outcome.decision, outcome.feedback).catch(() => undefined);
-              },
-            });
-          } else if (!st.pendingApproval && store.pendingApproval()) {
-            store.pendingApproval.set(null);
-          }
-          if (st.isGenerating) nextDelay = 350;
-        }
+        applySnapshot(res.state);
+        if (res.state?.isGenerating) nextDelay = 350;
       } catch {
         if (!cancelled) store.remoteConnected.set(false);
         nextDelay = 2500;
