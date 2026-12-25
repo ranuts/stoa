@@ -91,6 +91,7 @@ export async function encryptE2eeJson(
 export async function decryptE2eeJson<T>(
   envelope: { iv?: string; ct?: string },
   keyB64Url: string,
+  opts?: { allowStale?: boolean },
 ): Promise<T | null> {
   if (!envelope?.iv || !envelope?.ct || !keyB64Url) return null;
   try {
@@ -108,6 +109,7 @@ export async function decryptE2eeJson<T>(
     const text = new TextDecoder().decode(plainBuf);
     const parsed = JSON.parse(text) as Record<string, unknown>;
     if (
+      !opts?.allowStale &&
       parsed &&
       typeof parsed === "object" &&
       typeof parsed._ts === "number" &&

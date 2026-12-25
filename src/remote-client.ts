@@ -308,6 +308,16 @@ export function connectRemoteDesktopWs(
 
   const openSocket = () => {
     if (closed) return;
+    void ensureMobileClientId()
+      .catch(() => undefined)
+      .then(() => {
+        if (closed) return;
+        openSocketReady();
+      });
+  };
+
+  const openSocketReady = () => {
+    if (closed) return;
     try {
       const ws = new WebSocket(toRelayWsUrl(cfg));
       sock = ws;
@@ -371,7 +381,7 @@ export function connectRemoteDesktopWs(
               st.type === "e2ee" &&
               cfg.e2eeKey
             ) {
-              void decryptE2eeJson<RemoteDesktopSnapshot>(st, cfg.e2eeKey).then((plain) => {
+              void decryptE2eeJson<RemoteDesktopSnapshot>(st, cfg.e2eeKey, { allowStale: true }).then((plain) => {
                 if (!closed) handlers.onStatus(Boolean(msg.ok), plain);
               });
             } else if (!cfg.e2eeKey) {
@@ -630,7 +640,12 @@ export async function pairDesktopByPin(
       }
       throw new RemoteHttpError(res.status, msg);
     }
-    const data = (await res.json()) as { ok?: boolean; token?: string; name?: string };
+    const data = (await res.json()) as {
+      ok?: boolean;
+      token?: string;
+      name?: string;
+      e2eeKey?: string;
+    };
     if (!data.ok || !data.token) {
       throw new Error("Desktop returned an invalid pairing response");
     }
@@ -639,6 +654,7 @@ export async function pairDesktopByPin(
       name: data.name?.trim() || cleanHost,
       url: base,
       token: data.token,
+      ...(data.e2eeKey ? { e2eeKey: data.e2eeKey } : {}),
     };
   } finally {
     clearTimeout(timer);
@@ -667,7 +683,7 @@ export async function fetchRemoteDesktopStatus(
     res.state.type === "e2ee" &&
     cfg.e2eeKey
   ) {
-    state = await decryptE2eeJson<RemoteDesktopSnapshot>(res.state, cfg.e2eeKey);
+    state = await decryptE2eeJson<RemoteDesktopSnapshot>(res.state, cfg.e2eeKey, { allowStale: true });
   } else if (!cfg.e2eeKey) {
     state = (res.state as RemoteDesktopSnapshot | null) ?? null;
   }

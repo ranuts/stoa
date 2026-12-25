@@ -101,6 +101,8 @@ export async function saveCloudApiKeySecure(
         await fs.unlink(filePath).catch(() => undefined);
         return true;
       }
+      const dir = filePath.replace(/[\\/][^\\/]+$/, "");
+      if (dir) await fs.mkdir(dir, { recursive: true }).catch(() => undefined);
       const script = [
         `$raw = [Console]::In.ReadToEnd()`,
         `$s = ConvertTo-SecureString $raw -AsPlainText -Force`,

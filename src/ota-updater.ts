@@ -64,7 +64,9 @@ export async function checkAndDownloadOta(opts: {
     return otaState();
   }
   if (otaState() === "ready" && otaReadyInfo()) {
-    await applyDownloadedOta(opts.locale, opts.desktop, opts.onNotice);
+    if (!opts.quiet) {
+      await applyDownloadedOta(opts.locale, opts.desktop, opts.onNotice);
+    }
     return "ready";
   }
 
@@ -75,7 +77,6 @@ export async function checkAndDownloadOta(opts: {
     const pkgUpdate = await checkForPackage({ locale: bcp47 });
     if (pkgUpdate) {
       otaState.set("downloading");
-      otaReadyInfo.set({ version: pkgUpdate.version, build: pkgUpdate.build });
       if (!opts.quiet) {
         opts.onNotice(
           tr(opts.locale, "ota.downloading", {
@@ -90,6 +91,7 @@ export async function checkAndDownloadOta(opts: {
         }
       });
       otaProgressPct.set(100);
+      otaReadyInfo.set({ version: pkgUpdate.version, build: pkgUpdate.build });
       otaState.set("ready");
       opts.onNotice(
         tr(
@@ -109,6 +111,7 @@ export async function checkAndDownloadOta(opts: {
     return "up-to-date";
   } catch (err) {
     otaState.set("error");
+    otaReadyInfo.set(null);
     if (!opts.quiet) {
       const msg = err instanceof Error ? err.message : String(err);
       opts.onNotice(tr(opts.locale, "ota.checkFailed", { error: msg.slice(0, 100) }));

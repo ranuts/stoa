@@ -45,8 +45,15 @@ function ensureHealthHydrated(): void {
         if (!parsed || typeof parsed !== "object") return;
         let changed = false;
         for (const [id, st] of Object.entries(parsed)) {
-          if (st && typeof st.providerId === "string" && typeof st.dayKey === "string" && !healthMap.has(id)) {
+          if (!st || typeof st.providerId !== "string" || typeof st.dayKey !== "string") continue;
+          const cur = healthMap.get(id);
+          if (!cur) {
             healthMap.set(id, st);
+            changed = true;
+          } else if (cur.dayKey === st.dayKey) {
+            cur.requestsToday += st.requestsToday;
+            cur.outputTokensToday += st.outputTokensToday;
+            if (!cur.lastLatencyMs && st.lastLatencyMs) cur.lastLatencyMs = st.lastLatencyMs;
             changed = true;
           }
         }

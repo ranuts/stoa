@@ -721,8 +721,8 @@ export function MobileRemoteHub(props: MobileRemoteHubProps) {
                     props.onOpenRemoteScreen();
                   }}
                 >
-                  <Icon name="terminal" size={16} tone="primary-foreground" />
-                  <Text class="text-sm font-semibold text-primary-foreground">
+                  <Icon name="terminal" size={16} tone="accent-foreground" />
+                  <Text class="text-sm font-semibold text-accent-foreground">
                     {L("mobileOnboard.openRemoteScreenBtn")}
                   </Text>
                 </View>

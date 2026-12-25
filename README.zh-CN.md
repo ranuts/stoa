@@ -61,16 +61,16 @@ brew install --cask --no-quarantine https://raw.githubusercontent.com/chaxus/sto
 
 ### Android & iOS（移动端伴侣 2.0 + 远程桌面）
 
-- **Android**：前往 [stoa.chaxus.com/download](https://stoa.chaxus.com/download) 或 [GitHub Releases](https://github.com/chaxus/stoa/releases/latest) 下载 **`Stoa-android.apk`**（或本地执行 `nsh package --target android`）。
-- **iOS**：前往 [GitHub Releases](https://github.com/chaxus/stoa/releases/latest) 下载 **`Stoa-ios.zip`**（未签名 `.app` 归档，可用于 Xcode / AltStore / SideStore），或在 macOS 上通过 Xcode 执行 `nsh run --target ios`。
+- **Android**：前往 [stoa.chaxus.com/download](https://stoa.chaxus.com/download) 或 [GitHub Releases](https://github.com/chaxus/stoa/releases/latest) 下载 **`Stoa-android.apk`**（或本地执行 `nsh package --target android`）。首次安装后支持通过 `.nshpkg` 自动热更新。
+- **iOS**：在 macOS 上通过 Xcode 执行 `nsh run --target ios` 源码构建运行。
 - **两步完成手机配对**：
-  1. 在桌面端打开 **设置 → 网络与接入 → Local AI Gateway**，点击 **启动**，再点 **复制配对链接**（默认零配置同 Wi-Fi 局域网直连；如需 5G 外网控制，可在设置中填写你自建的免费 Cloudflare Worker 中继地址，详见 [`relay/README.md`](relay/README.md)）。
-  2. 在手机端首次引导选择 **配对桌面端**（或打开 **设置 → 网络与接入**），点击 **从剪贴板一键粘贴并连接** 即可。
+  1. 在桌面端打开 **设置 → 网络与同步**，点击 **启动**，扫描二维码或查看 6 位配对码（支持零配置同 Wi-Fi 局域网直连，以及自建免费端到端加密 5G Cloudflare Worker 中继，详见 [`relay/README.md`](relay/README.md)）。
+  2. 在手机端打开 **远程** Tab，输入 6 位配对码或点击 **从剪贴板一键粘贴并连接** 即可。
 
 ## 核心能力
 
 - **Web 工作台（`stoa.chaxus.com`）与 Monochrome Editorial 下载站（`site/`）**
-  - **即开即用 Web 首页（`/`）**：直接复用 Stoa 的 `nsh` 工作台编译至 Web，支持浏览器 `Storage` 持久化、Cloud-first 云端路由、5G 远程桌面中继、无 Key 零门槛交互流式演示，以及克制的情境化原生客户端下载引导。
+  - **即开即用 Web 首页（`/`）**：纯 Web 原生 Stoa 工作台（`site/src/web-app.ts`），支持浏览器 `Storage` 持久化、自带 API Key 直连 SSE、OpenRouter OAuth、5G 端到端加密远程中继，以及克制的原生客户端下载引导。
   - **面向 Agent 与 SEO 友好的下载页（`/download`）**：基于 `ranui` + `@alixex/ranview` + `ranuts` 构建并部署于 Cloudflare Workers Static Assets，提供零 JS 可读 SSR、完整 `SoftwareApplication` / `FAQPage` JSON-LD、亮暗双态产品截图，以及 `/llms.txt` 与 `/releases.json`。
 - **移动端伴侣 2.0、多电脑一键切换 & 远程桌面操控**
   - **移动端原生体验升级**：首次启动双路径引导（配对桌面端 / 直连云端 API）、Master-Detail 偏好设置与底部抽屉弹层、3 步式网络配对向导，以及居中顶栏设备/模型胶囊。

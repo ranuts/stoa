@@ -1,4 +1,4 @@
-import { safeArea, Scroll, Text, View } from "nsh";
+import { computed, safeArea, Scroll, Text, View } from "nsh";
 import type { RemoteAvailableModel } from "../gateway";
 import { tr, type I18nKey, type Locale } from "../i18n";
 import { hapticImpact, hapticSelection } from "../mobile-haptics";
@@ -23,22 +23,24 @@ export interface RemoteModelSheetProps {
  */
 export function RemoteModelSheet(props: RemoteModelSheetProps) {
   const L = (k: I18nKey, p?: Record<string, string | number>) => tr(props.locale(), k, p);
-  const localModels = () => props.models().filter((m) => m.kind === "local");
-  const cliModels = () => props.models().filter((m) => m.kind === "cli");
-  const cloudModels = () => props.models().filter((m) => m.kind === "cloud");
+  const localModels = computed(() => props.models().filter((m) => m.kind === "local"));
+  const cliModels = computed(() => props.models().filter((m) => m.kind === "cli"));
+  const cloudModels = computed(() => props.models().filter((m) => m.kind === "cloud"));
 
   const renderRow = (m: () => RemoteAvailableModel) => (
     <View
-      role="button"
-      class={`px-3.5 min-h-14 py-2.5 rounded-2xl border flex-row items-center justify-between gap-2.5 active:scale-95 transition-all ${
+      class={`px-3.5 min-h-14 py-2 rounded-2xl border flex-row items-center justify-between gap-2.5 transition-all ${
         m().active ? "bg-secondary border-accent/50" : "bg-background border-border/60"
       }`}
-      onPress={() => {
-        hapticImpact("light");
-        props.onSelectModel(m());
-      }}
     >
-      <View class="flex-row items-center gap-2.5 flex-1 min-w-0">
+      <View
+        role="button"
+        class="flex-row items-center gap-2.5 flex-1 min-w-0 py-1 active:opacity-80"
+        onPress={() => {
+          hapticImpact("light");
+          props.onSelectModel(m());
+        }}
+      >
         <View
           class={`w-2 h-2 rounded-full shrink-0 ${
             m().active
@@ -161,7 +163,7 @@ export function RemoteModelSheet(props: RemoteModelSheetProps) {
               >
                 <Text
                   class={`text-xs font-semibold ${
-                    props.autoRoute?.() ? "text-primary-foreground" : "text-muted-foreground"
+                    props.autoRoute?.() ? "text-accent-foreground" : "text-muted-foreground"
                   }`}
                 >
                   {props.autoRoute?.() ? L("common.on") : L("common.off")}

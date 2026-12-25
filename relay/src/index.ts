@@ -360,6 +360,19 @@ export class StoaRoom {
       return json({ ok: true, expiresInSec: 600 });
     }
 
+    // Dedicated per-IP rate-limit bucket for 6-digit pairing brute-force protection
+    if (path === "/__pair/rl" && request.method === "POST") {
+      const ip = (request.headers.get("CF-Connecting-IP") ?? "unknown").slice(0, 48);
+      const now = Date.now();
+      const bucket = (this.pairClaimAttempts.get(ip) ?? []).filter((ts) => now - ts < 60_000);
+      if (bucket.length >= 6) {
+        return json({ error: { message: "Too many pairing attempts. Wait 1 minute." } }, 429);
+      }
+      bucket.push(now);
+      this.pairClaimAttempts.set(ip, bucket);
+      return json({ ok: true });
+    }
+
     if (path === "/__pair/claim" && request.method === "POST") {
       const ip = (request.headers.get("CF-Connecting-IP") ?? "unknown").slice(0, 48);
       const now = Date.now();
@@ -374,12 +387,15 @@ export class StoaRoom {
         return json({ error: { message: "Pairing code expired or not found" } }, 404);
       }
       this.pairClaimAttempts.delete(ip);
+      // Single-use pairing code: consume immediately so it cannot be re-claimed
+      const claimed = this.pairRecord;
+      this.pairRecord = null;
       return json({
         ok: true,
-        roomId: this.pairRecord.roomId,
-        token: this.pairRecord.token,
-        name: this.pairRecord.name,
-        e2eeKey: this.pairRecord.e2eeKey,
+        roomId: claimed.roomId,
+        token: claimed.token,
+        name: claimed.name,
+        e2eeKey: claimed.e2eeKey,
       });
     }
 
@@ -586,9 +602,19 @@ export class StoaRoom {
       if (parsed.type === "e2ee" && typeof parsed.iv === "string" && typeof parsed.ct === "string") {
         // Blind E2EE ciphertext passthrough — Relay never sees plaintext
         const kind = parsed.kind === "screen_frame" ? "screen_frame" : "state";
-        const envPayload = { type: "e2ee", iv: parsed.iv, ct: parsed.ct, kind };
+        const isDelta = parsed.delta === true;
+        const envPayload = {
+          type: "e2ee",
+          iv: parsed.iv,
+          ct: parsed.ct,
+          kind,
+          ...(isDelta ? { delta: true } : {}),
+        };
         if (kind === "state") {
-          this.latestState = envPayload;
+          // Never overwrite full latestState (which holds sessions) with a streaming delta!
+          if (!isDelta || !this.latestState) {
+            this.latestState = envPayload;
+          }
           this.broadcastToMobiles({ type: "status", ok: true, state: envPayload });
         } else {
           this.broadcastToMobiles(envPayload);
@@ -784,6 +810,15 @@ export default {
     }
 
     if (url.pathname === "/pair/claim" && request.method === "POST") {
+      const clientIp = (request.headers.get("CF-Connecting-IP") ?? "unknown").slice(0, 48);
+      const rlStub = env.STOA_ROOM.get(env.STOA_ROOM.idFromName(`rl-ip-${clientIp}`));
+      const rlRes = await rlStub.fetch(
+        new Request(new URL("/__pair/rl", url.origin).toString(), {
+          method: "POST",
+          headers: { "CF-Connecting-IP": clientIp },
+        }),
+      );
+      if (!rlRes.ok) return rlRes;
       const body = await readBoundedJson<{ code?: string }>(request, 1024);
       const code = String(body?.code ?? "").replace(/\D/g, "").slice(0, 6);
       if (code.length !== 6) {
@@ -795,7 +830,7 @@ export default {
           method: "POST",
           headers: {
             "Content-Type": "application/json",
-            "CF-Connecting-IP": request.headers.get("CF-Connecting-IP") ?? "unknown",
+            "CF-Connecting-IP": clientIp,
           },
           body: JSON.stringify({}),
         }),
@@ -813,8 +848,15 @@ export default {
     }
     const roomId = rest.slice(0, slashIdx);
     const subPath = rest.slice(slashIdx);
-    if (!/^[a-zA-Z0-9_-]{8,64}$/.test(roomId)) {
+    if (
+      !/^[a-zA-Z0-9_-]{8,64}$/.test(roomId) ||
+      roomId.startsWith("pair-") ||
+      roomId.startsWith("rl-ip-")
+    ) {
       return json({ error: { message: "Invalid room ID" } }, 400);
+    }
+    if (!subPath.startsWith("/stoa/v1/")) {
+      return json({ error: { message: "Forbidden room subpath" } }, 403);
     }
 
     const id = env.STOA_ROOM.idFromName(roomId);

@@ -3,6 +3,49 @@
  * with runtime configuration (including Cloud API key & auth token) passed over stdin
  * so secrets never appear in `ps` args or predictable temp files.
  */
+export const BLACK_FRAME_MAX_CH = 10;
+export const BLACK_FRAME_MAX_AVG = 1.5;
+
+/**
+ * Classifies a downsampled 24-bit BGR or 32-bit BGRA BMP buffer as a solid-black
+ * capture (asleep/locked macOS display or missing Screen Recording permission).
+ * Uses AND semantics so dark fullscreen terminals with sparse bright text are never blocked.
+ */
+export function isBlackBmpBytes(bmp: Uint8Array): boolean {
+  if (!bmp || bmp.byteLength < 70) return false;
+  const view = new DataView(bmp.buffer, bmp.byteOffset, bmp.byteLength);
+  const offset = view.getUint32(10, true);
+  const width = Math.abs(view.getInt32(18, true));
+  const height = Math.abs(view.getInt32(22, true));
+  const bpp = view.getUint16(28, true);
+  if (offset >= bmp.byteLength || width <= 0 || height <= 0 || (bpp !== 24 && bpp !== 32)) {
+    return false;
+  }
+  const bytesPerPixel = bpp / 8;
+  const rowStride = Math.ceil((width * bytesPerPixel) / 4) * 4;
+  let maxCh = 0;
+  let sum = 0;
+  let count = 0;
+  for (let row = 0; row < height; row++) {
+    const rowStart = offset + row * rowStride;
+    if (rowStart + width * bytesPerPixel > bmp.byteLength) break;
+    for (let col = 0; col < width; col++) {
+      const px = rowStart + col * bytesPerPixel;
+      const b = bmp[px] ?? 0;
+      const g = bmp[px + 1] ?? 0;
+      const r = bmp[px + 2] ?? 0;
+      if (b > maxCh) maxCh = b;
+      if (g > maxCh) maxCh = g;
+      if (r > maxCh) maxCh = r;
+      sum += b + g + r;
+      count += 3;
+    }
+  }
+  if (count === 0) return false;
+  const avg = sum / count;
+  return maxCh < BLACK_FRAME_MAX_CH && avg < BLACK_FRAME_MAX_AVG;
+}
+
 export const EMBEDDED_GATEWAY_SCRIPT = `import { execFile as execFileCb, spawn as spawnChild } from "node:child_process";
 import crypto from "node:crypto";
 import http from "node:http";
@@ -184,7 +227,17 @@ async function decryptE2eeEnvelope(env) {
       key,
       b64ToU8(env.ct),
     );
-    return JSON.parse(new TextDecoder().decode(plain));
+    const parsed = JSON.parse(new TextDecoder().decode(plain));
+    // Replay protection for incoming mobile commands (3-minute window)
+    if (
+      parsed &&
+      typeof parsed === "object" &&
+      typeof parsed._ts === "number" &&
+      Math.abs(Date.now() - parsed._ts) > 180_000
+    ) {
+      return null;
+    }
+    return parsed;
   } catch {
     return null;
   }
@@ -239,6 +292,38 @@ async function isMacDisplayAsleep() {
   }
 }
 
+function isBlackBmpBuffer(bmp) {
+  if (!bmp || bmp.length < 70) return false;
+  const offset = bmp.readUInt32LE(10);
+  const width = Math.abs(bmp.readInt32LE(18));
+  const height = Math.abs(bmp.readInt32LE(22));
+  const bpp = bmp.readUInt16LE(28);
+  if (offset >= bmp.length || width <= 0 || height <= 0 || (bpp !== 24 && bpp !== 32)) return false;
+  const bytesPerPixel = bpp / 8;
+  const rowStride = Math.ceil((width * bytesPerPixel) / 4) * 4;
+  let maxCh = 0;
+  let sum = 0;
+  let count = 0;
+  for (let row = 0; row < height; row++) {
+    const rowStart = offset + row * rowStride;
+    if (rowStart + width * bytesPerPixel > bmp.length) break;
+    for (let col = 0; col < width; col++) {
+      const px = rowStart + col * bytesPerPixel;
+      const b = bmp[px];
+      const g = bmp[px + 1];
+      const r = bmp[px + 2];
+      if (b > maxCh) maxCh = b;
+      if (g > maxCh) maxCh = g;
+      if (r > maxCh) maxCh = r;
+      sum += b + g + r;
+      count += 3;
+    }
+  }
+  if (count === 0) return false;
+  const avg = sum / count;
+  return maxCh < ${BLACK_FRAME_MAX_CH} && avg < ${BLACK_FRAME_MAX_AVG};
+}
+
 async function isMostlyBlackJpeg(jpgPath, jpgBytes) {
   // Normal 1280px desktop screenshots are 40KB-250KB; solid-black captures are tiny (<24KB).
   if (jpgBytes >= 24000) return false;
@@ -246,20 +331,7 @@ async function isMostlyBlackJpeg(jpgPath, jpgBytes) {
   try {
     await execFileAsync("/usr/bin/sips", ["-z", "8", "12", "-s", "format", "bmp", jpgPath, "--out", bmpPath], { timeout: 2500 });
     const bmp = await fs.readFile(bmpPath);
-    if (bmp.length < 70) return false;
-    const offset = bmp.readUInt32LE(10);
-    if (offset >= bmp.length) return false;
-    let maxCh = 0;
-    let sum = 0;
-    let count = 0;
-    for (let i = offset; i < bmp.length; i++) {
-      const v = bmp[i];
-      if (v > maxCh) maxCh = v;
-      sum += v;
-      count++;
-    }
-    const avg = count > 0 ? sum / count : 0;
-    return maxCh < 14 || avg < 3.5;
+    return isBlackBmpBuffer(bmp);
   } catch {
     return false;
   } finally {
@@ -298,7 +370,8 @@ async function captureScreenFrame(previousHash = "") {
   const tmpFile = path.join(screenDir, \`frame-\${++tmpSeq}-\${randHex}.jpg\`);
   try {
     await fs.mkdir(screenDir, { recursive: true, mode: 0o700 });
-    const wasAsleep = await isMacDisplayAsleep();
+    const needsSleepCheck = Date.now() - lastDisplayWakeAt >= 8000;
+    const wasAsleep = needsSleepCheck ? await isMacDisplayAsleep() : false;
     wakeMacDisplay(25);
     if (wasAsleep) {
       await new Promise((r) => setTimeout(r, 550));
@@ -369,12 +442,13 @@ async function executeScreenInput(cmd) {
   }
   try {
     const action = String(cmd.action || "");
-    lastDisplayWakeAt = 0;
-    wakeMacDisplay(30);
     if (action === "wake") {
+      lastDisplayWakeAt = 0;
+      wakeMacDisplay(30);
       await new Promise((r) => setTimeout(r, 500));
       return { ok: true };
     }
+    wakeMacDisplay(25);
     if (action === "click" || action === "double_click" || action === "right_click") {
       const { w, h } = await getMacScreenSize();
       const nx = Math.max(0, Math.min(1, Number(cmd.x ?? 0.5)));
@@ -606,11 +680,15 @@ if (RELAY_ORIGIN && RELAY_ROOM_ID && COMPANION_TOKEN) {
       if (ws && ws.readyState === 1) {
         const snap = full ? latestDesktopState : (latestWireSnapshot || latestDesktopState);
         if (!snap) return;
+        const isDelta = !full && !Array.isArray(snap.sessions);
         void (async () => {
           try {
             const enc = await encryptE2eeEnvelope(snap, "state");
             if (ws && ws.readyState === 1) {
-              ws.send(JSON.stringify(enc || { type: "state", state: snap }));
+              const out = enc
+                ? { ...enc, ...(isDelta ? { delta: true } : {}) }
+                : { type: "state", state: snap };
+              ws.send(JSON.stringify(out));
             }
           } catch {
             // reconnect will sync state
@@ -636,7 +714,7 @@ if (RELAY_ORIGIN && RELAY_ROOM_ID && COMPANION_TOKEN) {
         ws = sock;
         sock.addEventListener("open", () => {
           backoffMs = 2000;
-          sendStateNow();
+          sendStateNow(true);
           registerRelayPin();
           if (pingTimer) clearInterval(pingTimer);
           if (pongTimer) { clearTimeout(pongTimer); pongTimer = null; }
@@ -712,7 +790,7 @@ if (RELAY_ORIGIN && RELAY_ROOM_ID && COMPANION_TOKEN) {
                   screenIdleStopTimer = setTimeout(stopScreenStream, 180000);
                 }
                 void executeScreenInput(cmd).then(() => {
-                  setTimeout(() => void sendScreenFrameNow(false), 200);
+                  setTimeout(() => void sendScreenFrameNow(true), 260);
                 });
               } else {
                 emitRemoteCmd(cmd);
@@ -1029,6 +1107,7 @@ async function handleRequest(req, res) {
       token: COMPANION_TOKEN,
       name: cleanHostName || "Desktop",
       lanIp: lanIp || null,
+      ...(E2EE_KEY ? { e2eeKey: E2EE_KEY } : {}),
     }));
     return;
   }
@@ -1067,8 +1146,12 @@ async function handleRequest(req, res) {
 
   // Mobile Companion Remote Execution APIs (/stoa/v1/*)
   if (url === "/stoa/v1/status" && req.method === "GET") {
+    const enc =
+      E2EE_KEY && latestDesktopState
+        ? await encryptE2eeEnvelope(latestDesktopState, "state")
+        : null;
     res.writeHead(200, { "Content-Type": "application/json", "Cache-Control": "no-store" });
-    res.end(JSON.stringify({ ok: true, lanIp: lanIp || null, state: latestDesktopState }));
+    res.end(JSON.stringify({ ok: true, lanIp: lanIp || null, state: enc || latestDesktopState }));
     return;
   }
   if (url === "/stoa/v1/prompt" && req.method === "POST") {
@@ -1394,7 +1477,14 @@ async function handleRequest(req, res) {
         : CLOUD_UPSTREAM.endsWith("/v1")
           ? \`\${CLOUD_UPSTREAM}/messages\`
           : \`\${CLOUD_UPSTREAM}/v1/messages\`;
-      if (parsed.model === "stoa-cloud" || parsed.model === "cloud") parsed.model = CLOUD_MODEL;
+      if (
+        lowerAnthModel === "stoa-cloud" ||
+        lowerAnthModel === "cloud" ||
+        lowerAnthModel.startsWith("stoa/") ||
+        lowerAnthModel === "auto"
+      ) {
+        parsed.model = CLOUD_MODEL;
+      }
       const ac = new AbortController();
       req.on("close", () => ac.abort());
       try {

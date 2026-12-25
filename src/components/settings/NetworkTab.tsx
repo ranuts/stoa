@@ -584,6 +584,10 @@ export function NetworkTab(props: SettingsModalProps) {
                     class="px-2.5 py-1 rounded-lg bg-secondary border border-border hover:bg-muted/80 active:scale-95 shrink-0"
                     onPress={() => {
                       const tok = getGatewayAuthToken() ?? "";
+                      if (!tok) {
+                        props.onNotice(L("settings.devApiStartHint"));
+                        return;
+                      }
                       const cmd = `ANTHROPIC_BASE_URL=http://127.0.0.1:${DEFAULT_GATEWAY_PORT} ANTHROPIC_AUTH_TOKEN=${tok} claude`;
                       void Clipboard.writeText(cmd).then(() => {
                         props.onNotice(L("settings.copiedClaudeCodeCmd"));

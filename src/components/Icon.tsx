@@ -74,7 +74,8 @@ export type IconTone =
   | "primary-foreground"
   | "destructive"
   | "destructive-foreground"
-  | "accent";
+  | "accent"
+  | "accent-foreground";
 
 /**
  * Monochrome Lucide icon component that reactively tracks `props.name`,
@@ -88,6 +89,7 @@ export function Icon(props: { name: IconName; size?: number; tone?: IconTone }) 
     if (tone === "destructive") return String(token("destructive"));
     if (tone === "destructive-foreground") return String(token("destructive-foreground"));
     if (tone === "accent") return String(token("accent"));
+    if (tone === "accent-foreground") return String(token("accent-foreground"));
     return String(token("muted-foreground"));
   };
 

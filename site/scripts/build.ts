@@ -131,6 +131,10 @@ const otaPublicDir = path.join(publicDir, "ota");
 if (fs.existsSync(otaPublicDir)) {
   fs.cpSync(otaPublicDir, path.join(distDir, "ota"), { recursive: true });
 }
+const headersFile = path.join(publicDir, "_headers");
+if (fs.existsSync(headersFile)) {
+  fs.copyFileSync(headersFile, path.join(distDir, "_headers"));
+}
 
 const webJsVer = fileHash(path.join(distDir, "web-app.js"));
 const webCssVer = fileHash(path.join(distDir, "web-app.css"));

@@ -12,7 +12,6 @@ import {
   type InputRef,
 } from "nsh";
 import { Input } from "nsh/base";
-import pkg from "../../package.json";
 import { tr, type I18nKey } from "../i18n";
 import { hapticSelection } from "../mobile-haptics";
 import {
@@ -605,31 +604,33 @@ export function EngineDrawer(props: SettingsModalProps) {
               <Text class="text-xs text-muted-foreground/75" style={{ numberOfLines: 1 }}>
                 Stoa {getRunningBuildLabel()}
               </Text>
-              <View
-                role="button"
-                class={`px-2 py-0.5 rounded-md transition-colors shrink-0 ${
-                  otaState() === "ready"
-                    ? "bg-accent/15 hover:bg-accent/25"
-                    : "hover:bg-sidebar-accent/80"
-                }`}
-                onPress={props.onCheckUpdates}
-              >
-                <Text
-                  class={`text-xs ${
+              <If when={!isWeb}>
+                <View
+                  role="button"
+                  class={`px-2 py-0.5 rounded-md transition-colors shrink-0 ${
                     otaState() === "ready"
-                      ? "font-semibold text-accent"
-                      : "text-muted-foreground"
+                      ? "bg-accent/15 hover:bg-accent/25"
+                      : "hover:bg-sidebar-accent/80"
                   }`}
+                  onPress={props.onCheckUpdates}
                 >
-                  {otaState() === "ready" && otaReadyInfo()
-                    ? L("ota.restartPill", { build: otaReadyInfo()!.build })
-                    : otaState() === "downloading"
-                      ? L("ota.downloadingPct", { pct: otaProgressPct() })
-                      : otaState() === "checking"
-                        ? L("ota.checking")
-                        : L("settings.checkUpdates")}
-                </Text>
-              </View>
+                  <Text
+                    class={`text-xs ${
+                      otaState() === "ready"
+                        ? "font-semibold text-accent"
+                        : "text-muted-foreground"
+                    }`}
+                  >
+                    {otaState() === "ready" && otaReadyInfo()
+                      ? L("ota.restartPill", { build: otaReadyInfo()!.build })
+                      : otaState() === "downloading"
+                        ? L("ota.downloadingPct", { pct: otaProgressPct() })
+                        : otaState() === "checking"
+                          ? L("ota.checking")
+                          : L("settings.checkUpdates")}
+                  </Text>
+                </View>
+              </If>
             </View>
           </View>
 

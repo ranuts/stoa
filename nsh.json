@@ -2,20 +2,40 @@
   "name": "Stoa",
   "id": "com.chaxus.stoa",
   "version": "0.1.5",
-  "build": 5,
+  "build": 6,
   "updater": {
     "url": "https://stoa.chaxus.com/ota/latest.json",
     "publicKey": "ywwKWSS4z6b7HcBb7gSywM/u9SrIyQaGGC+97DC1TPU=",
     "packages": {
-      "roots": ["T284wwUhaFRu5qeTKch1tb5BUsvlLbJnVmmxW/5YPfI="]
+      "roots": [
+        "T284wwUhaFRu5qeTKch1tb5BUsvlLbJnVmmxW/5YPfI="
+      ]
     }
   },
   "icon": "assets/icon.png",
-  "schemes": ["stoa"],
+  "schemes": [
+    "stoa"
+  ],
   "fileTypes": [
     {
       "name": "Stoa Document",
-      "extensions": ["md", "txt", "json", "ts", "tsx", "js", "py", "rs", "go", "log", "csv", "pdf", "docx", "rtf", "gguf"]
+      "extensions": [
+        "md",
+        "txt",
+        "json",
+        "ts",
+        "tsx",
+        "js",
+        "py",
+        "rs",
+        "go",
+        "log",
+        "csv",
+        "pdf",
+        "docx",
+        "rtf",
+        "gguf"
+      ]
     }
   ],
   "capabilities": {
@@ -26,14 +46,26 @@
     "notifications": true,
     "windows": true,
     "openUrl": {
-      "schemes": ["https", "http", "mailto"]
+      "schemes": [
+        "https",
+        "http",
+        "mailto"
+      ]
     },
     "network": {
-      "hosts": ["*"]
+      "hosts": [
+        "*"
+      ]
     },
     "fs": {
-      "read": ["${homeDir}", "${dataDir}"],
-      "write": ["${homeDir}", "${dataDir}"]
+      "read": [
+        "${homeDir}",
+        "${dataDir}"
+      ],
+      "write": [
+        "${homeDir}",
+        "${dataDir}"
+      ]
     },
     "process": {
       "execute": [

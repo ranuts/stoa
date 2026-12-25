@@ -61,16 +61,16 @@ brew install --cask --no-quarantine https://raw.githubusercontent.com/chaxus/sto
 
 ### Android & iOS (Mobile Companion 2.0 + Remote Desktop)
 
-- **Android**: Download **`Stoa-android.apk`** from [stoa.chaxus.com/download](https://stoa.chaxus.com/download) or [GitHub Releases](https://github.com/chaxus/stoa/releases/latest) (or build locally with `nsh package --target android`).
-- **iOS**: Download **`Stoa-ios.zip`** (unsigned `.app` archive for Xcode / AltStore / SideStore) from [GitHub Releases](https://github.com/chaxus/stoa/releases/latest), or run `nsh run --target ios` from macOS with Xcode.
+- **Android**: Download **`Stoa-android.apk`** from [stoa.chaxus.com/download](https://stoa.chaxus.com/download) or [GitHub Releases](https://github.com/chaxus/stoa/releases/latest) (or build locally with `nsh package --target android`). Signed `.nshpkg` OTA hot-updates are delivered automatically after initial install.
+- **iOS**: Build from source on macOS with Xcode via `nsh run --target ios`.
 - **Pair with Desktop in 2 taps**:
-  1. On Desktop Stoa, open **Settings → Network & Access → Local AI Gateway**, click **Start**, and click **Copy Pair Link** (uses zero-setup LAN Wi-Fi by default; optionally configure your own self-hosted 5G Cloudflare Worker relay right inside Settings — see [`relay/README.md`](relay/README.md)).
-  2. On Mobile Stoa, choose **Pair with Desktop** on first run (or open **Settings → Network & Access**) and tap **Paste from Clipboard & Connect**.
+  1. On Desktop Stoa, open **Settings → Network & Sync**, click **Start**, and scan the QR code or read the 6-digit pair code (supports zero-setup LAN Wi-Fi and self-hosted E2EE 5G Cloudflare Worker relay — see [`relay/README.md`](relay/README.md)).
+  2. On Mobile Stoa, open the **Remote** tab and enter the 6-digit code or tap **Paste from Clipboard & Connect**.
 
 ## Highlights
 
 - **Web Workbench (`stoa.chaxus.com`) & Monochrome Editorial Download Site (`site/`)**
-  - **Instant Browser Workbench (`/`)**: Compiles Stoa's own `nsh` UI to Web with browser `Storage` persistence, Cloud-API-first routing, 5G Remote Desktop Relay support, zero-friction interactive preview streaming before configuring an API key, and contextual native-app upgrade triggers.
+  - **Instant Browser Workbench (`/`)**: Pure Web-Native Stoa Workbench (`site/src/web-app.ts`) with browser `Storage` persistence, BYOK Cloud-API direct SSE, OpenRouter OAuth, 5G E2EE Relay support, and contextual native-app download links.
   - **Agent- & SEO-Ready Download Route (`/download`)**: Built with `ranui`, `@alixex/ranview`, and `ranuts` on Cloudflare Workers Static Assets — zero-JS SSR HTML, `SoftwareApplication` & `FAQPage` JSON-LD, Light/Dark screenshots, plus machine-readable `/llms.txt` and `/releases.json`.
 - **Mobile Companion 2.0, Multi-Desktop Switcher & Remote Screen Control**
   - **Mobile-Native UX**: 2-path first-run onboarding (Pair Desktop vs Cloud API), Master-Detail Settings & Bottom-Sheet modals, 3-step `Network` pairing wizard, and a centered TopBar device/model pill.

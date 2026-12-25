@@ -404,8 +404,10 @@ export async function executeAssistantTurn(ctx: AgentTurnContext): Promise<strin
   let failoverFrom: string | undefined;
   if (ctx.autoRoute) {
     const rec = recommendRoute(userText, images.length > 0);
-    effectiveThinking = rec.enableThinking;
-    ctx.setEnableThinking(rec.enableThinking);
+    if (effectiveRoute === "local") {
+      effectiveThinking = rec.enableThinking;
+      ctx.setEnableThinking(rec.enableThinking);
+    }
     if (rec.suggestedRoute === "cloud" && isCloudConfigReady(ctx.cloudConfig, ctx.cloudProviderUrls)) {
       effectiveRoute = "cloud";
       actualModelName = ctx.cloudConfig.model || actualModelName;
@@ -640,6 +642,9 @@ export async function executeAssistantTurn(ctx: AgentTurnContext): Promise<strin
             );
             continue;
           }
+        }
+        if (!ctx.abortSignal.aborted) {
+          recordProviderFailure(activeProviderId, errMsg);
         }
         throw err;
       }

@@ -49,13 +49,19 @@ if (!noBump) {
 const buildNum = Number(nshJson.build) || 1;
 fs.mkdirSync(otaDir, { recursive: true });
 
-// Keep previous .nshpkg files for binary delta patches (keep last 2)
-const existingPkgs = fs
+// Keep previous .nshpkg files sorted numerically for binary delta patches (prune older than last 3)
+const parsePkgBuild = (name: string): number => {
+  const m = /-(\d+)\.nshpkg$/.exec(name);
+  return m ? Number(m[1]) : 0;
+};
+const sortedPrevPkgs = fs
   .readdirSync(otaDir)
-  .filter((f) => f.endsWith(".nshpkg") && !f.includes(`-${buildNum}.nshpkg`))
-  .sort()
-  .slice(-2)
-  .map((f) => path.join(otaDir, f));
+  .filter((f) => f.endsWith(".nshpkg") && parsePkgBuild(f) > 0 && parsePkgBuild(f) !== buildNum)
+  .sort((a, b) => parsePkgBuild(a) - parsePkgBuild(b));
+for (const stale of sortedPrevPkgs.slice(0, Math.max(0, sortedPrevPkgs.length - 3))) {
+  fs.rmSync(path.join(otaDir, stale), { force: true });
+}
+const existingPkgs = sortedPrevPkgs.slice(-2).map((f) => path.join(otaDir, f));
 
 const outPkg = path.join(otaDir, `${nshJson.id}-${buildNum}.nshpkg`);
 
