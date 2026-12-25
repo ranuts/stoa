@@ -13,6 +13,7 @@ import { Composer } from "./src/components/Composer";
 import { EngineDrawer, type SettingsTab } from "./src/components/EngineDrawer";
 import { Icon } from "./src/components/Icon";
 import { MessageList } from "./src/components/MessageList";
+import { RemoteScreenModal } from "./src/components/RemoteScreenModal";
 import { ScheduledPage } from "./src/components/ScheduledPage";
 import { Sidebar } from "./src/components/Sidebar";
 import { TopBar } from "./src/components/TopBar";
@@ -117,6 +118,8 @@ function App() {
     handleToggleVoiceDictation,
     handleToggleSpeak,
   } = createVoiceController({ desktop, store, focusComposer, showNotice });
+
+  const remoteScreenOpen = signal(false);
 
   function openDrawer(tab: SettingsTab) {
     if (store.drawerOpen() && store.drawerTab() === tab) {
@@ -732,6 +735,8 @@ function App() {
           hasRightDockContent={() => Boolean(store.activeArtifact()) || activeDeliverables().length > 0}
           workspacePanelOpen={store.workspacePanelOpen}
           settingsActive={() => store.drawerOpen() && store.drawerTab() !== "models"}
+          remoteConnected={store.remoteConnected}
+          onOpenRemoteScreen={() => remoteScreenOpen.set(true)}
           onToggleSidebar={() => store.sidebarOpen.update((v) => !v)}
           onOpenModels={() => openDrawer("models")}
           onOpenAdvanced={() => {
@@ -1374,6 +1379,14 @@ function App() {
           showNotice(tr(store.locale(), "compare.adoptedNotice", { model: modelLabel }));
         }}
         onClose={() => store.compareModalPrompt.set(null)}
+      />
+
+      <RemoteScreenModal
+        open={remoteScreenOpen}
+        locale={store.locale}
+        remoteConfig={store.remoteDesktop}
+        onClose={() => remoteScreenOpen.set(false)}
+        onNotice={showNotice}
       />
 
       {/* Sonner / DeepSeek-Harness style floating Toast above Composer (click to dismiss) */}

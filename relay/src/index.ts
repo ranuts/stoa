@@ -17,11 +17,18 @@ export interface Env {
 }
 
 interface QueuedCommand {
-  type: "prompt" | "approval" | "abort";
+  type: "prompt" | "approval" | "abort" | "screen_control" | "screen_input";
   sessionId?: string;
   text?: string;
   decision?: "allow-once" | "allow-session" | "deny";
   feedback?: string;
+  action?: string;
+  x?: number;
+  y?: number;
+  dx?: number;
+  dy?: number;
+  key?: string;
+  modifiers?: string[];
   ts: number;
 }
 
@@ -287,6 +294,16 @@ export class StoaRoom {
         this.latestState = parsed.state;
         await this.ctx.storage.put("latestState", parsed.state);
         this.broadcastToMobiles({ type: "status", ok: true, state: parsed.state });
+      } else if (parsed.type === "screen_frame") {
+        // Ephemeral screen frame: zero storage writes, pure real-time passthrough to mobiles
+        this.broadcastToMobiles({
+          type: "screen_frame",
+          dataUrl: typeof parsed.dataUrl === "string" ? parsed.dataUrl : "",
+          width: typeof parsed.width === "number" ? parsed.width : 0,
+          height: typeof parsed.height === "number" ? parsed.height : 0,
+          error: typeof parsed.error === "string" ? parsed.error : undefined,
+          ts: typeof parsed.ts === "number" ? parsed.ts : Date.now(),
+        });
       }
       return;
     }
@@ -312,6 +329,36 @@ export class StoaRoom {
       });
     } else if (parsed.type === "abort") {
       this.dispatchCommandToDesktop({ type: "abort", ts: Date.now() });
+    } else if (parsed.type === "screen_control") {
+      const action = String(parsed.action ?? "");
+      if (action !== "start" && action !== "stop" && action !== "snapshot") return;
+      this.dispatchCommandToDesktop({ type: "screen_control", action, ts: Date.now() });
+    } else if (parsed.type === "screen_input") {
+      const action = String(parsed.action ?? "");
+      if (
+        action !== "click" &&
+        action !== "double_click" &&
+        action !== "right_click" &&
+        action !== "scroll" &&
+        action !== "type" &&
+        action !== "key"
+      ) {
+        return;
+      }
+      this.dispatchCommandToDesktop({
+        type: "screen_input",
+        action,
+        x: typeof parsed.x === "number" ? parsed.x : undefined,
+        y: typeof parsed.y === "number" ? parsed.y : undefined,
+        dx: typeof parsed.dx === "number" ? parsed.dx : undefined,
+        dy: typeof parsed.dy === "number" ? parsed.dy : undefined,
+        text: typeof parsed.text === "string" ? parsed.text.slice(0, 2000) : undefined,
+        key: typeof parsed.key === "string" ? parsed.key.slice(0, 32) : undefined,
+        modifiers: Array.isArray(parsed.modifiers)
+          ? parsed.modifiers.filter((m): m is string => typeof m === "string").slice(0, 4)
+          : undefined,
+        ts: Date.now(),
+      });
     }
   }
 
@@ -320,6 +367,9 @@ export class StoaRoom {
     if (tags.includes("desktop") && this.ctx.getWebSockets("desktop").length <= 1) {
       this.lastDesktopSeenAt = 0;
       this.broadcastToMobiles({ type: "status", ok: false, state: null });
+    } else if (tags.includes("mobile") && this.ctx.getWebSockets("mobile").length <= 1) {
+      // Stop desktop screen capture automatically when last mobile viewer disconnects
+      this.dispatchCommandToDesktop({ type: "screen_control", action: "stop", ts: Date.now() });
     }
   }
 

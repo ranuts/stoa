@@ -9,6 +9,25 @@ export interface RemoteDesktopConfig {
   token: string;
 }
 
+export interface RemoteScreenFrame {
+  dataUrl: string;
+  width: number;
+  height: number;
+  ts: number;
+  error?: string;
+}
+
+export interface RemoteScreenInputPayload {
+  action: "click" | "double_click" | "right_click" | "scroll" | "type" | "key";
+  x?: number;
+  y?: number;
+  dx?: number;
+  dy?: number;
+  text?: string;
+  key?: string;
+  modifiers?: string[];
+}
+
 export async function loadSavedCustomRelayUrl(): Promise<string> {
   try {
     return (await loadCloudApiKeySecure(CUSTOM_RELAY_KEYCHAIN_ACCOUNT)).trim();
@@ -114,6 +133,14 @@ function toRelayWsUrl(cfg: RemoteDesktopConfig): string {
 }
 
 let activeMobileWs: WebSocket | null = null;
+const screenFrameListeners = new Set<(frame: RemoteScreenFrame) => void>();
+
+export function subscribeRemoteScreenFrames(cb: (frame: RemoteScreenFrame) => void): () => void {
+  screenFrameListeners.add(cb);
+  return () => {
+    screenFrameListeners.delete(cb);
+  };
+}
 
 export function connectRemoteDesktopWs(
   cfg: RemoteDesktopConfig,
@@ -172,9 +199,23 @@ export function connectRemoteDesktopWs(
             type?: string;
             ok?: boolean;
             state?: RemoteDesktopSnapshot | null;
+            dataUrl?: string;
+            width?: number;
+            height?: number;
+            ts?: number;
+            error?: string;
           };
           if (msg.type === "status") {
             handlers.onStatus(Boolean(msg.ok), msg.state ?? null);
+          } else if (msg.type === "screen_frame") {
+            const frame: RemoteScreenFrame = {
+              dataUrl: typeof msg.dataUrl === "string" ? msg.dataUrl : "",
+              width: typeof msg.width === "number" ? msg.width : 0,
+              height: typeof msg.height === "number" ? msg.height : 0,
+              ts: typeof msg.ts === "number" ? msg.ts : Date.now(),
+              error: typeof msg.error === "string" ? msg.error : undefined,
+            };
+            for (const cb of screenFrameListeners) cb(frame);
           }
         } catch {
           // ignore malformed WS payload
@@ -313,4 +354,35 @@ export async function sendRemoteAbort(cfg: RemoteDesktopConfig): Promise<void> {
     return;
   }
   await fetchRemoteJson(cfg, "/stoa/v1/abort", { method: "POST" }, 4000);
+}
+
+export function sendRemoteScreenControl(
+  cfg: RemoteDesktopConfig,
+  action: "start" | "stop" | "snapshot",
+): void {
+  if (isRelayRoomUrl(cfg.url)) {
+    trySendOverWs({ type: "screen_control", action });
+  }
+}
+
+export async function fetchRemoteScreenFrame(cfg: RemoteDesktopConfig): Promise<RemoteScreenFrame> {
+  return fetchRemoteJson<RemoteScreenFrame>(cfg, "/stoa/v1/screen/frame", { method: "GET" }, 6000);
+}
+
+export async function sendRemoteScreenInput(
+  cfg: RemoteDesktopConfig,
+  payload: RemoteScreenInputPayload,
+): Promise<{ ok: boolean; error?: string }> {
+  if (isRelayRoomUrl(cfg.url) && trySendOverWs({ type: "screen_input", ...payload })) {
+    return { ok: true };
+  }
+  return fetchRemoteJson<{ ok: boolean; error?: string }>(
+    cfg,
+    "/stoa/v1/screen/input",
+    {
+      method: "POST",
+      body: JSON.stringify(payload),
+    },
+    5000,
+  );
 }

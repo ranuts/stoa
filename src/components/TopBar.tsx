@@ -18,6 +18,8 @@ export interface TopBarProps {
   hasRightDockContent?: () => boolean;
   workspacePanelOpen: () => boolean;
   settingsActive: () => boolean;
+  remoteConnected?: () => boolean;
+  onOpenRemoteScreen?: () => void;
   onToggleSidebar: () => void;
   onOpenModels: () => void;
   onOpenAdvanced: () => void;
@@ -175,6 +177,19 @@ export function TopBar(props: TopBarProps) {
             <If when={exported()}>
               <Text class="text-xs font-medium text-accent">{props.t().copied}</Text>
             </If>
+          </View>
+        </If>
+
+        {/* Mobile Remote Screen button when paired with Desktop */}
+        <If when={!props.desktop && Boolean(props.remoteConnected?.()) && Boolean(props.onOpenRemoteScreen)}>
+          <View
+            role="button"
+            accessibilityLabel="Remote Screen"
+            class="h-7 px-2 rounded-lg bg-secondary/90 hover:bg-muted active:scale-95 flex-row items-center gap-1.5 transition-all duration-150"
+            onPress={props.onOpenRemoteScreen}
+          >
+            <View class="w-1.5 h-1.5 rounded-full bg-emerald-500" />
+            <Icon name="terminal" size={13} tone="foreground" />
           </View>
         </If>
 

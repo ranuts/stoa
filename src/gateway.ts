@@ -90,8 +90,10 @@ export function getGatewayAuthToken(): string | null {
  * with runtime configuration (including Cloud API key & auth token) passed over stdin
  * so secrets never appear in `ps` args or predictable temp files.
  */
-export const EMBEDDED_GATEWAY_SCRIPT = `import { spawn as spawnChild } from "node:child_process";
+export const EMBEDDED_GATEWAY_SCRIPT = `import { execFile as execFileCb, spawn as spawnChild } from "node:child_process";
 import http from "node:http";
+import { promisify } from "node:util";
+const execFileAsync = promisify(execFileCb);
 import fs from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
@@ -153,6 +155,189 @@ if (KEEP_AWAKE && process.platform === "darwin") {
   }
 }
 
+// Remote Desktop screen capture & input synthesis (macOS native, zero external deps)
+let cachedScreenSize = { w: 1440, h: 900, at: 0 };
+async function getMacScreenSize() {
+  if (Date.now() - cachedScreenSize.at < 30000 && cachedScreenSize.w > 0) {
+    return { w: cachedScreenSize.w, h: cachedScreenSize.h };
+  }
+  if (process.platform !== "darwin") return { w: 1440, h: 900 };
+  try {
+    const { stdout } = await execFileAsync("/usr/bin/osascript", [
+      "-l", "JavaScript", "-e",
+      'ObjC.import("CoreGraphics"); const m = $.CGMainDisplayID(); JSON.stringify({ w: Number($.CGDisplayPixelsWide(m)), h: Number($.CGDisplayPixelsHigh(m)) });',
+    ], { timeout: 3000 });
+    const parsed = JSON.parse(stdout.trim());
+    if (parsed.w > 0 && parsed.h > 0) {
+      cachedScreenSize = { w: parsed.w, h: parsed.h, at: Date.now() };
+      return { w: parsed.w, h: parsed.h };
+    }
+  } catch {}
+  return { w: cachedScreenSize.w, h: cachedScreenSize.h };
+}
+
+let captureInFlight = false;
+async function captureScreenFrame() {
+  if (process.platform !== "darwin") {
+    return { dataUrl: "", width: 0, height: 0, ts: Date.now(), error: "Remote Screen is currently supported on macOS desktop." };
+  }
+  if (captureInFlight) return null;
+  captureInFlight = true;
+  const tmpFile = path.join(os.tmpdir(), \`stoa-screen-\${process.pid}-\${++tmpSeq}.jpg\`);
+  try {
+    const { w, h } = await getMacScreenSize();
+    await execFileAsync("/usr/sbin/screencapture", ["-x", "-t", "jpg", "-C", tmpFile], { timeout: 4000 });
+    await execFileAsync("/usr/bin/sips", ["-Z", "1280", "-s", "formatOptions", "58", tmpFile, "--out", tmpFile], { timeout: 4000 });
+    const buf = await fs.readFile(tmpFile);
+    return {
+      dataUrl: \`data:image/jpeg;base64,\${buf.toString("base64")}\`,
+      width: w,
+      height: h,
+      ts: Date.now(),
+    };
+  } catch (err) {
+    const msg = String(err?.stderr || err?.message || err || "Capture failed");
+    const permErr = msg.includes("could not create image")
+      ? "Screen Recording permission required on Mac (Settings → Privacy & Access)"
+      : msg.slice(0, 180);
+    return { dataUrl: "", width: 0, height: 0, ts: Date.now(), error: permErr };
+  } finally {
+    captureInFlight = false;
+    await fs.unlink(tmpFile).catch(() => {});
+  }
+}
+
+const MAC_KEY_CODES = {
+  Enter: 36,
+  Return: 36,
+  Escape: 53,
+  Tab: 48,
+  Backspace: 51,
+  Delete: 117,
+  Space: 49,
+  ArrowUp: 126,
+  ArrowDown: 125,
+  ArrowLeft: 123,
+  ArrowRight: 124,
+};
+
+async function executeScreenInput(cmd) {
+  if (process.platform !== "darwin") {
+    return { ok: false, error: "Remote control is currently supported on macOS desktop." };
+  }
+  try {
+    const action = String(cmd.action || "");
+    if (action === "click" || action === "double_click" || action === "right_click") {
+      const { w, h } = await getMacScreenSize();
+      const nx = Math.max(0, Math.min(1, Number(cmd.x ?? 0.5)));
+      const ny = Math.max(0, Math.min(1, Number(cmd.y ?? 0.5)));
+      const px = Math.round(nx * w);
+      const py = Math.round(ny * h);
+      const jxa = \`
+ObjC.import("CoreGraphics");
+const env = ObjC.unwrap($.NSProcessInfo.processInfo.environment);
+const x = Number(ObjC.unwrap(env.objectForKey("STOA_X")));
+const y = Number(ObjC.unwrap(env.objectForKey("STOA_Y")));
+const act = ObjC.unwrap(env.objectForKey("STOA_ACT"));
+const pt = $.CGPointMake(x, y);
+const move = $.CGEventCreateMouseEvent(null, $.kCGEventMouseMoved, pt, $.kCGMouseButtonLeft);
+$.CGEventPost($.kCGHIDEventTap, move);
+if (act === "right_click") {
+  const d = $.CGEventCreateMouseEvent(null, $.kCGEventRightMouseDown, pt, $.kCGMouseButtonRight);
+  const u = $.CGEventCreateMouseEvent(null, $.kCGEventRightMouseUp, pt, $.kCGMouseButtonRight);
+  $.CGEventPost($.kCGHIDEventTap, d);
+  $.CGEventPost($.kCGHIDEventTap, u);
+} else {
+  const clicks = act === "double_click" ? 2 : 1;
+  for (let i = 1; i <= clicks; i++) {
+    const d = $.CGEventCreateMouseEvent(null, $.kCGEventLeftMouseDown, pt, $.kCGMouseButtonLeft);
+    const u = $.CGEventCreateMouseEvent(null, $.kCGEventLeftMouseUp, pt, $.kCGMouseButtonLeft);
+    $.CGEventSetIntegerValueField(d, $.kCGMouseEventClickState, i);
+    $.CGEventSetIntegerValueField(u, $.kCGMouseEventClickState, i);
+    $.CGEventPost($.kCGHIDEventTap, d);
+    $.CGEventPost($.kCGHIDEventTap, u);
+  }
+}
+\`;
+      await execFileAsync("/usr/bin/osascript", ["-l", "JavaScript", "-e", jxa], {
+        env: { ...process.env, STOA_X: String(px), STOA_Y: String(py), STOA_ACT: action },
+        timeout: 4000,
+      });
+      return { ok: true };
+    }
+
+    if (action === "scroll") {
+      const dy = Math.max(-30, Math.min(30, Math.round(Number(cmd.dy ?? 0))));
+      const jxa = \`
+ObjC.import("CoreGraphics");
+const env = ObjC.unwrap($.NSProcessInfo.processInfo.environment);
+const dy = Number(ObjC.unwrap(env.objectForKey("STOA_DY")));
+const ev = $.CGEventCreateScrollWheelEvent(null, $.kCGScrollEventUnitLine, 1, dy);
+$.CGEventPost($.kCGHIDEventTap, ev);
+\`;
+      await execFileAsync("/usr/bin/osascript", ["-l", "JavaScript", "-e", jxa], {
+        env: { ...process.env, STOA_DY: String(dy) },
+        timeout: 4000,
+      });
+      return { ok: true };
+    }
+
+    if (action === "type") {
+      const text = String(cmd.text ?? "").slice(0, 2000);
+      if (!text) return { ok: true };
+      // Use pbcopy + Cmd+V so CJK, Emoji, and multi-line text input work reliably everywhere on macOS
+      await new Promise((resolve, reject) => {
+        const pb = spawnChild("/usr/bin/pbcopy", [], { stdio: ["pipe", "ignore", "ignore"] });
+        pb.on("error", reject);
+        pb.on("close", (code) => (code === 0 ? resolve() : reject(new Error("pbcopy failed"))));
+        pb.stdin.end(text, "utf8");
+      });
+      await execFileAsync("/usr/bin/osascript", [
+        "-e", 'tell application "System Events" to keystroke "v" using command down',
+      ], { timeout: 4000 });
+      return { ok: true };
+    }
+
+    if (action === "key") {
+      const key = String(cmd.key ?? "");
+      const mods = Array.isArray(cmd.modifiers) ? cmd.modifiers : [];
+      const usingParts = [];
+      if (mods.includes("cmd") || mods.includes("meta")) usingParts.push("command down");
+      if (mods.includes("ctrl")) usingParts.push("control down");
+      if (mods.includes("alt")) usingParts.push("option down");
+      if (mods.includes("shift")) usingParts.push("shift down");
+      const usingClause = usingParts.length > 0 ? \` using {\${usingParts.join(", ")}}\` : "";
+      if (key in MAC_KEY_CODES) {
+        const code = MAC_KEY_CODES[key];
+        await execFileAsync("/usr/bin/osascript", [
+          "-e", \`tell application "System Events" to key code \${code}\${usingClause}\`,
+        ], { timeout: 4000 });
+        return { ok: true };
+      }
+      if (key.length === 1) {
+        const ch = key.charCodeAt(0);
+        const isAlnum = (ch >= 48 && ch <= 57) || (ch >= 65 && ch <= 90) || (ch >= 97 && ch <= 122);
+        if (isAlnum) {
+          await execFileAsync("/usr/bin/osascript", [
+            "-e", \`tell application "System Events" to keystroke "\${key.toLowerCase()}"\${usingClause}\`,
+          ], { timeout: 4000 });
+          return { ok: true };
+        }
+      }
+      return { ok: false, error: \`Unsupported key: \${key}\` };
+    }
+    return { ok: false, error: "Unknown screen input action" };
+  } catch (err) {
+    const msg = String(err?.stderr || err?.message || err || "Input failed");
+    return {
+      ok: false,
+      error: msg.includes("1002") || msg.includes("not allowed")
+        ? "Accessibility permission required on Mac (Settings → Privacy & Access)"
+        : msg.slice(0, 180),
+    };
+  }
+}
+
 if (RELAY_ORIGIN && RELAY_ROOM_ID && AUTH_TOKEN) {
   const emitRemoteCmd = (cmd) => {
     if (cmd && cmd.type) {
@@ -177,6 +362,41 @@ if (RELAY_ORIGIN && RELAY_ROOM_ID && AUTH_TOKEN) {
     let ws = null;
     let backoffMs = 2000;
     let pingTimer = null;
+    let screenStreaming = false;
+    let screenTimer = null;
+    let screenIdleStopTimer = null;
+
+    const sendScreenFrameNow = async () => {
+      if (!ws || ws.readyState !== 1) return;
+      const frame = await captureScreenFrame();
+      if (!frame || !ws || ws.readyState !== 1) return;
+      try {
+        ws.send(JSON.stringify({ type: "screen_frame", ...frame }));
+      } catch {}
+    };
+
+    const stopScreenStream = () => {
+      screenStreaming = false;
+      if (screenTimer) { clearTimeout(screenTimer); screenTimer = null; }
+      if (screenIdleStopTimer) { clearTimeout(screenIdleStopTimer); screenIdleStopTimer = null; }
+    };
+
+    const scheduleNextFrame = () => {
+      if (!screenStreaming || !ws || ws.readyState !== 1) return;
+      screenTimer = setTimeout(async () => {
+        await sendScreenFrameNow();
+        scheduleNextFrame();
+      }, 750);
+    };
+
+    const startScreenStream = () => {
+      if (screenIdleStopTimer) clearTimeout(screenIdleStopTimer);
+      // Auto-stop after 3 minutes of no control/refresh activity as a safety cap
+      screenIdleStopTimer = setTimeout(stopScreenStream, 180000);
+      if (screenStreaming) return;
+      screenStreaming = true;
+      void sendScreenFrameNow().then(() => scheduleNextFrame());
+    };
 
     const sendStateNow = () => {
       if (ws && ws.readyState === 1) {
@@ -210,11 +430,27 @@ if (RELAY_ORIGIN && RELAY_ROOM_ID && AUTH_TOKEN) {
           try {
             const msg = JSON.parse(raw);
             if (msg && msg.type === "command" && msg.command) {
-              emitRemoteCmd(msg.command);
+              const cmd = msg.command;
+              if (cmd.type === "screen_control") {
+                if (cmd.action === "start") startScreenStream();
+                else if (cmd.action === "stop") stopScreenStream();
+                else if (cmd.action === "snapshot") void sendScreenFrameNow();
+              } else if (cmd.type === "screen_input") {
+                if (screenIdleStopTimer) {
+                  clearTimeout(screenIdleStopTimer);
+                  screenIdleStopTimer = setTimeout(stopScreenStream, 180000);
+                }
+                void executeScreenInput(cmd).then(() => {
+                  setTimeout(() => void sendScreenFrameNow(), 220);
+                });
+              } else {
+                emitRemoteCmd(cmd);
+              }
             }
           } catch {}
         });
         const scheduleReconnect = () => {
+          stopScreenStream();
           if (pingTimer) { clearInterval(pingTimer); pingTimer = null; }
           if (ws === sock) ws = null;
           const wait = backoffMs;
@@ -428,6 +664,23 @@ async function handleRequest(req, res) {
     console.log(JSON.stringify({ __stoa_remote: "abort" }));
     res.writeHead(200, { "Content-Type": "application/json" });
     res.end(JSON.stringify({ ok: true }));
+    return;
+  }
+
+  if (url === "/stoa/v1/screen/frame" && req.method === "GET") {
+    const frame = await captureScreenFrame();
+    res.writeHead(200, { "Content-Type": "application/json" });
+    res.end(JSON.stringify({ ok: Boolean(frame && frame.dataUrl), ...(frame || { dataUrl: "", width: 0, height: 0, ts: Date.now() }) }));
+    return;
+  }
+
+  if (url === "/stoa/v1/screen/input" && req.method === "POST") {
+    const rawBody = await readBody(req);
+    let parsed = {};
+    try { parsed = JSON.parse(rawBody.toString("utf8")); } catch {}
+    const result = await executeScreenInput(parsed);
+    res.writeHead(result.ok ? 200 : 400, { "Content-Type": "application/json" });
+    res.end(JSON.stringify(result));
     return;
   }
 
