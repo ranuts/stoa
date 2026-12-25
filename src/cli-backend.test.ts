@@ -3,8 +3,11 @@ import {
   buildCliConversationPrompt,
   buildCliSpawnArgs,
   isCliBackendUrl,
+  parseClaudeAuthStatusOutput,
   parseClaudeStreamLine,
   parseCliBaseUrl,
+  parseCodexLoginStatusOutput,
+  parseCodexModelsCache,
   parseCodexStreamLine,
   parseGeminiStreamLine,
 } from "./cli-backend";
@@ -240,5 +243,36 @@ describe("Official CLI subprocess backends (Route B: claude / codex / gemini)", 
       JSON.stringify({ type: "init", session_id: "gem_sess_42" }),
     );
     expect(geminiInitEvt?.sessionId).toBe("gem_sess_42");
+  });
+
+  test("parses official CLI auth status outputs and local Codex models_cache.json without reading secrets", () => {
+    const claudeOk = parseClaudeAuthStatusOutput(
+      JSON.stringify({
+        loggedIn: true,
+        email: "dev@example.com",
+        subscriptionType: "max",
+      }),
+    );
+    expect(claudeOk.authStatus).toBe("ready");
+    expect(claudeOk.accountLabel).toBe("Max · dev@example.com");
+
+    const claudeNo = parseClaudeAuthStatusOutput(JSON.stringify({ loggedIn: false }));
+    expect(claudeNo.authStatus).toBe("needs_login");
+
+    expect(parseCodexLoginStatusOutput(1, "Not logged in").authStatus).toBe("needs_login");
+    const codexOk = parseCodexLoginStatusOutput(0, "Logged in using ChatGPT");
+    expect(codexOk.authStatus).toBe("ready");
+    expect(codexOk.accountLabel).toBe("ChatGPT");
+
+    const models = parseCodexModelsCache(
+      JSON.stringify({
+        models: [
+          { slug: "gpt-5.4", visibility: "list" },
+          { slug: "hidden-internal", visibility: "hide" },
+          { slug: "gpt-5.3-codex", visibility: "list" },
+        ],
+      }),
+    );
+    expect(models).toEqual(["gpt-5.4", "gpt-5.3-codex"]);
   });
 });

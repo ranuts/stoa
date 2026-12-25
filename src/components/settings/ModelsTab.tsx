@@ -1,6 +1,6 @@
 import { Clipboard, colorScheme, computed, signal, Text, View } from "nsh";
 import { Input } from "nsh/base";
-import { CLI_AGENT_DEFINITIONS } from "../../cli-backend";
+import { CLI_AGENT_DEFINITIONS, detectInstalledCliAgents } from "../../cli-backend";
 import {
   CLOUD_PROVIDERS,
   detectCloudProvider,
@@ -212,14 +212,21 @@ export function ModelsTab(props: SettingsModalProps) {
             </If>
             <View
               role="button"
-              class={`px-3 py-1.5 rounded-lg ${active() ? "bg-destructive" : "bg-primary"}`}
+              class={`px-3 py-1.5 rounded-lg transition-all ${
+                active() ? "bg-destructive" : "bg-primary"
+              } ${busy() ? "opacity-60" : "active:scale-95"}`}
               onPress={() => {
+                if (busy()) return;
                 props.onSetRouteTarget("local");
                 if (active()) props.onStopEngine();
                 else props.onStartModel(m());
               }}
             >
-              <Text class="text-xs font-medium text-primary-foreground">
+              <Text
+                class={`text-xs font-medium ${
+                  active() ? "text-destructive-foreground" : "text-primary-foreground"
+                }`}
+              >
                 {busy() ? props.t().starting : active() ? props.t().stop : props.t().start}
               </Text>
             </View>
@@ -621,31 +628,67 @@ export function ModelsTab(props: SettingsModalProps) {
                             </If>
                           </View>
                         </If>
-                        {/* Official CLI Session Banner (no API key or Base URL needed) */}
+                        {/* Official CLI Session Banner (auto-sync status & models, zero manual typing) */}
                         <If when={prov().category === "cli-agent"}>
                           <View class="flex-row items-center justify-between gap-2 px-3 py-2 rounded-xl bg-card border border-border">
                             <Text class="text-xs text-muted-foreground flex-1">
                               {L("models.cliSessionHint")}
                             </Text>
-                            <View
-                              role="button"
-                              class="px-2.5 py-1 rounded-lg bg-secondary border border-border hover:bg-muted/80 active:scale-95"
-                              onPress={() => {
-                                const agentId =
-                                  prov().id === "claude-cli"
-                                    ? "claude"
-                                    : prov().id === "codex-cli"
-                                      ? "codex"
-                                      : "gemini";
-                                const cmd = CLI_AGENT_DEFINITIONS[agentId].loginCmd;
-                                void Clipboard.writeText(cmd).then(() =>
-                                  props.onNotice(L("connectors.copiedGatewayUrl", { url: cmd })),
-                                );
-                              }}
-                            >
-                              <Text class="text-xs font-medium text-foreground">
-                                {L("models.cliCopyLogin")}
-                              </Text>
+                            <View class="flex-row items-center gap-1.5">
+                              <View
+                                role="button"
+                                class="px-2.5 py-1 rounded-lg bg-primary active:scale-95"
+                                onPress={() => {
+                                  const agentId =
+                                    prov().id === "claude-cli"
+                                      ? "claude"
+                                      : prov().id === "codex-cli"
+                                        ? "codex"
+                                        : "gemini";
+                                  void detectInstalledCliAgents().then((list) => {
+                                    const match = list.find((c) => c.id === agentId);
+                                    if (!match || !match.installed) {
+                                      props.onNotice(L("models.cliStatusNotInstalled"));
+                                      return;
+                                    }
+                                    if (match.discoveredModels.length > 0) {
+                                      props.onSetProviderModels(prov().id, match.discoveredModels);
+                                    }
+                                    props.onNotice(
+                                      match.authStatus === "ready"
+                                        ? L("models.cliSyncReady", {
+                                            account: match.accountLabel || match.version || agentId,
+                                            count: match.discoveredModels.length,
+                                          })
+                                        : L("models.cliSyncNeedsLogin", { cmd: match.loginCmd }),
+                                    );
+                                  });
+                                }}
+                              >
+                                <Text class="text-xs font-medium text-primary-foreground">
+                                  {L("models.cliSyncBtn")}
+                                </Text>
+                              </View>
+                              <View
+                                role="button"
+                                class="px-2.5 py-1 rounded-lg bg-secondary border border-border hover:bg-muted/80 active:scale-95"
+                                onPress={() => {
+                                  const agentId =
+                                    prov().id === "claude-cli"
+                                      ? "claude"
+                                      : prov().id === "codex-cli"
+                                        ? "codex"
+                                        : "gemini";
+                                  const cmd = CLI_AGENT_DEFINITIONS[agentId].loginCmd;
+                                  void Clipboard.writeText(cmd).then(() =>
+                                    props.onNotice(L("connectors.copiedGatewayUrl", { url: cmd })),
+                                  );
+                                }}
+                              >
+                                <Text class="text-xs font-medium text-foreground">
+                                  {L("models.cliCopyLogin")}
+                                </Text>
+                              </View>
                             </View>
                           </View>
                         </If>
@@ -747,25 +790,27 @@ export function ModelsTab(props: SettingsModalProps) {
                             </View>
                           </If>
 
-                          {/* Manual Model ID Adder */}
-                          <View class="flex-row items-center gap-2 pt-0.5">
-                            <Input
-                              class="flex-1 px-2.5 py-1 rounded-lg bg-background border border-input text-xs text-foreground"
-                              placeholder={L("models.manualModelPlaceholder")}
-                              value={customModelDraft()}
-                              onChange={(e) => customModelDraft.set(e.value)}
-                              onSubmit={() => handleAddManualModel(prov())}
-                            />
-                            <View
-                              role="button"
-                              class="px-2.5 py-1 rounded-lg bg-card border border-border hover:bg-muted/80"
-                              onPress={() => handleAddManualModel(prov())}
-                            >
-                              <Text class="text-xs font-medium text-foreground">
-                                {L("common.addPlus")}
-                              </Text>
+                          {/* Manual Model ID Adder (hidden for CLI agents since models auto-sync from local CLI) */}
+                          <If when={prov().category !== "cli-agent"}>
+                            <View class="flex-row items-center gap-2 pt-0.5">
+                              <Input
+                                class="flex-1 px-2.5 py-1 rounded-lg bg-background border border-input text-xs text-foreground"
+                                placeholder={L("models.manualModelPlaceholder")}
+                                value={customModelDraft()}
+                                onChange={(e) => customModelDraft.set(e.value)}
+                                onSubmit={() => handleAddManualModel(prov())}
+                              />
+                              <View
+                                role="button"
+                                class="px-2.5 py-1 rounded-lg bg-card border border-border hover:bg-muted/80"
+                                onPress={() => handleAddManualModel(prov())}
+                              >
+                                <Text class="text-xs font-medium text-foreground">
+                                  {L("common.addPlus")}
+                                </Text>
+                              </View>
                             </View>
-                          </View>
+                          </If>
                         </View>
                       </View>
                     </If>

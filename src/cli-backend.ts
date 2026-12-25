@@ -21,12 +21,17 @@ export interface CliAgentDefinition {
   loginCmd: string;
 }
 
+export type CliAuthStatus = "ready" | "needs_login" | "not_installed" | "unknown";
+
 export interface DetectedCliAgent {
   id: CliAgentId;
   providerId: "claude-cli" | "codex-cli" | "gemini-cli";
   label: string;
   labelZh: string;
   installed: boolean;
+  authStatus: CliAuthStatus;
+  accountLabel?: string;
+  discoveredModels: string[];
   binaryPath: string;
   version: string;
   installCmd: string;
@@ -66,7 +71,7 @@ export const CLI_AGENT_DEFINITIONS: Record<CliAgentId, CliAgentDefinition> = {
     label: "Google Gemini CLI (Subscription)",
     labelZh: "Google Gemini CLI（官方订阅）",
     defaultModel: "gemini-2.5-pro",
-    models: ["gemini-2.5-pro", "gemini-2.5-flash"],
+    models: ["gemini-2.5-pro", "gemini-2.5-flash", "gemini-2.5-flash-lite"],
     installCmd: "npm install -g @google/gemini-cli",
     loginCmd: "gemini",
   },
@@ -182,35 +187,255 @@ async function resolveCliBinaryPath(binaryName: string): Promise<string | null> 
   });
 }
 
-async function readCliVersion(binaryPath: string, mergedPath: string): Promise<string> {
+async function runCliProbe(
+  binaryPath: string,
+  args: string[],
+  mergedPath: string,
+  timeoutMs = 3500,
+): Promise<{ code: number; stdout: string; stderr: string }> {
   const isWin = detectPlatform() === "windows";
-  return new Promise<string>((resolve) => {
-    let firstLine = "";
+  return new Promise((resolve) => {
+    let stdout = "";
+    let stderr = "";
     try {
       const child = isWin
-        ? spawn(binaryPath, ["--version"], { lines: true, timeoutMs: 3000 })
-        : spawn("/usr/bin/env", [`PATH=${mergedPath}`, binaryPath, "--version"], {
+        ? spawn(binaryPath, args, { lines: true, timeoutMs })
+        : spawn("/usr/bin/env", [`PATH=${mergedPath}`, binaryPath, ...args], {
             lines: true,
-            timeoutMs: 3000,
+            timeoutMs,
           });
       child.on("stdout", (line) => {
-        if (!firstLine && line.trim()) firstLine = line.trim();
+        if (stdout.length < 16_384) stdout += `${line}\n`;
       });
       child.on("stderr", (line) => {
-        if (!firstLine && line.trim()) firstLine = line.trim();
+        if (stderr.length < 8_192) stderr += `${line}\n`;
       });
-      child.on("exit", () => {
-        resolve(firstLine.slice(0, 64));
+      child.on("exit", (res) => {
+        resolve({ code: res.code ?? -1, stdout: stdout.trim(), stderr: stderr.trim() });
       });
     } catch {
-      resolve("");
+      resolve({ code: -1, stdout: "", stderr: "" });
     }
   });
 }
 
+async function readCliVersion(binaryPath: string, mergedPath: string): Promise<string> {
+  const res = await runCliProbe(binaryPath, ["--version"], mergedPath, 3000);
+  const firstLine = (res.stdout || res.stderr).split(/\r?\n/)[0]?.trim() ?? "";
+  return firstLine.slice(0, 64);
+}
+
+/**
+ * Parses `claude auth status` JSON output into a compliant auth status & account label
+ * (reads only non-secret status metadata reported by the official CLI).
+ */
+export function parseClaudeAuthStatusOutput(raw: string): {
+  authStatus: CliAuthStatus;
+  accountLabel?: string;
+} {
+  const trimmed = raw.trim();
+  if (!trimmed.startsWith("{")) {
+    if (/logged\s*in/i.test(trimmed) && !/not\s+logged\s*in/i.test(trimmed)) {
+      return { authStatus: "ready" };
+    }
+    if (/not\s+logged\s*in|unauthenticated/i.test(trimmed)) {
+      return { authStatus: "needs_login" };
+    }
+    return { authStatus: "unknown" };
+  }
+  try {
+    const obj = JSON.parse(trimmed) as {
+      loggedIn?: boolean;
+      email?: string;
+      subscriptionType?: string;
+      planTier?: string;
+      authMethod?: string;
+    };
+    if (obj.loggedIn === true) {
+      const sub = obj.subscriptionType
+        ? obj.subscriptionType.charAt(0).toUpperCase() + obj.subscriptionType.slice(1)
+        : obj.authMethod || "";
+      const parts = [sub, obj.email].filter((p): p is string => Boolean(p && p.trim()));
+      return {
+        authStatus: "ready",
+        accountLabel: parts.length > 0 ? parts.join(" · ") : undefined,
+      };
+    }
+    if (obj.loggedIn === false) {
+      return { authStatus: "needs_login" };
+    }
+  } catch {
+    // ignore malformed JSON
+  }
+  return { authStatus: "unknown" };
+}
+
+/**
+ * Parses `codex login status` stdout/stderr & exit code into auth status & account label.
+ */
+export function parseCodexLoginStatusOutput(
+  code: number,
+  output: string,
+): { authStatus: CliAuthStatus; accountLabel?: string } {
+  const clean = output.trim();
+  if (/not\s+logged\s*in/i.test(clean)) {
+    return { authStatus: "needs_login" };
+  }
+  if (code === 0 && /logged\s*in/i.test(clean)) {
+    const m = clean.match(/logged\s*in\s+(?:using|with|as)\s+(.+)$/i);
+    return {
+      authStatus: "ready",
+      accountLabel: m?.[1]?.trim().slice(0, 48) || "ChatGPT",
+    };
+  }
+  return code === 0 ? { authStatus: "ready" } : { authStatus: "needs_login" };
+}
+
+/**
+ * Extracts model slugs from Codex CLI's local `~/.codex/models_cache.json` (if present).
+ */
+export function parseCodexModelsCache(raw: string): string[] {
+  try {
+    const parsed = JSON.parse(raw) as
+      | { models?: Array<{ slug?: string; id?: string; visibility?: string }> }
+      | Array<{ slug?: string; id?: string }>;
+    const list = Array.isArray(parsed) ? parsed : Array.isArray(parsed?.models) ? parsed.models : [];
+    const ids = list
+      .filter((m) => !("visibility" in m) || m.visibility !== "hide")
+      .map((m) => String(m.slug ?? m.id ?? "").trim())
+      .filter(Boolean);
+    return Array.from(new Set(ids)).slice(0, 16);
+  } catch {
+    return [];
+  }
+}
+
+function mergeUniqueModels(discovered: string[], defaults: string[]): string[] {
+  const out: string[] = [];
+  for (const m of [...discovered, ...defaults]) {
+    const clean = m.trim();
+    if (clean && !out.includes(clean)) out.push(clean);
+  }
+  return out;
+}
+
+async function probeCliAuthAndModels(
+  id: CliAgentId,
+  binaryPath: string,
+  mergedPath: string,
+): Promise<{ authStatus: CliAuthStatus; accountLabel?: string; discoveredModels: string[] }> {
+  const def = CLI_AGENT_DEFINITIONS[id];
+  const home = (() => {
+    try {
+      return os.homedir();
+    } catch {
+      return "";
+    }
+  })();
+
+  if (id === "claude") {
+    const res = await runCliProbe(binaryPath, ["auth", "status"], mergedPath, 3500);
+    const parsed = parseClaudeAuthStatusOutput(res.stdout || res.stderr);
+    const extraModels: string[] = [];
+    if (home) {
+      try {
+        const raw = await fs.readFile(`${home}/.claude/settings.json`, "utf8");
+        const cfg = JSON.parse(raw) as { model?: string };
+        if (typeof cfg.model === "string" && cfg.model.trim()) {
+          extraModels.push(cfg.model.trim());
+        }
+      } catch {
+        // ignore missing settings
+      }
+    }
+    return {
+      ...parsed,
+      discoveredModels: mergeUniqueModels(extraModels, def.models),
+    };
+  }
+
+  if (id === "codex") {
+    const res = await runCliProbe(binaryPath, ["login", "status"], mergedPath, 3500);
+    const parsed = parseCodexLoginStatusOutput(res.code, `${res.stdout}\n${res.stderr}`);
+    const extraModels: string[] = [];
+    if (home) {
+      try {
+        const toml = await fs.readFile(`${home}/.codex/config.toml`, "utf8");
+        const m = toml.match(/^\s*model\s*=\s*["']([^"']+)["']/m);
+        if (m?.[1]?.trim()) extraModels.push(m[1].trim());
+      } catch {
+        // ignore
+      }
+      try {
+        const cacheRaw = await fs.readFile(`${home}/.codex/models_cache.json`, "utf8");
+        extraModels.push(...parseCodexModelsCache(cacheRaw));
+      } catch {
+        // ignore
+      }
+    }
+    return {
+      ...parsed,
+      discoveredModels: mergeUniqueModels(extraModels, def.models),
+    };
+  }
+
+  // Google Gemini CLI: check non-secret metadata (`google_accounts.json`, `settings.json`,
+  // and only existence/size of `oauth_creds.json` — NEVER reading any token).
+  let accountLabel: string | undefined;
+  let hasCredsFile = false;
+  let selectedType = "";
+  const extraModels: string[] = [];
+  if (home) {
+    try {
+      const acctRaw = await fs.readFile(`${home}/.gemini/google_accounts.json`, "utf8");
+      const acct = JSON.parse(acctRaw) as { active?: string };
+      if (typeof acct.active === "string" && acct.active.trim()) {
+        accountLabel = acct.active.trim();
+      }
+    } catch {
+      // ignore
+    }
+    try {
+      const setRaw = await fs.readFile(`${home}/.gemini/settings.json`, "utf8");
+      const setObj = JSON.parse(setRaw) as {
+        security?: { auth?: { selectedType?: string } };
+        model?: { name?: string } | string;
+      };
+      selectedType = String(setObj.security?.auth?.selectedType ?? "");
+      const customModel =
+        typeof setObj.model === "string" ? setObj.model : setObj.model?.name;
+      if (typeof customModel === "string" && customModel.trim()) {
+        extraModels.push(customModel.trim());
+      }
+    } catch {
+      // ignore
+    }
+    try {
+      const st = await fs.stat(`${home}/.gemini/oauth_creds.json`);
+      hasCredsFile = st.size > 10;
+    } catch {
+      hasCredsFile = false;
+    }
+  }
+  const hasEnvKey = Boolean(process.env.GEMINI_API_KEY?.trim());
+  const authStatus: CliAuthStatus =
+    hasCredsFile || hasEnvKey || (Boolean(accountLabel) && Boolean(selectedType))
+      ? "ready"
+      : "needs_login";
+  if (!accountLabel && hasEnvKey) {
+    accountLabel = "GEMINI_API_KEY";
+  }
+  return {
+    authStatus,
+    accountLabel,
+    discoveredModels: mergeUniqueModels(extraModels, def.models),
+  };
+}
+
 /**
  * Probes locally installed official subscription CLIs (`claude`, `codex`, `gemini`)
- * without ever reading or touching their OAuth tokens or credential files.
+ * for version, login readiness, account label, and locally discovered models —
+ * without ever reading or touching OAuth tokens or credential secrets.
  */
 export async function detectInstalledCliAgents(): Promise<DetectedCliAgent[]> {
   const mergedPath = await buildMergedPath();
@@ -226,19 +451,27 @@ export async function detectInstalledCliAgents(): Promise<DetectedCliAgent[]> {
           label: def.label,
           labelZh: def.labelZh,
           installed: false,
+          authStatus: "not_installed",
+          discoveredModels: [...def.models],
           binaryPath: "",
           version: "",
           installCmd: def.installCmd,
           loginCmd: def.loginCmd,
         };
       }
-      const version = await readCliVersion(bin, mergedPath);
+      const [version, probe] = await Promise.all([
+        readCliVersion(bin, mergedPath),
+        probeCliAuthAndModels(id, bin, mergedPath),
+      ]);
       return {
         id,
         providerId: def.providerId,
         label: def.label,
         labelZh: def.labelZh,
         installed: true,
+        authStatus: probe.authStatus,
+        accountLabel: probe.accountLabel,
+        discoveredModels: probe.discoveredModels,
         binaryPath: bin,
         version,
         installCmd: def.installCmd,
@@ -362,11 +595,11 @@ export function buildCliSpawnArgs(params: {
   }
 
   if (agent === "codex") {
-    const args: string[] = resumeSessionId
+    const args: string[] = cleanResume
       ? [
           "exec",
           "resume",
-          resumeSessionId,
+          cleanResume,
           "--json",
           "--skip-git-repo-check",
           "-s",
@@ -396,8 +629,8 @@ export function buildCliSpawnArgs(params: {
 
   // Google Gemini CLI
   const args: string[] = ["--output-format", "stream-json"];
-  if (resumeSessionId) {
-    args.push("--resume", resumeSessionId);
+  if (cleanResume) {
+    args.push("--resume", cleanResume);
   }
   if (cleanModel) {
     args.push("-m", cleanModel);
@@ -789,7 +1022,9 @@ export async function streamCliBackend(
             ? parseCodexStreamLine
             : parseGeminiStreamLine;
 
+      let emittedAnyDelta = false;
       child.on("stdout", (line) => {
+        if (settled) return;
         resetIdleTimer();
         const parsed = parser(line);
         if (parsed) {
@@ -801,10 +1036,12 @@ export async function streamCliBackend(
             streamError = parsed.error;
           }
           if (parsed.reasoningDelta) {
+            emittedAnyDelta = true;
             streamedReasoning += parsed.reasoningDelta;
             params.onDelta?.({ reasoning: parsed.reasoningDelta });
           }
           if (parsed.contentDelta) {
+            emittedAnyDelta = true;
             streamedContent += parsed.contentDelta;
             params.onDelta?.({ content: parsed.contentDelta });
           }
@@ -824,6 +1061,7 @@ export async function streamCliBackend(
 
         const trimmed = line.trim();
         if (trimmed && !trimmed.startsWith("{")) {
+          emittedAnyDelta = true;
           const chunk = `${line}\n`;
           streamedContent += chunk;
           params.onDelta?.({ content: chunk });
@@ -831,6 +1069,7 @@ export async function streamCliBackend(
       });
 
       child.on("stderr", (line) => {
+        if (settled) return;
         if (stderrBuf.length < 4000) {
           stderrBuf += `${line}\n`;
         }
@@ -850,7 +1089,9 @@ export async function streamCliBackend(
 
         const exitCode = res.code ?? -1;
         if (streamError) {
-          reject(new Error(`${def.label}: ${streamError}`));
+          const err = new Error(`${def.label}: ${streamError}`) as Error & { emittedAnyDelta?: boolean };
+          err.emittedAnyDelta = emittedAnyDelta;
+          reject(err);
           return;
         }
         if (exitCode !== 0 && (!streamedContent.trim() || !sawStructuredEvent)) {
@@ -862,7 +1103,9 @@ export async function streamCliBackend(
             /auth|login|unauthorized|not logged in|api key|credential/i.test(detail)
               ? ` (Run \`${def.loginCmd}\` in Terminal first)`
               : "";
-          reject(new Error(`${def.label} failed: ${detail}${loginHint}`));
+          const err = new Error(`${def.label} failed: ${detail}${loginHint}`) as Error & { emittedAnyDelta?: boolean };
+          err.emittedAnyDelta = emittedAnyDelta;
+          reject(err);
           return;
         }
 
@@ -906,7 +1149,8 @@ export async function streamCliBackend(
       try {
         return await runOnce(params.resumeSessionId);
       } catch (err) {
-        if (params.signal?.aborted) throw err;
+        const hadDelta = Boolean((err as { emittedAnyDelta?: boolean } | null)?.emittedAnyDelta);
+        if (params.signal?.aborted || hadDelta) throw err;
         return await runOnce(undefined);
       }
     }

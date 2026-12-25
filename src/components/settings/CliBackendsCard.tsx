@@ -34,11 +34,18 @@ export function CliBackendsCard(props: CliBackendsCardProps) {
     try {
       const found = await detectInstalledCliAgents();
       detectedClis.set(found);
+      // Automatically sync locally discovered models into each installed CLI provider
+      for (const cli of found) {
+        if (cli.installed && cli.discoveredModels.length > 0) {
+          props.onSetProviderModels(cli.providerId, cli.discoveredModels);
+        }
+      }
       if (!silent) {
+        const readyCount = found.filter((c) => c.authStatus === "ready").length;
         const installedCount = found.filter((c) => c.installed).length;
         props.onNotice(
           installedCount > 0
-            ? L("models.cliScanFound", { count: installedCount })
+            ? L("models.cliScanSummary", { installed: installedCount, ready: readyCount })
             : L("models.cliScanNone"),
         );
       }
@@ -56,10 +63,11 @@ export function CliBackendsCard(props: CliBackendsCardProps) {
 
   const handleConnectCliAgent = (cli: DetectedCliAgent) => {
     const def = CLI_AGENT_DEFINITIONS[cli.id];
+    const models = cli.discoveredModels.length > 0 ? cli.discoveredModels : def.models;
     props.onSaveProviderUrl(def.providerId, def.baseUrl);
     props.onSaveProviderKey(def.providerId, "cli-session");
-    props.onSetProviderModels(def.providerId, def.models);
-    props.onActivateCloudModel(def.providerId, def.baseUrl, def.defaultModel);
+    props.onSetProviderModels(def.providerId, models);
+    props.onActivateCloudModel(def.providerId, def.baseUrl, models[0] ?? def.defaultModel);
     props.onNotice(L("models.cliConnected", { name: zh() ? cli.labelZh : cli.label }));
   };
 
@@ -87,56 +95,117 @@ export function CliBackendsCard(props: CliBackendsCardProps) {
               const isActiveCli = () =>
                 props.routeTarget() === "cloud" &&
                 props.cloudConfig().baseUrl === CLI_AGENT_DEFINITIONS[cli().id].baseUrl;
+              const isReady = () => cli().authStatus === "ready";
+              const needsLogin = () => cli().installed && cli().authStatus === "needs_login";
+              const dotClass = () =>
+                isReady()
+                  ? "bg-emerald-500"
+                  : needsLogin()
+                    ? "bg-amber-500"
+                    : "bg-muted-foreground/50";
+              const statusBadgeText = () =>
+                isReady()
+                  ? L("models.cliStatusReady")
+                  : needsLogin()
+                    ? L("models.cliStatusNeedsLogin")
+                    : cli().installed
+                      ? L("models.cliStatusInstalled")
+                      : L("models.cliStatusNotInstalled");
+              const subtitleText = () => {
+                if (!cli().installed) return cli().installCmd;
+                const parts: string[] = [];
+                if (cli().version) parts.push(cli().version);
+                if (cli().accountLabel) {
+                  parts.push(cli().accountLabel!);
+                } else if (needsLogin()) {
+                  parts.push(L("models.cliLoginPrompt", { cmd: cli().loginCmd }));
+                }
+                if (cli().discoveredModels.length > 0) {
+                  parts.push(L("models.cliModelCount", { count: cli().discoveredModels.length }));
+                }
+                return parts.join(" · ");
+              };
+
               return (
                 <View class="px-2.5 py-2 rounded-lg bg-secondary/70 border border-border/60 flex-row items-center justify-between gap-2">
                   <View class="flex-row items-center gap-2 flex-1 min-w-0">
                     <View
-                      class="w-2 h-2 rounded-full"
-                      style={{
-                        backgroundColor: cli().installed ? "#28a948" : "#9a9aa4",
-                      }}
+                      class={`w-2 h-2 rounded-full shrink-0 ${dotClass()}`}
                     />
                     <View class="flex-1 min-w-0">
+                      <View class="flex-row items-center gap-1.5">
+                        <Text
+                          class="text-xs font-medium text-foreground"
+                          style={{ numberOfLines: 1 }}
+                        >
+                          {zh() ? cli().labelZh : cli().label}
+                        </Text>
+                        <View
+                          class={`px-1.5 py-0.5 rounded ${
+                            isReady()
+                              ? "bg-emerald-500/15"
+                              : needsLogin()
+                                ? "bg-amber-500/15"
+                                : "bg-muted"
+                          }`}
+                        >
+                          <Text
+                            class={`text-xs font-medium ${
+                              isReady()
+                                ? "text-emerald-600"
+                                : needsLogin()
+                                  ? "text-amber-600"
+                                  : "text-muted-foreground"
+                            }`}
+                          >
+                            {statusBadgeText()}
+                          </Text>
+                        </View>
+                      </View>
                       <Text
-                        class="text-xs font-medium text-foreground"
+                        class="text-xs text-muted-foreground mt-0.5"
                         style={{ numberOfLines: 1 }}
                       >
-                        {zh() ? cli().labelZh : cli().label}
-                      </Text>
-                      <Text
-                        class="text-xs text-muted-foreground"
-                        style={{ numberOfLines: 1 }}
-                      >
-                        {cli().installed
-                          ? `${cli().version || cli().binaryPath} · ${cli().loginCmd}`
-                          : cli().installCmd}
+                        {subtitleText()}
                       </Text>
                     </View>
                   </View>
-                  <View class="flex-row items-center gap-1.5">
-                    <View
-                      role="button"
-                      class="px-2 py-1 rounded-md bg-card border border-border hover:bg-muted/80 active:scale-95"
-                      onPress={() => {
-                        const cmd = cli().installed ? cli().loginCmd : cli().installCmd;
-                        void Clipboard.writeText(cmd).then(() =>
-                          props.onNotice(L("connectors.copiedGatewayUrl", { url: cmd })),
-                        );
-                      }}
-                    >
-                      <Text class="text-xs text-muted-foreground">
-                        {cli().installed ? L("models.cliCopyLogin") : L("models.cliCopyInstall")}
-                      </Text>
-                    </View>
+                  <View class="flex-row items-center gap-1.5 shrink-0">
+                    <If when={!isReady()}>
+                      <View
+                        role="button"
+                        class="px-2 py-1 rounded-md bg-card border border-border hover:bg-muted/80 active:scale-95"
+                        onPress={() => {
+                          const cmd = cli().installed ? cli().loginCmd : cli().installCmd;
+                          void Clipboard.writeText(cmd).then(() =>
+                            props.onNotice(L("connectors.copiedGatewayUrl", { url: cmd })),
+                          );
+                        }}
+                      >
+                        <Text class="text-xs text-foreground">
+                          {cli().installed ? L("models.cliCopyLogin") : L("models.cliCopyInstall")}
+                        </Text>
+                      </View>
+                    </If>
                     <If when={cli().installed}>
                       <View
                         role="button"
                         class={`px-2.5 py-1 rounded-md active:scale-95 ${
-                          isActiveCli() ? "bg-emerald-600" : "bg-primary"
+                          isActiveCli()
+                            ? "bg-emerald-600"
+                            : isReady()
+                              ? "bg-primary"
+                              : "bg-secondary border border-border"
                         }`}
                         onPress={() => handleConnectCliAgent(cli())}
                       >
-                        <Text class="text-xs font-medium text-primary-foreground">
+                        <Text
+                          class={`text-xs font-medium ${
+                            isActiveCli() || isReady()
+                              ? "text-primary-foreground"
+                              : "text-muted-foreground"
+                          }`}
+                        >
                           {isActiveCli() ? L("common.connected") : L("common.connect")}
                         </Text>
                       </View>
