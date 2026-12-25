@@ -466,7 +466,7 @@ export function Composer(props: ComposerProps) {
                   <View
                     role="button"
                     accessibilityLabel={L("composer.attachOptions")}
-                    class={`w-8 h-8 -ml-1.5 rounded-full items-center justify-center transition-all duration-150 active:scale-95 focus-visible:ring-2 focus-visible:ring-ring ${
+                    class={`w-8 h-8 -ml-2 rounded-full items-center justify-center transition-all duration-150 active:scale-95 focus-visible:ring-2 focus-visible:ring-ring ${
                       props.plusMenuOpen() ? "bg-muted" : "hover:bg-muted/70"
                     }`}
                     onPress={() => {
@@ -502,11 +502,13 @@ export function Composer(props: ComposerProps) {
                             : "#8a8a94",
                       }}
                     />
-                    <Text class="text-xs font-medium text-foreground">
+                    <Text class="text-xs leading-none font-medium text-foreground">
                       {props.currentModelDisplay()}
                     </Text>
                     <If when={Boolean(props.startingModelId?.())}>
-                      <Text class="text-xs text-muted-foreground">· {L("tools.loadingModel")}</Text>
+                      <Text class="text-xs leading-none text-muted-foreground">
+                        · {L("tools.loadingModel")}
+                      </Text>
                     </If>
                     <Icon name="chevron-down" size={13} tone="muted" />
                   </View>
@@ -523,7 +525,9 @@ export function Composer(props: ComposerProps) {
                       props.onTogglePermMenu();
                     }}
                   >
-                    <Text class="text-xs text-muted-foreground">{permissionLabel()}</Text>
+                    <Text class="text-xs leading-none text-muted-foreground">
+                      {permissionLabel()}
+                    </Text>
                     <Icon name="chevron-down" size={13} tone="muted" />
                   </View>
 
@@ -544,7 +548,7 @@ export function Composer(props: ComposerProps) {
                       tone={props.enableThinking() ? "accent" : "muted"}
                     />
                     <Text
-                      class={`text-xs font-medium ${
+                      class={`text-xs leading-none font-medium ${
                         props.enableThinking() ? "text-accent" : "text-muted-foreground"
                       }`}
                     >
@@ -569,7 +573,7 @@ export function Composer(props: ComposerProps) {
                       tone={props.webSearchEnabled() ? "accent" : "muted"}
                     />
                     <Text
-                      class={`text-xs font-medium ${
+                      class={`text-xs leading-none font-medium ${
                         props.webSearchEnabled() ? "text-accent" : "text-muted-foreground"
                       }`}
                     >
@@ -584,7 +588,7 @@ export function Composer(props: ComposerProps) {
                     <View
                       role="button"
                       accessibilityLabel="Compact context"
-                      class="h-7 px-2 rounded-lg hover:bg-muted/70 flex-row items-center gap-1"
+                      class="h-8 px-2.5 rounded-full hover:bg-muted/70 flex-row items-center gap-1"
                       onPress={props.onCompactContext}
                     >
                       <View
@@ -594,7 +598,7 @@ export function Composer(props: ComposerProps) {
                             (props.contextPercent?.() ?? 0) >= 75 ? "#d97706" : "#8a8a94",
                         }}
                       />
-                      <Text class="text-xs text-muted-foreground">
+                      <Text class="text-xs leading-none text-muted-foreground">
                         {props.contextPercent?.() ?? 0}%
                       </Text>
                     </View>
@@ -611,7 +615,7 @@ export function Composer(props: ComposerProps) {
                           class="h-8 px-2.5 rounded-full items-center justify-center flex-row gap-1 transition-all duration-150 active:scale-95 hover:bg-muted/70"
                           onPress={() => props.onToggleVoice?.()}
                         >
-                          <Text class="text-xs font-medium text-muted-foreground">
+                          <Text class="text-xs leading-none font-medium text-muted-foreground">
                             {L("composerBar.mic")}
                           </Text>
                         </View>
@@ -619,7 +623,7 @@ export function Composer(props: ComposerProps) {
                     >
                       <View class="h-8 px-2.5 rounded-full bg-accent/10 flex-row items-center gap-1.5">
                         <View class="w-1.5 h-1.5 rounded-full bg-accent" />
-                        <Text class="text-xs font-medium text-accent">
+                        <Text class="text-xs leading-none font-medium text-accent">
                           {L("voice.transcribing")}
                         </Text>
                       </View>
