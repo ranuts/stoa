@@ -58,44 +58,21 @@ jobs:
         shell: pwsh
         run: irm https://nsh.dev/install.ps1 | iex
 
-      - name: Stage llama.cpp & build self-contained macOS DMG
+      - name: Build slim macOS DMG (on-demand engine install)
         if: matrix.target == 'macos'
         run: |
-          brew install llama.cpp
           bash scripts/package-macos.sh
           bash scripts/package-dmg.sh
 
-      - name: Fetch prebuilt llama.cpp & build self-contained Linux bundle
+      - name: Build slim Linux bundle (on-demand engine install)
         if: matrix.target == 'linux'
-        env:
-          GH_TOKEN: ${{ github.token }}
         run: |
-          sudo apt-get update && sudo apt-get install -y patchelf
-          TAG=$(gh release list --repo ggml-org/llama.cpp --limit 10 --json tagName --jq '[.[] | select(.tagName | startswith("b"))][0].tagName')
-          echo "Using llama.cpp $TAG"
-          mkdir -p /tmp/llama-linux
-          gh release download "$TAG" --repo ggml-org/llama.cpp --pattern "llama-${TAG}-bin-ubuntu-x64.tar.gz" -D /tmp/llama-linux
-          tar -xzf /tmp/llama-linux/llama-*-bin-ubuntu-x64.tar.gz -C /tmp/llama-linux
-          LLAMA_DIR=$(dirname "$(find /tmp/llama-linux -name llama-server -type f | head -n 1)")
-          echo "$LLAMA_DIR" >> "$GITHUB_PATH"
-          export PATH="$LLAMA_DIR:$PATH"
           bash scripts/package.sh linux
 
-      - name: Fetch prebuilt llama.cpp & build self-contained Windows bundle
+      - name: Build slim Windows bundle (on-demand engine install)
         if: matrix.target == 'windows'
         shell: pwsh
-        env:
-          GH_TOKEN: ${{ github.token }}
         run: |
-          $tag = gh release list --repo ggml-org/llama.cpp --limit 10 --json tagName --jq '[.[] | select(.tagName | startswith("b"))][0].tagName'
-          Write-Host "Using llama.cpp $tag"
-          New-Item -ItemType Directory -Force -Path "$env:TEMP\llama-win" | Out-Null
-          gh release download $tag --repo ggml-org/llama.cpp --pattern "llama-$tag-bin-win-cpu-x64.zip" -D "$env:TEMP\llama-win"
-          $zip = Get-ChildItem "$env:TEMP\llama-win\*.zip" | Select-Object -First 1
-          Expand-Archive -Path $zip.FullName -DestinationPath "$env:TEMP\llama-win\extracted" -Force
-          $srv = Get-ChildItem "$env:TEMP\llama-win\extracted" -Recurse -Filter "llama-server.exe" | Select-Object -First 1
-          $llamaDir = Split-Path $srv.FullName
-          $env:PATH = "$llamaDir;$env:PATH"
           pwsh scripts/package-windows.ps1
 
       - name: Upload artifact
@@ -124,9 +101,9 @@ jobs:
           curl -fsSL https://nsh.dev/install.sh | sh
           echo "$HOME/.nsh/bin" >> "$GITHUB_PATH"
           "$HOME/.nsh/bin/nsh" component add android || true
-      - name: Package Android APK
+      - name: Package slim Android APK (arm64-v8a)
         run: |
-          nsh package --target android
+          nsh package --target android --abi arm64-v8a
           cp .nsh/out/Stoa.apk .nsh/out/Stoa-android.apk
       - name: Upload Android APK artifact
         uses: actions/upload-artifact@v4

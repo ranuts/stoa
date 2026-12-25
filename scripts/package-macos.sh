@@ -2,21 +2,24 @@
 set -euo pipefail
 
 # macOS bundler for Stoa:
-# - Default (standalone): embeds llama-server + @rpath dylibs + Metal/CPU plugins into Stoa.app
-# - --thin: builds a lightweight base Stoa.app (~15-30 MB) with ZERO bundled binaries;
-#           users install llama-server, ffmpeg, whisper-cli, and models on demand via Settings -> Runtime.
+# - Default (thin / on-demand): builds a lightweight base Stoa.app (~26 MB, ~11 MB DMG) with ZERO
+#   bundled engine binaries; users install llama-server, ffmpeg, whisper-cli, and models step-by-step
+#   on demand via Settings -> Runtime & Engine.
+# - --standalone / --bundle-llama: embeds llama-server + @rpath dylibs + Metal/CPU plugins into Stoa.app.
 # - --dmg: additionally creates a compressed macOS .dmg image in .nsh/out/.
 # - --bundle-models: copies cached GGUF weights into Stoa.app (standalone mode).
 
 ROOT_DIR="$(cd "$(dirname "$0")/.." && pwd)"
 cd "$ROOT_DIR"
 
-THIN_MODE=false
+THIN_MODE=true
 BUILD_DMG=false
 BUNDLE_MODELS=false
 for arg in "$@"; do
   if [[ "$arg" == "--thin" ]]; then
     THIN_MODE=true
+  elif [[ "$arg" == "--standalone" || "$arg" == "--bundle-llama" ]]; then
+    THIN_MODE=false
   elif [[ "$arg" == "--dmg" ]]; then
     BUILD_DMG=true
   elif [[ "$arg" == "--bundle-models" ]]; then

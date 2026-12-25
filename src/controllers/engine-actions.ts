@@ -183,7 +183,17 @@ export function createEngineActions(hooks: EngineActionHooks) {
       await refreshModelsAndGgufs();
       void restoreKvSlot(store.baseUrl(), `stoa-${model.id}.bin`).catch(() => undefined);
     } catch (err) {
-      store.engineLog.set(err instanceof Error ? err.message : String(err));
+      const msg = err instanceof Error ? err.message : String(err);
+      store.engineLog.set(msg);
+      if (msg.toLowerCase().includes("not found") || msg.toLowerCase().includes("llama-server")) {
+        store.drawerTab.set("advanced");
+        store.drawerOpen.set(true);
+        showNotice(
+          store.locale() === "zh"
+            ? "未检测到本地引擎 llama-server，请在「运行环境」中点击一键安装"
+            : "Local llama-server not found — click Install in Runtime & Engine",
+        );
+      }
     } finally {
       modelStartInFlight = false;
       store.busyModelId.set(null);

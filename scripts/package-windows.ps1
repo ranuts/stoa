@@ -1,7 +1,11 @@
+param(
+  [switch]$Standalone
+)
+
 $ErrorActionPreference = "Stop"
 
-# Self-contained Windows bundler for Stoa (NSH + embedded llama-server.exe & DLLs).
-# Usage: pwsh scripts/package-windows.ps1
+# Lightweight Windows bundler for Stoa (on-demand runtime install by default; pass -Standalone to embed llama-server.exe).
+# Usage: pwsh scripts/package-windows.ps1 [-Standalone]
 
 Set-Location (Join-Path $PSScriptRoot "..")
 
@@ -20,18 +24,20 @@ $outDir = ".nsh/out"
 $exe = Get-ChildItem -Path $outDir -Recurse -Filter "*.exe" -ErrorAction SilentlyContinue | Select-Object -First 1
 $bundleRoot = if ($exe) { Split-Path $exe.FullName } else { $outDir }
 
-$llama = Get-Command "llama-server.exe" -ErrorAction SilentlyContinue
-if ($llama) {
-  $binDir = Join-Path $bundleRoot "bin"
-  Write-Host "==> Embedding llama-server.exe and runtime DLLs into $binDir"
-  New-Item -ItemType Directory -Force -Path $binDir | Out-Null
-  Copy-Item $llama.Source (Join-Path $binDir "llama-server.exe") -Force
-  $srcDir = Split-Path $llama.Source
-  Get-ChildItem -Path $srcDir -Filter "*.dll" | ForEach-Object {
-    Copy-Item $_.FullName (Join-Path $binDir $_.Name) -Force
+if ($Standalone) {
+  $llama = Get-Command "llama-server.exe" -ErrorAction SilentlyContinue
+  if ($llama) {
+    $binDir = Join-Path $bundleRoot "bin"
+    Write-Host "==> Embedding llama-server.exe and runtime DLLs into $binDir"
+    New-Item -ItemType Directory -Force -Path $binDir | Out-Null
+    Copy-Item $llama.Source (Join-Path $binDir "llama-server.exe") -Force
+    $srcDir = Split-Path $llama.Source
+    Get-ChildItem -Path $srcDir -Filter "*.dll" | ForEach-Object {
+      Copy-Item $_.FullName (Join-Path $binDir $_.Name) -Force
+    }
   }
 } else {
-  Write-Host "==> llama-server.exe not on PATH; packaged UI shell (install llama.cpp or point to remote/cloud server)"
+  Write-Host "==> Packaged lightweight Windows shell (users install llama-server on demand via Settings -> Runtime)"
 }
 
 $zipPath = Join-Path $outDir "Stoa-windows-x64.zip"

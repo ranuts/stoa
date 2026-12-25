@@ -29,7 +29,13 @@ case "$TARGET" in
     nsh package --target linux
 
     OUT_DIR=".nsh/out"
-    if command -v llama-server >/dev/null 2>&1; then
+    STANDALONE=false
+    for arg in "$@"; do
+      if [[ "$arg" == "--standalone" || "$arg" == "--bundle-llama" ]]; then
+        STANDALONE=true
+      fi
+    done
+    if [[ "$STANDALONE" == true ]] && command -v llama-server >/dev/null 2>&1; then
       LLAMA_BIN="$(command -v llama-server)"
       BIN_DIR="$OUT_DIR/bin"
       mkdir -p "$BIN_DIR"
@@ -44,7 +50,7 @@ case "$TARGET" in
         patchelf --set-rpath '$ORIGIN' "$BIN_DIR/llama-server" 2>/dev/null || true
       fi
     else
-      echo "==> llama-server not on PATH; packaged Linux shell (install llama.cpp or connect to remote/cloud server)"
+      echo "==> Packaged lightweight Linux shell (users install llama-server on demand via Settings -> Runtime)"
     fi
 
     if [[ -d "$OUT_DIR" ]]; then
@@ -63,13 +69,21 @@ case "$TARGET" in
     echo "==> Packaging Windows app with nsh package --target windows"
     nsh package --target windows
     ;;
-  ios|android|web)
+  android)
+    echo "==> Checking and testing Stoa"
+    nsh check
+    nsh test
+    rm -rf assets/bin
+    echo "==> Packaging slim Android APK (arm64-v8a) with nsh package --target android --abi arm64-v8a"
+    nsh package --target android --abi arm64-v8a "$@"
+    ;;
+  ios|web)
     echo "==> Checking and testing Stoa"
     nsh check
     nsh test
     rm -rf assets/bin
     echo "==> Packaging $TARGET app with nsh package --target $TARGET"
-    nsh package --target "$TARGET"
+    nsh package --target "$TARGET" "$@"
     ;;
   *)
     echo "Unsupported target: $TARGET (expected: macos | linux | windows | ios | android | web)" >&2
