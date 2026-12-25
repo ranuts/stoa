@@ -287,6 +287,9 @@ export async function callChromeMcpTool(prefixedName: string, rawArgs: string): 
   const realName = prefixedName.startsWith("chrome__")
     ? prefixedName.slice("chrome__".length)
     : prefixedName;
+  if (!CURATED_CHROME_TOOLS.has(realName)) {
+    throw new Error(`Blocked uncurated Chrome MCP tool: ${realName}`);
+  }
   let parsedArgs: Record<string, unknown> = {};
   if (rawArgs.trim()) {
     try {

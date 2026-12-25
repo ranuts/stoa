@@ -191,9 +191,10 @@ export async function searchViaCloudApi(
   config: CloudSearchConfig,
   query: string,
   limit = 5,
+  signal?: AbortSignal,
 ): Promise<WebSearchResult[]> {
   const key = config.apiKey.trim();
-  const q = query.trim();
+  const q = maskSecretsForCloud(query.trim()).text;
   if (!key || !q || config.provider === "none") return [];
 
   if (config.provider === "tavily") {
@@ -210,6 +211,7 @@ export async function searchViaCloudApi(
         }),
       },
       8000,
+      signal,
     );
     if (!res.ok) throw new Error(`Tavily HTTP ${res.status}`);
     const data = (await res.json()) as {
@@ -236,6 +238,7 @@ export async function searchViaCloudApi(
         },
       },
       8000,
+      signal,
     );
     if (!res.ok) throw new Error(`Brave Search HTTP ${res.status}`);
     const data = (await res.json()) as {
@@ -263,6 +266,7 @@ export async function buildWebGroundingContext(
   rewrittenQuery: string,
   chromeSearch?: (query: string) => Promise<WebSearchResult[]>,
   cloudSearch?: CloudSearchConfig,
+  signal?: AbortSignal,
 ): Promise<WebGroundingOutcome> {
   const effectiveQuery = rewrittenQuery.trim();
   const hasCloud = Boolean(
@@ -310,7 +314,7 @@ export async function buildWebGroundingContext(
 
   if (hasCloud && cloudSearch && cloudSearch.provider !== "none") {
     try {
-      const rawApiHits = await searchViaCloudApi(cloudSearch, effectiveQuery, 5);
+      const rawApiHits = await searchViaCloudApi(cloudSearch, effectiveQuery, 5, signal);
       const apiHits = filterRelevantResults(effectiveQuery, rawApiHits);
       if (apiHits.length > 0) {
         return formatOutcome(apiHits, cloudSearch.provider);
@@ -323,13 +327,44 @@ export async function buildWebGroundingContext(
   return { query: effectiveQuery, contextBlock: "", sources: [], provider: "none" };
 }
 
+function isBlockedSsrfHost(hostname: string): boolean {
+  const h = hostname.trim().toLowerCase().replace(/^\[|\]$/g, "");
+  if (!h) return true;
+  if (h === "localhost" || h.endsWith(".localhost") || h === "::1" || h === "0.0.0.0") {
+    return true;
+  }
+  if (h.startsWith("fe80:") || h.startsWith("fc") || h.startsWith("fd") || h.startsWith("::ffff:")) {
+    return true;
+  }
+  const parts = h.split(".");
+  if (parts.length === 4 && parts.every((p) => /^\d+$/.test(p))) {
+    const [a, b] = parts.map(Number);
+    if (a === 127 || a === 10 || a === 0) return true;
+    if (a === 169 && b === 254) return true;
+    if (a === 172 && b >= 16 && b <= 31) return true;
+    if (a === 192 && b === 168) return true;
+    if (a === 100 && b >= 64 && b <= 127) return true;
+  }
+  return false;
+}
+
 /**
  * Fetches an explicit user- or tool-specified URL and extracts readable plain text.
+ * Blocks loopback, RFC1918, and cloud metadata IP ranges to prevent SSRF.
  */
 export async function fetchWebPage(rawUrl: string, maxChars = 6000): Promise<string> {
   const url = rawUrl.trim();
   if (!/^https?:\/\//i.test(url)) {
     throw new Error("Only http:// and https:// URLs are supported");
+  }
+  let parsed: URL;
+  try {
+    parsed = new URL(url);
+  } catch {
+    throw new Error("Invalid URL");
+  }
+  if (isBlockedSsrfHost(parsed.hostname)) {
+    throw new Error("Blocked private/loopback URL (SSRF protection)");
   }
   const res = await fetchWithTimeout(
     url,
@@ -342,6 +377,16 @@ export async function fetchWebPage(rawUrl: string, maxChars = 6000): Promise<str
     },
     8000,
   );
+  if (res.url) {
+    try {
+      const finalUrl = new URL(res.url);
+      if (isBlockedSsrfHost(finalUrl.hostname)) {
+        throw new Error("Blocked redirect to private/loopback URL (SSRF protection)");
+      }
+    } catch (err) {
+      if (err instanceof Error && err.message.includes("SSRF")) throw err;
+    }
+  }
   if (!res.ok) {
     throw new Error(`HTTP ${res.status} fetching ${url}`);
   }

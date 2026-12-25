@@ -21,6 +21,7 @@ async function mcpRpc<T>(
   method: string,
   params?: Record<string, unknown>,
   authToken?: string,
+  timeoutMs = 20_000,
 ): Promise<T> {
   const headers: Record<string, string> = {
     "Content-Type": "application/json",
@@ -29,16 +30,24 @@ async function mcpRpc<T>(
   if (authToken?.trim()) {
     headers.Authorization = `Bearer ${authToken.trim()}`;
   }
-  const res = await fetch(url, {
-    method: "POST",
-    headers,
-    body: JSON.stringify({
-      jsonrpc: "2.0",
-      id: rpcId++,
-      method,
-      ...(params ? { params } : {}),
-    }),
-  });
+  const ac = new AbortController();
+  const timer = setTimeout(() => ac.abort(), timeoutMs);
+  let res: Response;
+  try {
+    res = await fetch(url, {
+      method: "POST",
+      headers,
+      signal: ac.signal,
+      body: JSON.stringify({
+        jsonrpc: "2.0",
+        id: rpcId++,
+        method,
+        ...(params ? { params } : {}),
+      }),
+    });
+  } finally {
+    clearTimeout(timer);
+  }
   if (!res.ok) {
     throw new Error(`MCP HTTP ${res.status}`);
   }

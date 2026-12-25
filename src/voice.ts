@@ -557,20 +557,35 @@ export async function transcribeAudioFile(
     const model = backend.cloudUrl.includes("groq.com")
       ? "whisper-large-v3-turbo"
       : "whisper-1";
+    // Pass Authorization header via curl stdin (`-K -`) so the API key never appears in `ps` args
+    const escapedKey = backend.cloudKey.replaceAll("\\", "\\\\").replaceAll('"', '\\"').replaceAll("\r", "").replaceAll("\n", "");
     const curlArgs = [
       "-sS",
+      "-K",
+      "-",
       "-X",
       "POST",
       endpoint,
-      "-H",
-      `Authorization: Bearer ${backend.cloudKey}`,
       "-F",
       `file=@${wavPath}`,
       "-F",
       `model=${model}`,
       ...(lang !== "auto" ? ["-F", `language=${lang}`] : []),
     ];
-    const res = await run("curl", curlArgs, { timeoutMs: 30_000 });
+    const res = await new Promise<{ code: number; stdout: string; stderr: string }>((resolve, reject) => {
+      try {
+        let stdout = "";
+        let stderr = "";
+        const child = spawn("curl", curlArgs, { stdin: "pipe", timeoutMs: 30_000 });
+        child.on("stdout", (chunk) => { stdout += String(chunk); });
+        child.on("stderr", (chunk) => { stderr += String(chunk); });
+        child.on("exit", (info) => resolve({ code: info.code ?? -1, stdout, stderr }));
+        child.write(`header = "Authorization: Bearer ${escapedKey}"\n`);
+        child.end();
+      } catch (err) {
+        reject(err);
+      }
+    });
     if (res.code !== 0) throw new Error(res.stderr.trim() || `curl exit ${res.code}`);
     const parsed = JSON.parse(res.stdout) as { text?: string; error?: { message?: string } };
     if (parsed.error?.message) throw new Error(parsed.error.message);

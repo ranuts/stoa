@@ -210,7 +210,7 @@ export async function executeLocalTool(
         if (workspaceDir && realDir !== dirPath && !(await isRealPathInsideWorkspace(realDir, workspaceDir))) {
           return "Error: symlink pointing outside bound workspace is blocked";
         }
-        const entries = await fs.readdir(dirPath);
+        const entries = await fs.readdir(realDir);
         const limited = entries.slice(0, 40);
         return compactToolOutput(
           JSON.stringify({
@@ -326,7 +326,7 @@ export async function executeLocalTool(
         if (workspaceDir && realPath !== filePath && !(await isRealPathInsideWorkspace(realPath, workspaceDir))) {
           return "Error: symlink pointing outside bound workspace is blocked";
         }
-        const content = await fs.readFile(filePath, "utf8");
+        const content = await fs.readFile(realPath, "utf8");
         const startLine =
           typeof args.startLine === "number" ? Math.max(1, Math.floor(args.startLine)) : undefined;
         const endLine =
@@ -484,12 +484,12 @@ export async function executeLocalTool(
         if (isSensitivePath(realPath)) {
           return "Error: writing to sensitive file path is blocked";
         }
-        if (workspaceDir && realPath !== filePath && !(await isRealPathInsideWorkspace(realPath, workspaceDir))) {
-          return "Error: symlink pointing outside bound workspace is blocked";
+        if (workspaceDir && !(await isRealPathInsideWorkspace(realPath, workspaceDir))) {
+          return "Error: writing outside bound workspace is blocked";
         }
         const content = String(args.content ?? "");
-        await fs.writeFile(filePath, content);
-        return JSON.stringify({ ok: true, path: filePath, bytes: content.length });
+        await fs.writeFile(realPath, content);
+        return JSON.stringify({ ok: true, path: realPath, bytes: content.length });
       }
 
       case "edit_file": {
@@ -499,23 +499,23 @@ export async function executeLocalTool(
         if (isSensitivePath(realPath)) {
           return "Error: editing sensitive file path is blocked";
         }
-        if (workspaceDir && realPath !== filePath && !(await isRealPathInsideWorkspace(realPath, workspaceDir))) {
-          return "Error: symlink pointing outside bound workspace is blocked";
+        if (workspaceDir && !(await isRealPathInsideWorkspace(realPath, workspaceDir))) {
+          return "Error: editing outside bound workspace is blocked";
         }
         const oldStr = String(args.old_str ?? "");
         const newStr = String(args.new_str ?? "");
         if (!oldStr) return "Error: old_str must be non-empty";
-        const current = await fs.readFile(filePath, "utf8");
+        const current = await fs.readFile(realPath, "utf8");
         if (!current.includes(oldStr)) {
-          return `Error: old_str not found in ${filePath}. Read the file first to copy exact lines.`;
+          return `Error: old_str not found in ${realPath}. Read the file first to copy exact lines.`;
         }
         const replaceAll = Boolean(args.replace_all);
         const updated = replaceAll
           ? current.split(oldStr).join(newStr)
           : current.replace(oldStr, newStr);
         const count = replaceAll ? current.split(oldStr).length - 1 : 1;
-        await fs.writeFile(filePath, updated);
-        return JSON.stringify({ ok: true, path: filePath, replacements: count });
+        await fs.writeFile(realPath, updated);
+        return JSON.stringify({ ok: true, path: realPath, replacements: count });
       }
 
       case "run_shell": {

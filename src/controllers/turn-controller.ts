@@ -35,7 +35,25 @@ export function createTurnController(hooks: TurnControllerHooks) {
   const { desktop, store, updateSession, openDrawer, showNotice } = hooks;
   let activeAbort: AbortController | null = null;
   let turnLock = false;
-  const queuedEntries: Array<{ sessionId: string; text: string }> = [];
+  const queuedEntries: Array<{ sessionId: string; text: string; images?: ImageAttachment[] }> = [];
+
+  function raceWithAbort<T>(promise: Promise<T>, signal: AbortSignal, fallback: T): Promise<T> {
+    if (signal.aborted) return Promise.resolve(fallback);
+    return new Promise<T>((resolve, reject) => {
+      const onAbort = () => resolve(fallback);
+      signal.addEventListener("abort", onAbort, { once: true });
+      promise.then(
+        (v) => {
+          signal.removeEventListener("abort", onAbort);
+          resolve(v);
+        },
+        (err) => {
+          signal.removeEventListener("abort", onAbort);
+          reject(err);
+        },
+      );
+    });
+  }
 
   const syncQueuedLabels = () => {
     store.queuedPrompts.set(queuedEntries.map((e) => e.text));
@@ -107,9 +125,15 @@ export function createTurnController(hooks: TurnControllerHooks) {
         setMaxTokens: (v) => store.maxTokens.set(v),
         setStreamingOverlay: (v) => store.streamingOverlay.set(v),
         updateSession,
-        requestToolApproval: hooks.requestToolApproval,
-        requestAskUser: hooks.requestAskUser,
-        requestWebSetup: hooks.requestWebSetup,
+        requestToolApproval: (req) =>
+          raceWithAbort(hooks.requestToolApproval(req), activeAbort!.signal, {
+            decision: "deny",
+            feedback: "Aborted by user",
+          }),
+        requestAskUser: (q, opts) =>
+          raceWithAbort(hooks.requestAskUser(q, opts), activeAbort!.signal, ""),
+        requestWebSetup: (q) =>
+          raceWithAbort(hooks.requestWebSetup(q), activeAbort!.signal, "local-only"),
         connectChromeMcp: async () => {
           await hooks.onToggleChromeMcp();
           return Boolean(store.chromeMcpConn());
@@ -165,17 +189,17 @@ export function createTurnController(hooks: TurnControllerHooks) {
       if (latest && latest.role === "assistant" && latest.content) {
         hooks.onNotifyIfBackground("Stoa · Reply Ready", latest.content);
       }
-      const nextQueued = queuedEntries.shift();
-      syncQueuedLabels();
-      if (nextQueued) {
-        setTimeout(() => void sendPrompt(nextQueued.text, nextQueued.sessionId), 60);
-      }
     }
   }
 
-  async function sendPrompt(overrideText?: string, targetSessionId?: string) {
+  async function sendPrompt(
+    overrideText?: string,
+    targetSessionId?: string,
+    overrideImages?: ImageAttachment[],
+  ) {
     const text = (overrideText ?? store.draft()).trim();
-    const hasPendingImages = !overrideText && store.pendingImages().length > 0;
+    const pendingImgs = overrideImages ?? (!overrideText ? store.pendingImages() : []);
+    const hasPendingImages = pendingImgs.length > 0;
     if (!text && !hasPendingImages) return;
 
     // Mobile Companion Mode: forward prompt directly to paired Desktop Stoa for execution
@@ -195,14 +219,18 @@ export function createTurnController(hooks: TurnControllerHooks) {
     const intendedSessionId = targetSessionId ?? store.activeSession().id;
 
     if (store.isGenerating() || turnLock) {
-      if (!overrideText) store.draft.set("");
+      const queuedImages = pendingImgs.length > 0 ? [...pendingImgs] : undefined;
+      if (!overrideText) {
+        store.draft.set("");
+        store.pendingImages.set([]);
+      }
       if (store.midStreamBehavior() === "steer") {
-        queuedEntries.unshift({ sessionId: intendedSessionId, text });
+        queuedEntries.unshift({ sessionId: intendedSessionId, text, images: queuedImages });
         syncQueuedLabels();
         activeAbort?.abort();
         showNotice(tr(store.locale(), "notices.steeringNow"));
       } else {
-        queuedEntries.push({ sessionId: intendedSessionId, text });
+        queuedEntries.push({ sessionId: intendedSessionId, text, images: queuedImages });
         syncQueuedLabels();
         showNotice(`${store.t().queuedLabel} (${queuedEntries.length})`);
       }
@@ -217,13 +245,15 @@ export function createTurnController(hooks: TurnControllerHooks) {
 
     // Proactive capture of explicit "remember ..." statements into scoped memory
     const explicitFact = extractExplicitMemory(text);
-    if (explicitFact && !store.memories().some((m) => m.content === explicitFact)) {
+    if (explicitFact) {
       const scope = workspaceScopeName(store.workspaceDir());
-      store.memories.update((list) => [
+      const merged = mergeMemories(store.memories(), [
         { id: nextId("mem"), content: explicitFact, enabled: true, createdAt: Date.now(), scope },
-        ...list,
       ]);
-      showNotice(tr(store.locale(), "notices.memorySaved", { scope }));
+      if (merged.length > store.memories().length) {
+        store.memories.set(merged);
+        showNotice(tr(store.locale(), "notices.memorySaved", { scope }));
+      }
     }
 
     turnLock = true;
@@ -264,9 +294,9 @@ export function createTurnController(hooks: TurnControllerHooks) {
         }
       }
 
-      const imgs = store.pendingImages();
+      const imgs = overrideImages ?? store.pendingImages();
       if (!overrideText) store.draft.set("");
-      store.pendingImages.set([]);
+      if (!overrideImages) store.pendingImages.set([]);
 
       const cur =
         store.sessions().find((s) => s.id === intendedSessionId) ?? store.activeSession();
@@ -293,6 +323,11 @@ export function createTurnController(hooks: TurnControllerHooks) {
       showNotice(err instanceof Error ? err.message : String(err));
     } finally {
       turnLock = false;
+      const nextQueued = queuedEntries.shift();
+      syncQueuedLabels();
+      if (nextQueued) {
+        void sendPrompt(nextQueued.text, nextQueued.sessionId, nextQueued.images);
+      }
     }
   }
 

@@ -437,7 +437,7 @@ test("guards workspace queries from web search, caches streaming blocks, formats
   expect(filtered[0].title).toContain("妇幼");
 
   // HITL fine-grained approval scopes, high-risk detection, line diff, and ask_user tool
-  expect(approvalScopeKey("run_shell", JSON.stringify({ command: "git status" })).key).toBe("run_shell:git");
+  expect(approvalScopeKey("run_shell", JSON.stringify({ command: "git status" })).key).toBe("run_shell:git status");
   expect(approvalScopeKey("run_shell", JSON.stringify({ command: "rm -rf /tmp/foo" })).key).toBe(null);
   expect(assessToolRisk("run_shell", JSON.stringify({ command: "sudo rm -rf /" })).level).toBe("high");
   expect(

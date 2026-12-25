@@ -67,11 +67,19 @@ async function resolveNodeBinary(): Promise<string> {
   return "node";
 }
 
-function isSafeOAuthEndpoint(rawUrl: string): boolean {
+function isLoopbackHost(hostname: string): boolean {
+  const h = hostname.toLowerCase();
+  return h === "127.0.0.1" || h === "localhost" || h === "[::1]";
+}
+
+function isSafeOAuthEndpoint(rawUrl: string, allowLoopback = false): boolean {
   try {
     const u = new URL(rawUrl);
-    if (u.protocol === "https:") return true;
-    if (u.protocol === "http:" && (u.hostname === "127.0.0.1" || u.hostname === "localhost")) {
+    if (u.protocol === "https:") {
+      if (!allowLoopback && isLoopbackHost(u.hostname)) return false;
+      return true;
+    }
+    if (allowLoopback && u.protocol === "http:" && isLoopbackHost(u.hostname)) {
       return true;
     }
     return false;
@@ -85,7 +93,13 @@ function isSafeOAuthEndpoint(rawUrl: string): boolean {
  * endpoint following RFC 9728 + RFC 8414.
  */
 export async function discoverMcpOAuthMetadata(mcpUrl: string): Promise<OAuthServerMetadata> {
-  if (!isSafeOAuthEndpoint(mcpUrl)) {
+  let allowLoopback = false;
+  try {
+    allowLoopback = isLoopbackHost(new URL(mcpUrl).hostname);
+  } catch {
+    // invalid URL handled below
+  }
+  if (!isSafeOAuthEndpoint(mcpUrl, allowLoopback)) {
     throw new Error("MCP OAuth endpoint must use HTTPS (or loopback HTTP).");
   }
   const parsed = new URL(mcpUrl);
@@ -100,7 +114,7 @@ export async function discoverMcpOAuthMetadata(mcpUrl: string): Promise<OAuthSer
     });
     const wwwAuth = probe.headers.get("www-authenticate") ?? "";
     const candidate = parseWwwAuthenticateResourceMetadata(wwwAuth);
-    if (candidate && isSafeOAuthEndpoint(candidate)) {
+    if (candidate && isSafeOAuthEndpoint(candidate, allowLoopback)) {
       resourceMetaUrl = candidate;
     }
   } catch {
@@ -113,7 +127,7 @@ export async function discoverMcpOAuthMetadata(mcpUrl: string): Promise<OAuthSer
     `${origin}/.well-known/oauth-protected-resource`,
   ];
   for (const url of resourceCandidates) {
-    if (!isSafeOAuthEndpoint(url)) continue;
+    if (!isSafeOAuthEndpoint(url, allowLoopback)) continue;
     try {
       const res = await fetch(url);
       if (!res.ok) continue;
@@ -121,7 +135,7 @@ export async function discoverMcpOAuthMetadata(mcpUrl: string): Promise<OAuthSer
       if (Array.isArray(data.authorization_servers) && data.authorization_servers[0]) {
         let s = data.authorization_servers[0];
         while (s.endsWith("/")) s = s.slice(0, -1);
-        if (isSafeOAuthEndpoint(s)) {
+        if (isSafeOAuthEndpoint(s, allowLoopback)) {
           authServerOrigin = s;
           break;
         }
@@ -136,7 +150,7 @@ export async function discoverMcpOAuthMetadata(mcpUrl: string): Promise<OAuthSer
     `${authServerOrigin}/.well-known/openid-configuration`,
   ];
   for (const url of metaCandidates) {
-    if (!isSafeOAuthEndpoint(url)) continue;
+    if (!isSafeOAuthEndpoint(url, allowLoopback)) continue;
     try {
       const res = await fetch(url);
       if (!res.ok) continue;
@@ -148,9 +162,9 @@ export async function discoverMcpOAuthMetadata(mcpUrl: string): Promise<OAuthSer
       if (
         data.authorization_endpoint &&
         data.token_endpoint &&
-        isSafeOAuthEndpoint(data.authorization_endpoint) &&
-        isSafeOAuthEndpoint(data.token_endpoint) &&
-        (!data.registration_endpoint || isSafeOAuthEndpoint(data.registration_endpoint))
+        isSafeOAuthEndpoint(data.authorization_endpoint, allowLoopback) &&
+        isSafeOAuthEndpoint(data.token_endpoint, allowLoopback) &&
+        (!data.registration_endpoint || isSafeOAuthEndpoint(data.registration_endpoint, allowLoopback))
       ) {
         return {
           authorizationEndpoint: data.authorization_endpoint,

@@ -39,6 +39,7 @@ import { parseCliBaseUrl, streamCliBackend } from "./cli-backend";
 import {
   buildCompliantFailoverCandidates,
   isFailoverEligibleError,
+  isProviderCoolingDown,
   recordProviderFailure,
   recordProviderSuccess,
 } from "./provider-pool";
@@ -282,6 +283,7 @@ export async function executeAssistantTurn(ctx: AgentTurnContext): Promise<strin
       userText,
       5,
       ctx.embeddingConfig,
+      ctx.abortSignal,
     );
     if (rag.contextBlock) {
       promptToSend = `${rag.contextBlock}\n\nUser request:\n${userText}`;
@@ -363,6 +365,7 @@ export async function executeAssistantTurn(ctx: AgentTurnContext): Promise<strin
             rewritten,
             isChromeMcpConnected() ? searchInConnectedChrome : undefined,
             hasCloudSearch ? ctx.searchApiConfig : undefined,
+            ctx.abortSignal,
           );
           if (grounded.contextBlock) {
             groundedSources = grounded.sources;
@@ -510,6 +513,35 @@ export async function executeAssistantTurn(ctx: AgentTurnContext): Promise<strin
       : "local";
   const triedProviderIds = new Set<string>([activeProviderId]);
 
+  // If the primary cloud provider is currently in cooldown, start directly with a healthy backup
+  if (
+    effectiveRoute === "cloud" &&
+    ctx.cloudProviderKeys &&
+    isProviderCoolingDown(activeProviderId)
+  ) {
+    const healthyFallbacks = buildCompliantFailoverCandidates({
+      primaryBaseUrl: activeBaseUrl,
+      primaryModel: activeModelId ?? "",
+      providerKeys: ctx.cloudProviderKeys,
+      providerUrls: ctx.cloudProviderUrls,
+      providerModels: ctx.cloudProviderModels,
+      excludeProviderIds: triedProviderIds,
+    });
+    if (healthyFallbacks.length > 0) {
+      const next = healthyFallbacks[0];
+      triedProviderIds.add(next.providerId);
+      activeBaseUrl = next.baseUrl;
+      activeApiKey = next.apiKey;
+      activeModelId = next.model;
+      activeProviderId = next.providerId;
+      ctx.showNotice(
+        ctx.locale === "zh"
+          ? `主渠道冷却中，已自动路由至备用通道：${next.label} (${next.model})`
+          : `Primary in cooldown — routed to ${next.label} (${next.model})`,
+      );
+    }
+  }
+
   const invokeStream = async (
     hist: ChatMessage[],
     extra?: Array<Record<string, unknown>>,
@@ -622,6 +654,13 @@ export async function executeAssistantTurn(ctx: AgentTurnContext): Promise<strin
           messagesForApi = offloaded.messages;
           streamedContent = "";
           streamedReasoning = "";
+          ctx.setStreamingOverlay({ msgId: assistantMsg.id, content: "", reasoning: "" });
+          ctx.updateSession(sessionId, (s) => ({
+            ...s,
+            messages: s.messages.map((m) =>
+              m.id === assistantMsg.id ? { ...m, content: "", reasoning: "" } : m,
+            ),
+          }));
           res = await invokeStream(messagesForApi);
         } else {
           throw firstErr;
@@ -885,36 +924,41 @@ export async function executeAssistantTurn(ctx: AgentTurnContext): Promise<strin
             const isMcp = extraOut === null && tc.name.startsWith("mcp__") && ctx.mcpConn !== null;
             const isChrome =
               extraOut === null && tc.name.startsWith("chrome__") && ctx.chromeMcpConn !== null;
-            const rawOut =
-              extraOut !== null
-                ? extraOut
-                : isMcp
-                  ? await callMcpTool(ctx.mcpConn!.url, tc.name, tc.args, ctx.mcpConn!.authToken)
-                  : isChrome
-                    ? await callChromeMcpTool(tc.name, tc.args)
-                    : await executeLocalTool(
-                        tc.name,
-                        tc.args,
-                        ctx.workspaceDir || undefined,
-                        liveIndex >= 0
-                          ? (partial) => {
-                              executedTools[liveIndex] = {
-                                id: tcId,
-                                name: tc.name,
-                                args: tc.args,
-                                result: partial,
-                              };
-                              ctx.updateSession(sessionId, (s) => ({
-                                ...s,
-                                messages: s.messages.map((m) =>
-                                  m.id === assistantMsg.id
-                                    ? { ...m, toolCalls: [...executedTools] }
-                                    : m,
-                                ),
-                              }));
-                            }
-                          : undefined,
-                      );
+            let rawOut: string;
+            try {
+              rawOut =
+                extraOut !== null
+                  ? extraOut
+                  : isMcp
+                    ? await callMcpTool(ctx.mcpConn!.url, tc.name, tc.args, ctx.mcpConn!.authToken)
+                    : isChrome
+                      ? await callChromeMcpTool(tc.name, tc.args)
+                      : await executeLocalTool(
+                          tc.name,
+                          tc.args,
+                          ctx.workspaceDir || undefined,
+                          liveIndex >= 0
+                            ? (partial) => {
+                                executedTools[liveIndex] = {
+                                  id: tcId,
+                                  name: tc.name,
+                                  args: tc.args,
+                                  result: partial,
+                                };
+                                ctx.updateSession(sessionId, (s) => ({
+                                  ...s,
+                                  messages: s.messages.map((m) =>
+                                    m.id === assistantMsg.id
+                                      ? { ...m, toolCalls: [...executedTools] }
+                                      : m,
+                                  ),
+                                }));
+                              }
+                            : undefined,
+                        );
+            } catch (toolErr) {
+              rawOut = `Error running ${tc.name}: ${toolErr instanceof Error ? toolErr.message : String(toolErr)}`;
+            }
             output = await spillAndCompactToolOutput(tc.name, rawOut);
             if (!output.startsWith("Error")) {
               recordDeliverable(tc.name, tc.args, tcId);
@@ -950,13 +994,13 @@ export async function executeAssistantTurn(ctx: AgentTurnContext): Promise<strin
             parallelTasks.push(runSingleTool(i, tc, chk));
           } else {
             if (parallelTasks.length > 0) {
-              await Promise.all(parallelTasks.splice(0, parallelTasks.length));
+              await Promise.allSettled(parallelTasks.splice(0, parallelTasks.length));
             }
             await runSingleTool(i, tc, chk);
           }
         }
         if (parallelTasks.length > 0) {
-          await Promise.all(parallelTasks);
+          await Promise.allSettled(parallelTasks);
         }
       } finally {
         // Orphan tool_call guard: ensure every emitted tool_call has a matching tool result
@@ -1001,10 +1045,11 @@ export async function executeAssistantTurn(ctx: AgentTurnContext): Promise<strin
             1600,
             2,
           );
-          for (let i = 0; i < extraMessages.length - 2; i++) {
+          for (let i = 0; i < extraMessages.length; i++) {
             const em = extraMessages[i];
-            if (em.role === "tool" && typeof em.content === "string" && em.content.length > 600) {
-              em.content = `${em.content.slice(0, 480)}\n… [compacted earlier tool output]`;
+            const limit = i >= extraMessages.length - 2 ? 1200 : 480;
+            if (em.role === "tool" && typeof em.content === "string" && em.content.length > limit) {
+              em.content = `${em.content.slice(0, limit)}\n… [compacted tool output]`;
             }
           }
           currentRes = await invokeStream(messagesForApi, extraMessages, allowMoreTools);

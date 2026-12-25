@@ -131,12 +131,18 @@ export async function saveRemoteDesktopConfig(cfg: RemoteDesktopConfig | null): 
     await saveRemoteDevices([], null);
     return;
   }
-  await saveRemoteDevices([cfg], cfg.id);
+  const existing = await loadSavedRemoteDevices();
+  const idx = existing.devices.findIndex((d) => d.id === cfg.id || d.url === cfg.url);
+  const next =
+    idx >= 0
+      ? existing.devices.map((d, i) => (i === idx ? cfg : d))
+      : [cfg, ...existing.devices];
+  await saveRemoteDevices(next, cfg.id);
 }
 
 /**
  * Parses a desktop pairing link (`stoa://pair?url=...&token=...&name=MacBook-Pro`)
- * with zero regex.
+ * with zero regex. Only accepts http:// or https:// target URLs.
  */
 export function parsePairingLink(raw: string): RemoteDesktopConfig | null {
   const trimmed = raw.trim();
@@ -146,7 +152,7 @@ export function parsePairingLink(raw: string): RemoteDesktopConfig | null {
     if (u.protocol === "stoa:" && (u.hostname === "pair" || u.pathname === "/pair")) {
       const targetUrl = (u.searchParams.get("url") ?? "").trim();
       const token = (u.searchParams.get("token") ?? "").trim();
-      if (!targetUrl || !token) return null;
+      if (!targetUrl || !token || !/^https?:\/\//i.test(targetUrl)) return null;
       let cleanUrl = targetUrl;
       while (cleanUrl.endsWith("/")) cleanUrl = cleanUrl.slice(0, -1);
       const rawName = (u.searchParams.get("name") ?? "").trim();
@@ -196,6 +202,7 @@ function toRelayWsUrl(cfg: RemoteDesktopConfig): string {
 }
 
 let activeMobileWs: WebSocket | null = null;
+let activeMobileWsUrl: string | null = null;
 const screenFrameListeners = new Set<(frame: RemoteScreenFrame) => void>();
 
 export function subscribeRemoteScreenFrames(cb: (frame: RemoteScreenFrame) => void): () => void {
@@ -245,8 +252,9 @@ export function connectRemoteDesktopWs(
           return;
         }
         activeMobileWs = ws;
-        backoffMs = 1500;
+        activeMobileWsUrl = cfg.url;
         handlers.onConnectionChange?.(true);
+        if (pingTimer) clearInterval(pingTimer);
         pingTimer = setInterval(() => {
           if (ws.readyState === 1) {
             try {
@@ -271,6 +279,7 @@ export function connectRemoteDesktopWs(
           pongTimer = null;
         }
         if (closed) return;
+        backoffMs = 1500;
         const data = "data" in ev ? (ev as { data?: unknown }).data : undefined;
         const raw = typeof data === "string" ? data : "";
         if (!raw || raw === "pong") return;
@@ -303,11 +312,15 @@ export function connectRemoteDesktopWs(
       });
       const onDisconnect = () => {
         clearTimers();
-        if (activeMobileWs === ws) activeMobileWs = null;
+        if (activeMobileWs === ws) {
+          activeMobileWs = null;
+          activeMobileWsUrl = null;
+        }
         if (sock === ws) sock = null;
         if (closed) return;
         handlers.onConnectionChange?.(false);
-        const wait = backoffMs;
+        const jitter = Math.floor(Math.random() * 400);
+        const wait = backoffMs + jitter;
         backoffMs = Math.min(backoffMs * 2, 20000);
         retryTimer = setTimeout(openSocket, wait);
       };
@@ -335,7 +348,10 @@ export function connectRemoteDesktopWs(
     closed = true;
     clearTimers();
     if (sock) {
-      if (activeMobileWs === sock) activeMobileWs = null;
+      if (activeMobileWs === sock) {
+        activeMobileWs = null;
+        activeMobileWsUrl = null;
+      }
       try {
         sock.close();
       } catch {
@@ -346,8 +362,10 @@ export function connectRemoteDesktopWs(
   };
 }
 
-function trySendOverWs(payload: Record<string, unknown>): boolean {
-  if (!activeMobileWs || activeMobileWs.readyState !== 1) return false;
+function trySendOverWs(cfg: RemoteDesktopConfig, payload: Record<string, unknown>): boolean {
+  if (!activeMobileWs || activeMobileWs.readyState !== 1 || activeMobileWsUrl !== cfg.url) {
+    return false;
+  }
   try {
     activeMobileWs.send(JSON.stringify(payload));
     return true;
@@ -396,7 +414,7 @@ export async function sendRemotePrompt(
   text: string,
   sessionId?: string,
 ): Promise<void> {
-  if (isRelayRoomUrl(cfg.url) && trySendOverWs({ type: "prompt", text, sessionId })) {
+  if (isRelayRoomUrl(cfg.url) && trySendOverWs(cfg, { type: "prompt", text, sessionId })) {
     return;
   }
   await fetchRemoteJson(
@@ -415,7 +433,7 @@ export async function sendRemoteApproval(
   decision: "allow-once" | "allow-session" | "deny",
   feedback?: string,
 ): Promise<void> {
-  if (isRelayRoomUrl(cfg.url) && trySendOverWs({ type: "approval", decision, feedback })) {
+  if (isRelayRoomUrl(cfg.url) && trySendOverWs(cfg, { type: "approval", decision, feedback })) {
     return;
   }
   await fetchRemoteJson(
@@ -430,7 +448,7 @@ export async function sendRemoteApproval(
 }
 
 export async function sendRemoteAbort(cfg: RemoteDesktopConfig): Promise<void> {
-  if (isRelayRoomUrl(cfg.url) && trySendOverWs({ type: "abort" })) {
+  if (isRelayRoomUrl(cfg.url) && trySendOverWs(cfg, { type: "abort" })) {
     return;
   }
   await fetchRemoteJson(cfg, "/stoa/v1/abort", { method: "POST" }, 4000);
@@ -441,7 +459,7 @@ export function sendRemoteScreenControl(
   action: "start" | "stop" | "snapshot",
 ): void {
   if (isRelayRoomUrl(cfg.url)) {
-    trySendOverWs({ type: "screen_control", action });
+    trySendOverWs(cfg, { type: "screen_control", action });
   }
 }
 
@@ -453,7 +471,7 @@ export async function sendRemoteScreenInput(
   cfg: RemoteDesktopConfig,
   payload: RemoteScreenInputPayload,
 ): Promise<{ ok: boolean; error?: string }> {
-  if (isRelayRoomUrl(cfg.url) && trySendOverWs({ type: "screen_input", ...payload })) {
+  if (isRelayRoomUrl(cfg.url) && trySendOverWs(cfg, { type: "screen_input", ...payload })) {
     return { ok: true };
   }
   return fetchRemoteJson<{ ok: boolean; error?: string }>(

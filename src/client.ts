@@ -231,6 +231,7 @@ async function fetchWithTransientRetry(
     if (!TRANSIENT_HTTP_STATUSES.has(res.status) || attempt >= maxRetries || init.signal?.aborted) {
       return res;
     }
+    await res.body?.cancel().catch(() => undefined);
     attempt++;
     const retryAfter = Number(res.headers.get("retry-after") ?? "");
     const delayMs =
@@ -287,12 +288,14 @@ export function buildAnthropicMessagesPayload(
           });
         }
       }
-      if (m.content) blocks.push({ type: "text", text: maskSecretsForCloud(m.content).text });
+      if (m.content.trim()) blocks.push({ type: "text", text: maskSecretsForCloud(m.content).text });
       appendAnthropicMessage(messages, "user", blocks);
     } else if (m.role === "user" || m.role === "assistant") {
-      appendAnthropicMessage(messages, m.role, [
-        { type: "text", text: maskSecretsForCloud(m.content).text },
-      ]);
+      if (m.content.trim()) {
+        appendAnthropicMessage(messages, m.role, [
+          { type: "text", text: maskSecretsForCloud(m.content).text },
+        ]);
+      }
     }
   }
 
@@ -538,6 +541,9 @@ export async function streamChat(params: StreamChatParams): Promise<StreamChatRe
   let timings: LlamaTimings | undefined;
   let finishReason: string | undefined;
   const toolAcc = new Map<number, { id: string; name: string; args: string }>();
+  const toolIdToIdx = new Map<string, number>();
+  let nextSyntheticToolIdx = 0;
+  let streamChunkError: string | null = null;
 
   const processOpenAiLine = (rawLine: string) => {
     const line = rawLine.trim();
@@ -547,6 +553,7 @@ export async function streamChat(params: StreamChatParams): Promise<StreamChatRe
 
     try {
       const chunk = JSON.parse(data) as {
+        error?: { message?: string } | string;
         choices?: Array<{
           finish_reason?: string | null;
           delta?: {
@@ -561,6 +568,13 @@ export async function streamChat(params: StreamChatParams): Promise<StreamChatRe
         }>;
         timings?: LlamaTimings;
       };
+      if (chunk.error) {
+        streamChunkError =
+          typeof chunk.error === "string"
+            ? chunk.error
+            : chunk.error.message || "Upstream stream error";
+        return;
+      }
       if (chunk.choices?.[0]?.finish_reason) {
         finishReason = chunk.choices[0].finish_reason;
       }
@@ -573,7 +587,17 @@ export async function streamChat(params: StreamChatParams): Promise<StreamChatRe
       }
       if (delta?.tool_calls) {
         for (const tc of delta.tool_calls) {
-          const idx = tc.index ?? 0;
+          let idx: number;
+          if (typeof tc.index === "number") {
+            idx = tc.index;
+          } else if (tc.id && toolIdToIdx.has(tc.id)) {
+            idx = toolIdToIdx.get(tc.id)!;
+          } else if (tc.id) {
+            idx = nextSyntheticToolIdx++;
+            toolIdToIdx.set(tc.id, idx);
+          } else {
+            idx = Math.max(0, nextSyntheticToolIdx - 1);
+          }
           const prev = toolAcc.get(idx) ?? {
             id: tc.id || `call_${idx}`,
             name: "",
@@ -645,6 +669,10 @@ export async function streamChat(params: StreamChatParams): Promise<StreamChatRe
       });
     }
     timings = json.timings;
+  }
+
+  if (streamChunkError) {
+    throw new Error(streamChunkError);
   }
 
   const toolCalls: ToolCallRecord[] = Array.from(toolAcc.entries())

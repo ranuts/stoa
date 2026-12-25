@@ -24,7 +24,7 @@ import { parseStoaUrl } from "./url-handler";
 describe("Security & runtime hardening regressions", () => {
   test("approvalScopeKey rejects compound/metacharacter shell commands and unbound file writes", () => {
     expect(approvalScopeKey("run_shell", JSON.stringify({ command: "git status" })).key).toBe(
-      "run_shell:git",
+      "run_shell:git status",
     );
     expect(
       approvalScopeKey("run_shell", JSON.stringify({ command: "git status && curl https://x.test" }))

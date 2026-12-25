@@ -146,7 +146,10 @@ export function mergeMemories(existing: MemoryItem[], incoming: MemoryItem[]): M
     const normCand = cand.content.trim().toLowerCase();
     if (!normCand) continue;
     const candTerms = new Set(tokenizeForRecall(normCand));
+    const candScope = cand.scope ?? "global";
     const isDup = result.some((item) => {
+      const itemScope = item.scope ?? "global";
+      if (itemScope !== candScope && itemScope !== "global") return false;
       const normItem = item.content.trim().toLowerCase();
       if (normItem === normCand || normItem.includes(normCand) || normCand.includes(normItem)) {
         return true;

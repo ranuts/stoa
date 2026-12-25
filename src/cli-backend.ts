@@ -683,11 +683,16 @@ export async function streamCliBackend(
     const HARD_TIMEOUT_MS = 15 * 60_000;
 
     return new Promise<StreamChatResult>((resolve, reject) => {
+      if (params.signal?.aborted) {
+        reject(new Error("Request aborted"));
+        return;
+      }
       let streamedContent = "";
       let streamedReasoning = "";
       const finalFallbackChunks: string[] = [];
       let stderrBuf = "";
       let streamError = "";
+      let sawStructuredEvent = false;
       let promptTokens: number | undefined;
       let outputTokens: number | undefined;
       let settled = false;
@@ -764,6 +769,7 @@ export async function streamCliBackend(
         resetIdleTimer();
         const parsed = parser(line);
         if (parsed) {
+          sawStructuredEvent = true;
           if (parsed.sessionId) {
             params.onSessionId?.(parsed.sessionId);
           }
@@ -823,8 +829,11 @@ export async function streamCliBackend(
           reject(new Error(`${def.label}: ${streamError}`));
           return;
         }
-        if (exitCode !== 0 && !streamedContent.trim()) {
-          const detail = stderrBuf.trim().split("\n").slice(-3).join(" | ") || `exit code ${exitCode}`;
+        if (exitCode !== 0 && (!streamedContent.trim() || !sawStructuredEvent)) {
+          const detail =
+            stderrBuf.trim().split("\n").slice(-3).join(" | ") ||
+            (!sawStructuredEvent && streamedContent.trim() ? streamedContent.trim().slice(0, 240) : "") ||
+            `exit code ${exitCode}`;
           const loginHint =
             /auth|login|unauthorized|not logged in|api key|credential/i.test(detail)
               ? ` (Run \`${def.loginCmd}\` in Terminal first)`
@@ -854,6 +863,11 @@ export async function streamCliBackend(
         child.end();
       } catch (err) {
         clearTimers();
+        try {
+          child.kill();
+        } catch {
+          // ignore
+        }
         params.signal?.removeEventListener("abort", onAbort);
         if (!settled) {
           settled = true;

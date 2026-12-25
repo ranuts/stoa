@@ -7,10 +7,10 @@ const SECRET_PATTERNS: Array<{ name: string; re: RegExp }> = [
   { name: "GITHUB_PAT", re: /\bgithub_pat_[A-Za-z0-9_]{20,}\b/g },
   { name: "GOOGLE_API_KEY", re: /\bAIza[0-9A-Za-z_-]{25,}\b/g },
   { name: "AWS_ACCESS_KEY", re: /\bAKIA[0-9A-Z]{16}\b/g },
-  { name: "BEARER_TOKEN", re: /(Authorization:\s*Bearer\s+)[A-Za-z0-9._~+/=-]{16,}/gi },
+  { name: "BEARER_TOKEN", re: /((?:Authorization:\s*)?Bearer\s+)[A-Za-z0-9._~+/=-]{20,}/gi },
   { name: "URI_CREDENTIAL", re: /(\b(?:postgres(?:ql)?|mysql|mongodb(?:\+srv)?|redis|amqp):\/\/[^:\s/]+:)[^@\s/]+(@)/gi },
   { name: "JWT", re: /\beyJ[A-Za-z0-9_-]{10,}\.eyJ[A-Za-z0-9_-]{10,}\.[A-Za-z0-9_-]{10,}\b/g },
-  { name: "ENV_SECRET", re: /\b([A-Z0-9_]*(?:API_KEY|SECRET_KEY|ACCESS_TOKEN|REFRESH_TOKEN|PRIVATE_KEY|PASSWORD)\s*=\s*)(["']?)[^\s"']{12,}\2/g },
+  { name: "ENV_SECRET", re: /\b([A-Za-z0-9_]*(?:API_KEY|SECRET_KEY|ACCESS_TOKEN|REFRESH_TOKEN|PRIVATE_KEY|SECRET_ACCESS_KEY|PASSWORD)\s*[:=]\s*)(["']?)[^\s"',}]{12,}\2/gi },
 ];
 
 /**

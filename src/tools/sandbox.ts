@@ -339,15 +339,24 @@ const SENSITIVE_DIR_SEGMENTS = new Set([
   ".aws",
   ".gnupg",
   ".kube",
+  ".azure",
   "keychains",
 ]);
 
 const SENSITIVE_SUBPATHS = [
   "/library/application support/google/chrome",
+  "/library/application support/arc",
+  "/library/application support/bravesoftware",
+  "/library/application support/microsoft edge",
+  "/library/application support/firefox",
+  "/library/safari",
   "/library/mail",
   "/library/messages",
   "/library/cookies",
   "/library/keychains",
+  "/.docker/config.json",
+  "/.config/gh/",
+  "/.config/gcloud",
 ];
 
 const SENSITIVE_FILENAMES = new Set([
@@ -355,8 +364,13 @@ const SENSITIVE_FILENAMES = new Set([
   ".env.local",
   ".env.production",
   ".env.development",
+  ".envrc",
   ".netrc",
   ".npmrc",
+  ".pypirc",
+  ".pgpass",
+  ".my.cnf",
+  ".git-credentials",
   "id_rsa",
   "id_ed25519",
   "id_ecdsa",
@@ -364,7 +378,7 @@ const SENSITIVE_FILENAMES = new Set([
   "devtoolsactiveport",
 ]);
 
-const SENSITIVE_EXTENSIONS = [".pem", ".key", ".p12", ".pfx", ".keystore"];
+const SENSITIVE_EXTENSIONS = [".pem", ".key", ".p12", ".pfx", ".keystore", ".dpapi"];
 
 export interface ReadPathSecurityCheck {
   allowed: boolean;
@@ -375,13 +389,21 @@ export interface ReadPathSecurityCheck {
 }
 
 export function isSensitivePath(resolvedPath: string): boolean {
-  const lower = resolvedPath.replaceAll("\\", "/").toLowerCase();
+  const norm = normalizePosixPath(resolvedPath);
+  const lower = norm.toLowerCase();
+  if (process.dataDir) {
+    const normDataDir = normalizePosixPath(process.dataDir).toLowerCase();
+    if (normDataDir && (lower === normDataDir || lower.startsWith(`${normDataDir}/`))) {
+      return true;
+    }
+  }
   const segments = lower.split("/").filter(Boolean);
   const fileName = segments[segments.length - 1] ?? "";
   return (
     segments.some((seg) => SENSITIVE_DIR_SEGMENTS.has(seg)) ||
     SENSITIVE_SUBPATHS.some((sub) => lower.includes(sub)) ||
     SENSITIVE_FILENAMES.has(fileName) ||
+    fileName.startsWith(".env.") ||
     SENSITIVE_EXTENSIONS.some((ext) => fileName.endsWith(ext))
   );
 }
@@ -390,6 +412,7 @@ export function isSensitivePath(resolvedPath: string): boolean {
  * Resolves symlinks component-by-component (including intermediate directory
  * symlinks, up to 16 total hops) so symlinks like `workspace/link -> ~/.ssh`
  * cannot bypass `isSensitivePath` or workspace containment checks.
+ * Fails closed (throws) if a symlink chain exceeds 16 hops.
  */
 export async function resolveSymlinkTarget(resolvedPath: string): Promise<string> {
   const norm = normalizePosixPath(resolvedPath);
@@ -402,7 +425,10 @@ export async function resolveSymlinkTarget(resolvedPath: string): Promise<string
     const seg = queue.shift()!;
     const next = current === "/" ? `/${seg}` : current ? `${current}/${seg}` : seg;
     const st = await fs.lstat(next).catch(() => null);
-    if (st && st.isSymbolicLink() && hops < 16) {
+    if (st && st.isSymbolicLink()) {
+      if (hops >= 16) {
+        throw new Error("Symlink hop limit exceeded (possible symlink loop or escape)");
+      }
       const target = await fs.readlink(next).catch(() => null);
       if (target) {
         hops++;
@@ -436,7 +462,10 @@ export async function isRealPathInsideWorkspace(
   const realWs = await resolveSymlinkTarget(bound);
   const normWs = normalizePosixPath(realWs);
   const normTarget = normalizePosixPath(realPath);
-  return normTarget === normWs || normTarget.startsWith(`${normWs}/`);
+  const isWindowsDrive = /^[A-Z]:\//.test(normWs) || /^[A-Z]:\//.test(normTarget);
+  const a = isWindowsDrive ? normTarget.toLowerCase() : normTarget;
+  const b = isWindowsDrive ? normWs.toLowerCase() : normWs;
+  return a === b || a.startsWith(`${b}/`);
 }
 
 /**

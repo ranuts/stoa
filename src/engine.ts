@@ -189,7 +189,8 @@ export async function downloadModelResumable(
     : `${home ?? "."}/Library/Application Support/Stoa/models`;
   await fs.mkdir(dir, { recursive: true });
   const destPath = `${dir}/${model.hfFileHint}`;
-  const { args } = buildResumableDownloadArgs(model, destPath);
+  const partPath = `${destPath}.part`;
+  const { args } = buildResumableDownloadArgs(model, partPath);
 
   onProgress(`Downloading ${model.name} (resumable)…`, {
     modelId: model.id,
@@ -214,12 +215,17 @@ export async function downloadModelResumable(
     child.on("exit", (res) => {
       if (activeDownloadChild === child) activeDownloadChild = null;
       if (res.code === 0) {
-        onProgress(`Downloaded ${model.name}`, {
-          modelId: model.id,
-          percent: 100,
-          detail: "Done",
-        });
-        resolve(destPath);
+        void fs
+          .rename(partPath, destPath)
+          .then(() => {
+            onProgress(`Downloaded ${model.name}`, {
+              modelId: model.id,
+              percent: 100,
+              detail: "Done",
+            });
+            resolve(destPath);
+          })
+          .catch((err) => reject(err));
       } else {
         reject(new Error(res.code === null ? "Download cancelled" : `curl exited with code ${res.code}`));
       }
@@ -503,6 +509,29 @@ export function stopManagedEngine(): void {
   activeModelId = null;
 }
 
+async function stopManagedEngineAndWait(timeoutMs = 2500): Promise<void> {
+  const prev = activeChild;
+  activeChild = null;
+  activeModelId = null;
+  if (!prev) return;
+  await new Promise<void>((resolve) => {
+    let done = false;
+    const finish = () => {
+      if (done) return;
+      done = true;
+      clearTimeout(timer);
+      resolve();
+    };
+    const timer = setTimeout(finish, timeoutMs);
+    try {
+      prev.on("exit", finish);
+      prev.kill();
+    } catch {
+      finish();
+    }
+  });
+}
+
 export function getManagedModelId(): string | null {
   return activeModelId;
 }
@@ -514,7 +543,7 @@ export async function startManagedEngine(opts: EngineLaunchOptions): Promise<voi
     throw new Error("Local engine spawning is available on macOS, Windows, and Linux desktops. On mobile, connect to your LAN server or switch to Cloud.");
   }
   const myGen = ++launchGen;
-  stopManagedEngine();
+  await stopManagedEngineAndWait();
 
   let child: ChildProcess;
 

@@ -1,4 +1,5 @@
 import * as fs from "fs/promises";
+import { Storage } from "nsh";
 import os from "os";
 import process, { run, spawn } from "process";
 import { detectPlatform } from "./platform";
@@ -131,6 +132,20 @@ export async function saveCloudApiKeySecure(
     }
   }
 
+  if (platform === "ios" || platform === "android") {
+    const key = `stoa.secure.${acct}`;
+    try {
+      if (!trimmed) {
+        await Storage.removeItem(key);
+      } else {
+        await Storage.setItem(key, trimmed);
+      }
+      return true;
+    } catch {
+      return false;
+    }
+  }
+
   return false;
 }
 
@@ -176,6 +191,15 @@ export async function loadCloudApiKeySecure(providerId?: string): Promise<string
         timeoutMs: 2000,
       });
       return out.stdout.trim();
+    } catch {
+      return "";
+    }
+  }
+
+  if (platform === "ios" || platform === "android") {
+    const key = `stoa.secure.${acct}`;
+    try {
+      return (await Storage.getItem(key))?.trim() ?? "";
     } catch {
       return "";
     }

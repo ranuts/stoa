@@ -65,6 +65,10 @@ export function registerAppLifecycle(hooks: AppLifecycleHooks): void {
 
   // 1. Hydrate persisted state + hardware + Keychain + MCP Registry + Auto-Start
   effect(() => {
+    let disposed = false;
+    cleanup(() => {
+      disposed = true;
+    });
     void (async () => {
       const [persisted, hw, secureKey, providerKeys, searchKey, gmailSess, savedRemotes, savedRelayUrl] =
         await Promise.all([
@@ -77,32 +81,35 @@ export function registerAppLifecycle(hooks: AppLifecycleHooks): void {
           !desktop ? loadSavedRemoteDevices() : Promise.resolve({ devices: [], activeId: null }),
           desktop ? loadSavedCustomRelayUrl() : Promise.resolve(""),
         ]);
-      store.hardware.set(hw);
-      store.cloudProviderKeys.set(providerKeys);
-      store.searchApiKey.set(searchKey);
-      store.gmailSession.set(gmailSess);
-      if (savedRemotes.devices.length > 0) {
-        store.remoteDevices.set(savedRemotes.devices);
-        store.activeRemoteDeviceId.set(savedRemotes.activeId);
-      }
-      if (savedRelayUrl) store.customRelayUrl.set(savedRelayUrl);
-      hydrateAppStore(store, persisted, secureKey, (dir) => {
-        void hooks.refreshWorkspaceFiles(dir);
-      });
-      if (store.routeTarget() === "cloud") {
-        const activeProv = detectCloudProvider(
-          store.cloudConfig().baseUrl,
-          store.cloudProviderUrls(),
-        );
-        const provKey = activeProv ? (providerKeys[activeProv.id] ?? "").trim() : "";
-        const mergedKey = store.cloudConfig().apiKey.trim() || provKey;
-        if (mergedKey) {
-          store.cloudConfig.set({ ...store.cloudConfig(), apiKey: mergedKey });
-        } else if (!isCloudConfigReady(store.cloudConfig(), store.cloudProviderUrls())) {
-          store.routeTarget.set("local");
+      if (disposed) return;
+      batch(() => {
+        store.hardware.set(hw);
+        store.cloudProviderKeys.set(providerKeys);
+        store.searchApiKey.set(searchKey);
+        store.gmailSession.set(gmailSess);
+        if (savedRemotes.devices.length > 0) {
+          store.remoteDevices.set(savedRemotes.devices);
+          store.activeRemoteDeviceId.set(savedRemotes.activeId);
         }
-      }
-      store.hydrated.set(true);
+        if (savedRelayUrl) store.customRelayUrl.set(savedRelayUrl);
+        hydrateAppStore(store, persisted, secureKey, (dir) => {
+          void hooks.refreshWorkspaceFiles(dir);
+        });
+        if (store.routeTarget() === "cloud") {
+          const activeProv = detectCloudProvider(
+            store.cloudConfig().baseUrl,
+            store.cloudProviderUrls(),
+          );
+          const provKey = activeProv ? (providerKeys[activeProv.id] ?? "").trim() : "";
+          const mergedKey = store.cloudConfig().apiKey.trim() || provKey;
+          if (mergedKey) {
+            store.cloudConfig.set({ ...store.cloudConfig(), apiKey: mergedKey });
+          } else if (!isCloudConfigReady(store.cloudConfig(), store.cloudProviderUrls())) {
+            store.routeTarget.set("local");
+          }
+        }
+        store.hydrated.set(true);
+      });
       if (desktop) {
         void cleanupOldVoiceFiles();
         void cleanupOldSpillFiles();
@@ -114,7 +121,7 @@ export function registerAppLifecycle(hooks: AppLifecycleHooks): void {
         desktop
           ? loadUserDiskSkills()
               .then((diskSkills) => {
-                if (diskSkills.length === 0) return;
+                if (disposed || diskSkills.length === 0) return;
                 store.customSkills.update((prev) => {
                   const existingCmds = new Set(prev.map((s) => s.command.toLowerCase()));
                   const fresh = diskSkills.filter((s) => !existingCmds.has(s.command.toLowerCase()));
@@ -125,13 +132,17 @@ export function registerAppLifecycle(hooks: AppLifecycleHooks): void {
           : Promise.resolve(),
       ]);
 
+      if (disposed) return;
       if (desktop && store.chromeMcpAutoConnect() && !isChromeMcpConnected()) {
         void connectChromeMcp(() => store.chromeMcpConn.set(null))
-          .then((conn) => store.chromeMcpConn.set(conn))
+          .then((conn) => {
+            if (!disposed) store.chromeMcpConn.set(conn);
+          })
           .catch(() => undefined);
       }
 
       if (
+        !disposed &&
         desktop &&
         store.autoStartModel() &&
         store.routeTarget() === "local" &&
@@ -282,11 +293,21 @@ export function registerAppLifecycle(hooks: AppLifecycleHooks): void {
     cleanup(() => clearInterval(id));
   });
 
-  // 9. Desktop -> Gateway Remote Companion state push (for Mobile Companion clients)
+  // 9. Desktop -> Gateway Remote Companion state push (leading/trailing 180ms throttle so streaming never starves mobile)
+  let lastRemotePushAt = 0;
+  let pendingRemoteSnapshot: RemoteDesktopSnapshot | null = null;
+  let remotePushTimer: ReturnType<typeof setTimeout> | null = null;
   effect(() => {
-    if (!desktop || !store.gatewayRunning()) return;
+    if (!desktop || !store.gatewayRunning()) {
+      if (remotePushTimer) {
+        clearTimeout(remotePushTimer);
+        remotePushTimer = null;
+      }
+      pendingRemoteSnapshot = null;
+      return;
+    }
     const pending = store.pendingApproval();
-    const snapshot = {
+    const snapshot: RemoteDesktopSnapshot = {
       modelName: store.currentModelDisplay(),
       workspaceDir: store.workspaceDir(),
       isGenerating: store.isGenerating(),
@@ -320,10 +341,30 @@ export function registerAppLifecycle(hooks: AppLifecycleHooks): void {
         })),
       })),
     };
-    const timer = setTimeout(() => {
+    const now = Date.now();
+    const elapsed = now - lastRemotePushAt;
+    if (elapsed >= 180) {
+      lastRemotePushAt = now;
+      pendingRemoteSnapshot = null;
+      if (remotePushTimer) {
+        clearTimeout(remotePushTimer);
+        remotePushTimer = null;
+      }
       pushRemoteDesktopState(snapshot);
-    }, 120);
-    cleanup(() => clearTimeout(timer));
+    } else {
+      pendingRemoteSnapshot = snapshot;
+      if (!remotePushTimer) {
+        remotePushTimer = setTimeout(() => {
+          remotePushTimer = null;
+          if (pendingRemoteSnapshot) {
+            lastRemotePushAt = Date.now();
+            const toSend = pendingRemoteSnapshot;
+            pendingRemoteSnapshot = null;
+            pushRemoteDesktopState(toSend);
+          }
+        }, Math.max(20, 180 - elapsed));
+      }
+    }
   });
 
   // 10. Mobile Companion -> Desktop live sync (WebSocket Hibernation for relay, HTTP poll for LAN)

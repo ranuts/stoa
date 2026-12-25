@@ -53,6 +53,9 @@ export function parseStoaUrl(rawUrl: string): ParsedStoaUrl {
     if (action === "quick-ask") return { action: "quick-ask", query };
     if (action === "new") return { action: "new" };
     if (action === "pair" && pairUrl && pairToken) {
+      if (!/^https?:\/\//i.test(pairUrl)) {
+        return { action: "unknown" };
+      }
       return { action: "pair", pairUrl, pairToken, pairName };
     }
     return { action: "unknown" };

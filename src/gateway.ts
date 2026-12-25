@@ -75,11 +75,10 @@ export function pushRemoteDesktopState(snapshot: RemoteDesktopSnapshot): void {
 
 function generateGatewayToken(): string {
   const bytes = new Uint8Array(24);
-  if (typeof crypto !== "undefined" && typeof crypto.getRandomValues === "function") {
-    crypto.getRandomValues(bytes);
-  } else {
-    for (let i = 0; i < bytes.length; i++) bytes[i] = Math.floor(Math.random() * 256);
+  if (typeof crypto === "undefined" || typeof crypto.getRandomValues !== "function") {
+    throw new Error("Secure CSPRNG (crypto.getRandomValues) is required to generate gateway token");
   }
+  crypto.getRandomValues(bytes);
   return Array.from(bytes, (b) => b.toString(16).padStart(2, "0")).join("");
 }
 
@@ -316,7 +315,7 @@ $.CGEventPost($.kCGHIDEventTap, ev);
       if (mods.includes("alt")) usingParts.push("option down");
       if (mods.includes("shift")) usingParts.push("shift down");
       const usingClause = usingParts.length > 0 ? \` using {\${usingParts.join(", ")}}\` : "";
-      if (key in MAC_KEY_CODES) {
+      if (Object.hasOwn(MAC_KEY_CODES, key)) {
         const code = MAC_KEY_CODES[key];
         await execFileAsync("/usr/bin/osascript", [
           "-e", \`tell application "System Events" to key code \${code}\${usingClause}\`,
@@ -616,11 +615,16 @@ function safeEqualStr(a, b) {
 const OUTBOUND_SECRET_PATTERNS = [
   /-----BEGIN [A-Z0-9 ]*PRIVATE KEY-----[\\s\\S]*?-----END [A-Z0-9 ]*PRIVATE KEY-----/g,
   /\\bsk-(?:proj-|ant-api\\d{2}-|or-v1-|live-|test-)?[A-Za-z0-9_-]{20,}\\b/g,
+  /\\b(?:rk|pk)_(?:live|test)_[A-Za-z0-9]{20,}\\b/g,
   /\\b(?:ghp|gho|ghu|ghs|ghr)_[A-Za-z0-9]{20,}\\b/g,
+  /\\bgithub_pat_[A-Za-z0-9_]{20,}\\b/g,
   /\\bxox[baprs]-[A-Za-z0-9-]{10,}\\b/g,
   /\\bAKIA[0-9A-Z]{16}\\b/g,
-  /\\bAIza[0-9A-Za-z_-]{35}\\b/g,
+  /\\bAIza[0-9A-Za-z_-]{25,}\\b/g,
   /\\bBearer\\s+[A-Za-z0-9._~+/=-]{20,}/gi,
+  /(\\b(?:postgres(?:ql)?|mysql|mongodb(?:\\+srv)?|redis|amqp):\\/\\/[^:\\s/]+:)[^@\\s/]+(@)/gi,
+  /\\beyJ[A-Za-z0-9_-]{10,}\\.eyJ[A-Za-z0-9_-]{10,}\\.[A-Za-z0-9_-]{10,}\\b/g,
+  /\\b([A-Za-z0-9_]*(?:API_KEY|SECRET_KEY|ACCESS_TOKEN|REFRESH_TOKEN|PRIVATE_KEY|SECRET_ACCESS_KEY|PASSWORD)\\s*[:=]\\s*)(["']?)[^\\s"',}]{12,}\\2/gi,
 ];
 
 function maskOutboundText(text) {
@@ -643,7 +647,7 @@ function maskOutboundPayload(val) {
 }
 
 function isAllowedHost(hostHeader) {
-  if (!hostHeader) return true;
+  if (!hostHeader) return false;
   const h = String(hostHeader).toLowerCase().trim();
   let hostOnly = h;
   if (h.startsWith("[")) {
@@ -719,8 +723,15 @@ async function handleRequest(req, res) {
     return;
   }
   if (url === "/stoa/v1/prompt" && req.method === "POST") {
-    const body = JSON.parse((await readBody(req)).toString("utf8") || "{}");
-    const text = String(body.text || "").trim();
+    let body = {};
+    try {
+      body = JSON.parse((await readBody(req)).toString("utf8") || "{}");
+    } catch {
+      res.writeHead(400, { "Content-Type": "application/json" });
+      res.end(JSON.stringify({ error: { message: "Invalid JSON body" } }));
+      return;
+    }
+    const text = String(body.text || "").trim().slice(0, 32000);
     if (!text) {
       res.writeHead(400, { "Content-Type": "application/json" });
       res.end(JSON.stringify({ error: { message: "text is required" } }));
@@ -736,7 +747,14 @@ async function handleRequest(req, res) {
     return;
   }
   if (url === "/stoa/v1/approval" && req.method === "POST") {
-    const body = JSON.parse((await readBody(req)).toString("utf8") || "{}");
+    let body = {};
+    try {
+      body = JSON.parse((await readBody(req)).toString("utf8") || "{}");
+    } catch {
+      res.writeHead(400, { "Content-Type": "application/json" });
+      res.end(JSON.stringify({ error: { message: "Invalid JSON body" } }));
+      return;
+    }
     const decision = body.decision;
     if (decision !== "allow-once" && decision !== "allow-session" && decision !== "deny") {
       res.writeHead(400, { "Content-Type": "application/json" });
@@ -829,8 +847,8 @@ async function handleRequest(req, res) {
 
     const bodyToSend = useCloud ? maskOutboundPayload(parsed) : parsed;
     const headers = { "Content-Type": "application/json" };
+    // Never forward Stoa's master Gateway Authorization header to LOCAL_UPSTREAM
     if (useCloud) headers.Authorization = \`Bearer \${CLOUD_KEY}\`;
-    else if (req.headers.authorization) headers.Authorization = String(req.headers.authorization);
 
     const ac = new AbortController();
     req.on("close", () => ac.abort());
@@ -1201,7 +1219,7 @@ async function handleRequest(req, res) {
           return;
         }
         if (name === "stoa_add_memory") {
-          const content = String(args.content || "").trim();
+          const content = String(args.content || "").trim().slice(0, 500);
           if (!content) {
             reply({ content: [{ type: "text", text: "Error: content is required" }] });
             return;
@@ -1215,8 +1233,11 @@ async function handleRequest(req, res) {
             content,
             enabled: true,
             createdAt: Date.now(),
-            scope: String(args.scope || "global"),
+            scope: String(args.scope || "global").slice(0, 128),
           });
+          if (parsedIdx.settings.memories.length > 200) {
+            parsedIdx.settings.memories = parsedIdx.settings.memories.slice(0, 200);
+          }
           await atomicWriteFile(idxPath, JSON.stringify(parsedIdx, null, 2));
           reply({ content: [{ type: "text", text: \`Saved memory: \${content}\` }] });
           return;

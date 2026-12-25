@@ -142,7 +142,7 @@ export function recordProviderSuccess(
 }
 
 export function isFailoverEligibleError(errMsg: string): boolean {
-  return /\b(429|500|502|503|504|529)\b|rate[\s_-]?limit|usage[\s_-]?limit|limit reached|hit your limit|quota|insufficient_quota|overloaded|temporarily unavailable|fetch failed|econnrefused|network|timed out/i.test(
+  return /\b(402|429|500|502|503|504|529)\b|rate[\s_-]?limit|usage[\s_-]?limit|limit reached|hit your limit|quota|insufficient_quota|overloaded|temporarily unavailable|fetch failed|econnrefused|network|timed out/i.test(
     errMsg,
   );
 }

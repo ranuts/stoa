@@ -11,12 +11,19 @@ import crypto from "node:crypto";
 
 const verifier = crypto.randomBytes(32).toString("base64url");
 const challenge = crypto.createHash("sha256").update(verifier).digest("base64url");
+const state = crypto.randomBytes(16).toString("hex");
 
 const server = http.createServer((req, res) => {
   const u = new URL(req.url || "/", "http://127.0.0.1");
   if (u.pathname !== "/callback") {
     res.writeHead(404);
     res.end("Not found");
+    return;
+  }
+  const gotState = u.searchParams.get("state") || "";
+  if (gotState !== state) {
+    res.writeHead(400, { "Content-Type": "text/plain; charset=utf-8" });
+    res.end("Invalid OAuth state");
     return;
   }
   const code = u.searchParams.get("code") || "";
@@ -34,7 +41,7 @@ const server = http.createServer((req, res) => {
 server.listen(0, "127.0.0.1", () => {
   const addr = server.address();
   const port = typeof addr === "object" && addr ? addr.port : 0;
-  console.log(JSON.stringify({ event: "ready", port, verifier, challenge }));
+  console.log(JSON.stringify({ event: "ready", port, verifier, challenge, state }));
 });
 
 setTimeout(() => {
@@ -106,16 +113,16 @@ export async function connectOpenRouterOAuthPkce(
     child.on("stdout", (line) => {
       const trimmed = line.trim();
       if (!trimmed.startsWith("{")) return;
-      let msg: { event?: string; port?: number; verifier?: string; challenge?: string; code?: string; error?: string };
+      let msg: { event?: string; port?: number; verifier?: string; challenge?: string; state?: string; code?: string; error?: string };
       try {
         msg = JSON.parse(trimmed) as typeof msg;
       } catch {
         return;
       }
 
-      if (msg.event === "ready" && msg.port && msg.challenge && msg.verifier) {
+      if (msg.event === "ready" && msg.port && msg.challenge && msg.verifier && msg.state) {
         verifier = msg.verifier;
-        const callbackUrl = `http://127.0.0.1:${msg.port}/callback`;
+        const callbackUrl = `http://127.0.0.1:${msg.port}/callback?state=${encodeURIComponent(msg.state)}`;
         const authUrl = new URL(OPENROUTER_AUTH_URL);
         authUrl.searchParams.set("callback_url", callbackUrl);
         authUrl.searchParams.set("code_challenge", msg.challenge);

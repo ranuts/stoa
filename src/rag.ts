@@ -3,6 +3,7 @@ import { spawn } from "process";
 import { Picker } from "nsh";
 import { FileDialog, isAvailable as isDesktop } from "nsh/desktop";
 import { detectPlatform } from "./platform";
+import { maskSecretsForCloud } from "./secret-mask";
 import type { ChatMessage } from "./types";
 
 export interface TextChunk {
@@ -300,10 +301,20 @@ export async function fetchEmbeddings(
   const headers: Record<string, string> = { "Content-Type": "application/json" };
   if (config.apiKey?.trim()) headers.Authorization = `Bearer ${config.apiKey.trim()}`;
 
+  const isLoopback = (() => {
+    try {
+      const h = new URL(url).hostname.toLowerCase();
+      return h === "127.0.0.1" || h === "localhost" || h === "::1" || h === "[::1]";
+    } catch {
+      return false;
+    }
+  })();
+
   const allVecs: number[][] = [];
   for (let start = 0; start < texts.length; start += EMBEDDING_BATCH_SIZE) {
     if (signal?.aborted) return null;
-    const batch = texts.slice(start, start + EMBEDDING_BATCH_SIZE);
+    const rawBatch = texts.slice(start, start + EMBEDDING_BATCH_SIZE);
+    const batch = isLoopback ? rawBatch : rawBatch.map((t) => maskSecretsForCloud(t).text);
     const ctrl = new AbortController();
     const onParentAbort = () => ctrl.abort();
     signal?.addEventListener("abort", onParentAbort, { once: true });

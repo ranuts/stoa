@@ -151,6 +151,11 @@ function normalizeSettings(raw?: Partial<PersistedSettings>): PersistedSettings 
     localRag: raw?.localRag ?? true,
     strictJson: Boolean(raw?.strictJson),
     toolsEnabled: raw?.toolsEnabled ?? true,
+    providerFailoverOrder: Array.isArray(raw?.providerFailoverOrder)
+      ? raw.providerFailoverOrder.filter((x): x is string => typeof x === "string")
+      : undefined,
+    temperature: typeof raw?.temperature === "number" ? raw.temperature : undefined,
+    maxTokens: typeof raw?.maxTokens === "number" ? raw.maxTokens : undefined,
   };
 }
 
@@ -256,7 +261,13 @@ async function atomicWriteText(targetPath: string, content: string): Promise<voi
   const tmpPath = `${targetPath}.tmp-${Date.now().toString(36)}-${(++tmpWriteSeq).toString(36)}`;
   try {
     await fs.writeFile(tmpPath, content);
-    await fs.rename(tmpPath, targetPath);
+    try {
+      await fs.rename(tmpPath, targetPath);
+    } catch {
+      // Windows AV/FS lock fallback: direct overwrite then clean tmp
+      await fs.writeFile(targetPath, content);
+      await fs.unlink(tmpPath).catch(() => undefined);
+    }
   } catch (err) {
     await fs.unlink(tmpPath).catch(() => undefined);
     throw err;
