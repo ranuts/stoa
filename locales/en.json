@@ -564,7 +564,8 @@
     "deliverablesChanged": "{{count}} file(s) changed · View Changes",
     "continuePrompt": "Continue from where you stopped",
     "forkBranch": "Fork to new thread",
-    "forkedNotice": "Forked into a new branch thread"
+    "forkedNotice": "Forked into a new branch thread",
+    "quoteReply": "Quote reply"
   },
   "compare": {
     "title": "Side-by-Side Model Compare",
@@ -687,6 +688,47 @@
     "emptyHint": "Background replies, approvals, and status updates appear here",
     "remoteReplyDone": "Desktop reply ready · {title}",
     "remoteApprovalWaiting": "Desktop approval needed: {tool}",
-    "approvalRequired": "Approval needed: {tool}"
+    "approvalRequired": "Approval needed: {tool}",
+    "remoteReconnected": "Reconnected to {{name}} · synced latest state",
+    "remoteReconnectedPending": "Reconnected to {{name}} · approval waiting"
+  },
+  "storage": {
+    "sectionTitle": "Local Storage & Cache",
+    "totalLabel": "Total {size}",
+    "desktopDesc": "Inspect local disk usage and safely clear regenerable caches (KV snapshots, voice/tool temp files) without touching your threads or models.",
+    "kvSlots": "KV Cache Snapshots",
+    "tempCache": "Temp Cache (Voice / Tool Spills / Previews)",
+    "partialDownloads": "Incomplete Downloads (.part)",
+    "runtimeBinaries": "On-Demand Runtime Binaries",
+    "threadsData": "Threads & Settings",
+    "modelsData": "Downloaded Models (GGUF & Whisper)",
+    "manageModelsBtn": "Manage",
+    "hideModelsBtn": "Hide",
+    "clearCachesBtn": "Clear Caches",
+    "clearPartialsBtn": "Remove .part Files",
+    "clearRuntimeBtn": "Remove Runtime",
+    "backupThreadsBtn": "Backup Threads",
+    "pruneOldThreadsBtn": "Prune >30d",
+    "refreshBtn": "Refresh",
+    "openFolderBtn": "Open Data Folder",
+    "working": "Cleaning…",
+    "clearedCacheNotice": "Cleared {count} cache file(s) ({size} freed)",
+    "clearedPartialsNotice": "Removed {count} incomplete download(s) ({size} freed)",
+    "clearedRuntimeNotice": "Removed {count} runtime file(s) ({size} freed)",
+    "deletedModelNotice": "Deleted {name} ({size} freed)",
+    "backupSavedNotice": "Backed up {count} thread(s) to JSON",
+    "backupCopiedNotice": "Copied JSON backup of {count} thread(s)",
+    "prunedThreadsNotice": "Pruned {count} unpinned thread(s) older than 30 days",
+    "noOldThreadsNotice": "No unpinned threads older than 30 days",
+    "externalCachesTitle": "External Shared Caches (Read-Only)",
+    "credentialsTitle": "Stored Credentials (Keychain / Sandbox)",
+    "credentialsCount": "{count} credential slot(s) stored securely",
+    "credentialsEmpty": "No saved API keys or pairing tokens",
+    "clearCredsBtn": "Clear All Keys",
+    "clearedCredsNotice": "Cleared {count} stored credential(s)",
+    "nothingToClear": "Cache is already clean",
+    "mobileCacheTitle": "Notification & Local Cache",
+    "mobileCacheDesc": "{count} cached notification(s) stored locally",
+    "mobileClearedNotice": "Cleared local notification cache"
   }
 }

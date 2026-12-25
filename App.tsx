@@ -10,10 +10,11 @@ import {
 } from "./src/cloud-presets";
 import { matchSlashCommands, type SlashCommand } from "./src/commands";
 import { Composer } from "./src/components/Composer";
-import { EngineDrawer, type SettingsTab } from "./src/components/EngineDrawer";
+import type { SettingsTab } from "./src/components/EngineDrawer";
 import { MessageList } from "./src/components/MessageList";
 import { ModalHost } from "./src/components/ModalHost";
 import { ScheduledPage } from "./src/components/ScheduledPage";
+import { SettingsHost } from "./src/components/SettingsHost";
 import { Sidebar } from "./src/components/Sidebar";
 import { SourcesDrawer } from "./src/components/SourcesDrawer";
 import { TopBar } from "./src/components/TopBar";
@@ -34,9 +35,6 @@ import { dispatchSlashCommand } from "./src/controllers/slash-actions";
 import { createTurnController } from "./src/controllers/turn-controller";
 import { createVoiceController } from "./src/controllers/voice-controller";
 import { registerDesktopBridge } from "./src/desktop-bridge";
-import { cancelActiveDownload, type SpecMode } from "./src/engine";
-import type { ContextMode } from "./src/fit";
-import { connectGoogleGmailOneClick, disconnectGoogleGmail } from "./src/gmail";
 import { formatDisplayRemoteHost } from "./src/remote-client";
 import { tr } from "./src/i18n";
 import {
@@ -45,10 +43,7 @@ import {
   pasteClipboardImage,
   pickLocalImages,
 } from "./src/images";
-import {
-  saveCloudApiKeySecure,
-  saveSearchApiKeySecure,
-} from "./src/keychain";
+import { saveCloudApiKeySecure } from "./src/keychain";
 import type { ModelSpec } from "./src/models";
 import {
   detectPlatform,
@@ -619,7 +614,7 @@ function App() {
         class={`overflow-hidden flex-row transition-all duration-200 ease-out ${
           mobile
             ? store.sidebarOpen()
-              ? "absolute top-0 bottom-0 left-0 z-30 w-[272px] max-w-[80%] opacity-100 shadow-2xl"
+              ? "absolute top-0 bottom-0 left-0 z-30 w-64 max-w-xl opacity-100 shadow-2xl"
               : "w-0 opacity-0"
             : store.sidebarOpen()
               ? "w-60 opacity-100"
@@ -758,6 +753,16 @@ function App() {
                     }
                     onEditAndBranch={actions.handleEditAndBranch}
                     onForkFromMessage={(id) => forkSessionAtMessage(store, id, showNotice)}
+                    onQuoteReply={(rawText) => {
+                      const clean = rawText
+                        .replace(/\s+/g, " ")
+                        .trim()
+                        .slice(0, 220);
+                      if (!clean) return;
+                      const quote = `> ${clean}${rawText.trim().length > 220 ? "…" : ""}\n\n`;
+                      store.draft.set(store.draft() ? `${quote}${store.draft()}` : quote);
+                      focusComposer();
+                    }}
                     onRegenerate={(id) => void handleRegenerate(id)}
                     onSwitchVersion={handleSwitchVersion}
                     onQuickPrompt={(p) => void sendPrompt(p)}
@@ -915,265 +920,17 @@ function App() {
       </If>
 
       {/* 2-Column Settings Sheet */}
-      <If when={store.drawerOpen()}>
-        <EngineDrawer
-          t={store.t}
-          locale={store.locale}
-          desktop={desktop}
-          isMac={platform === "macos"}
-          shortcutLabel={shortcutLabel}
-          activeTab={store.drawerTab}
-          onSelectTab={(tab) => store.drawerTab.set(tab)}
-          themePref={store.themePref}
-          onSetTheme={(pref) => {
-            store.themePref.set(pref);
-            applyThemePreference(pref);
-          }}
-          onSetLocale={(loc) => store.locale.set(loc)}
-          onExportMarkdown={() => void actions.handleExportSession()}
-          onOpenQuickAsk={() => store.quickAskOpen.set(true)}
-          routeTarget={store.routeTarget}
-          onSetRouteTarget={(target) => store.routeTarget.set(target)}
-          hardware={store.hardware}
-          cachedModels={store.cachedModels}
-          externalGgufs={store.externalGgufs}
-          onScanExternalGgufs={() => {
-            void actions.refreshModelsAndGgufs().then(() =>
-              showNotice(`Found ${store.externalGgufs().length} local GGUFs across caches`),
-            );
-          }}
-          runningModelId={store.runningModelId}
-          busyModelId={store.busyModelId}
-          engineLog={store.engineLog}
-          onStartModel={(m) => void actions.handleStartModel(m)}
-          onStopEngine={actions.handleStopEngine}
-          onDownloadModel={(m) => void actions.handleDownloadModel(m)}
-          downloadProgress={store.downloadProgress}
-          onCancelDownload={() => {
-            cancelActiveDownload();
-            store.downloadProgress.set(null);
-            showNotice(tr(store.locale(), "notices.downloadCancelled"));
-          }}
-          customModels={store.customModels}
-          onImportLocalGguf={() => void actions.handleImportLocalGguf()}
-          engineRssMb={store.engineRssMb}
-          activePresetId={store.activePresetId}
-          onSelectPreset={actions.handleSelectPreset}
-          customSystemPrompt={store.customSystemPrompt}
-          onCustomSystemPromptChange={(v) => store.customSystemPrompt.set(v)}
-          workspaceDir={store.workspaceDir}
-          onChooseWorkspaceDir={() => void actions.handleChooseWorkspaceDir()}
-          onClearWorkspaceDir={() => {
-            store.workspaceDir.set("");
-            store.workspaceFiles.set([]);
-          }}
-          autoStartModel={store.autoStartModel}
-          onToggleAutoStartModel={() => store.autoStartModel.update((v) => !v)}
-          backgroundMode={store.backgroundMode}
-          onToggleBackgroundMode={() => store.backgroundMode.update((v) => !v)}
-          permissionMode={store.permissionMode}
-          onSetPermissionMode={setPermissionMode}
-          midStreamBehavior={store.midStreamBehavior}
-          onSetMidStreamBehavior={(mode) => {
-            store.midStreamBehavior.set(mode);
-            showNotice(
-              tr(
-                store.locale(),
-                mode === "queue" ? "notices.midStreamQueue" : "notices.midStreamSteer",
-              ),
-            );
-          }}
-          modelsSubTab={store.modelsSubTab}
-          onSelectModelsSubTab={(sub) => store.modelsSubTab.set(sub)}
-          cloudProviderKeys={store.cloudProviderKeys}
-          onSaveProviderKey={(providerId, key) => {
-            store.cloudProviderKeys.update((prev) => ({ ...prev, [providerId]: key }));
-            void saveCloudApiKeySecure(key, providerId);
-            const activeProv = detectCloudProvider(
-              store.cloudConfig().baseUrl,
-              store.cloudProviderUrls(),
-            );
-            if (store.routeTarget() === "cloud" && activeProv?.id === providerId) {
-              store.cloudConfig.set({ ...store.cloudConfig(), apiKey: key });
-              if (!key.trim() && !activeProv.isCustom) {
-                store.routeTarget.set("local");
-              }
-            }
-          }}
-          cloudProviderUrls={store.cloudProviderUrls}
-          onSaveProviderUrl={(providerId, url) => {
-            store.cloudProviderUrls.update((prev) => ({ ...prev, [providerId]: url }));
-            const activeProv = detectCloudProvider(
-              store.cloudConfig().baseUrl,
-              store.cloudProviderUrls(),
-            );
-            if (store.routeTarget() === "cloud" && activeProv?.id === providerId) {
-              const fallback = CLOUD_PROVIDERS.find((p) => p.id === providerId)?.baseUrl ?? "";
-              store.cloudConfig.set({
-                ...store.cloudConfig(),
-                baseUrl: url.trim() || fallback,
-              });
-            }
-          }}
-          cloudProviderModels={store.cloudProviderModels}
-          onSetProviderModels={(providerId, models) => {
-            store.cloudProviderModels.update((prev) => ({ ...prev, [providerId]: models }));
-          }}
-          onActivateCloudModel={(providerId, baseUrl, model) => {
-            activateCloudModel(providerId as CloudProviderId, model, baseUrl);
-          }}
-          customSkills={store.customSkills}
-          onAddCustomSkill={(sk) =>
-            store.customSkills.update((list) => [
-              ...list.filter((i) => i.command !== sk.command),
-              sk,
-            ])
-          }
-          onDeleteCustomSkill={(id) =>
-            store.customSkills.update((list) => list.filter((i) => i.id !== id))
-          }
-          memories={store.memories}
-          onAddMemory={(content) =>
-            store.memories.update((list) => [
-              { id: nextId("mem"), content, enabled: true, createdAt: Date.now() },
-              ...list,
-            ])
-          }
-          onToggleMemory={(id) =>
-            store.memories.update((list) =>
-              list.map((m) => (m.id === id ? { ...m, enabled: !m.enabled } : m)),
-            )
-          }
-          onDeleteMemory={(id) =>
-            store.memories.update((list) => list.filter((m) => m.id !== id))
-          }
-          engineBackend={store.engineBackend}
-          onToggleBackend={() =>
-            store.engineBackend.set(store.engineBackend() === "llama.cpp" ? "mlx" : "llama.cpp")
-          }
-          contextMode={store.contextMode}
-          onCycleContextMode={() => {
-            const order: ContextMode[] = ["16k", "32k-q8", "32k-q8q4", "64k-q4"];
-            store.contextMode.set(order[(order.indexOf(store.contextMode()) + 1) % order.length]);
-          }}
-          specMode={store.specMode}
-          onCycleSpecMode={() => {
-            const order: SpecMode[] = ["ngram", "draft", "mtp"];
-            store.specMode.set(order[(order.indexOf(store.specMode()) + 1) % order.length]);
-          }}
-          ecoMode={store.ecoMode}
-          onToggleEcoMode={() => store.ecoMode.update((v) => !v)}
-          idleUnloadMins={store.idleUnloadMins}
-          onCycleIdleUnload={() => {
-            const order = [0, 5, 10, 30];
-            store.idleUnloadMins.set(
-              order[(order.indexOf(store.idleUnloadMins()) + 1) % order.length],
-            );
-          }}
-          cpuMoeOffload={store.cpuMoeOffload}
-          onToggleCpuMoe={() => store.cpuMoeOffload.update((v) => !v)}
-          autoRoute={store.autoRoute}
-          onToggleAutoRoute={() => store.autoRoute.update((v) => !v)}
-          localRag={store.localRag}
-          onToggleLocalRag={() => store.localRag.update((v) => !v)}
-          toolsEnabled={store.toolsEnabled}
-          onToggleTools={() => store.toolsEnabled.update((v) => !v)}
-          strictJson={store.strictJson}
-          onToggleStrictJson={() => store.strictJson.update((v) => !v)}
-          cachePrompt={store.cachePrompt}
-          onToggleCachePrompt={() => store.cachePrompt.update((v) => !v)}
-          onSaveKvSlot={() => {
-            void saveKvSlot(store.baseUrl(), "stoa-slot.bin").then((ok) =>
-              showNotice(ok ? "Saved KV slot to SSD" : "KV slot save failed"),
-            );
-          }}
-          onRestoreKvSlot={() => {
-            void restoreKvSlot(store.baseUrl(), "stoa-slot.bin").then((ok) =>
-              showNotice(ok ? "Restored KV slot from SSD" : "KV slot restore failed"),
-            );
-          }}
-          mcpUrl={store.mcpUrl}
-          onMcpUrlChange={(v) => store.mcpUrl.set(v)}
-          mcpConn={store.mcpConn}
-          onConnectMcp={(url, token) => void actions.handleConnectMcp(url, token)}
-          mcpRegistryEntries={store.mcpRegistryEntries}
-          mcpRegistryConns={store.mcpRegistryConns}
-          onAddMcpRegistryEntry={(entry) => void actions.handleAddMcpRegistryEntry(entry)}
-          onToggleMcpRegistryEntry={(id) => void actions.handleToggleMcpRegistryEntry(id)}
-          onRemoveMcpRegistryEntry={(id) => void actions.handleRemoveMcpRegistryEntry(id)}
-          onAddHfModel={(spec) => actions.handleAddHfModel(spec)}
-          chromeMcpConn={store.chromeMcpConn}
-          onToggleChromeMcp={() => void actions.handleToggleChromeMcp()}
-          gmailSession={store.gmailSession}
-          onToggleGmail={() => {
-            if (store.gmailSession()) {
-              void disconnectGoogleGmail().then(() => {
-                store.gmailSession.set(null);
-                showNotice(store.locale() === "zh" ? "已断开 Google Gmail" : "Disconnected Google Gmail");
-              });
-              return;
-            }
-            showNotice(
-              store.locale() === "zh"
-                ? "正在打开浏览器授权 Google Gmail…"
-                : "Opening browser for Google Gmail sign-in…",
-            );
-            void connectGoogleGmailOneClick()
-              .then((sess) => {
-                store.gmailSession.set(sess);
-                showNotice(
-                  store.locale() === "zh"
-                    ? `已连接 Google Gmail（${sess.email}）`
-                    : `Connected Google Gmail (${sess.email})`,
-                );
-              })
-              .catch((err) => {
-                const msg = err instanceof Error ? err.message : String(err);
-                showNotice(`Google Gmail: ${msg}`);
-              });
-          }}
-          remoteDevices={store.remoteDevices}
-          remoteDesktop={store.remoteDesktop}
-          remoteConnected={store.remoteConnected}
-          customRelayUrl={store.customRelayUrl}
-          onSaveCustomRelayUrl={(url) => void actions.handleSaveCustomRelayUrl(url)}
-          onPairDesktop={remoteBridge.pairDesktopFromLink}
-          onSelectRemoteDevice={remoteBridge.selectRemoteDevice}
-          onUnpairDesktop={remoteBridge.unpairDesktop}
-          searchApiProvider={store.searchApiProvider}
-          searchApiKey={store.searchApiKey}
-          onSetSearchApiProvider={(prov) => store.searchApiProvider.set(prov)}
-          onSaveSearchApiKey={(key) => {
-            store.searchApiKey.set(key);
-            void saveSearchApiKeySecure(key);
-            if (!key) {
-              showNotice(tr(store.locale(), "notices.searchApiCleared"));
-            } else {
-              const provLabel = store.searchApiProvider() === "brave" ? "Brave" : "Tavily";
-              showNotice(tr(store.locale(), "notices.searchApiSaved", { provider: provLabel }));
-            }
-          }}
-          gatewayRunning={store.gatewayRunning}
-          onToggleGateway={() => void actions.handleToggleGateway()}
-          baseUrl={store.baseUrl}
-          onBaseUrlChange={(v) => store.baseUrl.set(v)}
-          cloudConfig={store.cloudConfig}
-          onCloudConfigChange={(patch) => {
-            const next = { ...store.cloudConfig(), ...patch };
-            store.cloudConfig.set(next);
-            if (patch.apiKey !== undefined) void saveCloudApiKeySecure(patch.apiKey);
-          }}
-          providerFailoverOrder={store.providerFailoverOrder}
-          onSetProviderFailoverOrder={(order) => store.providerFailoverOrder.set(order)}
-          settingsSearchQuery={store.settingsSearchQuery}
-          onSetSettingsSearchQuery={(q) => store.settingsSearchQuery.set(q)}
-          onCheckUpdates={() => {
-            void promptForUpdate().then(() => showNotice(tr(store.locale(), "notices.checkedUpdates")));
-          }}
-          onClose={() => store.drawerOpen.set(false)}
-          onNotice={showNotice}
-        />
-      </If>
+      <SettingsHost
+        desktop={desktop}
+        isMac={platform === "macos"}
+        shortcutLabel={shortcutLabel}
+        store={store}
+        actions={actions}
+        remoteBridge={remoteBridge}
+        setPermissionMode={setPermissionMode}
+        activateCloudModel={activateCloudModel}
+        showNotice={showNotice}
+      />
 
       <ModalHost
         desktop={desktop}

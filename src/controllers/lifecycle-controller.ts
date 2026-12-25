@@ -6,6 +6,7 @@ import { detectHardwareProfile } from "../fit";
 import { pushRemoteDesktopState, type RemoteDesktopSnapshot } from "../gateway";
 import { loadGoogleGmailSession } from "../gmail";
 import { tr } from "../i18n";
+import { SessionKvSlotManager } from "../kv-cache";
 import { pushAppNotification } from "../notifications";
 import {
   connectRemoteDesktopWs,
@@ -28,6 +29,7 @@ import {
   loadPersistedState,
   savePersistedState,
 } from "../storage";
+import { runStartupStorageMaintenance } from "../storage-maintenance";
 import {
   hydrateAppStore,
   makeSession,
@@ -113,6 +115,7 @@ export function registerAppLifecycle(hooks: AppLifecycleHooks): void {
       if (desktop) {
         void cleanupOldVoiceFiles();
         void cleanupOldSpillFiles();
+        void runStartupStorageMaintenance();
       }
       await Promise.all([
         hooks.refreshHealth(),
@@ -443,13 +446,43 @@ export function registerAppLifecycle(hooks: AppLifecycleHooks): void {
     };
 
     if (isRelayRoomUrl(cfg.url) && typeof WebSocket !== "undefined") {
+      let sawDisconnect = false;
       const disconnect = connectRemoteDesktopWs(cfg, {
         onStatus: (online, st) => {
           store.remoteConnected.set(online);
           applySnapshot(st);
         },
         onConnectionChange: (connected) => {
-          if (!connected) store.remoteConnected.set(false);
+          if (!connected) {
+            sawDisconnect = true;
+            store.remoteConnected.set(false);
+            return;
+          }
+          if (sawDisconnect) {
+            sawDisconnect = false;
+            // Reconnect delta-sync: pull latest desktop state immediately and notify Notification Center
+            void fetchRemoteDesktopStatus(cfg)
+              .then((res) => {
+                if (!res.ok || !res.state) return;
+                store.remoteConnected.set(true);
+                applySnapshot(res.state);
+                const hasPending = Boolean(res.state.pendingApproval);
+                pushAppNotification({
+                  category: hasPending ? "approval" : "system",
+                  title: tr(
+                    store.locale(),
+                    hasPending
+                      ? "notifications.remoteReconnectedPending"
+                      : "notifications.remoteReconnected",
+                    { name: cfg.name },
+                  ),
+                  body: res.state.pendingApproval?.summary ?? "",
+                  sessionId: res.state.activeSessionId,
+                  osNotify: hasPending,
+                });
+              })
+              .catch(() => undefined);
+          }
         },
       });
       cleanup(disconnect);
@@ -503,5 +536,37 @@ export function registerAppLifecycle(hooks: AppLifecycleHooks): void {
         // ignore
       }
     });
+  });
+
+  // 12. Desktop Per-Session LRU KV Slot auto-caching (max 3 warm local threads)
+  const kvSlots = new SessionKvSlotManager(3);
+  let lastKvSessionId: string | null = null;
+  let lastKvSessionHadMessages = false;
+  effect(() => {
+    const sid = store.activeSessionId();
+    const isLocalReady =
+      desktop &&
+      store.routeTarget() === "local" &&
+      store.status().state === "online" &&
+      store.cachePrompt() &&
+      !store.isGenerating();
+    const currentHasMessages = (store.activeSession()?.messages?.length ?? 0) > 0;
+    if (!isLocalReady) {
+      lastKvSessionId = sid;
+      lastKvSessionHadMessages = currentHasMessages;
+      return;
+    }
+    if (lastKvSessionId && lastKvSessionId !== sid) {
+      const prevId = lastKvSessionId;
+      const prevHadMsgs = lastKvSessionHadMessages;
+      void kvSlots.switchSession({
+        baseUrl: store.baseUrl(),
+        fromSessionId: prevId,
+        fromHasMessages: prevHadMsgs,
+        toSessionId: sid,
+      });
+    }
+    lastKvSessionId = sid;
+    lastKvSessionHadMessages = currentHasMessages;
   });
 }

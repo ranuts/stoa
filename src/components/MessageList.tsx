@@ -30,6 +30,7 @@ export interface MessageListProps {
   onToggleThinkingCard: (msgId: string) => void;
   onEditAndBranch: (msgId: string, editedContent?: string) => void;
   onForkFromMessage?: (msgId: string) => void;
+  onQuoteReply?: (excerpt: string) => void;
   onRegenerate: (msgId: string) => void;
   onSwitchVersion?: (msgId: string, versionIndex: number) => void;
   onQuickPrompt: (prompt: string) => void;
@@ -231,7 +232,7 @@ export function MessageList(props: MessageListProps) {
                   <View class="flex-1 h-px bg-border/80" />
                 </View>
               </If>
-              <View class={isUser() ? "self-end max-w-[80%] flex-col items-end" : "self-start w-full py-1"}>
+              <View class={isUser() ? "self-end max-w-xl flex-col items-end" : "self-start w-full py-1"}>
                 <If
                   when={isUser() && isEditing()}
                   else={
@@ -279,12 +280,12 @@ export function MessageList(props: MessageListProps) {
 
                       {/* Live Agent Task Plan Checklist */}
                       <If when={!isUser() && Boolean(msg().plan && msg().plan!.length > 0)}>
-                        <View class="mb-3 rounded-[14px] bg-secondary border border-border px-3.5 py-2.5 flex-col gap-1.5">
+                        <View class="mb-3 rounded-2xl bg-secondary border border-border px-3.5 py-2.5 flex-col gap-1.5">
                           <View class="flex-row items-center justify-between">
-                            <Text class="text-[11.5px] font-medium text-foreground">
+                            <Text class="text-xs font-medium text-foreground">
                               {tr(currentLocale(), "tools.taskPlan")}
                             </Text>
-                            <Text class="text-[11px] text-muted-foreground" style={monoFont()}>
+                            <Text class="text-xs text-muted-foreground" style={monoFont()}>
                               {(msg().plan ?? []).filter((s) => s.status === "done").length} /{" "}
                               {(msg().plan ?? []).length}
                             </Text>
@@ -293,7 +294,7 @@ export function MessageList(props: MessageListProps) {
                             {(step) => (
                               <View class="flex-row items-center gap-2">
                                 <Text
-                                  class={`text-[11.5px] ${
+                                  class={`text-xs ${
                                     step().status === "done"
                                       ? "text-accent font-semibold"
                                       : step().status === "in_progress"
@@ -308,7 +309,7 @@ export function MessageList(props: MessageListProps) {
                                       : "○"}
                                 </Text>
                                 <Text
-                                  class={`text-[12px] flex-1 ${
+                                  class={`text-xs flex-1 ${
                                     step().status === "done"
                                       ? "text-muted-foreground"
                                       : "text-foreground"
@@ -333,11 +334,11 @@ export function MessageList(props: MessageListProps) {
                       >
                         <View
                           role="button"
-                          class="self-start px-3 py-1.5 rounded-[10px] bg-secondary border border-border hover:bg-muted/80 active:scale-[0.97] flex-row items-center gap-1.5 transition-all duration-150"
+                          class="self-start px-3 py-1.5 rounded-xl bg-secondary border border-border hover:bg-muted/80 active:scale-95 flex-row items-center gap-1.5 transition-all duration-150"
                           onPress={() => props.onRegenerate(msg().id)}
                         >
                           <Icon name="rotate-ccw" size={13} tone="muted" />
-                          <Text class="text-[12px] text-muted-foreground">
+                          <Text class="text-xs text-muted-foreground">
                             {props.t().regenerate}
                           </Text>
                         </View>
@@ -354,7 +355,7 @@ export function MessageList(props: MessageListProps) {
                       >
                         <View class="self-start px-3 py-1.5 rounded-full bg-secondary/75 border border-border/50 flex-row items-center gap-2 my-1">
                           <Icon name="sparkles" size={13} tone="accent" />
-                          <Text class="text-[12.5px] font-medium text-muted-foreground">
+                          <Text class="text-sm font-medium text-muted-foreground">
                             {(msg().toolCalls?.length ?? 0) > 0
                               ? tr(currentLocale(), "tools.synthesizing")
                               : `${props.t().generatingLabel}…`}
@@ -429,7 +430,7 @@ export function MessageList(props: MessageListProps) {
                       {/* Subtle Stopped marker for user-aborted partial replies */}
                       <If when={!isUser() && !isStreamingThis() && Boolean(msg().interrupted) && Boolean(liveContent())}>
                         <View class="mt-1.5 self-start px-2 py-0.5 rounded-md bg-secondary/80">
-                          <Text class="text-[11px] text-muted-foreground">
+                          <Text class="text-xs text-muted-foreground">
                             {tr(currentLocale(), "process.stopped")}
                           </Text>
                         </View>
@@ -438,17 +439,17 @@ export function MessageList(props: MessageListProps) {
                       {/* 1-click Continue banner if reply hit max_tokens */}
                       <If when={!isUser() && !isStreamingThis() && Boolean(msg().truncated)}>
                         <View class="mt-2 self-start px-2.5 py-1 rounded-lg bg-secondary/80 border border-border/70 flex-row items-center gap-2">
-                          <Text class="text-[11.5px] text-muted-foreground">
+                          <Text class="text-xs text-muted-foreground">
                             {tr(currentLocale(), "process.truncatedHint")}
                           </Text>
                           <View
                             role="button"
-                            class="px-2 py-0.5 rounded-md bg-primary active:scale-[0.96]"
+                            class="px-2 py-0.5 rounded-md bg-primary active:scale-95"
                             onPress={() =>
                               props.onQuickPrompt(tr(currentLocale(), "chatExtra.continuePrompt"))
                             }
                           >
-                            <Text class="text-[11px] font-medium text-primary-foreground">
+                            <Text class="text-xs font-medium text-primary-foreground">
                               {tr(currentLocale(), "process.continueReply")}
                             </Text>
                           </View>
@@ -466,18 +467,18 @@ export function MessageList(props: MessageListProps) {
                       >
                         <View class="mt-2 self-start px-2.5 py-1.5 rounded-xl bg-secondary/80 border border-border/70 flex-row items-center gap-2">
                           <Icon name="search" size={12} tone="muted" />
-                          <Text class="text-[11.5px] text-muted-foreground">
+                          <Text class="text-xs text-muted-foreground">
                             {tr(currentLocale(), "process.enableWebRetryHint")}
                           </Text>
                           <View
                             role="button"
-                            class="px-2.5 py-1 rounded-lg bg-primary active:scale-[0.96]"
+                            class="px-2.5 py-1 rounded-lg bg-primary active:scale-95"
                             onPress={() => {
                               const retryPrompt = msg().suggestWebSearchRetry;
                               if (retryPrompt) props.onEnableWebAndRetry?.(retryPrompt);
                             }}
                           >
-                            <Text class="text-[11.5px] font-medium text-primary-foreground">
+                            <Text class="text-xs font-medium text-primary-foreground">
                               {tr(currentLocale(), "process.enableWebAndRetry")}
                             </Text>
                           </View>
@@ -487,7 +488,7 @@ export function MessageList(props: MessageListProps) {
                   }
                 >
                   {/* Inline Message Editor */}
-                  <View class={`${isDesktop ? "w-[520px]" : "w-full"} max-w-full rounded-2xl bg-card border border-accent p-3 flex-col gap-2`}>
+                  <View class={`${isDesktop ? "w-full max-w-lg" : "w-full"} max-w-full rounded-2xl bg-card border border-accent p-3 flex-col gap-2`}>
                     <Input
                       autoFocus
                       class="min-h-16 max-h-40 text-sm text-foreground bg-transparent border-0"
@@ -498,21 +499,21 @@ export function MessageList(props: MessageListProps) {
                     <View class="flex-row justify-end gap-2">
                       <View
                         role="button"
-                        class="px-3 py-1.5 rounded-[10px] bg-secondary border border-border"
+                        class="px-3 py-1.5 rounded-xl bg-secondary border border-border"
                         onPress={() => editingMsgId.set(null)}
                       >
-                        <Text class="text-[12px] text-foreground">{props.t().cancel}</Text>
+                        <Text class="text-xs text-foreground">{props.t().cancel}</Text>
                       </View>
                       <View
                         role="button"
-                        class="px-3 py-1.5 rounded-[10px] bg-primary"
+                        class="px-3 py-1.5 rounded-xl bg-primary"
                         onPress={() => {
                           const next = editingDraft().trim();
                           editingMsgId.set(null);
                           if (next) props.onEditAndBranch(msg().id, next);
                         }}
                       >
-                        <Text class="text-[12px] font-medium text-primary-foreground">
+                        <Text class="text-xs font-medium text-primary-foreground">
                           {props.t().saveAndBranch}
                         </Text>
                       </View>
@@ -540,7 +541,7 @@ export function MessageList(props: MessageListProps) {
                         role="button"
                         accessibilityLabel={props.t().copy}
                         tooltip={<Tooltip>{copiedMsgId() === msg().id ? props.t().copied : props.t().copy}</Tooltip>}
-                        class={`${isDesktop ? "h-[26px] min-w-[26px]" : "h-9 min-w-9"} px-1.5 rounded-md flex-row items-center justify-center gap-1 active:scale-[0.94] transition-all duration-150 focus-visible:ring-2 focus-visible:ring-ring ${
+                        class={`${isDesktop ? "h-7 min-w-7" : "h-9 min-w-9"} px-1.5 rounded-md flex-row items-center justify-center gap-1 active:scale-95 transition-all duration-150 focus-visible:ring-2 focus-visible:ring-ring ${
                           copiedMsgId() === msg().id
                             ? "opacity-100 bg-accent/10"
                             : "opacity-70 hover:opacity-100 hover:bg-muted/70"
@@ -551,7 +552,7 @@ export function MessageList(props: MessageListProps) {
                           when={copiedMsgId() === msg().id}
                           else={<Icon name="copy" size={isDesktop ? 13 : 15} tone="muted" />}
                         >
-                          <Text class="text-[11px] font-semibold text-accent">✓</Text>
+                          <Text class="text-xs font-semibold text-accent">✓</Text>
                         </If>
                       </View>
                       <If
@@ -561,7 +562,7 @@ export function MessageList(props: MessageListProps) {
                             role="button"
                             accessibilityLabel={props.t().regenerate}
                             tooltip={<Tooltip>{props.t().regenerate}</Tooltip>}
-                            class={`${isDesktop ? "w-[26px] h-[26px]" : "w-9 h-9"} rounded-md items-center justify-center opacity-70 hover:opacity-100 hover:bg-muted/70 active:scale-[0.96] transition-all duration-150 focus-visible:ring-2 focus-visible:ring-ring`}
+                            class={`${isDesktop ? "w-7 h-7" : "w-9 h-9"} rounded-md items-center justify-center opacity-70 hover:opacity-100 hover:bg-muted/70 active:scale-95 transition-all duration-150 focus-visible:ring-2 focus-visible:ring-ring`}
                             onPress={() => props.onRegenerate(msg().id)}
                           >
                             <Icon name="rotate-ccw" size={isDesktop ? 13 : 15} tone="muted" />
@@ -572,11 +573,24 @@ export function MessageList(props: MessageListProps) {
                           role="button"
                           accessibilityLabel={props.t().editBranch}
                           tooltip={<Tooltip>{props.t().editBranch}</Tooltip>}
-                          class={`${isDesktop ? "w-[26px] h-[26px]" : "w-9 h-9"} rounded-md items-center justify-center opacity-70 hover:opacity-100 hover:bg-muted/70 active:scale-[0.96] transition-all duration-150 focus-visible:ring-2 focus-visible:ring-ring`}
+                          class={`${isDesktop ? "w-7 h-7" : "w-9 h-9"} rounded-md items-center justify-center opacity-70 hover:opacity-100 hover:bg-muted/70 active:scale-95 transition-all duration-150 focus-visible:ring-2 focus-visible:ring-ring`}
                           onPress={() => {
                             editingMsgId.set(msg().id);
                             editingDraft.set(msg().content);
                           }}
+                        >
+                          <Icon name="pen-line" size={isDesktop ? 13 : 15} tone="muted" />
+                        </View>
+                      </If>
+
+                      {/* Quote Reply: insert a concise Markdown blockquote into Composer */}
+                      <If when={!isUser() && Boolean(props.onQuoteReply)}>
+                        <View
+                          role="button"
+                          accessibilityLabel={tr(currentLocale(), "chatExtra.quoteReply")}
+                          tooltip={<Tooltip>{tr(currentLocale(), "chatExtra.quoteReply")}</Tooltip>}
+                          class={`${isDesktop ? "w-7 h-7" : "w-9 h-9"} rounded-md items-center justify-center opacity-70 hover:opacity-100 hover:bg-muted/70 active:scale-95 transition-all duration-150 focus-visible:ring-2 focus-visible:ring-ring`}
+                          onPress={() => props.onQuoteReply?.(liveContent())}
                         >
                           <Icon name="pen-line" size={isDesktop ? 13 : 15} tone="muted" />
                         </View>
@@ -588,7 +602,7 @@ export function MessageList(props: MessageListProps) {
                           role="button"
                           accessibilityLabel={tr(currentLocale(), "chatExtra.forkBranch")}
                           tooltip={<Tooltip>{tr(currentLocale(), "chatExtra.forkBranch")}</Tooltip>}
-                          class={`${isDesktop ? "w-[26px] h-[26px]" : "w-9 h-9"} rounded-md items-center justify-center opacity-70 hover:opacity-100 hover:bg-muted/70 active:scale-[0.96] transition-all duration-150 focus-visible:ring-2 focus-visible:ring-ring`}
+                          class={`${isDesktop ? "w-7 h-7" : "w-9 h-9"} rounded-md items-center justify-center opacity-70 hover:opacity-100 hover:bg-muted/70 active:scale-95 transition-all duration-150 focus-visible:ring-2 focus-visible:ring-ring`}
                           onPress={() => props.onForkFromMessage?.(msg().id)}
                         >
                           <Icon name="git-branch" size={isDesktop ? 13 : 15} tone="muted" />
@@ -611,7 +625,7 @@ export function MessageList(props: MessageListProps) {
                               )}
                             </Tooltip>
                           }
-                          class={`${isDesktop ? "h-[26px] min-w-[26px]" : "h-9 min-w-9"} px-1.5 rounded-md flex-row items-center justify-center gap-1 active:scale-95 transition-all duration-150 focus-visible:ring-2 focus-visible:ring-ring ${
+                          class={`${isDesktop ? "h-7 min-w-7" : "h-9 min-w-9"} px-1.5 rounded-md flex-row items-center justify-center gap-1 active:scale-95 transition-all duration-150 focus-visible:ring-2 focus-visible:ring-ring ${
                             props.speakingMsgId?.() === msg().id
                               ? "opacity-100 bg-accent/10 border border-accent/25"
                               : "opacity-70 hover:opacity-100 hover:bg-muted/70"
@@ -624,7 +638,7 @@ export function MessageList(props: MessageListProps) {
                             tone={props.speakingMsgId?.() === msg().id ? "accent" : "muted"}
                           />
                           <If when={props.speakingMsgId?.() === msg().id}>
-                            <Text class="text-[11px] font-medium text-accent">
+                            <Text class="text-xs font-medium text-accent">
                               {tr(currentLocale(), "voice.stopSpeaking")}
                             </Text>
                           </If>
@@ -653,7 +667,7 @@ export function MessageList(props: MessageListProps) {
 
                       {/* Inline Version Switcher (< 1 / 2 >) when regenerated */}
                       <If when={!isUser() && (msg().versions?.length ?? 0) > 1}>
-                        <View class="flex-row items-center gap-1 ml-1 px-1.5 py-0.5 rounded-[6px] bg-secondary border border-border">
+                        <View class="flex-row items-center gap-1 ml-1 px-1.5 py-0.5 rounded-md bg-secondary border border-border">
                           <View
                             role="button"
                             accessibilityLabel="Previous version"
@@ -667,7 +681,7 @@ export function MessageList(props: MessageListProps) {
                             <Icon name="chevron-left" size={12} tone="muted" />
                           </View>
                           <Text
-                            class="text-[10.5px] text-muted-foreground min-w-[34px] text-center"
+                            class="text-xs text-muted-foreground min-w-8 text-center"
                             style={monoFont()}
                           >
                             {(msg().activeVersionIndex ?? (msg().versions?.length ?? 1) - 1) + 1} /{" "}
@@ -749,7 +763,7 @@ export function MessageList(props: MessageListProps) {
           <View
             role="button"
             accessibilityLabel="Scroll to latest message"
-            class={`${isDesktop ? "w-8 h-8" : "w-10 h-10"} rounded-full bg-card border border-border shadow-md items-center justify-center hover:bg-muted active:scale-[0.95] transition-transform`}
+            class={`${isDesktop ? "w-8 h-8" : "w-10 h-10"} rounded-full bg-card border border-border shadow-md items-center justify-center hover:bg-muted active:scale-95 transition-transform`}
             onPress={() => {
               listRef?.scrollToEnd({ animated: true });
               showJumpBottom.set(false);

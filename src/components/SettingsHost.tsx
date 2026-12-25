@@ -1,0 +1,357 @@
+import { batch, Clipboard } from "nsh";
+import { revealPath } from "nsh/desktop";
+import { promptForUpdate } from "nsh/updater";
+import { restoreKvSlot, saveKvSlot } from "../client";
+import { CLOUD_PROVIDERS, detectCloudProvider, type CloudProviderId } from "../cloud-presets";
+import type { createEngineActions } from "../controllers/engine-actions";
+import type { RemoteBridgeController } from "../controllers/remote-bridge";
+import { cancelActiveDownload, type SpecMode } from "../engine";
+import type { ContextMode } from "../fit";
+import { connectGoogleGmailOneClick, disconnectGoogleGmail } from "../gmail";
+import { tr } from "../i18n";
+import { saveCloudApiKeySecure, saveSearchApiKeySecure } from "../keychain";
+import { deletePersistedThread } from "../storage";
+import {
+  exportAllThreadsBackup,
+  pruneOldUnpinnedThreads,
+  saveThreadsBackupFile,
+} from "../storage-maintenance";
+import { nextId, type AppStore } from "../store/useAppStore";
+import { applyThemePreference } from "../theme";
+import { EngineDrawer } from "./EngineDrawer";
+
+type EngineActions = ReturnType<typeof createEngineActions>;
+
+export interface SettingsHostProps {
+  desktop: boolean;
+  isMac: boolean;
+  shortcutLabel: string;
+  store: AppStore;
+  actions: EngineActions;
+  remoteBridge: RemoteBridgeController;
+  setPermissionMode: (mode: "ask" | "readonly" | "auto") => void;
+  activateCloudModel: (providerId: CloudProviderId, model: string, baseUrl?: string) => void;
+  showNotice: (msg: string) => void;
+}
+
+/**
+ * Encapsulates the full-window EngineDrawer wiring extracted from App.tsx
+ * so the root shell stays concise and readable.
+ */
+export function SettingsHost(props: SettingsHostProps) {
+  const {
+    desktop,
+    isMac,
+    shortcutLabel,
+    store,
+    actions,
+    remoteBridge,
+    setPermissionMode,
+    activateCloudModel,
+    showNotice,
+  } = props;
+
+  return (
+    <If when={store.drawerOpen()}>
+      <EngineDrawer
+        t={store.t}
+        locale={store.locale}
+        desktop={desktop}
+        isMac={isMac}
+        shortcutLabel={shortcutLabel}
+        activeTab={store.drawerTab}
+        onSelectTab={(tab) => store.drawerTab.set(tab)}
+        themePref={store.themePref}
+        onSetTheme={(pref) => {
+          store.themePref.set(pref);
+          applyThemePreference(pref);
+        }}
+        onSetLocale={(loc) => store.locale.set(loc)}
+        onExportMarkdown={() => void actions.handleExportSession()}
+        onOpenQuickAsk={() => store.quickAskOpen.set(true)}
+        routeTarget={store.routeTarget}
+        onSetRouteTarget={(target) => store.routeTarget.set(target)}
+        hardware={store.hardware}
+        cachedModels={store.cachedModels}
+        externalGgufs={store.externalGgufs}
+        onScanExternalGgufs={() => {
+          void actions.refreshModelsAndGgufs().then(() =>
+            showNotice(`Found ${store.externalGgufs().length} local GGUFs across caches`),
+          );
+        }}
+        runningModelId={store.runningModelId}
+        busyModelId={store.busyModelId}
+        engineLog={store.engineLog}
+        onStartModel={(m) => void actions.handleStartModel(m)}
+        onStopEngine={actions.handleStopEngine}
+        onDownloadModel={(m) => void actions.handleDownloadModel(m)}
+        downloadProgress={store.downloadProgress}
+        onCancelDownload={() => {
+          cancelActiveDownload();
+          store.downloadProgress.set(null);
+          showNotice(tr(store.locale(), "notices.downloadCancelled"));
+        }}
+        customModels={store.customModels}
+        onImportLocalGguf={() => void actions.handleImportLocalGguf()}
+        engineRssMb={store.engineRssMb}
+        activePresetId={store.activePresetId}
+        onSelectPreset={actions.handleSelectPreset}
+        customSystemPrompt={store.customSystemPrompt}
+        onCustomSystemPromptChange={(v) => store.customSystemPrompt.set(v)}
+        workspaceDir={store.workspaceDir}
+        onChooseWorkspaceDir={() => void actions.handleChooseWorkspaceDir()}
+        onClearWorkspaceDir={() => {
+          store.workspaceDir.set("");
+          store.workspaceFiles.set([]);
+        }}
+        autoStartModel={store.autoStartModel}
+        onToggleAutoStartModel={() => store.autoStartModel.update((v) => !v)}
+        backgroundMode={store.backgroundMode}
+        onToggleBackgroundMode={() => store.backgroundMode.update((v) => !v)}
+        permissionMode={store.permissionMode}
+        onSetPermissionMode={setPermissionMode}
+        midStreamBehavior={store.midStreamBehavior}
+        onSetMidStreamBehavior={(mode) => {
+          store.midStreamBehavior.set(mode);
+          showNotice(
+            tr(
+              store.locale(),
+              mode === "queue" ? "notices.midStreamQueue" : "notices.midStreamSteer",
+            ),
+          );
+        }}
+        modelsSubTab={store.modelsSubTab}
+        onSelectModelsSubTab={(sub) => store.modelsSubTab.set(sub)}
+        cloudProviderKeys={store.cloudProviderKeys}
+        onSaveProviderKey={(providerId, key) => {
+          store.cloudProviderKeys.update((prev) => ({ ...prev, [providerId]: key }));
+          void saveCloudApiKeySecure(key, providerId);
+          const activeProv = detectCloudProvider(
+            store.cloudConfig().baseUrl,
+            store.cloudProviderUrls(),
+          );
+          if (store.routeTarget() === "cloud" && activeProv?.id === providerId) {
+            store.cloudConfig.set({ ...store.cloudConfig(), apiKey: key });
+            if (!key.trim() && !activeProv.isCustom) {
+              store.routeTarget.set("local");
+            }
+          }
+        }}
+        cloudProviderUrls={store.cloudProviderUrls}
+        onSaveProviderUrl={(providerId, url) => {
+          store.cloudProviderUrls.update((prev) => ({ ...prev, [providerId]: url }));
+          const activeProv = detectCloudProvider(
+            store.cloudConfig().baseUrl,
+            store.cloudProviderUrls(),
+          );
+          if (store.routeTarget() === "cloud" && activeProv?.id === providerId) {
+            const fallback = CLOUD_PROVIDERS.find((p) => p.id === providerId)?.baseUrl ?? "";
+            store.cloudConfig.set({
+              ...store.cloudConfig(),
+              baseUrl: url.trim() || fallback,
+            });
+          }
+        }}
+        cloudProviderModels={store.cloudProviderModels}
+        onSetProviderModels={(providerId, models) => {
+          store.cloudProviderModels.update((prev) => ({ ...prev, [providerId]: models }));
+        }}
+        onActivateCloudModel={(providerId, baseUrl, model) => {
+          activateCloudModel(providerId as CloudProviderId, model, baseUrl);
+        }}
+        customSkills={store.customSkills}
+        onAddCustomSkill={(sk) =>
+          store.customSkills.update((list) => [
+            ...list.filter((i) => i.command !== sk.command),
+            sk,
+          ])
+        }
+        onDeleteCustomSkill={(id) =>
+          store.customSkills.update((list) => list.filter((i) => i.id !== id))
+        }
+        memories={store.memories}
+        onAddMemory={(content) =>
+          store.memories.update((list) => [
+            { id: nextId("mem"), content, enabled: true, createdAt: Date.now() },
+            ...list,
+          ])
+        }
+        onToggleMemory={(id) =>
+          store.memories.update((list) =>
+            list.map((m) => (m.id === id ? { ...m, enabled: !m.enabled } : m)),
+          )
+        }
+        onDeleteMemory={(id) =>
+          store.memories.update((list) => list.filter((m) => m.id !== id))
+        }
+        engineBackend={store.engineBackend}
+        onToggleBackend={() =>
+          store.engineBackend.set(store.engineBackend() === "llama.cpp" ? "mlx" : "llama.cpp")
+        }
+        contextMode={store.contextMode}
+        onCycleContextMode={() => {
+          const order: ContextMode[] = ["16k", "32k-q8", "32k-q8q4", "64k-q4"];
+          store.contextMode.set(order[(order.indexOf(store.contextMode()) + 1) % order.length]);
+        }}
+        specMode={store.specMode}
+        onCycleSpecMode={() => {
+          const order: SpecMode[] = ["ngram", "draft", "mtp"];
+          store.specMode.set(order[(order.indexOf(store.specMode()) + 1) % order.length]);
+        }}
+        ecoMode={store.ecoMode}
+        onToggleEcoMode={() => store.ecoMode.update((v) => !v)}
+        idleUnloadMins={store.idleUnloadMins}
+        onCycleIdleUnload={() => {
+          const order = [0, 5, 10, 30];
+          store.idleUnloadMins.set(
+            order[(order.indexOf(store.idleUnloadMins()) + 1) % order.length],
+          );
+        }}
+        cpuMoeOffload={store.cpuMoeOffload}
+        onToggleCpuMoe={() => store.cpuMoeOffload.update((v) => !v)}
+        autoRoute={store.autoRoute}
+        onToggleAutoRoute={() => store.autoRoute.update((v) => !v)}
+        localRag={store.localRag}
+        onToggleLocalRag={() => store.localRag.update((v) => !v)}
+        toolsEnabled={store.toolsEnabled}
+        onToggleTools={() => store.toolsEnabled.update((v) => !v)}
+        strictJson={store.strictJson}
+        onToggleStrictJson={() => store.strictJson.update((v) => !v)}
+        cachePrompt={store.cachePrompt}
+        onToggleCachePrompt={() => store.cachePrompt.update((v) => !v)}
+        onSaveKvSlot={() => {
+          void saveKvSlot(store.baseUrl(), "stoa-slot.bin").then((ok) =>
+            showNotice(ok ? "Saved KV slot to SSD" : "KV slot save failed"),
+          );
+        }}
+        onRestoreKvSlot={() => {
+          void restoreKvSlot(store.baseUrl(), "stoa-slot.bin").then((ok) =>
+            showNotice(ok ? "Restored KV slot from SSD" : "KV slot restore failed"),
+          );
+        }}
+        mcpUrl={store.mcpUrl}
+        onMcpUrlChange={(v) => store.mcpUrl.set(v)}
+        mcpConn={store.mcpConn}
+        onConnectMcp={(url, token) => void actions.handleConnectMcp(url, token)}
+        mcpRegistryEntries={store.mcpRegistryEntries}
+        mcpRegistryConns={store.mcpRegistryConns}
+        onAddMcpRegistryEntry={(entry) => void actions.handleAddMcpRegistryEntry(entry)}
+        onToggleMcpRegistryEntry={(id) => void actions.handleToggleMcpRegistryEntry(id)}
+        onRemoveMcpRegistryEntry={(id) => void actions.handleRemoveMcpRegistryEntry(id)}
+        onAddHfModel={(spec) => actions.handleAddHfModel(spec)}
+        chromeMcpConn={store.chromeMcpConn}
+        onToggleChromeMcp={() => void actions.handleToggleChromeMcp()}
+        gmailSession={store.gmailSession}
+        onToggleGmail={() => {
+          if (store.gmailSession()) {
+            void disconnectGoogleGmail().then(() => {
+              store.gmailSession.set(null);
+              showNotice(
+                store.locale() === "zh" ? "已断开 Google Gmail" : "Disconnected Google Gmail",
+              );
+            });
+            return;
+          }
+          showNotice(
+            store.locale() === "zh"
+              ? "正在打开浏览器授权 Google Gmail…"
+              : "Opening browser for Google Gmail sign-in…",
+          );
+          void connectGoogleGmailOneClick()
+            .then((sess) => {
+              store.gmailSession.set(sess);
+              showNotice(
+                store.locale() === "zh"
+                  ? `已连接 Google Gmail（${sess.email}）`
+                  : `Connected Google Gmail (${sess.email})`,
+              );
+            })
+            .catch((err) => {
+              const msg = err instanceof Error ? err.message : String(err);
+              showNotice(`Google Gmail: ${msg}`);
+            });
+        }}
+        remoteDevices={store.remoteDevices}
+        remoteDesktop={store.remoteDesktop}
+        remoteConnected={store.remoteConnected}
+        customRelayUrl={store.customRelayUrl}
+        onSaveCustomRelayUrl={(url) => void actions.handleSaveCustomRelayUrl(url)}
+        onPairDesktop={remoteBridge.pairDesktopFromLink}
+        onSelectRemoteDevice={remoteBridge.selectRemoteDevice}
+        onUnpairDesktop={remoteBridge.unpairDesktop}
+        searchApiProvider={store.searchApiProvider}
+        searchApiKey={store.searchApiKey}
+        onSetSearchApiProvider={(prov) => store.searchApiProvider.set(prov)}
+        onSaveSearchApiKey={(key) => {
+          store.searchApiKey.set(key);
+          void saveSearchApiKeySecure(key);
+          if (!key) {
+            showNotice(tr(store.locale(), "notices.searchApiCleared"));
+          } else {
+            const provLabel = store.searchApiProvider() === "brave" ? "Brave" : "Tavily";
+            showNotice(tr(store.locale(), "notices.searchApiSaved", { provider: provLabel }));
+          }
+        }}
+        gatewayRunning={store.gatewayRunning}
+        onToggleGateway={() => void actions.handleToggleGateway()}
+        baseUrl={store.baseUrl}
+        onBaseUrlChange={(v) => store.baseUrl.set(v)}
+        cloudConfig={store.cloudConfig}
+        onCloudConfigChange={(patch) => {
+          const next = { ...store.cloudConfig(), ...patch };
+          store.cloudConfig.set(next);
+          if (patch.apiKey !== undefined) void saveCloudApiKeySecure(patch.apiKey);
+        }}
+        providerFailoverOrder={store.providerFailoverOrder}
+        onSetProviderFailoverOrder={(order) => store.providerFailoverOrder.set(order)}
+        settingsSearchQuery={store.settingsSearchQuery}
+        onSetSettingsSearchQuery={(q) => store.settingsSearchQuery.set(q)}
+        onExportThreadsBackup={() => {
+          const all = store.sessions();
+          if (desktop) {
+            void saveThreadsBackupFile(all)
+              .then((savedPath) => {
+                showNotice(tr(store.locale(), "storage.backupSavedNotice", { count: all.length }));
+                void revealPath(savedPath).catch(() => undefined);
+              })
+              .catch((err) => {
+                showNotice(err instanceof Error ? err.message : String(err));
+              });
+          } else {
+            void Clipboard.writeText(exportAllThreadsBackup(all)).then(() => {
+              showNotice(tr(store.locale(), "storage.backupCopiedNotice", { count: all.length }));
+            });
+          }
+        }}
+        onPruneOldThreads={() => {
+          const res = pruneOldUnpinnedThreads(store.sessions(), 30, store.activeSessionId());
+          if (res.removedCount === 0) {
+            showNotice(tr(store.locale(), "storage.noOldThreadsNotice"));
+            return;
+          }
+          store.sessions.set(res.kept);
+          for (const id of res.removedIds) {
+            void deletePersistedThread(id);
+          }
+          showNotice(tr(store.locale(), "storage.prunedThreadsNotice", { count: res.removedCount }));
+        }}
+        onCredentialsCleared={() => {
+          batch(() => {
+            store.cloudProviderKeys.set({});
+            store.searchApiKey.set("");
+            store.cloudConfig.set({ ...store.cloudConfig(), apiKey: "" });
+            store.customRelayUrl.set("");
+            store.remoteDevices.set([]);
+            store.activeRemoteDeviceId.set(null);
+            store.remoteConnected.set(false);
+          });
+        }}
+        onCheckUpdates={() => {
+          void promptForUpdate().then(() => showNotice(tr(store.locale(), "notices.checkedUpdates")));
+        }}
+        onClose={() => store.drawerOpen.set(false)}
+        onNotice={showNotice}
+      />
+    </If>
+  );
+}

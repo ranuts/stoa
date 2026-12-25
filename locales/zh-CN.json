@@ -564,7 +564,8 @@
     "deliverablesChanged": "已改动 {{count}} 个文件 · 查看 Changes",
     "continuePrompt": "请接着刚才中断的地方继续写完",
     "forkBranch": "从此处分叉新对话",
-    "forkedNotice": "已从该回复分叉出新的分支对话"
+    "forkedNotice": "已从该回复分叉出新的分支对话",
+    "quoteReply": "引用此回复追问"
   },
   "compare": {
     "title": "多模型并行对比 (Arena)",
@@ -687,6 +688,47 @@
     "emptyHint": "后台回复、高危审批与系统状态更新会汇总在这里",
     "remoteReplyDone": "桌面端已完成回复 · {title}",
     "remoteApprovalWaiting": "桌面端等待审批：{tool}",
-    "approvalRequired": "需要审批：{tool}"
+    "approvalRequired": "需要审批：{tool}",
+    "remoteReconnected": "已重连 {{name}} · 已同步最新会话状态",
+    "remoteReconnectedPending": "已重连 {{name}} · 有待处理审批"
+  },
+  "storage": {
+    "sectionTitle": "本地存储与缓存管理",
+    "totalLabel": "总计 {size}",
+    "desktopDesc": "查看本地磁盘占用，一键安全清理可重建的运行缓存（KV 快照、语音与工具临时文件），不会删除你的会话、记忆或已下载模型。",
+    "kvSlots": "KV Cache 快照",
+    "tempCache": "运行临时缓存（语音 / 工具溢出 / 预览）",
+    "partialDownloads": "未完成的模型下载 (.part)",
+    "runtimeBinaries": "按需安装的运行时组件",
+    "threadsData": "会话历史与配置",
+    "modelsData": "已下载模型（GGUF 与 Whisper）",
+    "manageModelsBtn": "管理",
+    "hideModelsBtn": "收起",
+    "clearCachesBtn": "清理运行缓存",
+    "clearPartialsBtn": "清理 .part 残片",
+    "clearRuntimeBtn": "卸载运行时",
+    "backupThreadsBtn": "备份全部会话",
+    "pruneOldThreadsBtn": "清理 30 天前会话",
+    "refreshBtn": "刷新",
+    "openFolderBtn": "打开数据目录",
+    "working": "清理中…",
+    "clearedCacheNotice": "已清理 {count} 个缓存文件，释放 {size}",
+    "clearedPartialsNotice": "已删除 {count} 个未完成下载残片，释放 {size}",
+    "clearedRuntimeNotice": "已移除 {count} 个运行时文件，释放 {size}",
+    "deletedModelNotice": "已删除 {name}，释放 {size}",
+    "backupSavedNotice": "已将 {count} 个会话备份为 JSON 文件",
+    "backupCopiedNotice": "已复制 {count} 个会话的 JSON 备份到剪贴板",
+    "prunedThreadsNotice": "已清理 {count} 个超过 30 天且未置顶的旧会话",
+    "noOldThreadsNotice": "没有超过 30 天且未置顶的旧会话",
+    "externalCachesTitle": "外部复用缓存（只读统计，不主动删除）",
+    "credentialsTitle": "已保存凭据（系统钥匙串 / 沙箱）",
+    "credentialsCount": "当前安全存储了 {count} 项密钥或配对凭证",
+    "credentialsEmpty": "当前未保存任何 API Key 或配对凭证",
+    "clearCredsBtn": "清除全部凭据",
+    "clearedCredsNotice": "已清除 {count} 项已保存凭据",
+    "nothingToClear": "当前没有需要清理的缓存",
+    "mobileCacheTitle": "本地通知与缓存",
+    "mobileCacheDesc": "本地已缓存 {count} 条通知记录",
+    "mobileClearedNotice": "已清空本地通知缓存"
   }
 }

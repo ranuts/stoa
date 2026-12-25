@@ -71,6 +71,7 @@ const SETTINGS_SEARCH_INDEX: SettingsSearchEntry[] = [
   { tab: "privacy", titleEn: "macOS System Permissions (Screen / Accessibility)", titleZh: "macOS 系统权限诊断（录屏 / 辅助功能）", keywords: "macos tcc full disk access screen recording accessibility files automation privacy" },
   { tab: "privacy", titleEn: "Local AI Gateway (OpenAI & Anthropic /v1/messages)", titleZh: "本地 AI 网关与 Claude Code 复用", keywords: "gateway 11435 anthropic claude code token bearer" },
   { tab: "privacy", titleEn: "5G Remote Relay, Multi-Desktop & Remote Screen", titleZh: "5G 远程中继、多电脑切换与远程桌面", keywords: "mobile pair 5g relay cloudflare remote screen desktop lan caffeinate" },
+  { tab: "privacy", titleEn: "Local Storage & Cache Cleanup (KV Cache / Temp / Partial Downloads)", titleZh: "本地存储与缓存清理（KV 快照 / 临时缓存 / 断点残片）", keywords: "storage cache cleanup disk kv slots voice spills part downloads space" },
   { tab: "advanced", titleEn: "Runtime Dependencies (llama-server / ffmpeg / whisper)", titleZh: "运行时依赖安装 (llama-server / ffmpeg / whisper)", keywords: "runtime dependency install llama-server ffmpeg whisper voice" },
   { tab: "advanced", titleEn: "Context Window, KV Quant & Speculative Decode", titleZh: "上下文窗口、KV 量化与投机解码", keywords: "context kv quant 32k 64k speculative mtp draft moe wired limit" },
   { tab: "advanced", titleEn: "Eco Mode, Strict JSON & KV Snapshots", titleZh: "省电模式、严格 JSON 与 KV 快照", keywords: "eco battery strict json gbnf kv slot endpoint url" },
@@ -166,7 +167,7 @@ export function EngineDrawer(props: SettingsModalProps) {
     return (
       <View
         role="button"
-        class={`px-2.5 h-8 rounded-lg flex-row items-center justify-between gap-2 transition-all duration-150 active:scale-[0.98] focus-visible:ring-2 focus-visible:ring-ring ${
+        class={`px-2.5 h-8 rounded-lg flex-row items-center justify-between gap-2 transition-all duration-150 active:scale-95 focus-visible:ring-2 focus-visible:ring-ring ${
           selected() ? "bg-sidebar-accent shadow-xs" : "hover:bg-sidebar-accent/60"
         }`}
         onPress={() => {
@@ -181,7 +182,7 @@ export function EngineDrawer(props: SettingsModalProps) {
             tone={selected() ? "foreground" : "muted"}
           />
           <Text
-            class={`text-[13px] ${
+            class={`text-sm ${
               selected() ? "font-medium text-sidebar-foreground" : "text-sidebar-foreground/80"
             }`}
             style={{ numberOfLines: 1 }}
@@ -193,7 +194,7 @@ export function EngineDrawer(props: SettingsModalProps) {
           <View class="w-1.5 h-1.5 rounded-full bg-emerald-500" />
         </If>
         <If when={Boolean(badge()) && badge() !== "dot-green"}>
-          <Text class="text-[11px] font-medium text-muted-foreground">{badge()}</Text>
+          <Text class="text-xs font-medium text-muted-foreground">{badge()}</Text>
         </If>
       </View>
     );
@@ -223,11 +224,11 @@ export function EngineDrawer(props: SettingsModalProps) {
                   onPress={props.onClose}
                 >
                   <Icon name="chevron-left" size={15} tone="foreground" />
-                  <Text class="text-[13px] font-medium text-foreground">
+                  <Text class="text-sm font-medium text-foreground">
                     {L("settings.backToChat")}
                   </Text>
                 </View>
-                <Text class="text-[14px] font-medium text-foreground tracking-tight">
+                <Text class="text-sm font-medium text-foreground tracking-tight">
                   {props.t().settingsLabel}
                 </Text>
                 <View class="w-12" />
@@ -240,7 +241,7 @@ export function EngineDrawer(props: SettingsModalProps) {
                       return (
                         <View
                           role="button"
-                          class={`px-2.5 py-1.5 rounded-[8px] flex-row items-center gap-1.5 ${
+                          class={`px-2.5 py-1.5 rounded-lg flex-row items-center gap-1.5 ${
                             selected() ? "bg-card shadow-xs border border-border/60" : "bg-transparent"
                           }`}
                           onPress={() => props.onSelectTab(item().id)}
@@ -251,7 +252,7 @@ export function EngineDrawer(props: SettingsModalProps) {
                             tone={selected() ? "foreground" : "muted"}
                           />
                           <Text
-                            class={`text-[12px] leading-4 ${
+                            class={`text-xs leading-4 ${
                               selected() ? "font-medium text-foreground" : "text-muted-foreground"
                             }`}
                           >
@@ -296,16 +297,16 @@ export function EngineDrawer(props: SettingsModalProps) {
                 <View
                   role="button"
                   accessibilityLabel={L("settings.backToChat")}
-                  class="px-2.5 h-8 rounded-lg hover:bg-sidebar-accent/80 active:scale-[0.98] flex-row items-center justify-between transition-all duration-150 focus-visible:ring-2 focus-visible:ring-ring"
+                  class="px-2.5 h-8 rounded-lg hover:bg-sidebar-accent/80 active:scale-95 flex-row items-center justify-between transition-all duration-150 focus-visible:ring-2 focus-visible:ring-ring"
                   onPress={props.onClose}
                 >
                   <View class="flex-row items-center gap-2">
                     <Icon name="chevron-left" size={14} tone="foreground" />
-                    <Text class="text-[13px] font-medium text-sidebar-foreground">
+                    <Text class="text-sm font-medium text-sidebar-foreground">
                       {L("settings.backToChat")}
                     </Text>
                   </View>
-                  <Text class="text-[11px] text-muted-foreground/65">Esc</Text>
+                  <Text class="text-xs text-muted-foreground/65">Esc</Text>
                 </View>
 
                 {/* Global Settings Search (⌘F) */}
@@ -315,7 +316,7 @@ export function EngineDrawer(props: SettingsModalProps) {
                     ref={(el: InputRef) => {
                       searchInputRef = el;
                     }}
-                    class="flex-1 text-[12px] text-foreground bg-transparent border-0"
+                    class="flex-1 text-xs text-foreground bg-transparent border-0"
                     placeholder={L("settings.searchPlaceholder")}
                     value={searchQuery()}
                     onChange={(e) => {
@@ -338,7 +339,7 @@ export function EngineDrawer(props: SettingsModalProps) {
                       class="px-1"
                       onPress={() => setSearchQuery("")}
                     >
-                      <Text class="text-[11px] text-muted-foreground">×</Text>
+                      <Text class="text-xs text-muted-foreground">×</Text>
                     </View>
                   </If>
                 </View>
@@ -351,7 +352,7 @@ export function EngineDrawer(props: SettingsModalProps) {
                   else={
                     <View class="flex-col gap-4">
                       <View class="flex-col gap-0.5">
-                        <Text class="px-2.5 py-1 text-[10.5px] font-medium uppercase tracking-wider text-muted-foreground/70">
+                        <Text class="px-2.5 py-1 text-xs font-medium uppercase tracking-wider text-muted-foreground/70">
                           {L("settings.groupWorkbench")}
                         </Text>
                         <Each of={WORKBENCH_NAV} key={(item) => item.id}>
@@ -359,7 +360,7 @@ export function EngineDrawer(props: SettingsModalProps) {
                         </Each>
                       </View>
                       <View class="flex-col gap-0.5">
-                        <Text class="px-2.5 py-1 text-[10.5px] font-medium uppercase tracking-wider text-muted-foreground/70">
+                        <Text class="px-2.5 py-1 text-xs font-medium uppercase tracking-wider text-muted-foreground/70">
                           {L("settings.groupSystem")}
                         </Text>
                         <Each of={SYSTEM_NAV} key={(item) => item.id}>
@@ -373,7 +374,7 @@ export function EngineDrawer(props: SettingsModalProps) {
                     <If
                       when={searchHits().length > 0}
                       else={
-                        <Text class="px-2.5 py-4 text-[12px] text-muted-foreground text-center">
+                        <Text class="px-2.5 py-4 text-xs text-muted-foreground text-center">
                           {L("palette.noMatches")}
                         </Text>
                       }
@@ -392,10 +393,10 @@ export function EngineDrawer(props: SettingsModalProps) {
                               setSearchQuery("");
                             }}
                           >
-                            <Text class="text-[12.5px] font-medium text-foreground">
+                            <Text class="text-sm font-medium text-foreground">
                               {zh() ? hit().titleZh : hit().titleEn}
                             </Text>
-                            <Text class="text-[10.5px] text-muted-foreground">
+                            <Text class="text-xs text-muted-foreground">
                               {L(
                                 NAV_ITEMS.find((n) => n.id === hit().tab)?.labelKey ??
                                   "settings.tabGeneral",
@@ -412,13 +413,13 @@ export function EngineDrawer(props: SettingsModalProps) {
 
             {/* Quiet Version Footer */}
             <View class="px-4 py-3 border-t border-sidebar-border/70 flex-row items-center justify-between">
-              <Text class="text-[11px] text-muted-foreground/75">Stoa v{pkg.version}</Text>
+              <Text class="text-xs text-muted-foreground/75">Stoa v{pkg.version}</Text>
               <View
                 role="button"
                 class="px-2 py-0.5 rounded-md hover:bg-sidebar-accent/80 transition-colors"
                 onPress={props.onCheckUpdates}
               >
-                <Text class="text-[11px] text-muted-foreground">{L("settings.checkUpdates")}</Text>
+                <Text class="text-xs text-muted-foreground">{L("settings.checkUpdates")}</Text>
               </View>
             </View>
           </View>

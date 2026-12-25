@@ -1,0 +1,491 @@
+import * as fs from "fs/promises";
+import process from "process";
+import { CLOUD_PROVIDERS } from "./cloud-presets";
+import type { DiscoveredGguf } from "./engine";
+import { loadCloudApiKeySecure, saveCloudApiKeySecure } from "./keychain";
+import { isDesktopPlatform } from "./platform";
+import type { Session } from "./types";
+
+export interface LocalModelFileEntry {
+  name: string;
+  path: string;
+  size: number;
+  kind: "gguf" | "whisper";
+}
+
+export interface ExternalCacheGroup {
+  source: string;
+  bytes: number;
+  count: number;
+}
+
+export interface StoredCredentialEntry {
+  id: string;
+  label: string;
+}
+
+export interface StorageUsageReport {
+  dataDir: string;
+  kvSlotsBytes: number;
+  kvSlotsCount: number;
+  tempCacheBytes: number;
+  tempCacheCount: number;
+  partialDownloadsBytes: number;
+  partialDownloadsCount: number;
+  runtimeBytes: number;
+  runtimeCount: number;
+  modelsBytes: number;
+  modelsCount: number;
+  modelFiles: LocalModelFileEntry[];
+  threadsBytes: number;
+  threadsCount: number;
+  reclaimableBytes: number;
+  totalBytes: number;
+}
+
+export interface CleanupOutcome {
+  freedBytes: number;
+  removedFiles: number;
+}
+
+export function formatBytes(bytes: number): string {
+  const n = Math.max(0, Number.isFinite(bytes) ? bytes : 0);
+  if (n < 1024) return `${Math.round(n)} B`;
+  const kb = n / 1024;
+  if (kb < 1024) return `${kb < 10 ? kb.toFixed(1) : Math.round(kb)} KB`;
+  const mb = kb / 1024;
+  if (mb < 1024) return `${mb < 10 ? mb.toFixed(1) : Math.round(mb)} MB`;
+  const gb = mb / 1024;
+  return `${gb.toFixed(2)} GB`;
+}
+
+function resolveDataDir(customDataDir?: string): string {
+  if (customDataDir !== undefined) return customDataDir;
+  return process.dataDir ?? "";
+}
+
+function safeTmpDir(): string {
+  const raw = process.env.TMPDIR || process.env.TEMP || process.env.TMP || "/tmp";
+  return raw.endsWith("/") && raw.length > 1 ? raw.slice(0, -1) : raw;
+}
+
+async function scanFlatDir(
+  dir: string,
+  predicate?: (name: string) => boolean,
+): Promise<{
+  bytes: number;
+  count: number;
+  files: Array<{ name: string; path: string; size: number; mtimeMs: number }>;
+}> {
+  const files: Array<{ name: string; path: string; size: number; mtimeMs: number }> = [];
+  let bytes = 0;
+  try {
+    const entries = await fs.readdir(dir);
+    for (const name of entries) {
+      if (predicate && !predicate(name)) continue;
+      const full = `${dir}/${name}`;
+      const st = await fs.stat(full).catch(() => null);
+      if (!st || !st.isFile()) continue;
+      bytes += st.size;
+      files.push({ name, path: full, size: st.size, mtimeMs: st.mtimeMs });
+    }
+  } catch {
+    // directory does not exist yet
+  }
+  return { bytes, count: files.length, files };
+}
+
+async function scanDirRecursive(
+  dir: string,
+  maxDepth = 4,
+): Promise<{ bytes: number; count: number; files: Array<{ path: string; size: number }> }> {
+  const files: Array<{ path: string; size: number }> = [];
+  let bytes = 0;
+  const walk = async (cur: string, depth: number): Promise<void> => {
+    if (depth < 0) return;
+    let entries: string[];
+    try {
+      entries = await fs.readdir(cur);
+    } catch {
+      return;
+    }
+    for (const name of entries) {
+      const full = `${cur}/${name}`;
+      const st = await fs.stat(full).catch(() => null);
+      if (!st) continue;
+      if (st.isDirectory()) {
+        await walk(full, depth - 1);
+      } else if (st.isFile()) {
+        bytes += st.size;
+        files.push({ path: full, size: st.size });
+      }
+    }
+  };
+  await walk(dir, maxDepth);
+  return { bytes, count: files.length, files };
+}
+
+async function scanTempArtifactHtmls(tmpDir = safeTmpDir()): Promise<{
+  bytes: number;
+  count: number;
+  files: Array<{ name: string; path: string; size: number; mtimeMs: number }>;
+}> {
+  return scanFlatDir(
+    tmpDir,
+    (name) => name.startsWith("stoa-artifact-") && name.endsWith(".html"),
+  );
+}
+
+/**
+ * Inspects local Stoa disk usage across KV cache snapshots, temp caches
+ * (`voice/`, `spills/`, `/tmp/stoa-artifact-*.html`), incomplete `.part`
+ * downloads, on-demand runtime binaries (`runtime/`), downloaded `.gguf` and
+ * Whisper `.bin` models, and persisted conversation threads.
+ */
+export async function inspectStorageUsage(
+  customDataDir?: string,
+  customTmpDir?: string,
+): Promise<StorageUsageReport> {
+  const dataDir = resolveDataDir(customDataDir);
+  if (!dataDir) {
+    return {
+      dataDir: "",
+      kvSlotsBytes: 0,
+      kvSlotsCount: 0,
+      tempCacheBytes: 0,
+      tempCacheCount: 0,
+      partialDownloadsBytes: 0,
+      partialDownloadsCount: 0,
+      runtimeBytes: 0,
+      runtimeCount: 0,
+      modelsBytes: 0,
+      modelsCount: 0,
+      modelFiles: [],
+      threadsBytes: 0,
+      threadsCount: 0,
+      reclaimableBytes: 0,
+      totalBytes: 0,
+    };
+  }
+
+  const [
+    kvSlots,
+    voice,
+    spills,
+    tmpArtifacts,
+    partModels,
+    runtimeDir,
+    ggufModels,
+    whisperModels,
+    threads,
+    indexStat,
+  ] = await Promise.all([
+    scanFlatDir(`${dataDir}/kv-slots`),
+    scanFlatDir(`${dataDir}/voice`),
+    scanFlatDir(`${dataDir}/spills`),
+    customTmpDir !== undefined || isDesktopPlatform()
+      ? scanTempArtifactHtmls(customTmpDir)
+      : Promise.resolve({ bytes: 0, count: 0, files: [] }),
+    scanFlatDir(`${dataDir}/models`, (name) => name.endsWith(".part")),
+    scanDirRecursive(`${dataDir}/runtime`, 4),
+    scanFlatDir(`${dataDir}/models`, (name) => name.endsWith(".gguf")),
+    scanFlatDir(
+      `${dataDir}/models`,
+      (name) => name.startsWith("ggml-") && name.endsWith(".bin"),
+    ),
+    scanFlatDir(`${dataDir}/threads`, (name) => name.endsWith(".jsonl")),
+    fs.stat(`${dataDir}/index.json`).catch(() => null),
+  ]);
+
+  const modelFiles: LocalModelFileEntry[] = [
+    ...ggufModels.files.map((f) => ({
+      name: f.name,
+      path: f.path,
+      size: f.size,
+      kind: "gguf" as const,
+    })),
+    ...whisperModels.files.map((f) => ({
+      name: f.name,
+      path: f.path,
+      size: f.size,
+      kind: "whisper" as const,
+    })),
+  ].sort((a, b) => b.size - a.size);
+
+  const modelsBytes = ggufModels.bytes + whisperModels.bytes;
+  const modelsCount = modelFiles.length;
+  const tempCacheBytes = voice.bytes + spills.bytes + tmpArtifacts.bytes;
+  const tempCacheCount = voice.count + spills.count + tmpArtifacts.count;
+  const threadsBytes = threads.bytes + (indexStat?.isFile() ? indexStat.size : 0);
+  const reclaimableBytes = kvSlots.bytes + tempCacheBytes + partModels.bytes;
+  const totalBytes = reclaimableBytes + runtimeDir.bytes + modelsBytes + threadsBytes;
+
+  return {
+    dataDir,
+    kvSlotsBytes: kvSlots.bytes,
+    kvSlotsCount: kvSlots.count,
+    tempCacheBytes,
+    tempCacheCount,
+    partialDownloadsBytes: partModels.bytes,
+    partialDownloadsCount: partModels.count,
+    runtimeBytes: runtimeDir.bytes,
+    runtimeCount: runtimeDir.count,
+    modelsBytes,
+    modelsCount,
+    modelFiles,
+    threadsBytes,
+    threadsCount: threads.count,
+    reclaimableBytes,
+    totalBytes,
+  };
+}
+
+async function unlinkScannedFiles(
+  files: Array<{ path: string; size: number }>,
+): Promise<CleanupOutcome> {
+  let freedBytes = 0;
+  let removedFiles = 0;
+  for (const f of files) {
+    try {
+      await fs.unlink(f.path);
+      freedBytes += f.size;
+      removedFiles += 1;
+    } catch {
+      // ignore locked or already removed file
+    }
+  }
+  return { freedBytes, removedFiles };
+}
+
+/**
+ * Safely clears regenerable runtime caches (`kv-slots/`, `voice/`, `spills/`,
+ * and `/tmp/stoa-artifact-*.html`) without touching user threads, settings,
+ * memories, or downloaded GGUF models.
+ */
+export async function clearRuntimeCaches(
+  customDataDir?: string,
+  customTmpDir?: string,
+): Promise<CleanupOutcome> {
+  const dataDir = resolveDataDir(customDataDir);
+  if (!dataDir) return { freedBytes: 0, removedFiles: 0 };
+
+  const [kvSlots, voice, spills, tmpArtifacts] = await Promise.all([
+    scanFlatDir(`${dataDir}/kv-slots`),
+    scanFlatDir(`${dataDir}/voice`),
+    scanFlatDir(`${dataDir}/spills`),
+    customTmpDir !== undefined || isDesktopPlatform()
+      ? scanTempArtifactHtmls(customTmpDir)
+      : Promise.resolve({ bytes: 0, count: 0, files: [] }),
+  ]);
+
+  return unlinkScannedFiles([
+    ...kvSlots.files,
+    ...voice.files,
+    ...spills.files,
+    ...tmpArtifacts.files,
+  ]);
+}
+
+/**
+ * Removes cancelled/incomplete `.part` GGUF download fragments from `${dataDir}/models/`.
+ */
+export async function clearPartialDownloads(customDataDir?: string): Promise<CleanupOutcome> {
+  const dataDir = resolveDataDir(customDataDir);
+  if (!dataDir) return { freedBytes: 0, removedFiles: 0 };
+  const partModels = await scanFlatDir(`${dataDir}/models`, (name) => name.endsWith(".part"));
+  return unlinkScannedFiles(partModels.files);
+}
+
+/**
+ * Deletes a single Stoa-managed model file strictly inside `${dataDir}/models/`.
+ * Never touches external Ollama / HuggingFace / LM Studio directories.
+ */
+export async function deleteLocalModelFile(
+  filePath: string,
+  customDataDir?: string,
+): Promise<{ ok: boolean; freedBytes: number; error?: string }> {
+  const dataDir = resolveDataDir(customDataDir);
+  if (!dataDir) return { ok: false, freedBytes: 0, error: "Data directory unavailable" };
+  const modelsRoot = `${dataDir.replace(/\/+$/, "")}/models/`;
+  const normalized = filePath.replaceAll("\\", "/");
+  if (!normalized.startsWith(modelsRoot)) {
+    return { ok: false, freedBytes: 0, error: "Refused to delete file outside Stoa models directory" };
+  }
+  const rel = normalized.slice(modelsRoot.length);
+  if (!rel || rel.includes("/") || rel.includes("..")) {
+    return { ok: false, freedBytes: 0, error: "Invalid model filename" };
+  }
+  const st = await fs.stat(normalized).catch(() => null);
+  if (!st || !st.isFile()) {
+    return { ok: false, freedBytes: 0, error: "Model file not found" };
+  }
+  await fs.unlink(normalized);
+  return { ok: true, freedBytes: st.size };
+}
+
+/**
+ * Removes on-demand installed runtime binaries (`llama-server`, `ffmpeg`,
+ * `whisper-cli`) under `${dataDir}/runtime/` so users can free space or cleanly
+ * reinstall them from `Settings → Runtime & Engine`.
+ */
+export async function clearRuntimeBinaries(customDataDir?: string): Promise<CleanupOutcome> {
+  const dataDir = resolveDataDir(customDataDir);
+  if (!dataDir) return { freedBytes: 0, removedFiles: 0 };
+  const runtimeDir = await scanDirRecursive(`${dataDir}/runtime`, 4);
+  return unlinkScannedFiles(runtimeDir.files);
+}
+
+/**
+ * Serializes all conversation threads into a portable JSON backup string.
+ */
+export function exportAllThreadsBackup(sessions: Session[]): string {
+  return JSON.stringify(
+    {
+      app: "Stoa",
+      formatVersion: 1,
+      exportedAt: new Date().toISOString(),
+      threadCount: sessions.length,
+      sessions,
+    },
+    null,
+    2,
+  );
+}
+
+/**
+ * Writes a dated JSON backup of all threads into `${dataDir}/backups/`.
+ */
+export async function saveThreadsBackupFile(
+  sessions: Session[],
+  customDataDir?: string,
+): Promise<string> {
+  const dataDir = resolveDataDir(customDataDir);
+  if (!dataDir) throw new Error("Data directory unavailable");
+  const backupDir = `${dataDir}/backups`;
+  await fs.mkdir(backupDir, { recursive: true });
+  const stamp = new Date().toISOString().slice(0, 10);
+  const target = `${backupDir}/stoa-threads-${stamp}.json`;
+  await fs.writeFile(target, exportAllThreadsBackup(sessions));
+  return target;
+}
+
+/**
+ * Prunes unpinned threads older than `maxAgeDays` while always preserving
+ * pinned threads and the currently active thread.
+ */
+export function pruneOldUnpinnedThreads(
+  sessions: Session[],
+  maxAgeDays = 30,
+  activeSessionId?: string,
+  now = Date.now(),
+): { kept: Session[]; removedIds: string[]; removedCount: number } {
+  const cutoff = now - maxAgeDays * 24 * 60 * 60_000;
+  const kept: Session[] = [];
+  const removedIds: string[] = [];
+  for (const s of sessions) {
+    const isProtected = Boolean(s.pinned) || s.id === activeSessionId;
+    const ts = s.updatedAt ?? now;
+    if (!isProtected && ts < cutoff) {
+      removedIds.push(s.id);
+    } else {
+      kept.push(s);
+    }
+  }
+  return { kept, removedIds, removedCount: removedIds.length };
+}
+
+/**
+ * Summarizes read-only external GGUF caches (HuggingFace, LM Studio, Ollama,
+ * llama.cpp) by source so users can see total external disk footprint without
+ * Stoa ever mutating third-party app data.
+ */
+export async function summarizeExternalModelCaches(
+  ggufs: DiscoveredGguf[],
+): Promise<ExternalCacheGroup[]> {
+  const external = ggufs.filter((g) => g.source !== "Stoa");
+  if (external.length === 0) return [];
+  const map = new Map<string, { bytes: number; count: number }>();
+  await Promise.all(
+    external.map(async (g) => {
+      const st = await fs.stat(g.path).catch(() => null);
+      const size = st?.isFile() ? st.size : 0;
+      const cur = map.get(g.source) ?? { bytes: 0, count: 0 };
+      cur.bytes += size;
+      cur.count += 1;
+      map.set(g.source, cur);
+    }),
+  );
+  return Array.from(map.entries())
+    .map(([source, v]) => ({ source, bytes: v.bytes, count: v.count }))
+    .sort((a, b) => b.bytes - a.bytes);
+}
+
+const EXTRA_CREDENTIAL_SLOTS: ReadonlyArray<{ id: string; label: string }> = [
+  { id: "web-search", label: "Web Search API (Tavily / Brave)" },
+  { id: "remote-desktop-pair", label: "Mobile Companion Pairing" },
+  { id: "custom-relay-url", label: "5G Remote Relay URL" },
+];
+
+/**
+ * Lists which credential slots currently hold a non-empty secret in OS Keychain
+ * or mobile sandbox storage without returning any secret values.
+ */
+export async function inspectStoredCredentials(): Promise<StoredCredentialEntry[]> {
+  const slots: Array<{ id: string; label: string }> = [
+    ...CLOUD_PROVIDERS.map((p) => ({ id: p.id, label: p.label })),
+    ...EXTRA_CREDENTIAL_SLOTS,
+  ];
+  const checked = await Promise.all(
+    slots.map(async (slot) => {
+      const val = await loadCloudApiKeySecure(slot.id).catch(() => "");
+      return val.trim().length > 0 ? slot : null;
+    }),
+  );
+  return checked.filter((x): x is StoredCredentialEntry => x !== null);
+}
+
+/**
+ * Clears all stored API keys, search keys, relay URLs, and pairing tokens from
+ * OS Keychain / mobile secure storage.
+ */
+export async function clearAllStoredCredentials(): Promise<number> {
+  const existing = await inspectStoredCredentials();
+  const ids = new Set<string>([
+    ...existing.map((e) => e.id),
+    ...CLOUD_PROVIDERS.map((p) => p.id),
+    ...EXTRA_CREDENTIAL_SLOTS.map((e) => e.id),
+  ]);
+  await saveCloudApiKeySecure("");
+  await Promise.all(Array.from(ids).map((id) => saveCloudApiKeySecure("", id)));
+  return existing.length;
+}
+
+/**
+ * Background startup maintenance: evicts stale KV cache snapshots (> 14 days)
+ * and leftover temp artifact HTML previews (> 7 days) so disk usage stays bounded.
+ */
+export async function runStartupStorageMaintenance(
+  customDataDir?: string,
+  customTmpDir?: string,
+  opts?: { kvMaxAgeMs?: number; artifactMaxAgeMs?: number },
+): Promise<CleanupOutcome> {
+  const dataDir = resolveDataDir(customDataDir);
+  if (!dataDir) return { freedBytes: 0, removedFiles: 0 };
+
+  const now = Date.now();
+  const kvCutoff = now - (opts?.kvMaxAgeMs ?? 14 * 24 * 60 * 60_000);
+  const artifactCutoff = now - (opts?.artifactMaxAgeMs ?? 7 * 24 * 60 * 60_000);
+
+  const [kvSlots, tmpArtifacts] = await Promise.all([
+    scanFlatDir(`${dataDir}/kv-slots`),
+    customTmpDir !== undefined || isDesktopPlatform()
+      ? scanTempArtifactHtmls(customTmpDir)
+      : Promise.resolve({ bytes: 0, count: 0, files: [] }),
+  ]);
+
+  const stale = [
+    ...kvSlots.files.filter((f) => f.mtimeMs < kvCutoff),
+    ...tmpArtifacts.files.filter((f) => f.mtimeMs < artifactCutoff),
+  ];
+  return unlinkScannedFiles(stale);
+}
