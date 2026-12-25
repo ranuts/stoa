@@ -149,6 +149,7 @@ export function NetworkTab(props: SettingsModalProps) {
                         <View class="flex-row items-center justify-between gap-2">
                           <Text class="text-xs text-muted-foreground">
                             {L("settings.pairPinLabel")}
+                            {getGatewayLanIp() ? ` · ${getGatewayLanIp()}` : ""}
                           </Text>
                           <Text
                             class="text-base font-bold text-foreground tracking-widest"

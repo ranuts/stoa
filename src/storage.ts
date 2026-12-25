@@ -32,6 +32,7 @@ export interface PersistedSettings {
   customModels?: ModelSpec[];
   lastModelId?: string;
   autoStartModel?: boolean;
+  gatewayAutoStart?: boolean;
   backgroundMode?: boolean;
   webSearchEnabled?: boolean;
   chromeMcpAutoConnect?: boolean;
@@ -124,6 +125,7 @@ function normalizeSettings(raw?: Partial<PersistedSettings>): PersistedSettings 
     customModels: Array.isArray(raw?.customModels) ? raw.customModels : [],
     lastModelId: raw?.lastModelId ?? "",
     autoStartModel: raw?.autoStartModel ?? true,
+    gatewayAutoStart: raw?.gatewayAutoStart ?? false,
     backgroundMode: raw?.backgroundMode ?? true,
     webSearchEnabled: raw?.webSearchEnabled ?? true,
     chromeMcpAutoConnect: raw?.chromeMcpAutoConnect ?? false,

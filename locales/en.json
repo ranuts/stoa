@@ -820,6 +820,8 @@
     "pinConnectBtn": "Connect Now",
     "pinConnectingBtn": "Connecting…",
     "retryNowBtn": "Retry Connection",
+    "repairBtn": "Re-pair",
+    "orDivider": "OR",
     "errorTokenExpired": "Pairing code expired on desktop. Enter the new 6-digit code or paste a fresh link.",
     "errorRevoked": "Disconnected by desktop. Re-pair with the new 6-digit code to reconnect.",
     "errorUnreachable": "Cannot reach {{host}}. Make sure your phone and computer are on the same Wi-Fi."

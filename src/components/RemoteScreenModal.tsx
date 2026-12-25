@@ -3,7 +3,6 @@ import {
   effect,
   Image,
   keyboardFrame,
-  keymap,
   safeArea,
   Scroll,
   signal,
@@ -139,7 +138,9 @@ export function RemoteScreenModal(props: RemoteScreenModalProps) {
       if (cancelled) return;
       try {
         const next = await fetchRemoteScreenFrame(cfg);
-        if (!cancelled) frame.set(next);
+        if (!cancelled && (next.dataUrl || next.error)) {
+          frame.set(next);
+        }
       } catch (err) {
         if (!cancelled) {
           frame.set({
@@ -177,7 +178,7 @@ export function RemoteScreenModal(props: RemoteScreenModalProps) {
             if (!props.open()) return;
             void fetchRemoteScreenFrame(cfg)
               .then((next) => {
-                if (props.open()) frame.set(next);
+                if (props.open() && (next.dataUrl || next.error)) frame.set(next);
               })
               .catch(() => undefined);
           }, 220);
@@ -482,14 +483,20 @@ export function RemoteScreenModal(props: RemoteScreenModalProps) {
               <View
                 role="button"
                 class="px-3 py-1.5 rounded-lg bg-zinc-800 border border-zinc-700/80 active:scale-95"
-                onPress={() => triggerInput({ action: "scroll", dy: 5 })}
+                onPress={() => {
+                  hapticImpact("light");
+                  triggerInput({ action: "scroll", dy: 5 });
+                }}
               >
                 <Text class="text-xs font-medium text-zinc-200">Scroll ↑</Text>
               </View>
               <View
                 role="button"
                 class="px-3 py-1.5 rounded-lg bg-zinc-800 border border-zinc-700/80 active:scale-95"
-                onPress={() => triggerInput({ action: "scroll", dy: -5 })}
+                onPress={() => {
+                  hapticImpact("light");
+                  triggerInput({ action: "scroll", dy: -5 });
+                }}
               >
                 <Text class="text-xs font-medium text-zinc-200">Scroll ↓</Text>
               </View>
@@ -498,13 +505,14 @@ export function RemoteScreenModal(props: RemoteScreenModalProps) {
                   <View
                     role="button"
                     class="px-3 py-1.5 rounded-lg bg-zinc-800 border border-zinc-700/80 active:scale-95"
-                    onPress={() =>
+                    onPress={() => {
+                      hapticImpact("light");
                       triggerInput({
                         action: "key",
                         key: item().key,
                         modifiers: item().modifiers,
-                      })
-                    }
+                      });
+                    }}
                   >
                     <Text class="text-xs font-medium text-zinc-200">{item().label}</Text>
                   </View>

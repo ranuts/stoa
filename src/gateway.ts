@@ -155,6 +155,7 @@ export function stopLocalGateway(): void {
   }
   activeGatewayToken = null;
   activeCompanionToken = null;
+  activePairPin = null;
   activeGatewayLanIp = null;
   activeGatewayHostName = null;
   activeRelayOrigin = null;
@@ -354,8 +355,8 @@ export async function startLocalGateway(opts: GatewayOptions): Promise<string> {
       activeRelayOrigin = null;
       activeRelaySecret = null;
       activeRelayRoomId = null;
+      opts.onExit?.();
     }
-    opts.onExit?.();
   });
 
   const healthUrl = `http://127.0.0.1:${port}/health`;

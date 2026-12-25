@@ -127,6 +127,7 @@ export function createAppStore(mobile: boolean) {
   const midStreamBehavior = signal<"queue" | "steer">("queue");
   const workspacePanelOpen = signal<boolean>(false);
   const autoStartModel = signal<boolean>(true);
+  const gatewayAutoStart = signal<boolean>(false);
   const backgroundMode = signal<boolean>(true);
   const lastModelId = signal<string>("");
   const customSkills = signal<CustomSkill[]>(DEFAULT_CUSTOM_SKILLS);
@@ -294,6 +295,7 @@ export function createAppStore(mobile: boolean) {
     midStreamBehavior,
     workspacePanelOpen,
     autoStartModel,
+    gatewayAutoStart,
     backgroundMode,
     lastModelId,
     customSkills,
@@ -424,6 +426,7 @@ export function hydrateAppStore(
   }
   if (s.lastModelId) store.lastModelId.set(s.lastModelId);
   if (s.autoStartModel !== undefined) store.autoStartModel.set(s.autoStartModel);
+  if (s.gatewayAutoStart !== undefined) store.gatewayAutoStart.set(s.gatewayAutoStart);
   if (s.backgroundMode !== undefined) store.backgroundMode.set(s.backgroundMode);
     if (s.webSearchEnabled !== undefined) store.webSearchEnabled.set(s.webSearchEnabled);
   if (s.chromeMcpAutoConnect !== undefined) store.chromeMcpAutoConnect.set(s.chromeMcpAutoConnect);
@@ -474,6 +477,7 @@ export function snapshotAppStore(store: AppStore): PersistedState {
       customModels: store.customModels(),
       lastModelId: store.lastModelId(),
       autoStartModel: store.autoStartModel(),
+      gatewayAutoStart: store.gatewayAutoStart(),
       backgroundMode: store.backgroundMode(),
       webSearchEnabled: store.webSearchEnabled(),
       chromeMcpAutoConnect: store.chromeMcpAutoConnect(),

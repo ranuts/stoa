@@ -54,6 +54,7 @@ export interface AppLifecycleHooks {
   refreshModelsAndGgufs: () => Promise<void>;
   loadMcpRegistry: () => Promise<void>;
   startModel: (spec: ModelSpec) => Promise<void>;
+  autoStartGateway?: () => Promise<void>;
   stopEngine: () => void;
   sendPrompt: (text: string) => void;
   onPairDeepLink?: (rawUrl: string) => void;
@@ -144,6 +145,10 @@ export function registerAppLifecycle(hooks: AppLifecycleHooks): void {
             if (!disposed) store.chromeMcpConn.set(conn);
           })
           .catch(() => undefined);
+      }
+
+      if (desktop && store.gatewayAutoStart() && !store.gatewayRunning() && hooks.autoStartGateway) {
+        void hooks.autoStartGateway().catch(() => undefined);
       }
 
       if (

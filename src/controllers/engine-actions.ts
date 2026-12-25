@@ -287,12 +287,14 @@ export function createEngineActions(hooks: EngineActionHooks) {
     if (store.gatewayRunning()) {
       stopLocalGateway();
       store.gatewayRunning.set(false);
+      store.gatewayAutoStart.set(false);
       store.connectedMobilePeers.set([]);
       showNotice(tr(store.locale(), "notices.gatewayStopped"));
       return;
     }
     try {
       const url = await startGatewayWithCurrentConfig();
+      store.gatewayAutoStart.set(true);
       const relayInfo = formatDisplayRemoteHost(store.customRelayUrl());
       const lan = getGatewayLanIp();
       if (relayInfo.host) {
@@ -501,6 +503,7 @@ export function createEngineActions(hooks: EngineActionHooks) {
     handleStartModel,
     handleStopEngine,
     handleDownloadModel,
+    startGatewayWithCurrentConfig,
     handleToggleGateway,
     handleRevokeMobilePeer,
     handleResetPairingCode,

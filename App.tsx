@@ -356,6 +356,9 @@ function App() {
     refreshModelsAndGgufs: () => actions.refreshModelsAndGgufs(),
     loadMcpRegistry: () => actions.handleLoadMcpRegistry(),
     startModel: (m) => actions.handleStartModel(m),
+    autoStartGateway: async () => {
+      await actions.startGatewayWithCurrentConfig();
+    },
     stopEngine: () => actions.handleStopEngine(),
     sendPrompt: (text) => void sendPrompt(text),
     onPairDeepLink: remoteBridge.pairDesktopFromLink,
@@ -1089,7 +1092,6 @@ function App() {
                     openDrawer("models");
                   }}
                   onOpenNetwork={() => {
-                    mobileAutoExpandManualPair.set(true);
                     openDrawer("network");
                   }}
                   onPastePairDesktop={() => {

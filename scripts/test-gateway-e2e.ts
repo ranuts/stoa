@@ -45,6 +45,8 @@ const mockServer = Bun.serve({
 
 const gwPort = 18000 + Math.floor(Math.random() * 9000);
 const token = "stoa-e2e-secret-token-123456";
+const companionToken = "stoa-e2e-companion-token-654321";
+const pairPin = "482910";
 
 const gwProc = Bun.spawn([process.execPath, "-e", EMBEDDED_GATEWAY_SCRIPT], {
   stdin: "pipe",
@@ -62,7 +64,9 @@ try {
       cloudApiKey: "",
       cloudModel: "mock-model",
       authToken: token,
-      allowLan: false,
+      companionToken,
+      pairPin,
+      allowLan: true,
       keepAwake: false,
       relayOrigin: "",
       relaySecret: "",
@@ -132,7 +136,63 @@ try {
     `Unexpected Anthropic content: ${JSON.stringify(anthJson)}`,
   );
 
-  // 5. Clean stdin EOF shutdown
+  // 5. 6-digit LAN PIN pairing (wrong PIN -> 401, valid PIN -> 200 + companionToken)
+  const badPin = await fetch(`${base}/stoa/v1/pair-pin`, {
+    method: "POST",
+    headers: { "Content-Type": "application/json", "X-Stoa-Client-Id": "mob-e2e-1" },
+    body: JSON.stringify({ pin: "000000" }),
+  });
+  assert(badPin.status === 401, `Expected 401 on wrong PIN, got ${badPin.status}`);
+
+  const goodPin = await fetch(`${base}/stoa/v1/pair-pin`, {
+    method: "POST",
+    headers: { "Content-Type": "application/json", "X-Stoa-Client-Id": "mob-e2e-1" },
+    body: JSON.stringify({ pin: pairPin }),
+  });
+  assert(goodPin.status === 200, `Expected 200 on valid PIN, got ${goodPin.status}`);
+  const pinJson = (await goodPin.json()) as { ok?: boolean; token?: string; name?: string };
+  assert(
+    pinJson.ok === true && pinJson.token === companionToken && Boolean(pinJson.name),
+    `Unexpected /pair-pin response: ${JSON.stringify(pinJson)}`,
+  );
+
+  // 6. Companion peer revocation -> 403, then re-pair via valid PIN un-revokes -> 200
+  const okStatus = await fetch(`${base}/stoa/v1/status`, {
+    headers: {
+      Authorization: `Bearer ${companionToken}`,
+      "X-Stoa-Client-Id": "mob-e2e-1",
+      "X-Stoa-Device-Name": "E2E Phone",
+    },
+  });
+  assert(okStatus.status === 200, `Expected 200 on /stoa/v1/status, got ${okStatus.status}`);
+
+  gwProc.stdin.write(`${JSON.stringify({ type: "revoke_peer", clientId: "mob-e2e-1" })}\n`);
+  await new Promise((r) => setTimeout(r, 120));
+
+  const revokedStatus = await fetch(`${base}/stoa/v1/status`, {
+    headers: {
+      Authorization: `Bearer ${companionToken}`,
+      "X-Stoa-Client-Id": "mob-e2e-1",
+    },
+  });
+  assert(revokedStatus.status === 403, `Expected 403 after revoke_peer, got ${revokedStatus.status}`);
+
+  const unrevokePin = await fetch(`${base}/stoa/v1/pair-pin`, {
+    method: "POST",
+    headers: { "Content-Type": "application/json", "X-Stoa-Client-Id": "mob-e2e-1" },
+    body: JSON.stringify({ pin: pairPin }),
+  });
+  assert(unrevokePin.status === 200, `Expected 200 on re-pair PIN, got ${unrevokePin.status}`);
+
+  const restoredStatus = await fetch(`${base}/stoa/v1/status`, {
+    headers: {
+      Authorization: `Bearer ${companionToken}`,
+      "X-Stoa-Client-Id": "mob-e2e-1",
+    },
+  });
+  assert(restoredStatus.status === 200, `Expected 200 after PIN un-revoke, got ${restoredStatus.status}`);
+
+  // 7. Clean stdin EOF shutdown
   gwProc.stdin.end();
   const exitCode = await Promise.race([
     gwProc.exited,
@@ -140,7 +200,9 @@ try {
   ]);
   assert(exitCode === 0, `Expected clean exit 0 on stdin EOF, got ${exitCode}`);
 
-  console.log("✓ Gateway E2E passed (401 auth, 403 Origin, /v1/models, /v1/messages, clean stdin-EOF exit)");
+  console.log(
+    "✓ Gateway E2E passed (401 auth, 403 Origin, /v1/models, /v1/messages, /pair-pin 401/200, revoke 403 + PIN un-revoke, clean stdin-EOF exit)",
+  );
 } finally {
   try {
     gwProc.kill();

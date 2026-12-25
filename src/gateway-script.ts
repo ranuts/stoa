@@ -564,13 +564,47 @@ if (RELAY_ORIGIN && RELAY_ROOM_ID && COMPANION_TOKEN) {
 
 function detectLanIpv4() {
   const nets = os.networkInterfaces();
-  for (const list of Object.values(nets)) {
+  const candidates = [];
+  for (const [iface, list] of Object.entries(nets)) {
     if (!list) continue;
+    const lower = String(iface || "").toLowerCase();
+    const isVirtual =
+      lower.startsWith("utun") ||
+      lower.startsWith("tun") ||
+      lower.startsWith("tap") ||
+      lower.startsWith("bridge") ||
+      lower.startsWith("docker") ||
+      lower.startsWith("veth") ||
+      lower.startsWith("vmnet") ||
+      lower.startsWith("llw") ||
+      lower.startsWith("awdl");
+    const isPrimaryPhysical =
+      lower === "en0" ||
+      lower === "en1" ||
+      lower.startsWith("wlan") ||
+      lower.startsWith("eth") ||
+      lower.includes("wi-fi") ||
+      lower.includes("ethernet");
     for (const item of list) {
-      if (item.family === "IPv4" && !item.internal) return item.address;
+      if (item.family !== "IPv4" || item.internal) continue;
+      const addr = String(item.address || "");
+      // Skip link-local (169.254.*) and Clash/Surge fake-IP TUN ranges (198.18.*)
+      if (addr.startsWith("169.254.") || addr.startsWith("198.18.") || addr.startsWith("198.19.")) {
+        continue;
+      }
+      const isPrivateLan =
+        addr.startsWith("192.168.") ||
+        addr.startsWith("10.") ||
+        /^172\.(1[6-9]|2\d|3[01])\./.test(addr);
+      let score = 0;
+      if (isPrivateLan) score += 100;
+      if (isPrimaryPhysical) score += 50;
+      if (isVirtual) score -= 80;
+      candidates.push({ addr, score });
     }
   }
-  return "";
+  candidates.sort((a, b) => b.score - a.score);
+  return candidates[0]?.addr || "";
 }
 const lanIp = detectLanIpv4();
 const rawHostName = String(os.hostname() || "").trim();
@@ -769,11 +803,13 @@ async function handleRequest(req, res) {
       return;
     }
     pinAttemptsByIp.delete(rawIp);
+    const headerId = String(req.headers["x-stoa-client-id"] || "").trim().slice(0, 64);
+    if (headerId) revokedClientIds.delete(headerId);
     res.writeHead(200, { "Content-Type": "application/json", "Cache-Control": "no-store" });
     res.end(JSON.stringify({
       ok: true,
       token: COMPANION_TOKEN,
-      name: hostName || "Desktop",
+      name: cleanHostName || "Desktop",
       lanIp: lanIp || null,
     }));
     return;

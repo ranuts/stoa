@@ -111,20 +111,34 @@ export function MobileRemoteHub(props: MobileRemoteHubProps) {
     return props.devices().filter((d) => d.id !== activeId);
   };
 
-  const renderPairingForm = () => (
+  const renderPairingForm = (closable = false) => (
     <View class="w-full rounded-3xl bg-card border border-border/60 p-5 flex-col gap-3.5">
-      <View class="flex-row items-center gap-3">
-        <View class="w-11 h-11 rounded-2xl bg-accent/15 items-center justify-center shrink-0">
-          <Icon name="share" size={20} tone="accent" />
+      <View class="flex-row items-center justify-between gap-2">
+        <View class="flex-row items-center gap-3 flex-1 min-w-0">
+          <View class="w-11 h-11 rounded-2xl bg-accent/15 items-center justify-center shrink-0">
+            <Icon name="share" size={20} tone="accent" />
+          </View>
+          <View class="flex-1 min-w-0">
+            <Text class="text-base font-semibold text-foreground">
+              {L("mobileOnboard.desktopTitle")}
+            </Text>
+            <Text class="text-xs text-muted-foreground mt-0.5">
+              {L("mobileNav.pinTabTitle")}
+            </Text>
+          </View>
         </View>
-        <View class="flex-1 min-w-0">
-          <Text class="text-base font-semibold text-foreground">
-            {L("mobileOnboard.desktopTitle")}
-          </Text>
-          <Text class="text-xs text-muted-foreground mt-0.5">
-            {L("mobileNav.pinTabTitle")}
-          </Text>
-        </View>
+        <If when={closable}>
+          <View
+            role="button"
+            class="h-9 px-3 rounded-full bg-secondary items-center justify-center active:scale-95 shrink-0"
+            onPress={() => {
+              hapticSelection();
+              showAddForm.set(false);
+            }}
+          >
+            <Text class="text-xs font-medium text-muted-foreground">{L("common.cancel")}</Text>
+          </View>
+        </If>
       </View>
 
       <If when={Boolean(props.onPairByPin)}>
@@ -158,7 +172,7 @@ export function MobileRemoteHub(props: MobileRemoteHubProps) {
 
       <View class="flex-row items-center gap-2 pt-1">
         <View class="flex-1 h-px bg-border/60" />
-        <Text class="text-xs text-muted-foreground/75">OR</Text>
+        <Text class="text-xs text-muted-foreground/75">{L("mobileNav.orDivider")}</Text>
         <View class="flex-1 h-px bg-border/60" />
       </View>
 
@@ -266,7 +280,7 @@ export function MobileRemoteHub(props: MobileRemoteHubProps) {
           else={
             /* Unpaired State: 6-Digit PIN + Clipboard Hero & Value Preview */
             <>
-              {renderPairingForm()}
+              {renderPairingForm(true)}
 
               <View class="w-full rounded-3xl bg-card border border-border/60 p-4 flex-col gap-3.5">
                 <Text class="text-xs font-medium text-muted-foreground px-1">
@@ -391,7 +405,7 @@ export function MobileRemoteHub(props: MobileRemoteHubProps) {
                       }}
                     >
                       <Text class="text-xs font-medium text-foreground">
-                        {L("mobileNav.pinConnectBtn")}
+                        {L("mobileNav.repairBtn")}
                       </Text>
                     </View>
                   </View>
@@ -492,7 +506,7 @@ export function MobileRemoteHub(props: MobileRemoteHubProps) {
               </View>
             }
           >
-            {renderPairingForm()}
+            {renderPairingForm(true)}
           </If>
         </If>
       </Scroll>

@@ -5,32 +5,49 @@ import { detectPlatform } from "./platform";
 
 const MOBILE_CLIENT_ID_STORAGE_KEY = "stoa_mobile_client_id_v1";
 let cachedMobileClientId: string | null = null;
-let mobileClientIdHydrating = false;
+let mobileClientIdPromise: Promise<string> | null = null;
 
-function hydrateMobileClientId(): void {
-  if (mobileClientIdHydrating) return;
-  mobileClientIdHydrating = true;
-  void Storage.getItem(MOBILE_CLIENT_ID_STORAGE_KEY)
-    .then((saved) => {
-      const trimmed = (saved ?? "").trim();
-      if (trimmed) {
-        cachedMobileClientId = trimmed;
-      } else if (cachedMobileClientId) {
-        void Storage.setItem(MOBILE_CLIENT_ID_STORAGE_KEY, cachedMobileClientId).catch(() => undefined);
-      }
-    })
-    .catch(() => undefined);
+function makeFreshMobileClientId(): string {
+  return `mob-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 8)}`;
 }
 
-function getMobileClientIdentity(): { id: string; name: string; platform: string } {
-  if (!cachedMobileClientId) {
-    cachedMobileClientId = `mob-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 8)}`;
-    void Storage.setItem(MOBILE_CLIENT_ID_STORAGE_KEY, cachedMobileClientId).catch(() => undefined);
+async function ensureMobileClientId(): Promise<string> {
+  if (cachedMobileClientId) return cachedMobileClientId;
+  if (!mobileClientIdPromise) {
+    mobileClientIdPromise = Storage.getItem(MOBILE_CLIENT_ID_STORAGE_KEY)
+      .then((saved) => {
+        const trimmed = (saved ?? "").trim();
+        if (trimmed) {
+          cachedMobileClientId = trimmed;
+          return trimmed;
+        }
+        const fresh = makeFreshMobileClientId();
+        cachedMobileClientId = fresh;
+        void Storage.setItem(MOBILE_CLIENT_ID_STORAGE_KEY, fresh).catch(() => undefined);
+        return fresh;
+      })
+      .catch(() => {
+        const fresh = cachedMobileClientId ?? makeFreshMobileClientId();
+        cachedMobileClientId = fresh;
+        return fresh;
+      });
   }
-  hydrateMobileClientId();
+  return mobileClientIdPromise;
+}
+
+function getMobileClientIdentitySync(): { id: string; name: string; platform: string } {
+  // Kick off async hydration without overwriting persisted storage before read finishes
+  void ensureMobileClientId();
   const plat = detectPlatform();
   const name = plat === "ios" ? "iPhone" : plat === "android" ? "Android Phone" : "Stoa Mobile";
-  return { id: cachedMobileClientId, name, platform: plat };
+  return { id: cachedMobileClientId ?? "mob-pending", name, platform: plat };
+}
+
+async function getMobileClientIdentity(): Promise<{ id: string; name: string; platform: string }> {
+  const id = await ensureMobileClientId();
+  const plat = detectPlatform();
+  const name = plat === "ios" ? "iPhone" : plat === "android" ? "Android Phone" : "Stoa Mobile";
+  return { id, name, platform: plat };
 }
 
 export class RemoteHttpError extends Error {
@@ -238,7 +255,7 @@ function toRelayWsUrl(cfg: RemoteDesktopConfig): string {
     : base.startsWith("http://")
       ? `ws://${base.slice("http://".length)}`
       : base;
-  const ident = getMobileClientIdentity();
+  const ident = getMobileClientIdentitySync();
   const keyParam = key ? `&key=${encodeURIComponent(key)}` : "";
   return `${wsBase}/stoa/v1/ws?role=mobile&token=${encodeURIComponent(cfg.token)}&clientId=${encodeURIComponent(ident.id)}&deviceName=${encodeURIComponent(ident.name)}&platform=${encodeURIComponent(ident.platform)}${keyParam}`;
 }
@@ -443,7 +460,7 @@ async function fetchRemoteJson<T>(
   const { base, key } = splitRemoteUrl(cfg.url);
   const ctrl = new AbortController();
   const timer = setTimeout(() => ctrl.abort(), timeoutMs);
-  const ident = getMobileClientIdentity();
+  const ident = await getMobileClientIdentity();
   try {
     const res = await fetch(`${base}${path}`, {
       ...init,
@@ -481,13 +498,19 @@ export async function pairDesktopByPin(
   }
   const hasPort = /:\d+$/.test(cleanHost);
   const base = `http://${hasPort ? cleanHost : `${cleanHost}:11435`}`;
+  const ident = await getMobileClientIdentity();
   const ctrl = new AbortController();
   const timer = setTimeout(() => ctrl.abort(), 5000);
   try {
     const res = await fetch(`${base}/stoa/v1/pair-pin`, {
       method: "POST",
       signal: ctrl.signal,
-      headers: { "Content-Type": "application/json" },
+      headers: {
+        "Content-Type": "application/json",
+        "X-Stoa-Client-Id": ident.id,
+        "X-Stoa-Device-Name": ident.name,
+        "X-Stoa-Platform": ident.platform,
+      },
       body: JSON.stringify({ pin: cleanPin }),
     });
     if (!res.ok) {

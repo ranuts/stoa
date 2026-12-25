@@ -820,6 +820,8 @@
     "pinConnectBtn": "立即连接",
     "pinConnectingBtn": "正在连接…",
     "retryNowBtn": "立即重连",
+    "repairBtn": "重新配对",
+    "orDivider": "或",
     "errorTokenExpired": "电脑端配对码已更新，请重新输入 6 位配对码或粘贴新链接。",
     "errorRevoked": "已被电脑端主动断开，请使用新配对码重新连接。",
     "errorUnreachable": "无法连接 {{host}}，请确认手机与电脑在同一 Wi-Fi 且电脑端已开启允许连接。"

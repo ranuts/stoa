@@ -87,6 +87,7 @@ function formatMetricsCompact(m: TurnMetrics, locale: Locale): string {
 export function MessageList(props: MessageListProps) {
   let listRef: ListRef | null = null;
   const showJumpBottom = signal(false);
+  const viewportHeight = signal<number>(0);
   const dynamicMinHeight = computed(() => {
     const vh = viewportHeight();
     if (vh <= 0) return 200;
@@ -95,7 +96,6 @@ export function MessageList(props: MessageListProps) {
   const editingMsgId = signal<string | null>(null);
   const editingDraft = signal("");
   const copiedMsgId = signal<string | null>(null);
-  const viewportHeight = signal<number>(0);
   let prevSessionId = props.sessionId?.() ?? "";
   let prevLoaded = props.messagesLoaded?.() !== false;
   let prevMsgCount = props.messages().length;

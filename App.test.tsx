@@ -477,6 +477,8 @@ test("guards workspace queries from web search, caches streaming blocks, formats
   }
   expect(tr("en", "models.foundCount", { count: 3 })).toBe("3 found");
   expect(tr("zh", "models.foundCount", { count: 3 })).toBe("已发现 3 个");
+  expect(tr("en", "settings.connectedPhonesTitle", { count: 2 })).toBe("Connected Devices (2)");
+  expect(tr("zh", "settings.connectedPhonesTitle", { count: 2 })).toBe("已连接手机（2）");
 
   // LaTeX math parsing & Unicode beautification
   expect(beautifyLatex("\\frac{a}{b} + \\alpha^2 \\le \\infty")).toBe("(a)/(b) + α² ≤ ∞");

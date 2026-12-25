@@ -151,20 +151,20 @@ export function WelcomeStage(props: WelcomeStageProps) {
               <View
                 role="button"
                 class="w-full h-11 rounded-full bg-accent items-center justify-center active:opacity-85 transition-all"
-                onPress={() => props.onPastePairDesktop?.()}
+                onPress={() => props.onOpenNetwork?.()}
               >
                 <Text class="text-sm font-semibold text-white">
-                  {L("settings.mobilePastePair")}
+                  {L("mobileOnboard.desktopTitle")}
                 </Text>
               </View>
 
               <View
                 role="button"
                 class="py-0.5 items-center justify-center active:opacity-70"
-                onPress={() => props.onOpenNetwork?.()}
+                onPress={() => props.onPastePairDesktop?.()}
               >
                 <Text class="text-xs text-muted-foreground">
-                  {L("mobileOnboard.manualPairLink")}
+                  {L("settings.mobilePastePair")}
                 </Text>
               </View>
             </View>
