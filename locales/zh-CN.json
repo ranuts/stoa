@@ -63,6 +63,7 @@
     "starterExplainPrompt": "用通俗易懂的方式讲清楚本地大模型的 KV Cache 量化（Q8_0 与 Q4_0）是如何省显存的。"
   },
   "sidebar": {
+    "groupAttention": "待处理",
     "groupPinned": "置顶",
     "groupToday": "今天",
     "groupYesterday": "昨天",
@@ -336,6 +337,8 @@
     "autoStarting": "本地引擎未启动，正在自动拉起 {{model}}…",
     "noCachedLocal": "未检测到已缓存模型，请在右侧「模型」面板点击启动或下载",
     "autoWarming": "正在后台自动预热 {{model}}…",
+    "autoRouted": "智能路由 → {{model}}（{{reason}}）",
+    "idleUnloaded": "空闲 {{mins}} 分钟：已保存 KV 至硬盘并释放内存（下次发送自动唤醒）",
     "permAsk": "权限已设为「询问审批」：写文件与执行命令前弹窗确认",
     "permReadonly": "权限已设为「仅只读」：禁止修改文件与执行命令",
     "permAuto": "权限已设为「自动执行」：工作区内免确认（高危仍拦截）",

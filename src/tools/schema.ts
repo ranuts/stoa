@@ -10,14 +10,47 @@ export interface OpenAIToolDef {
   };
 }
 
+const READ_ONLY_CHROME_MCP_TOOLS = new Set([
+  "chrome__list_pages",
+  "chrome__take_snapshot",
+  "chrome__take_screenshot",
+  "chrome__list_console_messages",
+  "chrome__get_console_message",
+  "chrome__list_network_requests",
+  "chrome__get_network_request",
+]);
+
+const READ_ONLY_GMAIL_TOOLS = new Set([
+  "gmail__list_messages",
+  "gmail__search_messages",
+  "gmail__read_message",
+  "gmail__get_message",
+  "gmail__get_profile",
+]);
+
+const READ_ONLY_MCP_VERB_RE = /^(?:get|list|read|search|find|fetch|query|describe|inspect|show|check|status)_/i;
+
 export function isMutatingTool(name: string): boolean {
-  return (
+  if (
     name === "write_text_file" ||
     name === "edit_file" ||
     name === "run_shell" ||
     name === "run_applescript" ||
     name === "open_app_or_url"
-  );
+  ) {
+    return true;
+  }
+  if (name.startsWith("chrome__")) {
+    return !READ_ONLY_CHROME_MCP_TOOLS.has(name);
+  }
+  if (name.startsWith("gmail__")) {
+    return !READ_ONLY_GMAIL_TOOLS.has(name);
+  }
+  if (name.startsWith("mcp__")) {
+    const bare = name.slice(name.lastIndexOf("__") + 2);
+    return !READ_ONLY_MCP_VERB_RE.test(bare);
+  }
+  return false;
 }
 
 export function isReadFsTool(name: string): boolean {
@@ -410,16 +443,24 @@ export function selectToolsForTurn(opts: ToolSelectionOptions): OpenAIToolDef[] 
   }
 
   if (opts.mcpTools && opts.mcpTools.length > 0) {
+    const filteredMcp =
+      opts.permissionMode === "readonly"
+        ? opts.mcpTools.filter((t) => !isMutatingTool(t.function.name))
+        : opts.mcpTools;
     const cap = opts.routeTarget === "local" ? 16 : 64;
-    out.push(...opts.mcpTools.slice(0, cap));
+    out.push(...filteredMcp.slice(0, cap));
   }
 
   // Chrome DevTools MCP exposes 25+ tools; on local models only attach them
   // when the user's prompt signals browser/page/Gmail interaction.
   if (opts.chromeMcpTools && opts.chromeMcpTools.length > 0) {
     if (opts.routeTarget === "cloud" || CHROME_HINT_RE.test(opts.userText)) {
+      const filteredChrome =
+        opts.permissionMode === "readonly"
+          ? opts.chromeMcpTools.filter((t) => !isMutatingTool(t.function.name))
+          : opts.chromeMcpTools;
       const cap = opts.routeTarget === "local" ? 10 : 40;
-      out.push(...opts.chromeMcpTools.slice(0, cap));
+      out.push(...filteredChrome.slice(0, cap));
     }
   }
 

@@ -1,17 +1,63 @@
 import * as fs from "fs/promises";
 import os from "os";
-import process, { run } from "process";
+import process, { run, spawn } from "process";
 import { detectPlatform } from "./platform";
 
 const SERVICE = "com.chaxus.stoa";
 const ACCOUNT = "cloud-api-key";
 
 function escapePsSingle(val: string): string {
-  return val.replace(/'/g, "''");
+  return val.replaceAll("'", "''");
+}
+
+function escapeSecurityArg(val: string): string {
+  return val.replaceAll("\\", "\\\\").replaceAll('"', '\\"').replaceAll("\r", "").replaceAll("\n", "");
+}
+
+function runWithStdin(
+  command: string,
+  args: string[],
+  input: string,
+  timeoutMs: number,
+  failOnStderr = false,
+): Promise<boolean> {
+  return new Promise<boolean>((resolve) => {
+    try {
+      let stderrText = "";
+      const child = spawn(command, args, { stdin: "pipe", timeoutMs });
+      if (failOnStderr) {
+        child.on("stderr", (chunk) => {
+          stderrText += String(chunk);
+        });
+      }
+      child.on("exit", (res) => {
+        const okCode = (res.code ?? -1) === 0;
+        if (!okCode) {
+          resolve(false);
+          return;
+        }
+        if (failOnStderr && /security:\s*SecKeychain|error|failed|denied/i.test(stderrText)) {
+          resolve(false);
+          return;
+        }
+        resolve(true);
+      });
+      child.write(input);
+      child.end();
+    } catch {
+      resolve(false);
+    }
+  });
+}
+
+function sanitizeProviderId(providerId?: string): string {
+  if (!providerId) return "";
+  return providerId.replace(/[^a-zA-Z0-9_-]/g, "_").slice(0, 64);
 }
 
 function accountName(providerId?: string): string {
-  return providerId ? `${ACCOUNT}-${providerId}` : ACCOUNT;
+  const safe = sanitizeProviderId(providerId);
+  return safe ? `${ACCOUNT}-${safe}` : ACCOUNT;
 }
 
 function windowsSecretPath(providerId?: string): string {
@@ -39,12 +85,9 @@ export async function saveCloudApiKeySecure(
         }).catch(() => undefined);
         return true;
       }
-      await run(
-        "/usr/bin/security",
-        ["add-generic-password", "-U", "-s", SERVICE, "-a", acct, "-w", trimmed],
-        { timeoutMs: 2000 },
-      );
-      return true;
+      // Pass secret via `security -i` stdin so the API key never appears in `ps` args
+      const line = `add-generic-password -U -s "${escapeSecurityArg(SERVICE)}" -a "${escapeSecurityArg(acct)}" -w "${escapeSecurityArg(trimmed)}"\n`;
+      return await runWithStdin("/usr/bin/security", ["-i"], line, 2500, true);
     } catch {
       return false;
     }
@@ -58,12 +101,12 @@ export async function saveCloudApiKeySecure(
         return true;
       }
       const script = [
-        `$s = ConvertTo-SecureString '${escapePsSingle(trimmed)}' -AsPlainText -Force`,
+        `$raw = [Console]::In.ReadToEnd()`,
+        `$s = ConvertTo-SecureString $raw -AsPlainText -Force`,
         `$e = ConvertFrom-SecureString $s`,
         `Set-Content -Path '${escapePsSingle(filePath)}' -Value $e -NoNewline`,
       ].join("; ");
-      await run("powershell.exe", ["-NoProfile", "-Command", script], { timeoutMs: 4000 });
-      return true;
+      return await runWithStdin("powershell.exe", ["-NoProfile", "-Command", script], trimmed, 4000);
     } catch {
       return false;
     }
@@ -77,17 +120,12 @@ export async function saveCloudApiKeySecure(
         }).catch(() => undefined);
         return true;
       }
-      await run(
-        "sh",
-        [
-          "-c",
-          `printf '%s' "$1" | secret-tool store --label="Stoa Cloud API Key" service "${SERVICE}" account "${acct}"`,
-          "--",
-          trimmed,
-        ],
-        { timeoutMs: 2500 },
+      return await runWithStdin(
+        "secret-tool",
+        ["store", "--label=Stoa Cloud API Key", "service", SERVICE, "account", acct],
+        trimmed,
+        2500,
       );
-      return true;
     } catch {
       return false;
     }
@@ -121,7 +159,7 @@ export async function loadCloudApiKeySecure(providerId?: string): Promise<string
         `$e = Get-Content -Path '${escapePsSingle(filePath)}' -Raw`,
         `$s = ConvertTo-SecureString $e`,
         `$b = [Runtime.InteropServices.Marshal]::SecureStringToBSTR($s)`,
-        `[Runtime.InteropServices.Marshal]::PtrToStringAuto($b)`,
+        `try { [Runtime.InteropServices.Marshal]::PtrToStringAuto($b) } finally { [Runtime.InteropServices.Marshal]::ZeroFreeBSTR($b) }`,
       ].join("; ");
       const out = await run("powershell.exe", ["-NoProfile", "-Command", script], {
         timeoutMs: 4000,

@@ -511,11 +511,11 @@ export function Composer(props: ComposerProps) {
                             : "#8a8a94",
                       }}
                     />
-                    <Text class="text-xs leading-none font-medium text-foreground">
+                    <Text class="text-xs leading-4 font-medium text-foreground">
                       {props.currentModelDisplay()}
                     </Text>
                     <If when={Boolean(props.startingModelId?.())}>
-                      <Text class="text-xs leading-none text-muted-foreground">
+                      <Text class="text-xs leading-4 text-muted-foreground">
                         · {L("tools.loadingModel")}
                       </Text>
                     </If>
@@ -534,7 +534,7 @@ export function Composer(props: ComposerProps) {
                       props.onTogglePermMenu();
                     }}
                   >
-                    <Text class="text-xs leading-none text-muted-foreground">
+                    <Text class="text-xs leading-4 text-muted-foreground">
                       {permissionLabel()}
                     </Text>
                     <Icon name="chevron-down" size={13} tone="muted" />
@@ -557,7 +557,7 @@ export function Composer(props: ComposerProps) {
                       tone={props.enableThinking() ? "accent" : "muted"}
                     />
                     <Text
-                      class={`text-xs leading-none font-medium ${
+                      class={`text-xs leading-4 font-medium ${
                         props.enableThinking() ? "text-accent" : "text-muted-foreground"
                       }`}
                     >
@@ -582,7 +582,7 @@ export function Composer(props: ComposerProps) {
                       tone={props.webSearchEnabled() ? "accent" : "muted"}
                     />
                     <Text
-                      class={`text-xs leading-none font-medium ${
+                      class={`text-xs leading-4 font-medium ${
                         props.webSearchEnabled() ? "text-accent" : "text-muted-foreground"
                       }`}
                     >
@@ -607,7 +607,7 @@ export function Composer(props: ComposerProps) {
                             (props.contextPercent?.() ?? 0) >= 75 ? "#d97706" : "#8a8a94",
                         }}
                       />
-                      <Text class="text-xs leading-none text-muted-foreground">
+                      <Text class="text-xs leading-4 text-muted-foreground">
                         {props.contextPercent?.() ?? 0}%
                       </Text>
                     </View>
@@ -630,7 +630,7 @@ export function Composer(props: ComposerProps) {
                     >
                       <View class="h-8 px-2.5 rounded-full bg-accent/10 flex-row items-center gap-1.5">
                         <View class="w-1.5 h-1.5 rounded-full bg-accent" />
-                        <Text class="text-xs leading-none font-medium text-accent">
+                        <Text class="text-xs leading-4 font-medium text-accent">
                           {L("voice.transcribing")}
                         </Text>
                       </View>

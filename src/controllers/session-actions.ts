@@ -1,6 +1,7 @@
 import { tr } from "../i18n";
 import { isImageFilePath, loadImageFromPath } from "../images";
 import { mountFileFromPath, type AttachedDocument } from "../rag";
+import { deletePersistedThread } from "../storage";
 import { makeSession, type AppStore } from "../store/useAppStore";
 import type { ImageAttachment } from "../types";
 
@@ -9,6 +10,7 @@ import type { ImageAttachment } from "../types";
  * the root component compact and maintainable.
  */
 export function deleteSessionById(store: AppStore, id: string): void {
+  void deletePersistedThread(id);
   const next = store.sessions().filter((s) => s.id !== id);
   if (next.length === 0) {
     const fresh = makeSession(store.t().newThread);
@@ -23,6 +25,9 @@ export function deleteSessionById(store: AppStore, id: string): void {
 }
 
 export function batchDeleteSessionsByIds(store: AppStore, ids: string[]): void {
+  for (const id of ids) {
+    void deletePersistedThread(id);
+  }
   const removeSet = new Set(ids);
   const remaining = store.sessions().filter((s) => !removeSet.has(s.id));
   if (remaining.length === 0) {

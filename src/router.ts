@@ -8,8 +8,32 @@ export interface RouteAdvice {
   reason: string;
 }
 
-const HARD_LOGIC_RE =
-  /race condition|deadlock|async|mutex|stack trace|TypeError|ReferenceError|segfault|proof|theorem|竞态|死锁|并发|排错|堆栈|证明|水池|概率|方程/i;
+const HARD_LOGIC_KEYWORDS = [
+  "race condition",
+  "deadlock",
+  "async",
+  "mutex",
+  "stack trace",
+  "typeerror",
+  "referenceerror",
+  "segfault",
+  "proof",
+  "theorem",
+  "竞态",
+  "死锁",
+  "并发",
+  "排错",
+  "堆栈",
+  "证明",
+  "水池",
+  "概率",
+  "方程",
+];
+
+function isHardLogicPrompt(prompt: string): boolean {
+  const lower = prompt.toLowerCase();
+  return HARD_LOGIC_KEYWORDS.some((kw) => lower.includes(kw));
+}
 
 /**
  * Zero-latency heuristic router that selects optimal Thinking budget and
@@ -37,7 +61,7 @@ export function recommendRoute(prompt: string, hasImages: boolean): RouteAdvice 
     };
   }
 
-  if (HARD_LOGIC_RE.test(prompt)) {
+  if (isHardLogicPrompt(prompt)) {
     return {
       suggestedRoute: "local",
       suggestedModelId: "gemma4-12b",

@@ -99,6 +99,8 @@ export async function checkSystemPermissions(
 
 export async function openSystemPermissionSettings(url: string): Promise<void> {
   if (!isDesktopPlatform()) return;
+  const allowedUrls = new Set<string>(Object.values(MACOS_PRIVACY_URLS));
+  if (!allowedUrls.has(url)) return;
   try {
     await new Promise<void>((resolve) => {
       const child = spawn("/usr/bin/open", [url]);

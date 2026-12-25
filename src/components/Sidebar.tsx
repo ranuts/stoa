@@ -1,4 +1,4 @@
-import { cleanup, effect, Image, keymap, Scroll, Text, View, signal } from "nsh";
+import { cleanup, colorScheme, effect, Image, keymap, Scroll, Text, View, signal } from "nsh";
 import { Input, Tooltip } from "nsh/base";
 import { Menu, isAvailable as isDesktop } from "nsh/desktop";
 import appIcon from "../../assets/logo-mark.png";
@@ -32,12 +32,17 @@ interface SessionGroup {
   items: Session[];
 }
 
-function groupSessionsByDate(sessions: Session[], t: UiStrings): SessionGroup[] {
+function groupSessionsByDate(
+  sessions: Session[],
+  t: UiStrings,
+  opts?: { generatingId?: string | null; pendingApproval?: boolean; activeId?: string; attentionLabel?: string },
+): SessionGroup[] {
   const now = new Date();
   const startOfToday = new Date(now.getFullYear(), now.getMonth(), now.getDate()).getTime();
   const startOfYesterday = startOfToday - 86_400_000;
   const startOfWeek = startOfToday - 7 * 86_400_000;
 
+  const attention: Session[] = [];
   const pinned: Session[] = [];
   const today: Session[] = [];
   const yesterday: Session[] = [];
@@ -45,6 +50,12 @@ function groupSessionsByDate(sessions: Session[], t: UiStrings): SessionGroup[] 
   const earlier: Session[] = [];
 
   for (const s of sessions) {
+    const isRunningBg = Boolean(opts?.generatingId && s.id === opts.generatingId && s.id !== opts.activeId);
+    const needsApproval = Boolean(opts?.generatingId && s.id === opts.generatingId && opts.pendingApproval);
+    if (needsApproval || isRunningBg || s.unread) {
+      attention.push(s);
+      continue;
+    }
     if (s.pinned) {
       pinned.push(s);
       continue;
@@ -57,6 +68,9 @@ function groupSessionsByDate(sessions: Session[], t: UiStrings): SessionGroup[] 
   }
 
   const groups: SessionGroup[] = [];
+  if (attention.length > 0) {
+    groups.push({ label: opts?.attentionLabel ?? "Needs Attention", items: attention });
+  }
   if (pinned.length > 0) groups.push({ label: t.groupPinned, items: pinned });
   if (today.length > 0) groups.push({ label: t.groupToday, items: today });
   if (yesterday.length > 0) groups.push({ label: t.groupYesterday, items: yesterday });
@@ -100,7 +114,13 @@ export function Sidebar(props: SidebarProps) {
     selectedIds.set({});
   };
 
-  const groups = () => groupSessionsByDate(props.sessions(), props.t());
+  const groups = () =>
+    groupSessionsByDate(props.sessions(), props.t(), {
+      generatingId: props.generatingSessionId?.(),
+      pendingApproval: props.pendingApproval?.(),
+      activeId: props.activeSessionId(),
+      attentionLabel: L("sidebar.groupAttention"),
+    });
 
   const openThreadMenu = (s: Session, pos?: { x: number; y: number }) => {
     if (!isDesktop) return;
@@ -210,14 +230,15 @@ export function Sidebar(props: SidebarProps) {
         </View>
       </View>
 
-      {/* Grouped Thread List with Right-Click Context Menu */}
-      <Scroll class="flex-1 px-2.5 pt-2 pb-1">
-        <Each of={groups()}>
-          {(group) => (
-            <View class="mb-3">
-              <Text class="px-2.5 pb-1 text-xs font-medium text-muted-foreground/70">
-                {group().label}
-              </Text>
+      {/* Grouped Thread List with Soft Edge Fade Overlays (GPUI-native linear gradient) */}
+      <View class="flex-1 relative">
+        <Scroll class="flex-1" contentClass="px-2.5 pt-3 pb-4">
+          <Each of={groups()}>
+            {(group) => (
+              <View class="mb-3">
+                <Text class="px-2.5 py-1 text-xs leading-4 font-medium text-muted-foreground/70">
+                  {group().label}
+                </Text>
               <Each of={group().items}>
                 {(s) => {
                   const active = () => props.activeSessionId() === s().id;
@@ -369,7 +390,28 @@ export function Sidebar(props: SidebarProps) {
             </View>
           )}
         </Each>
-      </Scroll>
+        </Scroll>
+        <View
+          class="absolute top-0 left-0 right-0 h-6 z-10"
+          style={{
+            pointerEvents: "none",
+            backgroundImage:
+              colorScheme() === "dark"
+                ? "linear-gradient(to bottom, #1b1b1c 0%, rgba(27, 27, 28, 0.72) 45%, rgba(27, 27, 28, 0) 100%)"
+                : "linear-gradient(to bottom, #f9fafb 0%, rgba(249, 250, 251, 0.75) 45%, rgba(249, 250, 251, 0) 100%)",
+          }}
+        />
+        <View
+          class="absolute bottom-0 left-0 right-0 h-6 z-10"
+          style={{
+            pointerEvents: "none",
+            backgroundImage:
+              colorScheme() === "dark"
+                ? "linear-gradient(to top, #1b1b1c 0%, rgba(27, 27, 28, 0.72) 45%, rgba(27, 27, 28, 0) 100%)"
+                : "linear-gradient(to top, #f9fafb 0%, rgba(249, 250, 251, 0.75) 45%, rgba(249, 250, 251, 0) 100%)",
+          }}
+        />
+      </View>
 
       {/* Bottom Footer: Multi-Select Action Bar OR Settings */}
       <View class="p-2.5 border-t border-border/60">

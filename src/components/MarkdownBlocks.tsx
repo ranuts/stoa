@@ -45,25 +45,59 @@ function renderFadedText(text: string, fadeTail: boolean) {
   );
 }
 
+function isAllDigits(s: string): boolean {
+  if (!s) return false;
+  for (let i = 0; i < s.length; i++) {
+    const c = s.charCodeAt(i);
+    if (c < 48 || c > 57) return false;
+  }
+  return true;
+}
+
 export function parseWorkspaceFileLink(
   href: string | undefined,
 ): { path: string; line?: number } | null {
   if (!href) return null;
   const raw = href.trim();
-  if (!raw || raw === "https://pending" || /^https?:\/\//i.test(raw) || /^mailto:/i.test(raw)) {
+  const lower = raw.toLowerCase();
+  if (
+    !raw ||
+    raw === "https://pending" ||
+    lower.startsWith("http://") ||
+    lower.startsWith("https://") ||
+    lower.startsWith("mailto:")
+  ) {
     return null;
   }
   let cleaned = raw.startsWith("file://") ? decodeURIComponent(raw.slice(7)) : raw;
   let line: number | undefined;
-  const hashLine = cleaned.match(/#L(\d+)(?:-L?\d+)?$/i);
-  if (hashLine) {
-    line = Number(hashLine[1]);
-    cleaned = cleaned.slice(0, hashLine.index);
-  } else {
-    const colonLine = cleaned.match(/:(\d+)(?::\d+)?$/);
-    if (colonLine) {
-      line = Number(colonLine[1]);
-      cleaned = cleaned.slice(0, colonLine.index);
+  const hashIdx = cleaned.lastIndexOf("#");
+  if (hashIdx > 0) {
+    const frag = cleaned.slice(hashIdx + 1);
+    if (frag.length >= 2 && (frag[0] === "L" || frag[0] === "l")) {
+      const dashIdx = frag.indexOf("-");
+      const numPart = dashIdx > 0 ? frag.slice(1, dashIdx) : frag.slice(1);
+      if (isAllDigits(numPart)) {
+        line = Number(numPart);
+        cleaned = cleaned.slice(0, hashIdx);
+      }
+    }
+  }
+  if (line === undefined) {
+    const lastColon = cleaned.lastIndexOf(":");
+    if (lastColon > 1) {
+      const tail = cleaned.slice(lastColon + 1);
+      if (isAllDigits(tail)) {
+        const prevColon = cleaned.lastIndexOf(":", lastColon - 1);
+        const prevPart = prevColon > 1 ? cleaned.slice(prevColon + 1, lastColon) : "";
+        if (prevColon > 1 && isAllDigits(prevPart)) {
+          line = Number(prevPart);
+          cleaned = cleaned.slice(0, prevColon);
+        } else {
+          line = Number(tail);
+          cleaned = cleaned.slice(0, lastColon);
+        }
+      }
     }
   }
   if (!cleaned || cleaned.startsWith("#")) return null;

@@ -12,7 +12,9 @@ import {
   compactToolOutput,
   DEFAULT_SHELL_TIMEOUT_MS,
   DEFAULT_TOOL_TIMEOUT_MS,
+  isRealPathInsideWorkspace,
   isSensitivePath,
+  resolveSymlinkTarget,
   resolveToolPath,
   safeCalculate,
   withToolTimeout,
@@ -63,14 +65,39 @@ const BINARY_EXTS = new Set([
   ".exe",
 ]);
 
-function globToRegExp(pattern: string): RegExp {
-  const escaped = pattern
-    .replace(/[.+^${}()|[\]\\]/g, "\\$&")
-    .replace(/\*\*/g, "___GLOBSTAR___")
-    .replace(/\*/g, "[^/]*")
-    .replace(/\?/g, ".")
-    .replace(/___GLOBSTAR___/g, ".*");
-  return new RegExp(escaped, "i");
+/**
+ * Pure iterative glob matcher (supports `*`, `**`, `?`, case-insensitive)
+ * with zero `new RegExp` allocation.
+ */
+function matchGlob(pattern: string, target: string): boolean {
+  const p = pattern.toLowerCase();
+  const s = target.toLowerCase();
+  let pi = 0;
+  let si = 0;
+  let starPi = -1;
+  let starSi = -1;
+  let starMatchesSlash = false;
+
+  while (si < s.length) {
+    if (pi < p.length && p[pi] === "*") {
+      const isGlobstar = p[pi + 1] === "*";
+      while (pi < p.length && p[pi] === "*") pi++;
+      starPi = pi;
+      starSi = si;
+      starMatchesSlash = isGlobstar;
+    } else if (pi < p.length && (p[pi] === "?" || p[pi] === s[si])) {
+      pi++;
+      si++;
+    } else if (starPi !== -1 && (starMatchesSlash || s[starSi] !== "/")) {
+      starSi++;
+      si = starSi;
+      pi = starPi;
+    } else {
+      return false;
+    }
+  }
+  while (pi < p.length && p[pi] === "*") pi++;
+  return pi === p.length;
 }
 
 async function walkWorkspaceFiles(
@@ -95,7 +122,8 @@ async function walkWorkspaceFiles(
     const rel = relPrefix ? `${relPrefix}/${name}` : name;
     let isDir = false;
     try {
-      const st = await fs.stat(full);
+      const st = await fs.lstat(full);
+      if (st.isSymbolicLink()) continue;
       isDir = st.isDirectory();
     } catch {
       continue;
@@ -175,6 +203,13 @@ export async function executeLocalTool(
       case "list_directory": {
         const dirPath = resolveToolPath(String(args.path ?? workspaceDir ?? ""), workspaceDir);
         if (!dirPath) return "Error: path is required";
+        const realDir = await resolveSymlinkTarget(dirPath);
+        if (isSensitivePath(realDir)) {
+          return "Error: access to sensitive directory blocked";
+        }
+        if (workspaceDir && realDir !== dirPath && !(await isRealPathInsideWorkspace(realDir, workspaceDir))) {
+          return "Error: symlink pointing outside bound workspace is blocked";
+        }
         const entries = await fs.readdir(dirPath);
         const limited = entries.slice(0, 40);
         return compactToolOutput(
@@ -197,10 +232,9 @@ export async function executeLocalTool(
         const allFiles: string[] = [];
         await walkWorkspaceFiles(baseDir, "", allFiles, 600, 5);
         const hasWildcard = pattern.includes("*") || pattern.includes("?");
-        const re = hasWildcard ? globToRegExp(pattern) : null;
         const needle = pattern.toLowerCase();
         const matches = allFiles
-          .filter((rel) => (re ? re.test(rel) : rel.toLowerCase().includes(needle)))
+          .filter((rel) => (hasWildcard ? matchGlob(pattern, rel) : rel.toLowerCase().includes(needle)))
           .slice(0, limit);
         return compactToolOutput(
           JSON.stringify({
@@ -222,6 +256,9 @@ export async function executeLocalTool(
         const isRegex = Boolean(args.isRegex);
         let matcher: RegExp | null = null;
         if (isRegex) {
+          if (query.length > 200) {
+            return "Error: regex pattern is too long (max 200 chars)";
+          }
           try {
             matcher = new RegExp(query, "i");
           } catch (err) {
@@ -247,7 +284,7 @@ export async function executeLocalTool(
           } catch {
             continue;
           }
-          const lines = text.split(/\r?\n/);
+          const lines = text.replaceAll("\r\n", "\n").replaceAll("\r", "\n").split("\n");
           for (let i = 0; i < lines.length; i++) {
             const line = lines[i];
             const matched = matcher ? matcher.test(line) : line.toLowerCase().includes(needle);
@@ -268,13 +305,20 @@ export async function executeLocalTool(
       case "read_text_file": {
         const filePath = resolveToolPath(String(args.path ?? ""), workspaceDir);
         if (!filePath) return "Error: path is required";
+        const realPath = await resolveSymlinkTarget(filePath);
+        if (isSensitivePath(realPath)) {
+          return "Error: reading sensitive file via symlink is blocked";
+        }
+        if (workspaceDir && realPath !== filePath && !(await isRealPathInsideWorkspace(realPath, workspaceDir))) {
+          return "Error: symlink pointing outside bound workspace is blocked";
+        }
         const content = await fs.readFile(filePath, "utf8");
         const startLine =
           typeof args.startLine === "number" ? Math.max(1, Math.floor(args.startLine)) : undefined;
         const endLine =
           typeof args.endLine === "number" ? Math.max(1, Math.floor(args.endLine)) : undefined;
         if (startLine !== undefined || endLine !== undefined) {
-          const lines = content.split(/\r?\n/);
+          const lines = content.replaceAll("\r\n", "\n").replaceAll("\r", "\n").split("\n");
           const from = (startLine ?? 1) - 1;
           const to = endLine ?? lines.length;
           const slice = lines
@@ -289,26 +333,40 @@ export async function executeLocalTool(
       }
 
       case "read_clipboard": {
-        const out = await readClipboardCrossPlatform();
+        const out = await withToolTimeout(
+          "read_clipboard",
+          options?.timeoutMs ?? 8_000,
+          () => readClipboardCrossPlatform(),
+        );
         return compactToolOutput(out || "(clipboard is empty)");
       }
 
       case "read_chrome_tab": {
-        const tabMeta = await new Promise<string>((resolve) => {
-          let buf = "";
-          const child = spawn(
-            "/usr/bin/osascript",
-            [
-              "-e",
-              'tell application "Google Chrome" to get (title of active tab of front window) & " ||| " & (URL of active tab of front window)',
-            ],
-            { lines: true },
-          );
-          child.on("stdout", (line) => {
-            buf += line;
-          });
-          child.on("exit", () => resolve(buf.trim()));
-        });
+        let chromeProc: ReturnType<typeof spawn> | null = null;
+        const tabMeta = await withToolTimeout(
+          "read_chrome_tab",
+          options?.timeoutMs ?? 10_000,
+          () =>
+            new Promise<string>((resolve) => {
+              let buf = "";
+              const child = spawn(
+                "/usr/bin/osascript",
+                [
+                  "-e",
+                  'tell application "Google Chrome" to get (title of active tab of front window) & " ||| " & (URL of active tab of front window)',
+                ],
+                { lines: true },
+              );
+              chromeProc = child;
+              child.on("stdout", (line) => {
+                buf += line;
+              });
+              child.on("exit", () => resolve(buf.trim()));
+            }),
+          () => {
+            try { chromeProc?.kill(); } catch { /* ignore */ }
+          },
+        );
         const [title, url] = tabMeta.split(" ||| ");
         if (!url || !/^https?:\/\//i.test(url)) {
           return JSON.stringify({ title: title || "(no active web tab)", url: url || "" });
@@ -357,19 +415,29 @@ export async function executeLocalTool(
       case "run_applescript": {
         const script = String(args.script ?? "").trim();
         if (!script) return "Error: script is required";
-        const output = await new Promise<string>((resolve) => {
-          let buf = "";
-          const child = spawn("/usr/bin/osascript", ["-e", script], { lines: true });
-          child.on("stdout", (line) => {
-            buf += `${line}\n`;
-          });
-          child.on("stderr", (line) => {
-            buf += `${line}\n`;
-          });
-          child.on("exit", (res) => {
-            resolve(`${buf.trim()}\n[exit ${res.code ?? -1}]`.trim());
-          });
-        });
+        let appleProc: ReturnType<typeof spawn> | null = null;
+        const output = await withToolTimeout(
+          "run_applescript",
+          options?.timeoutMs ?? DEFAULT_TOOL_TIMEOUT_MS,
+          () =>
+            new Promise<string>((resolve) => {
+              let buf = "";
+              const child = spawn("/usr/bin/osascript", ["-e", script], { lines: true });
+              appleProc = child;
+              child.on("stdout", (line) => {
+                if (buf.length < 262_144) buf += `${line}\n`;
+              });
+              child.on("stderr", (line) => {
+                if (buf.length < 262_144) buf += `${line}\n`;
+              });
+              child.on("exit", (res) => {
+                resolve(`${buf.trim()}\n[exit ${res.code ?? -1}]`.trim());
+              });
+            }),
+          () => {
+            try { appleProc?.kill(); } catch { /* ignore */ }
+          },
+        );
         return compactToolOutput(output);
       }
 
@@ -378,16 +446,33 @@ export async function executeLocalTool(
         if (!target) return "Error: target is required";
         const openArgs =
           /^https?:\/\//i.test(target) || target.startsWith("/") ? [target] : ["-a", target];
-        const code = await new Promise<number | null>((resolve) => {
-          const child = spawn("/usr/bin/open", openArgs, { lines: true });
-          child.on("exit", (res) => resolve(res.code ?? null));
-        });
+        let openProc: ReturnType<typeof spawn> | null = null;
+        const code = await withToolTimeout(
+          "open_app_or_url",
+          options?.timeoutMs ?? 10_000,
+          () =>
+            new Promise<number | null>((resolve) => {
+              const child = spawn("/usr/bin/open", openArgs, { lines: true });
+              openProc = child;
+              child.on("exit", (res) => resolve(res.code ?? null));
+            }),
+          () => {
+            try { openProc?.kill(); } catch { /* ignore */ }
+          },
+        );
         return JSON.stringify({ ok: code === 0, target, exitCode: code });
       }
 
       case "write_text_file": {
         const filePath = resolveToolPath(String(args.path ?? ""), workspaceDir);
         if (!filePath) return "Error: path is required";
+        const realPath = await resolveSymlinkTarget(filePath);
+        if (isSensitivePath(realPath)) {
+          return "Error: writing to sensitive file path is blocked";
+        }
+        if (workspaceDir && realPath !== filePath && !(await isRealPathInsideWorkspace(realPath, workspaceDir))) {
+          return "Error: symlink pointing outside bound workspace is blocked";
+        }
         const content = String(args.content ?? "");
         await fs.writeFile(filePath, content);
         return JSON.stringify({ ok: true, path: filePath, bytes: content.length });
@@ -396,6 +481,13 @@ export async function executeLocalTool(
       case "edit_file": {
         const filePath = resolveToolPath(String(args.path ?? ""), workspaceDir);
         if (!filePath) return "Error: path is required";
+        const realPath = await resolveSymlinkTarget(filePath);
+        if (isSensitivePath(realPath)) {
+          return "Error: editing sensitive file path is blocked";
+        }
+        if (workspaceDir && realPath !== filePath && !(await isRealPathInsideWorkspace(realPath, workspaceDir))) {
+          return "Error: symlink pointing outside bound workspace is blocked";
+        }
         const oldStr = String(args.old_str ?? "");
         const newStr = String(args.new_str ?? "");
         if (!oldStr) return "Error: old_str must be non-empty";
@@ -415,13 +507,13 @@ export async function executeLocalTool(
       case "run_shell": {
         const command = String(args.command ?? "").trim();
         if (!command) return "Error: command is required";
-        const fullCmd = workspaceDir
-          ? `cd "${workspaceDir.replace(/"/g, '\\"')}" && ${command}`
-          : command;
+        const safeWs = workspaceDir ? `'${workspaceDir.replaceAll("'", "'\\''")}'` : "";
+        const fullCmd = safeWs ? `cd ${safeWs} && ${command}` : command;
         const sandboxMode: OsSandboxMode =
-          options?.sandboxMode ?? (workspaceDir ? "workspace-write" : "unrestricted");
+          options?.sandboxMode ?? (workspaceDir ? "workspace-write" : "readonly");
         const spec = await wrapCommandWithOsSandbox(fullCmd, sandboxMode, workspaceDir);
         const timeoutMs = options?.timeoutMs ?? DEFAULT_SHELL_TIMEOUT_MS;
+        const MAX_SHELL_BUF = 512 * 1024;
         let activeProc: ReturnType<typeof spawn> | null = null;
         const output = await withToolTimeout(
           "run_shell",
@@ -429,7 +521,16 @@ export async function executeLocalTool(
           () =>
             new Promise<string>((resolve) => {
               let buf = "";
+              let truncated = false;
               let lastEmit = 0;
+              const appendLine = (line: string) => {
+                if (buf.length < MAX_SHELL_BUF) {
+                  buf += `${line}\n`;
+                } else if (!truncated) {
+                  truncated = true;
+                  buf += "\n[output truncated at 512KB]\n";
+                }
+              };
               const emit = () => {
                 if (!onProgress) return;
                 const now = Date.now();
@@ -441,11 +542,11 @@ export async function executeLocalTool(
               const child = spawn(spec.bin, spec.args, { lines: true });
               activeProc = child;
               child.on("stdout", (line) => {
-                buf += `${line}\n`;
+                appendLine(line);
                 emit();
               });
               child.on("stderr", (line) => {
-                buf += `${line}\n`;
+                appendLine(line);
                 emit();
               });
               child.on("exit", (res) => {

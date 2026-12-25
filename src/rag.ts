@@ -28,9 +28,45 @@ export interface EmbeddingConfig {
   model: string;
 }
 
+function isAsciiWordChar(c: number): boolean {
+  return (c >= 48 && c <= 57) || (c >= 97 && c <= 122) || c === 95;
+}
+
+function isCjkChar(c: number): boolean {
+  return c >= 0x4e00 && c <= 0x9fff;
+}
+
 function tokenize(text: string): string[] {
-  const matches = text.toLowerCase().match(/[a-z0-9_]+|[\u4e00-\u9fff]{1,2}/g);
-  return matches ?? [];
+  const lower = text.toLowerCase();
+  const out: string[] = [];
+  let i = 0;
+  while (i < lower.length) {
+    const c = lower.charCodeAt(i);
+    if (isAsciiWordChar(c)) {
+      const start = i;
+      while (i < lower.length && isAsciiWordChar(lower.charCodeAt(i))) i++;
+      out.push(lower.slice(start, i));
+      continue;
+    }
+    if (isCjkChar(c)) {
+      if (i + 1 < lower.length && isCjkChar(lower.charCodeAt(i + 1))) {
+        out.push(lower.slice(i, i + 2));
+        i += 2;
+      } else {
+        out.push(lower[i]);
+        i++;
+      }
+      continue;
+    }
+    i++;
+  }
+  return out;
+}
+
+function isMarkdownHeadingLine(trimmed: string): boolean {
+  let hashes = 0;
+  while (hashes < trimmed.length && trimmed.charCodeAt(hashes) === 35 && hashes < 7) hashes++;
+  return hashes >= 1 && hashes <= 6 && trimmed.length > hashes && trimmed.charCodeAt(hashes) <= 32;
 }
 
 function makeChunk(index: number, text: string, sourceName?: string): TextChunk {
@@ -64,7 +100,7 @@ export function chunkDocument(
 
   // Split into structural segments (fenced code blocks vs prose/heading blocks)
   const segments: string[] = [];
-  const lines = clean.split(/\r?\n/);
+  const lines = clean.replaceAll("\r\n", "\n").replaceAll("\r", "\n").split("\n");
   let buf: string[] = [];
   let inFence = false;
 
@@ -88,7 +124,7 @@ export function chunkDocument(
       }
       continue;
     }
-    if (!inFence && /^#{1,6}\s+/.test(trimmed) && buf.length > 0) {
+    if (!inFence && isMarkdownHeadingLine(trimmed) && buf.length > 0) {
       flushBuf();
       buf.push(line);
       continue;

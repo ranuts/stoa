@@ -180,7 +180,7 @@ export function CommandPalette(props: CommandPaletteProps) {
           </View>
         </View>
 
-        <Scroll class="flex-1 p-2.5">
+        <Scroll class="flex-1" contentClass="p-2.5">
           {/* Quick Actions (when query is empty) */}
           <If when={!query().trim()}>
             <View class="mb-3">

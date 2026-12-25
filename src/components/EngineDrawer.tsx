@@ -77,7 +77,7 @@ export function EngineDrawer(props: SettingsModalProps) {
         </View>
 
         {/* Right Grouped Form Content */}
-        <Scroll class="flex-1 p-5 bg-background">
+        <Scroll class="flex-1 bg-background" contentClass="p-5">
           <If when={props.activeTab() === "general"}>
             <GeneralTab {...props} />
           </If>

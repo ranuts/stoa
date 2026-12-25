@@ -28,7 +28,14 @@ export function parseWwwAuthenticateResourceMetadata(header: string): string | n
     const end = rest.indexOf('"', 1);
     return end > 1 ? rest.slice(1, end).trim() : null;
   }
-  const stop = rest.search(/[\s,]/);
+  let stop = -1;
+  for (let i = 0; i < rest.length; i++) {
+    const c = rest.charCodeAt(i);
+    if (c <= 32 || c === 44) {
+      stop = i;
+      break;
+    }
+  }
   return (stop === -1 ? rest : rest.slice(0, stop)).trim() || null;
 }
 
@@ -60,11 +67,27 @@ async function resolveNodeBinary(): Promise<string> {
   return "node";
 }
 
+function isSafeOAuthEndpoint(rawUrl: string): boolean {
+  try {
+    const u = new URL(rawUrl);
+    if (u.protocol === "https:") return true;
+    if (u.protocol === "http:" && (u.hostname === "127.0.0.1" || u.hostname === "localhost")) {
+      return true;
+    }
+    return false;
+  } catch {
+    return false;
+  }
+}
+
 /**
  * Discovers OAuth 2.1 Authorization Server metadata for a Streamable HTTP MCP
  * endpoint following RFC 9728 + RFC 8414.
  */
 export async function discoverMcpOAuthMetadata(mcpUrl: string): Promise<OAuthServerMetadata> {
+  if (!isSafeOAuthEndpoint(mcpUrl)) {
+    throw new Error("MCP OAuth endpoint must use HTTPS (or loopback HTTP).");
+  }
   const parsed = new URL(mcpUrl);
   const origin = parsed.origin;
 
@@ -76,7 +99,10 @@ export async function discoverMcpOAuthMetadata(mcpUrl: string): Promise<OAuthSer
       body: JSON.stringify({ jsonrpc: "2.0", id: 1, method: "initialize", params: {} }),
     });
     const wwwAuth = probe.headers.get("www-authenticate") ?? "";
-    resourceMetaUrl = parseWwwAuthenticateResourceMetadata(wwwAuth);
+    const candidate = parseWwwAuthenticateResourceMetadata(wwwAuth);
+    if (candidate && isSafeOAuthEndpoint(candidate)) {
+      resourceMetaUrl = candidate;
+    }
   } catch {
     // fallback to well-known origin discovery
   }
@@ -87,13 +113,18 @@ export async function discoverMcpOAuthMetadata(mcpUrl: string): Promise<OAuthSer
     `${origin}/.well-known/oauth-protected-resource`,
   ];
   for (const url of resourceCandidates) {
+    if (!isSafeOAuthEndpoint(url)) continue;
     try {
       const res = await fetch(url);
       if (!res.ok) continue;
       const data = (await res.json()) as { authorization_servers?: string[] };
       if (Array.isArray(data.authorization_servers) && data.authorization_servers[0]) {
-        authServerOrigin = data.authorization_servers[0].replace(/\/+$/, "");
-        break;
+        let s = data.authorization_servers[0];
+        while (s.endsWith("/")) s = s.slice(0, -1);
+        if (isSafeOAuthEndpoint(s)) {
+          authServerOrigin = s;
+          break;
+        }
       }
     } catch {
       // continue
@@ -105,6 +136,7 @@ export async function discoverMcpOAuthMetadata(mcpUrl: string): Promise<OAuthSer
     `${authServerOrigin}/.well-known/openid-configuration`,
   ];
   for (const url of metaCandidates) {
+    if (!isSafeOAuthEndpoint(url)) continue;
     try {
       const res = await fetch(url);
       if (!res.ok) continue;
@@ -113,7 +145,13 @@ export async function discoverMcpOAuthMetadata(mcpUrl: string): Promise<OAuthSer
         token_endpoint?: string;
         registration_endpoint?: string;
       };
-      if (data.authorization_endpoint && data.token_endpoint) {
+      if (
+        data.authorization_endpoint &&
+        data.token_endpoint &&
+        isSafeOAuthEndpoint(data.authorization_endpoint) &&
+        isSafeOAuthEndpoint(data.token_endpoint) &&
+        (!data.registration_endpoint || isSafeOAuthEndpoint(data.registration_endpoint))
+      ) {
         return {
           authorizationEndpoint: data.authorization_endpoint,
           tokenEndpoint: data.token_endpoint,
@@ -125,7 +163,7 @@ export async function discoverMcpOAuthMetadata(mcpUrl: string): Promise<OAuthSer
     }
   }
 
-  throw new Error("This MCP server does not advertise OAuth 2.1 discovery metadata.");
+  throw new Error("This MCP server does not advertise valid HTTPS OAuth 2.1 discovery metadata.");
 }
 
 const OAUTH_LOOPBACK_SCRIPT = `import http from "node:http";
@@ -145,6 +183,11 @@ const server = http.createServer((req, res) => {
   const code = u.searchParams.get("code") || "";
   const gotState = u.searchParams.get("state") || "";
   const err = u.searchParams.get("error") || "";
+  if (gotState !== state) {
+    res.writeHead(400, { "Content-Type": "text/plain; charset=utf-8" });
+    res.end("Invalid OAuth state");
+    return;
+  }
   res.writeHead(200, { "Content-Type": "text/html; charset=utf-8" });
   res.end(
     err
@@ -194,18 +237,15 @@ export async function runMcpOAuthFlow(
     throw new Error("OAuth server does not support Dynamic Client Registration (DCR).");
   }
 
-  const dir = process.dataDir ?? process.env.TMPDIR ?? "/tmp";
-  await fs.mkdir(dir, { recursive: true }).catch(() => undefined);
-  const scriptPath = `${dir}/stoa-oauth-callback.mjs`;
-  await fs.writeFile(scriptPath, OAUTH_LOOPBACK_SCRIPT);
   const nodeBin = await resolveNodeBinary();
 
   return await new Promise<OAuthTokenResult>((resolve, reject) => {
-    const child = spawn("/usr/bin/env", [nodeBin, scriptPath], { lines: true });
+    const child = spawn(nodeBin, ["--input-type=module", "-e", OAUTH_LOOPBACK_SCRIPT], { lines: true });
     let verifier = "";
     let expectedState = "";
     let redirectUri = "";
     let clientId = "";
+    let callbackReceived = false;
     let settled = false;
 
     const fail = (err: Error) => {
@@ -273,6 +313,7 @@ export async function runMcpOAuthFlow(
       }
 
       if (msg.event === "callback") {
+        callbackReceived = true;
         const err = String(msg.error || "");
         const code = String(msg.code || "");
         const gotState = String(msg.state || "");
@@ -328,7 +369,7 @@ export async function runMcpOAuthFlow(
     });
 
     child.on("exit", () => {
-      if (!settled) fail(new Error("OAuth callback server exited unexpectedly"));
+      if (!settled && !callbackReceived) fail(new Error("OAuth callback server exited unexpectedly"));
     });
   });
 }

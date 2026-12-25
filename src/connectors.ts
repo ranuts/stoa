@@ -39,10 +39,11 @@ export const CONNECTOR_CATALOG: ConnectorCatalogEntry[] = [
   {
     id: "gmail",
     icon: "plug",
-    name: "Gmail",
-    badge: "Chrome / OAuth",
-    descZh: "复用已连 Chrome 的 Gmail 登录态直接查收，或通过浏览器 OAuth 连接远程 Gmail MCP",
-    descEn: "Use your signed-in Chrome Gmail session, or connect any OAuth Gmail MCP",
+    name: "Google Gmail",
+    badge: "OAuth · Direct",
+    descZh: "一键授权 Google 账号直接检索、阅读邮件与创建草稿（零配置）",
+    descEn: "One-click Google sign-in to search, read & draft emails (zero config)",
+    desktopOnly: true,
   },
   {
     id: "context7",

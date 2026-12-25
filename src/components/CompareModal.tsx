@@ -126,7 +126,7 @@ export function CompareModal(props: CompareModalProps) {
             <Text class="text-xs text-foreground">{L("compare.switchModel")}</Text>
           </View>
         </View>
-        <Scroll class="flex-1 p-3" style={{ minHeight: 220, maxHeight: 360 }}>
+        <Scroll class="flex-1" contentClass="p-3" style={{ minHeight: 220, maxHeight: 360 }}>
           <If when={Boolean(state().error)}>
             <Text class="text-[12px] text-destructive">{state().error}</Text>
           </If>

@@ -31,7 +31,7 @@ export function WelcomeStage(props: WelcomeStageProps) {
                 onPress={() => props.onSelectStarter(chip().prompt)}
               >
                 <Icon name={chip().icon} size={13} tone="muted" />
-                <Text class="text-xs leading-none text-foreground/85">{chip().label}</Text>
+                <Text class="text-xs leading-4 text-foreground/85">{chip().label}</Text>
               </View>
             )}
           </Each>

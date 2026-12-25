@@ -85,29 +85,15 @@ export function ConnectorsTab(props: SettingsModalProps) {
         };
       }
       case "gmail": {
-        const conn = props.mcpConn();
-        const isGmMcp = Boolean(conn) && props.mcpUrl().toLowerCase().includes("gmail");
-        const viaChrome = Boolean(props.chromeMcpConn());
+        const gm = props.gmailSession?.() ?? null;
         return {
-          connected: isGmMcp || viaChrome,
-          statusText: isGmMcp
-            ? L("connectors.toolsCount", { count: conn?.tools.length ?? 0 })
-            : viaChrome
-              ? zh()
-                ? "Chrome 会话就绪"
-                : "Chrome Session Ready"
-              : "",
-          actionLabel: isGmMcp
-            ? L("common.connected")
-            : viaChrome
-              ? L("common.configure")
-              : L("common.connect"),
+          connected: Boolean(gm),
+          statusText: gm
+            ? `${gm.email || "Google Gmail"} · ${L("connectors.toolsCount", { count: 3 })}`
+            : "",
+          actionLabel: gm ? L("common.disconnect") : L("common.connect"),
           onAction: () => {
-            if (!viaChrome && !isGmMcp) {
-              props.onToggleChromeMcp();
-            } else {
-              openConnectorForm("gmail", "");
-            }
+            props.onToggleGmail?.();
           },
           helperLabel: "",
           onHelper: () => {},
@@ -208,7 +194,7 @@ export function ConnectorsTab(props: SettingsModalProps) {
               {expandedForm() === "github"
                 ? "GitHub Remote MCP"
                 : expandedForm() === "gmail"
-                  ? "Gmail MCP"
+                  ? "Google Gmail MCP"
                   : L("connectors.customMcpTitle")}
             </Text>
             <View
@@ -220,12 +206,19 @@ export function ConnectorsTab(props: SettingsModalProps) {
               <Text class="text-[12px] text-muted-foreground">×</Text>
             </View>
           </View>
+          <If when={expandedForm() === "gmail" && Boolean(props.chromeMcpConn())}>
+            <Text class="text-[11.5px] text-accent">
+              {zh()
+                ? "已通过 Google Chrome 自动复用 Gmail 登录态，无需填写以下内容；仅在使用外部远程 Gmail MCP 时填写。"
+                : "Already using your signed-in Google Chrome Gmail session (no setup needed). Fill below only for an external Gmail MCP."}
+            </Text>
+          </If>
           <View class="flex-col gap-2">
             <Input
               class="w-full px-3 py-1.5 rounded-[8px] bg-background border border-border text-[12px] text-foreground"
               placeholder={
                 expandedForm() === "gmail"
-                  ? "https://your-gmail-mcp-endpoint/mcp (OAuth 2.1 supported)"
+                  ? "https://your-google-gmail-mcp-endpoint/mcp (OAuth 2.1)"
                   : "https://api.githubcopilot.com/mcp/"
               }
               value={mcpUrlDraft()}

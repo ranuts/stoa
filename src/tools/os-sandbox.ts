@@ -1,4 +1,5 @@
 import * as fs from "fs/promises";
+import os from "os";
 import process from "process";
 import { detectPlatform } from "../platform";
 
@@ -12,7 +13,7 @@ export interface SandboxedSpawnSpec {
 }
 
 function escapeSeatbeltString(raw: string): string {
-  return raw.replace(/\\/g, "\\\\").replace(/"/g, '\\"');
+  return raw.replaceAll("\\", "\\\\").replaceAll('"', '\\"');
 }
 
 /**
@@ -34,6 +35,28 @@ export function buildSeatbeltProfile(
     '(allow file-write* (literal "/dev/null") (literal "/dev/tty") (literal "/dev/dtracehelper"))',
   ];
 
+  // Block reads of sensitive credential containers and Stoa's own dataDir
+  let homeDir = "";
+  try {
+    homeDir = os.homedir();
+  } catch {
+    // ignore
+  }
+  const deniedReadSubpaths = [
+    ...(homeDir
+      ? [
+          `${homeDir}/.ssh`,
+          `${homeDir}/.aws`,
+          `${homeDir}/.gnupg`,
+          `${homeDir}/Library/Keychains`,
+        ]
+      : []),
+    ...(process.dataDir ? [process.dataDir] : []),
+  ];
+  for (const dir of Array.from(new Set(deniedReadSubpaths))) {
+    lines.push(`(deny file-read* (subpath "${escapeSeatbeltString(dir)}"))`);
+  }
+
   if (mode === "workspace-write") {
     const allowedSubpaths = [
       "/tmp",
@@ -41,7 +64,6 @@ export function buildSeatbeltProfile(
       "/var/folders",
       "/private/var/folders",
       ...(workspaceDir?.trim() ? [workspaceDir.trim()] : []),
-      ...(process.dataDir ? [process.dataDir] : []),
       ...extraWritableDirs.filter(Boolean),
     ];
     for (const dir of Array.from(new Set(allowedSubpaths))) {
@@ -89,5 +111,10 @@ export async function wrapCommandWithOsSandbox(
  * so the agent or user can decide to retry with elevated approval.
  */
 export function isSandboxPermissionDenied(output: string): boolean {
-  return /operation not permitted|read-only file system|sandbox-exec/i.test(output);
+  const lower = output.toLowerCase();
+  return (
+    lower.includes("operation not permitted") ||
+    lower.includes("read-only file system") ||
+    lower.includes("sandbox-exec")
+  );
 }

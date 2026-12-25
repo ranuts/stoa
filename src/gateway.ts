@@ -7,39 +7,119 @@ export const DEFAULT_GATEWAY_URL = `http://127.0.0.1:${DEFAULT_GATEWAY_PORT}/v1`
 export const DEFAULT_MCP_SERVER_URL = `http://127.0.0.1:${DEFAULT_GATEWAY_PORT}/mcp`;
 
 let gatewayChild: ChildProcess | null = null;
+let activeGatewayToken: string | null = null;
+
+function generateGatewayToken(): string {
+  const bytes = new Uint8Array(24);
+  if (typeof crypto !== "undefined" && typeof crypto.getRandomValues === "function") {
+    crypto.getRandomValues(bytes);
+  } else {
+    for (let i = 0; i < bytes.length; i++) bytes[i] = Math.floor(Math.random() * 256);
+  }
+  return Array.from(bytes, (b) => b.toString(16).padStart(2, "0")).join("");
+}
+
+export function getGatewayAuthToken(): string | null {
+  return activeGatewayToken;
+}
 
 /**
- * Self-contained Node.js HTTP proxy script materialized into `process.dataDir`
- * at launch time so packaged Stoa.app / Stoa.exe works anywhere without needing
- * the source repository on disk.
+ * Self-contained Node.js HTTP proxy script launched via `node --input-type=module -e`
+ * with runtime configuration (including Cloud API key & auth token) passed over stdin
+ * so secrets never appear in `ps` args or predictable temp files.
  */
 export const EMBEDDED_GATEWAY_SCRIPT = `import http from "node:http";
 import fs from "node:fs/promises";
 import path from "node:path";
 
-const PORT = Number(process.env.STOA_GATEWAY_PORT || 11435);
+async function readStdinConfig() {
+  const chunks = [];
+  for await (const c of process.stdin) chunks.push(c);
+  const raw = Buffer.concat(chunks).toString("utf8").trim();
+  return raw ? JSON.parse(raw) : {};
+}
+
+const cfg = await readStdinConfig();
+const PORT = Number(cfg.port || process.env.STOA_GATEWAY_PORT || 11435);
 const HOST = "127.0.0.1";
-const DATA_DIR = process.env.STOA_DATA_DIR || "";
+const DATA_DIR = String(cfg.dataDir || process.env.STOA_DATA_DIR || "");
 const trimSlash = (s) => { let r = s; while (r.endsWith("/")) r = r.slice(0, -1); return r; };
-const LOCAL_UPSTREAM = trimSlash(process.env.STOA_LOCAL_UPSTREAM || "http://127.0.0.1:8080");
-const CLOUD_UPSTREAM = trimSlash(process.env.STOA_CLOUD_UPSTREAM || "");
-const CLOUD_KEY = process.env.STOA_CLOUD_KEY || "";
-const CLOUD_MODEL = process.env.STOA_CLOUD_MODEL || "gpt-4o-mini";
+const LOCAL_UPSTREAM = trimSlash(String(cfg.localUpstream || process.env.STOA_LOCAL_UPSTREAM || "http://127.0.0.1:8080"));
+const CLOUD_UPSTREAM = trimSlash(String(cfg.cloudUpstream || process.env.STOA_CLOUD_UPSTREAM || ""));
+const CLOUD_KEY = String(cfg.cloudApiKey || "");
+const CLOUD_MODEL = String(cfg.cloudModel || process.env.STOA_CLOUD_MODEL || "gpt-4o-mini");
+const AUTH_TOKEN = String(cfg.authToken || "");
+const MAX_BODY_BYTES = 10 * 1024 * 1024;
+let tmpSeq = 0;
 
 function readBody(req) {
   return new Promise((resolve, reject) => {
     const chunks = [];
-    req.on("data", (c) => chunks.push(c));
-    req.on("end", () => resolve(Buffer.concat(chunks)));
-    req.on("error", reject);
+    let total = 0;
+    let settled = false;
+    req.on("data", (c) => {
+      if (settled) return;
+      total += c.length;
+      if (total > MAX_BODY_BYTES) {
+        settled = true;
+        req.destroy();
+        reject(Object.assign(new Error("Request body too large"), { statusCode: 413 }));
+        return;
+      }
+      chunks.push(c);
+    });
+    req.on("end", () => {
+      if (!settled) {
+        settled = true;
+        resolve(Buffer.concat(chunks));
+      }
+    });
+    req.on("error", (err) => {
+      if (!settled) {
+        settled = true;
+        reject(err);
+      }
+    });
   });
+}
+
+async function atomicWriteFile(filePath, content) {
+  const tmpPath = \`\${filePath}.gw-\${Date.now().toString(36)}-\${(++tmpSeq).toString(36)}\`;
+  try {
+    await fs.writeFile(tmpPath, content, "utf8");
+    await fs.rename(tmpPath, filePath);
+  } catch (err) {
+    await fs.unlink(tmpPath).catch(() => {});
+    throw err;
+  }
+}
+
+function isAllowedHost(hostHeader) {
+  if (!hostHeader) return true;
+  const h = String(hostHeader).toLowerCase().trim();
+  return h === \`127.0.0.1:\${PORT}\` || h === \`localhost:\${PORT}\` || h === "127.0.0.1" || h === "localhost";
+}
+
+function isAuthorized(req) {
+  if (!AUTH_TOKEN) return true;
+  const auth = String(req.headers.authorization || "");
+  return auth === \`Bearer \${AUTH_TOKEN}\`;
 }
 
 async function handleRequest(req, res) {
   const url = req.url || "/";
-  res.setHeader("Access-Control-Allow-Origin", "*");
-  res.setHeader("Access-Control-Allow-Headers", "Content-Type, Authorization, x-stoa-route");
-  res.setHeader("Access-Control-Allow-Methods", "GET, POST, OPTIONS");
+  if (!isAllowedHost(req.headers.host)) {
+    res.writeHead(403, { "Content-Type": "application/json" });
+    res.end(JSON.stringify({ error: { message: "Forbidden host" } }));
+    return;
+  }
+
+  // Reject cross-origin browser requests to prevent drive-by localhost exfiltration.
+  if (req.headers.origin) {
+    res.writeHead(403, { "Content-Type": "application/json" });
+    res.end(JSON.stringify({ error: { message: "Cross-origin browser requests are blocked" } }));
+    return;
+  }
 
   if (req.method === "OPTIONS") {
     res.writeHead(204);
@@ -53,9 +133,15 @@ async function handleRequest(req, res) {
       status: "ok",
       gateway: "stoa",
       port: PORT,
-      localUpstream: LOCAL_UPSTREAM,
+      authRequired: Boolean(AUTH_TOKEN),
       cloudConfigured: Boolean(CLOUD_UPSTREAM && CLOUD_KEY),
     }));
+    return;
+  }
+
+  if (!isAuthorized(req)) {
+    res.writeHead(401, { "Content-Type": "application/json" });
+    res.end(JSON.stringify({ error: { message: "Unauthorized: valid Bearer token required" } }));
     return;
   }
 
@@ -236,7 +322,7 @@ async function handleRequest(req, res) {
             createdAt: Date.now(),
             scope: String(args.scope || "global"),
           });
-          await fs.writeFile(idxPath, JSON.stringify(parsedIdx, null, 2));
+          await atomicWriteFile(idxPath, JSON.stringify(parsedIdx, null, 2));
           reply({ content: [{ type: "text", text: \`Saved memory: \${content}\` }] });
           return;
         }
@@ -268,8 +354,11 @@ async function handleRequest(req, res) {
 
 http.createServer((req, res) => {
   handleRequest(req, res).catch((err) => {
-    res.writeHead(500, { "Content-Type": "application/json" });
-    res.end(JSON.stringify({ error: { message: String(err) } }));
+    const code = Number(err?.statusCode) || 500;
+    if (!res.headersSent) {
+      res.writeHead(code, { "Content-Type": "application/json" });
+    }
+    res.end(JSON.stringify({ error: { message: String(err?.message || err) } }));
   });
 }).listen(PORT, HOST);
 `;
@@ -287,6 +376,7 @@ export function stopLocalGateway(): void {
     }
     gatewayChild = null;
   }
+  activeGatewayToken = null;
 }
 
 export interface GatewayOptions {
@@ -295,6 +385,7 @@ export interface GatewayOptions {
   cloudUpstream?: string;
   cloudApiKey?: string;
   cloudModel?: string;
+  authToken?: string;
   onExit?: () => void;
 }
 
@@ -304,14 +395,6 @@ async function resolveNodeBinary(): Promise<string> {
     if (await fs.exists(c).catch(() => false)) return c;
   }
   return "node";
-}
-
-async function materializeGatewayScript(): Promise<string> {
-  const dir = process.dataDir ?? process.env.TMPDIR ?? "/tmp";
-  await fs.mkdir(dir, { recursive: true }).catch(() => undefined);
-  const scriptPath = `${dir}/stoa-gateway.mjs`;
-  await fs.writeFile(scriptPath, EMBEDDED_GATEWAY_SCRIPT);
-  return scriptPath;
 }
 
 /**
@@ -325,27 +408,38 @@ export async function startLocalGateway(opts: GatewayOptions): Promise<string> {
   stopLocalGateway();
 
   const port = opts.port ?? DEFAULT_GATEWAY_PORT;
-  const scriptPath = await materializeGatewayScript();
   const nodeBin = await resolveNodeBinary();
+  const authToken = opts.authToken?.trim() || generateGatewayToken();
+  activeGatewayToken = authToken;
 
   const child = spawn(
-    "/usr/bin/env",
-    [
-      `STOA_GATEWAY_PORT=${port}`,
-      `STOA_DATA_DIR=${process.dataDir ?? ""}`,
-      `STOA_LOCAL_UPSTREAM=${opts.localUpstream}`,
-      `STOA_CLOUD_UPSTREAM=${opts.cloudUpstream ?? ""}`,
-      `STOA_CLOUD_KEY=${opts.cloudApiKey ?? ""}`,
-      `STOA_CLOUD_MODEL=${opts.cloudModel ?? "gpt-4o-mini"}`,
-      nodeBin,
-      scriptPath,
-    ],
-    { lines: true },
+    nodeBin,
+    ["--input-type=module", "-e", EMBEDDED_GATEWAY_SCRIPT],
+    { lines: true, stdin: "pipe" },
   );
   gatewayChild = child;
 
+  const configPayload = JSON.stringify({
+    port,
+    dataDir: process.dataDir ?? "",
+    localUpstream: opts.localUpstream,
+    cloudUpstream: opts.cloudUpstream ?? "",
+    cloudApiKey: opts.cloudApiKey ?? "",
+    cloudModel: opts.cloudModel ?? "gpt-4o-mini",
+    authToken,
+  });
+  try {
+    child.write(`${configPayload}\n`);
+    child.end();
+  } catch {
+    // ignore if child exited immediately
+  }
+
   child.on("exit", () => {
-    if (gatewayChild === child) gatewayChild = null;
+    if (gatewayChild === child) {
+      gatewayChild = null;
+      activeGatewayToken = null;
+    }
     opts.onExit?.();
   });
 
@@ -359,5 +453,6 @@ export async function startLocalGateway(opts: GatewayOptions): Promise<string> {
     }
     await new Promise((r) => setTimeout(r, 150));
   }
+  stopLocalGateway();
   throw new Error(`Stoa Gateway did not respond on :${port}`);
 }

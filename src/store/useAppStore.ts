@@ -10,6 +10,7 @@ import { cleanModelDisplayName } from "../desktop-bridge";
 import type { DiscoveredGguf, DownloadProgress, LocalModelPaths, SpecMode } from "../engine";
 import { buildHardwareProfile, type ContextMode, type HardwareProfile } from "../fit";
 import { isGatewayRunning } from "../gateway";
+import type { GmailSession } from "../gmail";
 import { detectDefaultLocale, getStrings, type Locale } from "../i18n";
 import type { McpServerConnection } from "../mcp";
 import type { McpRegistryConnection, McpRegistryEntry } from "../mcp-registry";
@@ -124,8 +125,7 @@ export function createAppStore(mobile: boolean) {
   const mcpRegistryEntries = signal<McpRegistryEntry[]>([]);
   const mcpRegistryConns = signal<McpRegistryConnection[]>([]);
   const chromeMcpConn = signal<StdioMcpConnection | null>(null);
-  const embeddingBaseUrl = signal<string>("");
-  const embeddingModel = signal<string>("");
+  const gmailSession = signal<GmailSession | null>(null);
   const compareModalPrompt = signal<string | null>(null);
   const gatewayRunning = signal<boolean>(isGatewayRunning());
   const maxTokens = signal<number>(PRESETS[0].maxTokens);
@@ -173,7 +173,9 @@ export function createAppStore(mobile: boolean) {
     () => sessions().find((s) => s.id === activeSessionId()) ?? sessions()[0],
   );
 
-  const isEmptyThread = computed(() => activeSession().messages.length === 0);
+  const isEmptyThread = computed(
+    () => activeSession().messagesLoaded !== false && activeSession().messages.length === 0,
+  );
 
   const currentModelDisplay = computed(() => {
     if (routeTarget() === "cloud") return cloudConfig().model;
@@ -261,8 +263,7 @@ export function createAppStore(mobile: boolean) {
     mcpRegistryEntries,
     mcpRegistryConns,
     chromeMcpConn,
-    embeddingBaseUrl,
-    embeddingModel,
+    gmailSession,
     compareModalPrompt,
     gatewayRunning,
     maxTokens,

@@ -9,12 +9,14 @@ export interface ToolRiskAssessment {
 }
 
 const HIGH_RISK_SHELL_RE =
-  /(^|[;&|]\s*)(sudo\b|rm\s+-[^\n]*r[^\n]*f|rm\s+-[^\n]*f[^\n]*r|mkfs\b|dd\s+if=|shutdown\b|reboot\b|chmod\s+-R\s+777|curl\b[^\n]*\|\s*(ba)?sh|wget\b[^\n]*\|\s*(ba)?sh)/i;
+  /(^|[;&|\n\r]\s*)(?:\/[^\s]*\/)?(sudo\b|rm\s+[^\n]*(-[^\n]*r[^\n]*f|-[^\n]*f[^\n]*r|-r\s+-f|-f\s+-r)|mkfs\b|dd\s+if=|shutdown\b|reboot\b|chmod\s+-R\s+777|curl\b[^\n]*\|\s*(?:\/[^\s]*\/)?((ba|z)?sh|python3?|node)\b|wget\b[^\n]*\|\s*(?:\/[^\s]*\/)?((ba|z)?sh|python3?|node)\b)/i;
+
+const SHELL_METACHAR_RE = /[;&|$`()<>\n\r]/;
 
 /**
  * Computes a fine-grained session approval key so allowing `git` in `run_shell`
- * never silently auto-approves `rm` or `curl`. Returns `null` for high-risk
- * calls that must ALWAYS prompt individually.
+ * never silently auto-approves `rm`, `curl`, or compound commands. Returns `null`
+ * for high-risk or compound calls that must ALWAYS prompt individually.
  */
 export function approvalScopeKey(
   toolName: string,
@@ -29,6 +31,9 @@ export function approvalScopeKey(
     const parsed = JSON.parse(rawArgs) as Record<string, unknown>;
     if (toolName === "run_shell") {
       const cmd = String(parsed.command ?? "").trim();
+      if (!cmd || SHELL_METACHAR_RE.test(cmd)) {
+        return { key: null, label: "" };
+      }
       const firstToken = cmd.split(/\s+/)[0]?.replace(/^.*\//, "") ?? "";
       if (firstToken && /^[a-zA-Z0-9._-]+$/.test(firstToken)) {
         return { key: `run_shell:${firstToken}`, label: firstToken };
@@ -36,9 +41,13 @@ export function approvalScopeKey(
       return { key: null, label: "" };
     }
     if (toolName === "write_text_file" || toolName === "edit_file") {
+      if (!workspaceDir) {
+        return { key: null, label: "" };
+      }
       const p = String(parsed.path ?? "").trim();
-      const dir = p ? path.dirname(p) : ".";
-      return { key: `file_write:${dir}`, label: dir === "." ? "workspace" : dir };
+      const resolved = p ? path.resolve(workspaceDir, p) : path.resolve(workspaceDir);
+      const dir = path.dirname(resolved);
+      return { key: `file_write:${dir}`, label: dir === path.resolve(workspaceDir) ? "workspace" : dir };
     }
   } catch {
     // fall through
@@ -48,13 +57,16 @@ export function approvalScopeKey(
 
 /**
  * Classifies whether a mutating tool call is high-risk (destructive shell
- * command or writing outside the bound workspace).
+ * command, arbitrary browser JS execution, or writing outside the bound workspace).
  */
 export function assessToolRisk(
   toolName: string,
   rawArgs: string,
   workspaceDir?: string,
 ): ToolRiskAssessment {
+  if (toolName === "chrome__evaluate_script") {
+    return { level: "high", reason: "Executes arbitrary JavaScript inside a logged-in Chrome tab" };
+  }
   try {
     const parsed = JSON.parse(rawArgs) as Record<string, unknown>;
     if (toolName === "run_shell") {
@@ -63,7 +75,10 @@ export function assessToolRisk(
         return { level: "high", reason: "Destructive or privileged shell command" };
       }
     }
-    if ((toolName === "write_text_file" || toolName === "edit_file") && workspaceDir) {
+    if (toolName === "write_text_file" || toolName === "edit_file") {
+      if (!workspaceDir) {
+        return { level: "high", reason: "Writes to local filesystem without a bound workspace" };
+      }
       const target = String(parsed.path ?? "");
       if (target) {
         const resolvedRoot = path.resolve(workspaceDir);

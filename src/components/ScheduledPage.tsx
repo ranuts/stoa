@@ -95,7 +95,7 @@ export function ScheduledPage(props: ScheduledPageProps) {
   };
 
   return (
-    <Scroll class="flex-1 px-8 py-6">
+    <Scroll class="flex-1" contentClass="px-8 py-6">
       <View class="max-w-[700px] w-full self-center flex-col gap-6 pb-12">
         {/* Editorial Page Header */}
         <View class="flex-row items-end justify-between gap-4">

@@ -3,6 +3,7 @@ import { restoreKvSlot, saveKvSlot } from "../client";
 import { CLOUD_PROVIDERS, detectCloudProvider } from "../cloud-presets";
 import { getEngineRssMb } from "../engine";
 import { detectHardwareProfile } from "../fit";
+import { loadGoogleGmailSession } from "../gmail";
 import { tr } from "../i18n";
 import {
   loadAllProviderApiKeys,
@@ -23,6 +24,8 @@ import {
   snapshotAppStore,
   type AppStore,
 } from "../store/useAppStore";
+import { cleanupOldSpillFiles } from "../tools/sandbox";
+import { cleanupOldVoiceFiles } from "../voice";
 
 export interface AppLifecycleHooks {
   desktop: boolean;
@@ -51,16 +54,18 @@ export function registerAppLifecycle(hooks: AppLifecycleHooks): void {
   // 1. Hydrate persisted state + hardware + Keychain + MCP Registry + Auto-Start
   effect(() => {
     void (async () => {
-      const [persisted, hw, secureKey, providerKeys, searchKey] = await Promise.all([
+      const [persisted, hw, secureKey, providerKeys, searchKey, gmailSess] = await Promise.all([
         loadPersistedState(),
         detectHardwareProfile(),
         loadCloudApiKeySecure(),
         loadAllProviderApiKeys(CLOUD_PROVIDERS.map((p) => p.id)),
         loadSearchApiKeySecure(),
+        loadGoogleGmailSession(),
       ]);
       store.hardware.set(hw);
       store.cloudProviderKeys.set(providerKeys);
       store.searchApiKey.set(searchKey);
+      store.gmailSession.set(gmailSess);
       hydrateAppStore(store, persisted, secureKey, (dir) => {
         void hooks.refreshWorkspaceFiles(dir);
       });
@@ -78,6 +83,10 @@ export function registerAppLifecycle(hooks: AppLifecycleHooks): void {
         }
       }
       store.hydrated.set(true);
+      if (desktop) {
+        void cleanupOldVoiceFiles();
+        void cleanupOldSpillFiles();
+      }
       await Promise.all([
         hooks.refreshHealth(),
         hooks.refreshModelsAndGgufs(),
@@ -227,7 +236,7 @@ export function registerAppLifecycle(hooks: AppLifecycleHooks): void {
           await saveKvSlot(store.baseUrl(), `stoa-${unloadedId}.bin`).catch(() => undefined);
           hooks.setIdleUnloadedModelId(unloadedId);
           hooks.stopEngine();
-          showNotice(`Idle ${mins}m: saved KV to SSD & freed RAM (auto-wakes on next prompt)`);
+          showNotice(tr(store.locale(), "notices.idleUnloaded", { mins }));
         })();
       }
     }, 30_000);

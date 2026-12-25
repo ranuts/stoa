@@ -1,6 +1,23 @@
 import * as fs from "fs/promises";
 import os from "os";
 import process from "process";
+import { maskSecretsForCloud } from "../secret-mask";
+import { tokenizeTs } from "ranlexer/ts";
+
+function sanitizeSlug(raw: string): string {
+  let out = "";
+  for (let i = 0; i < raw.length; i++) {
+    const c = raw.charCodeAt(i);
+    const ok =
+      (c >= 48 && c <= 57) ||
+      (c >= 65 && c <= 90) ||
+      (c >= 97 && c <= 122) ||
+      c === 95 ||
+      c === 45;
+    out += ok ? raw[i] : "_";
+  }
+  return out;
+}
 
 export const MAX_AGENT_STEPS = 8;
 export const MAX_TOOL_OUTPUT_CHARS = 2400;
@@ -70,6 +87,8 @@ export function compactToolOutput(raw: string, limit = MAX_TOOL_OUTPUT_CHARS): s
  * Spills oversized tool outputs (> limit) to `${dataDir}/spills/` before
  * returning a compact excerpt + saved path.
  */
+let spillSeq = 0;
+
 export async function spillAndCompactToolOutput(
   toolName: string,
   raw: string,
@@ -81,12 +100,35 @@ export async function spillAndCompactToolOutput(
   try {
     const dir = `${process.dataDir}/spills`;
     await fs.mkdir(dir, { recursive: true });
-    const safeName = toolName.replace(/[^a-zA-Z0-9_-]/g, "_");
-    const spillPath = `${dir}/${safeName}-${Date.now().toString(36)}.txt`;
-    await fs.writeFile(spillPath, raw);
+    const safeName = sanitizeSlug(toolName);
+    const suffix = `${Date.now().toString(36)}-${(++spillSeq).toString(36)}`;
+    const spillPath = `${dir}/${safeName}-${suffix}.txt`;
+    const sanitized = maskSecretsForCloud(raw).text;
+    await fs.writeFile(spillPath, sanitized);
     return `${compact}\n\n[Full ${raw.length}-char output spilled to: ${spillPath}]`;
   } catch {
     return compact;
+  }
+}
+
+/**
+ * Removes old tool spill files from `${dataDir}/spills/` so disk usage stays bounded.
+ */
+export async function cleanupOldSpillFiles(maxAgeMs = 7 * 24 * 60 * 60_000): Promise<void> {
+  if (!process.dataDir) return;
+  const dir = `${process.dataDir}/spills`;
+  try {
+    const entries = await fs.readdir(dir);
+    const cutoff = Date.now() - maxAgeMs;
+    for (const name of entries) {
+      const full = `${dir}/${name}`;
+      const st = await fs.stat(full).catch(() => null);
+      if (st && st.mtimeMs < cutoff) {
+        await fs.unlink(full).catch(() => undefined);
+      }
+    }
+  } catch {
+    // spills dir does not exist yet
   }
 }
 
@@ -110,21 +152,34 @@ export class RepeatCallGuard {
   }
 }
 
+const ALLOWED_CALC_OPS = new Set(["+", "-", "*", "/", "%", "^", "(", ")"]);
+
 /**
- * Pure recursive-descent arithmetic evaluator (zero eval/Function, safe under
- * NSH's hardened release QuickJS VM). Supports +, -, *, /, %, ^ and ().
+ * Pure recursive-descent arithmetic evaluator backed by `ranlexer/ts` tokenizer
+ * (zero eval/Function, zero regex, safe under NSH's hardened QuickJS VM).
  */
 export function safeCalculate(expression: string): number {
-  const tokens = expression.match(/\d+(?:\.\d+)?|[+\-*/%^()]/g);
-  if (!tokens || tokens.join("") !== expression.replace(/\s+/g, "")) {
+  const lexed = tokenizeTs(expression);
+  const tokens: Array<{ kind: "number" | "punct"; value: string }> = [];
+  for (const tok of lexed) {
+    if (tok.kind === "eof") break;
+    if (tok.kind === "number") {
+      tokens.push({ kind: "number", value: tok.value });
+    } else if (tok.kind === "punct" && ALLOWED_CALC_OPS.has(tok.value)) {
+      tokens.push({ kind: "punct", value: tok.value });
+    } else {
+      throw new Error("Unsupported characters in expression");
+    }
+  }
+  if (tokens.length === 0) {
     throw new Error("Unsupported characters in expression");
   }
   let pos = 0;
 
   function parseExpr(): number {
     let left = parseTerm();
-    while (tokens![pos] === "+" || tokens![pos] === "-") {
-      const op = tokens![pos++];
+    while (tokens[pos]?.value === "+" || tokens[pos]?.value === "-") {
+      const op = tokens[pos++].value;
       const right = parseTerm();
       left = op === "+" ? left + right : left - right;
     }
@@ -133,8 +188,12 @@ export function safeCalculate(expression: string): number {
 
   function parseTerm(): number {
     let left = parsePower();
-    while (tokens![pos] === "*" || tokens![pos] === "/" || tokens![pos] === "%") {
-      const op = tokens![pos++];
+    while (
+      tokens[pos]?.value === "*" ||
+      tokens[pos]?.value === "/" ||
+      tokens[pos]?.value === "%"
+    ) {
+      const op = tokens[pos++].value;
       const right = parsePower();
       if (op === "*") left *= right;
       else if (op === "/") {
@@ -149,7 +208,7 @@ export function safeCalculate(expression: string): number {
 
   function parsePower(): number {
     const base = parseUnary();
-    if (tokens![pos] === "^") {
+    if (tokens[pos]?.value === "^") {
       pos++;
       const exp = parsePower();
       return Math.pow(base, exp);
@@ -158,11 +217,11 @@ export function safeCalculate(expression: string): number {
   }
 
   function parseUnary(): number {
-    if (tokens![pos] === "-") {
+    if (tokens[pos]?.value === "-") {
       pos++;
       return -parseUnary();
     }
-    if (tokens![pos] === "+") {
+    if (tokens[pos]?.value === "+") {
       pos++;
       return parseUnary();
     }
@@ -170,23 +229,23 @@ export function safeCalculate(expression: string): number {
   }
 
   function parsePrimary(): number {
-    const tok = tokens![pos];
-    if (tok === "(") {
+    const tok = tokens[pos];
+    if (tok?.value === "(") {
       pos++;
       const val = parseExpr();
-      if (tokens![pos] !== ")") throw new Error("Unclosed parenthesis");
+      if (tokens[pos]?.value !== ")") throw new Error("Unclosed parenthesis");
       pos++;
       return val;
     }
-    if (tok !== undefined && /^\d/.test(tok)) {
+    if (tok?.kind === "number") {
       pos++;
-      return Number(tok);
+      return Number(tok.value);
     }
-    throw new Error(`Unexpected token: ${tok ?? "EOF"}`);
+    throw new Error(`Unexpected token: ${tok?.value ?? "EOF"}`);
   }
 
   const result = parseExpr();
-  if (pos !== tokens.length) throw new Error(`Trailing token: ${tokens[pos]}`);
+  if (pos !== tokens.length) throw new Error(`Trailing token: ${tokens[pos].value}`);
   if (!Number.isFinite(result)) throw new Error("Result is not finite");
   return result;
 }
@@ -265,7 +324,7 @@ export interface ReadPathSecurityCheck {
 }
 
 export function isSensitivePath(resolvedPath: string): boolean {
-  const lower = resolvedPath.toLowerCase();
+  const lower = resolvedPath.replaceAll("\\", "/").toLowerCase();
   const segments = lower.split("/").filter(Boolean);
   const fileName = segments[segments.length - 1] ?? "";
   return (
@@ -274,6 +333,59 @@ export function isSensitivePath(resolvedPath: string): boolean {
     SENSITIVE_FILENAMES.has(fileName) ||
     SENSITIVE_EXTENSIONS.some((ext) => fileName.endsWith(ext))
   );
+}
+
+/**
+ * Resolves symlinks component-by-component (including intermediate directory
+ * symlinks, up to 16 total hops) so symlinks like `workspace/link -> ~/.ssh`
+ * cannot bypass `isSensitivePath` or workspace containment checks.
+ */
+export async function resolveSymlinkTarget(resolvedPath: string): Promise<string> {
+  const norm = normalizePosixPath(resolvedPath);
+  const isAbs = norm.startsWith("/");
+  const queue = norm.split("/").filter(Boolean);
+  let current = isAbs ? "/" : "";
+  let hops = 0;
+
+  while (queue.length > 0) {
+    const seg = queue.shift()!;
+    const next = current === "/" ? `/${seg}` : current ? `${current}/${seg}` : seg;
+    const st = await fs.lstat(next).catch(() => null);
+    if (st && st.isSymbolicLink() && hops < 16) {
+      const target = await fs.readlink(next).catch(() => null);
+      if (target) {
+        hops++;
+        const expanded = target.startsWith("/")
+          ? normalizePosixPath(target)
+          : normalizePosixPath(`${current === "/" ? "" : current}/${target}`);
+        const remaining = queue.join("/");
+        const combined = remaining ? `${expanded}/${remaining}` : expanded;
+        const nextNorm = normalizePosixPath(combined);
+        current = nextNorm.startsWith("/") ? "/" : "";
+        queue.length = 0;
+        queue.push(...nextNorm.split("/").filter(Boolean));
+        continue;
+      }
+    }
+    current = next;
+  }
+  return current || norm;
+}
+
+/**
+ * Checks whether a canonicalized `realPath` remains inside the canonicalized
+ * `workspaceDir` (preventing symlink escapes outside the bound workspace).
+ */
+export async function isRealPathInsideWorkspace(
+  realPath: string,
+  workspaceDir?: string,
+): Promise<boolean> {
+  const bound = workspaceDir?.trim();
+  if (!bound) return true;
+  const realWs = await resolveSymlinkTarget(bound);
+  const normWs = normalizePosixPath(realWs);
+  const normTarget = normalizePosixPath(realPath);
+  return normTarget === normWs || normTarget.startsWith(`${normWs}/`);
 }
 
 /**

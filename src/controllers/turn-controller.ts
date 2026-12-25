@@ -4,6 +4,7 @@ import { resolveExactSlashCommand, type SlashCommand } from "../commands";
 import type { SettingsTab } from "../components/EngineDrawer";
 import type { WebSetupDecision } from "../components/WebSetupModal";
 import type { ApprovalOutcome, ApprovalRequest } from "../harness";
+import { callGmailTool, GMAIL_OPENAI_TOOLS, isGmailTool } from "../gmail";
 import { tr } from "../i18n";
 import { extractExplicitMemory, extractImplicitMemories, mergeMemories, workspaceScopeName } from "../memory";
 import { callRegistryMcpTool, registryToolsToOpenAI } from "../mcp-registry";
@@ -84,12 +85,14 @@ export function createTurnController(hooks: TurnControllerHooks) {
         customSystemPrompt: store.customSystemPrompt(),
         mcpConn: store.mcpConn(),
         chromeMcpConn: store.chromeMcpConn(),
-        extraMcpTools: registryToolsToOpenAI(
-          store.mcpRegistryConns(),
-          store.mcpRegistryEntries(),
-        ),
+        extraMcpTools: [
+          ...registryToolsToOpenAI(store.mcpRegistryConns(), store.mcpRegistryEntries()),
+          ...(store.gmailSession() ? GMAIL_OPENAI_TOOLS : []),
+        ],
         callExtraMcpTool: (toolName, rawArgs) =>
-          callRegistryMcpTool(store.mcpRegistryConns(), toolName, rawArgs),
+          isGmailTool(toolName)
+            ? callGmailTool(toolName, rawArgs)
+            : callRegistryMcpTool(store.mcpRegistryConns(), toolName, rawArgs),
         setEnableThinking: (v) => store.enableThinking.set(v),
         setMaxTokens: (v) => store.maxTokens.set(v),
         setStreamingOverlay: (v) => store.streamingOverlay.set(v),
@@ -110,7 +113,7 @@ export function createTurnController(hooks: TurnControllerHooks) {
           const cached = store.cachedModels()[suggestedId];
           const spec = store.allModels().find((m) => m.id === suggestedId);
           if (cached && spec) {
-            showNotice(`Auto-Route → ${spec.name} (${reason})`);
+            showNotice(tr(store.locale(), "notices.autoRouted", { model: spec.name, reason }));
             await hooks.onStartModel(spec);
             return true;
           }
@@ -154,7 +157,8 @@ export function createTurnController(hooks: TurnControllerHooks) {
 
   async function sendPrompt(overrideText?: string) {
     const text = (overrideText ?? store.draft()).trim();
-    if (!text) return;
+    const hasPendingImages = !overrideText && store.pendingImages().length > 0;
+    if (!text && !hasPendingImages) return;
 
     if (store.isGenerating()) {
       if (!overrideText) store.draft.set("");
@@ -227,6 +231,7 @@ export function createTurnController(hooks: TurnControllerHooks) {
     store.pendingImages.set([]);
 
     const cur = store.activeSession();
+    const displayText = text || (imgs.length > 0 ? `[${imgs.length} image${imgs.length > 1 ? "s" : ""}]` : "");
     const userMsg: ChatMessage = {
       id: nextId("msg"),
       role: "user",
@@ -234,7 +239,9 @@ export function createTurnController(hooks: TurnControllerHooks) {
       images: imgs.length > 0 ? imgs : undefined,
     };
     const nextTitle =
-      cur.messages.length === 0 ? text.slice(0, 32) + (text.length > 32 ? "…" : "") : cur.title;
+      cur.messages.length === 0
+        ? displayText.slice(0, 32) + (displayText.length > 32 ? "…" : "")
+        : cur.title;
 
     updateSession(cur.id, (s) => ({
       ...s,

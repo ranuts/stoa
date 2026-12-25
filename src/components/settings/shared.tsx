@@ -3,6 +3,7 @@ import { Switch } from "nsh/base";
 import type { CustomSkill } from "../../commands";
 import type { DiscoveredGguf, DownloadProgress, LocalModelPaths, SpecMode } from "../../engine";
 import type { ContextMode, HardwareProfile } from "../../fit";
+import type { GmailSession } from "../../gmail";
 import type { Locale, UiStrings } from "../../i18n";
 import type { McpServerConnection } from "../../mcp";
 import type { McpRegistryConnection, McpRegistryEntry } from "../../mcp-registry";
@@ -111,6 +112,8 @@ export interface SettingsModalProps {
   onAddHfModel?: (spec: ModelSpec) => void;
   chromeMcpConn: () => StdioMcpConnection | null;
   onToggleChromeMcp: () => void;
+  gmailSession?: () => GmailSession | null;
+  onToggleGmail?: () => void;
   searchApiProvider: () => SearchApiProvider;
   searchApiKey: () => string;
   onSetSearchApiProvider: (provider: SearchApiProvider) => void;

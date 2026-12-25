@@ -63,6 +63,7 @@
     "starterExplainPrompt": "Explain how KV cache quantization (Q8_0 vs Q4_0) works in local LLM inference in plain terms."
   },
   "sidebar": {
+    "groupAttention": "Needs Attention",
     "groupPinned": "Pinned",
     "groupToday": "Today",
     "groupYesterday": "Yesterday",
@@ -336,6 +337,8 @@
     "autoStarting": "Local engine offline — auto-starting {{model}}…",
     "noCachedLocal": "No cached local model found — start or download one in Models",
     "autoWarming": "Auto-warming {{model}} in background…",
+    "autoRouted": "Auto-Route → {{model}} ({{reason}})",
+    "idleUnloaded": "Idle {{mins}}m: saved KV to SSD & freed RAM (auto-wakes on next prompt)",
     "permAsk": "Permission: Ask before writes & shell",
     "permReadonly": "Permission: Read-Only (mutations blocked)",
     "permAuto": "Permission: Auto in workspace (high-risk still prompts)",

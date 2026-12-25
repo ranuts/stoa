@@ -88,7 +88,18 @@ function threadsDirPath(): string | null {
 }
 
 function safeThreadFile(id: string): string {
-  return `${id.replace(/[^a-zA-Z0-9_-]/g, "_")}.jsonl`;
+  let out = "";
+  for (let i = 0; i < id.length; i++) {
+    const c = id.charCodeAt(i);
+    const ok =
+      (c >= 48 && c <= 57) ||
+      (c >= 65 && c <= 90) ||
+      (c >= 97 && c <= 122) ||
+      c === 95 ||
+      c === 45;
+    out += ok ? id[i] : "_";
+  }
+  return `${out}.jsonl`;
 }
 
 function normalizeSettings(raw?: Partial<PersistedSettings>): PersistedSettings {
@@ -114,6 +125,15 @@ function normalizeSettings(raw?: Partial<PersistedSettings>): PersistedSettings 
     chromeMcpAutoConnect: raw?.chromeMcpAutoConnect ?? false,
     searchApiProvider: raw?.searchApiProvider ?? "none",
     permissionMode: raw?.permissionMode ?? "ask",
+    midStreamBehavior: raw?.midStreamBehavior ?? "queue",
+    cloudProviderUrls:
+      raw?.cloudProviderUrls && typeof raw.cloudProviderUrls === "object"
+        ? raw.cloudProviderUrls
+        : undefined,
+    cloudProviderModels:
+      raw?.cloudProviderModels && typeof raw.cloudProviderModels === "object"
+        ? raw.cloudProviderModels
+        : undefined,
     customSkills: Array.isArray(raw?.customSkills) ? raw.customSkills : undefined,
     memories: Array.isArray(raw?.memories) ? raw.memories : [],
     scheduledTasks: Array.isArray(raw?.scheduledTasks) ? raw.scheduledTasks : [],
@@ -135,7 +155,7 @@ async function loadThreadMessages(dir: string, id: string): Promise<ChatMessage[
   try {
     const raw = await fs.readFile(`${dir}/${safeThreadFile(id)}`, "utf8");
     const messages: ChatMessage[] = [];
-    for (const line of raw.split(/\r?\n/)) {
+    for (const line of raw.replaceAll("\r\n", "\n").replaceAll("\r", "\n").split("\n")) {
       const trimmed = line.trim();
       if (!trimmed) continue;
       try {
@@ -206,42 +226,73 @@ export async function loadPersistedState(): Promise<PersistedState | null> {
 }
 
 const lastSavedMessageHash = new Map<string, string>();
+let saveQueue: Promise<void> = Promise.resolve();
 
-export async function savePersistedState(state: PersistedState): Promise<void> {
-  const idxPath = indexFilePath();
+/**
+ * Deletes the persisted JSONL file and hash cache entry for a removed session
+ * so deleted conversations never linger on disk.
+ */
+export async function deletePersistedThread(id: string): Promise<void> {
+  lastSavedMessageHash.delete(id);
   const tDir = threadsDirPath();
-  if (!idxPath || !tDir || !process.dataDir) return;
-  try {
-    await fs.mkdir(tDir, { recursive: true });
-    const index: PersistedIndex = {
-      version: 2,
-      activeSessionId: state.activeSessionId,
-      threads: state.sessions.map((s) => ({
-        id: s.id,
-        title: s.title,
-        updatedAt: s.updatedAt,
-        pinned: s.pinned,
-        workspaceDir: s.workspaceDir,
-        searchSnippet:
-          s.messagesLoaded === false
-            ? s.searchSnippet
-            : buildSearchSnippet(s.messages) || s.searchSnippet,
-      })),
-      settings: state.settings,
-    };
-    await fs.writeFile(idxPath, JSON.stringify(index, null, 2));
+  if (!tDir) return;
+  await fs.unlink(`${tDir}/${safeThreadFile(id)}`).catch(() => undefined);
+}
 
-    for (const session of state.sessions) {
-      if (session.messagesLoaded === false) continue;
-      const jsonl = session.messages.map((m) => JSON.stringify(m)).join("\n");
-      const hash = `${session.messages.length}:${jsonl.length}:${jsonl.slice(-48)}`;
-      if (lastSavedMessageHash.get(session.id) === hash) continue;
-      await fs.writeFile(`${tDir}/${safeThreadFile(session.id)}`, jsonl);
-      lastSavedMessageHash.set(session.id, hash);
-    }
-  } catch {
-    // Ignore storage errors in sandboxed/headless environments
-  }
+async function atomicWriteText(targetPath: string, content: string): Promise<void> {
+  const tmpPath = `${targetPath}.tmp-${Date.now().toString(36)}`;
+  await fs.writeFile(tmpPath, content);
+  await fs.rename(tmpPath, targetPath);
+}
+
+export function savePersistedState(state: PersistedState): Promise<void> {
+  saveQueue = saveQueue
+    .catch(() => undefined)
+    .then(async () => {
+      const idxPath = indexFilePath();
+      const tDir = threadsDirPath();
+      if (!idxPath || !tDir || !process.dataDir) return;
+      try {
+        await fs.mkdir(tDir, { recursive: true });
+        const activeIds = new Set(state.sessions.map((s) => s.id));
+        const index: PersistedIndex = {
+          version: 2,
+          activeSessionId: state.activeSessionId,
+          threads: state.sessions.map((s) => ({
+            id: s.id,
+            title: s.title,
+            updatedAt: s.updatedAt,
+            pinned: s.pinned,
+            workspaceDir: s.workspaceDir,
+            searchSnippet:
+              s.messagesLoaded === false
+                ? s.searchSnippet
+                : buildSearchSnippet(s.messages) || s.searchSnippet,
+          })),
+          settings: state.settings,
+        };
+        await atomicWriteText(idxPath, JSON.stringify(index, null, 2));
+
+        // Clean up hashes for removed sessions
+        for (const cachedId of lastSavedMessageHash.keys()) {
+          if (!activeIds.has(cachedId)) {
+            lastSavedMessageHash.delete(cachedId);
+          }
+        }
+
+        for (const session of state.sessions) {
+          if (session.messagesLoaded === false) continue;
+          const jsonl = session.messages.map((m) => JSON.stringify(m)).join("\n");
+          const hash = `${session.updatedAt ?? 0}:${session.messages.length}:${jsonl.length}:${jsonl.slice(-48)}`;
+          if (lastSavedMessageHash.get(session.id) === hash) continue;
+          await atomicWriteText(`${tDir}/${safeThreadFile(session.id)}`, jsonl);
+          lastSavedMessageHash.set(session.id, hash);
+        }
+      } catch {
+        // Ignore storage errors in sandboxed/headless environments
+      }
+    });
+  return saveQueue;
 }
 
 /**

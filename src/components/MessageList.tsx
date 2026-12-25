@@ -1,4 +1,4 @@
-import { Clipboard, effect, Image, List, Text, View, signal, type ListRef } from "nsh";
+import { Clipboard, colorScheme, effect, Image, List, Text, View, signal, type ListRef } from "nsh";
 import { Input, Link, Tooltip } from "nsh/base";
 import { stripLeakedToolCalls } from "../agent-runner";
 import { tr, type Locale, type UiStrings } from "../i18n";
@@ -19,6 +19,8 @@ export interface StreamingOverlay {
 export interface MessageListProps {
   t: () => UiStrings;
   locale?: () => Locale;
+  sessionId?: () => string;
+  messagesLoaded?: () => boolean;
   messages: () => ChatMessage[];
   streamingOverlay?: () => StreamingOverlay | null;
   isGenerating: () => boolean;
@@ -85,18 +87,35 @@ export function MessageList(props: MessageListProps) {
   const editingDraft = signal("");
   const copiedMsgId = signal<string | null>(null);
   const viewportHeight = signal<number>(0);
-  let prevMsgCount = 0;
+  let prevSessionId = props.sessionId?.() ?? "";
+  let prevLoaded = props.messagesLoaded?.() !== false;
+  let prevMsgCount = props.messages().length;
 
-  // Auto-scroll to reveal newly sent user message + generous reply canvas
+  // Auto-scroll ONLY when a new message is appended inside the SAME loaded session.
+  // Session switches & lazy-load hydrations remount `<List initialScrollAtEnd>` so the
+  // viewport starts instantaneously anchored at the bottom with zero scroll-down flash.
   effect(() => {
+    const sid = props.sessionId?.() ?? "";
+    const loaded = props.messagesLoaded?.() !== false;
     const count = props.messages().length;
-    if (count > prevMsgCount) {
+    if (sid !== prevSessionId || (!prevLoaded && loaded)) {
+      prevSessionId = sid;
+      prevLoaded = loaded;
+      prevMsgCount = count;
+      showJumpBottom.set(false);
+      return;
+    }
+    prevLoaded = loaded;
+    if (loaded && count > prevMsgCount) {
       setTimeout(() => {
         listRef?.scrollToEnd({ animated: true });
       }, 25);
     }
     prevMsgCount = count;
   });
+
+  const listSessionKey = () =>
+    `${props.sessionId?.() ?? "default"}:${props.messagesLoaded?.() === false ? "loading" : "ready"}`;
 
   const triggerMsgCopy = (id: string, text: string) => {
     void Clipboard.writeText(text).then(() => {
@@ -116,6 +135,9 @@ export function MessageList(props: MessageListProps) {
 
   return (
     <View class="flex-1 relative">
+      <If when={props.messagesLoaded?.() !== false} else={<View class="flex-1" />}>
+        <Each of={[listSessionKey()]} key={(k) => k}>
+          {() => (
       <List
         class="flex-1"
         contentClass="px-6 py-6"
@@ -634,6 +656,31 @@ export function MessageList(props: MessageListProps) {
           );
         }}
       </List>
+          )}
+        </Each>
+      </If>
+
+      {/* Soft Edge Fade Overlays so scrolling messages melt under TopBar & Composer */}
+      <View
+        class="absolute top-0 left-0 right-0 h-7 z-10"
+        style={{
+          pointerEvents: "none",
+          backgroundImage:
+            colorScheme() === "dark"
+              ? "linear-gradient(to bottom, #151517 0%, rgba(21, 21, 23, 0.72) 45%, rgba(21, 21, 23, 0) 100%)"
+              : "linear-gradient(to bottom, #ffffff 0%, rgba(255, 255, 255, 0.75) 45%, rgba(255, 255, 255, 0) 100%)",
+        }}
+      />
+      <View
+        class="absolute bottom-0 left-0 right-0 h-7 z-10"
+        style={{
+          pointerEvents: "none",
+          backgroundImage:
+            colorScheme() === "dark"
+              ? "linear-gradient(to top, #151517 0%, rgba(21, 21, 23, 0.72) 45%, rgba(21, 21, 23, 0) 100%)"
+              : "linear-gradient(to top, #ffffff 0%, rgba(255, 255, 255, 0.75) 45%, rgba(255, 255, 255, 0) 100%)",
+        }}
+      />
 
       {/* Floating Jump-to-Bottom Button */}
       <If when={showJumpBottom()}>

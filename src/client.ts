@@ -12,14 +12,32 @@ function buildChatUrl(baseUrl: string): string {
   return `${clean}/v1/chat/completions`;
 }
 
+async function fetchWithTimeout(
+  url: string,
+  init: RequestInit | undefined,
+  timeoutMs: number,
+): Promise<Response> {
+  const ctrl = new AbortController();
+  const timer = setTimeout(() => ctrl.abort(), timeoutMs);
+  try {
+    return await fetch(url, { ...init, signal: ctrl.signal });
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
 export async function saveKvSlot(baseUrl: string, filename: string): Promise<boolean> {
   const url = normalizeBaseUrl(baseUrl);
   try {
-    const res = await fetch(`${url}/slots/0?action=save`, {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ filename }),
-    });
+    const res = await fetchWithTimeout(
+      `${url}/slots/0?action=save`,
+      {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ filename }),
+      },
+      10_000,
+    );
     return res.ok;
   } catch {
     return false;
@@ -29,11 +47,15 @@ export async function saveKvSlot(baseUrl: string, filename: string): Promise<boo
 export async function restoreKvSlot(baseUrl: string, filename: string): Promise<boolean> {
   const url = normalizeBaseUrl(baseUrl);
   try {
-    const res = await fetch(`${url}/slots/0?action=restore`, {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ filename }),
-    });
+    const res = await fetchWithTimeout(
+      `${url}/slots/0?action=restore`,
+      {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ filename }),
+      },
+      10_000,
+    );
     return res.ok;
   } catch {
     return false;
@@ -43,7 +65,7 @@ export async function restoreKvSlot(baseUrl: string, filename: string): Promise<
 export async function checkServerHealth(baseUrl: string): Promise<ServerStatus> {
   const url = normalizeBaseUrl(baseUrl);
   try {
-    const healthRes = await fetch(`${url}/health`);
+    const healthRes = await fetchWithTimeout(`${url}/health`, undefined, 3000);
     if (!healthRes.ok) {
       return {
         state: "offline",
@@ -54,7 +76,7 @@ export async function checkServerHealth(baseUrl: string): Promise<ServerStatus> 
 
     let modelName = "llama-server";
     try {
-      const modelsRes = await fetch(`${url}/v1/models`);
+      const modelsRes = await fetchWithTimeout(`${url}/v1/models`, undefined, 2500);
       if (modelsRes.ok) {
         const payload = (await modelsRes.json()) as {
           data?: Array<{ id?: string }>;

@@ -29,9 +29,11 @@ import {
 import { registerGlobalKeymap } from "./src/controllers/shortcuts";
 import { dispatchSlashCommand } from "./src/controllers/slash-actions";
 import { createTurnController } from "./src/controllers/turn-controller";
+import { createVoiceController } from "./src/controllers/voice-controller";
 import { registerDesktopBridge } from "./src/desktop-bridge";
 import { cancelActiveDownload, type SpecMode } from "./src/engine";
 import type { ContextMode } from "./src/fit";
+import { connectGoogleGmailOneClick, disconnectGoogleGmail } from "./src/gmail";
 import type { ApprovalOutcome, ApprovalRequest } from "./src/harness";
 import { tr } from "./src/i18n";
 import {
@@ -67,18 +69,6 @@ import {
 import { syncSystemBars } from "./src/system-bar";
 import { applyThemePreference } from "./src/theme";
 import type { ChatMessage, ImageAttachment, MessageVersion, Session } from "./src/types";
-import {
-  ensureWarmWhisperServer,
-  resolveBestSttBackend,
-  speakText,
-  startVoiceRecording,
-  stopSpeaking,
-  transcribeAudioFile,
-  triggerMacOsNativeDictation,
-  type SpeechLang,
-  type SttBackendResolution,
-  type VoiceRecordingHandle,
-} from "./src/voice";
 
 const mainWindowOpen = signal<boolean>(true);
 const composerFocusNonce = signal(0);
@@ -93,13 +83,6 @@ function App() {
   const store = createAppStore(mobile);
   let lastActivityAt = Date.now();
   let idleUnloadedModelId: string | null = null;
-  let voiceHandle: VoiceRecordingHandle | null = null;
-  let activeSttBackend: SttBackendResolution | null = null;
-  const voiceRecording = signal<boolean>(false);
-  const voiceTranscribing = signal<boolean>(false);
-  const voiceElapsedSec = signal<number>(0);
-  const voiceLang = signal<SpeechLang>("auto");
-  const speakingMsgId = signal<string | null>(null);
   const activeSourcesPanel = signal<{
     msgId: string;
     sources: NonNullable<ChatMessage["sources"]>;
@@ -107,146 +90,25 @@ function App() {
   const lastSourcesSnapshot = signal<NonNullable<ChatMessage["sources"]>>([]);
   const sessionApprovedTools = new Set<string>();
 
-  effect(() => {
-    if (!voiceRecording()) {
-      voiceElapsedSec.set(0);
-      return;
-    }
-    const timer = setInterval(() => {
-      voiceElapsedSec.update((s) => s + 1);
-    }, 1000);
-    cleanup(() => clearInterval(timer));
-  });
-
-  function cycleVoiceLang() {
-    const order: SpeechLang[] = ["auto", "zh", "en", "ja", "ko"];
-    const next = order[(order.indexOf(voiceLang()) + 1) % order.length];
-    voiceLang.set(next);
-  }
-
-  async function handleCancelVoice() {
-    const h = voiceHandle;
-    voiceHandle = null;
-    activeSttBackend = null;
-    voiceRecording.set(false);
-    voiceElapsedSec.set(0);
-    if (h) {
-      await h.cancel().catch(() => undefined);
-    }
-  }
-
-  async function handleFinishVoice() {
-    const h = voiceHandle;
-    const backend = activeSttBackend;
-    voiceHandle = null;
-    activeSttBackend = null;
-    voiceRecording.set(false);
-    voiceElapsedSec.set(0);
-    if (!h) return;
-
-    voiceTranscribing.set(true);
-    try {
-      const wav = await h.stop();
-      if (!wav) {
-        showNotice(tr(store.locale(), "voice.noAudio"));
-        return;
-      }
-      const text = await transcribeAudioFile(wav, {
-        language: voiceLang(),
-        backend: backend ?? undefined,
-      });
-      if (text) {
-        store.draft.update((d) => (d.trim() ? `${d.trim()} ${text}` : text));
-        focusComposer();
-        showNotice(tr(store.locale(), "voice.added"));
-      }
-    } catch (err) {
-      const msg = err instanceof Error ? err.message : String(err);
-      showNotice(
-        msg.includes("sox")
-          ? tr(store.locale(), "voice.needRecorder")
-          : msg.includes("whisper-cpp")
-            ? tr(store.locale(), "voice.needWhisper")
-            : msg.includes("ggml-")
-              ? tr(store.locale(), "voice.needModel")
-              : tr(store.locale(), "voice.failed", { error: msg }),
-      );
-    } finally {
-      voiceTranscribing.set(false);
-    }
-  }
-
-  async function handleToggleVoiceDictation() {
-    if (!desktop) {
-      showNotice(tr(store.locale(), "voice.desktopOnly"));
-      return;
-    }
-    if (voiceHandle) {
-      await handleFinishVoice();
-      return;
-    }
-    // Pre-flight STT resolution BEFORE recording so the user never speaks into a dead end
-    const backend = await resolveBestSttBackend({
-      baseUrl: store.cloudConfig().baseUrl,
-      apiKey: store.cloudConfig().apiKey,
-    });
-
-    if (backend.kind === "whisper-local" || backend.kind === "cloud-whisper") {
-      try {
-        activeSttBackend = backend;
-        // Pre-warm resident whisper-server in background while user speaks so Stop -> Text is ~150ms
-        if (backend.kind === "whisper-local" && backend.whisperModel) {
-          void ensureWarmWhisperServer(backend.whisperModel);
-        }
-        voiceHandle = await startVoiceRecording(backend.recorder);
-        voiceRecording.set(true);
-      } catch (err) {
-        activeSttBackend = null;
-        voiceRecording.set(false);
-        const msg = err instanceof Error ? err.message : String(err);
-        showNotice(tr(store.locale(), "voice.unavailable", { error: msg }));
-      }
-      return;
-    }
-
-    if (backend.kind === "macos-dictation") {
-      focusComposer();
-      const started = await triggerMacOsNativeDictation();
-      showNotice(
-        tr(
-          store.locale(),
-          started ? "voice.dictationStarted" : "voice.dictationUnavailable",
-        ),
-      );
-      return;
-    }
-
-    showNotice(tr(store.locale(), "voice.needRecorder"));
-  }
-
-  function handleToggleSpeak(msgId: string, text: string) {
-    if (!desktop) return;
-    if (speakingMsgId() === msgId) {
-      stopSpeaking();
-      speakingMsgId.set(null);
-      return;
-    }
-    speakingMsgId.set(msgId);
-    const ok = speakText(text, {
-      lang: voiceLang(),
-      onEnd: () => {
-        if (speakingMsgId() === msgId) speakingMsgId.set(null);
-      },
-    });
-    if (!ok) speakingMsgId.set(null);
-  }
-
   function showNotice(msg: string) {
     store.notice.set(msg);
     setTimeout(() => {
       if (store.notice() === msg) store.notice.set("");
     }, 3500);
   }
+
+  const {
+    voiceRecording,
+    voiceTranscribing,
+    voiceElapsedSec,
+    voiceLang,
+    speakingMsgId,
+    cycleVoiceLang,
+    handleCancelVoice,
+    handleFinishVoice,
+    handleToggleVoiceDictation,
+    handleToggleSpeak,
+  } = createVoiceController({ desktop, store, focusComposer, showNotice });
 
   function openDrawer(tab: SettingsTab) {
     if (store.drawerOpen() && store.drawerTab() === tab) {
@@ -819,6 +681,8 @@ function App() {
                   <MessageList
                     t={store.t}
                     locale={store.locale}
+                    sessionId={store.activeSessionId}
+                    messagesLoaded={() => store.activeSession().messagesLoaded !== false}
                     messages={() => store.activeSession().messages}
                     streamingOverlay={store.streamingOverlay}
                     isGenerating={store.isGenerating}
@@ -944,7 +808,7 @@ function App() {
               </View>
             </View>
           </View>
-          <Scroll class="flex-1 px-2 pb-4">
+          <Scroll class="flex-1" contentClass="px-2 pt-1 pb-4">
             <View class="flex-col gap-1">
               <Each of={activeSourcesPanel()?.sources ?? lastSourcesSnapshot()}>
                 {(src, idx) => {
@@ -1216,6 +1080,34 @@ function App() {
           onAddHfModel={(spec) => actions.handleAddHfModel(spec)}
           chromeMcpConn={store.chromeMcpConn}
           onToggleChromeMcp={() => void actions.handleToggleChromeMcp()}
+          gmailSession={store.gmailSession}
+          onToggleGmail={() => {
+            if (store.gmailSession()) {
+              void disconnectGoogleGmail().then(() => {
+                store.gmailSession.set(null);
+                showNotice(store.locale() === "zh" ? "已断开 Google Gmail" : "Disconnected Google Gmail");
+              });
+              return;
+            }
+            showNotice(
+              store.locale() === "zh"
+                ? "正在打开浏览器授权 Google Gmail…"
+                : "Opening browser for Google Gmail sign-in…",
+            );
+            void connectGoogleGmailOneClick()
+              .then((sess) => {
+                store.gmailSession.set(sess);
+                showNotice(
+                  store.locale() === "zh"
+                    ? `已连接 Google Gmail（${sess.email}）`
+                    : `Connected Google Gmail (${sess.email})`,
+                );
+              })
+              .catch((err) => {
+                const msg = err instanceof Error ? err.message : String(err);
+                showNotice(`Google Gmail: ${msg}`);
+              });
+          }}
           searchApiProvider={store.searchApiProvider}
           searchApiKey={store.searchApiKey}
           onSetSearchApiProvider={(prov) => store.searchApiProvider.set(prov)}

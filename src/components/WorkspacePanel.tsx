@@ -304,7 +304,7 @@ export function WorkspacePanel(props: WorkspacePanelProps) {
 
       {/* TAB 2: DELIVERABLES / CHANGES */}
       <If when={props.activeTab() === "changes"}>
-        <Scroll class="flex-1 p-3">
+        <Scroll class="flex-1" contentClass="p-3">
           <View class="flex-col gap-2">
             <If when={(props.deliverables?.() ?? []).length === 0}>
               <View class="py-10 items-center justify-center gap-2">
@@ -436,7 +436,7 @@ export function WorkspacePanel(props: WorkspacePanelProps) {
               </View>
             </View>
 
-            <Scroll class="flex-1 px-2 py-2">
+            <Scroll class="flex-1" contentClass="px-2 py-2">
               <If when={canGoUp()}>
                 <View
                   role="button"
@@ -508,7 +508,7 @@ export function WorkspacePanel(props: WorkspacePanelProps) {
                     <Text class="text-[12px] text-muted-foreground">×</Text>
                   </View>
                 </View>
-                <Scroll class="flex-1 p-2.5">
+                <Scroll class="flex-1" contentClass="p-2.5">
                   <View selectable>
                     <Text
                       class="text-[11px] leading-[17px] text-muted-foreground"
@@ -629,7 +629,7 @@ export function WorkspacePanel(props: WorkspacePanelProps) {
             <If
               when={artifactMode() === "preview" && isPreviewableArtifact(props.artifact())}
               else={
-                <Scroll class="flex-1 p-3.5">
+                <Scroll class="flex-1" contentClass="p-3.5">
                   <View selectable>
                     <Text
                       class="text-[12.5px] leading-[19px]"

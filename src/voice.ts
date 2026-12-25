@@ -1,7 +1,49 @@
 import * as fs from "fs/promises";
 import os from "os";
 import process, { type ChildProcess, run, spawn } from "process";
+import { parseInlineMarkdown, parseMarkdown, type MarkdownInline } from "ranlexer/markdown";
 import { detectPlatform } from "./platform";
+
+function trimTrailingSlashes(s: string): string {
+  let end = s.length;
+  while (end > 0 && s.charCodeAt(end - 1) === 47) end--;
+  return s.slice(0, end);
+}
+
+function splitLines(text: string): string[] {
+  return text.replaceAll("\r\n", "\n").replaceAll("\r", "\n").split("\n");
+}
+
+function stripUrlsAndCollapseWhitespace(text: string): string {
+  let out = "";
+  let i = 0;
+  let prevSpace = true;
+  while (i < text.length) {
+    if (
+      (text.startsWith("http://", i) || text.startsWith("https://", i)) &&
+      (i === 0 || text.charCodeAt(i - 1) <= 32)
+    ) {
+      while (i < text.length && text.charCodeAt(i) > 32) i++;
+      continue;
+    }
+    const ch = text.charCodeAt(i);
+    if (ch <= 32) {
+      if (!prevSpace) {
+        out += " ";
+        prevSpace = true;
+      }
+    } else {
+      out += text[i];
+      prevSpace = false;
+    }
+    i++;
+  }
+  return out.trim();
+}
+
+function inlinesToPlainText(inlines: MarkdownInline[]): string {
+  return inlines.map((n) => n.text).join("");
+}
 
 export type SpeechLang = "auto" | "zh" | "en" | "ja" | "ko";
 export type SttBackendKind = "whisper-local" | "cloud-whisper" | "macos-dictation" | "unavailable";
@@ -34,34 +76,47 @@ let activeRecorder: ChildProcess | null = null;
 let activeSpeaker: ChildProcess | null = null;
 let warmWhisperServer: ChildProcess | null = null;
 let warmWhisperModelPath: string | null = null;
+let warmWhisperReady = false;
+let warmWhisperStarting: Promise<boolean> | null = null;
 let warmWhisperIdleTimer: ReturnType<typeof setTimeout> | null = null;
 const WHISPER_SERVER_PORT = 8178;
 const WHISPER_IDLE_MS = 5 * 60_000;
+
+const BINARY_PROBE_TTL_MS = 60_000;
+const binaryProbeCache = new Map<string, { value: string | null; expiresAt: number }>();
+
+export function clearVoiceBinaryCache(): void {
+  binaryProbeCache.clear();
+}
 
 async function findFirstExisting(
   candidates: string[],
   probeArgs: string[] = ["--version"],
 ): Promise<string | null> {
+  const cacheKey = `${candidates.join("|")}::${probeArgs.join(" ")}`;
+  const cached = binaryProbeCache.get(cacheKey);
+  if (cached && cached.expiresAt > Date.now()) {
+    return cached.value;
+  }
   for (const c of candidates) {
     try {
       const res = await run(c, probeArgs, { timeoutMs: 1500 });
       if (res.code === 0 || (res.stdout + res.stderr).trim().length > 0) {
+        binaryProbeCache.set(cacheKey, { value: c, expiresAt: Date.now() + BINARY_PROBE_TTL_MS });
         return c;
       }
     } catch {
       // binary not installed or not executable
     }
   }
+  binaryProbeCache.set(cacheKey, { value: null, expiresAt: Date.now() + BINARY_PROBE_TTL_MS });
   return null;
 }
 
-export async function checkExternalCliDependencies(): Promise<CliDependencyStatus> {
+async function findSttBinaries(): Promise<{ recorder: string | null; whisperCli: string | null }> {
   const runtimeBinDir = process.dataDir ? `${process.dataDir}/runtime/bin` : "";
   const exe = detectPlatform() === "windows" ? ".exe" : "";
-  const [nodeBin, npxBin, ghBin, recorder, whisperCli] = await Promise.all([
-    findFirstExisting(["/opt/homebrew/bin/node", "/usr/local/bin/node", "/usr/bin/node", "node"]),
-    findFirstExisting(["/opt/homebrew/bin/npx", "/usr/local/bin/npx", "/usr/bin/npx", "npx"]),
-    findFirstExisting(["/opt/homebrew/bin/gh", "/usr/local/bin/gh", "gh"]),
+  const [recorder, whisperCli] = await Promise.all([
     findFirstExisting(
       [
         ...(runtimeBinDir ? [`${runtimeBinDir}/ffmpeg${exe}`] : []),
@@ -86,12 +141,22 @@ export async function checkExternalCliDependencies(): Promise<CliDependencyStatu
       ["-h"],
     ),
   ]);
+  return { recorder, whisperCli };
+}
+
+export async function checkExternalCliDependencies(): Promise<CliDependencyStatus> {
+  const [nodeBin, npxBin, ghBin, stt] = await Promise.all([
+    findFirstExisting(["/opt/homebrew/bin/node", "/usr/local/bin/node", "/usr/bin/node", "node"]),
+    findFirstExisting(["/opt/homebrew/bin/npx", "/usr/local/bin/npx", "/usr/bin/npx", "npx"]),
+    findFirstExisting(["/opt/homebrew/bin/gh", "/usr/local/bin/gh", "gh"]),
+    findSttBinaries(),
+  ]);
   return {
     node: Boolean(nodeBin),
     npx: Boolean(npxBin),
     gh: Boolean(ghBin),
-    recorder,
-    whisperCli,
+    recorder: stt.recorder,
+    whisperCli: stt.whisperCli,
   };
 }
 
@@ -146,7 +211,7 @@ export async function resolveBestSttBackend(cloud?: {
   baseUrl?: string;
   apiKey?: string;
 }): Promise<SttBackendResolution> {
-  const deps = await checkExternalCliDependencies();
+  const deps = await findSttBinaries();
   const model = deps.whisperCli ? await findLocalWhisperModel() : null;
 
   if (deps.recorder && deps.whisperCli && model) {
@@ -158,7 +223,7 @@ export async function resolveBestSttBackend(cloud?: {
     };
   }
 
-  const cloudUrl = cloud?.baseUrl?.trim().replace(/\/+$/, "") ?? "";
+  const cloudUrl = trimTrailingSlashes(cloud?.baseUrl?.trim() ?? "");
   const cloudKey = cloud?.apiKey?.trim() ?? "";
   const supportsCloudWhisper =
     Boolean(deps.recorder) &&
@@ -243,7 +308,7 @@ export function buildRecorderArgs(
 }
 
 export async function startVoiceRecording(recorderBin?: string): Promise<VoiceRecordingHandle> {
-  const rec = recorderBin ?? (await checkExternalCliDependencies()).recorder;
+  const rec = recorderBin ?? (await findSttBinaries()).recorder;
   if (!rec) {
     throw new Error("Voice recording requires `sox` or `ffmpeg`.");
   }
@@ -254,15 +319,17 @@ export async function startVoiceRecording(recorderBin?: string): Promise<VoiceRe
   const child = spawn(rec, args, { lines: true });
   activeRecorder = child;
 
+  let exited = false;
+  let exitResolver: (() => void) | null = null;
+  child.on("exit", () => {
+    exited = true;
+    if (activeRecorder === child) activeRecorder = null;
+    exitResolver?.();
+  });
+
   const stopInternal = (removeFile: boolean) =>
     new Promise<string | null>((resolve) => {
-      if (!activeRecorder) {
-        resolve(null);
-        return;
-      }
-      const proc = activeRecorder;
-      activeRecorder = null;
-      proc.on("exit", async () => {
+      const finish = async () => {
         if (removeFile) {
           await fs.unlink(wavPath).catch(() => undefined);
           resolve(null);
@@ -270,11 +337,30 @@ export async function startVoiceRecording(recorderBin?: string): Promise<VoiceRe
         }
         const exists = await fs.exists(wavPath).catch(() => false);
         resolve(exists ? wavPath : null);
-      });
+      };
+
+      if (exited || !activeRecorder) {
+        activeRecorder = null;
+        void finish();
+        return;
+      }
+
+      const proc = activeRecorder;
+      activeRecorder = null;
+      let settled = false;
+      const done = () => {
+        if (settled) return;
+        settled = true;
+        clearTimeout(fallbackTimer);
+        void finish();
+      };
+      const fallbackTimer = setTimeout(done, 2000);
+      exitResolver = done;
+
       try {
         proc.kill();
       } catch {
-        resolve(null);
+        done();
       }
     });
 
@@ -287,6 +373,27 @@ export async function startVoiceRecording(recorderBin?: string): Promise<VoiceRe
   };
 }
 
+/**
+ * Cleans up orphaned temp voice recordings / TTS files older than maxAgeMs.
+ */
+export async function cleanupOldVoiceFiles(maxAgeMs = 24 * 60 * 60_000): Promise<void> {
+  const dir = process.dataDir ? `${process.dataDir}/voice` : "/tmp/stoa-voice";
+  try {
+    const entries = await fs.readdir(dir);
+    const cutoff = Date.now() - maxAgeMs;
+    for (const name of entries) {
+      if (!name.startsWith("input-") && !name.startsWith("tts-")) continue;
+      const full = `${dir}/${name}`;
+      const st = await fs.stat(full).catch(() => null);
+      if (st && st.mtimeMs < cutoff) {
+        await fs.unlink(full).catch(() => undefined);
+      }
+    }
+  } catch {
+    // voice dir does not exist yet
+  }
+}
+
 export function isVoiceRecording(): boolean {
   return activeRecorder !== null;
 }
@@ -296,6 +403,8 @@ export function stopWarmWhisperServer(): void {
     clearTimeout(warmWhisperIdleTimer);
     warmWhisperIdleTimer = null;
   }
+  warmWhisperReady = false;
+  warmWhisperStarting = null;
   if (!warmWhisperServer) return;
   const proc = warmWhisperServer;
   warmWhisperServer = null;
@@ -320,64 +429,82 @@ function touchWarmWhisperIdleTimer(): void {
  * from ~1.5s cold start down to ~150-250ms.
  */
 export async function ensureWarmWhisperServer(modelPath: string): Promise<boolean> {
-  if (warmWhisperServer && warmWhisperModelPath === modelPath) {
+  if (warmWhisperServer && warmWhisperReady && warmWhisperModelPath === modelPath) {
     touchWarmWhisperIdleTimer();
     return true;
   }
-  const serverBin = await findFirstExisting(
-    [
-      "/opt/homebrew/bin/whisper-server",
-      "/usr/local/bin/whisper-server",
-      "/usr/bin/whisper-server",
-      "whisper-server",
-    ],
-    ["--help"],
-  );
-  if (!serverBin) return false;
+  if (warmWhisperStarting && warmWhisperModelPath === modelPath) {
+    return warmWhisperStarting;
+  }
 
-  stopWarmWhisperServer();
-  try {
-    const child = spawn(
-      serverBin,
+  let startPromise: Promise<boolean> | null = null;
+  startPromise = (async (): Promise<boolean> => {
+    const serverBin = await findFirstExisting(
       [
-        "-m",
-        modelPath,
-        "-l",
-        "auto",
-        "--host",
-        "127.0.0.1",
-        "--port",
-        String(WHISPER_SERVER_PORT),
+        "/opt/homebrew/bin/whisper-server",
+        "/usr/local/bin/whisper-server",
+        "/usr/bin/whisper-server",
+        "whisper-server",
       ],
-      { lines: true },
+      ["--help"],
     );
-    warmWhisperServer = child;
-    warmWhisperModelPath = modelPath;
-    child.on("exit", () => {
-      if (warmWhisperServer === child) {
-        warmWhisperServer = null;
-        warmWhisperModelPath = null;
-      }
-    });
-    touchWarmWhisperIdleTimer();
+    if (!serverBin) return false;
 
-    // Wait briefly until HTTP endpoint responds (usually ~400-800ms on Apple Metal)
-    for (let i = 0; i < 16; i++) {
-      await new Promise((r) => setTimeout(r, 120));
-      if (!warmWhisperServer) return false;
-      const probe = await run(
-        "curl",
-        ["-sS", "-o", "/dev/null", "-w", "%{http_code}", `http://127.0.0.1:${WHISPER_SERVER_PORT}/`],
-        { timeoutMs: 600 },
-      ).catch(() => null);
-      if (probe && probe.code === 0 && probe.stdout.trim() !== "000") {
-        return true;
+    stopWarmWhisperServer();
+    try {
+      const child = spawn(
+        serverBin,
+        [
+          "-m",
+          modelPath,
+          "-l",
+          "auto",
+          "--host",
+          "127.0.0.1",
+          "--port",
+          String(WHISPER_SERVER_PORT),
+        ],
+        { lines: true },
+      );
+      warmWhisperServer = child;
+      warmWhisperModelPath = modelPath;
+      warmWhisperReady = false;
+      child.on("exit", () => {
+        if (warmWhisperServer === child) {
+          warmWhisperServer = null;
+          warmWhisperModelPath = null;
+          warmWhisperReady = false;
+        }
+      });
+      touchWarmWhisperIdleTimer();
+
+      // Wait briefly until HTTP endpoint responds (usually ~400-800ms on Apple Metal)
+      for (let i = 0; i < 16; i++) {
+        await new Promise((r) => setTimeout(r, 120));
+        if (warmWhisperServer !== child) return false;
+        const probe = await run(
+          "curl",
+          ["-sS", "-o", "/dev/null", "-w", "%{http_code}", `http://127.0.0.1:${WHISPER_SERVER_PORT}/`],
+          { timeoutMs: 600 },
+        ).catch(() => null);
+        if (probe && probe.code === 0 && probe.stdout.trim() !== "000") {
+          warmWhisperReady = true;
+          return true;
+        }
+      }
+      return false;
+    } catch {
+      return false;
+    } finally {
+      if (warmWhisperStarting === startPromise) {
+        warmWhisperStarting = null;
       }
     }
-    return false;
-  } catch {
-    return false;
-  }
+  })();
+
+  warmWhisperModelPath = modelPath;
+  warmWhisperStarting = startPromise;
+  return startPromise;
 }
 
 export async function transcribeAudioFile(
@@ -417,7 +544,7 @@ export async function transcribeAudioFile(
   const modelPath = backend?.whisperModel ?? (await findLocalWhisperModel());
 
   // Fast path: warm resident whisper-server (~150-250ms, zero cold model load)
-  if (modelPath && (warmWhisperServer || (await ensureWarmWhisperServer(modelPath)))) {
+  if (modelPath && ((warmWhisperServer && warmWhisperReady) || (await ensureWarmWhisperServer(modelPath)))) {
     try {
       touchWarmWhisperIdleTimer();
       const res = await run(
@@ -480,8 +607,7 @@ export async function transcribeAudioFile(
       }
     });
   });
-  return out
-    .split(/\r?\n/)
+  return splitLines(out)
     .map((l) => l.trim())
     .filter(Boolean)
     .join(" ");
@@ -514,25 +640,45 @@ export function detectSpeechLanguage(text: string): "zh" | "ja" | "ko" | "en" {
 }
 
 /**
- * Cleans Markdown formatting, fenced code blocks, raw URLs, and table pipes so
- * spoken Read-Aloud sounds natural instead of spelling out URLs and backticks.
+ * Cleans Markdown formatting, fenced code blocks, raw URLs, and table pipes using
+ * `ranlexer/markdown` AST parsing (zero regex) so spoken Read-Aloud sounds natural.
  */
 export function cleanTextForSpeech(markdown: string, lang?: "zh" | "ja" | "ko" | "en"): string {
   const detected = lang ?? detectSpeechLanguage(markdown);
   const codePlaceholder =
     detected === "zh" ? "（此处为一段代码）" : detected === "ja" ? "（コードブロック）" : " (code block) ";
 
-  return markdown
-    .replace(/```[\s\S]*?```/g, codePlaceholder)
-    .replace(/`([^`]+)`/g, "$1")
-    .replace(/!\[([^\]]*)\]\([^)]+\)/g, "$1")
-    .replace(/\[([^\]]+)\]\([^)]+\)/g, "$1")
-    .replace(/https?:\/\/\S+/g, "")
-    .replace(/^#{1,6}\s+/gm, "")
-    .replace(/[*_~>#|]+/g, " ")
-    .replace(/\s+/g, " ")
-    .trim()
-    .slice(0, 6000);
+  const blocks = parseMarkdown(markdown);
+  const parts: string[] = [];
+  for (const block of blocks) {
+    switch (block.type) {
+      case "code":
+        parts.push(codePlaceholder);
+        break;
+      case "heading":
+      case "paragraph":
+      case "blockquote":
+        parts.push(inlinesToPlainText(block.inlines));
+        break;
+      case "list":
+        for (const item of block.items) {
+          parts.push(inlinesToPlainText(parseInlineMarkdown(item)));
+        }
+        break;
+      case "table":
+        parts.push(block.headers.map((h) => inlinesToPlainText(parseInlineMarkdown(h))).join(" "));
+        for (const row of block.rows) {
+          parts.push(row.map((c) => inlinesToPlainText(parseInlineMarkdown(c))).join(" "));
+        }
+        break;
+      case "math":
+        parts.push(block.content);
+        break;
+      case "hr":
+        break;
+    }
+  }
+  return stripUrlsAndCollapseWhitespace(parts.join(" ")).slice(0, 6000);
 }
 
 const MACOS_DEFAULT_VOICES: Record<"zh" | "ja" | "ko" | "en", string> = {
@@ -552,12 +698,17 @@ const NEURAL_VOICES: Record<"zh" | "ja" | "ko" | "en", { voice: string; xmlLang:
 let speakGeneration = 0;
 
 function escapeXml(s: string): string {
-  return s
-    .replace(/&/g, "&amp;")
-    .replace(/</g, "&lt;")
-    .replace(/>/g, "&gt;")
-    .replace(/"/g, "&quot;")
-    .replace(/'/g, "&apos;");
+  let out = "";
+  for (let i = 0; i < s.length; i++) {
+    const ch = s[i];
+    if (ch === "&") out += "&amp;";
+    else if (ch === "<") out += "&lt;";
+    else if (ch === ">") out += "&gt;";
+    else if (ch === '"') out += "&quot;";
+    else if (ch === "'") out += "&apos;";
+    else out += ch;
+  }
+  return out;
 }
 
 const NEURAL_TTS_NODE_SCRIPT = `
@@ -645,7 +796,7 @@ function speakWithOsNativeFallback(
       const voice = MACOS_DEFAULT_VOICES[detected];
       child = spawn("/usr/bin/say", ["-v", voice, clean], { lines: true });
     } else if (plat === "windows") {
-      const escaped = clean.replace(/'/g, "''");
+      const escaped = clean.replaceAll("'", "''");
       child = spawn(
         "powershell.exe",
         [
@@ -671,6 +822,21 @@ function speakWithOsNativeFallback(
   }
 }
 
+function splitAfterDelimiters(text: string, delimiters: string): string[] {
+  const out: string[] = [];
+  let start = 0;
+  for (let i = 0; i < text.length; i++) {
+    if (delimiters.includes(text[i])) {
+      const part = text.slice(start, i + 1).trim();
+      if (part) out.push(part);
+      start = i + 1;
+    }
+  }
+  const tail = text.slice(start).trim();
+  if (tail) out.push(tail);
+  return out;
+}
+
 /**
  * Splits cleaned speech text into natural chunks with an ultra-short first
  * chunk (<= 48 chars) so Neural TTS begins speaking in ~250-350ms while
@@ -680,10 +846,7 @@ export function splitSpeechSentences(text: string): string[] {
   const trimmed = text.trim();
   if (!trimmed) return [];
 
-  const rawSentences = trimmed
-    .split(/(?<=[。！？.!?\n])/)
-    .map((s) => s.trim())
-    .filter(Boolean);
+  const rawSentences = splitAfterDelimiters(trimmed, "。！？.!?\n");
 
   const chunks: string[] = [];
   for (let i = 0; i < rawSentences.length; i++) {
@@ -693,7 +856,7 @@ export function splitSpeechSentences(text: string): string[] {
       if (s.length <= 48) {
         chunks.push(s);
       } else {
-        const sub = s.split(/(?<=[，,；;：:])/);
+        const sub = splitAfterDelimiters(s, "，,；;：:");
         let first = "";
         let rest = "";
         for (const part of sub) {

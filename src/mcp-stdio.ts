@@ -1,6 +1,6 @@
 import * as fs from "fs/promises";
 import os from "os";
-import { spawn, type ChildProcess } from "process";
+import process, { spawn, type ChildProcess } from "process";
 import type { OpenAIToolDef } from "./harness";
 import { extractJsonArray } from "ranlexer/stream";
 import type { WebSearchResult } from "./web";
@@ -103,6 +103,22 @@ async function resolveChromeMcpBinary(): Promise<{ cmd: string; args: string[] }
   };
 }
 
+function isSafeWsPath(wsPath: string): boolean {
+  if (!wsPath.startsWith("/") || wsPath.length < 2) return false;
+  for (let i = 1; i < wsPath.length; i++) {
+    const c = wsPath.charCodeAt(i);
+    const ok =
+      (c >= 48 && c <= 57) ||
+      (c >= 65 && c <= 90) ||
+      (c >= 97 && c <= 122) ||
+      c === 47 ||
+      c === 95 ||
+      c === 45;
+    if (!ok) return false;
+  }
+  return true;
+}
+
 export function isChromeMcpConnected(): boolean {
   return activeProc !== null && activeConn !== null;
 }
@@ -146,22 +162,33 @@ export async function connectChromeMcp(onExit?: () => void): Promise<StdioMcpCon
 
   // If Stoa itself can read Chrome's DevToolsActivePort, pass --wsEndpoint directly
   // so the spawned Node child process never hits macOS TCC EPERM reading Chrome's container.
-  let connectArg = "--autoConnect";
+  const connectArgs: string[] = ["--autoConnect"];
   try {
     const activePortPath = `${os.homedir()}/Library/Application Support/Google/Chrome/DevToolsActivePort`;
     const raw = (await fs.readFile(activePortPath, "utf8")).trim();
     const lines = raw.split("\n").map((l) => l.trim()).filter(Boolean);
     const port = Number(lines[0]);
     const wsPath = lines[1];
-    if (Number.isInteger(port) && port > 0 && wsPath && wsPath.startsWith("/")) {
-      connectArg = `--wsEndpoint "ws://127.0.0.1:${port}${wsPath}"`;
+    if (
+      Number.isInteger(port) &&
+      port > 0 &&
+      port <= 65535 &&
+      wsPath &&
+      isSafeWsPath(wsPath)
+    ) {
+      connectArgs.splice(0, connectArgs.length, "--wsEndpoint", `ws://127.0.0.1:${port}${wsPath}`);
     }
   } catch {
     // Fall back to --autoConnect
   }
 
-  const shellCmd = `PATH="${extraPath}:$PATH" "${args[0]}" ${connectArg} --no-usage-statistics`;
-  const proc = spawn("sh", ["-c", shellCmd], { lines: true, stdin: "pipe" });
+  const hostPath = process.env.PATH ?? "";
+  const mergedPath = hostPath ? `${extraPath}:${hostPath}` : extraPath;
+  const proc = spawn(
+    "/usr/bin/env",
+    [`PATH=${mergedPath}`, args[0], ...connectArgs, "--no-usage-statistics"],
+    { lines: true, stdin: "pipe" },
+  );
   activeProc = proc;
 
   proc.on("stdout", (line) => {
@@ -190,48 +217,59 @@ export async function connectChromeMcp(onExit?: () => void): Promise<StdioMcpCon
     }
   });
 
+  proc.on("stderr", () => {
+    // Drain stderr so verbose MCP logs never block the child pipe buffer.
+  });
+
   proc.on("exit", () => {
     if (activeProc === proc) {
       activeProc = null;
       activeConn = null;
+      for (const [, p] of pending) {
+        clearTimeout(p.timer);
+        p.reject(new Error("Chrome MCP exited"));
+      }
+      pending.clear();
+      onExit?.();
     }
-    for (const [, p] of pending) {
-      clearTimeout(p.timer);
-      p.reject(new Error("Chrome MCP exited"));
-    }
-    pending.clear();
-    onExit?.();
   });
 
-  await sendJsonRpc(
-    "initialize",
-    {
-      protocolVersion: "2025-03-26",
-      capabilities: {},
-      clientInfo: { name: "Stoa", version: "0.1.0" },
-    },
-    12_000,
-  );
-  sendNotification("notifications/initialized", {});
+  try {
+    await sendJsonRpc(
+      "initialize",
+      {
+        protocolVersion: "2025-03-26",
+        capabilities: {},
+        clientInfo: { name: "Stoa", version: "0.1.0" },
+      },
+      12_000,
+    );
+    sendNotification("notifications/initialized", {});
 
-  const listRes = (await sendJsonRpc("tools/list", {}, 10_000)) as {
-    tools?: Array<{ name: string; description?: string; inputSchema?: Record<string, unknown> }>;
-  };
+    const listRes = (await sendJsonRpc("tools/list", {}, 10_000)) as {
+      tools?: Array<{ name: string; description?: string; inputSchema?: Record<string, unknown> }>;
+    };
 
-  const tools: StdioMcpTool[] = (listRes?.tools ?? [])
-    .filter((t) => CURATED_CHROME_TOOLS.has(t.name))
-    .map((t) => ({
-      name: `chrome__${t.name}`,
-      description: t.description ?? `Chrome DevTools tool: ${t.name}`,
-      inputSchema: t.inputSchema ?? { type: "object", properties: {} },
-    }));
+    const tools: StdioMcpTool[] = (listRes?.tools ?? [])
+      .filter((t) => CURATED_CHROME_TOOLS.has(t.name))
+      .map((t) => ({
+        name: `chrome__${t.name}`,
+        description: t.description ?? `Chrome DevTools tool: ${t.name}`,
+        inputSchema: t.inputSchema ?? { type: "object", properties: {} },
+      }));
 
-  activeConn = {
-    name: "Local Chrome (CDP)",
-    command: cmd,
-    tools,
-  };
-  return activeConn;
+    activeConn = {
+      name: "Local Chrome (CDP)",
+      command: cmd,
+      tools,
+    };
+    return activeConn;
+  } catch (err) {
+    if (activeProc === proc) {
+      disconnectChromeMcp();
+    }
+    throw err;
+  }
 }
 
 export function chromeMcpToolsToOpenAI(tools: StdioMcpTool[]): OpenAIToolDef[] {
@@ -246,7 +284,9 @@ export function chromeMcpToolsToOpenAI(tools: StdioMcpTool[]): OpenAIToolDef[] {
 }
 
 export async function callChromeMcpTool(prefixedName: string, rawArgs: string): Promise<string> {
-  const realName = prefixedName.replace(/^chrome__/, "");
+  const realName = prefixedName.startsWith("chrome__")
+    ? prefixedName.slice("chrome__".length)
+    : prefixedName;
   let parsedArgs: Record<string, unknown> = {};
   if (rawArgs.trim()) {
     try {
