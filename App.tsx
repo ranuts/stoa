@@ -755,7 +755,11 @@ function App() {
           onOpenDeviceSwitcher={remoteBridge.openDeviceSwitcher}
           onOpenRemoteScreen={() => remoteBridge.remoteScreenOpen.set(true)}
           onToggleSidebar={() => store.sidebarOpen.update((v) => !v)}
-          onOpenModels={() => openDrawer("models")}
+          onOpenModels={() => {
+            if (!desktop) store.modelsSubTab.set("cloud");
+            openDrawer("models");
+          }}
+          onOpenNetwork={() => openDrawer("network")}
           onOpenAdvanced={() => {
             const cur = store.activeSession();
             if (cur.messages.length > 4) {
@@ -905,7 +909,16 @@ function App() {
                 >
                   {desktop ? renderComposer("down") : undefined}
                 </WelcomeStage>
-                <If when={!desktop}>
+                <If
+                  when={
+                    !desktop &&
+                    (web ||
+                      Boolean(mobile && store.remoteDesktop()) ||
+                      (store.routeTarget() === "local" && store.status().state === "online") ||
+                      (store.routeTarget() === "cloud" &&
+                        isCloudConfigReady(store.cloudConfig(), store.cloudProviderUrls())))
+                  }
+                >
                   <View class="px-3 pb-3 pt-1.5">{renderComposer("up")}</View>
                 </If>
               </View>

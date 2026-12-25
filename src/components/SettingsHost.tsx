@@ -281,6 +281,10 @@ export function SettingsHost(props: SettingsHostProps) {
         onPairDesktop={remoteBridge.pairDesktopFromLink}
         onSelectRemoteDevice={remoteBridge.selectRemoteDevice}
         onUnpairDesktop={remoteBridge.unpairDesktop}
+        onOpenRemoteScreen={() => {
+          store.drawerOpen.set(false);
+          remoteBridge.remoteScreenOpen.set(true);
+        }}
         searchApiProvider={store.searchApiProvider}
         searchApiKey={store.searchApiKey}
         onSetSearchApiProvider={(prov) => store.searchApiProvider.set(prov)}

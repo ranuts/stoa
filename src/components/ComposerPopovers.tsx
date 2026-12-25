@@ -158,10 +158,11 @@ export function ComposerPopovers(props: ComposerPopoversProps) {
         >
           <Scroll class={scrollMaxClass()}>
             <View class="flex-col gap-0.5">
-              <Text class="px-2.5 py-1 text-xs font-medium text-muted-foreground">
-                {L("composer.localModelsHeader")}
-              </Text>
-              <Each of={quickLocalModels()} key={(m) => m.id}>
+              <If when={props.desktop}>
+                <Text class="px-2.5 py-1 text-xs font-medium text-muted-foreground">
+                  {L("composer.localModelsHeader")}
+                </Text>
+                <Each of={quickLocalModels()} key={(m) => m.id}>
                 {(m) => {
                   const isRun = () =>
                     props.routeTarget() === "local" && props.runningModelId() === m().id;
@@ -224,9 +225,10 @@ export function ComposerPopovers(props: ComposerPopoversProps) {
                     </View>
                   );
                 }}
-              </Each>
+                </Each>
 
-              <View class="h-px bg-border my-1" />
+                <View class="h-px bg-border my-1" />
+              </If>
               <Text class="px-2.5 py-0.5 text-xs font-medium text-muted-foreground">
                 {L("composer.cloudModelsHeader")}
               </Text>

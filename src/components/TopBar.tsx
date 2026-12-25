@@ -31,6 +31,7 @@ export interface TopBarProps {
   onOpenRemoteScreen?: () => void;
   onToggleSidebar: () => void;
   onOpenModels: () => void;
+  onOpenNetwork?: () => void;
   onOpenAdvanced: () => void;
   onToggleWorkspacePanel: () => void;
   mainView?: () => "chat" | "scheduled";
@@ -102,8 +103,10 @@ export function TopBar(props: TopBarProps) {
                 onPress={() => {
                   if (props.remoteDeviceName?.() && props.onOpenDeviceSwitcher) {
                     props.onOpenDeviceSwitcher();
-                  } else if (props.onOpenModelMenu) {
-                    props.onOpenModelMenu();
+                  } else if (props.isModelReady?.()) {
+                    props.onOpenModels();
+                  } else if (props.onOpenNetwork) {
+                    props.onOpenNetwork();
                   } else {
                     props.onOpenModels();
                   }
@@ -117,7 +120,7 @@ export function TopBar(props: TopBarProps) {
                         : "bg-amber-500"
                       : props.isModelReady?.()
                         ? "bg-emerald-500"
-                        : "bg-muted-foreground/60"
+                        : "bg-accent"
                   }`}
                 />
                 <Text
@@ -126,7 +129,9 @@ export function TopBar(props: TopBarProps) {
                 >
                   {props.remoteDeviceName?.()
                     ? props.remoteDeviceName?.()
-                    : props.modelLabel?.() || "Stoa"}
+                    : props.isModelReady?.()
+                      ? props.modelLabel?.() || "Stoa"
+                      : tr(props.locale?.() ?? "en", "mobileOnboard.connectPill")}
                 </Text>
                 <Icon name="chevron-down" size={12} tone="muted" />
               </View>

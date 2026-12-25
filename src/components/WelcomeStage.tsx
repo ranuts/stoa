@@ -144,6 +144,10 @@ export function WelcomeStage(props: WelcomeStageProps) {
                 </View>
               </View>
 
+              <Text class="text-xs text-muted-foreground leading-5">
+                {L("mobileOnboard.cameraQrHint")}
+              </Text>
+
               <View
                 role="button"
                 class="w-full h-11 rounded-full bg-accent items-center justify-center active:opacity-85 transition-all"

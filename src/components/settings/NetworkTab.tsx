@@ -70,14 +70,18 @@ export function NetworkTab(props: SettingsModalProps) {
 
   return (
     <View class="flex-col gap-5">
-      <SettingsPageHeader
-        title={L("settings.tabNetwork")}
-        subtitle={L("settings.networkSubtitle")}
-      />
+      <If when={props.desktop}>
+        <SettingsPageHeader
+          title={L("settings.tabNetwork")}
+          subtitle={L("settings.networkSubtitle")}
+        />
+      </If>
 
       {/* Card 1: Mobile Companion Connection (Plain-Language, Zero Nested Boxes) */}
       <View class="flex-col gap-1.5">
-        <SectionLabel title={L("settings.sectionMobileSync")} />
+        <If when={props.desktop}>
+          <SectionLabel title={L("settings.sectionMobileSync")} />
+        </If>
         <View class="rounded-2xl bg-card border border-border/80">
           <If when={props.desktop}>
             <View class="px-5 py-4 flex-col gap-4">
@@ -342,28 +346,41 @@ export function NetworkTab(props: SettingsModalProps) {
                 </View>
               </If>
 
-              {/* 3-Step Plain-Language Guide on Mobile */}
-              <If when={(props.remoteDevices?.().length ?? 0) === 0}>
-                <View class="rounded-xl bg-secondary/70 px-3 py-2.5 flex-col gap-1">
-                  <Text class="text-xs text-foreground leading-5">
-                    {L("mobileOnboard.step1")}
-                  </Text>
-                  <Text class="text-xs text-foreground leading-5">
-                    {L("mobileOnboard.step2")}
-                  </Text>
-                  <Text class="text-xs text-foreground leading-5">
-                    {L("mobileOnboard.step3")}
+              {/* Direct UU-style Remote Screen & Control entry when connected */}
+              <If when={Boolean(props.remoteConnected?.()) && Boolean(props.onOpenRemoteScreen)}>
+                <View
+                  role="button"
+                  class="w-full h-11 px-4 rounded-full bg-accent items-center justify-center active:opacity-85 transition-all"
+                  onPress={props.onOpenRemoteScreen}
+                >
+                  <Text class="text-sm font-semibold text-white">
+                    {L("mobileOnboard.openRemoteScreenBtn")}
                   </Text>
                 </View>
               </If>
 
-              {/* 1-Tap Clipboard Pair (soft accent CTA instead of harsh blinding white slab) */}
+              {/* Concise Plain-Language Camera QR + Clipboard Guide on Mobile */}
+              <If when={(props.remoteDevices?.().length ?? 0) === 0}>
+                <Text class="text-xs text-muted-foreground leading-5">
+                  {L("mobileOnboard.cameraQrHint")}
+                </Text>
+              </If>
+
+              {/* 1-Tap Clipboard Pair */}
               <View
                 role="button"
-                class="w-full h-11 px-4 rounded-xl bg-accent items-center justify-center active:opacity-85 transition-all"
+                class={`w-full h-11 px-4 rounded-full items-center justify-center active:opacity-85 transition-all ${
+                  (props.remoteDevices?.().length ?? 0) > 0
+                    ? "bg-secondary border border-border"
+                    : "bg-accent"
+                }`}
                 onPress={pasteAndPairFromClipboard}
               >
-                <Text class="text-sm font-semibold text-white">
+                <Text
+                  class={`text-sm font-semibold ${
+                    (props.remoteDevices?.().length ?? 0) > 0 ? "text-foreground" : "text-white"
+                  }`}
+                >
                   {(props.remoteDevices?.().length ?? 0) > 0
                     ? L("remote.addAnotherDesktop")
                     : L("settings.mobilePastePair")}

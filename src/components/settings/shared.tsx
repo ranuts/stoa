@@ -131,6 +131,7 @@ export interface SettingsModalProps {
   onPairDesktop?: (rawLink: string) => void;
   onSelectRemoteDevice?: (id: string) => void;
   onUnpairDesktop?: (id?: string) => void;
+  onOpenRemoteScreen?: () => void;
   searchApiProvider: () => SearchApiProvider;
   searchApiKey: () => string;
   onSetSearchApiProvider: (provider: SearchApiProvider) => void;
