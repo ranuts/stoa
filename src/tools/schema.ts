@@ -46,7 +46,7 @@ export function isMutatingTool(name: string): boolean {
   if (name.startsWith("gmail__")) {
     return !READ_ONLY_GMAIL_TOOLS.has(name);
   }
-  if (name.startsWith("mcp__")) {
+  if (name.startsWith("mcp__") || (name.startsWith("mcp_") && name.includes("__"))) {
     const bare = name.slice(name.lastIndexOf("__") + 2);
     return !READ_ONLY_MCP_VERB_RE.test(bare);
   }

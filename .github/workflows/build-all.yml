@@ -106,7 +106,7 @@ jobs:
             .nsh/out/Stoa-macos.dmg
             .nsh/out/Stoa-windows-x64.zip
             .nsh/out/Stoa-linux-x64.tar.gz
-          if-no-files-found: warn
+          if-no-files-found: error
 
   package-android:
     needs: verify

@@ -81,7 +81,7 @@ export function PermissionsCard(props: { locale: () => Locale }) {
           </View>
         </View>
         <View class="rounded-xl bg-card border border-border/80 overflow-hidden">
-          <Each of={perms()}>
+          <Each of={perms()} key={(p) => p.id}>
             {(item, idx) => {
               const badge = () => permBadge(item().status);
               return (

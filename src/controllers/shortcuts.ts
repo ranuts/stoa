@@ -31,7 +31,11 @@ export function dismissTopOverlayOrAbort(ctx: GlobalShortcutContext): void {
   } else if (store.permMenuOpen()) {
     store.permMenuOpen.set(false);
   } else if (store.drawerOpen()) {
-    store.drawerOpen.set(false);
+    if (store.settingsSearchQuery().trim()) {
+      store.settingsSearchQuery.set("");
+    } else {
+      store.drawerOpen.set(false);
+    }
   } else if (store.isGenerating()) {
     ctx.abortGeneration();
   }

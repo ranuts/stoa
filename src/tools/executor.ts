@@ -227,10 +227,17 @@ export async function executeLocalTool(
         if (!pattern) return "Error: pattern is required";
         const baseDir = resolveToolPath(String(args.path ?? workspaceDir ?? ""), workspaceDir);
         if (!baseDir) return "Error: workspace directory is required";
+        const realBaseDir = await resolveSymlinkTarget(baseDir);
+        if (isSensitivePath(realBaseDir)) {
+          return "Error: globbing sensitive directory is blocked";
+        }
+        if (workspaceDir && !(await isRealPathInsideWorkspace(realBaseDir, workspaceDir))) {
+          return `Error: glob_files target "${baseDir}" resolves outside workspace "${workspaceDir}"`;
+        }
         const limit =
           typeof args.limit === "number" ? Math.min(100, Math.max(1, Math.floor(args.limit))) : 40;
         const allFiles: string[] = [];
-        await walkWorkspaceFiles(baseDir, "", allFiles, 600, 5);
+        await walkWorkspaceFiles(realBaseDir, "", allFiles, 600, 5);
         const hasWildcard = pattern.includes("*") || pattern.includes("?");
         const needle = pattern.toLowerCase();
         const matches = allFiles
@@ -251,6 +258,13 @@ export async function executeLocalTool(
         if (!query) return "Error: query is required";
         const baseDir = resolveToolPath(String(args.path ?? workspaceDir ?? ""), workspaceDir);
         if (!baseDir) return "Error: workspace directory is required";
+        const realBaseDir = await resolveSymlinkTarget(baseDir);
+        if (isSensitivePath(realBaseDir)) {
+          return "Error: searching sensitive directory is blocked";
+        }
+        if (workspaceDir && !(await isRealPathInsideWorkspace(realBaseDir, workspaceDir))) {
+          return `Error: search_workspace target "${baseDir}" resolves outside workspace "${workspaceDir}"`;
+        }
         const limit =
           typeof args.limit === "number" ? Math.min(80, Math.max(1, Math.floor(args.limit))) : 30;
         const isRegex = Boolean(args.isRegex);
@@ -267,7 +281,7 @@ export async function executeLocalTool(
         }
         const needle = query.toLowerCase();
         const allFiles: string[] = [];
-        await walkWorkspaceFiles(baseDir, "", allFiles, 400, 5);
+        await walkWorkspaceFiles(realBaseDir, "", allFiles, 400, 5);
 
         const hits: string[] = [];
         for (const rel of allFiles) {
@@ -275,7 +289,7 @@ export async function executeLocalTool(
           const dotIdx = rel.lastIndexOf(".");
           const ext = dotIdx >= 0 ? rel.slice(dotIdx).toLowerCase() : "";
           if (BINARY_EXTS.has(ext)) continue;
-          const full = `${baseDir}/${rel}`;
+          const full = `${realBaseDir}/${rel}`;
           let text: string;
           try {
             const st = await fs.stat(full);

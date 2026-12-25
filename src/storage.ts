@@ -39,6 +39,9 @@ export interface PersistedSettings {
   midStreamBehavior?: "queue" | "steer";
   cloudProviderUrls?: Record<string, string>;
   cloudProviderModels?: Record<string, string[]>;
+  providerFailoverOrder?: string[];
+  temperature?: number;
+  maxTokens?: number;
   customSkills?: CustomSkill[];
   memories?: MemoryItem[];
   scheduledTasks?: ScheduledTask[];

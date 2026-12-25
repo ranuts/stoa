@@ -115,8 +115,10 @@ export function MessageList(props: MessageListProps) {
     prevMsgCount = count;
   });
 
-  const listSessionKey = () =>
-    `${props.sessionId?.() ?? "default"}:${props.messagesLoaded?.() === false ? "loading" : "ready"}`;
+  const listSessionKey = computed(
+    () =>
+      `${props.sessionId?.() ?? "default"}:${props.messagesLoaded?.() === false ? "loading" : "ready"}`,
+  );
 
   let copyTimer: ReturnType<typeof setTimeout> | null = null;
   const triggerMsgCopy = (id: string, text: string) => {
@@ -192,14 +194,15 @@ export function MessageList(props: MessageListProps) {
           const isEditing = computed(() => editingMsgId() === msg().id);
           // Push newly sent turn cleanly into view with ample reading canvas below,
           // matching ChatGPT / Claude / DeepSeek conversation spacing.
-          const needsViewportSpace = () =>
-            !isUser() && isLastMessage() && props.messages().length >= 3;
+          const needsViewportSpace = computed(
+            () => !isUser() && isLastMessage() && props.messages().length >= 3,
+          );
 
-          const dynamicMinHeight = () => {
+          const dynamicMinHeight = computed(() => {
             const vh = viewportHeight();
             if (vh <= 0) return 200;
             return Math.max(120, Math.min(Math.round(vh * 0.52), Math.max(120, vh - 180)));
-          };
+          });
 
           return (
             <View
@@ -235,7 +238,7 @@ export function MessageList(props: MessageListProps) {
                       {/* Attached Images */}
                       <If when={Boolean(msg().images && msg().images!.length > 0)}>
                         <View class="flex-row flex-wrap gap-2 mb-2.5">
-                          <Each of={msg().images ?? []} key="index">
+                          <Each of={msg().images ?? []} key={(img) => img.id}>
                             {(img) => (
                               <Image
                                 src={img().dataUrl}
@@ -276,7 +279,7 @@ export function MessageList(props: MessageListProps) {
                               {(msg().plan ?? []).length}
                             </Text>
                           </View>
-                          <Each of={msg().plan ?? []}>
+                          <Each of={msg().plan ?? []} key={(s) => s.title}>
                             {(step) => (
                               <View class="flex-row items-center gap-2">
                                 <Text
@@ -362,7 +365,7 @@ export function MessageList(props: MessageListProps) {
                       {/* Inline Published Artifact Cards (token rounded-2xl card + rounded-lg icon tile) */}
                       <If when={!isUser() && Boolean(msg().artifacts && msg().artifacts!.length > 0)}>
                         <View class="mt-2.5 flex-col gap-2">
-                          <Each of={msg().artifacts ?? []}>
+                          <Each of={msg().artifacts ?? []} key={(a) => a.id ?? `${a.title}:${a.lang}`}>
                             {(art) => (
                               <View
                                 role="button"

@@ -175,6 +175,19 @@ function parseDataUrlBase64(dataUrl: string): { mediaType: string; data: string 
   return { mediaType: m[1], data: m[2] };
 }
 
+function sanitizeJsonValue(val: unknown): unknown {
+  if (typeof val === "string") return maskSecretsForCloud(val).text;
+  if (Array.isArray(val)) return val.map(sanitizeJsonValue);
+  if (val && typeof val === "object") {
+    const out: Record<string, unknown> = {};
+    for (const [k, v] of Object.entries(val as Record<string, unknown>)) {
+      out[k] = sanitizeJsonValue(v);
+    }
+    return out;
+  }
+  return val;
+}
+
 function sanitizeCloudMessage(msg: Record<string, unknown>): Record<string, unknown> {
   const out: Record<string, unknown> = { ...msg };
   if (typeof out.content === "string") {
@@ -186,6 +199,20 @@ function sanitizeCloudMessage(msg: Record<string, unknown>): Record<string, unkn
       if (typeof b.text === "string") b.text = maskSecretsForCloud(b.text).text;
       if (typeof b.content === "string") b.content = maskSecretsForCloud(b.content).text;
       return b;
+    });
+  }
+  if (Array.isArray(out.tool_calls)) {
+    out.tool_calls = out.tool_calls.map((tc) => {
+      if (!tc || typeof tc !== "object") return tc;
+      const item = { ...(tc as Record<string, unknown>) };
+      if (item.function && typeof item.function === "object") {
+        const fn = { ...(item.function as Record<string, unknown>) };
+        if (typeof fn.arguments === "string") {
+          fn.arguments = maskSecretsForCloud(fn.arguments).text;
+        }
+        item.function = fn;
+      }
+      return item;
     });
   }
   return out;
@@ -286,7 +313,7 @@ export function buildAnthropicMessagesPayload(
           try {
             const parsed = JSON.parse(tc.function?.arguments || "{}") as unknown;
             if (parsed && typeof parsed === "object" && !Array.isArray(parsed)) {
-              inputObj = parsed as Record<string, unknown>;
+              inputObj = sanitizeJsonValue(parsed) as Record<string, unknown>;
             }
           } catch {
             // fallback to empty object

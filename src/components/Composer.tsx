@@ -400,7 +400,7 @@ export function Composer(props: ComposerProps) {
                 </View>
               </View>
             </If>
-            <Each of={props.attachedDocs()}>
+            <Each of={props.attachedDocs()} key={(d) => d.id}>
               {(doc) => (
                 <View class="px-2.5 py-1 rounded-lg bg-muted flex-row items-center gap-1.5">
                   <Icon name="paperclip" size={12} tone="muted" />

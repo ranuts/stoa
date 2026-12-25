@@ -217,6 +217,26 @@ export function detectCloudProvider(
 }
 
 /**
+ * Single source of truth for whether a CloudConfig is ready to execute
+ * (supports API-key providers, keyless `cli://` subprocess backends, and
+ * localhost gateways with `allowEmptyKey`).
+ */
+export function isCloudConfigReady(
+  cloudConfig: { baseUrl: string; apiKey: string; model?: string },
+  providerUrls?: Record<string, string>,
+): boolean {
+  const baseUrl = (cloudConfig.baseUrl || "").trim();
+  if (!baseUrl) return false;
+  if ((cloudConfig.apiKey || "").trim().length > 0) return true;
+  if (baseUrl.toLowerCase().startsWith("cli://")) return true;
+  const prov = detectCloudProvider(baseUrl, providerUrls);
+  if (prov?.allowEmptyKey) {
+    return Boolean(providerUrls?.[prov.id]?.trim() || baseUrl);
+  }
+  return false;
+}
+
+/**
  * Validates an API key and fetches live available model IDs via GET /v1/models.
  */
 export async function fetchProviderModels(

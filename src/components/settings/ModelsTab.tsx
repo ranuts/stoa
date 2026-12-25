@@ -1,4 +1,4 @@
-import { Clipboard, colorScheme, signal, Text, View } from "nsh";
+import { Clipboard, colorScheme, computed, effect, signal, Text, View } from "nsh";
 import { Input } from "nsh/base";
 import {
   CLI_AGENT_DEFINITIONS,
@@ -9,6 +9,7 @@ import {
   CLOUD_PROVIDERS,
   detectCloudProvider,
   fetchProviderModels,
+  isCloudConfigReady,
   type CloudProviderPreset,
 } from "../../cloud-presets";
 import { evaluateModelFit, wiredLimitCommand } from "../../fit";
@@ -44,6 +45,7 @@ export function ModelsTab(props: SettingsModalProps) {
   const detectedGateways = signal<DetectedLocalGateway[]>([]);
   const scanningClis = signal<boolean>(false);
   const detectedClis = signal<DetectedCliAgent[]>([]);
+  let cliAutoScanned = false;
   const failoverOrderNonce = signal<number>(0);
   const customModelDraft = signal<string>("");
   const hfQuery = signal<string>("");
@@ -71,16 +73,18 @@ export function ModelsTab(props: SettingsModalProps) {
     }
   };
 
-  const configuredProviderCount = () =>
+  const configuredProviderCount = computed(() =>
     CLOUD_PROVIDERS.filter((p) => {
       const k = (props.cloudProviderKeys()[p.id] ?? "").trim();
       const u = (props.cloudProviderUrls()[p.id] ?? "").trim();
       if (k) return true;
       return Boolean(p.allowEmptyKey && u);
-    }).length;
+    }).length,
+  );
 
-  const failoverChain = () => {
+  const failoverChain = computed(() => {
     failoverOrderNonce();
+    props.providerFailoverOrder?.();
     return buildCompliantFailoverCandidates({
       primaryBaseUrl: props.cloudConfig().baseUrl,
       primaryModel: props.cloudConfig().model,
@@ -88,11 +92,11 @@ export function ModelsTab(props: SettingsModalProps) {
       providerUrls: props.cloudProviderUrls(),
       providerModels: props.cloudProviderModels(),
     });
-  };
+  });
 
   const moveFailoverProvider = (providerId: string, dir: -1 | 1) => {
     const currentIds = failoverChain().map((c) => c.providerId);
-    const existing = getProviderFailoverOrder();
+    const existing = props.providerFailoverOrder?.() ?? getProviderFailoverOrder();
     const base = Array.from(new Set([...existing, ...currentIds]));
     const idx = base.indexOf(providerId);
     const nextIdx = idx + dir;
@@ -100,6 +104,7 @@ export function ModelsTab(props: SettingsModalProps) {
     const copy = [...base];
     [copy[idx], copy[nextIdx]] = [copy[nextIdx], copy[idx]];
     setProviderFailoverOrder(copy);
+    props.onSetProviderFailoverOrder?.(copy);
     failoverOrderNonce.update((n) => n + 1);
   };
 
@@ -128,22 +133,31 @@ export function ModelsTab(props: SettingsModalProps) {
     props.onNotice(L("models.localGwConnected", { name: gw.name }));
   };
 
-  const handleDetectClis = async () => {
+  const handleDetectClis = async (silent = false) => {
     if (scanningClis()) return;
     scanningClis.set(true);
     try {
       const found = await detectInstalledCliAgents();
       detectedClis.set(found);
-      const installedCount = found.filter((c) => c.installed).length;
-      props.onNotice(
-        installedCount > 0
-          ? L("models.cliScanFound", { count: installedCount })
-          : L("models.cliScanNone"),
-      );
+      if (!silent) {
+        const installedCount = found.filter((c) => c.installed).length;
+        props.onNotice(
+          installedCount > 0
+            ? L("models.cliScanFound", { count: installedCount })
+            : L("models.cliScanNone"),
+        );
+      }
     } finally {
       scanningClis.set(false);
     }
   };
+
+  effect(() => {
+    if (props.desktop && props.modelsSubTab() === "cloud" && !cliAutoScanned) {
+      cliAutoScanned = true;
+      void handleDetectClis(true);
+    }
+  });
 
   const handleConnectCliAgent = (cli: DetectedCliAgent) => {
     const def = CLI_AGENT_DEFINITIONS[cli.id];
@@ -319,7 +333,7 @@ export function ModelsTab(props: SettingsModalProps) {
             <View
               class={`w-2 h-2 rounded-full ${
                 props.routeTarget() === "cloud"
-                  ? Boolean(props.cloudConfig().apiKey.trim())
+                  ? isCloudConfigReady(props.cloudConfig(), props.cloudProviderUrls())
                     ? "bg-emerald-500"
                     : "bg-amber-500"
                   : props.runningModelId()
@@ -407,8 +421,8 @@ export function ModelsTab(props: SettingsModalProps) {
           </If>
 
           <View class="rounded-xl bg-card border border-border">
-            <Each of={PRIMARY_MODELS}>{renderModelRow}</Each>
-            <Each of={props.customModels()}>{renderModelRow}</Each>
+            <Each of={PRIMARY_MODELS} key={(m) => m.id}>{renderModelRow}</Each>
+            <Each of={props.customModels()} key={(m) => m.id}>{renderModelRow}</Each>
             <If when={props.desktop}>
               <FormRow
                 label={props.t().importGguf}
@@ -446,7 +460,7 @@ export function ModelsTab(props: SettingsModalProps) {
               </View>
               <If when={hfRepos().length > 0}>
                 <View class="flex-col border-t border-border/70 pt-1">
-                  <Each of={hfRepos()}>
+                  <Each of={hfRepos()} key={(r) => r.id}>
                     {(repo) => {
                       const open = () => hfExpandedRepo() === repo().id;
                       return (
@@ -470,7 +484,7 @@ export function ModelsTab(props: SettingsModalProps) {
                                   {L("hf.loadingQuants")}
                                 </Text>
                               </If>
-                              <Each of={hfFiles()}>
+                              <Each of={hfFiles()} key={(f) => f.fileName}>
                                 {(file) => {
                                   const fit = () =>
                                     evaluateModelFit(
@@ -529,7 +543,7 @@ export function ModelsTab(props: SettingsModalProps) {
 
           <If when={showMoreModels()}>
             <View class="rounded-xl bg-card border border-border">
-              <Each of={EXTRA_MODELS}>{renderModelRow}</Each>
+              <Each of={EXTRA_MODELS} key={(m) => m.id}>{renderModelRow}</Each>
               <If when={props.desktop}>
                 <FormRow
                   label={props.t().scanGgufs}
@@ -982,7 +996,7 @@ export function ModelsTab(props: SettingsModalProps) {
                           </Text>
                           <If when={availModels().length > 0}>
                             <View class="flex-row flex-wrap gap-1.5">
-                              <Each of={availModels().slice(0, 10)}>
+                              <Each of={availModels().slice(0, 10)} key={(id) => id}>
                                 {(modelId) => {
                                   const isCurrent = () =>
                                     props.routeTarget() === "cloud" &&

@@ -1,10 +1,13 @@
 import { describe, expect, test } from "nsh/test";
 import { buildAnthropicMessagesPayload } from "./client";
+import { isCloudConfigReady } from "./cloud-presets";
 import { EMBEDDED_GATEWAY_SCRIPT } from "./gateway";
 import { approvalScopeKey, assessToolRisk } from "./hitl";
 import { selectRelevantMemories } from "./memory";
+import { recordProviderFailure, resetProviderPoolForTests } from "./provider-pool";
 import { maskSecretsForCloud } from "./secret-mask";
 import { buildSeatbeltProfile } from "./tools/os-sandbox";
+import { normalizePosixPath, resolveToolPath } from "./tools/sandbox";
 import { isMutatingTool, selectToolsForTurn, type OpenAIToolDef } from "./tools/schema";
 import { parseStoaUrl } from "./url-handler";
 
@@ -132,9 +135,69 @@ describe("Security & runtime hardening regressions", () => {
     expect(selected.map((m) => m.id)).toEqual(["1", "3"]);
   });
 
-  test("embedded local gateway enforces auth/origin checks and removes wildcard CORS", () => {
+  test("embedded local gateway enforces auth/origin checks, timingSafeEqual, stdin EOF exit, and streaming tool_use", () => {
     expect(EMBEDDED_GATEWAY_SCRIPT).not.toContain('Access-Control-Allow-Origin", "*"');
     expect(EMBEDDED_GATEWAY_SCRIPT).toContain("isAuthorized");
+    expect(EMBEDDED_GATEWAY_SCRIPT).toContain("timingSafeEqual");
+    expect(EMBEDDED_GATEWAY_SCRIPT).toContain('rl.on("close"');
+    expect(EMBEDDED_GATEWAY_SCRIPT).toContain("CLOUD_HTTP_READY");
+    expect(EMBEDDED_GATEWAY_SCRIPT).toContain("maskOutboundPayload");
+    expect(EMBEDDED_GATEWAY_SCRIPT).toContain("input_json_delta");
+    expect(EMBEDDED_GATEWAY_SCRIPT).toContain("pongTimer");
     expect(EMBEDDED_GATEWAY_SCRIPT).toContain("Cross-origin browser requests are blocked");
+  });
+
+  test("Multi-MCP registry tool names (mcp_<sid>__<tool>) respect mutating/readonly gates", () => {
+    expect(isMutatingTool("mcp_memory__create_entity")).toBe(true);
+    expect(isMutatingTool("mcp_github__delete_issue")).toBe(true);
+    expect(isMutatingTool("mcp_memory__read_graph")).toBe(false);
+    expect(isMutatingTool("mcp_docs__search_docs")).toBe(false);
+  });
+
+  test("Windows drive paths normalize traversal segments and tool_use inputs mask secrets", () => {
+    expect(normalizePosixPath("C:\\Users\\dev\\..\\..\\Windows\\System32")).toBe(
+      "C:/Windows/System32",
+    );
+    expect(resolveToolPath("C:\\repo\\..\\secret\\.env")).toBe("C:/secret/.env");
+
+    const anthropicMsgs = buildAnthropicMessagesPayload(
+      [{ id: "u1", role: "user", content: "Run check" }],
+      [
+        {
+          role: "assistant",
+          content: null,
+          tool_calls: [
+            {
+              id: "call_secret",
+              type: "function",
+              function: {
+                name: "run_shell",
+                arguments: JSON.stringify({
+                  command: "curl -H 'Authorization: Bearer eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.aaa.bbb'",
+                }),
+              },
+            },
+          ],
+        },
+      ],
+    );
+    const serialized = JSON.stringify(anthropicMsgs);
+    expect(serialized).not.toContain("eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9");
+    expect(serialized).toContain("[REDACTED_");
+  });
+
+  test("isCloudConfigReady supports keyless CLI & local-gateway routes and subscription limits use 5m cooldown", () => {
+    expect(isCloudConfigReady({ baseUrl: "cli://claude", apiKey: "" })).toBe(true);
+    expect(
+      isCloudConfigReady(
+        { baseUrl: "http://127.0.0.1:11434/v1", apiKey: "" },
+        { "local-gateway": "http://127.0.0.1:11434/v1" },
+      ),
+    ).toBe(true);
+    expect(isCloudConfigReady({ baseUrl: "https://api.openai.com", apiKey: "" })).toBe(false);
+
+    resetProviderPoolForTests();
+    const cd = recordProviderFailure("claude-cli", "You hit your usage limit", 1_700_000_000_000);
+    expect(cd).toBe(5 * 60_000);
   });
 });

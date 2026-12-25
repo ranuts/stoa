@@ -155,7 +155,9 @@ export function recordProviderFailure(
   const st = getOrCreateStats(providerId, now);
   st.consecutiveFailures += 1;
   st.lastError = errMsg.slice(0, 140);
-  const isQuota = /quota|insufficient_quota|billing|credit/i.test(errMsg);
+  const isQuota = /quota|insufficient_quota|billing|credit|usage[\s_-]?limit|limit reached|hit your limit/i.test(
+    errMsg,
+  );
   const isRateLimit = /\b429\b|rate[\s_-]?limit|overloaded/i.test(errMsg);
   const cooldownMs = isQuota ? 5 * 60_000 : isRateLimit ? 60_000 : 30_000;
   st.cooldownUntil = now + cooldownMs;

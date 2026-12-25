@@ -1,9 +1,14 @@
-import { cleanup, computed, effect, keyboardFrame, mount, safeArea, Scroll, signal, Text, View } from "nsh";
+import { batch, cleanup, computed, effect, keyboardFrame, mount, safeArea, Scroll, signal, Text, View } from "nsh";
 import { Link } from "nsh/base";
 import { Application, Window } from "nsh/desktop";
 import { promptForUpdate } from "nsh/updater";
 import { restoreKvSlot, saveKvSlot } from "./src/client";
-import { CLOUD_PROVIDERS, detectCloudProvider, type CloudProviderId } from "./src/cloud-presets";
+import {
+  CLOUD_PROVIDERS,
+  detectCloudProvider,
+  isCloudConfigReady,
+  type CloudProviderId,
+} from "./src/cloud-presets";
 import { matchSlashCommands, type SlashCommand } from "./src/commands";
 import { ApprovalModal } from "./src/components/ApprovalModal";
 import { AskUserModal } from "./src/components/AskUserModal";
@@ -433,15 +438,15 @@ function App() {
     cleanup(dispose);
   });
 
-  const contextPercent = computed(() => {
-    const cap =
-      store.contextMode() === "64k-q4" ? 65536 : store.contextMode() === "16k" ? 16384 : 32768;
-    const chars = store
+  const contextPercent = store.contextPercent;
+
+  const promptHistory = computed(() =>
+    store
       .activeSession()
-      .messages.reduce((sum, m) => sum + m.content.length + (m.reasoning?.length ?? 0), 0);
-    const estTok = Math.ceil(chars / 3.2);
-    return Math.min(100, Math.round((estTok / cap) * 100));
-  });
+      .messages.filter((m) => m.role === "user" && m.content.trim().length > 0)
+      .map((m) => m.content.trim())
+      .reverse(),
+  );
 
   const activeDeliverables = computed(() => {
     const seen = new Map<string, import("./src/types").DeliverableFile>();
@@ -511,18 +516,20 @@ function App() {
     const key = store.cloudProviderKeys()[providerId]?.trim() ?? "";
     const resolvedBaseUrl =
       explicitBaseUrl?.trim() || store.cloudProviderUrls()[providerId]?.trim() || prov.baseUrl;
-    if (!key && !prov.isCustom) {
+    if (!key && !prov.isCustom && !prov.allowEmptyKey) {
       store.modelsSubTab.set("cloud");
       openDrawer("models");
       showNotice(tr(store.locale(), "notices.enterProviderKeyFirst", { provider: prov.label }));
       return;
     }
-    store.cloudConfig.set({
-      baseUrl: resolvedBaseUrl,
-      apiKey: key,
-      model,
+    batch(() => {
+      store.cloudConfig.set({
+        baseUrl: resolvedBaseUrl,
+        apiKey: key,
+        model,
+      });
+      store.routeTarget.set("cloud");
     });
-    store.routeTarget.set("cloud");
     if (key) void saveCloudApiKeySecure(key);
     const label = store.locale() === "zh" && prov.labelZh ? prov.labelZh : prov.label;
     showNotice(`${label} · ${model}`);
@@ -648,13 +655,7 @@ function App() {
           showNotice(tr(store.locale(), "notices.compactedHistory", { count: compacted.length }));
         }
       }}
-      promptHistory={() =>
-        store
-          .activeSession()
-          .messages.filter((m) => m.role === "user" && m.content.trim().length > 0)
-          .map((m) => m.content.trim())
-          .reverse()
-      }
+      promptHistory={promptHistory}
       isVoiceRecording={voiceRecording}
       isVoiceTranscribing={voiceTranscribing}
       voiceElapsedSec={voiceElapsedSec}
@@ -859,12 +860,14 @@ function App() {
                 desktop={desktop}
                 isReady={() =>
                   (store.routeTarget() === "local" && store.status().state === "online") ||
-                  (store.routeTarget() === "cloud" && Boolean(store.cloudConfig().apiKey.trim()))
+                  (store.routeTarget() === "cloud" &&
+                    isCloudConfigReady(store.cloudConfig(), store.cloudProviderUrls()))
                 }
                 readinessLabel={() => {
                   const ready =
                     (store.routeTarget() === "local" && store.status().state === "online") ||
-                    (store.routeTarget() === "cloud" && Boolean(store.cloudConfig().apiKey.trim()));
+                    (store.routeTarget() === "cloud" &&
+                      isCloudConfigReady(store.cloudConfig(), store.cloudProviderUrls()));
                   if (ready) {
                     const modeTag = store.routeTarget() === "cloud" ? "Cloud" : "Local";
                     return `${modeTag} · ${store.currentModelDisplay()}`;
@@ -1312,6 +1315,10 @@ function App() {
             store.cloudConfig.set(next);
             if (patch.apiKey !== undefined) void saveCloudApiKeySecure(patch.apiKey);
           }}
+          providerFailoverOrder={store.providerFailoverOrder}
+          onSetProviderFailoverOrder={(order) => store.providerFailoverOrder.set(order)}
+          settingsSearchQuery={store.settingsSearchQuery}
+          onSetSettingsSearchQuery={(q) => store.settingsSearchQuery.set(q)}
           onCheckUpdates={() => {
             void promptForUpdate().then(() => showNotice(tr(store.locale(), "notices.checkedUpdates")));
           }}

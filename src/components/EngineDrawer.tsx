@@ -63,7 +63,13 @@ const SETTINGS_SEARCH_INDEX: SettingsSearchEntry[] = [
 ];
 
 export function EngineDrawer(props: SettingsModalProps) {
-  const searchQuery = signal("");
+  const localSearchQuery = signal("");
+  const searchQuery = () =>
+    props.settingsSearchQuery ? props.settingsSearchQuery() : localSearchQuery();
+  const setSearchQuery = (val: string) => {
+    if (props.onSetSettingsSearchQuery) props.onSetSettingsSearchQuery(val);
+    else localSearchQuery.set(val);
+  };
   let searchInputRef: InputRef | null = null;
   const zh = () => props.locale() === "zh";
   const L = (k: I18nKey, p?: Record<string, string | number>) => tr(props.locale(), k, p);
@@ -92,26 +98,14 @@ export function EngineDrawer(props: SettingsModalProps) {
   const activeMemoriesCount = computed(() => props.memories().filter((m) => m.enabled).length);
 
   effect(() => {
-    const offEsc = keymap.bind(
-      "escape",
-      () => {
-        if (searchQuery().trim()) {
-          searchQuery.set("");
-        } else {
-          props.onClose();
-        }
-      },
-      { when: "always", overFocused: true },
-    );
     const offFind = keymap.bind(
-      "cmd+f",
+      "mod+f",
       () => {
         searchInputRef?.focus();
       },
       { when: "always", overFocused: true },
     );
     cleanup(() => {
-      offEsc();
       offFind();
     });
   });
@@ -135,7 +129,7 @@ export function EngineDrawer(props: SettingsModalProps) {
           selected() ? "bg-sidebar-accent shadow-xs" : "hover:bg-sidebar-accent/60"
         }`}
         onPress={() => {
-          searchQuery.set("");
+          setSearchQuery("");
           props.onSelectTab(item().id);
         }}
       >
@@ -275,12 +269,12 @@ export function EngineDrawer(props: SettingsModalProps) {
                     class="flex-1 text-[12px] text-foreground bg-transparent border-0"
                     placeholder={L("settings.searchPlaceholder")}
                     value={searchQuery()}
-                    onChange={(e) => searchQuery.set(e.value)}
+                    onChange={(e) => setSearchQuery(e.value)}
                     onSubmit={() => {
                       const first = searchHits()[0];
                       if (first) {
                         props.onSelectTab(first.tab);
-                        searchQuery.set("");
+                        setSearchQuery("");
                       }
                     }}
                   />
@@ -288,7 +282,7 @@ export function EngineDrawer(props: SettingsModalProps) {
                     <View
                       role="button"
                       class="px-1"
-                      onPress={() => searchQuery.set("")}
+                      onPress={() => setSearchQuery("")}
                     >
                       <Text class="text-[11px] text-muted-foreground">×</Text>
                     </View>
@@ -337,7 +331,7 @@ export function EngineDrawer(props: SettingsModalProps) {
                             class="px-2.5 py-2 rounded-lg hover:bg-sidebar-accent/80 flex-col gap-0.5 transition-colors"
                             onPress={() => {
                               props.onSelectTab(hit().tab);
-                              searchQuery.set("");
+                              setSearchQuery("");
                             }}
                           >
                             <Text class="text-[12.5px] font-medium text-foreground">

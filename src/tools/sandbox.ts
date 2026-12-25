@@ -251,8 +251,26 @@ export function safeCalculate(expression: string): number {
 }
 
 export function normalizePosixPath(p: string): string {
-  const isAbs = p.startsWith("/");
-  const parts = p.split("/");
+  const unified = p.replaceAll("\\", "/");
+  // Handle Windows drive prefix (e.g. C:/Users/... -> normalized drive root)
+  const driveMatch = unified.match(/^([A-Za-z]:)(\/.*)?$/);
+  if (driveMatch) {
+    const drive = driveMatch[1].toUpperCase();
+    const rest = driveMatch[2] ?? "/";
+    const parts = rest.split("/");
+    const stack: string[] = [];
+    for (const part of parts) {
+      if (!part || part === ".") continue;
+      if (part === "..") {
+        if (stack.length > 0) stack.pop();
+      } else {
+        stack.push(part);
+      }
+    }
+    return `${drive}/${stack.join("/")}`;
+  }
+  const isAbs = unified.startsWith("/");
+  const parts = unified.split("/");
   const stack: string[] = [];
   for (const part of parts) {
     if (!part || part === ".") continue;
@@ -274,9 +292,11 @@ export function resolveToolPath(rawPath: string, workspaceDir?: string): string 
     return normalizePosixPath(`${home}${p.slice(1)}`);
   }
   if (p.startsWith("/")) return normalizePosixPath(p);
-  if (p.length >= 3 && p[1] === ":" && (p[2] === "\\" || p[2] === "/")) return p;
+  if (p.length >= 3 && p[1] === ":" && (p[2] === "\\" || p[2] === "/")) {
+    return normalizePosixPath(p);
+  }
   if (workspaceDir) {
-    let base = workspaceDir.trim();
+    let base = workspaceDir.trim().replaceAll("\\", "/");
     while (base.endsWith("/")) base = base.slice(0, -1);
     return normalizePosixPath(`${base}/${p}`);
   }

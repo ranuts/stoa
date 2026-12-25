@@ -132,22 +132,12 @@ for target in "$BIN_DIR"/*.dylib "$BIN_DIR"/*.so; do
 done
 install_name_tool -add_rpath "@loader_path" "$BIN_DIR/llama-server" 2>/dev/null || true
 
-# Ensure macOS TCC microphone & speech usage descriptions exist before codesign
-PLIST="$APP_BUNDLE/Contents/Info.plist"
-if [[ -f "$PLIST" ]]; then
-  /usr/libexec/PlistBuddy -c "Delete :NSMicrophoneUsageDescription" "$PLIST" 2>/dev/null || true
-  /usr/libexec/PlistBuddy -c "Add :NSMicrophoneUsageDescription string 'Stoa uses the microphone for local offline voice dictation.'" "$PLIST"
-  /usr/libexec/PlistBuddy -c "Delete :NSSpeechRecognitionUsageDescription" "$PLIST" 2>/dev/null || true
-  /usr/libexec/PlistBuddy -c "Add :NSSpeechRecognitionUsageDescription string 'Stoa uses speech recognition for multilingual voice input.'" "$PLIST"
-fi
-
 # Re-sign embedded binaries and outer app bundle with the resolved identity
 echo "==> Signing embedded binaries and $APP_BUNDLE ($SIGN_ID)"
 for target in "$BIN_DIR"/*.dylib "$BIN_DIR"/*.so "$BIN_DIR/llama-server"; do
   [[ -f "$target" ]] || continue
   codesign --force --sign "$SIGN_ID" "$target" 2>/dev/null || true
 done
-codesign --force --deep --sign "$SIGN_ID" "$APP_BUNDLE" 2>/dev/null || true
 
 # Verify standalone execution with zero Homebrew links remaining
 echo "==> Verifying bundled llama-server runs standalone"
@@ -159,8 +149,17 @@ fi
   DYLD_LIBRARY_PATH="" "$BIN_DIR/llama-server" --list-devices | head -n 6 || true
 else
   echo "==> Thin base package mode: skipping embedded llama-server (dependencies install on demand)"
-  codesign --force --deep --sign "$SIGN_ID" "$APP_BUNDLE" 2>/dev/null || true
 fi
+
+# Ensure macOS TCC microphone & speech usage descriptions exist for both full and thin builds
+PLIST="$APP_BUNDLE/Contents/Info.plist"
+if [[ -f "$PLIST" ]]; then
+  /usr/libexec/PlistBuddy -c "Delete :NSMicrophoneUsageDescription" "$PLIST" 2>/dev/null || true
+  /usr/libexec/PlistBuddy -c "Add :NSMicrophoneUsageDescription string 'Stoa uses the microphone for local offline voice dictation.'" "$PLIST"
+  /usr/libexec/PlistBuddy -c "Delete :NSSpeechRecognitionUsageDescription" "$PLIST" 2>/dev/null || true
+  /usr/libexec/PlistBuddy -c "Add :NSSpeechRecognitionUsageDescription string 'Stoa uses speech recognition for multilingual voice input.'" "$PLIST"
+fi
+codesign --force --deep --sign "$SIGN_ID" "$APP_BUNDLE" 2>/dev/null || true
 
 if [[ "$BUNDLE_MODELS" == true && "$THIN_MODE" == false ]]; then
   mkdir -p "$APP_BUNDLE/Contents/Resources/models"

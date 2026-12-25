@@ -131,6 +131,21 @@ if (fs.existsSync(changelogsDir) && fs.existsSync(changelogIndexPath)) {
   }
 }
 
+// 6. Zero TypeScript type escapes (@ts-ignore, @ts-expect-error, as any)
+const escapeHits = [];
+const escapeRe = /@ts-ignore|@ts-expect-error|\bas any\b/;
+for (const file of srcFiles) {
+  const txt = fs.readFileSync(file, "utf8");
+  if (escapeRe.test(txt)) {
+    escapeHits.push(path.relative(root, file));
+  }
+}
+if (escapeHits.length > 0) {
+  fail(`TypeScript type escape found in: ${escapeHits.join(", ")}`);
+} else {
+  pass(`Zero TypeScript type escapes (${srcFiles.length} TS/TSX files checked)`);
+}
+
 if (failures > 0) {
   process.exit(1);
 }

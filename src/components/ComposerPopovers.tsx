@@ -1,7 +1,8 @@
-import { Scroll, Text, View } from "nsh";
+import { computed, Scroll, Text, View } from "nsh";
 import { CLOUD_PROVIDERS, detectCloudProvider, type CloudProviderId } from "../cloud-presets";
 import { commandDesc, commandLabel } from "../commands";
 import { tr, type I18nKey } from "../i18n";
+import type { ModelSpec } from "../models";
 import { getMonoFontFamily } from "../theme";
 import type { ComposerProps } from "./Composer";
 import { Icon } from "./Icon";
@@ -18,14 +19,14 @@ export function ComposerPopovers(props: ComposerProps) {
   const scrollMaxClass = () =>
     props.popoverPlacement === "down" ? "max-h-60" : "max-h-72";
 
-  const configuredCloudModels = () => {
+  const configuredCloudModels = computed(() => {
     const keys = props.cloudProviderKeys();
     const urls = props.cloudProviderUrls();
     const fetched = props.cloudProviderModels();
     const out: Array<{ providerId: CloudProviderId; providerLabel: string; model: string }> = [];
     for (const prov of CLOUD_PROVIDERS) {
       const hasKey = Boolean(keys[prov.id]?.trim());
-      const hasCustom = Boolean(prov.isCustom && urls[prov.id]?.trim());
+      const hasCustom = Boolean((prov.isCustom || prov.allowEmptyKey) && urls[prov.id]?.trim());
       if (!hasKey && !hasCustom) continue;
       const list = fetched[prov.id]?.length ? fetched[prov.id] : prov.models;
       for (const m of list.slice(0, 4)) {
@@ -37,7 +38,19 @@ export function ComposerPopovers(props: ComposerProps) {
       }
     }
     return out;
-  };
+  });
+
+  const quickLocalModels = computed(() => {
+    const runningId = props.runningModelId();
+    const cached = props.cachedModels();
+    const list = [...props.allModels()];
+    list.sort((a, b) => {
+      const score = (m: ModelSpec) =>
+        m.id === runningId ? 3 : cached[m.id] ? 2 : m.isCustom ? 1 : 0;
+      return score(b) - score(a);
+    });
+    return list.slice(0, 6);
+  });
 
   const permissionOptions: Array<{
     id: "ask" | "readonly" | "auto";
@@ -56,7 +69,7 @@ export function ComposerPopovers(props: ComposerProps) {
         <View
           class={`absolute ${anchorClass()} left-0 right-0 rounded-xl bg-card border border-border shadow-xl p-1 flex-col`}
         >
-          <Each of={props.atMentionMatches()}>
+          <Each of={props.atMentionMatches()} key={(item) => item.fullPath ?? item.label}>
             {(item, i) => (
               <View
                 role="button"
@@ -85,7 +98,7 @@ export function ComposerPopovers(props: ComposerProps) {
         <View
           class={`absolute ${anchorClass()} left-0 right-0 rounded-xl bg-card border border-border shadow-xl p-1 flex-col`}
         >
-          <Each of={props.slashMatches()}>
+          <Each of={props.slashMatches()} key={(cmd) => cmd.command}>
             {(cmd, i) => (
               <View
                 role="button"
@@ -120,14 +133,14 @@ export function ComposerPopovers(props: ComposerProps) {
       {/* Inline Quick Model Switcher with clear Running / Ready / Download / Cloud badges */}
       <If when={props.modelMenuOpen()}>
         <View
-          class={`absolute ${anchorClass()} left-10 w-80 rounded-2xl bg-card border border-border shadow-xl p-1.5 overflow-hidden`}
+          class={`absolute ${anchorClass()} ${props.desktop ? "left-10 w-80" : "left-0 right-0"} rounded-2xl bg-card border border-border shadow-xl p-1.5 overflow-hidden`}
         >
           <Scroll class={scrollMaxClass()}>
             <View class="flex-col gap-0.5">
               <Text class="px-2.5 py-1 text-[11px] font-medium text-muted-foreground">
                 {L("composer.localModelsHeader")}
               </Text>
-              <Each of={props.allModels().slice(0, 5)}>
+              <Each of={quickLocalModels()} key={(m) => m.id}>
                 {(m) => {
                   const isRun = () =>
                     props.routeTarget() === "local" && props.runningModelId() === m().id;
@@ -216,7 +229,7 @@ export function ComposerPopovers(props: ComposerProps) {
                   </View>
                 }
               >
-                <Each of={configuredCloudModels()}>
+                <Each of={configuredCloudModels()} key={(item) => `${item.providerId}:${item.model}`}>
                   {(item) => {
                     const isSelected = () =>
                       props.routeTarget() === "cloud" &&
@@ -296,7 +309,7 @@ export function ComposerPopovers(props: ComposerProps) {
       {/* Permission Mode Selector Popover */}
       <If when={props.permMenuOpen()}>
         <View
-          class={`absolute ${anchorClass()} left-24 w-72 rounded-2xl bg-card border border-border shadow-xl p-1.5 flex-col gap-0.5`}
+          class={`absolute ${anchorClass()} ${props.desktop ? "left-24 w-72" : "left-0 right-0"} rounded-2xl bg-card border border-border shadow-xl p-1.5 flex-col gap-0.5`}
         >
           <Text class="px-2.5 py-1 text-[11px] font-medium text-muted-foreground">
             {L("composer.permMenuTitle")}

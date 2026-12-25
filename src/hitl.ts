@@ -1,5 +1,6 @@
 import * as fs from "fs/promises";
 import path from "path";
+import { isSensitivePath, resolveSymlinkTarget } from "./tools/sandbox";
 
 export type RiskLevel = "normal" | "high";
 
@@ -145,8 +146,12 @@ export async function buildWriteFileDiffPreview(
     const newContent = String(parsed.content ?? "");
     const fullPath = workspaceDir ? path.resolve(workspaceDir, rawPath) : rawPath;
     const lines = newContent.split(/\r?\n/).length;
+    const realTarget = await resolveSymlinkTarget(fullPath);
+    if (isSensitivePath(realTarget)) {
+      return `Blocked sensitive target: ${rawPath} (${lines} lines, ${newContent.length} bytes)`;
+    }
     try {
-      const oldContent = await fs.readFile(fullPath, "utf8");
+      const oldContent = await fs.readFile(realTarget, "utf8");
       const diff = buildLineDiff(oldContent, newContent);
       return `Modify: ${rawPath} (${lines} lines, ${newContent.length} bytes)\n\n${diff}`;
     } catch {

@@ -2,6 +2,8 @@ import * as fs from "fs/promises";
 import os from "os";
 import process, { spawn } from "process";
 import type { StreamChatResult } from "./client";
+import { detectPlatform } from "./platform";
+import { maskSecretsForCloud } from "./secret-mask";
 import type { ChatMessage, TurnMetrics } from "./types";
 
 export type CliAgentId = "claude" | "codex" | "gemini";
@@ -82,7 +84,19 @@ export function isCliBackendUrl(baseUrl: string): boolean {
   return parseCliBaseUrl(baseUrl) !== null;
 }
 
+function compareSemverDesc(a: string, b: string): number {
+  const pa = a.replace(/^v/i, "").split(".").map((n) => parseInt(n, 10) || 0);
+  const pb = b.replace(/^v/i, "").split(".").map((n) => parseInt(n, 10) || 0);
+  for (let i = 0; i < 3; i++) {
+    if ((pb[i] ?? 0) !== (pa[i] ?? 0)) return (pb[i] ?? 0) - (pa[i] ?? 0);
+  }
+  return b.localeCompare(a);
+}
+
 async function buildMergedPath(): Promise<string> {
+  if (detectPlatform() === "windows") {
+    return process.env.PATH ?? "";
+  }
   const dirs: string[] = [];
   try {
     const home = os.homedir();
@@ -94,7 +108,7 @@ async function buildMergedPath(): Promise<string> {
     );
     const nvmDir = `${home}/.nvm/versions/node`;
     const versions = await fs.readdir(nvmDir).catch(() => [] as string[]);
-    const latest = versions.sort().pop();
+    const latest = versions.sort(compareSemverDesc)[0];
     if (latest) dirs.unshift(`${nvmDir}/${latest}/bin`);
   } catch {
     // ignore
@@ -106,6 +120,7 @@ async function buildMergedPath(): Promise<string> {
 }
 
 async function resolveCliBinaryPath(binaryName: string): Promise<string | null> {
+  const isWin = detectPlatform() === "windows";
   const home = (() => {
     try {
       return os.homedir();
@@ -114,11 +129,10 @@ async function resolveCliBinaryPath(binaryName: string): Promise<string | null> 
     }
   })();
 
-  const candidates: string[] = [
-    `/opt/homebrew/bin/${binaryName}`,
-    `/usr/local/bin/${binaryName}`,
-  ];
-  if (home) {
+  const candidates: string[] = isWin
+    ? []
+    : [`/opt/homebrew/bin/${binaryName}`, `/usr/local/bin/${binaryName}`];
+  if (home && !isWin) {
     candidates.unshift(
       `${home}/.local/bin/${binaryName}`,
       `${home}/.npm-global/bin/${binaryName}`,
@@ -127,8 +141,8 @@ async function resolveCliBinaryPath(binaryName: string): Promise<string | null> 
     try {
       const nvmDir = `${home}/.nvm/versions/node`;
       const versions = await fs.readdir(nvmDir).catch(() => [] as string[]);
-      for (const v of versions.sort().reverse()) {
-        candidates.unshift(`${nvmDir}/${v}/bin/${binaryName}`);
+      for (const v of versions.sort(compareSemverDesc)) {
+        candidates.push(`${nvmDir}/${v}/bin/${binaryName}`);
       }
     } catch {
       // ignore
@@ -145,15 +159,17 @@ async function resolveCliBinaryPath(binaryName: string): Promise<string | null> 
     }
   }
 
-  // Fallback to PATH lookup via `/usr/bin/which`
+  // Fallback to PATH lookup via `where.exe` (Windows) or `/usr/bin/env which` (macOS/Linux)
   const mergedPath = await buildMergedPath();
   return new Promise<string | null>((resolve) => {
     let out = "";
     try {
-      const child = spawn("/usr/bin/env", [`PATH=${mergedPath}`, "which", binaryName], {
-        lines: true,
-        timeoutMs: 2000,
-      });
+      const child = isWin
+        ? spawn("where.exe", [binaryName], { lines: true, timeoutMs: 2000 })
+        : spawn("/usr/bin/env", [`PATH=${mergedPath}`, "which", binaryName], {
+            lines: true,
+            timeoutMs: 2000,
+          });
       child.on("stdout", (line) => {
         if (!out && line.trim()) out = line.trim();
       });
@@ -167,13 +183,16 @@ async function resolveCliBinaryPath(binaryName: string): Promise<string | null> 
 }
 
 async function readCliVersion(binaryPath: string, mergedPath: string): Promise<string> {
+  const isWin = detectPlatform() === "windows";
   return new Promise<string>((resolve) => {
     let firstLine = "";
     try {
-      const child = spawn("/usr/bin/env", [`PATH=${mergedPath}`, binaryPath, "--version"], {
-        lines: true,
-        timeoutMs: 3000,
-      });
+      const child = isWin
+        ? spawn(binaryPath, ["--version"], { lines: true, timeoutMs: 3000 })
+        : spawn("/usr/bin/env", [`PATH=${mergedPath}`, binaryPath, "--version"], {
+            lines: true,
+            timeoutMs: 3000,
+          });
       child.on("stdout", (line) => {
         if (!firstLine && line.trim()) firstLine = line.trim();
       });
@@ -322,7 +341,7 @@ export function buildCliSpawnArgs(params: {
       "--ephemeral",
       "--skip-git-repo-check",
       "-s",
-      permissionMode === "readonly" ? "read-only" : "workspace-write",
+      permissionMode === "auto" ? "workspace-write" : "read-only",
     ];
     if (cleanModel) {
       args.push("-m", cleanModel);
@@ -340,7 +359,10 @@ export function buildCliSpawnArgs(params: {
   if (cleanModel) {
     args.push("-m", cleanModel);
   }
-  return { binaryPath, args, stdinText: prompt };
+  const geminiPrompt = cleanWorkspace
+    ? `[Workspace: ${cleanWorkspace}]\n\n${prompt}`
+    : prompt;
+  return { binaryPath, args, stdinText: geminiPrompt };
 }
 
 export interface ParsedCliDelta {
@@ -546,39 +568,86 @@ export async function streamCliBackend(
   }
 
   const mergedPath = await buildMergedPath();
+  // Always mask secrets across all history turns and system prompt before invoking cloud-backed CLIs.
+  const maskedHistory = params.history.map((m) => ({
+    ...m,
+    content: maskSecretsForCloud(m.content).text,
+  }));
+  const maskedSystemPrompt = params.systemPrompt
+    ? maskSecretsForCloud(params.systemPrompt).text
+    : undefined;
   // For Claude we pass systemPrompt via `--append-system-prompt`; for Codex/Gemini include in stdin prompt.
   const promptText = buildCliConversationPrompt(
-    params.history,
-    params.agent === "claude" ? undefined : params.systemPrompt,
+    maskedHistory,
+    params.agent === "claude" ? undefined : maskedSystemPrompt,
   );
   const spec = buildCliSpawnArgs({
     agent: params.agent,
     binaryPath,
     model: params.modelId || def.defaultModel,
-    systemPrompt: params.agent === "claude" ? params.systemPrompt : undefined,
+    systemPrompt: params.agent === "claude" ? maskedSystemPrompt : undefined,
     prompt: promptText,
     workspaceDir: params.workspaceDir,
     permissionMode: params.permissionMode,
   });
 
   const startedAt = Date.now();
+  const isWin = detectPlatform() === "windows";
+  const IDLE_TIMEOUT_MS = 5 * 60_000;
+  const HARD_TIMEOUT_MS = 15 * 60_000;
+
   return new Promise<StreamChatResult>((resolve, reject) => {
     let streamedContent = "";
     let streamedReasoning = "";
-    let finalFallbackContent = "";
+    const finalFallbackChunks: string[] = [];
     let stderrBuf = "";
     let streamError = "";
     let promptTokens: number | undefined;
     let outputTokens: number | undefined;
     let settled = false;
 
-    const child = spawn(
-      "/usr/bin/env",
-      [`PATH=${mergedPath}`, spec.binaryPath, ...spec.args],
-      { lines: true, stdin: "pipe" },
-    );
+    const child = isWin
+      ? spawn(spec.binaryPath, spec.args, { lines: true, stdin: "pipe" })
+      : spawn(
+          "/usr/bin/env",
+          [`PATH=${mergedPath}`, spec.binaryPath, ...spec.args],
+          { lines: true, stdin: "pipe" },
+        );
+
+    let idleTimer: ReturnType<typeof setTimeout> | null = null;
+    let hardTimer: ReturnType<typeof setTimeout> | null = null;
+
+    const clearTimers = () => {
+      if (idleTimer) clearTimeout(idleTimer);
+      if (hardTimer) clearTimeout(hardTimer);
+      idleTimer = null;
+      hardTimer = null;
+    };
+
+    const failWithTimeout = (reason: string) => {
+      clearTimers();
+      try {
+        child.kill();
+      } catch {
+        // ignore
+      }
+      if (!settled) {
+        settled = true;
+        params.signal?.removeEventListener("abort", onAbort);
+        reject(new Error(`${def.label} timed out (${reason})`));
+      }
+    };
+
+    const resetIdleTimer = () => {
+      if (idleTimer) clearTimeout(idleTimer);
+      idleTimer = setTimeout(() => failWithTimeout("5m idle"), IDLE_TIMEOUT_MS);
+    };
+
+    resetIdleTimer();
+    hardTimer = setTimeout(() => failWithTimeout("15m limit"), HARD_TIMEOUT_MS);
 
     const onAbort = () => {
+      clearTimers();
       try {
         child.kill();
       } catch {
@@ -606,6 +675,7 @@ export async function streamCliBackend(
           : parseGeminiStreamLine;
 
     child.on("stdout", (line) => {
+      resetIdleTimer();
       const parsed = parser(line);
       if (parsed) {
         if (parsed.error) {
@@ -620,7 +690,9 @@ export async function streamCliBackend(
           params.onDelta?.({ content: parsed.contentDelta });
         }
         if (parsed.finalContent) {
-          finalFallbackContent = parsed.finalContent;
+          if (finalFallbackChunks[finalFallbackChunks.length - 1] !== parsed.finalContent) {
+            finalFallbackChunks.push(parsed.finalContent);
+          }
         }
         if (typeof parsed.promptTokens === "number") {
           promptTokens = parsed.promptTokens;
@@ -647,10 +719,12 @@ export async function streamCliBackend(
     });
 
     child.on("exit", (res) => {
+      clearTimers();
       params.signal?.removeEventListener("abort", onAbort);
       if (settled) return;
       settled = true;
 
+      const finalFallbackContent = finalFallbackChunks.join("\n\n").trim();
       if (!streamedContent && finalFallbackContent) {
         streamedContent = finalFallbackContent;
         params.onDelta?.({ content: finalFallbackContent });

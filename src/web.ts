@@ -1,5 +1,6 @@
 import { stripHtmlToText, stripTags as stripXmlTags } from "ranlexer/stream";
 import { buildChatUrl, isAnthropicEndpoint } from "./client";
+import { maskSecretsForCloud } from "./secret-mask";
 
 export interface WebSearchResult {
   title: string;
@@ -103,7 +104,9 @@ export async function rewriteSearchQuery(opts: {
   hasWorkspace?: boolean;
 }): Promise<string | null> {
   if (opts.signal?.aborted) return null;
-  if (isAnthropicEndpoint(opts.baseUrl)) return opts.userText;
+  if (isAnthropicEndpoint(opts.baseUrl) || opts.baseUrl.trim().toLowerCase().startsWith("cli://")) {
+    return opts.userText;
+  }
   const t = opts.userText.trim();
   if (
     /(当前|这个)?(目录|项目|仓库|文件夹|工作区|代码|文件|工程)|本地文件|读一下|列出|分析.*(目录|项目|代码|文件)|\b(ls|pwd|cat|grep|git|npm|cargo)\b|@[\w.-]+/i.test(
@@ -122,11 +125,12 @@ export async function rewriteSearchQuery(opts: {
   }
 
   try {
+    const safeText = (s: string) => (opts.route === "cloud" ? maskSecretsForCloud(s).text : s);
     const contextLines = opts.recentTurns
       .slice(-4)
       .map(
         (m) =>
-          `${m.role === "user" ? "User" : "Assistant"}: ${m.content.replace(/\s+/g, " ").slice(0, 120)}`,
+          `${m.role === "user" ? "User" : "Assistant"}: ${safeText(m.content).replace(/\s+/g, " ").slice(0, 120)}`,
       )
       .join("\n");
     const prompt =
@@ -134,7 +138,7 @@ export async function rewriteSearchQuery(opts: {
       `Given the conversation below and the user's latest message, output ONLY a concise standalone web search query (<= 12 words, same language as user) to fetch live/current facts. ` +
       `NEVER output shell commands (like ls, pwd, grep). If the message is about local files/projects or does NOT need live web data, output NONE.\n\n` +
       (contextLines ? `Recent conversation:\n${contextLines}\n\n` : "") +
-      `Latest user message: ${opts.userText}\nSearch query:`;
+      `Latest user message: ${safeText(opts.userText)}\nSearch query:`;
 
     const headers: Record<string, string> = { "Content-Type": "application/json" };
     if (opts.apiKey) headers.Authorization = `Bearer ${opts.apiKey}`;

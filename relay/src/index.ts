@@ -167,6 +167,16 @@ export class StoaRoom {
       this.ctx.acceptWebSocket(server, [role]);
 
       if (role === "desktop") {
+        // Close any stale desktop sockets before accepting the new one so commands are never duplicated.
+        for (const oldWs of this.ctx.getWebSockets("desktop")) {
+          if (oldWs !== server) {
+            try {
+              oldWs.close(1000, "superseded");
+            } catch {
+              // ignore
+            }
+          }
+        }
         this.lastDesktopSeenAt = Date.now();
         // Flush any queued mobile commands immediately upon desktop reconnect
         if (this.commands.length > 0) {
@@ -374,7 +384,11 @@ export class StoaRoom {
   }
 
   async webSocketError(ws: WebSocket): Promise<void> {
-    await this.webSocketClose(ws);
+    try {
+      ws.close(1011, "error");
+    } catch {
+      // ignore
+    }
   }
 }
 

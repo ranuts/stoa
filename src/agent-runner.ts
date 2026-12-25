@@ -33,7 +33,7 @@ import {
   searchInConnectedChrome,
   type StdioMcpConnection,
 } from "./mcp-stdio";
-import { detectCloudProvider } from "./cloud-presets";
+import { detectCloudProvider, isCloudConfigReady } from "./cloud-presets";
 import { parseCliBaseUrl, streamCliBackend } from "./cli-backend";
 import {
   buildCompliantFailoverCandidates,
@@ -351,7 +351,7 @@ export async function executeAssistantTurn(ctx: AgentTurnContext): Promise<strin
     const rec = recommendRoute(userText, images.length > 0);
     effectiveThinking = rec.enableThinking;
     ctx.setEnableThinking(rec.enableThinking);
-    if (rec.suggestedRoute === "cloud" && ctx.cloudConfig.apiKey) {
+    if (rec.suggestedRoute === "cloud" && isCloudConfigReady(ctx.cloudConfig, ctx.cloudProviderUrls)) {
       effectiveRoute = "cloud";
     } else if (rec.suggestedModelId && ctx.onSuggestedLocalModel) {
       await ctx.onSuggestedLocalModel(rec.suggestedModelId, rec.reason);
@@ -502,7 +502,7 @@ export async function executeAssistantTurn(ctx: AgentTurnContext): Promise<strin
             providerUrls: ctx.cloudProviderUrls,
             providerModels: ctx.cloudProviderModels,
             excludeProviderIds: triedProviderIds,
-          });
+          }).filter((cand) => !(extra && extra.length > 0 && cand.baseUrl.startsWith("cli://")));
           if (fallbacks.length > 0) {
             const next = fallbacks[0];
             triedProviderIds.add(next.providerId);

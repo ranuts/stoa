@@ -1,4 +1,4 @@
-import { Clipboard, signal, Text, View } from "nsh";
+import { Clipboard, computed, signal, Text, View } from "nsh";
 import { Input } from "nsh/base";
 import {
   CONNECTOR_CATALOG,
@@ -32,8 +32,10 @@ export function ConnectorsTab(props: SettingsModalProps) {
   const regTargetDraft = signal("");
   const regArgsDraft = signal("");
   const regFormOpen = signal(false);
-  const pairLinkDraft = signal("");
   const L = (k: I18nKey, p?: Record<string, string | number>) => tr(props.locale(), k, p);
+  const filteredConnectors = computed(() =>
+    filterConnectorCatalog(CONNECTOR_CATALOG, connectorSearch(), props.desktop),
+  );
 
   const openConnectorForm = (kind: "mcp" | "github" | "gmail", defaultUrl: string) => {
     if (expandedForm() === kind) {
@@ -173,72 +175,6 @@ export function ConnectorsTab(props: SettingsModalProps) {
         </View>
       </View>
 
-      {/* Mobile Companion -> Desktop Stoa Pairing Card */}
-      <If when={!props.desktop}>
-        <View class="rounded-[12px] bg-secondary/70 border border-border p-3.5 flex-col gap-2">
-          <View class="flex-row items-center justify-between">
-            <View class="flex-row items-center gap-2">
-              <Icon name="terminal" size={14} tone="foreground" />
-              <Text class="text-[13px] font-medium text-foreground">
-                {zh() ? "桌面端 Stoa 远程执行" : "Desktop Stoa Remote Bridge"}
-              </Text>
-              <If when={Boolean(props.remoteDesktop?.())}>
-                <View
-                  class="w-2 h-2 rounded-full"
-                  style={{ backgroundColor: props.remoteConnected?.() ? "#28a948" : "#d97706" }}
-                />
-              </If>
-            </View>
-            <If when={Boolean(props.remoteDesktop?.())}>
-              <View
-                role="button"
-                class="px-2.5 py-1 rounded-[7px] bg-card border border-border"
-                onPress={() => props.onUnpairDesktop?.()}
-              >
-                <Text class="text-[11.5px] text-foreground">{L("common.disconnect")}</Text>
-              </View>
-            </If>
-          </View>
-          <Text class="text-[11.5px] text-muted-foreground">
-            {props.remoteDesktop?.()
-              ? props.remoteConnected?.()
-                ? zh()
-                  ? `已连接桌面端（${props.remoteDesktop?.()?.url}），发出的消息将由桌面端执行`
-                  : `Connected to Desktop (${props.remoteDesktop?.()?.url}); prompts run on your Mac`
-                : zh()
-                  ? `正在等待桌面端上线（${props.remoteDesktop?.()?.url}）…`
-                  : `Waiting for Desktop (${props.remoteDesktop?.()?.url})…`
-              : zh()
-                ? "在桌面端启动「Local AI Gateway」并复制配对链接（stoa://pair?...）粘贴到下方即可远程控制桌面端执行。"
-                : "Start Local AI Gateway on Desktop, copy the Mobile Pair Link (stoa://pair?...), and paste below."}
-          </Text>
-          <If when={!props.remoteDesktop?.()}>
-            <View class="flex-row gap-2">
-              <Input
-                class="flex-1 px-3 py-1.5 rounded-[8px] bg-background border border-border text-[12px] text-foreground"
-                placeholder="stoa://pair?url=http://192.168.x.x:11435&token=..."
-                value={pairLinkDraft()}
-                onChange={(e) => pairLinkDraft.set(e.value)}
-              />
-              <View
-                role="button"
-                class="px-3 py-1.5 rounded-[8px] bg-primary items-center justify-center"
-                onPress={() => {
-                  const raw = pairLinkDraft().trim();
-                  if (!raw) return;
-                  props.onPairDesktop?.(raw);
-                  pairLinkDraft.set("");
-                }}
-              >
-                <Text class="text-[12px] font-medium text-primary-foreground">
-                  {L("common.connect")}
-                </Text>
-              </View>
-            </View>
-          </If>
-        </View>
-      </If>
-
       {/* Live Search Bar */}
       <View class="px-3 py-1.5 rounded-[10px] bg-card border border-border flex-row items-center gap-2">
         <Icon name="search" size={13} tone="muted" />
@@ -331,7 +267,7 @@ export function ConnectorsTab(props: SettingsModalProps) {
 
       {/* Declarative Connector Catalog */}
       <View class="flex-col gap-2">
-        <Each of={filterConnectorCatalog(CONNECTOR_CATALOG, connectorSearch(), props.desktop)}>
+        <Each of={filteredConnectors()} key={(e) => e.id}>
           {(entry) => {
             const rt = () => runtimeFor(entry());
             return (
@@ -613,7 +549,7 @@ export function ConnectorsTab(props: SettingsModalProps) {
           </Text>
         </If>
 
-        <Each of={props.mcpRegistryEntries?.() ?? []}>
+        <Each of={props.mcpRegistryEntries?.() ?? []} key={(e) => e.id}>
           {(entry) => {
             const conn = () =>
               (props.mcpRegistryConns?.() ?? []).find((c) => c.id === entry().id);
