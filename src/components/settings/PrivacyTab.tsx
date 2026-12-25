@@ -316,31 +316,104 @@ export function PrivacyTab(props: SettingsModalProps) {
                   </Text>
                   <Text class="text-[11.5px] text-muted-foreground mt-0.5">
                     {(() => {
-                      const remote = props.remoteDesktop?.();
-                      if (!remote) return L("settings.mobileBridgeDesc");
-                      const info = formatDisplayRemoteHost(remote.url);
-                      const mode = info.isRelay ? "5G Relay" : "LAN";
-                      return `${props.remoteConnected?.() ? "● Connected" : "○ Waiting"} · ${mode} (${info.host})`;
+                      const count = props.remoteDevices?.().length ?? (props.remoteDesktop?.() ? 1 : 0);
+                      if (count === 0) return L("settings.mobileBridgeDesc");
+                      const active = props.remoteDesktop?.();
+                      const info = active ? formatDisplayRemoteHost(active.url) : null;
+                      return `${props.remoteConnected?.() ? "● Connected" : "○ Waiting"} · ${active?.name ?? "Desktop"}${info ? ` (${info.isRelay ? "5G" : "LAN"})` : ""}`;
                     })()}
                   </Text>
                 </View>
-                <If when={Boolean(props.remoteDesktop?.()) && Boolean(props.onUnpairDesktop)}>
-                  <ConfirmActionButton
-                    label={L("common.delete")}
-                    confirmLabel={L("common.deleteShort")}
-                    onConfirm={() => props.onUnpairDesktop?.()}
-                  />
-                </If>
               </View>
 
-              {/* 1-Tap Clipboard Pair (fastest mobile UX) */}
+              {/* Multi-Desktop Paired Devices List */}
+              <If when={(props.remoteDevices?.().length ?? 0) > 0}>
+                <View class="flex-col gap-1.5">
+                  <Each of={props.remoteDevices?.() ?? []} key={(d) => d.id}>
+                    {(dev) => {
+                      const isActive = () => props.remoteDesktop?.()?.id === dev().id;
+                      const info = () => formatDisplayRemoteHost(dev().url);
+                      return (
+                        <View
+                          class={`px-3 py-2 rounded-[9px] border flex-row items-center justify-between gap-2 ${
+                            isActive()
+                              ? "bg-secondary/80 border-border"
+                              : "bg-background/60 border-border/60"
+                          }`}
+                        >
+                          <View
+                            role="button"
+                            class="flex-1 min-w-0 flex-row items-center gap-2"
+                            onPress={() => {
+                              if (!isActive()) props.onSelectRemoteDevice?.(dev().id);
+                            }}
+                          >
+                            <View
+                              class={`w-2 h-2 rounded-full ${
+                                isActive()
+                                  ? props.remoteConnected?.()
+                                    ? "bg-emerald-500"
+                                    : "bg-amber-500"
+                                  : "bg-muted-foreground/40"
+                              }`}
+                            />
+                            <View class="flex-col min-w-0 flex-1">
+                              <Text class="text-[12px] font-medium text-foreground">
+                                {dev().name}
+                              </Text>
+                              <Text class="text-[10.5px] text-muted-foreground">
+                                {info().isRelay ? "5G Relay" : "LAN"} · {info().host}
+                              </Text>
+                            </View>
+                          </View>
+                          <View class="flex-row items-center gap-1.5">
+                            <If
+                              when={isActive()}
+                              else={
+                                <View
+                                  role="button"
+                                  class="px-2 py-1 rounded-[6px] bg-card border border-border active:scale-95"
+                                  onPress={() => props.onSelectRemoteDevice?.(dev().id)}
+                                >
+                                  <Text class="text-[10.5px] font-medium text-foreground">
+                                    {props.locale() === "zh" ? "切换" : "Use"}
+                                  </Text>
+                                </View>
+                              }
+                            >
+                              <View class="px-2 py-0.5 rounded-full bg-emerald-500/15">
+                                <Text class="text-[10px] font-medium text-emerald-600">
+                                  {props.locale() === "zh" ? "当前" : "Active"}
+                                </Text>
+                              </View>
+                            </If>
+                            <If when={Boolean(props.onUnpairDesktop)}>
+                              <ConfirmActionButton
+                                label={L("common.delete")}
+                                confirmLabel={L("common.deleteShort")}
+                                onConfirm={() => props.onUnpairDesktop?.(dev().id)}
+                              />
+                            </If>
+                          </View>
+                        </View>
+                      );
+                    }}
+                  </Each>
+                </View>
+              </If>
+
+              {/* 1-Tap Clipboard Pair (adds another desktop or updates existing) */}
               <View
                 role="button"
                 class="w-full py-2.5 px-3 rounded-[9px] bg-primary items-center justify-center active:scale-[0.99] transition-all"
                 onPress={pasteAndPairFromClipboard}
               >
                 <Text class="text-[12.5px] font-medium text-primary-foreground">
-                  {L("settings.mobilePastePair")}
+                  {(props.remoteDevices?.().length ?? 0) > 0
+                    ? props.locale() === "zh"
+                      ? "从剪贴板添加另一台电脑"
+                      : "Add Another Desktop from Clipboard"
+                    : L("settings.mobilePastePair")}
                 </Text>
               </View>
 

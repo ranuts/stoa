@@ -18,6 +18,7 @@ import type { McpRegistryConnection, McpRegistryEntry } from "../mcp-registry";
 import type { StdioMcpConnection } from "../mcp-stdio";
 import { MODELS, type ModelSpec } from "../models";
 import { DEFAULT_BASE_URL, PRESETS } from "../presets";
+import { setProviderFailoverOrder } from "../provider-pool";
 import type { AttachedDocument } from "../rag";
 import type { PersistedState } from "../storage";
 import { applyThemePreference, type ThemePreference } from "../theme";
@@ -97,6 +98,8 @@ export function createAppStore(mobile: boolean) {
   const cloudProviderKeys = signal<Record<string, string>>({});
   const cloudProviderUrls = signal<Record<string, string>>({});
   const cloudProviderModels = signal<Record<string, string[]>>({});
+  const providerFailoverOrder = signal<string[]>([]);
+  const settingsSearchQuery = signal<string>("");
   const hardware = signal<HardwareProfile>(buildHardwareProfile(16, false));
   const activePresetId = signal<string>(PRESETS[0].id);
   const enableThinking = signal<boolean>(PRESETS[0].enableThinking);
@@ -127,7 +130,14 @@ export function createAppStore(mobile: boolean) {
   const mcpRegistryConns = signal<McpRegistryConnection[]>([]);
   const chromeMcpConn = signal<StdioMcpConnection | null>(null);
   const gmailSession = signal<GmailSession | null>(null);
-  const remoteDesktop = signal<RemoteDesktopConfig | null>(null);
+  const remoteDevices = signal<RemoteDesktopConfig[]>([]);
+  const activeRemoteDeviceId = signal<string | null>(null);
+  const remoteDesktop = computed<RemoteDesktopConfig | null>(() => {
+    const list = remoteDevices();
+    if (list.length === 0) return null;
+    const aid = activeRemoteDeviceId();
+    return list.find((d) => d.id === aid) ?? list[0] ?? null;
+  });
   const remoteConnected = signal<boolean>(false);
   const customRelayUrl = signal<string>("");
   const compareModalPrompt = signal<string | null>(null);
@@ -198,17 +208,29 @@ export function createAppStore(mobile: boolean) {
     return t().selectModel;
   });
 
-  const contextOccupancyLabel = computed(() => {
+  const estimatedContextTokens = computed(() => {
     const msgs = activeSession().messages;
-    if (msgs.length === 0) return "";
+    if (msgs.length === 0) return 0;
     const chars = msgs.reduce(
       (sum, m) => sum + m.content.length + (m.reasoning?.length ?? 0),
       0,
     );
-    const estTokens = Math.max(1, Math.round(chars / 3.2));
+    return Math.max(1, Math.round(chars / 3.2));
+  });
+
+  const contextOccupancyLabel = computed(() => {
+    const estTokens = estimatedContextTokens();
+    if (estTokens === 0) return "";
     const maxK = contextMode() === "64k-q4" ? "64K" : contextMode() === "16k" ? "16K" : "32K";
     const tokStr = estTokens >= 1000 ? `${(estTokens / 1000).toFixed(1)}k` : `${estTokens}`;
     return `${tokStr} / ${maxK}`;
+  });
+
+  const contextPercent = computed(() => {
+    const estTokens = estimatedContextTokens();
+    if (estTokens === 0) return 0;
+    const cap = contextMode() === "64k-q4" ? 65536 : contextMode() === "16k" ? 16384 : 32768;
+    return Math.min(100, Math.round((estTokens / cap) * 100));
   });
 
   return {
@@ -238,6 +260,10 @@ export function createAppStore(mobile: boolean) {
     cloudProviderKeys,
     cloudProviderUrls,
     cloudProviderModels,
+    providerFailoverOrder,
+    settingsSearchQuery,
+    estimatedContextTokens,
+    contextPercent,
     hardware,
     activePresetId,
     enableThinking,
@@ -268,6 +294,8 @@ export function createAppStore(mobile: boolean) {
     mcpRegistryConns,
     chromeMcpConn,
     gmailSession,
+    remoteDevices,
+    activeRemoteDeviceId,
     remoteDesktop,
     remoteConnected,
     customRelayUrl,
@@ -367,6 +395,12 @@ export function hydrateAppStore(
     store.temperature.set(preset.temperature);
     store.systemPrompt.set(preset.systemPrompt);
   }
+  if (typeof s.maxTokens === "number" && s.maxTokens > 0) {
+    store.maxTokens.set(s.maxTokens);
+  }
+  if (typeof s.temperature === "number" && Number.isFinite(s.temperature)) {
+    store.temperature.set(s.temperature);
+  }
   if (s.customSystemPrompt) store.customSystemPrompt.set(s.customSystemPrompt);
   if (s.workspaceDir) {
     store.workspaceDir.set(s.workspaceDir);
@@ -385,6 +419,10 @@ export function hydrateAppStore(
   if (s.midStreamBehavior) store.midStreamBehavior.set(s.midStreamBehavior);
   if (s.cloudProviderUrls) store.cloudProviderUrls.set(s.cloudProviderUrls);
   if (s.cloudProviderModels) store.cloudProviderModels.set(s.cloudProviderModels);
+  if (Array.isArray(s.providerFailoverOrder)) {
+    store.providerFailoverOrder.set(s.providerFailoverOrder);
+    setProviderFailoverOrder(s.providerFailoverOrder);
+  }
   if (Array.isArray(s.customSkills)) store.customSkills.set(s.customSkills);
   if (Array.isArray(s.memories)) store.memories.set(s.memories);
   if (Array.isArray(s.scheduledTasks)) store.scheduledTasks.set(s.scheduledTasks);
@@ -431,6 +469,9 @@ export function snapshotAppStore(store: AppStore): PersistedState {
       midStreamBehavior: store.midStreamBehavior(),
       cloudProviderUrls: store.cloudProviderUrls(),
       cloudProviderModels: store.cloudProviderModels(),
+      providerFailoverOrder: store.providerFailoverOrder(),
+      temperature: store.temperature(),
+      maxTokens: store.maxTokens(),
       customSkills: store.customSkills(),
       memories: store.memories(),
       scheduledTasks: store.scheduledTasks(),

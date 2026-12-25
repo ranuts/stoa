@@ -1,6 +1,6 @@
-import { cleanup, effect } from "nsh";
+import { batch, cleanup, effect } from "nsh";
 import { restoreKvSlot, saveKvSlot } from "../client";
-import { CLOUD_PROVIDERS, detectCloudProvider } from "../cloud-presets";
+import { CLOUD_PROVIDERS, detectCloudProvider, isCloudConfigReady } from "../cloud-presets";
 import { getEngineRssMb } from "../engine";
 import { detectHardwareProfile } from "../fit";
 import { pushRemoteDesktopState, type RemoteDesktopSnapshot } from "../gateway";
@@ -11,7 +11,7 @@ import {
   fetchRemoteDesktopStatus,
   isRelayRoomUrl,
   loadSavedCustomRelayUrl,
-  loadSavedRemoteDesktop,
+  loadSavedRemoteDevices,
   sendRemoteApproval,
 } from "../remote-client";
 import {
@@ -63,7 +63,7 @@ export function registerAppLifecycle(hooks: AppLifecycleHooks): void {
   // 1. Hydrate persisted state + hardware + Keychain + MCP Registry + Auto-Start
   effect(() => {
     void (async () => {
-      const [persisted, hw, secureKey, providerKeys, searchKey, gmailSess, remoteCfg, savedRelayUrl] =
+      const [persisted, hw, secureKey, providerKeys, searchKey, gmailSess, savedRemotes, savedRelayUrl] =
         await Promise.all([
           loadPersistedState(),
           detectHardwareProfile(),
@@ -71,14 +71,17 @@ export function registerAppLifecycle(hooks: AppLifecycleHooks): void {
           loadAllProviderApiKeys(CLOUD_PROVIDERS.map((p) => p.id)),
           loadSearchApiKeySecure(),
           loadGoogleGmailSession(),
-          !desktop ? loadSavedRemoteDesktop() : Promise.resolve(null),
+          !desktop ? loadSavedRemoteDevices() : Promise.resolve({ devices: [], activeId: null }),
           desktop ? loadSavedCustomRelayUrl() : Promise.resolve(""),
         ]);
       store.hardware.set(hw);
       store.cloudProviderKeys.set(providerKeys);
       store.searchApiKey.set(searchKey);
       store.gmailSession.set(gmailSess);
-      if (remoteCfg) store.remoteDesktop.set(remoteCfg);
+      if (savedRemotes.devices.length > 0) {
+        store.remoteDevices.set(savedRemotes.devices);
+        store.activeRemoteDeviceId.set(savedRemotes.activeId);
+      }
       if (savedRelayUrl) store.customRelayUrl.set(savedRelayUrl);
       hydrateAppStore(store, persisted, secureKey, (dir) => {
         void hooks.refreshWorkspaceFiles(dir);
@@ -92,7 +95,7 @@ export function registerAppLifecycle(hooks: AppLifecycleHooks): void {
         const mergedKey = store.cloudConfig().apiKey.trim() || provKey;
         if (mergedKey) {
           store.cloudConfig.set({ ...store.cloudConfig(), apiKey: mergedKey });
-        } else if (!activeProv?.isCustom || !store.cloudProviderUrls().custom?.trim()) {
+        } else if (!isCloudConfigReady(store.cloudConfig(), store.cloudProviderUrls())) {
           store.routeTarget.set("local");
         }
       }
@@ -330,33 +333,41 @@ export function registerAppLifecycle(hooks: AppLifecycleHooks): void {
 
     const applySnapshot = (st: RemoteDesktopSnapshot | null) => {
       if (!st) return;
-      store.isGenerating.set(st.isGenerating);
-      store.streamingOverlay.set(st.streamingOverlay);
-      if (st.sessions.length > 0) {
-        store.sessions.set(
-          st.sessions.map((s) => ({
-            id: s.id,
-            title: s.title,
-            updatedAt: s.updatedAt,
-            messages: s.messages,
-            messagesLoaded: true,
-          })),
-        );
-        if (!st.sessions.some((s) => s.id === store.activeSessionId())) {
-          store.activeSessionId.set(st.activeSessionId || st.sessions[0].id);
+      batch(() => {
+        store.isGenerating.set(st.isGenerating);
+        store.streamingOverlay.set(st.streamingOverlay);
+        if (st.sessions.length > 0) {
+          store.sessions.set(
+            st.sessions.map((s) => ({
+              id: s.id,
+              title: s.title,
+              updatedAt: s.updatedAt,
+              messages: s.messages,
+              messagesLoaded: true,
+            })),
+          );
+          if (!st.sessions.some((s) => s.id === store.activeSessionId())) {
+            store.activeSessionId.set(st.activeSessionId || st.sessions[0].id);
+          }
         }
-      }
-      if (st.pendingApproval && !store.pendingApproval()) {
-        store.pendingApproval.set({
-          req: st.pendingApproval,
-          resolve: (outcome) => {
-            store.pendingApproval.set(null);
-            void sendRemoteApproval(cfg, outcome.decision, outcome.feedback).catch(() => undefined);
-          },
-        });
-      } else if (!st.pendingApproval && store.pendingApproval()) {
-        store.pendingApproval.set(null);
-      }
+        const curPending = store.pendingApproval()?.req;
+        const incoming = st.pendingApproval;
+        const samePending =
+          Boolean(curPending && incoming) &&
+          curPending!.toolName === incoming!.toolName &&
+          curPending!.detail === incoming!.detail;
+        if (incoming && !samePending) {
+          store.pendingApproval.set({
+            req: incoming,
+            resolve: (outcome) => {
+              store.pendingApproval.set(null);
+              void sendRemoteApproval(cfg, outcome.decision, outcome.feedback).catch(() => undefined);
+            },
+          });
+        } else if (!incoming && curPending) {
+          store.pendingApproval.set(null);
+        }
+      });
     };
 
     if (isRelayRoomUrl(cfg.url) && typeof WebSocket !== "undefined") {

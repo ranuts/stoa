@@ -18,7 +18,10 @@ export interface TopBarProps {
   hasRightDockContent?: () => boolean;
   workspacePanelOpen: () => boolean;
   settingsActive: () => boolean;
+  remoteDeviceName?: () => string | null;
+  remoteDeviceCount?: () => number;
   remoteConnected?: () => boolean;
+  onOpenDeviceSwitcher?: () => void;
   onOpenRemoteScreen?: () => void;
   onToggleSidebar: () => void;
   onOpenModels: () => void;
@@ -180,6 +183,26 @@ export function TopBar(props: TopBarProps) {
           </View>
         </If>
 
+        {/* Mobile Desktop Device Switcher pill (when 1+ desktops paired) */}
+        <If when={!props.desktop && Boolean(props.remoteDeviceName?.()) && Boolean(props.onOpenDeviceSwitcher)}>
+          <View
+            role="button"
+            accessibilityLabel="Switch Desktop Device"
+            class="h-7 px-2 rounded-lg bg-secondary/90 hover:bg-muted active:scale-95 flex-row items-center gap-1.5 transition-all duration-150"
+            onPress={props.onOpenDeviceSwitcher}
+          >
+            <View
+              class={`w-1.5 h-1.5 rounded-full ${
+                props.remoteConnected?.() ? "bg-emerald-500" : "bg-amber-500"
+              }`}
+            />
+            <Text class="text-[11px] font-medium text-foreground">
+              {props.remoteDeviceName?.()}
+            </Text>
+            <Icon name="chevron-down" size={11} tone="muted" />
+          </View>
+        </If>
+
         {/* Mobile Remote Screen button when paired with Desktop */}
         <If when={!props.desktop && Boolean(props.remoteConnected?.()) && Boolean(props.onOpenRemoteScreen)}>
           <View
@@ -188,7 +211,6 @@ export function TopBar(props: TopBarProps) {
             class="h-7 px-2 rounded-lg bg-secondary/90 hover:bg-muted active:scale-95 flex-row items-center gap-1.5 transition-all duration-150"
             onPress={props.onOpenRemoteScreen}
           >
-            <View class="w-1.5 h-1.5 rounded-full bg-emerald-500" />
             <Icon name="terminal" size={13} tone="foreground" />
           </View>
         </If>

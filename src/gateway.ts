@@ -10,6 +10,7 @@ export const DEFAULT_RELAY_ORIGIN = "";
 let gatewayChild: ChildProcess | null = null;
 let activeGatewayToken: string | null = null;
 let activeGatewayLanIp: string | null = null;
+let activeGatewayHostName: string | null = null;
 let activeRelayOrigin: string | null = null;
 let activeRelaySecret: string | null = null;
 let activeRelayRoomId: string | null = null;
@@ -53,13 +54,14 @@ export function getGatewayLanIp(): string | null {
 
 export function getMobilePairingLink(port = DEFAULT_GATEWAY_PORT): string | null {
   if (!activeGatewayToken) return null;
+  const nameParam = activeGatewayHostName ? `&name=${encodeURIComponent(activeGatewayHostName)}` : "";
   if (activeRelayOrigin && activeRelayRoomId) {
     const keySuffix = activeRelaySecret ? `?key=${encodeURIComponent(activeRelaySecret)}` : "";
     const relayUrl = `${activeRelayOrigin}/room/${activeRelayRoomId}${keySuffix}`;
-    return `stoa://pair?url=${encodeURIComponent(relayUrl)}&token=${encodeURIComponent(activeGatewayToken)}`;
+    return `stoa://pair?url=${encodeURIComponent(relayUrl)}&token=${encodeURIComponent(activeGatewayToken)}${nameParam}`;
   }
   const host = activeGatewayLanIp || "127.0.0.1";
-  return `stoa://pair?url=${encodeURIComponent(`http://${host}:${port}`)}&token=${encodeURIComponent(activeGatewayToken)}`;
+  return `stoa://pair?url=${encodeURIComponent(`http://${host}:${port}`)}&token=${encodeURIComponent(activeGatewayToken)}${nameParam}`;
 }
 
 export function pushRemoteDesktopState(snapshot: RemoteDesktopSnapshot): void {
@@ -91,6 +93,7 @@ export function getGatewayAuthToken(): string | null {
  * so secrets never appear in `ps` args or predictable temp files.
  */
 export const EMBEDDED_GATEWAY_SCRIPT = `import { execFile as execFileCb, spawn as spawnChild } from "node:child_process";
+import crypto from "node:crypto";
 import http from "node:http";
 import { promisify } from "node:util";
 const execFileAsync = promisify(execFileCb);
@@ -103,6 +106,11 @@ const rl = readline.createInterface({ input: process.stdin, crlfDelay: Infinity 
 let cfgResolve;
 const cfgPromise = new Promise((r) => { cfgResolve = r; });
 let latestDesktopState = null;
+
+// Exit cleanly if parent desktop process closes stdin (prevents orphan gateway + caffeinate)
+rl.on("close", () => { process.exit(0); });
+process.on("SIGTERM", () => { process.exit(0); });
+process.on("SIGINT", () => { process.exit(0); });
 
 rl.on("line", (line) => {
   const trimmed = line.trim();
@@ -133,6 +141,7 @@ const trimSlash = (s) => { let r = s; while (r.endsWith("/")) r = r.slice(0, -1)
 const LOCAL_UPSTREAM = trimSlash(String(cfg.localUpstream || process.env.STOA_LOCAL_UPSTREAM || "http://127.0.0.1:8080"));
 const CLOUD_UPSTREAM = trimSlash(String(cfg.cloudUpstream || process.env.STOA_CLOUD_UPSTREAM || ""));
 const CLOUD_KEY = String(cfg.cloudApiKey || "");
+const CLOUD_HTTP_READY = Boolean(CLOUD_UPSTREAM && CLOUD_KEY && !CLOUD_UPSTREAM.toLowerCase().startsWith("cli://"));
 const CLOUD_MODEL = String(cfg.cloudModel || process.env.STOA_CLOUD_MODEL || "gpt-4o-mini");
 const AUTH_TOKEN = String(cfg.authToken || "");
 const RELAY_ORIGIN = trimSlash(String(cfg.relayOrigin || ""));
@@ -409,7 +418,10 @@ if (RELAY_ORIGIN && RELAY_ROOM_ID && AUTH_TOKEN) {
     };
     onDesktopStateChanged = sendStateNow;
 
+    let reconnectTimer = null;
+    let pongTimer = null;
     const connectRelayWs = () => {
+      reconnectTimer = null;
       try {
         const sock = new globalThis.WebSocket(wsUrl);
         ws = sock;
@@ -417,14 +429,22 @@ if (RELAY_ORIGIN && RELAY_ROOM_ID && AUTH_TOKEN) {
           backoffMs = 2000;
           sendStateNow();
           if (pingTimer) clearInterval(pingTimer);
+          if (pongTimer) { clearTimeout(pongTimer); pongTimer = null; }
           // "ping" is answered at Cloudflare edge without waking Durable Object from hibernation
           pingTimer = setInterval(() => {
             if (sock.readyState === 1) {
-              try { sock.send("ping"); } catch {}
+              try {
+                sock.send("ping");
+                if (pongTimer) clearTimeout(pongTimer);
+                pongTimer = setTimeout(() => {
+                  try { sock.close(); } catch {}
+                }, 10000);
+              } catch {}
             }
           }, 30000);
         });
         sock.addEventListener("message", (ev) => {
+          if (pongTimer) { clearTimeout(pongTimer); pongTimer = null; }
           const raw = typeof ev.data === "string" ? ev.data : "";
           if (!raw || raw === "pong") return;
           try {
@@ -452,19 +472,23 @@ if (RELAY_ORIGIN && RELAY_ROOM_ID && AUTH_TOKEN) {
         const scheduleReconnect = () => {
           stopScreenStream();
           if (pingTimer) { clearInterval(pingTimer); pingTimer = null; }
+          if (pongTimer) { clearTimeout(pongTimer); pongTimer = null; }
           if (ws === sock) ws = null;
+          if (reconnectTimer) return;
           const wait = backoffMs;
           backoffMs = Math.min(backoffMs * 2, 30000);
-          setTimeout(connectRelayWs, wait);
+          reconnectTimer = setTimeout(connectRelayWs, wait);
         };
         sock.addEventListener("close", scheduleReconnect);
         sock.addEventListener("error", () => {
           try { sock.close(); } catch {}
         });
       } catch {
-        const wait = backoffMs;
-        backoffMs = Math.min(backoffMs * 2, 30000);
-        setTimeout(connectRelayWs, wait);
+        if (!reconnectTimer) {
+          const wait = backoffMs;
+          backoffMs = Math.min(backoffMs * 2, 30000);
+          reconnectTimer = setTimeout(connectRelayWs, wait);
+        }
       }
     };
     connectRelayWs();
@@ -513,8 +537,10 @@ function detectLanIpv4() {
   return "";
 }
 const lanIp = detectLanIpv4();
-if (lanIp) {
-  console.log(JSON.stringify({ __stoa_lan: lanIp }));
+const rawHostName = String(os.hostname() || "").trim();
+const cleanHostName = rawHostName.endsWith(".local") ? rawHostName.slice(0, -".local".length) : rawHostName;
+if (lanIp || cleanHostName) {
+  console.log(JSON.stringify({ __stoa_lan: lanIp, __stoa_host: cleanHostName }));
 }
 
 function readBody(req) {
@@ -559,26 +585,71 @@ async function atomicWriteFile(filePath, content) {
   }
 }
 
+function safeEqualStr(a, b) {
+  const ba = Buffer.from(String(a || ""), "utf8");
+  const bb = Buffer.from(String(b || ""), "utf8");
+  if (ba.length !== bb.length) return false;
+  return crypto.timingSafeEqual(ba, bb);
+}
+
+const OUTBOUND_SECRET_PATTERNS = [
+  /-----BEGIN [A-Z0-9 ]*PRIVATE KEY-----[\\s\\S]*?-----END [A-Z0-9 ]*PRIVATE KEY-----/g,
+  /\\bsk-(?:proj-|ant-api\\d{2}-|or-v1-|live-|test-)?[A-Za-z0-9_-]{20,}\\b/g,
+  /\\b(?:ghp|gho|ghu|ghs|ghr)_[A-Za-z0-9]{20,}\\b/g,
+  /\\bxox[baprs]-[A-Za-z0-9-]{10,}\\b/g,
+  /\\bAKIA[0-9A-Z]{16}\\b/g,
+  /\\bAIza[0-9A-Za-z_-]{35}\\b/g,
+  /\\bBearer\\s+[A-Za-z0-9._~+/=-]{20,}/gi,
+];
+
+function maskOutboundText(text) {
+  let out = text;
+  for (const re of OUTBOUND_SECRET_PATTERNS) {
+    out = out.replace(re, "[REDACTED_SECRET]");
+  }
+  return out;
+}
+
+function maskOutboundPayload(val) {
+  if (typeof val === "string") return maskOutboundText(val);
+  if (Array.isArray(val)) return val.map(maskOutboundPayload);
+  if (val && typeof val === "object") {
+    const out = {};
+    for (const [k, v] of Object.entries(val)) out[k] = maskOutboundPayload(v);
+    return out;
+  }
+  return val;
+}
+
 function isAllowedHost(hostHeader) {
   if (!hostHeader) return true;
   const h = String(hostHeader).toLowerCase().trim();
-  const hostOnly = h.includes(":") ? h.slice(0, h.lastIndexOf(":")) : h;
-  if (hostOnly === "127.0.0.1" || hostOnly === "localhost") return true;
+  let hostOnly = h;
+  if (h.startsWith("[")) {
+    const closeIdx = h.indexOf("]");
+    hostOnly = closeIdx > 0 ? h.slice(0, closeIdx + 1) : h;
+  } else if (h.includes(":")) {
+    hostOnly = h.slice(0, h.lastIndexOf(":"));
+  }
+  if (hostOnly === "127.0.0.1" || hostOnly === "localhost" || hostOnly === "[::1]") return true;
   if (!ALLOW_LAN) return false;
-  return (
-    hostOnly.startsWith("192.168.") ||
-    hostOnly.startsWith("10.") ||
-    hostOnly.startsWith("172.") ||
-    hostOnly.startsWith("100.") ||
-    hostOnly.endsWith(".local")
-  );
+  if (hostOnly.endsWith(".local")) return true;
+  const octets = hostOnly.split(".").map((n) => Number(n));
+  if (octets.length === 4 && octets.every((n) => Number.isInteger(n) && n >= 0 && n <= 255)) {
+    const [a, b] = octets;
+    if (a === 10) return true;
+    if (a === 192 && b === 168) return true;
+    if (a === 172 && b >= 16 && b <= 31) return true;
+    if (a === 100 && b >= 64 && b <= 127) return true;
+  }
+  return false;
 }
 
 function isAuthorized(req) {
   if (!AUTH_TOKEN) return true;
   const auth = String(req.headers.authorization || "");
   const xKey = String(req.headers["x-api-key"] || "");
-  return auth === \`Bearer \${AUTH_TOKEN}\` || xKey === AUTH_TOKEN;
+  return safeEqualStr(auth, \`Bearer \${AUTH_TOKEN}\`) || safeEqualStr(xKey, AUTH_TOKEN);
 }
 
 async function handleRequest(req, res) {
@@ -609,7 +680,7 @@ async function handleRequest(req, res) {
       gateway: "stoa",
       port: PORT,
       authRequired: Boolean(AUTH_TOKEN),
-      cloudConfigured: Boolean(CLOUD_UPSTREAM && CLOUD_KEY),
+      cloudConfigured: CLOUD_HTTP_READY,
     }));
     return;
   }
@@ -687,7 +758,7 @@ async function handleRequest(req, res) {
   if (url === "/v1/models" && req.method === "GET") {
     const models = [
       { id: "stoa-local", object: "model", owned_by: "stoa-local" },
-      ...(CLOUD_UPSTREAM && CLOUD_KEY ? [{ id: "stoa-cloud", object: "model", owned_by: "stoa-cloud" }] : []),
+      ...(CLOUD_HTTP_READY ? [{ id: "stoa-cloud", object: "model", owned_by: "stoa-cloud" }] : []),
     ];
     try {
       const upstream = await fetch(\`\${LOCAL_UPSTREAM}/v1/models\`);
@@ -721,7 +792,7 @@ async function handleRequest(req, res) {
       parsed.model === "stoa-cloud" ||
       parsed.model === "cloud";
 
-    const useCloud = forceCloud && Boolean(CLOUD_UPSTREAM && CLOUD_KEY);
+    const useCloud = forceCloud && CLOUD_HTTP_READY;
     const cloudEndpoint = CLOUD_UPSTREAM.endsWith("/chat/completions")
       ? CLOUD_UPSTREAM
       : CLOUD_UPSTREAM.endsWith("/v1")
@@ -735,15 +806,19 @@ async function handleRequest(req, res) {
       parsed.model = CLOUD_MODEL;
     }
 
+    const bodyToSend = useCloud ? maskOutboundPayload(parsed) : parsed;
     const headers = { "Content-Type": "application/json" };
     if (useCloud) headers.Authorization = \`Bearer \${CLOUD_KEY}\`;
     else if (req.headers.authorization) headers.Authorization = String(req.headers.authorization);
 
+    const ac = new AbortController();
+    req.on("close", () => ac.abort());
     try {
       const upstream = await fetch(targetUrl, {
         method: "POST",
         headers,
-        body: JSON.stringify(parsed),
+        body: JSON.stringify(bodyToSend),
+        signal: ac.signal,
       });
       res.writeHead(upstream.status, {
         "Content-Type": upstream.headers.get("content-type") || "application/json",
@@ -758,8 +833,12 @@ async function handleRequest(req, res) {
       }
       res.end();
     } catch (err) {
-      res.writeHead(502, { "Content-Type": "application/json" });
-      res.end(JSON.stringify({ error: { message: \`Stoa gateway upstream error: \${err?.message || err}\` } }));
+      if (!res.headersSent) {
+        res.writeHead(502, { "Content-Type": "application/json" });
+        res.end(JSON.stringify({ error: { message: \`Stoa gateway upstream error: \${err?.message || err}\` } }));
+      } else {
+        res.end();
+      }
     }
     return;
   }
@@ -780,7 +859,7 @@ async function handleRequest(req, res) {
       req.headers["x-stoa-route"] === "cloud" ||
       parsed.model === "stoa-cloud" ||
       parsed.model === "cloud";
-    const useCloud = forceCloud && Boolean(CLOUD_UPSTREAM && CLOUD_KEY);
+    const useCloud = forceCloud && CLOUD_HTTP_READY;
 
     // Direct passthrough when cloud upstream is itself Anthropic
     if (useCloud && CLOUD_UPSTREAM.toLowerCase().includes("anthropic.com")) {
@@ -790,6 +869,8 @@ async function handleRequest(req, res) {
           ? \`\${CLOUD_UPSTREAM}/messages\`
           : \`\${CLOUD_UPSTREAM}/v1/messages\`;
       if (parsed.model === "stoa-cloud" || parsed.model === "cloud") parsed.model = CLOUD_MODEL;
+      const ac = new AbortController();
+      req.on("close", () => ac.abort());
       try {
         const upstream = await fetch(anthUrl, {
           method: "POST",
@@ -798,7 +879,8 @@ async function handleRequest(req, res) {
             "x-api-key": CLOUD_KEY,
             "anthropic-version": String(req.headers["anthropic-version"] || "2023-06-01"),
           },
-          body: JSON.stringify(parsed),
+          body: JSON.stringify(maskOutboundPayload(parsed)),
+          signal: ac.signal,
         });
         res.writeHead(upstream.status, {
           "Content-Type": upstream.headers.get("content-type") || "application/json",
@@ -813,8 +895,12 @@ async function handleRequest(req, res) {
         }
         res.end();
       } catch (err) {
-        res.writeHead(502, { "Content-Type": "application/json" });
-        res.end(JSON.stringify({ type: "error", error: { type: "api_error", message: String(err?.message || err) } }));
+        if (!res.headersSent) {
+          res.writeHead(502, { "Content-Type": "application/json" });
+          res.end(JSON.stringify({ type: "error", error: { type: "api_error", message: String(err?.message || err) } }));
+        } else {
+          res.end();
+        }
       }
       return;
     }
@@ -880,8 +966,16 @@ async function handleRequest(req, res) {
     const headers = { "Content-Type": "application/json" };
     if (useCloud) headers.Authorization = \`Bearer \${CLOUD_KEY}\`;
 
+    const ac = new AbortController();
+    req.on("close", () => ac.abort());
     try {
-      const upstream = await fetch(targetUrl, { method: "POST", headers, body: JSON.stringify(oaiPayload) });
+      const payloadToSend = useCloud ? maskOutboundPayload(oaiPayload) : oaiPayload;
+      const upstream = await fetch(targetUrl, {
+        method: "POST",
+        headers,
+        body: JSON.stringify(payloadToSend),
+        signal: ac.signal,
+      });
       if (!upstream.ok) {
         const errTxt = await upstream.text().catch(() => "");
         res.writeHead(upstream.status, { "Content-Type": "application/json" });
@@ -925,12 +1019,21 @@ async function handleRequest(req, res) {
         type: "message_start",
         message: { id: msgId, type: "message", role: "assistant", model: parsed.model || oaiPayload.model, content: [], usage: { input_tokens: 0, output_tokens: 0 } },
       });
-      emit("content_block_start", { type: "content_block_start", index: 0, content_block: { type: "text", text: "" } });
 
       const reader = upstream.body.getReader();
       const decoder = new TextDecoder();
       let buf = "";
       let stopReason = "end_turn";
+      let nextBlockIndex = 0;
+      let textBlockIndex = -1;
+      const toolBlockMap = new Map();
+      const ensureTextBlock = () => {
+        if (textBlockIndex === -1) {
+          textBlockIndex = nextBlockIndex++;
+          emit("content_block_start", { type: "content_block_start", index: textBlockIndex, content_block: { type: "text", text: "" } });
+        }
+        return textBlockIndex;
+      };
       while (true) {
         const { value, done } = await reader.read();
         if (done) break;
@@ -946,13 +1049,46 @@ async function handleRequest(req, res) {
             const chunk = JSON.parse(payloadStr);
             const delta = chunk?.choices?.[0]?.delta;
             if (delta?.content) {
-              emit("content_block_delta", { type: "content_block_delta", index: 0, delta: { type: "text_delta", text: delta.content } });
+              const idx = ensureTextBlock();
+              emit("content_block_delta", { type: "content_block_delta", index: idx, delta: { type: "text_delta", text: delta.content } });
+            }
+            if (Array.isArray(delta?.tool_calls)) {
+              for (const tc of delta.tool_calls) {
+                const tcKey = Number(tc.index ?? 0);
+                let entry = toolBlockMap.get(tcKey);
+                if (!entry) {
+                  if (textBlockIndex !== -1) {
+                    emit("content_block_stop", { type: "content_block_stop", index: textBlockIndex });
+                    textBlockIndex = -1;
+                  }
+                  const blockIdx = nextBlockIndex++;
+                  entry = { blockIdx, id: tc.id || \`call_\${blockIdx}\`, name: tc.function?.name || "tool" };
+                  toolBlockMap.set(tcKey, entry);
+                  emit("content_block_start", {
+                    type: "content_block_start",
+                    index: blockIdx,
+                    content_block: { type: "tool_use", id: entry.id, name: entry.name, input: {} },
+                  });
+                }
+                if (typeof tc.function?.arguments === "string" && tc.function.arguments.length > 0) {
+                  emit("content_block_delta", {
+                    type: "content_block_delta",
+                    index: entry.blockIdx,
+                    delta: { type: "input_json_delta", partial_json: tc.function.arguments },
+                  });
+                }
+              }
             }
             if (chunk?.choices?.[0]?.finish_reason === "tool_calls") stopReason = "tool_use";
           } catch {}
         }
       }
-      emit("content_block_stop", { type: "content_block_stop", index: 0 });
+      if (textBlockIndex !== -1) {
+        emit("content_block_stop", { type: "content_block_stop", index: textBlockIndex });
+      }
+      for (const entry of toolBlockMap.values()) {
+        emit("content_block_stop", { type: "content_block_stop", index: entry.blockIdx });
+      }
       emit("message_delta", { type: "message_delta", delta: { stop_reason: stopReason }, usage: { output_tokens: 0 } });
       emit("message_stop", { type: "message_stop" });
       res.end();
@@ -1116,6 +1252,7 @@ export function stopLocalGateway(): void {
   }
   activeGatewayToken = null;
   activeGatewayLanIp = null;
+  activeGatewayHostName = null;
   activeRelayOrigin = null;
   activeRelaySecret = null;
   activeRelayRoomId = null;
@@ -1205,14 +1342,16 @@ export async function startLocalGateway(opts: GatewayOptions): Promise<string> {
     try {
       const ev = JSON.parse(trimmed) as {
         __stoa_lan?: string;
+        __stoa_host?: string;
         __stoa_remote?: "prompt" | "approval" | "abort";
         sessionId?: string;
         text?: string;
         decision?: "allow-once" | "allow-session" | "deny";
         feedback?: string;
       };
-      if (ev.__stoa_lan) {
-        activeGatewayLanIp = ev.__stoa_lan;
+      if (ev.__stoa_lan || ev.__stoa_host) {
+        if (ev.__stoa_lan) activeGatewayLanIp = ev.__stoa_lan;
+        if (ev.__stoa_host) activeGatewayHostName = ev.__stoa_host;
         return;
       }
       if (ev.__stoa_remote === "prompt" && ev.text) {
@@ -1242,7 +1381,9 @@ export async function startLocalGateway(opts: GatewayOptions): Promise<string> {
       gatewayChild = null;
       activeGatewayToken = null;
       activeGatewayLanIp = null;
+      activeGatewayHostName = null;
       activeRelayOrigin = null;
+      activeRelaySecret = null;
       activeRelayRoomId = null;
     }
     opts.onExit?.();

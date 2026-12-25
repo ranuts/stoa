@@ -5,8 +5,15 @@ const REMOTE_KEYCHAIN_ACCOUNT = "remote-desktop-pair";
 const CUSTOM_RELAY_KEYCHAIN_ACCOUNT = "custom-relay-url";
 
 export interface RemoteDesktopConfig {
+  id: string;
+  name: string;
   url: string;
   token: string;
+}
+
+export interface SavedRemoteDevicesState {
+  devices: RemoteDesktopConfig[];
+  activeId: string | null;
 }
 
 export interface RemoteScreenFrame {
@@ -60,27 +67,76 @@ export function formatDisplayRemoteHost(raw: string): {
   }
 }
 
-export async function loadSavedRemoteDesktop(): Promise<RemoteDesktopConfig | null> {
+function makeDeviceId(url: string): string {
+  const host = formatDisplayRemoteHost(url).host || "desktop";
+  return `dev-${host}-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 6)}`;
+}
+
+export async function loadSavedRemoteDevices(): Promise<SavedRemoteDevicesState> {
   try {
     const raw = await loadCloudApiKeySecure(REMOTE_KEYCHAIN_ACCOUNT);
-    if (!raw) return null;
-    const parsed = JSON.parse(raw) as Partial<RemoteDesktopConfig>;
-    if (parsed.url && parsed.token) {
-      return { url: parsed.url, token: parsed.token };
+    if (!raw) return { devices: [], activeId: null };
+    const parsed = JSON.parse(raw) as Partial<SavedRemoteDevicesState> & Partial<RemoteDesktopConfig>;
+    // Multi-device format
+    if (Array.isArray(parsed.devices)) {
+      const devices = parsed.devices
+        .filter((d): d is RemoteDesktopConfig => Boolean(d && d.url && d.token))
+        .map((d) => ({
+          id: d.id || makeDeviceId(d.url),
+          name: d.name?.trim() || formatDisplayRemoteHost(d.url).host || "Desktop",
+          url: d.url,
+          token: d.token,
+        }));
+      const activeId =
+        parsed.activeId && devices.some((d) => d.id === parsed.activeId)
+          ? parsed.activeId
+          : (devices[0]?.id ?? null);
+      return { devices, activeId };
     }
-    return null;
+    // Backward-compatible migration from single-device `{ url, token }`
+    if (parsed.url && parsed.token) {
+      const migrated: RemoteDesktopConfig = {
+        id: parsed.id || makeDeviceId(parsed.url),
+        name: parsed.name?.trim() || formatDisplayRemoteHost(parsed.url).host || "Desktop",
+        url: parsed.url,
+        token: parsed.token,
+      };
+      return { devices: [migrated], activeId: migrated.id };
+    }
+    return { devices: [], activeId: null };
   } catch {
-    return null;
+    return { devices: [], activeId: null };
   }
 }
 
+export async function saveRemoteDevices(
+  devices: RemoteDesktopConfig[],
+  activeId: string | null,
+): Promise<void> {
+  if (devices.length === 0) {
+    await saveCloudApiKeySecure("", REMOTE_KEYCHAIN_ACCOUNT);
+    return;
+  }
+  const payload: SavedRemoteDevicesState = { devices, activeId };
+  await saveCloudApiKeySecure(JSON.stringify(payload), REMOTE_KEYCHAIN_ACCOUNT);
+}
+
+export async function loadSavedRemoteDesktop(): Promise<RemoteDesktopConfig | null> {
+  const { devices, activeId } = await loadSavedRemoteDevices();
+  return devices.find((d) => d.id === activeId) ?? devices[0] ?? null;
+}
+
 export async function saveRemoteDesktopConfig(cfg: RemoteDesktopConfig | null): Promise<void> {
-  await saveCloudApiKeySecure(cfg ? JSON.stringify(cfg) : "", REMOTE_KEYCHAIN_ACCOUNT);
+  if (!cfg) {
+    await saveRemoteDevices([], null);
+    return;
+  }
+  await saveRemoteDevices([cfg], cfg.id);
 }
 
 /**
- * Parses a desktop pairing link (`stoa://pair?url=http%3A%2F%2F192.168.1.42%3A11435&token=...`)
- * or raw `http(s)://...` URL + token pair with zero regex.
+ * Parses a desktop pairing link (`stoa://pair?url=...&token=...&name=MacBook-Pro`)
+ * with zero regex.
  */
 export function parsePairingLink(raw: string): RemoteDesktopConfig | null {
   const trimmed = raw.trim();
@@ -93,7 +149,14 @@ export function parsePairingLink(raw: string): RemoteDesktopConfig | null {
       if (!targetUrl || !token) return null;
       let cleanUrl = targetUrl;
       while (cleanUrl.endsWith("/")) cleanUrl = cleanUrl.slice(0, -1);
-      return { url: cleanUrl, token };
+      const rawName = (u.searchParams.get("name") ?? "").trim();
+      const fallbackName = formatDisplayRemoteHost(cleanUrl).host || "Desktop";
+      return {
+        id: makeDeviceId(cleanUrl),
+        name: rawName || fallbackName,
+        url: cleanUrl,
+        token,
+      };
     }
   } catch {
     // not a valid URL
@@ -152,6 +215,7 @@ export function connectRemoteDesktopWs(
   let closed = false;
   let sock: WebSocket | null = null;
   let pingTimer: ReturnType<typeof setInterval> | null = null;
+  let pongTimer: ReturnType<typeof setTimeout> | null = null;
   let retryTimer: ReturnType<typeof setTimeout> | null = null;
   let backoffMs = 1500;
 
@@ -159,6 +223,10 @@ export function connectRemoteDesktopWs(
     if (pingTimer) {
       clearInterval(pingTimer);
       pingTimer = null;
+    }
+    if (pongTimer) {
+      clearTimeout(pongTimer);
+      pongTimer = null;
     }
     if (retryTimer) {
       clearTimeout(retryTimer);
@@ -183,6 +251,14 @@ export function connectRemoteDesktopWs(
           if (ws.readyState === 1) {
             try {
               ws.send("ping");
+              if (pongTimer) clearTimeout(pongTimer);
+              pongTimer = setTimeout(() => {
+                try {
+                  ws.close();
+                } catch {
+                  // ignore
+                }
+              }, 10_000);
             } catch {
               // ignore
             }
@@ -190,6 +266,10 @@ export function connectRemoteDesktopWs(
         }, 30000);
       });
       ws.addEventListener("message", (ev) => {
+        if (pongTimer) {
+          clearTimeout(pongTimer);
+          pongTimer = null;
+        }
         if (closed) return;
         const data = "data" in ev ? (ev as { data?: unknown }).data : undefined;
         const raw = typeof data === "string" ? data : "";

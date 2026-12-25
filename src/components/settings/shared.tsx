@@ -116,12 +116,14 @@ export interface SettingsModalProps {
   onToggleChromeMcp: () => void;
   gmailSession?: () => GmailSession | null;
   onToggleGmail?: () => void;
+  remoteDevices?: () => RemoteDesktopConfig[];
   remoteDesktop?: () => RemoteDesktopConfig | null;
   remoteConnected?: () => boolean;
   customRelayUrl?: () => string;
   onSaveCustomRelayUrl?: (url: string) => void;
   onPairDesktop?: (rawLink: string) => void;
-  onUnpairDesktop?: () => void;
+  onSelectRemoteDevice?: (id: string) => void;
+  onUnpairDesktop?: (id?: string) => void;
   searchApiProvider: () => SearchApiProvider;
   searchApiKey: () => string;
   onSetSearchApiProvider: (provider: SearchApiProvider) => void;
@@ -132,6 +134,10 @@ export interface SettingsModalProps {
   onBaseUrlChange: (v: string) => void;
   cloudConfig: () => CloudConfig;
   onCloudConfigChange: (patch: Partial<CloudConfig>) => void;
+  providerFailoverOrder?: () => string[];
+  onSetProviderFailoverOrder?: (order: string[]) => void;
+  settingsSearchQuery?: () => string;
+  onSetSettingsSearchQuery?: (q: string) => void;
   onCheckUpdates: () => void;
   onClose: () => void;
   onNotice: (msg: string) => void;
