@@ -51,28 +51,32 @@ async function findFirstExisting(
 }
 
 export async function checkExternalCliDependencies(): Promise<CliDependencyStatus> {
+  const runtimeBinDir = process.dataDir ? `${process.dataDir}/runtime/bin` : "";
+  const exe = detectPlatform() === "windows" ? ".exe" : "";
   const [nodeBin, npxBin, ghBin, recorder, whisperCli] = await Promise.all([
     findFirstExisting(["/opt/homebrew/bin/node", "/usr/local/bin/node", "/usr/bin/node", "node"]),
     findFirstExisting(["/opt/homebrew/bin/npx", "/usr/local/bin/npx", "/usr/bin/npx", "npx"]),
     findFirstExisting(["/opt/homebrew/bin/gh", "/usr/local/bin/gh", "gh"]),
     findFirstExisting(
       [
+        ...(runtimeBinDir ? [`${runtimeBinDir}/ffmpeg${exe}`] : []),
         "/opt/homebrew/bin/rec",
         "/usr/local/bin/rec",
         "/opt/homebrew/bin/sox",
         "/opt/homebrew/bin/ffmpeg",
         "/usr/local/bin/ffmpeg",
         "/usr/bin/ffmpeg",
-        "ffmpeg",
+        `ffmpeg${exe}`,
       ],
       ["-version"],
     ),
     findFirstExisting(
       [
+        ...(runtimeBinDir ? [`${runtimeBinDir}/whisper-cli${exe}`] : []),
         "/opt/homebrew/bin/whisper-cli",
         "/usr/local/bin/whisper-cli",
         "/usr/bin/whisper-cli",
-        "whisper-cli",
+        `whisper-cli${exe}`,
       ],
       ["-h"],
     ),

@@ -1,6 +1,14 @@
-import { Text, View } from "nsh";
+import { effect, signal, Text, View } from "nsh";
 import { Input } from "nsh/base";
 import { tr, type I18nKey } from "../../i18n";
+import {
+  detectRuntimeEnvironment,
+  inspectRuntimeDependencies,
+  installRuntimeDependencies,
+  type RuntimeDepId,
+  type RuntimeDepStatus,
+  type RuntimeEnvironment,
+} from "../../runtime-installer";
 import {
   CTX_LABELS,
   FormRow,
@@ -12,10 +20,141 @@ import {
 
 export function AdvancedTab(props: SettingsModalProps) {
   const L = (k: I18nKey, p?: Record<string, string | number>) => tr(props.locale(), k, p);
+  const runtimeEnv = signal<RuntimeEnvironment | null>(null);
+  const runtimeDeps = signal<RuntimeDepStatus[]>([]);
+  const installingDep = signal<string | null>(null);
+  const installDetail = signal<string>("");
+
+  const refreshRuntime = () => {
+    if (!props.desktop) return;
+    void Promise.all([detectRuntimeEnvironment(), inspectRuntimeDependencies()]).then(
+      ([env, deps]) => {
+        runtimeEnv.set(env);
+        runtimeDeps.set(deps);
+      },
+    );
+  };
+
+  effect(() => {
+    refreshRuntime();
+  });
+
+  const runInstall = async (ids: RuntimeDepId[]) => {
+    if (installingDep() || ids.length === 0) return;
+    installingDep.set(ids[0]);
+    installDetail.set("");
+    try {
+      const res = await installRuntimeDependencies(ids, (ev) => {
+        installingDep.set(ev.id);
+        installDetail.set(ev.detail ? `${ev.id}: ${ev.phase} (${ev.detail})` : `${ev.id}: ${ev.phase}`);
+      });
+      refreshRuntime();
+      if (res.failed.length === 0) {
+        props.onNotice?.(L("runtime.doneNotice", { count: res.installed.length }));
+      } else {
+        props.onNotice?.(
+          L("runtime.partialNotice", {
+            ok: res.installed.length,
+            fail: res.failed.length,
+            error: res.failed[0]?.error ?? "",
+          }),
+        );
+      }
+    } finally {
+      installingDep.set(null);
+      installDetail.set("");
+    }
+  };
+
+  const depLabel = (id: RuntimeDepId): string => {
+    if (id === "llama-server") return L("runtime.depLlama");
+    if (id === "ffmpeg") return L("runtime.depFfmpeg");
+    if (id === "whisper-cli") return L("runtime.depWhisperCli");
+    return L("runtime.depWhisperModel");
+  };
+
+  const missingIds = (): RuntimeDepId[] =>
+    runtimeDeps()
+      .filter((d) => !d.installed)
+      .map((d) => d.id);
 
   return (
     <View class="flex-col gap-3.5 pb-4">
-      <Text class="text-[15px] font-medium text-foreground">{L("advanced.title")}</Text>
+      <Text class="text-sm font-medium text-foreground">{L("advanced.title")}</Text>
+
+      {/* Section 0: Cross-Platform On-Demand Runtime Dependencies */}
+      <If when={props.desktop}>
+        <View class="flex-col gap-1.5">
+          <View class="flex-row items-center justify-between">
+            <SectionLabel title={L("runtime.sectionTitle")} />
+            <If when={Boolean(runtimeEnv())}>
+              <Text class="text-xs text-muted-foreground">{runtimeEnv()?.label ?? ""}</Text>
+            </If>
+          </View>
+          <View class="rounded-xl bg-card border border-border/80 p-3 flex-col gap-2.5">
+            <Each of={runtimeDeps()}>
+              {(dep) => (
+                <View class="flex-row items-center justify-between gap-2">
+                  <View class="flex-row items-center gap-2 flex-1 min-w-0">
+                    <View
+                      class="w-2 h-2 rounded-full"
+                      style={{
+                        backgroundColor: dep().installed ? "#28a948" : "#8a8a94",
+                      }}
+                    />
+                    <View class="flex-col flex-1 min-w-0">
+                      <Text class="text-xs font-medium text-foreground">
+                        {depLabel(dep().id)}
+                      </Text>
+                      <Text class="text-xs text-muted-foreground">
+                        {dep().installed
+                          ? `${L("runtime.ready")} · ${dep().source}`
+                          : `${L("runtime.missing")} · ${dep().sizeHint}`}
+                      </Text>
+                    </View>
+                  </View>
+                  <If when={!dep().installed}>
+                    <View
+                      role="button"
+                      class="px-2.5 py-1 rounded-lg bg-secondary border border-border/80 hover:bg-muted active:scale-95 transition-all"
+                      onPress={() => void runInstall([dep().id])}
+                    >
+                      <Text class="text-xs font-medium text-foreground">
+                        {installingDep() === dep().id ? L("runtime.installing") : L("runtime.install")}
+                      </Text>
+                    </View>
+                  </If>
+                </View>
+              )}
+            </Each>
+
+            <If when={Boolean(installDetail())}>
+              <Text class="text-xs text-accent">{installDetail()}</Text>
+            </If>
+
+            <View class="flex-row items-center justify-end gap-2 pt-1 border-t border-border/60">
+              <View
+                role="button"
+                class="px-2.5 py-1 rounded-lg bg-secondary border border-border/80 hover:bg-muted active:scale-95 transition-all"
+                onPress={refreshRuntime}
+              >
+                <Text class="text-xs font-medium text-muted-foreground">{L("runtime.recheck")}</Text>
+              </View>
+              <If when={missingIds().length > 0}>
+                <View
+                  role="button"
+                  class="px-3 py-1 rounded-lg bg-primary hover:opacity-90 active:scale-95 transition-all"
+                  onPress={() => void runInstall(missingIds())}
+                >
+                  <Text class="text-xs font-medium text-primary-foreground">
+                    {installingDep() ? L("runtime.installing") : L("runtime.installAll")}
+                  </Text>
+                </View>
+              </If>
+            </View>
+          </View>
+        </View>
+      </If>
 
       {/* Section 1: Engine & Memory */}
       <View class="flex-col gap-1.5">

@@ -84,7 +84,17 @@
         "whisper-cli",
         "/opt/homebrew/bin/whisper-cli",
         "/usr/local/bin/whisper-cli",
-        "/usr/bin/whisper-cli"
+        "/usr/bin/whisper-cli",
+        "tar",
+        "/usr/bin/tar",
+        "unzip",
+        "/usr/bin/unzip",
+        "/usr/bin/xattr",
+        "/bin/chmod",
+        "/usr/bin/uname",
+        "nvidia-smi",
+        "/opt/homebrew/bin/brew",
+        "/usr/local/bin/brew"
       ]
     }
   },

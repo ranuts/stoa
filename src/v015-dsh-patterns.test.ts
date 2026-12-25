@@ -10,6 +10,7 @@ import {
 } from "./harness";
 import { compactConversationHistory, offloadHistoryImages, pruneOldToolResults } from "./rag";
 import { forkSessionAtMessage } from "./session-utils";
+import { resolveDepInstallPlan } from "./runtime-installer";
 import { parseSkillMarkdown } from "./skills-loader";
 import { matchesWordStartSubsequence, rankSearchItems } from "./text-search";
 import { cleanTextForSpeech, detectSpeechLanguage } from "./voice";
@@ -185,4 +186,38 @@ test("multilingual speech language detection and Markdown-to-speech cleaning", (
   expect(cleaned).toContain("完成");
   expect(cleaned).not.toContain("https://");
   expect(cleaned).not.toContain("const x = 1");
+});
+
+test("runtime dependency planner adapts llama-server and voice assets across OS, arch, and GPU", () => {
+  const macArm = resolveDepInstallPlan("llama-server", {
+    platform: "macos",
+    arch: "arm64",
+    gpu: "metal",
+  });
+  expect(macArm.strategy).toBe("github-release");
+  expect(macArm.assetPattern).toBe("bin-macos-arm64");
+  expect(macArm.binaryName).toBe("llama-server");
+
+  const winCuda = resolveDepInstallPlan("llama-server", {
+    platform: "windows",
+    arch: "x64",
+    gpu: "cuda",
+  });
+  expect(winCuda.assetPattern).toBe("bin-win-cuda-cu12");
+  expect(winCuda.binaryName).toBe("llama-server.exe");
+
+  const linuxVk = resolveDepInstallPlan("llama-server", {
+    platform: "linux",
+    arch: "x64",
+    gpu: "vulkan",
+  });
+  expect(linuxVk.assetPattern).toBe("bin-ubuntu-vulkan-x64");
+
+  const model = resolveDepInstallPlan("whisper-model", {
+    platform: "macos",
+    arch: "arm64",
+    gpu: "metal",
+  });
+  expect(model.strategy).toBe("direct-url");
+  expect(model.url).toContain("ggml-base.bin");
 });

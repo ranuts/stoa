@@ -525,5 +525,20 @@
     "langAuto": "Auto",
     "speak": "Speak",
     "stopSpeaking": "Stop"
+  },
+  "runtime": {
+    "sectionTitle": "Runtime & On-Demand Dependencies",
+    "installAll": "Install Missing",
+    "installing": "Installing…",
+    "ready": "Ready",
+    "missing": "Not installed",
+    "install": "Install",
+    "recheck": "Refresh",
+    "doneNotice": "Installed {{count}} runtime dependency(ies)",
+    "partialNotice": "Installed {{ok}}, failed {{fail}}: {{error}}",
+    "depLlama": "Local LLM Engine (llama-server)",
+    "depFfmpeg": "Audio Recorder (ffmpeg)",
+    "depWhisperCli": "Offline STT Engine (whisper-cli)",
+    "depWhisperModel": "Multilingual Speech Model (ggml-base.bin)"
   }
 }

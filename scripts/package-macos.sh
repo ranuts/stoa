@@ -1,25 +1,32 @@
 #!/usr/bin/env bash
 set -euo pipefail
 
-# Self-contained macOS bundler for Stoa:
-# Packages Stoa.app via `nsh package`, then embeds llama-server + all required
-# @rpath/Homebrew dylibs + ggml Metal/CPU backend plugins directly inside
-# `Stoa.app/Contents/Resources/bin/` so end users need ZERO Homebrew or llama.cpp install.
-# Pass --bundle-models to also copy cached GGUF weights.
+# macOS bundler for Stoa:
+# - Default (standalone): embeds llama-server + @rpath dylibs + Metal/CPU plugins into Stoa.app
+# - --thin: builds a lightweight base Stoa.app (~15-30 MB) with ZERO bundled binaries;
+#           users install llama-server, ffmpeg, whisper-cli, and models on demand via Settings -> Runtime.
+# - --dmg: additionally creates a compressed macOS .dmg image in .nsh/out/.
+# - --bundle-models: copies cached GGUF weights into Stoa.app (standalone mode).
 
 ROOT_DIR="$(cd "$(dirname "$0")/.." && pwd)"
 cd "$ROOT_DIR"
 
+THIN_MODE=false
+BUILD_DMG=false
 BUNDLE_MODELS=false
 for arg in "$@"; do
-  if [[ "$arg" == "--bundle-models" ]]; then
+  if [[ "$arg" == "--thin" ]]; then
+    THIN_MODE=true
+  elif [[ "$arg" == "--dmg" ]]; then
+    BUILD_DMG=true
+  elif [[ "$arg" == "--bundle-models" ]]; then
     BUNDLE_MODELS=true
   fi
 done
 
 LLAMA_BIN="${LLAMA_SERVER_BIN:-$(command -v llama-server || echo /opt/homebrew/bin/llama-server)}"
-if [[ ! -x "$LLAMA_BIN" ]]; then
-  echo "Error: llama-server not found at $LLAMA_BIN (install via 'brew install llama.cpp' or set LLAMA_SERVER_BIN)." >&2
+if [[ "$THIN_MODE" == false && ! -x "$LLAMA_BIN" ]]; then
+  echo "Error: llama-server not found at $LLAMA_BIN (install via 'brew install llama.cpp', set LLAMA_SERVER_BIN, or pass --thin)." >&2
   exit 1
 fi
 
@@ -45,9 +52,10 @@ nsh package --target macos --sign "$SIGN_ID"
 APP_BUNDLE=".nsh/out/Stoa.app"
 BIN_DIR="$APP_BUNDLE/Contents/Resources/bin"
 rm -rf "$BIN_DIR"
-mkdir -p "$BIN_DIR"
 
-echo "==> Embedding self-contained llama-server + Metal/CPU backends into $BIN_DIR"
+if [[ "$THIN_MODE" == false ]]; then
+  mkdir -p "$BIN_DIR"
+  echo "==> Embedding self-contained llama-server + Metal/CPU backends into $BIN_DIR"
 cp -L "$LLAMA_BIN" "$BIN_DIR/llama-server"
 chmod 755 "$BIN_DIR/llama-server"
 
@@ -138,10 +146,14 @@ if otool -L "$BIN_DIR/llama-server" | grep -E '/opt/homebrew/|/usr/local/' >/dev
   echo "Warning: llama-server still references Homebrew paths:" >&2
   otool -L "$BIN_DIR/llama-server" >&2
 fi
-DYLD_LIBRARY_PATH="" "$BIN_DIR/llama-server" --version | head -n 3
-DYLD_LIBRARY_PATH="" "$BIN_DIR/llama-server" --list-devices | head -n 6 || true
+  DYLD_LIBRARY_PATH="" "$BIN_DIR/llama-server" --version | head -n 3
+  DYLD_LIBRARY_PATH="" "$BIN_DIR/llama-server" --list-devices | head -n 6 || true
+else
+  echo "==> Thin base package mode: skipping embedded llama-server (dependencies install on demand)"
+  codesign --force --deep --sign "$SIGN_ID" "$APP_BUNDLE" 2>/dev/null || true
+fi
 
-if [[ "$BUNDLE_MODELS" == true ]]; then
+if [[ "$BUNDLE_MODELS" == true && "$THIN_MODE" == false ]]; then
   mkdir -p "$APP_BUNDLE/Contents/Resources/models"
   echo "==> Copying cached GGUF models into $APP_BUNDLE/Contents/Resources/models/"
   find "$HOME/.cache/huggingface/hub" -name "*Q6_K*.gguf" -o -name "*Q4_K_M*.gguf" -o -name "*mmproj*.gguf" 2>/dev/null | while IFS= read -r f; do
@@ -149,4 +161,17 @@ if [[ "$BUNDLE_MODELS" == true ]]; then
   done
 fi
 
-echo "==> Done! Self-contained $APP_BUNDLE is ready ($(du -sh "$APP_BUNDLE" | awk '{print $1}'))."
+if [[ "$BUILD_DMG" == true ]]; then
+  DMG_NAME="Stoa$( [[ "$THIN_MODE" == true ]] && echo "-thin" || echo "" ).dmg"
+  DMG_PATH=".nsh/out/$DMG_NAME"
+  STAGING_DIR="$(mktemp -d)"
+  cp -R "$APP_BUNDLE" "$STAGING_DIR/Stoa.app"
+  ln -s /Applications "$STAGING_DIR/Applications"
+  rm -f "$DMG_PATH"
+  echo "==> Creating compressed macOS installer image $DMG_PATH"
+  hdiutil create -volname "Stoa" -srcfolder "$STAGING_DIR" -ov -format UDZO "$DMG_PATH" >/dev/null
+  rm -rf "$STAGING_DIR"
+  echo "==> Created $DMG_PATH ($(du -sh "$DMG_PATH" | awk '{print $1}'))"
+fi
+
+echo "==> Done! $APP_BUNDLE is ready ($(du -sh "$APP_BUNDLE" | awk '{print $1}'))."

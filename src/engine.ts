@@ -359,6 +359,16 @@ export async function scanCachedModels(models: ModelSpec[]): Promise<Record<stri
 
 async function resolveLlamaServerBinary(): Promise<string> {
   const platform = detectPlatform();
+  const runtimeBin = process.dataDir
+    ? `${process.dataDir}/runtime/bin/${platform === "windows" ? "llama-server.exe" : "llama-server"}`
+    : null;
+  if (runtimeBin) {
+    try {
+      if (await fs.exists(runtimeBin)) return runtimeBin;
+    } catch {
+      // ignore
+    }
+  }
   if (platform === "windows") {
     for (const candidate of ["./bin/llama-server.exe", "bin\\llama-server.exe"]) {
       try {
