@@ -693,6 +693,28 @@ export async function sendRemoteAbort(cfg: RemoteDesktopConfig): Promise<void> {
   await fetchRemoteJson(cfg, "/stoa/v1/abort", { method: "POST" }, 4000);
 }
 
+export async function selectRemoteDesktopModel(
+  cfg: RemoteDesktopConfig,
+  modelId: string,
+): Promise<void> {
+  if (isRelayRoomUrl(cfg.url) && trySendOverWs(cfg, { type: "select_model", modelId })) {
+    return;
+  }
+  await fetchRemoteJson(
+    cfg,
+    "/stoa/v1/select-model",
+    { method: "POST", body: JSON.stringify({ modelId }) },
+    5000,
+  );
+}
+
+export async function createRemoteDesktopSession(cfg: RemoteDesktopConfig): Promise<void> {
+  if (isRelayRoomUrl(cfg.url) && trySendOverWs(cfg, { type: "new_session" })) {
+    return;
+  }
+  await fetchRemoteJson(cfg, "/stoa/v1/new-session", { method: "POST" }, 5000);
+}
+
 export function sendRemoteScreenControl(
   cfg: RemoteDesktopConfig,
   action: "start" | "stop" | "snapshot",

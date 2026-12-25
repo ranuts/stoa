@@ -103,7 +103,7 @@ export function TopBar(props: TopBarProps) {
               <View
                 role="button"
                 accessibilityLabel="Switch Model or Desktop"
-                class="h-10 px-3.5 rounded-full bg-card border border-border/80 active:bg-muted active:scale-95 flex-row items-center gap-1.5 max-w-full transition-all"
+                class="h-10 px-3 rounded-full bg-card border border-border/80 active:bg-muted active:scale-95 flex-row items-center gap-1.5 max-w-full overflow-hidden transition-all"
                 onPress={() => {
                   hapticSelection();
                   if (props.remoteDeviceName?.() && props.onOpenDeviceSwitcher) {
@@ -129,7 +129,7 @@ export function TopBar(props: TopBarProps) {
                   }`}
                 />
                 <Text
-                  class="text-xs font-semibold text-foreground"
+                  class="text-xs font-semibold text-foreground shrink"
                   style={{ numberOfLines: 1 }}
                 >
                   {props.remoteDeviceName?.()

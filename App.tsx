@@ -19,6 +19,7 @@ import type { SettingsTab } from "./src/components/EngineDrawer";
 import { MessageList } from "./src/components/MessageList";
 import { MobileRemoteHub } from "./src/components/MobileRemoteHub";
 import { ModalHost } from "./src/components/ModalHost";
+import { RemoteModelSheet } from "./src/components/RemoteModelSheet";
 import { ScheduledPage } from "./src/components/ScheduledPage";
 import { SettingsHost } from "./src/components/SettingsHost";
 import { Sidebar } from "./src/components/Sidebar";
@@ -42,7 +43,11 @@ import { createTurnController } from "./src/controllers/turn-controller";
 import { createVoiceController } from "./src/controllers/voice-controller";
 import { registerDesktopBridge } from "./src/desktop-bridge";
 import { hapticImpact, hapticNotification, hapticSelection } from "./src/mobile-haptics";
-import { formatDisplayRemoteHost } from "./src/remote-client";
+import {
+  createRemoteDesktopSession,
+  formatDisplayRemoteHost,
+  selectRemoteDesktopModel,
+} from "./src/remote-client";
 import { tr } from "./src/i18n";
 import {
   pasteClipboardImage,
@@ -146,6 +151,7 @@ function App() {
   const mobileTab = signal<0 | 1 | 2>(0);
   const mobileSettingsDetailOpen = signal(false);
   const mobileAutoExpandManualPair = signal(false);
+  const remoteModelSheetOpen = signal(false);
 
   const tabBarHidden = () =>
     !mobile ||
@@ -153,6 +159,7 @@ function App() {
     keyboardFrame().height > 0 ||
     remoteBridge.remoteScreenOpen() ||
     remoteBridge.deviceSwitcherOpen() ||
+    remoteModelSheetOpen() ||
     store.sidebarOpen() ||
     notificationsOpen() ||
     store.searchOpen() ||
@@ -199,6 +206,10 @@ function App() {
       }
       if (remoteBridge.deviceSwitcherOpen()) {
         remoteBridge.deviceSwitcherOpen.set(false);
+        return true;
+      }
+      if (remoteModelSheetOpen()) {
+        remoteModelSheetOpen.set(false);
         return true;
       }
       if (notificationsOpen()) {
@@ -283,6 +294,25 @@ function App() {
         }
       } else if (cmd.type === "abort") {
         abortActiveTurn();
+      } else if (cmd.type === "new_session") {
+        openOrCreateEmptyThread(store);
+      } else if (cmd.type === "select_model") {
+        if (cmd.modelId.startsWith("local:")) {
+          const targetId = cmd.modelId.slice("local:".length);
+          const spec = store.allModels().find((m) => m.id === targetId);
+          if (spec) {
+            store.routeTarget.set("local");
+            void actions.handleStartModel(spec);
+          }
+        } else if (cmd.modelId.startsWith("cloud:")) {
+          const rest = cmd.modelId.slice("cloud:".length);
+          const idx = rest.indexOf(":");
+          if (idx > 0) {
+            const provId = rest.slice(0, idx) as CloudProviderId;
+            const modelName = rest.slice(idx + 1);
+            if (modelName) activateCloudModel(provId, modelName);
+          }
+        }
       } else if (cmd.type === "add_memory") {
         store.memories.update((list) => {
           if (list.some((m) => m.id === cmd.id || m.content.trim().toLowerCase() === cmd.content.trim().toLowerCase())) {
@@ -727,6 +757,15 @@ function App() {
         store.rightDockTab.set("files");
         store.workspacePanelOpen.set(true);
       }}
+      remoteModelLabel={() =>
+        mobile && store.remoteConnected()
+          ? store.remoteModelName() || store.remoteAvailableModels().find((m) => m.active)?.label || ""
+          : ""
+      }
+      onOpenRemoteModelSheet={() => {
+        hapticSelection();
+        remoteModelSheetOpen.set(true);
+      }}
       onSend={() => {
         hapticImpact("light");
         void sendPrompt();
@@ -986,6 +1025,10 @@ function App() {
           onNewThread={() => {
             activeSourcesPanel.set(null);
             openOrCreateEmptyThread(store);
+            if (mobile && store.remoteConnected()) {
+              const cfg = store.remoteDesktop();
+              if (cfg) void createRemoteDesktopSession(cfg).catch(() => undefined);
+            }
             focusComposer();
           }}
           onExportMarkdown={() => void actions.handleExportSession()}
@@ -1267,6 +1310,33 @@ function App() {
         focusComposer={focusComposer}
         updateSession={updateSession}
         showNotice={showNotice}
+      />
+
+      <RemoteModelSheet
+        open={remoteModelSheetOpen}
+        locale={store.locale}
+        desktopName={() => store.remoteDesktop()?.name ?? "Desktop"}
+        models={store.remoteAvailableModels}
+        onSelectModel={(m) => {
+          remoteModelSheetOpen.set(false);
+          const cfg = store.remoteDesktop();
+          if (!cfg) return;
+          store.remoteModelName.set(m.label);
+          void selectRemoteDesktopModel(cfg, m.id).catch(() => undefined);
+          showNotice(tr(store.locale(), "remote.switchedDesktopModel", { model: m.label }));
+        }}
+        onNewThreadWithModel={(m) => {
+          remoteModelSheetOpen.set(false);
+          const cfg = store.remoteDesktop();
+          if (!cfg) return;
+          store.remoteModelName.set(m.label);
+          openOrCreateEmptyThread(store);
+          void selectRemoteDesktopModel(cfg, m.id)
+            .then(() => createRemoteDesktopSession(cfg))
+            .catch(() => undefined);
+          showNotice(tr(store.locale(), "remote.newThreadWithModelNotice", { model: m.label }));
+        }}
+        onClose={() => remoteModelSheetOpen.set(false)}
       />
     </View>
   );

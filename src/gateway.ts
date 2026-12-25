@@ -24,8 +24,17 @@ let activeRelayOrigin: string | null = null;
 let activeRelaySecret: string | null = null;
 let activeRelayRoomId: string | null = null;
 
+export interface RemoteAvailableModel {
+  id: string;
+  label: string;
+  provider: string;
+  kind: "local" | "cli" | "cloud";
+  active: boolean;
+}
+
 export interface RemoteDesktopSnapshot {
   modelName: string;
+  availableModels?: RemoteAvailableModel[];
   workspaceDir: string;
   isGenerating: boolean;
   activeSessionId: string;
@@ -56,6 +65,8 @@ export type RemoteIncomingCommand =
   | { type: "prompt"; sessionId?: string; text: string }
   | { type: "approval"; decision: "allow-once" | "allow-session" | "deny"; feedback?: string }
   | { type: "abort" }
+  | { type: "select_model"; modelId: string }
+  | { type: "new_session" }
   | { type: "add_memory"; id: string; content: string; scope: string; createdAt: number };
 
 export function getGatewayLanIp(): string | null {
@@ -322,9 +333,10 @@ export async function startLocalGateway(opts: GatewayOptions): Promise<string> {
         __stoa_lan?: string;
         __stoa_host?: string;
         __stoa_peers?: ConnectedMobilePeer[];
-        __stoa_remote?: "prompt" | "approval" | "abort" | "add_memory";
+        __stoa_remote?: "prompt" | "approval" | "abort" | "add_memory" | "select_model" | "new_session";
         sessionId?: string;
         text?: string;
+        modelId?: string;
         decision?: "allow-once" | "allow-session" | "deny";
         feedback?: string;
         id?: string;
@@ -359,6 +371,10 @@ export async function startLocalGateway(opts: GatewayOptions): Promise<string> {
         });
       } else if (ev.__stoa_remote === "abort") {
         opts.onRemoteCommand?.({ type: "abort" });
+      } else if (ev.__stoa_remote === "select_model" && ev.modelId) {
+        opts.onRemoteCommand?.({ type: "select_model", modelId: ev.modelId });
+      } else if (ev.__stoa_remote === "new_session") {
+        opts.onRemoteCommand?.({ type: "new_session" });
       } else if (ev.__stoa_remote === "add_memory" && ev.content) {
         opts.onRemoteCommand?.({
           type: "add_memory",

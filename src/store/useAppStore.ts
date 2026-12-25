@@ -9,7 +9,11 @@ import type { RightDockTab } from "../components/WorkspacePanel";
 import { cleanModelDisplayName } from "../desktop-bridge";
 import type { DiscoveredGguf, DownloadProgress, LocalModelPaths, SpecMode } from "../engine";
 import { buildHardwareProfile, type ContextMode, type HardwareProfile } from "../fit";
-import { isGatewayRunning, type ConnectedMobilePeer } from "../gateway";
+import {
+  isGatewayRunning,
+  type ConnectedMobilePeer,
+  type RemoteAvailableModel,
+} from "../gateway";
 import type { GmailSession } from "../gmail";
 import type { RemoteDesktopConfig } from "../remote-client";
 import { detectDefaultLocale, getStrings, type Locale } from "../i18n";
@@ -148,6 +152,8 @@ export function createAppStore(mobile: boolean) {
   const remoteConnected = signal<boolean>(false);
   const remoteLastError = signal<string>("");
   const remoteRetryNonce = signal<number>(0);
+  const remoteAvailableModels = signal<RemoteAvailableModel[]>([]);
+  const remoteModelName = signal<string>("");
   const customRelayUrl = signal<string>("");
   const compareModalPrompt = signal<string | null>(null);
   const gatewayRunning = signal<boolean>(isGatewayRunning());
@@ -311,6 +317,8 @@ export function createAppStore(mobile: boolean) {
     remoteConnected,
     remoteLastError,
     remoteRetryNonce,
+    remoteAvailableModels,
+    remoteModelName,
     customRelayUrl,
     compareModalPrompt,
     gatewayRunning,

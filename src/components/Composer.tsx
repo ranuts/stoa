@@ -95,6 +95,8 @@ export interface ComposerProps {
   onFinishVoice?: () => void;
   onToggleVoice?: () => void;
   onOpenWorkspacePanel?: () => void;
+  remoteModelLabel?: () => string;
+  onOpenRemoteModelSheet?: () => void;
   onSend: () => void;
   onStop: () => void;
 }
@@ -551,6 +553,25 @@ export function Composer(props: ComposerProps) {
                       <Text class="text-xs leading-4 text-muted-foreground">
                         {L("web.localModelsPill")}
                       </Text>
+                    </View>
+                  </If>
+
+                  {/* Mobile Connected Desktop Model Picker Pill */}
+                  <If when={!props.desktop && Boolean(props.remoteModelLabel?.()) && Boolean(props.onOpenRemoteModelSheet)}>
+                    <View
+                      role="button"
+                      accessibilityLabel="Choose Desktop Model"
+                      class="h-8 px-2.5 rounded-full bg-secondary/80 border border-border/70 active:scale-95 flex-row items-center gap-1.5 max-w-40 overflow-hidden transition-all"
+                      onPress={props.onOpenRemoteModelSheet}
+                    >
+                      <View class="w-1.5 h-1.5 rounded-full bg-emerald-500 shrink-0" />
+                      <Text
+                        class="text-xs leading-4 font-medium text-foreground shrink"
+                        style={{ numberOfLines: 1 }}
+                      >
+                        {props.remoteModelLabel?.()}
+                      </Text>
+                      <Icon name="chevron-down" size={11} tone="muted" />
                     </View>
                   </If>
 

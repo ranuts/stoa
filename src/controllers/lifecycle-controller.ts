@@ -3,7 +3,11 @@ import { restoreKvSlot, saveKvSlot } from "../client";
 import { CLOUD_PROVIDERS, detectCloudProvider, isCloudConfigReady } from "../cloud-presets";
 import { getEngineRssMb } from "../engine";
 import { detectHardwareProfile } from "../fit";
-import { pushRemoteDesktopState, type RemoteDesktopSnapshot } from "../gateway";
+import {
+  pushRemoteDesktopState,
+  type RemoteAvailableModel,
+  type RemoteDesktopSnapshot,
+} from "../gateway";
 import { loadGoogleGmailSession } from "../gmail";
 import { tr } from "../i18n";
 import { SessionKvSlotManager } from "../kv-cache";
@@ -362,8 +366,52 @@ export function registerAppLifecycle(hooks: AppLifecycleHooks): void {
         })),
       }));
     }
+    // Build live list of downloaded Local GGUFs + authorized CLI / Cloud models on Desktop
+    const availableModels: RemoteAvailableModel[] = [];
+    const curTarget = store.routeTarget();
+    const curRunId = store.runningModelId();
+    const cached = store.cachedModels();
+    for (const m of store.allModels()) {
+      if (!cached[m.id] && curRunId !== m.id) continue;
+      availableModels.push({
+        id: `local:${m.id}`,
+        label: m.name,
+        provider: "Local",
+        kind: "local",
+        active: curTarget === "local" && curRunId === m.id,
+      });
+    }
+    const keys = store.cloudProviderKeys();
+    const urls = store.cloudProviderUrls();
+    const fetchedModels = store.cloudProviderModels();
+    const curCloud = store.cloudConfig();
+    for (const prov of CLOUD_PROVIDERS) {
+      const isCli = prov.baseUrl.startsWith("cli://");
+      const hasKey = Boolean(keys[prov.id]?.trim());
+      const hasUrl = Boolean((prov.isCustom || prov.allowEmptyKey) && urls[prov.id]?.trim());
+      const hasCliReady =
+        isCli &&
+        (Boolean(fetchedModels[prov.id]?.length) || curCloud.baseUrl === prov.baseUrl);
+      if (!hasKey && !hasUrl && !hasCliReady) continue;
+      const list = fetchedModels[prov.id]?.length ? fetchedModels[prov.id] : prov.models;
+      for (const modelName of list.slice(0, 6)) {
+        availableModels.push({
+          id: `cloud:${prov.id}:${modelName}`,
+          label: modelName,
+          provider: prov.label,
+          kind: isCli ? "cli" : "cloud",
+          active:
+            curTarget === "cloud" &&
+            curCloud.model === modelName &&
+            (curCloud.baseUrl === (urls[prov.id]?.trim() || prov.baseUrl) ||
+              (isCli && curCloud.baseUrl === prov.baseUrl)),
+        });
+      }
+    }
+
     const snapshot: RemoteDesktopSnapshot = {
       modelName: store.currentModelDisplay(),
+      availableModels,
       workspaceDir: store.workspaceDir(),
       isGenerating: store.isGenerating(),
       activeSessionId: store.activeSessionId(),
@@ -435,6 +483,10 @@ export function registerAppLifecycle(hooks: AppLifecycleHooks): void {
       batch(() => {
         store.isGenerating.set(st.isGenerating);
         store.streamingOverlay.set(st.streamingOverlay);
+        if (st.modelName) store.remoteModelName.set(st.modelName);
+        if (Array.isArray(st.availableModels)) {
+          store.remoteAvailableModels.set(st.availableModels);
+        }
         if (st.sessions.length > 0) {
           store.sessions.set(
             st.sessions.map((s) => ({

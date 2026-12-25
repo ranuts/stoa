@@ -389,6 +389,7 @@ if (RELAY_ORIGIN && RELAY_ROOM_ID && COMPANION_TOKEN) {
         __stoa_remote: cmd.type,
         sessionId: cmd.sessionId,
         text: cmd.text,
+        modelId: cmd.modelId,
         decision: cmd.decision,
         feedback: cmd.feedback,
       }));
@@ -1006,6 +1007,32 @@ async function handleRequest(req, res) {
   }
   if (url === "/stoa/v1/abort" && req.method === "POST") {
     console.log(JSON.stringify({ __stoa_remote: "abort" }));
+    res.writeHead(200, { "Content-Type": "application/json" });
+    res.end(JSON.stringify({ ok: true }));
+    return;
+  }
+  if (url === "/stoa/v1/select-model" && req.method === "POST") {
+    let body = {};
+    try {
+      body = JSON.parse((await readBody(req)).toString("utf8") || "{}");
+    } catch {
+      res.writeHead(400, { "Content-Type": "application/json" });
+      res.end(JSON.stringify({ error: { message: "Invalid JSON body" } }));
+      return;
+    }
+    const modelId = String(body.modelId || "").trim().slice(0, 160);
+    if (!modelId) {
+      res.writeHead(400, { "Content-Type": "application/json" });
+      res.end(JSON.stringify({ error: { message: "modelId is required" } }));
+      return;
+    }
+    console.log(JSON.stringify({ __stoa_remote: "select_model", modelId }));
+    res.writeHead(200, { "Content-Type": "application/json" });
+    res.end(JSON.stringify({ ok: true }));
+    return;
+  }
+  if (url === "/stoa/v1/new-session" && req.method === "POST") {
+    console.log(JSON.stringify({ __stoa_remote: "new_session" }));
     res.writeHead(200, { "Content-Type": "application/json" });
     res.end(JSON.stringify({ ok: true }));
     return;
