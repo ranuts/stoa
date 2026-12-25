@@ -222,13 +222,16 @@ export function MarkdownBlocks(props: MarkdownBlocksProps) {
                 : b.content;
             const tokens = () => tokenizeCode(displayCode(), b.lang);
             return (
-              <View class="rounded-2xl bg-secondary/80 overflow-hidden">
+              <View class="group rounded-2xl bg-secondary/80 overflow-hidden">
                 <View class="px-3.5 py-2 border-b border-border/40 flex-row items-center justify-between">
                   <Text class="text-xs text-muted-foreground" style={monoFont()}>
                     {b.lang || "code"}
                     {isLong ? ` · ${lines.length}L` : ""}
                   </Text>
-                  <View class="flex-row items-center gap-3" selectable={false}>
+                  <View
+                    class="flex-row items-center gap-3 opacity-55 group-hover:opacity-100 transition-opacity duration-150"
+                    selectable={false}
+                  >
                     <If when={isLong}>
                       <View
                         role="button"

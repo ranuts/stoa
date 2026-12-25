@@ -105,6 +105,7 @@ export function Composer(props: ComposerProps) {
   const mentionIdx = signal(0);
   const historyCursor = signal<number>(-1);
   const historyRecallText = signal<string>("");
+  const inputFocused = signal<boolean>(false);
   const wavePhase = signal(0);
 
   // Smooth 90ms fluid waveform tick while recording (replaces choppy 1s tick)
@@ -358,8 +359,14 @@ export function Composer(props: ComposerProps) {
         mentionSelectedIdx={mentionIdx}
       />
 
-      {/* Borderless Tonal Composer Surface (ChatGPT / Gemini / Apple surface-over-stroke) */}
-      <View class="w-full rounded-3xl bg-secondary/85 px-4 pt-3.5 pb-2.5">
+      {/* Tonal Composer Surface with subtle Claude/Linear focus elevation */}
+      <View
+        class={`w-full rounded-3xl px-4 pt-3.5 pb-2.5 border transition-all duration-200 ease-out ${
+          inputFocused() && !props.isVoiceRecording?.()
+            ? "bg-card border-border/90 shadow-xs"
+            : "bg-secondary/85 border-transparent"
+        }`}
+      >
         {/* Bound Folder / Attached Docs / Images Row (only shown when non-empty) */}
         <If
           when={
@@ -446,6 +453,8 @@ export function Composer(props: ComposerProps) {
                     : L("composer.placeholderLocal")
                 }
                 value={props.draft()}
+                onFocus={() => inputFocused.set(true)}
+                onBlur={() => inputFocused.set(false)}
                 onChange={(e) => {
                   if (historyCursor() >= 0 && e.value !== historyRecallText()) {
                     historyCursor.set(-1);
@@ -604,20 +613,18 @@ export function Composer(props: ComposerProps) {
                     </View>
                   </If>
 
-                  {/* Desktop Voice Dictation button or Transcribing status */}
+                  {/* Desktop Voice Dictation icon button (matches + and Send icon language) */}
                   <If when={props.desktop && Boolean(props.onToggleVoice)}>
                     <If
                       when={Boolean(props.isVoiceTranscribing?.())}
                       else={
                         <View
                           role="button"
-                          accessibilityLabel="Voice dictation"
-                          class="h-8 px-2.5 rounded-full items-center justify-center flex-row gap-1 transition-all duration-150 active:scale-95 hover:bg-muted/70"
+                          accessibilityLabel={L("composerBar.mic")}
+                          class="w-8 h-8 rounded-full items-center justify-center transition-all duration-150 active:scale-95 hover:bg-muted/70"
                           onPress={() => props.onToggleVoice?.()}
                         >
-                          <Text class="text-xs leading-none font-medium text-muted-foreground">
-                            {L("composerBar.mic")}
-                          </Text>
+                          <Icon name="mic" size={15} tone="muted" />
                         </View>
                       }
                     >

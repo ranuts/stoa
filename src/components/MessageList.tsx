@@ -173,7 +173,7 @@ export function MessageList(props: MessageListProps) {
 
           return (
             <View
-              class={`group max-w-2xl w-full self-center ${needsViewportSpace() ? "mb-4" : "mb-7"}`}
+              class={`group max-w-2xl w-full self-center ${needsViewportSpace() ? "mb-4" : "mb-8"}`}
               style={needsViewportSpace() ? { minHeight: dynamicMinHeight() } : undefined}
             >
               {/* Inherited History Divider for branched sessions (dsh pattern) */}

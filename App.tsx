@@ -1360,14 +1360,14 @@ function App() {
         onClose={() => store.compareModalPrompt.set(null)}
       />
 
-      {/* Shell-level Toast overlay (token top-14 clears TopBar cleanly and floats above modals) */}
+      {/* Sonner / DeepSeek-Harness style floating Toast at bottom-right (never obstructs TopBar title) */}
       <If when={Boolean(store.notice())}>
         <View
-          class="absolute top-14 left-0 right-0 items-center"
+          class="absolute bottom-6 right-6"
           style={{ zIndex: 120 }}
         >
-          <View class="px-4 py-1.5 rounded-full bg-card border border-border/70 shadow-md">
-            <Text class="text-xs font-medium text-foreground">{store.notice()}</Text>
+          <View class="px-3.5 py-2 rounded-full bg-foreground shadow-lg">
+            <Text class="text-xs font-medium text-background">{store.notice()}</Text>
           </View>
         </View>
       </If>

@@ -9,6 +9,7 @@ import cpu from "../../assets/icons/cpu.svg";
 import folder from "../../assets/icons/folder.svg";
 import gitBranch from "../../assets/icons/git-branch.svg";
 import image from "../../assets/icons/image.svg";
+import mic from "../../assets/icons/mic.svg";
 import panelLeft from "../../assets/icons/panel-left.svg";
 import paperclip from "../../assets/icons/paperclip.svg";
 import penLine from "../../assets/icons/pen-line.svg";
@@ -33,6 +34,7 @@ const ICON_MAP = {
   sparkles,
   paperclip,
   image,
+  mic,
   "arrow-up": arrowUp,
   square,
   "chevron-down": chevronDown,
