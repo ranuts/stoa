@@ -448,7 +448,7 @@ export function Composer(props: ComposerProps) {
                 ref={(el: InputRef) => {
                   inputRef = el;
                 }}
-                autoFocus
+                autoFocus={props.desktop}
                 multiline
                 submitBehavior="submit"
                 class="w-full min-h-9 max-h-56 py-1 bg-transparent text-sm text-foreground"
@@ -531,7 +531,7 @@ export function Composer(props: ComposerProps) {
                     role="button"
                     accessibilityLabel={L("composer.choosePermission")}
                     tooltip={<Tooltip>{L("composer.permMenuTitle")}</Tooltip>}
-                    class={`h-8 px-2.5 rounded-full active:scale-95 flex-row items-center gap-1.5 transition-all duration-150 focus-visible:ring-2 focus-visible:ring-ring ${
+                    class={`h-8 ${props.desktop ? "px-2.5" : "w-8 justify-center"} rounded-full active:scale-95 flex-row items-center gap-1.5 transition-all duration-150 focus-visible:ring-2 focus-visible:ring-ring ${
                       props.permMenuOpen()
                         ? "bg-muted"
                         : props.permissionMode() === "auto"
@@ -555,16 +555,18 @@ export function Composer(props: ComposerProps) {
                       size={12}
                       tone={props.permissionMode() === "auto" ? "accent" : "muted"}
                     />
-                    <Text
-                      class={`text-xs leading-4 ${
-                        props.permissionMode() === "auto"
-                          ? "font-medium text-foreground"
-                          : "text-muted-foreground"
-                      }`}
-                    >
-                      {permissionLabel()}
-                    </Text>
-                    <Icon name="chevron-down" size={12} tone="muted" />
+                    <If when={props.desktop}>
+                      <Text
+                        class={`text-xs leading-4 ${
+                          props.permissionMode() === "auto"
+                            ? "font-medium text-foreground"
+                            : "text-muted-foreground"
+                        }`}
+                      >
+                        {permissionLabel()}
+                      </Text>
+                      <Icon name="chevron-down" size={12} tone="muted" />
+                    </If>
                   </View>
 
                   {/* Direct 1-click Thinking toggle: icon-only when off, labeled pill when on */}
@@ -574,7 +576,9 @@ export function Composer(props: ComposerProps) {
                     tooltip={<Tooltip>{props.t().thinkingOn}</Tooltip>}
                     class={`h-8 rounded-full flex-row items-center justify-center gap-1 transition-all duration-150 active:scale-95 focus-visible:ring-2 focus-visible:ring-ring ${
                       props.enableThinking()
-                        ? "px-2.5 bg-accent/10"
+                        ? props.desktop
+                          ? "px-2.5 bg-accent/10"
+                          : "w-8 bg-accent/10"
                         : "w-8 hover:bg-muted/70"
                     }`}
                     onPress={props.onToggleThinking}
@@ -584,7 +588,7 @@ export function Composer(props: ComposerProps) {
                       size={13}
                       tone={props.enableThinking() ? "accent" : "muted"}
                     />
-                    <If when={props.enableThinking()}>
+                    <If when={props.enableThinking() && props.desktop}>
                       <Text class="text-xs leading-4 font-medium text-accent">
                         {L("composerBar.think")}
                       </Text>
@@ -598,7 +602,9 @@ export function Composer(props: ComposerProps) {
                     tooltip={<Tooltip>{L("composer.webSearchMenu")}</Tooltip>}
                     class={`h-8 rounded-full flex-row items-center justify-center gap-1 transition-all duration-150 active:scale-95 focus-visible:ring-2 focus-visible:ring-ring ${
                       props.webSearchEnabled()
-                        ? "px-2.5 bg-accent/10"
+                        ? props.desktop
+                          ? "px-2.5 bg-accent/10"
+                          : "w-8 bg-accent/10"
                         : "w-8 hover:bg-muted/70"
                     }`}
                     onPress={props.onToggleWebSearch}
@@ -608,7 +614,7 @@ export function Composer(props: ComposerProps) {
                       size={13}
                       tone={props.webSearchEnabled() ? "accent" : "muted"}
                     />
-                    <If when={props.webSearchEnabled()}>
+                    <If when={props.webSearchEnabled() && props.desktop}>
                       <Text class="text-xs leading-4 font-medium text-accent">
                         {L("composerBar.web")}
                       </Text>

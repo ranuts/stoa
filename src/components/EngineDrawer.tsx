@@ -1,4 +1,6 @@
-import { cleanup, effect, keymap, Scroll, Text, View } from "nsh";
+import { cleanup, computed, effect, keymap, Scroll, signal, Text, View, type InputRef } from "nsh";
+import { Input } from "nsh/base";
+import pkg from "../../package.json";
 import { tr, type I18nKey } from "../i18n";
 import { Icon, type IconName } from "./Icon";
 import { AdvancedTab } from "./settings/AdvancedTab";
@@ -6,102 +8,394 @@ import { ConnectorsTab } from "./settings/ConnectorsTab";
 import { GeneralTab } from "./settings/GeneralTab";
 import { MemoryTab } from "./settings/MemoryTab";
 import { ModelsTab } from "./settings/ModelsTab";
+import { PrivacyTab } from "./settings/PrivacyTab";
 import type { SettingsModalProps, SettingsTab } from "./settings/shared";
 
 export type { SettingsModalProps, SettingsTab } from "./settings/shared";
 
-const NAV_ITEMS: Array<{ id: SettingsTab; icon: IconName; labelKey: I18nKey }> = [
-  { id: "general", icon: "settings", labelKey: "settings.tabGeneral" },
-  { id: "memory", icon: "sparkles", labelKey: "settings.tabMemory" },
-  { id: "models", icon: "cpu", labelKey: "settings.tabModels" },
-  { id: "integrations", icon: "plug", labelKey: "settings.tabIntegrations" },
-  { id: "advanced", icon: "sliders", labelKey: "settings.tabAdvanced" },
+interface NavItemDef {
+  id: SettingsTab;
+  icon: IconName;
+  labelKey: I18nKey;
+  group: "workbench" | "system";
+}
+
+const NAV_ITEMS: NavItemDef[] = [
+  { id: "general", icon: "settings", labelKey: "settings.tabGeneral", group: "workbench" },
+  { id: "memory", icon: "sparkles", labelKey: "settings.tabAssistant", group: "workbench" },
+  { id: "models", icon: "cpu", labelKey: "settings.tabModels", group: "workbench" },
+  { id: "integrations", icon: "plug", labelKey: "settings.tabIntegrations", group: "workbench" },
+  { id: "privacy", icon: "shield", labelKey: "settings.tabPrivacy", group: "system" },
+  { id: "advanced", icon: "sliders", labelKey: "settings.tabRuntime", group: "system" },
+];
+
+const WORKBENCH_NAV = NAV_ITEMS.filter((n) => n.group === "workbench");
+const SYSTEM_NAV = NAV_ITEMS.filter((n) => n.group === "system");
+
+interface SettingsSearchEntry {
+  tab: SettingsTab;
+  titleEn: string;
+  titleZh: string;
+  keywords: string;
+}
+
+const SETTINGS_SEARCH_INDEX: SettingsSearchEntry[] = [
+  { tab: "general", titleEn: "Language & Theme", titleZh: "语言与外观主题", keywords: "language theme dark light appearance 中文 english" },
+  { tab: "general", titleEn: "Auto-Start & Menu Bar", titleZh: "自动启动与菜单栏常驻", keywords: "autostart wake tray menu bar background" },
+  { tab: "general", titleEn: "Idle Auto-Unload", titleZh: "空闲自动卸载模型", keywords: "idle unload ram memory sleep" },
+  { tab: "general", titleEn: "Queue / Steer While Generating", titleZh: "生成中发送行为（排队/打断）", keywords: "queue steer midstream generating" },
+  { tab: "general", titleEn: "Keyboard Shortcuts", titleZh: "快捷键一览", keywords: "shortcut hotkey keymap cmd ctrl" },
+  { tab: "memory", titleEn: "Agent Presets & System Prompt", titleZh: "角色预设与系统提示词", keywords: "persona preset system prompt behavior" },
+  { tab: "memory", titleEn: "Long-Term Memory", titleZh: "跨对话长期记忆", keywords: "memory remember context preference" },
+  { tab: "memory", titleEn: "Custom Slash Skills (/skills)", titleZh: "自定义斜杠指令 (/skills)", keywords: "slash command skill prompt template" },
+  { tab: "memory", titleEn: "Auto-Route & Local RAG", titleZh: "智能路由与本地 RAG", keywords: "autoroute rag document embedding retrieval" },
+  { tab: "models", titleEn: "Local GGUF Models & HuggingFace Hub", titleZh: "本地 GGUF 模型与 HuggingFace 搜索", keywords: "local gguf download qwen llama mlx huggingface import" },
+  { tab: "models", titleEn: "Cloud APIs, OpenRouter OAuth & Coding Plans", titleZh: "云端 API、OpenRouter 登录与编程套餐", keywords: "cloud api key openrouter oauth deepseek openai claude glm kimi grok magpie ollama failover" },
+  { tab: "integrations", titleEn: "Chrome, Gmail, GitHub & Context7 Connectors", titleZh: "Chrome、Gmail、GitHub 与文档连接器", keywords: "chrome gmail github context7 browser mcp connector" },
+  { tab: "integrations", titleEn: "Web Search API (Tavily / Brave)", titleZh: "联网搜索 API (Tavily / Brave)", keywords: "web search tavily brave grounding" },
+  { tab: "integrations", titleEn: "Custom MCP Servers (mcp.json)", titleZh: "自定义 MCP 服务器 (mcp.json)", keywords: "mcp server stdio http json" },
+  { tab: "privacy", titleEn: "Agent Permission Policy (Ask / Read-Only / Auto)", titleZh: "Agent 执行权限策略与本地工具", keywords: "permission ask readonly auto hitl sandbox tools" },
+  { tab: "privacy", titleEn: "macOS System Permissions", titleZh: "macOS 系统权限诊断", keywords: "macos tcc full disk access files automation privacy" },
+  { tab: "privacy", titleEn: "Local AI Gateway & Mobile Companion Pairing", titleZh: "本地 AI 网关与手机端配对", keywords: "gateway 11435 mobile pair relay lan remote" },
+  { tab: "advanced", titleEn: "Runtime Dependencies (llama-server / ffmpeg / whisper)", titleZh: "运行时依赖安装 (llama-server / ffmpeg / whisper)", keywords: "runtime dependency install llama-server ffmpeg whisper voice" },
+  { tab: "advanced", titleEn: "Context Window, KV Quant & Speculative Decode", titleZh: "上下文窗口、KV 量化与投机解码", keywords: "context kv quant 32k 64k speculative mtp draft moe wired limit" },
+  { tab: "advanced", titleEn: "Eco Mode, Strict JSON & KV Snapshots", titleZh: "省电模式、严格 JSON 与 KV 快照", keywords: "eco battery strict json gbnf kv slot endpoint url" },
 ];
 
 export function EngineDrawer(props: SettingsModalProps) {
-  effect(() => {
-    const offEsc = keymap.bind("escape", () => props.onClose(), {
-      when: "always",
-      overFocused: true,
-    });
-    cleanup(offEsc);
+  const searchQuery = signal("");
+  let searchInputRef: InputRef | null = null;
+  const zh = () => props.locale() === "zh";
+  const L = (k: I18nKey, p?: Record<string, string | number>) => tr(props.locale(), k, p);
+
+  const searchHits = computed(() => {
+    const q = searchQuery().trim().toLowerCase();
+    if (!q) return [] as SettingsSearchEntry[];
+    return SETTINGS_SEARCH_INDEX.filter(
+      (item) =>
+        item.titleEn.toLowerCase().includes(q) ||
+        item.titleZh.toLowerCase().includes(q) ||
+        item.keywords.includes(q),
+    ).slice(0, 6);
   });
 
-  return (
-    /* Centered macOS System Settings Sheet Overlay (click backdrop to dismiss) */
-    <View class="absolute inset-0 items-center justify-center p-6">
+  const connectedConnectorsCount = computed(() => {
+    let n = 0;
+    if (props.chromeMcpConn()) n++;
+    if (props.gmailSession?.()) n++;
+    if (props.mcpConn()) n++;
+    const regConns = props.mcpRegistryConns?.() ?? [];
+    n += regConns.filter((c) => c.status === "connected").length;
+    return n;
+  });
+
+  const activeMemoriesCount = computed(() => props.memories().filter((m) => m.enabled).length);
+
+  effect(() => {
+    const offEsc = keymap.bind(
+      "escape",
+      () => {
+        if (searchQuery().trim()) {
+          searchQuery.set("");
+        } else {
+          props.onClose();
+        }
+      },
+      { when: "always", overFocused: true },
+    );
+    const offFind = keymap.bind(
+      "cmd+f",
+      () => {
+        searchInputRef?.focus();
+      },
+      { when: "always", overFocused: true },
+    );
+    cleanup(() => {
+      offEsc();
+      offFind();
+    });
+  });
+
+  const renderNavRow = (item: () => NavItemDef) => {
+    const selected = () => props.activeTab() === item().id;
+    const badge = () => {
+      if (item().id === "models" && props.runningModelId()) return "dot-green";
+      if (item().id === "integrations" && connectedConnectorsCount() > 0) {
+        return String(connectedConnectorsCount());
+      }
+      if (item().id === "memory" && activeMemoriesCount() > 0) {
+        return String(activeMemoriesCount());
+      }
+      return "";
+    };
+    return (
       <View
         role="button"
-        focusable={false}
-        accessibilityLabel="Close Settings"
-        class="absolute inset-0"
-        style={{ backgroundColor: "rgba(0, 0, 0, 0.28)" }}
-        onPress={props.onClose}
-      />
-      <View class="w-[720px] max-w-full h-[540px] max-h-full rounded-[22px] bg-background shadow-2xl border border-border/75 flex-row overflow-hidden">
-        {/* Left Navigation Column (macOS Sequoia Settings Style) */}
-        <View class="w-[168px] bg-secondary/75 border-r border-border/65 p-3 flex-col justify-between">
-          <View class="flex-col gap-0.5">
-            <Text class="px-2.5 pt-1.5 pb-2.5 text-[13.5px] font-medium text-foreground tracking-tight">
-              {props.t().settingsLabel}
-            </Text>
-            <Each of={NAV_ITEMS} key={(item) => item.id}>
-              {(item) => {
-                const selected = () => props.activeTab() === item().id;
-                return (
-                  <View
-                    role="button"
-                    class={`px-2.5 py-2 rounded-[9px] flex-row items-center gap-2.5 transition-all duration-150 active:scale-[0.98] focus-visible:ring-2 focus-visible:ring-ring ${
-                      selected() ? "bg-card shadow-xs" : "hover:bg-card/55"
-                    }`}
-                    onPress={() => props.onSelectTab(item().id)}
-                  >
-                    <Icon
-                      name={item().icon}
-                      size={14}
-                      tone={selected() ? "foreground" : "muted"}
-                    />
-                    <Text
-                      class={`text-[13px] ${
-                        selected() ? "font-medium text-foreground" : "text-muted-foreground"
-                      }`}
-                    >
-                      {tr(props.locale(), item().labelKey)}
+        class={`px-2.5 h-8 rounded-lg flex-row items-center justify-between gap-2 transition-all duration-150 active:scale-[0.98] focus-visible:ring-2 focus-visible:ring-ring ${
+          selected() ? "bg-sidebar-accent shadow-xs" : "hover:bg-sidebar-accent/60"
+        }`}
+        onPress={() => {
+          searchQuery.set("");
+          props.onSelectTab(item().id);
+        }}
+      >
+        <View class="flex-row items-center gap-2.5 flex-1 min-w-0">
+          <Icon
+            name={item().icon}
+            size={14}
+            tone={selected() ? "foreground" : "muted"}
+          />
+          <Text
+            class={`text-[13px] ${
+              selected() ? "font-medium text-sidebar-foreground" : "text-sidebar-foreground/80"
+            }`}
+            style={{ numberOfLines: 1 }}
+          >
+            {L(item().labelKey)}
+          </Text>
+        </View>
+        <If when={badge() === "dot-green"}>
+          <View class="w-1.5 h-1.5 rounded-full bg-emerald-500" />
+        </If>
+        <If when={Boolean(badge()) && badge() !== "dot-green"}>
+          <Text class="text-[11px] font-medium text-muted-foreground">{badge()}</Text>
+        </If>
+      </View>
+    );
+  };
+
+  return (
+    /* Full-Window Settings View (Claude Desktop / Linear style — zero modal backdrop clutter) */
+    <View class="absolute inset-0 bg-background flex-col" style={{ zIndex: 60 }}>
+      <If
+        when={props.desktop}
+        else={
+          /* Mobile Full-Screen Settings with Top Back Bar + Horizontal Tab Strip */
+          <View class="flex-1 flex-col bg-background">
+            <View class="bg-sidebar border-b border-sidebar-border px-3.5 pt-11 pb-2.5 flex-col gap-2.5">
+              <View class="flex-row items-center justify-between">
+                <View
+                  role="button"
+                  class="flex-row items-center gap-1.5 px-2 py-1 -ml-2 rounded-lg hover:bg-sidebar-accent/70 active:scale-95"
+                  onPress={props.onClose}
+                >
+                  <Icon name="chevron-left" size={15} tone="foreground" />
+                  <Text class="text-[13px] font-medium text-foreground">
+                    {L("settings.backToChat")}
+                  </Text>
+                </View>
+                <Text class="text-[14px] font-medium text-foreground tracking-tight">
+                  {props.t().settingsLabel}
+                </Text>
+                <View class="w-12" />
+              </View>
+              <Scroll horizontal>
+                <View class="flex-row gap-1">
+                  <Each of={NAV_ITEMS} key={(item) => item.id}>
+                    {(item) => {
+                      const selected = () => props.activeTab() === item().id;
+                      return (
+                        <View
+                          role="button"
+                          class={`px-2.5 py-1.5 rounded-[8px] flex-row items-center gap-1.5 ${
+                            selected() ? "bg-card shadow-xs border border-border/60" : "bg-transparent"
+                          }`}
+                          onPress={() => props.onSelectTab(item().id)}
+                        >
+                          <Icon
+                            name={item().icon}
+                            size={13}
+                            tone={selected() ? "foreground" : "muted"}
+                          />
+                          <Text
+                            class={`text-[12px] leading-4 ${
+                              selected() ? "font-medium text-foreground" : "text-muted-foreground"
+                            }`}
+                          >
+                            {L(item().labelKey)}
+                          </Text>
+                        </View>
+                      );
+                    }}
+                  </Each>
+                </View>
+              </Scroll>
+            </View>
+            <Scroll class="flex-1 bg-background" contentClass="p-4 pb-10">
+              <If when={props.activeTab() === "general"}>
+                <GeneralTab {...props} />
+              </If>
+              <If when={props.activeTab() === "memory"}>
+                <MemoryTab {...props} />
+              </If>
+              <If when={props.activeTab() === "models"}>
+                <ModelsTab {...props} />
+              </If>
+              <If when={props.activeTab() === "integrations"}>
+                <ConnectorsTab {...props} />
+              </If>
+              <If when={props.activeTab() === "privacy"}>
+                <PrivacyTab {...props} />
+              </If>
+              <If when={props.activeTab() === "advanced"}>
+                <AdvancedTab {...props} />
+              </If>
+            </Scroll>
+          </View>
+        }
+      >
+        <View class="flex-1 flex-row min-h-0">
+          {/* Left Settings Rail (w-60 matching chat Sidebar for seamless spatial transition) */}
+          <View class="w-60 shrink-0 bg-sidebar border-r border-sidebar-border flex-col justify-between">
+            <View class="flex-1 flex-col min-h-0">
+              {/* macOS Traffic-Light Clearance + Back to Chat */}
+              <View class="px-3 pt-10 pb-2.5 flex-col gap-2.5">
+                <View
+                  role="button"
+                  accessibilityLabel={L("settings.backToChat")}
+                  class="px-2.5 h-8 rounded-lg hover:bg-sidebar-accent/80 active:scale-[0.98] flex-row items-center justify-between transition-all duration-150 focus-visible:ring-2 focus-visible:ring-ring"
+                  onPress={props.onClose}
+                >
+                  <View class="flex-row items-center gap-2">
+                    <Icon name="chevron-left" size={14} tone="foreground" />
+                    <Text class="text-[13px] font-medium text-sidebar-foreground">
+                      {L("settings.backToChat")}
                     </Text>
                   </View>
-                );
-              }}
-            </Each>
+                  <Text class="text-[11px] text-muted-foreground/65">Esc</Text>
+                </View>
+
+                {/* Global Settings Search (⌘F) */}
+                <View class="px-2.5 h-8 rounded-lg bg-background/80 border border-border/75 flex-row items-center gap-2">
+                  <Icon name="search" size={12} tone="muted" />
+                  <Input
+                    ref={(el: InputRef) => {
+                      searchInputRef = el;
+                    }}
+                    class="flex-1 text-[12px] text-foreground bg-transparent border-0"
+                    placeholder={L("settings.searchPlaceholder")}
+                    value={searchQuery()}
+                    onChange={(e) => searchQuery.set(e.value)}
+                    onSubmit={() => {
+                      const first = searchHits()[0];
+                      if (first) {
+                        props.onSelectTab(first.tab);
+                        searchQuery.set("");
+                      }
+                    }}
+                  />
+                  <If when={Boolean(searchQuery().trim())}>
+                    <View
+                      role="button"
+                      class="px-1"
+                      onPress={() => searchQuery.set("")}
+                    >
+                      <Text class="text-[11px] text-muted-foreground">×</Text>
+                    </View>
+                  </If>
+                </View>
+              </View>
+
+              {/* Search Results OR Grouped Navigation */}
+              <Scroll class="flex-1" contentClass="px-2.5 pb-4">
+                <If
+                  when={Boolean(searchQuery().trim())}
+                  else={
+                    <View class="flex-col gap-4">
+                      <View class="flex-col gap-0.5">
+                        <Text class="px-2.5 py-1 text-[10.5px] font-medium uppercase tracking-wider text-muted-foreground/70">
+                          {L("settings.groupWorkbench")}
+                        </Text>
+                        <Each of={WORKBENCH_NAV} key={(item) => item.id}>
+                          {(item) => renderNavRow(item)}
+                        </Each>
+                      </View>
+                      <View class="flex-col gap-0.5">
+                        <Text class="px-2.5 py-1 text-[10.5px] font-medium uppercase tracking-wider text-muted-foreground/70">
+                          {L("settings.groupSystem")}
+                        </Text>
+                        <Each of={SYSTEM_NAV} key={(item) => item.id}>
+                          {(item) => renderNavRow(item)}
+                        </Each>
+                      </View>
+                    </View>
+                  }
+                >
+                  <View class="flex-col gap-1">
+                    <If
+                      when={searchHits().length > 0}
+                      else={
+                        <Text class="px-2.5 py-4 text-[12px] text-muted-foreground text-center">
+                          {L("palette.noMatches")}
+                        </Text>
+                      }
+                    >
+                      <Each of={searchHits()} key={(h) => `${h.tab}:${h.titleEn}`}>
+                        {(hit) => (
+                          <View
+                            role="button"
+                            class="px-2.5 py-2 rounded-lg hover:bg-sidebar-accent/80 flex-col gap-0.5 transition-colors"
+                            onPress={() => {
+                              props.onSelectTab(hit().tab);
+                              searchQuery.set("");
+                            }}
+                          >
+                            <Text class="text-[12.5px] font-medium text-foreground">
+                              {zh() ? hit().titleZh : hit().titleEn}
+                            </Text>
+                            <Text class="text-[10.5px] text-muted-foreground">
+                              {L(
+                                NAV_ITEMS.find((n) => n.id === hit().tab)?.labelKey ??
+                                  "settings.tabGeneral",
+                              )}
+                            </Text>
+                          </View>
+                        )}
+                      </Each>
+                    </If>
+                  </View>
+                </If>
+              </Scroll>
+            </View>
+
+            {/* Quiet Version Footer */}
+            <View class="px-4 py-3 border-t border-sidebar-border/70 flex-row items-center justify-between">
+              <Text class="text-[11px] text-muted-foreground/75">Stoa v{pkg.version}</Text>
+              <View
+                role="button"
+                class="px-2 py-0.5 rounded-md hover:bg-sidebar-accent/80 transition-colors"
+                onPress={props.onCheckUpdates}
+              >
+                <Text class="text-[11px] text-muted-foreground">{L("settings.checkUpdates")}</Text>
+              </View>
+            </View>
           </View>
 
-          <View
-            role="button"
-            class="px-3 py-1.5 rounded-[9px] bg-card/80 border border-border/70 hover:bg-card active:scale-[0.97] items-center transition-all duration-150 focus-visible:ring-2 focus-visible:ring-ring"
-            onPress={props.onClose}
-          >
-            <Text class="text-[12px] font-medium text-foreground">{props.t().done}</Text>
-          </View>
+          {/* Right Centered Editorial Content Canvas (max-w-2xl matching chat reading measure) */}
+          <Scroll class="flex-1 bg-background" contentClass="px-10 py-10">
+            <View class="max-w-2xl w-full self-center flex-col">
+              <If when={props.activeTab() === "general"}>
+                <GeneralTab {...props} />
+              </If>
+              <If when={props.activeTab() === "memory"}>
+                <MemoryTab {...props} />
+              </If>
+              <If when={props.activeTab() === "models"}>
+                <ModelsTab {...props} />
+              </If>
+              <If when={props.activeTab() === "integrations"}>
+                <ConnectorsTab {...props} />
+              </If>
+              <If when={props.activeTab() === "privacy"}>
+                <PrivacyTab {...props} />
+              </If>
+              <If when={props.activeTab() === "advanced"}>
+                <AdvancedTab {...props} />
+              </If>
+            </View>
+          </Scroll>
         </View>
-
-        {/* Right Grouped Form Content */}
-        <Scroll class="flex-1 bg-background" contentClass="p-5">
-          <If when={props.activeTab() === "general"}>
-            <GeneralTab {...props} />
-          </If>
-          <If when={props.activeTab() === "memory"}>
-            <MemoryTab {...props} />
-          </If>
-          <If when={props.activeTab() === "models"}>
-            <ModelsTab {...props} />
-          </If>
-          <If when={props.activeTab() === "integrations"}>
-            <ConnectorsTab {...props} />
-          </If>
-          <If when={props.activeTab() === "advanced"}>
-            <AdvancedTab {...props} />
-          </If>
-        </Scroll>
-      </View>
+      </If>
     </View>
   );
 }

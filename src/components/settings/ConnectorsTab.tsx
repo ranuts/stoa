@@ -301,6 +301,7 @@ export function ConnectorsTab(props: SettingsModalProps) {
             <View class="flex-row gap-2">
               <Input
                 class="flex-1 px-3 py-1.5 rounded-[8px] bg-background border border-border text-[12px] text-foreground"
+                masked
                 placeholder={
                   zh()
                     ? "留空则自动走浏览器 OAuth 2.1 授权（也可手填 Token）"
@@ -468,6 +469,7 @@ export function ConnectorsTab(props: SettingsModalProps) {
           <View class="flex-row items-center gap-2">
             <Input
               class="flex-1 px-3 py-1.5 rounded-[8px] bg-background border border-border text-[12px] text-foreground"
+              masked
               placeholder={L("searchApi.keyPlaceholder")}
               value={searchKeyDraft()}
               onChange={(e) => searchKeyDraft.set(e.value)}

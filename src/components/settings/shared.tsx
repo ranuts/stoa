@@ -1,5 +1,6 @@
-import { Text, View } from "nsh";
+import { signal, Text, View } from "nsh";
 import { Switch } from "nsh/base";
+import type { JSX } from "nsh/jsx-runtime";
 import type { CustomSkill } from "../../commands";
 import type { DiscoveredGguf, DownloadProgress, LocalModelPaths, SpecMode } from "../../engine";
 import type { ContextMode, HardwareProfile } from "../../fit";
@@ -14,7 +15,7 @@ import type { ThemePreference } from "../../theme";
 import type { SearchApiProvider } from "../../web";
 import type { CloudConfig, EngineBackend, MemoryItem, RouteTarget } from "../../types";
 
-export type SettingsTab = "general" | "memory" | "models" | "integrations" | "advanced";
+export type SettingsTab = "general" | "memory" | "models" | "integrations" | "privacy" | "advanced";
 
 export interface SettingsModalProps {
   t: () => UiStrings;
@@ -147,9 +148,122 @@ export const SPEC_LABELS: Record<SpecMode, string> = {
   mtp: "MTP",
 };
 
+export function SettingsPageHeader(p: {
+  title: string;
+  subtitle?: string;
+  right?: JSX.Element;
+}) {
+  return (
+    <View class="pb-4 mb-1 border-b border-border/65 flex-row items-start justify-between gap-3">
+      <View class="flex-1 min-w-0">
+        <Text class="text-[18px] font-medium text-foreground tracking-tight">{p.title}</Text>
+        <If when={Boolean(p.subtitle)}>
+          <Text class="text-[12.5px] text-muted-foreground mt-1 leading-[18px]">
+            {p.subtitle ?? ""}
+          </Text>
+        </If>
+      </View>
+      <If when={Boolean(p.right)}>{p.right}</If>
+    </View>
+  );
+}
+
 export function SectionLabel(p: { title: string }) {
   return (
-    <Text class="text-[11px] font-medium text-muted-foreground/85 px-1 pt-1">{p.title}</Text>
+    <Text class="text-[11px] font-medium uppercase tracking-wider text-muted-foreground/80 px-1 pt-2">
+      {p.title}
+    </Text>
+  );
+}
+
+export function SegmentedRow<T extends string>(p: {
+  label: string;
+  desc?: string;
+  value: () => T;
+  options: Array<{ id: T; label: string }>;
+  last?: boolean;
+  onChange: (next: T) => void;
+}) {
+  return (
+    <View
+      class={`px-4 py-3 flex-row items-center justify-between gap-3 flex-wrap ${
+        p.last ? "" : "border-b border-border/70"
+      }`}
+    >
+      <View class="flex-1 min-w-[180px]">
+        <Text class="text-[13px] font-medium text-foreground">{p.label}</Text>
+        <If when={Boolean(p.desc)}>
+          <Text class="text-[11.5px] text-muted-foreground mt-0.5">{p.desc ?? ""}</Text>
+        </If>
+      </View>
+      <View class="p-0.5 rounded-[9px] bg-muted/90 flex-row gap-0.5">
+        <Each of={p.options} key={(opt) => opt.id}>
+          {(opt) => {
+            const active = () => p.value() === opt().id;
+            return (
+              <View
+                role="button"
+                class={`px-2.5 py-1 rounded-[7px] transition-all duration-150 active:scale-[0.97] focus-visible:ring-2 focus-visible:ring-ring ${
+                  active() ? "bg-card shadow-xs" : "hover:bg-card/45"
+                }`}
+                onPress={() => p.onChange(opt().id)}
+              >
+                <Text
+                  class={`text-[11.5px] ${
+                    active() ? "font-medium text-foreground" : "text-muted-foreground"
+                  }`}
+                >
+                  {opt().label}
+                </Text>
+              </View>
+            );
+          }}
+        </Each>
+      </View>
+    </View>
+  );
+}
+
+export function ConfirmActionButton(p: {
+  label: string;
+  confirmLabel?: string;
+  accessibilityLabel?: string;
+  onConfirm: () => void;
+}) {
+  const armed = signal(false);
+  let armTimer: ReturnType<typeof setTimeout> | null = null;
+  const handlePress = () => {
+    if (armed()) {
+      armed.set(false);
+      if (armTimer) clearTimeout(armTimer);
+      armTimer = null;
+      p.onConfirm();
+      return;
+    }
+    armed.set(true);
+    if (armTimer) clearTimeout(armTimer);
+    armTimer = setTimeout(() => {
+      armed.set(false);
+      armTimer = null;
+    }, 2500);
+  };
+  return (
+    <View
+      role="button"
+      accessibilityLabel={p.accessibilityLabel ?? p.label}
+      class={`px-2 py-0.5 rounded-[6px] transition-all duration-150 active:scale-95 focus-visible:ring-2 focus-visible:ring-ring ${
+        armed() ? "bg-destructive" : "hover:bg-muted/80"
+      }`}
+      onPress={handlePress}
+    >
+      <Text
+        class={`text-[11px] font-medium ${
+          armed() ? "text-destructive-foreground" : "text-muted-foreground"
+        }`}
+      >
+        {armed() ? (p.confirmLabel ?? "Confirm?") : p.label}
+      </Text>
+    </View>
   );
 }
 

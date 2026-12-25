@@ -289,11 +289,13 @@ test("renders ultra-minimal Stoa workbench and 2-column macOS Settings modal", a
     await app.press("English");
   }
 
+  expect(app.texts()).toContain("Back to Chat");
   expect(app.texts()).toContain("General");
+  expect(app.texts()).toContain("Assistant");
   expect(app.texts()).toContain("Models");
   expect(app.texts()).toContain("Integrations");
-  expect(app.texts()).toContain("Advanced");
-  expect(app.texts()).toContain("Default Agent Permission");
+  expect(app.texts()).toContain("Privacy & Access");
+  expect(app.texts()).toContain("Runtime & Engine");
 
   // Toggle Language to Chinese and back to English
   await app.press("简体中文");
@@ -316,9 +318,12 @@ test("renders ultra-minimal Stoa workbench and 2-column macOS Settings modal", a
   expect(app.texts()).toContain("Local AI Gateway");
   expect(app.texts()).toContain("MCP Server");
 
-  // Switch to Advanced tab and verify grouped form controls
-  await app.press("Advanced");
-  expect(app.texts()).toContain("Idle Auto-Unload");
+  // Switch to Privacy & Access tab
+  await app.press("Privacy & Access");
+  expect(app.texts()).toContain("Default Agent Permission");
+
+  // Switch to Runtime & Engine tab and verify grouped form controls
+  await app.press("Runtime & Engine");
   expect(app.texts()).toContain("Context & KV Quant");
   expect(app.texts()).toContain("32K Q8");
   await app.press("32K Q8");

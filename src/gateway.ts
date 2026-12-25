@@ -5,10 +5,12 @@ import { isDesktopPlatform } from "./platform";
 export const DEFAULT_GATEWAY_PORT = 11435;
 export const DEFAULT_GATEWAY_URL = `http://127.0.0.1:${DEFAULT_GATEWAY_PORT}/v1`;
 export const DEFAULT_MCP_SERVER_URL = `http://127.0.0.1:${DEFAULT_GATEWAY_PORT}/mcp`;
+export const DEFAULT_RELAY_ORIGIN = "https://stoa-relay.chaxus.com";
 
 let gatewayChild: ChildProcess | null = null;
 let activeGatewayToken: string | null = null;
 let activeGatewayLanIp: string | null = null;
+let activeRelayRoomId: string | null = null;
 
 export interface RemoteDesktopSnapshot {
   modelName: string;
@@ -49,6 +51,10 @@ export function getGatewayLanIp(): string | null {
 
 export function getMobilePairingLink(port = DEFAULT_GATEWAY_PORT): string | null {
   if (!activeGatewayToken) return null;
+  if (activeRelayRoomId) {
+    const relayUrl = `${DEFAULT_RELAY_ORIGIN}/room/${activeRelayRoomId}`;
+    return `stoa://pair?url=${encodeURIComponent(relayUrl)}&token=${encodeURIComponent(activeGatewayToken)}`;
+  }
   const host = activeGatewayLanIp || "127.0.0.1";
   return `stoa://pair?url=${encodeURIComponent(`http://${host}:${port}`)}&token=${encodeURIComponent(activeGatewayToken)}`;
 }
@@ -120,8 +126,49 @@ const CLOUD_UPSTREAM = trimSlash(String(cfg.cloudUpstream || process.env.STOA_CL
 const CLOUD_KEY = String(cfg.cloudApiKey || "");
 const CLOUD_MODEL = String(cfg.cloudModel || process.env.STOA_CLOUD_MODEL || "gpt-4o-mini");
 const AUTH_TOKEN = String(cfg.authToken || "");
+const RELAY_ORIGIN = trimSlash(String(cfg.relayOrigin || ""));
+const RELAY_ROOM_ID = String(cfg.relayRoomId || "");
 const MAX_BODY_BYTES = 10 * 1024 * 1024;
 let tmpSeq = 0;
+
+if (RELAY_ORIGIN && RELAY_ROOM_ID && AUTH_TOKEN) {
+  const pushUrl = \`\${RELAY_ORIGIN}/room/\${RELAY_ROOM_ID}/stoa/v1/desktop/push\`;
+  let relayBusy = false;
+  setInterval(async () => {
+    if (relayBusy) return;
+    relayBusy = true;
+    try {
+      const r = await fetch(pushUrl, {
+        method: "POST",
+        headers: {
+          Authorization: \`Bearer \${AUTH_TOKEN}\`,
+          "Content-Type": "application/json",
+        },
+        body: JSON.stringify({ state: latestDesktopState }),
+      });
+      if (r.ok) {
+        const data = await r.json();
+        if (Array.isArray(data?.commands)) {
+          for (const cmd of data.commands) {
+            if (cmd && cmd.type) {
+              console.log(JSON.stringify({
+                __stoa_remote: cmd.type,
+                sessionId: cmd.sessionId,
+                text: cmd.text,
+                decision: cmd.decision,
+                feedback: cmd.feedback,
+              }));
+            }
+          }
+        }
+      }
+    } catch {
+      // retry next tick
+    } finally {
+      relayBusy = false;
+    }
+  }, 1500);
+}
 
 function detectLanIpv4() {
   const nets = os.networkInterfaces();
@@ -198,7 +245,8 @@ function isAllowedHost(hostHeader) {
 function isAuthorized(req) {
   if (!AUTH_TOKEN) return true;
   const auth = String(req.headers.authorization || "");
-  return auth === \`Bearer \${AUTH_TOKEN}\`;
+  const xKey = String(req.headers["x-api-key"] || "");
+  return auth === \`Bearer \${AUTH_TOKEN}\` || xKey === AUTH_TOKEN;
 }
 
 async function handleRequest(req, res) {
@@ -367,6 +415,205 @@ async function handleRequest(req, res) {
     return;
   }
 
+  // Anthropic Messages API compatibility (/v1/messages) for Claude Code / Anthropic SDK clients
+  if (url.startsWith("/v1/messages") && req.method === "POST") {
+    const rawBody = await readBody(req);
+    let parsed = {};
+    try {
+      parsed = JSON.parse(rawBody.toString("utf8"));
+    } catch {
+      res.writeHead(400, { "Content-Type": "application/json" });
+      res.end(JSON.stringify({ type: "error", error: { type: "invalid_request_error", message: "Invalid JSON body" } }));
+      return;
+    }
+
+    const forceCloud =
+      req.headers["x-stoa-route"] === "cloud" ||
+      parsed.model === "stoa-cloud" ||
+      parsed.model === "cloud";
+    const useCloud = forceCloud && Boolean(CLOUD_UPSTREAM && CLOUD_KEY);
+
+    // Direct passthrough when cloud upstream is itself Anthropic
+    if (useCloud && CLOUD_UPSTREAM.toLowerCase().includes("anthropic.com")) {
+      const anthUrl = CLOUD_UPSTREAM.endsWith("/messages")
+        ? CLOUD_UPSTREAM
+        : CLOUD_UPSTREAM.endsWith("/v1")
+          ? \`\${CLOUD_UPSTREAM}/messages\`
+          : \`\${CLOUD_UPSTREAM}/v1/messages\`;
+      if (parsed.model === "stoa-cloud" || parsed.model === "cloud") parsed.model = CLOUD_MODEL;
+      try {
+        const upstream = await fetch(anthUrl, {
+          method: "POST",
+          headers: {
+            "Content-Type": "application/json",
+            "x-api-key": CLOUD_KEY,
+            "anthropic-version": String(req.headers["anthropic-version"] || "2023-06-01"),
+          },
+          body: JSON.stringify(parsed),
+        });
+        res.writeHead(upstream.status, {
+          "Content-Type": upstream.headers.get("content-type") || "application/json",
+          "X-Stoa-Route": "cloud",
+        });
+        if (!upstream.body) { res.end(); return; }
+        const reader = upstream.body.getReader();
+        while (true) {
+          const { value, done } = await reader.read();
+          if (done) break;
+          if (value) res.write(Buffer.from(value));
+        }
+        res.end();
+      } catch (err) {
+        res.writeHead(502, { "Content-Type": "application/json" });
+        res.end(JSON.stringify({ type: "error", error: { type: "api_error", message: String(err?.message || err) } }));
+      }
+      return;
+    }
+
+    // Translate Anthropic Messages -> OpenAI Chat Completions for local llama-server or OpenAI-compatible cloud
+    const oaiMsgs = [];
+    if (typeof parsed.system === "string" && parsed.system.trim()) {
+      oaiMsgs.push({ role: "system", content: parsed.system });
+    } else if (Array.isArray(parsed.system)) {
+      const sysText = parsed.system.map((b) => (typeof b?.text === "string" ? b.text : "")).filter(Boolean).join("\\n");
+      if (sysText) oaiMsgs.push({ role: "system", content: sysText });
+    }
+    for (const m of Array.isArray(parsed.messages) ? parsed.messages : []) {
+      if (typeof m.content === "string") {
+        oaiMsgs.push({ role: m.role, content: m.content });
+      } else if (Array.isArray(m.content)) {
+        const textParts = [];
+        const toolCalls = [];
+        for (const blk of m.content) {
+          if (blk?.type === "text" && typeof blk.text === "string") textParts.push(blk.text);
+          else if (blk?.type === "tool_use") {
+            toolCalls.push({
+              id: blk.id || \`call_\${toolCalls.length}\`,
+              type: "function",
+              function: { name: blk.name || "", arguments: JSON.stringify(blk.input || {}) },
+            });
+          } else if (blk?.type === "tool_result") {
+            oaiMsgs.push({
+              role: "tool",
+              tool_call_id: blk.tool_use_id || "call_0",
+              content: typeof blk.content === "string" ? blk.content : JSON.stringify(blk.content ?? ""),
+            });
+          }
+        }
+        if (toolCalls.length > 0) {
+          oaiMsgs.push({ role: "assistant", content: textParts.join("\\n") || null, tool_calls: toolCalls });
+        } else if (textParts.length > 0) {
+          oaiMsgs.push({ role: m.role, content: textParts.join("\\n") });
+        }
+      }
+    }
+
+    const oaiPayload = {
+      model: useCloud ? (parsed.model === "stoa-cloud" || parsed.model === "cloud" ? CLOUD_MODEL : parsed.model) : "local",
+      messages: oaiMsgs,
+      max_tokens: Number(parsed.max_tokens || 4096),
+      temperature: typeof parsed.temperature === "number" ? parsed.temperature : 0.7,
+      stream: Boolean(parsed.stream),
+    };
+    if (Array.isArray(parsed.tools) && parsed.tools.length > 0) {
+      oaiPayload.tools = parsed.tools.map((t) => ({
+        type: "function",
+        function: { name: t.name, description: t.description || "", parameters: t.input_schema || { type: "object" } },
+      }));
+    }
+
+    const cloudEndpoint = CLOUD_UPSTREAM.endsWith("/chat/completions")
+      ? CLOUD_UPSTREAM
+      : CLOUD_UPSTREAM.endsWith("/v1")
+        ? \`\${CLOUD_UPSTREAM}/chat/completions\`
+        : \`\${CLOUD_UPSTREAM}/v1/chat/completions\`;
+    const targetUrl = useCloud ? cloudEndpoint : \`\${LOCAL_UPSTREAM}/v1/chat/completions\`;
+    const headers = { "Content-Type": "application/json" };
+    if (useCloud) headers.Authorization = \`Bearer \${CLOUD_KEY}\`;
+
+    try {
+      const upstream = await fetch(targetUrl, { method: "POST", headers, body: JSON.stringify(oaiPayload) });
+      if (!upstream.ok) {
+        const errTxt = await upstream.text().catch(() => "");
+        res.writeHead(upstream.status, { "Content-Type": "application/json" });
+        res.end(JSON.stringify({ type: "error", error: { type: "api_error", message: errTxt || \`HTTP \${upstream.status}\` } }));
+        return;
+      }
+
+      const msgId = \`msg_\${Date.now().toString(36)}\`;
+      if (!oaiPayload.stream) {
+        const data = await upstream.json();
+        const choice = data?.choices?.[0];
+        const blocks = [];
+        if (choice?.message?.content) blocks.push({ type: "text", text: choice.message.content });
+        if (Array.isArray(choice?.message?.tool_calls)) {
+          for (const tc of choice.message.tool_calls) {
+            let inputObj = {};
+            try { inputObj = JSON.parse(tc?.function?.arguments || "{}"); } catch {}
+            blocks.push({ type: "tool_use", id: tc.id || "call_0", name: tc?.function?.name || "", input: inputObj });
+          }
+        }
+        res.writeHead(200, { "Content-Type": "application/json", "X-Stoa-Route": useCloud ? "cloud" : "local" });
+        res.end(JSON.stringify({
+          id: msgId,
+          type: "message",
+          role: "assistant",
+          model: parsed.model || oaiPayload.model,
+          content: blocks.length > 0 ? blocks : [{ type: "text", text: "" }],
+          stop_reason: choice?.finish_reason === "tool_calls" ? "tool_use" : "end_turn",
+          usage: { input_tokens: data?.usage?.prompt_tokens || 0, output_tokens: data?.usage?.completion_tokens || 0 },
+        }));
+        return;
+      }
+
+      res.writeHead(200, {
+        "Content-Type": "text/event-stream; charset=utf-8",
+        "Cache-Control": "no-cache",
+        "X-Stoa-Route": useCloud ? "cloud" : "local",
+      });
+      const emit = (ev, obj) => res.write(\`event: \${ev}\\ndata: \${JSON.stringify(obj)}\\n\\n\`);
+      emit("message_start", {
+        type: "message_start",
+        message: { id: msgId, type: "message", role: "assistant", model: parsed.model || oaiPayload.model, content: [], usage: { input_tokens: 0, output_tokens: 0 } },
+      });
+      emit("content_block_start", { type: "content_block_start", index: 0, content_block: { type: "text", text: "" } });
+
+      const reader = upstream.body.getReader();
+      const decoder = new TextDecoder();
+      let buf = "";
+      let stopReason = "end_turn";
+      while (true) {
+        const { value, done } = await reader.read();
+        if (done) break;
+        buf += decoder.decode(value, { stream: true });
+        const lines = buf.split("\\n");
+        buf = lines.pop() ?? "";
+        for (const rawLine of lines) {
+          const line = rawLine.trim();
+          if (!line.startsWith("data:")) continue;
+          const payloadStr = line.slice(5).trim();
+          if (!payloadStr || payloadStr === "[DONE]") continue;
+          try {
+            const chunk = JSON.parse(payloadStr);
+            const delta = chunk?.choices?.[0]?.delta;
+            if (delta?.content) {
+              emit("content_block_delta", { type: "content_block_delta", index: 0, delta: { type: "text_delta", text: delta.content } });
+            }
+            if (chunk?.choices?.[0]?.finish_reason === "tool_calls") stopReason = "tool_use";
+          } catch {}
+        }
+      }
+      emit("content_block_stop", { type: "content_block_stop", index: 0 });
+      emit("message_delta", { type: "message_delta", delta: { stop_reason: stopReason }, usage: { output_tokens: 0 } });
+      emit("message_stop", { type: "message_stop" });
+      res.end();
+    } catch (err) {
+      if (!res.headersSent) res.writeHead(502, { "Content-Type": "application/json" });
+      res.end(JSON.stringify({ type: "error", error: { type: "api_error", message: String(err?.message || err) } }));
+    }
+    return;
+  }
+
   if (url === "/mcp" && req.method === "POST") {
     const rawBody = await readBody(req);
     let rpc = {};
@@ -520,6 +767,7 @@ export function stopLocalGateway(): void {
   }
   activeGatewayToken = null;
   activeGatewayLanIp = null;
+  activeRelayRoomId = null;
 }
 
 export interface GatewayOptions {
@@ -555,7 +803,9 @@ export async function startLocalGateway(opts: GatewayOptions): Promise<string> {
   const port = opts.port ?? DEFAULT_GATEWAY_PORT;
   const nodeBin = await resolveNodeBinary();
   const authToken = opts.authToken?.trim() || generateGatewayToken();
+  const relayRoomId = generateGatewayToken().slice(0, 20);
   activeGatewayToken = authToken;
+  activeRelayRoomId = relayRoomId;
 
   const child = spawn(
     nodeBin,
@@ -573,6 +823,8 @@ export async function startLocalGateway(opts: GatewayOptions): Promise<string> {
     cloudModel: opts.cloudModel ?? "gpt-4o-mini",
     authToken,
     allowLan: opts.allowLan ?? true,
+    relayOrigin: DEFAULT_RELAY_ORIGIN,
+    relayRoomId,
   });
 
   child.on("stdout", (line) => {
@@ -618,6 +870,7 @@ export async function startLocalGateway(opts: GatewayOptions): Promise<string> {
       gatewayChild = null;
       activeGatewayToken = null;
       activeGatewayLanIp = null;
+      activeRelayRoomId = null;
     }
     opts.onExit?.();
   });

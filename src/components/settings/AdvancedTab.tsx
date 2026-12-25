@@ -1,5 +1,6 @@
-import { effect, signal, Text, View } from "nsh";
+import { Clipboard, effect, signal, Text, View } from "nsh";
 import { Input } from "nsh/base";
+import { wiredLimitCommand } from "../../fit";
 import { tr, type I18nKey } from "../../i18n";
 import {
   detectRuntimeEnvironment,
@@ -13,6 +14,8 @@ import {
   CTX_LABELS,
   FormRow,
   SectionLabel,
+  SegmentedRow,
+  SettingsPageHeader,
   SPEC_LABELS,
   SwitchRow,
   type SettingsModalProps,
@@ -79,8 +82,11 @@ export function AdvancedTab(props: SettingsModalProps) {
       .map((d) => d.id);
 
   return (
-    <View class="flex-col gap-3.5 pb-4">
-      <Text class="text-sm font-medium text-foreground">{L("advanced.title")}</Text>
+    <View class="flex-col gap-5 pb-4">
+      <SettingsPageHeader
+        title={L("settings.tabRuntime")}
+        subtitle={L("settings.runtimeSubtitle")}
+      />
 
       {/* Section 0: Cross-Platform On-Demand Runtime Dependencies */}
       <If when={props.desktop}>
@@ -92,7 +98,7 @@ export function AdvancedTab(props: SettingsModalProps) {
             </If>
           </View>
           <View class="rounded-xl bg-card border border-border/80 p-3 flex-col gap-2.5">
-            <Each of={runtimeDeps()}>
+            <Each of={runtimeDeps()} key={(d) => d.id}>
               {(dep) => (
                 <View class="flex-row items-center justify-between gap-2">
                   <View class="flex-row items-center gap-2 flex-1 min-w-0">
@@ -161,11 +167,16 @@ export function AdvancedTab(props: SettingsModalProps) {
         <SectionLabel title={L("advanced.sectionEngine")} />
         <View class="rounded-xl bg-card border border-border/80">
           <If when={props.isMac}>
-            <FormRow
+            <SegmentedRow
               label={L("advanced.inferenceBackend")}
-              value={props.engineBackend()}
-              active={props.engineBackend() === "mlx"}
-              onPress={props.onToggleBackend}
+              value={props.engineBackend}
+              options={[
+                { id: "llama.cpp", label: "llama.cpp" },
+                { id: "mlx", label: "Apple MLX" },
+              ]}
+              onChange={(next) => {
+                if (next !== props.engineBackend()) props.onToggleBackend();
+              }}
             />
           </If>
           <FormRow
@@ -186,47 +197,25 @@ export function AdvancedTab(props: SettingsModalProps) {
             label={L("advanced.moeOffload")}
             desc={L("advanced.moeOffloadDesc")}
             checked={props.cpuMoeOffload()}
+            last={!props.isMac}
             onToggle={props.onToggleCpuMoe}
           />
-          <FormRow
-            label={L("settings.idleUnloadLabel")}
-            desc={L("settings.idleUnloadDesc")}
-            value={
-              props.idleUnloadMins() === 0
-                ? L("common.off")
-                : L("settings.idleUnloadMins", { mins: props.idleUnloadMins() })
-            }
-            active={props.idleUnloadMins() > 0}
-            last
-            onPress={props.onCycleIdleUnload}
-          />
+          <If when={props.isMac}>
+            <FormRow
+              label={L("models.wiredLimitLabel")}
+              value={L("models.copyCmd")}
+              last
+              onPress={() => {
+                void Clipboard.writeText(wiredLimitCommand(props.hardware())).then(() => {
+                  props.onNotice(L("models.copiedWiredLimit"));
+                });
+              }}
+            />
+          </If>
         </View>
       </View>
 
-      {/* Section 2: Intelligence & Tools */}
-      <View class="flex-col gap-1.5">
-        <SectionLabel title={L("advanced.sectionIntelligence")} />
-        <View class="rounded-xl bg-card border border-border/80">
-          <SwitchRow
-            label={L("advanced.autoRoute")}
-            checked={props.autoRoute()}
-            onToggle={props.onToggleAutoRoute}
-          />
-          <SwitchRow
-            label={L("advanced.localRag")}
-            checked={props.localRag()}
-            onToggle={props.onToggleLocalRag}
-          />
-          <SwitchRow
-            label={L("advanced.localTools")}
-            checked={props.toolsEnabled()}
-            last
-            onToggle={props.onToggleTools}
-          />
-        </View>
-      </View>
-
-      {/* Section 3: On-Demand Modes */}
+      {/* Section 2: On-Demand Modes */}
       <View class="flex-col gap-1.5">
         <SectionLabel title={L("advanced.onDemandHeader")} />
         <View class="rounded-xl bg-card border border-border/80">
@@ -246,7 +235,7 @@ export function AdvancedTab(props: SettingsModalProps) {
         </View>
       </View>
 
-      {/* Section 4: KV Snapshots & Local Endpoint */}
+      {/* Section 3: KV Snapshots, Endpoint & Engine Log */}
       <View class="flex-col gap-1.5">
         <SectionLabel title={L("advanced.sectionKvPort")} />
         <View class="flex-row gap-2">
@@ -274,6 +263,25 @@ export function AdvancedTab(props: SettingsModalProps) {
             onChange={(e) => props.onBaseUrlChange(e.value)}
           />
         </View>
+
+        <If when={Boolean(props.engineLog())}>
+          <View class="rounded-xl bg-secondary/60 border border-border/70 px-3.5 py-2.5 flex-row items-center justify-between gap-2">
+            <Text class="text-[11.5px] text-muted-foreground flex-1" style={{ numberOfLines: 2 }}>
+              {props.engineLog()}
+            </Text>
+            <View
+              role="button"
+              class="px-2 py-1 rounded-md bg-card border border-border hover:bg-muted/80"
+              onPress={() => {
+                void Clipboard.writeText(props.engineLog()).then(() => {
+                  props.onNotice(L("common.copied"));
+                });
+              }}
+            >
+              <Text class="text-[10.5px] font-medium text-foreground">{L("common.copy")}</Text>
+            </View>
+          </View>
+        </If>
       </View>
     </View>
   );

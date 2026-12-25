@@ -16,7 +16,9 @@ import {
 } from "../../hf-search";
 import { tr, type I18nKey } from "../../i18n";
 import { MODELS, type ModelSpec } from "../../models";
-import { FormRow, type SettingsModalProps } from "./shared";
+import { connectOpenRouterOAuthPkce } from "../../openrouter-oauth";
+import { getProviderHealth } from "../../provider-pool";
+import { FormRow, SettingsPageHeader, SwitchRow, type SettingsModalProps } from "./shared";
 
 const PRIMARY_MODELS = MODELS.slice(0, 3);
 const EXTRA_MODELS = MODELS.slice(3);
@@ -25,6 +27,7 @@ export function ModelsTab(props: SettingsModalProps) {
   const showMoreModels = signal<boolean>(false);
   const expandedProviderId = signal<string | null>(null);
   const fetchingProviderId = signal<string | null>(null);
+  const oauthConnecting = signal<boolean>(false);
   const customModelDraft = signal<string>("");
   const hfQuery = signal<string>("");
   const hfSearching = signal<boolean>(false);
@@ -32,6 +35,32 @@ export function ModelsTab(props: SettingsModalProps) {
   const hfExpandedRepo = signal<string | null>(null);
   const hfFiles = signal<HfGgufFile[]>([]);
   const hfLoadingFiles = signal<boolean>(false);
+
+  const handleOpenRouterOAuth = async (prov: CloudProviderPreset) => {
+    if (oauthConnecting()) return;
+    oauthConnecting.set(true);
+    try {
+      const { apiKey } = await connectOpenRouterOAuthPkce((msg) => props.onNotice(msg));
+      props.onSaveProviderKey(prov.id, apiKey);
+      props.onNotice(L("models.openrouterConnected"));
+      const res = await fetchProviderModels(effectiveBaseUrl(prov), apiKey);
+      if (res.ok && res.models.length > 0) {
+        props.onSetProviderModels(prov.id, res.models);
+      }
+    } catch (err) {
+      props.onNotice(err instanceof Error ? err.message : String(err));
+    } finally {
+      oauthConnecting.set(false);
+    }
+  };
+
+  const configuredProviderCount = () =>
+    CLOUD_PROVIDERS.filter((p) => {
+      const k = (props.cloudProviderKeys()[p.id] ?? "").trim();
+      const u = (props.cloudProviderUrls()[p.id] ?? "").trim();
+      if (k) return true;
+      return Boolean(p.allowEmptyKey && u);
+    }).length;
 
   const handleSearchHf = async () => {
     const q = hfQuery().trim();
@@ -183,46 +212,78 @@ export function ModelsTab(props: SettingsModalProps) {
   };
 
   return (
-    <View class="flex-col gap-3.5">
-      {/* Header + 2-Way Segmented Switch: Local Models | Cloud Providers */}
-      <View class="flex-row items-center justify-between gap-2">
-        <View class="p-0.5 rounded-[10px] bg-muted flex-row">
-          <View
-            role="button"
-            class={`px-3 py-1 rounded-[8px] transition-colors ${
-              props.modelsSubTab() === "local" ? "bg-card shadow-xs" : ""
-            }`}
-            onPress={() => props.onSelectModelsSubTab("local")}
-          >
-            <Text class="text-[12px] font-medium text-foreground">
-              {L("models.localSubTab")}
-            </Text>
+    <View class="flex-col gap-4">
+      <SettingsPageHeader
+        title={L("settings.tabModels")}
+        subtitle={L("settings.modelsSubtitle")}
+      />
+
+      {/* Unified Active Route & Auto-Route Card */}
+      <View class="rounded-xl bg-card border border-border/80">
+        <View class="px-4 py-3 border-b border-border/70 flex-row items-center justify-between gap-3">
+          <View class="flex-row items-center gap-2.5 flex-1 min-w-0">
+            <View
+              class={`w-2 h-2 rounded-full ${
+                props.routeTarget() === "cloud"
+                  ? Boolean(props.cloudConfig().apiKey.trim())
+                    ? "bg-emerald-500"
+                    : "bg-amber-500"
+                  : props.runningModelId()
+                    ? "bg-emerald-500"
+                    : "bg-muted-foreground/50"
+              }`}
+            />
+            <View class="flex-1 min-w-0">
+              <Text class="text-[13px] font-medium text-foreground" style={{ numberOfLines: 1 }}>
+                {props.routeTarget() === "cloud"
+                  ? `Cloud · ${props.cloudConfig().model || "Not selected"}`
+                  : props.runningModelId()
+                    ? `Local · ${props.runningModelId()}`
+                    : "Local · Standby"}
+              </Text>
+              <Text class="text-[11px] text-muted-foreground mt-0.5">
+                {props.engineRssMb() !== null
+                  ? `RSS ${((props.engineRssMb() ?? 0) / 1024).toFixed(1)} GB · `
+                  : ""}
+                {props.hardware().usableBudgetGb} / {props.hardware().totalRamGb} GB RAM
+                {configuredProviderCount() >= 2
+                  ? ` · Failover (${configuredProviderCount()})`
+                  : ""}
+              </Text>
+            </View>
           </View>
-          <View
-            role="button"
-            class={`px-3 py-1 rounded-[8px] transition-colors ${
-              props.modelsSubTab() === "cloud" ? "bg-card shadow-xs" : ""
-            }`}
-            onPress={() => props.onSelectModelsSubTab("cloud")}
-          >
-            <Text class="text-[12px] font-medium text-foreground">
-              {L("models.cloudSubTab")}
-            </Text>
+          <View class="p-0.5 rounded-[10px] bg-muted flex-row">
+            <View
+              role="button"
+              class={`px-3 py-1 rounded-[8px] transition-colors ${
+                props.modelsSubTab() === "local" ? "bg-card shadow-xs" : ""
+              }`}
+              onPress={() => props.onSelectModelsSubTab("local")}
+            >
+              <Text class="text-[12px] font-medium text-foreground">
+                {L("models.localSubTab")}
+              </Text>
+            </View>
+            <View
+              role="button"
+              class={`px-3 py-1 rounded-[8px] transition-colors ${
+                props.modelsSubTab() === "cloud" ? "bg-card shadow-xs" : ""
+              }`}
+              onPress={() => props.onSelectModelsSubTab("cloud")}
+            >
+              <Text class="text-[12px] font-medium text-foreground">
+                {L("models.cloudSubTab")}
+              </Text>
+            </View>
           </View>
         </View>
-
-        <If when={props.modelsSubTab() === "local"}>
-          <View class="flex-row items-center gap-2">
-            <If when={props.engineRssMb() !== null}>
-              <Text class="text-[11px] font-medium text-accent">
-                RSS {((props.engineRssMb() ?? 0) / 1024).toFixed(1)} GB
-              </Text>
-            </If>
-            <Text class="text-[11px] text-muted-foreground">
-              {props.hardware().usableBudgetGb} / {props.hardware().totalRamGb} GB
-            </Text>
-          </View>
-        </If>
+        <SwitchRow
+          label={L("advanced.autoRoute")}
+          desc={L("settings.autoRouteDesc")}
+          checked={props.autoRoute()}
+          last
+          onToggle={props.onToggleAutoRoute}
+        />
       </View>
 
       {/* SUB-TAB 1: LOCAL MODELS */}
@@ -408,13 +469,22 @@ export function ModelsTab(props: SettingsModalProps) {
         </View>
       </If>
 
-      {/* SUB-TAB 2: CLOUD PROVIDERS (Clean Collapsible List + Custom OpenAI-Compatible) */}
+      {/* SUB-TAB 2: CLOUD PROVIDERS (Official APIs, OpenRouter OAuth, Coding Plans & Local Gateway) */}
       <If when={props.modelsSubTab() === "cloud"}>
         <View class="flex-col gap-3">
           <Text class="text-[12px] text-muted-foreground">{L("models.cloudIntro")}</Text>
 
+          <If when={configuredProviderCount() >= 2}>
+            <View class="px-3 py-2 rounded-xl bg-accent/10 border border-accent/20 flex-row items-center justify-between gap-2">
+              <Text class="text-[11.5px] font-medium text-accent">
+                {L("models.failoverPoolActive", { count: configuredProviderCount() })}
+              </Text>
+              <Text class="text-[10.5px] text-muted-foreground">429 / 5xx Auto-Failover</Text>
+            </View>
+          </If>
+
           <View class="rounded-xl bg-card border border-border overflow-hidden">
-            <Each of={CLOUD_PROVIDERS}>
+            <Each of={CLOUD_PROVIDERS} key={(p) => p.id}>
               {(prov, idx) => {
                 const savedKey = () => props.cloudProviderKeys()[prov().id] ?? "";
                 const hasKey = () => savedKey().trim().length > 0;
@@ -424,9 +494,14 @@ export function ModelsTab(props: SettingsModalProps) {
                 };
                 const isConfigured = () =>
                   hasKey() ||
+                  (Boolean(prov().allowEmptyKey) &&
+                    Boolean(props.cloudProviderUrls()[prov().id]?.trim())) ||
                   (Boolean(prov().isCustom) &&
                     Boolean(props.cloudProviderUrls()[prov().id]?.trim()) &&
                     availModels().length > 0);
+                const health = () => getProviderHealth(prov().id);
+                const cooldownSec = () =>
+                  Math.max(0, Math.ceil((health().cooldownUntil - Date.now()) / 1000));
                 const isExpanded = () => expandedProviderId() === prov().id;
                 const isFetching = () => fetchingProviderId() === prov().id;
                 const displayName = () =>
@@ -434,7 +509,7 @@ export function ModelsTab(props: SettingsModalProps) {
                 const subtitle = () => {
                   const customUrl = props.cloudProviderUrls()[prov().id]?.trim();
                   if (customUrl) return customUrl;
-                  if (prov().isCustom) {
+                  if (prov().subtitleZh || prov().subtitleEn) {
                     return zh() ? (prov().subtitleZh ?? "") : (prov().subtitleEn ?? "");
                   }
                   return prov().baseUrl;
@@ -475,6 +550,22 @@ export function ModelsTab(props: SettingsModalProps) {
                         </View>
                       </View>
                       <View class="flex-row items-center gap-2">
+                        <If when={cooldownSec() > 0}>
+                          <View class="px-1.5 py-0.5 rounded bg-amber-500/15">
+                            <Text class="text-[10px] font-medium text-amber-600">
+                              {L("models.cooldownLabel", { sec: cooldownSec() })}
+                            </Text>
+                          </View>
+                        </If>
+                        <If when={cooldownSec() === 0 && health().requestsToday > 0}>
+                          <Text class="text-[10.5px] text-muted-foreground">
+                            {health().requestsToday} req ·{" "}
+                            {health().outputTokensToday >= 1000
+                              ? `${(health().outputTokensToday / 1000).toFixed(1)}k`
+                              : health().outputTokensToday}{" "}
+                            tok
+                          </Text>
+                        </If>
                         <View
                           class={`px-2 py-0.5 rounded-[6px] ${
                             isConfigured() ? "bg-primary/10" : "bg-muted"
@@ -499,6 +590,24 @@ export function ModelsTab(props: SettingsModalProps) {
                     {/* Expanded Inline Configuration Drawer */}
                     <If when={isExpanded()}>
                       <View class="px-4 py-3.5 bg-secondary/35 border-t border-border flex-col gap-3">
+                        <If when={Boolean(prov().supportsOAuth) && props.desktop}>
+                          <View class="flex-row items-center justify-between gap-2 px-3 py-2 rounded-[10px] bg-card border border-border">
+                            <Text class="text-[11.5px] text-muted-foreground flex-1">
+                              {L("models.openrouterOAuthHint")}
+                            </Text>
+                            <View
+                              role="button"
+                              class="px-3 py-1.5 rounded-[8px] bg-primary hover:opacity-90 active:scale-[0.97] transition-all"
+                              onPress={() => void handleOpenRouterOAuth(prov())}
+                            >
+                              <Text class="text-[11.5px] font-medium text-primary-foreground">
+                                {oauthConnecting()
+                                  ? L("models.oauthConnecting")
+                                  : L("models.openrouterOAuthBtn")}
+                              </Text>
+                            </View>
+                          </View>
+                        </If>
                         {/* API Key + Fetch */}
                         <View class="flex-col gap-1">
                           <Text class="text-[11px] font-medium text-muted-foreground">

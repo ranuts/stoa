@@ -1,4 +1,4 @@
-import { cleanup, computed, effect, mount, Scroll, signal, Text, View } from "nsh";
+import { cleanup, computed, effect, keyboardFrame, mount, safeArea, Scroll, signal, Text, View } from "nsh";
 import { Link } from "nsh/base";
 import { Application, Window } from "nsh/desktop";
 import { promptForUpdate } from "nsh/updater";
@@ -710,7 +710,10 @@ function App() {
       </View>
 
       {/* Main Column */}
-      <View class="flex-1 flex-col min-w-0 bg-background relative">
+      <View
+        class="flex-1 flex-col min-w-0 bg-background relative"
+        style={!desktop ? { paddingBottom: Math.max(keyboardFrame().height, safeArea().bottom) } : undefined}
+      >
         <TopBar
           t={store.t}
           desktop={desktop}
@@ -802,12 +805,13 @@ function App() {
                     }}
                     onCopied={showNotice}
                   />
-                  <View class="px-6 pb-5 pt-2">{renderComposer("up")}</View>
+                  <View class={desktop ? "px-6 pb-5 pt-2" : "px-3 pb-3 pt-2"}>{renderComposer("up")}</View>
                 </View>
               }
             >
               <WelcomeStage
                 t={store.t}
+                desktop={desktop}
                 isReady={() =>
                   (store.routeTarget() === "local" && store.status().state === "online") ||
                   (store.routeTarget() === "cloud" && Boolean(store.cloudConfig().apiKey.trim()))

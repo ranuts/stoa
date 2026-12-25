@@ -33,6 +33,13 @@ import {
   searchInConnectedChrome,
   type StdioMcpConnection,
 } from "./mcp-stdio";
+import { detectCloudProvider } from "./cloud-presets";
+import {
+  buildCompliantFailoverCandidates,
+  isFailoverEligibleError,
+  recordProviderFailure,
+  recordProviderSuccess,
+} from "./provider-pool";
 import {
   applyLocalRagIfLong,
   compactConversationHistory,
@@ -76,6 +83,9 @@ export interface AgentTurnContext {
   routeTarget: RouteTarget;
   baseUrl: string;
   cloudConfig: CloudConfig;
+  cloudProviderKeys?: Record<string, string>;
+  cloudProviderUrls?: Record<string, string>;
+  cloudProviderModels?: Record<string, string[]>;
   localRag: boolean;
   attachedDocs: AttachedDocument[];
   embeddingConfig?: EmbeddingConfig;
@@ -416,36 +426,84 @@ export async function executeAssistantTurn(ctx: AgentTurnContext): Promise<strin
     });
   }, 40);
 
+  let activeBaseUrl = targetBaseUrl;
+  let activeApiKey = apiKey;
+  let activeModelId = modelId;
+  let activeProviderId =
+    effectiveRoute === "cloud"
+      ? (detectCloudProvider(targetBaseUrl, ctx.cloudProviderUrls)?.id ?? "custom")
+      : "local";
+  const triedProviderIds = new Set<string>([activeProviderId]);
+
   const invokeStream = async (
     hist: ChatMessage[],
     extra?: Array<Record<string, unknown>>,
     allowTools = true,
   ) => {
-    try {
-      const result = await streamChat({
-        route: effectiveRoute,
-        baseUrl: targetBaseUrl,
-        apiKey,
-        modelId,
-        history: hist,
-        extraMessages: extra,
-        systemPrompt: effectiveSystem,
-        enableThinking: effectiveThinking,
-        cachePrompt: ctx.cachePrompt,
-        strictJson: ctx.strictJson,
-        maxTokens: effectiveMaxTokens,
-        temperature: ctx.temperature,
-        tools: allowTools && openAiTools.length > 0 ? openAiTools : undefined,
-        signal: ctx.abortSignal,
-        onDelta: (delta) => {
-          pacer.push(delta.content ?? "", delta.reasoning ?? "");
-        },
-      });
-      pacer.flushAll();
-      return result;
-    } catch (err) {
-      pacer.flushAll();
-      throw err;
+    while (true) {
+      let emittedAnyDelta = false;
+      try {
+        const result = await streamChat({
+          route: effectiveRoute,
+          baseUrl: activeBaseUrl,
+          apiKey: activeApiKey,
+          modelId: activeModelId,
+          history: hist,
+          extraMessages: extra,
+          systemPrompt: effectiveSystem,
+          enableThinking: effectiveThinking,
+          cachePrompt: ctx.cachePrompt,
+          strictJson: ctx.strictJson,
+          maxTokens: effectiveMaxTokens,
+          temperature: ctx.temperature,
+          tools: allowTools && openAiTools.length > 0 ? openAiTools : undefined,
+          signal: ctx.abortSignal,
+          onDelta: (delta) => {
+            emittedAnyDelta = true;
+            pacer.push(delta.content ?? "", delta.reasoning ?? "");
+          },
+        });
+        pacer.flushAll();
+        if (effectiveRoute === "cloud") {
+          recordProviderSuccess(activeProviderId, result.metrics);
+        }
+        return result;
+      } catch (err) {
+        pacer.flushAll();
+        const errMsg = err instanceof Error ? err.message : String(err);
+        if (
+          effectiveRoute === "cloud" &&
+          !emittedAnyDelta &&
+          !ctx.abortSignal.aborted &&
+          isFailoverEligibleError(errMsg) &&
+          ctx.cloudProviderKeys
+        ) {
+          recordProviderFailure(activeProviderId, errMsg);
+          const fallbacks = buildCompliantFailoverCandidates({
+            primaryBaseUrl: activeBaseUrl,
+            primaryModel: activeModelId ?? "",
+            providerKeys: ctx.cloudProviderKeys,
+            providerUrls: ctx.cloudProviderUrls,
+            providerModels: ctx.cloudProviderModels,
+            excludeProviderIds: triedProviderIds,
+          });
+          if (fallbacks.length > 0) {
+            const next = fallbacks[0];
+            triedProviderIds.add(next.providerId);
+            activeBaseUrl = next.baseUrl;
+            activeApiKey = next.apiKey;
+            activeModelId = next.model;
+            activeProviderId = next.providerId;
+            ctx.showNotice(
+              ctx.locale === "zh"
+                ? `主渠道受限，已自动切换至备用通道：${next.label} (${next.model})`
+                : `Auto-failover to ${next.label} (${next.model})`,
+            );
+            continue;
+          }
+        }
+        throw err;
+      }
     }
   };
 
