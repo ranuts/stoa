@@ -7,7 +7,12 @@
   - Migrated `.github/workflows/build-all.yml` from `actions/setup-node@v4` + `npm ci` + `node` to `oven-sh/setup-bun@v2` + `bun install --frozen-lockfile` + `bun scripts/verify-quality.ts`.
   - Updated `AGENTS.md`, `README.md`, `README.zh-CN.md`, and `relay/README.md` to use `bun` / `bunx`.
 - **Hardcoded UI String Cleanup (`locales/en.json` & `locales/zh-CN.json`)**:
-  - Extracted 33 inline bilingual ternaries (`locale() === "zh" ? ... : ...`) and hardcoded English UI literals (`PRIMARY`, `Model A/B`, `Notifications`, relay/gateway/approval toasts, QR pairing copy, palette hints, compare hints, auto-route labels) into `locales/en.json` and `locales/zh-CN.json` (now 626 matched keys).
+  - Extracted 33 inline bilingual ternaries (`locale() === "zh" ? ... : ...`) and hardcoded English UI literals (`PRIMARY`, `Model A/B`, `Notifications`, relay/gateway/approval toasts, QR pairing copy, palette hints, compare hints, auto-route labels) into `locales/en.json` and `locales/zh-CN.json` (now 628 matched keys).
+- **Runtime Bun-First Resolution**:
+  - Added `bun` binaries to `nsh.json` allowlist and updated `src/platform.ts`, `src/gateway.ts`, `src/gmail.ts`, `src/openrouter-oauth.ts`, and `src/mcp-oauth.ts` to prefer `bun` for local Gateway and OAuth helpers (falling back to `node` only if Bun is absent).
+- **Notification Center Linear/Apple HIG Redesign & Signal Filtering**:
+  - Purged legacy low-signal `category: "system"` clipboard/toast notices on hydration, widened duplicate suppression to 15s, and added single-item `dismissNotification(id)`.
+  - Redesigned `NotificationCenterModal.tsx` with Bell-aligned popover anchor (`pt-[52px] pr-3.5`), crisp underline tab bar with live counts, edge-to-edge hairline-divided rows, fixed-width unread indicator rail, dynamic single-line vs multi-line vertical alignment (`items-center` / `items-start`), circular semantic badges, and per-item `×` dismiss.
 
 ## Affected Files
 - `scripts/verify-quality.ts` (new, replaces `scripts/verify-quality.mjs`)

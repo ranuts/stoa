@@ -62,7 +62,9 @@ export async function hydrateNotifications(): Promise<void> {
         const valid = parsed
           .filter(
             (x): x is AppNotificationItem =>
-              Boolean(x && typeof x === "object" && "id" in x && "title" in x),
+              Boolean(x && typeof x === "object" && "id" in x && "title" in x) &&
+              // Purge legacy low-signal "system" clipboard/toast entries persisted before signal filtering
+              x.category !== "system",
           )
           .slice(0, MAX_NOTIFICATIONS);
         // Merge with any notifications pushed before async storage hydration completed
@@ -73,6 +75,9 @@ export async function hydrateNotifications(): Promise<void> {
           ...valid.filter((n) => !seenIds.has(n.id)),
         ].slice(0, MAX_NOTIFICATIONS);
         appNotifications.set(merged);
+        if (valid.length !== parsed.length) {
+          void persistNotifications(merged);
+        }
         void syncOsBadge(merged.filter((n) => !n.read).length);
       }
     }
@@ -110,14 +115,14 @@ export function pushAppNotification(input: PushNotificationInput): AppNotificati
   const now = Date.now();
   const prev = appNotifications();
 
-  // Deduplicate rapid identical notices within 2 seconds
+  // Deduplicate rapid identical notices within 15 seconds
   const latest = prev[0];
   if (
     latest &&
     latest.title === title &&
     latest.body === body &&
     latest.category === input.category &&
-    now - latest.createdAt < 2000
+    now - latest.createdAt < 15_000
   ) {
     return latest;
   }
@@ -162,6 +167,15 @@ export function markNotificationRead(id: string): void {
   const prev = appNotifications();
   if (!prev.some((n) => n.id === id && !n.read)) return;
   const next = prev.map((n) => (n.id === id ? { ...n, read: true } : n));
+  appNotifications.set(next);
+  void persistNotifications(next);
+  void syncOsBadge(next.filter((n) => !n.read).length);
+}
+
+export function dismissNotification(id: string): void {
+  const prev = appNotifications();
+  const next = prev.filter((n) => n.id !== id);
+  if (next.length === prev.length) return;
   appNotifications.set(next);
   void persistNotifications(next);
   void syncOsBadge(next.filter((n) => !n.read).length);

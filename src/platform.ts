@@ -42,13 +42,15 @@ export function platformDisplayName(p: StoaPlatform = detectPlatform()): string 
 }
 
 /**
- * Resolves a usable Node.js binary across macOS, Linux, and Windows
- * (checks Homebrew, system paths, nvm, and falls back to PATH `node`/`node.exe`).
+ * Resolves a usable JS/TS runtime binary across macOS, Linux, and Windows.
+ * Prefers Bun (`~/.bun/bin/bun`, Homebrew, system PATH) for instant cold-start
+ * and falls back to Node.js if Bun is not installed on the host.
  */
-export async function resolveNodeBinary(): Promise<string> {
+export async function resolveJsRuntimeBinary(): Promise<string> {
   const plat = detectPlatform();
   if (plat === "windows") {
     const candidates = [
+      `${os.homedir()}\\.bun\\bin\\bun.exe`,
       "C:\\Program Files\\nodejs\\node.exe",
       `${os.homedir()}\\AppData\\Local\\Programs\\nodejs\\node.exe`,
     ];
@@ -59,10 +61,24 @@ export async function resolveNodeBinary(): Promise<string> {
         // ignore
       }
     }
-    return "node.exe";
+    return "bun.exe";
   }
 
-  const candidates = ["/opt/homebrew/bin/node", "/usr/local/bin/node", "/usr/bin/node"];
+  const bunCandidates = [
+    `${os.homedir()}/.bun/bin/bun`,
+    "/opt/homebrew/bin/bun",
+    "/usr/local/bin/bun",
+    "/usr/bin/bun",
+  ];
+  for (const c of bunCandidates) {
+    try {
+      if (await fs.exists(c)) return c;
+    } catch {
+      // ignore
+    }
+  }
+
+  const nodeCandidates = ["/opt/homebrew/bin/node", "/usr/local/bin/node", "/usr/bin/node"];
   try {
     const nvmDir = `${os.homedir()}/.nvm/versions/node`;
     const versions = await fs.readdir(nvmDir).catch(() => [] as string[]);
@@ -75,20 +91,23 @@ export async function resolveNodeBinary(): Promise<string> {
       return b.localeCompare(a);
     });
     for (const v of sorted) {
-      candidates.unshift(`${nvmDir}/${v}/bin/node`);
+      nodeCandidates.unshift(`${nvmDir}/${v}/bin/node`);
     }
   } catch {
     // ignore
   }
-  for (const c of candidates) {
+  for (const c of nodeCandidates) {
     try {
       if (await fs.exists(c)) return c;
     } catch {
       // ignore
     }
   }
-  return "node";
+  return "bun";
 }
+
+/** @deprecated Use resolveJsRuntimeBinary() */
+export const resolveNodeBinary = resolveJsRuntimeBinary;
 
 /**
  * Opens a URL or local path in the OS default handler (macOS / Windows / Linux).

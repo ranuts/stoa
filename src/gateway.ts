@@ -1315,11 +1315,11 @@ export interface GatewayOptions {
 }
 
 async function resolveNodeBinary(): Promise<string> {
-  const candidates = ["/opt/homebrew/bin/node", "/usr/local/bin/node", "/usr/bin/node"];
+  const candidates = ["/opt/homebrew/bin/bun", "/usr/local/bin/bun", "/usr/bin/bun", "/opt/homebrew/bin/node", "/usr/local/bin/node", "/usr/bin/node"];
   for (const c of candidates) {
     if (await fs.exists(c).catch(() => false)) return c;
   }
-  return "node";
+  return "bun";
 }
 
 /**
