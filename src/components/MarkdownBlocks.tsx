@@ -1,8 +1,8 @@
 import * as fs from "fs/promises";
-import { Clipboard, colorScheme, signal, Text, View } from "nsh";
+import { Clipboard, colorScheme, Scroll, signal, Text, View } from "nsh";
 import { Link } from "nsh/base";
 import { FileDialog, isAvailable as isDesktop } from "nsh/desktop";
-import type { UiStrings } from "../i18n";
+import { tr, type Locale, type UiStrings } from "../i18n";
 import { parseInlineRuns, type ContentBlock, type InlineRun } from "../markdown";
 import { syntaxColor, tokenizeCode } from "../syntax";
 import { getMonoFontFamily } from "../theme";
@@ -105,6 +105,7 @@ export function renderInlineRuns(
 
 export interface MarkdownBlocksProps {
   t: () => UiStrings;
+  locale?: () => Locale;
   blocks: () => ContentBlock[];
   isStreaming: () => boolean;
   onOpenArtifact?: (artifact: ArtifactItem) => void;
@@ -224,9 +225,7 @@ export function MarkdownBlocks(props: MarkdownBlocksProps) {
                         >
                           {copiedBlockKey() === `dl-${blockIdx()}`
                             ? "✓"
-                            : props.t().copy === "复制"
-                              ? "下载"
-                              : "Save"}
+                            : tr(props.locale?.() ?? "en", "workspace.saveBtn")}
                         </Text>
                       </View>
                     </If>
@@ -260,17 +259,19 @@ export function MarkdownBlocks(props: MarkdownBlocksProps) {
                     </View>
                   </View>
                 </View>
-                <View class="p-3.5">
-                  <Text class="text-[13px] leading-[20px]" style={monoFont()}>
-                    <Each of={tokens()}>
-                      {(tok) => (
-                        <Text style={{ color: syntaxColor(tok().kind, isDark()) }}>
-                          {tok().text}
-                        </Text>
-                      )}
-                    </Each>
-                  </Text>
-                </View>
+                <Scroll horizontal>
+                  <View class="p-3.5">
+                    <Text class="text-[13px] leading-[20px]" style={monoFont()}>
+                      <Each of={tokens()}>
+                        {(tok) => (
+                          <Text style={{ color: syntaxColor(tok().kind, isDark()) }}>
+                            {tok().text}
+                          </Text>
+                        )}
+                      </Each>
+                    </Text>
+                  </View>
+                </Scroll>
               </View>
             );
           }
@@ -319,7 +320,10 @@ export function MarkdownBlocks(props: MarkdownBlocksProps) {
                   <Each of={b.headers}>
                     {(hdr) => (
                       <View class="flex-1 px-3 py-2">
-                        <Text class="text-[12px] font-medium text-foreground">{hdr()}</Text>
+                        {renderInlineRuns(
+                          parseInlineRuns(hdr()),
+                          "text-[12px] font-semibold text-foreground",
+                        )}
                       </View>
                     )}
                   </Each>
@@ -356,13 +360,16 @@ export function MarkdownBlocks(props: MarkdownBlocksProps) {
               </View>
             );
           }
+          if (b.type === "hr") {
+            return <View class="h-px w-full bg-border/65 my-1" />;
+          }
           if (b.type === "heading") {
             const hClass =
               b.level === 1
-                ? "text-[18px] font-medium text-foreground pt-1"
+                ? "text-[18px] font-semibold text-foreground pt-2"
                 : b.level === 2
-                  ? "text-[16px] font-medium text-foreground pt-1"
-                  : "text-[14px] font-medium text-foreground";
+                  ? "text-[16px] font-semibold text-foreground pt-1.5"
+                  : "text-[14.5px] font-semibold text-foreground pt-1";
             return renderInlineRuns(b.runs, hClass);
           }
           if (b.type === "quote") {

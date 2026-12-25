@@ -1,4 +1,4 @@
-import { Text, View, signal } from "nsh";
+import { cleanup, effect, Text, View, signal } from "nsh";
 import { tr, type Locale, type UiStrings } from "../i18n";
 import { parseStreamingBlocksCached } from "../stream-smooth";
 import { getMonoFontFamily } from "../theme";
@@ -109,6 +109,20 @@ export interface TurnProcessViewProps {
  */
 export function TurnProcessView(props: TurnProcessViewProps) {
   const processOverride = signal<boolean | null>(null);
+  const elapsedSec = signal(0);
+
+  effect(() => {
+    if (!props.running()) {
+      elapsedSec.set(0);
+      return;
+    }
+    const startedAt = Date.now();
+    elapsedSec.set(0);
+    const id = setInterval(() => {
+      elapsedSec.set(Math.floor((Date.now() - startedAt) / 1000));
+    }, 1000);
+    cleanup(() => clearInterval(id));
+  });
 
   const hasReasoning = () => cleanReasoningText(props.reasoning()).trim().length > 0;
   const hasTools = () => props.tools().length > 0;
@@ -211,6 +225,11 @@ export function TurnProcessView(props: TurnProcessViewProps) {
                       ? tr(props.locale(), "process.thinking")
                       : tr(props.locale(), "process.thoughtProcess")}
                   </Text>
+                  <If when={props.running() && elapsedSec() > 0}>
+                    <Text class="text-[11.5px] text-muted-foreground/75" style={monoFont()}>
+                      {elapsedSec()}s
+                    </Text>
+                  </If>
                   <If when={!props.reasoningExpanded() && Boolean(reasoningSummary())}>
                     <View class="w-1 h-1 rounded-full bg-muted-foreground/40" />
                     <Text
@@ -231,6 +250,7 @@ export function TurnProcessView(props: TurnProcessViewProps) {
                   <View class="mt-1.5 ml-1.5 pl-3.5 border-l border-border/75 opacity-85">
                     <MarkdownBlocks
                       t={props.t}
+                      locale={props.locale}
                       blocks={reasoningBlocks}
                       isStreaming={props.running}
                       onOpenArtifact={props.onOpenArtifact}

@@ -298,6 +298,7 @@ export function MessageList(props: MessageListProps) {
 
                       <MarkdownBlocks
                         t={props.t}
+                        locale={currentLocale}
                         blocks={blocks}
                         isStreaming={isStreamingThis}
                         onOpenArtifact={props.onOpenArtifact}

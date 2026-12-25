@@ -20,6 +20,7 @@ export type ContentBlock =
   | { type: "quote"; content: string; runs: InlineRun[] }
   | { type: "table"; headers: string[]; rows: string[][] }
   | { type: "math"; content: string }
+  | { type: "hr" }
   | { type: "code"; lang: string; content: string };
 
 function mapInlines(nodes: MarkdownInline[]): InlineRun[] {
@@ -89,11 +90,7 @@ export function parseContentBlocks(raw: string): ContentBlock[] {
         });
         break;
       case "hr":
-        blocks.push({
-          type: "text",
-          content: "───",
-          runs: [{ type: "text", text: "───" }],
-        });
+        blocks.push({ type: "hr" });
         break;
     }
   }

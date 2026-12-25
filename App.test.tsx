@@ -508,4 +508,5 @@ test("guards workspace queries from web search, caches streaming blocks, formats
   );
   expect(formatDurationCompact(4230)).toBe("4.2s");
   expect(formatDurationCompact(75000)).toBe("1m 15s");
+  expect(parseContentBlocks("Section A\n\n---\n\nSection B").some((b) => b.type === "hr")).toBe(true);
 });
