@@ -13,7 +13,7 @@ import { forkSessionAtMessage } from "./session-utils";
 import { resolveDepInstallPlan } from "./runtime-installer";
 import { parseSkillMarkdown } from "./skills-loader";
 import { matchesWordStartSubsequence, rankSearchItems } from "./text-search";
-import { cleanTextForSpeech, detectSpeechLanguage } from "./voice";
+import { cleanTextForSpeech, detectSpeechLanguage, splitSpeechSentences } from "./voice";
 
 test("macOS Seatbelt sandbox profile restricts writes to workspace and detects denials", () => {
   const ro = buildSeatbeltProfile("readonly");
@@ -186,6 +186,12 @@ test("multilingual speech language detection and Markdown-to-speech cleaning", (
   expect(cleaned).toContain("完成");
   expect(cleaned).not.toContain("https://");
   expect(cleaned).not.toContain("const x = 1");
+
+  const chunks = splitSpeechSentences(
+    "这是一个非常非常长而且包含逗号的开场白，用来测试首句切分是否能控制在极短长度以内以便快速首播。第二句会紧接着播放！第三句也会无缝衔接。",
+  );
+  expect(chunks.length).toBeGreaterThanOrEqual(2);
+  expect(chunks[0].length).toBeLessThanOrEqual(48);
 });
 
 test("runtime dependency planner adapts llama-server and voice assets across OS, arch, and GPU", () => {

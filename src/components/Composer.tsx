@@ -105,6 +105,19 @@ export function Composer(props: ComposerProps) {
   const mentionIdx = signal(0);
   const historyCursor = signal<number>(-1);
   const historyRecallText = signal<string>("");
+  const wavePhase = signal(0);
+
+  // Smooth 90ms fluid waveform tick while recording (replaces choppy 1s tick)
+  effect(() => {
+    if (!props.isVoiceRecording?.()) {
+      wavePhase.set(0);
+      return;
+    }
+    const timer = setInterval(() => {
+      wavePhase.update((p) => (p + 1) % 360);
+    }, 90);
+    cleanup(() => clearInterval(timer));
+  });
 
   // Terminal-style ↑/↓ prompt history recall when empty & no popup menu is active
   effect(() => {
@@ -641,37 +654,48 @@ export function Composer(props: ComposerProps) {
             </View>
           }
         >
-          {/* Immersive Voice Recording Bar: [× Cancel] ● 00:04 ▁▃▅▇▅▃ [Auto] [✓ Done] */}
-          <View class="flex-row items-center justify-between py-2 gap-3">
+          {/* Refined Fluid 20-Bar Voice Recording Bar (ChatGPT / Superwhisper style) */}
+          <View class="flex-row items-center justify-between py-2.5 gap-3">
             <View
               role="button"
               accessibilityLabel={L("voice.cancel")}
-              class="h-8 px-3 rounded-full bg-secondary border border-border/80 flex-row items-center gap-1.5 hover:bg-muted active:scale-95 transition-all"
+              class="w-8 h-8 rounded-full bg-card items-center justify-center hover:bg-muted active:scale-95 transition-all"
               onPress={() => props.onCancelVoice?.()}
             >
-              <Text class="text-xs font-medium text-muted-foreground">× {L("voice.cancel")}</Text>
+              <Text class="text-sm text-muted-foreground">×</Text>
             </View>
 
-            <View class="flex-1 flex-row items-center justify-center gap-3">
+            <View class="flex-1 flex-row items-center justify-center gap-4">
               <View class="flex-row items-center gap-2">
                 <View
-                  class="w-2 h-2 rounded-full"
-                  style={{ backgroundColor: "#d70f2f" }}
+                  class="w-2 h-2 rounded-full transition-opacity duration-150"
+                  style={{
+                    backgroundColor: "#ec1313",
+                    opacity: wavePhase() % 12 < 6 ? 1 : 0.4,
+                  }}
                 />
-                <Text class="text-sm font-medium text-foreground">
+                <Text class="text-xs font-medium text-foreground">
                   {formatRecTimer(props.voiceElapsedSec?.() ?? 0)}
                 </Text>
               </View>
 
-              {/* Subtle 7-bar reactive waveform */}
-              <View class="flex-row items-center gap-1 h-5">
-                {[0, 1, 2, 3, 4, 5, 6].map((idx) => {
-                  const heights = [6, 12, 18, 14, 20, 10, 7];
-                  const h = () => heights[(idx + (props.voiceElapsedSec?.() ?? 0)) % heights.length];
+              {/* 20 ultra-fine 2px center-weighted organic waveform bars */}
+              <View class="flex-row items-center gap-1 h-7">
+                {Array.from({ length: 20 }, (_, idx) => {
+                  const centerDist = Math.abs(idx - 9.5) / 9.5;
+                  const envelope = Math.max(0.22, 1 - centerDist * centerDist * 0.78);
+                  const barHeight = () => {
+                    const t = wavePhase() * 0.42;
+                    const wave =
+                      0.5 +
+                      0.32 * Math.sin(t + idx * 0.58) +
+                      0.18 * Math.cos(t * 1.65 - idx * 0.92);
+                    return Math.max(4, Math.round(4 + 22 * envelope * wave));
+                  };
                   return (
                     <View
-                      class="w-1 rounded-full bg-destructive/70"
-                      style={{ height: h() }}
+                      class="w-0.5 rounded-full bg-foreground/75 transition-all duration-100"
+                      style={{ height: barHeight() }}
                     />
                   );
                 })}
@@ -681,10 +705,10 @@ export function Composer(props: ComposerProps) {
                 <View
                   role="button"
                   accessibilityLabel="Switch speech language"
-                  class="h-7 px-2.5 rounded-full bg-secondary border border-border/80 items-center justify-center hover:bg-muted active:scale-95 transition-all"
+                  class="h-7 px-2.5 rounded-full bg-card items-center justify-center hover:bg-muted active:scale-95 transition-all"
                   onPress={() => props.onCycleVoiceLang?.()}
                 >
-                  <Text class="text-xs font-medium text-foreground">{voiceLangLabel()}</Text>
+                  <Text class="text-xs font-medium text-muted-foreground">{voiceLangLabel()}</Text>
                 </View>
               </If>
             </View>
@@ -692,10 +716,10 @@ export function Composer(props: ComposerProps) {
             <View
               role="button"
               accessibilityLabel={L("voice.done")}
-              class="h-8 px-3.5 rounded-full bg-primary flex-row items-center gap-1.5 shadow-xs hover:opacity-90 active:scale-95 transition-all"
+              class="w-8 h-8 rounded-full bg-primary items-center justify-center hover:opacity-90 active:scale-95 transition-all"
               onPress={() => props.onFinishVoice?.()}
             >
-              <Text class="text-xs font-medium text-primary-foreground">✓ {L("voice.done")}</Text>
+              <Text class="text-xs font-medium text-primary-foreground">✓</Text>
             </View>
           </View>
         </If>

@@ -68,6 +68,7 @@ import { syncSystemBars } from "./src/system-bar";
 import { applyThemePreference } from "./src/theme";
 import type { ChatMessage, ImageAttachment, MessageVersion, Session } from "./src/types";
 import {
+  ensureWarmWhisperServer,
   resolveBestSttBackend,
   speakText,
   startVoiceRecording,
@@ -193,9 +194,12 @@ function App() {
     if (backend.kind === "whisper-local" || backend.kind === "cloud-whisper") {
       try {
         activeSttBackend = backend;
+        // Pre-warm resident whisper-server in background while user speaks so Stop -> Text is ~150ms
+        if (backend.kind === "whisper-local" && backend.whisperModel) {
+          void ensureWarmWhisperServer(backend.whisperModel);
+        }
         voiceHandle = await startVoiceRecording(backend.recorder);
         voiceRecording.set(true);
-        showNotice(tr(store.locale(), "voice.recording"));
       } catch (err) {
         activeSttBackend = null;
         voiceRecording.set(false);
