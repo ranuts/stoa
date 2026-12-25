@@ -8,6 +8,59 @@ export const DEFAULT_MCP_SERVER_URL = `http://127.0.0.1:${DEFAULT_GATEWAY_PORT}/
 
 let gatewayChild: ChildProcess | null = null;
 let activeGatewayToken: string | null = null;
+let activeGatewayLanIp: string | null = null;
+
+export interface RemoteDesktopSnapshot {
+  modelName: string;
+  workspaceDir: string;
+  isGenerating: boolean;
+  activeSessionId: string;
+  streamingOverlay: { msgId: string; content: string; reasoning: string } | null;
+  pendingApproval: {
+    toolName: string;
+    summary: string;
+    detail: string;
+    riskLevel?: "normal" | "high";
+    riskReason?: string;
+  } | null;
+  sessions: Array<{
+    id: string;
+    title: string;
+    updatedAt?: number;
+    messages: Array<{
+      id: string;
+      role: "user" | "assistant";
+      content: string;
+      reasoning?: string;
+      modelName?: string;
+      toolCalls?: Array<{ id: string; name: string; args: string; result?: string }>;
+    }>;
+  }>;
+}
+
+export type RemoteIncomingCommand =
+  | { type: "prompt"; sessionId?: string; text: string }
+  | { type: "approval"; decision: "allow-once" | "allow-session" | "deny"; feedback?: string }
+  | { type: "abort" };
+
+export function getGatewayLanIp(): string | null {
+  return activeGatewayLanIp;
+}
+
+export function getMobilePairingLink(port = DEFAULT_GATEWAY_PORT): string | null {
+  if (!activeGatewayToken) return null;
+  const host = activeGatewayLanIp || "127.0.0.1";
+  return `stoa://pair?url=${encodeURIComponent(`http://${host}:${port}`)}&token=${encodeURIComponent(activeGatewayToken)}`;
+}
+
+export function pushRemoteDesktopState(snapshot: RemoteDesktopSnapshot): void {
+  if (!gatewayChild) return;
+  try {
+    gatewayChild.write(`${JSON.stringify({ type: "state", snapshot })}\n`);
+  } catch {
+    // ignore if gateway child closed
+  }
+}
 
 function generateGatewayToken(): string {
   const bytes = new Uint8Array(24);
@@ -30,18 +83,36 @@ export function getGatewayAuthToken(): string | null {
  */
 export const EMBEDDED_GATEWAY_SCRIPT = `import http from "node:http";
 import fs from "node:fs/promises";
+import os from "node:os";
 import path from "node:path";
+import readline from "node:readline";
 
-async function readStdinConfig() {
-  const chunks = [];
-  for await (const c of process.stdin) chunks.push(c);
-  const raw = Buffer.concat(chunks).toString("utf8").trim();
-  return raw ? JSON.parse(raw) : {};
-}
+const rl = readline.createInterface({ input: process.stdin, crlfDelay: Infinity });
+let cfgResolve;
+const cfgPromise = new Promise((r) => { cfgResolve = r; });
+let latestDesktopState = null;
 
-const cfg = await readStdinConfig();
+rl.on("line", (line) => {
+  const trimmed = line.trim();
+  if (!trimmed) return;
+  try {
+    const msg = JSON.parse(trimmed);
+    if (cfgResolve) {
+      const r = cfgResolve;
+      cfgResolve = null;
+      r(msg);
+    } else if (msg && msg.type === "state" && msg.snapshot) {
+      latestDesktopState = msg.snapshot;
+    }
+  } catch {
+    // ignore malformed IPC line
+  }
+});
+
+const cfg = await cfgPromise;
 const PORT = Number(cfg.port || process.env.STOA_GATEWAY_PORT || 11435);
-const HOST = "127.0.0.1";
+const ALLOW_LAN = Boolean(cfg.allowLan) && Boolean(cfg.authToken);
+const HOST = ALLOW_LAN ? "0.0.0.0" : "127.0.0.1";
 const DATA_DIR = String(cfg.dataDir || process.env.STOA_DATA_DIR || "");
 const trimSlash = (s) => { let r = s; while (r.endsWith("/")) r = r.slice(0, -1); return r; };
 const LOCAL_UPSTREAM = trimSlash(String(cfg.localUpstream || process.env.STOA_LOCAL_UPSTREAM || "http://127.0.0.1:8080"));
@@ -51,6 +122,21 @@ const CLOUD_MODEL = String(cfg.cloudModel || process.env.STOA_CLOUD_MODEL || "gp
 const AUTH_TOKEN = String(cfg.authToken || "");
 const MAX_BODY_BYTES = 10 * 1024 * 1024;
 let tmpSeq = 0;
+
+function detectLanIpv4() {
+  const nets = os.networkInterfaces();
+  for (const list of Object.values(nets)) {
+    if (!list) continue;
+    for (const item of list) {
+      if (item.family === "IPv4" && !item.internal) return item.address;
+    }
+  }
+  return "";
+}
+const lanIp = detectLanIpv4();
+if (lanIp) {
+  console.log(JSON.stringify({ __stoa_lan: lanIp }));
+}
 
 function readBody(req) {
   return new Promise((resolve, reject) => {
@@ -97,7 +183,16 @@ async function atomicWriteFile(filePath, content) {
 function isAllowedHost(hostHeader) {
   if (!hostHeader) return true;
   const h = String(hostHeader).toLowerCase().trim();
-  return h === \`127.0.0.1:\${PORT}\` || h === \`localhost:\${PORT}\` || h === "127.0.0.1" || h === "localhost";
+  const hostOnly = h.includes(":") ? h.slice(0, h.lastIndexOf(":")) : h;
+  if (hostOnly === "127.0.0.1" || hostOnly === "localhost") return true;
+  if (!ALLOW_LAN) return false;
+  return (
+    hostOnly.startsWith("192.168.") ||
+    hostOnly.startsWith("10.") ||
+    hostOnly.startsWith("172.") ||
+    hostOnly.startsWith("100.") ||
+    hostOnly.endsWith(".local")
+  );
 }
 
 function isAuthorized(req) {
@@ -142,6 +237,53 @@ async function handleRequest(req, res) {
   if (!isAuthorized(req)) {
     res.writeHead(401, { "Content-Type": "application/json" });
     res.end(JSON.stringify({ error: { message: "Unauthorized: valid Bearer token required" } }));
+    return;
+  }
+
+  // Mobile Companion Remote Execution APIs (/stoa/v1/*)
+  if (url === "/stoa/v1/status" && req.method === "GET") {
+    res.writeHead(200, { "Content-Type": "application/json", "Cache-Control": "no-store" });
+    res.end(JSON.stringify({ ok: true, lanIp: lanIp || null, state: latestDesktopState }));
+    return;
+  }
+  if (url === "/stoa/v1/prompt" && req.method === "POST") {
+    const body = JSON.parse((await readBody(req)).toString("utf8") || "{}");
+    const text = String(body.text || "").trim();
+    if (!text) {
+      res.writeHead(400, { "Content-Type": "application/json" });
+      res.end(JSON.stringify({ error: { message: "text is required" } }));
+      return;
+    }
+    console.log(JSON.stringify({
+      __stoa_remote: "prompt",
+      sessionId: typeof body.sessionId === "string" ? body.sessionId : undefined,
+      text,
+    }));
+    res.writeHead(202, { "Content-Type": "application/json" });
+    res.end(JSON.stringify({ ok: true, accepted: true }));
+    return;
+  }
+  if (url === "/stoa/v1/approval" && req.method === "POST") {
+    const body = JSON.parse((await readBody(req)).toString("utf8") || "{}");
+    const decision = body.decision;
+    if (decision !== "allow-once" && decision !== "allow-session" && decision !== "deny") {
+      res.writeHead(400, { "Content-Type": "application/json" });
+      res.end(JSON.stringify({ error: { message: "invalid decision" } }));
+      return;
+    }
+    console.log(JSON.stringify({
+      __stoa_remote: "approval",
+      decision,
+      feedback: typeof body.feedback === "string" ? body.feedback : undefined,
+    }));
+    res.writeHead(200, { "Content-Type": "application/json" });
+    res.end(JSON.stringify({ ok: true }));
+    return;
+  }
+  if (url === "/stoa/v1/abort" && req.method === "POST") {
+    console.log(JSON.stringify({ __stoa_remote: "abort" }));
+    res.writeHead(200, { "Content-Type": "application/json" });
+    res.end(JSON.stringify({ ok: true }));
     return;
   }
 
@@ -377,6 +519,7 @@ export function stopLocalGateway(): void {
     gatewayChild = null;
   }
   activeGatewayToken = null;
+  activeGatewayLanIp = null;
 }
 
 export interface GatewayOptions {
@@ -386,6 +529,8 @@ export interface GatewayOptions {
   cloudApiKey?: string;
   cloudModel?: string;
   authToken?: string;
+  allowLan?: boolean;
+  onRemoteCommand?: (cmd: RemoteIncomingCommand) => void;
   onExit?: () => void;
 }
 
@@ -427,10 +572,43 @@ export async function startLocalGateway(opts: GatewayOptions): Promise<string> {
     cloudApiKey: opts.cloudApiKey ?? "",
     cloudModel: opts.cloudModel ?? "gpt-4o-mini",
     authToken,
+    allowLan: opts.allowLan ?? true,
   });
+
+  child.on("stdout", (line) => {
+    const trimmed = line.trim();
+    if (!trimmed.startsWith("{")) return;
+    try {
+      const ev = JSON.parse(trimmed) as {
+        __stoa_lan?: string;
+        __stoa_remote?: "prompt" | "approval" | "abort";
+        sessionId?: string;
+        text?: string;
+        decision?: "allow-once" | "allow-session" | "deny";
+        feedback?: string;
+      };
+      if (ev.__stoa_lan) {
+        activeGatewayLanIp = ev.__stoa_lan;
+        return;
+      }
+      if (ev.__stoa_remote === "prompt" && ev.text) {
+        opts.onRemoteCommand?.({ type: "prompt", sessionId: ev.sessionId, text: ev.text });
+      } else if (ev.__stoa_remote === "approval" && ev.decision) {
+        opts.onRemoteCommand?.({
+          type: "approval",
+          decision: ev.decision,
+          feedback: ev.feedback,
+        });
+      } else if (ev.__stoa_remote === "abort") {
+        opts.onRemoteCommand?.({ type: "abort" });
+      }
+    } catch {
+      // ignore non-JSON stdout
+    }
+  });
+
   try {
     child.write(`${configPayload}\n`);
-    child.end();
   } catch {
     // ignore if child exited immediately
   }
@@ -439,6 +617,7 @@ export async function startLocalGateway(opts: GatewayOptions): Promise<string> {
     if (gatewayChild === child) {
       gatewayChild = null;
       activeGatewayToken = null;
+      activeGatewayLanIp = null;
     }
     opts.onExit?.();
   });

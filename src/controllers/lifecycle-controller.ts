@@ -138,13 +138,19 @@ export function registerAppLifecycle(hooks: AppLifecycleHooks): void {
     const active = store.activeSession();
     if (!active || active.messagesLoaded !== false) return;
     const targetId = active.id;
-    void hydrateSessionMessages(targetId).then((msgs) => {
-      store.sessions.update((list) =>
-        list.map((s) =>
-          s.id === targetId ? { ...s, messages: msgs, messagesLoaded: true } : s,
-        ),
-      );
-    });
+    void hydrateSessionMessages(targetId)
+      .then((msgs) => {
+        store.sessions.update((list) =>
+          list.map((s) =>
+            s.id === targetId ? { ...s, messages: msgs, messagesLoaded: true } : s,
+          ),
+        );
+      })
+      .catch(() => {
+        store.sessions.update((list) =>
+          list.map((s) => (s.id === targetId ? { ...s, messagesLoaded: true } : s)),
+        );
+      });
   });
 
   // 3. Debounced persistence (pauses during active streaming)
@@ -205,16 +211,21 @@ export function registerAppLifecycle(hooks: AppLifecycleHooks): void {
   });
 
   // 7. Background sleep auto-unload (after 2m hidden)
+  let unloadInFlight = false;
   effect(() => {
     if (!desktop || hooks.mainWindowOpen() || !store.backgroundMode()) return;
     const timer = setTimeout(() => {
-      if (!hooks.mainWindowOpen() && store.runningModelId() && !store.isGenerating()) {
+      if (!unloadInFlight && !hooks.mainWindowOpen() && store.runningModelId() && !store.isGenerating()) {
+        unloadInFlight = true;
         const unloadedId = store.runningModelId();
         void saveKvSlot(store.baseUrl(), `stoa-${unloadedId}.bin`)
           .catch(() => undefined)
           .finally(() => {
-            hooks.setIdleUnloadedModelId(unloadedId);
-            hooks.stopEngine();
+            unloadInFlight = false;
+            if (!hooks.mainWindowOpen() && !store.isGenerating() && store.runningModelId() === unloadedId) {
+              hooks.setIdleUnloadedModelId(unloadedId);
+              hooks.stopEngine();
+            }
           });
       }
     }, 120_000);
@@ -227,16 +238,24 @@ export function registerAppLifecycle(hooks: AppLifecycleHooks): void {
     if (!desktop || mins <= 0) return;
     const id = setInterval(() => {
       if (
+        !unloadInFlight &&
         store.runningModelId() &&
         !store.isGenerating() &&
         Date.now() - hooks.getLastActivityAt() >= mins * 60_000
       ) {
+        unloadInFlight = true;
         void (async () => {
           const unloadedId = store.runningModelId();
-          await saveKvSlot(store.baseUrl(), `stoa-${unloadedId}.bin`).catch(() => undefined);
-          hooks.setIdleUnloadedModelId(unloadedId);
-          hooks.stopEngine();
-          showNotice(tr(store.locale(), "notices.idleUnloaded", { mins }));
+          try {
+            await saveKvSlot(store.baseUrl(), `stoa-${unloadedId}.bin`).catch(() => undefined);
+            if (!store.isGenerating() && store.runningModelId() === unloadedId) {
+              hooks.setIdleUnloadedModelId(unloadedId);
+              hooks.stopEngine();
+              showNotice(tr(store.locale(), "notices.idleUnloaded", { mins }));
+            }
+          } finally {
+            unloadInFlight = false;
+          }
         })();
       }
     }, 30_000);

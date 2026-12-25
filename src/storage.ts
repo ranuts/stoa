@@ -226,23 +226,38 @@ export async function loadPersistedState(): Promise<PersistedState | null> {
 }
 
 const lastSavedMessageHash = new Map<string, string>();
+const lastSavedMessagesRef = new Map<string, ChatMessage[]>();
+let lastSavedIndexJson = "";
 let saveQueue: Promise<void> = Promise.resolve();
+let tmpWriteSeq = 0;
 
 /**
  * Deletes the persisted JSONL file and hash cache entry for a removed session
- * so deleted conversations never linger on disk.
+ * so deleted conversations never linger on disk. Serialized on `saveQueue` to
+ * prevent an in-flight save from recreating a deleted thread file.
  */
-export async function deletePersistedThread(id: string): Promise<void> {
-  lastSavedMessageHash.delete(id);
-  const tDir = threadsDirPath();
-  if (!tDir) return;
-  await fs.unlink(`${tDir}/${safeThreadFile(id)}`).catch(() => undefined);
+export function deletePersistedThread(id: string): Promise<void> {
+  saveQueue = saveQueue
+    .catch(() => undefined)
+    .then(async () => {
+      lastSavedMessageHash.delete(id);
+      lastSavedMessagesRef.delete(id);
+      const tDir = threadsDirPath();
+      if (!tDir) return;
+      await fs.unlink(`${tDir}/${safeThreadFile(id)}`).catch(() => undefined);
+    });
+  return saveQueue;
 }
 
 async function atomicWriteText(targetPath: string, content: string): Promise<void> {
-  const tmpPath = `${targetPath}.tmp-${Date.now().toString(36)}`;
-  await fs.writeFile(tmpPath, content);
-  await fs.rename(tmpPath, targetPath);
+  const tmpPath = `${targetPath}.tmp-${Date.now().toString(36)}-${(++tmpWriteSeq).toString(36)}`;
+  try {
+    await fs.writeFile(tmpPath, content);
+    await fs.rename(tmpPath, targetPath);
+  } catch (err) {
+    await fs.unlink(tmpPath).catch(() => undefined);
+    throw err;
+  }
 }
 
 export function savePersistedState(state: PersistedState): Promise<void> {
@@ -271,22 +286,32 @@ export function savePersistedState(state: PersistedState): Promise<void> {
           })),
           settings: state.settings,
         };
-        await atomicWriteText(idxPath, JSON.stringify(index, null, 2));
+        const indexJson = JSON.stringify(index, null, 2);
+        if (indexJson !== lastSavedIndexJson) {
+          await atomicWriteText(idxPath, indexJson);
+          lastSavedIndexJson = indexJson;
+        }
 
-        // Clean up hashes for removed sessions
+        // Clean up caches for removed sessions
         for (const cachedId of lastSavedMessageHash.keys()) {
           if (!activeIds.has(cachedId)) {
             lastSavedMessageHash.delete(cachedId);
+            lastSavedMessagesRef.delete(cachedId);
           }
         }
 
         for (const session of state.sessions) {
           if (session.messagesLoaded === false) continue;
+          if (lastSavedMessagesRef.get(session.id) === session.messages) continue;
           const jsonl = session.messages.map((m) => JSON.stringify(m)).join("\n");
           const hash = `${session.updatedAt ?? 0}:${session.messages.length}:${jsonl.length}:${jsonl.slice(-48)}`;
-          if (lastSavedMessageHash.get(session.id) === hash) continue;
+          if (lastSavedMessageHash.get(session.id) === hash) {
+            lastSavedMessagesRef.set(session.id, session.messages);
+            continue;
+          }
           await atomicWriteText(`${tDir}/${safeThreadFile(session.id)}`, jsonl);
           lastSavedMessageHash.set(session.id, hash);
+          lastSavedMessagesRef.set(session.id, session.messages);
         }
       } catch {
         // Ignore storage errors in sandboxed/headless environments

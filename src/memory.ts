@@ -44,10 +44,13 @@ export function selectRelevantMemories(
   workspaceDir?: string,
   maxItems = 8,
 ): MemoryItem[] {
-  const enabled = memories.filter((m) => m.enabled && m.content.trim().length > 0);
-  if (enabled.length <= maxItems) return enabled;
-
   const activeScope = workspaceScopeName(workspaceDir);
+  const enabled = memories.filter((m) => {
+    if (!m.enabled || m.content.trim().length === 0) return false;
+    const scope = m.scope || "global";
+    return scope === "global" || scope === activeScope;
+  });
+  if (enabled.length <= maxItems) return enabled;
   const terms = tokenizeForRecall(query);
 
   const scored = enabled.map((item) => {

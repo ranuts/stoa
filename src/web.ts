@@ -1,4 +1,5 @@
 import { stripHtmlToText, stripTags as stripXmlTags } from "ranlexer/stream";
+import { buildChatUrl, isAnthropicEndpoint } from "./client";
 
 export interface WebSearchResult {
   title: string;
@@ -24,13 +25,20 @@ async function fetchWithTimeout(
   url: string,
   init: RequestInit = {},
   timeoutMs = 6000,
+  parentSignal?: AbortSignal,
 ): Promise<Response> {
   const ctrl = new AbortController();
+  const onParentAbort = () => ctrl.abort();
+  if (parentSignal) {
+    if (parentSignal.aborted) ctrl.abort();
+    else parentSignal.addEventListener("abort", onParentAbort, { once: true });
+  }
   const timer = setTimeout(() => ctrl.abort(), timeoutMs);
   try {
     return await fetch(url, { ...init, signal: ctrl.signal });
   } finally {
     clearTimeout(timer);
+    parentSignal?.removeEventListener("abort", onParentAbort);
   }
 }
 
@@ -88,10 +96,14 @@ export async function rewriteSearchQuery(opts: {
   baseUrl: string;
   apiKey?: string;
   modelId?: string;
+  route?: "local" | "cloud";
+  signal?: AbortSignal;
   recentTurns: Array<{ role: string; content: string }>;
   userText: string;
   hasWorkspace?: boolean;
 }): Promise<string | null> {
+  if (opts.signal?.aborted) return null;
+  if (isAnthropicEndpoint(opts.baseUrl)) return opts.userText;
   const t = opts.userText.trim();
   if (
     /(当前|这个)?(目录|项目|仓库|文件夹|工作区|代码|文件|工程)|本地文件|读一下|列出|分析.*(目录|项目|代码|文件)|\b(ls|pwd|cat|grep|git|npm|cargo)\b|@[\w.-]+/i.test(
@@ -126,21 +138,25 @@ export async function rewriteSearchQuery(opts: {
 
     const headers: Record<string, string> = { "Content-Type": "application/json" };
     if (opts.apiKey) headers.Authorization = `Bearer ${opts.apiKey}`;
+    const bodyPayload: Record<string, unknown> = {
+      model: opts.modelId || "local",
+      messages: [{ role: "user", content: prompt }],
+      max_tokens: 48,
+      temperature: 0,
+      stream: false,
+    };
+    if (opts.route !== "cloud") {
+      bodyPayload.chat_template_kwargs = { enable_thinking: false };
+    }
     const res = await fetchWithTimeout(
-      `${opts.baseUrl.replace(/\/+$/, "")}/v1/chat/completions`,
+      buildChatUrl(opts.baseUrl),
       {
         method: "POST",
         headers,
-        body: JSON.stringify({
-          model: opts.modelId || "local",
-          messages: [{ role: "user", content: prompt }],
-          max_tokens: 48,
-          temperature: 0,
-          stream: false,
-          chat_template_kwargs: { enable_thinking: false },
-        }),
+        body: JSON.stringify(bodyPayload),
       },
       4500,
+      opts.signal,
     );
     if (!res.ok) return opts.userText;
     const data = (await res.json()) as {

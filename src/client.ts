@@ -1,11 +1,12 @@
 import type { OpenAIToolDef } from "./harness";
+import { maskSecretsForCloud } from "./secret-mask";
 import type { ChatMessage, RouteTarget, ServerStatus, ToolCallRecord, TurnMetrics } from "./types";
 
 function normalizeBaseUrl(raw: string, fallback = "http://127.0.0.1:8080"): string {
   return raw.trim().replace(/\/+$/, "") || fallback;
 }
 
-function buildChatUrl(baseUrl: string): string {
+export function buildChatUrl(baseUrl: string): string {
   const clean = normalizeBaseUrl(baseUrl);
   if (clean.endsWith("/v1")) return `${clean}/chat/completions`;
   if (clean.endsWith("/chat/completions")) return clean;
@@ -174,12 +175,80 @@ function parseDataUrlBase64(dataUrl: string): { mediaType: string; data: string 
   return { mediaType: m[1], data: m[2] };
 }
 
-async function streamAnthropicChat(params: StreamChatParams): Promise<StreamChatResult> {
-  const endpoint = buildAnthropicMessagesUrl(params.baseUrl);
-  const t0 = Date.now();
+function sanitizeCloudMessage(msg: Record<string, unknown>): Record<string, unknown> {
+  const out: Record<string, unknown> = { ...msg };
+  if (typeof out.content === "string") {
+    out.content = maskSecretsForCloud(out.content).text;
+  } else if (Array.isArray(out.content)) {
+    out.content = out.content.map((block) => {
+      if (!block || typeof block !== "object") return block;
+      const b = { ...(block as Record<string, unknown>) };
+      if (typeof b.text === "string") b.text = maskSecretsForCloud(b.text).text;
+      if (typeof b.content === "string") b.content = maskSecretsForCloud(b.content).text;
+      return b;
+    });
+  }
+  return out;
+}
 
+const TRANSIENT_HTTP_STATUSES = new Set([429, 502, 503, 504]);
+
+async function fetchWithTransientRetry(
+  url: string,
+  init: RequestInit,
+  maxRetries = 2,
+): Promise<Response> {
+  let attempt = 0;
+  while (true) {
+    const res = await fetch(url, init);
+    if (!TRANSIENT_HTTP_STATUSES.has(res.status) || attempt >= maxRetries || init.signal?.aborted) {
+      return res;
+    }
+    attempt++;
+    const retryAfter = Number(res.headers.get("retry-after") ?? "");
+    const delayMs =
+      Number.isFinite(retryAfter) && retryAfter > 0
+        ? Math.min(8_000, retryAfter * 1000)
+        : Math.min(4_000, 600 * 2 ** (attempt - 1));
+    await new Promise<void>((resolve, reject) => {
+      const onAbort = () => {
+        clearTimeout(t);
+        reject(new DOMException("Aborted", "AbortError"));
+      };
+      const t = setTimeout(() => {
+        init.signal?.removeEventListener("abort", onAbort);
+        resolve();
+      }, delayMs);
+      init.signal?.addEventListener("abort", onAbort, { once: true });
+    });
+  }
+}
+
+function appendAnthropicMessage(
+  messages: Array<Record<string, unknown>>,
+  role: "user" | "assistant",
+  blocks: Array<Record<string, unknown>>,
+): void {
+  if (blocks.length === 0) return;
+  const last = messages[messages.length - 1];
+  if (last && last.role === role) {
+    const prevBlocks = Array.isArray(last.content)
+      ? (last.content as Array<Record<string, unknown>>)
+      : typeof last.content === "string" && last.content
+        ? [{ type: "text", text: last.content }]
+        : [];
+    last.content = [...prevBlocks, ...blocks];
+  } else {
+    messages.push({ role, content: blocks });
+  }
+}
+
+export function buildAnthropicMessagesPayload(
+  history: ChatMessage[],
+  extraMessages: Array<Record<string, unknown>> = [],
+): Array<Record<string, unknown>> {
   const messages: Array<Record<string, unknown>> = [];
-  for (const m of params.history.filter((msg) => !msg.error)) {
+  for (const m of history.filter((msg) => !msg.error)) {
     if (m.role === "user" && m.images && m.images.length > 0) {
       const blocks: Array<Record<string, unknown>> = [];
       for (const img of m.images) {
@@ -191,30 +260,74 @@ async function streamAnthropicChat(params: StreamChatParams): Promise<StreamChat
           });
         }
       }
-      if (m.content) blocks.push({ type: "text", text: m.content });
-      messages.push({ role: "user", content: blocks });
+      if (m.content) blocks.push({ type: "text", text: maskSecretsForCloud(m.content).text });
+      appendAnthropicMessage(messages, "user", blocks);
     } else if (m.role === "user" || m.role === "assistant") {
-      messages.push({ role: m.role, content: m.content });
+      appendAnthropicMessage(messages, m.role, [
+        { type: "text", text: maskSecretsForCloud(m.content).text },
+      ]);
     }
   }
 
-  // Fold any tool-result extraMessages as user text blocks for multi-step compatibility
-  for (const extra of params.extraMessages ?? []) {
-    if (extra.role === "tool" && typeof extra.content === "string") {
-      messages.push({
-        role: "user",
-        content: `[Tool Result (${String(extra.tool_call_id ?? "")})]\n${extra.content}`,
-      });
-    } else if (extra.role === "assistant" && typeof extra.content === "string" && extra.content) {
-      messages.push({ role: "assistant", content: extra.content });
+  for (const extra of extraMessages) {
+    if (extra.role === "assistant") {
+      const blocks: Array<Record<string, unknown>> = [];
+      if (typeof extra.content === "string" && extra.content) {
+        blocks.push({ type: "text", text: maskSecretsForCloud(extra.content).text });
+      }
+      if (Array.isArray(extra.tool_calls)) {
+        for (const tc of extra.tool_calls as Array<{
+          id?: string;
+          function?: { name?: string; arguments?: string };
+        }>) {
+          const name = tc.function?.name;
+          if (!name) continue;
+          let inputObj: Record<string, unknown> = {};
+          try {
+            const parsed = JSON.parse(tc.function?.arguments || "{}") as unknown;
+            if (parsed && typeof parsed === "object" && !Array.isArray(parsed)) {
+              inputObj = parsed as Record<string, unknown>;
+            }
+          } catch {
+            // fallback to empty object
+          }
+          blocks.push({
+            type: "tool_use",
+            id: tc.id || `call_${blocks.length}`,
+            name,
+            input: inputObj,
+          });
+        }
+      }
+      appendAnthropicMessage(messages, "assistant", blocks);
+    } else if (extra.role === "tool" && typeof extra.content === "string") {
+      appendAnthropicMessage(messages, "user", [
+        {
+          type: "tool_result",
+          tool_use_id: String(extra.tool_call_id ?? "call_0"),
+          content: maskSecretsForCloud(extra.content).text,
+        },
+      ]);
+    } else if (extra.role === "user" && typeof extra.content === "string" && extra.content) {
+      appendAnthropicMessage(messages, "user", [
+        { type: "text", text: maskSecretsForCloud(extra.content).text },
+      ]);
     }
   }
+
+  return messages;
+}
+
+async function streamAnthropicChat(params: StreamChatParams): Promise<StreamChatResult> {
+  const endpoint = buildAnthropicMessagesUrl(params.baseUrl);
+  const t0 = Date.now();
+  const messages = buildAnthropicMessagesPayload(params.history, params.extraMessages);
 
   const payload: Record<string, unknown> = {
     model: params.modelId?.trim() || "claude-sonnet-4-20250514",
     max_tokens: params.maxTokens > 0 ? params.maxTokens : 16384,
     temperature: params.temperature,
-    system: params.systemPrompt,
+    system: maskSecretsForCloud(params.systemPrompt).text,
     stream: true,
     messages,
   };
@@ -227,7 +340,7 @@ async function streamAnthropicChat(params: StreamChatParams): Promise<StreamChat
     }));
   }
 
-  const response = await fetch(endpoint, {
+  const response = await fetchWithTransientRetry(endpoint, {
     method: "POST",
     headers: {
       "Content-Type": "application/json",
@@ -247,62 +360,75 @@ async function streamAnthropicChat(params: StreamChatParams): Promise<StreamChat
   let outputTokens = 0;
   let finishReason: string | undefined;
 
+  const processAnthropicLine = (rawLine: string) => {
+    const line = rawLine.trim();
+    if (!line.startsWith("data:")) return;
+    const data = line.slice(5).trim();
+    if (!data) return;
+    let ev: {
+      type?: string;
+      index?: number;
+      error?: { type?: string; message?: string };
+      content_block?: { type?: string; id?: string; name?: string };
+      delta?: {
+        type?: string;
+        text?: string;
+        thinking?: string;
+        partial_json?: string;
+        stop_reason?: string;
+      };
+      usage?: { output_tokens?: number };
+    };
+    try {
+      ev = JSON.parse(data) as typeof ev;
+    } catch {
+      return;
+    }
+    if (ev.type === "error") {
+      throw new Error(ev.error?.message || ev.error?.type || "Anthropic stream error");
+    }
+    if (ev.type === "content_block_start" && ev.content_block?.type === "tool_use") {
+      const idx = ev.index ?? toolAcc.size;
+      toolAcc.set(idx, {
+        id: ev.content_block.id || `call_${idx}`,
+        name: ev.content_block.name ?? "",
+        args: "",
+      });
+    } else if (ev.type === "content_block_delta" && ev.delta) {
+      if (ev.delta.type === "text_delta" && ev.delta.text) {
+        params.onDelta({ content: ev.delta.text });
+      } else if (ev.delta.type === "thinking_delta" && ev.delta.thinking) {
+        params.onDelta({ reasoning: ev.delta.thinking });
+      } else if (ev.delta.type === "input_json_delta" && ev.delta.partial_json) {
+        const idx = ev.index ?? 0;
+        const prev = toolAcc.get(idx);
+        if (prev) prev.args += ev.delta.partial_json;
+      }
+    } else if (ev.type === "message_delta") {
+      if (ev.usage?.output_tokens) outputTokens = ev.usage.output_tokens;
+      if (ev.delta?.stop_reason) finishReason = ev.delta.stop_reason;
+    }
+  };
+
   if (response.body) {
     const reader = response.body.getReader();
     const decoder = new TextDecoder();
     let buffer = "";
-
-    while (true) {
-      const { value, done } = await reader.read();
-      if (done) break;
-      buffer += decoder.decode(value, { stream: true });
-      const lines = buffer.split("\n");
-      buffer = lines.pop() ?? "";
-
-      for (const rawLine of lines) {
-        const line = rawLine.trim();
-        if (!line.startsWith("data:")) continue;
-        const data = line.slice(5).trim();
-        if (!data) continue;
-        try {
-          const ev = JSON.parse(data) as {
-            type?: string;
-            index?: number;
-            content_block?: { type?: string; id?: string; name?: string };
-            delta?: {
-              type?: string;
-              text?: string;
-              thinking?: string;
-              partial_json?: string;
-              stop_reason?: string;
-            };
-            usage?: { output_tokens?: number };
-          };
-          if (ev.type === "content_block_start" && ev.content_block?.type === "tool_use") {
-            const idx = ev.index ?? toolAcc.size;
-            toolAcc.set(idx, {
-              id: ev.content_block.id || `call_${idx}`,
-              name: ev.content_block.name ?? "",
-              args: "",
-            });
-          } else if (ev.type === "content_block_delta" && ev.delta) {
-            if (ev.delta.type === "text_delta" && ev.delta.text) {
-              params.onDelta({ content: ev.delta.text });
-            } else if (ev.delta.type === "thinking_delta" && ev.delta.thinking) {
-              params.onDelta({ reasoning: ev.delta.thinking });
-            } else if (ev.delta.type === "input_json_delta" && ev.delta.partial_json) {
-              const idx = ev.index ?? 0;
-              const prev = toolAcc.get(idx);
-              if (prev) prev.args += ev.delta.partial_json;
-            }
-          } else if (ev.type === "message_delta") {
-            if (ev.usage?.output_tokens) outputTokens = ev.usage.output_tokens;
-            if (ev.delta?.stop_reason) finishReason = ev.delta.stop_reason;
-          }
-        } catch {
-          // ignore keepalive / partial chunks
-        }
+    try {
+      while (true) {
+        const { value, done } = await reader.read();
+        if (done) break;
+        buffer += decoder.decode(value, { stream: true });
+        const lines = buffer.split("\n");
+        buffer = lines.pop() ?? "";
+        for (const rawLine of lines) processAnthropicLine(rawLine);
       }
+      buffer += decoder.decode();
+      if (buffer.trim()) {
+        for (const rawLine of buffer.split("\n")) processAnthropicLine(rawLine);
+      }
+    } finally {
+      reader.releaseLock();
     }
   }
 
@@ -330,11 +456,13 @@ export async function streamChat(params: StreamChatParams): Promise<StreamChatRe
   const endpoint = buildChatUrl(params.baseUrl);
   const t0 = Date.now();
 
-  const messages: Array<Record<string, unknown>> = [
+  const rawMessages: Array<Record<string, unknown>> = [
     { role: "system", content: params.systemPrompt },
     ...params.history.filter((m) => !m.error).map(toOpenAIMessage),
     ...(params.extraMessages ?? []),
   ];
+  const messages =
+    params.route === "cloud" ? rawMessages.map(sanitizeCloudMessage) : rawMessages;
 
   const headers: Record<string, string> = { "Content-Type": "application/json" };
   if (params.route === "cloud" && params.apiKey?.trim()) {
@@ -363,12 +491,16 @@ export async function streamChat(params: StreamChatParams): Promise<StreamChatRe
     payload.tool_choice = "auto";
   }
 
-  const response = await fetch(endpoint, {
-    method: "POST",
-    headers,
-    signal: params.signal,
-    body: JSON.stringify(payload),
-  });
+  const response = await fetchWithTransientRetry(
+    endpoint,
+    {
+      method: "POST",
+      headers,
+      signal: params.signal,
+      body: JSON.stringify(payload),
+    },
+    params.route === "cloud" ? 2 : 0,
+  );
 
   if (!response.ok) {
     const body = await response.text().catch(() => "");
@@ -380,72 +512,80 @@ export async function streamChat(params: StreamChatParams): Promise<StreamChatRe
   let finishReason: string | undefined;
   const toolAcc = new Map<number, { id: string; name: string; args: string }>();
 
+  const processOpenAiLine = (rawLine: string) => {
+    const line = rawLine.trim();
+    if (!line.startsWith("data:")) return;
+    const data = line.slice(5).trim();
+    if (!data || data === "[DONE]") return;
+
+    try {
+      const chunk = JSON.parse(data) as {
+        choices?: Array<{
+          finish_reason?: string | null;
+          delta?: {
+            content?: string;
+            reasoning_content?: string;
+            tool_calls?: Array<{
+              index?: number;
+              id?: string;
+              function?: { name?: string; arguments?: string };
+            }>;
+          };
+        }>;
+        timings?: LlamaTimings;
+      };
+      if (chunk.choices?.[0]?.finish_reason) {
+        finishReason = chunk.choices[0].finish_reason;
+      }
+      const delta = chunk.choices?.[0]?.delta;
+      if (delta?.content || delta?.reasoning_content) {
+        params.onDelta({
+          content: delta.content,
+          reasoning: delta.reasoning_content,
+        });
+      }
+      if (delta?.tool_calls) {
+        for (const tc of delta.tool_calls) {
+          const idx = tc.index ?? 0;
+          const prev = toolAcc.get(idx) ?? {
+            id: tc.id || `call_${idx}`,
+            name: "",
+            args: "",
+          };
+          if (tc.id) prev.id = tc.id;
+          if (tc.function?.name) prev.name += tc.function.name;
+          if (tc.function?.arguments) prev.args += tc.function.arguments;
+          toolAcc.set(idx, prev);
+        }
+      }
+      if (chunk.timings) {
+        timings = chunk.timings;
+      }
+    } catch {
+      // Ignore partial or keepalive chunks
+    }
+  };
+
   if (response.body) {
     const reader = response.body.getReader();
     const decoder = new TextDecoder();
     let buffer = "";
+    try {
+      while (true) {
+        const { value, done } = await reader.read();
+        if (done) break;
+        buffer += decoder.decode(value, { stream: true });
 
-    while (true) {
-      const { value, done } = await reader.read();
-      if (done) break;
-      buffer += decoder.decode(value, { stream: true });
-
-      const lines = buffer.split("\n");
-      buffer = lines.pop() ?? "";
-
-      for (const rawLine of lines) {
-        const line = rawLine.trim();
-        if (!line.startsWith("data:")) continue;
-        const data = line.slice(5).trim();
-        if (!data || data === "[DONE]") continue;
-
-        try {
-          const chunk = JSON.parse(data) as {
-            choices?: Array<{
-              finish_reason?: string | null;
-              delta?: {
-                content?: string;
-                reasoning_content?: string;
-                tool_calls?: Array<{
-                  index?: number;
-                  id?: string;
-                  function?: { name?: string; arguments?: string };
-                }>;
-              };
-            }>;
-            timings?: LlamaTimings;
-          };
-          if (chunk.choices?.[0]?.finish_reason) {
-            finishReason = chunk.choices[0].finish_reason;
-          }
-          const delta = chunk.choices?.[0]?.delta;
-          if (delta?.content || delta?.reasoning_content) {
-            params.onDelta({
-              content: delta.content,
-              reasoning: delta.reasoning_content,
-            });
-          }
-          if (delta?.tool_calls) {
-            for (const tc of delta.tool_calls) {
-              const idx = tc.index ?? 0;
-              const prev = toolAcc.get(idx) ?? {
-                id: tc.id || `call_${idx}`,
-                name: "",
-                args: "",
-              };
-              if (tc.id) prev.id = tc.id;
-              if (tc.function?.name) prev.name += tc.function.name;
-              if (tc.function?.arguments) prev.args += tc.function.arguments;
-              toolAcc.set(idx, prev);
-            }
-          }
-          if (chunk.timings) {
-            timings = chunk.timings;
-          }
-        } catch {
-          // Ignore partial or keepalive chunks
-        }
+        const lines = buffer.split("\n");
+        buffer = lines.pop() ?? "";
+        for (const rawLine of lines) processOpenAiLine(rawLine);
       }
+      buffer += decoder.decode();
+      if (buffer.trim()) {
+        for (const rawLine of buffer.split("\n")) processOpenAiLine(rawLine);
+      }
+    } finally {
+      reader.releaseLock();
     }
   } else {
     const json = (await response.json()) as {

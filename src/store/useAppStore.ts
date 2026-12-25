@@ -1,4 +1,4 @@
-import { computed, signal } from "nsh";
+import { batch, computed, signal } from "nsh";
 import { DEFAULT_CUSTOM_SKILLS, type CustomSkill } from "../commands";
 import type { PendingApprovalState } from "../components/ApprovalModal";
 import type { PendingAskUserState } from "../components/AskUserModal";
@@ -11,6 +11,7 @@ import type { DiscoveredGguf, DownloadProgress, LocalModelPaths, SpecMode } from
 import { buildHardwareProfile, type ContextMode, type HardwareProfile } from "../fit";
 import { isGatewayRunning } from "../gateway";
 import type { GmailSession } from "../gmail";
+import type { RemoteDesktopConfig } from "../remote-client";
 import { detectDefaultLocale, getStrings, type Locale } from "../i18n";
 import type { McpServerConnection } from "../mcp";
 import type { McpRegistryConnection, McpRegistryEntry } from "../mcp-registry";
@@ -126,6 +127,8 @@ export function createAppStore(mobile: boolean) {
   const mcpRegistryConns = signal<McpRegistryConnection[]>([]);
   const chromeMcpConn = signal<StdioMcpConnection | null>(null);
   const gmailSession = signal<GmailSession | null>(null);
+  const remoteDesktop = signal<RemoteDesktopConfig | null>(null);
+  const remoteConnected = signal<boolean>(false);
   const compareModalPrompt = signal<string | null>(null);
   const gatewayRunning = signal<boolean>(isGatewayRunning());
   const maxTokens = signal<number>(PRESETS[0].maxTokens);
@@ -264,6 +267,8 @@ export function createAppStore(mobile: boolean) {
     mcpRegistryConns,
     chromeMcpConn,
     gmailSession,
+    remoteDesktop,
+    remoteConnected,
     compareModalPrompt,
     gatewayRunning,
     maxTokens,
@@ -321,7 +326,8 @@ export function hydrateAppStore(
     }
     return;
   }
-  if (persisted.sessions.length > 0) {
+  batch(() => {
+    if (persisted.sessions.length > 0) {
     // Prune duplicate empty draft threads (keep at most one empty thread)
     let keptEmpty = false;
     const cleaned = persisted.sessions.filter((s) => {
@@ -389,8 +395,9 @@ export function hydrateAppStore(
   store.specMode.set(s.specMode);
   store.autoRoute.set(s.autoRoute);
   store.localRag.set(s.localRag);
-  store.strictJson.set(s.strictJson);
-  store.toolsEnabled.set(s.toolsEnabled);
+    store.strictJson.set(s.strictJson);
+    store.toolsEnabled.set(s.toolsEnabled);
+  });
 }
 
 export function snapshotAppStore(store: AppStore): PersistedState {

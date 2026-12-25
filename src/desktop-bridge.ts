@@ -1,6 +1,6 @@
 import { Notifications, UrlScheme } from "nsh";
 import { Application, GlobalShortcut, Window } from "nsh/desktop";
-import { stopManagedEngine } from "./engine";
+import { cancelActiveDownload, stopManagedEngine } from "./engine";
 import { stopLocalGateway } from "./gateway";
 import { disconnectChromeMcp } from "./mcp-stdio";
 import { mountFileFromPath, type AttachedDocument } from "./rag";
@@ -105,6 +105,7 @@ export function registerDesktopBridge(handlers: DesktopBridgeHandlers): () => vo
     clearSystemBars();
     disconnectChromeMcp();
     stopLocalGateway();
+    cancelActiveDownload();
     stopManagedEngine();
   };
 }

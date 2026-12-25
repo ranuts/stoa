@@ -281,12 +281,16 @@ export function fuseRrfRankings(
 }
 
 const embeddingCache = new Map<string, number[]>();
+const MAX_EMBEDDING_CACHE = 2048;
+const EMBEDDING_BATCH_SIZE = 48;
 
 export async function fetchEmbeddings(
   texts: string[],
   config: EmbeddingConfig,
+  signal?: AbortSignal,
 ): Promise<number[][] | null> {
   if (!config.baseUrl.trim() || !config.model.trim() || texts.length === 0) return null;
+  if (signal?.aborted) return null;
   const cleanBase = config.baseUrl.trim().replace(/\/+$/, "");
   const url = cleanBase.endsWith("/v1")
     ? `${cleanBase}/embeddings`
@@ -295,19 +299,35 @@ export async function fetchEmbeddings(
       : `${cleanBase}/v1/embeddings`;
   const headers: Record<string, string> = { "Content-Type": "application/json" };
   if (config.apiKey?.trim()) headers.Authorization = `Bearer ${config.apiKey.trim()}`;
-  try {
-    const res = await fetch(url, {
-      method: "POST",
-      headers,
-      body: JSON.stringify({ model: config.model, input: texts }),
-    });
-    if (!res.ok) return null;
-    const json = (await res.json()) as { data?: Array<{ embedding?: number[] }> };
-    const vecs = (json.data ?? []).map((d) => d.embedding ?? []);
-    return vecs.length === texts.length ? vecs : null;
-  } catch {
-    return null;
+
+  const allVecs: number[][] = [];
+  for (let start = 0; start < texts.length; start += EMBEDDING_BATCH_SIZE) {
+    if (signal?.aborted) return null;
+    const batch = texts.slice(start, start + EMBEDDING_BATCH_SIZE);
+    const ctrl = new AbortController();
+    const onParentAbort = () => ctrl.abort();
+    signal?.addEventListener("abort", onParentAbort, { once: true });
+    const timer = setTimeout(() => ctrl.abort(), 15_000);
+    try {
+      const res = await fetch(url, {
+        method: "POST",
+        headers,
+        signal: ctrl.signal,
+        body: JSON.stringify({ model: config.model, input: batch }),
+      });
+      if (!res.ok) return null;
+      const json = (await res.json()) as { data?: Array<{ embedding?: number[] }> };
+      const vecs = (json.data ?? []).map((d) => d.embedding ?? []);
+      if (vecs.length !== batch.length) return null;
+      allVecs.push(...vecs);
+    } catch {
+      return null;
+    } finally {
+      clearTimeout(timer);
+      signal?.removeEventListener("abort", onParentAbort);
+    }
   }
+  return allVecs.length === texts.length ? allVecs : null;
 }
 
 export function retrieveTopChunks(doc: string, query: string, topK = 5): TextChunk[] {
@@ -347,6 +367,7 @@ export async function retrieveFromDocumentsHybrid(
   query: string,
   topK = 5,
   embeddingConfig?: EmbeddingConfig,
+  signal?: AbortSignal,
 ): Promise<{ contextBlock: string; keptChunks: number; totalChunks: number; mode: "bm25" | "hybrid" }> {
   const allChunks: TextChunk[] = [];
   for (const doc of docs) {
@@ -369,16 +390,32 @@ export async function retrieveFromDocumentsHybrid(
   const chunkVecs: Array<number[] | null> = allChunks.map((c, idx) => {
     const key = `${embeddingConfig.model}:${c.sourceName ?? ""}:${c.index}:${c.text.slice(0, 64)}`;
     const cached = embeddingCache.get(key);
-    if (cached) return cached;
+    if (cached) {
+      // Touch for LRU ordering
+      embeddingCache.delete(key);
+      embeddingCache.set(key, cached);
+      return cached;
+    }
     missingIdx.push(idx);
     missingTexts.push(c.text.slice(0, 1200));
     return null;
   });
 
-  const queryVecs = await fetchEmbeddings([query, ...missingTexts], embeddingConfig);
+  const queryVecs = await fetchEmbeddings([query, ...missingTexts], embeddingConfig, signal);
   if (!queryVecs || queryVecs.length !== 1 + missingTexts.length) {
-    const base = retrieveFromDocuments(docs, query, topK);
-    return { ...base, mode: "bm25" };
+    const topBm25 = bm25Ranked
+      .slice(0, topK)
+      .sort((a, b) => a.order - b.order)
+      .map((r) => r.chunk);
+    const body = topBm25
+      .map((c) => `[File: ${c.sourceName ?? "doc"} · Excerpt ${c.index + 1}]\n${c.text}`)
+      .join("\n\n");
+    return {
+      contextBlock: `Relevant excerpts from attached local files (${topBm25.length}/${allChunks.length} chunks):\n\n${body}`,
+      keptChunks: topBm25.length,
+      totalChunks: allChunks.length,
+      mode: "bm25",
+    };
   }
 
   const qVec = queryVecs[0];
@@ -387,7 +424,7 @@ export async function retrieveFromDocumentsHybrid(
     chunkVecs[chunkIdx] = vec;
     const c = allChunks[chunkIdx];
     const key = `${embeddingConfig.model}:${c.sourceName ?? ""}:${c.index}:${c.text.slice(0, 64)}`;
-    if (embeddingCache.size > 512) {
+    if (embeddingCache.size >= MAX_EMBEDDING_CACHE) {
       const first = embeddingCache.keys().next().value;
       if (first) embeddingCache.delete(first);
     }
@@ -417,15 +454,27 @@ export async function retrieveFromDocumentsHybrid(
 let docSeq = 1;
 const nextDocId = () => `doc-${Date.now().toString(36)}-${docSeq++}`;
 
-function runCapture(cmd: string, args: string[]): Promise<string> {
+function runCapture(cmd: string, args: string[], timeoutMs = 15_000): Promise<string> {
   return new Promise((resolve) => {
     let out = "";
+    let settled = false;
     try {
       const child = spawn(cmd, args, { lines: true });
+      const timer = setTimeout(() => {
+        if (settled) return;
+        settled = true;
+        try { child.kill(); } catch { /* ignore */ }
+        resolve(out);
+      }, timeoutMs);
       child.on("stdout", (line) => {
-        out += `${line}\n`;
+        if (out.length < 1_000_000) out += `${line}\n`;
       });
-      child.on("exit", () => resolve(out));
+      child.on("exit", () => {
+        if (settled) return;
+        settled = true;
+        clearTimeout(timer);
+        resolve(out);
+      });
     } catch {
       resolve("");
     }
@@ -476,6 +525,16 @@ export async function extractDocumentText(filePath: string): Promise<string> {
     ].join("\n");
     const extracted = await runCapture("/usr/bin/python3", ["-c", pyScript, filePath]);
     if (extracted.trim()) return extracted.trim();
+  }
+
+  if (
+    lower.endsWith(".pdf") ||
+    lower.endsWith(".docx") ||
+    lower.endsWith(".doc") ||
+    lower.endsWith(".odt")
+  ) {
+    // Avoid reading binary containers as raw UTF-8 on platforms without native extractors
+    return "";
   }
 
   const raw = await fs.readFile(filePath, "utf8");
@@ -559,7 +618,7 @@ export function applyLocalRagIfLong(prompt: string, thresholdChars = 4500): {
 
   const query = prompt.slice(-300);
   const all = chunkDocument(prompt);
-  const top = retrieveTopChunks(prompt, query, 5);
+  const top = scoreChunks(all, query, 5);
   const contextBody = top.map((c) => `[Excerpt ${c.index + 1}]\n${c.text}`).join("\n\n");
 
   return {

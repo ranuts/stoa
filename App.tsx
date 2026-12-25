@@ -90,10 +90,13 @@ function App() {
   const lastSourcesSnapshot = signal<NonNullable<ChatMessage["sources"]>>([]);
   const sessionApprovedTools = new Set<string>();
 
+  let noticeTimer: ReturnType<typeof setTimeout> | null = null;
   function showNotice(msg: string) {
     store.notice.set(msg);
-    setTimeout(() => {
+    if (noticeTimer) clearTimeout(noticeTimer);
+    noticeTimer = setTimeout(() => {
       if (store.notice() === msg) store.notice.set("");
+      noticeTimer = null;
     }, 3500);
   }
 
@@ -123,46 +126,73 @@ function App() {
     store.sessions.set(store.sessions().map((s) => (s.id === id ? fn(s) : s)));
   }
 
+  const approvalQueue: Array<{ req: ApprovalRequest; resolve: (o: ApprovalOutcome) => void }> = [];
+  const pumpApprovalQueue = () => {
+    if (store.pendingApproval() || approvalQueue.length === 0) return;
+    const next = approvalQueue.shift()!;
+    store.pendingApproval.set({
+      req: next.req,
+      resolve: (outcome) => {
+        store.pendingApproval.set(null);
+        if (outcome.decision === "allow-session" && next.req.scopeKey && next.req.riskLevel !== "high") {
+          sessionApprovedTools.add(next.req.scopeKey);
+        }
+        next.resolve(outcome);
+        pumpApprovalQueue();
+      },
+    });
+  };
+
   function requestToolApproval(req: ApprovalRequest): Promise<ApprovalOutcome> {
     if (req.scopeKey && req.riskLevel !== "high" && sessionApprovedTools.has(req.scopeKey)) {
       return Promise.resolve({ decision: "allow-session" });
     }
     return new Promise<ApprovalOutcome>((resolve) => {
-      store.pendingApproval.set({
-        req,
-        resolve: (outcome) => {
-          store.pendingApproval.set(null);
-          if (outcome.decision === "allow-session" && req.scopeKey && req.riskLevel !== "high") {
-            sessionApprovedTools.add(req.scopeKey);
-          }
-          resolve(outcome);
-        },
-      });
+      approvalQueue.push({ req, resolve });
+      pumpApprovalQueue();
     });
   }
+
+  const askUserQueue: Array<{ question: string; options: string[]; resolve: (a: string) => void }> = [];
+  const pumpAskUserQueue = () => {
+    if (store.pendingAskUser() || askUserQueue.length === 0) return;
+    const next = askUserQueue.shift()!;
+    store.pendingAskUser.set({
+      question: next.question,
+      options: next.options,
+      resolve: (answer) => {
+        store.pendingAskUser.set(null);
+        next.resolve(answer);
+        pumpAskUserQueue();
+      },
+    });
+  };
 
   function requestAskUser(question: string, options: string[]): Promise<string> {
     return new Promise<string>((resolve) => {
-      store.pendingAskUser.set({
-        question,
-        options,
-        resolve: (answer) => {
-          store.pendingAskUser.set(null);
-          resolve(answer);
-        },
-      });
+      askUserQueue.push({ question, options, resolve });
+      pumpAskUserQueue();
     });
   }
 
+  const webSetupQueue: Array<{ query: string; resolve: (d: WebSetupDecision) => void }> = [];
+  const pumpWebSetupQueue = () => {
+    if (store.pendingWebSetup() || webSetupQueue.length === 0) return;
+    const next = webSetupQueue.shift()!;
+    store.pendingWebSetup.set({
+      query: next.query,
+      resolve: (decision) => {
+        store.pendingWebSetup.set(null);
+        next.resolve(decision);
+        pumpWebSetupQueue();
+      },
+    });
+  };
+
   function requestWebSetup(query: string): Promise<WebSetupDecision> {
     return new Promise<WebSetupDecision>((resolve) => {
-      store.pendingWebSetup.set({
-        query,
-        resolve: (decision) => {
-          store.pendingWebSetup.set(null);
-          resolve(decision);
-        },
-      });
+      webSetupQueue.push({ query, resolve });
+      pumpWebSetupQueue();
     });
   }
 
@@ -333,7 +363,11 @@ function App() {
         openOrCreateEmptyThread(store);
         focusComposer();
       },
-      onAskQuery: (query) => void sendPrompt(query),
+      // Security: prefill composer instead of auto-submitting untrusted deep-link queries
+      onAskQuery: (query) => {
+        store.draft.set(query);
+        focusComposer();
+      },
       onImportGguf: actions.handleImportLocalGgufPath,
       onMountFiles: (mounted) => {
         store.attachedDocs.update((list) => [...list, ...mounted]);
@@ -341,6 +375,26 @@ function App() {
       },
     });
     cleanup(dispose);
+  });
+
+  const contextPercent = computed(() => {
+    const cap =
+      store.contextMode() === "64k-q4" ? 65536 : store.contextMode() === "16k" ? 16384 : 32768;
+    const chars = store
+      .activeSession()
+      .messages.reduce((sum, m) => sum + m.content.length + (m.reasoning?.length ?? 0), 0);
+    const estTok = Math.ceil(chars / 3.2);
+    return Math.min(100, Math.round((estTok / cap) * 100));
+  });
+
+  const activeDeliverables = computed(() => {
+    const seen = new Map<string, import("./src/types").DeliverableFile>();
+    for (const m of store.activeSession().messages) {
+      for (const d of m.deliverables ?? []) {
+        seen.set(d.path, d);
+      }
+    }
+    return Array.from(seen.values()).reverse();
   });
 
   const slashMatches = computed(() => matchSlashCommands(store.draft(), store.customSkills()));
@@ -529,15 +583,7 @@ function App() {
       showDisclaimer={() => !store.isEmptyThread()}
       focusNonce={composerFocusNonce}
       startingModelId={store.busyModelId}
-      contextPercent={() => {
-        const cap =
-          store.contextMode() === "64k-q4" ? 65536 : store.contextMode() === "16k" ? 16384 : 32768;
-        const chars = store
-          .activeSession()
-          .messages.reduce((sum, m) => sum + m.content.length + (m.reasoning?.length ?? 0), 0);
-        const estTok = Math.ceil(chars / 3.2);
-        return Math.min(100, Math.round((estTok / cap) * 100));
-      }}
+      contextPercent={contextPercent}
       onCompactContext={() => {
         const s = store.activeSession();
         if (s.messages.length > 4) {
@@ -853,15 +899,7 @@ function App() {
           activeTab={store.rightDockTab}
           onSelectTab={(tab) => store.rightDockTab.set(tab)}
           artifact={store.activeArtifact}
-          deliverables={() => {
-            const seen = new Map<string, import("./src/types").DeliverableFile>();
-            for (const m of store.activeSession().messages) {
-              for (const d of m.deliverables ?? []) {
-                seen.set(d.path, d);
-              }
-            }
-            return Array.from(seen.values()).reverse();
-          }}
+          deliverables={activeDeliverables}
           jumpToFile={store.jumpToFile}
           onChooseFolder={() => void actions.handleChooseWorkspaceDir()}
           onAttachFile={(fullPath) => {

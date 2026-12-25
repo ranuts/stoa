@@ -251,6 +251,8 @@ export async function executeAssistantTurn(ctx: AgentTurnContext): Promise<strin
         baseUrl: queryBaseUrl,
         apiKey: queryApiKey,
         modelId: queryModelId,
+        route: ctx.routeTarget,
+        signal: ctx.abortSignal,
         recentTurns: session.messages.slice(-5, -1).filter((m) => m.content.trim().length > 0),
         userText,
         hasWorkspace: Boolean(ctx.workspaceDir),
@@ -370,7 +372,7 @@ export async function executeAssistantTurn(ctx: AgentTurnContext): Promise<strin
   const finalUserPrompt = `${promptToSend}\n\n${dynamicReminder}`;
 
   const history = compactConversationHistory(session.messages);
-  const messagesForApi: ChatMessage[] = [
+  let messagesForApi: ChatMessage[] = [
     ...history.slice(0, -1),
     { ...history[history.length - 1], content: finalUserPrompt, images },
   ];
@@ -462,7 +464,10 @@ export async function executeAssistantTurn(ctx: AgentTurnContext): Promise<strin
               ? `当前模型不支持图片，已降载 ${offloaded.offloadedCount} 张图片并重试`
               : `Offloaded ${offloaded.offloadedCount} image(s) for text-only model & retrying`,
           );
-          res = await invokeStream(offloaded.messages);
+          messagesForApi = offloaded.messages;
+          streamedContent = "";
+          streamedReasoning = "";
+          res = await invokeStream(messagesForApi);
         } else {
           throw firstErr;
         }
@@ -470,13 +475,17 @@ export async function executeAssistantTurn(ctx: AgentTurnContext): Promise<strin
         ctx.showNotice(tr(ctx.locale, "notices.contextOverflowRetry"));
         const offloaded = offloadHistoryImages(messagesForApi, 1);
         const compacted = compactConversationHistory(offloaded.messages, 2000, 2);
+        messagesForApi = compacted;
+        streamedContent = "";
+        streamedReasoning = "";
+        ctx.setStreamingOverlay({ msgId: assistantMsg.id, content: "", reasoning: "" });
         ctx.updateSession(sessionId, (s) => ({
           ...s,
           messages: s.messages.map((m) =>
             m.id === assistantMsg.id ? { ...m, content: "", reasoning: "" } : m,
           ),
         }));
-        res = await invokeStream(compacted);
+        res = await invokeStream(messagesForApi);
       } else {
         throw firstErr;
       }
@@ -488,7 +497,12 @@ export async function executeAssistantTurn(ctx: AgentTurnContext): Promise<strin
     let currentRes = res;
     let step = 0;
 
-    while (currentRes.toolCalls && currentRes.toolCalls.length > 0 && step < MAX_AGENT_STEPS) {
+    while (
+      currentRes.toolCalls &&
+      currentRes.toolCalls.length > 0 &&
+      step < MAX_AGENT_STEPS &&
+      !ctx.abortSignal.aborted
+    ) {
       step++;
       extraMessages.push({
         role: "assistant",
@@ -802,6 +816,12 @@ export async function executeAssistantTurn(ctx: AgentTurnContext): Promise<strin
         }
       }
 
+      if (ctx.abortSignal.aborted) break;
+
+      if (streamedContent.length > 0 && !streamedContent.endsWith("\n")) {
+        streamedContent += "\n\n";
+      }
+
       const allowMoreTools = step < MAX_AGENT_STEPS - 1;
       if (!allowMoreTools) {
         extraMessages.push({
@@ -810,7 +830,29 @@ export async function executeAssistantTurn(ctx: AgentTurnContext): Promise<strin
             "[System] Tool call limit reached. Do NOT emit <tool_call> XML or call any more tools. Provide your final answer directly based on the tool outputs above.",
         });
       }
-      currentRes = await invokeStream(messagesForApi, extraMessages, allowMoreTools);
+      try {
+        currentRes = await invokeStream(messagesForApi, extraMessages, allowMoreTools);
+      } catch (stepErr) {
+        const stepMsg = stepErr instanceof Error ? stepErr.message : String(stepErr);
+        if (isContextOverflowError(stepMsg)) {
+          ctx.showNotice(tr(ctx.locale, "notices.contextOverflowRetry"));
+          messagesForApi = compactConversationHistory(
+            offloadHistoryImages(messagesForApi, 0).messages,
+            1600,
+            2,
+          );
+          for (let i = 0; i < extraMessages.length - 2; i++) {
+            const em = extraMessages[i];
+            if (em.role === "tool" && typeof em.content === "string" && em.content.length > 600) {
+              em.content = `${em.content.slice(0, 480)}\n… [compacted earlier tool output]`;
+            }
+          }
+          currentRes = await invokeStream(messagesForApi, extraMessages, allowMoreTools);
+        } else {
+          throw stepErr;
+        }
+      }
+      if (!allowMoreTools) break;
     }
 
     const cleanFinalContent = stripLeakedToolCalls(streamedContent);

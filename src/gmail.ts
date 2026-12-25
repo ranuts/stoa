@@ -206,7 +206,8 @@ async function getValidGmailAccessToken(
   if (inFlightGmailRefresh) {
     return await inFlightGmailRefresh;
   }
-  const refreshPromise = (async (): Promise<string | null> => {
+  let refreshPromise: Promise<string | null> | null = null;
+  refreshPromise = (async (): Promise<string | null> => {
     try {
       let cleanOrigin = authOrigin.trim();
       while (cleanOrigin.endsWith("/")) cleanOrigin = cleanOrigin.slice(0, -1);

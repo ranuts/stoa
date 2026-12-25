@@ -120,8 +120,9 @@ export function Composer(props: ComposerProps) {
     cleanup(() => clearInterval(timer));
   });
 
-  // Terminal-style ↑/↓ prompt history recall when empty & no popup menu is active
+  // Terminal-style ↑/↓ prompt history recall when composer is focused, empty & no popup menu is active
   effect(() => {
+    if (!inputFocused()) return;
     const sLen = props.slashMatches().length;
     const mLen = props.atMentionMatches().length;
     if (sLen > 0 || mLen > 0) return;
@@ -179,9 +180,10 @@ export function Composer(props: ComposerProps) {
   effect(() => {
     const n = props.focusNonce?.() ?? 0;
     if (n > 0) {
-      setTimeout(() => {
+      const t = setTimeout(() => {
         inputRef?.focus();
       }, 30);
+      cleanup(() => clearTimeout(t));
     }
   });
 

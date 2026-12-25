@@ -8,6 +8,7 @@ import {
   speakText,
   startVoiceRecording,
   stopSpeaking,
+  stopVoiceRecording,
   stopWarmWhisperServer,
   transcribeAudioFile,
   triggerMacOsNativeDictation,
@@ -52,10 +53,14 @@ export function createVoiceController(hooks: VoiceControllerHooks) {
   // Ensure background audio / whisper-server child processes are cleaned up on teardown
   effect(() => {
     cleanup(() => {
+      stopVoiceRecording();
       stopSpeaking();
       stopWarmWhisperServer();
     });
   });
+
+  let voiceStartInFlight = false;
+  let voiceStartCancelled = false;
 
   function cycleVoiceLang() {
     const order: SpeechLang[] = ["auto", "zh", "en", "ja", "ko"];
@@ -64,6 +69,9 @@ export function createVoiceController(hooks: VoiceControllerHooks) {
   }
 
   async function handleCancelVoice() {
+    if (voiceStartInFlight) {
+      voiceStartCancelled = true;
+    }
     const h = voiceHandle;
     voiceHandle = null;
     activeSttBackend = null;
@@ -124,45 +132,60 @@ export function createVoiceController(hooks: VoiceControllerHooks) {
       showNotice(tr(store.locale(), "voice.desktopOnly"));
       return;
     }
+    if (voiceTranscribing() || voiceStartInFlight) {
+      return;
+    }
     if (voiceHandle) {
       await handleFinishVoice();
       return;
     }
-    const backend = await resolveBestSttBackend({
-      baseUrl: store.cloudConfig().baseUrl,
-      apiKey: store.cloudConfig().apiKey,
-    });
+    voiceStartInFlight = true;
+    voiceStartCancelled = false;
+    try {
+      const backend = await resolveBestSttBackend({
+        baseUrl: store.cloudConfig().baseUrl,
+        apiKey: store.cloudConfig().apiKey,
+      });
+      if (voiceStartCancelled) return;
 
-    if (backend.kind === "whisper-local" || backend.kind === "cloud-whisper") {
-      try {
-        activeSttBackend = backend;
-        if (backend.kind === "whisper-local" && backend.whisperModel) {
-          void ensureWarmWhisperServer(backend.whisperModel);
+      if (backend.kind === "whisper-local" || backend.kind === "cloud-whisper") {
+        try {
+          activeSttBackend = backend;
+          if (backend.kind === "whisper-local" && backend.whisperModel) {
+            void ensureWarmWhisperServer(backend.whisperModel);
+          }
+          const handle = await startVoiceRecording(backend.recorder);
+          if (voiceStartCancelled) {
+            await handle.cancel().catch(() => undefined);
+            return;
+          }
+          voiceHandle = handle;
+          voiceRecording.set(true);
+        } catch (err) {
+          activeSttBackend = null;
+          voiceRecording.set(false);
+          const msg = err instanceof Error ? err.message : String(err);
+          showNotice(tr(store.locale(), "voice.unavailable", { error: msg }));
         }
-        voiceHandle = await startVoiceRecording(backend.recorder);
-        voiceRecording.set(true);
-      } catch (err) {
-        activeSttBackend = null;
-        voiceRecording.set(false);
-        const msg = err instanceof Error ? err.message : String(err);
-        showNotice(tr(store.locale(), "voice.unavailable", { error: msg }));
+        return;
       }
-      return;
-    }
 
-    if (backend.kind === "macos-dictation") {
-      focusComposer();
-      const started = await triggerMacOsNativeDictation();
-      showNotice(
-        tr(
-          store.locale(),
-          started ? "voice.dictationStarted" : "voice.dictationUnavailable",
-        ),
-      );
-      return;
-    }
+      if (backend.kind === "macos-dictation") {
+        focusComposer();
+        const started = await triggerMacOsNativeDictation();
+        showNotice(
+          tr(
+            store.locale(),
+            started ? "voice.dictationStarted" : "voice.dictationUnavailable",
+          ),
+        );
+        return;
+      }
 
-    showNotice(tr(store.locale(), "voice.needRecorder"));
+      showNotice(tr(store.locale(), "voice.needRecorder"));
+    } finally {
+      voiceStartInFlight = false;
+    }
   }
 
   function handleToggleSpeak(msgId: string, text: string) {

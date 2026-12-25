@@ -1,5 +1,5 @@
 import * as fs from "fs/promises";
-import { Clipboard, Notifications } from "nsh";
+import { batch, Clipboard, Notifications } from "nsh";
 import { FileDialog, Window } from "nsh/desktop";
 import { checkServerHealth, restoreKvSlot, saveKvSlot } from "../client";
 import {
@@ -9,7 +9,12 @@ import {
   startManagedEngine,
   stopManagedEngine,
 } from "../engine";
-import { startLocalGateway, stopLocalGateway } from "../gateway";
+import {
+  getGatewayLanIp,
+  startLocalGateway,
+  stopLocalGateway,
+  type RemoteIncomingCommand,
+} from "../gateway";
 import { tr } from "../i18n";
 import { loadCloudApiKeySecure, saveCloudApiKeySecure } from "../keychain";
 import { connectMcpServer } from "../mcp";
@@ -34,6 +39,7 @@ export interface EngineActionHooks {
   showNotice: (msg: string) => void;
   onActivity: () => void;
   onSendPrompt: (text: string) => void;
+  onRemoteCommand?: (cmd: RemoteIncomingCommand) => void;
 }
 
 export function createEngineActions(hooks: EngineActionHooks) {
@@ -54,12 +60,14 @@ export function createEngineActions(hooks: EngineActionHooks) {
   function handleSelectPreset(presetId: string) {
     const p = PRESETS.find((item) => item.id === presetId);
     if (!p) return;
-    store.activePresetId.set(p.id);
-    store.enableThinking.set(p.enableThinking);
-    store.cachePrompt.set(p.cachePrompt);
-    store.maxTokens.set(p.maxTokens);
-    store.temperature.set(p.temperature);
-    store.systemPrompt.set(p.systemPrompt);
+    batch(() => {
+      store.activePresetId.set(p.id);
+      store.enableThinking.set(p.enableThinking);
+      store.cachePrompt.set(p.cachePrompt);
+      store.maxTokens.set(p.maxTokens);
+      store.temperature.set(p.temperature);
+      store.systemPrompt.set(p.systemPrompt);
+    });
     showNotice(`${store.t().agentPreset}: ${p.label}`);
   }
 
@@ -133,11 +141,19 @@ export function createEngineActions(hooks: EngineActionHooks) {
     }
   }
 
+  let modelStartInFlight = false;
+  let modelDownloadInFlight = false;
+
   async function handleStartModel(model: ModelSpec) {
     if (!desktop) {
       showNotice(tr(store.locale(), "notices.desktopOnlyEngine"));
       return;
     }
+    if (modelStartInFlight) {
+      showNotice("Already starting a model…");
+      return;
+    }
+    modelStartInFlight = true;
     store.busyModelId.set(model.id);
     const prevId = store.runningModelId();
     if (prevId && prevId !== model.id) {
@@ -168,6 +184,7 @@ export function createEngineActions(hooks: EngineActionHooks) {
     } catch (err) {
       store.engineLog.set(err instanceof Error ? err.message : String(err));
     } finally {
+      modelStartInFlight = false;
       store.busyModelId.set(null);
     }
   }
@@ -181,6 +198,11 @@ export function createEngineActions(hooks: EngineActionHooks) {
   }
 
   async function handleDownloadModel(model: ModelSpec) {
+    if (modelDownloadInFlight) {
+      showNotice("A model download is already in progress");
+      return;
+    }
+    modelDownloadInFlight = true;
     try {
       await downloadModelResumable(model, (line, prog) => {
         store.engineLog.set(line);
@@ -192,6 +214,7 @@ export function createEngineActions(hooks: EngineActionHooks) {
     } catch (err) {
       store.engineLog.set(err instanceof Error ? err.message : String(err));
     } finally {
+      modelDownloadInFlight = false;
       store.downloadProgress.set(null);
     }
   }
@@ -209,10 +232,13 @@ export function createEngineActions(hooks: EngineActionHooks) {
         cloudUpstream: store.cloudConfig().baseUrl,
         cloudApiKey: store.cloudConfig().apiKey,
         cloudModel: store.cloudConfig().model,
+        allowLan: true,
+        onRemoteCommand: hooks.onRemoteCommand,
         onExit: () => store.gatewayRunning.set(false),
       });
       store.gatewayRunning.set(true);
-      showNotice(`Gateway online at ${url}`);
+      const lan = getGatewayLanIp();
+      showNotice(lan ? `Gateway online (${lan}:11435 · Mobile Companion ready)` : `Gateway online at ${url}`);
     } catch (err) {
       showNotice(err instanceof Error ? err.message : String(err));
     }

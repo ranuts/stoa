@@ -1,11 +1,12 @@
 import * as fs from "fs/promises";
 import { spawn } from "process";
-import { Clipboard, Scroll, Text, View, WebView, colorScheme, effect, signal } from "nsh";
+import { Clipboard, Scroll, Text, View, WebView, colorScheme, computed, effect, signal } from "nsh";
 import { FileDialog, revealPath } from "nsh/desktop";
 import { buildArtifactThemeStyleTag } from "../artifact-skill";
 import { hasUndoableBackup, undoFileWrite } from "../hitl";
 import { tr, type I18nKey, type Locale } from "../i18n";
 import { resolveToolPath } from "../harness";
+import { detectPlatform } from "../platform";
 import { syntaxColor, tokenizeCode } from "../syntax";
 import { getMonoFontFamily } from "../theme";
 import type { ArtifactItem, DeliverableFile } from "../types";
@@ -124,7 +125,7 @@ export function WorkspacePanel(props: WorkspacePanelProps) {
 
   const openArtifactInBrowser = async () => {
     const art = props.artifact();
-    if (!art) return;
+    if (!art || detectPlatform() !== "macos") return;
     try {
       const html = buildArtifactPreviewHtml(art, colorScheme() === "dark");
       const tmpPath = `/tmp/stoa-artifact-${Date.now().toString(36)}.html`;
@@ -135,13 +136,19 @@ export function WorkspacePanel(props: WorkspacePanelProps) {
     }
   };
 
+  let loadDirSeq = 0;
+  let previewSeq = 0;
+  let copyArtifactTimer: ReturnType<typeof setTimeout> | null = null;
+
   const loadDir = async (dir: string) => {
+    const seq = ++loadDirSeq;
     if (!dir) {
       entries.set([]);
       return;
     }
     try {
       const names = await fs.readdir(dir);
+      if (seq !== loadDirSeq) return;
       const visible = names
         .filter((n) => !n.startsWith(".") && n !== "node_modules" && n !== "dist" && n !== "target")
         .slice(0, 60);
@@ -161,10 +168,11 @@ export function WorkspacePanel(props: WorkspacePanelProps) {
           return { name, fullPath, isDir };
         }),
       );
+      if (seq !== loadDirSeq) return;
       list.sort((a, b) => Number(b.isDir) - Number(a.isDir) || a.name.localeCompare(b.name));
       entries.set(list);
     } catch {
-      entries.set([]);
+      if (seq === loadDirSeq) entries.set([]);
     }
   };
 
@@ -177,13 +185,15 @@ export function WorkspacePanel(props: WorkspacePanelProps) {
   });
 
   const openFilePreview = async (entry: DirEntry) => {
+    const seq = ++previewSeq;
     previewName.set(entry.name);
     try {
       const raw = await fs.readFile(entry.fullPath, "utf8");
+      if (seq !== previewSeq) return;
       const lines = raw.split(/\r?\n/).slice(0, 50).join("\n");
       previewText.set(lines.slice(0, 2400));
     } catch {
-      previewText.set(L("workspace.binaryPreview"));
+      if (seq === previewSeq) previewText.set(L("workspace.binaryPreview"));
     }
   };
 
@@ -220,6 +230,7 @@ export function WorkspacePanel(props: WorkspacePanelProps) {
   const previewFileAtLine = async (rawPath: string, targetLine?: number) => {
     const resolved = resolveToolPath(rawPath, props.rootDir() || undefined);
     if (!resolved) return;
+    const seq = ++previewSeq;
     previewName.set(
       targetLine
         ? `${resolved.split("/").pop() ?? resolved}:${targetLine}`
@@ -227,6 +238,7 @@ export function WorkspacePanel(props: WorkspacePanelProps) {
     );
     try {
       const raw = await fs.readFile(resolved, "utf8");
+      if (seq !== previewSeq) return;
       const allLines = raw.split(/\r?\n/);
       const startIdx = targetLine ? Math.max(0, targetLine - 8) : 0;
       const slice = allLines
@@ -239,9 +251,13 @@ export function WorkspacePanel(props: WorkspacePanelProps) {
         .join("\n");
       previewText.set(slice.slice(0, 3200));
     } catch {
-      previewText.set(L("workspace.binaryPreview"));
+      if (seq === previewSeq) previewText.set(L("workspace.binaryPreview"));
     }
   };
+
+  const artifactTokens = computed(() =>
+    tokenizeCode(activeArtifactContent(), props.artifact()?.lang ?? "text"),
+  );
 
   effect(() => {
     const target = props.jumpToFile?.();
@@ -599,7 +615,11 @@ export function WorkspacePanel(props: WorkspacePanelProps) {
                     if (art) {
                       void Clipboard.writeText(art.content).then(() => {
                         copiedArtifact.set(true);
-                        setTimeout(() => copiedArtifact.set(false), 1600);
+                        if (copyArtifactTimer) clearTimeout(copyArtifactTimer);
+                        copyArtifactTimer = setTimeout(() => {
+                          copiedArtifact.set(false);
+                          copyArtifactTimer = null;
+                        }, 1600);
                       });
                     }
                   }}
@@ -635,12 +655,7 @@ export function WorkspacePanel(props: WorkspacePanelProps) {
                       class="text-[12.5px] leading-[19px]"
                       style={getMonoFontFamily() ? { fontFamily: getMonoFontFamily() } : {}}
                     >
-                      <Each
-                        of={tokenizeCode(
-                          activeArtifactContent(),
-                          props.artifact()?.lang ?? "text",
-                        )}
-                      >
+                      <Each of={artifactTokens()} key="index">
                         {(tok) => (
                           <Text
                             style={{

@@ -291,7 +291,7 @@ export function buildRecorderArgs(
   wavPath: string,
   platform = detectPlatform(),
 ): string[] {
-  const base = recorderBin.split("/").pop()?.toLowerCase() ?? "";
+  const base = (recorderBin.split(/[/\\]/).pop() ?? "").replace(/\.exe$/i, "").toLowerCase();
   if (base === "rec") {
     return ["-q", "-r", "16000", "-c", "1", "-b", "16", wavPath];
   }
@@ -307,11 +307,24 @@ export function buildRecorderArgs(
   return ["-y", "-f", "alsa", "-i", "default", "-ar", "16000", "-ac", "1", wavPath];
 }
 
+export function stopVoiceRecording(): void {
+  if (!activeRecorder) return;
+  const proc = activeRecorder;
+  activeRecorder = null;
+  try {
+    proc.kill();
+  } catch {
+    // ignore
+  }
+}
+
 export async function startVoiceRecording(recorderBin?: string): Promise<VoiceRecordingHandle> {
   const rec = recorderBin ?? (await findSttBinaries()).recorder;
   if (!rec) {
     throw new Error("Voice recording requires `sox` or `ffmpeg`.");
   }
+  // Never leak a prior recorder process if called concurrently
+  stopVoiceRecording();
   const dir = process.dataDir ? `${process.dataDir}/voice` : "/tmp/stoa-voice";
   await fs.mkdir(dir, { recursive: true });
   const wavPath = `${dir}/input-${Date.now().toString(36)}.wav`;
@@ -354,7 +367,10 @@ export async function startVoiceRecording(recorderBin?: string): Promise<VoiceRe
         clearTimeout(fallbackTimer);
         void finish();
       };
-      const fallbackTimer = setTimeout(done, 2000);
+      const fallbackTimer = setTimeout(() => {
+        try { proc.kill(); } catch { /* ignore */ }
+        done();
+      }, 2000);
       exitResolver = done;
 
       try {
@@ -398,17 +414,21 @@ export function isVoiceRecording(): boolean {
   return activeRecorder !== null;
 }
 
-export function stopWarmWhisperServer(): void {
+export function stopWarmWhisperServer(preserveStarting = false): void {
   if (warmWhisperIdleTimer) {
     clearTimeout(warmWhisperIdleTimer);
     warmWhisperIdleTimer = null;
   }
   warmWhisperReady = false;
-  warmWhisperStarting = null;
+  if (!preserveStarting) {
+    warmWhisperStarting = null;
+  }
   if (!warmWhisperServer) return;
   const proc = warmWhisperServer;
   warmWhisperServer = null;
-  warmWhisperModelPath = null;
+  if (!preserveStarting) {
+    warmWhisperModelPath = null;
+  }
   try {
     proc.kill();
   } catch {
@@ -439,18 +459,24 @@ export async function ensureWarmWhisperServer(modelPath: string): Promise<boolea
 
   let startPromise: Promise<boolean> | null = null;
   startPromise = (async (): Promise<boolean> => {
+    const isWin = detectPlatform() === "windows";
+    const exe = isWin ? ".exe" : "";
+    const runtimeWhisper = process.dataDir
+      ? `${process.dataDir}/runtime/bin/whisper-server${exe}`
+      : "";
     const serverBin = await findFirstExisting(
       [
+        ...(runtimeWhisper ? [runtimeWhisper] : []),
         "/opt/homebrew/bin/whisper-server",
         "/usr/local/bin/whisper-server",
         "/usr/bin/whisper-server",
-        "whisper-server",
+        `whisper-server${exe}`,
       ],
       ["--help"],
     );
     if (!serverBin) return false;
 
-    stopWarmWhisperServer();
+    stopWarmWhisperServer(true);
     try {
       const child = spawn(
         serverBin,
@@ -482,15 +508,25 @@ export async function ensureWarmWhisperServer(modelPath: string): Promise<boolea
       for (let i = 0; i < 16; i++) {
         await new Promise((r) => setTimeout(r, 120));
         if (warmWhisperServer !== child) return false;
-        const probe = await run(
-          "curl",
-          ["-sS", "-o", "/dev/null", "-w", "%{http_code}", `http://127.0.0.1:${WHISPER_SERVER_PORT}/`],
-          { timeoutMs: 600 },
-        ).catch(() => null);
-        if (probe && probe.code === 0 && probe.stdout.trim() !== "000") {
-          warmWhisperReady = true;
-          return true;
+        try {
+          const ctrl = new AbortController();
+          const t = setTimeout(() => ctrl.abort(), 600);
+          const res = await fetch(`http://127.0.0.1:${WHISPER_SERVER_PORT}/`, {
+            signal: ctrl.signal,
+          }).finally(() => clearTimeout(t));
+          if (res.status > 0) {
+            warmWhisperReady = true;
+            return true;
+          }
+        } catch {
+          // still booting
         }
+      }
+      // Readiness timed out — kill orphaned whisper-server process
+      if (warmWhisperServer === child) {
+        stopWarmWhisperServer();
+      } else {
+        try { child.kill(); } catch { /* ignore */ }
       }
       return false;
     } catch {
@@ -588,11 +624,18 @@ export async function transcribeAudioFile(
   const out = await new Promise<string>((resolve, reject) => {
     let stdout = "";
     let stderr = "";
+    let settled = false;
     const child = spawn(
       whisperCli,
       ["-m", modelPath, "-f", wavPath, "-l", lang, "--no-timestamps"],
       { lines: true },
     );
+    const timer = setTimeout(() => {
+      if (settled) return;
+      settled = true;
+      try { child.kill(); } catch { /* ignore */ }
+      reject(new Error("whisper-cli timed out after 60s"));
+    }, 60_000);
     child.on("stdout", (line) => {
       stdout += `${line}\n`;
     });
@@ -600,6 +643,9 @@ export async function transcribeAudioFile(
       stderr += `${line}\n`;
     });
     child.on("exit", (res) => {
+      if (settled) return;
+      settled = true;
+      clearTimeout(timer);
       if ((res.code ?? 0) !== 0 && !stdout.trim()) {
         reject(new Error(stderr.trim() || `whisper-cli exit ${res.code}`));
       } else {
@@ -912,13 +958,18 @@ function playMp3Once(mp3Path: string, gen: number): Promise<boolean> {
       resolve(false);
       return;
     }
-    const player = spawn("/usr/bin/afplay", [mp3Path], { lines: true });
-    activeSpeaker = player;
-    player.on("exit", () => {
+    try {
+      const player = spawn("/usr/bin/afplay", [mp3Path], { lines: true });
+      activeSpeaker = player;
+      player.on("exit", () => {
+        void fs.unlink(mp3Path).catch(() => undefined);
+        if (activeSpeaker === player) activeSpeaker = null;
+        resolve(gen === speakGeneration);
+      });
+    } catch {
       void fs.unlink(mp3Path).catch(() => undefined);
-      if (activeSpeaker === player) activeSpeaker = null;
-      resolve(gen === speakGeneration);
-    });
+      resolve(false);
+    }
   });
 }
 

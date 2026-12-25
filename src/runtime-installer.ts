@@ -146,7 +146,12 @@ export function resolveDepInstallPlan(
             ? "bin-win-vulkan-x64"
             : "bin-win-cpu-x64";
     } else if (env.platform === "linux") {
-      assetPattern = env.gpu === "vulkan" ? "bin-ubuntu-vulkan-x64" : "bin-ubuntu-x64";
+      assetPattern =
+        env.arch === "arm64"
+          ? "bin-ubuntu-arm64"
+          : env.gpu === "vulkan"
+            ? "bin-ubuntu-vulkan-x64"
+            : "bin-ubuntu-x64";
     }
     return {
       id,
@@ -184,8 +189,8 @@ export function resolveDepInstallPlan(
       strategy: "pkg-manager",
       pkgCmd:
         env.platform === "macos"
-          ? ["/opt/homebrew/bin/brew", "install", "whisper-cpp"]
-          : ["sh", "-c", "command -v brew >/dev/null && brew install whisper-cpp || echo 'Install whisper-cpp via package manager'"],
+          ? ["sh", "-c", "BREW=$(command -v brew || ([ -x /opt/homebrew/bin/brew ] && echo /opt/homebrew/bin/brew) || ([ -x /usr/local/bin/brew ] && echo /usr/local/bin/brew)); [ -n \"$BREW\" ] && \"$BREW\" install whisper-cpp || (echo 'Homebrew not found' >&2; exit 1)"]
+          : ["sh", "-c", "command -v brew >/dev/null && brew install whisper-cpp || (echo 'Install whisper-cpp via your Linux package manager' >&2; exit 1)"],
       binaryName: "whisper-cli",
       sizeHint: "~12 MB",
     };
@@ -196,7 +201,7 @@ export function resolveDepInstallPlan(
     return {
       id,
       strategy: "pkg-manager",
-      pkgCmd: ["/opt/homebrew/bin/brew", "install", "ffmpeg"],
+      pkgCmd: ["sh", "-c", "BREW=$(command -v brew || ([ -x /opt/homebrew/bin/brew ] && echo /opt/homebrew/bin/brew) || ([ -x /usr/local/bin/brew ] && echo /usr/local/bin/brew)); [ -n \"$BREW\" ] && \"$BREW\" install ffmpeg || (echo 'Homebrew not found' >&2; exit 1)"],
       binaryName: "ffmpeg",
       sizeHint: "~45 MB",
     };
@@ -206,7 +211,7 @@ export function resolveDepInstallPlan(
     strategy: "pkg-manager",
     pkgCmd: isWin
       ? ["powershell.exe", "-NoProfile", "-Command", "winget install -e --id Gyan.FFmpeg"]
-      : ["sh", "-c", "command -v apt-get >/dev/null && sudo apt-get install -y ffmpeg"],
+      : ["sh", "-c", "command -v brew >/dev/null && brew install ffmpeg || (echo 'Please install ffmpeg via your Linux package manager (e.g. sudo apt install ffmpeg)' >&2; exit 1)"],
     binaryName: `ffmpeg${exe}`,
     sizeHint: "~45 MB",
   };
@@ -393,6 +398,8 @@ async function installSingleDependency(
     }
 
     onEvent?.({ id, phase: "extracting", detail: asset.name });
+    let extractCode = 0;
+    let extractErr = "";
     if (asset.name.endsWith(".tar.gz")) {
       const ext = await run(
         "tar",
@@ -401,22 +408,43 @@ async function installSingleDependency(
       );
       if (ext.code !== 0) {
         // Fallback without --strip-components if archive is flat
-        await run("tar", ["-xzf", archivePath, "-C", env.runtimeBinDir], { timeoutMs: 60_000 });
+        const ext2 = await run("tar", ["-xzf", archivePath, "-C", env.runtimeBinDir], {
+          timeoutMs: 60_000,
+        });
+        extractCode = ext2.code ?? -1;
+        extractErr = ext2.stderr.trim();
       }
     } else if (env.platform === "windows") {
-      await run(
+      const escArchive = archivePath.replaceAll("'", "''");
+      const escDest = env.runtimeBinDir.replaceAll("'", "''");
+      const ext = await run(
         "powershell.exe",
         [
           "-NoProfile",
           "-Command",
-          `Expand-Archive -Force '${archivePath}' '${env.runtimeBinDir}'`,
+          `Expand-Archive -Force '${escArchive}' '${escDest}'`,
         ],
         { timeoutMs: 60_000 },
       );
+      extractCode = ext.code ?? -1;
+      extractErr = ext.stderr.trim();
     } else {
-      await run("unzip", ["-o", "-j", archivePath, "-d", env.runtimeBinDir], { timeoutMs: 60_000 });
+      const ext = await run("unzip", ["-o", "-j", archivePath, "-d", env.runtimeBinDir], {
+        timeoutMs: 60_000,
+      });
+      extractCode = ext.code ?? -1;
+      extractErr = ext.stderr.trim();
     }
     await fs.unlink(archivePath).catch(() => undefined);
+
+    if (extractCode !== 0) {
+      throw new Error(extractErr || `Archive extraction failed (exit ${extractCode})`);
+    }
+
+    const expectedBin = `${env.runtimeBinDir}/${plan.binaryName}`;
+    if (!(await fs.exists(expectedBin).catch(() => false))) {
+      throw new Error(`Extracted archive did not contain expected binary: ${plan.binaryName}`);
+    }
 
     if (env.platform === "macos") {
       await run("/usr/bin/xattr", ["-dr", "com.apple.quarantine", env.runtimeBinDir], {
@@ -424,12 +452,12 @@ async function installSingleDependency(
       }).catch(() => undefined);
     }
     if (env.platform !== "windows") {
-      await run("/bin/chmod", ["755", `${env.runtimeBinDir}/${plan.binaryName}`], {
+      await run("/bin/chmod", ["755", expectedBin], {
         timeoutMs: 3000,
       }).catch(() => undefined);
     }
 
-    onEvent?.({ id, phase: "done", detail: `${env.runtimeBinDir}/${plan.binaryName}` });
+    onEvent?.({ id, phase: "done", detail: expectedBin });
     return;
   }
 

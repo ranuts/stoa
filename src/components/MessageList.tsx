@@ -1,4 +1,4 @@
-import { Clipboard, colorScheme, effect, Image, List, Text, View, signal, type ListRef } from "nsh";
+import { cleanup, Clipboard, colorScheme, computed, effect, Image, List, Text, View, signal, type ListRef } from "nsh";
 import { Input, Link, Tooltip } from "nsh/base";
 import { stripLeakedToolCalls } from "../agent-runner";
 import { tr, type Locale, type UiStrings } from "../i18n";
@@ -107,9 +107,10 @@ export function MessageList(props: MessageListProps) {
     }
     prevLoaded = loaded;
     if (loaded && count > prevMsgCount) {
-      setTimeout(() => {
+      const t = setTimeout(() => {
         listRef?.scrollToEnd({ animated: true });
       }, 25);
+      cleanup(() => clearTimeout(t));
     }
     prevMsgCount = count;
   });
@@ -117,11 +118,14 @@ export function MessageList(props: MessageListProps) {
   const listSessionKey = () =>
     `${props.sessionId?.() ?? "default"}:${props.messagesLoaded?.() === false ? "loading" : "ready"}`;
 
+  let copyTimer: ReturnType<typeof setTimeout> | null = null;
   const triggerMsgCopy = (id: string, text: string) => {
     void Clipboard.writeText(text).then(() => {
       copiedMsgId.set(id);
-      setTimeout(() => {
+      if (copyTimer) clearTimeout(copyTimer);
+      copyTimer = setTimeout(() => {
         if (copiedMsgId() === id) copiedMsgId.set(null);
+        copyTimer = null;
       }, 1600);
     });
   };
@@ -163,25 +167,29 @@ export function MessageList(props: MessageListProps) {
         }}
       >
         {(msg, msgIdx) => {
-          const isUser = () => msg().role === "user";
-          const liveOverlay = () => {
+          const isUser = computed(() => msg().role === "user");
+          const liveOverlay = computed(() => {
             const ov = props.streamingOverlay?.();
             return ov && ov.msgId === msg().id ? ov : null;
-          };
-          const liveContent = () => {
-            const raw = liveOverlay()?.content ?? msg().content;
+          });
+          const liveContent = computed(() => {
+            const ov = liveOverlay();
+            if (ov) return ov.content; // already stripped in agent-runner
+            const raw = msg().content;
             return isUser() ? raw : stripLeakedToolCalls(raw);
-          };
-          const liveReasoning = () => liveOverlay()?.reasoning ?? msg().reasoning ?? "";
-          const isLastMessage = () => msgIdx() === props.messages().length - 1;
-          const isStreamingThis = () =>
-            !isUser() && props.isGenerating() && isLastMessage();
-          const blocks = () =>
+          });
+          const liveReasoning = computed(() => liveOverlay()?.reasoning ?? msg().reasoning ?? "");
+          const isLastMessage = computed(() => msgIdx() === props.messages().length - 1);
+          const isStreamingThis = computed(
+            () => !isUser() && props.isGenerating() && isLastMessage(),
+          );
+          const blocks = computed(() =>
             isStreamingThis()
               ? parseStreamingBlocksCached(liveContent())
-              : parseCompletedBlocksCached(msg().id, liveContent());
-          const showThink = () => Boolean(props.expandedThinking()[msg().id]);
-          const isEditing = () => editingMsgId() === msg().id;
+              : parseCompletedBlocksCached(msg().id, liveContent()),
+          );
+          const showThink = computed(() => Boolean(props.expandedThinking()[msg().id]));
+          const isEditing = computed(() => editingMsgId() === msg().id);
           // Push newly sent turn cleanly into view with ample reading canvas below,
           // matching ChatGPT / Claude / DeepSeek conversation spacing.
           const needsViewportSpace = () =>
@@ -227,7 +235,7 @@ export function MessageList(props: MessageListProps) {
                       {/* Attached Images */}
                       <If when={Boolean(msg().images && msg().images!.length > 0)}>
                         <View class="flex-row flex-wrap gap-2 mb-2.5">
-                          <Each of={msg().images ?? []}>
+                          <Each of={msg().images ?? []} key="index">
                             {(img) => (
                               <Image
                                 src={img().dataUrl}

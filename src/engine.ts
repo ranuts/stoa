@@ -288,7 +288,10 @@ async function findGgufInDir(
  * Discovers whether a model is already cached locally (in app dataDir,
  * Hugging Face hub cache, or llama.cpp cache) so Stoa never re-downloads it.
  */
-export async function findLocalModel(model: ModelSpec): Promise<LocalModelPaths | null> {
+export async function findLocalModel(
+  model: ModelSpec,
+  preScannedExternal?: DiscoveredGguf[],
+): Promise<LocalModelPaths | null> {
   if (model.localPath) {
     try {
       if (await fs.exists(model.localPath)) {
@@ -340,7 +343,7 @@ export async function findLocalModel(model: ModelSpec): Promise<LocalModelPaths 
   }
 
   // Fallback: match against LM Studio / external GGUF caches already on disk
-  const external = await discoverExternalGgufs();
+  const external = preScannedExternal ?? (await discoverExternalGgufs());
   const hit = external.find((g) => matchesModelFilename(g.name, model, false));
   if (hit) {
     return { modelPath: hit.path };
@@ -350,10 +353,13 @@ export async function findLocalModel(model: ModelSpec): Promise<LocalModelPaths 
 
 export async function scanCachedModels(models: ModelSpec[]): Promise<Record<string, LocalModelPaths>> {
   const found: Record<string, LocalModelPaths> = {};
-  for (const m of models) {
-    const hit = await findLocalModel(m);
-    if (hit) found[m.id] = hit;
-  }
+  const external = await discoverExternalGgufs();
+  await Promise.all(
+    models.map(async (m) => {
+      const hit = await findLocalModel(m, external);
+      if (hit) found[m.id] = hit;
+    }),
+  );
   return found;
 }
 
@@ -501,10 +507,13 @@ export function getManagedModelId(): string | null {
   return activeModelId;
 }
 
+let launchGen = 0;
+
 export async function startManagedEngine(opts: EngineLaunchOptions): Promise<void> {
   if (!isDesktopPlatform()) {
     throw new Error("Local engine spawning is available on macOS, Windows, and Linux desktops. On mobile, connect to your LAN server or switch to Cloud.");
   }
+  const myGen = ++launchGen;
   stopManagedEngine();
 
   let child: ChildProcess;
@@ -534,6 +543,9 @@ export async function startManagedEngine(opts: EngineLaunchOptions): Promise<voi
     }
 
     const local = await findLocalModel(opts.model);
+    if (myGen !== launchGen) {
+      throw new Error("Engine launch superseded by a newer request");
+    }
     if (local) {
       opts.onLog(`Using cached ${opts.model.name} (${opts.model.quant})`);
     } else {
@@ -549,8 +561,16 @@ export async function startManagedEngine(opts: EngineLaunchOptions): Promise<voi
       child = spawn(assetBin, args, { lines: true });
     } catch {
       const bin = await resolveLlamaServerBinary();
+      if (myGen !== launchGen) {
+        throw new Error("Engine launch superseded by a newer request");
+      }
       child = spawn(bin, args, { lines: true });
     }
+  }
+
+  if (myGen !== launchGen) {
+    try { child.kill(); } catch { /* ignore */ }
+    throw new Error("Engine launch superseded by a newer request");
   }
 
   activeChild = child;
@@ -582,7 +602,7 @@ export async function startManagedEngine(opts: EngineLaunchOptions): Promise<voi
   // Poll /health until ready (up to 10 minutes to accommodate initial model download).
   const baseUrl = `http://127.0.0.1:${opts.port}`;
   for (let i = 0; i < 600; i++) {
-    if (exited || activeChild !== child) {
+    if (exited || activeChild !== child || myGen !== launchGen) {
       throw new Error("llama-server exited before becoming ready");
     }
     const status = await checkServerHealth(baseUrl);
@@ -593,5 +613,10 @@ export async function startManagedEngine(opts: EngineLaunchOptions): Promise<voi
     await new Promise((r) => setTimeout(r, 1000));
   }
 
+  if (activeChild === child) {
+    stopManagedEngine();
+  } else {
+    try { child.kill(); } catch { /* ignore */ }
+  }
   throw new Error("Timed out waiting for llama-server /health");
 }

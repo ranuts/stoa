@@ -33,6 +33,12 @@ export interface TurnControllerHooks {
 export function createTurnController(hooks: TurnControllerHooks) {
   const { desktop, store, updateSession, openDrawer, showNotice } = hooks;
   let activeAbort: AbortController | null = null;
+  let turnLock = false;
+  const queuedEntries: Array<{ sessionId: string; text: string }> = [];
+
+  const syncQueuedLabels = () => {
+    store.queuedPrompts.set(queuedEntries.map((e) => e.text));
+  };
 
   async function runAssistantTurn(
     sessionId: string,
@@ -146,29 +152,32 @@ export function createTurnController(hooks: TurnControllerHooks) {
       if (latest && latest.role === "assistant" && latest.content) {
         hooks.onNotifyIfBackground("Stoa · Reply Ready", latest.content);
       }
-      const q = store.queuedPrompts();
-      if (q.length > 0) {
-        const [nextPrompt, ...rest] = q;
-        store.queuedPrompts.set(rest);
-        setTimeout(() => void sendPrompt(nextPrompt), 60);
+      const nextQueued = queuedEntries.shift();
+      syncQueuedLabels();
+      if (nextQueued) {
+        setTimeout(() => void sendPrompt(nextQueued.text, nextQueued.sessionId), 60);
       }
     }
   }
 
-  async function sendPrompt(overrideText?: string) {
+  async function sendPrompt(overrideText?: string, targetSessionId?: string) {
     const text = (overrideText ?? store.draft()).trim();
     const hasPendingImages = !overrideText && store.pendingImages().length > 0;
     if (!text && !hasPendingImages) return;
 
-    if (store.isGenerating()) {
+    const intendedSessionId = targetSessionId ?? store.activeSession().id;
+
+    if (store.isGenerating() || turnLock) {
       if (!overrideText) store.draft.set("");
       if (store.midStreamBehavior() === "steer") {
-        store.queuedPrompts.update((q) => [text, ...q]);
+        queuedEntries.unshift({ sessionId: intendedSessionId, text });
+        syncQueuedLabels();
         activeAbort?.abort();
         showNotice(tr(store.locale(), "notices.steeringNow"));
       } else {
-        store.queuedPrompts.update((q) => [...q, text]);
-        showNotice(`${store.t().queuedLabel} (${store.queuedPrompts().length})`);
+        queuedEntries.push({ sessionId: intendedSessionId, text });
+        syncQueuedLabels();
+        showNotice(`${store.t().queuedLabel} (${queuedEntries.length})`);
       }
       return;
     }
@@ -190,69 +199,78 @@ export function createTurnController(hooks: TurnControllerHooks) {
       showNotice(tr(store.locale(), "notices.memorySaved", { scope }));
     }
 
-    // Auto-wake or auto-start a cached local model if local server is offline
-    if (desktop && store.routeTarget() === "local") {
-      const currentHealth = await checkServerHealth(store.baseUrl());
-      store.status.set(currentHealth);
-      if (currentHealth.state !== "online") {
-        let targetSpec: ModelSpec | undefined;
-        let shouldRestoreKv = false;
-        const catalog = store.allModels();
-        const idleId = hooks.consumeIdleUnloadedModelId();
-        if (idleId) {
-          targetSpec = catalog.find((m) => m.id === idleId);
-          shouldRestoreKv = true;
-        } else {
-          const cached = store.cachedModels();
-          targetSpec = catalog.find((m) => Boolean(cached[m.id]));
-          if (!targetSpec) {
-            await hooks.onRefreshModelsAndGgufs();
-            const rescanned = store.cachedModels();
-            targetSpec = catalog.find((m) => Boolean(rescanned[m.id]));
+    turnLock = true;
+    try {
+      // Auto-wake or auto-start a cached local model if local server is offline
+      if (desktop && store.routeTarget() === "local") {
+        const currentHealth = await checkServerHealth(store.baseUrl());
+        store.status.set(currentHealth);
+        if (currentHealth.state !== "online") {
+          let targetSpec: ModelSpec | undefined;
+          let shouldRestoreKv = false;
+          const catalog = store.allModels();
+          const idleId = hooks.consumeIdleUnloadedModelId();
+          if (idleId) {
+            targetSpec = catalog.find((m) => m.id === idleId);
+            shouldRestoreKv = true;
+          } else {
+            const cached = store.cachedModels();
+            targetSpec = catalog.find((m) => Boolean(cached[m.id]));
+            if (!targetSpec) {
+              await hooks.onRefreshModelsAndGgufs();
+              const rescanned = store.cachedModels();
+              targetSpec = catalog.find((m) => Boolean(rescanned[m.id]));
+            }
           }
-        }
 
-        if (targetSpec) {
-          showNotice(tr(store.locale(), "notices.autoStarting", { model: targetSpec.name }));
-          await hooks.onStartModel(targetSpec);
-          if (shouldRestoreKv) {
-            await restoreKvSlot(store.baseUrl(), `stoa-${targetSpec.id}.bin`).catch(() => undefined);
+          if (targetSpec) {
+            showNotice(tr(store.locale(), "notices.autoStarting", { model: targetSpec.name }));
+            await hooks.onStartModel(targetSpec);
+            if (shouldRestoreKv) {
+              await restoreKvSlot(store.baseUrl(), `stoa-${targetSpec.id}.bin`).catch(() => undefined);
+            }
+          } else {
+            openDrawer("models");
+            showNotice(tr(store.locale(), "notices.noCachedLocal"));
+            return;
           }
-        } else {
-          openDrawer("models");
-          showNotice(tr(store.locale(), "notices.noCachedLocal"));
-          return;
         }
       }
+
+      const imgs = store.pendingImages();
+      if (!overrideText) store.draft.set("");
+      store.pendingImages.set([]);
+
+      const cur =
+        store.sessions().find((s) => s.id === intendedSessionId) ?? store.activeSession();
+      const displayText = text || (imgs.length > 0 ? `[${imgs.length} image${imgs.length > 1 ? "s" : ""}]` : "");
+      const userMsg: ChatMessage = {
+        id: nextId("msg"),
+        role: "user",
+        content: text,
+        images: imgs.length > 0 ? imgs : undefined,
+      };
+      const nextTitle =
+        cur.messages.length === 0
+          ? displayText.slice(0, 32) + (displayText.length > 32 ? "…" : "")
+          : cur.title;
+
+      updateSession(cur.id, (s) => ({
+        ...s,
+        title: nextTitle,
+        updatedAt: Date.now(),
+        messages: [...s.messages, userMsg],
+      }));
+      await runAssistantTurn(cur.id, text, imgs);
+    } catch (err) {
+      showNotice(err instanceof Error ? err.message : String(err));
+    } finally {
+      turnLock = false;
     }
-
-    const imgs = store.pendingImages();
-    if (!overrideText) store.draft.set("");
-    store.pendingImages.set([]);
-
-    const cur = store.activeSession();
-    const displayText = text || (imgs.length > 0 ? `[${imgs.length} image${imgs.length > 1 ? "s" : ""}]` : "");
-    const userMsg: ChatMessage = {
-      id: nextId("msg"),
-      role: "user",
-      content: text,
-      images: imgs.length > 0 ? imgs : undefined,
-    };
-    const nextTitle =
-      cur.messages.length === 0
-        ? displayText.slice(0, 32) + (displayText.length > 32 ? "…" : "")
-        : cur.title;
-
-    updateSession(cur.id, (s) => ({
-      ...s,
-      title: nextTitle,
-      updatedAt: Date.now(),
-      messages: [...s.messages, userMsg],
-    }));
-    await runAssistantTurn(cur.id, text, imgs);
   }
 
   async function handleRegenerate(assistantMsgId: string) {
+    if (store.isGenerating() || turnLock) return;
     const cur = store.activeSession();
     const idx = cur.messages.findIndex((m) => m.id === assistantMsgId);
     if (idx <= 0) return;
@@ -274,8 +292,13 @@ export function createTurnController(hooks: TurnControllerHooks) {
               },
             ]
           : [];
-    updateSession(cur.id, (s) => ({ ...s, messages: s.messages.slice(0, idx) }));
-    await runAssistantTurn(cur.id, prevUser.content, prevUser.images ?? [], priorVersions);
+    turnLock = true;
+    try {
+      updateSession(cur.id, (s) => ({ ...s, messages: s.messages.slice(0, idx) }));
+      await runAssistantTurn(cur.id, prevUser.content, prevUser.images ?? [], priorVersions);
+    } finally {
+      turnLock = false;
+    }
   }
 
   function handleSwitchVersion(msgId: string, versionIndex: number) {

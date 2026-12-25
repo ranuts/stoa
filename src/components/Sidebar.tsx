@@ -1,4 +1,4 @@
-import { cleanup, colorScheme, effect, Image, keymap, Scroll, Text, View, signal } from "nsh";
+import { cleanup, colorScheme, computed, effect, Image, keymap, Scroll, Text, View, signal } from "nsh";
 import { Input, Tooltip } from "nsh/base";
 import { Menu, isAvailable as isDesktop } from "nsh/desktop";
 import appIcon from "../../assets/logo-mark.png";
@@ -114,13 +114,14 @@ export function Sidebar(props: SidebarProps) {
     selectedIds.set({});
   };
 
-  const groups = () =>
+  const groups = computed(() =>
     groupSessionsByDate(props.sessions(), props.t(), {
       generatingId: props.generatingSessionId?.(),
       pendingApproval: props.pendingApproval?.(),
       activeId: props.activeSessionId(),
       attentionLabel: L("sidebar.groupAttention"),
-    });
+    }),
+  );
 
   const openThreadMenu = (s: Session, pos?: { x: number; y: number }) => {
     if (!isDesktop) return;
@@ -221,7 +222,7 @@ export function Sidebar(props: SidebarProps) {
                   : "text-sidebar-foreground/85"
               }`}
             >
-              {props.t().newThread === "新对话" ? "定时任务" : "Scheduled"}
+              {L("scheduled.title")}
             </Text>
           </View>
           <If when={props.scheduledCount() > 0}>
@@ -233,13 +234,13 @@ export function Sidebar(props: SidebarProps) {
       {/* Grouped Thread List with Soft Edge Fade Overlays (GPUI-native linear gradient) */}
       <View class="flex-1 relative">
         <Scroll class="flex-1" contentClass="px-2.5 pt-3 pb-4">
-          <Each of={groups()}>
+          <Each of={groups()} key={(g) => g.label}>
             {(group) => (
               <View class="mb-3">
                 <Text class="px-2.5 py-1 text-xs leading-4 font-medium text-muted-foreground/70">
                   {group().label}
                 </Text>
-              <Each of={group().items}>
+              <Each of={group().items} key={(s) => s.id}>
                 {(s) => {
                   const active = () => props.activeSessionId() === s().id;
                   const isRenaming = () => renamingId() === s().id;
