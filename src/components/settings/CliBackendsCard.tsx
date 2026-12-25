@@ -34,9 +34,9 @@ export function CliBackendsCard(props: CliBackendsCardProps) {
     try {
       const found = await detectInstalledCliAgents();
       detectedClis.set(found);
-      // Automatically sync locally discovered models into each installed CLI provider
+      // Automatically sync locally discovered models ONLY for installed & logged-in CLIs
       for (const cli of found) {
-        if (cli.installed && cli.discoveredModels.length > 0) {
+        if (cli.installed && cli.authStatus === "ready" && cli.discoveredModels.length > 0) {
           props.onSetProviderModels(cli.providerId, cli.discoveredModels);
         }
       }

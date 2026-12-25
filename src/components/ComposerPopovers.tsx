@@ -1,5 +1,6 @@
 import { computed, effect, keyboardFrame, Scroll, signal, Text, View } from "nsh";
 import { Input } from "nsh/base";
+import { cliDetectionDone, readyCliProviderIds } from "../cli-backend";
 import { CLOUD_PROVIDERS, detectCloudProvider, type CloudProviderId } from "../cloud-presets";
 import { commandDesc, commandLabel } from "../commands";
 import { tr, type I18nKey } from "../i18n";
@@ -37,11 +38,22 @@ export function ComposerPopovers(props: ComposerPopoversProps) {
     if (!props.modelMenuOpen()) modelFilter.set("");
   });
 
+  const shortProviderLabel = (prov: (typeof CLOUD_PROVIDERS)[number]): string => {
+    if (prov.isCustom) return L("composer.customProviderBadge");
+    if (prov.id === "claude-cli") return "Claude CLI";
+    if (prov.id === "codex-cli") return "Codex CLI";
+    if (prov.id === "gemini-cli") return "Gemini CLI";
+    return prov.label.replace(/\s*\(.*\)$/, "");
+  };
+
   const configuredCloudModels = computed(() => {
     providerHealthVersion();
+    const readyClis = readyCliProviderIds();
+    const cliChecked = cliDetectionDone();
     const keys = props.cloudProviderKeys();
     const urls = props.cloudProviderUrls();
     const fetched = props.cloudProviderModels();
+    const curCloudUrl = props.cloudConfig().baseUrl;
     const q = modelFilter().trim().toLowerCase();
     const out: Array<{
       providerId: CloudProviderId;
@@ -50,10 +62,16 @@ export function ComposerPopovers(props: ComposerPopoversProps) {
       coolingDown: boolean;
     }> = [];
     for (const prov of CLOUD_PROVIDERS) {
-      const hasKey = Boolean(keys[prov.id]?.trim());
-      const hasCustom = Boolean((prov.isCustom || prov.allowEmptyKey) && urls[prov.id]?.trim());
-      const hasCliModels = prov.baseUrl.startsWith("cli://") && Boolean(fetched[prov.id]?.length);
-      if (!hasKey && !hasCustom && !hasCliModels) continue;
+      const isCli = prov.baseUrl.startsWith("cli://");
+      if (isCli) {
+        const isReady = readyClis[prov.id] === true;
+        const isCurrentFallback = !cliChecked && curCloudUrl === prov.baseUrl;
+        if (!isReady && !isCurrentFallback) continue;
+      } else {
+        const hasKey = Boolean(keys[prov.id]?.trim());
+        const hasCustom = Boolean((prov.isCustom || prov.allowEmptyKey) && urls[prov.id]?.trim());
+        if (!hasKey && !hasCustom) continue;
+      }
       const coolingDown = isProviderCoolingDown(prov.id);
       const list = fetched[prov.id]?.length ? fetched[prov.id] : prov.models;
       for (const m of list) {
@@ -67,7 +85,7 @@ export function ComposerPopovers(props: ComposerPopoversProps) {
         }
         out.push({
           providerId: prov.id,
-          providerLabel: prov.isCustom ? L("composer.customProviderBadge") : prov.label,
+          providerLabel: shortProviderLabel(prov),
           model: m,
           coolingDown,
         });
@@ -81,12 +99,13 @@ export function ComposerPopovers(props: ComposerPopoversProps) {
     const runningId = props.runningModelId();
     const cached = props.cachedModels();
     const q = modelFilter().trim().toLowerCase();
-    const list = [...props.allModels()].filter(
-      (m) => !q || m.name.toLowerCase().includes(q) || m.id.toLowerCase().includes(q),
-    );
+    // Only show downloaded or currently running local models in the quick switcher
+    const list = props
+      .allModels()
+      .filter((m) => Boolean(cached[m.id]) || m.id === runningId)
+      .filter((m) => !q || m.name.toLowerCase().includes(q) || m.id.toLowerCase().includes(q));
     list.sort((a, b) => {
-      const score = (m: ModelSpec) =>
-        m.id === runningId ? 3 : cached[m.id] ? 2 : m.isCustom ? 1 : 0;
+      const score = (m: ModelSpec) => (m.id === runningId ? 2 : 1);
       return score(b) - score(a);
     });
     return q ? list : list.slice(0, 10);

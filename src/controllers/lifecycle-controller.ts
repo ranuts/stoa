@@ -1,4 +1,5 @@
 import { batch, cleanup, effect, UrlScheme } from "nsh";
+import { cliDetectionDone, readyCliProviderIds } from "../cli-backend";
 import { restoreKvSlot, saveKvSlot } from "../client";
 import { CLOUD_PROVIDERS, detectCloudProvider, isCloudConfigReady } from "../cloud-presets";
 import { getEngineRssMb } from "../engine";
@@ -131,6 +132,20 @@ export function registerAppLifecycle(hooks: AppLifecycleHooks): void {
         void cleanupOldSpillFiles();
         void import("../storage-maintenance")
           .then((m) => m.runStartupStorageMaintenance())
+          .catch(() => undefined);
+        void import("../cli-backend")
+          .then((m) => m.detectInstalledCliAgents())
+          .then((found) => {
+            if (disposed) return;
+            for (const cli of found) {
+              if (cli.installed && cli.authStatus === "ready" && cli.discoveredModels.length > 0) {
+                store.cloudProviderModels.update((prev) => ({
+                  ...prev,
+                  [cli.providerId]: cli.discoveredModels,
+                }));
+              }
+            }
+          })
           .catch(() => undefined);
       }
       if (desktop) {
@@ -421,14 +436,19 @@ export function registerAppLifecycle(hooks: AppLifecycleHooks): void {
         lastError: localStats.lastError,
       });
     }
+    const readyClis = readyCliProviderIds();
+    const cliChecked = cliDetectionDone();
     for (const prov of CLOUD_PROVIDERS) {
       const isCli = prov.baseUrl.startsWith("cli://");
-      const hasKey = Boolean(keys[prov.id]?.trim());
-      const hasUrl = Boolean((prov.isCustom || prov.allowEmptyKey) && urls[prov.id]?.trim());
-      const hasCliReady =
-        isCli &&
-        (Boolean(fetchedModels[prov.id]?.length) || curCloud.baseUrl === prov.baseUrl);
-      if (!hasKey && !hasUrl && !hasCliReady) continue;
+      if (isCli) {
+        const isReady = readyClis[prov.id] === true;
+        const isCurrentFallback = !cliChecked && curCloud.baseUrl === prov.baseUrl;
+        if (!isReady && !isCurrentFallback) continue;
+      } else {
+        const hasKey = Boolean(keys[prov.id]?.trim());
+        const hasUrl = Boolean((prov.isCustom || prov.allowEmptyKey) && urls[prov.id]?.trim());
+        if (!hasKey && !hasUrl) continue;
+      }
       const st = getProviderHealth(prov.id, nowMs);
       providerHealth.push({
         id: prov.id,

@@ -1,6 +1,7 @@
 import * as fs from "fs/promises";
 import os from "os";
 import process, { spawn } from "process";
+import { signal } from "nsh";
 import type { StreamChatResult } from "./client";
 import { detectPlatform } from "./platform";
 import { maskSecretsForCloud } from "./secret-mask";
@@ -22,6 +23,10 @@ export interface CliAgentDefinition {
 }
 
 export type CliAuthStatus = "ready" | "needs_login" | "not_installed" | "unknown";
+
+/** Reactive map of CLI providerIds (`claude-cli`/`codex-cli`/`gemini-cli`) that are installed & logged in. */
+export const readyCliProviderIds = signal<Record<string, boolean>>({});
+export const cliDetectionDone = signal<boolean>(false);
 
 export interface DetectedCliAgent {
   id: CliAgentId;
@@ -70,8 +75,16 @@ export const CLI_AGENT_DEFINITIONS: Record<CliAgentId, CliAgentDefinition> = {
     baseUrl: "cli://gemini",
     label: "Google Gemini CLI (Subscription)",
     labelZh: "Google Gemini CLI（官方订阅）",
-    defaultModel: "gemini-2.5-pro",
-    models: ["gemini-2.5-pro", "gemini-2.5-flash", "gemini-2.5-flash-lite"],
+    defaultModel: "auto-gemini-3",
+    models: [
+      "auto-gemini-3",
+      "gemini-3.1-pro",
+      "gemini-3.8-flash",
+      "gemini-3.5-flash",
+      "gemini-3-pro",
+      "gemini-2.5-pro",
+      "gemini-2.5-flash",
+    ],
     installCmd: "npm install -g @google/gemini-cli",
     loginCmd: "gemini",
   },
@@ -479,6 +492,12 @@ export async function detectInstalledCliAgents(): Promise<DetectedCliAgent[]> {
       };
     }),
   );
+  const readyMap: Record<string, boolean> = {};
+  for (const r of results) {
+    readyMap[r.providerId] = r.installed && r.authStatus === "ready";
+  }
+  readyCliProviderIds.set(readyMap);
+  cliDetectionDone.set(true);
   return results;
 }
 
