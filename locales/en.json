@@ -449,6 +449,8 @@
     "stopped": "Stopped",
     "searchSuffix": "{{count}} searches",
     "stepsSuffix": "{{count}} steps",
-    "liveWorking": "Working…"
+    "liveWorking": "Working…",
+    "truncatedHint": "Reached output limit",
+    "continueReply": "Continue"
   }
 }

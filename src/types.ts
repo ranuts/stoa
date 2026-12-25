@@ -91,6 +91,7 @@ export interface ChatMessage {
   versions?: MessageVersion[];
   activeVersionIndex?: number;
   interrupted?: boolean;
+  truncated?: boolean;
   error?: string;
 }
 

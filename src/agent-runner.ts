@@ -264,9 +264,9 @@ export async function executeAssistantTurn(ctx: AgentTurnContext): Promise<strin
   if (ctx.autoRoute) {
     const rec = recommendRoute(userText, images.length > 0);
     effectiveThinking = rec.enableThinking;
-    effectiveMaxTokens = rec.maxTokens;
+    effectiveMaxTokens = Math.max(ctx.maxTokens, rec.maxTokens);
     ctx.setEnableThinking(rec.enableThinking);
-    ctx.setMaxTokens(rec.maxTokens);
+    ctx.setMaxTokens(effectiveMaxTokens);
     if (rec.suggestedRoute === "cloud" && ctx.cloudConfig.apiKey) {
       effectiveRoute = "cloud";
     }
@@ -624,6 +624,8 @@ export async function executeAssistantTurn(ctx: AgentTurnContext): Promise<strin
         };
         const prevVersions = ctx.previousVersions ?? [];
         const allVersions = prevVersions.length > 0 ? [...prevVersions, nextVersion] : undefined;
+        const isTruncated =
+          currentRes.finishReason === "length" || currentRes.finishReason === "max_tokens";
         return {
           ...m,
           content: cleanFinalContent,
@@ -632,6 +634,7 @@ export async function executeAssistantTurn(ctx: AgentTurnContext): Promise<strin
           metrics: currentRes.metrics,
           plan: finalPlan,
           modelName: ctx.modelName,
+          truncated: isTruncated || undefined,
           versions: allVersions,
           activeVersionIndex: allVersions ? allVersions.length - 1 : undefined,
         };

@@ -313,6 +313,28 @@ export function MessageList(props: MessageListProps) {
                           </Text>
                         </View>
                       </If>
+
+                      {/* 1-click Continue banner if reply hit max_tokens */}
+                      <If when={!isUser() && !isStreamingThis() && Boolean(msg().truncated)}>
+                        <View class="mt-2 self-start px-2.5 py-1 rounded-lg bg-secondary/80 border border-border/70 flex-row items-center gap-2">
+                          <Text class="text-[11.5px] text-muted-foreground">
+                            {tr(currentLocale(), "process.truncatedHint")}
+                          </Text>
+                          <View
+                            role="button"
+                            class="px-2 py-0.5 rounded-md bg-primary active:scale-[0.96]"
+                            onPress={() =>
+                              props.onQuickPrompt(
+                                currentLocale() === "zh" ? "请接着刚才中断的地方继续写完" : "Continue from where you stopped",
+                              )
+                            }
+                          >
+                            <Text class="text-[11px] font-medium text-primary-foreground">
+                              {tr(currentLocale(), "process.continueReply")}
+                            </Text>
+                          </View>
+                        </View>
+                      </If>
                     </View>
                   }
                 >

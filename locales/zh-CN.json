@@ -449,6 +449,8 @@
     "stopped": "已停止",
     "searchSuffix": "{{count}} 次检索",
     "stepsSuffix": "{{count}} 项操作",
-    "liveWorking": "正在处理…"
+    "liveWorking": "正在处理…",
+    "truncatedHint": "已达单次输出上限",
+    "continueReply": "继续生成"
   }
 }

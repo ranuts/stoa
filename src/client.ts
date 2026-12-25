@@ -104,6 +104,7 @@ export interface StreamChatParams {
 export interface StreamChatResult {
   metrics: TurnMetrics;
   toolCalls: ToolCallRecord[];
+  finishReason?: string;
 }
 
 interface LlamaTimings {
@@ -222,6 +223,7 @@ async function streamAnthropicChat(params: StreamChatParams): Promise<StreamChat
 
   const toolAcc = new Map<number, { id: string; name: string; args: string }>();
   let outputTokens = 0;
+  let finishReason: string | undefined;
 
   if (response.body) {
     const reader = response.body.getReader();
@@ -250,6 +252,7 @@ async function streamAnthropicChat(params: StreamChatParams): Promise<StreamChat
               text?: string;
               thinking?: string;
               partial_json?: string;
+              stop_reason?: string;
             };
             usage?: { output_tokens?: number };
           };
@@ -270,8 +273,9 @@ async function streamAnthropicChat(params: StreamChatParams): Promise<StreamChat
               const prev = toolAcc.get(idx);
               if (prev) prev.args += ev.delta.partial_json;
             }
-          } else if (ev.type === "message_delta" && ev.usage?.output_tokens) {
-            outputTokens = ev.usage.output_tokens;
+          } else if (ev.type === "message_delta") {
+            if (ev.usage?.output_tokens) outputTokens = ev.usage.output_tokens;
+            if (ev.delta?.stop_reason) finishReason = ev.delta.stop_reason;
           }
         } catch {
           // ignore keepalive / partial chunks
@@ -293,6 +297,7 @@ async function streamAnthropicChat(params: StreamChatParams): Promise<StreamChat
       predTps: outputTokens > 0 && wallMs > 0 ? outputTokens / (wallMs / 1000) : undefined,
     },
     toolCalls,
+    finishReason,
   };
 }
 
@@ -350,6 +355,7 @@ export async function streamChat(params: StreamChatParams): Promise<StreamChatRe
   }
 
   let timings: LlamaTimings | undefined;
+  let finishReason: string | undefined;
   const toolAcc = new Map<number, { id: string; name: string; args: string }>();
 
   if (response.body) {
@@ -374,6 +380,7 @@ export async function streamChat(params: StreamChatParams): Promise<StreamChatRe
         try {
           const chunk = JSON.parse(data) as {
             choices?: Array<{
+              finish_reason?: string | null;
               delta?: {
                 content?: string;
                 reasoning_content?: string;
@@ -386,6 +393,9 @@ export async function streamChat(params: StreamChatParams): Promise<StreamChatRe
             }>;
             timings?: LlamaTimings;
           };
+          if (chunk.choices?.[0]?.finish_reason) {
+            finishReason = chunk.choices[0].finish_reason;
+          }
           const delta = chunk.choices?.[0]?.delta;
           if (delta?.content || delta?.reasoning_content) {
             params.onDelta({
@@ -465,5 +475,6 @@ export async function streamChat(params: StreamChatParams): Promise<StreamChatRe
       draftAccepted: timings?.draft_n_accepted,
     },
     toolCalls,
+    finishReason,
   };
 }
