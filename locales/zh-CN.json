@@ -349,9 +349,17 @@
     "maskedSecrets": "已自动脱敏 {{count}} 处敏感密钥后再发送至云端",
     "contextOverflowRetry": "上下文超限，已自动压缩历史并重试…",
     "copiedLastReply": "已复制上一条 AI 回复",
-    "deletedThread": "已删除当前会话"
+    "deletedThread": "已删除当前会话",
+    "clearedThread": "已清空当前会话",
+    "chromeDisconnected": "已断开本地 Chrome MCP",
+    "chromeConnecting": "正在连接本地 Chrome…",
+    "chromeConnected": "已连接本地 Chrome（{{count}} 个工具）",
+    "enterProviderKeyFirst": "请先为 {{provider}} 配置 API Key",
+    "searchApiSaved": "已将 {{provider}} 搜索 API Key 存入系统钥匙串",
+    "searchApiCleared": "已清除云端搜索 API Key"
   },
   "tools": {
+    "taskPlan": "任务进度",
     "webSearch": "搜索网页",
     "fetchUrl": "读取网页",
     "readFile": "读取文件",
@@ -408,5 +416,16 @@
     "filesDesc": "用于读取和编辑你绑定的本地项目目录",
     "automationTitle": "自动化（Apple Events）",
     "automationDesc": "可选：用于读取当前 Chrome 标签页或唤起本地应用"
+  },
+  "searchApi": {
+    "title": "云端搜索 API（可选）",
+    "desc": "免 macOS 系统权限、免连接 Chrome 的联网搜索通道，密钥加密存放在系统钥匙串。",
+    "none": "关闭",
+    "tavily": "Tavily",
+    "brave": "Brave Search",
+    "keyPlaceholder": "粘贴 API Key（存入系统钥匙串）…",
+    "savedBadge": "已配置钥匙串",
+    "save": "保存密钥",
+    "clear": "清除"
   }
 }

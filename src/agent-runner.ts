@@ -52,7 +52,7 @@ import type {
   WebSource,
 } from "./types";
 import { stripTags } from "./vendor/ranlexer/stream/tags";
-import { buildWebGroundingContext, rewriteSearchQuery } from "./web";
+import { buildWebGroundingContext, rewriteSearchQuery, type CloudSearchConfig } from "./web";
 
 export interface AgentTurnContext {
   sessionId: string;
@@ -72,6 +72,7 @@ export interface AgentTurnContext {
   attachedDocs: AttachedDocument[];
   webSearchEnabled: boolean;
   chromeMcpAutoConnect?: boolean;
+  searchApiConfig?: CloudSearchConfig;
   autoRoute: boolean;
   enableThinking: boolean;
   maxTokens: number;
@@ -176,10 +177,15 @@ export async function executeAssistantTurn(ctx: AgentTurnContext): Promise<strin
       });
       if (rewritten) {
         let shouldSearch = true;
-        if (!isChromeMcpConnected() && ctx.chromeMcpAutoConnect) {
+        const hasCloudSearch = Boolean(
+          ctx.searchApiConfig &&
+            ctx.searchApiConfig.provider !== "none" &&
+            ctx.searchApiConfig.apiKey.trim().length > 0,
+        );
+        if (!isChromeMcpConnected() && !hasCloudSearch && ctx.chromeMcpAutoConnect) {
           await ctx.connectChromeMcp();
         }
-        if (!isChromeMcpConnected()) {
+        if (!isChromeMcpConnected() && !hasCloudSearch) {
           const decision = await ctx.requestWebSetup(rewritten);
           if (decision === "connect-chrome") {
             const ok = await ctx.connectChromeMcp();
@@ -207,6 +213,7 @@ export async function executeAssistantTurn(ctx: AgentTurnContext): Promise<strin
           const grounded = await buildWebGroundingContext(
             rewritten,
             isChromeMcpConnected() ? searchInConnectedChrome : undefined,
+            hasCloudSearch ? ctx.searchApiConfig : undefined,
           );
           if (grounded.contextBlock) {
             groundedSources = grounded.sources;

@@ -1,0 +1,160 @@
+import { effect, signal, Text, View } from "nsh";
+import { tr, type I18nKey, type Locale } from "../../i18n";
+import {
+  checkSystemPermissions,
+  openSystemPermissionSettings,
+  type SystemPermissionStatus,
+} from "../../permissions";
+import { SectionLabel } from "./shared";
+
+export function PermissionsCard(props: { locale: () => Locale }) {
+  const perms = signal<SystemPermissionStatus[]>([]);
+  const permCheckState = signal<"idle" | "checking" | "done">("idle");
+  const L = (k: I18nKey, p?: Record<string, string | number>) => tr(props.locale(), k, p);
+
+  const runPermissionCheck = (withFeedback = false) => {
+    if (withFeedback) permCheckState.set("checking");
+    void Promise.all([
+      checkSystemPermissions(),
+      withFeedback ? new Promise((r) => setTimeout(r, 260)) : Promise.resolve(),
+    ]).then(([list]) => {
+      perms.set(list);
+      if (withFeedback) {
+        permCheckState.set("done");
+        setTimeout(() => {
+          if (permCheckState() === "done") permCheckState.set("idle");
+        }, 1400);
+      }
+    });
+  };
+
+  effect(() => {
+    runPermissionCheck();
+  });
+
+  const permTitle = (id: SystemPermissionStatus["id"]) =>
+    id === "chrome_data"
+      ? L("permissions.chromeDataTitle")
+      : id === "files_folders"
+        ? L("permissions.filesTitle")
+        : L("permissions.automationTitle");
+
+  const permDesc = (item: SystemPermissionStatus) =>
+    item.id === "chrome_data"
+      ? item.status === "denied" || item.status === "needs_setup"
+        ? L("permissions.chromeDataDescAction")
+        : L("permissions.chromeDataDesc")
+      : item.id === "files_folders"
+        ? L("permissions.filesDesc")
+        : L("permissions.automationDesc");
+
+  const permBadge = (status: SystemPermissionStatus["status"]) => {
+    if (status === "granted") return { text: L("permissions.granted"), color: "#28a948" };
+    if (status === "denied") return { text: L("permissions.denied"), color: "#d97706" };
+    if (status === "needs_setup") return { text: L("permissions.needsSetup"), color: "#d97706" };
+    return { text: L("permissions.onDemand"), color: "#8a8a94" };
+  };
+
+  return (
+    <If when={perms().length > 0}>
+      <View class="flex-col gap-1.5">
+        <View class="flex-row items-center justify-between pr-1">
+          <SectionLabel title={L("permissions.title")} />
+          <View
+            role="button"
+            class={`px-2 py-0.5 rounded-md active:scale-[0.94] transition-all duration-150 ${
+              permCheckState() === "done" ? "bg-muted" : "hover:bg-muted/70"
+            }`}
+            onPress={() => runPermissionCheck(true)}
+          >
+            <Text
+              class={`text-[11px] font-medium ${
+                permCheckState() === "done" ? "text-accent" : "text-muted-foreground"
+              }`}
+            >
+              {permCheckState() === "checking"
+                ? L("permissions.checking")
+                : permCheckState() === "done"
+                  ? L("permissions.checked")
+                  : L("permissions.recheck")}
+            </Text>
+          </View>
+        </View>
+        <View class="rounded-xl bg-card border border-border/80 overflow-hidden">
+          <Each of={perms()}>
+            {(item, idx) => {
+              const badge = () => permBadge(item().status);
+              return (
+                <View
+                  class={`px-4 py-3 flex-row items-center justify-between gap-3 ${
+                    idx() > 0 ? "border-t border-border/70" : ""
+                  }`}
+                >
+                  <View class="flex-1 min-w-0 flex-col gap-0.5">
+                    <View class="flex-row items-center gap-2">
+                      <Text class="text-[12.5px] font-medium text-foreground">
+                        {permTitle(item().id)}
+                      </Text>
+                      <If when={item().status !== "granted"}>
+                        <View class="flex-row items-center gap-1 px-1.5 py-0.5 rounded-md bg-secondary">
+                          <View
+                            class="w-1.5 h-1.5 rounded-full"
+                            style={{ backgroundColor: badge().color }}
+                          />
+                          <Text class="text-[10.5px] font-medium text-muted-foreground">
+                            {badge().text}
+                          </Text>
+                        </View>
+                      </If>
+                    </View>
+                    <Text class="text-[11px] text-muted-foreground">{permDesc(item())}</Text>
+                  </View>
+                  <If
+                    when={item().status === "granted"}
+                    else={
+                      <View
+                        role="button"
+                        class={`px-2.5 py-1.5 rounded-lg active:scale-[0.96] transition-all ${
+                          item().status === "denied" || item().status === "needs_setup"
+                            ? "bg-primary hover:opacity-90"
+                            : "hover:bg-muted/70"
+                        }`}
+                        onPress={() => void openSystemPermissionSettings(item().settingsUrl)}
+                      >
+                        <Text
+                          class={`text-[11px] font-medium ${
+                            item().status === "denied" || item().status === "needs_setup"
+                              ? "text-primary-foreground"
+                              : "text-muted-foreground"
+                          }`}
+                        >
+                          {item().status === "denied" || item().status === "needs_setup"
+                            ? L("permissions.openSettings")
+                            : L("permissions.manageSettings")}
+                        </Text>
+                      </View>
+                    }
+                  >
+                    <View
+                      role="button"
+                      class="px-2 py-1 rounded-md hover:bg-muted/60 flex-row items-center gap-1.5 transition-colors"
+                      onPress={() => void openSystemPermissionSettings(item().settingsUrl)}
+                    >
+                      <View
+                        class="w-1.5 h-1.5 rounded-full"
+                        style={{ backgroundColor: "#28a948" }}
+                      />
+                      <Text class="text-[11.5px] font-medium text-muted-foreground">
+                        {L("permissions.granted")}
+                      </Text>
+                    </View>
+                  </If>
+                </View>
+              );
+            }}
+          </Each>
+        </View>
+      </View>
+    </If>
+  );
+}

@@ -1,5 +1,6 @@
 import type { SlashCommand } from "../commands";
 import type { SettingsTab } from "../components/EngineDrawer";
+import { tr } from "../i18n";
 import { compactConversationHistory } from "../rag";
 import { openOrCreateEmptyThread, type AppStore } from "../store/useAppStore";
 import type { Session } from "../types";
@@ -42,18 +43,14 @@ export function dispatchSlashCommand(
   }
   if (cmd.id === "clear") {
     ctx.updateSession(store.activeSession().id, (s) => ({ ...s, messages: [] }));
-    ctx.showNotice(store.locale() === "zh" ? "已清空当前会话" : "Cleared thread");
+    ctx.showNotice(tr(store.locale(), "notices.clearedThread"));
     return;
   }
   if (cmd.id === "compact") {
     const cur = store.activeSession();
     const compacted = compactConversationHistory(cur.messages, 1000, 4);
     ctx.updateSession(cur.id, (s) => ({ ...s, messages: compacted }));
-    ctx.showNotice(
-      store.locale() === "zh"
-        ? `已压缩历史至 ${compacted.length} 条消息`
-        : `Compacted history to ${compacted.length} messages`,
-    );
+    ctx.showNotice(tr(store.locale(), "notices.compactedHistory", { count: compacted.length }));
     return;
   }
   if (cmd.id === "thinking") {

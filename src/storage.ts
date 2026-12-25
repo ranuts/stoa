@@ -6,6 +6,7 @@ import type { ContextMode } from "./fit";
 import type { Locale } from "./i18n";
 import type { ModelSpec } from "./models";
 import type { ThemePreference } from "./theme";
+import type { SearchApiProvider } from "./web";
 import type {
   ChatMessage,
   CloudConfig,
@@ -33,6 +34,7 @@ export interface PersistedSettings {
   backgroundMode?: boolean;
   webSearchEnabled?: boolean;
   chromeMcpAutoConnect?: boolean;
+  searchApiProvider?: SearchApiProvider;
   permissionMode?: "ask" | "readonly" | "auto";
   midStreamBehavior?: "queue" | "steer";
   cloudProviderUrls?: Record<string, string>;
@@ -108,6 +110,7 @@ function normalizeSettings(raw?: Partial<PersistedSettings>): PersistedSettings 
     backgroundMode: raw?.backgroundMode ?? true,
     webSearchEnabled: raw?.webSearchEnabled ?? true,
     chromeMcpAutoConnect: raw?.chromeMcpAutoConnect ?? false,
+    searchApiProvider: raw?.searchApiProvider ?? "none",
     permissionMode: raw?.permissionMode ?? "ask",
     customSkills: Array.isArray(raw?.customSkills) ? raw.customSkills : undefined,
     memories: Array.isArray(raw?.memories) ? raw.memories : [],

@@ -6,11 +6,18 @@ export interface WebSearchResult {
   snippet: string;
 }
 
+export type SearchApiProvider = "none" | "tavily" | "brave";
+
+export interface CloudSearchConfig {
+  provider: SearchApiProvider;
+  apiKey: string;
+}
+
 export interface WebGroundingOutcome {
   query: string;
   contextBlock: string;
   sources: WebSearchResult[];
-  provider: "chrome" | "none";
+  provider: "chrome" | "tavily" | "brave" | "none";
 }
 
 async function fetchWithTimeout(
@@ -157,39 +164,143 @@ export async function rewriteSearchQuery(opts: {
 }
 
 /**
- * Grounds a query strictly through the connected official Local Chrome MCP channel
- * with post-retrieval relevance filtering.
+ * Queries an official Cloud Search API (Tavily or Brave Search) using a
+ * Keychain-stored API key — zero macOS Full Disk Access or Chrome needed.
+ */
+export async function searchViaCloudApi(
+  config: CloudSearchConfig,
+  query: string,
+  limit = 5,
+): Promise<WebSearchResult[]> {
+  const key = config.apiKey.trim();
+  const q = query.trim();
+  if (!key || !q || config.provider === "none") return [];
+
+  if (config.provider === "tavily") {
+    const res = await fetchWithTimeout(
+      "https://api.tavily.com/search",
+      {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          api_key: key,
+          query: q,
+          max_results: limit,
+          search_depth: "basic",
+        }),
+      },
+      8000,
+    );
+    if (!res.ok) throw new Error(`Tavily HTTP ${res.status}`);
+    const data = (await res.json()) as {
+      results?: Array<{ title?: string; url?: string; content?: string }>;
+    };
+    return (data.results ?? [])
+      .filter((r) => Boolean(r.url && r.title))
+      .slice(0, limit)
+      .map((r) => ({
+        title: String(r.title ?? "").trim(),
+        url: String(r.url ?? "").trim(),
+        snippet: String(r.content ?? "").trim().slice(0, 320),
+      }));
+  }
+
+  if (config.provider === "brave") {
+    const url = `https://api.search.brave.com/res/v1/web/search?q=${encodeURIComponent(q)}&count=${limit}`;
+    const res = await fetchWithTimeout(
+      url,
+      {
+        headers: {
+          Accept: "application/json",
+          "X-Subscription-Token": key,
+        },
+      },
+      8000,
+    );
+    if (!res.ok) throw new Error(`Brave Search HTTP ${res.status}`);
+    const data = (await res.json()) as {
+      web?: { results?: Array<{ title?: string; url?: string; description?: string }> };
+    };
+    return (data.web?.results ?? [])
+      .filter((r) => Boolean(r.url && r.title))
+      .slice(0, limit)
+      .map((r) => ({
+        title: String(r.title ?? "").trim(),
+        url: String(r.url ?? "").trim(),
+        snippet: String(r.description ?? "").trim().slice(0, 320),
+      }));
+  }
+
+  return [];
+}
+
+/**
+ * Grounds a query through the connected official Local Chrome MCP channel or
+ * an optional Keychain-configured Cloud Search API (Tavily / Brave), with
+ * post-retrieval relevance filtering.
  */
 export async function buildWebGroundingContext(
   rewrittenQuery: string,
   chromeSearch?: (query: string) => Promise<WebSearchResult[]>,
+  cloudSearch?: CloudSearchConfig,
 ): Promise<WebGroundingOutcome> {
   const effectiveQuery = rewrittenQuery.trim();
-  if (!effectiveQuery || !chromeSearch) {
+  const hasCloud = Boolean(
+    cloudSearch && cloudSearch.provider !== "none" && cloudSearch.apiKey.trim().length > 0,
+  );
+  if (!effectiveQuery || (!chromeSearch && !hasCloud)) {
     return { query: effectiveQuery, contextBlock: "", sources: [], provider: "none" };
   }
 
-  try {
-    const rawChromeHits = await chromeSearch(effectiveQuery);
-    const chromeHits = filterRelevantResults(effectiveQuery, rawChromeHits);
-    if (chromeHits.length === 0) {
-      return { query: effectiveQuery, contextBlock: "", sources: [], provider: "none" };
-    }
-    const formatted = chromeHits
+  const formatOutcome = (
+    hits: WebSearchResult[],
+    provider: "chrome" | "tavily" | "brave",
+  ): WebGroundingOutcome => {
+    const label =
+      provider === "chrome"
+        ? "Live Chrome Browser Search"
+        : provider === "tavily"
+          ? "Live Tavily Search"
+          : "Live Brave Search";
+    const formatted = hits
       .map((h, i) => `${i + 1}. **${h.title}**\n   ${h.snippet}\n   URL: ${h.url}`)
       .join("\n\n");
     return {
       query: effectiveQuery,
-      sources: chromeHits,
-      provider: "chrome",
+      sources: hits,
+      provider,
       contextBlock:
-        `[Live Chrome Browser Search · ${new Date().toLocaleString()} · Query: "${effectiveQuery}"]\n\n` +
+        `[${label} · ${new Date().toLocaleString()} · Query: "${effectiveQuery}"]\n\n` +
         `${formatted}\n\n` +
-        `Answer strictly grounded in these live Chrome search results and cite relevant source links.`,
+        `Answer strictly grounded in these live search results and cite relevant source links.`,
     };
-  } catch {
-    return { query: effectiveQuery, contextBlock: "", sources: [], provider: "none" };
+  };
+
+  if (chromeSearch) {
+    try {
+      const rawChromeHits = await chromeSearch(effectiveQuery);
+      const chromeHits = filterRelevantResults(effectiveQuery, rawChromeHits);
+      if (chromeHits.length > 0) {
+        return formatOutcome(chromeHits, "chrome");
+      }
+    } catch {
+      // Fall through to Cloud Search API if configured
+    }
   }
+
+  if (hasCloud && cloudSearch && cloudSearch.provider !== "none") {
+    try {
+      const rawApiHits = await searchViaCloudApi(cloudSearch, effectiveQuery, 5);
+      const apiHits = filterRelevantResults(effectiveQuery, rawApiHits);
+      if (apiHits.length > 0) {
+        return formatOutcome(apiHits, cloudSearch.provider);
+      }
+    } catch {
+      // Fall through to offline
+    }
+  }
+
+  return { query: effectiveQuery, contextBlock: "", sources: [], provider: "none" };
 }
 
 /**

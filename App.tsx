@@ -1,10 +1,9 @@
 import { cleanup, computed, effect, mount, signal, Text, View } from "nsh";
 import { Application, Window } from "nsh/desktop";
 import { promptForUpdate } from "nsh/updater";
-import { executeAssistantTurn } from "./src/agent-runner";
-import { checkServerHealth, restoreKvSlot, saveKvSlot } from "./src/client";
+import { restoreKvSlot, saveKvSlot } from "./src/client";
 import { CLOUD_PROVIDERS, detectCloudProvider, type CloudProviderId } from "./src/cloud-presets";
-import { matchSlashCommands, resolveExactSlashCommand, type SlashCommand } from "./src/commands";
+import { matchSlashCommands, type SlashCommand } from "./src/commands";
 import { ApprovalModal } from "./src/components/ApprovalModal";
 import { AskUserModal } from "./src/components/AskUserModal";
 import { CommandPalette } from "./src/components/CommandPalette";
@@ -26,6 +25,7 @@ import {
 } from "./src/controllers/session-actions";
 import { registerGlobalKeymap } from "./src/controllers/shortcuts";
 import { dispatchSlashCommand } from "./src/controllers/slash-actions";
+import { createTurnController } from "./src/controllers/turn-controller";
 import { registerDesktopBridge } from "./src/desktop-bridge";
 import { cancelActiveDownload, getEngineRssMb, type SpecMode } from "./src/engine";
 import { detectHardwareProfile, type ContextMode } from "./src/fit";
@@ -40,8 +40,11 @@ import {
 import {
   loadAllProviderApiKeys,
   loadCloudApiKeySecure,
+  loadSearchApiKeySecure,
   saveCloudApiKeySecure,
+  saveSearchApiKeySecure,
 } from "./src/keychain";
+import { connectChromeMcp, isChromeMcpConnected } from "./src/mcp-stdio";
 import type { ModelSpec } from "./src/models";
 import {
   detectPlatform,
@@ -80,7 +83,6 @@ function App() {
   const shortcutLabel = quickAskShortcutLabel();
 
   const store = createAppStore(mobile);
-  let activeAbort: AbortController | null = null;
   let lastActivityAt = Date.now();
   let idleUnloadedModelId: string | null = null;
   const sessionApprovedTools = new Set<string>();
@@ -170,223 +172,44 @@ function App() {
     });
   }
 
-  async function runAssistantTurn(
-    sessionId: string,
-    userText: string,
-    images: ImageAttachment[],
-    previousVersions?: MessageVersion[],
-  ) {
-    lastActivityAt = Date.now();
-    const session = store.sessions().find((s) => s.id === sessionId);
-    if (!session) return;
-
-    store.isGenerating.set(true);
-    activeAbort = new AbortController();
-
-    try {
-      await executeAssistantTurn({
-        sessionId,
-        session,
-        userText,
-        images,
-        abortSignal: activeAbort.signal,
-        nextId,
-        previousVersions,
-        locale: store.locale(),
-        routeTarget: store.routeTarget(),
-        baseUrl: store.baseUrl(),
-        cloudConfig: store.cloudConfig(),
-        localRag: store.localRag(),
-        attachedDocs: store.attachedDocs(),
-        webSearchEnabled: store.webSearchEnabled(),
-        chromeMcpAutoConnect: store.chromeMcpAutoConnect(),
-        autoRoute: store.autoRoute(),
-        enableThinking: store.enableThinking(),
-        maxTokens: store.maxTokens(),
-        temperature: store.temperature(),
-        cachePrompt: store.cachePrompt(),
-        strictJson: store.strictJson(),
-        toolsEnabled: store.toolsEnabled(),
-        permissionMode: store.permissionMode(),
-        workspaceDir: store.workspaceDir(),
-        workspaceFiles: store.workspaceFiles(),
-        memories: store.memories(),
-        systemPrompt: store.systemPrompt(),
-        customSystemPrompt: store.customSystemPrompt(),
-        mcpConn: store.mcpConn(),
-        chromeMcpConn: store.chromeMcpConn(),
-        setEnableThinking: (v) => store.enableThinking.set(v),
-        setMaxTokens: (v) => store.maxTokens.set(v),
-        setStreamingOverlay: (v) => store.streamingOverlay.set(v),
-        updateSession,
-        requestToolApproval,
-        requestAskUser,
-        requestWebSetup,
-        connectChromeMcp: async () => {
-          await actions.handleToggleChromeMcp();
-          return Boolean(store.chromeMcpConn());
-        },
-        openIntegrationsSettings: () => openDrawer("integrations"),
-        disableWebSearch: () => store.webSearchEnabled.set(false),
-        showNotice,
-      });
-    } finally {
-      store.isGenerating.set(false);
-      activeAbort = null;
+  const turns = createTurnController({
+    desktop,
+    store,
+    updateSession,
+    openDrawer,
+    showNotice,
+    executeSlashCommand,
+    requestToolApproval,
+    requestAskUser,
+    requestWebSetup,
+    onToggleChromeMcp: () => actions.handleToggleChromeMcp(),
+    onRefreshModelsAndGgufs: () => actions.refreshModelsAndGgufs(),
+    onStartModel: (m) => actions.handleStartModel(m),
+    onNotifyIfBackground: (title, body) => actions.notifyIfBackground(title, body),
+    onActivity: () => {
       lastActivityAt = Date.now();
-      const latest = store.sessions().find((s) => s.id === sessionId)?.messages.slice(-1)[0];
-      if (latest && latest.role === "assistant" && latest.content) {
-        actions.notifyIfBackground("Stoa · Reply Ready", latest.content);
-      }
-      const q = store.queuedPrompts();
-      if (q.length > 0) {
-        const [nextPrompt, ...rest] = q;
-        store.queuedPrompts.set(rest);
-        setTimeout(() => void sendPrompt(nextPrompt), 60);
-      }
-    }
-  }
-
-  async function sendPrompt(overrideText?: string) {
-    const text = (overrideText ?? store.draft()).trim();
-    if (!text) return;
-
-    if (store.isGenerating()) {
-      if (!overrideText) store.draft.set("");
-      if (store.midStreamBehavior() === "steer") {
-        store.queuedPrompts.update((q) => [text, ...q]);
-        activeAbort?.abort();
-        showNotice(tr(store.locale(), "notices.steeringNow"));
-      } else {
-        store.queuedPrompts.update((q) => [...q, text]);
-        showNotice(`${store.t().queuedLabel} (${store.queuedPrompts().length})`);
-      }
-      return;
-    }
-
-    const slash = resolveExactSlashCommand(text, store.customSkills());
-    if (slash) {
-      executeSlashCommand(slash, text.slice(slash.command.length).trim());
-      return;
-    }
-
-    // Auto-wake or auto-start a cached local model if local server is offline
-    if (desktop && store.routeTarget() === "local") {
-      const currentHealth = await checkServerHealth(store.baseUrl());
-      store.status.set(currentHealth);
-      if (currentHealth.state !== "online") {
-        let targetSpec: ModelSpec | undefined;
-        let shouldRestoreKv = false;
-        const catalog = store.allModels();
-        if (idleUnloadedModelId) {
-          targetSpec = catalog.find((m) => m.id === idleUnloadedModelId);
-          idleUnloadedModelId = null;
-          shouldRestoreKv = true;
-        } else {
-          const cached = store.cachedModels();
-          targetSpec = catalog.find((m) => Boolean(cached[m.id]));
-          if (!targetSpec) {
-            await actions.refreshModelsAndGgufs();
-            const rescanned = store.cachedModels();
-            targetSpec = catalog.find((m) => Boolean(rescanned[m.id]));
-          }
-        }
-
-        if (targetSpec) {
-          showNotice(tr(store.locale(), "notices.autoStarting", { model: targetSpec.name }));
-          await actions.handleStartModel(targetSpec);
-          if (shouldRestoreKv) {
-            await restoreKvSlot(store.baseUrl(), `stoa-${targetSpec.id}.bin`).catch(() => undefined);
-          }
-        } else {
-          openDrawer("models");
-          showNotice(tr(store.locale(), "notices.noCachedLocal"));
-          return;
-        }
-      }
-    }
-
-    const imgs = store.pendingImages();
-    if (!overrideText) store.draft.set("");
-    store.pendingImages.set([]);
-
-    const cur = store.activeSession();
-    const userMsg: ChatMessage = {
-      id: nextId("msg"),
-      role: "user",
-      content: text,
-      images: imgs.length > 0 ? imgs : undefined,
-    };
-    const nextTitle =
-      cur.messages.length === 0 ? text.slice(0, 32) + (text.length > 32 ? "…" : "") : cur.title;
-
-    updateSession(cur.id, (s) => ({
-      ...s,
-      title: nextTitle,
-      updatedAt: Date.now(),
-      messages: [...s.messages, userMsg],
-    }));
-    await runAssistantTurn(cur.id, text, imgs);
-  }
-
-  async function handleRegenerate(assistantMsgId: string) {
-    const cur = store.activeSession();
-    const idx = cur.messages.findIndex((m) => m.id === assistantMsgId);
-    if (idx <= 0) return;
-    const prevUser = cur.messages[idx - 1];
-    const oldAssistant = cur.messages[idx];
-    if (prevUser.role !== "user") return;
-    const priorVersions: MessageVersion[] =
-      oldAssistant.versions && oldAssistant.versions.length > 0
-        ? oldAssistant.versions
-        : oldAssistant.content
-          ? [
-              {
-                content: oldAssistant.content,
-                reasoning: oldAssistant.reasoning,
-                toolCalls: oldAssistant.toolCalls,
-                sources: oldAssistant.sources,
-                metrics: oldAssistant.metrics,
-                plan: oldAssistant.plan,
-              },
-            ]
-          : [];
-    updateSession(cur.id, (s) => ({ ...s, messages: s.messages.slice(0, idx) }));
-    await runAssistantTurn(cur.id, prevUser.content, prevUser.images ?? [], priorVersions);
-  }
-
-  function handleSwitchVersion(msgId: string, versionIndex: number) {
-    const cur = store.activeSession();
-    updateSession(cur.id, (s) => ({
-      ...s,
-      messages: s.messages.map((m) => {
-        if (m.id !== msgId || !m.versions || !m.versions[versionIndex]) return m;
-        const v = m.versions[versionIndex];
-        return {
-          ...m,
-          content: v.content,
-          reasoning: v.reasoning,
-          toolCalls: v.toolCalls,
-          sources: v.sources,
-          metrics: v.metrics,
-          plan: v.plan,
-          activeVersionIndex: versionIndex,
-        };
-      }),
-    }));
-  }
+    },
+    consumeIdleUnloadedModelId: () => {
+      const id = idleUnloadedModelId;
+      idleUnloadedModelId = null;
+      return id;
+    },
+  });
+  const { sendPrompt, handleRegenerate, handleSwitchVersion, abortActiveTurn } = turns;
 
   // Hydrate persisted state + hardware + Keychain + Auto-Start on launch
   effect(() => {
     void (async () => {
-      const [persisted, hw, secureKey, providerKeys] = await Promise.all([
+      const [persisted, hw, secureKey, providerKeys, searchKey] = await Promise.all([
         loadPersistedState(),
         detectHardwareProfile(),
         loadCloudApiKeySecure(),
         loadAllProviderApiKeys(CLOUD_PROVIDERS.map((p) => p.id)),
+        loadSearchApiKeySecure(),
       ]);
       store.hardware.set(hw);
       store.cloudProviderKeys.set(providerKeys);
+      store.searchApiKey.set(searchKey);
       hydrateAppStore(store, persisted, secureKey, (dir) => {
         void actions.refreshWorkspaceFiles(dir);
       });
@@ -406,6 +229,13 @@ function App() {
       }
       store.hydrated.set(true);
       await Promise.all([actions.refreshHealth(), actions.refreshModelsAndGgufs()]);
+
+      // Silent background Chrome MCP pre-connect if user previously enabled it
+      if (desktop && store.chromeMcpAutoConnect() && !isChromeMcpConnected()) {
+        void connectChromeMcp(() => store.chromeMcpConn.set(null))
+          .then((conn) => store.chromeMcpConn.set(conn))
+          .catch(() => undefined);
+      }
 
       if (
         desktop &&
@@ -596,7 +426,7 @@ function App() {
         showNotice(tr(store.locale(), "notices.deletedThread"));
       },
       showNotice,
-      abortGeneration: () => activeAbort?.abort(),
+      abortGeneration: () => abortActiveTurn(),
     });
     cleanup(dispose);
   });
@@ -695,11 +525,7 @@ function App() {
     if (!key && !prov.isCustom) {
       store.modelsSubTab.set("cloud");
       openDrawer("models");
-      showNotice(
-        store.locale() === "zh"
-          ? `请先为 ${prov.label} 配置 API Key`
-          : `Please enter an API Key for ${prov.label} first`,
-      );
+      showNotice(tr(store.locale(), "notices.enterProviderKeyFirst", { provider: prov.label }));
       return;
     }
     store.cloudConfig.set({
@@ -723,7 +549,7 @@ function App() {
       onDraftChange={(v) => store.draft.set(v)}
       queuedPrompts={store.queuedPrompts}
       onSteerNow={() => {
-        if (store.queuedPrompts().length > 0) activeAbort?.abort();
+        if (store.queuedPrompts().length > 0) abortActiveTurn();
       }}
       onClearQueue={() => store.queuedPrompts.set([])}
       atMentionMatches={atMentionMatches}
@@ -841,7 +667,7 @@ function App() {
         }
       }}
       onSend={() => void sendPrompt()}
-      onStop={() => activeAbort?.abort()}
+      onStop={() => abortActiveTurn()}
     />
   );
 
@@ -1241,6 +1067,19 @@ function App() {
           onConnectMcp={() => void actions.handleConnectMcp()}
           chromeMcpConn={store.chromeMcpConn}
           onToggleChromeMcp={() => void actions.handleToggleChromeMcp()}
+          searchApiProvider={store.searchApiProvider}
+          searchApiKey={store.searchApiKey}
+          onSetSearchApiProvider={(prov) => store.searchApiProvider.set(prov)}
+          onSaveSearchApiKey={(key) => {
+            store.searchApiKey.set(key);
+            void saveSearchApiKeySecure(key);
+            if (!key) {
+              showNotice(tr(store.locale(), "notices.searchApiCleared"));
+            } else {
+              const provLabel = store.searchApiProvider() === "brave" ? "Brave" : "Tavily";
+              showNotice(tr(store.locale(), "notices.searchApiSaved", { provider: provLabel }));
+            }
+          }}
           gatewayRunning={store.gatewayRunning}
           onToggleGateway={() => void actions.handleToggleGateway()}
           baseUrl={store.baseUrl}

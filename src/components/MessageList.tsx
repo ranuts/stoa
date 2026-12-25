@@ -220,7 +220,7 @@ export function MessageList(props: MessageListProps) {
                         <View class="mb-3 rounded-[14px] bg-secondary border border-border px-3.5 py-2.5 flex-col gap-1.5">
                           <View class="flex-row items-center justify-between">
                             <Text class="text-[11.5px] font-medium text-foreground">
-                              {currentLocale() === "zh" ? "任务进度" : "Task Plan"}
+                              {tr(currentLocale(), "tools.taskPlan")}
                             </Text>
                             <Text class="text-[11px] text-muted-foreground" style={monoFont()}>
                               {(msg().plan ?? []).filter((s) => s.status === "done").length} /{" "}

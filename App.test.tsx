@@ -35,7 +35,7 @@ import {
 import { isAnthropicEndpoint } from "./src/client";
 import { getLocaleKeys, SUPPORTED_LOCALES, tr } from "./src/i18n";
 import { parseStoaUrl } from "./src/url-handler";
-import { filterRelevantResults, rewriteSearchQuery } from "./src/web";
+import { buildWebGroundingContext, filterRelevantResults, rewriteSearchQuery } from "./src/web";
 
 test("auto-router selects vision, hard logic, cloud, and fast daily tiers", () => {
   expect(recommendRoute("read this screenshot", true).suggestedModelId).toBe("gemma4-e4b");
@@ -484,4 +484,12 @@ test("guards workspace queries from web search, caches streaming blocks, formats
   expect(checkReadPathSecurity("../../.ssh/id_rsa", "/tmp/project").isSensitive).toBe(true);
   expect(checkReadPathSecurity("/etc/hosts", "/tmp/project").requiresApproval).toBe(true);
   expect(checkReadPathSecurity("/tmp/project/src/app.ts", undefined).requiresApproval).toBe(true);
+
+  // Cloud Search API fallback returns provider "none" cleanly when unconfigured
+  const emptyOutcome = await buildWebGroundingContext("latest AI news", undefined, {
+    provider: "none",
+    apiKey: "",
+  });
+  expect(emptyOutcome.provider).toBe("none");
+  expect(emptyOutcome.sources.length).toBe(0);
 });

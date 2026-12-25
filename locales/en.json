@@ -349,9 +349,17 @@
     "maskedSecrets": "Masked {{count}} secret(s) before Cloud send",
     "contextOverflowRetry": "Context overflow — auto-compacting history and retrying…",
     "copiedLastReply": "Copied last assistant reply",
-    "deletedThread": "Deleted thread"
+    "deletedThread": "Deleted thread",
+    "clearedThread": "Cleared thread",
+    "chromeDisconnected": "Disconnected Chrome MCP",
+    "chromeConnecting": "Connecting to local Chrome…",
+    "chromeConnected": "Connected to Local Chrome ({{count}} tools)",
+    "enterProviderKeyFirst": "Please enter an API Key for {{provider}} first",
+    "searchApiSaved": "Saved {{provider}} Search API Key to Keychain",
+    "searchApiCleared": "Cleared Cloud Search API Key"
   },
   "tools": {
+    "taskPlan": "Task Plan",
     "webSearch": "Search web",
     "fetchUrl": "Read page",
     "readFile": "Read file",
@@ -408,5 +416,16 @@
     "filesDesc": "Read and edit files inside your bound local workspace",
     "automationTitle": "Automation (Apple Events)",
     "automationDesc": "Optional: read active Chrome tab or launch local apps"
+  },
+  "searchApi": {
+    "title": "Cloud Search API (Optional)",
+    "desc": "Zero-permission alternative to Chrome MCP. Stored securely in OS Keychain.",
+    "none": "Off",
+    "tavily": "Tavily",
+    "brave": "Brave Search",
+    "keyPlaceholder": "Paste API Key (saved to Keychain)…",
+    "savedBadge": "Keychain Ready",
+    "save": "Save Key",
+    "clear": "Clear"
   }
 }

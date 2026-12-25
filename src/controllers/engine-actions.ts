@@ -10,6 +10,7 @@ import {
   stopManagedEngine,
 } from "../engine";
 import { startLocalGateway, stopLocalGateway } from "../gateway";
+import { tr } from "../i18n";
 import { connectMcpServer } from "../mcp";
 import { connectChromeMcp, disconnectChromeMcp } from "../mcp-stdio";
 import { createCustomModelSpec, type ModelSpec } from "../models";
@@ -224,19 +225,15 @@ export function createEngineActions(hooks: EngineActionHooks) {
       disconnectChromeMcp();
       store.chromeMcpConn.set(null);
       store.chromeMcpAutoConnect.set(false);
-      showNotice(store.locale() === "zh" ? "已断开本地 Chrome MCP" : "Disconnected Chrome MCP");
+      showNotice(tr(store.locale(), "notices.chromeDisconnected"));
       return;
     }
-    showNotice(store.locale() === "zh" ? "正在连接本地 Chrome…" : "Connecting to local Chrome…");
+    showNotice(tr(store.locale(), "notices.chromeConnecting"));
     try {
       const conn = await connectChromeMcp(() => store.chromeMcpConn.set(null));
       store.chromeMcpConn.set(conn);
       store.chromeMcpAutoConnect.set(true);
-      showNotice(
-        store.locale() === "zh"
-          ? `已连接本地 Chrome（${conn.tools.length} 个工具）`
-          : `Connected to Local Chrome (${conn.tools.length} tools)`,
-      );
+      showNotice(tr(store.locale(), "notices.chromeConnected", { count: conn.tools.length }));
     } catch (err) {
       showNotice(`Chrome MCP: ${err instanceof Error ? err.message : String(err)}`);
     }

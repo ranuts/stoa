@@ -23,6 +23,7 @@ export function ConnectorsTab(props: SettingsModalProps) {
   const expandedForm = signal<"mcp" | null>(null);
   const connectorSearch = signal("");
   const copiedHelperId = signal<string | null>(null);
+  const searchKeyDraft = signal(props.searchApiKey());
   const L = (k: I18nKey, p?: Record<string, string | number>) => tr(props.locale(), k, p);
 
   const copyHelper = (id: string, text: string) => {
@@ -241,6 +242,101 @@ export function ConnectorsTab(props: SettingsModalProps) {
             );
           }}
         </Each>
+      </View>
+
+      {/* Optional Cloud Search API (Tavily / Brave) — zero macOS permission alternative */}
+      <View class="rounded-[12px] bg-card border border-border p-3.5 flex-col gap-2.5 mt-1">
+        <View class="flex-row items-center justify-between gap-2">
+          <View class="flex-1 min-w-0">
+            <View class="flex-row items-center gap-2">
+              <Text class="text-[13px] font-medium text-foreground">
+                {L("searchApi.title")}
+              </Text>
+              <If
+                when={
+                  props.searchApiProvider() !== "none" &&
+                  props.searchApiKey().trim().length > 0
+                }
+              >
+                <View class="px-1.5 py-0.5 rounded-full bg-secondary flex-row items-center gap-1">
+                  <View
+                    class="w-1.5 h-1.5 rounded-full"
+                    style={{ backgroundColor: "#28a948" }}
+                  />
+                  <Text class="text-[10.5px] font-medium text-muted-foreground">
+                    {L("searchApi.savedBadge")}
+                  </Text>
+                </View>
+              </If>
+            </View>
+            <Text class="text-[11.5px] text-muted-foreground mt-0.5">
+              {L("searchApi.desc")}
+            </Text>
+          </View>
+        </View>
+
+        <View class="flex-row items-center gap-1.5 p-1 rounded-[9px] bg-secondary border border-border self-start">
+          {(["none", "tavily", "brave"] as const).map((prov) => {
+            const active = () => props.searchApiProvider() === prov;
+            const label = () =>
+              prov === "none"
+                ? L("searchApi.none")
+                : prov === "tavily"
+                  ? L("searchApi.tavily")
+                  : L("searchApi.brave");
+            return (
+              <View
+                role="button"
+                class={`px-2.5 py-1 rounded-[7px] transition-all duration-150 ${
+                  active() ? "bg-card shadow-xs" : "hover:bg-card/55"
+                }`}
+                onPress={() => props.onSetSearchApiProvider(prov)}
+              >
+                <Text
+                  class={`text-[11.5px] ${
+                    active() ? "font-medium text-foreground" : "text-muted-foreground"
+                  }`}
+                >
+                  {label()}
+                </Text>
+              </View>
+            );
+          })}
+        </View>
+
+        <If when={props.searchApiProvider() !== "none"}>
+          <View class="flex-row items-center gap-2">
+            <Input
+              class="flex-1 px-3 py-1.5 rounded-[8px] bg-background border border-border text-[12px] text-foreground"
+              placeholder={L("searchApi.keyPlaceholder")}
+              value={searchKeyDraft()}
+              onChange={(e) => searchKeyDraft.set(e.value)}
+            />
+            <View
+              role="button"
+              class="px-3 py-1.5 rounded-[8px] bg-primary justify-center active:scale-[0.96] transition-all duration-150"
+              onPress={() => props.onSaveSearchApiKey(searchKeyDraft().trim())}
+            >
+              <Text class="text-[11.5px] font-medium text-primary-foreground">
+                {L("searchApi.save")}
+              </Text>
+            </View>
+            <If when={props.searchApiKey().trim().length > 0}>
+              <View
+                role="button"
+                class="px-2.5 py-1.5 rounded-[8px] bg-secondary border border-border hover:bg-muted justify-center active:scale-[0.96] transition-all duration-150"
+                onPress={() => {
+                  searchKeyDraft.set("");
+                  props.onSaveSearchApiKey("");
+                }}
+              >
+                <Text class="text-[11.5px] text-muted-foreground">
+                  {L("searchApi.clear")}
+                </Text>
+              </View>
+            </If>
+          </View>
+        </If>
       </View>
     </View>
   );

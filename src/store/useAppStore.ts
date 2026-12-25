@@ -18,6 +18,7 @@ import { DEFAULT_BASE_URL, PRESETS } from "../presets";
 import type { AttachedDocument } from "../rag";
 import type { PersistedState } from "../storage";
 import { applyThemePreference, type ThemePreference } from "../theme";
+import type { SearchApiProvider } from "../web";
 import type {
   ArtifactItem,
   CloudConfig,
@@ -107,6 +108,8 @@ export function createAppStore(mobile: boolean) {
   const toolsEnabled = signal<boolean>(true);
   const webSearchEnabled = signal<boolean>(true);
   const chromeMcpAutoConnect = signal<boolean>(false);
+  const searchApiProvider = signal<SearchApiProvider>("none");
+  const searchApiKey = signal<string>("");
   const permissionMode = signal<"ask" | "readonly" | "auto">("ask");
   const midStreamBehavior = signal<"queue" | "steer">("queue");
   const workspacePanelOpen = signal<boolean>(false);
@@ -235,6 +238,8 @@ export function createAppStore(mobile: boolean) {
     toolsEnabled,
     webSearchEnabled,
     chromeMcpAutoConnect,
+    searchApiProvider,
+    searchApiKey,
     permissionMode,
     midStreamBehavior,
     workspacePanelOpen,
@@ -349,8 +354,9 @@ export function hydrateAppStore(
   if (s.lastModelId) store.lastModelId.set(s.lastModelId);
   if (s.autoStartModel !== undefined) store.autoStartModel.set(s.autoStartModel);
   if (s.backgroundMode !== undefined) store.backgroundMode.set(s.backgroundMode);
-  if (s.webSearchEnabled !== undefined) store.webSearchEnabled.set(s.webSearchEnabled);
+    if (s.webSearchEnabled !== undefined) store.webSearchEnabled.set(s.webSearchEnabled);
   if (s.chromeMcpAutoConnect !== undefined) store.chromeMcpAutoConnect.set(s.chromeMcpAutoConnect);
+  if (s.searchApiProvider) store.searchApiProvider.set(s.searchApiProvider);
   if (s.permissionMode) store.permissionMode.set(s.permissionMode);
   if (s.midStreamBehavior) store.midStreamBehavior.set(s.midStreamBehavior);
   if (s.cloudProviderUrls) store.cloudProviderUrls.set(s.cloudProviderUrls);
@@ -395,6 +401,7 @@ export function snapshotAppStore(store: AppStore): PersistedState {
       backgroundMode: store.backgroundMode(),
       webSearchEnabled: store.webSearchEnabled(),
       chromeMcpAutoConnect: store.chromeMcpAutoConnect(),
+      searchApiProvider: store.searchApiProvider(),
       permissionMode: store.permissionMode(),
       midStreamBehavior: store.midStreamBehavior(),
       cloudProviderUrls: store.cloudProviderUrls(),

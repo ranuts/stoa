@@ -59,3 +59,11 @@ Following the `v0.1.3` UI overhaul, real-world macOS testing surfaced a cluster 
 
 - When ready for public macOS distribution without Gatekeeper warnings, enroll in Apple Developer Program (`Developer ID Application`) and add `xcrun notarytool submit` notarization to `.github/workflows/build-all.yml`.
 - Optional: publish `ranlexer@0.3.0` to npm so downstream repos can also import `ranlexer/markdown` and `ranlexer/stream` directly.
+
+## Follow-up Polish (2026-12-25)
+
+1. **Upstream `ranlexer` Sync**: Synced truncated streaming `**bold` graceful closing + unit test back to `chaxus/ranlexer` (`706a324`).
+2. **i18n Cleanup & Silent Chrome Pre-connect**: Migrated the final hardcoded locale ternaries in `MessageList.tsx`, `engine-actions.ts`, `slash-actions.ts`, and `App.tsx` into `locales/{en,zh-CN}.json`, and added silent background Chrome MCP pre-connect on launch when previously enabled.
+3. **Optional Cloud Search API Channel (Tavily / Brave Search)**: Added Keychain-backed `saveSearchApiKeySecure` / `loadSearchApiKeySecure`, `searchViaCloudApi` in `src/web.ts`, fallback grounding in `src/agent-runner.ts`, and a Cloud Search API card in `ConnectorsTab.tsx` for users who prefer zero macOS Full Disk Access / zero Chrome connection.
+4. **Modularity Slimming**: Extracted `src/controllers/turn-controller.ts` out of `App.tsx` and split `PermissionsCard.tsx` + `ShortcutsCard.tsx` out of `GeneralTab.tsx`.
+5. **Verification**: `nsh check && nsh test` passed (`0` errors, `11/11` tests).

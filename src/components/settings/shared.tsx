@@ -8,6 +8,7 @@ import type { McpServerConnection } from "../../mcp";
 import type { StdioMcpConnection } from "../../mcp-stdio";
 import type { ModelSpec } from "../../models";
 import type { ThemePreference } from "../../theme";
+import type { SearchApiProvider } from "../../web";
 import type { CloudConfig, EngineBackend, MemoryItem, RouteTarget } from "../../types";
 
 export type SettingsTab = "general" | "memory" | "models" | "integrations" | "advanced";
@@ -103,6 +104,10 @@ export interface SettingsModalProps {
   onConnectMcp: () => void;
   chromeMcpConn: () => StdioMcpConnection | null;
   onToggleChromeMcp: () => void;
+  searchApiProvider: () => SearchApiProvider;
+  searchApiKey: () => string;
+  onSetSearchApiProvider: (provider: SearchApiProvider) => void;
+  onSaveSearchApiKey: (apiKey: string) => void;
   gatewayRunning: () => boolean;
   onToggleGateway: () => void;
   baseUrl: () => string;

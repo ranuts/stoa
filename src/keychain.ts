@@ -158,3 +158,11 @@ export async function loadAllProviderApiKeys(
   }
   return out;
 }
+
+export async function saveSearchApiKeySecure(apiKey: string): Promise<boolean> {
+  return saveCloudApiKeySecure(apiKey, "web-search");
+}
+
+export async function loadSearchApiKeySecure(): Promise<string> {
+  return loadCloudApiKeySecure("web-search");
+}
