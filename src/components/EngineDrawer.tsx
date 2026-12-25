@@ -45,6 +45,15 @@ const NAV_ITEMS: NavItemDef[] = [
 
 const WORKBENCH_NAV = NAV_ITEMS.filter((n) => n.group === "workbench");
 const SYSTEM_NAV = NAV_ITEMS.filter((n) => n.group === "system");
+const MOBILE_PRIMARY_NAV: NavItemDef[] = [
+  { id: "network", icon: "share", labelKey: "settings.tabNetwork", group: "system" },
+  { id: "models", icon: "cpu", labelKey: "settings.tabModels", group: "workbench" },
+];
+const MOBILE_PREFS_NAV: NavItemDef[] = [
+  { id: "general", icon: "settings", labelKey: "settings.tabGeneral", group: "workbench" },
+  { id: "memory", icon: "sparkles", labelKey: "settings.tabAssistant", group: "workbench" },
+  { id: "privacy", icon: "shield", labelKey: "settings.tabPrivacy", group: "system" },
+];
 
 interface SettingsSearchEntry {
   tab: SettingsTab;
@@ -116,6 +125,37 @@ export function EngineDrawer(props: SettingsModalProps) {
   const activeMemoriesCount = computed(() => props.memories().filter((m) => m.enabled).length);
 
   const selectedHitIdx = signal(0);
+  const mobileDetailOpen = signal(false);
+
+  const mobileRowSummary = (id: SettingsTab): string => {
+    if (id === "network") {
+      const dev = props.remoteDesktop?.();
+      if (dev && props.remoteConnected?.()) return dev.name;
+      if (dev) return `${dev.name} · ${L("settings.mobileSummaryNotConnected")}`;
+      return L("settings.mobileSummaryNotConnected");
+    }
+    if (id === "models") {
+      return props.cloudConfig().model || "Stoa";
+    }
+    if (id === "general") {
+      const theme =
+        props.themePref() === "dark"
+          ? L("common.themeDark")
+          : props.themePref() === "light"
+            ? L("common.themeLight")
+            : L("common.themeAuto");
+      return `${theme} · ${props.locale() === "zh" ? "中文" : "EN"}`;
+    }
+    if (id === "memory") {
+      return String(activeMemoriesCount());
+    }
+    return "";
+  };
+
+  const activeNavTitle = (): string => {
+    const found = NAV_ITEMS.find((n) => n.id === props.activeTab());
+    return found ? L(found.labelKey) : props.t().settingsLabel;
+  };
 
   effect(() => {
     const offFind = keymap.bind(
@@ -209,7 +249,7 @@ export function EngineDrawer(props: SettingsModalProps) {
       <If
         when={props.desktop}
         else={
-          /* Mobile Full-Screen Settings with Top Back Bar + Horizontal Tab Strip */
+          /* Mobile Native Master-Detail Settings (iOS / Material 3 Inset Grouped List -> Push Detail) */
           <View
             class="flex-1 flex-col bg-background"
             style={{
@@ -217,80 +257,152 @@ export function EngineDrawer(props: SettingsModalProps) {
             }}
           >
             <View
-              class="bg-sidebar border-b border-sidebar-border px-3.5 pb-2.5 flex-col gap-2.5"
+              class="bg-sidebar border-b border-sidebar-border px-3.5 pb-3"
               style={{ paddingTop: Math.max(safeArea().top, 12) }}
             >
-              <View class="flex-row items-center justify-between">
+              <View class="h-10 flex-row items-center justify-between">
                 <View
                   role="button"
-                  class="flex-row items-center gap-1.5 px-2 py-1 -ml-2 rounded-lg hover:bg-sidebar-accent/70 active:scale-95"
-                  onPress={props.onClose}
+                  class="flex-row items-center gap-1 px-2 py-1.5 -ml-2 rounded-lg active:bg-sidebar-accent/70 active:scale-95"
+                  onPress={() => {
+                    if (mobileDetailOpen()) {
+                      mobileDetailOpen.set(false);
+                    } else {
+                      props.onClose();
+                    }
+                  }}
                 >
-                  <Icon name="chevron-left" size={15} tone="foreground" />
+                  <Icon name="chevron-left" size={16} tone="foreground" />
                   <Text class="text-sm font-medium text-foreground">
-                    {L("settings.backToChat")}
+                    {mobileDetailOpen() ? props.t().settingsLabel : L("settings.backToChat")}
                   </Text>
                 </View>
-                <Text class="text-sm font-medium text-foreground tracking-tight">
-                  {props.t().settingsLabel}
+                <Text class="text-sm font-semibold text-foreground tracking-tight">
+                  {mobileDetailOpen() ? activeNavTitle() : props.t().settingsLabel}
                 </Text>
-                <View class="w-12" />
+                <View class="w-16" />
               </View>
-              <Scroll horizontal>
-                <View class="flex-row gap-1">
-                  <Each of={NAV_ITEMS} key={(item) => item.id}>
-                    {(item) => {
-                      const selected = () => props.activeTab() === item().id;
-                      return (
-                        <View
-                          role="button"
-                          class={`px-2.5 py-1.5 rounded-lg flex-row items-center gap-1.5 ${
-                            selected() ? "bg-card shadow-xs border border-border/60" : "bg-transparent"
-                          }`}
-                          onPress={() => props.onSelectTab(item().id)}
-                        >
-                          <Icon
-                            name={item().icon}
-                            size={13}
-                            tone={selected() ? "foreground" : "muted"}
-                          />
-                          <Text
-                            class={`text-xs leading-4 ${
-                              selected() ? "font-medium text-foreground" : "text-muted-foreground"
-                            }`}
-                          >
-                            {L(item().labelKey)}
-                          </Text>
-                        </View>
-                      );
-                    }}
-                  </Each>
-                </View>
-              </Scroll>
             </View>
-            <Scroll class="flex-1 bg-background" contentClass="p-4 pb-10">
-              <If when={props.activeTab() === "general"}>
-                <GeneralTab {...props} />
-              </If>
-              <If when={props.activeTab() === "memory"}>
-                <MemoryTab {...props} />
-              </If>
-              <If when={props.activeTab() === "models"}>
-                <ModelsTab {...props} />
-              </If>
-              <If when={props.activeTab() === "integrations"}>
-                <ConnectorsTab {...props} />
-              </If>
-              <If when={props.activeTab() === "privacy"}>
-                <PrivacyTab {...props} />
-              </If>
-              <If when={props.activeTab() === "network"}>
-                <NetworkTab {...props} />
-              </If>
-              <If when={props.activeTab() === "advanced"}>
-                <AdvancedTab {...props} />
-              </If>
-            </Scroll>
+
+            <If
+              when={mobileDetailOpen()}
+              else={
+                <Scroll class="flex-1 bg-background" contentClass="p-4 pb-10 flex-col gap-5">
+                  {/* Group 1: Connection & Models */}
+                  <View class="flex-col gap-1.5">
+                    <Text class="px-2 text-xs font-medium text-muted-foreground">
+                      {L("settings.groupWorkbench")}
+                    </Text>
+                    <View class="rounded-2xl bg-card border border-border overflow-hidden">
+                      <Each of={MOBILE_PRIMARY_NAV} key={(item) => item.id}>
+                        {(item, idx) => (
+                          <View
+                            role="button"
+                            class={`px-4 h-12 flex-row items-center justify-between gap-3 active:bg-muted/70 ${
+                              idx() < MOBILE_PRIMARY_NAV.length - 1 ? "border-b border-border/70" : ""
+                            }`}
+                            onPress={() => {
+                              props.onSelectTab(item().id);
+                              mobileDetailOpen.set(true);
+                            }}
+                          >
+                            <View class="flex-row items-center gap-3 flex-1 min-w-0">
+                              <View class="w-7 h-7 rounded-lg bg-secondary items-center justify-center">
+                                <Icon name={item().icon} size={15} tone="foreground" />
+                              </View>
+                              <Text class="text-sm font-medium text-foreground">
+                                {L(item().labelKey)}
+                              </Text>
+                            </View>
+                            <View class="flex-row items-center gap-1.5 shrink-0">
+                              <If when={item().id === "network" && Boolean(props.remoteConnected?.())}>
+                                <View class="w-2 h-2 rounded-full bg-emerald-500" />
+                              </If>
+                              <Text
+                                class="text-xs text-muted-foreground max-w-32"
+                                style={{ numberOfLines: 1 }}
+                              >
+                                {mobileRowSummary(item().id)}
+                              </Text>
+                              <Icon name="chevron-right" size={14} tone="muted" />
+                            </View>
+                          </View>
+                        )}
+                      </Each>
+                    </View>
+                  </View>
+
+                  {/* Group 2: Preferences, Memory & Privacy */}
+                  <View class="flex-col gap-1.5">
+                    <Text class="px-2 text-xs font-medium text-muted-foreground">
+                      {L("settings.groupSystem")}
+                    </Text>
+                    <View class="rounded-2xl bg-card border border-border overflow-hidden">
+                      <Each of={MOBILE_PREFS_NAV} key={(item) => item.id}>
+                        {(item, idx) => (
+                          <View
+                            role="button"
+                            class={`px-4 h-12 flex-row items-center justify-between gap-3 active:bg-muted/70 ${
+                              idx() < MOBILE_PREFS_NAV.length - 1 ? "border-b border-border/70" : ""
+                            }`}
+                            onPress={() => {
+                              props.onSelectTab(item().id);
+                              mobileDetailOpen.set(true);
+                            }}
+                          >
+                            <View class="flex-row items-center gap-3 flex-1 min-w-0">
+                              <View class="w-7 h-7 rounded-lg bg-secondary items-center justify-center">
+                                <Icon name={item().icon} size={15} tone="foreground" />
+                              </View>
+                              <Text class="text-sm font-medium text-foreground">
+                                {L(item().labelKey)}
+                              </Text>
+                            </View>
+                            <View class="flex-row items-center gap-1.5 shrink-0">
+                              <Text
+                                class="text-xs text-muted-foreground max-w-32"
+                                style={{ numberOfLines: 1 }}
+                              >
+                                {mobileRowSummary(item().id)}
+                              </Text>
+                              <Icon name="chevron-right" size={14} tone="muted" />
+                            </View>
+                          </View>
+                        )}
+                      </Each>
+                    </View>
+                  </View>
+
+                  <Text class="text-xs text-muted-foreground/70 text-center pt-2">
+                    Stoa v{pkg.version}
+                  </Text>
+                </Scroll>
+              }
+            >
+              <Scroll class="flex-1 bg-background" contentClass="p-4 pb-10">
+                <If when={props.activeTab() === "general"}>
+                  <GeneralTab {...props} />
+                </If>
+                <If when={props.activeTab() === "memory"}>
+                  <MemoryTab {...props} />
+                </If>
+                <If when={props.activeTab() === "models"}>
+                  <ModelsTab {...props} />
+                </If>
+                <If when={props.activeTab() === "integrations"}>
+                  <ConnectorsTab {...props} />
+                </If>
+                <If when={props.activeTab() === "privacy"}>
+                  <PrivacyTab {...props} />
+                </If>
+                <If when={props.activeTab() === "network"}>
+                  <NetworkTab {...props} />
+                </If>
+                <If when={props.activeTab() === "advanced"}>
+                  <AdvancedTab {...props} />
+                </If>
+              </Scroll>
+            </If>
           </View>
         }
       >
@@ -322,7 +434,7 @@ export function EngineDrawer(props: SettingsModalProps) {
                     ref={(el: InputRef) => {
                       searchInputRef = el;
                     }}
-                    class="flex-1 text-xs text-foreground bg-transparent border-0"
+                    class="flex-1 text-xs text-foreground bg-transparent border-0 placeholder:text-muted-foreground"
                     placeholder={L("settings.searchPlaceholder")}
                     value={searchQuery()}
                     onChange={(e) => {

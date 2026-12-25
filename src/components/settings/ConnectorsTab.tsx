@@ -175,7 +175,7 @@ export function ConnectorsTab(props: SettingsModalProps) {
       <View class="px-3 py-1.5 rounded-xl bg-card border border-border flex-row items-center gap-2">
         <Icon name="search" size={13} tone="muted" />
         <Input
-          class="flex-1 text-sm text-foreground bg-transparent border-0"
+          class="flex-1 text-sm text-foreground bg-transparent border-0 placeholder:text-muted-foreground"
           placeholder={L("connectors.searchPlaceholder")}
           value={connectorSearch()}
           onChange={(e) => connectorSearch.set(e.value)}
@@ -219,7 +219,7 @@ export function ConnectorsTab(props: SettingsModalProps) {
           </If>
           <View class="flex-col gap-2">
             <Input
-              class="w-full px-3 py-1.5 rounded-lg bg-background border border-border text-xs text-foreground"
+              class="w-full px-3 py-1.5 rounded-lg bg-background border border-border text-xs text-foreground placeholder:text-muted-foreground"
               placeholder={
                 expandedForm() === "gmail"
                   ? "https://your-google-gmail-mcp-endpoint/mcp (OAuth 2.1)"
@@ -230,7 +230,7 @@ export function ConnectorsTab(props: SettingsModalProps) {
             />
             <View class="flex-row gap-2">
               <Input
-                class="flex-1 px-3 py-1.5 rounded-lg bg-background border border-border text-xs text-foreground"
+                class="flex-1 px-3 py-1.5 rounded-lg bg-background border border-border text-xs text-foreground placeholder:text-muted-foreground"
                 masked
                 placeholder={L("connectors.oauthOrTokenPlaceholder")}
                 value={mcpTokenDraft()}
@@ -394,7 +394,7 @@ export function ConnectorsTab(props: SettingsModalProps) {
         <If when={props.searchApiProvider() !== "none"}>
           <View class="flex-row items-center gap-2">
             <Input
-              class="flex-1 px-3 py-1.5 rounded-lg bg-background border border-border text-xs text-foreground"
+              class="flex-1 px-3 py-1.5 rounded-lg bg-background border border-border text-xs text-foreground placeholder:text-muted-foreground"
               masked
               placeholder={L("searchApi.keyPlaceholder")}
               value={searchKeyDraft()}
@@ -469,13 +469,13 @@ export function ConnectorsTab(props: SettingsModalProps) {
               ))}
             </View>
             <Input
-              class="w-full px-2.5 py-1.5 rounded-lg bg-background border border-border text-xs text-foreground"
+              class="w-full px-2.5 py-1.5 rounded-lg bg-background border border-border text-xs text-foreground placeholder:text-muted-foreground"
               placeholder={L("mcpRegistry.namePlaceholder")}
               value={regNameDraft()}
               onChange={(e) => regNameDraft.set(e.value)}
             />
             <Input
-              class="w-full px-2.5 py-1.5 rounded-lg bg-background border border-border text-xs text-foreground"
+              class="w-full px-2.5 py-1.5 rounded-lg bg-background border border-border text-xs text-foreground placeholder:text-muted-foreground"
               placeholder={
                 regTransport() === "http"
                   ? "https://mcp.example.com/mcp"
@@ -486,7 +486,7 @@ export function ConnectorsTab(props: SettingsModalProps) {
             />
             <If when={regTransport() === "stdio"}>
               <Input
-                class="w-full px-2.5 py-1.5 rounded-lg bg-background border border-border text-xs text-foreground"
+                class="w-full px-2.5 py-1.5 rounded-lg bg-background border border-border text-xs text-foreground placeholder:text-muted-foreground"
                 placeholder={L("mcpRegistry.argsPlaceholder")}
                 value={regArgsDraft()}
                 onChange={(e) => regArgsDraft.set(e.value)}

@@ -21,6 +21,9 @@ export interface TopBarProps {
   remoteDeviceName?: () => string | null;
   remoteDeviceCount?: () => number;
   remoteConnected?: () => boolean;
+  modelLabel?: () => string;
+  isModelReady?: () => boolean;
+  onOpenModelMenu?: () => void;
   unreadNotifications?: () => number;
   onOpenNotifications?: () => void;
   onOpenDeviceSwitcher?: () => void;
@@ -71,7 +74,99 @@ export function TopBar(props: TopBarProps) {
       }`}
       style={!props.desktop ? { paddingTop: Math.max(safeArea().top, 12) } : undefined}
     >
-      <View class={`${props.desktop ? "h-8" : "h-10"} flex-row items-center justify-between gap-2`}>
+      <View class={`${props.desktop ? "h-8" : "h-11"} flex-row items-center justify-between gap-2`}>
+      <If
+        when={props.desktop}
+        else={
+          /* Mobile Native TopBar: [Sidebar]  [Centered Model/Desktop Pill]  [New + Screen + Bell] */
+          <>
+            <View class="flex-row items-center gap-1">
+              <View
+                role="button"
+                accessibilityLabel="Toggle Sidebar"
+                class="w-10 h-10 rounded-xl active:bg-muted/70 active:scale-95 items-center justify-center transition-all"
+                onPress={props.onToggleSidebar}
+              >
+                <Icon name="panel-left" size={18} tone="foreground" />
+              </View>
+            </View>
+
+            <View class="flex-1 min-w-0 items-center justify-center px-1">
+              <View
+                role="button"
+                accessibilityLabel="Switch Model or Desktop"
+                class="h-9 px-3 rounded-full bg-card border border-border/80 active:bg-muted active:scale-95 flex-row items-center gap-1.5 max-w-full transition-all"
+                onPress={() => {
+                  if (props.remoteDeviceName?.() && props.onOpenDeviceSwitcher) {
+                    props.onOpenDeviceSwitcher();
+                  } else if (props.onOpenModelMenu) {
+                    props.onOpenModelMenu();
+                  } else {
+                    props.onOpenModels();
+                  }
+                }}
+              >
+                <View
+                  class={`w-2 h-2 rounded-full shrink-0 ${
+                    props.remoteDeviceName?.()
+                      ? props.remoteConnected?.()
+                        ? "bg-emerald-500"
+                        : "bg-amber-500"
+                      : props.isModelReady?.()
+                        ? "bg-emerald-500"
+                        : "bg-muted-foreground/60"
+                  }`}
+                />
+                <Text
+                  class="text-xs font-semibold text-foreground"
+                  style={{ numberOfLines: 1 }}
+                >
+                  {props.remoteDeviceName?.()
+                    ? props.remoteDeviceName?.()
+                    : props.modelLabel?.() || "Stoa"}
+                </Text>
+                <Icon name="chevron-down" size={12} tone="muted" />
+              </View>
+            </View>
+
+            <View class="flex-row items-center gap-0.5">
+              <If when={Boolean(props.remoteConnected?.()) && Boolean(props.onOpenRemoteScreen)}>
+                <View
+                  role="button"
+                  accessibilityLabel="Remote Screen"
+                  class="w-10 h-10 rounded-xl active:bg-muted/70 active:scale-95 items-center justify-center transition-all"
+                  onPress={props.onOpenRemoteScreen}
+                >
+                  <Icon name="terminal" size={16} tone="foreground" />
+                </View>
+              </If>
+              <If when={Boolean(props.onNewThread) && !props.isEmptyThread()}>
+                <View
+                  role="button"
+                  accessibilityLabel={props.t().newThread}
+                  class="w-10 h-10 rounded-xl active:bg-muted/70 active:scale-95 items-center justify-center transition-all"
+                  onPress={props.onNewThread}
+                >
+                  <Icon name="pen-line" size={17} tone="foreground" />
+                </View>
+              </If>
+              <If when={Boolean(props.onOpenNotifications)}>
+                <View
+                  role="button"
+                  accessibilityLabel={props.t().notificationsLabel}
+                  class="relative w-10 h-10 rounded-xl active:bg-muted/70 active:scale-95 items-center justify-center transition-all"
+                  onPress={props.onOpenNotifications}
+                >
+                  <Icon name="bell" size={17} tone="foreground" />
+                  <If when={(props.unreadNotifications?.() ?? 0) > 0}>
+                    <View class="absolute top-2 right-2 w-2 h-2 rounded-full bg-accent border border-background" />
+                  </If>
+                </View>
+              </If>
+            </View>
+          </>
+        }
+      >
       <View class="flex-1 min-w-0 flex-row items-center gap-1.5">
         <View
           role="button"
@@ -142,7 +237,7 @@ export function TopBar(props: TopBarProps) {
             >
               <Input
                 autoFocus
-                class="flex-1 text-sm font-medium text-foreground bg-transparent border-0"
+                class="flex-1 text-sm font-medium text-foreground bg-transparent border-0 placeholder:text-muted-foreground"
                 value={titleDraft()}
                 onChange={(e) => titleDraft.set(e.value)}
                 onBlur={commitTitle}
@@ -249,6 +344,7 @@ export function TopBar(props: TopBarProps) {
           </View>
         </If>
       </View>
+      </If>
       </View>
     </View>
   );

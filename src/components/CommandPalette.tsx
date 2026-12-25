@@ -179,7 +179,7 @@ export function CommandPalette(props: CommandPaletteProps) {
           <Icon name="search" size={16} tone="muted" />
           <Input
             autoFocus
-            class="flex-1 text-sm text-foreground bg-transparent border-0"
+            class="flex-1 text-sm text-foreground bg-transparent border-0 placeholder:text-muted-foreground"
             placeholder={L("palette.placeholder")}
             value={query()}
             onChange={(e) => {

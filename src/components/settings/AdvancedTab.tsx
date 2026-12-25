@@ -278,7 +278,7 @@ export function AdvancedTab(props: SettingsModalProps) {
                 <View>
                   <Text class="text-xs text-muted-foreground mb-1">{props.t().localServerUrl}</Text>
                   <Input
-                    class="w-full px-3 py-1.5 rounded-lg bg-background border border-border/80 text-xs text-foreground"
+                    class="w-full px-3 py-1.5 rounded-lg bg-background border border-border/80 text-xs text-foreground placeholder:text-muted-foreground"
                     value={props.baseUrl()}
                     onChange={(e) => props.onBaseUrlChange(e.value)}
                   />

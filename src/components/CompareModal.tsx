@@ -249,7 +249,7 @@ export function CompareModal(props: CompareModalProps) {
 
           <View class="flex-row gap-2">
             <Input
-              class="flex-1 px-3 py-1.5 rounded-lg bg-card border border-border text-sm text-foreground"
+              class="flex-1 px-3 py-1.5 rounded-lg bg-card border border-border text-sm text-foreground placeholder:text-muted-foreground"
               placeholder={L("compare.placeholder")}
               value={promptDraft()}
               onChange={(e) => promptDraft.set(e.value)}

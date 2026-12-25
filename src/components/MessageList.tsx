@@ -560,7 +560,7 @@ export function MessageList(props: MessageListProps) {
                   <View class={`${isDesktop ? "w-full max-w-lg" : "w-full"} max-w-full rounded-2xl bg-card border border-accent p-3 flex-col gap-2`}>
                     <Input
                       autoFocus
-                      class="min-h-16 max-h-40 text-sm text-foreground bg-transparent border-0"
+                      class="min-h-16 max-h-40 text-sm text-foreground bg-transparent border-0 placeholder:text-muted-foreground"
                       multiline
                       value={editingDraft()}
                       onChange={(e) => editingDraft.set(e.value)}

@@ -82,6 +82,7 @@
   },
   "composer": {
     "placeholderLocal": "输入问题，或键入 / 命令、@ 引用文件…",
+    "placeholderMobile": "发消息…",
     "placeholderCloud": "向 {{model}} 提问，或键入 / 命令…",
     "aiDisclaimer": "AI 生成内容可能存在错误，请核实重要信息。",
     "queuedLabel": "已排队",
@@ -212,7 +213,8 @@
     "mobilePastePair": "从剪贴板一键粘贴并连接",
     "mobilePairBtn": "配对",
     "tabNetwork": "网络与同步",
-    "networkSubtitle": "本地 AI 网关、5G 自建中继、扫码配对与多电脑同步"
+    "networkSubtitle": "本地 AI 网关、5G 自建中继、扫码配对与多电脑同步",
+    "mobileSummaryNotConnected": "未连接"
   },
   "models": {
     "localSubTab": "本地模型",

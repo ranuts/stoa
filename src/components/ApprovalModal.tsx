@@ -90,22 +90,32 @@ export function ApprovalModal(props: ApprovalModalProps) {
 
   return (
     <View
-      class="absolute inset-0 items-center justify-center p-4"
+      class={`absolute inset-0 ${desktop ? "items-center justify-center p-4" : "justify-end"}`}
       style={{
         zIndex: 100,
         paddingTop: Math.max(safeArea().top, 16),
-        paddingBottom: Math.max(keyboardFrame().height, safeArea().bottom, 16),
+        paddingBottom: desktop ? Math.max(keyboardFrame().height, safeArea().bottom, 16) : 0,
       }}
     >
       <View
         class="absolute inset-0"
-        style={{ backgroundColor: "rgba(0, 0, 0, 0.35)" }}
+        style={{ backgroundColor: desktop ? "rgba(0, 0, 0, 0.35)" : "rgba(0, 0, 0, 0.5)" }}
       />
       <View
-        class={`w-full max-w-lg rounded-3xl bg-background border shadow-2xl p-5 flex-col gap-3 ${
+        class={`w-full ${desktop ? "max-w-lg rounded-3xl border p-5" : "rounded-t-3xl border-t px-4 pt-3"} bg-card shadow-2xl flex-col gap-3 ${
           isHighRisk() ? "border-destructive/60" : "border-border"
         }`}
+        style={
+          !desktop
+            ? { paddingBottom: Math.max(keyboardFrame().height, safeArea().bottom, 20) }
+            : undefined
+        }
       >
+        <If when={!desktop}>
+          <View class="items-center pb-1">
+            <View class="w-9 h-1 rounded-full bg-muted-foreground/30" />
+          </View>
+        </If>
         <View class="flex-row items-center justify-between gap-2">
           <View class="flex-row items-center gap-2">
             <View
@@ -149,7 +159,7 @@ export function ApprovalModal(props: ApprovalModalProps) {
         </Scroll>
 
         <Input
-          class="w-full px-3 py-1.5 rounded-xl bg-card border border-input text-xs text-foreground"
+          class="w-full px-3 py-1.5 rounded-xl bg-card border border-input text-xs text-foreground placeholder:text-muted-foreground"
           placeholder={L("hitl.denyFeedbackPlaceholder")}
           value={feedback()}
           onChange={(e) => feedback.set(e.value)}

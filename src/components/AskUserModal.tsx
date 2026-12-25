@@ -32,11 +32,11 @@ export function AskUserModal(props: AskUserModalProps) {
 
   return (
     <View
-      class="absolute inset-0 items-center justify-center p-4"
+      class={`absolute inset-0 ${desktop ? "items-center justify-center p-4" : "justify-end"}`}
       style={{
         zIndex: 100,
         paddingTop: Math.max(safeArea().top, 16),
-        paddingBottom: Math.max(keyboardFrame().height, safeArea().bottom, 16),
+        paddingBottom: desktop ? Math.max(keyboardFrame().height, safeArea().bottom, 16) : 0,
       }}
     >
       <View
@@ -44,10 +44,22 @@ export function AskUserModal(props: AskUserModalProps) {
         focusable={false}
         accessibilityLabel="Dismiss question"
         class="absolute inset-0"
-        style={{ backgroundColor: "rgba(0, 0, 0, 0.35)" }}
+        style={{ backgroundColor: desktop ? "rgba(0, 0, 0, 0.35)" : "rgba(0, 0, 0, 0.5)" }}
         onPress={dismiss}
       />
-      <View class="w-full max-w-md max-h-full rounded-3xl bg-background border border-border shadow-2xl p-5 flex-col gap-3">
+      <View
+        class={`w-full ${desktop ? "max-w-md max-h-full rounded-3xl border p-5" : "rounded-t-3xl border-t px-4 pt-3"} bg-card border-border shadow-2xl flex-col gap-3`}
+        style={
+          !desktop
+            ? { paddingBottom: Math.max(keyboardFrame().height, safeArea().bottom, 20) }
+            : undefined
+        }
+      >
+        <If when={!desktop}>
+          <View class="items-center pb-1">
+            <View class="w-9 h-1 rounded-full bg-muted-foreground/30" />
+          </View>
+        </If>
         <View class="flex-row items-center justify-between gap-2">
           <View class="flex-row items-center gap-2">
             <Icon name="sparkles" size={16} tone="accent" />
@@ -97,7 +109,7 @@ export function AskUserModal(props: AskUserModalProps) {
         <View class="flex-row items-center gap-2 pt-1">
           <Input
             autoFocus={desktop}
-            class="flex-1 px-3 py-2 rounded-xl bg-card border border-input text-sm text-foreground"
+            class="flex-1 px-3 py-2 rounded-xl bg-card border border-input text-sm text-foreground placeholder:text-muted-foreground"
             placeholder={L("hitl.askUserPlaceholder")}
             value={customInput()}
             onChange={(e) => customInput.set(e.value)}

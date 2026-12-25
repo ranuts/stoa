@@ -163,7 +163,7 @@ export function ScheduledPage(props: ScheduledPageProps) {
 
             <Input
               autoFocus
-              class="w-full px-3 py-2 rounded-xl bg-background border border-border text-sm text-foreground"
+              class="w-full px-3 py-2 rounded-xl bg-background border border-border text-sm text-foreground placeholder:text-muted-foreground"
               placeholder={L("scheduled.titlePlaceholder")}
               value={titleDraft()}
               onChange={(e) => titleDraft.set(e.value)}
@@ -171,7 +171,7 @@ export function ScheduledPage(props: ScheduledPageProps) {
 
             <Input
               multiline
-              class="w-full min-h-16 px-3 py-2 rounded-xl bg-background border border-border text-sm text-foreground"
+              class="w-full min-h-16 px-3 py-2 rounded-xl bg-background border border-border text-sm text-foreground placeholder:text-muted-foreground"
               placeholder={L("scheduled.promptPlaceholder")}
               value={promptDraft()}
               onChange={(e) => promptDraft.set(e.value)}

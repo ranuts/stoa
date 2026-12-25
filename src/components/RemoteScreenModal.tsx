@@ -484,7 +484,7 @@ export function RemoteScreenModal(props: RemoteScreenModalProps) {
 
           <View class="flex-row items-center gap-2">
             <Input
-              class="flex-1 px-3 py-1.5 rounded-lg bg-zinc-950 border border-zinc-700 text-xs text-zinc-100"
+              class="flex-1 px-3 py-1.5 rounded-lg bg-zinc-950 border border-zinc-700 text-xs text-zinc-100 placeholder:text-muted-foreground"
               placeholder={L("remote.typePlaceholder")}
               value={textDraft()}
               onChange={(e) => textDraft.set(e.value)}

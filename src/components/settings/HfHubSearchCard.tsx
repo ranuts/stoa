@@ -73,7 +73,7 @@ export function HfHubSearchCard(props: HfHubSearchCardProps) {
       <Text class="text-xs font-medium text-foreground">{L("hf.title")}</Text>
       <View class="flex-row gap-2">
         <Input
-          class="flex-1 px-2.5 py-1.5 rounded-lg bg-background border border-border text-xs text-foreground"
+          class="flex-1 px-2.5 py-1.5 rounded-lg bg-background border border-border text-xs text-foreground placeholder:text-muted-foreground"
           placeholder={L("hf.placeholder")}
           value={hfQuery()}
           onChange={(e) => hfQuery.set(e.value)}

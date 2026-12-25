@@ -267,7 +267,7 @@ export function NetworkTab(props: SettingsModalProps) {
                   <If when={relayExpanded()}>
                     <View class="p-2.5 rounded-lg bg-secondary/60 border border-border/60 flex-col gap-2">
                       <Input
-                        class="w-full px-3 py-1.5 rounded-lg bg-background border border-input text-xs text-foreground"
+                        class="w-full px-3 py-1.5 rounded-lg bg-background border border-input text-xs text-foreground placeholder:text-muted-foreground"
                         placeholder="https://your-relay.workers.dev?key=..."
                         value={relayDraft()}
                         onChange={(e) => relayDraft.set(e.value)}
@@ -429,7 +429,7 @@ export function NetworkTab(props: SettingsModalProps) {
 
               <View class="flex-row items-center gap-2">
                 <Input
-                  class="flex-1 px-3 py-1.5 rounded-lg bg-background border border-input text-xs text-foreground"
+                  class="flex-1 px-3 py-1.5 rounded-lg bg-background border border-input text-xs text-foreground placeholder:text-muted-foreground"
                   placeholder="stoa://pair?url=..."
                   value={pairInput()}
                   onChange={(e) => pairInput.set(e.value)}

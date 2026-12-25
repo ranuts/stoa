@@ -86,7 +86,7 @@ export function MemoryTab(props: SettingsModalProps) {
             <Text class="text-sm font-medium text-foreground">{L("settings.customSysPrompt")}</Text>
             <Input
               multiline
-              class="w-full min-h-14 px-3 py-2 rounded-lg bg-background border border-border/80 text-xs text-foreground"
+              class="w-full min-h-14 px-3 py-2 rounded-lg bg-background border border-border/80 text-xs text-foreground placeholder:text-muted-foreground"
               placeholder={L("settings.customSysPromptPlaceholder")}
               value={props.customSystemPrompt()}
               onChange={(e) => props.onCustomSystemPromptChange(e.value)}
@@ -101,7 +101,7 @@ export function MemoryTab(props: SettingsModalProps) {
         <View class="rounded-xl bg-card border border-border/80 p-3.5 flex-col gap-3">
           <View class="flex-row items-center gap-2">
             <Input
-              class="flex-1 px-3 py-1.5 rounded-lg bg-background border border-input text-sm text-foreground"
+              class="flex-1 px-3 py-1.5 rounded-lg bg-background border border-input text-sm text-foreground placeholder:text-muted-foreground"
               placeholder={L("memory.placeholder")}
               value={draft()}
               onChange={(e) => draft.set(e.value)}
@@ -218,7 +218,7 @@ export function MemoryTab(props: SettingsModalProps) {
             />
             <View class="flex-1 flex-row gap-2">
               <Input
-                class="flex-1 px-2.5 py-1.5 rounded-lg bg-background border border-input text-xs text-foreground"
+                class="flex-1 px-2.5 py-1.5 rounded-lg bg-background border border-input text-xs text-foreground placeholder:text-muted-foreground"
                 placeholder={L("settings.skillPromptPlaceholder")}
                 value={newSkillPrompt()}
                 onChange={(e) => newSkillPrompt.set(e.value)}

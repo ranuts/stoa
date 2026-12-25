@@ -182,7 +182,7 @@ export function Sidebar(props: SidebarProps) {
         class={`px-5 ${isDesktop && detectPlatform() === "macos" ? "pt-10" : isDesktop ? "pt-3" : ""} pb-2`}
         style={!isDesktop ? { paddingTop: Math.max(safeArea().top, 12) } : undefined}
       >
-        <View class="h-9 flex-row items-center gap-2">
+        <View class="h-9 flex-row items-center gap-2 placeholder:text-muted-foreground">
           <Image src={appIcon} class="w-5 h-5 rounded-md" />
           <Text class="text-sm font-medium text-sidebar-foreground tracking-tight">Stoa</Text>
         </View>
@@ -382,7 +382,7 @@ export function Sidebar(props: SidebarProps) {
                         >
                           <Input
                             autoFocus
-                            class="flex-1 text-sm text-foreground bg-transparent border-0"
+                            class="flex-1 text-sm text-foreground bg-transparent border-0 placeholder:text-muted-foreground"
                             value={renameDraft()}
                             onChange={(e) => renameDraft.set(e.value)}
                             onBlur={() => {

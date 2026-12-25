@@ -736,6 +736,17 @@ function App() {
           remoteDeviceName={() => store.remoteDesktop()?.name ?? null}
           remoteDeviceCount={() => store.remoteDevices().length}
           remoteConnected={store.remoteConnected}
+          modelLabel={store.currentModelDisplay}
+          isModelReady={() =>
+            (store.routeTarget() === "local" && store.status().state === "online") ||
+            (store.routeTarget() === "cloud" &&
+              isCloudConfigReady(store.cloudConfig(), store.cloudProviderUrls()))
+          }
+          onOpenModelMenu={() => {
+            store.plusMenuOpen.set(false);
+            store.permMenuOpen.set(false);
+            store.modelMenuOpen.update((v) => !v);
+          }}
           unreadNotifications={unreadNotificationCount}
           onOpenNotifications={() => notificationsOpen.update((v) => !v)}
           onOpenDeviceSwitcher={remoteBridge.openDeviceSwitcher}
@@ -842,37 +853,42 @@ function App() {
                 </View>
               }
             >
-              <WelcomeStage
-                t={store.t}
-                desktop={desktop}
-                isReady={() =>
-                  (store.routeTarget() === "local" && store.status().state === "online") ||
-                  (store.routeTarget() === "cloud" &&
-                    isCloudConfigReady(store.cloudConfig(), store.cloudProviderUrls()))
-                }
-                readinessLabel={() => {
-                  const ready =
+              <View class="flex-1 flex-col">
+                <WelcomeStage
+                  t={store.t}
+                  desktop={desktop}
+                  isReady={() =>
                     (store.routeTarget() === "local" && store.status().state === "online") ||
                     (store.routeTarget() === "cloud" &&
-                      isCloudConfigReady(store.cloudConfig(), store.cloudProviderUrls()));
-                  if (ready) {
-                    const modeTag = store.routeTarget() === "cloud" ? "Cloud" : "Local";
-                    return `${modeTag} · ${store.currentModelDisplay()}`;
+                      isCloudConfigReady(store.cloudConfig(), store.cloudProviderUrls()))
                   }
-                  return tr(store.locale(), "a11y.chooseModelOrCloud");
-                }}
-                onOpenModels={() => openDrawer("models")}
-                onSelectStarter={(prompt) => {
-                  if (prompt.endsWith("\n\n")) {
-                    store.draft.set(prompt);
-                    focusComposer();
-                  } else {
-                    void sendPrompt(prompt);
-                  }
-                }}
-              >
-                {renderComposer("down")}
-              </WelcomeStage>
+                  readinessLabel={() => {
+                    const ready =
+                      (store.routeTarget() === "local" && store.status().state === "online") ||
+                      (store.routeTarget() === "cloud" &&
+                        isCloudConfigReady(store.cloudConfig(), store.cloudProviderUrls()));
+                    if (ready) {
+                      const modeTag = store.routeTarget() === "cloud" ? "Cloud" : "Local";
+                      return `${modeTag} · ${store.currentModelDisplay()}`;
+                    }
+                    return tr(store.locale(), "a11y.chooseModelOrCloud");
+                  }}
+                  onOpenModels={() => openDrawer("models")}
+                  onSelectStarter={(prompt) => {
+                    if (prompt.endsWith("\n\n")) {
+                      store.draft.set(prompt);
+                      if (desktop) focusComposer();
+                    } else {
+                      void sendPrompt(prompt);
+                    }
+                  }}
+                >
+                  {desktop ? renderComposer("down") : undefined}
+                </WelcomeStage>
+                <If when={!desktop}>
+                  <View class="px-3 pb-3 pt-1.5">{renderComposer("up")}</View>
+                </If>
+              </View>
             </If>
           }
         >

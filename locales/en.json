@@ -82,6 +82,7 @@
   },
   "composer": {
     "placeholderLocal": "Ask anything, or type / for commands, @ for files…",
+    "placeholderMobile": "Message Stoa…",
     "placeholderCloud": "Ask {{model}}, or type / for commands…",
     "aiDisclaimer": "AI-generated content may contain mistakes. Please verify important information.",
     "queuedLabel": "Queued",
@@ -212,7 +213,8 @@
     "mobilePastePair": "Paste from Clipboard & Connect",
     "mobilePairBtn": "Pair",
     "tabNetwork": "Network & Sync",
-    "networkSubtitle": "Local AI Gateway, 5G self-hosted relay, QR pairing & multi-desktop sync"
+    "networkSubtitle": "Local AI Gateway, 5G self-hosted relay, QR pairing & multi-desktop sync",
+    "mobileSummaryNotConnected": "Not paired"
   },
   "models": {
     "localSubTab": "Local Models",

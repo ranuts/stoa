@@ -703,7 +703,7 @@ export function ModelsTab(props: SettingsModalProps) {
                           </Text>
                           <View class="flex-row items-center gap-2">
                             <Input
-                              class="flex-1 px-3 py-1.5 rounded-lg bg-background border border-input text-xs text-foreground"
+                              class="flex-1 px-3 py-1.5 rounded-lg bg-background border border-input text-xs text-foreground placeholder:text-muted-foreground"
                               placeholder={prov().keyPlaceholder}
                               masked
                               value={savedKey()}
@@ -737,7 +737,7 @@ export function ModelsTab(props: SettingsModalProps) {
                             </If>
                           </View>
                           <Input
-                            class="w-full px-3 py-1.5 rounded-lg bg-background border border-input text-xs text-foreground"
+                            class="w-full px-3 py-1.5 rounded-lg bg-background border border-input text-xs text-foreground placeholder:text-muted-foreground"
                             placeholder={prov().baseUrl}
                             value={props.cloudProviderUrls()[prov().id] ?? prov().baseUrl}
                             onChange={(e) => props.onSaveProviderUrl(prov().id, e.value)}
@@ -796,7 +796,7 @@ export function ModelsTab(props: SettingsModalProps) {
                           <If when={prov().category !== "cli-agent"}>
                             <View class="flex-row items-center gap-2 pt-0.5">
                               <Input
-                                class="flex-1 px-2.5 py-1 rounded-lg bg-background border border-input text-xs text-foreground"
+                                class="flex-1 px-2.5 py-1 rounded-lg bg-background border border-input text-xs text-foreground placeholder:text-muted-foreground"
                                 placeholder={L("models.manualModelPlaceholder")}
                                 value={customModelDraft()}
                                 onChange={(e) => customModelDraft.set(e.value)}

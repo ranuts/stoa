@@ -446,11 +446,13 @@ export function Composer(props: ComposerProps) {
                 autoFocus={props.desktop}
                 multiline
                 submitBehavior="submit"
-                class="w-full min-h-9 max-h-56 py-1 bg-transparent text-sm text-foreground"
+                class="w-full min-h-9 max-h-56 py-1 bg-transparent text-sm text-foreground placeholder:text-muted-foreground"
                 placeholder={
-                  props.routeTarget() === "cloud"
-                    ? L("composer.placeholderCloud", { model: props.currentModelDisplay() })
-                    : L("composer.placeholderLocal")
+                  !props.desktop
+                    ? L("composer.placeholderMobile")
+                    : props.routeTarget() === "cloud"
+                      ? L("composer.placeholderCloud", { model: props.currentModelDisplay() })
+                      : L("composer.placeholderLocal")
                 }
                 value={props.draft()}
                 onFocus={() => inputFocused.set(true)}
@@ -469,13 +471,13 @@ export function Composer(props: ComposerProps) {
                 }}
               />
 
-              {/* Refined Action Bar: [+] [Model ▾] [Perm ▾] [Think] [Web] —— [Ctx%] [Voice] [Send] */}
-              <View class="flex-row items-center justify-between pt-2.5 gap-2">
-                <View class="flex-row items-center gap-1 flex-wrap">
+              {/* Refined Action Bar: Desktop full strip vs Mobile ultra-clean thumb bar */}
+              <View class="flex-row items-center justify-between pt-2 gap-2">
+                <View class="flex-row items-center gap-1.5 flex-wrap flex-1 min-w-0">
                   <View
                     role="button"
                     accessibilityLabel={L("composer.attachOptions")}
-                    class={`w-8 h-8 -ml-2 rounded-full items-center justify-center transition-all duration-150 active:scale-95 focus-visible:ring-2 focus-visible:ring-ring ${
+                    class={`${props.desktop ? "w-8 h-8 -ml-2" : "w-9 h-9 bg-secondary border border-border/70"} rounded-full items-center justify-center transition-all duration-150 active:scale-95 focus-visible:ring-2 focus-visible:ring-ring ${
                       props.plusMenuOpen() ? "bg-muted" : "hover:bg-muted/70"
                     }`}
                     onPress={() => {
@@ -484,9 +486,11 @@ export function Composer(props: ComposerProps) {
                       props.onTogglePlusMenu();
                     }}
                   >
-                    <Icon name="plus" size={16} tone="foreground" />
+                    <Icon name="plus" size={props.desktop ? 16 : 18} tone="foreground" />
                   </View>
 
+                  {/* On mobile, model switcher lives in centered TopBar pill; keep only active mode chips here */}
+                  <If when={props.desktop}>
                   <View
                     role="button"
                     accessibilityLabel={L("composer.switchModel")}
@@ -561,17 +565,17 @@ export function Composer(props: ComposerProps) {
                       <Icon name="chevron-down" size={12} tone="muted" />
                     </If>
                   </View>
+                  </If>
 
-                  {/* Direct 1-click Thinking toggle: icon-only when off, labeled pill when on */}
+                  {/* Direct 1-click Thinking toggle: on mobile show compact labeled pill only when active */}
+                  <If when={props.desktop || props.enableThinking()}>
                   <View
                     role="button"
                     accessibilityLabel={props.t().thinkingOn}
                     tooltip={<Tooltip>{props.t().thinkingOn}</Tooltip>}
-                    class={`h-8 rounded-full flex-row items-center justify-center gap-1 transition-all duration-150 active:scale-95 focus-visible:ring-2 focus-visible:ring-ring ${
+                    class={`${props.desktop ? "h-8" : "h-8 px-2.5"} rounded-full flex-row items-center justify-center gap-1 transition-all duration-150 active:scale-95 focus-visible:ring-2 focus-visible:ring-ring ${
                       props.enableThinking()
-                        ? props.desktop
-                          ? "px-2.5 bg-accent/10"
-                          : "w-8 bg-accent/10"
+                        ? "px-2.5 bg-accent/15 border border-accent/30"
                         : "w-8 hover:bg-muted/70"
                     }`}
                     onPress={props.onToggleThinking}
@@ -581,23 +585,23 @@ export function Composer(props: ComposerProps) {
                       size={13}
                       tone={props.enableThinking() ? "accent" : "muted"}
                     />
-                    <If when={props.enableThinking() && props.desktop}>
+                    <If when={props.enableThinking()}>
                       <Text class="text-xs leading-4 font-medium text-accent">
                         {L("composerBar.think")}
                       </Text>
                     </If>
                   </View>
+                  </If>
 
-                  {/* Direct 1-click Web Search toggle: icon-only when off, labeled pill when on */}
+                  {/* Direct 1-click Web Search toggle: on mobile show compact labeled pill only when active */}
+                  <If when={props.desktop || props.webSearchEnabled()}>
                   <View
                     role="button"
                     accessibilityLabel="Toggle web search"
                     tooltip={<Tooltip>{L("composer.webSearchMenu")}</Tooltip>}
-                    class={`h-8 rounded-full flex-row items-center justify-center gap-1 transition-all duration-150 active:scale-95 focus-visible:ring-2 focus-visible:ring-ring ${
+                    class={`${props.desktop ? "h-8" : "h-8 px-2.5"} rounded-full flex-row items-center justify-center gap-1 transition-all duration-150 active:scale-95 focus-visible:ring-2 focus-visible:ring-ring ${
                       props.webSearchEnabled()
-                        ? props.desktop
-                          ? "px-2.5 bg-accent/10"
-                          : "w-8 bg-accent/10"
+                        ? "px-2.5 bg-accent/15 border border-accent/30"
                         : "w-8 hover:bg-muted/70"
                     }`}
                     onPress={props.onToggleWebSearch}
@@ -607,12 +611,13 @@ export function Composer(props: ComposerProps) {
                       size={13}
                       tone={props.webSearchEnabled() ? "accent" : "muted"}
                     />
-                    <If when={props.webSearchEnabled() && props.desktop}>
+                    <If when={props.webSearchEnabled()}>
                       <Text class="text-xs leading-4 font-medium text-accent">
                         {L("composerBar.web")}
                       </Text>
                     </If>
                   </View>
+                  </If>
                 </View>
 
                 <View class="flex-row items-center gap-1.5">
@@ -692,12 +697,12 @@ export function Composer(props: ComposerProps) {
                         ? L("composer.stopGeneration")
                         : L("composer.sendMessage")
                     }
-                    class={`${props.desktop ? "w-8 h-8" : "w-10 h-10"} rounded-full items-center justify-center transition-all duration-150 active:scale-90 focus-visible:ring-2 focus-visible:ring-ring ${
+                    class={`${props.desktop ? "w-8 h-8" : "w-9 h-9"} rounded-full items-center justify-center transition-all duration-150 active:scale-90 focus-visible:ring-2 focus-visible:ring-ring ${
                       props.isGenerating() && !props.draft().trim()
                         ? "bg-foreground shadow-xs hover:opacity-85"
                         : props.canSend() || (props.isGenerating() && props.draft().trim().length > 0)
                           ? "bg-primary shadow-xs hover:opacity-90"
-                          : "bg-muted/70"
+                          : "bg-secondary border border-border"
                     }`}
                     onPress={() => {
                       if (props.isGenerating() && !props.draft().trim()) {

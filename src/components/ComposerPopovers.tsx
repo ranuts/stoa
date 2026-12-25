@@ -366,13 +366,70 @@ export function ComposerPopovers(props: ComposerPopoversProps) {
         </View>
       </If>
 
-      {/* Compact `+` Attachments & Modes Popover */}
+      {/* Compact `+` Attachments & Modes Popover (Desktop) / Rich Native Sheet (Mobile) */}
       <If when={props.plusMenuOpen()}>
         <View
-          class={`absolute z-30 ${anchorClass()} left-0 w-60 rounded-2xl bg-popover border border-border shadow-xl p-1.5 overflow-hidden`}
+          class={`absolute z-30 ${anchorClass()} ${props.desktop ? "left-0 w-60" : "left-0 right-0"} rounded-2xl bg-popover border border-border shadow-xl p-2 overflow-hidden`}
         >
+          <If when={!props.desktop}>
+            <View class="items-center pb-2">
+              <View class="w-9 h-1 rounded-full bg-muted-foreground/30" />
+            </View>
+          </If>
           <Scroll class={scrollMaxClass()}>
             <View class="flex-col gap-0.5">
+          {/* Mobile-native Mode Toggles (Web Search, Deep Thinking, Permission) inside `+` sheet */}
+          <If when={!props.desktop}>
+            <View
+              role="button"
+              class="px-3 py-2.5 rounded-xl active:bg-muted flex-row items-center justify-between gap-2"
+              onPress={() => {
+                props.onToggleWebSearch();
+              }}
+            >
+              <View class="flex-row items-center gap-2.5">
+                <Icon name="search" size={16} tone={props.webSearchEnabled() ? "accent" : "muted"} />
+                <Text class="text-sm font-medium text-foreground">{L("composer.webSearchMenu")}</Text>
+              </View>
+              <View class={`px-2 py-0.5 rounded-full ${props.webSearchEnabled() ? "bg-accent/15" : "bg-secondary"}`}>
+                <Text class={`text-xs font-medium ${props.webSearchEnabled() ? "text-accent" : "text-muted-foreground"}`}>
+                  {props.webSearchEnabled() ? L("common.on") : L("common.off")}
+                </Text>
+              </View>
+            </View>
+            <View
+              role="button"
+              class="px-3 py-2.5 rounded-xl active:bg-muted flex-row items-center justify-between gap-2"
+              onPress={() => {
+                props.onToggleThinking();
+              }}
+            >
+              <View class="flex-row items-center gap-2.5">
+                <Icon name="sparkles" size={16} tone={props.enableThinking() ? "accent" : "muted"} />
+                <Text class="text-sm font-medium text-foreground">{props.t().thinkingOn}</Text>
+              </View>
+              <View class={`px-2 py-0.5 rounded-full ${props.enableThinking() ? "bg-accent/15" : "bg-secondary"}`}>
+                <Text class={`text-xs font-medium ${props.enableThinking() ? "text-accent" : "text-muted-foreground"}`}>
+                  {props.enableThinking() ? L("common.on") : L("common.off")}
+                </Text>
+              </View>
+            </View>
+            <View
+              role="button"
+              class="px-3 py-2.5 rounded-xl active:bg-muted flex-row items-center justify-between gap-2"
+              onPress={() => {
+                props.onClosePlusMenu();
+                props.onTogglePermMenu();
+              }}
+            >
+              <View class="flex-row items-center gap-2.5">
+                <Icon name="shield" size={16} tone="muted" />
+                <Text class="text-sm font-medium text-foreground">{L("composer.permMenuTitle")}</Text>
+              </View>
+              <Icon name="chevron-right" size={14} tone="muted" />
+            </View>
+            <View class="h-px bg-border my-1" />
+          </If>
           <If when={props.desktop}>
             <View
               role="button"
