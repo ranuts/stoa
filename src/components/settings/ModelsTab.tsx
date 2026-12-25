@@ -1,10 +1,6 @@
-import { Clipboard, colorScheme, computed, effect, signal, Text, View } from "nsh";
+import { Clipboard, colorScheme, computed, signal, Text, View } from "nsh";
 import { Input } from "nsh/base";
-import {
-  CLI_AGENT_DEFINITIONS,
-  detectInstalledCliAgents,
-  type DetectedCliAgent,
-} from "../../cli-backend";
+import { CLI_AGENT_DEFINITIONS } from "../../cli-backend";
 import {
   CLOUD_PROVIDERS,
   detectCloudProvider,
@@ -13,13 +9,6 @@ import {
   type CloudProviderPreset,
 } from "../../cloud-presets";
 import { evaluateModelFit, wiredLimitCommand } from "../../fit";
-import {
-  buildModelSpecFromHfFile,
-  listRepoGgufFiles,
-  searchHuggingFaceGgufRepos,
-  type HfGgufFile,
-  type HfRepoSummary,
-} from "../../hf-search";
 import { tr, type I18nKey } from "../../i18n";
 import { MODELS, type ModelSpec } from "../../models";
 import { connectOpenRouterOAuthPkce } from "../../openrouter-oauth";
@@ -32,6 +21,8 @@ import {
   setProviderFailoverOrder,
   type DetectedLocalGateway,
 } from "../../provider-pool";
+import { CliBackendsCard } from "./CliBackendsCard";
+import { HfHubSearchCard } from "./HfHubSearchCard";
 import { FormRow, SettingsPageHeader, SwitchRow, type SettingsModalProps } from "./shared";
 
 const PRIMARY_MODELS = MODELS.slice(0, 3);
@@ -44,17 +35,8 @@ export function ModelsTab(props: SettingsModalProps) {
   const oauthConnecting = signal<boolean>(false);
   const scanningLocalGw = signal<boolean>(false);
   const detectedGateways = signal<DetectedLocalGateway[]>([]);
-  const scanningClis = signal<boolean>(false);
-  const detectedClis = signal<DetectedCliAgent[]>([]);
-  let cliAutoScanned = false;
   const failoverOrderNonce = signal<number>(0);
   const customModelDraft = signal<string>("");
-  const hfQuery = signal<string>("");
-  const hfSearching = signal<boolean>(false);
-  const hfRepos = signal<HfRepoSummary[]>([]);
-  const hfExpandedRepo = signal<string | null>(null);
-  const hfFiles = signal<HfGgufFile[]>([]);
-  const hfLoadingFiles = signal<boolean>(false);
 
   const handleOpenRouterOAuth = async (prov: CloudProviderPreset) => {
     if (oauthConnecting()) return;
@@ -134,80 +116,6 @@ export function ModelsTab(props: SettingsModalProps) {
     props.onNotice(L("models.localGwConnected", { name: gw.name }));
   };
 
-  const handleDetectClis = async (silent = false) => {
-    if (scanningClis()) return;
-    scanningClis.set(true);
-    try {
-      const found = await detectInstalledCliAgents();
-      detectedClis.set(found);
-      if (!silent) {
-        const installedCount = found.filter((c) => c.installed).length;
-        props.onNotice(
-          installedCount > 0
-            ? L("models.cliScanFound", { count: installedCount })
-            : L("models.cliScanNone"),
-        );
-      }
-    } finally {
-      scanningClis.set(false);
-    }
-  };
-
-  effect(() => {
-    if (props.desktop && props.modelsSubTab() === "cloud" && !cliAutoScanned) {
-      cliAutoScanned = true;
-      void handleDetectClis(true);
-    }
-  });
-
-  const handleConnectCliAgent = (cli: DetectedCliAgent) => {
-    const def = CLI_AGENT_DEFINITIONS[cli.id];
-    props.onSaveProviderUrl(def.providerId, def.baseUrl);
-    props.onSaveProviderKey(def.providerId, "cli-session");
-    props.onSetProviderModels(def.providerId, def.models);
-    props.onActivateCloudModel(def.providerId, def.baseUrl, def.defaultModel);
-    props.onNotice(
-      L("models.cliConnected", { name: zh() ? cli.labelZh : cli.label }),
-    );
-  };
-
-  const handleSearchHf = async () => {
-    const q = hfQuery().trim();
-    if (!q) return;
-    hfSearching.set(true);
-    hfExpandedRepo.set(null);
-    hfFiles.set([]);
-    try {
-      const repos = await searchHuggingFaceGgufRepos(q, 6);
-      hfRepos.set(repos);
-      if (repos.length === 0) {
-        props.onNotice(L("hf.noRepos"));
-      }
-    } catch (err) {
-      props.onNotice(`HF: ${err instanceof Error ? err.message : String(err)}`);
-    } finally {
-      hfSearching.set(false);
-    }
-  };
-
-  const handleToggleHfRepo = async (repoId: string) => {
-    if (hfExpandedRepo() === repoId) {
-      hfExpandedRepo.set(null);
-      hfFiles.set([]);
-      return;
-    }
-    hfExpandedRepo.set(repoId);
-    hfLoadingFiles.set(true);
-    try {
-      const files = await listRepoGgufFiles(repoId);
-      hfFiles.set(files.slice(0, 10));
-    } catch (err) {
-      props.onNotice(`HF: ${err instanceof Error ? err.message : String(err)}`);
-      hfFiles.set([]);
-    } finally {
-      hfLoadingFiles.set(false);
-    }
-  };
   const L = (k: I18nKey, p?: Record<string, string | number>) => tr(props.locale(), k, p);
   const zh = () => props.locale() === "zh";
 
@@ -451,98 +359,14 @@ export function ModelsTab(props: SettingsModalProps) {
 
           {/* HuggingFace GGUF Hub Search + Live Fit Picker */}
           <If when={props.desktop}>
-            <View class="rounded-xl bg-card border border-border p-3 flex-col gap-2">
-              <Text class="text-xs font-medium text-foreground">
-                {L("hf.title")}
-              </Text>
-              <View class="flex-row gap-2">
-                <Input
-                  class="flex-1 px-2.5 py-1.5 rounded-lg bg-background border border-border text-xs text-foreground"
-                  placeholder={L("hf.placeholder")}
-                  value={hfQuery()}
-                  onChange={(e) => hfQuery.set(e.value)}
-                  onSubmit={() => void handleSearchHf()}
-                />
-                <View
-                  role="button"
-                  class="px-3 py-1.5 rounded-lg bg-primary justify-center"
-                  onPress={() => void handleSearchHf()}
-                >
-                  <Text class="text-xs font-medium text-primary-foreground">
-                    {hfSearching() ? "…" : L("hf.searchBtn")}
-                  </Text>
-                </View>
-              </View>
-              <If when={hfRepos().length > 0}>
-                <View class="flex-col border-t border-border/70 pt-1">
-                  <Each of={hfRepos()} key={(r) => r.id}>
-                    {(repo) => {
-                      const open = () => hfExpandedRepo() === repo().id;
-                      return (
-                        <View class="py-1.5 border-b border-border/50 flex-col gap-1">
-                          <View
-                            role="button"
-                            class="flex-row items-center justify-between gap-2"
-                            onPress={() => void handleToggleHfRepo(repo().id)}
-                          >
-                            <Text class="text-xs font-medium text-foreground flex-1" style={{ numberOfLines: 1 }}>
-                              {repo().id}
-                            </Text>
-                            <Text class="text-xs text-muted-foreground">
-                              ↓ {repo().downloads.toLocaleString()} {open() ? "▲" : "▼"}
-                            </Text>
-                          </View>
-                          <If when={open()}>
-                            <View class="pl-2 pt-1 flex-col gap-1">
-                              <If when={hfLoadingFiles()}>
-                                <Text class="text-xs text-muted-foreground">
-                                  {L("hf.loadingQuants")}
-                                </Text>
-                              </If>
-                              <Each of={hfFiles()} key={(f) => f.fileName}>
-                                {(file) => {
-                                  const fit = () =>
-                                    evaluateModelFit(
-                                      file().sizeGb,
-                                      props.contextMode(),
-                                      props.hardware().usableBudgetGb,
-                                    );
-                                  return (
-                                    <View class="flex-row items-center justify-between gap-2 py-1">
-                                      <View class="flex-1 min-w-0">
-                                        <Text class="text-xs text-foreground" style={{ numberOfLines: 1 }}>
-                                          {file().quant} · {file().sizeGb} GB ({fit().label})
-                                        </Text>
-                                        <Text class="text-xs text-muted-foreground" style={{ numberOfLines: 1 }}>
-                                          {file().fileName}
-                                        </Text>
-                                      </View>
-                                      <View
-                                        role="button"
-                                        class="px-2.5 py-1 rounded-md bg-muted hover:bg-muted/80"
-                                        onPress={() => {
-                                          const spec = buildModelSpecFromHfFile(file());
-                                          if (props.onAddHfModel) props.onAddHfModel(spec);
-                                          else props.onDownloadModel(spec);
-                                        }}
-                                      >
-                                        <Text class="text-xs font-medium text-foreground">
-                                          {L("hf.addDownload")}
-                                        </Text>
-                                      </View>
-                                    </View>
-                                  );
-                                }}
-                              </Each>
-                            </View>
-                          </If>
-                        </View>
-                      );
-                    }}
-                  </Each>
-                </View>
-              </If>
-            </View>
+            <HfHubSearchCard
+              locale={props.locale}
+              contextMode={props.contextMode}
+              hardware={props.hardware}
+              onAddHfModel={props.onAddHfModel}
+              onDownloadModel={props.onDownloadModel}
+              onNotice={props.onNotice}
+            />
           </If>
 
           <View
@@ -599,97 +423,18 @@ export function ModelsTab(props: SettingsModalProps) {
 
           {/* Official Subscription CLI Backends (Route B: spawns native `claude` / `codex` / `gemini` binaries) */}
           <If when={props.desktop}>
-            <View class="rounded-xl bg-card border border-border/80 p-3.5 flex-col gap-2.5">
-              <View class="flex-row items-center justify-between gap-2">
-                <View class="flex-1 min-w-0">
-                  <Text class="text-sm font-semibold text-foreground">
-                    {L("models.cliBackendsTitle")}
-                  </Text>
-                  <Text class="text-xs text-muted-foreground mt-0.5">
-                    {L("models.cliBackendsDesc")}
-                  </Text>
-                </View>
-                <View
-                  role="button"
-                  class="px-3 py-1.5 rounded-lg bg-primary hover:opacity-90 active:scale-95 transition-all"
-                  onPress={() => void handleDetectClis()}
-                >
-                  <Text class="text-xs font-medium text-primary-foreground">
-                    {scanningClis() ? L("models.scanningBtn") : L("models.cliScanBtn")}
-                  </Text>
-                </View>
-              </View>
-              <If when={detectedClis().length > 0}>
-                <View class="flex-col gap-1.5 pt-1 border-t border-border/60">
-                  <Each of={detectedClis()} key={(c) => c.id}>
-                    {(cli) => {
-                      const isActiveCli = () =>
-                        props.routeTarget() === "cloud" &&
-                        props.cloudConfig().baseUrl === CLI_AGENT_DEFINITIONS[cli().id].baseUrl;
-                      return (
-                        <View class="px-2.5 py-2 rounded-lg bg-secondary/70 border border-border/60 flex-row items-center justify-between gap-2">
-                          <View class="flex-row items-center gap-2 flex-1 min-w-0">
-                            <View
-                              class="w-2 h-2 rounded-full"
-                              style={{
-                                backgroundColor: cli().installed ? "#28a948" : "#9a9aa4",
-                              }}
-                            />
-                            <View class="flex-1 min-w-0">
-                              <Text
-                                class="text-xs font-medium text-foreground"
-                                style={{ numberOfLines: 1 }}
-                              >
-                                {zh() ? cli().labelZh : cli().label}
-                              </Text>
-                              <Text
-                                class="text-xs text-muted-foreground"
-                                style={{ numberOfLines: 1 }}
-                              >
-                                {cli().installed
-                                  ? `${cli().version || cli().binaryPath} · ${cli().loginCmd}`
-                                  : cli().installCmd}
-                              </Text>
-                            </View>
-                          </View>
-                          <View class="flex-row items-center gap-1.5">
-                            <View
-                              role="button"
-                              class="px-2 py-1 rounded-md bg-card border border-border hover:bg-muted/80 active:scale-95"
-                              onPress={() => {
-                                const cmd = cli().installed ? cli().loginCmd : cli().installCmd;
-                                void Clipboard.writeText(cmd).then(() =>
-                                  props.onNotice(L("connectors.copiedGatewayUrl", { url: cmd })),
-                                );
-                              }}
-                            >
-                              <Text class="text-xs text-muted-foreground">
-                                {cli().installed
-                                  ? L("models.cliCopyLogin")
-                                  : L("models.cliCopyInstall")}
-                              </Text>
-                            </View>
-                            <If when={cli().installed}>
-                              <View
-                                role="button"
-                                class={`px-2.5 py-1 rounded-md active:scale-95 ${
-                                  isActiveCli() ? "bg-emerald-600" : "bg-primary"
-                                }`}
-                                onPress={() => handleConnectCliAgent(cli())}
-                              >
-                                <Text class="text-xs font-medium text-primary-foreground">
-                                  {isActiveCli() ? L("common.connected") : L("common.connect")}
-                                </Text>
-                              </View>
-                            </If>
-                          </View>
-                        </View>
-                      );
-                    }}
-                  </Each>
-                </View>
-              </If>
-            </View>
+            <CliBackendsCard
+              desktop={props.desktop}
+              active={() => props.modelsSubTab() === "cloud"}
+              locale={props.locale}
+              routeTarget={props.routeTarget}
+              cloudConfig={props.cloudConfig}
+              onSaveProviderUrl={props.onSaveProviderUrl}
+              onSaveProviderKey={props.onSaveProviderKey}
+              onSetProviderModels={props.onSetProviderModels}
+              onActivateCloudModel={props.onActivateCloudModel}
+              onNotice={props.onNotice}
+            />
           </If>
 
           {/* Visual Failover Chain Card (shows exact Primary -> Backup 1 -> Backup 2 order) */}

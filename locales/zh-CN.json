@@ -690,7 +690,10 @@
     "remoteApprovalWaiting": "桌面端等待审批：{tool}",
     "approvalRequired": "需要审批：{tool}",
     "remoteReconnected": "已重连 {{name}} · 已同步最新会话状态",
-    "remoteReconnectedPending": "已重连 {{name}} · 有待处理审批"
+    "remoteReconnectedPending": "已重连 {{name}} · 有待处理审批",
+    "testBtn": "测试",
+    "testTitle": "Stoa 通知通路正常",
+    "testBody": "后台回复、高危审批与远程提醒将通过此通道实时送达。"
   },
   "storage": {
     "sectionTitle": "本地存储与缓存管理",

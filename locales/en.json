@@ -690,7 +690,10 @@
     "remoteApprovalWaiting": "Desktop approval needed: {tool}",
     "approvalRequired": "Approval needed: {tool}",
     "remoteReconnected": "Reconnected to {{name}} · synced latest state",
-    "remoteReconnectedPending": "Reconnected to {{name}} · approval waiting"
+    "remoteReconnectedPending": "Reconnected to {{name}} · approval waiting",
+    "testBtn": "Test",
+    "testTitle": "Stoa Notifications Ready",
+    "testBody": "Background replies, HITL approvals, and remote alerts will arrive here."
   },
   "storage": {
     "sectionTitle": "Local Storage & Cache",

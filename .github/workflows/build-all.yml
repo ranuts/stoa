@@ -97,8 +97,21 @@ jobs:
           echo "$HOME/.nsh/bin" >> "$GITHUB_PATH"
           "$HOME/.nsh/bin/nsh" component add android
       - name: Package slim Android APK (arm64-v8a)
+        env:
+          STOA_ANDROID_KEYSTORE_BASE64: ${{ secrets.STOA_ANDROID_KEYSTORE_BASE64 }}
+          STOA_ANDROID_KEYSTORE_PASS: ${{ secrets.STOA_ANDROID_KEYSTORE_PASS }}
+          STOA_ANDROID_KEY_ALIAS: ${{ secrets.STOA_ANDROID_KEY_ALIAS }}
         run: |
-          nsh package --target android --abi arm64-v8a
+          if [ -n "${STOA_ANDROID_KEYSTORE_BASE64:-}" ]; then
+            echo "$STOA_ANDROID_KEYSTORE_BASE64" | base64 --decode > /tmp/stoa-release.keystore
+            nsh package --target android --abi arm64-v8a \
+              --keystore /tmp/stoa-release.keystore \
+              --keystore-pass "${STOA_ANDROID_KEYSTORE_PASS}" \
+              --key-alias "${STOA_ANDROID_KEY_ALIAS:-stoa}"
+            rm -f /tmp/stoa-release.keystore
+          else
+            nsh package --target android --abi arm64-v8a
+          fi
           cp .nsh/out/Stoa.apk .nsh/out/Stoa-android.apk
       - name: Upload Android APK artifact
         uses: actions/upload-artifact@v4

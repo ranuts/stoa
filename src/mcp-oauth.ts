@@ -1,7 +1,6 @@
-import * as fs from "fs/promises";
 import { openUrl } from "nsh";
 import process, { run, spawn } from "process";
-import { detectPlatform } from "./platform";
+import { detectPlatform, resolveJsRuntimeBinary } from "./platform";
 
 export interface OAuthTokenResult {
   accessToken: string;
@@ -57,14 +56,6 @@ export async function tryReadLocalGhToken(): Promise<string | null> {
     }
   }
   return null;
-}
-
-async function resolveNodeBinary(): Promise<string> {
-  const candidates = ["/opt/homebrew/bin/bun", "/usr/local/bin/bun", "/usr/bin/bun", "/opt/homebrew/bin/node", "/usr/local/bin/node", "/usr/bin/node"];
-  for (const c of candidates) {
-    if (await fs.exists(c).catch(() => false)) return c;
-  }
-  return "bun";
 }
 
 function isLoopbackHost(hostname: string): boolean {
@@ -251,7 +242,7 @@ export async function runMcpOAuthFlow(
     throw new Error("OAuth server does not support Dynamic Client Registration (DCR).");
   }
 
-  const nodeBin = await resolveNodeBinary();
+  const nodeBin = await resolveJsRuntimeBinary();
 
   return await new Promise<OAuthTokenResult>((resolve, reject) => {
     const child = spawn(nodeBin, ["--input-type=module", "-e", OAUTH_LOOPBACK_SCRIPT], { lines: true });

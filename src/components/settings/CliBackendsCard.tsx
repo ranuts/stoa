@@ -1,0 +1,153 @@
+import { Clipboard, effect, signal, Text, View } from "nsh";
+import {
+  CLI_AGENT_DEFINITIONS,
+  detectInstalledCliAgents,
+  type DetectedCliAgent,
+} from "../../cli-backend";
+import { tr, type I18nKey, type Locale } from "../../i18n";
+import type { CloudConfig, RouteTarget } from "../../types";
+
+export interface CliBackendsCardProps {
+  desktop: boolean;
+  active: () => boolean;
+  locale: () => Locale;
+  routeTarget: () => RouteTarget;
+  cloudConfig: () => CloudConfig;
+  onSaveProviderUrl: (providerId: string, baseUrl: string) => void;
+  onSaveProviderKey: (providerId: string, apiKey: string) => void;
+  onSetProviderModels: (providerId: string, models: string[]) => void;
+  onActivateCloudModel: (providerId: string, baseUrl: string, model: string) => void;
+  onNotice: (msg: string) => void;
+}
+
+export function CliBackendsCard(props: CliBackendsCardProps) {
+  const scanningClis = signal<boolean>(false);
+  const detectedClis = signal<DetectedCliAgent[]>([]);
+  let cliAutoScanned = false;
+
+  const L = (k: I18nKey, p?: Record<string, string | number>) => tr(props.locale(), k, p);
+  const zh = () => props.locale() === "zh";
+
+  const handleDetectClis = async (silent = false) => {
+    if (scanningClis()) return;
+    scanningClis.set(true);
+    try {
+      const found = await detectInstalledCliAgents();
+      detectedClis.set(found);
+      if (!silent) {
+        const installedCount = found.filter((c) => c.installed).length;
+        props.onNotice(
+          installedCount > 0
+            ? L("models.cliScanFound", { count: installedCount })
+            : L("models.cliScanNone"),
+        );
+      }
+    } finally {
+      scanningClis.set(false);
+    }
+  };
+
+  effect(() => {
+    if (props.desktop && props.active() && !cliAutoScanned) {
+      cliAutoScanned = true;
+      void handleDetectClis(true);
+    }
+  });
+
+  const handleConnectCliAgent = (cli: DetectedCliAgent) => {
+    const def = CLI_AGENT_DEFINITIONS[cli.id];
+    props.onSaveProviderUrl(def.providerId, def.baseUrl);
+    props.onSaveProviderKey(def.providerId, "cli-session");
+    props.onSetProviderModels(def.providerId, def.models);
+    props.onActivateCloudModel(def.providerId, def.baseUrl, def.defaultModel);
+    props.onNotice(L("models.cliConnected", { name: zh() ? cli.labelZh : cli.label }));
+  };
+
+  return (
+    <View class="rounded-xl bg-card border border-border/80 p-3.5 flex-col gap-2.5">
+      <View class="flex-row items-center justify-between gap-2">
+        <View class="flex-1 min-w-0">
+          <Text class="text-sm font-semibold text-foreground">{L("models.cliBackendsTitle")}</Text>
+          <Text class="text-xs text-muted-foreground mt-0.5">{L("models.cliBackendsDesc")}</Text>
+        </View>
+        <View
+          role="button"
+          class="px-3 py-1.5 rounded-lg bg-primary hover:opacity-90 active:scale-95 transition-all"
+          onPress={() => void handleDetectClis()}
+        >
+          <Text class="text-xs font-medium text-primary-foreground">
+            {scanningClis() ? L("models.scanningBtn") : L("models.cliScanBtn")}
+          </Text>
+        </View>
+      </View>
+      <If when={detectedClis().length > 0}>
+        <View class="flex-col gap-1.5 pt-1 border-t border-border/60">
+          <Each of={detectedClis()} key={(c) => c.id}>
+            {(cli) => {
+              const isActiveCli = () =>
+                props.routeTarget() === "cloud" &&
+                props.cloudConfig().baseUrl === CLI_AGENT_DEFINITIONS[cli().id].baseUrl;
+              return (
+                <View class="px-2.5 py-2 rounded-lg bg-secondary/70 border border-border/60 flex-row items-center justify-between gap-2">
+                  <View class="flex-row items-center gap-2 flex-1 min-w-0">
+                    <View
+                      class="w-2 h-2 rounded-full"
+                      style={{
+                        backgroundColor: cli().installed ? "#28a948" : "#9a9aa4",
+                      }}
+                    />
+                    <View class="flex-1 min-w-0">
+                      <Text
+                        class="text-xs font-medium text-foreground"
+                        style={{ numberOfLines: 1 }}
+                      >
+                        {zh() ? cli().labelZh : cli().label}
+                      </Text>
+                      <Text
+                        class="text-xs text-muted-foreground"
+                        style={{ numberOfLines: 1 }}
+                      >
+                        {cli().installed
+                          ? `${cli().version || cli().binaryPath} · ${cli().loginCmd}`
+                          : cli().installCmd}
+                      </Text>
+                    </View>
+                  </View>
+                  <View class="flex-row items-center gap-1.5">
+                    <View
+                      role="button"
+                      class="px-2 py-1 rounded-md bg-card border border-border hover:bg-muted/80 active:scale-95"
+                      onPress={() => {
+                        const cmd = cli().installed ? cli().loginCmd : cli().installCmd;
+                        void Clipboard.writeText(cmd).then(() =>
+                          props.onNotice(L("connectors.copiedGatewayUrl", { url: cmd })),
+                        );
+                      }}
+                    >
+                      <Text class="text-xs text-muted-foreground">
+                        {cli().installed ? L("models.cliCopyLogin") : L("models.cliCopyInstall")}
+                      </Text>
+                    </View>
+                    <If when={cli().installed}>
+                      <View
+                        role="button"
+                        class={`px-2.5 py-1 rounded-md active:scale-95 ${
+                          isActiveCli() ? "bg-emerald-600" : "bg-primary"
+                        }`}
+                        onPress={() => handleConnectCliAgent(cli())}
+                      >
+                        <Text class="text-xs font-medium text-primary-foreground">
+                          {isActiveCli() ? L("common.connected") : L("common.connect")}
+                        </Text>
+                      </View>
+                    </If>
+                  </View>
+                </View>
+              );
+            }}
+          </Each>
+        </View>
+      </If>
+    </View>
+  );
+}

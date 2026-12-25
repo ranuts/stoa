@@ -1,6 +1,6 @@
 import * as fs from "fs/promises";
 import process, { type ChildProcess, spawn } from "process";
-import { isDesktopPlatform } from "./platform";
+import { isDesktopPlatform, resolveJsRuntimeBinary } from "./platform";
 
 export const DEFAULT_GATEWAY_PORT = 11435;
 export const DEFAULT_GATEWAY_URL = `http://127.0.0.1:${DEFAULT_GATEWAY_PORT}/v1`;
@@ -1336,14 +1336,6 @@ export interface GatewayOptions {
   onExit?: () => void;
 }
 
-async function resolveNodeBinary(): Promise<string> {
-  const candidates = ["/opt/homebrew/bin/bun", "/usr/local/bin/bun", "/usr/bin/bun", "/opt/homebrew/bin/node", "/usr/local/bin/node", "/usr/bin/node"];
-  for (const c of candidates) {
-    if (await fs.exists(c).catch(() => false)) return c;
-  }
-  return "bun";
-}
-
 /**
  * Starts the local OpenAI-compatible AI Gateway (default :11435) so Cursor,
  * VS Code, Zed, or Claude Code can share Stoa's local/cloud routing.
@@ -1355,7 +1347,7 @@ export async function startLocalGateway(opts: GatewayOptions): Promise<string> {
   stopLocalGateway();
 
   const port = opts.port ?? DEFAULT_GATEWAY_PORT;
-  const nodeBin = await resolveNodeBinary();
+  const nodeBin = await resolveJsRuntimeBinary();
   const authToken = opts.authToken?.trim() || generateGatewayToken();
   const companionToken =
     opts.companionToken?.trim() || (opts.authToken?.trim() ? authToken : generateGatewayToken());

@@ -1,9 +1,8 @@
-import * as fs from "fs/promises";
 import { openUrl } from "nsh";
 import { spawn } from "process";
 import type { OpenAIToolDef } from "./harness";
 import { loadCloudApiKeySecure, saveCloudApiKeySecure } from "./keychain";
-import { detectPlatform } from "./platform";
+import { detectPlatform, resolveJsRuntimeBinary } from "./platform";
 
 export const DEFAULT_STOA_AUTH_ORIGIN = "https://auth.chaxus.com";
 const KEYCHAIN_ACCOUNT = "google-gmail";
@@ -60,14 +59,6 @@ setTimeout(() => {
 }, 120000);
 `;
 
-async function resolveNodeBinary(): Promise<string> {
-  const candidates = ["/opt/homebrew/bin/bun", "/usr/local/bin/bun", "/usr/bin/bun", "/opt/homebrew/bin/node", "/usr/local/bin/node", "/usr/bin/node"];
-  for (const c of candidates) {
-    if (await fs.exists(c).catch(() => false)) return c;
-  }
-  return "bun";
-}
-
 async function openBrowserUrl(url: string): Promise<void> {
   if (detectPlatform() === "macos") {
     try {
@@ -112,7 +103,7 @@ export async function disconnectGoogleGmail(): Promise<void> {
 export async function connectGoogleGmailOneClick(
   authOrigin = DEFAULT_STOA_AUTH_ORIGIN,
 ): Promise<GmailSession> {
-  const nodeBin = await resolveNodeBinary();
+  const nodeBin = await resolveJsRuntimeBinary();
   let cleanOrigin = authOrigin.trim();
   while (cleanOrigin.endsWith("/")) cleanOrigin = cleanOrigin.slice(0, -1);
 

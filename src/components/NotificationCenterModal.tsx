@@ -8,6 +8,7 @@ import {
   markAllNotificationsRead,
   markNotificationRead,
   osNotificationPermission,
+  pushAppNotification,
   requestOsNotificationPermission,
   unreadNotificationCount,
   type AppNotificationItem,
@@ -136,6 +137,22 @@ export function NotificationCenterModal(props: NotificationCenterModalProps) {
               </If>
             </View>
             <View class="flex-row items-center gap-1">
+              <View
+                role="button"
+                class="px-2 py-1 rounded-md hover:bg-secondary active:scale-95 transition-colors"
+                onPress={() => {
+                  pushAppNotification({
+                    category: "reply",
+                    title: L("notifications.testTitle"),
+                    body: L("notifications.testBody"),
+                    osNotify: true,
+                  });
+                }}
+              >
+                <Text class="text-xs font-medium text-muted-foreground">
+                  {L("notifications.testBtn")}
+                </Text>
+              </View>
               <If when={unreadNotificationCount() > 0}>
                 <View
                   role="button"

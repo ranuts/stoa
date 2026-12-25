@@ -1,7 +1,6 @@
-import * as fs from "fs/promises";
 import { openUrl } from "nsh";
 import { spawn } from "process";
-import { detectPlatform, isDesktopPlatform } from "./platform";
+import { detectPlatform, isDesktopPlatform, resolveJsRuntimeBinary } from "./platform";
 
 const OPENROUTER_AUTH_URL = "https://openrouter.ai/auth";
 const OPENROUTER_EXCHANGE_URL = "https://openrouter.ai/api/v1/auth/keys";
@@ -51,14 +50,6 @@ setTimeout(() => {
 }, 120000);
 `;
 
-async function resolveNodeBinary(): Promise<string> {
-  const candidates = ["/opt/homebrew/bin/bun", "/usr/local/bin/bun", "/usr/bin/bun", "/opt/homebrew/bin/node", "/usr/local/bin/node", "/usr/bin/node"];
-  for (const c of candidates) {
-    if (await fs.exists(c).catch(() => false)) return c;
-  }
-  return "bun";
-}
-
 async function openBrowserUrl(url: string): Promise<void> {
   if (detectPlatform() === "macos") {
     try {
@@ -83,7 +74,7 @@ export async function connectOpenRouterOAuthPkce(
   if (!isDesktopPlatform()) {
     throw new Error("OpenRouter browser sign-in is only available on desktop.");
   }
-  const nodeBin = await resolveNodeBinary();
+  const nodeBin = await resolveJsRuntimeBinary();
 
   return await new Promise<{ apiKey: string }>((resolve, reject) => {
     const child = spawn(nodeBin, ["--input-type=module", "-e", OPENROUTER_LOOPBACK_SCRIPT], {
