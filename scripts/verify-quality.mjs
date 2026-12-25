@@ -106,6 +106,31 @@ if (fs.existsSync(skillsDir)) {
   }
 }
 
+// 5. Changelog directory <-> changelogs/README.md bidirectional parity
+const changelogsDir = path.join(root, "changelogs");
+const changelogIndexPath = path.join(changelogsDir, "README.md");
+if (fs.existsSync(changelogsDir) && fs.existsSync(changelogIndexPath)) {
+  const indexText = fs.readFileSync(changelogIndexPath, "utf8");
+  const actualFiles = new Set(
+    fs
+      .readdirSync(changelogsDir)
+      .filter((name) => name.endsWith(".md") && name !== "README.md"),
+  );
+  const linkedFiles = new Set();
+  for (const match of indexText.matchAll(/\]\(([0-9]{4}-[0-9]{2}-[0-9]{2}-[^)\s]+\.md)\)/g)) {
+    linkedFiles.add(match[1]);
+  }
+  const unindexed = [...actualFiles].filter((f) => !linkedFiles.has(f));
+  const brokenLinks = [...linkedFiles].filter((f) => !actualFiles.has(f));
+  if (unindexed.length > 0 || brokenLinks.length > 0) {
+    fail(
+      `Changelog index drift: unindexed=[${unindexed.join(", ")}], broken=[${brokenLinks.join(", ")}]`,
+    );
+  } else {
+    pass(`Changelog index parity (${actualFiles.size} entries matched in changelogs/README.md)`);
+  }
+}
+
 if (failures > 0) {
   process.exit(1);
 }
