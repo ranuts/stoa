@@ -13,6 +13,8 @@ import {
   isGatewayRunning,
   type ConnectedMobilePeer,
   type RemoteAvailableModel,
+  type RemoteDailyUsage,
+  type RemoteProviderHealth,
 } from "../gateway";
 import type { GmailSession } from "../gmail";
 import type { RemoteDesktopConfig } from "../remote-client";
@@ -153,9 +155,14 @@ export function createAppStore(mobile: boolean) {
   const remoteLastError = signal<string>("");
   const remoteRetryNonce = signal<number>(0);
   const remoteAvailableModels = signal<RemoteAvailableModel[]>([]);
+  const remoteProviderHealth = signal<RemoteProviderHealth[]>([]);
+  const remoteDailyUsage = signal<RemoteDailyUsage | null>(null);
+  const remoteAutoRoute = signal<boolean>(true);
   const remoteModelName = signal<string>("");
   const remoteWorkspaceDir = signal<string>("");
   const remotePermissionMode = signal<"readonly" | "ask" | "auto">("ask");
+  const remoteWebSearchEnabled = signal<boolean>(false);
+  const remoteEnableThinking = signal<boolean>(true);
   const remoteEngineRssMb = signal<number | null>(null);
   const remoteContextLabel = signal<string>("");
   const remoteActiveToolLabel = signal<string>("");
@@ -325,9 +332,14 @@ export function createAppStore(mobile: boolean) {
     remoteLastError,
     remoteRetryNonce,
     remoteAvailableModels,
+    remoteProviderHealth,
+    remoteDailyUsage,
+    remoteAutoRoute,
     remoteModelName,
     remoteWorkspaceDir,
     remotePermissionMode,
+    remoteWebSearchEnabled,
+    remoteEnableThinking,
     remoteEngineRssMb,
     remoteContextLabel,
     remoteActiveToolLabel,

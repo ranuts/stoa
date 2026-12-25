@@ -17,6 +17,7 @@ const rl = readline.createInterface({ input: process.stdin, crlfDelay: Infinity 
 let cfgResolve;
 const cfgPromise = new Promise((r) => { cfgResolve = r; });
 let latestDesktopState = null;
+let latestWireSnapshot = null;
 const connectedPeers = new Map();
 const relayPeers = new Map();
 const revokedClientIds = new Set();
@@ -89,7 +90,15 @@ rl.on("line", (line) => {
       cfgResolve = null;
       r(msg);
     } else if (msg && msg.type === "state" && msg.snapshot) {
-      latestDesktopState = msg.snapshot;
+      latestWireSnapshot = msg.snapshot;
+      latestDesktopState = {
+        ...msg.snapshot,
+        sessions: Array.isArray(msg.snapshot.sessions)
+          ? msg.snapshot.sessions
+          : (latestDesktopState && Array.isArray(latestDesktopState.sessions)
+              ? latestDesktopState.sessions
+              : []),
+      };
       if (typeof onDesktopStateChanged === "function") onDesktopStateChanged();
     } else if (msg && msg.type === "revoke_peer" && typeof msg.clientId === "string" && msg.clientId) {
       revokedClientIds.add(msg.clientId);
@@ -391,6 +400,9 @@ if (RELAY_ORIGIN && RELAY_ROOM_ID && COMPANION_TOKEN) {
         text: cmd.text,
         modelId: cmd.modelId,
         mode: cmd.mode,
+        enabled: cmd.enabled,
+        webSearchEnabled: cmd.webSearchEnabled,
+        enableThinking: cmd.enableThinking,
         decision: cmd.decision,
         feedback: cmd.feedback,
       }));
@@ -495,13 +507,15 @@ if (RELAY_ORIGIN && RELAY_ROOM_ID && COMPANION_TOKEN) {
       void sendScreenFrameNow(true).then(() => scheduleNextFrame());
     };
 
-    const sendStateNow = () => {
+    const sendStateNow = (full = false) => {
       if (ws && ws.readyState === 1) {
+        const snap = full ? latestDesktopState : (latestWireSnapshot || latestDesktopState);
+        if (!snap) return;
         void (async () => {
           try {
-            const enc = await encryptE2eeEnvelope(latestDesktopState, "state");
+            const enc = await encryptE2eeEnvelope(snap, "state");
             if (ws && ws.readyState === 1) {
-              ws.send(JSON.stringify(enc || { type: "state", state: latestDesktopState }));
+              ws.send(JSON.stringify(enc || { type: "state", state: snap }));
             }
           } catch {
             // reconnect will sync state
@@ -509,7 +523,7 @@ if (RELAY_ORIGIN && RELAY_ROOM_ID && COMPANION_TOKEN) {
         })();
       }
     };
-    onDesktopStateChanged = sendStateNow;
+    onDesktopStateChanged = () => sendStateNow(false);
     forwardRevokeToRelay = (clientId) => {
       if (ws && ws.readyState === 1) {
         try {
@@ -551,7 +565,7 @@ if (RELAY_ORIGIN && RELAY_ROOM_ID && COMPANION_TOKEN) {
           try {
             const msg = JSON.parse(raw);
             if (msg && msg.type === "request_state") {
-              sendStateNow();
+              sendStateNow(true);
               return;
             }
             if (msg && msg.type === "peers" && Array.isArray(msg.peers)) {
@@ -588,6 +602,8 @@ if (RELAY_ORIGIN && RELAY_ROOM_ID && COMPANION_TOKEN) {
               return;
             }
             if (msg && msg.type === "command" && msg.command) {
+              // Strict E2EE: reject unencrypted commands when E2EE_KEY is configured
+              if (E2EE_KEY) return;
               const cmd = msg.command;
               if (cmd.type === "screen_control") {
                 if (cmd.action === "start") startScreenStream();
@@ -640,6 +656,8 @@ if (RELAY_ORIGIN && RELAY_ROOM_ID && COMPANION_TOKEN) {
       if (relayBusy) return;
       relayBusy = true;
       try {
+        const enc = E2EE_KEY ? await encryptE2eeEnvelope(latestDesktopState, "state") : null;
+        const statePayload = enc || latestDesktopState;
         const r = await fetch(pushUrl, {
           method: "POST",
           headers: {
@@ -647,11 +665,11 @@ if (RELAY_ORIGIN && RELAY_ROOM_ID && COMPANION_TOKEN) {
             ...(RELAY_SECRET ? { "X-Relay-Secret": RELAY_SECRET } : {}),
             "Content-Type": "application/json",
           },
-          body: JSON.stringify({ state: latestDesktopState }),
+          body: JSON.stringify({ state: statePayload }),
         });
         if (r.ok) {
           const data = await r.json();
-          if (Array.isArray(data?.commands)) {
+          if (Array.isArray(data?.commands) && !E2EE_KEY) {
             for (const cmd of data.commands) emitRemoteCmd(cmd);
           }
         }
@@ -1048,6 +1066,38 @@ async function handleRequest(req, res) {
       return;
     }
     console.log(JSON.stringify({ __stoa_remote: "set_permission", mode }));
+    res.writeHead(200, { "Content-Type": "application/json" });
+    res.end(JSON.stringify({ ok: true }));
+    return;
+  }
+  if (url === "/stoa/v1/set-auto-route" && req.method === "POST") {
+    let body = {};
+    try {
+      body = JSON.parse((await readBody(req)).toString("utf8") || "{}");
+    } catch {
+      res.writeHead(400, { "Content-Type": "application/json" });
+      res.end(JSON.stringify({ error: { message: "Invalid JSON body" } }));
+      return;
+    }
+    console.log(JSON.stringify({ __stoa_remote: "set_auto_route", enabled: Boolean(body.enabled) }));
+    res.writeHead(200, { "Content-Type": "application/json" });
+    res.end(JSON.stringify({ ok: true }));
+    return;
+  }
+  if (url === "/stoa/v1/set-turn-options" && req.method === "POST") {
+    let body = {};
+    try {
+      body = JSON.parse((await readBody(req)).toString("utf8") || "{}");
+    } catch {
+      res.writeHead(400, { "Content-Type": "application/json" });
+      res.end(JSON.stringify({ error: { message: "Invalid JSON body" } }));
+      return;
+    }
+    console.log(JSON.stringify({
+      __stoa_remote: "set_turn_options",
+      ...(typeof body.webSearchEnabled === "boolean" ? { webSearchEnabled: body.webSearchEnabled } : {}),
+      ...(typeof body.enableThinking === "boolean" ? { enableThinking: body.enableThinking } : {}),
+    }));
     res.writeHead(200, { "Content-Type": "application/json" });
     res.end(JSON.stringify({ ok: true }));
     return;

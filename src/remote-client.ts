@@ -374,8 +374,11 @@ export function connectRemoteDesktopWs(
               void decryptE2eeJson<RemoteDesktopSnapshot>(st, cfg.e2eeKey).then((plain) => {
                 if (!closed) handlers.onStatus(Boolean(msg.ok), plain);
               });
-            } else {
+            } else if (!cfg.e2eeKey) {
               handlers.onStatus(Boolean(msg.ok), (st as RemoteDesktopSnapshot | null) ?? null);
+            } else {
+              // Strict E2EE: drop plaintext state payloads when E2EE key is configured
+              handlers.onStatus(Boolean(msg.ok), null);
             }
           } else if (msg.type === "e2ee" && msg.iv && msg.ct && cfg.e2eeKey) {
             void decryptE2eeJson<Record<string, unknown>>(msg, cfg.e2eeKey).then((plain) => {
@@ -393,7 +396,7 @@ export function connectRemoteDesktopWs(
                 handlers.onStatus(true, plain as unknown as RemoteDesktopSnapshot);
               }
             });
-          } else if (msg.type === "screen_frame") {
+          } else if (msg.type === "screen_frame" && !cfg.e2eeKey) {
             const frame: RemoteScreenFrame = {
               dataUrl: typeof msg.dataUrl === "string" ? msg.dataUrl : "",
               width: typeof msg.width === "number" ? msg.width : 0,
@@ -654,9 +657,21 @@ export async function fetchRemoteDesktopStatus(
   const res = await fetchRemoteJson<{
     ok: boolean;
     lanIp: string | null;
-    state: RemoteDesktopSnapshot | null;
+    state: RemoteDesktopSnapshot | { type?: string; iv?: string; ct?: string } | null;
   }>(cfg, "/stoa/v1/status", { method: "GET" }, 4000);
-  return { ...res, rttMs: Math.max(1, Date.now() - t0) };
+  let state: RemoteDesktopSnapshot | null = null;
+  if (
+    res.state &&
+    typeof res.state === "object" &&
+    "type" in res.state &&
+    res.state.type === "e2ee" &&
+    cfg.e2eeKey
+  ) {
+    state = await decryptE2eeJson<RemoteDesktopSnapshot>(res.state, cfg.e2eeKey);
+  } else if (!cfg.e2eeKey) {
+    state = (res.state as RemoteDesktopSnapshot | null) ?? null;
+  }
+  return { ok: res.ok, lanIp: res.lanIp, state, rttMs: Math.max(1, Date.now() - t0) };
 }
 
 export async function sendRemotePrompt(
@@ -730,6 +745,36 @@ export async function setRemoteDesktopPermission(
     cfg,
     "/stoa/v1/set-permission",
     { method: "POST", body: JSON.stringify({ mode }) },
+    5000,
+  );
+}
+
+export async function setRemoteDesktopAutoRoute(
+  cfg: RemoteDesktopConfig,
+  enabled: boolean,
+): Promise<void> {
+  if (isRelayRoomUrl(cfg.url) && trySendOverWs(cfg, { type: "set_auto_route", enabled })) {
+    return;
+  }
+  await fetchRemoteJson(
+    cfg,
+    "/stoa/v1/set-auto-route",
+    { method: "POST", body: JSON.stringify({ enabled }) },
+    5000,
+  );
+}
+
+export async function setRemoteDesktopTurnOptions(
+  cfg: RemoteDesktopConfig,
+  opts: { webSearchEnabled?: boolean; enableThinking?: boolean },
+): Promise<void> {
+  if (isRelayRoomUrl(cfg.url) && trySendOverWs(cfg, { type: "set_turn_options", ...opts })) {
+    return;
+  }
+  await fetchRemoteJson(
+    cfg,
+    "/stoa/v1/set-turn-options",
+    { method: "POST", body: JSON.stringify(opts) },
     5000,
   );
 }

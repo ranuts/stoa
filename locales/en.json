@@ -865,6 +865,20 @@
     "timeJustNow": "Just now",
     "timeMinsAgo": "{{count}}m ago",
     "timeHoursAgo": "{{count}}h ago",
-    "msgCount": "{{count}} msgs"
+    "msgCount": "{{count}} msgs",
+    "autoRouteTitle": "Auto-Router (Smart Dispatch)",
+    "autoRouteDesc": "Auto-pick Local vs CLI/Cloud by task difficulty & failover",
+    "autoRouteShort": "Auto",
+    "autoRouteOn": "Auto ON",
+    "autoRouteOff": "Manual",
+    "autoRouteEnabledNotice": "Desktop Auto-Router enabled",
+    "autoRouteDisabledNotice": "Desktop switched to manual model",
+    "routerSectionTitle": "LLM Router & Today's Health",
+    "todayUsageSummary": "Today: {{local}} local · {{cloud}} cloud · ~${{saved}} saved",
+    "localLoadedTag": "Local · Loaded in RAM",
+    "localOnDiskTag": "Local · On disk",
+    "cliModelsHeader": "CLI Subscriptions (Desktop)",
+    "cloudModelsHeader": "Cloud APIs (Desktop)",
+    "desktopOfflineBar": "{{name}} is offline"
   }
 }

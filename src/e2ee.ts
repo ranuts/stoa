@@ -18,11 +18,12 @@ type SubtleCryptoKey = Awaited<ReturnType<typeof crypto.subtle.importKey>>;
 const keyCache = new Map<string, SubtleCryptoKey>();
 
 function bytesToBase64(bytes: Uint8Array): string {
-  let binary = "";
-  for (let i = 0; i < bytes.length; i++) {
-    binary += String.fromCharCode(bytes[i]);
+  const CHUNK = 0x2000;
+  const parts: string[] = [];
+  for (let i = 0; i < bytes.length; i += CHUNK) {
+    parts.push(String.fromCharCode(...bytes.subarray(i, Math.min(i + CHUNK, bytes.length))));
   }
-  return btoa(binary);
+  return btoa(parts.join(""));
 }
 
 function base64ToBytes(b64: string): Uint8Array {
@@ -69,7 +70,11 @@ export async function encryptE2eeJson(
   const key = await importAesKey(keyB64Url);
   const iv = new Uint8Array(12);
   crypto.getRandomValues(iv);
-  const plain = new TextEncoder().encode(JSON.stringify(payload));
+  const wrapped =
+    payload && typeof payload === "object" && !Array.isArray(payload)
+      ? { ...(payload as Record<string, unknown>), _ts: Date.now() }
+      : payload;
+  const plain = new TextEncoder().encode(JSON.stringify(wrapped));
   const cipherBuf = await crypto.subtle.encrypt(
     { name: "AES-GCM", iv },
     key,
@@ -101,7 +106,16 @@ export async function decryptE2eeJson<T>(
       ct.buffer.slice(ct.byteOffset, ct.byteOffset + ct.byteLength) as ArrayBuffer,
     );
     const text = new TextDecoder().decode(plainBuf);
-    return JSON.parse(text) as T;
+    const parsed = JSON.parse(text) as Record<string, unknown>;
+    if (
+      parsed &&
+      typeof parsed === "object" &&
+      typeof parsed._ts === "number" &&
+      Math.abs(Date.now() - parsed._ts) > 180_000
+    ) {
+      return null;
+    }
+    return parsed as T;
   } catch {
     return null;
   }

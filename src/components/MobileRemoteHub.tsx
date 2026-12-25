@@ -1,5 +1,6 @@
 import { Clipboard, effect, safeArea, Scroll, signal, Text, View } from "nsh";
 import { Input } from "nsh/base";
+import type { RemoteDailyUsage, RemoteProviderHealth } from "../gateway";
 import { tr, type I18nKey, type Locale } from "../i18n";
 import { hapticImpact, hapticSelection } from "../mobile-haptics";
 import { formatDisplayRemoteHost, type RemoteDesktopConfig } from "../remote-client";
@@ -17,7 +18,10 @@ export interface MobileRemoteHubProps {
   pendingApproval: () => boolean;
   pendingApprovalDetail?: () => { toolName: string; summary: string } | null;
   modelName?: () => string;
+  autoRoute?: () => boolean;
   availableModelCount?: () => number;
+  providerHealth?: () => RemoteProviderHealth[];
+  dailyUsage?: () => RemoteDailyUsage | null;
   workspaceDir?: () => string;
   permissionMode?: () => "readonly" | "ask" | "auto";
   engineRssMb?: () => number | null;
@@ -28,6 +32,7 @@ export interface MobileRemoteHubProps {
   activeToolLabel?: () => string;
   sessionCount?: () => number;
   onOpenModelPicker?: () => void;
+  onToggleAutoRoute?: () => void;
   onCyclePermission?: () => void;
   onStopGeneration?: () => void;
   onPairDesktop: (rawLink: string) => void;
@@ -390,7 +395,7 @@ export function MobileRemoteHub(props: MobileRemoteHubProps) {
           else={
             /* Unpaired State: 6-Digit PIN + Clipboard Hero & Value Preview */
             <>
-              {renderPairingForm(true)}
+              {renderPairingForm(false)}
 
               <View class="w-full rounded-3xl bg-card border border-border/60 p-4 flex-col gap-3.5">
                 <Text class="text-xs font-medium text-muted-foreground px-1">
@@ -542,9 +547,12 @@ export function MobileRemoteHub(props: MobileRemoteHubProps) {
                         class="text-sm font-semibold text-foreground mt-1"
                         style={{ numberOfLines: 1 }}
                       >
-                        {props.modelName?.() || "—"}
+                        {props.autoRoute?.()
+                          ? `✨ ${props.modelName?.() || L("mobileHub.autoRouteShort")}`
+                          : props.modelName?.() || "—"}
                       </Text>
                       <Text class="text-xs text-muted-foreground mt-0.5" style={{ numberOfLines: 1 }}>
+                        {props.autoRoute?.() ? `${L("mobileHub.autoRouteShort")} · ` : ""}
                         {L("mobileHub.modelsReadyCount", {
                           count: props.availableModelCount?.() ?? 0,
                         })}
@@ -629,6 +637,82 @@ export function MobileRemoteHub(props: MobileRemoteHubProps) {
                   </View>
                 </View>
 
+                {/* Router Health & Today's Usage Strip */}
+                <View class="rounded-2xl bg-secondary/50 border border-border/50 px-3.5 py-3 flex-col gap-2.5">
+                  <View class="flex-row items-center justify-between gap-2">
+                    <View class="flex-row items-center gap-1.5 flex-1 min-w-0">
+                      <Icon name="sparkles" size={13} tone="accent" />
+                      <Text class="text-xs font-semibold text-foreground" style={{ numberOfLines: 1 }}>
+                        {L("mobileHub.routerSectionTitle")}
+                      </Text>
+                    </View>
+                    <If when={Boolean(props.onToggleAutoRoute)}>
+                      <View
+                        role="button"
+                        class={`h-7 px-2.5 rounded-full flex-row items-center gap-1 active:scale-95 ${
+                          props.autoRoute?.()
+                            ? "bg-accent/15 border border-accent/40"
+                            : "bg-card border border-border/70"
+                        }`}
+                        onPress={() => {
+                          hapticSelection();
+                          props.onToggleAutoRoute?.();
+                        }}
+                      >
+                        <View
+                          class={`w-1.5 h-1.5 rounded-full ${
+                            props.autoRoute?.() ? "bg-accent" : "bg-muted-foreground/50"
+                          }`}
+                        />
+                        <Text
+                          class={`text-xs font-medium ${
+                            props.autoRoute?.() ? "text-accent" : "text-muted-foreground"
+                          }`}
+                        >
+                          {props.autoRoute?.()
+                            ? L("mobileHub.autoRouteOn")
+                            : L("mobileHub.autoRouteOff")}
+                        </Text>
+                      </View>
+                    </If>
+                  </View>
+
+                  <If when={Boolean(props.dailyUsage?.())}>
+                    <Text class="text-xs text-muted-foreground">
+                      {L("mobileHub.todayUsageSummary", {
+                        local: props.dailyUsage!()!.localRequests,
+                        cloud: props.dailyUsage!()!.cloudRequests,
+                        saved: props.dailyUsage!()!.estimatedLocalSavedUsd.toFixed(2),
+                      })}
+                    </Text>
+                  </If>
+
+                  <If when={(props.providerHealth?.().length ?? 0) > 0}>
+                    <View class="flex-row flex-wrap gap-1.5">
+                      <Each of={props.providerHealth!()} key={(p) => p.id}>
+                        {(p) => (
+                          <View class="px-2.5 py-1 rounded-full bg-card border border-border/60 flex-row items-center gap-1.5">
+                            <View
+                              class={`w-1.5 h-1.5 rounded-full ${
+                                p().healthy ? "bg-emerald-500" : "bg-amber-500"
+                              }`}
+                            />
+                            <Text class="text-xs text-foreground">{p().label}</Text>
+                            <If when={Boolean(p().cooldownSec)}>
+                              <Text class="text-xs text-amber-500">{p().cooldownSec}s</Text>
+                            </If>
+                            <If when={!p().cooldownSec && Boolean(p().lastLatencyMs)}>
+                              <Text class="text-xs text-muted-foreground">
+                                {Math.round(p().lastLatencyMs!)}ms
+                              </Text>
+                            </If>
+                          </View>
+                        )}
+                      </Each>
+                    </View>
+                  </If>
+                </View>
+
                 <View
                   role="button"
                   class="w-full h-12 rounded-full bg-accent flex-row items-center justify-center gap-2 active:opacity-85 transition-all"
@@ -638,7 +722,7 @@ export function MobileRemoteHub(props: MobileRemoteHubProps) {
                   }}
                 >
                   <Icon name="terminal" size={16} tone="primary-foreground" />
-                  <Text class="text-sm font-semibold text-white">
+                  <Text class="text-sm font-semibold text-primary-foreground">
                     {L("mobileOnboard.openRemoteScreenBtn")}
                   </Text>
                 </View>

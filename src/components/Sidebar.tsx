@@ -204,7 +204,7 @@ export function Sidebar(props: SidebarProps) {
 
   return (
     <View
-      class={`${isDesktop ? "w-60" : "w-64"} shrink-0 bg-sidebar border-r border-sidebar-border flex-col relative`}
+      class={`${isDesktop ? "w-60" : "w-72"} shrink-0 bg-sidebar border-r border-sidebar-border flex-col relative`}
     >
       {/* macOS Traffic-Light Clearance / Mobile SafeArea + Brand Mark */}
       <View

@@ -49,7 +49,9 @@ import {
   formatDisplayRemoteHost,
   selectRemoteDesktopModel,
   sendRemoteAbort,
+  setRemoteDesktopAutoRoute,
   setRemoteDesktopPermission,
+  setRemoteDesktopTurnOptions,
 } from "./src/remote-client";
 import { tr } from "./src/i18n";
 import {
@@ -301,6 +303,15 @@ function App() {
         openOrCreateEmptyThread(store);
       } else if (cmd.type === "set_permission") {
         setPermissionMode(cmd.mode);
+      } else if (cmd.type === "set_auto_route") {
+        store.autoRoute.set(cmd.enabled);
+      } else if (cmd.type === "set_turn_options") {
+        if (typeof cmd.webSearchEnabled === "boolean") {
+          store.webSearchEnabled.set(cmd.webSearchEnabled);
+        }
+        if (typeof cmd.enableThinking === "boolean") {
+          store.enableThinking.set(cmd.enableThinking);
+        }
       } else if (cmd.type === "select_model") {
         if (cmd.modelId.startsWith("local:")) {
           const targetId = cmd.modelId.slice("local:".length);
@@ -717,10 +728,34 @@ function App() {
       onRemoveImage={(id) =>
         store.pendingImages.update((list) => list.filter((i) => i.id !== id))
       }
-      webSearchEnabled={store.webSearchEnabled}
-      onToggleWebSearch={() => store.webSearchEnabled.update((v) => !v)}
-      enableThinking={store.enableThinking}
-      onToggleThinking={() => store.enableThinking.update((v) => !v)}
+      webSearchEnabled={() =>
+        mobile && store.remoteConnected() ? store.remoteWebSearchEnabled() : store.webSearchEnabled()
+      }
+      onToggleWebSearch={() => {
+        if (mobile && store.remoteConnected()) {
+          const cfg = store.remoteDesktop();
+          if (!cfg) return;
+          const next = !store.remoteWebSearchEnabled();
+          store.remoteWebSearchEnabled.set(next);
+          void setRemoteDesktopTurnOptions(cfg, { webSearchEnabled: next }).catch(() => undefined);
+          return;
+        }
+        store.webSearchEnabled.update((v) => !v);
+      }}
+      enableThinking={() =>
+        mobile && store.remoteConnected() ? store.remoteEnableThinking() : store.enableThinking()
+      }
+      onToggleThinking={() => {
+        if (mobile && store.remoteConnected()) {
+          const cfg = store.remoteDesktop();
+          if (!cfg) return;
+          const next = !store.remoteEnableThinking();
+          store.remoteEnableThinking.set(next);
+          void setRemoteDesktopTurnOptions(cfg, { enableThinking: next }).catch(() => undefined);
+          return;
+        }
+        store.enableThinking.update((v) => !v);
+      }}
       temperature={store.temperature}
       onCycleTemperature={() => {
         const order = [0.2, 0.7, 1.0];
@@ -762,6 +797,8 @@ function App() {
         store.rightDockTab.set("files");
         store.workspacePanelOpen.set(true);
       }}
+      isRemoteMode={() => mobile && store.remoteConnected()}
+      remoteAutoRoute={store.remoteAutoRoute}
       remoteModelLabel={() =>
         mobile && store.remoteConnected()
           ? store.remoteModelName() || store.remoteAvailableModels().find((m) => m.active)?.label || ""
@@ -850,6 +887,10 @@ function App() {
               activeSourcesPanel.set(null);
               openOrCreateEmptyThread(store);
             });
+            if (mobile && store.remoteConnected()) {
+              const cfg = store.remoteDesktop();
+              if (cfg) void createRemoteDesktopSession(cfg).catch(() => undefined);
+            }
             focusComposer();
           }}
           onSelectSession={(id) => {
@@ -938,7 +979,10 @@ function App() {
               return p ? { toolName: p.req.toolName, summary: p.req.summary } : null;
             }}
             modelName={store.remoteModelName}
+            autoRoute={store.remoteAutoRoute}
             availableModelCount={() => store.remoteAvailableModels().length}
+            providerHealth={store.remoteProviderHealth}
+            dailyUsage={store.remoteDailyUsage}
             workspaceDir={store.remoteWorkspaceDir}
             permissionMode={store.remotePermissionMode}
             engineRssMb={store.remoteEngineRssMb}
@@ -949,6 +993,19 @@ function App() {
             activeToolLabel={store.remoteActiveToolLabel}
             sessionCount={() => store.sessions().length}
             onOpenModelPicker={() => remoteModelSheetOpen.set(true)}
+            onToggleAutoRoute={() => {
+              const cfg = store.remoteDesktop();
+              if (!cfg) return;
+              const next = !store.remoteAutoRoute();
+              store.remoteAutoRoute.set(next);
+              void setRemoteDesktopAutoRoute(cfg, next).catch(() => undefined);
+              showNotice(
+                tr(
+                  store.locale(),
+                  next ? "mobileHub.autoRouteEnabledNotice" : "mobileHub.autoRouteDisabledNotice",
+                ),
+              );
+            }}
             onCyclePermission={() => {
               const cfg = store.remoteDesktop();
               if (!cfg) return;
@@ -1090,6 +1147,32 @@ function App() {
           onOpenSettings={() => openDrawer("general")}
         />
 
+        {/* Mobile Offline Reconnect Banner when paired Desktop is unreachable */}
+        <If when={mobile && Boolean(store.remoteDesktop()) && !store.remoteConnected()}>
+          <View class="px-3 py-2 border-b border-amber-500/30 bg-amber-500/10 flex-row items-center justify-between gap-2">
+            <View class="flex-row items-center gap-2 flex-1 min-w-0">
+              <View class="w-2 h-2 rounded-full bg-amber-500 shrink-0" />
+              <Text class="text-xs font-medium text-foreground shrink" style={{ numberOfLines: 1 }}>
+                {tr(store.locale(), "mobileHub.desktopOfflineBar", {
+                  name: store.remoteDesktop()?.name ?? "Desktop",
+                })}
+              </Text>
+            </View>
+            <View
+              role="button"
+              class="h-8 px-3 rounded-full bg-amber-500/20 border border-amber-500/40 items-center justify-center active:scale-95 shrink-0"
+              onPress={() => {
+                hapticSelection();
+                remoteBridge.retryRemoteConnection();
+              }}
+            >
+              <Text class="text-xs font-semibold text-foreground">
+                {tr(store.locale(), "mobileNav.retryNowBtn")}
+              </Text>
+            </View>
+          </View>
+        </If>
+
         {/* P0 Mobile Connected Context Strip: Workspace + Live Tool Activity + Remote Permission */}
         <If when={mobile && store.remoteConnected()}>
           <View class="px-3 py-1.5 border-b border-border/40 bg-background flex-row items-center justify-between gap-2">
@@ -1128,7 +1211,7 @@ function App() {
               <If when={store.isGenerating()}>
                 <View
                   role="button"
-                  class="h-6 px-2 rounded-full bg-destructive/15 border border-destructive/30 items-center justify-center active:scale-95"
+                  class="h-8 px-2.5 rounded-full bg-destructive/15 border border-destructive/30 items-center justify-center active:scale-95"
                   onPress={() => {
                     hapticImpact("medium");
                     const cfg = store.remoteDesktop();
@@ -1142,7 +1225,7 @@ function App() {
               </If>
               <View
                 role="button"
-                class="h-6 px-2 rounded-full bg-secondary/80 border border-border/60 flex-row items-center gap-1 active:scale-95"
+                class="h-8 px-2.5 rounded-full bg-secondary/80 border border-border/60 flex-row items-center gap-1.5 active:scale-95"
                 onPress={() => {
                   hapticSelection();
                   const cfg = store.remoteDesktop();
@@ -1464,6 +1547,20 @@ function App() {
         open={remoteModelSheetOpen}
         locale={store.locale}
         desktopName={() => store.remoteDesktop()?.name ?? "Desktop"}
+        autoRoute={store.remoteAutoRoute}
+        onToggleAutoRoute={() => {
+          const cfg = store.remoteDesktop();
+          if (!cfg) return;
+          const next = !store.remoteAutoRoute();
+          store.remoteAutoRoute.set(next);
+          void setRemoteDesktopAutoRoute(cfg, next).catch(() => undefined);
+          showNotice(
+            tr(
+              store.locale(),
+              next ? "mobileHub.autoRouteEnabledNotice" : "mobileHub.autoRouteDisabledNotice",
+            ),
+          );
+        }}
         models={store.remoteAvailableModels}
         onSelectModel={(m) => {
           remoteModelSheetOpen.set(false);

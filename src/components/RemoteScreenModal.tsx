@@ -116,6 +116,9 @@ export function RemoteScreenModal(props: RemoteScreenModalProps) {
       clearInteractionTimers();
       liveMode.set(false);
       zoomed.set(false);
+      frame.set(null);
+      slotAUrl.set("");
+      slotBUrl.set("");
       return;
     }
     cleanup(() => {
@@ -288,7 +291,7 @@ export function RemoteScreenModal(props: RemoteScreenModalProps) {
 
   const nowTick = signal(Date.now());
   effect(() => {
-    if (!props.open()) return;
+    if (!props.open() || liveMode()) return;
     const t = setInterval(() => nowTick.set(Date.now()), 1000);
     cleanup(() => clearInterval(t));
   });

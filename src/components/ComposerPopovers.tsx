@@ -432,6 +432,7 @@ export function ComposerPopovers(props: ComposerPopoversProps) {
             </View>
             <View class="h-px bg-border my-1" />
           </If>
+          <If when={props.desktop || !props.isRemoteMode?.()}>
           <If when={props.desktop}>
             <View
               role="button"
@@ -508,6 +509,7 @@ export function ComposerPopovers(props: ComposerPopoversProps) {
               {props.maxTokens() <= 0 ? L("common.themeAuto") : String(props.maxTokens())}
             </Text>
           </View>
+          </If>
             </View>
           </Scroll>
         </View>

@@ -7,11 +7,13 @@ import {
   pushRemoteDesktopState,
   type RemoteAvailableModel,
   type RemoteDesktopSnapshot,
+  type RemoteProviderHealth,
 } from "../gateway";
 import { loadGoogleGmailSession } from "../gmail";
 import { tr } from "../i18n";
 import { SessionKvSlotManager } from "../kv-cache";
 import { pushAppNotification } from "../notifications";
+import { getDailyUsageSummary, getProviderHealth } from "../provider-pool";
 import {
   connectRemoteDesktopWs,
   fetchRemoteDesktopStatus,
@@ -82,11 +84,11 @@ export function registerAppLifecycle(hooks: AppLifecycleHooks): void {
       const [persisted, hw, secureKey, providerKeys, searchKey, gmailSess, savedRemotes, savedRelayUrl] =
         await Promise.all([
           loadPersistedState(),
-          detectHardwareProfile(),
+          desktop ? detectHardwareProfile() : Promise.resolve(store.hardware()),
           loadCloudApiKeySecure(),
           loadAllProviderApiKeys(CLOUD_PROVIDERS.map((p) => p.id)),
-          loadSearchApiKeySecure(),
-          loadGoogleGmailSession(),
+          desktop ? loadSearchApiKeySecure() : Promise.resolve(""),
+          desktop ? loadGoogleGmailSession() : Promise.resolve(null),
           !desktop ? loadSavedRemoteDevices() : Promise.resolve({ devices: [], activeId: null }),
           desktop ? loadSavedCustomRelayUrl() : Promise.resolve(""),
         ]);
@@ -124,23 +126,23 @@ export function registerAppLifecycle(hooks: AppLifecycleHooks): void {
         void cleanupOldSpillFiles();
         void runStartupStorageMaintenance();
       }
-      await Promise.all([
-        hooks.refreshHealth(),
-        hooks.refreshModelsAndGgufs(),
-        desktop ? hooks.loadMcpRegistry().catch(() => undefined) : Promise.resolve(),
-        desktop
-          ? loadUserDiskSkills()
-              .then((diskSkills) => {
-                if (disposed || diskSkills.length === 0) return;
-                store.customSkills.update((prev) => {
-                  const existingCmds = new Set(prev.map((s) => s.command.toLowerCase()));
-                  const fresh = diskSkills.filter((s) => !existingCmds.has(s.command.toLowerCase()));
-                  return fresh.length > 0 ? [...prev, ...fresh] : prev;
-                });
-              })
-              .catch(() => undefined)
-          : Promise.resolve(),
-      ]);
+      if (desktop) {
+        await Promise.all([
+          hooks.refreshHealth(),
+          hooks.refreshModelsAndGgufs(),
+          hooks.loadMcpRegistry().catch(() => undefined),
+          loadUserDiskSkills()
+            .then((diskSkills) => {
+              if (disposed || diskSkills.length === 0) return;
+              store.customSkills.update((prev) => {
+                const existingCmds = new Set(prev.map((s) => s.command.toLowerCase()));
+                const fresh = diskSkills.filter((s) => !existingCmds.has(s.command.toLowerCase()));
+                return fresh.length > 0 ? [...prev, ...fresh] : prev;
+              });
+            })
+            .catch(() => undefined),
+        ]);
+      }
 
       if (disposed) return;
       if (desktop && store.chromeMcpAutoConnect() && !isChromeMcpConnected()) {
@@ -328,12 +330,14 @@ export function registerAppLifecycle(hooks: AppLifecycleHooks): void {
     cleanup(() => clearInterval(id));
   });
 
-  // 9. Desktop -> Gateway Remote Companion state push (leading/trailing 180ms throttle + cached sessions snapshot)
+  // 9. Desktop -> Gateway Remote Companion state push (delta streaming + 180ms throttle)
   let lastRemotePushAt = 0;
   let pendingRemoteSnapshot: RemoteDesktopSnapshot | null = null;
   let remotePushTimer: ReturnType<typeof setTimeout> | null = null;
   let cachedRemoteSessionsRef: ReturnType<AppStore["sessions"]> | null = null;
-  let cachedRemoteSessionsSnap: RemoteDesktopSnapshot["sessions"] = [];
+  let cachedRemoteSessionsSnap: NonNullable<RemoteDesktopSnapshot["sessions"]> = [];
+  let sessionsRev = 0;
+  let lastSentSessionsRev = -1;
   effect(() => {
     if (!desktop || !store.gatewayRunning()) {
       if (remotePushTimer) {
@@ -341,12 +345,14 @@ export function registerAppLifecycle(hooks: AppLifecycleHooks): void {
         remotePushTimer = null;
       }
       pendingRemoteSnapshot = null;
+      lastSentSessionsRev = -1;
       return;
     }
     const pending = store.pendingApproval();
     const rawSessions = store.sessions();
     if (rawSessions !== cachedRemoteSessionsRef) {
       cachedRemoteSessionsRef = rawSessions;
+      sessionsRev += 1;
       cachedRemoteSessionsSnap = rawSessions.slice(0, 20).map((s) => ({
         id: s.id,
         title: s.title,
@@ -357,6 +363,10 @@ export function registerAppLifecycle(hooks: AppLifecycleHooks): void {
           content: m.content,
           reasoning: m.reasoning,
           modelName: m.modelName,
+          metrics: m.metrics
+            ? { predTps: m.metrics.predTps, wallMs: m.metrics.wallMs }
+            : undefined,
+          sources: m.sources?.slice(0, 6),
           toolCalls: m.toolCalls?.map((tc) => ({
             id: tc.id,
             name: tc.name,
@@ -379,12 +389,31 @@ export function registerAppLifecycle(hooks: AppLifecycleHooks): void {
         provider: "Local",
         kind: "local",
         active: curTarget === "local" && curRunId === m.id,
+        loaded: curRunId === m.id,
       });
     }
     const keys = store.cloudProviderKeys();
     const urls = store.cloudProviderUrls();
     const fetchedModels = store.cloudProviderModels();
     const curCloud = store.cloudConfig();
+    const nowMs = Date.now();
+    const providerHealth: RemoteProviderHealth[] = [];
+    const localStats = getProviderHealth("local", nowMs);
+    if (availableModels.length > 0 || localStats.requestsToday > 0) {
+      providerHealth.push({
+        id: "local",
+        label: "Local GGUF",
+        kind: "local",
+        healthy: localStats.cooldownUntil <= nowMs,
+        cooldownSec:
+          localStats.cooldownUntil > nowMs
+            ? Math.ceil((localStats.cooldownUntil - nowMs) / 1000)
+            : undefined,
+        requestsToday: localStats.requestsToday,
+        lastLatencyMs: localStats.lastLatencyMs,
+        lastError: localStats.lastError,
+      });
+    }
     for (const prov of CLOUD_PROVIDERS) {
       const isCli = prov.baseUrl.startsWith("cli://");
       const hasKey = Boolean(keys[prov.id]?.trim());
@@ -393,6 +422,18 @@ export function registerAppLifecycle(hooks: AppLifecycleHooks): void {
         isCli &&
         (Boolean(fetchedModels[prov.id]?.length) || curCloud.baseUrl === prov.baseUrl);
       if (!hasKey && !hasUrl && !hasCliReady) continue;
+      const st = getProviderHealth(prov.id, nowMs);
+      providerHealth.push({
+        id: prov.id,
+        label: prov.label,
+        kind: isCli ? "cli" : "cloud",
+        healthy: st.cooldownUntil <= nowMs && st.consecutiveFailures === 0,
+        cooldownSec:
+          st.cooldownUntil > nowMs ? Math.ceil((st.cooldownUntil - nowMs) / 1000) : undefined,
+        requestsToday: st.requestsToday,
+        lastLatencyMs: st.lastLatencyMs,
+        lastError: st.lastError,
+      });
       const list = fetchedModels[prov.id]?.length ? fetchedModels[prov.id] : prov.models;
       for (const modelName of list.slice(0, 6)) {
         availableModels.push({
@@ -409,6 +450,7 @@ export function registerAppLifecycle(hooks: AppLifecycleHooks): void {
       }
     }
 
+    const usage = getDailyUsageSummary(nowMs);
     const activeSess = store.activeSession();
     const lastAssist = activeSess.messages
       .slice()
@@ -430,11 +472,25 @@ export function registerAppLifecycle(hooks: AppLifecycleHooks): void {
       (store.mcpConn() ? 1 : 0) +
       (store.chromeMcpConn() ? 1 : 0);
 
+    const includeSessions = sessionsRev !== lastSentSessionsRev;
     const snapshot: RemoteDesktopSnapshot = {
+      sessionsRev,
       modelName: store.currentModelDisplay(),
+      autoRoute: store.autoRoute(),
+      routeTarget: curTarget,
       availableModels,
+      providerHealth,
+      dailyUsage: {
+        localRequests: usage.localRequests,
+        cloudRequests: usage.cloudRequests,
+        localOutputTokens: usage.localOutputTokens,
+        cloudOutputTokens: usage.cloudOutputTokens,
+        estimatedLocalSavedUsd: usage.estimatedLocalSavedUsd,
+      },
       workspaceDir: store.workspaceDir(),
       permissionMode: store.permissionMode(),
+      webSearchEnabled: store.webSearchEnabled(),
+      enableThinking: store.enableThinking(),
       engineRssMb: store.engineRssMb(),
       contextOccupancyLabel: store.contextOccupancyLabel(),
       activeToolLabel,
@@ -451,12 +507,13 @@ export function registerAppLifecycle(hooks: AppLifecycleHooks): void {
             riskReason: pending.req.riskReason,
           }
         : null,
-      sessions: cachedRemoteSessionsSnap,
+      ...(includeSessions ? { sessions: cachedRemoteSessionsSnap } : {}),
     };
     const now = Date.now();
     const elapsed = now - lastRemotePushAt;
     if (elapsed >= 180) {
       lastRemotePushAt = now;
+      if (includeSessions) lastSentSessionsRev = sessionsRev;
       pendingRemoteSnapshot = null;
       if (remotePushTimer) {
         clearTimeout(remotePushTimer);
@@ -464,7 +521,11 @@ export function registerAppLifecycle(hooks: AppLifecycleHooks): void {
       }
       pushRemoteDesktopState(snapshot);
     } else {
-      pendingRemoteSnapshot = snapshot;
+      // Preserve sessions if an earlier queued snapshot had them
+      pendingRemoteSnapshot =
+        pendingRemoteSnapshot?.sessions && !snapshot.sessions
+          ? { ...snapshot, sessions: pendingRemoteSnapshot.sessions }
+          : snapshot;
       if (!remotePushTimer) {
         remotePushTimer = setTimeout(() => {
           remotePushTimer = null;
@@ -472,18 +533,12 @@ export function registerAppLifecycle(hooks: AppLifecycleHooks): void {
             lastRemotePushAt = Date.now();
             const toSend = pendingRemoteSnapshot;
             pendingRemoteSnapshot = null;
+            if (toSend.sessions) lastSentSessionsRev = toSend.sessionsRev ?? sessionsRev;
             pushRemoteDesktopState(toSend);
           }
         }, Math.max(20, 180 - elapsed));
       }
     }
-    cleanup(() => {
-      if (remotePushTimer) {
-        clearTimeout(remotePushTimer);
-        remotePushTimer = null;
-      }
-      pendingRemoteSnapshot = null;
-    });
   });
 
   // 10. Mobile Companion -> Desktop live sync (WebSocket Hibernation for relay, HTTP poll for LAN)
@@ -497,6 +552,7 @@ export function registerAppLifecycle(hooks: AppLifecycleHooks): void {
     }
     store.remoteLastError.set("");
 
+    let lastAppliedSessionsRev = -1;
     const applySnapshot = (st: RemoteDesktopSnapshot | null) => {
       if (!st) return;
       const wasGenerating = store.isGenerating();
@@ -511,9 +567,14 @@ export function registerAppLifecycle(hooks: AppLifecycleHooks): void {
         store.generatingSessionId.set(st.isGenerating ? st.activeSessionId : null);
         store.streamingOverlay.set(st.streamingOverlay);
         if (st.modelName) store.remoteModelName.set(st.modelName);
+        if (typeof st.autoRoute === "boolean") store.remoteAutoRoute.set(st.autoRoute);
         if (Array.isArray(st.availableModels)) {
           store.remoteAvailableModels.set(st.availableModels);
         }
+        if (Array.isArray(st.providerHealth)) {
+          store.remoteProviderHealth.set(st.providerHealth);
+        }
+        if (st.dailyUsage) store.remoteDailyUsage.set(st.dailyUsage);
         store.remoteWorkspaceDir.set(st.workspaceDir || "");
         if (
           st.permissionMode === "readonly" ||
@@ -522,19 +583,42 @@ export function registerAppLifecycle(hooks: AppLifecycleHooks): void {
         ) {
           store.remotePermissionMode.set(st.permissionMode);
         }
+        if (typeof st.webSearchEnabled === "boolean") {
+          store.remoteWebSearchEnabled.set(st.webSearchEnabled);
+        }
+        if (typeof st.enableThinking === "boolean") {
+          store.remoteEnableThinking.set(st.enableThinking);
+        }
         if (st.engineRssMb !== undefined) store.remoteEngineRssMb.set(st.engineRssMb);
         if (typeof st.contextOccupancyLabel === "string") {
           store.remoteContextLabel.set(st.contextOccupancyLabel);
         }
         store.remoteActiveToolLabel.set(st.activeToolLabel || "");
         if (typeof st.mcpServerCount === "number") store.remoteMcpCount.set(st.mcpServerCount);
-        if (st.sessions.length > 0) {
+        const revChanged =
+          typeof st.sessionsRev !== "number" || st.sessionsRev !== lastAppliedSessionsRev;
+        if (Array.isArray(st.sessions) && st.sessions.length > 0 && revChanged) {
+          if (typeof st.sessionsRev === "number") lastAppliedSessionsRev = st.sessionsRev;
           store.sessions.set(
             st.sessions.map((s) => ({
               id: s.id,
               title: s.title,
               updatedAt: s.updatedAt,
-              messages: s.messages,
+              messages: s.messages.map((m) => ({
+                id: m.id,
+                role: m.role,
+                content: m.content,
+                reasoning: m.reasoning,
+                modelName: m.modelName,
+                sources: m.sources,
+                metrics: m.metrics
+                  ? {
+                      predTps: m.metrics.predTps,
+                      wallMs: m.metrics.wallMs ?? 0,
+                    }
+                  : undefined,
+                toolCalls: m.toolCalls,
+              })),
               messagesLoaded: true,
             })),
           );
@@ -555,7 +639,7 @@ export function registerAppLifecycle(hooks: AppLifecycleHooks): void {
         }
       });
       if (wasGenerating && !st.isGenerating) {
-        const activeSession = st.sessions.find((s) => s.id === st.activeSessionId);
+        const activeSession = (st.sessions ?? store.sessions()).find((s) => s.id === st.activeSessionId);
         const lastAssistant = activeSession?.messages
           .slice()
           .reverse()

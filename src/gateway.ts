@@ -30,13 +30,40 @@ export interface RemoteAvailableModel {
   provider: string;
   kind: "local" | "cli" | "cloud";
   active: boolean;
+  loaded?: boolean;
+}
+
+export interface RemoteProviderHealth {
+  id: string;
+  label: string;
+  kind: "local" | "cli" | "cloud";
+  healthy: boolean;
+  cooldownSec?: number;
+  requestsToday: number;
+  lastLatencyMs?: number;
+  lastError?: string;
+}
+
+export interface RemoteDailyUsage {
+  localRequests: number;
+  cloudRequests: number;
+  localOutputTokens: number;
+  cloudOutputTokens: number;
+  estimatedLocalSavedUsd: number;
 }
 
 export interface RemoteDesktopSnapshot {
+  sessionsRev?: number;
   modelName: string;
+  autoRoute?: boolean;
+  routeTarget?: "local" | "cloud";
   availableModels?: RemoteAvailableModel[];
+  providerHealth?: RemoteProviderHealth[];
+  dailyUsage?: RemoteDailyUsage;
   workspaceDir: string;
   permissionMode?: "readonly" | "ask" | "auto";
+  webSearchEnabled?: boolean;
+  enableThinking?: boolean;
   engineRssMb?: number | null;
   contextOccupancyLabel?: string;
   activeToolLabel?: string;
@@ -51,7 +78,7 @@ export interface RemoteDesktopSnapshot {
     riskLevel?: "normal" | "high";
     riskReason?: string;
   } | null;
-  sessions: Array<{
+  sessions?: Array<{
     id: string;
     title: string;
     updatedAt?: number;
@@ -61,6 +88,8 @@ export interface RemoteDesktopSnapshot {
       content: string;
       reasoning?: string;
       modelName?: string;
+      metrics?: { predTps?: number; wallMs?: number };
+      sources?: Array<{ title: string; url: string; snippet?: string }>;
       toolCalls?: Array<{ id: string; name: string; args: string; result?: string }>;
     }>;
   }>;
@@ -72,6 +101,8 @@ export type RemoteIncomingCommand =
   | { type: "abort" }
   | { type: "select_model"; modelId: string }
   | { type: "set_permission"; mode: "readonly" | "ask" | "auto" }
+  | { type: "set_auto_route"; enabled: boolean }
+  | { type: "set_turn_options"; webSearchEnabled?: boolean; enableThinking?: boolean }
   | { type: "new_session" }
   | { type: "add_memory"; id: string; content: string; scope: string; createdAt: number };
 
@@ -346,11 +377,16 @@ export async function startLocalGateway(opts: GatewayOptions): Promise<string> {
           | "add_memory"
           | "select_model"
           | "set_permission"
+          | "set_auto_route"
+          | "set_turn_options"
           | "new_session";
         sessionId?: string;
         text?: string;
         modelId?: string;
         mode?: "readonly" | "ask" | "auto";
+        enabled?: boolean;
+        webSearchEnabled?: boolean;
+        enableThinking?: boolean;
         decision?: "allow-once" | "allow-session" | "deny";
         feedback?: string;
         id?: string;
@@ -392,6 +428,18 @@ export async function startLocalGateway(opts: GatewayOptions): Promise<string> {
         (ev.mode === "readonly" || ev.mode === "ask" || ev.mode === "auto")
       ) {
         opts.onRemoteCommand?.({ type: "set_permission", mode: ev.mode });
+      } else if (ev.__stoa_remote === "set_auto_route" && typeof ev.enabled === "boolean") {
+        opts.onRemoteCommand?.({ type: "set_auto_route", enabled: ev.enabled });
+      } else if (ev.__stoa_remote === "set_turn_options") {
+        opts.onRemoteCommand?.({
+          type: "set_turn_options",
+          ...(typeof ev.webSearchEnabled === "boolean"
+            ? { webSearchEnabled: ev.webSearchEnabled }
+            : {}),
+          ...(typeof ev.enableThinking === "boolean"
+            ? { enableThinking: ev.enableThinking }
+            : {}),
+        });
       } else if (ev.__stoa_remote === "new_session") {
         opts.onRemoteCommand?.({ type: "new_session" });
       } else if (ev.__stoa_remote === "add_memory" && ev.content) {

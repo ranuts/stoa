@@ -865,6 +865,20 @@
     "timeJustNow": "刚刚",
     "timeMinsAgo": "{{count}} 分钟前",
     "timeHoursAgo": "{{count}} 小时前",
-    "msgCount": "{{count}} 条消息"
+    "msgCount": "{{count}} 条消息",
+    "autoRouteTitle": "自动路由（智能调度）",
+    "autoRouteDesc": "按任务难度自动分配本地 / CLI / 云端模型并故障转移",
+    "autoRouteShort": "自动路由",
+    "autoRouteOn": "自动路由已开",
+    "autoRouteOff": "手动指定",
+    "autoRouteEnabledNotice": "已开启电脑端自动路由",
+    "autoRouteDisabledNotice": "已切换为手动指定模型",
+    "routerSectionTitle": "大模型路由与今日健康度",
+    "todayUsageSummary": "今日：本地 {{local}} 次 · 云端 {{cloud}} 次 · 约省 ${{saved}}",
+    "localLoadedTag": "本地模型 · 已驻留内存",
+    "localOnDiskTag": "本地模型 · 磁盘待加载",
+    "cliModelsHeader": "CLI 订阅渠道（电脑端）",
+    "cloudModelsHeader": "云端 API 模型（电脑端）",
+    "desktopOfflineBar": "{{name}} 已离线"
   }
 }
