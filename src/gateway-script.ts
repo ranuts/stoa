@@ -395,6 +395,26 @@ if (RELAY_ORIGIN && RELAY_ROOM_ID && COMPANION_TOKEN) {
     }
   };
 
+  const registerRelayPin = () => {
+    if (!PAIR_PIN || !RELAY_ORIGIN || !RELAY_ROOM_ID) return;
+    const headers = { "Content-Type": "application/json" };
+    if (RELAY_SECRET) headers["X-Relay-Secret"] = RELAY_SECRET;
+    void fetch(\`\${RELAY_ORIGIN}/pair/register\`, {
+      method: "POST",
+      headers,
+      body: JSON.stringify({
+        code: PAIR_PIN,
+        roomId: RELAY_ROOM_ID,
+        token: COMPANION_TOKEN,
+        name: cleanHostName || "Desktop",
+        e2eeKey: E2EE_KEY,
+      }),
+    }).catch(() => {});
+  };
+  registerRelayPin();
+  const pinRefreshTimer = setInterval(registerRelayPin, 8 * 60 * 1000);
+  if (pinRefreshTimer && typeof pinRefreshTimer.unref === "function") pinRefreshTimer.unref();
+
   if (typeof globalThis.WebSocket === "function") {
     const wsScheme = RELAY_ORIGIN.startsWith("https://")
       ? "wss://" + RELAY_ORIGIN.slice("https://".length)
@@ -487,24 +507,6 @@ if (RELAY_ORIGIN && RELAY_ROOM_ID && COMPANION_TOKEN) {
         })();
       }
     };
-    const registerRelayPin = () => {
-      if (!PAIR_PIN || !RELAY_ORIGIN || !RELAY_ROOM_ID) return;
-      const headers = { "Content-Type": "application/json" };
-      if (RELAY_SECRET) headers["X-Relay-Secret"] = RELAY_SECRET;
-      void fetch(\`\${RELAY_ORIGIN}/pair/register\`, {
-        method: "POST",
-        headers,
-        body: JSON.stringify({
-          code: PAIR_PIN,
-          roomId: RELAY_ROOM_ID,
-          token: COMPANION_TOKEN,
-          name: cleanHostName || "Desktop",
-          e2eeKey: E2EE_KEY,
-        }),
-      }).catch(() => {});
-    };
-    let pinRefreshTimer = setInterval(registerRelayPin, 8 * 60 * 1000);
-    if (pinRefreshTimer && typeof pinRefreshTimer.unref === "function") pinRefreshTimer.unref();
     onDesktopStateChanged = sendStateNow;
     forwardRevokeToRelay = (clientId) => {
       if (ws && ws.readyState === 1) {
@@ -658,6 +660,7 @@ if (RELAY_ORIGIN && RELAY_ROOM_ID && COMPANION_TOKEN) {
       }
     };
     onDesktopStateChanged = () => { void pushOnce(); };
+    void pushOnce();
     setInterval(() => { void pushOnce(); }, 10000);
   }
 }

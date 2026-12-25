@@ -80,15 +80,42 @@ export async function resolveJsRuntimeBinary(): Promise<string> {
     return "bun.exe";
   }
 
+async function canExecuteBinary(bin: string): Promise<boolean> {
+  return new Promise<boolean>((resolve) => {
+    try {
+      const child = spawn(bin, ["--version"], { lines: true });
+      const timer = setTimeout(() => {
+        try {
+          child.kill();
+        } catch {
+          // ignore
+        }
+        resolve(false);
+      }, 1500);
+      child.on("exit", (res) => {
+        clearTimeout(timer);
+        resolve(res.code === 0);
+      });
+    } catch {
+      resolve(false);
+    }
+  });
+}
+
   const bunCandidates = [
     "/opt/homebrew/bin/bun",
     "/usr/local/bin/bun",
     "/usr/bin/bun",
+    "bun",
     `${os.homedir()}/.bun/bin/bun`,
   ];
   for (const c of bunCandidates) {
     try {
-      if (await fs.exists(c)) return c;
+      if (c.startsWith(os.homedir())) {
+        if (await fs.exists(c)) return c;
+      } else if (await canExecuteBinary(c)) {
+        return c;
+      }
     } catch {
       // ignore
     }
