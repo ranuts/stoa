@@ -61,6 +61,12 @@ const sortedPrevPkgs = fs
 for (const stale of sortedPrevPkgs.slice(0, Math.max(0, sortedPrevPkgs.length - 3))) {
   fs.rmSync(path.join(otaDir, stale), { force: true });
 }
+// Prune stale .nshpatch files belonging to older builds
+for (const f of fs.readdirSync(otaDir)) {
+  if (f.endsWith(".nshpatch") && !f.startsWith(`${nshJson.id}-${buildNum}.nshpkg.`)) {
+    fs.rmSync(path.join(otaDir, f), { force: true });
+  }
+}
 const existingPkgs = sortedPrevPkgs.slice(-2).map((f) => path.join(otaDir, f));
 
 const outPkg = path.join(otaDir, `${nshJson.id}-${buildNum}.nshpkg`);
@@ -93,6 +99,7 @@ run([
   String(buildNum),
   "--source-map",
   "none",
+  "--strip-debug",
   "-o",
   outPkg,
 ]);

@@ -43,7 +43,6 @@ import {
   loadPersistedState,
   savePersistedState,
 } from "../storage";
-import { runStartupStorageMaintenance } from "../storage-maintenance";
 import {
   hydrateAppStore,
   makeSession,
@@ -130,7 +129,9 @@ export function registerAppLifecycle(hooks: AppLifecycleHooks): void {
       if (desktop) {
         void cleanupOldVoiceFiles();
         void cleanupOldSpillFiles();
-        void runStartupStorageMaintenance();
+        void import("../storage-maintenance")
+          .then((m) => m.runStartupStorageMaintenance())
+          .catch(() => undefined);
       }
       if (desktop) {
         await Promise.all([

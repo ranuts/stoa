@@ -25,7 +25,6 @@ import {
 } from "./mcp-stdio";
 import { executeSingleToolCall } from "./tool-loop";
 import { detectCloudProvider, isCloudConfigReady } from "./cloud-presets";
-import { parseCliBaseUrl, streamCliBackend } from "./cli-backend";
 import {
   buildCompliantFailoverCandidates,
   isFailoverEligibleError,
@@ -561,9 +560,12 @@ export async function executeAssistantTurn(ctx: AgentTurnContext): Promise<strin
     while (true) {
       let emittedAnyDelta = false;
       try {
-        const cliAgent = effectiveRoute === "cloud" ? parseCliBaseUrl(activeBaseUrl) : null;
-        const result = cliAgent
-          ? await streamCliBackend({
+        const isCliUrl = effectiveRoute === "cloud" && activeBaseUrl.toLowerCase().startsWith("cli://");
+        const cliMod = isCliUrl ? await import("./cli-backend") : null;
+        const cliAgent = cliMod ? cliMod.parseCliBaseUrl(activeBaseUrl) : null;
+        const result =
+          cliAgent && cliMod
+            ? await cliMod.streamCliBackend({
               agent: cliAgent,
               modelId: activeModelId,
               history: hist,
