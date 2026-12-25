@@ -52,7 +52,7 @@ export function TopBar(props: TopBarProps) {
     cleanup(offEsc);
   });
   return (
-    <View class="px-5 pt-10 pb-2 flex-row items-center justify-between gap-2">
+    <View class="px-5 pt-4 pb-2.5 flex-row items-center justify-between gap-2">
       <View class="flex-1 min-w-0 flex-row items-center gap-2">
         <View
           role="button"
@@ -122,42 +122,12 @@ export function TopBar(props: TopBarProps) {
         </If>
       </View>
 
-      <View class="flex-row items-center gap-1.5">
-        <If when={props.engineRssMb() !== null}>
-          <View
-            role="button"
-            class="px-2 py-1 rounded-[7px] hover:bg-muted/60 active:scale-[0.96] transition-all duration-150"
-            onPress={props.onOpenModels}
-          >
-            <Text
-              class="text-[11px] text-muted-foreground/80"
-              style={getMonoFontFamily() ? { fontFamily: getMonoFontFamily() } : {}}
-            >
-              {((props.engineRssMb() ?? 0) / 1024).toFixed(1)} GB
-            </Text>
-          </View>
-        </If>
-
-        <If when={Boolean(props.contextOccupancyLabel())}>
-          <View
-            role="button"
-            class="px-2 py-1 rounded-[7px] hover:bg-muted/60 active:scale-[0.96] transition-all duration-150"
-            onPress={props.onOpenAdvanced}
-          >
-            <Text
-              class="text-[11px] text-muted-foreground/80"
-              style={getMonoFontFamily() ? { fontFamily: getMonoFontFamily() } : {}}
-            >
-              {props.contextOccupancyLabel()}
-            </Text>
-          </View>
-        </If>
-
+      <View class="flex-row items-center gap-1">
         <If when={props.desktop && Boolean(props.workspaceDir())}>
           <View
             role="button"
             accessibilityLabel="Toggle Workspace Dock"
-            class={`w-7 h-7 rounded-[8px] items-center justify-center transition-all duration-150 active:scale-[0.93] focus-visible:ring-2 focus-visible:ring-ring ${
+            class={`w-7 h-7 rounded-lg items-center justify-center transition-all duration-150 active:scale-95 focus-visible:ring-2 focus-visible:ring-ring ${
               props.workspacePanelOpen() ? "bg-muted" : "hover:bg-muted/70"
             }`}
             onPress={props.onToggleWorkspacePanel}
@@ -174,8 +144,8 @@ export function TopBar(props: TopBarProps) {
           <View
             role="button"
             accessibilityLabel={props.t().exportMd}
-            class={`px-2 py-1 rounded-[7px] flex-row items-center gap-1 active:scale-[0.94] transition-all duration-150 ${
-              exported() ? "bg-primary/10" : "hover:bg-muted/60"
+            class={`h-7 px-2 rounded-lg flex-row items-center gap-1 active:scale-95 transition-all duration-150 ${
+              exported() ? "bg-accent/10" : "hover:bg-muted/70"
             }`}
             onPress={() => {
               props.onExportMarkdown?.();
@@ -184,15 +154,11 @@ export function TopBar(props: TopBarProps) {
             }}
           >
             <If when={exported()} else={<Icon name="copy" size={13} tone="muted" />}>
-              <Text class="text-[11px] font-semibold text-accent">✓</Text>
+              <Text class="text-xs font-medium text-accent">✓</Text>
             </If>
-            <Text
-              class={`text-[11px] ${
-                exported() ? "text-accent font-medium" : "text-muted-foreground/85"
-              }`}
-            >
-              {exported() ? props.t().copied : props.t().exportMd}
-            </Text>
+            <If when={exported()}>
+              <Text class="text-xs font-medium text-accent">{props.t().copied}</Text>
+            </If>
           </View>
         </If>
 
@@ -201,7 +167,7 @@ export function TopBar(props: TopBarProps) {
           <View
             role="button"
             accessibilityLabel="Settings"
-            class={`w-7 h-7 rounded-[8px] items-center justify-center transition-all duration-150 active:scale-[0.93] focus-visible:ring-2 focus-visible:ring-ring ${
+            class={`w-7 h-7 rounded-lg items-center justify-center transition-all duration-150 active:scale-95 focus-visible:ring-2 focus-visible:ring-ring ${
               props.settingsActive() ? "bg-muted" : "hover:bg-muted/70"
             }`}
             onPress={props.onOpenSettings}

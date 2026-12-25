@@ -345,8 +345,8 @@ export function Composer(props: ComposerProps) {
         mentionSelectedIdx={mentionIdx}
       />
 
-      {/* Sculptural Floating Composer Card (token-only rounded-3xl + soft elevation) */}
-      <View class="w-full rounded-3xl bg-card border border-border/60 shadow-md px-4 pt-3.5 pb-2.5">
+      {/* Sculptural Floating Composer Card (DeepSeek-Harness crisp border + soft elevation) */}
+      <View class="w-full rounded-3xl bg-card border border-border shadow-sm px-4 pt-3.5 pb-2.5">
         {/* Bound Folder / Attached Docs / Images Row (only shown when non-empty) */}
         <If
           when={

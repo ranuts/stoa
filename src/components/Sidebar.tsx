@@ -144,9 +144,9 @@ export function Sidebar(props: SidebarProps) {
   };
 
   return (
-    <View class="w-56 bg-sidebar border-r border-sidebar-border flex-col">
+    <View class="w-60 bg-sidebar border-r border-sidebar-border/80 flex-col">
       {/* macOS Traffic-Light Clearance + Brand Mark */}
-      <View class="px-3.5 pt-10 pb-2.5 flex-row items-center gap-2">
+      <View class="px-4 pt-11 pb-3 flex-row items-center gap-2">
         <Image src={appIcon} class="w-5 h-5 rounded-md" />
         <Text class="text-sm font-medium text-sidebar-foreground tracking-tight">Stoa</Text>
       </View>
@@ -230,12 +230,12 @@ export function Sidebar(props: SidebarProps) {
                         <View
                           role="button"
                           tooltip={<Tooltip>{s().title}</Tooltip>}
-                          class={`px-2.5 h-9 mb-0.5 rounded-lg flex-row items-center justify-between gap-1.5 transition-colors duration-150 focus-visible:ring-2 focus-visible:ring-ring ${
+                          class={`px-2.5 h-8 mb-0.5 rounded-lg flex-row items-center justify-between gap-1.5 transition-colors duration-150 focus-visible:ring-2 focus-visible:ring-ring ${
                             multiSelect() && selectedIds()[s().id]
-                              ? "bg-primary/10"
+                              ? "bg-accent/15"
                               : active()
-                                ? "bg-card shadow-xs"
-                                : "hover:bg-card/60"
+                                ? "bg-sidebar-accent"
+                                : "hover:bg-sidebar-accent/60"
                           }`}
                           onMouseEnter={() => hoveredId.set(s().id)}
                           onMouseLeave={() => {
@@ -294,8 +294,10 @@ export function Sidebar(props: SidebarProps) {
                             </If>
                           </If>
                           <Text
-                            class={`flex-1 text-[13px] ${
-                              active() ? "font-medium text-foreground" : "text-muted-foreground"
+                            class={`flex-1 text-xs ${
+                              active()
+                                ? "font-medium text-sidebar-foreground"
+                                : "text-sidebar-foreground/75"
                             }`}
                             style={{ numberOfLines: 1 }}
                           >

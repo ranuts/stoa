@@ -119,13 +119,25 @@ export function renderInlineRuns(
               );
             }
             const targetUrl = r.url && r.url !== "https://pending" ? r.url : null;
+            const displayLinkText = (() => {
+              if (!/^https?:\/\//i.test(r.text)) return r.text;
+              try {
+                const u = new URL(r.text);
+                const host = u.hostname.replace(/^www\./, "");
+                const p = u.pathname && u.pathname !== "/" ? u.pathname : "";
+                const compact = `${host}${p.length > 18 ? `${p.slice(0, 18)}…` : p}`;
+                return `${compact} ↗`;
+              } catch {
+                return r.text;
+              }
+            })();
             return (
               <Link
                 href={targetUrl}
                 disabled={!targetUrl}
                 class="align-text-bottom hover:opacity-80"
               >
-                <Text class="font-medium text-accent hover:underline">{r.text}</Text>
+                <Text class="font-medium text-accent hover:underline">{displayLinkText}</Text>
               </Link>
             );
           }
@@ -470,35 +482,35 @@ export function MarkdownBlocks(props: MarkdownBlocksProps) {
           if (b.type === "heading") {
             const hClass =
               b.level === 1
-                ? "text-[18px] font-semibold text-foreground pt-2"
+                ? "text-xl font-semibold text-foreground pt-3"
                 : b.level === 2
-                  ? "text-[16px] font-semibold text-foreground pt-1.5"
-                  : "text-[14.5px] font-semibold text-foreground pt-1";
+                  ? "text-lg font-semibold text-foreground pt-2.5"
+                  : "text-base font-medium text-foreground pt-2";
             return renderInlineRuns(b.runs, hClass);
           }
           if (b.type === "quote") {
             return (
-              <View class="border-l-2 border-border pl-3 py-0.5">
+              <View class="border-l-2 border-border pl-3.5 py-0.5">
                 {renderInlineRuns(
                   b.runs,
-                  "text-[13px] leading-[21px] text-muted-foreground",
+                  "text-sm leading-6 text-muted-foreground",
                 )}
               </View>
             );
           }
           if (b.type === "list") {
             return (
-              <View class="flex-col gap-1.5 pl-1">
+              <View class="flex-col gap-2 pl-1">
                 <Each of={b.items}>
                   {(item, idx) => (
-                    <View class="flex-row items-start gap-2">
-                      <Text class="text-[13px] leading-[23px] text-muted-foreground">
+                    <View class="flex-row items-start gap-2.5">
+                      <Text class="text-sm leading-7 text-muted-foreground">
                         {b.ordered ? `${idx() + 1}.` : "•"}
                       </Text>
                       <View class="flex-1">
                         {renderInlineRuns(
                           item(),
-                          "text-sm leading-6 text-foreground",
+                          "text-sm leading-7 text-foreground",
                           false,
                           props.onOpenWorkspaceFile,
                         )}
@@ -511,7 +523,7 @@ export function MarkdownBlocks(props: MarkdownBlocksProps) {
           }
           return renderInlineRuns(
             b.runs ?? parseInlineRuns(b.content),
-            "text-sm leading-6 text-foreground",
+            "text-sm leading-7 text-foreground",
             isActiveTailBlock,
             props.onOpenWorkspaceFile,
           );

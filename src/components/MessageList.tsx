@@ -200,7 +200,11 @@ export function MessageList(props: MessageListProps) {
                   else={
                     <View
                       selectable
-                      class={isUser() ? "px-4 py-2.5 rounded-3xl bg-muted/75" : "w-full"}
+                      class={
+                        isUser()
+                          ? "px-4 py-2.5 rounded-2xl bg-secondary border border-border/50"
+                          : "w-full"
+                      }
                     >
                       {/* Attached Images */}
                       <If when={Boolean(msg().images && msg().images!.length > 0)}>
@@ -620,7 +624,7 @@ export function MessageList(props: MessageListProps) {
                     <If when={Boolean(msg().metrics) || Boolean(msg().modelName)}>
                       <View
                         role="button"
-                        class="px-1.5 py-0.5 rounded-[6px] hover:bg-muted/60 flex-row items-center gap-1 transition-colors"
+                        class="px-1.5 py-0.5 rounded-md hover:bg-muted/60 flex-row items-center gap-1 transition-colors"
                         onPress={() => {
                           if (!msg().metrics) return;
                           expandedMetrics.update((prev) => ({
@@ -629,13 +633,11 @@ export function MessageList(props: MessageListProps) {
                           }));
                         }}
                       >
-                        <Text class="text-[11px] text-muted-foreground/75" style={monoFont()}>
+                        <Text class="text-xs text-muted-foreground/60" style={monoFont()}>
                           {[
                             msg().modelName ?? "",
                             msg().metrics
-                              ? expandedMetrics()[msg().id]
-                                ? formatMetrics(msg().metrics!, currentLocale())
-                                : formatMetricsCompact(msg().metrics!, currentLocale())
+                              ? formatMetricsCompact(msg().metrics!, currentLocale())
                               : "",
                           ]
                             .filter(Boolean)
@@ -652,7 +654,16 @@ export function MessageList(props: MessageListProps) {
                     </If>
                   </View>
 
-                  {/* Expandable Numbered Reference List below Message Footer */}
+                  {/* Expanded Telemetry Detail Strip (shown cleanly on its own quiet row when clicked) */}
+                  <If when={!isUser() && Boolean(msg().metrics) && Boolean(expandedMetrics()[msg().id])}>
+                    <View class="mt-1.5 px-2.5 py-1.5 rounded-lg bg-secondary/60 border border-border/60">
+                      <Text class="text-xs text-muted-foreground" style={monoFont()}>
+                        {formatMetrics(msg().metrics!, currentLocale())}
+                      </Text>
+                    </View>
+                  </If>
+
+                  {/* Expandable Numbered Reference List below Message Footer (no overlapping hover popover) */}
                   <If
                     when={
                       !isUser() &&
@@ -660,7 +671,7 @@ export function MessageList(props: MessageListProps) {
                       Boolean(msg().sources && msg().sources!.length > 0)
                     }
                   >
-                    <View class="mt-2 rounded-xl bg-secondary/55 border border-border/70 p-2 flex-col gap-0.5">
+                    <View class="mt-2.5 mb-1 rounded-xl bg-secondary/70 border border-border/70 p-2 flex-col gap-0.5">
                       <Each of={msg().sources ?? []}>
                         {(src, idx) => {
                           const host = () => {
@@ -673,7 +684,6 @@ export function MessageList(props: MessageListProps) {
                           return (
                             <Link
                               href={src().url || null}
-                              title={src().title}
                               class="px-2.5 py-1.5 rounded-lg hover:bg-card flex-row items-center justify-between gap-3 transition-colors"
                             >
                               <View class="flex-row items-center gap-2 flex-1 min-w-0">
