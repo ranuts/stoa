@@ -459,6 +459,7 @@
     "desktopSendFailed": "未能发送到电脑：{{error}}",
     "gatewayOnline": "网关已启动：{{url}}",
     "phoneAccessOff": "已停止手机连接，本机 API 继续运行",
+    "gatewayBusy": "网关正在启动或停止，请稍后再试。",
     "phoneAccessOn": "手机现在可以连接这台电脑",
     "threadGone": "该会话已删除，消息没有发送。",
     "saveFailed": "会话保存失败，请检查磁盘空间和文件夹权限。",

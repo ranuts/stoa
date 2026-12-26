@@ -51,3 +51,17 @@ test("unpairing leaves none of the desktop's threads, not even ones an older ver
   expect(store.sessions().map((s) => s.id)).toEqual([own.id]);
   expect(store.activeSessionId()).toBe(own.id);
 });
+
+test("a thread the phone continued after a backup restore survives pairing", () => {
+  const store = createAppStore(true);
+  const shared = withMessage("shared");
+  const continued: Session = {
+    ...shared,
+    messages: [...shared.messages, { id: "phone-only", role: "user", content: "later" }],
+  };
+  store.sessions.set([continued]);
+  store.activeSessionId.set(continued.id);
+  mirrorRemoteSessions(store, [shared], shared.id);
+  restoreLocalSessions(store);
+  expect(store.sessions()[0].messages.length).toBe(2);
+});

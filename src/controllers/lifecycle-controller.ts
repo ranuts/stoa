@@ -185,7 +185,9 @@ export function registerAppLifecycle(hooks: AppLifecycleHooks): void {
       }
 
       if (desktop && store.gatewayAutoStart() && !store.gatewayRunning() && hooks.autoStartGateway) {
-        void hooks.autoStartGateway().catch(() => undefined);
+        void hooks.autoStartGateway().catch((err) => {
+          showNotice(err instanceof Error ? err.message : String(err));
+        });
       }
 
       if (

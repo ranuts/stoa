@@ -255,6 +255,11 @@ export function createEngineActions(hooks: EngineActionHooks) {
     return run;
   }
 
+  async function runGatewayClick(task: () => Promise<void>): Promise<void> {
+    if (gatewayBusy) showNotice(tr(store.locale(), "notices.gatewayBusy"));
+    else await runGatewayTask(task);
+  }
+
   async function startGatewayWithCurrentConfig(
     preserveAuthToken?: string,
     forceRotateCompanion = false,
@@ -556,13 +561,9 @@ export function createEngineActions(hooks: EngineActionHooks) {
     handleStopEngine,
     handleDownloadModel,
     autoStartGateway: () => runGatewayTask(() => startGatewayWithCurrentConfig()),
-    // A click while the gateway is changing is dropped: queued, it would undo what is just happening
-    handleToggleGateway: async () => {
-      if (!gatewayBusy) await runGatewayTask(toggleGateway);
-    },
-    handleTogglePhoneAccess: async () => {
-      if (!gatewayBusy) await runGatewayTask(togglePhoneAccess);
-    },
+    // A click while the gateway is changing is not queued: it would undo what is just happening
+    handleToggleGateway: () => runGatewayClick(toggleGateway),
+    handleTogglePhoneAccess: () => runGatewayClick(togglePhoneAccess),
     handleRevokeMobilePeer,
     handleResetPairingCode: () => runGatewayTask(() => rotatePairing("settings.pairingResetNotice")),
     handleSaveCustomRelayUrl,

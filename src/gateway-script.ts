@@ -795,8 +795,8 @@ if (RELAY_ORIGIN && RELAY_ROOM_ID && COMPANION_TOKEN && E2EE_KEY) {
             if (msg && msg.type === "e2ee" && msg.iv && msg.ct) {
               void decryptCommandEnvelope(msg).then((cmd) => {
                 // The phone waits for this answer: a socket send alone does not prove that anything arrived
-                const answer = (ok) => {
-                  void encryptE2eeEnvelope({ id: msg.iv, ok }, "ack").then((enc) => {
+                const answer = (ok, error) => {
+                  void encryptE2eeEnvelope({ id: msg.iv, ok, error }, "ack").then((enc) => {
                     if (enc && sock.readyState === 1) sock.send(JSON.stringify(enc));
                   }).catch(() => {});
                 };
@@ -817,7 +817,7 @@ if (RELAY_ORIGIN && RELAY_ROOM_ID && COMPANION_TOKEN && E2EE_KEY) {
                     screenIdleStopTimer = setTimeout(stopScreenStream, 180000);
                   }
                   void executeScreenInput(cmd).then((result) => {
-                    answer(Boolean(result?.ok));
+                    answer(Boolean(result?.ok), result?.error);
                     setTimeout(() => void sendScreenFrameNow(true), 260);
                   });
                 } else {

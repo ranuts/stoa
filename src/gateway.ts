@@ -167,7 +167,11 @@ export async function loadOrCreateCompanionSecrets(forceRotate = false): Promise
     relayRoomId = generateGatewayToken().slice(0, 20);
     saves.push(saveCloudApiKeySecure(relayRoomId, GATEWAY_ROOM_KEYCHAIN_ACCOUNT));
   }
-  const saved = (await Promise.all(saves.map((p) => p.catch(() => false)))).every(Boolean);
+  // A missing secret tool may never report back, and the gateway must start regardless
+  const saved = await Promise.race([
+    Promise.all(saves.map((p) => p.catch(() => false))).then((all) => all.every(Boolean)),
+    new Promise<boolean>((resolve) => setTimeout(() => resolve(false), 5000)),
+  ]);
   return { companionToken, e2eeKey, relayRoomId, saved };
 }
 

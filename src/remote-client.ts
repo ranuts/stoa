@@ -391,11 +391,11 @@ export function connectRemoteDesktopWs(
           } else if (msg.type === "undelivered" && msg.id) {
             pendingCommands.get(msg.id)?.undelivered();
           } else if (msg.type === "e2ee" && msg.kind === "ack" && cfg.e2eeKey) {
-            void decryptE2eeJson<{ id: string; ok: boolean }>(msg, cfg.e2eeKey, "ack", {
+            void decryptE2eeJson<{ id: string; ok: boolean; error?: string }>(msg, cfg.e2eeKey, "ack", {
               // The id ties it to one command, and a wrong clock must still produce a clear refusal
               allowStale: true,
             }).then((ack) => {
-              if (ack) pendingCommands.get(ack.id)?.answered(ack.ok === true);
+              if (ack) pendingCommands.get(ack.id)?.answered({ ok: ack.ok === true, error: ack.error });
             });
           } else if (msg.type === "e2ee" && msg.kind === "screen_frame") {
             void openRemoteFrame(cfg, msg).then((frame) => {
@@ -501,9 +501,17 @@ async function openRemoteFrame(
   };
 }
 
+interface CommandResult {
+  ok: boolean;
+  error?: string;
+}
+
 const COMMAND_ACK_TIMEOUT_MS = 10_000;
 /** Commands sent through the relay that wait for the desktop's answer, by envelope iv. */
-const pendingCommands = new Map<string, { answered: (ok: boolean) => void; undelivered: () => void }>();
+const pendingCommands = new Map<
+  string,
+  { answered: (result: CommandResult) => void; undelivered: () => void }
+>();
 
 /** Sends one command to the paired desktop, always encrypted: through the relay socket, or by HTTP on LAN. */
 async function sendRemoteCommand(
@@ -522,7 +530,7 @@ async function sendRemoteCommand(
     throw new Error("Not connected to the desktop. Try again once the connection is back.");
   }
   const ws = activeMobileWs;
-  const accepted = await new Promise<boolean>((resolve, reject) => {
+  const result = await new Promise<CommandResult>((resolve, reject) => {
     const timer = setTimeout(() => {
       pendingCommands.delete(envelope.iv);
       reject(new Error("The desktop did not confirm. Check it before sending again."));
@@ -533,13 +541,15 @@ async function sendRemoteCommand(
       finish();
     };
     pendingCommands.set(envelope.iv, {
-      answered: (ok) => settle(() => resolve(ok)),
+      answered: (res) => settle(() => resolve(res)),
       undelivered: () => settle(() => reject(new Error("The desktop is offline."))),
     });
     ws.send(body);
   });
-  if (!accepted) {
-    throw new Error("The desktop refused this command. Check that both devices show the right time.");
+  if (!result.ok) {
+    throw new Error(
+      result.error || "The desktop refused this command. Check that both devices show the right time.",
+    );
   }
   return { ok: true };
 }

@@ -408,14 +408,20 @@ export type AppStore = ReturnType<typeof createAppStore>;
 
 /**
  * Replaces the visible threads with a paired desktop's, keeping this device's own aside.
- * Earlier versions saved mirrored threads as the phone's own; those are dropped, files included.
+ * Earlier versions saved mirrored threads as the phone's own; those are dropped, files included,
+ * but only when the desktop has every message: a restored backup gives both devices the same ids.
  */
 export function mirrorRemoteSessions(store: AppStore, sessions: Session[], activeId: string): void {
   batch(() => {
     if (!store.localThreadsStash()) {
-      const mirrored = new Set(sessions.map((s) => s.id));
-      const own = store.sessions().filter((s) => !mirrored.has(s.id));
-      for (const s of store.sessions()) if (mirrored.has(s.id)) void deletePersistedThread(s.id);
+      const isMirrorCopy = (s: Session) => {
+        const remote = sessions.find((r) => r.id === s.id);
+        if (!remote || s.messagesLoaded === false || s.messages.length === 0) return false;
+        const remoteIds = new Set(remote.messages.map((m) => m.id));
+        return s.messages.every((m) => remoteIds.has(m.id));
+      };
+      const own = store.sessions().filter((s) => !isMirrorCopy(s));
+      for (const s of store.sessions()) if (isMirrorCopy(s)) void deletePersistedThread(s.id);
       const kept = own.length > 0 ? own : [makeSession()];
       store.localThreadsStash.set({
         sessions: kept,

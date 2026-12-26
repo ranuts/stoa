@@ -459,6 +459,7 @@
     "desktopSendFailed": "Not sent to the desktop: {{error}}",
     "gatewayOnline": "Gateway online at {{url}}",
     "phoneAccessOff": "Phones can no longer connect. The local API keeps running.",
+    "gatewayBusy": "The gateway is still starting or stopping. Try again in a moment.",
     "phoneAccessOn": "Phones can now connect to this computer",
     "threadGone": "That thread was deleted, so its message was not sent.",
     "saveFailed": "Could not save your threads. Check free disk space and folder permissions.",
