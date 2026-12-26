@@ -22,7 +22,8 @@ export interface TurnControllerHooks {
   updateSession: (id: string, fn: (s: Session) => Session) => void;
   openDrawer: (tab: SettingsTab) => void;
   showNotice: (msg: string) => void;
-  executeSlashCommand: (cmd: SlashCommand, trailingText: string, sessionId: string) => void;
+  /** `queued` is set when the command did not come from the composer. */
+  executeSlashCommand: (cmd: SlashCommand, trailingText: string, queued?: QueuedPrompt) => void;
   requestToolApproval: (req: ApprovalRequest) => Promise<ApprovalOutcome>;
   requestAskUser: (question: string, options: string[]) => Promise<string>;
   requestWebSetup: (query: string) => Promise<WebSetupDecision>;
@@ -36,16 +37,19 @@ export interface TurnControllerHooks {
   cancelPendingPrompts: () => void;
 }
 
+/** A prompt that waits for its turn, with everything it was sent with. */
+export interface QueuedPrompt {
+  sessionId: string;
+  text: string;
+  images: ImageAttachment[];
+  workspaceDir: string;
+}
+
 export function createTurnController(hooks: TurnControllerHooks) {
   const { desktop, store, updateSession, openDrawer, showNotice } = hooks;
   let activeAbort: AbortController | null = null;
   let turnLock = false;
-  const queuedEntries: Array<{
-    sessionId: string;
-    text: string;
-    images: ImageAttachment[];
-    workspaceDir: string;
-  }> = [];
+  const queuedEntries: QueuedPrompt[] = [];
 
   /** A thread runs in its own folder; the window's folder only covers threads without one. */
   const workspaceForSession = (id: string): string =>
@@ -232,10 +236,11 @@ export function createTurnController(hooks: TurnControllerHooks) {
     overrideImages?: ImageAttachment[],
     overrideWorkspaceDir?: string,
   ) {
+    const fromComposer = overrideText === undefined;
     const text = (overrideText ?? store.draft()).trim();
     const pendingImgs = [...(overrideImages ?? store.pendingImages())];
     const takeComposerInput = () => {
-      if (!overrideText) store.draft.set("");
+      if (fromComposer) store.draft.set("");
       if (!overrideImages) store.pendingImages.set([]);
     };
     const hasPendingImages = pendingImgs.length > 0;
@@ -244,13 +249,13 @@ export function createTurnController(hooks: TurnControllerHooks) {
     // Mobile Companion Mode: forward prompt directly to paired Desktop Stoa for execution
     const remoteCfg = !desktop ? store.remoteDesktop() : null;
     if (remoteCfg && text) {
-      if (!overrideText) store.draft.set("");
+      if (fromComposer) store.draft.set("");
       try {
         await sendRemotePrompt(remoteCfg, text, targetSessionId ?? store.activeSession().id);
         showNotice(tr(store.locale(), "remote.sentToDesktop"));
       } catch (err) {
         const msg = err instanceof Error ? err.message : String(err);
-        if (!overrideText && !store.draft().trim()) store.draft.set(text);
+        if (fromComposer && !store.draft().trim()) store.draft.set(text);
         showNotice(tr(store.locale(), "notices.desktopSendFailed", { error: msg }));
       }
       return;
@@ -281,7 +286,15 @@ export function createTurnController(hooks: TurnControllerHooks) {
 
     const slash = resolveExactSlashCommand(text, store.customSkills());
     if (slash) {
-      hooks.executeSlashCommand(slash, text.slice(slash.command.length).trim(), intendedSessionId);
+      const queued = fromComposer
+        ? undefined
+        : {
+            sessionId: intendedSessionId,
+            text,
+            images: pendingImgs,
+            workspaceDir: overrideWorkspaceDir ?? workspaceForSession(intendedSessionId),
+          };
+      hooks.executeSlashCommand(slash, text.slice(slash.command.length).trim(), queued);
       // A command that starts no turn would otherwise leave the rest of the queue waiting.
       if (!turnLock && !store.isGenerating()) drainQueuedPrompt();
       return;
@@ -304,7 +317,7 @@ export function createTurnController(hooks: TurnControllerHooks) {
     turnLock = true;
     takeComposerInput();
     const returnComposerInput = () => {
-      if (!overrideText && !store.draft().trim()) store.draft.set(text);
+      if (fromComposer && !store.draft().trim()) store.draft.set(text);
       if (!overrideImages && pendingImgs.length > 0) {
         store.pendingImages.update((list) => [...pendingImgs, ...list]);
       }
@@ -564,7 +577,9 @@ export function createTurnController(hooks: TurnControllerHooks) {
   function abortActiveTurn() {
     const remoteCfg = !desktop ? store.remoteDesktop() : null;
     if (remoteCfg) {
-      void sendRemoteAbort(remoteCfg).catch(() => undefined);
+      void sendRemoteAbort(remoteCfg).catch((err) =>
+        showNotice(err instanceof Error ? err.message : String(err)),
+      );
       return;
     }
     activeAbort?.abort();

@@ -8,10 +8,15 @@ import type { Session } from "../types";
 
 export interface SlashActionContext {
   store: AppStore;
+  /** The thread the command belongs to; a queued command may run while another thread is open. */
+  sessionId: string;
+  workspaceDir: string;
+  /** False for a queued or remote command: what is in the composer then belongs to something else. */
+  fromComposer: boolean;
   updateSession: (id: string, fn: (s: Session) => Session) => void;
   sendPrompt: (text: string) => void;
   openDrawer: (tab: SettingsTab) => void;
-  exportSession: () => void;
+  exportSession: (sessionId: string) => void;
   stopEngine: () => void;
   openCompare?: (initialPrompt: string) => void;
   toggleVoice?: () => void;
@@ -26,31 +31,34 @@ export function dispatchSlashCommand(
   const { store } = ctx;
   if (cmd.skillPrompt) {
     if (trailingText.trim()) {
-      store.draft.set("");
+      if (ctx.fromComposer) store.draft.set("");
       ctx.sendPrompt(`${cmd.skillPrompt}${trailingText.trim()}`);
-    } else {
+    } else if (ctx.fromComposer || !store.draft().trim()) {
       store.draft.set(cmd.skillPrompt);
     }
     return;
   }
 
-  store.draft.set("");
+  if (ctx.fromComposer) store.draft.set("");
   if (cmd.id === "new") {
     openOrCreateEmptyThread(store);
     return;
   }
   if (cmd.id === "web") {
     store.webSearchEnabled.update((v) => !v);
-    ctx.showNotice(store.webSearchEnabled() ? "Web Search: ON" : "Web Search: OFF");
+    ctx.showNotice(
+      tr(store.locale(), store.webSearchEnabled() ? "shortcuts.webSearchOn" : "shortcuts.webSearchOff"),
+    );
     return;
   }
   if (cmd.id === "clear") {
-    ctx.updateSession(store.activeSession().id, (s) => ({ ...s, messages: [] }));
+    ctx.updateSession(ctx.sessionId, (s) => ({ ...s, messages: [], messagesLoaded: true }));
     ctx.showNotice(tr(store.locale(), "notices.clearedThread"));
     return;
   }
   if (cmd.id === "compact") {
-    const cur = store.activeSession();
+    const cur = store.sessions().find((s) => s.id === ctx.sessionId);
+    if (!cur || cur.messagesLoaded === false) return;
     const compacted = compactConversationHistory(cur.messages, 1000, 4);
     ctx.updateSession(cur.id, (s) => ({ ...s, messages: compacted }));
     ctx.showNotice(tr(store.locale(), "notices.compactedHistory", { count: compacted.length }));
@@ -58,7 +66,9 @@ export function dispatchSlashCommand(
   }
   if (cmd.id === "thinking") {
     store.enableThinking.update((v) => !v);
-    ctx.showNotice(store.enableThinking() ? "Thinking: ON" : "Thinking: OFF");
+    ctx.showNotice(
+      tr(store.locale(), store.enableThinking() ? "shortcuts.thinkingOn" : "shortcuts.thinkingOff"),
+    );
     return;
   }
   if (cmd.id === "remember") {
@@ -67,7 +77,7 @@ export function dispatchSlashCommand(
       ctx.showNotice(tr(store.locale(), "notices.memoryUsageHint"));
       return;
     }
-    const scope = workspaceScopeName(store.workspaceDir());
+    const scope = workspaceScopeName(ctx.workspaceDir);
     store.memories.update((list) => [
       { id: nextId("mem"), content: fact, enabled: true, createdAt: Date.now(), scope },
       ...list.filter((m) => m.content !== fact),
@@ -88,7 +98,7 @@ export function dispatchSlashCommand(
     return;
   }
   if (cmd.id === "export") {
-    ctx.exportSession();
+    ctx.exportSession(ctx.sessionId);
     return;
   }
   if (cmd.id === "stop") {

@@ -8,7 +8,8 @@ export interface GlobalShortcutContext {
   openDrawer: (tab: SettingsTab) => void;
   chooseWorkspaceDir: () => void;
   focusComposer: () => void;
-  deleteActiveSession?: () => void;
+  /** Returns whether the thread was deleted; the first press only asks. */
+  deleteActiveSession?: () => boolean;
   showNotice: (msg: string) => void;
   abortGeneration: () => void;
   dismissNotifications?: () => boolean;
@@ -167,10 +168,8 @@ export function registerGlobalKeymap(ctx: GlobalShortcutContext): () => void {
   safeBind(
     "mod+backspace",
     () => {
-      if (ctx.deleteActiveSession) {
-        ctx.deleteActiveSession();
-        ctx.focusComposer();
-      }
+      // Focusing the composer after the first press would swallow the second
+      if (ctx.deleteActiveSession?.()) ctx.focusComposer();
     },
     { when: "notEditing" },
   );

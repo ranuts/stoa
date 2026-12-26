@@ -4,6 +4,7 @@ Process notes, architecture decisions, and verification logs for `chaxus/stoa`.
 
 | Date | Entry | Summary |
 | --- | --- | --- |
+| 2026-12-27 | [queued-commands-own-thread](2026-12-27-queued-commands-own-thread.md) | Run queued slash commands in the thread they were typed in and keep the composer's text |
 | 2026-12-27 | [remote-command-receipts](2026-12-27-remote-command-receipts.md) | Confirm every phone command, send phones the current state, and renew pairing reliably |
 | 2026-12-27 | [risky-command-wrappers](2026-12-27-risky-command-wrappers.md) | Ask before destructive commands that hide behind xargs, timeout, env and similar wrappers |
 | 2026-12-27 | [chat-polish](2026-12-27-chat-polish.md) | Show fast output without delay, confirm thread deletion by shortcut, keep the workspace with its thread, and translate remaining notices |

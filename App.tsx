@@ -40,7 +40,7 @@ import {
 } from "./src/controllers/session-actions";
 import { registerGlobalKeymap } from "./src/controllers/shortcuts";
 import { dispatchSlashCommand } from "./src/controllers/slash-actions";
-import { createTurnController } from "./src/controllers/turn-controller";
+import { createTurnController, type QueuedPrompt } from "./src/controllers/turn-controller";
 import { createVoiceController } from "./src/controllers/voice-controller";
 import { registerDesktopBridge } from "./src/desktop-bridge";
 import { hapticImpact, hapticNotification, hapticSelection } from "./src/mobile-haptics";
@@ -388,13 +388,17 @@ function App() {
     },
   });
 
-  function executeSlashCommand(cmd: SlashCommand, trailingText = "", sessionId?: string) {
+  function executeSlashCommand(cmd: SlashCommand, trailingText = "", queued?: QueuedPrompt) {
     dispatchSlashCommand(cmd, trailingText, {
       store,
+      sessionId: queued?.sessionId ?? store.activeSession().id,
+      workspaceDir: queued?.workspaceDir ?? store.workspaceDir(),
+      fromComposer: !queued,
       updateSession,
-      sendPrompt: (text) => void sendPrompt(text, sessionId),
+      sendPrompt: (text) =>
+        void sendPrompt(text, queued?.sessionId, queued?.images, queued?.workspaceDir),
       openDrawer,
-      exportSession: () => void actions.handleExportSession(),
+      exportSession: (id) => void actions.handleExportSession(id),
       stopEngine: actions.handleStopEngine,
       openCompare: (prompt) => store.compareModalPrompt.set(prompt),
       toggleVoice: () => void handleToggleVoiceDictation(),
@@ -541,11 +545,12 @@ function App() {
         if (armedDelete?.id !== id || Date.now() - armedDelete.at > 4000) {
           armedDelete = { id, at: Date.now() };
           showNotice(tr(store.locale(), "notices.confirmDeleteThread", { title }));
-          return;
+          return false;
         }
         armedDelete = null;
         deleteSessions([id]);
         showNotice(tr(store.locale(), "notices.deletedThread"));
+        return true;
       },
       showNotice,
       abortGeneration: () => abortActiveTurn(),
