@@ -963,6 +963,7 @@ export async function executeAssistantTurn(ctx: AgentTurnContext): Promise<strin
                 : safeStreamed || `Error: ${msg}`,
               reasoning: streamedReasoning || undefined,
               interrupted: wasAborted || undefined,
+              error: wasAborted ? undefined : msg,
             }
           : m,
       ),

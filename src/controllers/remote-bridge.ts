@@ -1,5 +1,6 @@
 import { batch, signal, type Signal } from "nsh";
 import { tr } from "../i18n";
+import { requestOsNotificationPermission } from "../notifications";
 import {
   fetchRemoteDesktopStatus,
   isRelayRoomUrl,
@@ -69,6 +70,7 @@ export function createRemoteBridgeController(opts: {
     });
     void saveRemoteDevices(nextList, nextDev.id);
     showNotice(tr(store.locale(), "remote.pairedNotice", { name: nextDev.name }));
+    void requestOsNotificationPermission();
   };
 
   const pairDesktopFromLink = (raw: string): boolean => {
@@ -125,8 +127,6 @@ export function createRemoteBridgeController(opts: {
       if (nextList.length === 0) {
         store.remoteConnected.set(false);
         store.remoteAvailableModels.set([]);
-        store.remoteProviderHealth.set([]);
-        store.remoteDailyUsage.set(null);
         store.remoteModelName.set("");
         store.remoteWorkspaceDir.set("");
         store.remoteRttMs.set(null);

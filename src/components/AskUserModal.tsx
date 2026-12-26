@@ -6,6 +6,7 @@ import { isDesktopPlatform } from "../platform";
 import { Icon } from "./Icon";
 
 export interface PendingAskUserState {
+  id: string;
   question: string;
   options: string[];
   resolve: (answer: string) => void;

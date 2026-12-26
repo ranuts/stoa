@@ -1,0 +1,104 @@
+import { describe, expect, test } from "nsh/test";
+import { formatSchedule, isTaskDue, parseSchedule } from "./schedule";
+import type { ScheduledTask } from "./types";
+
+const at = (y: number, mo: number, d: number, h: number, mi = 0) =>
+  new Date(y, mo - 1, d, h, mi).getTime();
+
+const task = (extra: Partial<ScheduledTask>): ScheduledTask => ({
+  id: "t",
+  title: "t",
+  prompt: "p",
+  intervalMins: 1440,
+  enabled: true,
+  ...extra,
+});
+
+describe("Schedules written in plain words", () => {
+  test("recognizes daily, weekly and repeating requests in Chinese and English", () => {
+    expect(parseSchedule("每天早上 9 点整理昨天的改动")).toEqual({
+      prompt: "整理昨天的改动",
+      dailyAtMin: 540,
+      weekday: undefined,
+      intervalMins: 1440,
+    });
+    expect(parseSchedule("每天晚上八点半，提醒我写日记")?.dailyAtMin).toBe(1230);
+    expect(parseSchedule("整理下载目录，每天 18:05")).toEqual({
+      prompt: "整理下载目录",
+      dailyAtMin: 1085,
+      weekday: undefined,
+      intervalMins: 1440,
+    });
+    const weekly = parseSchedule("每周五下午 3 点 15 分写周报");
+    expect([weekly?.prompt, weekly?.dailyAtMin, weekly?.weekday]).toEqual(["写周报", 915, 5]);
+    expect(parseSchedule("每周日十二点备份照片")?.weekday).toBe(0);
+    expect(parseSchedule("每隔 4 小时检查一次磁盘")?.intervalMins).toBe(240);
+    expect(parseSchedule("every day at 9:30pm summarize my notes")?.dailyAtMin).toBe(1290);
+    expect(parseSchedule("Back up photos, every Monday at 8am")?.weekday).toBe(1);
+    expect(parseSchedule("every 2 hours check disk space")?.intervalMins).toBe(120);
+  });
+
+  test("reads the time of day the way people write it", () => {
+    for (const [text, mins, prompt] of [
+      ["every day at 9 p.m. summarize news", 1260, "summarize news"],
+      ["every day at 9 in the evening summarize news", 1260, "summarize news"],
+      ["every day at 12am back up", 0, "back up"],
+      ["每天晚上12点总结今天", 0, "总结今天"],
+      ["每天9点一刻提醒我喝水", 555, "提醒我喝水"],
+      ["每天中午12点提醒我吃饭", 720, "提醒我吃饭"],
+    ] as const) {
+      const parsed = parseSchedule(text);
+      expect([parsed?.dailyAtMin, parsed?.prompt]).toEqual([mins, prompt]);
+    }
+  });
+
+  test("leaves ordinary sentences alone", () => {
+    for (const text of [
+      "每天都很累怎么办",
+      "写一封信，说我每天 9 点上班，希望调整时间",
+      "每天 25 点运行",
+      "every day I feel tired",
+      "每天早上 9 点",
+      "Explain why every hour matters",
+      "Write a cron expression that runs every 5 minutes",
+      "Every 5 minutes my server crashes, why?",
+      "Explain why my cat wakes me every day at 5am",
+      "每小时工资100元，一个月多少钱",
+    ]) {
+      expect(parseSchedule(text)).toBeNull();
+    }
+  });
+
+  test("runs once a day at the chosen time and catches up after a missed one", () => {
+    const daily = task({ dailyAtMin: 540, createdAt: at(2026, 12, 27, 10) });
+    expect(isTaskDue(daily, at(2026, 12, 27, 23))).toBe(false);
+    expect(isTaskDue(daily, at(2026, 12, 28, 8, 59))).toBe(false);
+    expect(isTaskDue(daily, at(2026, 12, 28, 9))).toBe(true);
+    const ran = { ...daily, lastRunAt: at(2026, 12, 28, 9) };
+    expect(isTaskDue(ran, at(2026, 12, 28, 20))).toBe(false);
+    expect(isTaskDue(ran, at(2026, 12, 30, 7))).toBe(true);
+    expect(isTaskDue({ ...ran, enabled: false }, at(2026, 12, 30, 7))).toBe(false);
+  });
+
+  test("runs weekly tasks on their weekday and keeps interval tasks as they were", () => {
+    const friday = task({
+      dailyAtMin: 900,
+      weekday: 5,
+      intervalMins: 10080,
+      createdAt: at(2026, 12, 27, 10),
+    });
+    expect(isTaskDue(friday, at(2026, 12, 31, 16))).toBe(false);
+    expect(isTaskDue(friday, at(2027, 1, 1, 14, 59))).toBe(false);
+    expect(isTaskDue(friday, at(2027, 1, 1, 15))).toBe(true);
+    const hourly = task({ intervalMins: 60, lastRunAt: at(2026, 12, 27, 10) });
+    expect(isTaskDue(hourly, at(2026, 12, 27, 10, 59))).toBe(false);
+    expect(isTaskDue(hourly, at(2026, 12, 27, 11))).toBe(true);
+  });
+
+  test("says when a task runs", () => {
+    expect(formatSchedule({ intervalMins: 1440, dailyAtMin: 545 }, "zh")).toBe("每天 9:05");
+    expect(formatSchedule({ intervalMins: 10080, dailyAtMin: 900, weekday: 5 }, "zh")).toBe("每周五 15:00");
+    expect(formatSchedule({ intervalMins: 10080 }, "zh")).toBe("每周");
+    expect(formatSchedule({ intervalMins: 4320 }, "en")).toBe("Every 3 days");
+  });
+});

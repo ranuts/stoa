@@ -4,6 +4,8 @@ Process notes, architecture decisions, and verification logs for `chaxus/stoa`.
 
 | Date | Entry | Summary |
 | --- | --- | --- |
+| 2026-12-27 | [task-workbench](2026-12-27-task-workbench.md) | A trial desktop interface that shows one item at a time |
+| 2026-12-27 | [phone-single-chat](2026-12-27-phone-single-chat.md) | Phone: one chat page with a side menu, no bottom tabs |
 | 2026-12-27 | [phone-thread-commands](2026-12-27-phone-thread-commands.md) | Commands for one thread from a paired phone |
 | 2026-12-27 | [quieter-settings](2026-12-27-quieter-settings.md) | Settings in one style, with plainer wording |
 | 2026-12-27 | [site-settings-across-tabs](2026-12-27-site-settings-across-tabs.md) | Take over settings saved in another tab and keep session keys out of permanent storage |

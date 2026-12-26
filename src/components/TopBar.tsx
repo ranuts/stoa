@@ -13,6 +13,10 @@ export interface TopBarProps {
   isEmptyThread: () => boolean;
   sessionTitle: () => string;
   isGenerating: () => boolean;
+  /** The shown thread is stopped at a question or an approval. */
+  isWaiting?: () => boolean;
+  /** Something outside the shown thread wants a look; marks the menu button. */
+  hasNews?: () => boolean;
   progressDots: () => string;
   engineRssMb: () => number | null;
   contextOccupancyLabel: () => string;
@@ -29,6 +33,8 @@ export interface TopBarProps {
   unreadNotifications?: () => number;
   onOpenNotifications?: () => void;
   onOpenDeviceSwitcher?: () => void;
+  remoteModelLabel?: () => string;
+  onOpenRemoteModels?: () => void;
   onOpenRemoteScreen?: () => void;
   onToggleSidebar: () => void;
   onOpenModels: () => void;
@@ -79,36 +85,40 @@ export function TopBar(props: TopBarProps) {
       }`}
       style={!useDesktopBar ? { paddingTop: Math.max(safeArea().top, 12) } : undefined}
     >
-      <View class={`${useDesktopBar ? "h-8" : "h-12"} flex-row items-center justify-between gap-2`}>
+      <View class={`${useDesktopBar ? "h-8" : "h-11"} flex-row items-center justify-between gap-2`}>
       <If
         when={useDesktopBar}
         else={
-          /* Mobile Native TopBar: [Sidebar 44px]  [Centered Status Pill]  [Screen + New + Bell 44px] */
+          /* Mobile Native TopBar: [menu] [title] [new] */
           <>
             <View class="flex-row items-center gap-1">
               <View
                 role="button"
                 accessibilityLabel={tr(props.locale?.() ?? "en", "a11y.toggleSidebar")}
-                class="w-11 h-11 rounded-xl active:bg-muted/70 active:scale-95 items-center justify-center transition-all"
+                class="relative w-11 h-11 rounded-full active:bg-muted items-center justify-center transition-colors"
                 onPress={() => {
                   hapticSelection();
                   props.onToggleSidebar();
                 }}
               >
-                <Icon name="panel-left" size={19} tone="foreground" />
+                <Icon name="menu" size={22} tone="foreground" />
+                <If when={Boolean(props.hasNews?.())}>
+                  <View class="absolute top-2 right-2 w-2 h-2 rounded-full bg-accent" />
+                </If>
               </View>
             </View>
 
             <View class="flex-1 min-w-0 items-center justify-center px-1">
+              <If
+                when={Boolean(props.remoteDeviceName?.())}
+                else={
               <View
                 role="button"
                 accessibilityLabel={tr(props.locale?.() ?? "en", "a11y.switchModelOrDesktop")}
                 class="h-10 px-3 rounded-full bg-card border border-border/80 active:bg-muted active:scale-95 flex-row items-center gap-1.5 max-w-full overflow-hidden transition-all"
                 onPress={() => {
                   hapticSelection();
-                  if (props.remoteDeviceName?.() && props.onOpenDeviceSwitcher) {
-                    props.onOpenDeviceSwitcher();
-                  } else if (props.isModelReady?.()) {
+                  if (props.isModelReady?.()) {
                     props.onOpenModels();
                   } else if (props.onOpenNetwork) {
                     props.onOpenNetwork();
@@ -119,73 +129,68 @@ export function TopBar(props: TopBarProps) {
               >
                 <View
                   class={`w-2 h-2 rounded-full shrink-0 ${
-                    props.remoteDeviceName?.()
-                      ? props.remoteConnected?.()
-                        ? "bg-emerald-500"
-                        : "bg-amber-500"
-                      : props.isModelReady?.()
-                        ? "bg-emerald-500"
-                        : "bg-accent"
+                    props.isModelReady?.() ? "bg-emerald-500" : "bg-accent"
                   }`}
                 />
                 <Text
                   class="text-xs font-semibold text-foreground shrink"
                   style={{ numberOfLines: 1 }}
                 >
-                  {props.remoteDeviceName?.()
-                    ? props.remoteDeviceName?.()
-                    : props.isModelReady?.()
-                      ? props.modelLabel?.() || "Stoa"
-                      : tr(props.locale?.() ?? "en", "mobileOnboard.connectPill")}
+                  {props.isModelReady?.()
+                    ? props.modelLabel?.() || "Stoa"
+                    : tr(props.locale?.() ?? "en", "mobileOnboard.connectPill")}
                 </Text>
                 <Icon name="chevron-down" size={12} tone="muted" />
               </View>
+                }
+              >
+                <View
+                  role="button"
+                  accessibilityLabel={tr(props.locale?.() ?? "en", "a11y.chooseDesktopModel")}
+                  class="h-11 px-3 rounded-xl active:bg-muted/70 items-center justify-center max-w-full transition-colors"
+                  onPress={() => {
+                    hapticSelection();
+                    if (props.remoteConnected?.()) props.onOpenRemoteModels?.();
+                    else props.onOpenNetwork?.();
+                  }}
+                >
+                  <Text class="text-base font-semibold text-foreground" style={{ numberOfLines: 1 }}>
+                    {props.isEmptyThread() ? props.t().newThread : props.sessionTitle()}
+                  </Text>
+                  <View class="flex-row items-center gap-1.5 max-w-full">
+                    <View
+                      class={`w-1.5 h-1.5 rounded-full shrink-0 ${
+                        props.remoteConnected?.() && !props.isWaiting?.() ? "bg-emerald-500" : "bg-amber-500"
+                      }`}
+                    />
+                    <Text class="text-xs text-muted-foreground shrink" style={{ numberOfLines: 1 }}>
+                      {!props.remoteConnected?.()
+                        ? tr(props.locale?.() ?? "en", "mobileHub.desktopOfflineBar", {
+                            name: props.remoteDeviceName?.() ?? "",
+                          })
+                        : props.isWaiting?.()
+                          ? tr(props.locale?.() ?? "en", "mobileHub.sidebarNeedsApproval")
+                          : props.remoteModelLabel?.()}
+                    </Text>
+                    <Icon name="chevron-down" size={11} tone="muted" />
+                  </View>
+                </View>
+              </If>
             </View>
 
-            <View class="flex-row items-center gap-0.5">
-              <If when={Boolean(props.remoteConnected?.()) && Boolean(props.onOpenRemoteScreen)}>
-                <View
-                  role="button"
-                  accessibilityLabel={tr(props.locale?.() ?? "en", "remote.screenTitle")}
-                  class="w-11 h-11 rounded-xl active:bg-muted/70 active:scale-95 items-center justify-center transition-all"
-                  onPress={() => {
-                    hapticSelection();
-                    props.onOpenRemoteScreen?.();
-                  }}
-                >
-                  <Icon name="terminal" size={18} tone="foreground" />
-                </View>
-              </If>
-              <If when={Boolean(props.onNewThread) && !props.isEmptyThread()}>
-                <View
-                  role="button"
-                  accessibilityLabel={props.t().newThread}
-                  class="w-11 h-11 rounded-xl active:bg-muted/70 active:scale-95 items-center justify-center transition-all"
-                  onPress={() => {
-                    hapticSelection();
-                    props.onNewThread?.();
-                  }}
-                >
-                  <Icon name="pen-line" size={18} tone="foreground" />
-                </View>
-              </If>
-              <If when={Boolean(props.onOpenNotifications)}>
-                <View
-                  role="button"
-                  accessibilityLabel={props.t().notificationsLabel}
-                  class="relative w-11 h-11 rounded-xl active:bg-muted/70 active:scale-95 items-center justify-center transition-all"
-                  onPress={() => {
-                    hapticSelection();
-                    props.onOpenNotifications?.();
-                  }}
-                >
-                  <Icon name="bell" size={18} tone="foreground" />
-                  <If when={(props.unreadNotifications?.() ?? 0) > 0}>
-                    <View class="absolute top-2.5 right-2.5 w-2 h-2 rounded-full bg-accent border border-background" />
-                  </If>
-                </View>
-              </If>
-            </View>
+            <If when={!props.isEmptyThread()} else={<View class="w-11" />}>
+              <View
+                role="button"
+                accessibilityLabel={props.t().newThread}
+                class="w-11 h-11 rounded-full active:bg-muted items-center justify-center transition-colors"
+                onPress={() => {
+                  hapticSelection();
+                  props.onNewThread?.();
+                }}
+              >
+                <Icon name="pen-line" size={19} tone="foreground" />
+              </View>
+            </If>
           </>
         }
       >

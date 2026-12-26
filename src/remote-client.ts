@@ -682,8 +682,23 @@ export async function sendRemoteApproval(
   await sendRemoteCommand(cfg, { type: "approval", approvalId, decision, feedback });
 }
 
-export async function sendRemoteAbort(cfg: RemoteDesktopConfig): Promise<void> {
-  await sendRemoteCommand(cfg, { type: "abort" });
+export async function sendRemoteAnswer(
+  cfg: RemoteDesktopConfig,
+  questionId: string,
+  text: string,
+): Promise<void> {
+  await sendRemoteCommand(cfg, { type: "answer", questionId, text });
+}
+
+export async function sendRemoteAbort(cfg: RemoteDesktopConfig, sessionId: string): Promise<void> {
+  await sendRemoteCommand(cfg, { type: "abort", sessionId });
+}
+
+export async function requestRemoteSession(
+  cfg: RemoteDesktopConfig,
+  sessionId: string,
+): Promise<void> {
+  await sendRemoteCommand(cfg, { type: "load_session", sessionId });
 }
 
 export async function selectRemoteDesktopModel(
@@ -712,10 +727,6 @@ export async function setRemoteDesktopTurnOptions(
   opts: { webSearchEnabled?: boolean; enableThinking?: boolean },
 ): Promise<void> {
   await sendRemoteCommand(cfg, { type: "set_turn_options", ...opts });
-}
-
-export async function createRemoteDesktopSession(cfg: RemoteDesktopConfig): Promise<void> {
-  await sendRemoteCommand(cfg, { type: "new_session" });
 }
 
 /** Screen streaming exists on the relay only; on LAN the phone fetches frames itself. */

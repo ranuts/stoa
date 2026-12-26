@@ -1,9 +1,9 @@
-import { Clipboard, effect, safeArea, Scroll, signal, Text, View } from "nsh";
+import { Clipboard, effect, keyboardFrame, safeArea, Scroll, signal, Text, View } from "nsh";
 import { Input } from "nsh/base";
-import type { RemoteDailyUsage, RemoteProviderHealth } from "../gateway";
 import { tr, type I18nKey, type Locale } from "../i18n";
 import { hapticImpact, hapticSelection } from "../mobile-haptics";
 import { formatDisplayRemoteHost, type RemoteDesktopConfig } from "../remote-client";
+import { PageHeader } from "./PageHeader";
 import { Icon } from "./Icon";
 import { ConfirmActionButton } from "./settings/shared";
 
@@ -13,34 +13,22 @@ export interface MobileRemoteHubProps {
   activeDevice: () => RemoteDesktopConfig | null;
   connected: () => boolean;
   lastError?: () => string;
-  pendingApproval: () => boolean;
-  pendingApprovalDetail?: () => { toolName: string; summary: string } | null;
+  /** The thread that waits for an answer, by title. */
+  waitingTitle: () => string | null;
   modelName?: () => string;
   autoRoute?: () => boolean;
-  availableModelCount?: () => number;
-  providerHealth?: () => RemoteProviderHealth[];
-  dailyUsage?: () => RemoteDailyUsage | null;
   workspaceDir?: () => string;
   permissionMode?: () => "readonly" | "ask" | "auto";
-  engineRssMb?: () => number | null;
-  contextLabel?: () => string;
-  mcpCount?: () => number;
-  rttMs?: () => number | null;
-  isGenerating?: () => boolean;
-  activeToolLabel?: () => string;
-  sessionCount?: () => number;
   onOpenModelPicker?: () => void;
-  onToggleAutoRoute?: () => void;
   onCyclePermission?: () => void;
-  onStopGeneration?: () => void;
   onPairDesktop: (rawLink: string) => void;
   onPairByPin?: (hostOrIp: string, pin: string) => Promise<boolean>;
   onRetryConnection?: () => void;
   onSelectDevice: (id: string) => void;
   onUnpairDevice: (id?: string) => void;
   onOpenRemoteScreen: () => void;
-  onOpenDeviceSwitcher: () => void;
-  onGoToChat: () => void;
+  onShowWaiting: () => void;
+  onBack: () => void;
   onNotice: (msg: string) => void;
   autoExpandManual?: () => boolean;
   onConsumeAutoExpandManual?: () => void;
@@ -137,12 +125,6 @@ export function MobileRemoteHub(props: MobileRemoteHubProps) {
     return parts[parts.length - 1] || raw;
   };
 
-  const formatRss = () => {
-    const mb = props.engineRssMb?.();
-    if (typeof mb !== "number" || mb <= 0) return L("mobileHub.cloudMode");
-    return mb >= 1024 ? `${(mb / 1024).toFixed(1)} GB` : `${Math.round(mb)} MB`;
-  };
-
   const permLabel = () => {
     const m = props.permissionMode?.() ?? "ask";
     if (m === "readonly") return L("mobileHub.permReadonly");
@@ -150,12 +132,24 @@ export function MobileRemoteHub(props: MobileRemoteHubProps) {
     return L("mobileHub.permAsk");
   };
 
-  const liveActivityText = () => {
-    const tool = (props.activeToolLabel?.() ?? "").trim();
-    if (tool === "thinking") return L("mobileHub.statusThinking");
-    if (tool) return L("mobileHub.statusTool", { tool });
-    return L("mobileHub.statusGenerating");
-  };
+  const renderRow = (label: string, value: () => string, onPress: () => void, last = false) => (
+    <View
+      role="button"
+      class={`px-4 min-h-12 flex-row items-center gap-3 active:bg-muted transition-colors ${
+        last ? "" : "border-b border-border/50"
+      }`}
+      onPress={() => {
+        hapticSelection();
+        onPress();
+      }}
+    >
+      <Text class="text-sm text-muted-foreground shrink-0">{label}</Text>
+      <Text class="flex-1 min-w-0 text-sm text-foreground text-right" style={{ numberOfLines: 1 }}>
+        {value()}
+      </Text>
+      <Icon name="chevron-right" size={13} tone="muted" />
+    </View>
+  );
 
   const renderPairingForm = (closable = false) => (
     <View class="w-full rounded-3xl bg-card border border-border/60 p-5 flex-col gap-3.5">
@@ -272,92 +266,32 @@ export function MobileRemoteHub(props: MobileRemoteHubProps) {
   );
 
   return (
-    <View class="flex-1 flex-col bg-background">
-      {/* Native Mobile Top Header */}
-      <View
-        class="px-5 pb-3 border-b border-border/50 bg-background"
-        style={{ paddingTop: Math.max(safeArea().top, 14) }}
-      >
-        <View class="h-10 flex-row items-center justify-between gap-2">
-          <Text class="text-xl font-semibold text-foreground tracking-tight">
-            {L("mobileNav.remoteTitle")}
-          </Text>
-          <If when={props.devices().length > 1}>
-            <View
-              role="button"
-              class="h-9 px-3 rounded-full bg-secondary border border-border/70 flex-row items-center gap-1.5 active:scale-95 transition-all"
-              onPress={() => {
-                hapticSelection();
-                props.onOpenDeviceSwitcher();
-              }}
-            >
-              <Text class="text-xs font-medium text-foreground">
-                {L("remote.switchDevice")}
-              </Text>
-              <Icon name="chevron-down" size={12} tone="muted" />
-            </View>
-          </If>
-        </View>
+    <View
+      class="absolute inset-0 flex-col bg-background"
+      style={{ zIndex: 50, paddingBottom: Math.max(keyboardFrame().height, safeArea().bottom) }}
+    >
+      <View class="px-3 pb-1.5" style={{ paddingTop: Math.max(safeArea().top, 12) }}>
+        <PageHeader
+          title={() => L("mobileNav.remoteTitle")}
+          backLabel={() => L("settings.backToChat")}
+          onBack={props.onBack}
+        />
       </View>
 
-      <Scroll class="flex-1" contentClass="px-4 py-4 pb-8 flex-col gap-4">
-        {/* Pending Approval Alert Banner */}
-        <If when={props.pendingApproval()}>
+      <Scroll class="flex-1" contentClass="px-4 pt-2 pb-8 flex-col gap-4">
+        <If when={props.waitingTitle() !== null}>
           <View
             role="button"
-            class="w-full rounded-2xl bg-amber-500/15 border border-amber-500/40 px-4 py-3.5 flex-row items-center justify-between gap-3 active:opacity-85"
+            class="w-full min-h-12 rounded-2xl bg-amber-500/10 px-4 py-3 flex-row items-center gap-3 active:opacity-85"
             onPress={() => {
               hapticSelection();
-              props.onGoToChat();
+              props.onShowWaiting();
             }}
           >
-            <View class="flex-row items-center gap-2.5 flex-1 min-w-0">
-              <View class="w-2.5 h-2.5 rounded-full bg-amber-500 shrink-0" />
-              <View class="flex-1 min-w-0">
-                <Text class="text-sm font-medium text-foreground" style={{ numberOfLines: 1 }}>
-                  {props.pendingApprovalDetail?.()
-                    ? L("mobileHub.approvalToolTitle", { tool: props.pendingApprovalDetail!()!.toolName })
-                    : L("mobileNav.pendingApprovalBanner")}
-                </Text>
-                <If when={Boolean(props.pendingApprovalDetail?.()?.summary)}>
-                  <Text class="text-xs text-muted-foreground mt-0.5" style={{ numberOfLines: 1 }}>
-                    {props.pendingApprovalDetail!()!.summary}
-                  </Text>
-                </If>
-              </View>
-            </View>
+            <Text class="flex-1 min-w-0 text-sm text-foreground" style={{ numberOfLines: 1 }}>
+              {L("task.waitingElsewhere", { title: props.waitingTitle() ?? "" })}
+            </Text>
             <Icon name="chevron-right" size={15} tone="foreground" />
-          </View>
-        </If>
-
-        {/* Live Desktop Generation Banner */}
-        <If when={props.connected() && Boolean(props.isGenerating?.()) && !props.pendingApproval()}>
-          <View class="w-full rounded-2xl bg-emerald-500/10 border border-emerald-500/30 px-4 py-3 flex-row items-center justify-between gap-3">
-            <View
-              role="button"
-              class="flex-row items-center gap-2.5 flex-1 min-w-0"
-              onPress={() => {
-                hapticSelection();
-                props.onGoToChat();
-              }}
-            >
-              <View class="w-2.5 h-2.5 rounded-full bg-emerald-500 shrink-0" />
-              <Text class="text-xs font-medium text-foreground flex-1" style={{ numberOfLines: 1 }}>
-                {liveActivityText()}
-              </Text>
-            </View>
-            <If when={Boolean(props.onStopGeneration)}>
-              <View
-                role="button"
-                class="h-8 px-3 rounded-full bg-destructive/15 border border-destructive/30 items-center justify-center active:scale-95 shrink-0"
-                onPress={() => {
-                  hapticImpact("medium");
-                  props.onStopGeneration?.();
-                }}
-              >
-                <Text class="text-xs font-semibold text-destructive">{L("mobileHub.stopBtn")}</Text>
-              </View>
-            </If>
           </View>
         </If>
 
@@ -446,7 +380,7 @@ export function MobileRemoteHub(props: MobileRemoteHubProps) {
                     <Text class="text-xs text-muted-foreground" style={{ numberOfLines: 1 }}>
                       {props.connected() ? L("remote.online") : L("remote.offline")}
                       {activeInfo()
-                        ? ` · ${activeInfo()!.isRelay ? "5G Relay" : "Wi-Fi"} · ${activeInfo()!.host}`
+                        ? ` · ${activeInfo()!.isRelay ? L("remote.viaRelay") : "Wi-Fi"}`
                         : ""}
                     </Text>
                   </View>
@@ -499,219 +433,41 @@ export function MobileRemoteHub(props: MobileRemoteHubProps) {
               }
             >
               <View class="flex-col gap-3">
-                {/* 2x2 Live Desktop Telemetry Dashboard */}
-                <View class="flex-col gap-2">
-                  <View class="flex-row gap-2">
-                    <View
-                      role="button"
-                      class="flex-1 min-w-0 rounded-2xl bg-secondary/60 border border-border/50 px-3 py-2.5 active:bg-muted transition-all"
-                      onPress={() => {
-                        hapticSelection();
-                        props.onOpenModelPicker?.();
-                      }}
-                    >
-                      <View class="flex-row items-center justify-between gap-1">
-                        <Text class="text-xs text-muted-foreground">{L("mobileHub.cardModel")}</Text>
-                        <Icon name="chevron-right" size={11} tone="muted" />
-                      </View>
-                      <Text
-                        class="text-sm font-semibold text-foreground mt-1"
-                        style={{ numberOfLines: 1 }}
-                      >
-                        {props.autoRoute?.()
-                          ? `✨ ${props.modelName?.() || L("mobileHub.autoRouteShort")}`
-                          : props.modelName?.() || "—"}
-                      </Text>
-                      <Text class="text-xs text-muted-foreground mt-0.5" style={{ numberOfLines: 1 }}>
-                        {props.autoRoute?.() ? `${L("mobileHub.autoRouteShort")} · ` : ""}
-                        {L("mobileHub.modelsReadyCount", {
-                          count: props.availableModelCount?.() ?? 0,
-                        })}
-                      </Text>
-                    </View>
-
-                    <View
-                      role="button"
-                      class="flex-1 min-w-0 rounded-2xl bg-secondary/60 border border-border/50 px-3 py-2.5 active:bg-muted transition-all"
-                      onPress={() => {
-                        hapticSelection();
-                        const full = (props.workspaceDir?.() ?? "").trim();
-                        props.onNotice(full || L("mobileHub.noWorkspace"));
-                      }}
-                    >
-                      <Text class="text-xs text-muted-foreground">{L("mobileHub.cardWorkspace")}</Text>
-                      <Text
-                        class="text-sm font-semibold text-foreground mt-1"
-                        style={{ numberOfLines: 1 }}
-                      >
-                        {workspaceBase() || L("mobileHub.noWorkspace")}
-                      </Text>
-                      <Text class="text-xs text-muted-foreground mt-0.5" style={{ numberOfLines: 1 }}>
-                        {(props.workspaceDir?.() ?? "").trim() || L("mobileHub.workspaceHint")}
-                      </Text>
-                    </View>
-                  </View>
-
-                  <View class="flex-row gap-2">
-                    <View class="flex-1 min-w-0 rounded-2xl bg-secondary/60 border border-border/50 px-3 py-2.5">
-                      <Text class="text-xs text-muted-foreground">{L("mobileHub.cardEngine")}</Text>
-                      <Text
-                        class="text-sm font-semibold text-foreground mt-1"
-                        style={{ numberOfLines: 1 }}
-                      >
-                        {formatRss()}
-                      </Text>
-                      <Text class="text-xs text-muted-foreground mt-0.5" style={{ numberOfLines: 1 }}>
-                        {[
-                          props.contextLabel?.() || "",
-                          (props.mcpCount?.() ?? 0) > 0 ? `MCP ${props.mcpCount!()}` : "",
-                        ]
-                          .filter(Boolean)
-                          .join(" · ") ||
-                          L("mobileHub.sessionsCount", { count: props.sessionCount?.() ?? 0 })}
-                      </Text>
-                    </View>
-
-                    <View
-                      role="button"
-                      class="flex-1 min-w-0 rounded-2xl bg-secondary/60 border border-border/50 px-3 py-2.5 active:bg-muted transition-all"
-                      onPress={() => {
-                        hapticSelection();
-                        props.onCyclePermission?.();
-                      }}
-                    >
-                      <View class="flex-row items-center justify-between gap-1">
-                        <Text class="text-xs text-muted-foreground">
-                          {L("mobileHub.cardPermission")}
-                        </Text>
-                        <View
-                          class={`w-1.5 h-1.5 rounded-full ${
-                            props.permissionMode?.() === "auto"
-                              ? "bg-emerald-500"
-                              : props.permissionMode?.() === "readonly"
-                                ? "bg-muted-foreground"
-                                : "bg-amber-500"
-                          }`}
-                        />
-                      </View>
-                      <Text
-                        class="text-sm font-semibold text-foreground mt-1"
-                        style={{ numberOfLines: 1 }}
-                      >
-                        {permLabel()}
-                      </Text>
-                      <Text class="text-xs text-muted-foreground mt-0.5" style={{ numberOfLines: 1 }}>
-                        {activeInfo()?.isRelay ? "E2EE" : "LAN"}
-                        {props.rttMs?.() ? ` · ${props.rttMs!()}ms` : ""}
-                      </Text>
-                    </View>
-                  </View>
-                </View>
-
-                {/* Router Health & Today's Usage Strip */}
-                <View class="rounded-2xl bg-secondary/50 border border-border/50 px-3.5 py-3 flex-col gap-2.5">
-                  <View class="flex-row items-center justify-between gap-2">
-                    <View class="flex-row items-center gap-1.5 flex-1 min-w-0">
-                      <Icon name="sparkles" size={13} tone="accent" />
-                      <Text class="text-xs font-semibold text-foreground" style={{ numberOfLines: 1 }}>
-                        {L("mobileHub.routerSectionTitle")}
-                      </Text>
-                    </View>
-                    <If when={Boolean(props.onToggleAutoRoute)}>
-                      <View
-                        role="button"
-                        class={`h-7 px-2.5 rounded-full flex-row items-center gap-1 active:scale-95 ${
-                          props.autoRoute?.()
-                            ? "bg-accent/15 border border-accent/40"
-                            : "bg-card border border-border/70"
-                        }`}
-                        onPress={() => {
-                          hapticSelection();
-                          props.onToggleAutoRoute?.();
-                        }}
-                      >
-                        <View
-                          class={`w-1.5 h-1.5 rounded-full ${
-                            props.autoRoute?.() ? "bg-accent" : "bg-muted-foreground/50"
-                          }`}
-                        />
-                        <Text
-                          class={`text-xs font-medium ${
-                            props.autoRoute?.() ? "text-accent" : "text-muted-foreground"
-                          }`}
-                        >
-                          {props.autoRoute?.()
-                            ? L("mobileHub.autoRouteOn")
-                            : L("mobileHub.autoRouteOff")}
-                        </Text>
-                      </View>
-                    </If>
-                  </View>
-
-                  <If when={Boolean(props.dailyUsage?.())}>
-                    <Text class="text-xs text-muted-foreground">
-                      {L("mobileHub.todayUsageSummary", {
-                        local: props.dailyUsage!()!.localRequests,
-                        cloud: props.dailyUsage!()!.cloudRequests,
-                        saved: props.dailyUsage!()!.estimatedLocalSavedUsd.toFixed(2),
-                      })}
-                    </Text>
-                  </If>
-
-                  <If when={(props.providerHealth?.().length ?? 0) > 0}>
-                    <View class="flex-row flex-wrap gap-1.5">
-                      <Each of={props.providerHealth!()} key={(p) => p.id}>
-                        {(p) => (
-                          <View class="px-2.5 py-1 rounded-full bg-card border border-border/60 flex-row items-center gap-1.5">
-                            <View
-                              class={`w-1.5 h-1.5 rounded-full ${
-                                p().healthy ? "bg-emerald-500" : "bg-amber-500"
-                              }`}
-                            />
-                            <Text class="text-xs text-foreground">{p().label}</Text>
-                            <If when={Boolean(p().cooldownSec)}>
-                              <Text class="text-xs text-amber-500">{p().cooldownSec}s</Text>
-                            </If>
-                            <If when={!p().cooldownSec && Boolean(p().lastLatencyMs)}>
-                              <Text class="text-xs text-muted-foreground">
-                                {Math.round(p().lastLatencyMs!)}ms
-                              </Text>
-                            </If>
-                          </View>
-                        )}
-                      </Each>
-                    </View>
-                  </If>
+                <View class="rounded-2xl bg-secondary/60 overflow-hidden">
+                  {renderRow(
+                    L("mobileHub.cardModel"),
+                    () =>
+                      props.autoRoute?.()
+                        ? `${L("task.runsAuto")} · ${props.modelName?.() ?? ""}`
+                        : props.modelName?.() || "—",
+                    () => props.onOpenModelPicker?.(),
+                  )}
+                  {renderRow(L("mobileHub.cardPermission"), permLabel, () => props.onCyclePermission?.())}
+                  {renderRow(
+                    L("mobileHub.cardWorkspace"),
+                    () => workspaceBase() || L("mobileHub.noWorkspace"),
+                    () =>
+                      props.onNotice((props.workspaceDir?.() ?? "").trim() || L("mobileHub.noWorkspace")),
+                    true,
+                  )}
                 </View>
 
                 <View
                   role="button"
-                  class="w-full h-12 rounded-full bg-accent flex-row items-center justify-center gap-2 active:opacity-85 transition-all"
+                  class="w-full h-12 rounded-full bg-primary flex-row items-center justify-center gap-2 active:opacity-85 transition-all"
                   onPress={() => {
                     hapticImpact("medium");
                     props.onOpenRemoteScreen();
                   }}
                 >
-                  <Icon name="terminal" size={16} tone="accent-foreground" />
-                  <Text class="text-sm font-semibold text-accent-foreground">
-                    {L("mobileOnboard.openRemoteScreenBtn")}
+                  <Icon name="terminal" size={16} tone="primary-foreground" />
+                  <Text class="text-sm font-semibold text-primary-foreground">
+                    {L("mobileHub.openRemoteScreenBtn")}
                   </Text>
                 </View>
               </View>
             </If>
 
-            <View
-              role="button"
-              class="w-full h-11 rounded-full bg-secondary border border-border/70 items-center justify-center active:bg-muted transition-all"
-              onPress={() => {
-                hapticSelection();
-                props.onGoToChat();
-              }}
-            >
-              <Text class="text-sm font-medium text-foreground">
-                {L("mobileNav.chatWithDesktop")}
-              </Text>
-            </View>
           </View>
 
           {/* Other Paired Computers (only shown when 2+ desktops exist — zero duplication!) */}
@@ -744,7 +500,7 @@ export function MobileRemoteHub(props: MobileRemoteHubProps) {
                               {dev().name}
                             </Text>
                             <Text class="text-xs text-muted-foreground" style={{ numberOfLines: 1 }}>
-                              {info().isRelay ? "5G Relay" : "Wi-Fi"} · {info().host}
+                              {info().isRelay ? L("remote.viaRelay") : `Wi-Fi · ${info().host}`}
                             </Text>
                           </View>
                         </View>

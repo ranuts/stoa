@@ -477,7 +477,9 @@ export function MarkdownBlocks(props: MarkdownBlocksProps) {
                         }
                       >
                         <Icon name="book-open" size={12} tone="muted" />
-                        <Text class="text-xs text-muted-foreground">Artifact</Text>
+                        <Text class="text-xs text-muted-foreground">
+                          {tr(props.locale?.() ?? "en", "task.preview")}
+                        </Text>
                       </View>
                     </If>
                     <If when={isDesktop}>

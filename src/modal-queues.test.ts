@@ -50,6 +50,7 @@ describe("Modal queues & local small-model optimizations", () => {
       resolve: (o: ApprovalOutcome) => void;
     } | null>(null);
     const pendingAskUser = signal<{
+      id: string;
       question: string;
       options: string[];
       resolve: (a: string) => void;

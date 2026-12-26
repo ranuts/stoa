@@ -20,9 +20,12 @@ export interface GlobalShortcutContext {
 
 export function dismissTopOverlayOrAbort(ctx: GlobalShortcutContext): void {
   const { store } = ctx;
-  if (store.pendingApproval()) {
+  // There a request is part of the item's page, so Esc only answers it when nothing is on top
+  const isRunningItemShown =
+    store.mainView() === "chat" && store.activeSessionId() === store.generatingSessionId();
+  if (store.pendingApproval() && !store.asksInPage()) {
     store.pendingApproval()?.resolve({ decision: "deny" });
-  } else if (store.pendingAskUser()) {
+  } else if (store.pendingAskUser() && !store.asksInPage()) {
     store.pendingAskUser()?.resolve("User dismissed the prompt.");
   } else if (store.pendingWebSetup()) {
     store.pendingWebSetup()?.resolve("local-only");
@@ -51,7 +54,11 @@ export function dismissTopOverlayOrAbort(ctx: GlobalShortcutContext): void {
     } else {
       store.drawerOpen.set(false);
     }
-  } else if (store.isGenerating()) {
+  } else if (store.pendingApproval()) {
+    if (isRunningItemShown) store.pendingApproval()?.resolve({ decision: "deny" });
+  } else if (store.pendingAskUser()) {
+    if (isRunningItemShown) store.pendingAskUser()?.resolve("User dismissed the prompt.");
+  } else if (store.isGenerating() && (!store.taskUi() || isRunningItemShown)) {
     ctx.abortGeneration();
   }
 }

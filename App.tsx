@@ -1,10 +1,8 @@
-import { batch, cleanup, Clipboard, computed, effect, keyboardFrame, mount, safeArea, signal, Text, View } from "nsh";
+import { batch, cleanup, Clipboard, computed, effect, keyboardFrame, lifecycle, mount, safeArea, signal, Text, View } from "nsh";
 import { Application, Window } from "nsh/desktop";
 import {
   BackHandler,
-  Icon as MobileTabIcon,
   isAvailable as isMobileNative,
-  TabBar,
 } from "nsh/mobile";
 import { checkAndDownloadOta } from "./src/ota-updater";
 import { restoreKvSlot, saveKvSlot } from "./src/client";
@@ -27,6 +25,9 @@ import { Sidebar } from "./src/components/Sidebar";
 import { SourcesDrawer } from "./src/components/SourcesDrawer";
 import { TopBar } from "./src/components/TopBar";
 import { WelcomeStage } from "./src/components/WelcomeStage";
+import { ApprovalCard } from "./src/components/task/ApprovalCard";
+import { QuestionCard } from "./src/components/task/QuestionCard";
+import { TaskWorkbench, type TaskComposerOptions } from "./src/components/task/TaskWorkbench";
 import { WorkspacePanel } from "./src/components/WorkspacePanel";
 import { createEngineActions } from "./src/controllers/engine-actions";
 import { registerAppLifecycle } from "./src/controllers/lifecycle-controller";
@@ -45,10 +46,8 @@ import { createVoiceController } from "./src/controllers/voice-controller";
 import { registerDesktopBridge } from "./src/desktop-bridge";
 import { hapticImpact, hapticNotification, hapticSelection } from "./src/mobile-haptics";
 import {
-  createRemoteDesktopSession,
   formatDisplayRemoteHost,
   selectRemoteDesktopModel,
-  sendRemoteAbort,
   setRemoteDesktopAutoRoute,
   setRemoteDesktopPermission,
   setRemoteDesktopTurnOptions,
@@ -69,6 +68,7 @@ import {
 import {
   hydrateNotifications,
   inferNoticeCategory,
+  onNotificationPress,
   pushAppNotification,
   unreadNotificationCount,
 } from "./src/notifications";
@@ -85,7 +85,7 @@ import {
 } from "./src/store/useAppStore";
 import { syncSystemBars } from "./src/system-bar";
 import { applyThemePreference } from "./src/theme";
-import type { ChatMessage, Session } from "./src/types";
+import type { ArtifactItem, ChatMessage, Session } from "./src/types";
 
 const mainWindowOpen = signal<boolean>(true);
 const composerFocusNonce = signal(0);
@@ -128,8 +128,24 @@ function App() {
     }, 3500);
   }
 
+  const notificationsReady = signal(false);
   effect(() => {
-    void hydrateNotifications();
+    if (!notificationsReady() || !store.hydrated()) return;
+    cleanup(
+      onNotificationPress((sessionId) => {
+        batch(() => {
+          mainWindowOpen.set(true);
+          store.drawerOpen.set(false);
+          notificationsOpen.set(false);
+          if (mobile) for (const overlay of phoneOverlays()) overlay.set(false);
+          selectSession(sessionId);
+        });
+      }),
+    );
+  });
+
+  effect(() => {
+    void hydrateNotifications().then(() => notificationsReady.set(true));
     cleanup(() => {
       if (noticeTimer) {
         clearTimeout(noticeTimer);
@@ -176,45 +192,31 @@ function App() {
 
   const remoteBridge = createRemoteBridgeController({ store, showNotice });
   const notificationsOpen = signal(false);
-  const mobileTab = signal<0 | 1 | 2>(0);
-  const mobileSettingsDetailOpen = signal(false);
+  const computerPageOpen = signal(false);
+  const settingsDetailOpen = signal(false);
   const mobileAutoExpandManualPair = signal(false);
   const remoteModelSheetOpen = signal(false);
+  /** On a phone these cover the chat, so a request behind them is not seen. */
+  const phoneOverlays = () => [
+    computerPageOpen,
+    notificationsOpen,
+    remoteModelSheetOpen,
+    remoteBridge.remoteScreenOpen,
+    remoteBridge.deviceSwitcherOpen,
+    store.searchOpen,
+    store.sidebarOpen,
+  ];
 
-  const tabBarHidden = () =>
-    !mobile ||
-    !isMobileNative ||
-    keyboardFrame().height > 0 ||
-    remoteBridge.remoteScreenOpen() ||
-    remoteBridge.deviceSwitcherOpen() ||
-    remoteModelSheetOpen() ||
-    store.sidebarOpen() ||
-    notificationsOpen() ||
-    store.searchOpen() ||
-    Boolean(store.compareModalPrompt()) ||
-    Boolean(store.pendingApproval()) ||
-    Boolean(store.pendingAskUser()) ||
-    Boolean(store.pendingWebSetup()) ||
-    Boolean(activeSourcesPanel()) ||
-    (mobileTab() === 2 && mobileSettingsDetailOpen());
-
-  const TAB_CHAT_SVG =
-    '<svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M21 15a2 2 0 0 1-2 2H7l-4 4V5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2z"/></svg>';
-  const TAB_REMOTE_SVG =
-    '<svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect width="20" height="14" x="2" y="3" rx="2"/><line x1="8" x2="16" y1="21" y2="21"/><line x1="12" x2="12" y1="17" y2="21"/></svg>';
-  const TAB_SETTINGS_SVG =
-    '<svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 0 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 0 1-4 0v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 0 1-2.83-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 0 1 0-4h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 0 1 2.83-2.83l.06.06a1.65 1.65 0 0 0 1.82.33H9a1.65 1.65 0 0 0 1-1.51V3a2 2 0 0 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 0 1 2.83 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82V9a1.65 1.65 0 0 0 1.51 1H21a2 2 0 0 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1z"/></svg>';
-
-  // Android native system back-button stack (Modal -> Detail -> Drawer -> Tab 0 -> Exit)
+  // Android native system back-button stack (Modal -> Drawer -> Detail -> Page -> Exit)
   effect(() => {
     if (!mobile || !isMobileNative) return;
     const offBack = BackHandler.on("press", () => {
-      const pendingAppr = store.pendingApproval();
+      const pendingAppr = store.asksInPage() ? null : store.pendingApproval();
       if (pendingAppr) {
         pendingAppr.resolve({ decision: "deny" });
         return true;
       }
-      const pendingAsk = store.pendingAskUser();
+      const pendingAsk = store.asksInPage() ? null : store.pendingAskUser();
       if (pendingAsk) {
         pendingAsk.resolve("");
         return true;
@@ -256,12 +258,16 @@ function App() {
         store.sidebarOpen.set(false);
         return true;
       }
-      if (mobileTab() === 2 && mobileSettingsDetailOpen()) {
-        mobileSettingsDetailOpen.set(false);
+      if (store.drawerOpen() && settingsDetailOpen()) {
+        settingsDetailOpen.set(false);
         return true;
       }
-      if (mobileTab() !== 0) {
-        mobileTab.set(0);
+      if (store.drawerOpen()) {
+        store.drawerOpen.set(false);
+        return true;
+      }
+      if (computerPageOpen()) {
+        computerPageOpen.set(false);
         return true;
       }
       return false;
@@ -273,15 +279,15 @@ function App() {
     if (mobile && isMobileNative) {
       if (tab === "network") {
         batch(() => {
-          mobileTab.set(1);
-          mobileSettingsDetailOpen.set(false);
+          store.drawerOpen.set(false);
+          computerPageOpen.set(true);
         });
         return;
       }
       batch(() => {
         store.drawerTab.set(tab);
-        mobileTab.set(2);
-        mobileSettingsDetailOpen.set(tab !== "general");
+        settingsDetailOpen.set(tab !== "general" && !paired());
+        store.drawerOpen.set(true);
       });
       return;
     }
@@ -327,8 +333,12 @@ function App() {
     onSendPrompt: (text) => void sendPrompt(text),
     onRemoteCommand: (cmd) => {
       if (cmd.type === "prompt") {
-        if (cmd.sessionId && store.sessions().some((s) => s.id === cmd.sessionId)) {
-          store.activeSessionId.set(cmd.sessionId);
+        const { sessionId } = cmd;
+        if (sessionId && !store.sessions().some((s) => s.id === sessionId)) {
+          store.sessions.update((list) => [
+            { ...makeSession(store.t().newThread), id: sessionId },
+            ...list,
+          ]);
         }
         void sendPrompt(cmd.text, cmd.sessionId, []);
       } else if (cmd.type === "approval") {
@@ -336,8 +346,13 @@ function App() {
         if (pending?.id === cmd.approvalId) {
           pending.resolve({ decision: cmd.decision, feedback: cmd.feedback });
         }
+      } else if (cmd.type === "answer") {
+        const pending = store.pendingAskUser();
+        if (pending?.id === cmd.questionId) pending.resolve(cmd.text);
       } else if (cmd.type === "abort") {
-        abortActiveTurn();
+        if (!cmd.sessionId || cmd.sessionId === store.generatingSessionId()) abortActiveTurn();
+      } else if (cmd.type === "load_session") {
+        void turns.ensureMessagesLoaded(cmd.sessionId);
       } else if (cmd.type === "new_session") {
         openOrCreateEmptyThread(store);
       } else if (cmd.type === "set_permission") {
@@ -352,6 +367,7 @@ function App() {
           store.enableThinking.set(cmd.enableThinking);
         }
       } else if (cmd.type === "select_model") {
+        store.autoRoute.set(false);
         if (cmd.modelId.startsWith("local:")) {
           const targetId = cmd.modelId.slice("local:".length);
           const spec = store.allModels().find((m) => m.id === targetId);
@@ -420,7 +436,7 @@ function App() {
     onToggleChromeMcp: () => actions.handleToggleChromeMcp(),
     onRefreshModelsAndGgufs: () => actions.refreshModelsAndGgufs(),
     onStartModel: (m) => actions.handleStartModel(m),
-    onNotifyIfBackground: (title, body) => actions.notifyIfBackground(title, body),
+    onNotifyIfBackground: actions.notifyIfBackground,
     onActivity: () => {
       lastActivityAt = Date.now();
     },
@@ -441,6 +457,11 @@ function App() {
       idleUnloadedModelId = id;
     },
     showNotice,
+    isShowingThread: (id) =>
+      lifecycle() === "active" &&
+      !(mobile && phoneOverlays().some((overlay) => overlay())) &&
+      !store.drawerOpen() &&
+      store.activeSession().id === id,
     refreshWorkspaceFiles: (dir) => actions.refreshWorkspaceFiles(dir),
     refreshHealth: () => actions.refreshHealth(),
     refreshModelsAndGgufs: () => actions.refreshModelsAndGgufs(),
@@ -450,7 +471,7 @@ function App() {
       await actions.autoStartGateway();
     },
     stopEngine: () => actions.handleStopEngine(),
-    sendPrompt: (text) => void sendPrompt(text, undefined, []),
+    sendPrompt: (text, sessionId) => void sendPrompt(text, sessionId, []),
     onPairDeepLink: remoteBridge.pairDesktopFromLink,
   });
 
@@ -635,7 +656,18 @@ function App() {
     return Array.from(seen.values()).reverse();
   });
 
-  const slashMatches = computed(() => matchSlashCommands(store.draft(), store.customSkills()));
+  const paired = () => mobile && store.remoteDesktop() !== null;
+  const isActiveThreadRunning = () =>
+    store.isGenerating() && store.generatingSessionId() === store.activeSession().id;
+  const waitingThread = () =>
+    paired() && Boolean(store.pendingApproval() ?? store.pendingAskUser())
+      ? (store.sessions().find((s) => s.id === store.generatingSessionId()) ?? store.activeSession())
+      : null;
+
+  // Commands work on this device's own threads, models and files
+  const slashMatches = computed(() =>
+    paired() ? [] : matchSlashCommands(store.draft(), store.customSkills()),
+  );
 
   const atMentionMatches = computed(() => {
     const m = store.draft().match(/(?:^|\s)@([^\s@]*)$/);
@@ -713,7 +745,7 @@ function App() {
     showNotice(`${label} · ${model}`);
   }
 
-  const renderComposer = (popoverPlacement: "up" | "down" = "up") => (
+  const renderComposer = (popoverPlacement: "up" | "down" = "up", task?: TaskComposerOptions) => (
     <Composer
       t={store.t}
       locale={store.locale}
@@ -721,11 +753,23 @@ function App() {
       popoverPlacement={popoverPlacement}
       draft={store.draft}
       onDraftChange={(v) => store.draft.set(v)}
-      queuedPrompts={store.queuedPrompts}
-      onSteerNow={() => {
-        if (store.queuedPrompts().length > 0) abortActiveTurn();
+      queuedPrompts={() => {
+        if (task) return task.queuedPrompts();
+        const here = store.activeSession().id;
+        return paired()
+          ? store.queuedPrompts().filter((_, i) => store.queuedSessionIds()[i] === here)
+          : store.queuedPrompts();
       }}
-      onClearQueue={() => turns.clearQueue()}
+      onSteerNow={() => {
+        if (task) turns.steerNow(store.activeSession().id);
+        else if (store.queuedPrompts().length > 0) abortActiveTurn();
+      }}
+      canSteerNow={() => !paired() && (!task || isActiveThreadRunning())}
+      onClearQueue={
+        paired()
+          ? undefined
+          : () => turns.clearQueue(task ? store.activeSession().id : undefined)
+      }
       atMentionMatches={atMentionMatches}
       onInsertAtMention={insertAtMention}
       slashMatches={slashMatches}
@@ -750,11 +794,19 @@ function App() {
       status={store.status}
       currentModelDisplay={store.currentModelDisplay}
       onSelectLocalModel={(m) => {
+        if (!m.isCustom && store.engineBackend() !== "mlx" && !store.cachedModels()[m.id]) {
+          void actions.handleDownloadModel(m);
+          return;
+        }
+        if (task) store.autoRoute.set(false);
         const isRun = store.routeTarget() === "local" && store.runningModelId() === m.id;
         store.routeTarget.set("local");
         if (!isRun) void actions.handleStartModel(m);
       }}
-      onActivateCloudModel={activateCloudModel}
+      onActivateCloudModel={(providerId, model) => {
+        if (task) store.autoRoute.set(false);
+        activateCloudModel(providerId, model);
+      }}
       onOpenModels={() => {
         store.modelsSubTab.set("local");
         openDrawer("models");
@@ -840,9 +892,9 @@ function App() {
         const next = order[(idx + 1) % order.length];
         store.maxTokens.set(next);
       }}
-      isGenerating={store.isGenerating}
+      isGenerating={() => (task || paired() ? isActiveThreadRunning() : store.isGenerating())}
       canSend={store.canSend}
-      showDisclaimer={() => !store.isEmptyThread()}
+      showDisclaimer={() => !task && !store.isEmptyThread()}
       focusNonce={composerFocusNonce}
       startingModelId={store.busyModelId}
       contextPercent={contextPercent}
@@ -864,7 +916,7 @@ function App() {
       onFinishVoice={() => void handleFinishVoice()}
       onToggleVoice={() => void handleToggleVoiceDictation()}
       onOpenWorkspacePanel={() => {
-        store.rightDockTab.set("files");
+        store.rightDockTab.set(activeDeliverables().length > 0 ? "changes" : "files");
         store.workspacePanelOpen.set(true);
       }}
       autoRoute={store.autoRoute}
@@ -878,24 +930,153 @@ function App() {
           ),
         );
       }}
-      isRemoteMode={() => mobile && store.remoteConnected()}
-      remoteAutoRoute={store.remoteAutoRoute}
-      remoteModelLabel={() =>
-        mobile && store.remoteConnected()
-          ? store.remoteModelName() || store.remoteAvailableModels().find((m) => m.active)?.label || ""
-          : ""
-      }
-      onOpenRemoteModelSheet={() => {
-        hapticSelection();
-        remoteModelSheetOpen.set(true);
-      }}
+      isRemoteMode={paired}
+      placeholder={task ? () => task.placeholder : undefined}
+      hideWorkspace={task?.hideWorkspace}
+      taskControls={task?.controls}
       onSend={() => {
         hapticImpact("light");
-        void sendPrompt();
+        if (task) task.onSend();
+        else void sendPrompt();
       }}
       onStop={() => abortActiveTurn()}
     />
   );
+
+  const renderPhoneAsk = () => (
+    <If when={waitingThread() !== null}>
+      <View class="pb-2">
+        <If
+          when={waitingThread()?.id === store.activeSession().id}
+          else={
+            <View
+              role="button"
+              class="px-4 h-11 rounded-xl bg-amber-500/10 flex-row items-center gap-3 active:opacity-85"
+              onPress={() => {
+                const s = waitingThread();
+                if (s) selectSession(s.id);
+              }}
+            >
+              <Text class="flex-1 min-w-0 text-sm text-foreground" style={{ numberOfLines: 1 }}>
+                {tr(store.locale(), "task.waitingElsewhere", { title: waitingThread()?.title ?? "" })}
+              </Text>
+              <Icon name="chevron-right" size={14} tone="foreground" />
+            </View>
+          }
+        >
+          <If
+            when={store.pendingApproval() !== null}
+            else={<QuestionCard locale={store.locale} pending={store.pendingAskUser} />}
+          >
+            <ApprovalCard
+              locale={store.locale}
+              pending={store.pendingApproval}
+              covered={() => true}
+            />
+          </If>
+        </If>
+      </View>
+    </If>
+  );
+
+  const renderScheduledPage = () => (
+    <ScheduledPage
+      locale={store.locale}
+      tasks={store.scheduledTasks}
+      onAddTask={(title, prompt, intervalMins) => {
+        store.scheduledTasks.update((list) => [
+          { id: nextId("task"), title, prompt, intervalMins, enabled: true },
+          ...list,
+        ]);
+        showNotice(tr(store.locale(), "notices.addedTask", { title }));
+      }}
+      onToggleTask={(id) =>
+        store.scheduledTasks.update((list) =>
+          list.map((tk) => (
+            tk.id === id
+              ? // A time of day that passed while it was off is not a missed run
+                { ...tk, enabled: !tk.enabled, createdAt: tk.enabled ? tk.createdAt : Date.now() }
+              : tk)),
+        )
+      }
+      onRunTaskNow={(tk) => {
+        store.scheduledTasks.update((list) =>
+          list.map((item) =>
+            item.id === tk.id ? { ...item, lastRunAt: Date.now() } : item,
+          ),
+        );
+        const s = {
+          ...makeSession(`[Task] ${tk.title}`),
+          workspaceDir: tk.workspaceDir,
+        };
+        store.sessions.set([s, ...store.sessions()]);
+        store.activeSessionId.set(s.id);
+        store.mainView.set("chat");
+        void sendPrompt(tk.prompt, s.id, []);
+      }}
+      onDeleteTask={(id) =>
+        store.scheduledTasks.update((list) => list.filter((tk) => tk.id !== id))
+      }
+      onBackToChat={() => store.mainView.set("chat")}
+    />
+  );
+
+  const openArtifact = (art: ArtifactItem) => {
+    store.activeArtifact.set(art);
+    store.rightDockTab.set("artifact");
+    store.workspacePanelOpen.set(true);
+  };
+  const openWorkspaceFile = (filePath: string, line?: number) => {
+    store.jumpToFile.set({ path: filePath, line });
+    store.rightDockTab.set("files");
+    store.workspacePanelOpen.set(true);
+  };
+  const quoteReply = (rawText: string) => {
+    const clean = rawText.replace(/\s+/g, " ").trim().slice(0, 220);
+    if (!clean) return;
+    const quote = `> ${clean}${rawText.trim().length > 220 ? "…" : ""}\n\n`;
+    store.draft.set(store.draft() ? `${quote}${store.draft()}` : quote);
+    focusComposer();
+  };
+  const enableWebAndRetry = (prompt: string) => {
+    store.webSearchEnabled.set(true);
+    void sendPrompt(prompt);
+  };
+  const toggleSources = (msgId: string, sources: NonNullable<ChatMessage["sources"]>) => {
+    if (activeSourcesPanel()?.msgId === msgId) {
+      activeSourcesPanel.set(null);
+      return;
+    }
+    store.workspacePanelOpen.set(false);
+    lastSourcesSnapshot.set(sources);
+    activeSourcesPanel.set({ msgId, sources });
+  };
+  const toggleWorkspacePanel = () => {
+    const opening = !store.workspacePanelOpen();
+    if (opening && activeDeliverables().length > 0 && store.rightDockTab() === "files") {
+      store.rightDockTab.set("changes");
+    }
+    store.workspacePanelOpen.set(opening);
+  };
+  const selectSession = (id: string) => {
+    batch(() => {
+      computerPageOpen.set(false);
+      if (mobile) store.sidebarOpen.set(false);
+      activeSourcesPanel.set(null);
+      store.activeSessionId.set(id);
+      store.mainView.set("chat");
+    });
+    if (store.sessions().find((s) => s.id === id)?.unread) {
+      updateSession(id, (s) => ({ ...s, unread: false }));
+    }
+  };
+  const startNewItem = () => {
+    batch(() => {
+      activeSourcesPanel.set(null);
+      openOrCreateEmptyThread(store);
+    });
+    focusComposer();
+  };
 
   return (
     <View
@@ -921,11 +1102,46 @@ function App() {
           onPress={() => store.sidebarOpen.set(false)}
         />
       </If>
+      <If when={store.taskUi()}>
+        <TaskWorkbench
+          store={store}
+          turnActions={{
+            onRegenerate: (id) => void handleRegenerate(id),
+            onEditAndBranch: actions.handleEditAndBranch,
+            onFork: (id) => forkSessionAtMessage(store, id, showNotice),
+            onQuote: quoteReply,
+            onSwitchVersion: handleSwitchVersion,
+            onToggleSpeak: handleToggleSpeak,
+            onContinue: () => void sendPrompt(tr(store.locale(), "chatExtra.continuePrompt")),
+            onEnableWebAndRetry: enableWebAndRetry,
+            onOpenArtifact: openArtifact,
+            onOpenFile: openWorkspaceFile,
+            onToggleSources: toggleSources,
+            onNotice: showNotice,
+          }}
+          speakingMsgId={speakingMsgId}
+          notificationsOpen={notificationsOpen}
+          renderComposer={renderComposer}
+          scheduledPage={renderScheduledPage}
+          onNew={startNewItem}
+          onSelect={selectSession}
+          onSend={() => void sendPrompt()}
+          onDelete={(id) => deleteSessions([id])}
+          onExport={(id) => void actions.handleExportSession(id)}
+          onUpdateSession={updateSession}
+          onSetPermissionMode={setPermissionMode}
+          onOpenModels={() => openDrawer("models")}
+          onOpenSettings={() => openDrawer("general")}
+          onToggleFiles={toggleWorkspacePanel}
+          onNotice={showNotice}
+        />
+      </If>
+      <If when={!store.taskUi()}>
       <View
         class={`overflow-hidden flex-row transition-all duration-200 ease-out ${
           mobile
             ? store.sidebarOpen()
-              ? "absolute top-0 bottom-0 left-0 z-30 w-72 max-w-xl opacity-100 shadow-2xl"
+              ? "absolute top-0 bottom-0 left-0 z-30 w-80 opacity-100 shadow-2xl"
               : "w-0 opacity-0"
             : store.sidebarOpen()
               ? "w-60 opacity-100"
@@ -953,9 +1169,13 @@ function App() {
           sessions={store.sessions}
           activeSessionId={store.activeSessionId}
           generatingSessionId={store.generatingSessionId}
-          pendingApproval={() => Boolean(store.pendingApproval())}
-          remoteDeviceName={() => (mobile && store.remoteConnected() ? store.remoteDesktop()?.name ?? null : null)}
-          remoteModelCount={() => store.remoteAvailableModels().length}
+          readOnly={() => paired() && store.localThreadsStash() !== null}
+          pendingApproval={() => Boolean(store.pendingApproval() ?? store.pendingAskUser())}
+          remoteDeviceName={() => store.remoteDesktop()?.name ?? null}
+          remoteConnected={store.remoteConnected}
+          onOpenComputer={mobile ? () => { store.sidebarOpen.set(false); openDrawer("network"); } : undefined}
+          unreadNotifications={unreadNotificationCount}
+          onOpenNotifications={mobile ? () => { store.sidebarOpen.set(false); notificationsOpen.set(true); } : undefined}
           onOpenSearch={() => {
             batch(() => {
               if (mobile) store.sidebarOpen.set(false);
@@ -968,24 +1188,9 @@ function App() {
               activeSourcesPanel.set(null);
               openOrCreateEmptyThread(store);
             });
-            if (mobile && store.remoteConnected()) {
-              const cfg = store.remoteDesktop();
-              if (cfg) void createRemoteDesktopSession(cfg).catch(() => undefined);
-            }
             focusComposer();
           }}
-          onSelectSession={(id) => {
-            batch(() => {
-              if (mobile) store.sidebarOpen.set(false);
-              activeSourcesPanel.set(null);
-              store.activeSessionId.set(id);
-            });
-            store.mainView.set("chat");
-            const target = store.sessions().find((s) => s.id === id);
-            if (target?.unread) {
-              updateSession(id, (s) => ({ ...s, unread: false }));
-            }
-          }}
+          onSelectSession={selectSession}
           onDeleteSession={(id) => deleteSessions([id])}
           onBatchDeleteSessions={deleteSessions}
           onRenameSession={(id, title) =>
@@ -1015,10 +1220,7 @@ function App() {
         style={
           !desktop
             ? {
-                paddingBottom:
-                  mobile && isMobileNative && !tabBarHidden()
-                    ? 0
-                    : Math.max(keyboardFrame().height, safeArea().bottom),
+                paddingBottom: Math.max(keyboardFrame().height, safeArea().bottom),
               }
             : undefined
         }
@@ -1027,9 +1229,7 @@ function App() {
             ? (e) => {
                 if (
                   !e.cancelled &&
-                  mobileTab() === 0 &&
                   !store.sidebarOpen() &&
-                  !tabBarHidden() &&
                   e.origin.x < 56 &&
                   e.translation.x > 64 &&
                   Math.abs(e.translation.x) > Math.abs(e.translation.y) * 1.4
@@ -1041,91 +1241,6 @@ function App() {
             : undefined
         }
       >
-        <If when={mobile && isMobileNative && mobileTab() === 1}>
-          <MobileRemoteHub
-            locale={store.locale}
-            devices={store.remoteDevices}
-            activeDevice={store.remoteDesktop}
-            connected={store.remoteConnected}
-            lastError={store.remoteLastError}
-            pendingApproval={() => Boolean(store.pendingApproval())}
-            pendingApprovalDetail={() => {
-              const p = store.pendingApproval();
-              return p ? { toolName: p.req.toolName, summary: p.req.summary } : null;
-            }}
-            modelName={store.remoteModelName}
-            autoRoute={store.remoteAutoRoute}
-            availableModelCount={() => store.remoteAvailableModels().length}
-            providerHealth={store.remoteProviderHealth}
-            dailyUsage={store.remoteDailyUsage}
-            workspaceDir={store.remoteWorkspaceDir}
-            permissionMode={store.remotePermissionMode}
-            engineRssMb={store.remoteEngineRssMb}
-            contextLabel={store.remoteContextLabel}
-            mcpCount={store.remoteMcpCount}
-            rttMs={store.remoteRttMs}
-            isGenerating={store.isGenerating}
-            activeToolLabel={store.remoteActiveToolLabel}
-            sessionCount={() => store.sessions().length}
-            onOpenModelPicker={() => remoteModelSheetOpen.set(true)}
-            onToggleAutoRoute={() => {
-              const cfg = store.remoteDesktop();
-              if (!cfg) return;
-              const next = !store.remoteAutoRoute();
-              store.remoteAutoRoute.set(next);
-              void setRemoteDesktopAutoRoute(cfg, next).catch(reportRemoteError);
-              showNotice(
-                tr(
-                  store.locale(),
-                  next ? "mobileHub.autoRouteEnabledNotice" : "mobileHub.autoRouteDisabledNotice",
-                ),
-              );
-            }}
-            onCyclePermission={cycleRemotePermission}
-            onStopGeneration={() => {
-              const cfg = store.remoteDesktop();
-              if (cfg) void sendRemoteAbort(cfg).catch(reportRemoteError);
-            }}
-            autoExpandManual={mobileAutoExpandManualPair}
-            onConsumeAutoExpandManual={() => mobileAutoExpandManualPair.set(false)}
-            onPairDesktop={(raw) => {
-              if (remoteBridge.pairDesktopFromLink(raw)) {
-                hapticNotification("success");
-              }
-            }}
-            onPairByPin={async (host, pin) => {
-              const ok = await remoteBridge.pairDesktopFromPin(host, pin);
-              if (ok) hapticNotification("success");
-              return ok;
-            }}
-            onRetryConnection={remoteBridge.retryRemoteConnection}
-            onSelectDevice={remoteBridge.selectRemoteDevice}
-            onUnpairDevice={remoteBridge.unpairDesktop}
-            onOpenRemoteScreen={() => remoteBridge.remoteScreenOpen.set(true)}
-            onOpenDeviceSwitcher={remoteBridge.openDeviceSwitcher}
-            onGoToChat={() => mobileTab.set(0)}
-            onNotice={showNotice}
-          />
-        </If>
-
-        <If when={mobile && isMobileNative && mobileTab() === 2}>
-          <SettingsHost
-            embedded
-            mobileDetailOpen={mobileSettingsDetailOpen}
-            onSetMobileDetailOpen={(v) => mobileSettingsDetailOpen.set(v)}
-            desktop={desktop}
-            isMac={platform === "macos"}
-            shortcutLabel={shortcutLabel}
-            store={store}
-            actions={actions}
-            remoteBridge={remoteBridge}
-            setPermissionMode={setPermissionMode}
-            activateCloudModel={activateCloudModel}
-            showNotice={showNotice}
-          />
-        </If>
-
-        <If when={!mobile || !isMobileNative || mobileTab() === 0}>
         <TopBar
           t={store.t}
           locale={store.locale}
@@ -1133,7 +1248,12 @@ function App() {
           sidebarOpen={store.sidebarOpen}
           isEmptyThread={store.isEmptyThread}
           sessionTitle={() => store.activeSession().title}
-          isGenerating={store.isGenerating}
+          isGenerating={() => (paired() ? isActiveThreadRunning() : store.isGenerating())}
+          isWaiting={() => waitingThread()?.id === store.activeSession().id}
+          hasNews={() =>
+            unreadNotificationCount() > 0 ||
+            (waitingThread() !== null && waitingThread()?.id !== store.activeSession().id)
+          }
           progressDots={store.progressDots}
           engineRssMb={store.engineRssMb}
           contextOccupancyLabel={store.contextOccupancyLabel}
@@ -1157,6 +1277,15 @@ function App() {
           }}
           unreadNotifications={unreadNotificationCount}
           onOpenNotifications={() => notificationsOpen.update((v) => !v)}
+          remoteModelLabel={() => {
+            const name =
+              store.remoteModelName() ||
+              store.remoteAvailableModels().find((m) => m.active)?.label ||
+              "";
+            const auto = tr(store.locale(), "task.runsAuto");
+            return !store.remoteAutoRoute() ? name : name ? `${auto} · ${name}` : auto;
+          }}
+          onOpenRemoteModels={() => remoteModelSheetOpen.set(true)}
           onOpenDeviceSwitcher={remoteBridge.openDeviceSwitcher}
           onOpenRemoteScreen={() => remoteBridge.remoteScreenOpen.set(true)}
           onToggleSidebar={() => store.sidebarOpen.update((v) => !v)}
@@ -1175,15 +1304,11 @@ function App() {
               openDrawer("advanced");
             }
           }}
-          onToggleWorkspacePanel={() => store.workspacePanelOpen.update((v) => !v)}
+          onToggleWorkspacePanel={toggleWorkspacePanel}
           mainView={store.mainView}
           onNewThread={() => {
             activeSourcesPanel.set(null);
             openOrCreateEmptyThread(store);
-            if (mobile && store.remoteConnected()) {
-              const cfg = store.remoteDesktop();
-              if (cfg) void createRemoteDesktopSession(cfg).catch(() => undefined);
-            }
             focusComposer();
           }}
           onExportMarkdown={() => void actions.handleExportSession()}
@@ -1197,114 +1322,6 @@ function App() {
           onOpenSettings={() => openDrawer("general")}
         />
 
-        {/* Mobile Offline Reconnect Banner when paired Desktop is unreachable */}
-        <If when={mobile && Boolean(store.remoteDesktop()) && !store.remoteConnected()}>
-          <View class="px-3 py-2 border-b border-amber-500/30 bg-amber-500/10 flex-row items-center justify-between gap-2">
-            <View class="flex-row items-center gap-2 flex-1 min-w-0">
-              <View class="w-2 h-2 rounded-full bg-amber-500 shrink-0" />
-              <Text class="text-xs font-medium text-foreground shrink" style={{ numberOfLines: 1 }}>
-                {tr(store.locale(), "mobileHub.desktopOfflineBar", {
-                  name: store.remoteDesktop()?.name ?? "Desktop",
-                })}
-              </Text>
-            </View>
-            <View
-              role="button"
-              class="h-8 px-3 rounded-full bg-amber-500/20 border border-amber-500/40 items-center justify-center active:scale-95 shrink-0"
-              onPress={() => {
-                hapticSelection();
-                remoteBridge.retryRemoteConnection();
-              }}
-            >
-              <Text class="text-xs font-semibold text-foreground">
-                {tr(store.locale(), "mobileNav.retryNowBtn")}
-              </Text>
-            </View>
-          </View>
-        </If>
-
-        {/* P0 Mobile Connected Context Strip: Workspace + Live Tool Activity + Remote Permission */}
-        <If when={mobile && store.remoteConnected()}>
-          <View class="px-3 py-1.5 border-b border-border/40 bg-background flex-row items-center justify-between gap-2">
-            <View
-              role="button"
-              class="flex-row items-center gap-1.5 flex-1 min-w-0 active:opacity-75"
-              onPress={() => {
-                hapticSelection();
-                const full = store.remoteWorkspaceDir().trim();
-                showNotice(full || tr(store.locale(), "mobileHub.noWorkspace"));
-              }}
-            >
-              <Icon name="folder" size={12} tone="muted" />
-              <Text class="text-xs text-muted-foreground shrink" style={{ numberOfLines: 1 }}>
-                {(() => {
-                  const raw = store.remoteWorkspaceDir().trim().replace(/[\\/]+$/, "");
-                  if (!raw) return tr(store.locale(), "mobileHub.noWorkspace");
-                  const parts = raw.split(/[\\/]/);
-                  return parts[parts.length - 1] || raw;
-                })()}
-              </Text>
-              <If when={store.isGenerating()}>
-                <View class="w-1.5 h-1.5 rounded-full bg-emerald-500 shrink-0 ml-1" />
-                <Text class="text-xs font-medium text-emerald-500 shrink" style={{ numberOfLines: 1 }}>
-                  {(() => {
-                    const tool = store.remoteActiveToolLabel().trim();
-                    if (tool === "thinking") return tr(store.locale(), "mobileHub.statusThinking");
-                    if (tool) return tr(store.locale(), "mobileHub.statusTool", { tool });
-                    return tr(store.locale(), "mobileHub.statusGenerating");
-                  })()}
-                </Text>
-              </If>
-            </View>
-
-            <View class="flex-row items-center gap-1.5 shrink-0">
-              <If when={store.isGenerating()}>
-                <View
-                  role="button"
-                  class="h-8 px-2.5 rounded-full bg-destructive/15 border border-destructive/30 items-center justify-center active:scale-95"
-                  onPress={() => {
-                    hapticImpact("medium");
-                    const cfg = store.remoteDesktop();
-                    if (cfg) void sendRemoteAbort(cfg).catch(reportRemoteError);
-                  }}
-                >
-                  <Text class="text-xs font-medium text-destructive">
-                    {tr(store.locale(), "mobileHub.stopBtn")}
-                  </Text>
-                </View>
-              </If>
-              <View
-                role="button"
-                class="h-8 px-2.5 rounded-full bg-secondary/80 border border-border/60 flex-row items-center gap-1.5 active:scale-95"
-                onPress={() => {
-                  hapticSelection();
-                  cycleRemotePermission();
-                }}
-              >
-                <View
-                  class={`w-1.5 h-1.5 rounded-full ${
-                    store.remotePermissionMode() === "auto"
-                      ? "bg-emerald-500"
-                      : store.remotePermissionMode() === "readonly"
-                        ? "bg-muted-foreground"
-                        : "bg-amber-500"
-                  }`}
-                />
-                <Text class="text-xs text-muted-foreground">
-                  {tr(
-                    store.locale(),
-                    store.remotePermissionMode() === "auto"
-                      ? "mobileHub.permAuto"
-                      : store.remotePermissionMode() === "readonly"
-                        ? "mobileHub.permReadonly"
-                        : "mobileHub.permAsk",
-                  )}
-                </Text>
-              </View>
-            </View>
-          </View>
-        </If>
-
         <If
           when={store.mainView() === "scheduled"}
           else={
@@ -1317,9 +1334,11 @@ function App() {
                     locale={store.locale}
                     sessionId={store.activeSessionId}
                     messagesLoaded={() => store.activeSession().messagesLoaded !== false}
+                    loadFailed={() => Boolean(store.activeSession().loadError)}
                     messages={() => store.activeSession().messages}
                     streamingOverlay={store.streamingOverlay}
-                    isGenerating={store.isGenerating}
+                    isGenerating={() => (paired() ? isActiveThreadRunning() : store.isGenerating())}
+                    readOnly={() => paired() && store.localThreadsStash() !== null}
                     progressDots={store.progressDots}
                     expandedThinking={store.expandedThinking}
                     onToggleThinkingCard={(id) =>
@@ -1327,33 +1346,13 @@ function App() {
                     }
                     onEditAndBranch={actions.handleEditAndBranch}
                     onForkFromMessage={(id) => forkSessionAtMessage(store, id, showNotice)}
-                    onQuoteReply={(rawText) => {
-                      const clean = rawText
-                        .replace(/\s+/g, " ")
-                        .trim()
-                        .slice(0, 220);
-                      if (!clean) return;
-                      const quote = `> ${clean}${rawText.trim().length > 220 ? "…" : ""}\n\n`;
-                      store.draft.set(store.draft() ? `${quote}${store.draft()}` : quote);
-                      focusComposer();
-                    }}
+                    onQuoteReply={quoteReply}
                     onRegenerate={(id) => void handleRegenerate(id)}
                     onSwitchVersion={handleSwitchVersion}
                     onQuickPrompt={(p) => void sendPrompt(p)}
-                    onEnableWebAndRetry={(p) => {
-                      store.webSearchEnabled.set(true);
-                      void sendPrompt(p);
-                    }}
-                    onOpenArtifact={(art) => {
-                      store.activeArtifact.set(art);
-                      store.rightDockTab.set("artifact");
-                      store.workspacePanelOpen.set(true);
-                    }}
-                    onOpenWorkspaceFile={(filePath, line) => {
-                      store.jumpToFile.set({ path: filePath, line });
-                      store.rightDockTab.set("files");
-                      store.workspacePanelOpen.set(true);
-                    }}
+                    onEnableWebAndRetry={enableWebAndRetry}
+                    onOpenArtifact={openArtifact}
+                    onOpenWorkspaceFile={openWorkspaceFile}
                     onOpenDeliverables={() => {
                       store.rightDockTab.set("changes");
                       store.workspacePanelOpen.set(true);
@@ -1362,18 +1361,13 @@ function App() {
                     speakingMsgId={speakingMsgId}
                     onToggleSpeak={desktop ? handleToggleSpeak : undefined}
                     activeSourcesMsgId={() => activeSourcesPanel()?.msgId ?? null}
-                    onToggleSources={(msgId, sources) => {
-                      if (activeSourcesPanel()?.msgId === msgId) {
-                        activeSourcesPanel.set(null);
-                      } else {
-                        store.workspacePanelOpen.set(false);
-                        lastSourcesSnapshot.set(sources);
-                        activeSourcesPanel.set({ msgId, sources });
-                      }
-                    }}
+                    onToggleSources={toggleSources}
                     onCopied={showNotice}
                   />
-                  <View class={desktop ? "px-6 pb-5 pt-2" : "px-3 pb-3 pt-2"}>{renderComposer("up")}</View>
+                  <View class={desktop ? "px-6 pb-5 pt-2" : "px-3 pb-3 pt-2"}>
+                    {renderPhoneAsk()}
+                    {renderComposer("up")}
+                  </View>
                 </View>
               }
             >
@@ -1438,80 +1432,20 @@ function App() {
                         isCloudConfigReady(store.cloudConfig(), store.cloudProviderUrls())))
                   }
                 >
-                  <View class="px-3 pb-3 pt-1.5">{renderComposer("up")}</View>
+                  <View class="px-3 pb-3 pt-1.5">
+                    {renderPhoneAsk()}
+                    {renderComposer("up")}
+                  </View>
                 </If>
               </View>
             </If>
           }
         >
-          <ScheduledPage
-            locale={store.locale}
-            tasks={store.scheduledTasks}
-            onAddTask={(title, prompt, intervalMins) => {
-              store.scheduledTasks.update((list) => [
-                { id: nextId("task"), title, prompt, intervalMins, enabled: true },
-                ...list,
-              ]);
-              showNotice(tr(store.locale(), "notices.addedTask", { title }));
-            }}
-            onToggleTask={(id) =>
-              store.scheduledTasks.update((list) =>
-                list.map((tk) => (tk.id === id ? { ...tk, enabled: !tk.enabled } : tk)),
-              )
-            }
-            onRunTaskNow={(tk) => {
-              store.scheduledTasks.update((list) =>
-                list.map((item) =>
-                  item.id === tk.id ? { ...item, lastRunAt: Date.now() } : item,
-                ),
-              );
-              const s = makeSession(`[Task] ${tk.title}`);
-              store.sessions.set([s, ...store.sessions()]);
-              store.activeSessionId.set(s.id);
-              store.mainView.set("chat");
-              void sendPrompt(tk.prompt);
-            }}
-            onDeleteTask={(id) =>
-              store.scheduledTasks.update((list) => list.filter((tk) => tk.id !== id))
-            }
-            onBackToChat={() => store.mainView.set("chat")}
-          />
-        </If>
-        </If>
-
-        {/* Native OS Bottom TabBar on Mobile (iOS UITabBar / Android Material 3 Expressive) */}
-        <If when={mobile && isMobileNative}>
-          <TabBar
-            class="bg-sidebar border-t border-sidebar-border"
-            selectedIndex={mobileTab()}
-            hidden={tabBarHidden()}
-            items={[
-              {
-                title: tr(store.locale(), "mobileNav.tabChat"),
-                icon: <MobileTabIcon symbol="bubble.left" svg={TAB_CHAT_SVG} />,
-              },
-              {
-                title: tr(store.locale(), "mobileNav.tabRemote"),
-                icon: <MobileTabIcon symbol="desktopcomputer" svg={TAB_REMOTE_SVG} />,
-                badge: store.pendingApproval() ? "1" : null,
-              },
-              {
-                title: tr(store.locale(), "mobileNav.tabSettings"),
-                icon: <MobileTabIcon symbol="gearshape" svg={TAB_SETTINGS_SVG} />,
-              },
-            ]}
-            onChange={(e) => {
-              const next = e.index as 0 | 1 | 2;
-              if (next === mobileTab()) return;
-              hapticSelection();
-              batch(() => {
-                mobileTab.set(next);
-                if (next !== 2) mobileSettingsDetailOpen.set(false);
-              });
-            }}
-          />
+          {renderScheduledPage()}
         </If>
       </View>
+
+      </If>
 
       {/* Full-Height Symmetrical Right Sources Column */}
       <SourcesDrawer
@@ -1548,9 +1482,50 @@ function App() {
         />
       </If>
 
-      {/* 2-Column Settings Sheet (Desktop / Web / non-native fallback) */}
-      <If when={!mobile || !isMobileNative}>
-        <SettingsHost
+      {/* The paired computer, a page over the conversation */}
+      <If when={mobile && isMobileNative && computerPageOpen()}>
+        <MobileRemoteHub
+          onBack={() => computerPageOpen.set(false)}
+          locale={store.locale}
+          devices={store.remoteDevices}
+          activeDevice={store.remoteDesktop}
+          connected={store.remoteConnected}
+          lastError={store.remoteLastError}
+          waitingTitle={() => waitingThread()?.title ?? null}
+          modelName={store.remoteModelName}
+          autoRoute={store.remoteAutoRoute}
+          workspaceDir={store.remoteWorkspaceDir}
+          permissionMode={store.remotePermissionMode}
+          onOpenModelPicker={() => remoteModelSheetOpen.set(true)}
+          onCyclePermission={cycleRemotePermission}
+          autoExpandManual={mobileAutoExpandManualPair}
+          onConsumeAutoExpandManual={() => mobileAutoExpandManualPair.set(false)}
+          onPairDesktop={(raw) => {
+            if (remoteBridge.pairDesktopFromLink(raw)) {
+              hapticNotification("success");
+            }
+          }}
+          onPairByPin={async (host, pin) => {
+            const ok = await remoteBridge.pairDesktopFromPin(host, pin);
+            if (ok) hapticNotification("success");
+            return ok;
+          }}
+          onRetryConnection={remoteBridge.retryRemoteConnection}
+          onSelectDevice={remoteBridge.selectRemoteDevice}
+          onUnpairDevice={remoteBridge.unpairDesktop}
+          onOpenRemoteScreen={() => remoteBridge.remoteScreenOpen.set(true)}
+          onShowWaiting={() => {
+            const s = waitingThread();
+            if (s) selectSession(s.id);
+          }}
+          onNotice={showNotice}
+        />
+      </If>
+
+      {/* Settings: two columns on desktop and web, list then detail on phones */}
+      <SettingsHost
+          mobileDetailOpen={settingsDetailOpen}
+          onSetMobileDetailOpen={(v) => settingsDetailOpen.set(v)}
           desktop={desktop}
           isMac={platform === "macos"}
           shortcutLabel={shortcutLabel}
@@ -1561,7 +1536,6 @@ function App() {
           activateCloudModel={activateCloudModel}
           showNotice={showNotice}
         />
-      </If>
 
       <ModalHost
         desktop={desktop}
@@ -1570,6 +1544,11 @@ function App() {
         notificationsOpen={notificationsOpen}
         setNotificationsOpen={(v) => notificationsOpen.set(v)}
         openDrawer={openDrawer}
+        onSelectSession={selectSession}
+        onHandOver={(text) => {
+          const s = openOrCreateEmptyThread(store);
+          void sendPrompt(text, s.id, []);
+        }}
         focusComposer={focusComposer}
         updateSession={updateSession}
         showNotice={showNotice}
@@ -1580,38 +1559,19 @@ function App() {
         locale={store.locale}
         desktopName={() => store.remoteDesktop()?.name ?? "Desktop"}
         autoRoute={store.remoteAutoRoute}
-        onToggleAutoRoute={() => {
+        onSelectAuto={() => {
           const cfg = store.remoteDesktop();
           if (!cfg) return;
-          const next = !store.remoteAutoRoute();
-          store.remoteAutoRoute.set(next);
-          void setRemoteDesktopAutoRoute(cfg, next).catch(reportRemoteError);
-          showNotice(
-            tr(
-              store.locale(),
-              next ? "mobileHub.autoRouteEnabledNotice" : "mobileHub.autoRouteDisabledNotice",
-            ),
-          );
+          store.remoteAutoRoute.set(true);
+          void setRemoteDesktopAutoRoute(cfg, true).catch(reportRemoteError);
         }}
         models={store.remoteAvailableModels}
         onSelectModel={(m) => {
-          remoteModelSheetOpen.set(false);
           const cfg = store.remoteDesktop();
           if (!cfg) return;
           store.remoteModelName.set(m.label);
-          void selectRemoteDesktopModel(cfg, m.id).catch(() => undefined);
-          showNotice(tr(store.locale(), "remote.switchedDesktopModel", { model: m.label }));
-        }}
-        onNewThreadWithModel={(m) => {
-          remoteModelSheetOpen.set(false);
-          const cfg = store.remoteDesktop();
-          if (!cfg) return;
-          store.remoteModelName.set(m.label);
-          openOrCreateEmptyThread(store);
-          void selectRemoteDesktopModel(cfg, m.id)
-            .then(() => createRemoteDesktopSession(cfg))
-            .catch(() => undefined);
-          showNotice(tr(store.locale(), "remote.newThreadWithModelNotice", { model: m.label }));
+          store.remoteAutoRoute.set(false);
+          void selectRemoteDesktopModel(cfg, m.id).catch(reportRemoteError);
         }}
         onClose={() => remoteModelSheetOpen.set(false)}
       />

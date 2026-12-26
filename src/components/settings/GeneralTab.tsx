@@ -53,6 +53,12 @@ export function GeneralTab(props: SettingsModalProps) {
         <View class="rounded-2xl bg-secondary">
           <If when={props.desktop}>
             <SwitchRow
+              label={L("task.trialLabel")}
+              desc={L("task.trialDesc")}
+              checked={props.newWorkbench()}
+              onToggle={props.onToggleNewWorkbench}
+            />
+            <SwitchRow
               label={L("settings.autoStartLabel")}
               desc={L("settings.autoStartDesc")}
               checked={props.autoStartModel()}

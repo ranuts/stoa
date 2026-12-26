@@ -27,7 +27,6 @@ export type SettingsTab =
   | "advanced";
 
 export interface SettingsModalProps {
-  embedded?: boolean;
   t: () => UiStrings;
   locale: () => Locale;
   desktop: boolean;
@@ -99,6 +98,8 @@ export interface SettingsModalProps {
   ecoMode: () => boolean;
   onToggleEcoMode: () => void;
   idleUnloadMins: () => number;
+  newWorkbench: () => boolean;
+  onToggleNewWorkbench: () => void;
   onSelectIdleUnload: (mins: number) => void;
   cpuMoeOffload: () => boolean;
   onToggleCpuMoe: () => void;

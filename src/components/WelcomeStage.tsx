@@ -37,7 +37,7 @@ export function WelcomeStage(props: WelcomeStageProps) {
       }
     >
       <View class="w-full max-w-2xl items-center">
-        <If when={props.desktop || !mobileKeyboardOpen()}>
+        <If when={props.desktop || isWeb || showMobileOnboarding()}>
           <Image src={appIcon} class="w-11 h-11 rounded-2xl mb-3.5 shadow-xs" />
         </If>
         <If
@@ -54,9 +54,11 @@ export function WelcomeStage(props: WelcomeStageProps) {
                 {props.t().welcomeTitle}
               </Text>
               <If when={!mobileKeyboardOpen()}>
-                <Text class="text-sm text-muted-foreground mb-5 text-center">
-                  {props.t().welcomeSub}
-                </Text>
+                <If when={props.desktop}>
+                  <Text class="text-sm text-muted-foreground mb-5 text-center">
+                    {props.t().welcomeSub}
+                  </Text>
+                </If>
 
                 {/* Ambient First-Run Onboarding Pill (Desktop & Web) */}
                 <If when={Boolean(props.readinessLabel?.()) && !props.isReady?.()}>
@@ -77,7 +79,7 @@ export function WelcomeStage(props: WelcomeStageProps) {
               </If>
 
               {/* Elevated hairline Starter Chips (Claude Desktop / Linear surface craft) */}
-              <If when={!mobileKeyboardOpen()}>
+              <If when={props.desktop || isWeb}>
                 <View class="flex-row flex-wrap items-center justify-center gap-2 mt-4">
                   <Each of={props.t().starterChips} key={(c) => c.label}>
                     {(chip) => (

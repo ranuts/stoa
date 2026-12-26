@@ -15,7 +15,10 @@ export interface SidebarProps {
   generatingSessionId?: () => string | null;
   pendingApproval?: () => boolean;
   remoteDeviceName?: () => string | null;
-  remoteModelCount?: () => number;
+  remoteConnected?: () => boolean;
+  onOpenComputer?: () => void;
+  unreadNotifications?: () => number;
+  onOpenNotifications?: () => void;
   onOpenSearch: () => void;
   onNewThread: () => void;
   onSelectSession: (id: string) => void;
@@ -28,6 +31,8 @@ export interface SidebarProps {
   scheduledCount: () => number;
   onOpenScheduled: () => void;
   onOpenSettings: () => void;
+  /** The threads live on another device and are changed there. */
+  readOnly?: () => boolean;
 }
 
 interface SessionGroup {
@@ -160,6 +165,7 @@ export function Sidebar(props: SidebarProps) {
   };
 
   const openThreadMenu = (s: Session, pos?: { x: number; y: number }) => {
+    if (props.readOnly?.()) return;
     if (!isDesktop) {
       mobileActionSession.set(s);
       return;
@@ -205,25 +211,17 @@ export function Sidebar(props: SidebarProps) {
 
   return (
     <View
-      class={`${isDesktop ? "w-60" : "w-72"} shrink-0 bg-sidebar border-r border-sidebar-border flex-col relative`}
+      class={`${isDesktop ? "w-60" : "w-80"} shrink-0 bg-sidebar border-r border-sidebar-border flex-col relative`}
     >
       {/* macOS Traffic-Light Clearance / Mobile SafeArea + Brand Mark */}
       <View
         class={`px-5 ${isDesktop && detectPlatform() === "macos" ? "pt-10" : isDesktop ? "pt-3" : ""} pb-2`}
         style={!isDesktop ? { paddingTop: Math.max(safeArea().top, 12) } : undefined}
       >
-        <View class="h-9 flex-row items-center gap-2 placeholder:text-muted-foreground">
+        <View class="h-9 flex-row items-center gap-2">
           <Image src={appIcon} class="w-5 h-5 rounded-md" />
           <View class="flex-1 min-w-0">
             <Text class="text-sm font-medium text-sidebar-foreground tracking-tight">Stoa</Text>
-            <If when={!isDesktop && Boolean(props.remoteDeviceName?.())}>
-              <Text class="text-xs text-muted-foreground" style={{ numberOfLines: 1 }}>
-                {props.remoteDeviceName!()}
-                {(props.remoteModelCount?.() ?? 0) > 0
-                  ? ` · ${L("mobileHub.modelsReadyCount", { count: props.remoteModelCount!() })}`
-                  : ""}
-              </Text>
-            </If>
           </View>
         </View>
       </View>
@@ -333,7 +331,7 @@ export function Sidebar(props: SidebarProps) {
                               return;
                             }
                             const now = Date.now();
-                            if (lastClick.id === s().id && now - lastClick.ts < 340) {
+                            if (!props.readOnly?.() && lastClick.id === s().id && now - lastClick.ts < 340) {
                               lastClick = { id: "", ts: 0 };
                               renamingId.set(s().id);
                               renameDraft.set(s().title);
@@ -381,7 +379,7 @@ export function Sidebar(props: SidebarProps) {
                           </If>
                           <View class="flex-1 min-w-0 flex-col">
                             <Text
-                              class={`text-xs ${
+                              class={`${isDesktop ? "text-xs" : "text-base"} ${
                                 active()
                                   ? "font-medium text-sidebar-foreground"
                                   : "text-sidebar-foreground/75"
@@ -405,7 +403,7 @@ export function Sidebar(props: SidebarProps) {
                               </Text>
                             </If>
                           </View>
-                          <If when={!multiSelect()}>
+                          <If when={!multiSelect() && !props.readOnly?.()}>
                             <View
                               role="button"
                               accessibilityLabel={L("a11y.threadActions")}
@@ -597,7 +595,49 @@ export function Sidebar(props: SidebarProps) {
         <If
           when={multiSelect()}
           else={
-            <If when={!isMobilePlatform()}>
+            <If
+              when={!isMobilePlatform()}
+              else={
+                <View class="flex-row items-center gap-1">
+                  <View
+                    role="button"
+                    class="flex-1 min-w-0 min-h-12 px-2.5 rounded-xl active:bg-sidebar-accent flex-row items-center gap-3 transition-colors"
+                    onPress={() => props.onOpenComputer?.()}
+                  >
+                    <Icon name="monitor" size={18} tone="foreground" />
+                    <View class="flex-1 min-w-0">
+                      <Text class="text-sm text-sidebar-foreground" style={{ numberOfLines: 1 }}>
+                        {props.remoteDeviceName?.() ?? L("mobileHub.connectComputer")}
+                      </Text>
+                      <If when={Boolean(props.remoteDeviceName?.())}>
+                        <Text class="text-xs text-muted-foreground">
+                          {L(props.remoteConnected?.() ? "remote.online" : "remote.offline")}
+                        </Text>
+                      </If>
+                    </View>
+                  </View>
+                  <View
+                    role="button"
+                    accessibilityLabel={props.t().notificationsLabel}
+                    class="relative w-11 h-11 rounded-full active:bg-sidebar-accent items-center justify-center transition-colors"
+                    onPress={() => props.onOpenNotifications?.()}
+                  >
+                    <Icon name="bell" size={18} tone="foreground" />
+                    <If when={(props.unreadNotifications?.() ?? 0) > 0}>
+                      <View class="absolute top-2 right-2 w-2 h-2 rounded-full bg-accent" />
+                    </If>
+                  </View>
+                  <View
+                    role="button"
+                    accessibilityLabel={L("a11y.settings")}
+                    class="w-11 h-11 rounded-full active:bg-sidebar-accent items-center justify-center transition-colors"
+                    onPress={props.onOpenSettings}
+                  >
+                    <Icon name="settings" size={18} tone="foreground" />
+                  </View>
+                </View>
+              }
+            >
               <View
                 role="button"
                 accessibilityLabel={L("a11y.settings")}

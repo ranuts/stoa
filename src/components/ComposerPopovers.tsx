@@ -13,7 +13,12 @@ import { Icon } from "./Icon";
 export interface ComposerPopoversProps extends ComposerProps {
   slashSelectedIdx?: () => number;
   mentionSelectedIdx?: () => number;
+  /** Free window height above and below the composer; null until it is measured. */
+  room?: () => { above: number; below: number } | null;
 }
+
+const MENU_FULL_HEIGHT = 340;
+const MENU_CHROME_HEIGHT = 76;
 
 /**
  * Floating overlays anchored above the Composer (`@file` mention picker,
@@ -22,8 +27,18 @@ export interface ComposerPopoversProps extends ComposerProps {
  */
 export function ComposerPopovers(props: ComposerPopoversProps) {
   const L = (k: I18nKey, p?: Record<string, string | number>) => tr(props.locale(), k, p);
-  const effectivePlacement = () =>
-    !props.desktop && keyboardFrame().height > 0 ? "up" : props.popoverPlacement;
+  const effectivePlacement = () => {
+    if (!props.desktop && keyboardFrame().height > 0) return "up";
+    const room = props.room?.();
+    if (props.popoverPlacement !== "down" || !room) return props.popoverPlacement;
+    return room.below < MENU_FULL_HEIGHT && room.above > room.below ? "up" : "down";
+  };
+  const scrollMaxStyle = () => {
+    const room = props.room?.();
+    if (!props.desktop || !room) return undefined;
+    const free = effectivePlacement() === "down" ? room.below : room.above;
+    return { maxHeight: Math.max(96, Math.min(288, free - MENU_CHROME_HEIGHT)) };
+  };
   const anchorClass = () =>
     effectivePlacement() === "down" ? "top-full mt-2" : "bottom-full mb-2";
   const scrollMaxClass = () =>
@@ -268,7 +283,7 @@ export function ComposerPopovers(props: ComposerPopoversProps) {
               </View>
             </If>
           </View>
-          <Scroll class={scrollMaxClass()}>
+          <Scroll class={scrollMaxClass()} style={scrollMaxStyle()}>
             <View class="flex-col gap-0.5">
               <If when={props.desktop}>
                 <Text class="px-2.5 py-1 text-xs font-medium text-muted-foreground">
@@ -490,7 +505,7 @@ export function ComposerPopovers(props: ComposerPopoversProps) {
               <View class="w-9 h-1 rounded-full bg-muted-foreground/30" />
             </View>
           </If>
-          <Scroll class={scrollMaxClass()}>
+          <Scroll class={scrollMaxClass()} style={scrollMaxStyle()}>
             <View class="flex-col gap-0.5">
           {/* Mobile-native Mode Toggles (Web Search, Deep Thinking, Permission) inside `+` sheet */}
           <If when={!props.desktop}>
@@ -528,6 +543,7 @@ export function ComposerPopovers(props: ComposerPopoversProps) {
                 </Text>
               </View>
             </View>
+            <If when={!props.isRemoteMode?.()}>
             <View
               role="button"
               class="px-3 py-2.5 rounded-xl active:bg-muted flex-row items-center justify-between gap-2"
@@ -543,6 +559,7 @@ export function ComposerPopovers(props: ComposerPopoversProps) {
               <Icon name="chevron-right" size={14} tone="muted" />
             </View>
             <View class="h-px bg-border my-1" />
+            </If>
           </If>
           <If when={props.desktop || !props.isRemoteMode?.()}>
           <If when={props.desktop}>

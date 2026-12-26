@@ -13,7 +13,9 @@ import folder from "../../assets/icons/folder.svg";
 import gitBranch from "../../assets/icons/git-branch.svg";
 import image from "../../assets/icons/image.svg";
 import lock from "../../assets/icons/lock.svg";
+import menu from "../../assets/icons/menu.svg";
 import mic from "../../assets/icons/mic.svg";
+import monitor from "../../assets/icons/monitor.svg";
 import panelLeft from "../../assets/icons/panel-left.svg";
 import paperclip from "../../assets/icons/paperclip.svg";
 import penLine from "../../assets/icons/pen-line.svg";
@@ -34,6 +36,8 @@ import zap from "../../assets/icons/zap.svg";
 
 const ICON_MAP = {
   "panel-left": panelLeft,
+  menu,
+  monitor,
   plus,
   settings,
   cpu,

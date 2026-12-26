@@ -1,0 +1,131 @@
+import { computed, signal, Text, View } from "nsh";
+import { contentBeforeWrite, buildLineDiff, hasUndoableBackup, undoFileWrite } from "../../hitl";
+import { tr, type I18nKey, type Locale } from "../../i18n";
+import { changedFiles, writeArgs, type ChangedFile } from "../../task-state";
+import type { ChatMessage } from "../../types";
+import { Icon } from "../Icon";
+import { DiffLines } from "./DiffLines";
+
+const MAX_DIFF_LINES = 40;
+
+function diffOf(file: ChangedFile): string {
+  return file.writes
+    .map((w) => {
+      const { before, after } = writeArgs(w);
+      return buildLineDiff(w.name === "edit_file" ? before : (contentBeforeWrite(w.id) ?? ""), after, MAX_DIFF_LINES);
+    })
+    .filter(Boolean)
+    .join("\n");
+}
+
+/** Undoes one file's writes from the newest back, stopping at the first that cannot be undone. */
+async function undoFile(file: ChangedFile): Promise<boolean> {
+  for (const w of [...file.writes].reverse()) {
+    if (hasUndoableBackup(w.id) && !(await undoFileWrite(w.id)).ok) return false;
+  }
+  return true;
+}
+
+export function ChangedFiles(props: {
+  locale: () => Locale;
+  reply: () => ChatMessage | null;
+  onOpenFile: (path: string) => void;
+  onNotice: (msg: string) => void;
+}) {
+  const L = (k: I18nKey, p?: Record<string, string | number>) => tr(props.locale(), k, p);
+  const files = computed(() => changedFiles(props.reply()));
+  const openPath = signal<string | null>(null);
+  const kept = signal(false);
+  const busy = signal(false);
+  const canUndo = (f: ChangedFile) => f.writes.some((w) => hasUndoableBackup(w.id));
+  const undoable = () => files().filter(canUndo);
+  const isOpen = (path: string) => openPath() === path || (openPath() === null && files().length === 1);
+
+  const undo = async (targets: ChangedFile[]) => {
+    if (busy()) return;
+    busy.set(true);
+    try {
+      let ok = 0;
+      for (const f of targets) if (await undoFile(f)) ok++;
+      const failed = targets.length - ok;
+      props.onNotice(
+        failed > 0 ? L("task.undoPartial", { ok, failed }) : L("task.undone", { count: ok }),
+      );
+    } finally {
+      busy.set(false);
+    }
+  };
+
+  return (
+    <If when={files().length > 0}>
+      <View class="mt-4 rounded-2xl bg-card border border-border overflow-hidden flex-col">
+        <View class="px-4 h-11 flex-row items-center justify-between gap-3">
+          <Text class="text-sm font-medium text-foreground">
+            {files().length === 1
+              ? L("task.fileChanged")
+              : L("task.filesChanged", { count: files().length })}
+          </Text>
+          <If when={undoable().length > 0 && !kept()}>
+            <View class="flex-row items-center gap-1">
+              <View
+                role="button"
+                class="h-7 px-2.5 rounded-lg hover:bg-muted items-center justify-center active:scale-95 focus-visible:ring-2 focus-visible:ring-ring"
+                onPress={() => void undo(undoable())}
+              >
+                <Text class="text-xs text-foreground">
+                  {files().length === 1 ? L("common.undo") : L("task.undoAll")}
+                </Text>
+              </View>
+              <View
+                role="button"
+                class="h-7 px-2.5 rounded-lg bg-primary hover:opacity-90 items-center justify-center active:scale-95 focus-visible:ring-2 focus-visible:ring-ring"
+                onPress={() => kept.set(true)}
+              >
+                <Text class="text-xs font-medium text-primary-foreground">{L("task.keep")}</Text>
+              </View>
+            </View>
+          </If>
+        </View>
+        <Each of={files()} key={(f) => f.path}>
+          {(file) => (
+            <View class="border-t border-border/70 flex-col">
+              <View class="px-4 h-10 flex-row items-center gap-2">
+                <View
+                  role="button"
+                  class="flex-1 min-w-0 flex-row items-center gap-2 rounded-md focus-visible:ring-2 focus-visible:ring-ring"
+                  onPress={() => openPath.set(isOpen(file().path) ? "" : file().path)}
+                >
+                  <Icon name={isOpen(file().path) ? "chevron-down" : "chevron-right"} size={12} tone="muted" />
+                  <Text class="text-sm text-foreground shrink" style={{ numberOfLines: 1 }}>
+                    {file().path}
+                  </Text>
+                </View>
+                <If when={files().length > 1 && canUndo(file()) && !kept()}>
+                  <View
+                    role="button"
+                    class="h-7 px-2 rounded-md hover:bg-muted items-center justify-center focus-visible:ring-2 focus-visible:ring-ring"
+                    onPress={() => void undo([file()])}
+                  >
+                    <Text class="text-xs text-muted-foreground">{L("common.undo")}</Text>
+                  </View>
+                </If>
+                <View
+                  role="button"
+                  class="h-7 px-2 rounded-md hover:bg-muted items-center justify-center focus-visible:ring-2 focus-visible:ring-ring"
+                  onPress={() => props.onOpenFile(file().path)}
+                >
+                  <Text class="text-xs text-muted-foreground">{L("task.openFile")}</Text>
+                </View>
+              </View>
+              <If when={isOpen(file().path)}>
+                <View class="px-3 pb-3">
+                  <DiffLines text={() => diffOf(file())} />
+                </View>
+              </If>
+            </View>
+          )}
+        </Each>
+      </View>
+    </If>
+  );
+}

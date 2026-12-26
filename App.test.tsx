@@ -545,3 +545,21 @@ test("guards workspace queries from web search, caches streaming blocks, formats
     ),
   ).toBe("https://api.githubcopilot.com/.well-known/oauth-protected-resource");
 });
+
+test("the trial interface turns on in settings, hands over a schedule, and can be left", async () => {
+  const app = await open("./App.tsx", { platform: "macos", width: 1180, height: 760 });
+  await app.press("label:Settings");
+  if (app.texts().includes("通用")) await app.press("English");
+  await app.press(`label:${tr("en", "task.trialLabel")}`);
+  await app.press("Back to Chat");
+  expect(app.texts()).toContain(tr("en", "task.newTitle"));
+
+  await app.type(tr("en", "task.newPlaceholder"), "every day at 9am summarize yesterday's changes");
+  await app.waitFor(tr("en", "task.scheduleHint"));
+  await app.press(`label:${tr("en", "composer.sendMessage")}`);
+  await app.waitUntil(() => app.texts().some((s) => s.toLowerCase().startsWith("summarize yesterday")));
+  expect(app.texts()).toContain(tr("en", "task.newTitle"));
+
+  await app.press(tr("en", "task.oldInterface"));
+  expect(app.texts()).not.toContain(tr("en", "task.newTitle"));
+});

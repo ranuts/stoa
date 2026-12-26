@@ -13,8 +13,6 @@ import {
   isGatewayRunning,
   type ConnectedMobilePeer,
   type RemoteAvailableModel,
-  type RemoteDailyUsage,
-  type RemoteProviderHealth,
 } from "../gateway";
 import type { GmailSession } from "../gmail";
 import type { RemoteDesktopConfig } from "../remote-client";
@@ -23,7 +21,7 @@ import type { McpServerConnection } from "../mcp";
 import type { McpRegistryConnection, McpRegistryEntry } from "../mcp-registry";
 import type { StdioMcpConnection } from "../mcp-stdio";
 import { MODELS, type ModelSpec } from "../models";
-import { isWebPlatform } from "../platform";
+import { isDesktopPlatform, isMobilePlatform, isWebPlatform } from "../platform";
 import { DEFAULT_BASE_URL, PRESETS } from "../presets";
 import { setProviderFailoverOrder } from "../provider-pool";
 import type { AttachedDocument } from "../rag";
@@ -57,7 +55,13 @@ export function makeSession(title = "New Thread"): Session {
 export function openOrCreateEmptyThread(store: AppStore): Session {
   const existingEmpty = store
     .sessions()
-    .find((s) => s.messagesLoaded !== false && s.messages.length === 0);
+    .find(
+      (s) =>
+        s.messagesLoaded !== false &&
+        s.messages.length === 0 &&
+        !store.queuedSessionIds().includes(s.id) &&
+        s.id !== store.startingSessionId(),
+    );
   if (existingEmpty) {
     batch(() => {
       store.activeSessionId.set(existingEmpty.id);
@@ -67,6 +71,7 @@ export function openOrCreateEmptyThread(store: AppStore): Session {
   }
   const s = makeSession(store.t().newThread);
   batch(() => {
+    if (store.localThreadsStash()) store.phoneThreadId.set(s.id);
     store.sessions.set([s, ...store.sessions()]);
     store.activeSessionId.set(s.id);
     store.mainView.set("chat");
@@ -123,6 +128,9 @@ export function createAppStore(mobile: boolean) {
   const cpuMoeOffload = signal<boolean>(true);
   const ecoMode = signal<boolean>(false);
   const idleUnloadMins = signal<number>(10);
+  const newWorkbench = signal<boolean>(false);
+  /** The trial interface that shows one item at a time; desktop only for now. */
+  const taskUi = computed(() => newWorkbench() && isDesktopPlatform());
   const specMode = signal<SpecMode>("ngram");
   const autoRoute = signal<boolean>(!web);
   const localRag = signal<boolean>(!web);
@@ -158,22 +166,19 @@ export function createAppStore(mobile: boolean) {
   });
   /** This device's own threads, set aside while `sessions` mirrors a paired desktop. */
   const localThreadsStash = signal<{ sessions: Session[]; activeSessionId: string } | null>(null);
+  /** A thread started on this phone that the paired desktop does not list yet. */
+  const phoneThreadId = signal<string | null>(null);
   const remoteConnected = signal<boolean>(false);
   const remoteLastError = signal<string>("");
+  const remoteOutdated = signal<boolean>(false);
   const remoteRetryNonce = signal<number>(0);
   const remoteAvailableModels = signal<RemoteAvailableModel[]>([]);
-  const remoteProviderHealth = signal<RemoteProviderHealth[]>([]);
-  const remoteDailyUsage = signal<RemoteDailyUsage | null>(null);
   const remoteAutoRoute = signal<boolean>(true);
   const remoteModelName = signal<string>("");
   const remoteWorkspaceDir = signal<string>("");
   const remotePermissionMode = signal<"readonly" | "ask" | "auto">("ask");
   const remoteWebSearchEnabled = signal<boolean>(false);
   const remoteEnableThinking = signal<boolean>(true);
-  const remoteEngineRssMb = signal<number | null>(null);
-  const remoteContextLabel = signal<string>("");
-  const remoteActiveToolLabel = signal<string>("");
-  const remoteMcpCount = signal<number>(0);
   const remoteRttMs = signal<number | null>(null);
   const customRelayUrl = signal<string>("");
   const compareModalPrompt = signal<string | null>(null);
@@ -216,9 +221,19 @@ export function createAppStore(mobile: boolean) {
   const hydrated = signal<boolean>(false);
   const isFileDragOver = signal<boolean>(false);
   const queuedPrompts = signal<string[]>([]);
+  /** The thread of each queued prompt, in the same order. */
+  const queuedSessionIds = signal<string[]>([]);
+  /** A thread whose request was accepted but has no message yet, e.g. while its model starts. */
+  const startingSessionId = signal<string | null>(null);
   const pendingApproval = signal<PendingApprovalState | null>(null);
   const pendingAskUser = signal<PendingAskUserState | null>(null);
   const pendingWebSetup = signal<PendingWebSetupState | null>(null);
+  /** The page shows approvals and questions itself, so no dialog may cover it or answer them. */
+  const asksInPage = computed(
+    () =>
+      (taskUi() && generatingSessionId() !== null && !drawerOpen()) ||
+      (isMobilePlatform() && remoteDesktop() !== null),
+  );
 
   const activeSession = computed(
     () => sessions().find((s) => s.id === activeSessionId()) ?? sessions()[0],
@@ -313,6 +328,8 @@ export function createAppStore(mobile: boolean) {
     cpuMoeOffload,
     ecoMode,
     idleUnloadMins,
+    newWorkbench,
+    taskUi,
     specMode,
     autoRoute,
     localRag,
@@ -342,22 +359,18 @@ export function createAppStore(mobile: boolean) {
     activeRemoteDeviceId,
     remoteDesktop,
     localThreadsStash,
+    phoneThreadId,
     remoteConnected,
     remoteLastError,
+    remoteOutdated,
     remoteRetryNonce,
     remoteAvailableModels,
-    remoteProviderHealth,
-    remoteDailyUsage,
     remoteAutoRoute,
     remoteModelName,
     remoteWorkspaceDir,
     remotePermissionMode,
     remoteWebSearchEnabled,
     remoteEnableThinking,
-    remoteEngineRssMb,
-    remoteContextLabel,
-    remoteActiveToolLabel,
-    remoteMcpCount,
     remoteRttMs,
     customRelayUrl,
     compareModalPrompt,
@@ -394,9 +407,12 @@ export function createAppStore(mobile: boolean) {
     hydrated,
     isFileDragOver,
     queuedPrompts,
+    queuedSessionIds,
+    startingSessionId,
     pendingApproval,
     pendingAskUser,
     pendingWebSetup,
+    asksInPage,
     activeSession,
     isEmptyThread,
     currentModelDisplay,
@@ -430,8 +446,13 @@ export function mirrorRemoteSessions(store: AppStore, sessions: Session[], activ
           : kept[0].id,
       });
     }
-    store.sessions.set(sessions);
-    if (!sessions.some((s) => s.id === store.activeSessionId())) {
+    const started = store.sessions().find((s) => s.id === store.phoneThreadId());
+    const isListed = sessions.some((s) => s.id === started?.id && s.messages.length > 0);
+    if (isListed) store.phoneThreadId.set(null);
+    const shown =
+      started && !isListed ? [started, ...sessions.filter((s) => s.id !== started.id)] : sessions;
+    store.sessions.set(shown);
+    if (!shown.some((s) => s.id === store.activeSessionId())) {
       store.activeSessionId.set(activeId || sessions[0].id);
     }
   });
@@ -445,6 +466,7 @@ export function restoreLocalSessions(store: AppStore): void {
     store.sessions.set(own.sessions);
     store.activeSessionId.set(own.activeSessionId);
     store.localThreadsStash.set(null);
+    store.phoneThreadId.set(null);
   });
 }
 
@@ -540,6 +562,7 @@ export function hydrateAppStore(
   store.cpuMoeOffload.set(s.cpuMoeOffload);
   store.ecoMode.set(s.ecoMode);
   store.idleUnloadMins.set(s.idleUnloadMins);
+  store.newWorkbench.set(Boolean(s.newWorkbench));
   store.specMode.set(s.specMode);
   store.autoRoute.set(s.autoRoute);
   store.localRag.set(s.localRag);
@@ -596,6 +619,7 @@ export function snapshotAppStore(store: AppStore): PersistedState {
       cpuMoeOffload: store.cpuMoeOffload(),
       ecoMode: store.ecoMode(),
       idleUnloadMins: store.idleUnloadMins(),
+      newWorkbench: store.newWorkbench(),
       specMode: store.specMode(),
       autoRoute: store.autoRoute(),
       localRag: store.localRag(),

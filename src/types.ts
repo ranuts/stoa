@@ -51,6 +51,12 @@ export interface ScheduledTask {
   intervalMins: number;
   enabled: boolean;
   lastRunAt?: number;
+  createdAt?: number;
+  /** Minutes after local midnight; without it the task repeats every `intervalMins`. */
+  dailyAtMin?: number;
+  /** 0 is Sunday; only with `dailyAtMin`. */
+  weekday?: number;
+  workspaceDir?: string;
 }
 
 export interface ArtifactVersion {

@@ -55,6 +55,7 @@ export interface PersistedSettings {
   cpuMoeOffload: boolean;
   ecoMode: boolean;
   idleUnloadMins: number;
+  newWorkbench?: boolean;
   specMode: SpecMode;
   autoRoute: boolean;
   localRag: boolean;
@@ -165,6 +166,7 @@ function normalizeSettings(raw?: Partial<PersistedSettings>): PersistedSettings 
     cpuMoeOffload: raw?.cpuMoeOffload ?? true,
     ecoMode: Boolean(raw?.ecoMode),
     idleUnloadMins: raw?.idleUnloadMins ?? 10,
+    newWorkbench: raw?.newWorkbench ?? false,
     specMode: raw?.specMode ?? "ngram",
     autoRoute: raw?.autoRoute ?? true,
     localRag: raw?.localRag ?? true,

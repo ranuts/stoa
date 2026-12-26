@@ -531,7 +531,7 @@ async function streamAnthropicChat(params: StreamChatParams): Promise<StreamChat
     if (ev.type === "content_block_start" && ev.content_block?.type === "tool_use") {
       const idx = ev.index ?? toolAcc.size;
       toolAcc.set(idx, {
-        id: ev.content_block.id || `call_${idx}`,
+        id: ev.content_block.id || `call_${crypto.randomUUID()}`,
         name: ev.content_block.name ?? "",
         args: "",
       });
@@ -698,7 +698,7 @@ export async function streamChat(params: StreamChatParams): Promise<StreamChatRe
             idx = Math.max(0, nextSyntheticToolIdx - 1);
           }
           const prev = toolAcc.get(idx) ?? {
-            id: tc.id || `call_${idx}`,
+            id: tc.id || `call_${crypto.randomUUID()}`,
             name: "",
             args: "",
           };
@@ -742,7 +742,7 @@ export async function streamChat(params: StreamChatParams): Promise<StreamChatRe
     if (msg?.tool_calls) {
       msg.tool_calls.forEach((tc, idx) => {
         toolAcc.set(idx, {
-          id: tc.id || `call_${idx}`,
+          id: tc.id || `call_${crypto.randomUUID()}`,
           name: tc.function?.name ?? "",
           args: tc.function?.arguments ?? "",
         });

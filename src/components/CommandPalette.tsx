@@ -11,6 +11,8 @@ export interface CommandPaletteProps {
   sessions: () => Session[];
   activeSessionId: () => string;
   onSelectSession: (id: string) => void;
+  /** Starts a new item from what was typed. */
+  onHandOver?: (text: string) => void;
   onNewThread: () => void;
   onOpenModels: () => void;
   onToggleWeb: () => void;
@@ -115,13 +117,24 @@ export function CommandPalette(props: CommandPaletteProps) {
   });
 
   const actionOffset = () => filteredActions().length;
-  const totalCount = () => actionOffset() + hits().length;
+  const handOverText = () => (props.onHandOver ? query().trim() : "");
+  const totalCount = () => actionOffset() + hits().length + (handOverText() ? 1 : 0);
+  const handOver = () => {
+    const text = handOverText();
+    if (!text) return;
+    props.onClose();
+    props.onHandOver?.(text);
+  };
 
   const activateSelected = () => {
     const idx = selectedIdx();
     const offset = actionOffset();
     if (offset > 0 && idx < offset) {
       filteredActions()[idx]?.run();
+      return;
+    }
+    if (handOverText() && idx - offset >= hits().length) {
+      handOver();
       return;
     }
     const targetHit = hits()[idx - offset] ?? hits()[0];
@@ -173,7 +186,7 @@ export function CommandPalette(props: CommandPaletteProps) {
         style={{ backgroundColor: "rgba(0, 0, 0, 0.35)" }}
         onPress={props.onClose}
       />
-      <View class="w-full max-w-xl max-h-96 rounded-2xl bg-background border border-border shadow-2xl overflow-hidden flex-col">
+      <View class="w-full max-w-xl h-96 max-h-full rounded-2xl bg-background border border-border shadow-2xl overflow-hidden flex-col">
         {/* Top Spotlight-style Search Input */}
         <View class="px-4 py-3.5 border-b border-border flex-row items-center gap-2.5">
           <Icon name="search" size={16} tone="muted" />
@@ -241,7 +254,7 @@ export function CommandPalette(props: CommandPaletteProps) {
             <If
               when={hits().length > 0}
               else={
-                <If when={filteredActions().length === 0}>
+                <If when={filteredActions().length === 0 && !handOverText()}>
                   <View class="px-3 py-8 items-center">
                     <Text class="text-sm text-muted-foreground">
                       {L("palette.noMatches")}
@@ -289,6 +302,20 @@ export function CommandPalette(props: CommandPaletteProps) {
               </Each>
             </If>
           </View>
+          <If when={Boolean(handOverText())}>
+            <View
+              role="button"
+              class={`mt-2 px-3 py-2 rounded-xl flex-row items-center gap-2.5 active:scale-95 transition-all duration-150 ${
+                selectedIdx() === totalCount() - 1 ? "bg-muted ring-1 ring-ring/50" : "hover:bg-muted/70"
+              }`}
+              onPress={handOver}
+            >
+              <Icon name="arrow-up" size={14} tone="muted" />
+              <Text class="flex-1 text-sm text-foreground" style={{ numberOfLines: 1 }}>
+                {L("task.handOver", { text: handOverText() })}
+              </Text>
+            </View>
+          </If>
         </Scroll>
         <View class="px-4 py-2 border-t border-border/60 bg-secondary/40 flex-row items-center justify-between">
           <Text class="text-xs text-muted-foreground/80">

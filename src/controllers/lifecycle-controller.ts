@@ -13,6 +13,7 @@ import {
 } from "../gateway";
 import { loadGoogleGmailSession } from "../gmail";
 import { tr } from "../i18n";
+import { isTaskDue } from "../schedule";
 import { SessionKvSlotManager } from "../kv-cache";
 import { pushAppNotification } from "../notifications";
 import {
@@ -29,6 +30,8 @@ import {
   loadSavedCustomRelayUrl,
   loadSavedRemoteDevices,
   RemoteHttpError,
+  requestRemoteSession,
+  sendRemoteAnswer,
   sendRemoteApproval,
 } from "../remote-client";
 import {
@@ -37,6 +40,8 @@ import {
   loadSearchApiKeySecure,
 } from "../keychain";
 import { connectChromeMcp, isChromeMcpConnected } from "../mcp-stdio";
+import type { PendingApprovalState } from "../components/ApprovalModal";
+import type { PendingAskUserState } from "../components/AskUserModal";
 import type { ModelSpec } from "../models";
 import { loadUserDiskSkills } from "../skills-loader";
 import {
@@ -64,6 +69,8 @@ export interface AppLifecycleHooks {
   getLastActivityAt: () => number;
   setIdleUnloadedModelId: (id: string | null) => void;
   showNotice: (msg: string) => void;
+  /** The user is looking at this thread right now, so it needs no notification. */
+  isShowingThread: (sessionId: string) => boolean;
   refreshWorkspaceFiles: (dir: string) => Promise<void>;
   refreshHealth: () => Promise<void>;
   refreshModelsAndGgufs: () => Promise<void>;
@@ -71,7 +78,7 @@ export interface AppLifecycleHooks {
   startModel: (spec: ModelSpec) => Promise<void>;
   autoStartGateway?: () => Promise<void>;
   stopEngine: () => void;
-  sendPrompt: (text: string) => void;
+  sendPrompt: (text: string, sessionId?: string) => void;
   onPairDeepLink?: (rawUrl: string) => void;
 }
 
@@ -214,10 +221,25 @@ export function registerAppLifecycle(hooks: AppLifecycleHooks): void {
   });
 
   // 2. Lazy-load JSONL messages when switching to an older unloaded session
+  let requestedThreadId = "";
   effect(() => {
     const active = store.activeSession();
-    if (!active || active.messagesLoaded !== false || active.loadError) return;
+    if (!active || active.loadError) return;
+    if (active.messagesLoaded !== false) {
+      requestedThreadId = "";
+      return;
+    }
     const targetId = active.id;
+    const remoteCfg = desktop ? null : store.remoteDesktop();
+    if (remoteCfg && store.localThreadsStash()) {
+      if (!store.remoteConnected()) requestedThreadId = "";
+      if (!store.remoteConnected() || requestedThreadId === targetId) return;
+      requestedThreadId = targetId;
+      void requestRemoteSession(remoteCfg, targetId).catch(() => {
+        requestedThreadId = "";
+      });
+      return;
+    }
     let cancelled = false;
     cleanup(() => {
       cancelled = true;
@@ -290,17 +312,18 @@ export function registerAppLifecycle(hooks: AppLifecycleHooks): void {
     const id = setInterval(() => {
       if (store.isGenerating()) return;
       const now = Date.now();
-      const due = store
-        .scheduledTasks()
-        .find((tk) => tk.enabled && now - (tk.lastRunAt ?? 0) >= tk.intervalMins * 60_000);
+      const due = store.scheduledTasks().find((tk) => isTaskDue(tk, now));
       if (!due) return;
       store.scheduledTasks.update((list) =>
         list.map((tk) => (tk.id === due.id ? { ...tk, lastRunAt: now } : tk)),
       );
-      const s = makeSession(`[Auto] ${due.title}`);
+      const s = {
+        ...makeSession(`[Auto] ${due.title}`),
+        workspaceDir: due.workspaceDir,
+      };
       store.sessions.set([s, ...store.sessions()]);
-      store.activeSessionId.set(s.id);
-      hooks.sendPrompt(due.prompt);
+      if (!store.taskUi()) store.activeSessionId.set(s.id);
+      hooks.sendPrompt(due.prompt, s.id);
     }, 60_000);
     cleanup(() => clearInterval(id));
   });
@@ -407,14 +430,18 @@ export function registerAppLifecycle(hooks: AppLifecycleHooks): void {
   let lastSentSessionsRev = -1;
   const buildRemoteSnapshot = (): RemoteDesktopSnapshot => {
     const pending = store.pendingApproval();
+    const question = store.pendingAskUser();
     const rawSessions = store.sessions();
     if (rawSessions !== cachedRemoteSessionsRef) {
       cachedRemoteSessionsRef = rawSessions;
       sessionsRev += 1;
-      cachedRemoteSessionsSnap = rawSessions.slice(0, 20).map((s) => ({
+      const recent = [...rawSessions].sort((a, b) => (b.updatedAt ?? 0) - (a.updatedAt ?? 0));
+      cachedRemoteSessionsSnap = recent.slice(0, 20).map((s) => ({
         id: s.id,
         title: s.title,
         updatedAt: s.updatedAt,
+        loaded: s.messagesLoaded !== false,
+        ...(s.loadError ? { loadFailed: true } : {}),
         messages: s.messages.slice(-40).map((m) => ({
           id: m.id,
           role: m.role,
@@ -431,6 +458,8 @@ export function registerAppLifecycle(hooks: AppLifecycleHooks): void {
             args: tc.args,
             result: tc.result?.slice(0, 800),
           })),
+          error: m.error,
+          interrupted: m.interrupted,
         })),
       }));
     }
@@ -514,8 +543,9 @@ export function registerAppLifecycle(hooks: AppLifecycleHooks): void {
     }
 
     const usage = getDailyUsageSummary(nowMs);
-    const activeSess = store.activeSession();
-    const lastAssist = activeSess.messages
+    const generatingId = store.generatingSessionId();
+    const runningSess = rawSessions.find((s) => s.id === generatingId) ?? store.activeSession();
+    const lastAssist = runningSess.messages
       .slice()
       .reverse()
       .find((m) => m.role === "assistant");
@@ -560,6 +590,7 @@ export function registerAppLifecycle(hooks: AppLifecycleHooks): void {
       activeToolLabel,
       mcpServerCount,
       isGenerating: store.isGenerating(),
+      generatingSessionId: generatingId,
       activeSessionId: store.activeSessionId(),
       streamingOverlay: overlay,
       pendingApproval: pending
@@ -572,12 +603,23 @@ export function registerAppLifecycle(hooks: AppLifecycleHooks): void {
             riskReason: pending.req.riskReason,
           }
         : null,
+      pendingQuestion: question
+        ? { id: question.id, question: question.question, options: question.options }
+        : null,
+      queued: store.queuedPrompts().map((text, i) => ({
+        sessionId: store.queuedSessionIds()[i] ?? "",
+        text: text.slice(0, 200),
+      })),
       ...(includeSessions ? { sessions: cachedRemoteSessionsSnap } : {}),
     };
   };
   // Every signal the snapshot reads. The effect only watches them; the snapshot itself is built when it is sent.
   const remoteSnapshotSources: Array<() => unknown> = [
     store.pendingApproval,
+    store.pendingAskUser,
+    store.generatingSessionId,
+    store.queuedPrompts,
+    store.queuedSessionIds,
     store.sessions,
     store.activeSessionId,
     store.streamingOverlay,
@@ -665,6 +707,9 @@ export function registerAppLifecycle(hooks: AppLifecycleHooks): void {
           store.generatingSessionId.set(null);
           store.streamingOverlay.set(null);
           store.pendingApproval.set(null);
+          store.pendingAskUser.set(null);
+          store.queuedPrompts.set([]);
+          store.queuedSessionIds.set([]);
         });
         wasPaired = false;
       }
@@ -677,26 +722,32 @@ export function registerAppLifecycle(hooks: AppLifecycleHooks): void {
 
     let lastAppliedSessionsRev = -1;
     let answeredApprovalId = "";
+    let answeredQuestionId = "";
+    const reportError = (err: unknown) => showNotice(err instanceof Error ? err.message : String(err));
     const applySnapshot = (st: RemoteDesktopSnapshot | null) => {
       if (!st) return;
-      const wasGenerating = store.isGenerating();
+      const finishedId = store.generatingSessionId();
+      const runningId = st.isGenerating ? (st.generatingSessionId ?? st.activeSessionId) : null;
+      const curQuestion = store.pendingAskUser();
+      const question = st.pendingQuestion?.id === answeredQuestionId ? null : st.pendingQuestion;
+      const isNewQuestion = Boolean(question) && curQuestion?.id !== question?.id;
       const curPending = store.pendingApproval();
       // A snapshot taken before the desktop received our answer still lists the answered request
       const incoming = st.pendingApproval?.id === answeredApprovalId ? null : st.pendingApproval;
       const samePending = Boolean(incoming) && curPending?.id === incoming?.id;
+      // Older desktops send no queue and do not know threads started on a phone
+      store.remoteOutdated.set(st.queued === undefined);
       batch(() => {
         store.isGenerating.set(st.isGenerating);
-        store.generatingSessionId.set(st.isGenerating ? st.activeSessionId : null);
+        store.generatingSessionId.set(runningId);
+        store.queuedPrompts.set((st.queued ?? []).map((q) => q.text));
+        store.queuedSessionIds.set((st.queued ?? []).map((q) => q.sessionId));
         store.streamingOverlay.set(st.streamingOverlay);
         if (st.modelName) store.remoteModelName.set(st.modelName);
         if (typeof st.autoRoute === "boolean") store.remoteAutoRoute.set(st.autoRoute);
         if (Array.isArray(st.availableModels)) {
           store.remoteAvailableModels.set(st.availableModels);
         }
-        if (Array.isArray(st.providerHealth)) {
-          store.remoteProviderHealth.set(st.providerHealth);
-        }
-        if (st.dailyUsage) store.remoteDailyUsage.set(st.dailyUsage);
         store.remoteWorkspaceDir.set(st.workspaceDir || "");
         if (
           st.permissionMode === "readonly" ||
@@ -711,12 +762,6 @@ export function registerAppLifecycle(hooks: AppLifecycleHooks): void {
         if (typeof st.enableThinking === "boolean") {
           store.remoteEnableThinking.set(st.enableThinking);
         }
-        if (st.engineRssMb !== undefined) store.remoteEngineRssMb.set(st.engineRssMb);
-        if (typeof st.contextOccupancyLabel === "string") {
-          store.remoteContextLabel.set(st.contextOccupancyLabel);
-        }
-        store.remoteActiveToolLabel.set(st.activeToolLabel || "");
-        if (typeof st.mcpServerCount === "number") store.remoteMcpCount.set(st.mcpServerCount);
         const revChanged =
           typeof st.sessionsRev !== "number" || st.sessionsRev !== lastAppliedSessionsRev;
         if (Array.isArray(st.sessions) && st.sessions.length > 0 && revChanged) {
@@ -741,14 +786,17 @@ export function registerAppLifecycle(hooks: AppLifecycleHooks): void {
                     }
                   : undefined,
                 toolCalls: m.toolCalls,
+                error: m.error,
+                interrupted: m.interrupted,
               })),
-              messagesLoaded: true,
+              messagesLoaded: s.loaded !== false,
+              loadError: s.loadFailed,
             })),
             st.activeSessionId,
           );
         }
         if (incoming && !samePending) {
-          store.pendingApproval.set({
+          const card: PendingApprovalState = {
             id: incoming.id,
             req: incoming,
             resolve: (outcome) => {
@@ -756,45 +804,66 @@ export function registerAppLifecycle(hooks: AppLifecycleHooks): void {
               answeredApprovalId = incoming.id;
               void sendRemoteApproval(cfg, incoming.id, outcome.decision, outcome.feedback).catch((err) => {
                 answeredApprovalId = "";
-                showNotice(err instanceof Error ? err.message : String(err));
+                if (!store.pendingApproval() && store.remoteDesktop()?.url === cfg.url) {
+                  store.pendingApproval.set(card);
+                }
+                reportError(err);
               });
             },
-          });
+          };
+          store.pendingApproval.set(card);
         } else if (!incoming && curPending) {
           store.pendingApproval.set(null);
         }
+        if (question && isNewQuestion) {
+          const card: PendingAskUserState = {
+            ...question,
+            resolve: (answer) => {
+              store.pendingAskUser.set(null);
+              answeredQuestionId = question.id;
+              void sendRemoteAnswer(cfg, question.id, answer).catch((err) => {
+                answeredQuestionId = "";
+                if (!store.pendingAskUser() && store.remoteDesktop()?.url === cfg.url) {
+                  store.pendingAskUser.set(card);
+                }
+                reportError(err);
+              });
+            },
+          };
+          store.pendingAskUser.set(card);
+        } else if (!question && curQuestion) {
+          store.pendingAskUser.set(null);
+        }
       });
-      if (wasGenerating && !st.isGenerating) {
-        const activeSession = (st.sessions ?? store.sessions()).find((s) => s.id === st.activeSessionId);
-        const lastAssistant = activeSession?.messages
-          .slice()
-          .reverse()
-          .find((m) => m.role === "assistant");
-        pushAppNotification({
-          category: "reply",
-          title: tr(store.locale(), "notifications.remoteReplyDone", {
-            title: activeSession?.title ?? "Stoa",
-          }),
-          body: (lastAssistant?.content ?? "").slice(0, 140),
-          sessionId: st.activeSessionId,
-          osNotify: true,
-        });
+      const titleOf = (id: string) => store.sessions().find((s) => s.id === id)?.title ?? "Stoa";
+      if (finishedId && finishedId !== runningId && !hooks.isShowingThread(finishedId)) {
+        const last = store.sessions().find((s) => s.id === finishedId)?.messages.at(-1);
+        if (last?.role === "assistant" && !last.interrupted) {
+          pushAppNotification({
+            category: last.error ? "error" : "reply",
+            title: tr(store.locale(), last.error ? "notifications.failed" : "notifications.done", {
+              title: titleOf(finishedId),
+            }),
+            body: last.error || last.content,
+            sessionId: finishedId,
+            osNotify: true,
+          });
+        }
       }
-      if (incoming && !samePending) {
+      const askedId = runningId ?? st.activeSessionId;
+      const isNewAsk = (incoming && !samePending) || isNewQuestion;
+      if (isNewAsk && !hooks.isShowingThread(askedId)) {
         pushAppNotification({
           category: "approval",
-          title: tr(store.locale(), "notifications.remoteApprovalWaiting", {
-            tool: incoming.toolName,
-          }),
-          body: incoming.summary,
-          sessionId: st.activeSessionId,
+          title: tr(store.locale(), "notifications.waiting", { title: titleOf(askedId) }),
+          body: incoming?.summary ?? question?.question ?? "",
+          sessionId: askedId,
           osNotify: true,
         });
       }
     };
 
     if (isRelayRoomUrl(cfg.url) && typeof WebSocket !== "undefined") {
-      let sawDisconnect = false;
       const disconnect = connectRemoteDesktopWs(cfg, {
         onStatus: (online, st) => {
           store.remoteConnected.set(online);
@@ -802,34 +871,15 @@ export function registerAppLifecycle(hooks: AppLifecycleHooks): void {
         },
         onConnectionChange: (connected) => {
           if (!connected) {
-            sawDisconnect = true;
             store.remoteConnected.set(false);
             store.remoteRttMs.set(null);
             return;
           }
-          // Measure initial or reconnected RTT + delta-sync
+          // The socket delivers the state; this only measures the round trip
           void fetchRemoteDesktopStatus(cfg)
             .then((res) => {
               if (res.rttMs) store.remoteRttMs.set(res.rttMs);
-              if (!sawDisconnect) return;
-              sawDisconnect = false;
-              if (!res.ok || !res.state) return;
-              // The socket delivers the current state; this copy may be older and only feeds the notice
-              store.remoteConnected.set(true);
-              const hasPending = Boolean(res.state.pendingApproval);
-              pushAppNotification({
-                category: hasPending ? "approval" : "system",
-                title: tr(
-                  store.locale(),
-                  hasPending
-                    ? "notifications.remoteReconnectedPending"
-                    : "notifications.remoteReconnected",
-                  { name: cfg.name },
-                ),
-                body: res.state.pendingApproval?.summary ?? "",
-                sessionId: res.state.activeSessionId,
-                osNotify: hasPending,
-              });
+              if (res.ok && res.state) store.remoteConnected.set(true);
             })
             .catch(() => undefined);
         },

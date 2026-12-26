@@ -1,4 +1,4 @@
-import { keyboardFrame, safeArea, Text, View } from "nsh";
+import { safeArea, Text, View } from "nsh";
 import { CLOUD_PROVIDERS } from "../cloud-presets";
 import type { RemoteBridgeController } from "../controllers/remote-bridge";
 import { tr } from "../i18n";
@@ -23,6 +23,8 @@ export interface ModalHostProps {
   notificationsOpen: () => boolean;
   setNotificationsOpen: (open: boolean) => void;
   openDrawer: (tab: SettingsTab) => void;
+  onSelectSession: (id: string) => void;
+  onHandOver: (text: string) => void;
   focusComposer: () => void;
   updateSession: (id: string, fn: (s: Session) => Session) => void;
   showNotice: (msg: string) => void;
@@ -34,8 +36,17 @@ export interface ModalHostProps {
  * Remote Screen, Notification Center, Mobile Device Switcher, and Toast.
  */
 export function ModalHost(props: ModalHostProps) {
-  const { desktop, store, remoteBridge, openDrawer, focusComposer, updateSession, showNotice } =
-    props;
+  const {
+    desktop,
+    store,
+    remoteBridge,
+    openDrawer,
+    onSelectSession,
+    onHandOver,
+    focusComposer,
+    updateSession,
+    showNotice,
+  } = props;
 
   return (
     <>
@@ -70,7 +81,8 @@ export function ModalHost(props: ModalHostProps) {
           locale={store.locale}
           sessions={store.sessions}
           activeSessionId={store.activeSessionId}
-          onSelectSession={(id) => store.activeSessionId.set(id)}
+          onSelectSession={onSelectSession}
+          onHandOver={store.taskUi() ? onHandOver : undefined}
           onNewThread={() => {
             openOrCreateEmptyThread(store);
             focusComposer();
@@ -78,18 +90,25 @@ export function ModalHost(props: ModalHostProps) {
           onOpenModels={() => openDrawer("models")}
           onToggleWeb={() => {
             store.webSearchEnabled.update((v) => !v);
-            showNotice(store.webSearchEnabled() ? "Web Search: ON" : "Web Search: OFF");
+            showNotice(
+              tr(store.locale(), store.webSearchEnabled() ? "notices.webOn" : "notices.webOff"),
+            );
           }}
           onOpenSettings={() => openDrawer("general")}
           onClose={() => store.searchOpen.set(false)}
         />
       </If>
 
-      <If when={Boolean(store.pendingApproval())}>
+      <If
+        when={
+          Boolean(store.pendingApproval()) &&
+          !store.asksInPage()
+        }
+      >
         <ApprovalModal t={store.t} locale={store.locale} pending={store.pendingApproval} />
       </If>
 
-      <If when={Boolean(store.pendingAskUser())}>
+      <If when={Boolean(store.pendingAskUser()) && !store.asksInPage()}>
         <AskUserModal locale={store.locale} pending={store.pendingAskUser} />
       </If>
 
@@ -189,7 +208,7 @@ export function ModalHost(props: ModalHostProps) {
         onClose={() => remoteBridge.deviceSwitcherOpen.set(false)}
       />
 
-      {/* Sonner / Linear-style floating Toast (bottom-right on desktop so it never collides with Notification Center) */}
+      {/* Sonner / Linear-style floating Toast (bottom-right on desktop so it never collides with Notification Center; at the top on phones, clear of the composer) */}
       <If when={Boolean(store.notice())}>
         <View
           role="button"
@@ -199,7 +218,7 @@ export function ModalHost(props: ModalHostProps) {
           style={{
             zIndex: 110,
             ...(!desktop
-              ? { bottom: Math.max(keyboardFrame().height, safeArea().bottom) + 76 }
+              ? { top: Math.max(safeArea().top, 12) + 60 }
               : {}),
           }}
           onPress={() => store.notice.set("")}

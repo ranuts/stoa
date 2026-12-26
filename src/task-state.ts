@@ -1,0 +1,103 @@
+import type { ChatMessage, Session, ToolCallRecord } from "./types";
+
+/** What an item is doing, from the user's point of view. */
+export type TaskState = "waiting" | "running" | "queued" | "done";
+
+export interface TaskActivity {
+  generatingSessionId: string | null;
+  /** The running item needs an approval or an answer. */
+  needsUser: boolean;
+  queuedSessionIds: string[];
+}
+
+export function taskStateOf(id: string, activity: TaskActivity): TaskState {
+  if (activity.generatingSessionId === id) return activity.needsUser ? "waiting" : "running";
+  return activity.queuedSessionIds.includes(id) ? "queued" : "done";
+}
+
+export interface TaskGroups {
+  waiting: Session[];
+  active: Session[];
+  done: Session[];
+}
+
+/** Splits items by what the user has to do about them. Blank ones are not items yet. */
+export function groupTasks(sessions: Session[], activity: TaskActivity): TaskGroups {
+  const groups: TaskGroups = { waiting: [], active: [], done: [] };
+  for (const s of sessions) {
+    const state = taskStateOf(s.id, activity);
+    const isBlank = s.messagesLoaded !== false && s.messages.length === 0;
+    if (state === "waiting") groups.waiting.push(s);
+    else if (state === "running") groups.active.unshift(s);
+    else if (state === "queued") groups.active.push(s);
+    else if (!isBlank) groups.done.push(s);
+  }
+  groups.done.sort(
+    (a, b) =>
+      Number(Boolean(b.pinned)) - Number(Boolean(a.pinned)) ||
+      (b.updatedAt ?? 0) - (a.updatedAt ?? 0),
+  );
+  return groups;
+}
+
+export interface TaskTurn {
+  /** Stable while the turn grows: the id of the message that opened it. */
+  id: string;
+  user: ChatMessage | null;
+  reply: ChatMessage | null;
+}
+
+/** Pairs every request with the reply that followed it. */
+export function toTurns(messages: ChatMessage[]): TaskTurn[] {
+  const turns: TaskTurn[] = [];
+  for (const m of messages) {
+    const last = turns[turns.length - 1];
+    if (m.role === "user") turns.push({ id: m.id, user: m, reply: null });
+    else if (m.role === "assistant") {
+      if (last && !last.reply) turns[turns.length - 1] = { ...last, reply: m };
+      else turns.push({ id: m.id, user: null, reply: m });
+    }
+  }
+  return turns;
+}
+
+/** The whole request where the stored title is only its beginning; a title the user chose stays. */
+export function taskHeading(session: Session): string {
+  const first = session.messages.find((m) => m.role === "user")?.content.trim() ?? "";
+  const cut = session.title.endsWith("…") ? session.title.slice(0, -1) : session.title;
+  return first && first.length <= 160 && first.startsWith(cut) ? first : session.title;
+}
+
+export interface ChangedFile {
+  path: string;
+  /** Oldest first; undoing them from the end restores the file. */
+  writes: ToolCallRecord[];
+}
+
+const FAILED_WRITE = /^(?:Error|Blocked|User denied)/;
+
+/** The files a reply wrote, each with every write made to it. */
+export function changedFiles(reply: ChatMessage | null): ChangedFile[] {
+  const byPath = new Map<string, ToolCallRecord[]>();
+  for (const call of reply?.toolCalls ?? []) {
+    if (call.name !== "write_text_file" && call.name !== "edit_file") continue;
+    if (FAILED_WRITE.test(call.result ?? "")) continue;
+    const path = writeArgs(call).path;
+    if (path) byPath.set(path, [...(byPath.get(path) ?? []), call]);
+  }
+  return [...byPath].map(([path, writes]) => ({ path, writes }));
+}
+
+export function writeArgs(call: ToolCallRecord): { path: string; before: string; after: string } {
+  try {
+    const args = JSON.parse(call.args || "{}") as Record<string, unknown>;
+    const text = (key: string) => (typeof args[key] === "string" ? String(args[key]) : "");
+    return {
+      path: text("path").trim(),
+      before: text("old_str"),
+      after: call.name === "edit_file" ? text("new_str") : text("content"),
+    };
+  } catch {
+    return { path: "", before: "", after: "" };
+  }
+}

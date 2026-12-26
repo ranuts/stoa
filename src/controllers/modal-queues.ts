@@ -89,6 +89,7 @@ export function createModalQueues(
     if (store.pendingAskUser() || askUserQueue.length === 0) return;
     const next = askUserQueue.shift()!;
     store.pendingAskUser.set({
+      id: `question-${crypto.randomUUID()}`,
       question: next.question,
       options: next.options,
       resolve: (answer) => {
@@ -100,6 +101,13 @@ export function createModalQueues(
   };
 
   function requestAskUser(question: string, options: string[]): Promise<string> {
+    pushAppNotification({
+      category: "approval",
+      title: tr(store.locale(), "notifications.questionWaiting"),
+      body: question,
+      sessionId: requestingSessionId(),
+      osNotify: true,
+    });
     return new Promise<string>((resolve) => {
       askUserQueue.push({ question, options, resolve });
       pumpAskUserQueue();

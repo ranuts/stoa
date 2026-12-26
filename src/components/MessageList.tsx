@@ -22,6 +22,7 @@ export interface MessageListProps {
   locale?: () => Locale;
   sessionId?: () => string;
   messagesLoaded?: () => boolean;
+  loadFailed?: () => boolean;
   messages: () => ChatMessage[];
   streamingOverlay?: () => StreamingOverlay | null;
   isGenerating: () => boolean;
@@ -44,11 +45,13 @@ export interface MessageListProps {
   activeSourcesMsgId?: () => string | null;
   onToggleSources?: (msgId: string, sources: NonNullable<ChatMessage["sources"]>) => void;
   onCopied: (label: string) => void;
+  /** The thread lives on another device: it can be read and continued, not edited. */
+  readOnly?: () => boolean;
 }
 
 const completedBlockCache = new Map<string, ContentBlock[]>();
 
-function parseCompletedBlocksCached(msgId: string, content: string): ContentBlock[] {
+export function parseCompletedBlocksCached(msgId: string, content: string): ContentBlock[] {
   if (!content) return [];
   const key = `${msgId}:${content.length}:${content.slice(-24)}`;
   const hit = completedBlockCache.get(key);
@@ -203,11 +206,20 @@ export function MessageList(props: MessageListProps) {
         when={props.messagesLoaded?.() !== false}
         else={
           <View class="flex-1 items-center justify-center px-6">
-            <View class="w-full max-w-2xl flex-col gap-3 opacity-60">
-              <View class="h-4 w-48 rounded-md bg-muted self-end" />
-              <View class="h-4 w-full rounded-md bg-muted" />
-              <View class="h-4 w-3/4 rounded-md bg-muted" />
-            </View>
+            <If
+              when={!props.loadFailed?.()}
+              else={
+                <Text class="text-sm text-muted-foreground text-center">
+                  {tr(props.locale?.() ?? "en", "notices.threadReadFailed")}
+                </Text>
+              }
+            >
+              <View class="w-full max-w-2xl flex-col gap-3 opacity-60">
+                <View class="h-4 w-48 rounded-md bg-muted self-end" />
+                <View class="h-4 w-full rounded-md bg-muted" />
+                <View class="h-4 w-3/4 rounded-md bg-muted" />
+              </View>
+            </If>
           </View>
         }
       >
@@ -215,7 +227,7 @@ export function MessageList(props: MessageListProps) {
           {() => (
       <List
         class="flex-1"
-        contentClass={isDesktop ? "px-6 py-6" : "px-4 py-5"}
+        contentClass={isDesktop ? "px-6 py-6" : "px-4 pt-2 pb-5"}
         each={visibleMessages()}
         keyExtractor={(m) => m.id}
         initialScrollAtEnd
@@ -312,7 +324,7 @@ export function MessageList(props: MessageListProps) {
                         isUser()
                           ? isDesktop
                             ? "px-4 py-2.5 rounded-2xl rounded-tr-sm bg-secondary/90 border border-border/50"
-                            : "px-4 py-2.5 rounded-3xl rounded-tr-md bg-secondary border border-border/60"
+                            : "px-4 py-2.5 rounded-3xl bg-muted"
                           : "w-full"
                       }
                     >
@@ -395,10 +407,15 @@ export function MessageList(props: MessageListProps) {
                         </View>
                       </If>
 
+                      <If when={!isUser() && !isStreamingThis() && Boolean(msg().error)}>
+                        <Text class="text-sm leading-6 text-destructive">{msg().error}</Text>
+                      </If>
+
                       {/* Interrupted empty reply recovery button */}
                       <If
                         when={
                           !isUser() &&
+                          !props.readOnly?.() &&
                           !props.isGenerating() &&
                           !liveContent() &&
                           !liveReasoning()
@@ -422,15 +439,14 @@ export function MessageList(props: MessageListProps) {
                           !isUser() &&
                           props.isGenerating() &&
                           !liveContent() &&
-                          !liveReasoning()
+                          !liveReasoning() &&
+                          !msg().toolCalls?.length
                         }
                       >
                         <View class="self-start px-3 py-1.5 rounded-full bg-secondary/75 border border-border/50 flex-row items-center gap-2 my-1">
                           <Icon name="sparkles" size={13} tone="accent" />
                           <Text class="text-sm font-medium text-muted-foreground">
-                            {(msg().toolCalls?.length ?? 0) > 0
-                              ? tr(currentLocale(), "tools.synthesizing")
-                              : `${props.t().generatingLabel}…`}
+                            {`${props.t().generatingLabel}…`}
                           </Text>
                         </View>
                       </If>
@@ -604,7 +620,7 @@ export function MessageList(props: MessageListProps) {
                 </If>
 
                 {/* Quiet Footer Actions: always visible on latest reply & mobile, hover-reveal on desktop history */}
-                <If when={!isEditing() && (isUser() || (!isStreamingThis() && Boolean(liveContent())))}>
+                <If when={!isEditing() && (isUser() ? !props.readOnly?.() : !isStreamingThis() && Boolean(liveContent()))}>
                   <View
                     class={`flex-row flex-wrap items-center mt-2 gap-x-3 gap-y-1.5 transition-opacity duration-150 ${
                       isUser() ? "justify-end px-1" : "justify-between"
@@ -637,6 +653,7 @@ export function MessageList(props: MessageListProps) {
                           <Text class="text-xs font-semibold text-accent">✓</Text>
                         </If>
                       </View>
+                      <If when={!props.readOnly?.()}>
                       <If
                         when={isUser()}
                         else={
@@ -664,6 +681,7 @@ export function MessageList(props: MessageListProps) {
                           <Icon name="pen-line" size={isDesktop ? 13 : 15} tone="muted" />
                         </View>
                       </If>
+                      </If>
 
                       {/* Quote Reply: insert a concise Markdown blockquote into Composer */}
                       <If when={!isUser() && Boolean(props.onQuoteReply)}>
@@ -679,7 +697,7 @@ export function MessageList(props: MessageListProps) {
                       </If>
 
                       {/* Fork a new branched session from this assistant reply */}
-                      <If when={!isUser() && Boolean(props.onForkFromMessage)}>
+                      <If when={!isUser() && !props.readOnly?.() && Boolean(props.onForkFromMessage)}>
                         <View
                           role="button"
                           accessibilityLabel={tr(currentLocale(), "chatExtra.forkBranch")}
@@ -823,10 +841,13 @@ export function MessageList(props: MessageListProps) {
                         <If when={!msg().failoverFrom && Boolean(msg().routeReason)}>
                           <Text class="text-xs text-accent">✨</Text>
                         </If>
-                        <Text class="text-xs text-muted-foreground/75" style={monoFont()}>
+                        <Text
+                          class="text-xs text-muted-foreground/75"
+                          style={isDesktop ? monoFont() : undefined}
+                        >
                           {[
                             msg().modelName ?? "",
-                            msg().metrics
+                            isDesktop && msg().metrics
                               ? formatMetricsCompact(msg().metrics!, currentLocale())
                               : "",
                           ]

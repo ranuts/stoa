@@ -21,6 +21,7 @@ import {
   otaState,
 } from "../ota-updater";
 import { isWebPlatform } from "../platform";
+import { PageHeader } from "./PageHeader";
 import { Icon, type IconName } from "./Icon";
 import { AdvancedTab } from "./settings/AdvancedTab";
 import { ConnectorsTab } from "./settings/ConnectorsTab";
@@ -73,29 +74,29 @@ interface SettingsSearchEntry {
 }
 
 const SETTINGS_SEARCH_INDEX: SettingsSearchEntry[] = [
-  { tab: "general", titleEn: "Language & Theme", titleZh: "语言与外观主题", keywords: "language theme dark light appearance 中文 english" },
-  { tab: "general", titleEn: "Auto-Start & Menu Bar", titleZh: "自动启动与菜单栏常驻", keywords: "autostart wake tray menu bar background" },
-  { tab: "general", titleEn: "Idle Auto-Unload", titleZh: "空闲自动卸载模型", keywords: "idle unload ram memory sleep" },
-  { tab: "general", titleEn: "Queue / Steer While Generating", titleZh: "生成中发送行为（排队/打断）", keywords: "queue steer midstream generating" },
-  { tab: "general", titleEn: "Keyboard Shortcuts", titleZh: "快捷键一览", keywords: "shortcut hotkey keymap cmd ctrl" },
-  { tab: "memory", titleEn: "Agent Presets & System Prompt", titleZh: "角色预设与系统提示词", keywords: "persona preset system prompt behavior" },
-  { tab: "memory", titleEn: "Long-Term Memory", titleZh: "跨对话长期记忆", keywords: "memory remember context preference" },
-  { tab: "memory", titleEn: "Custom Slash Skills (/skills)", titleZh: "自定义斜杠指令 (/skills)", keywords: "slash command skill prompt template" },
-  { tab: "memory", titleEn: "Local RAG Document Retrieval", titleZh: "本地 RAG 文档检索", keywords: "rag document embedding retrieval" },
-  { tab: "models", modelsSubTab: "local", titleEn: "Auto-Route & Local GGUF Models", titleZh: "智能路由与本地 GGUF 模型", keywords: "autoroute local gguf download qwen llama mlx huggingface import" },
-  { tab: "models", modelsSubTab: "cloud", titleEn: "Official CLI Backends (Claude / Codex / Gemini)", titleZh: "官方 CLI 订阅后端 (Claude / Codex / Gemini)", keywords: "cli claude codex gemini subscription oauth subprocess" },
-  { tab: "models", modelsSubTab: "cloud", titleEn: "Cloud APIs, OpenRouter OAuth & Failover Chain", titleZh: "云端 API、OpenRouter 登录与容灾优先级链", keywords: "cloud api key openrouter oauth deepseek openai claude glm kimi grok magpie ollama lmstudio litellm failover priority" },
+  { tab: "general", titleEn: "Language & appearance", titleZh: "语言与外观", keywords: "主题 language theme dark light appearance 中文 english" },
+  { tab: "general", titleEn: "Start automatically, keep running", titleZh: "自动启动、关闭窗口后继续运行", keywords: "菜单栏 autostart wake tray menu bar background" },
+  { tab: "general", titleEn: "Free memory when idle", titleZh: "空闲时释放内存", keywords: "卸载 idle unload ram memory sleep" },
+  { tab: "general", titleEn: "Sending while it is replying", titleZh: "回复还没结束时发送", keywords: "queue steer midstream generating" },
+  { tab: "general", titleEn: "Keyboard shortcuts", titleZh: "快捷键", keywords: "shortcut hotkey keymap cmd ctrl" },
+  { tab: "memory", titleEn: "Style and instructions", titleZh: "回答风格与补充说明", keywords: "rag agent persona preset system prompt behavior" },
+  { tab: "memory", titleEn: "Memory", titleZh: "长期记忆", keywords: "记忆 memory remember context preference" },
+  { tab: "memory", titleEn: "Slash commands", titleZh: "斜杠命令", keywords: "技能 指令 slash command skill prompt template" },
+  { tab: "memory", titleEn: "Long documents", titleZh: "长文档按需查找", keywords: "检索 rag document embedding retrieval" },
+  { tab: "models", modelsSubTab: "local", titleEn: "Automatic choice and local models", titleZh: "自动选模型、本地模型", keywords: "auto-route autoroute 智能路由 路由 local gguf download qwen llama mlx huggingface import" },
+  { tab: "models", modelsSubTab: "cloud", titleEn: "Subscriptions (Claude, Codex, Gemini)", titleZh: "订阅（Claude、Codex、Gemini）", keywords: "官方 cli claude codex gemini subscription oauth subprocess" },
+  { tab: "models", modelsSubTab: "cloud", titleEn: "Cloud providers and backup order", titleZh: "云端服务商与备用顺序", keywords: "容灾 降级 cloud api key openrouter oauth deepseek openai claude glm kimi grok magpie ollama lmstudio litellm failover priority" },
   { tab: "integrations", titleEn: "Chrome, Gmail, GitHub & Context7 Connectors", titleZh: "Chrome、Gmail、GitHub 与文档连接器", keywords: "chrome gmail github context7 browser mcp connector" },
   { tab: "integrations", titleEn: "Web Search API (Tavily / Brave)", titleZh: "联网搜索 API (Tavily / Brave)", keywords: "web search tavily brave grounding" },
   { tab: "integrations", titleEn: "Custom MCP Servers (mcp.json)", titleZh: "自定义 MCP 服务器 (mcp.json)", keywords: "mcp server stdio http json" },
-  { tab: "privacy", titleEn: "Agent Permission Policy (Ask / Read-Only / Auto)", titleZh: "Agent 执行权限策略与本地工具", keywords: "permission ask readonly auto hitl sandbox seatbelt tools" },
-  { tab: "privacy", titleEn: "macOS System Permissions (Chrome / Files / Automation)", titleZh: "macOS 系统权限诊断（Chrome / 文件 / 自动化）", keywords: "macos tcc full disk access chrome files automation privacy" },
-  { tab: "network", titleEn: "Local AI Gateway (OpenAI & Anthropic /v1/messages)", titleZh: "本地 AI 网关与 Claude Code 复用", keywords: "gateway 11435 anthropic claude code token bearer" },
-  { tab: "network", titleEn: "5G Remote Relay, QR Pairing & Multi-Desktop", titleZh: "5G 远程中继、扫码配对与多电脑切换", keywords: "mobile pair qr 5g relay cloudflare remote screen desktop lan caffeinate" },
+  { tab: "privacy", titleEn: "Before changing files or running commands", titleZh: "改文件、运行命令之前", keywords: "agent 权限 工具 permission ask readonly auto hitl sandbox seatbelt tools" },
+  { tab: "privacy", titleEn: "macOS permissions", titleZh: "macOS 权限", keywords: "系统权限 自动化 macos tcc full disk access chrome files automation privacy" },
+  { tab: "network", titleEn: "API for other apps", titleZh: "给其他程序用的接口", keywords: "网关 gateway 11435 anthropic claude code token bearer" },
+  { tab: "network", titleEn: "Connect a phone", titleZh: "连接手机", keywords: "中继 配对 手机 mobile pair qr 5g relay cloudflare remote screen desktop lan caffeinate" },
   { tab: "advanced", titleEn: "Runtime Dependencies (llama-server / ffmpeg / whisper)", titleZh: "运行时依赖安装 (llama-server / ffmpeg / whisper)", keywords: "runtime dependency install llama-server ffmpeg whisper voice" },
-  { tab: "advanced", titleEn: "Inference Backend, Context Window & Speculative Decode", titleZh: "推理后端 (llama.cpp / MLX)、上下文与投机解码", keywords: "backend mlx llama context kv quant 32k 64k speculative mtp draft moe wired limit" },
-  { tab: "advanced", titleEn: "Eco Mode, Strict JSON & KV Snapshots", titleZh: "省电模式、严格 JSON 与 KV 快照", keywords: "eco battery strict json gbnf kv slot endpoint url" },
-  { tab: "advanced", titleEn: "Local Storage, Cache Cleanup & Thread Backups", titleZh: "本地存储、缓存清理与会话备份恢复", keywords: "storage cache cleanup disk kv slots voice spills part downloads backup import prune credentials keychain space" },
+  { tab: "advanced", titleEn: "Engine and conversation length", titleZh: "引擎与对话长度", keywords: "推理 上下文 backend mlx llama context kv quant 32k 64k speculative mtp draft moe wired limit" },
+  { tab: "advanced", titleEn: "Advanced tuning", titleZh: "高级调优", keywords: "省电 eco battery strict json gbnf kv slot endpoint url" },
+  { tab: "advanced", titleEn: "Storage, cleanup and backups", titleZh: "存储、清理与备份", keywords: "缓存 storage cache cleanup disk kv slots voice spills part downloads backup import prune credentials keychain space" },
 ];
 
 export function EngineDrawer(props: SettingsModalProps) {
@@ -144,13 +145,8 @@ export function EngineDrawer(props: SettingsModalProps) {
     else localMobileDetailOpen.set(v);
   };
 
+  const paired = () => Boolean(props.remoteDesktop?.());
   const mobileRowSummary = (id: SettingsTab): string => {
-    if (id === "network") {
-      const dev = props.remoteDesktop?.();
-      if (dev && props.remoteConnected?.()) return dev.name;
-      if (dev) return `${dev.name} · ${L("settings.mobileSummaryNotConnected")}`;
-      return L("settings.mobileSummaryNotConnected");
-    }
     if (id === "models") {
       return props.cloudConfig().model || "Stoa";
     }
@@ -233,7 +229,7 @@ export function EngineDrawer(props: SettingsModalProps) {
       <View
         role="button"
         class={`px-2.5 h-8 rounded-lg flex-row items-center justify-between gap-2 transition-all duration-150 active:scale-95 focus-visible:ring-2 focus-visible:ring-ring ${
-          selected() ? "bg-sidebar-accent shadow-xs" : "hover:bg-sidebar-accent/60"
+          selected() ? "bg-sidebar-accent" : "hover:bg-sidebar-accent/60"
         }`}
         onPress={() => {
           setSearchQuery("");
@@ -266,10 +262,10 @@ export function EngineDrawer(props: SettingsModalProps) {
   };
 
   return (
-    /* Full-Window Settings View on Desktop/Modal, or Inline Flex Tab on Mobile Tab 3 */
+    /* Full-window settings */
     <View
-      class={props.embedded ? "flex-1 bg-background flex-col" : "absolute inset-0 bg-background flex-col"}
-      style={props.embedded ? undefined : { zIndex: 60 }}
+      class="absolute inset-0 bg-background flex-col"
+      style={{ zIndex: 60 }}
     >
       <If
         when={props.desktop || isWeb}
@@ -277,62 +273,30 @@ export function EngineDrawer(props: SettingsModalProps) {
           /* Mobile Native Master-Detail Settings (iOS / Material 3 Inset Grouped List -> Push Detail) */
           <View
             class="flex-1 flex-col bg-background"
-            style={
-              props.embedded
-                ? undefined
-                : { paddingBottom: Math.max(keyboardFrame().height, safeArea().bottom) }
-            }
+            style={{ paddingBottom: Math.max(keyboardFrame().height, safeArea().bottom) }}
           >
             <View
-              class="bg-background border-b border-border/50 px-4 pb-3"
-              style={{ paddingTop: Math.max(safeArea().top, 14) }}
+              class="bg-background px-3 pb-1.5"
+              style={{ paddingTop: Math.max(safeArea().top, 12) }}
             >
-              <If
-                when={mobileDetailOpen() || !props.embedded}
-                else={
-                  <View class="h-10 flex-row items-center justify-between">
-                    <Text class="text-xl font-semibold text-foreground tracking-tight">
-                      {props.t().settingsLabel}
-                    </Text>
-                  </View>
+              <PageHeader
+                title={() => (mobileDetailOpen() ? activeNavTitle() : props.t().settingsLabel)}
+                backLabel={() =>
+                  mobileDetailOpen() ? props.t().settingsLabel : L("settings.backToChat")
                 }
-              >
-                <View class="h-11 flex-row items-center justify-between">
-                  <View
-                    role="button"
-                    class="h-11 flex-row items-center gap-1 px-2 -ml-2 rounded-xl active:bg-muted/70 active:scale-95"
-                    onPress={() => {
-                      hapticSelection();
-                      if (mobileDetailOpen()) {
-                        setMobileDetailOpen(false);
-                      } else {
-                        props.onClose();
-                      }
-                    }}
-                  >
-                    <Icon name="chevron-left" size={18} tone="foreground" />
-                    <Text class="text-sm font-medium text-foreground">
-                      {mobileDetailOpen() ? props.t().settingsLabel : L("settings.backToChat")}
-                    </Text>
-                  </View>
-                  <Text class="text-base font-semibold text-foreground tracking-tight">
-                    {mobileDetailOpen() ? activeNavTitle() : props.t().settingsLabel}
-                  </Text>
-                  <View class="w-16" />
-                </View>
-              </If>
+                onBack={() => (mobileDetailOpen() ? setMobileDetailOpen(false) : props.onClose())}
+              />
             </View>
 
             <If
               when={mobileDetailOpen()}
               else={
                 <Scroll class="flex-1 bg-background" contentClass="p-4 pb-8 flex-col gap-5">
+                  {/* A paired phone runs nothing itself, so only its own preferences are left */}
+                  <If when={!paired()} else={<GeneralTab {...props} />}>
                   {/* Group 1: Cloud Models */}
                   <View class="flex-col gap-1.5">
-                    <Text class="px-2 text-xs font-medium text-muted-foreground">
-                      {L("settings.groupWorkbench")}
-                    </Text>
-                    <View class="rounded-3xl bg-card border border-border/60 overflow-hidden">
+                    <View class="rounded-2xl bg-secondary overflow-hidden">
                       <Each of={MOBILE_PRIMARY_NAV} key={(item) => item.id}>
                         {(item, idx) => (
                           <View
@@ -347,19 +311,16 @@ export function EngineDrawer(props: SettingsModalProps) {
                             }}
                           >
                             <View class="flex-row items-center gap-3 flex-1 min-w-0">
-                              <View class="w-7 h-7 rounded-lg bg-secondary/80 items-center justify-center">
-                                <Icon name={item().icon} size={15} tone="foreground" />
+                              <View class="w-6 items-center">
+                                <Icon name={item().icon} size={18} tone="foreground" />
                               </View>
-                              <Text class="text-sm font-medium text-foreground">
+                              <Text class="text-base text-foreground">
                                 {L(item().labelKey)}
                               </Text>
                             </View>
                             <View class="flex-row items-center gap-1.5 shrink-0">
-                              <If when={item().id === "network" && Boolean(props.remoteConnected?.())}>
-                                <View class="w-2 h-2 rounded-full bg-emerald-500" />
-                              </If>
                               <Text
-                                class="text-xs text-muted-foreground max-w-32"
+                                class="text-sm text-muted-foreground max-w-40"
                                 style={{ numberOfLines: 1 }}
                               >
                                 {mobileRowSummary(item().id)}
@@ -374,10 +335,7 @@ export function EngineDrawer(props: SettingsModalProps) {
 
                   {/* Group 2: Preferences, Memory & Privacy */}
                   <View class="flex-col gap-1.5">
-                    <Text class="px-2 text-xs font-medium text-muted-foreground">
-                      {L("settings.groupSystem")}
-                    </Text>
-                    <View class="rounded-3xl bg-card border border-border/60 overflow-hidden">
+                    <View class="rounded-2xl bg-secondary overflow-hidden">
                       <Each of={MOBILE_PREFS_NAV} key={(item) => item.id}>
                         {(item, idx) => (
                           <View
@@ -392,16 +350,16 @@ export function EngineDrawer(props: SettingsModalProps) {
                             }}
                           >
                             <View class="flex-row items-center gap-3 flex-1 min-w-0">
-                              <View class="w-7 h-7 rounded-lg bg-secondary/80 items-center justify-center">
-                                <Icon name={item().icon} size={15} tone="foreground" />
+                              <View class="w-6 items-center">
+                                <Icon name={item().icon} size={18} tone="foreground" />
                               </View>
-                              <Text class="text-sm font-medium text-foreground">
+                              <Text class="text-base text-foreground">
                                 {L(item().labelKey)}
                               </Text>
                             </View>
                             <View class="flex-row items-center gap-1.5 shrink-0">
                               <Text
-                                class="text-xs text-muted-foreground max-w-32"
+                                class="text-sm text-muted-foreground max-w-40"
                                 style={{ numberOfLines: 1 }}
                               >
                                 {mobileRowSummary(item().id)}
@@ -413,9 +371,10 @@ export function EngineDrawer(props: SettingsModalProps) {
                       </Each>
                     </View>
                   </View>
+                  </If>
 
                   {/* Mobile OTA Hot-Update Card */}
-                  <View class="rounded-3xl bg-card border border-border/60 overflow-hidden">
+                  <View class="rounded-2xl bg-secondary overflow-hidden">
                     <View
                       role="button"
                       class="px-4 min-h-14 py-2.5 flex-row items-center justify-between gap-3 active:bg-muted/70"
@@ -425,8 +384,8 @@ export function EngineDrawer(props: SettingsModalProps) {
                       }}
                     >
                       <View class="flex-row items-center gap-3 flex-1 min-w-0">
-                        <View class="w-7 h-7 rounded-lg bg-accent/15 items-center justify-center">
-                          <Icon name="sparkles" size={15} tone="accent" />
+                        <View class="w-6 items-center">
+                          <Icon name="download" size={18} tone="foreground" />
                         </View>
                         <View class="flex-1 min-w-0">
                           <Text class="text-sm font-medium text-foreground">
@@ -496,7 +455,7 @@ export function EngineDrawer(props: SettingsModalProps) {
                 </View>
 
                 {/* Global Settings Search (⌘F) */}
-                <View class="px-2.5 h-8 rounded-lg bg-background/80 border border-border/75 flex-row items-center gap-2">
+                <View class="px-2.5 h-8 rounded-lg bg-background border border-border/75 flex-row items-center gap-2">
                   <Icon name="search" size={12} tone="muted" />
                   <Input
                     ref={(el: InputRef) => {
@@ -539,7 +498,7 @@ export function EngineDrawer(props: SettingsModalProps) {
                   else={
                     <View class="flex-col gap-4">
                       <View class="flex-col gap-0.5">
-                        <Text class="px-2.5 py-1 text-xs font-medium uppercase tracking-wider text-muted-foreground/70">
+                        <Text class="px-2.5 py-1 text-xs font-medium text-muted-foreground">
                           {L("settings.groupWorkbench")}
                         </Text>
                         <Each of={isWeb ? WEB_WORKBENCH_NAV : WORKBENCH_NAV} key={(item) => item.id}>
@@ -547,7 +506,7 @@ export function EngineDrawer(props: SettingsModalProps) {
                         </Each>
                       </View>
                       <View class="flex-col gap-0.5">
-                        <Text class="px-2.5 py-1 text-xs font-medium uppercase tracking-wider text-muted-foreground/70">
+                        <Text class="px-2.5 py-1 text-xs font-medium text-muted-foreground">
                           {L("settings.groupSystem")}
                         </Text>
                         <Each of={isWeb ? WEB_SYSTEM_NAV : SYSTEM_NAV} key={(item) => item.id}>
@@ -562,7 +521,7 @@ export function EngineDrawer(props: SettingsModalProps) {
                       when={searchHits().length > 0}
                       else={
                         <Text class="px-2.5 py-4 text-xs text-muted-foreground text-center">
-                          {L("palette.noMatches")}
+                          {L("settings.noMatches")}
                         </Text>
                       }
                     >

@@ -50,7 +50,7 @@ export interface EngineActionHooks {
 export function createEngineActions(hooks: EngineActionHooks) {
   const { desktop, store, showNotice, onActivity, onSendPrompt } = hooks;
 
-  function notifyIfBackground(title: string, body: string) {
+  function notifyIfBackground(title: string, body: string, sessionId?: string) {
     let focused = true;
     if (desktop) {
       try {
@@ -62,8 +62,8 @@ export function createEngineActions(hooks: EngineActionHooks) {
     pushAppNotification({
       category: "reply",
       title,
-      body: body.slice(0, 180),
-      sessionId: store.activeSessionId(),
+      body,
+      sessionId,
       osNotify: !focused,
     });
   }
@@ -338,8 +338,15 @@ export function createEngineActions(hooks: EngineActionHooks) {
     }
   }
 
+  let gatewayStopArmedAt = 0;
   async function toggleGateway() {
     if (store.gatewayRunning()) {
+      if (store.phoneAccess() && Date.now() - gatewayStopArmedAt > 4000) {
+        gatewayStopArmedAt = Date.now();
+        showNotice(tr(store.locale(), "notices.gatewayStopCutsPhones"));
+        return;
+      }
+      gatewayStopArmedAt = 0;
       stopLocalGateway();
       store.gatewayRunning.set(false);
       store.gatewayAutoStart.set(false);

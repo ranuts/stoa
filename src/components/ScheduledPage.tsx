@@ -1,6 +1,7 @@
 import { Scroll, Text, View, signal } from "nsh";
 import { Input, Switch } from "nsh/base";
 import { tr, type I18nKey, type Locale } from "../i18n";
+import { formatSchedule } from "../schedule";
 import type { ScheduledTask } from "../types";
 import { Icon, type IconName } from "./Icon";
 import { ConfirmActionButton } from "./settings/shared";
@@ -56,12 +57,6 @@ const STARTER_TEMPLATES: Array<{
     intervalMins: 1440,
   },
 ];
-
-function formatInterval(mins: number, locale: Locale): string {
-  if (mins >= 1440) return tr(locale, "scheduled.intervalDaily");
-  if (mins >= 60) return tr(locale, "scheduled.intervalHours", { n: mins / 60 });
-  return tr(locale, "scheduled.intervalMins", { n: mins });
-}
 
 function formatLastRun(ts: number | undefined, locale: Locale): string {
   if (!ts) return tr(locale, "scheduled.neverRun");
@@ -215,7 +210,7 @@ export function ScheduledPage(props: ScheduledPageProps) {
                         <Text class="text-sm font-medium text-foreground">{tk().title}</Text>
                         <View class="px-2 py-0.5 rounded-md bg-secondary border border-border">
                           <Text class="text-xs text-muted-foreground">
-                            {formatInterval(tk().intervalMins, props.locale())}
+                            {formatSchedule(tk(), props.locale())}
                           </Text>
                         </View>
                       </View>

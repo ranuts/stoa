@@ -35,7 +35,6 @@ export interface SettingsHostProps {
   setPermissionMode: (mode: "ask" | "readonly" | "auto") => void;
   activateCloudModel: (providerId: CloudProviderId, model: string, baseUrl?: string) => void;
   showNotice: (msg: string) => void;
-  embedded?: boolean;
   mobileDetailOpen?: () => boolean;
   onSetMobileDetailOpen?: (open: boolean) => void;
 }
@@ -58,9 +57,8 @@ export function SettingsHost(props: SettingsHostProps) {
   } = props;
 
   return (
-    <If when={Boolean(props.embedded) || store.drawerOpen()}>
+    <If when={store.drawerOpen()}>
       <EngineDrawer
-        embedded={props.embedded}
         mobileDetailOpen={props.mobileDetailOpen}
         onSetMobileDetailOpen={props.onSetMobileDetailOpen}
         t={store.t}
@@ -207,6 +205,8 @@ export function SettingsHost(props: SettingsHostProps) {
         ecoMode={store.ecoMode}
         onToggleEcoMode={() => store.ecoMode.update((v) => !v)}
         idleUnloadMins={store.idleUnloadMins}
+        newWorkbench={store.newWorkbench}
+        onToggleNewWorkbench={() => store.newWorkbench.update((v) => !v)}
         onSelectIdleUnload={(mins) => store.idleUnloadMins.set(mins)}
         cpuMoeOffload={store.cpuMoeOffload}
         onToggleCpuMoe={() => store.cpuMoeOffload.update((v) => !v)}

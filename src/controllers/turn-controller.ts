@@ -1,3 +1,4 @@
+import { batch } from "nsh";
 import { executeAssistantTurn } from "../agent-runner";
 import { checkServerHealth, restoreKvSlot } from "../client";
 import { isCloudConfigReady } from "../cloud-presets";
@@ -30,7 +31,7 @@ export interface TurnControllerHooks {
   onToggleChromeMcp: () => Promise<void>;
   onRefreshModelsAndGgufs: () => Promise<void>;
   onStartModel: (model: ModelSpec) => Promise<void>;
-  onNotifyIfBackground: (title: string, body: string) => void;
+  onNotifyIfBackground: (title: string, body: string, sessionId: string) => void;
   onActivity: () => void;
   consumeIdleUnloadedModelId: () => string | null;
   /** Closes approval and question dialogs that belong to a stopped turn. */
@@ -67,6 +68,7 @@ export function createTurnController(hooks: TurnControllerHooks) {
       );
       return true;
     } catch {
+      updateSession(id, (s) => (s.messagesLoaded === false ? { ...s, loadError: true } : s));
       showNotice(tr(store.locale(), "notices.threadReadFailed"));
       return false;
     }
@@ -91,7 +93,10 @@ export function createTurnController(hooks: TurnControllerHooks) {
   }
 
   const syncQueuedLabels = () => {
-    store.queuedPrompts.set(queuedEntries.map((e) => e.text));
+    batch(() => {
+      store.queuedPrompts.set(queuedEntries.map((e) => e.text));
+      store.queuedSessionIds.set(queuedEntries.map((e) => e.sessionId));
+    });
   };
 
   async function runAssistantTurn(
@@ -211,7 +216,7 @@ export function createTurnController(hooks: TurnControllerHooks) {
         onPublishArtifact: (artifact) => {
           store.activeArtifact.set(artifact);
           store.rightDockTab.set("artifact");
-          if (desktop) store.workspacePanelOpen.set(true);
+          if (desktop && !store.taskUi()) store.workspacePanelOpen.set(true);
         },
       });
     } finally {
@@ -222,9 +227,16 @@ export function createTurnController(hooks: TurnControllerHooks) {
       if (store.activeSessionId() !== sessionId) {
         updateSession(sessionId, (s) => ({ ...s, unread: true }));
       }
-      const latest = store.sessions().find((s) => s.id === sessionId)?.messages.slice(-1)[0];
-      if (latest && latest.role === "assistant" && latest.content) {
-        hooks.onNotifyIfBackground("Stoa · Reply Ready", latest.content);
+      const finished = store.sessions().find((s) => s.id === sessionId);
+      const latest = finished?.messages.slice(-1)[0];
+      if (finished && latest?.role === "assistant" && (latest.content || latest.error)) {
+        hooks.onNotifyIfBackground(
+          tr(store.locale(), latest.error ? "notifications.failed" : "notifications.done", {
+            title: finished.title,
+          }),
+          latest.error || latest.content,
+          sessionId,
+        );
       }
     }
   }
@@ -247,12 +259,35 @@ export function createTurnController(hooks: TurnControllerHooks) {
 
     // Mobile Companion Mode: forward prompt directly to paired Desktop Stoa for execution
     const remoteCfg = !desktop ? store.remoteDesktop() : null;
-    if (remoteCfg && text) {
+    if (remoteCfg) {
+      if (hasPendingImages) {
+        showNotice(tr(store.locale(), "remote.imagesStayHere"));
+        return;
+      }
+      const target = store.sessions().find((s) => s.id === targetSessionId) ?? store.activeSession();
+      if (store.remoteOutdated() && target.messages.length === 0) {
+        showNotice(tr(store.locale(), "remote.updateDesktop"));
+        return;
+      }
+      const sent: ChatMessage = { id: nextId("msg"), role: "user", content: text };
+      // While something runs the desktop queues the request, and the queue is shown instead
+      const showsNow = !store.isGenerating() || target.messages.length === 0;
       if (fromComposer) store.draft.set("");
+      if (showsNow) {
+        updateSession(target.id, (s) => ({
+          ...s,
+          title: s.messages.length === 0 ? text.slice(0, 32) : s.title,
+          updatedAt: Date.now(),
+          messages: [...s.messages, sent],
+        }));
+      }
       try {
-        await sendRemotePrompt(remoteCfg, text, targetSessionId ?? store.activeSession().id);
-        showNotice(tr(store.locale(), "remote.sentToDesktop"));
+        await sendRemotePrompt(remoteCfg, text, target.id);
       } catch (err) {
+        updateSession(target.id, (s) => {
+          const messages = s.messages.filter((m) => m.id !== sent.id);
+          return { ...s, messages, title: messages.length === 0 ? target.title : s.title };
+        });
         const msg = err instanceof Error ? err.message : String(err);
         if (fromComposer && !store.draft().trim()) store.draft.set(text);
         showNotice(tr(store.locale(), "notices.desktopSendFailed", { error: msg }));
@@ -270,7 +305,8 @@ export function createTurnController(hooks: TurnControllerHooks) {
         workspaceDir: workspaceForSession(intendedSessionId),
       };
       takeComposerInput();
-      if (store.midStreamBehavior() === "steer") {
+      const isRunningThread = intendedSessionId === store.generatingSessionId();
+      if (store.midStreamBehavior() === "steer" && isRunningThread) {
         queuedEntries.unshift(entry);
         syncQueuedLabels();
         activeAbort?.abort();
@@ -314,6 +350,7 @@ export function createTurnController(hooks: TurnControllerHooks) {
     }
 
     turnLock = true;
+    store.startingSessionId.set(intendedSessionId);
     takeComposerInput();
     const returnComposerInput = () => {
       if (fromComposer && !store.draft().trim()) store.draft.set(text);
@@ -358,6 +395,23 @@ export function createTurnController(hooks: TurnControllerHooks) {
             openDrawer("models");
             showNotice(tr(store.locale(), "notices.noCachedLocal"));
             returnComposerInput();
+            if (!fromComposer) {
+              // Nobody may be watching, so the item itself has to say why nothing happened
+              updateSession(intendedSessionId, (s) => ({
+                ...s,
+                updatedAt: Date.now(),
+                messages: [
+                  ...s.messages,
+                  { id: nextId("msg"), role: "user", content: text },
+                  {
+                    id: nextId("msg"),
+                    role: "assistant",
+                    content: "",
+                    error: tr(store.locale(), "task.needsModel"),
+                  },
+                ],
+              }));
+            }
             return;
           }
         }
@@ -475,8 +529,18 @@ export function createTurnController(hooks: TurnControllerHooks) {
       showNotice(err instanceof Error ? err.message : String(err));
     } finally {
       turnLock = false;
+      store.startingSessionId.set(null);
       drainQueuedPrompt();
     }
+  }
+
+  /** Stops the running reply so that this thread's own queued prompt goes next. */
+  function steerNow(sessionId: string) {
+    const at = queuedEntries.findIndex((e) => e.sessionId === sessionId);
+    if (at < 0 || store.generatingSessionId() !== sessionId) return;
+    queuedEntries.unshift(...queuedEntries.splice(at, 1));
+    syncQueuedLabels();
+    activeAbort?.abort();
   }
 
   function drainQueuedPrompt() {
@@ -492,8 +556,9 @@ export function createTurnController(hooks: TurnControllerHooks) {
     }
   }
 
-  function clearQueue() {
-    queuedEntries.length = 0;
+  function clearQueue(sessionId?: string) {
+    const kept = sessionId ? queuedEntries.filter((e) => e.sessionId !== sessionId) : [];
+    queuedEntries.splice(0, queuedEntries.length, ...kept);
     syncQueuedLabels();
   }
 
@@ -567,6 +632,7 @@ export function createTurnController(hooks: TurnControllerHooks) {
           deliverables: v.deliverables,
           artifacts: v.artifacts,
           modelName: v.modelName,
+          error: undefined,
           activeVersionIndex: versionIndex,
         };
       }),
@@ -576,7 +642,7 @@ export function createTurnController(hooks: TurnControllerHooks) {
   function abortActiveTurn() {
     const remoteCfg = !desktop ? store.remoteDesktop() : null;
     if (remoteCfg) {
-      void sendRemoteAbort(remoteCfg).catch((err) =>
+      void sendRemoteAbort(remoteCfg, store.activeSession().id).catch((err) =>
         showNotice(err instanceof Error ? err.message : String(err)),
       );
       return;
@@ -590,6 +656,8 @@ export function createTurnController(hooks: TurnControllerHooks) {
     handleSwitchVersion,
     abortActiveTurn,
     clearQueue,
+    steerNow,
     discardSessions,
+    ensureMessagesLoaded,
   };
 }

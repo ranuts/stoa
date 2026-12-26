@@ -153,7 +153,6 @@ export interface UiStrings {
   running: string;
   cachedLocally: string;
   notCached: string;
-  resumeDl: string;
   starting: string;
   start: string;
   inferenceRuntime: string;
@@ -264,7 +263,6 @@ export function getStrings(locale: Locale): UiStrings {
     running: t("common.running"),
     cachedLocally: t("models.cachedLocally"),
     notCached: t("models.notCached"),
-    resumeDl: t("models.resumeDl"),
     starting: t("common.starting"),
     start: t("common.start"),
     inferenceRuntime: t("advanced.inferenceRuntime"),

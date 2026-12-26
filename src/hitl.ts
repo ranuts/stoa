@@ -300,6 +300,11 @@ export function hasUndoableBackup(toolCallId: string): boolean {
   return Boolean(entry && !entry.undone);
 }
 
+/** What the file held before a write; null when it is new or no snapshot was taken. */
+export function contentBeforeWrite(toolCallId: string): string | null {
+  return fileBackups.get(toolCallId)?.previousContent ?? null;
+}
+
 /** Restores the pre-write file state (or removes a newly created file). */
 export async function undoFileWrite(toolCallId: string): Promise<{ ok: boolean; message: string }> {
   const entry = fileBackups.get(toolCallId);

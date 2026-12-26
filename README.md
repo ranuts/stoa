@@ -72,7 +72,7 @@ Releases up to v0.1.5 have no Windows or Linux package. Until [a release](https:
 - **iOS**: Build from source on macOS with Xcode via `nsh run --target ios`.
 - **Pair with Desktop**:
   1. On Desktop Stoa, open **Settings → Network & Sync** and turn on **Allow Phone Connection**. It is off by default, and the gateway then listens on this computer only.
-  2. Scan the QR code with your phone, or click **Copy Pair Link** and tap **Paste from Clipboard & Connect** in the **Remote** tab of Mobile Stoa. This works on the same Wi-Fi and through your [self-hosted relay](relay/README.md).
+  2. Scan the QR code with your phone, or click **Copy Pair Link** and tap **Paste from Clipboard & Connect** on the **Computer** page, opened from the menu in Mobile Stoa. This works on the same Wi-Fi and through your [self-hosted relay](relay/README.md).
   3. On the same Wi-Fi you can also enter the computer's IP and the 6-digit code. That code exchange is plain HTTP on the local network, so use the QR code or link on Wi-Fi you do not trust.
 - **After pairing**: phone commands and desktop state are end-to-end encrypted. Removing a phone renews the credentials, so every other phone must pair again. A phone cannot switch the desktop to Auto mode.
 - **Upgrading**: update the relay, desktop and phone together, then pair again.
@@ -83,8 +83,8 @@ Releases up to v0.1.5 have no Windows or Linux package. Until [a release](https:
   - **Instant Browser Workbench (`/`)**: Pure Web-Native Stoa Workbench (`site/src/web-app.ts`) with browser `Storage` persistence, BYOK Cloud-API direct SSE, OpenRouter OAuth, and contextual native-app download links.
   - **Agent- & SEO-Ready Download Route (`/download`)**: Built with `ranui`, `@alixex/ranview`, and `ranuts` on Cloudflare Workers Static Assets — zero-JS SSR HTML, `SoftwareApplication` & `FAQPage` JSON-LD, Light/Dark screenshots, plus machine-readable `/llms.txt` and `/releases.json`.
 - **Mobile Companion 2.0, Multi-Desktop Switcher & Remote Screen Control**
-  - **Mobile-Native UX**: 2-path first-run onboarding (Pair Desktop vs Cloud API), Master-Detail Settings & Bottom-Sheet modals, 3-step `Network` pairing wizard, and a centered TopBar device/model pill.
-  - **Multi-Desktop Management**: Pair one phone with multiple computers (home Mac, office MacBook, Linux workstation) via hostname-tagged `stoa://pair` links; switch active machines in 1 tap from the Mobile TopBar with on-demand online status probing.
+  - **Mobile-Native UX**: 2-path first-run onboarding (Pair Desktop vs Cloud API), then a single chat page: threads, the paired computer, notifications and settings sit in the side menu, and tapping the title picks the model.
+  - **Multi-Desktop Management**: Pair one phone with multiple computers (home Mac, office MacBook, Linux workstation) via hostname-tagged `stoa://pair` links; switch active machines from the **Computer** page with on-demand online status probing.
   - **Zero-Idle-Cost 5G Relay (`relay/`)**: Self-host your own Cloudflare Workers + Durable Objects relay with **WebSocket Hibernation** (0 idle polling requests). `RELAY_SECRET` is required: without it the relay refuses all traffic, and a wrong one gets `403` before touching any Durable Object. The relay forwards ciphertext and sees metadata only (who is connected, when, message sizes and kinds). Desktop automatically holds a zero-permission macOS `caffeinate` assertion while the bridge is running so the display can sleep without dropping your connection.
   - **Interactive Remote Desktop Viewer**: Open a live on-demand view of your Mac screen right inside Mobile Stoa — tap to left-click, double-tap to double-click, long-press to right-click, scroll up/down, and send CJK/English text & shortcuts (`⏎`, `Esc`, `Tab`, `⌫`, `⌘C`, `⌘V`, `⌘Z`, arrows).
 - **Local AI Gateway (`:11435`), Official CLI Backends & Compliant Failover Pool**

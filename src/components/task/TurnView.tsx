@@ -1,0 +1,351 @@
+import { cleanup, Clipboard, computed, effect, Image, signal, Text, View } from "nsh";
+import { Input, Tooltip } from "nsh/base";
+import { Menu } from "nsh/desktop";
+import { stripLeakedToolCalls } from "../../agent-runner";
+import { tr, type I18nKey, type Locale, type UiStrings } from "../../i18n";
+import { parseStreamingBlocksCached } from "../../stream-smooth";
+import type { TaskTurn } from "../../task-state";
+import type { ArtifactItem, ChatMessage } from "../../types";
+import { Icon, type IconName } from "../Icon";
+import { MarkdownBlocks } from "../MarkdownBlocks";
+import { parseCompletedBlocksCached, type StreamingOverlay } from "../MessageList";
+import { TurnProcessView } from "../TurnProcessView";
+import { ChangedFiles } from "./ChangedFiles";
+import { RunningSteps } from "./RunningSteps";
+
+export interface TurnActions {
+  onRegenerate: (msgId: string) => void;
+  onEditAndBranch: (msgId: string, editedContent?: string) => void;
+  onFork: (msgId: string) => void;
+  onQuote: (text: string) => void;
+  onSwitchVersion: (msgId: string, index: number) => void;
+  onToggleSpeak: (msgId: string, text: string) => void;
+  onContinue: () => void;
+  onEnableWebAndRetry: (prompt: string) => void;
+  onOpenArtifact: (artifact: ArtifactItem) => void;
+  onOpenFile: (path: string, line?: number) => void;
+  onToggleSources: (msgId: string, sources: NonNullable<ChatMessage["sources"]>) => void;
+  onNotice: (msg: string) => void;
+}
+
+export interface TurnViewProps {
+  t: () => UiStrings;
+  locale: () => Locale;
+  turn: () => TaskTurn;
+  /** The item's heading already shows this request. */
+  requestInHeading: () => boolean;
+  running: () => boolean;
+  /** Something else is generating, so nothing here can start a new reply. */
+  busy: () => boolean;
+  overlay: () => StreamingOverlay | null;
+  speakingMsgId: () => string | null;
+  actions: TurnActions;
+}
+
+function QuietButton(props: { icon?: IconName; label: string; showLabel?: boolean; onPress: (at?: { x: number; y: number }) => void }) {
+  return (
+    <View
+      role="button"
+      accessibilityLabel={props.label}
+      tooltip={props.showLabel ? undefined : <Tooltip>{props.label}</Tooltip>}
+      class="h-7 min-w-7 px-1.5 rounded-lg hover:bg-muted flex-row items-center justify-center gap-1.5 active:scale-95 transition-all focus-visible:ring-2 focus-visible:ring-ring"
+      onPress={(e) => props.onPress(e.pagePosition)}
+    >
+      <If when={props.icon !== undefined}>
+        <Icon name={props.icon ?? "copy"} size={13} tone="muted" />
+      </If>
+      <If when={props.icon === undefined && !props.showLabel}>
+        <Text class="text-xs text-muted-foreground">···</Text>
+      </If>
+      <If when={props.showLabel}>
+        <Text class="text-xs text-muted-foreground">{props.label}</Text>
+      </If>
+    </View>
+  );
+}
+
+function Hint(props: { text: string; action: string; disabled?: boolean; onPress: () => void }) {
+  return (
+    <View class="mt-4 self-start pl-3.5 pr-1.5 py-1.5 rounded-xl bg-secondary flex-row items-center gap-3">
+      <Text class="py-1 text-xs text-muted-foreground">{props.text}</Text>
+      <If when={!props.disabled}>
+        <View
+          role="button"
+          class="h-7 px-2.5 rounded-lg bg-primary hover:opacity-90 items-center justify-center active:scale-95 focus-visible:ring-2 focus-visible:ring-ring"
+          onPress={props.onPress}
+        >
+          <Text class="text-xs font-medium text-primary-foreground">{props.action}</Text>
+        </View>
+      </If>
+    </View>
+  );
+}
+
+export function TurnView(props: TurnViewProps) {
+  const L = (k: I18nKey, p?: Record<string, string | number>) => tr(props.locale(), k, p);
+  const reply = () => props.turn().reply;
+  const user = () => props.turn().user;
+  const live = () => {
+    const o = props.overlay();
+    return o && o.msgId === reply()?.id ? o : null;
+  };
+  const error = () => (props.running() ? undefined : reply()?.error);
+  const content = () => {
+    const raw = live()?.content ?? stripLeakedToolCalls(reply()?.content ?? "");
+    return error() && raw === `Error: ${error()}` ? "" : raw;
+  };
+  const reasoning = () => live()?.reasoning ?? reply()?.reasoning ?? "";
+  const blocks = computed(() =>
+    live() ? parseStreamingBlocksCached(content()) : parseCompletedBlocksCached(reply()?.id ?? "", content()),
+  );
+  const settled = () => !props.running() && Boolean(reply());
+  const reasoningOpen = signal(false);
+  const copied = signal(false);
+  const editDraft = signal<string | null>(null);
+
+  effect(() => {
+    if (!copied()) return;
+    const id = setTimeout(() => copied.set(false), 1600);
+    cleanup(() => clearTimeout(id));
+  });
+
+  const versionCount = () => reply()?.versions?.length ?? 0;
+  const versionIndex = () => reply()?.activeVersionIndex ?? versionCount() - 1;
+
+  const saveEdit = () => {
+    const next = editDraft()?.trim();
+    const id = user()?.id;
+    editDraft.set(null);
+    if (next && id) props.actions.onEditAndBranch(id, next);
+  };
+
+  const openMore = (at?: { x: number; y: number }) => {
+    const r = reply();
+    if (!r) return;
+    const u = user();
+    void Menu.popup(
+      [
+        {
+          label: L(props.speakingMsgId() === r.id ? "voice.stopSpeaking" : "voice.speak"),
+          onSelect: () => props.actions.onToggleSpeak(r.id, content()),
+        },
+        { label: L("chatExtra.quoteReply"), onSelect: () => props.actions.onQuote(content()) },
+        { type: "separator" },
+        { label: L("task.branch"), onSelect: () => props.actions.onFork(r.id) },
+        u
+          ? {
+              label: L("task.editRequest"),
+              disabled: props.busy(),
+              onSelect: () => editDraft.set(u.content),
+            }
+          : false,
+      ],
+      at,
+    );
+  };
+
+  return (
+    <View class="flex-col">
+      <If when={Boolean(user()?.images?.length)}>
+        <View class="mb-3 flex-row flex-wrap gap-2">
+          <Each of={user()?.images ?? []} key={(img) => img.id}>
+            {(img) => <Image src={img().dataUrl} class="w-32 h-24 rounded-xl border border-border" />}
+          </Each>
+        </View>
+      </If>
+      <If when={editDraft() !== null}>
+        <View class="mb-4 rounded-2xl bg-card border border-border p-3 flex-col gap-2">
+          <Input
+            autoFocus
+            multiline
+            class="min-h-16 max-h-40 text-sm text-foreground bg-transparent border-0 placeholder:text-muted-foreground"
+            value={editDraft() ?? ""}
+            onChange={(e) => editDraft.set(e.value)}
+            onKeyDown={(e) => {
+              if (e.key === "Escape") editDraft.set(null);
+              if (e.key === "Enter" && (e.modifiers.platform || e.modifiers.control)) saveEdit();
+            }}
+          />
+          <View class="flex-row justify-end gap-2">
+            <QuietButton label={L("common.cancel")} showLabel onPress={() => editDraft.set(null)} />
+            <View
+              role="button"
+              class="h-7 px-3 rounded-lg bg-primary items-center justify-center focus-visible:ring-2 focus-visible:ring-ring"
+              onPress={saveEdit}
+            >
+              <Text class="text-xs font-medium text-primary-foreground">{L("common.send")}</Text>
+            </View>
+          </View>
+        </View>
+      </If>
+      <If when={!props.requestInHeading() && Boolean(user()?.content) && editDraft() === null}>
+        <View selectable class="mb-4 self-start max-w-full px-4 py-2.5 rounded-2xl bg-secondary">
+          <Text class="text-sm leading-6 text-foreground">{user()?.content ?? ""}</Text>
+        </View>
+      </If>
+
+      <If when={props.running() && Boolean(reply())}>
+        <View class="mb-4">
+          <RunningSteps
+            locale={props.locale}
+            reply={() => reply() ?? { id: "", role: "assistant", content: "" }}
+            reasoning={reasoning}
+          />
+        </View>
+      </If>
+      <If when={settled()}>
+        <TurnProcessView
+          messageId={reply()?.id ?? ""}
+          reasoning={reasoning}
+          tools={() => reply()?.toolCalls ?? []}
+          recalledMemories={() => reply()?.recalledMemories ?? []}
+          ragExcerpts={() => reply()?.ragExcerpts ?? []}
+          metrics={() => reply()?.metrics}
+          interrupted={() => Boolean(reply()?.interrupted)}
+          running={() => false}
+          locale={props.locale}
+          t={props.t}
+          reasoningExpanded={reasoningOpen}
+          onToggleReasoning={() => reasoningOpen.update((v) => !v)}
+          onOpenArtifact={props.actions.onOpenArtifact}
+          onCopied={props.actions.onNotice}
+        />
+      </If>
+
+      <View selectable>
+        <MarkdownBlocks
+          t={props.t}
+          locale={props.locale}
+          blocks={blocks}
+          isStreaming={props.running}
+          onOpenArtifact={props.actions.onOpenArtifact}
+          onOpenWorkspaceFile={props.actions.onOpenFile}
+        />
+      </View>
+
+      <Each of={reply()?.artifacts ?? []} key={(a) => a.id ?? `${a.title}:${a.lang}`}>
+        {(art) => (
+          <View
+            role="button"
+            class="mt-4 h-14 px-4 rounded-2xl bg-card border border-border hover:bg-secondary/60 flex-row items-center justify-between gap-3 transition-colors focus-visible:ring-2 focus-visible:ring-ring"
+            onPress={() => props.actions.onOpenArtifact(art())}
+          >
+            <Text class="flex-1 min-w-0 text-sm font-medium text-foreground" style={{ numberOfLines: 1 }}>
+              {art().title}
+            </Text>
+            <Text class="text-xs text-muted-foreground">{L("task.preview")}</Text>
+            <Icon name="chevron-right" size={13} tone="muted" />
+          </View>
+        )}
+      </Each>
+
+      <If when={settled()}>
+        <ChangedFiles
+          locale={props.locale}
+          reply={reply}
+          onOpenFile={props.actions.onOpenFile}
+          onNotice={props.actions.onNotice}
+        />
+      </If>
+
+      <If when={Boolean(error())}>
+        <View class="mt-1 px-4 py-3 rounded-2xl bg-destructive/5 border border-destructive/30 flex-row items-center gap-3">
+          <View class="flex-1 min-w-0 flex-col gap-0.5" selectable>
+            <Text class="text-sm font-medium text-foreground">{L("task.failed")}</Text>
+            <Text class="text-xs leading-5 text-muted-foreground">{error() ?? ""}</Text>
+          </View>
+          <If when={!props.busy()}>
+            <View
+              role="button"
+              class="h-8 px-3 rounded-lg bg-primary hover:opacity-90 items-center justify-center active:scale-95 focus-visible:ring-2 focus-visible:ring-ring"
+              onPress={() => props.actions.onRegenerate(reply()?.id ?? "")}
+            >
+              <Text class="text-xs font-medium text-primary-foreground">{L("task.retry")}</Text>
+            </View>
+          </If>
+        </View>
+      </If>
+      <If when={settled() && !error() && (Boolean(reply()?.interrupted) || !content())}>
+        <Hint
+          text={L("task.stopped")}
+          action={L("task.retry")}
+          disabled={props.busy()}
+          onPress={() => props.actions.onRegenerate(reply()?.id ?? "")}
+        />
+      </If>
+      <If when={settled() && Boolean(reply()?.truncated)}>
+        <Hint
+          text={L("process.truncatedHint")}
+          action={L("process.continueReply")}
+          onPress={props.actions.onContinue}
+        />
+      </If>
+      <If when={settled() && Boolean(reply()?.suggestWebSearchRetry)}>
+        <Hint
+          text={L("process.enableWebRetryHint")}
+          action={L("process.enableWebAndRetry")}
+          onPress={() => props.actions.onEnableWebAndRetry(reply()?.suggestWebSearchRetry ?? "")}
+        />
+      </If>
+
+      <If when={settled() && Boolean(content())}>
+        <View class="mt-3 -ml-1.5 flex-row flex-wrap items-center gap-0.5">
+          <QuietButton
+            icon="copy"
+            showLabel={copied()}
+            label={copied() ? L("common.copied") : L("task.copyResult")}
+            onPress={() => {
+              void Clipboard.writeText(content()).then(() => copied.set(true));
+            }}
+          />
+          <If when={!props.busy()}>
+            <QuietButton
+              icon="rotate-ccw"
+              label={L("task.redo")}
+              onPress={() => props.actions.onRegenerate(reply()?.id ?? "")}
+            />
+          </If>
+          <If when={props.speakingMsgId() === reply()?.id}>
+            <QuietButton
+              icon="square"
+              showLabel
+              label={L("voice.stopSpeaking")}
+              onPress={() => props.actions.onToggleSpeak(reply()?.id ?? "", content())}
+            />
+          </If>
+          <If when={Boolean(reply()?.sources?.length)}>
+            <QuietButton
+              icon="book-open"
+              showLabel
+              label={`${L("task.sources")} ${reply()?.sources?.length ?? 0}`}
+              onPress={() => props.actions.onToggleSources(reply()?.id ?? "", reply()?.sources ?? [])}
+            />
+          </If>
+          <If when={versionCount() > 1}>
+            <QuietButton
+              icon="chevron-left"
+              label={L("a11y.previousVersion")}
+              onPress={() =>
+                props.actions.onSwitchVersion(
+                  reply()?.id ?? "",
+                  (versionIndex() - 1 + versionCount()) % versionCount(),
+                )
+              }
+            />
+            <Text class="text-xs text-muted-foreground">
+              {L("task.versionOf", { n: versionIndex() + 1, total: versionCount() })}
+            </Text>
+            <QuietButton
+              icon="chevron-right"
+              label={L("a11y.nextVersion")}
+              onPress={() =>
+                props.actions.onSwitchVersion(reply()?.id ?? "", (versionIndex() + 1) % versionCount())
+              }
+            />
+          </If>
+          <QuietButton label={L("task.more")} onPress={openMore} />
+        </View>
+      </If>
+    </View>
+  );
+}

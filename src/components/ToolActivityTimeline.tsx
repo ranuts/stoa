@@ -5,7 +5,8 @@ import { getMonoFontFamily } from "../theme";
 import type { ToolCallRecord } from "../types";
 import { Icon, type IconName } from "./Icon";
 
-function describeToolCall(
+/** The icon, verb and object a tool call is shown with. */
+export function describeToolCall(
   tc: ToolCallRecord,
   locale: Locale,
 ): { icon: IconName; verb: string; summary: string } {
@@ -56,6 +57,10 @@ function describeToolCall(
       return { icon: "sliders", verb: L("tools.updatePlan"), summary: "" };
     case "local_rag":
       return { icon: "book-open", verb: L("tools.localRag"), summary: str("summary") };
+    case "search_workspace":
+      return { icon: "search", verb: L("tools.searchFiles"), summary: str("query") };
+    case "glob_files":
+      return { icon: "search", verb: L("tools.findFiles"), summary: str("pattern") };
     case "mask_secrets":
       return { icon: "sliders", verb: L("tools.maskSecrets"), summary: str("count") };
     default: {
