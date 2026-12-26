@@ -5,7 +5,8 @@
   "type": "module",
   "scripts": {
     "build": "bun scripts/build.ts",
-    "deploy": "bun scripts/build.ts && bunx wrangler deploy"
+    "test": "bun test src",
+    "deploy": "bun scripts/build.ts --require-ota && bunx wrangler deploy"
   },
   "dependencies": {
     "@alixex/ranview": "^0.2.6",

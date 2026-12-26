@@ -20,6 +20,18 @@ const distDir = path.join(siteDir, "dist");
 const downloadDistDir = path.join(distDir, "download");
 const publicDir = path.join(siteDir, "public");
 
+// site/public/ota is gitignored: deploying without it deletes the live update channel.
+const otaPublicDir = path.join(publicDir, "ota");
+if (!fs.existsSync(path.join(otaPublicDir, "latest.json"))) {
+  const detail = "site/public/ota/latest.json not found; deploying this build would remove the live OTA update channel.";
+  if (process.argv.includes("--require-ota")) {
+    console.error(`✗ Deploy blocked: ${detail}`);
+    console.error("  Run `bun scripts/publish-ota.ts` from the repository root to rebuild the signed files and deploy.");
+    process.exit(1);
+  }
+  console.warn(`⚠ ${detail}`);
+}
+
 fs.rmSync(distDir, { recursive: true, force: true });
 fs.mkdirSync(downloadDistDir, { recursive: true });
 
@@ -127,7 +139,6 @@ for (const asset of staticAssets) {
 fs.copyFileSync(path.join(publicDir, "screenshot-dark.png"), path.join(distDir, "screenshot-dark.png"));
 fs.copyFileSync(path.join(publicDir, "favicon.png"), path.join(distDir, "favicon.png"));
 fs.copyFileSync(path.join(publicDir, "favicon.svg"), path.join(distDir, "favicon.svg"));
-const otaPublicDir = path.join(publicDir, "ota");
 if (fs.existsSync(otaPublicDir)) {
   fs.cpSync(otaPublicDir, path.join(distDir, "ota"), { recursive: true });
 }
@@ -208,9 +219,9 @@ fs.writeFileSync(
 // 4. Emit Agent-friendly /llms.txt & /releases.json at root
 const llmsTxt = `# Stoa
 
-> Local-first native AI workbench (~14 MB, non-Electron) for macOS, Windows, Linux, Android, iOS, and Web. Unifies local llama.cpp / Apple MLX inference, multi-provider Cloud APIs, official CLIs (Claude Code / Codex / Gemini), and 5G Mobile Companion remote control.
+> Local-first native AI workbench (~14 MB, non-Electron) for macOS, Windows, Linux, Android, and iOS, plus a browser chat app. The native apps unify local llama.cpp / Apple MLX inference, multi-provider Cloud APIs, official CLIs (Claude Code / Codex / Gemini), and 5G Mobile Companion remote control.
 
-- Web App (BYOK Cloud API & 5G Relay): ${SITE_ORIGIN}/
+- Web App (BYOK Cloud API, chat only; does not control Stoa Desktop): ${SITE_ORIGIN}/
 - Downloads Page: ${SITE_ORIGIN}/download
 - Repository: ${REPO_URL}
 - License: MIT

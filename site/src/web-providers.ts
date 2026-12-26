@@ -46,8 +46,8 @@ export const WEB_PROVIDERS: readonly WebProviderPreset[] = [
     models: ["gpt-4o", "gpt-4o-mini", "o3-mini"],
     keyPlaceholder: "sk-proj-...",
     protocol: "openai",
-    corsNoteZh: "浏览器直连 OpenAI 官方接口（密钥仅存本地 localStorage）",
-    corsNoteEn: "Direct browser connection to OpenAI API (key stays in localStorage)",
+    corsNoteZh: "浏览器直连 OpenAI 官方接口（密钥仅存本机浏览器）",
+    corsNoteEn: "Direct browser connection to OpenAI API (key stays in your browser)",
   },
   {
     id: "anthropic",
@@ -96,15 +96,13 @@ export const WEB_PROVIDERS: readonly WebProviderPreset[] = [
 ];
 
 export interface WebSettings {
-  mode: "cloud" | "relay";
   providerId: WebProviderId;
   model: string;
   keys: Partial<Record<WebProviderId, string>>;
+  /** "session" keeps API keys in sessionStorage only. */
+  keyStorage: "local" | "session";
   customBaseUrl: string;
   customModel: string;
-  relayUrl: string;
-  relayToken: string;
-  relayName: string;
   systemPrompt: string;
   temperature: number;
 }
@@ -144,24 +142,18 @@ export function getProviderPreset(id: WebProviderId): WebProviderPreset {
 
 export function defaultWebSettings(): WebSettings {
   return {
-    mode: "cloud",
     providerId: "openrouter",
     model: "anthropic/claude-sonnet-4",
     keys: {},
+    keyStorage: "local",
     customBaseUrl: "",
     customModel: "",
-    relayUrl: "",
-    relayToken: "",
-    relayName: "",
     systemPrompt: "",
     temperature: 0.7,
   };
 }
 
 export function isWebConfigured(settings: WebSettings): boolean {
-  if (settings.mode === "relay") {
-    return Boolean(settings.relayUrl.trim());
-  }
   const key = (settings.keys[settings.providerId] ?? "").trim();
   if (settings.providerId === "custom") {
     return Boolean(settings.customBaseUrl.trim());
@@ -171,12 +163,8 @@ export function isWebConfigured(settings: WebSettings): boolean {
 
 export function getActiveEndpointLabel(settings: WebSettings, lang: "zh" | "en"): {
   label: string;
-  tone: "live" | "ready" | "preview";
+  tone: "ready" | "preview";
 } {
-  if (settings.mode === "relay" && settings.relayUrl.trim()) {
-    const host = settings.relayName.trim() || "Desktop";
-    return { label: `${host} · 5G Relay`, tone: "live" };
-  }
   if (isWebConfigured(settings)) {
     const model =
       settings.providerId === "custom"
@@ -191,47 +179,20 @@ export function getActiveEndpointLabel(settings: WebSettings, lang: "zh" | "en")
   };
 }
 
-/**
- * Parse a `stoa://pair?url=...&token=...&name=...` deep link pasted from Desktop Stoa.
- */
-export function parsePairingLink(raw: string): {
-  url: string;
-  token: string;
-  name: string;
-} | null {
-  const trimmed = raw.trim();
-  if (!trimmed) return null;
-  try {
-    const normalized = trimmed.startsWith("stoa://")
-      ? trimmed.replace(/^stoa:\/\//i, "https://stoa.local/")
-      : trimmed;
-    const u = new URL(normalized);
-    const urlParam = u.searchParams.get("url")?.trim();
-    const tokenParam = u.searchParams.get("token")?.trim() ?? "";
-    const nameParam = u.searchParams.get("name")?.trim() ?? "";
-    if (urlParam) {
-      return { url: urlParam.replace(/\/+$/, ""), token: tokenParam, name: nameParam };
-    }
-    if (trimmed.startsWith("http://") || trimmed.startsWith("https://")) {
-      return { url: trimmed.replace(/\/+$/, ""), token: tokenParam, name: nameParam };
-    }
-  } catch {
-    // fall through
-  }
-  return null;
-}
+const OAUTH_VERIFIER_KEY = "stoa.or.pkce";
+const OAUTH_STATE_KEY = "stoa.or.state";
 
 /**
  * Start OpenRouter OAuth PKCE right inside the browser.
  */
 export async function startOpenRouterOAuth(): Promise<void> {
-  const verifierBytes = new Uint8Array(32);
-  crypto.getRandomValues(verifierBytes);
-  const verifier = base64UrlEncode(verifierBytes);
+  const verifier = base64UrlEncode(crypto.getRandomValues(new Uint8Array(32)));
+  const state = base64UrlEncode(crypto.getRandomValues(new Uint8Array(16)));
   const digest = await crypto.subtle.digest("SHA-256", new TextEncoder().encode(verifier));
   const challenge = base64UrlEncode(new Uint8Array(digest));
-  sessionStorage.setItem("stoa.or.pkce", verifier);
-  const callbackUrl = `${window.location.origin}/`;
+  sessionStorage.setItem(OAUTH_VERIFIER_KEY, verifier);
+  sessionStorage.setItem(OAUTH_STATE_KEY, state);
+  const callbackUrl = `${window.location.origin}/?state=${state}`;
   const authUrl = `https://openrouter.ai/auth?callback_url=${encodeURIComponent(
     callbackUrl,
   )}&code_challenge=${encodeURIComponent(challenge)}&code_challenge_method=S256`;
@@ -242,19 +203,24 @@ export async function completeOpenRouterOAuthIfPresent(): Promise<string | null>
   const params = new URLSearchParams(window.location.search);
   const code = params.get("code");
   if (!code) return null;
-  const verifier = sessionStorage.getItem("stoa.or.pkce") ?? "";
-  sessionStorage.removeItem("stoa.or.pkce");
-  // Clean `?code=...` from URL bar without reload
+  const verifier = sessionStorage.getItem(OAUTH_VERIFIER_KEY);
+  const state = sessionStorage.getItem(OAUTH_STATE_KEY);
+  sessionStorage.removeItem(OAUTH_VERIFIER_KEY);
+  sessionStorage.removeItem(OAUTH_STATE_KEY);
+  // Clean `?code=...&state=...` from URL bar without reload
   const cleanUrl = `${window.location.pathname}${window.location.hash}`;
   window.history.replaceState({}, "", cleanUrl);
+  if (!verifier || !state || params.get("state") !== state) {
+    throw new Error("OpenRouter sign-in was not started in this tab. Please try again.");
+  }
 
   const res = await fetch("https://openrouter.ai/api/v1/auth/keys", {
     method: "POST",
     headers: { "Content-Type": "application/json" },
     body: JSON.stringify({
       code,
-      code_verifier: verifier || undefined,
-      code_challenge_method: verifier ? "S256" : undefined,
+      code_verifier: verifier,
+      code_challenge_method: "S256",
     }),
   });
   if (!res.ok) {
@@ -281,6 +247,39 @@ interface ApiMsg {
   content: string | Array<{ type: string; text?: string; image_url?: { url: string } }>;
 }
 
+function textWithFiles(m: WebMessage): string {
+  return (m.attachments ?? [])
+    .filter((a) => a.kind === "text" && a.textContent)
+    .reduce((body, f) => `${body}\n\n--- File: ${f.name} ---\n\`\`\`\n${f.textContent}\n\`\`\``, m.content);
+}
+
+type AnthropicBlock =
+  | { type: "text"; text: string }
+  | { type: "image"; source: { type: "base64"; media_type: string; data: string } };
+
+function buildAnthropicMessages(
+  thread: WebThread,
+): Array<{ role: WebMessage["role"]; content: AnthropicBlock[] }> {
+  return thread.messages
+    .filter((m) => !m.isPreview && !m.error)
+    .map((m) => {
+      const content: AnthropicBlock[] = [];
+      for (const a of m.role === "user" ? (m.attachments ?? []) : []) {
+        const parsed = a.kind === "image" ? a.dataUrl?.match(/^data:([^;]+);base64,(.+)$/) : null;
+        if (parsed) {
+          content.push({
+            type: "image",
+            source: { type: "base64", media_type: parsed[1], data: parsed[2] },
+          });
+        }
+      }
+      const text = textWithFiles(m);
+      if (text.trim()) content.push({ type: "text", text });
+      return { role: m.role, content };
+    })
+    .filter((m) => m.content.length > 0);
+}
+
 function buildOpenAiMessages(thread: WebThread, settings: WebSettings): ApiMsg[] {
   const out: ApiMsg[] = [];
   if (settings.systemPrompt.trim()) {
@@ -289,14 +288,7 @@ function buildOpenAiMessages(thread: WebThread, settings: WebSettings): ApiMsg[]
   for (const m of thread.messages) {
     if (m.isPreview || m.error) continue;
     if (m.role === "assistant" && !m.content.trim()) continue;
-    let textBody = m.content;
-    const textFiles = (m.attachments ?? []).filter((a) => a.kind === "text" && a.textContent);
-    if (textFiles.length > 0) {
-      const appendix = textFiles
-        .map((f) => `\n\n--- File: ${f.name} ---\n\`\`\`\n${f.textContent}\n\`\`\``)
-        .join("");
-      textBody += appendix;
-    }
+    const textBody = textWithFiles(m);
     const images = (m.attachments ?? []).filter((a) => a.kind === "image" && a.dataUrl);
     if (m.role === "user" && images.length > 0) {
       out.push({
@@ -322,40 +314,10 @@ export async function streamWebCompletion(
   signal: AbortSignal,
   cb: StreamCallbacks,
 ): Promise<void> {
-  if (settings.mode === "relay") {
-    const base = settings.relayUrl.trim().replace(/\/+$/, "");
-    const headers: Record<string, string> = { "Content-Type": "application/json" };
-    if (settings.relayToken.trim()) {
-      headers.Authorization = `Bearer ${settings.relayToken.trim()}`;
-    }
-    await streamOpenAiCompatible(
-      `${base}/v1/chat/completions`,
-      headers,
-      settings.model || "default",
-      buildOpenAiMessages(thread, settings),
-      settings.temperature,
-      signal,
-      cb,
-    );
-    return;
-  }
-
   const preset = getProviderPreset(settings.providerId);
   const apiKey = (settings.keys[settings.providerId] ?? "").trim();
 
   if (preset.protocol === "anthropic") {
-    const messages = thread.messages
-      .filter((m) => !m.isPreview && !m.error && (m.role === "user" || m.content.trim()))
-      .map((m) => {
-        let textBody = m.content;
-        const textFiles = (m.attachments ?? []).filter((a) => a.kind === "text" && a.textContent);
-        if (textFiles.length > 0) {
-          textBody += textFiles
-            .map((f) => `\n\n--- File: ${f.name} ---\n\`\`\`\n${f.textContent}\n\`\`\``)
-            .join("");
-        }
-        return { role: m.role, content: textBody };
-      });
     const res = await fetch(`${preset.baseUrl}/messages`, {
       method: "POST",
       headers: {
@@ -369,7 +331,7 @@ export async function streamWebCompletion(
         max_tokens: 4096,
         temperature: settings.temperature,
         system: settings.systemPrompt.trim() || undefined,
-        messages,
+        messages: buildAnthropicMessages(thread),
         stream: true,
       }),
       signal,
@@ -379,11 +341,14 @@ export async function streamWebCompletion(
       throw new Error(`Anthropic API ${res.status}: ${errText.slice(0, 240)}`);
     }
     await readSseLines(res, (data) => {
-      if (data === "[DONE]") return;
-      const evt = JSON.parse(data) as {
+      const evt = data as {
         type?: string;
+        error?: { type?: string; message?: string };
         delta?: { type?: string; text?: string; thinking?: string };
       };
+      if (evt.type === "error") {
+        throw new Error(evt.error?.message || evt.error?.type || "Anthropic stream error");
+      }
       if (evt.type === "content_block_delta") {
         if (evt.delta?.type === "text_delta" && evt.delta.text) cb.onDelta(evt.delta.text);
         if (evt.delta?.type === "thinking_delta" && evt.delta.thinking) {
@@ -445,12 +410,17 @@ async function streamOpenAiCompatible(
     throw new Error(`API ${res.status}: ${errText.slice(0, 240)}`);
   }
   await readSseLines(res, (data) => {
-    if (data === "[DONE]") return;
-    const chunk = JSON.parse(data) as {
+    const chunk = data as {
+      error?: { message?: string } | string;
       choices?: Array<{
         delta?: { content?: string; reasoning_content?: string; reasoning?: string };
       }>;
     };
+    if (chunk.error) {
+      throw new Error(
+        typeof chunk.error === "string" ? chunk.error : chunk.error.message || "Upstream stream error",
+      );
+    }
     const delta = chunk.choices?.[0]?.delta;
     if (!delta) return;
     const reason = delta.reasoning_content ?? delta.reasoning;
@@ -460,31 +430,35 @@ async function streamOpenAiCompatible(
   cb.onDone();
 }
 
-async function readSseLines(res: Response, onData: (payload: string) => void): Promise<void> {
+/** Skips malformed chunks, but lets errors thrown by `onData` fail the request. */
+async function readSseLines(res: Response, onData: (event: object) => void): Promise<void> {
   const reader = res.body?.getReader();
   if (!reader) return;
   const decoder = new TextDecoder();
-  let buf = "";
-  while (true) {
-    const { done, value } = await reader.read();
-    if (done) break;
-    buf += decoder.decode(value, { stream: true });
-    let idx = buf.indexOf("\n");
-    while (idx !== -1) {
-      const line = buf.slice(0, idx).trim();
-      buf = buf.slice(idx + 1);
-      if (line.startsWith("data:")) {
-        const payload = line.slice(5).trim();
-        if (payload) {
-          try {
-            onData(payload);
-          } catch {
-            // ignore malformed chunk
-          }
-        }
-      }
-      idx = buf.indexOf("\n");
+  const handleLine = (raw: string) => {
+    const line = raw.trim();
+    if (!line.startsWith("data:")) return;
+    let event: unknown;
+    try {
+      event = JSON.parse(line.slice(5));
+    } catch {
+      return;
     }
+    if (typeof event === "object" && event !== null) onData(event);
+  };
+  let buf = "";
+  try {
+    while (true) {
+      const { done, value } = await reader.read();
+      if (done) break;
+      const lines = (buf + decoder.decode(value, { stream: true })).split("\n");
+      buf = lines.pop() ?? "";
+      lines.forEach(handleLine);
+    }
+    handleLine(buf + decoder.decode());
+  } catch (err) {
+    void reader.cancel().catch(() => undefined);
+    throw err;
   }
 }
 
@@ -497,18 +471,17 @@ export async function streamPreviewDemo(
   const shortPrompt = prompt.trim().slice(0, 64);
   const reasoning =
     lang === "zh"
-      ? "检测到当前为 Stoa Web 预览模式（尚未配置云端 API Key 或 5G 桌面中继）。正在以流式预览方式展示对话体验与接入路径..."
-      : "No Cloud API key or 5G Desktop Relay is configured yet. Streaming an interactive Stoa Web preview...";
+      ? "检测到当前为 Stoa Web 预览模式（尚未配置云端 API Key）。正在以流式预览方式展示对话体验与接入路径..."
+      : "No Cloud API key is configured yet. Streaming an interactive Stoa Web preview...";
 
   const body =
     lang === "zh"
       ? `收到你的问题：「${shortPrompt}」
 
-你正在使用 **Stoa Web 预览模式** —— 无需注册、完全纯浏览器运行。连接真实模型只需 10 秒，有三种方式：
+你正在使用 **Stoa Web 预览模式** —— 无需注册、完全纯浏览器运行。连接真实模型只需 10 秒，有两种方式：
 
-1. **云端 API（推荐浏览器直连）**：点击左下角模型栏或按 \`⌘,\` 打开设置，支持 **OpenRouter 一键登录**，或填入 **OpenAI / Anthropic / Gemini / DeepSeek** API Key（密钥仅保存在你当前浏览器的 \`localStorage\`，直连模型厂商，绝不经过 Stoa 服务器）。
-2. **5G 远程连接桌面端**：在电脑上的 Stoa 开启 Local AI Gateway，把 \`stoa://pair?...\` 配对链接粘贴进设置，即可在浏览器远程调用你家里 Mac 的本地 \`llama.cpp\` / MLX 模型。
-3. **下载原生桌面端（本地离线模型）**：需要本地运行 Qwen / DeepSeek GGUF、Apple MLX、离线语音或 Seatbelt 沙箱 Agent 时，直接安装约 14 MB 的原生客户端：
+1. **云端 API（推荐浏览器直连）**：点击左下角模型栏或按 \`⌘,\` 打开设置，支持 **OpenRouter 一键登录**，或填入 **OpenAI / Anthropic / Gemini / DeepSeek** API Key（密钥仅保存在你当前的浏览器，直连模型厂商，绝不经过 Stoa 服务器）。
+2. **下载原生桌面端（本地离线模型）**：需要本地运行 Qwen / DeepSeek GGUF、Apple MLX、离线语音或 Seatbelt 沙箱 Agent 时，直接安装约 14 MB 的原生客户端：
 
 \`\`\`bash
 brew install --cask chaxus/stoa/stoa
@@ -517,11 +490,10 @@ brew install --cask chaxus/stoa/stoa
 也可以直接点击右上角 **下载客户端** 前往五端下载页。`
       : `Got your prompt: "${shortPrompt}"
 
-You are in **Stoa Web Preview Mode** — zero sign-up, running natively in your browser. Connect a live model in 10 seconds:
+You are in **Stoa Web Preview Mode** — zero sign-up, running natively in your browser. Two ways to run a live model:
 
-1. **Bring Your Own Cloud API (BYOK)**: Click the model pill below or press \`⌘,\` to sign in with **OpenRouter OAuth** in one click, or paste an **OpenAI / Anthropic / Gemini / DeepSeek** API key (stored solely in your browser's \`localStorage\`, sent directly to your provider).
-2. **5G Desktop Relay**: Paste a \`stoa://pair?...\` link from Desktop Stoa inside Settings to drive your Mac's local \`llama.cpp\` / MLX models remotely from any browser.
-3. **Native Desktop App (Local Models)**: Want offline GGUF / Apple MLX models, local voice dictation, and sandboxed workspace tools? Install the ~14 MB native client:
+1. **Bring Your Own Cloud API (BYOK)**: Click the model pill below or press \`⌘,\` to sign in with **OpenRouter OAuth** in one click, or paste an **OpenAI / Anthropic / Gemini / DeepSeek** API key (stored solely in your browser, sent directly to your provider).
+2. **Native Desktop App (Local Models)**: Want offline GGUF / Apple MLX models, local voice dictation, and sandboxed workspace tools? Install the ~14 MB native client:
 
 \`\`\`bash
 brew install --cask chaxus/stoa/stoa

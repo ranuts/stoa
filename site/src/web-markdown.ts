@@ -99,9 +99,9 @@ export function renderMarkdown(md: string, copyLabel: string): string {
     const line = lines[i];
 
     // Fenced code block (including streaming unclosed fence)
-    const fenceMatch = line.match(/^```([\w.+-]*)\s*$/);
+    const fenceMatch = line.match(/^```([^`]*)$/);
     if (fenceMatch) {
-      const lang = fenceMatch[1] || "text";
+      const lang = fenceMatch[1].trim().split(/\s+/)[0].replace(/[^\w.+#-]/g, "") || "text";
       const codeLines: string[] = [];
       i++;
       while (i < lines.length && !/^```\s*$/.test(lines[i])) {
@@ -198,8 +198,9 @@ export function renderMarkdown(md: string, copyLabel: string): string {
       continue;
     }
 
-    // Paragraph
-    const paraLines: string[] = [];
+    // Paragraph: always takes the current line, so lines no branch matched cannot stall the loop
+    const paraLines: string[] = [line];
+    i++;
     while (
       i < lines.length &&
       lines[i].trim() &&

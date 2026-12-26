@@ -6,11 +6,9 @@ import { escapeHtml, renderMarkdown } from "./web-markdown";
 import {
   WEB_PROVIDERS,
   completeOpenRouterOAuthIfPresent,
-  defaultWebSettings,
   getActiveEndpointLabel,
   getProviderPreset,
   isWebConfigured,
-  parsePairingLink,
   startOpenRouterOAuth,
   streamPreviewDemo,
   streamWebCompletion,
@@ -20,9 +18,10 @@ import {
   type WebSettings,
   type WebThread,
 } from "./web-providers";
+import { STORAGE_SETTINGS_KEY, loadWebSettings, saveWebSettings } from "./web-settings";
 
 type Lang = "zh" | "en";
-type SettingsTab = "cloud" | "relay" | "general";
+type SettingsTab = "cloud" | "general";
 
 interface CmdEntry {
   kind: "action" | "link" | "thread";
@@ -33,7 +32,6 @@ interface CmdEntry {
 }
 
 const STORAGE_THREADS_KEY = "stoa.web.threads.v1";
-const STORAGE_SETTINGS_KEY = "stoa.web.settings.v1";
 const STORAGE_ACTIVE_KEY = "stoa.web.activeThread.v1";
 const STORAGE_LANG_KEY = "stoa-lang";
 
@@ -46,12 +44,11 @@ const COPY = {
     greetMorning: "上午好，今天想聊点什么",
     greetAfternoon: "下午好，今天想聊点什么",
     greetEvening: "晚上好，今天想聊点什么",
-    welcomeSub: "自带云端 API Key 浏览器直连，或通过 5G 中继远程控制桌面端。",
+    welcomeSub: "自带云端 API Key，浏览器直连模型厂商，密钥仅保存在本机浏览器。",
     placeholder: "输入问题，或粘贴图片、拖入代码…",
     emptySidebar: "对话记录仅保存在当前浏览器，发一条消息即可开始。",
     statusPreviewTitle: "预览模式",
-    statusPreviewSub: "配置 API Key 或 5G 桌面 →",
-    statusRelaySub: "5G 桌面中继已启用",
+    statusPreviewSub: "配置 API Key →",
     statusCloudSub: "浏览器直连 · 仅存本地",
     starters: [
       { label: "润色文字", prompt: "帮我把这段技术方案润色得更简洁、有说服力：" },
@@ -69,31 +66,22 @@ const COPY = {
     thinkingLive: "思考中…",
     dockNote: "密钥与对话记录仅保存在当前浏览器，直连模型厂商。",
     popCloudHeader: "云端模型 · 浏览器直连",
-    popRelayHeader: "5G 远程桌面",
     popConfigure: "配置 API Key / 更多模型…",
-    popPairDesktop: "配对桌面端（5G 中继）…",
     popNativeApp: "需要本地 GGUF / MLX 离线推理与语音？下载桌面端 →",
     settingsTitle: "Stoa Web 设置",
     tabCloud: "云端 API (BYOK)",
-    tabRelay: "5G 远程桌面",
     tabGeneral: "通用与数据",
     providerLabel: "选择模型服务商",
     apiKeyLabel: "API Key（仅存本机浏览器）",
+    keySessionLabel: "仅本次会话保存密钥",
+    keySessionHelp: "所有服务商的 API Key 改存 sessionStorage，关闭此标签页后清除，并立即删除 localStorage 中的副本。",
     modelLabel: "模型",
     customBaseLabel: "兼容 OpenAI 的 Base URL",
     customModelLabel: "模型 ID",
     orOAuthBtn: "OpenRouter 一键 OAuth 登录",
     saveBtn: "保存并启用",
     savedToast: "设置已保存",
-    privacyNote: "Stoa Web 是纯静态浏览器应用，没有后端代理。你的 API Key 仅存储在当前浏览器的 localStorage，请求由浏览器直接发往你选择的服务商。",
-    relayPasteLabel: "粘贴桌面端配对链接（stoa://pair?...）",
-    relayPastePlaceholder: "在桌面端 Stoa → 设置 → 网络与接入 复制配对链接粘贴到这里",
-    relayUrlLabel: "中继 / 网关地址",
-    relayTokenLabel: "访问令牌 (Bearer Token)",
-    relayNameLabel: "电脑名称（可选）",
-    relayConnectBtn: "启用 5G 桌面模式",
-    relayDisconnectBtn: "切回云端模式",
-    relayGuide: "连接后，Web 端将直接把请求路由到你家里的 Mac / Windows / Linux 桌面端 Stoa，远程调用本地 llama.cpp 与 Apple MLX 模型。",
+    privacyNote: "Stoa Web 是纯静态浏览器应用，没有后端代理。你的 API Key 仅存储在当前浏览器（默认 localStorage），请求由浏览器直接发往你选择的服务商。",
     sysPromptLabel: "系统提示词（System Prompt）",
     tempLabel: "采样温度（Temperature）",
     exportAllBtn: "导出全部对话 (.json)",
@@ -103,7 +91,6 @@ const COPY = {
     cmdThreads: "历史对话",
     cmdNewChat: "新建对话",
     cmdOpenSettings: "配置云端 API Key",
-    cmdPairRelay: "配对 5G 桌面端",
     cmdDownload: "下载五端原生客户端（macOS / Win / Linux / iOS / Android）",
     cmdToggleTheme: "切换浅色 / 深色主题",
     cmdToggleLang: "Switch to English",
@@ -127,13 +114,12 @@ const COPY = {
     greetAfternoon: "Good afternoon, ",
     greetEvening: "Good evening, ",
     greetItalic: "ready when you are.",
-    welcomeSub: "Direct browser BYOK Cloud APIs & 5G Desktop Relay — keys stay locally in your browser.",
+    welcomeSub: "Bring your own cloud API key — requests go straight to your provider and keys stay in your browser.",
     placeholder: "Ask anything, paste an image, or drop code…",
     emptySidebar: "Threads stay locally in this browser. Send a message to begin.",
     statusPreviewTitle: "Preview Mode",
-    statusPreviewSub: "Connect API Key or 5G Desktop →",
-    statusRelaySub: "5G Desktop Relay active",
-    statusCloudSub: "Direct browser BYOK · local storage",
+    statusPreviewSub: "Connect API Key →",
+    statusCloudSub: "Direct browser BYOK · stored in browser",
     starters: [
       { label: "Polish writing", prompt: "Polish this technical note to be clearer, tighter, and more concrete:\n\n" },
       { label: "Debug code", prompt: "Explain why stale closures happen in TypeScript reactive UIs and show a minimal fix." },
@@ -150,31 +136,22 @@ const COPY = {
     thinkingLive: "Thinking…",
     dockNote: "Keys and threads stay in your browser — requests go directly to your provider.",
     popCloudHeader: "Cloud Models · Direct from Browser",
-    popRelayHeader: "5G Desktop Relay",
     popConfigure: "Configure API Key / Providers…",
-    popPairDesktop: "Pair Desktop (5G Relay)…",
     popNativeApp: "Need local GGUF / MLX models & offline voice? Get Desktop App →",
     settingsTitle: "Stoa Web Settings",
     tabCloud: "Cloud API (BYOK)",
-    tabRelay: "5G Desktop Relay",
     tabGeneral: "General & Data",
     providerLabel: "Provider",
     apiKeyLabel: "API Key (stored locally in browser)",
+    keySessionLabel: "Keep API keys for this session only",
+    keySessionHelp: "Stores every provider key in sessionStorage, cleared when you close this tab, and removes the localStorage copy right away.",
     modelLabel: "Model",
     customBaseLabel: "OpenAI-compatible Base URL",
     customModelLabel: "Model ID",
     orOAuthBtn: "Sign in with OpenRouter OAuth",
     saveBtn: "Save & Activate",
     savedToast: "Settings saved",
-    privacyNote: "Stoa Web is a pure static browser app with zero proxy backend. Your API keys stay in localStorage and requests go directly from your browser to the chosen provider.",
-    relayPasteLabel: "Paste Desktop Pair Link (stoa://pair?...)",
-    relayPastePlaceholder: "Copy from Desktop Stoa → Settings → Network & Access",
-    relayUrlLabel: "Relay / Gateway URL",
-    relayTokenLabel: "Access Token (Bearer)",
-    relayNameLabel: "Desktop Name (optional)",
-    relayConnectBtn: "Use 5G Desktop Mode",
-    relayDisconnectBtn: "Switch to Cloud Mode",
-    relayGuide: "When connected, Stoa Web routes prompts to your home Mac / Windows / Linux Desktop Stoa to run your local llama.cpp & Apple MLX models remotely.",
+    privacyNote: "Stoa Web is a pure static browser app with zero proxy backend. Your API keys stay in this browser (localStorage by default) and requests go directly from your browser to the chosen provider.",
     sysPromptLabel: "System Prompt",
     tempLabel: "Temperature",
     exportAllBtn: "Export All Threads (.json)",
@@ -184,7 +161,6 @@ const COPY = {
     cmdThreads: "Threads",
     cmdNewChat: "New chat",
     cmdOpenSettings: "Configure Cloud API Key",
-    cmdPairRelay: "Pair 5G Desktop",
     cmdDownload: "Download Native Apps (macOS / Win / Linux / iOS / Android)",
     cmdToggleTheme: "Toggle Light / Dark Theme",
     cmdToggleLang: "切换到简体中文",
@@ -223,7 +199,7 @@ const ICONS = {
 };
 
 let lang: Lang = loadLang();
-let settings: WebSettings = loadSettings();
+let settings: WebSettings = loadWebSettings(localStorage, sessionStorage);
 let threads: WebThread[] = loadThreads();
 let activeThreadId: string = loadActiveThreadId();
 let draft = "";
@@ -250,21 +226,8 @@ function loadLang(): Lang {
   return navigator.language.toLowerCase().startsWith("zh") ? "zh" : "en";
 }
 
-function loadSettings(): WebSettings {
-  try {
-    const raw = localStorage.getItem(STORAGE_SETTINGS_KEY);
-    if (raw) {
-      const parsed = JSON.parse(raw) as Partial<WebSettings>;
-      return { ...defaultWebSettings(), ...parsed, keys: { ...(parsed.keys ?? {}) } };
-    }
-  } catch {
-    // ignore
-  }
-  return defaultWebSettings();
-}
-
 function saveSettings(): void {
-  localStorage.setItem(STORAGE_SETTINGS_KEY, JSON.stringify(settings));
+  saveWebSettings(settings, localStorage, sessionStorage);
 }
 
 function loadThreads(): WebThread[] {
@@ -677,7 +640,6 @@ function getCmdEntries(): CmdEntry[] {
   const actionList: CmdEntry[] = [
     { kind: "action", id: "new-chat", label: dict.cmdNewChat, meta: "⌘N" },
     { kind: "action", id: "open-settings-cloud", label: dict.cmdOpenSettings, meta: "⌘," },
-    { kind: "action", id: "open-settings-relay", label: dict.cmdPairRelay, meta: "5G" },
     { kind: "action", id: "toggle-theme", label: dict.cmdToggleTheme, meta: "" },
     { kind: "action", id: "toggle-lang", label: dict.cmdToggleLang, meta: "" },
     { kind: "link", id: "download", label: dict.cmdDownload, meta: "/download", href: "/download" },
@@ -725,14 +687,13 @@ function renderAssistantInnerHtml(msg: WebMessage, live: boolean): string {
       }</summary><div class="thinking-content">${escapeHtml(msg.reasoning)}</div></details>`,
     );
   }
-  if (msg.error) {
-    parts.push(`<div class="msg-error">${escapeHtml(msg.error)}</div>`);
-  } else if (msg.content) {
+  if (msg.content) {
     const rendered = renderMarkdown(msg.content, dict.copy);
     parts.push(live ? `${rendered}<span class="stream-caret" aria-hidden="true"></span>` : rendered);
   } else if (live) {
     parts.push(`<span class="stream-caret" aria-hidden="true"></span>`);
   }
+  if (msg.error) parts.push(`<div class="msg-error">${escapeHtml(msg.error)}</div>`);
   if (msg.isPreview && !live && !msg.error) {
     parts.push(
       `<div class="preview-cta-row"><button type="button" class="btn-ink-sm" data-action="open-settings-cloud">${escapeHtml(
@@ -758,7 +719,6 @@ function renderModelPopoverHtml(): string {
       p.id === "custom" ? [settings.customModel.trim() || "custom-model"] : p.models;
     for (const m of modelList) {
       const selected =
-        settings.mode === "cloud" &&
         settings.providerId === p.id &&
         (p.id === "custom" ? true : settings.model === m);
       const shortName = m.includes("/") ? m.split("/").pop() ?? m : m;
@@ -779,26 +739,6 @@ function renderModelPopoverHtml(): string {
     }<span class="pop-item-name" style="color:${
       hasAnyKey ? "var(--fg-muted)" : "var(--fg)"
     }">${escapeHtml(dict.popConfigure)}</span></span>${!hasAnyKey ? `<span class="pop-badge">BYOK</span>` : ""}</button>`,
-  );
-
-  rows.push(`<div class="pop-sep"></div>`);
-  rows.push(`<div class="pop-section">${escapeHtml(dict.popRelayHeader)}</div>`);
-  if (settings.relayUrl.trim()) {
-    const selected = settings.mode === "relay";
-    rows.push(
-      `<button type="button" class="pop-item${
-        selected ? " selected" : ""
-      }" data-action="activate-relay"><span class="pop-item-left"><span class="status-dot ${
-        selected ? "live" : "preview"
-      }"></span><span class="pop-item-name">${escapeHtml(
-        settings.relayName.trim() || settings.relayUrl.trim(),
-      )}</span></span><span class="pop-badge">5G Relay</span></button>`,
-    );
-  }
-  rows.push(
-    `<button type="button" class="pop-item" data-action="open-settings-relay"><span class="pop-item-left"><span class="pop-item-name" style="color:var(--fg-muted)">${escapeHtml(
-      dict.popPairDesktop,
-    )}</span></span></button>`,
   );
 
   rows.push(`<div class="pop-sep"></div>`);
@@ -919,6 +859,10 @@ function renderSettingsModalHtml(): string {
         <input id="set-api-key" class="field-input field-mono" type="password" autocomplete="off" placeholder="${escapeHtml(
           preset.keyPlaceholder,
         )}" value="${escapeHtml(currentKey)}" />
+        <label class="check-row"><input id="set-key-session" type="checkbox"${
+          settings.keyStorage === "session" ? " checked" : ""
+        } /><span>${escapeHtml(dict.keySessionLabel)}</span></label>
+        <p class="field-help">${escapeHtml(dict.keySessionHelp)}</p>
       </div>
       ${modelSelector}
       <div class="privacy-box">${escapeHtml(dict.privacyNote)}</div>
@@ -926,45 +870,6 @@ function renderSettingsModalHtml(): string {
         <button type="button" class="btn-ink-sm" data-action="save-cloud">${escapeHtml(
           dict.saveBtn,
         )}</button>
-      </div>`;
-  } else if (settingsTab === "relay") {
-    tabBody = `
-      <div class="privacy-box">${escapeHtml(dict.relayGuide)}</div>
-      <div>
-        <label class="field-label">${escapeHtml(dict.relayPasteLabel)}</label>
-        <input id="set-pair-paste" class="field-input field-mono" type="text" placeholder="${escapeHtml(
-          dict.relayPastePlaceholder,
-        )}" />
-      </div>
-      <div>
-        <label class="field-label">${escapeHtml(dict.relayUrlLabel)}</label>
-        <input id="set-relay-url" class="field-input field-mono" type="url" placeholder="https://your-relay.workers.dev/room/..." value="${escapeHtml(
-          settings.relayUrl,
-        )}" />
-      </div>
-      <div>
-        <label class="field-label">${escapeHtml(dict.relayTokenLabel)}</label>
-        <input id="set-relay-token" class="field-input field-mono" type="password" value="${escapeHtml(
-          settings.relayToken,
-        )}" />
-      </div>
-      <div>
-        <label class="field-label">${escapeHtml(dict.relayNameLabel)}</label>
-        <input id="set-relay-name" class="field-input" type="text" placeholder="MacBook Pro" value="${escapeHtml(
-          settings.relayName,
-        )}" />
-      </div>
-      <div class="row-actions">
-        <button type="button" class="btn-ink-sm" data-action="save-relay">${escapeHtml(
-          dict.relayConnectBtn,
-        )}</button>
-        ${
-          settings.mode === "relay"
-            ? `<button type="button" class="btn-quiet-sm" data-action="disconnect-relay">${escapeHtml(
-                dict.relayDisconnectBtn,
-              )}</button>`
-            : ""
-        }
       </div>`;
   } else {
     tabBody = `
@@ -1003,7 +908,6 @@ function renderSettingsModalHtml(): string {
       </div>
       <div class="modal-tabs">
         <button type="button" class="modal-tab${settingsTab === "cloud" ? " active" : ""}" data-settings-tab="cloud">${escapeHtml(dict.tabCloud)}</button>
-        <button type="button" class="modal-tab${settingsTab === "relay" ? " active" : ""}" data-settings-tab="relay">${escapeHtml(dict.tabRelay)}</button>
         <button type="button" class="modal-tab${settingsTab === "general" ? " active" : ""}" data-settings-tab="general">${escapeHtml(dict.tabGeneral)}</button>
       </div>
       <div class="modal-body">${tabBody}</div>
@@ -1100,11 +1004,7 @@ function render(): void {
           .join("");
 
   const statusCardTitle = configured ? ep.label : dict.statusPreviewTitle;
-  const statusCardSub = !configured
-    ? dict.statusPreviewSub
-    : settings.mode === "relay"
-      ? dict.statusRelaySub
-      : dict.statusCloudSub;
+  const statusCardSub = configured ? dict.statusCloudSub : dict.statusPreviewSub;
 
   const starterIcons = [ICONS.spark, ICONS.code, ICONS.book];
   const welcomeHtml = `<div class="welcome-wrap">
@@ -1300,16 +1200,10 @@ function bindDynamicElements(): void {
     picker.value = "";
   });
 
-  const pairPaste = document.getElementById("set-pair-paste") as HTMLInputElement | null;
-  pairPaste?.addEventListener("input", () => {
-    const parsed = parsePairingLink(pairPaste.value);
-    if (!parsed) return;
-    const urlEl = document.getElementById("set-relay-url") as HTMLInputElement | null;
-    const tokEl = document.getElementById("set-relay-token") as HTMLInputElement | null;
-    const nameEl = document.getElementById("set-relay-name") as HTMLInputElement | null;
-    if (urlEl) urlEl.value = parsed.url;
-    if (tokEl && parsed.token) tokEl.value = parsed.token;
-    if (nameEl && parsed.name) nameEl.value = parsed.name;
+  const keySession = document.getElementById("set-key-session") as HTMLInputElement | null;
+  keySession?.addEventListener("change", () => {
+    settings.keyStorage = keySession.checked ? "session" : "local";
+    saveSettings();
   });
 
   const tempRange = document.getElementById("set-temp") as HTMLInputElement | null;
@@ -1433,7 +1327,6 @@ document.addEventListener("click", (e) => {
   if (modelBtn) {
     const prov = modelBtn.getAttribute("data-select-model") as WebProviderId;
     const model = modelBtn.getAttribute("data-model-name") ?? "";
-    settings.mode = "cloud";
     settings.providerId = prov;
     if (prov !== "custom" && model) settings.model = model;
     modelMenuOpen = false;
@@ -1504,12 +1397,6 @@ function runAction(act: string): void {
       settingsOpen = true;
       render();
       break;
-    case "open-settings-relay":
-      modelMenuOpen = false;
-      settingsTab = "relay";
-      settingsOpen = true;
-      render();
-      break;
     case "close-modals":
       settingsOpen = false;
       cmdOpen = false;
@@ -1541,12 +1428,6 @@ function runAction(act: string): void {
     case "openrouter-oauth":
       void startOpenRouterOAuth();
       break;
-    case "activate-relay":
-      settings.mode = "relay";
-      modelMenuOpen = false;
-      saveSettings();
-      render();
-      break;
     case "save-cloud": {
       const keyEl = document.getElementById("set-api-key") as HTMLInputElement | null;
       if (keyEl) settings.keys[settings.providerId] = keyEl.value.trim();
@@ -1559,34 +1440,12 @@ function runAction(act: string): void {
         const sel = document.getElementById("set-model-select") as HTMLSelectElement | null;
         if (sel) settings.model = sel.value;
       }
-      settings.mode = "cloud";
       saveSettings();
       settingsOpen = false;
       showToast(COPY[lang].savedToast);
       render();
       break;
     }
-    case "save-relay": {
-      settings.relayUrl =
-        (document.getElementById("set-relay-url") as HTMLInputElement | null)?.value.trim() ?? "";
-      settings.relayToken =
-        (document.getElementById("set-relay-token") as HTMLInputElement | null)?.value.trim() ?? "";
-      settings.relayName =
-        (document.getElementById("set-relay-name") as HTMLInputElement | null)?.value.trim() ?? "";
-      if (settings.relayUrl) settings.mode = "relay";
-      saveSettings();
-      settingsOpen = false;
-      showToast(COPY[lang].savedToast);
-      render();
-      break;
-    }
-    case "disconnect-relay":
-      settings.mode = "cloud";
-      saveSettings();
-      settingsOpen = false;
-      showToast(COPY[lang].savedToast);
-      render();
-      break;
     case "save-general":
       settings.systemPrompt =
         (document.getElementById("set-sys-prompt") as HTMLTextAreaElement | null)?.value ?? "";
@@ -1658,6 +1517,15 @@ document.addEventListener("keydown", (e) => {
   }
 });
 
+// Another tab switched to session-only keys: follow it, or our next save would put them back.
+window.addEventListener("storage", (e) => {
+  if (e.key !== STORAGE_SETTINGS_KEY || settings.keyStorage === "session") return;
+  if (loadWebSettings(localStorage, sessionStorage).keyStorage !== "session") return;
+  settings.keyStorage = "session";
+  saveSettings();
+  if (settingsOpen) render();
+});
+
 async function boot(): Promise<void> {
   initTheme();
   document.documentElement.lang = lang === "zh" ? "zh-CN" : "en";
@@ -1668,7 +1536,6 @@ async function boot(): Promise<void> {
     if (key) {
       settings.keys.openrouter = key;
       settings.providerId = "openrouter";
-      settings.mode = "cloud";
       saveSettings();
       showToast(COPY[lang].oauthSuccess);
       render();

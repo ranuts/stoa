@@ -13,7 +13,7 @@
 
 Native cross-platform local LLM & Agent workbench built with [Longbridge NSH (Native Shell)](https://github.com/longbridge/nsh) and [`llama.cpp`](https://github.com/ggml-org/llama.cpp) — running natively across **macOS, Windows, Linux, iOS, Android**, plus a zero-install **Web Workbench** at **[stoa.chaxus.com](https://stoa.chaxus.com)**.
 
-Stoa combines a **native lightweight footprint** (AppKit / Win32 / GTK4 / UIKit / Android + Rust runtime, ~14 MB slim bundles with 1-click on-demand `llama-server` install, zero Electron tax), **maximum out-of-the-box local performance** (`32K Q8` KV cache, zero-VRAM `N-gram` speculative decoding, SSD KV slot persistence, seamless auto-start/auto-unload), a **Mobile Companion & Remote Desktop bridge** (run prompts, approve HITL tool calls, switch across multiple computers, and view/control your Mac screen over LAN Wi-Fi or a self-hosted 5G Cloudflare Worker relay), and an instant **Web Workbench** (`BYOK` Cloud APIs + 5G Remote Desktop pairing).
+Stoa combines a **native lightweight footprint** (AppKit / Win32 / GTK4 / UIKit / Android + Rust runtime, ~14 MB slim bundles with 1-click on-demand `llama-server` install, zero Electron tax), **maximum out-of-the-box local performance** (`32K Q8` KV cache, zero-VRAM `N-gram` speculative decoding, SSD KV slot persistence, seamless auto-start/auto-unload), a **Mobile Companion & Remote Desktop bridge** (run prompts, approve HITL tool calls, switch across multiple computers, and view/control your Mac screen over LAN Wi-Fi or a self-hosted 5G Cloudflare Worker relay), and an instant **Web Workbench** (`BYOK` Cloud APIs).
 
 <p align="center">
   <picture>
@@ -27,7 +27,7 @@ Stoa combines a **native lightweight footprint** (AppKit / Win32 / GTK4 / UIKit 
 
 ### Web Workbench — Zero Install
 
-- **Try instantly in browser**: Open **[stoa.chaxus.com](https://stoa.chaxus.com)** — stream an interactive preview immediately with zero sign-up, bring your own Cloud API key (OpenRouter / OpenAI / Anthropic / Gemini / DeepSeek), or pair over 5G Relay to control your desktop's local models and workspace.
+- **Try instantly in browser**: Open **[stoa.chaxus.com](https://stoa.chaxus.com)** — stream an interactive preview immediately with zero sign-up, or bring your own Cloud API key (OpenRouter / OpenAI / Anthropic / Gemini / DeepSeek).
 - **All-platform Download Portal**: Visit **[stoa.chaxus.com/download](https://stoa.chaxus.com/download)** (also serves [`/llms.txt`](https://stoa.chaxus.com/llms.txt) and [`/releases.json`](https://stoa.chaxus.com/releases.json) for AI agents and automated installers).
 
 ### macOS (Apple Silicon) — Slim Native Bundle
@@ -70,7 +70,7 @@ brew install --cask --no-quarantine https://raw.githubusercontent.com/chaxus/sto
 ## Highlights
 
 - **Web Workbench (`stoa.chaxus.com`) & Monochrome Editorial Download Site (`site/`)**
-  - **Instant Browser Workbench (`/`)**: Pure Web-Native Stoa Workbench (`site/src/web-app.ts`) with browser `Storage` persistence, BYOK Cloud-API direct SSE, OpenRouter OAuth, 5G E2EE Relay support, and contextual native-app download links.
+  - **Instant Browser Workbench (`/`)**: Pure Web-Native Stoa Workbench (`site/src/web-app.ts`) with browser `Storage` persistence, BYOK Cloud-API direct SSE, OpenRouter OAuth, and contextual native-app download links.
   - **Agent- & SEO-Ready Download Route (`/download`)**: Built with `ranui`, `@alixex/ranview`, and `ranuts` on Cloudflare Workers Static Assets — zero-JS SSR HTML, `SoftwareApplication` & `FAQPage` JSON-LD, Light/Dark screenshots, plus machine-readable `/llms.txt` and `/releases.json`.
 - **Mobile Companion 2.0, Multi-Desktop Switcher & Remote Screen Control**
   - **Mobile-Native UX**: 2-path first-run onboarding (Pair Desktop vs Cloud API), Master-Detail Settings & Bottom-Sheet modals, 3-step `Network` pairing wizard, and a centered TopBar device/model pill.
@@ -133,7 +133,7 @@ Built once on [Longbridge NSH](https://github.com/longbridge/nsh), Stoa targets 
 | **Linux** | GTK 4 / Pango | On-demand `llama-server` or bundled `libllama`/`libggml` (`Stoa-linux-x64.tar.gz`) | `bash scripts/package.sh linux` |
 | **Android** | Native Android Views | Mobile Companion 2.0 + Remote Screen (LAN Wi-Fi / 5G Relay) + Cloud APIs | `nsh package --target android` |
 | **iOS** | UIKit / CoreText | Mobile Companion 2.0 + Remote Screen (LAN Wi-Fi / 5G Relay) + Cloud APIs | `nsh package --target ios` |
-| **Web** | Browser (`stoa.chaxus.com`) | Tailored `nsh` Web Workbench (BYOK Cloud APIs + 5G Relay) + `/download` portal | `cd site && bun run build` |
+| **Web** | Browser (`stoa.chaxus.com`) | Tailored `nsh` Web Workbench (BYOK Cloud APIs) + `/download` portal | `cd site && bun run build` |
 
 ## Documentation & Changelogs
 

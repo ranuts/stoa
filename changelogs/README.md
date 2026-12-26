@@ -4,6 +4,7 @@ Process notes, architecture decisions, and verification logs for `chaxus/stoa`.
 
 | Date | Entry | Summary |
 | --- | --- | --- |
+| 2026-12-27 | [web-workbench-hardening](2026-12-27-web-workbench-hardening.md) | Fix the Markdown hang, remove the non-working relay mode, verify OAuth state, add security headers and session-only keys, and guard deploys against a missing OTA manifest |
 | 2026-12-27 | [tool-execution-safety](2026-12-27-tool-execution-safety.md) | Confirm destructive commands even in Auto mode, sandbox Linux shells with bubblewrap, stop tools on Stop, and fix edit_file, glob and undo correctness |
 | 2026-12-27 | [queue-and-approval-scoping](2026-12-27-queue-and-approval-scoping.md) | Make Clear Queue and thread deletion stop real work, pin queued prompts to their thread and workspace, and scope session approvals to one thread |
 | 2026-12-27 | [thread-persistence-safety](2026-12-27-thread-persistence-safety.md) | Keep lazily loaded threads on startup, recover from a damaged index or missing entries, report read/save failures, checkpoint long turns, and keep paired desktop threads out of local storage |

@@ -13,7 +13,7 @@
 
 基于 [Longbridge NSH (Native Shell)](https://github.com/longbridge/nsh) 与 [`llama.cpp`](https://github.com/ggml-org/llama.cpp) 构建的原生跨平台本地大模型与 Agent 工作台，一套代码原生覆盖 **macOS、Windows、Linux、iOS、Android** 五端，并提供即开即用的 **Web 工作台** **[stoa.chaxus.com](https://stoa.chaxus.com)**。
 
-Stoa 围绕四大核心体验打造：**极致轻量的原生客户端**（AppKit / Win32 / GTK4 / UIKit / Android + Rust 运行时，约 14 MB 精简安装包 + 一键按需安装 `llama-server`，零 Electron 内存税）、**开箱拉满的本地推理性能**（`32K Q8` KV 量化、`N-gram` 投机解码、SSD KV 持久化、无感自动启停）、**手机端远程控制多台桌面端 & 实时远程桌面**（局域网直连或自托管 Cloudflare Workers 5G 休眠中继，手机随时发消息、审批高危工具调用、一键切换多台电脑并实时触控 Mac 屏幕），以及**零安装的浏览器工作台**（自带云端 API Key 或通过 5G 中继直连桌面端）。
+Stoa 围绕四大核心体验打造：**极致轻量的原生客户端**（AppKit / Win32 / GTK4 / UIKit / Android + Rust 运行时，约 14 MB 精简安装包 + 一键按需安装 `llama-server`，零 Electron 内存税）、**开箱拉满的本地推理性能**（`32K Q8` KV 量化、`N-gram` 投机解码、SSD KV 持久化、无感自动启停）、**手机端远程控制多台桌面端 & 实时远程桌面**（局域网直连或自托管 Cloudflare Workers 5G 休眠中继，手机随时发消息、审批高危工具调用、一键切换多台电脑并实时触控 Mac 屏幕），以及**零安装的浏览器工作台**（自带云端 API Key）。
 
 <p align="center">
   <picture>
@@ -27,7 +27,7 @@ Stoa 围绕四大核心体验打造：**极致轻量的原生客户端**（AppKi
 
 ### Web 工作台 — 免安装直接体验
 
-- **浏览器即开即用**：访问 **[stoa.chaxus.com](https://stoa.chaxus.com)** —— 无需登录即可直接流式体验交互演示，也可配置自己的云端 API Key（OpenRouter / OpenAI / Anthropic / Gemini / DeepSeek），或通过 5G 中继配对桌面端远程调用本地模型与工作区。
+- **浏览器即开即用**：访问 **[stoa.chaxus.com](https://stoa.chaxus.com)** —— 无需登录即可直接流式体验交互演示，也可配置自己的云端 API Key（OpenRouter / OpenAI / Anthropic / Gemini / DeepSeek）。
 - **全平台下载门户**：访问 **[stoa.chaxus.com/download](https://stoa.chaxus.com/download)**（同时提供面向 AI Agent 与自动化工具的 [`/llms.txt`](https://stoa.chaxus.com/llms.txt) 与 [`/releases.json`](https://stoa.chaxus.com/releases.json)）。
 
 ### macOS（Apple Silicon）— 精简原生包
@@ -70,7 +70,7 @@ brew install --cask --no-quarantine https://raw.githubusercontent.com/chaxus/sto
 ## 核心能力
 
 - **Web 工作台（`stoa.chaxus.com`）与 Monochrome Editorial 下载站（`site/`）**
-  - **即开即用 Web 首页（`/`）**：纯 Web 原生 Stoa 工作台（`site/src/web-app.ts`），支持浏览器 `Storage` 持久化、自带 API Key 直连 SSE、OpenRouter OAuth、5G 端到端加密远程中继，以及克制的原生客户端下载引导。
+  - **即开即用 Web 首页（`/`）**：纯 Web 原生 Stoa 工作台（`site/src/web-app.ts`），支持浏览器 `Storage` 持久化、自带 API Key 直连 SSE、OpenRouter OAuth，以及克制的原生客户端下载引导。
   - **面向 Agent 与 SEO 友好的下载页（`/download`）**：基于 `ranui` + `@alixex/ranview` + `ranuts` 构建并部署于 Cloudflare Workers Static Assets，提供零 JS 可读 SSR、完整 `SoftwareApplication` / `FAQPage` JSON-LD、亮暗双态产品截图，以及 `/llms.txt` 与 `/releases.json`。
 - **移动端伴侣 2.0、多电脑一键切换 & 远程桌面操控**
   - **移动端原生体验升级**：首次启动双路径引导（配对桌面端 / 直连云端 API）、Master-Detail 偏好设置与底部抽屉弹层、3 步式网络配对向导，以及居中顶栏设备/模型胶囊。
@@ -133,7 +133,7 @@ cd site && bun install && bun run build
 | **Linux** | GTK 4 / Pango | 按需安装或自动打入 `llama-server` 与 `libllama`/`libggml`（`Stoa-linux-x64.tar.gz`） | `bash scripts/package.sh linux` |
 | **Android** | Native Android Views | 移动端伴侣 2.0 + 远程桌面（局域网 / 5G 中继）+ 云端 API | `nsh package --target android` |
 | **iOS** | UIKit / CoreText | 移动端伴侣 2.0 + 远程桌面（局域网 / 5G 中继）+ 云端 API | `nsh package --target ios` |
-| **Web** | 浏览器（`stoa.chaxus.com`） | 裁剪版 `nsh` Web 工作台（BYOK 云端 API + 5G 中继）+ `/download` 下载页 | `cd site && bun run build` |
+| **Web** | 浏览器（`stoa.chaxus.com`） | 裁剪版 `nsh` Web 工作台（BYOK 云端 API）+ `/download` 下载页 | `cd site && bun run build` |
 
 ## 文档与变更日志
 
