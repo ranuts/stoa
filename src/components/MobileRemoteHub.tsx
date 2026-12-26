@@ -13,8 +13,6 @@ export interface MobileRemoteHubProps {
   activeDevice: () => RemoteDesktopConfig | null;
   connected: () => boolean;
   lastError?: () => string;
-  customRelayUrl?: () => string;
-  onSaveCustomRelayUrl?: (url: string) => void;
   pendingApproval: () => boolean;
   pendingApprovalDetail?: () => { toolName: string; summary: string } | null;
   modelName?: () => string;
@@ -36,7 +34,6 @@ export interface MobileRemoteHubProps {
   onCyclePermission?: () => void;
   onStopGeneration?: () => void;
   onPairDesktop: (rawLink: string) => void;
-  onPairByRelayCode?: (code: string, relayUrl?: string) => Promise<boolean>;
   onPairByPin?: (hostOrIp: string, pin: string) => Promise<boolean>;
   onRetryConnection?: () => void;
   onSelectDevice: (id: string) => void;
@@ -51,15 +48,14 @@ export interface MobileRemoteHubProps {
 
 /**
  * First-class Mobile Tab 2 ("Remote" / "远程"):
- * - Primary Android-friendly 6-digit PIN + IP pairing (zero QR / zero cross-device clipboard friction)
- * - 1-tap clipboard & manual link fallback
+ * - Pairing on the same network: IP + 6-digit code
+ * - Pairing from anywhere: QR code, or the link copied on the desktop
  * - Deduplicated active desktop card with real offline diagnostics + 1-tap Retry Connection
  * - Prominent UU-style Remote Screen & Control launch
  */
 export function MobileRemoteHub(props: MobileRemoteHubProps) {
   const L = (k: I18nKey, p?: Record<string, string | number>) => tr(props.locale(), k, p);
   const showManualPair = signal(false);
-  const showLanOptions = signal(true);
   const showAddForm = signal(false);
   const pairInput = signal("");
   const hostInput = signal("");
@@ -71,14 +67,6 @@ export function MobileRemoteHub(props: MobileRemoteHubProps) {
       showManualPair.set(true);
       if (props.devices().length > 0) showAddForm.set(true);
       props.onConsumeAutoExpandManual?.();
-    }
-  });
-
-  // Pre-fill saved personal 5G Relay URL (never overwrite with stale LAN IP)
-  effect(() => {
-    const savedRelay = props.customRelayUrl?.().trim() ?? "";
-    if (savedRelay && !hostInput()) {
-      hostInput.set(savedRelay);
     }
   });
 
@@ -108,24 +96,9 @@ export function MobileRemoteHub(props: MobileRemoteHubProps) {
   const submitPinPair = () => {
     if (pinBusy()) return;
     const rawTarget = hostInput().trim();
-    const isRelayTarget = /^https?:\/\//i.test(rawTarget);
-    if (isRelayTarget && props.onPairByRelayCode) {
-      hapticImpact("medium");
-      pinBusy.set(true);
-      if (rawTarget !== (props.customRelayUrl?.().trim() ?? "")) {
-        props.onSaveCustomRelayUrl?.(rawTarget);
-      }
-      void props
-        .onPairByRelayCode(pinInput(), rawTarget)
-        .then((ok) => {
-          if (ok) {
-            pinInput.set("");
-            showAddForm.set(false);
-          }
-        })
-        .finally(() => {
-          pinBusy.set(false);
-        });
+    // The 6-digit code only works on the same network; a relay never sees pairing secrets
+    if (/^https:\/\//i.test(rawTarget)) {
+      props.onNotice(L("mobileNav.pinRelayNotice"));
       return;
     }
     if (rawTarget && props.onPairByPin) {
@@ -144,7 +117,7 @@ export function MobileRemoteHub(props: MobileRemoteHubProps) {
         });
       return;
     }
-    props.onNotice(L("settings.relayRequiredNotice"));
+    props.onNotice(L("mobileNav.pinIpMissing"));
   };
 
   const activeInfo = () => {
@@ -214,16 +187,14 @@ export function MobileRemoteHub(props: MobileRemoteHubProps) {
         </If>
       </View>
 
-      <If when={Boolean(props.onPairByPin || props.onPairByRelayCode)}>
+      <If when={Boolean(props.onPairByPin)}>
         <View class="flex-col gap-2.5">
-          <If when={showLanOptions()}>
-            <Input
-              class="w-full h-12 px-4 rounded-2xl bg-background border border-input text-sm text-foreground placeholder:text-muted-foreground"
-              placeholder={L("mobileNav.pinIpPlaceholder")}
-              value={hostInput()}
-              onChange={(e) => hostInput.set(e.value)}
-            />
-          </If>
+          <Input
+            class="w-full h-12 px-4 rounded-2xl bg-background border border-input text-sm text-foreground placeholder:text-muted-foreground"
+            placeholder={L("mobileNav.pinIpPlaceholder")}
+            value={hostInput()}
+            onChange={(e) => hostInput.set(e.value)}
+          />
           <Input
             class="w-full h-12 px-4 rounded-2xl bg-background border border-input text-base font-medium text-foreground placeholder:text-muted-foreground"
             placeholder={L("mobileNav.pinCodePlaceholder")}

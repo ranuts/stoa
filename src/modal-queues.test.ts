@@ -45,6 +45,7 @@ describe("Modal queues & local small-model optimizations", () => {
 
   test("createModalQueues serializes concurrent HITL requests in FIFO order and caches non-high session approvals", async () => {
     const pendingApproval = signal<{
+      id: string;
       req: ApprovalRequest;
       resolve: (o: ApprovalOutcome) => void;
     } | null>(null);

@@ -42,6 +42,7 @@ export function createModalQueues(
     if (store.pendingApproval() || approvalQueue.length === 0) return;
     const next = approvalQueue.shift()!;
     store.pendingApproval.set({
+      id: `approval-${crypto.randomUUID()}`,
       req: next.req,
       resolve: (outcome) => {
         store.pendingApproval.set(null);

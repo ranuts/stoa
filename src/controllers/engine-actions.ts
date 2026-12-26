@@ -11,14 +11,13 @@ import {
 } from "../engine";
 import {
   getGatewayAuthToken,
-  getGatewayLanIp,
   loadOrCreateCompanionSecrets,
   revokeGatewayPeer,
   startLocalGateway,
   stopLocalGateway,
   type RemoteIncomingCommand,
 } from "../gateway";
-import { tr } from "../i18n";
+import { type I18nKey, tr } from "../i18n";
 import { loadCloudApiKeySecure, saveCloudApiKeySecure } from "../keychain";
 import { pushAppNotification } from "../notifications";
 import { formatDisplayRemoteHost, saveCustomRelayUrl } from "../remote-client";
@@ -253,7 +252,7 @@ export function createEngineActions(hooks: EngineActionHooks) {
       companionToken,
       e2eeKey,
       relayRoomId,
-      allowLan: true,
+      phoneAccess: store.phoneAccess(),
       relayOrigin,
       onRemoteCommand: hooks.onRemoteCommand,
       onPeersChange: (peers) => store.connectedMobilePeers.set(peers),
@@ -266,13 +265,16 @@ export function createEngineActions(hooks: EngineActionHooks) {
     return url;
   }
 
-  function handleRevokeMobilePeer(clientId: string) {
+  /** Phones share one credential, so only new credentials keep a removed phone out. The others must pair again. */
+  async function handleRevokeMobilePeer(clientId: string) {
     revokeGatewayPeer(clientId);
     store.connectedMobilePeers.update((list) => list.filter((p) => p.id !== clientId));
-    showNotice(tr(store.locale(), "settings.peerRevokedNotice"));
+    // Leave the relay a moment to close that phone's socket before this room goes away
+    await new Promise((r) => setTimeout(r, 300));
+    await rotatePairing("settings.peerRevokedNotice");
   }
 
-  async function handleResetPairingCode() {
+  async function rotatePairing(doneNotice: I18nKey) {
     if (!store.gatewayRunning()) return;
     // Preserve developer API authToken so Cursor / Claude Code / MCP stay connected
     const existingAuthToken = getGatewayAuthToken() ?? undefined;
@@ -281,7 +283,23 @@ export function createEngineActions(hooks: EngineActionHooks) {
     store.connectedMobilePeers.set([]);
     try {
       await startGatewayWithCurrentConfig(existingAuthToken, true);
-      showNotice(tr(store.locale(), "settings.pairingResetNotice"));
+      showNotice(tr(store.locale(), doneNotice));
+    } catch (err) {
+      showNotice(err instanceof Error ? err.message : String(err));
+    }
+  }
+
+  /** Opens the gateway to phones or closes it again. API clients on this computer keep their token. */
+  async function handleTogglePhoneAccess() {
+    const next = !(store.gatewayRunning() && store.phoneAccess());
+    const existingAuthToken = getGatewayAuthToken() ?? undefined;
+    store.phoneAccess.set(next);
+    store.gatewayRunning.set(false);
+    store.connectedMobilePeers.set([]);
+    try {
+      await startGatewayWithCurrentConfig(existingAuthToken);
+      store.gatewayAutoStart.set(true);
+      showNotice(tr(store.locale(), next ? "notices.phoneAccessOn" : "notices.phoneAccessOff"));
     } catch (err) {
       showNotice(err instanceof Error ? err.message : String(err));
     }
@@ -292,6 +310,7 @@ export function createEngineActions(hooks: EngineActionHooks) {
       stopLocalGateway();
       store.gatewayRunning.set(false);
       store.gatewayAutoStart.set(false);
+      store.phoneAccess.set(false);
       store.connectedMobilePeers.set([]);
       showNotice(tr(store.locale(), "notices.gatewayStopped"));
       return;
@@ -299,13 +318,7 @@ export function createEngineActions(hooks: EngineActionHooks) {
     try {
       const url = await startGatewayWithCurrentConfig();
       store.gatewayAutoStart.set(true);
-      const relayInfo = formatDisplayRemoteHost(store.customRelayUrl());
-      const lan = getGatewayLanIp();
-      if (relayInfo.host) {
-        showNotice(`Gateway online · 5G Relay (${relayInfo.host})`);
-      } else {
-        showNotice(lan ? `Gateway online (${lan}:11435 · Mobile Companion ready)` : `Gateway online at ${url}`);
-      }
+      showNotice(tr(store.locale(), "notices.gatewayOnline", { url }));
     } catch (err) {
       showNotice(err instanceof Error ? err.message : String(err));
     }
@@ -513,8 +526,9 @@ export function createEngineActions(hooks: EngineActionHooks) {
     handleDownloadModel,
     startGatewayWithCurrentConfig,
     handleToggleGateway,
+    handleTogglePhoneAccess,
     handleRevokeMobilePeer,
-    handleResetPairingCode,
+    handleResetPairingCode: () => rotatePairing("settings.pairingResetNotice"),
     handleSaveCustomRelayUrl,
     handleConnectMcp,
     handleLoadMcpRegistry,

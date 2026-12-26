@@ -180,7 +180,7 @@ let FAILOVER_CANDIDATES = [];
 const AUTH_TOKEN = String(cfg.authToken || "");
 const COMPANION_TOKEN = String(cfg.companionToken || AUTH_TOKEN);
 const E2EE_KEY = String(cfg.e2eeKey || "");
-const PAIR_PIN = String(cfg.pairPin || "").replace(/\D/g, "").slice(0, 6);
+const PAIR_PIN = String(cfg.pairPin || "").replace(/\\D/g, "").slice(0, 6);
 const pinAttemptsByIp = new Map();
 
 let e2eeCryptoKeyPromise = null;
@@ -204,43 +204,95 @@ function getE2eeKeyObj() {
   }
   return e2eeCryptoKeyPromise;
 }
-async function encryptE2eeEnvelope(payload, kind) {
+// Wire format shared with src/e2ee.ts: kind and delta are authenticated, so a relay cannot relabel an envelope.
+const E2EE_WINDOW_MS = 180_000;
+const e2eeAad = (kind, delta) => new TextEncoder().encode("stoa-e2ee-v2|" + kind + "|" + (delta ? "1" : "0"));
+async function encryptE2eeEnvelope(payload, kind, delta = false) {
   const key = await getE2eeKeyObj();
   if (!key) return null;
   const iv = new Uint8Array(12);
   globalThis.crypto.getRandomValues(iv);
-  const plain = new TextEncoder().encode(JSON.stringify(payload));
-  const ct = await globalThis.crypto.subtle.encrypt({ name: "AES-GCM", iv }, key, plain);
+  const plain = new TextEncoder().encode(JSON.stringify({ ...payload, _ts: Date.now() }));
+  const ct = await globalThis.crypto.subtle.encrypt(
+    { name: "AES-GCM", iv, additionalData: e2eeAad(kind, delta) },
+    key,
+    plain,
+  );
   return {
     type: "e2ee",
     kind,
     iv: Buffer.from(iv).toString("base64"),
     ct: Buffer.from(new Uint8Array(ct)).toString("base64"),
+    ...(delta ? { delta: true } : {}),
   };
 }
-async function decryptE2eeEnvelope(env) {
+const seenCommandIvs = new Map();
+/** Opens a phone command. Returns null for a wrong key, a stale timestamp or an envelope seen before. */
+async function decryptCommandEnvelope(env) {
   const key = await getE2eeKeyObj();
-  if (!key || !env?.iv || !env?.ct) return null;
+  if (!key || typeof env?.iv !== "string" || typeof env?.ct !== "string") return null;
   try {
+    const iv = b64ToU8(env.iv);
     const plain = await globalThis.crypto.subtle.decrypt(
-      { name: "AES-GCM", iv: b64ToU8(env.iv) },
+      { name: "AES-GCM", iv, additionalData: e2eeAad("command", false) },
       key,
       b64ToU8(env.ct),
     );
     const parsed = JSON.parse(new TextDecoder().decode(plain));
-    // Replay protection for incoming mobile commands (3-minute window)
-    if (
-      parsed &&
-      typeof parsed === "object" &&
-      typeof parsed._ts === "number" &&
-      Math.abs(Date.now() - parsed._ts) > 180_000
-    ) {
-      return null;
+    const now = Date.now();
+    if (!parsed || typeof parsed !== "object" || typeof parsed._ts !== "number") return null;
+    if (Math.abs(now - parsed._ts) > E2EE_WINDOW_MS) return null;
+    for (const [seenIv, at] of seenCommandIvs) {
+      if (now - at > E2EE_WINDOW_MS * 2) seenCommandIvs.delete(seenIv);
     }
+    const ivKey = Buffer.from(iv).toString("base64");
+    if (seenCommandIvs.has(ivKey)) return null;
+    seenCommandIvs.set(ivKey, now);
     return parsed;
   } catch {
     return null;
   }
+}
+
+/** Turns a decrypted phone command into the event the desktop app reads, or null when it is not allowed. */
+function toRemoteEvent(cmd) {
+  const type = cmd?.type;
+  if (type === "prompt") {
+    const text = String(cmd.text || "").trim().slice(0, 32000);
+    const sessionId = typeof cmd.sessionId === "string" ? cmd.sessionId.slice(0, 128) : undefined;
+    return text ? { __stoa_remote: type, sessionId, text } : null;
+  }
+  if (type === "approval") {
+    const { decision, approvalId } = cmd;
+    if (decision !== "allow-once" && decision !== "allow-session" && decision !== "deny") return null;
+    if (typeof approvalId !== "string" || !approvalId) return null;
+    const feedback = typeof cmd.feedback === "string" ? cmd.feedback.slice(0, 2000) : undefined;
+    return { __stoa_remote: type, approvalId: approvalId.slice(0, 64), decision, feedback };
+  }
+  if (type === "select_model") {
+    const modelId = String(cmd.modelId || "").trim().slice(0, 160);
+    return modelId ? { __stoa_remote: type, modelId } : null;
+  }
+  // Auto mode skips confirmations, so it can only be turned on at the desktop itself.
+  if (type === "set_permission") {
+    return cmd.mode === "readonly" || cmd.mode === "ask" ? { __stoa_remote: type, mode: cmd.mode } : null;
+  }
+  if (type === "set_auto_route") {
+    return typeof cmd.enabled === "boolean" ? { __stoa_remote: type, enabled: cmd.enabled } : null;
+  }
+  if (type === "set_turn_options") {
+    return {
+      __stoa_remote: type,
+      ...(typeof cmd.webSearchEnabled === "boolean" ? { webSearchEnabled: cmd.webSearchEnabled } : {}),
+      ...(typeof cmd.enableThinking === "boolean" ? { enableThinking: cmd.enableThinking } : {}),
+    };
+  }
+  return type === "abort" || type === "new_session" ? { __stoa_remote: type } : null;
+}
+function emitRemoteCmd(cmd) {
+  const event = toRemoteEvent(cmd);
+  if (event) console.log(JSON.stringify(event));
+  return Boolean(event);
 }
 const RELAY_ORIGIN = trimSlash(String(cfg.relayOrigin || ""));
 const RELAY_SECRET = String(cfg.relaySecret || "");
@@ -560,52 +612,20 @@ $.CGEventPost($.kCGHIDEventTap, ev);
   }
 }
 
-if (RELAY_ORIGIN && RELAY_ROOM_ID && COMPANION_TOKEN) {
-  const emitRemoteCmd = (cmd) => {
-    if (cmd && cmd.type) {
-      console.log(JSON.stringify({
-        __stoa_remote: cmd.type,
-        sessionId: cmd.sessionId,
-        text: cmd.text,
-        modelId: cmd.modelId,
-        mode: cmd.mode,
-        enabled: cmd.enabled,
-        webSearchEnabled: cmd.webSearchEnabled,
-        enableThinking: cmd.enableThinking,
-        decision: cmd.decision,
-        feedback: cmd.feedback,
-      }));
-    }
-  };
-
-  const registerRelayPin = () => {
-    if (!PAIR_PIN || !RELAY_ORIGIN || !RELAY_ROOM_ID) return;
-    const headers = { "Content-Type": "application/json" };
-    if (RELAY_SECRET) headers["X-Relay-Secret"] = RELAY_SECRET;
-    void fetch(\`\${RELAY_ORIGIN}/pair/register\`, {
-      method: "POST",
-      headers,
-      body: JSON.stringify({
-        code: PAIR_PIN,
-        roomId: RELAY_ROOM_ID,
-        token: COMPANION_TOKEN,
-        name: String(os.hostname() || "").trim().replace(/\.local$/, "") || "Desktop",
-        e2eeKey: E2EE_KEY,
-      }),
-    }).catch(() => {});
-  };
-  registerRelayPin();
-  const pinRefreshTimer = setInterval(registerRelayPin, 8 * 60 * 1000);
-  if (pinRefreshTimer && typeof pinRefreshTimer.unref === "function") pinRefreshTimer.unref();
-
+if (RELAY_ORIGIN && RELAY_ROOM_ID && COMPANION_TOKEN && E2EE_KEY) {
   if (typeof globalThis.WebSocket === "function") {
     const wsScheme = RELAY_ORIGIN.startsWith("https://")
       ? "wss://" + RELAY_ORIGIN.slice("https://".length)
       : RELAY_ORIGIN.startsWith("http://")
         ? "ws://" + RELAY_ORIGIN.slice("http://".length)
         : RELAY_ORIGIN;
-    const keyParam = RELAY_SECRET ? \`&key=\${encodeURIComponent(RELAY_SECRET)}\` : "";
-    const wsUrl = \`\${wsScheme}/room/\${RELAY_ROOM_ID}/stoa/v1/ws?role=desktop&token=\${encodeURIComponent(COMPANION_TOKEN)}\${keyParam}\`;
+    const wsUrl = \`\${wsScheme}/room/\${RELAY_ROOM_ID}/stoa/v1/ws?role=desktop\`;
+    // Credentials travel as subprotocols: URLs end up in access logs, headers do not.
+    const wsProtocols = [
+      "stoa.v2",
+      "auth." + Buffer.from(COMPANION_TOKEN).toString("base64url"),
+      ...(RELAY_SECRET ? ["key." + Buffer.from(RELAY_SECRET).toString("base64url")] : []),
+    ];
     let ws = null;
     let backoffMs = 2000;
     let pingTimer = null;
@@ -636,7 +656,7 @@ if (RELAY_ORIGIN && RELAY_ROOM_ID && COMPANION_TOKEN) {
           ts: frame.ts || Date.now(),
         };
         const enc = await encryptE2eeEnvelope(frameObj, "screen_frame");
-        ws.send(JSON.stringify(enc || frameObj));
+        if (enc && ws && ws.readyState === 1) ws.send(JSON.stringify(enc));
       } catch {}
     };
 
@@ -683,20 +703,33 @@ if (RELAY_ORIGIN && RELAY_ROOM_ID && COMPANION_TOKEN) {
         const isDelta = !full && !Array.isArray(snap.sessions);
         void (async () => {
           try {
-            const enc = await encryptE2eeEnvelope(snap, "state");
-            if (ws && ws.readyState === 1) {
-              const out = enc
-                ? { ...enc, ...(isDelta ? { delta: true } : {}) }
-                : { type: "state", state: snap };
-              ws.send(JSON.stringify(out));
-            }
+            const enc = await encryptE2eeEnvelope(snap, "state", isDelta);
+            if (enc && ws && ws.readyState === 1) ws.send(JSON.stringify(enc));
           } catch {
             // reconnect will sync state
           }
         })();
       }
     };
-    onDesktopStateChanged = () => sendStateNow(false);
+    // The relay cannot read the state, so tell it only that something happened: it may alert a closed phone app.
+    let notifiedApprovalId = "";
+    let wasGenerating = false;
+    const notifyRelay = () => {
+      const approvalId = String(latestWireSnapshot?.pendingApproval?.id || "");
+      const generating = Boolean(latestWireSnapshot?.isGenerating);
+      const event = approvalId && approvalId !== notifiedApprovalId
+        ? "approval"
+        : wasGenerating && !generating ? "reply" : "";
+      notifiedApprovalId = approvalId;
+      wasGenerating = generating;
+      if (event && ws && ws.readyState === 1) {
+        try { ws.send(JSON.stringify({ type: "notify", event })); } catch {}
+      }
+    };
+    onDesktopStateChanged = () => {
+      sendStateNow(false);
+      notifyRelay();
+    };
     forwardRevokeToRelay = (clientId) => {
       if (ws && ws.readyState === 1) {
         try {
@@ -710,12 +743,11 @@ if (RELAY_ORIGIN && RELAY_ROOM_ID && COMPANION_TOKEN) {
     const connectRelayWs = () => {
       reconnectTimer = null;
       try {
-        const sock = new globalThis.WebSocket(wsUrl);
+        const sock = new globalThis.WebSocket(wsUrl, wsProtocols);
         ws = sock;
         sock.addEventListener("open", () => {
           backoffMs = 2000;
           sendStateNow(true);
-          registerRelayPin();
           if (pingTimer) clearInterval(pingTimer);
           if (pongTimer) { clearTimeout(pongTimer); pongTimer = null; }
           // "ping" is answered at Cloudflare edge without waking Durable Object from hibernation
@@ -741,6 +773,10 @@ if (RELAY_ORIGIN && RELAY_ROOM_ID && COMPANION_TOKEN) {
               sendStateNow(true);
               return;
             }
+            if (msg && msg.type === "no_viewers") {
+              stopScreenStream();
+              return;
+            }
             if (msg && msg.type === "peers" && Array.isArray(msg.peers)) {
               relayPeers.clear();
               for (const p of msg.peers) {
@@ -752,7 +788,7 @@ if (RELAY_ORIGIN && RELAY_ROOM_ID && COMPANION_TOKEN) {
               return;
             }
             if (msg && msg.type === "e2ee" && msg.iv && msg.ct) {
-              void decryptE2eeEnvelope(msg).then((cmd) => {
+              void decryptCommandEnvelope(msg).then((cmd) => {
                 if (!cmd || typeof cmd !== "object") return;
                 if (cmd.type === "screen_control") {
                   if (cmd.action === "start") startScreenStream();
@@ -773,28 +809,6 @@ if (RELAY_ORIGIN && RELAY_ROOM_ID && COMPANION_TOKEN) {
                 }
               });
               return;
-            }
-            if (msg && msg.type === "command" && msg.command) {
-              // Strict E2EE: reject unencrypted commands when E2EE_KEY is configured
-              if (E2EE_KEY) return;
-              const cmd = msg.command;
-              if (cmd.type === "screen_control") {
-                if (cmd.action === "start") startScreenStream();
-                else if (cmd.action === "stop") stopScreenStream();
-                else if (cmd.action === "snapshot") void sendScreenFrameNow(true);
-              } else if (cmd.type === "screen_input") {
-                lastScreenInputAt = Date.now();
-                unchangedStreak = 0;
-                if (screenIdleStopTimer) {
-                  clearTimeout(screenIdleStopTimer);
-                  screenIdleStopTimer = setTimeout(stopScreenStream, 180000);
-                }
-                void executeScreenInput(cmd).then(() => {
-                  setTimeout(() => void sendScreenFrameNow(true), 260);
-                });
-              } else {
-                emitRemoteCmd(cmd);
-              }
             }
           } catch {}
         });
@@ -829,23 +843,16 @@ if (RELAY_ORIGIN && RELAY_ROOM_ID && COMPANION_TOKEN) {
       if (relayBusy) return;
       relayBusy = true;
       try {
-        const enc = E2EE_KEY ? await encryptE2eeEnvelope(latestDesktopState, "state") : null;
-        const statePayload = enc || latestDesktopState;
-        const r = await fetch(pushUrl, {
+        const state = latestDesktopState ? await encryptE2eeEnvelope(latestDesktopState, "state") : null;
+        await fetch(pushUrl, {
           method: "POST",
           headers: {
             Authorization: \`Bearer \${COMPANION_TOKEN}\`,
             ...(RELAY_SECRET ? { "X-Relay-Secret": RELAY_SECRET } : {}),
             "Content-Type": "application/json",
           },
-          body: JSON.stringify({ state: statePayload }),
+          body: JSON.stringify({ state }),
         });
-        if (r.ok) {
-          const data = await r.json();
-          if (Array.isArray(data?.commands) && !E2EE_KEY) {
-            for (const cmd of data.commands) emitRemoteCmd(cmd);
-          }
-        }
       } catch {
         // retry next tick
       } finally {
@@ -891,7 +898,7 @@ function detectLanIpv4() {
       const isPrivateLan =
         addr.startsWith("192.168.") ||
         addr.startsWith("10.") ||
-        /^172\.(1[6-9]|2\d|3[01])\./.test(addr);
+        /^172\\.(1[6-9]|2\\d|3[01])\\./.test(addr);
       let score = 0;
       if (isPrivateLan) score += 100;
       if (isPrimaryPhysical) score += 50;
@@ -974,6 +981,7 @@ const OUTBOUND_SECRET_PATTERNS = [
 ];
 
 function maskOutboundText(text) {
+  if (text.startsWith("data:image/")) return text;
   let out = text;
   for (const re of OUTBOUND_SECRET_PATTERNS) {
     out = out.replace(re, "[REDACTED_SECRET]");
@@ -1029,6 +1037,78 @@ function isCompanionAuthorized(req) {
   const xKey = String(req.headers["x-api-key"] || "");
   return safeEqualStr(auth, \`Bearer \${COMPANION_TOKEN}\`) || safeEqualStr(xKey, COMPANION_TOKEN);
 }
+
+/** Cancels upstream work when the client disconnects. The request's own "close" fires as soon as its body is read. */
+function abortWhenClientLeaves(res) {
+  const ac = new AbortController();
+  res.on("close", () => { if (!res.writableEnded) ac.abort(); });
+  return ac;
+}
+const isRetryableStatus = (status) => status === 429 || status === 502 || status === 503 || status === 504;
+const toChatUrl = (base) =>
+  base.endsWith("/chat/completions") ? base : base + (base.endsWith("/v1") ? "" : "/v1") + "/chat/completions";
+function failoverTargets() {
+  return FAILOVER_CANDIDATES.filter((c) => c && c.baseUrl && !String(c.baseUrl).startsWith("cli://")).map((c) => ({
+    baseUrl: trimSlash(String(c.baseUrl)),
+    apiKey: String(c.apiKey || ""),
+    model: String(c.model || CLOUD_MODEL),
+    route: "cloud-failover",
+  }));
+}
+const cloudTargets = (model) => [
+  { baseUrl: CLOUD_UPSTREAM, apiKey: CLOUD_KEY, model, route: "cloud" },
+  ...failoverTargets(),
+];
+
+function anthropicImageToOpenAi(blk) {
+  const src = blk?.source;
+  const url = src?.type === "base64" && src.data
+    ? "data:" + (src.media_type || "image/png") + ";base64," + src.data
+    : src?.type === "url" ? src.url : "";
+  return url ? { type: "image_url", image_url: { url } } : null;
+}
+function anthropicMessagesToOpenAi(messages) {
+  const out = [];
+  for (const m of Array.isArray(messages) ? messages : []) {
+    if (typeof m?.content === "string") {
+      out.push({ role: m.role, content: m.content });
+      continue;
+    }
+    const texts = [];
+    const images = [];
+    const toolCalls = [];
+    for (const blk of Array.isArray(m?.content) ? m.content : []) {
+      if (blk?.type === "text" && typeof blk.text === "string") texts.push(blk.text);
+      else if (blk?.type === "image") images.push(anthropicImageToOpenAi(blk));
+      else if (blk?.type === "tool_use") {
+        toolCalls.push({
+          id: blk.id || "call_" + toolCalls.length,
+          type: "function",
+          function: { name: blk.name || "", arguments: JSON.stringify(blk.input || {}) },
+        });
+      } else if (blk?.type === "tool_result") {
+        const parts = Array.isArray(blk.content) ? blk.content : [];
+        images.push(...parts.filter((p) => p?.type === "image").map(anthropicImageToOpenAi));
+        out.push({
+          role: "tool",
+          tool_call_id: blk.tool_use_id || "call_0",
+          content: typeof blk.content === "string"
+            ? blk.content
+            : parts.filter((p) => p?.type !== "image").map((p) => p?.text ?? JSON.stringify(p)).join("\\n"),
+        });
+      }
+    }
+    const text = texts.join("\\n");
+    const imageParts = images.filter(Boolean);
+    if (toolCalls.length > 0) out.push({ role: "assistant", content: text || null, tool_calls: toolCalls });
+    else if (imageParts.length > 0) {
+      out.push({ role: m.role, content: [...(text ? [{ type: "text", text }] : []), ...imageParts] });
+    } else if (text) out.push({ role: m.role, content: text });
+  }
+  return out;
+}
+const toAnthropicStopReason = (finish) =>
+  finish === "tool_calls" ? "tool_use" : finish === "length" ? "max_tokens" : "end_turn";
 
 async function handleRequest(req, res) {
   let url = "/";
@@ -1090,7 +1170,7 @@ async function handleRequest(req, res) {
       res.end(JSON.stringify({ error: { message: "Invalid JSON body" } }));
       return;
     }
-    const candidate = String(body.pin || "").replace(/\D/g, "").slice(0, 6);
+    const candidate = String(body.pin || "").replace(/\\D/g, "").slice(0, 6);
     if (!candidate || !safeEqualStr(candidate, PAIR_PIN)) {
       bucket.push(now);
       pinAttemptsByIp.set(rawIp, bucket);
@@ -1099,8 +1179,6 @@ async function handleRequest(req, res) {
       return;
     }
     pinAttemptsByIp.delete(rawIp);
-    const headerId = String(req.headers["x-stoa-client-id"] || "").trim().slice(0, 64);
-    if (headerId) revokedClientIds.delete(headerId);
     res.writeHead(200, { "Content-Type": "application/json", "Cache-Control": "no-store" });
     res.end(JSON.stringify({
       ok: true,
@@ -1145,162 +1223,41 @@ async function handleRequest(req, res) {
   }
 
   // Mobile Companion Remote Execution APIs (/stoa/v1/*)
-  if (url === "/stoa/v1/status" && req.method === "GET") {
-    const enc =
-      E2EE_KEY && latestDesktopState
-        ? await encryptE2eeEnvelope(latestDesktopState, "state")
-        : null;
-    res.writeHead(200, { "Content-Type": "application/json", "Cache-Control": "no-store" });
-    res.end(JSON.stringify({ ok: true, lanIp: lanIp || null, state: enc || latestDesktopState }));
-    return;
-  }
-  if (url === "/stoa/v1/prompt" && req.method === "POST") {
-    let body = {};
-    try {
-      body = JSON.parse((await readBody(req)).toString("utf8") || "{}");
-    } catch {
-      res.writeHead(400, { "Content-Type": "application/json" });
-      res.end(JSON.stringify({ error: { message: "Invalid JSON body" } }));
+  if (url.startsWith("/stoa/v1/")) {
+    const sendJson = (status, body) => {
+      res.writeHead(status, { "Content-Type": "application/json", "Cache-Control": "no-store" });
+      res.end(JSON.stringify(body));
+    };
+    if (url === "/stoa/v1/status" && req.method === "GET") {
+      const state = latestDesktopState ? await encryptE2eeEnvelope(latestDesktopState, "state") : null;
+      sendJson(200, { ok: true, lanIp: lanIp || null, state });
       return;
     }
-    const text = String(body.text || "").trim().slice(0, 32000);
-    if (!text) {
-      res.writeHead(400, { "Content-Type": "application/json" });
-      res.end(JSON.stringify({ error: { message: "text is required" } }));
+    if (url === "/stoa/v1/screen/frame" && req.method === "GET") {
+      const frame = (await captureScreenFrame()) || { dataUrl: "", width: 0, height: 0, ts: Date.now() };
+      const enc = await encryptE2eeEnvelope(frame, "screen_frame");
+      sendJson(enc ? 200 : 503, enc || { error: { message: "Encryption key missing" } });
       return;
     }
-    console.log(JSON.stringify({
-      __stoa_remote: "prompt",
-      sessionId: typeof body.sessionId === "string" ? body.sessionId.slice(0, 128) : undefined,
-      text,
-    }));
-    res.writeHead(202, { "Content-Type": "application/json" });
-    res.end(JSON.stringify({ ok: true, accepted: true }));
-    return;
-  }
-  if (url === "/stoa/v1/approval" && req.method === "POST") {
-    let body = {};
-    try {
-      body = JSON.parse((await readBody(req)).toString("utf8") || "{}");
-    } catch {
-      res.writeHead(400, { "Content-Type": "application/json" });
-      res.end(JSON.stringify({ error: { message: "Invalid JSON body" } }));
+    // Every phone command arrives here as one encrypted envelope, on LAN as well as through the relay.
+    if (url === "/stoa/v1/command" && req.method === "POST") {
+      let envelope = null;
+      try { envelope = JSON.parse((await readBody(req)).toString("utf8")); } catch {}
+      const cmd = await decryptCommandEnvelope(envelope);
+      if (!cmd) {
+        sendJson(400, { error: { message: "Command rejected: not encrypted for this desktop, expired, or already used" } });
+        return;
+      }
+      if (cmd.type === "screen_input") {
+        const result = await executeScreenInput(cmd);
+        sendJson(result.ok ? 200 : 400, result);
+        return;
+      }
+      if (emitRemoteCmd(cmd)) sendJson(202, { ok: true });
+      else sendJson(400, { error: { message: "Command not allowed" } });
       return;
     }
-    const decision = body.decision;
-    if (decision !== "allow-once" && decision !== "allow-session" && decision !== "deny") {
-      res.writeHead(400, { "Content-Type": "application/json" });
-      res.end(JSON.stringify({ error: { message: "invalid decision" } }));
-      return;
-    }
-    console.log(JSON.stringify({
-      __stoa_remote: "approval",
-      decision,
-      feedback: typeof body.feedback === "string" ? body.feedback.slice(0, 2000) : undefined,
-    }));
-    res.writeHead(200, { "Content-Type": "application/json" });
-    res.end(JSON.stringify({ ok: true }));
-    return;
-  }
-  if (url === "/stoa/v1/abort" && req.method === "POST") {
-    console.log(JSON.stringify({ __stoa_remote: "abort" }));
-    res.writeHead(200, { "Content-Type": "application/json" });
-    res.end(JSON.stringify({ ok: true }));
-    return;
-  }
-  if (url === "/stoa/v1/select-model" && req.method === "POST") {
-    let body = {};
-    try {
-      body = JSON.parse((await readBody(req)).toString("utf8") || "{}");
-    } catch {
-      res.writeHead(400, { "Content-Type": "application/json" });
-      res.end(JSON.stringify({ error: { message: "Invalid JSON body" } }));
-      return;
-    }
-    const modelId = String(body.modelId || "").trim().slice(0, 160);
-    if (!modelId) {
-      res.writeHead(400, { "Content-Type": "application/json" });
-      res.end(JSON.stringify({ error: { message: "modelId is required" } }));
-      return;
-    }
-    console.log(JSON.stringify({ __stoa_remote: "select_model", modelId }));
-    res.writeHead(200, { "Content-Type": "application/json" });
-    res.end(JSON.stringify({ ok: true }));
-    return;
-  }
-  if (url === "/stoa/v1/set-permission" && req.method === "POST") {
-    let body = {};
-    try {
-      body = JSON.parse((await readBody(req)).toString("utf8") || "{}");
-    } catch {
-      res.writeHead(400, { "Content-Type": "application/json" });
-      res.end(JSON.stringify({ error: { message: "Invalid JSON body" } }));
-      return;
-    }
-    const mode = String(body.mode || "").trim();
-    if (mode !== "readonly" && mode !== "ask" && mode !== "auto") {
-      res.writeHead(400, { "Content-Type": "application/json" });
-      res.end(JSON.stringify({ error: { message: "mode must be readonly, ask, or auto" } }));
-      return;
-    }
-    console.log(JSON.stringify({ __stoa_remote: "set_permission", mode }));
-    res.writeHead(200, { "Content-Type": "application/json" });
-    res.end(JSON.stringify({ ok: true }));
-    return;
-  }
-  if (url === "/stoa/v1/set-auto-route" && req.method === "POST") {
-    let body = {};
-    try {
-      body = JSON.parse((await readBody(req)).toString("utf8") || "{}");
-    } catch {
-      res.writeHead(400, { "Content-Type": "application/json" });
-      res.end(JSON.stringify({ error: { message: "Invalid JSON body" } }));
-      return;
-    }
-    console.log(JSON.stringify({ __stoa_remote: "set_auto_route", enabled: Boolean(body.enabled) }));
-    res.writeHead(200, { "Content-Type": "application/json" });
-    res.end(JSON.stringify({ ok: true }));
-    return;
-  }
-  if (url === "/stoa/v1/set-turn-options" && req.method === "POST") {
-    let body = {};
-    try {
-      body = JSON.parse((await readBody(req)).toString("utf8") || "{}");
-    } catch {
-      res.writeHead(400, { "Content-Type": "application/json" });
-      res.end(JSON.stringify({ error: { message: "Invalid JSON body" } }));
-      return;
-    }
-    console.log(JSON.stringify({
-      __stoa_remote: "set_turn_options",
-      ...(typeof body.webSearchEnabled === "boolean" ? { webSearchEnabled: body.webSearchEnabled } : {}),
-      ...(typeof body.enableThinking === "boolean" ? { enableThinking: body.enableThinking } : {}),
-    }));
-    res.writeHead(200, { "Content-Type": "application/json" });
-    res.end(JSON.stringify({ ok: true }));
-    return;
-  }
-  if (url === "/stoa/v1/new-session" && req.method === "POST") {
-    console.log(JSON.stringify({ __stoa_remote: "new_session" }));
-    res.writeHead(200, { "Content-Type": "application/json" });
-    res.end(JSON.stringify({ ok: true }));
-    return;
-  }
-
-  if (url === "/stoa/v1/screen/frame" && req.method === "GET") {
-    const frame = await captureScreenFrame();
-    res.writeHead(200, { "Content-Type": "application/json" });
-    res.end(JSON.stringify({ ok: Boolean(frame && frame.dataUrl), ...(frame || { dataUrl: "", width: 0, height: 0, ts: Date.now() }) }));
-    return;
-  }
-
-  if (url === "/stoa/v1/screen/input" && req.method === "POST") {
-    const rawBody = await readBody(req);
-    let parsed = {};
-    try { parsed = JSON.parse(rawBody.toString("utf8")); } catch {}
-    const result = await executeScreenInput(parsed);
-    res.writeHead(result.ok ? 200 : 400, { "Content-Type": "application/json" });
-    res.end(JSON.stringify(result));
+    sendJson(404, { error: { message: "Unknown route" } });
     return;
   }
 
@@ -1359,12 +1316,6 @@ async function handleRequest(req, res) {
       lowerModel.startsWith("gpt-");
 
     const useCloud = forceCloud && CLOUD_HTTP_READY;
-    const toChatUrl = (base) =>
-      base.endsWith("/chat/completions")
-        ? base
-        : base.endsWith("/v1")
-          ? \`\${base}/chat/completions\`
-          : \`\${base}/v1/chat/completions\`;
     const isAliasModel =
       !rawModel ||
       lowerModel.startsWith("stoa/") ||
@@ -1373,18 +1324,9 @@ async function handleRequest(req, res) {
       lowerModel === "auto" ||
       (lowerModel.startsWith("claude-") && !CLOUD_UPSTREAM.toLowerCase().includes("anthropic.com"));
 
-    const ac = new AbortController();
-    req.on("close", () => ac.abort());
+    const ac = abortWhenClientLeaves(res);
     const targets = useCloud
-      ? [
-          { baseUrl: CLOUD_UPSTREAM, apiKey: CLOUD_KEY, model: isAliasModel ? CLOUD_MODEL : rawModel, route: "cloud" },
-          ...FAILOVER_CANDIDATES.filter((c) => c && c.baseUrl && !String(c.baseUrl).startsWith("cli://")).map((c) => ({
-            baseUrl: trimSlash(String(c.baseUrl)),
-            apiKey: String(c.apiKey || ""),
-            model: String(c.model || CLOUD_MODEL),
-            route: "cloud-failover",
-          })),
-        ]
+      ? cloudTargets(isAliasModel ? CLOUD_MODEL : rawModel)
       : [{ baseUrl: LOCAL_UPSTREAM, apiKey: "", model: rawModel, route: "local" }];
 
     let lastErr = null;
@@ -1402,12 +1344,7 @@ async function handleRequest(req, res) {
           body: JSON.stringify(bodyToSend),
           signal: ac.signal,
         });
-        if (
-          idx < targets.length - 1 &&
-          (upstream.status === 429 || upstream.status === 502 || upstream.status === 503 || upstream.status === 504)
-        ) {
-          continue;
-        }
+        if (idx < targets.length - 1 && isRetryableStatus(upstream.status)) continue;
         res.writeHead(upstream.status, {
           "Content-Type": upstream.headers.get("content-type") || "application/json",
           "X-Stoa-Route": t.route,
@@ -1424,7 +1361,7 @@ async function handleRequest(req, res) {
         return;
       } catch (err) {
         lastErr = err;
-        if (idx < targets.length - 1 && !ac.signal.aborted) continue;
+        if (res.headersSent || ac.signal.aborted) break;
       }
     }
     if (!res.headersSent) {
@@ -1485,8 +1422,7 @@ async function handleRequest(req, res) {
       ) {
         parsed.model = CLOUD_MODEL;
       }
-      const ac = new AbortController();
-      req.on("close", () => ac.abort());
+      const ac = abortWhenClientLeaves(res);
       try {
         const upstream = await fetch(anthUrl, {
           method: "POST",
@@ -1498,6 +1434,8 @@ async function handleRequest(req, res) {
           body: JSON.stringify(maskOutboundPayload(parsed)),
           signal: ac.signal,
         });
+        // Fall through to the translated failover providers below
+        if (isRetryableStatus(upstream.status) && failoverTargets().length > 0) throw new Error("HTTP " + upstream.status);
         res.writeHead(upstream.status, {
           "Content-Type": upstream.headers.get("content-type") || "application/json",
           "X-Stoa-Route": "cloud",
@@ -1510,15 +1448,18 @@ async function handleRequest(req, res) {
           if (value) res.write(Buffer.from(value));
         }
         res.end();
+        return;
       } catch (err) {
-        if (!res.headersSent) {
+        if (res.headersSent || ac.signal.aborted) {
+          res.end();
+          return;
+        }
+        if (failoverTargets().length === 0) {
           res.writeHead(502, { "Content-Type": "application/json" });
           res.end(JSON.stringify({ type: "error", error: { type: "api_error", message: String(err?.message || err) } }));
-        } else {
-          res.end();
+          return;
         }
       }
-      return;
     }
 
     // Translate Anthropic Messages -> OpenAI Chat Completions for local llama-server or OpenAI-compatible cloud
@@ -1529,35 +1470,7 @@ async function handleRequest(req, res) {
       const sysText = parsed.system.map((b) => (typeof b?.text === "string" ? b.text : "")).filter(Boolean).join("\\n");
       if (sysText) oaiMsgs.push({ role: "system", content: sysText });
     }
-    for (const m of Array.isArray(parsed.messages) ? parsed.messages : []) {
-      if (typeof m.content === "string") {
-        oaiMsgs.push({ role: m.role, content: m.content });
-      } else if (Array.isArray(m.content)) {
-        const textParts = [];
-        const toolCalls = [];
-        for (const blk of m.content) {
-          if (blk?.type === "text" && typeof blk.text === "string") textParts.push(blk.text);
-          else if (blk?.type === "tool_use") {
-            toolCalls.push({
-              id: blk.id || \`call_\${toolCalls.length}\`,
-              type: "function",
-              function: { name: blk.name || "", arguments: JSON.stringify(blk.input || {}) },
-            });
-          } else if (blk?.type === "tool_result") {
-            oaiMsgs.push({
-              role: "tool",
-              tool_call_id: blk.tool_use_id || "call_0",
-              content: typeof blk.content === "string" ? blk.content : JSON.stringify(blk.content ?? ""),
-            });
-          }
-        }
-        if (toolCalls.length > 0) {
-          oaiMsgs.push({ role: "assistant", content: textParts.join("\\n") || null, tool_calls: toolCalls });
-        } else if (textParts.length > 0) {
-          oaiMsgs.push({ role: m.role, content: textParts.join("\\n") });
-        }
-      }
-    }
+    oaiMsgs.push(...anthropicMessagesToOpenAi(parsed.messages));
 
     const oaiPayload = {
       model: useCloud ? (parsed.model === "stoa-cloud" || parsed.model === "cloud" ? CLOUD_MODEL : parsed.model) : "local",
@@ -1565,6 +1478,7 @@ async function handleRequest(req, res) {
       max_tokens: Number(parsed.max_tokens || 4096),
       temperature: typeof parsed.temperature === "number" ? parsed.temperature : 0.7,
       stream: Boolean(parsed.stream),
+      ...(parsed.stream ? { stream_options: { include_usage: true } } : {}),
     };
     if (Array.isArray(parsed.tools) && parsed.tools.length > 0) {
       oaiPayload.tools = parsed.tools.map((t) => ({
@@ -1573,25 +1487,34 @@ async function handleRequest(req, res) {
       }));
     }
 
-    const cloudEndpoint = CLOUD_UPSTREAM.endsWith("/chat/completions")
-      ? CLOUD_UPSTREAM
-      : CLOUD_UPSTREAM.endsWith("/v1")
-        ? \`\${CLOUD_UPSTREAM}/chat/completions\`
-        : \`\${CLOUD_UPSTREAM}/v1/chat/completions\`;
-    const targetUrl = useCloud ? cloudEndpoint : \`\${LOCAL_UPSTREAM}/v1/chat/completions\`;
-    const headers = { "Content-Type": "application/json" };
-    if (useCloud) headers.Authorization = \`Bearer \${CLOUD_KEY}\`;
-
-    const ac = new AbortController();
-    req.on("close", () => ac.abort());
+    const targets = !useCloud
+      ? [{ baseUrl: LOCAL_UPSTREAM, apiKey: "", model: "local", route: "local" }]
+      : CLOUD_UPSTREAM.toLowerCase().includes("anthropic.com") ? failoverTargets() : cloudTargets(oaiPayload.model);
+    const ac = abortWhenClientLeaves(res);
+    let emit = null;
     try {
-      const payloadToSend = useCloud ? maskOutboundPayload(oaiPayload) : oaiPayload;
-      const upstream = await fetch(targetUrl, {
-        method: "POST",
-        headers,
-        body: JSON.stringify(payloadToSend),
-        signal: ac.signal,
-      });
+      let upstream = null;
+      let route = "local";
+      for (let i = 0; i < targets.length; i++) {
+        const t = targets[i];
+        const isLast = i === targets.length - 1;
+        const payload = { ...oaiPayload, model: t.model };
+        route = t.route;
+        try {
+          upstream = await fetch(toChatUrl(t.baseUrl), {
+            method: "POST",
+            headers: {
+              "Content-Type": "application/json",
+              ...(t.apiKey ? { Authorization: "Bearer " + t.apiKey } : {}),
+            },
+            body: JSON.stringify(t.route === "local" ? payload : maskOutboundPayload(payload)),
+            signal: ac.signal,
+          });
+          if (isLast || !isRetryableStatus(upstream.status)) break;
+        } catch (err) {
+          if (isLast || ac.signal.aborted) throw err;
+        }
+      }
       if (!upstream.ok) {
         const errTxt = await upstream.text().catch(() => "");
         res.writeHead(upstream.status, { "Content-Type": "application/json" });
@@ -1612,14 +1535,14 @@ async function handleRequest(req, res) {
             blocks.push({ type: "tool_use", id: tc.id || "call_0", name: tc?.function?.name || "", input: inputObj });
           }
         }
-        res.writeHead(200, { "Content-Type": "application/json", "X-Stoa-Route": useCloud ? "cloud" : "local" });
+        res.writeHead(200, { "Content-Type": "application/json", "X-Stoa-Route": route });
         res.end(JSON.stringify({
           id: msgId,
           type: "message",
           role: "assistant",
           model: parsed.model || oaiPayload.model,
           content: blocks.length > 0 ? blocks : [{ type: "text", text: "" }],
-          stop_reason: choice?.finish_reason === "tool_calls" ? "tool_use" : "end_turn",
+          stop_reason: toAnthropicStopReason(choice?.finish_reason),
           usage: { input_tokens: data?.usage?.prompt_tokens || 0, output_tokens: data?.usage?.completion_tokens || 0 },
         }));
         return;
@@ -1628,9 +1551,9 @@ async function handleRequest(req, res) {
       res.writeHead(200, {
         "Content-Type": "text/event-stream; charset=utf-8",
         "Cache-Control": "no-cache",
-        "X-Stoa-Route": useCloud ? "cloud" : "local",
+        "X-Stoa-Route": route,
       });
-      const emit = (ev, obj) => res.write(\`event: \${ev}\\ndata: \${JSON.stringify(obj)}\\n\\n\`);
+      emit = (ev, obj) => res.write(\`event: \${ev}\\ndata: \${JSON.stringify(obj)}\\n\\n\`);
       emit("message_start", {
         type: "message_start",
         message: { id: msgId, type: "message", role: "assistant", model: parsed.model || oaiPayload.model, content: [], usage: { input_tokens: 0, output_tokens: 0 } },
@@ -1640,6 +1563,7 @@ async function handleRequest(req, res) {
       const decoder = new TextDecoder();
       let buf = "";
       let stopReason = "end_turn";
+      let upstreamError = "";
       let nextBlockIndex = 0;
       let textBlockIndex = -1;
       const toolBlockMap = new Map();
@@ -1650,10 +1574,13 @@ async function handleRequest(req, res) {
         }
         return textBlockIndex;
       };
-      while (true) {
+      let usage = null;
+      let ended = false;
+      while (!ended) {
         const { value, done } = await reader.read();
-        if (done) break;
-        buf += decoder.decode(value, { stream: true });
+        ended = done;
+        // The last event may arrive without a trailing newline
+        buf += done ? decoder.decode() + "\\n" : decoder.decode(value, { stream: true });
         const lines = buf.split("\\n");
         buf = lines.pop() ?? "";
         for (const rawLine of lines) {
@@ -1663,6 +1590,8 @@ async function handleRequest(req, res) {
           if (!payloadStr || payloadStr === "[DONE]") continue;
           try {
             const chunk = JSON.parse(payloadStr);
+            if (chunk?.usage) usage = chunk.usage;
+            if (chunk?.error) upstreamError = String(chunk.error.message || "Upstream error");
             const delta = chunk?.choices?.[0]?.delta;
             if (delta?.content) {
               const idx = ensureTextBlock();
@@ -1695,22 +1624,30 @@ async function handleRequest(req, res) {
                 }
               }
             }
-            if (chunk?.choices?.[0]?.finish_reason === "tool_calls") stopReason = "tool_use";
+            const finish = chunk?.choices?.[0]?.finish_reason;
+            if (finish) stopReason = toAnthropicStopReason(finish);
           } catch {}
         }
       }
+      if (upstreamError) throw new Error(upstreamError);
       if (textBlockIndex !== -1) {
         emit("content_block_stop", { type: "content_block_stop", index: textBlockIndex });
       }
       for (const entry of toolBlockMap.values()) {
         emit("content_block_stop", { type: "content_block_stop", index: entry.blockIdx });
       }
-      emit("message_delta", { type: "message_delta", delta: { stop_reason: stopReason }, usage: { output_tokens: 0 } });
+      emit("message_delta", { type: "message_delta", delta: { stop_reason: stopReason }, usage: { input_tokens: usage?.prompt_tokens || 0, output_tokens: usage?.completion_tokens || 0 } });
       emit("message_stop", { type: "message_stop" });
       res.end();
     } catch (err) {
-      if (!res.headersSent) res.writeHead(502, { "Content-Type": "application/json" });
-      res.end(JSON.stringify({ type: "error", error: { type: "api_error", message: String(err?.message || err) } }));
+      const body = { type: "error", error: { type: "api_error", message: String(err?.message || err) } };
+      if (!res.headersSent) {
+        res.writeHead(502, { "Content-Type": "application/json" });
+        res.end(JSON.stringify(body));
+      } else {
+        if (emit) emit("error", body);
+        res.end();
+      }
     }
     return;
   }

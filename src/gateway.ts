@@ -72,6 +72,8 @@ export interface RemoteDesktopSnapshot {
   activeSessionId: string;
   streamingOverlay: { msgId: string; content: string; reasoning: string } | null;
   pendingApproval: {
+    /** Names one request: a decision that arrives late must never answer the next one. */
+    id: string;
     toolName: string;
     summary: string;
     detail: string;
@@ -97,10 +99,15 @@ export interface RemoteDesktopSnapshot {
 
 export type RemoteIncomingCommand =
   | { type: "prompt"; sessionId?: string; text: string }
-  | { type: "approval"; decision: "allow-once" | "allow-session" | "deny"; feedback?: string }
+  | {
+      type: "approval";
+      approvalId: string;
+      decision: "allow-once" | "allow-session" | "deny";
+      feedback?: string;
+    }
   | { type: "abort" }
   | { type: "select_model"; modelId: string }
-  | { type: "set_permission"; mode: "readonly" | "ask" | "auto" }
+  | { type: "set_permission"; mode: "readonly" | "ask" }
   | { type: "set_auto_route"; enabled: boolean }
   | { type: "set_turn_options"; webSearchEnabled?: boolean; enableThinking?: boolean }
   | { type: "new_session" }
@@ -160,10 +167,6 @@ export async function loadOrCreateCompanionSecrets(forceRotate = false): Promise
   return { companionToken, e2eeKey, relayRoomId };
 }
 
-export async function loadOrCreateCompanionToken(forceRotate = false): Promise<string> {
-  return (await loadOrCreateCompanionSecrets(forceRotate)).companionToken;
-}
-
 export function revokeGatewayPeer(clientId: string): void {
   if (!gatewayChild || !clientId) return;
   try {
@@ -174,7 +177,7 @@ export function revokeGatewayPeer(clientId: string): void {
 }
 
 export function getMobilePairingLink(port = DEFAULT_GATEWAY_PORT): string | null {
-  const pairToken = activeCompanionToken || activeGatewayToken;
+  const pairToken = activeCompanionToken;
   if (!pairToken) return null;
   const nameParam = activeGatewayHostName ? `&name=${encodeURIComponent(activeGatewayHostName)}` : "";
   const e2eeParam = activeE2eeKey ? `&e2ee=${encodeURIComponent(activeE2eeKey)}` : "";
@@ -274,7 +277,8 @@ export interface GatewayOptions {
   companionToken?: string;
   e2eeKey?: string;
   relayRoomId?: string;
-  allowLan?: boolean;
+  /** Lets paired phones connect over LAN and the relay. Off: only this computer can reach the gateway. */
+  phoneAccess?: boolean;
   relayOrigin?: string;
   keepAwake?: boolean;
   onRemoteCommand?: (cmd: RemoteIncomingCommand) => void;
@@ -298,8 +302,11 @@ export async function startLocalGateway(opts: GatewayOptions): Promise<string> {
   const companionToken =
     opts.companionToken?.trim() || (opts.authToken?.trim() ? authToken : generateGatewayToken());
   const e2eeKey = opts.e2eeKey?.trim() || generateE2eeKey();
-  const pairPin = generatePairPin();
-  const rawRelay = (opts.relayOrigin ?? process.env.STOA_RELAY_URL ?? DEFAULT_RELAY_ORIGIN).trim();
+  const phoneAccess = opts.phoneAccess ?? false;
+  const pairPin = phoneAccess ? generatePairPin() : "";
+  const rawRelay = phoneAccess
+    ? (opts.relayOrigin ?? process.env.STOA_RELAY_URL ?? DEFAULT_RELAY_ORIGIN).trim()
+    : "";
   let relayOrigin = "";
   let relaySecret = "";
   if (rawRelay) {
@@ -318,9 +325,9 @@ export async function startLocalGateway(opts: GatewayOptions): Promise<string> {
     ? opts.relayRoomId?.trim() || generateGatewayToken().slice(0, 20)
     : "";
   activeGatewayToken = authToken;
-  activeCompanionToken = companionToken;
+  activeCompanionToken = phoneAccess ? companionToken : null;
   activeE2eeKey = e2eeKey;
-  activePairPin = pairPin;
+  activePairPin = pairPin || null;
   activeRelayOrigin = relayOrigin || null;
   activeRelaySecret = relaySecret || null;
   activeRelayRoomId = relayRoomId || null;
@@ -357,7 +364,7 @@ export async function startLocalGateway(opts: GatewayOptions): Promise<string> {
     companionToken,
     e2eeKey,
     pairPin,
-    allowLan: opts.allowLan ?? true,
+    allowLan: phoneAccess,
     keepAwake: opts.keepAwake ?? true,
     relayOrigin,
     relaySecret,
@@ -398,11 +405,12 @@ export async function startLocalGateway(opts: GatewayOptions): Promise<string> {
         sessionId?: string;
         text?: string;
         modelId?: string;
-        mode?: "readonly" | "ask" | "auto";
+        mode?: "readonly" | "ask";
         enabled?: boolean;
         webSearchEnabled?: boolean;
         enableThinking?: boolean;
         decision?: "allow-once" | "allow-session" | "deny";
+        approvalId?: string;
         feedback?: string;
         id?: string;
         content?: string;
@@ -428,9 +436,10 @@ export async function startLocalGateway(opts: GatewayOptions): Promise<string> {
       }
       if (ev.__stoa_remote === "prompt" && ev.text) {
         opts.onRemoteCommand?.({ type: "prompt", sessionId: ev.sessionId, text: ev.text });
-      } else if (ev.__stoa_remote === "approval" && ev.decision) {
+      } else if (ev.__stoa_remote === "approval" && ev.decision && ev.approvalId) {
         opts.onRemoteCommand?.({
           type: "approval",
+          approvalId: ev.approvalId,
           decision: ev.decision,
           feedback: ev.feedback,
         });
@@ -440,7 +449,7 @@ export async function startLocalGateway(opts: GatewayOptions): Promise<string> {
         opts.onRemoteCommand?.({ type: "select_model", modelId: ev.modelId });
       } else if (
         ev.__stoa_remote === "set_permission" &&
-        (ev.mode === "readonly" || ev.mode === "ask" || ev.mode === "auto")
+        (ev.mode === "readonly" || ev.mode === "ask")
       ) {
         opts.onRemoteCommand?.({ type: "set_permission", mode: ev.mode });
       } else if (ev.__stoa_remote === "set_auto_route" && typeof ev.enabled === "boolean") {

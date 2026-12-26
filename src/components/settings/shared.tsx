@@ -139,6 +139,8 @@ export interface SettingsModalProps {
   onSaveSearchApiKey: (apiKey: string) => void;
   gatewayRunning: () => boolean;
   onToggleGateway: () => void;
+  phoneAccess: () => boolean;
+  onTogglePhoneAccess: () => void;
   connectedMobilePeers?: () => ConnectedMobilePeer[];
   onRevokeMobilePeer?: (clientId: string) => void;
   onResetPairingCode?: () => void;

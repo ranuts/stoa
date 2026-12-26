@@ -4,6 +4,7 @@ Process notes, architecture decisions, and verification logs for `chaxus/stoa`.
 
 | Date | Entry | Summary |
 | --- | --- | --- |
+| 2026-12-27 | [remote-gateway-security](2026-12-27-remote-gateway-security.md) | Keep pairing secrets off the relay, encrypt every phone command, bind approvals to one request, stay local by default, and fix cancellation and the Anthropic endpoint |
 | 2026-12-27 | [web-workbench-hardening](2026-12-27-web-workbench-hardening.md) | Fix the Markdown hang, remove the non-working relay mode, verify OAuth state, add security headers and session-only keys, and guard deploys against a missing OTA manifest |
 | 2026-12-27 | [tool-execution-safety](2026-12-27-tool-execution-safety.md) | Confirm destructive commands even in Auto mode, sandbox Linux shells with bubblewrap, stop tools on Stop, and fix edit_file, glob and undo correctness |
 | 2026-12-27 | [queue-and-approval-scoping](2026-12-27-queue-and-approval-scoping.md) | Make Clear Queue and thread deletion stop real work, pin queued prompts to their thread and workspace, and scope session approvals to one thread |

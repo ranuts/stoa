@@ -26,8 +26,9 @@ export function NetworkTab(props: SettingsModalProps) {
   const relayExpanded = signal(false);
   const relayDraft = signal("");
   const devApiExpanded = signal(false);
+  const phonesOn = () => props.gatewayRunning() && props.phoneAccess();
   const pairingQrDataUrl = () => {
-    if (!props.gatewayRunning()) return "";
+    if (!phonesOn()) return "";
     const link = getMobilePairingLink(DEFAULT_GATEWAY_PORT);
     if (!link) return "";
     try {
@@ -46,7 +47,7 @@ export function NetworkTab(props: SettingsModalProps) {
 
   const copyDesktopPairingLink = () => {
     const link = getMobilePairingLink(DEFAULT_GATEWAY_PORT);
-    if (!props.gatewayRunning() || !link) {
+    if (!phonesOn() || !link) {
       props.onNotice(L("settings.startGatewayFirst"));
       return;
     }
@@ -91,7 +92,7 @@ export function NetworkTab(props: SettingsModalProps) {
                 <View class="flex-row items-center gap-2.5 flex-1 min-w-0">
                   <View
                     class={`w-2 h-2 rounded-full shrink-0 ${
-                      props.gatewayRunning() ? "bg-emerald-500" : "bg-muted-foreground/40"
+                      phonesOn() ? "bg-emerald-500" : "bg-muted-foreground/40"
                     }`}
                   />
                   <View class="flex-1 min-w-0">
@@ -106,26 +107,26 @@ export function NetworkTab(props: SettingsModalProps) {
                 <View
                   role="button"
                   class={`px-3.5 py-1.5 rounded-lg active:scale-95 transition-all ${
-                    props.gatewayRunning()
+                    phonesOn()
                       ? "bg-secondary border border-border hover:bg-muted/80"
                       : "bg-primary hover:opacity-90"
                   }`}
                   onPress={() => {
-                    props.onToggleGateway();
+                    props.onTogglePhoneAccess();
                   }}
                 >
                   <Text
                     class={`text-xs font-medium ${
-                      props.gatewayRunning() ? "text-foreground" : "text-primary-foreground"
+                      phonesOn() ? "text-foreground" : "text-primary-foreground"
                     }`}
                   >
-                    {props.gatewayRunning() ? props.t().stop : props.t().start}
+                    {phonesOn() ? props.t().stop : props.t().start}
                   </Text>
                 </View>
               </View>
 
               {/* Flat, serene QR Pairing Area (zero Russian-doll nesting) */}
-              <If when={props.gatewayRunning() && Boolean(pairingQrDataUrl())}>
+              <If when={phonesOn() && Boolean(pairingQrDataUrl())}>
                 <View class="pt-4 border-t border-border/60 flex-row items-center gap-5">
                   <View class="p-2 rounded-xl bg-white border border-border/60 shrink-0 shadow-xs">
                     <Image src={pairingQrDataUrl()} class="w-36 h-36" />
@@ -192,7 +193,7 @@ export function NetworkTab(props: SettingsModalProps) {
               </If>
 
               {/* Connected Mobile Devices List (Desktop Many-to-Many Management) */}
-              <If when={props.gatewayRunning()}>
+              <If when={phonesOn()}>
                 <View class="pt-3.5 border-t border-border/60 flex-col gap-2">
                   <View class="flex-row items-center justify-between gap-2">
                     <Text class="text-xs font-medium text-muted-foreground">
@@ -324,7 +325,7 @@ export function NetworkTab(props: SettingsModalProps) {
                             }}
                           >
                             <Text class="text-xs font-medium text-primary-foreground">
-                              {props.gatewayRunning()
+                              {phonesOn()
                                 ? L("settings.relaySaveReconnect")
                                 : L("settings.relaySave")}
                             </Text>

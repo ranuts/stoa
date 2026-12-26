@@ -1,4 +1,5 @@
 import { describe, expect, test } from "nsh/test";
+import { decryptE2eeJson, encryptE2eeJson, generateE2eeKey } from "./e2ee";
 import { EMBEDDED_GATEWAY_SCRIPT } from "./gateway";
 import {
   formatDisplayRemoteHost,
@@ -56,12 +57,21 @@ describe("Mobile Companion remote bridge, multi-desktop & deep links", () => {
 
   test("embedded gateway includes remote screen endpoints, display wake, and black-frame guard", () => {
     expect(EMBEDDED_GATEWAY_SCRIPT.includes("/stoa/v1/screen/frame")).toBe(true);
-    expect(EMBEDDED_GATEWAY_SCRIPT.includes("/stoa/v1/screen/input")).toBe(true);
+    expect(EMBEDDED_GATEWAY_SCRIPT.includes("/stoa/v1/command")).toBe(true);
     expect(EMBEDDED_GATEWAY_SCRIPT.includes("/usr/bin/caffeinate")).toBe(true);
     expect(EMBEDDED_GATEWAY_SCRIPT.includes("wakeMacDisplay")).toBe(true);
     expect(EMBEDDED_GATEWAY_SCRIPT.includes("isMostlyBlackJpeg")).toBe(true);
     expect(EMBEDDED_GATEWAY_SCRIPT.includes('action === "wake"')).toBe(true);
     expect(EMBEDDED_GATEWAY_SCRIPT.includes("screen_frame")).toBe(true);
     expect(EMBEDDED_GATEWAY_SCRIPT.includes("screen_control")).toBe(true);
+  });
+
+  test("an envelope opens only with its own key, kind and delta flag", async () => {
+    const key = generateE2eeKey();
+    const env = await encryptE2eeJson({ type: "abort" }, key, "command");
+    expect((await decryptE2eeJson<{ type: string }>(env, key, "command"))?.type).toBe("abort");
+    expect(await decryptE2eeJson(env, key, "state")).toBeNull();
+    expect(await decryptE2eeJson({ ...env, delta: true }, key, "command")).toBeNull();
+    expect(await decryptE2eeJson(env, generateE2eeKey(), "command")).toBeNull();
   });
 });

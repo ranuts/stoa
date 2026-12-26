@@ -151,6 +151,26 @@ function App() {
     handleToggleSpeak,
   } = createVoiceController({ desktop, store, focusComposer, showNotice });
 
+  // Auto mode can only be turned on at the desktop itself
+  const cycleRemotePermission = () => {
+    const cfg = store.remoteDesktop();
+    if (!cfg) return;
+    const next = store.remotePermissionMode() === "ask" ? "readonly" : "ask";
+    void setRemoteDesktopPermission(cfg, next)
+      .then(() => {
+        store.remotePermissionMode.set(next);
+        showNotice(
+          tr(store.locale(), "mobileHub.permissionSwitched", {
+            mode: tr(
+              store.locale(),
+              next === "readonly" ? "mobileHub.permReadonly" : "mobileHub.permAsk",
+            ),
+          }),
+        );
+      })
+      .catch((err) => showNotice(err instanceof Error ? err.message : String(err)));
+  };
+
   const remoteBridge = createRemoteBridgeController({ store, showNotice });
   const notificationsOpen = signal(false);
   const mobileTab = signal<0 | 1 | 2>(0);
@@ -306,7 +326,7 @@ function App() {
         void sendPrompt(cmd.text, cmd.sessionId, []);
       } else if (cmd.type === "approval") {
         const pending = store.pendingApproval();
-        if (pending) {
+        if (pending?.id === cmd.approvalId) {
           pending.resolve({ decision: cmd.decision, feedback: cmd.feedback });
         }
       } else if (cmd.type === "abort") {
@@ -1013,8 +1033,6 @@ function App() {
             activeDevice={store.remoteDesktop}
             connected={store.remoteConnected}
             lastError={store.remoteLastError}
-            customRelayUrl={store.customRelayUrl}
-            onSaveCustomRelayUrl={(url) => void actions.handleSaveCustomRelayUrl(url)}
             pendingApproval={() => Boolean(store.pendingApproval())}
             pendingApprovalDetail={() => {
               const p = store.pendingApproval();
@@ -1048,27 +1066,7 @@ function App() {
                 ),
               );
             }}
-            onCyclePermission={() => {
-              const cfg = store.remoteDesktop();
-              if (!cfg) return;
-              const cur = store.remotePermissionMode();
-              const next: "readonly" | "ask" | "auto" =
-                cur === "ask" ? "auto" : cur === "auto" ? "readonly" : "ask";
-              store.remotePermissionMode.set(next);
-              void setRemoteDesktopPermission(cfg, next).catch(() => undefined);
-              showNotice(
-                tr(store.locale(), "mobileHub.permissionSwitched", {
-                  mode: tr(
-                    store.locale(),
-                    next === "auto"
-                      ? "mobileHub.permAuto"
-                      : next === "readonly"
-                        ? "mobileHub.permReadonly"
-                        : "mobileHub.permAsk",
-                  ),
-                }),
-              );
-            }}
+            onCyclePermission={cycleRemotePermission}
             onStopGeneration={() => {
               const cfg = store.remoteDesktop();
               if (cfg) void sendRemoteAbort(cfg).catch(() => undefined);
@@ -1079,11 +1077,6 @@ function App() {
               if (remoteBridge.pairDesktopFromLink(raw)) {
                 hapticNotification("success");
               }
-            }}
-            onPairByRelayCode={async (code, relayUrl) => {
-              const ok = await remoteBridge.pairDesktopFromRelayCode(code, relayUrl);
-              if (ok) hapticNotification("success");
-              return ok;
             }}
             onPairByPin={async (host, pin) => {
               const ok = await remoteBridge.pairDesktopFromPin(host, pin);
@@ -1270,25 +1263,7 @@ function App() {
                 class="h-8 px-2.5 rounded-full bg-secondary/80 border border-border/60 flex-row items-center gap-1.5 active:scale-95"
                 onPress={() => {
                   hapticSelection();
-                  const cfg = store.remoteDesktop();
-                  if (!cfg) return;
-                  const cur = store.remotePermissionMode();
-                  const next: "readonly" | "ask" | "auto" =
-                    cur === "ask" ? "auto" : cur === "auto" ? "readonly" : "ask";
-                  store.remotePermissionMode.set(next);
-                  void setRemoteDesktopPermission(cfg, next).catch(() => undefined);
-                  showNotice(
-                    tr(store.locale(), "mobileHub.permissionSwitched", {
-                      mode: tr(
-                        store.locale(),
-                        next === "auto"
-                          ? "mobileHub.permAuto"
-                          : next === "readonly"
-                            ? "mobileHub.permReadonly"
-                            : "mobileHub.permAsk",
-                      ),
-                    }),
-                  );
+                  cycleRemotePermission();
                 }}
               >
                 <View

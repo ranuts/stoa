@@ -306,8 +306,10 @@ export function SettingsHost(props: SettingsHostProps) {
         }}
         gatewayRunning={store.gatewayRunning}
         onToggleGateway={() => void actions.handleToggleGateway()}
+        phoneAccess={store.phoneAccess}
+        onTogglePhoneAccess={() => void actions.handleTogglePhoneAccess()}
         connectedMobilePeers={store.connectedMobilePeers}
-        onRevokeMobilePeer={(id) => actions.handleRevokeMobilePeer(id)}
+        onRevokeMobilePeer={(id) => void actions.handleRevokeMobilePeer(id)}
         onResetPairingCode={() => void actions.handleResetPairingCode()}
         baseUrl={store.baseUrl}
         onBaseUrlChange={(v) => store.baseUrl.set(v)}

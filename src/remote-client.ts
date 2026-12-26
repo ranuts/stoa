@@ -1,6 +1,6 @@
 import { Storage } from "nsh";
-import { decryptE2eeJson, encryptE2eeJson } from "./e2ee";
-import { DEFAULT_RELAY_ORIGIN, type RemoteDesktopSnapshot } from "./gateway";
+import { decryptE2eeJson, type E2eeEnvelope, encryptE2eeJson } from "./e2ee";
+import type { RemoteDesktopSnapshot } from "./gateway";
 import { loadCloudApiKeySecure, saveCloudApiKeySecure } from "./keychain";
 import { detectPlatform } from "./platform";
 
@@ -253,7 +253,12 @@ export function isRelayRoomUrl(url: string): boolean {
   return splitRemoteUrl(url).base.includes("/room/");
 }
 
-function toRelayWsUrl(cfg: RemoteDesktopConfig): string {
+function toBase64Url(value: string): string {
+  const binary = Array.from(new TextEncoder().encode(value), (b) => String.fromCharCode(b)).join("");
+  return btoa(binary).replace(/\+/g, "-").replace(/\//g, "_").replace(/=+$/, "");
+}
+
+function toRelayWsTarget(cfg: RemoteDesktopConfig): { url: string; protocols: string[] } {
   const { base, key } = splitRemoteUrl(cfg.url);
   const wsBase = base.startsWith("https://")
     ? `wss://${base.slice("https://".length)}`
@@ -261,8 +266,14 @@ function toRelayWsUrl(cfg: RemoteDesktopConfig): string {
       ? `ws://${base.slice("http://".length)}`
       : base;
   const ident = getMobileClientIdentitySync();
-  const keyParam = key ? `&key=${encodeURIComponent(key)}` : "";
-  return `${wsBase}/stoa/v1/ws?role=mobile&token=${encodeURIComponent(cfg.token)}&clientId=${encodeURIComponent(ident.id)}&deviceName=${encodeURIComponent(ident.name)}&platform=${encodeURIComponent(ident.platform)}${keyParam}`;
+  // Credentials travel as subprotocols: URLs end up in access logs, headers do not.
+  const protocols = [
+    "stoa.v2",
+    `auth.${toBase64Url(cfg.token)}`,
+    ...(key ? [`key.${toBase64Url(key)}`] : []),
+  ];
+  const url = `${wsBase}/stoa/v1/ws?role=mobile&clientId=${encodeURIComponent(ident.id)}&deviceName=${encodeURIComponent(ident.name)}&platform=${encodeURIComponent(ident.platform)}`;
+  return { url, protocols };
 }
 
 let activeMobileWs: WebSocket | null = null;
@@ -319,7 +330,8 @@ export function connectRemoteDesktopWs(
   const openSocketReady = () => {
     if (closed) return;
     try {
-      const ws = new WebSocket(toRelayWsUrl(cfg));
+      const target = toRelayWsTarget(cfg);
+      const ws = new WebSocket(target.url, target.protocols);
       sock = ws;
       ws.addEventListener("open", () => {
         if (closed) {
@@ -362,59 +374,21 @@ export function connectRemoteDesktopWs(
           const msg = JSON.parse(raw) as {
             type?: string;
             ok?: boolean;
-            state?: RemoteDesktopSnapshot | { type?: string; iv?: string; ct?: string } | null;
+            state?: E2eeEnvelope | null;
             iv?: string;
             ct?: string;
             kind?: string;
-            dataUrl?: string;
-            width?: number;
-            height?: number;
-            ts?: number;
-            error?: string;
           };
           if (msg.type === "status") {
-            const st = msg.state;
-            if (
-              st &&
-              typeof st === "object" &&
-              "type" in st &&
-              st.type === "e2ee" &&
-              cfg.e2eeKey
-            ) {
-              void decryptE2eeJson<RemoteDesktopSnapshot>(st, cfg.e2eeKey, { allowStale: true }).then((plain) => {
-                if (!closed) handlers.onStatus(Boolean(msg.ok), plain);
-              });
-            } else if (!cfg.e2eeKey) {
-              handlers.onStatus(Boolean(msg.ok), (st as RemoteDesktopSnapshot | null) ?? null);
-            } else {
-              // Strict E2EE: drop plaintext state payloads when E2EE key is configured
-              handlers.onStatus(Boolean(msg.ok), null);
-            }
-          } else if (msg.type === "e2ee" && msg.iv && msg.ct && cfg.e2eeKey) {
-            void decryptE2eeJson<Record<string, unknown>>(msg, cfg.e2eeKey).then((plain) => {
-              if (closed || !plain) return;
-              if (msg.kind === "screen_frame" || plain.type === "screen_frame") {
-                const frame: RemoteScreenFrame = {
-                  dataUrl: typeof plain.dataUrl === "string" ? plain.dataUrl : "",
-                  width: typeof plain.width === "number" ? plain.width : 0,
-                  height: typeof plain.height === "number" ? plain.height : 0,
-                  ts: typeof plain.ts === "number" ? plain.ts : Date.now(),
-                  error: typeof plain.error === "string" ? plain.error : undefined,
-                };
-                for (const cb of screenFrameListeners) cb(frame);
-              } else {
-                handlers.onStatus(true, plain as unknown as RemoteDesktopSnapshot);
-              }
+            const online = Boolean(msg.ok);
+            void openRemoteState(cfg, msg.state).then((state) => {
+              if (!closed) handlers.onStatus(online, state);
             });
-          } else if (msg.type === "screen_frame" && !cfg.e2eeKey) {
-            const frame: RemoteScreenFrame = {
-              dataUrl: typeof msg.dataUrl === "string" ? msg.dataUrl : "",
-              width: typeof msg.width === "number" ? msg.width : 0,
-              height: typeof msg.height === "number" ? msg.height : 0,
-              ts: typeof msg.ts === "number" ? msg.ts : Date.now(),
-              error: typeof msg.error === "string" ? msg.error : undefined,
-            };
-            for (const cb of screenFrameListeners) cb(frame);
+          } else if (msg.type === "e2ee" && msg.kind === "screen_frame") {
+            void openRemoteFrame(cfg, msg).then((frame) => {
+              if (closed || !frame) return;
+              for (const cb of screenFrameListeners) cb(frame);
+            });
           }
         } catch {
           // ignore malformed WS payload
@@ -489,25 +463,48 @@ export function connectRemoteDesktopWs(
   };
 }
 
-function trySendOverWs(cfg: RemoteDesktopConfig, payload: Record<string, unknown>): boolean {
+/** State the desktop did not encrypt for this phone is dropped, never shown. */
+async function openRemoteState(
+  cfg: RemoteDesktopConfig,
+  envelope: E2eeEnvelope | null | undefined,
+): Promise<RemoteDesktopSnapshot | null> {
+  if (!envelope || !cfg.e2eeKey) return null;
+  return decryptE2eeJson<RemoteDesktopSnapshot>(envelope, cfg.e2eeKey, "state", { allowStale: true });
+}
+
+async function openRemoteFrame(
+  cfg: RemoteDesktopConfig,
+  envelope: { iv?: string; ct?: string },
+): Promise<RemoteScreenFrame | null> {
+  if (!cfg.e2eeKey) return null;
+  const plain = await decryptE2eeJson<Record<string, unknown>>(envelope, cfg.e2eeKey, "screen_frame");
+  if (!plain) return null;
+  return {
+    dataUrl: typeof plain.dataUrl === "string" ? plain.dataUrl : "",
+    width: typeof plain.width === "number" ? plain.width : 0,
+    height: typeof plain.height === "number" ? plain.height : 0,
+    ts: typeof plain.ts === "number" ? plain.ts : Date.now(),
+    error: typeof plain.error === "string" ? plain.error : undefined,
+  };
+}
+
+/** Sends one command to the paired desktop, always encrypted: through the relay socket, or by HTTP on LAN. */
+async function sendRemoteCommand(
+  cfg: RemoteDesktopConfig,
+  payload: Record<string, unknown> & { type: string },
+): Promise<{ ok: boolean; error?: string }> {
+  if (!cfg.e2eeKey) {
+    throw new Error("This pairing has no encryption key. Pair again with a new link from the desktop.");
+  }
+  const envelope = JSON.stringify(await encryptE2eeJson(payload, cfg.e2eeKey, "command"));
+  if (!isRelayRoomUrl(cfg.url)) {
+    return fetchRemoteJson(cfg, "/stoa/v1/command", { method: "POST", body: envelope }, 6000);
+  }
   if (!activeMobileWs || activeMobileWs.readyState !== 1 || activeMobileWsUrl !== cfg.url) {
-    return false;
+    throw new Error("Not connected to the desktop. Try again once the connection is back.");
   }
-  const sock = activeMobileWs;
-  if (cfg.e2eeKey) {
-    void encryptE2eeJson(payload, cfg.e2eeKey, "command")
-      .then((env) => {
-        if (sock.readyState === 1) sock.send(JSON.stringify(env));
-      })
-      .catch(() => undefined);
-    return true;
-  }
-  try {
-    sock.send(JSON.stringify(payload));
-    return true;
-  } catch {
-    return false;
-  }
+  activeMobileWs.send(envelope);
+  return { ok: true };
 }
 
 async function fetchRemoteJson<T>(
@@ -538,64 +535,6 @@ async function fetchRemoteJson<T>(
       throw new RemoteHttpError(res.status, `Desktop bridge HTTP ${res.status}`);
     }
     return (await res.json()) as T;
-  } finally {
-    clearTimeout(timer);
-  }
-}
-
-export async function pairDesktopByRelayCode(
-  rawCode: string,
-  customRelayOrigin?: string,
-): Promise<RemoteDesktopConfig> {
-  const cleanCode = rawCode.replace(/\D/g, "").slice(0, 6);
-  if (cleanCode.length !== 6) {
-    throw new Error("Please enter the 6-digit pairing code shown on desktop");
-  }
-  const { base, key } = splitRemoteUrl((customRelayOrigin || DEFAULT_RELAY_ORIGIN).trim());
-  if (!base) {
-    throw new Error("Relay origin is not configured");
-  }
-  const ctrl = new AbortController();
-  const timer = setTimeout(() => ctrl.abort(), 8000);
-  try {
-    const res = await fetch(`${base}/pair/claim`, {
-      method: "POST",
-      signal: ctrl.signal,
-      headers: {
-        "Content-Type": "application/json",
-        ...(key ? { "X-Relay-Secret": key } : {}),
-      },
-      body: JSON.stringify({ code: cleanCode }),
-    });
-    if (!res.ok) {
-      let msg = `HTTP ${res.status}`;
-      try {
-        const errJson = (await res.json()) as { error?: { message?: string } };
-        if (errJson.error?.message) msg = errJson.error.message;
-      } catch {
-        // ignore
-      }
-      throw new RemoteHttpError(res.status, msg);
-    }
-    const data = (await res.json()) as {
-      ok?: boolean;
-      roomId?: string;
-      token?: string;
-      name?: string;
-      e2eeKey?: string;
-    };
-    if (!data.ok || !data.roomId || !data.token) {
-      throw new Error("Invalid pairing response from Relay");
-    }
-    const keySuffix = key ? `?key=${encodeURIComponent(key)}` : "";
-    const roomUrl = `${base}/room/${data.roomId}${keySuffix}`;
-    return {
-      id: makeDeviceId(roomUrl),
-      name: data.name?.trim() || "Desktop",
-      url: roomUrl,
-      token: data.token,
-      ...(data.e2eeKey ? { e2eeKey: data.e2eeKey } : {}),
-    };
   } finally {
     clearTimeout(timer);
   }
@@ -673,20 +612,9 @@ export async function fetchRemoteDesktopStatus(
   const res = await fetchRemoteJson<{
     ok: boolean;
     lanIp: string | null;
-    state: RemoteDesktopSnapshot | { type?: string; iv?: string; ct?: string } | null;
+    state: E2eeEnvelope | null;
   }>(cfg, "/stoa/v1/status", { method: "GET" }, 4000);
-  let state: RemoteDesktopSnapshot | null = null;
-  if (
-    res.state &&
-    typeof res.state === "object" &&
-    "type" in res.state &&
-    res.state.type === "e2ee" &&
-    cfg.e2eeKey
-  ) {
-    state = await decryptE2eeJson<RemoteDesktopSnapshot>(res.state, cfg.e2eeKey, { allowStale: true });
-  } else if (!cfg.e2eeKey) {
-    state = (res.state as RemoteDesktopSnapshot | null) ?? null;
-  }
+  const state = await openRemoteState(cfg, res.state);
   return { ok: res.ok, lanIp: res.lanIp, state, rttMs: Math.max(1, Date.now() - t0) };
 }
 
@@ -695,140 +623,78 @@ export async function sendRemotePrompt(
   text: string,
   sessionId?: string,
 ): Promise<void> {
-  if (isRelayRoomUrl(cfg.url) && trySendOverWs(cfg, { type: "prompt", text, sessionId })) {
-    return;
-  }
-  await fetchRemoteJson(
-    cfg,
-    "/stoa/v1/prompt",
-    {
-      method: "POST",
-      body: JSON.stringify({ text, sessionId }),
-    },
-    6000,
-  );
+  await sendRemoteCommand(cfg, { type: "prompt", text, sessionId });
 }
 
 export async function sendRemoteApproval(
   cfg: RemoteDesktopConfig,
+  approvalId: string,
   decision: "allow-once" | "allow-session" | "deny",
   feedback?: string,
 ): Promise<void> {
-  if (isRelayRoomUrl(cfg.url) && trySendOverWs(cfg, { type: "approval", decision, feedback })) {
-    return;
-  }
-  await fetchRemoteJson(
-    cfg,
-    "/stoa/v1/approval",
-    {
-      method: "POST",
-      body: JSON.stringify({ decision, feedback }),
-    },
-    6000,
-  );
+  await sendRemoteCommand(cfg, { type: "approval", approvalId, decision, feedback });
 }
 
 export async function sendRemoteAbort(cfg: RemoteDesktopConfig): Promise<void> {
-  if (isRelayRoomUrl(cfg.url) && trySendOverWs(cfg, { type: "abort" })) {
-    return;
-  }
-  await fetchRemoteJson(cfg, "/stoa/v1/abort", { method: "POST" }, 4000);
+  await sendRemoteCommand(cfg, { type: "abort" });
 }
 
 export async function selectRemoteDesktopModel(
   cfg: RemoteDesktopConfig,
   modelId: string,
 ): Promise<void> {
-  if (isRelayRoomUrl(cfg.url) && trySendOverWs(cfg, { type: "select_model", modelId })) {
-    return;
-  }
-  await fetchRemoteJson(
-    cfg,
-    "/stoa/v1/select-model",
-    { method: "POST", body: JSON.stringify({ modelId }) },
-    5000,
-  );
+  await sendRemoteCommand(cfg, { type: "select_model", modelId });
 }
 
 export async function setRemoteDesktopPermission(
   cfg: RemoteDesktopConfig,
-  mode: "readonly" | "ask" | "auto",
+  mode: "readonly" | "ask",
 ): Promise<void> {
-  if (isRelayRoomUrl(cfg.url) && trySendOverWs(cfg, { type: "set_permission", mode })) {
-    return;
-  }
-  await fetchRemoteJson(
-    cfg,
-    "/stoa/v1/set-permission",
-    { method: "POST", body: JSON.stringify({ mode }) },
-    5000,
-  );
+  await sendRemoteCommand(cfg, { type: "set_permission", mode });
 }
 
 export async function setRemoteDesktopAutoRoute(
   cfg: RemoteDesktopConfig,
   enabled: boolean,
 ): Promise<void> {
-  if (isRelayRoomUrl(cfg.url) && trySendOverWs(cfg, { type: "set_auto_route", enabled })) {
-    return;
-  }
-  await fetchRemoteJson(
-    cfg,
-    "/stoa/v1/set-auto-route",
-    { method: "POST", body: JSON.stringify({ enabled }) },
-    5000,
-  );
+  await sendRemoteCommand(cfg, { type: "set_auto_route", enabled });
 }
 
 export async function setRemoteDesktopTurnOptions(
   cfg: RemoteDesktopConfig,
   opts: { webSearchEnabled?: boolean; enableThinking?: boolean },
 ): Promise<void> {
-  if (isRelayRoomUrl(cfg.url) && trySendOverWs(cfg, { type: "set_turn_options", ...opts })) {
-    return;
-  }
-  await fetchRemoteJson(
-    cfg,
-    "/stoa/v1/set-turn-options",
-    { method: "POST", body: JSON.stringify(opts) },
-    5000,
-  );
+  await sendRemoteCommand(cfg, { type: "set_turn_options", ...opts });
 }
 
 export async function createRemoteDesktopSession(cfg: RemoteDesktopConfig): Promise<void> {
-  if (isRelayRoomUrl(cfg.url) && trySendOverWs(cfg, { type: "new_session" })) {
-    return;
-  }
-  await fetchRemoteJson(cfg, "/stoa/v1/new-session", { method: "POST" }, 5000);
+  await sendRemoteCommand(cfg, { type: "new_session" });
 }
 
+/** Screen streaming exists on the relay only; on LAN the phone fetches frames itself. */
 export function sendRemoteScreenControl(
   cfg: RemoteDesktopConfig,
   action: "start" | "stop" | "snapshot",
 ): void {
-  if (isRelayRoomUrl(cfg.url)) {
-    trySendOverWs(cfg, { type: "screen_control", action });
-  }
+  if (!isRelayRoomUrl(cfg.url)) return;
+  void sendRemoteCommand(cfg, { type: "screen_control", action }).catch(() => undefined);
 }
 
 export async function fetchRemoteScreenFrame(cfg: RemoteDesktopConfig): Promise<RemoteScreenFrame> {
-  return fetchRemoteJson<RemoteScreenFrame>(cfg, "/stoa/v1/screen/frame", { method: "GET" }, 6000);
+  const envelope = await fetchRemoteJson<E2eeEnvelope>(
+    cfg,
+    "/stoa/v1/screen/frame",
+    { method: "GET" },
+    6000,
+  );
+  const frame = await openRemoteFrame(cfg, envelope);
+  if (!frame) throw new Error("Could not decrypt the screen image. Pair with the desktop again.");
+  return frame;
 }
 
 export async function sendRemoteScreenInput(
   cfg: RemoteDesktopConfig,
   payload: RemoteScreenInputPayload,
 ): Promise<{ ok: boolean; error?: string }> {
-  if (isRelayRoomUrl(cfg.url) && trySendOverWs(cfg, { type: "screen_input", ...payload })) {
-    return { ok: true };
-  }
-  return fetchRemoteJson<{ ok: boolean; error?: string }>(
-    cfg,
-    "/stoa/v1/screen/input",
-    {
-      method: "POST",
-      body: JSON.stringify(payload),
-    },
-    5000,
-  );
+  return sendRemoteCommand(cfg, { type: "screen_input", ...payload });
 }

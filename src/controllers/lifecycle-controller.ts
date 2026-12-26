@@ -382,23 +382,14 @@ export function registerAppLifecycle(hooks: AppLifecycleHooks): void {
   });
 
   // 9. Desktop -> Gateway Remote Companion state push (delta streaming + 180ms throttle)
+  const REMOTE_PUSH_INTERVAL_MS = 180;
   let lastRemotePushAt = 0;
-  let pendingRemoteSnapshot: RemoteDesktopSnapshot | null = null;
   let remotePushTimer: ReturnType<typeof setTimeout> | null = null;
   let cachedRemoteSessionsRef: ReturnType<AppStore["sessions"]> | null = null;
   let cachedRemoteSessionsSnap: NonNullable<RemoteDesktopSnapshot["sessions"]> = [];
   let sessionsRev = 0;
   let lastSentSessionsRev = -1;
-  effect(() => {
-    if (!desktop || !store.gatewayRunning()) {
-      if (remotePushTimer) {
-        clearTimeout(remotePushTimer);
-        remotePushTimer = null;
-      }
-      pendingRemoteSnapshot = null;
-      lastSentSessionsRev = -1;
-      return;
-    }
+  const buildRemoteSnapshot = (): RemoteDesktopSnapshot => {
     const pending = store.pendingApproval();
     const rawSessions = store.sessions();
     if (rawSessions !== cachedRemoteSessionsRef) {
@@ -529,7 +520,8 @@ export function registerAppLifecycle(hooks: AppLifecycleHooks): void {
       (store.chromeMcpConn() ? 1 : 0);
 
     const includeSessions = sessionsRev !== lastSentSessionsRev;
-    const snapshot: RemoteDesktopSnapshot = {
+    lastSentSessionsRev = sessionsRev;
+    return {
       sessionsRev,
       modelName: store.currentModelDisplay(),
       autoRoute: store.autoRoute(),
@@ -556,6 +548,7 @@ export function registerAppLifecycle(hooks: AppLifecycleHooks): void {
       streamingOverlay: overlay,
       pendingApproval: pending
         ? {
+            id: pending.id,
             toolName: pending.req.toolName,
             summary: pending.req.summary,
             detail: pending.req.detail,
@@ -565,36 +558,52 @@ export function registerAppLifecycle(hooks: AppLifecycleHooks): void {
         : null,
       ...(includeSessions ? { sessions: cachedRemoteSessionsSnap } : {}),
     };
-    const now = Date.now();
-    const elapsed = now - lastRemotePushAt;
-    if (elapsed >= 180) {
-      lastRemotePushAt = now;
-      if (includeSessions) lastSentSessionsRev = sessionsRev;
-      pendingRemoteSnapshot = null;
-      if (remotePushTimer) {
-        clearTimeout(remotePushTimer);
-        remotePushTimer = null;
-      }
-      pushRemoteDesktopState(snapshot);
-    } else {
-      // Preserve sessions if an earlier queued snapshot had them
-      pendingRemoteSnapshot =
-        pendingRemoteSnapshot?.sessions && !snapshot.sessions
-          ? { ...snapshot, sessions: pendingRemoteSnapshot.sessions }
-          : snapshot;
-      if (!remotePushTimer) {
-        remotePushTimer = setTimeout(() => {
-          remotePushTimer = null;
-          if (pendingRemoteSnapshot) {
-            lastRemotePushAt = Date.now();
-            const toSend = pendingRemoteSnapshot;
-            pendingRemoteSnapshot = null;
-            if (toSend.sessions) lastSentSessionsRev = toSend.sessionsRev ?? sessionsRev;
-            pushRemoteDesktopState(toSend);
-          }
-        }, Math.max(20, 180 - elapsed));
-      }
+  };
+  // Every signal the snapshot reads. The effect only watches them; the snapshot itself is built when it is sent.
+  const remoteSnapshotSources: Array<() => unknown> = [
+    store.pendingApproval,
+    store.sessions,
+    store.activeSessionId,
+    store.streamingOverlay,
+    store.isGenerating,
+    store.allModels,
+    store.cachedModels,
+    store.runningModelId,
+    store.currentModelDisplay,
+    store.routeTarget,
+    store.autoRoute,
+    store.cloudConfig,
+    store.cloudProviderKeys,
+    store.cloudProviderUrls,
+    store.cloudProviderModels,
+    readyCliProviderIds,
+    cliDetectionDone,
+    providerHealthVersion,
+    store.workspaceDir,
+    store.permissionMode,
+    store.webSearchEnabled,
+    store.enableThinking,
+    store.engineRssMb,
+    store.contextOccupancyLabel,
+    store.mcpRegistryConns,
+    store.mcpConn,
+    store.chromeMcpConn,
+  ];
+  effect(() => {
+    if (!desktop || !store.gatewayRunning() || !store.phoneAccess()) {
+      if (remotePushTimer) clearTimeout(remotePushTimer);
+      remotePushTimer = null;
+      lastSentSessionsRev = -1;
+      return;
     }
+    for (const read of remoteSnapshotSources) read();
+    if (remotePushTimer) return;
+    const wait = Math.max(0, REMOTE_PUSH_INTERVAL_MS - (Date.now() - lastRemotePushAt));
+    remotePushTimer = setTimeout(() => {
+      remotePushTimer = null;
+      lastRemotePushAt = Date.now();
+      pushRemoteDesktopState(buildRemoteSnapshot());
+    }, wait);
   });
 
   // 9b. Hot-reload Local Gateway router config whenever Cloud/Auto-Router/Failover changes
@@ -639,15 +648,14 @@ export function registerAppLifecycle(hooks: AppLifecycleHooks): void {
     store.remoteLastError.set("");
 
     let lastAppliedSessionsRev = -1;
+    let answeredApprovalId = "";
     const applySnapshot = (st: RemoteDesktopSnapshot | null) => {
       if (!st) return;
       const wasGenerating = store.isGenerating();
-      const curPending = store.pendingApproval()?.req;
-      const incoming = st.pendingApproval;
-      const samePending =
-        Boolean(curPending && incoming) &&
-        curPending!.toolName === incoming!.toolName &&
-        curPending!.detail === incoming!.detail;
+      const curPending = store.pendingApproval();
+      // A snapshot taken before the desktop received our answer still lists the answered request
+      const incoming = st.pendingApproval?.id === answeredApprovalId ? null : st.pendingApproval;
+      const samePending = Boolean(incoming) && curPending?.id === incoming?.id;
       batch(() => {
         store.isGenerating.set(st.isGenerating);
         store.generatingSessionId.set(st.isGenerating ? st.activeSessionId : null);
@@ -713,10 +721,15 @@ export function registerAppLifecycle(hooks: AppLifecycleHooks): void {
         }
         if (incoming && !samePending) {
           store.pendingApproval.set({
+            id: incoming.id,
             req: incoming,
             resolve: (outcome) => {
               store.pendingApproval.set(null);
-              void sendRemoteApproval(cfg, outcome.decision, outcome.feedback).catch(() => undefined);
+              answeredApprovalId = incoming.id;
+              void sendRemoteApproval(cfg, incoming.id, outcome.decision, outcome.feedback).catch((err) => {
+                answeredApprovalId = "";
+                showNotice(err instanceof Error ? err.message : String(err));
+              });
             },
           });
         } else if (!incoming && curPending) {

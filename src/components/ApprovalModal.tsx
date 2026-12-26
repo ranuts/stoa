@@ -47,6 +47,7 @@ function approvalToolIcon(toolName?: string): IconName {
 }
 
 export interface PendingApprovalState {
+  id: string;
   req: ApprovalRequest;
   resolve: (outcome: ApprovalOutcome) => void;
 }

@@ -7,8 +7,11 @@
  *  - 403 when cross-origin browser `Origin` header is sent
  *  - 200 on `/v1/models` with valid Bearer token
  *  - 200 on `/v1/messages` Anthropic Messages API translation round-trip
+ *  - Cancellation, failover, images, usage and stop reasons on both chat endpoints
+ *  - Phone commands: encrypted only, single use, approval id required, no remote switch to Auto
  *  - Clean shutdown on stdin EOF (zero orphan processes)
  */
+import { decryptE2eeJson, encryptE2eeJson, generateE2eeKey } from "../src/e2ee.ts";
 import { EMBEDDED_GATEWAY_SCRIPT } from "../src/gateway-script.ts";
 
 function assert(cond: unknown, msg: string): void {
@@ -18,13 +21,51 @@ function assert(cond: unknown, msg: string): void {
   }
 }
 
+let upstreamCancelled = false;
+let upstreamRequests = 0;
+let lastUpstreamBody: Record<string, unknown> = {};
+const sse = (events: unknown[], tail = "\n\n") =>
+  new Response(events.map((e) => `data: ${JSON.stringify(e)}`).join("\n\n") + tail, {
+    headers: { "Content-Type": "text/event-stream" },
+  });
+
 const mockServer = Bun.serve({
   hostname: "127.0.0.1",
   port: 0,
   async fetch(req) {
     const url = new URL(req.url);
+    if (url.pathname === "/busy/v1/chat/completions") return new Response("busy", { status: 429 });
     if (url.pathname === "/v1/chat/completions") {
       const body = (await req.json()) as { model?: string };
+      upstreamRequests += 1;
+      lastUpstreamBody = body;
+      if (body.model === "hang" || JSON.stringify(body).includes("HANG")) {
+        return new Response(
+          new ReadableStream({
+            start(c) {
+              c.enqueue(new TextEncoder().encode('data: {"choices":[{"delta":{"content":"a"}}]}\n\n'));
+            },
+            cancel() {
+              upstreamCancelled = true;
+            },
+          }),
+          { headers: { "Content-Type": "text/event-stream" } },
+        );
+      }
+      if (JSON.stringify(body).includes("STREAM_LIMIT")) {
+        // No trailing newline: the usage event must still count
+        return sse(
+          [
+            { choices: [{ delta: { content: "cut" } }] },
+            { choices: [{ delta: {}, finish_reason: "length" }] },
+            { choices: [], usage: { prompt_tokens: 7, completion_tokens: 3 } },
+          ],
+          "",
+        );
+      }
+      if (JSON.stringify(body).includes("STREAM_ERROR")) {
+        return sse([{ choices: [{ delta: { content: "x" } }] }, { error: { message: "overloaded" } }]);
+      }
       return Response.json({
         id: "chatcmpl-mock",
         object: "chat.completion",
@@ -47,6 +88,7 @@ const gwPort = 18000 + Math.floor(Math.random() * 9000);
 const token = "stoa-e2e-secret-token-123456";
 const companionToken = "stoa-e2e-companion-token-654321";
 const pairPin = "482910";
+const e2eeKey = generateE2eeKey();
 
 const gwProc = Bun.spawn([process.execPath, "-e", EMBEDDED_GATEWAY_SCRIPT], {
   stdin: "pipe",
@@ -66,6 +108,7 @@ try {
       authToken: token,
       companionToken,
       pairPin,
+      e2eeKey,
       allowLan: true,
       keepAwake: false,
       relayOrigin: "",
@@ -89,7 +132,14 @@ try {
       break;
     }
   }
-  reader.releaseLock();
+  let stdoutLog = buf;
+  void (async () => {
+    while (true) {
+      const { value, done } = await reader.read();
+      if (done) break;
+      stdoutLog += dec.decode(value, { stream: true });
+    }
+  })().catch(() => undefined);
   if (!ready) {
     const errText = await new Response(gwProc.stderr).text().catch(() => "");
     assert(false, `Gateway did not report ready within 5s (stdout=${buf}, stderr=${errText.slice(0, 400)})`);
@@ -156,7 +206,7 @@ try {
     `Unexpected /pair-pin response: ${JSON.stringify(pinJson)}`,
   );
 
-  // 6. Companion peer revocation -> 403, then re-pair via valid PIN un-revokes -> 200
+  // 6. Companion peer revocation -> 403, and the same PIN does not undo it
   const okStatus = await fetch(`${base}/stoa/v1/status`, {
     headers: {
       Authorization: `Bearer ${companionToken}`,
@@ -177,22 +227,116 @@ try {
   });
   assert(revokedStatus.status === 403, `Expected 403 after revoke_peer, got ${revokedStatus.status}`);
 
-  const unrevokePin = await fetch(`${base}/stoa/v1/pair-pin`, {
+  const revokedPin = await fetch(`${base}/stoa/v1/pair-pin`, {
     method: "POST",
     headers: { "Content-Type": "application/json", "X-Stoa-Client-Id": "mob-e2e-1" },
     body: JSON.stringify({ pin: pairPin }),
   });
-  assert(unrevokePin.status === 200, `Expected 200 on re-pair PIN, got ${unrevokePin.status}`);
-
-  const restoredStatus = await fetch(`${base}/stoa/v1/status`, {
-    headers: {
-      Authorization: `Bearer ${companionToken}`,
-      "X-Stoa-Client-Id": "mob-e2e-1",
-    },
+  const { token: sameToken } = (await revokedPin.json()) as { token?: string };
+  const stillRevoked = await fetch(`${base}/stoa/v1/status`, {
+    headers: { Authorization: `Bearer ${sameToken}`, "X-Stoa-Client-Id": "mob-e2e-1" },
   });
-  assert(restoredStatus.status === 200, `Expected 200 after PIN un-revoke, got ${restoredStatus.status}`);
+  assert(stillRevoked.status === 403, `The old PIN must not undo a revocation, got ${stillRevoked.status}`);
 
-  // 7. Clean stdin EOF shutdown
+  // 7. Phone commands
+  const phone = { Authorization: `Bearer ${companionToken}`, "X-Stoa-Client-Id": "mob-e2e-2" };
+  const command = (body: unknown) =>
+    fetch(`${base}/stoa/v1/command`, { method: "POST", headers: phone, body: JSON.stringify(body) });
+  const seal = (payload: Record<string, unknown>) => encryptE2eeJson(payload, e2eeKey, "command");
+  assert((await command({ type: "prompt", text: "plain" })).status === 400, "Plaintext command accepted");
+  const legacy = await fetch(`${base}/stoa/v1/prompt`, { method: "POST", headers: phone, body: '{"text":"x"}' });
+  assert(legacy.status === 404, `Plaintext prompt route still exists: ${legacy.status}`);
+  const once = await seal({ type: "prompt", text: "hello-from-phone" });
+  assert((await command(once)).status === 202, "Encrypted prompt refused");
+  assert((await command(once)).status === 400, "Replayed command accepted");
+  const auto = await command(await seal({ type: "set_permission", mode: "auto" }));
+  assert(auto.status === 400, "Phone could switch the desktop to Auto");
+  const noId = await command(await seal({ type: "approval", decision: "allow-once" }));
+  assert(noId.status === 400, "Approval without id accepted");
+  const withId = await command(
+    await seal({ type: "approval", approvalId: "approval-1", decision: "allow-once" }),
+  );
+  assert(withId.status === 202, "Approval with id refused");
+  await Bun.sleep(100);
+  assert(stdoutLog.split("hello-from-phone").length === 2, "Prompt must reach the desktop exactly once");
+  assert(stdoutLog.includes('"approvalId":"approval-1"'), "Approval id lost");
+
+  gwProc.stdin.write(`${JSON.stringify({ type: "state", snapshot: { modelName: "m1", sessions: [] } })}\n`);
+  await Bun.sleep(100);
+  const status = (await (await fetch(`${base}/stoa/v1/status`, { headers: phone })).json()) as {
+    state: { iv?: string; ct?: string };
+  };
+  const state = await decryptE2eeJson<{ modelName: string }>(status.state, e2eeKey, "state");
+  assert(state?.modelName === "m1", "Phone cannot open the desktop state");
+
+  // 8. Client disconnect cancels the upstream request, on both endpoints
+  for (const route of ["/v1/chat/completions", "/v1/messages"]) {
+    upstreamCancelled = false;
+    const ac = new AbortController();
+    const res = await fetch(`${base}${route}`, {
+      method: "POST",
+      headers: { Authorization: `Bearer ${token}` },
+      signal: ac.signal,
+      body: JSON.stringify({ model: "x", stream: true, messages: [{ role: "user", content: "HANG" }] }),
+    });
+    await res.body?.getReader().read();
+    ac.abort();
+    for (let i = 0; i < 30 && !upstreamCancelled; i++) await Bun.sleep(50);
+    assert(upstreamCancelled, `${route}: upstream kept running after the client left`);
+  }
+
+  // 9. Anthropic translation details
+  const messages = (body: Record<string, unknown>) =>
+    fetch(`${base}/v1/messages`, {
+      method: "POST",
+      headers: { "x-api-key": token },
+      body: JSON.stringify({ model: "stoa-local", max_tokens: 9, ...body }),
+    });
+  const limited = await (
+    await messages({ stream: true, messages: [{ role: "user", content: "STREAM_LIMIT" }] })
+  ).text();
+  assert(limited.includes('"stop_reason":"max_tokens"'), "max_tokens stop reason lost");
+  assert(limited.includes('"input_tokens":7,"output_tokens":3'), "Streaming usage lost");
+  const failed = await (
+    await messages({ stream: true, messages: [{ role: "user", content: "STREAM_ERROR" }] })
+  ).text();
+  assert(failed.includes("event: error") && failed.includes("overloaded"), "Mid-stream error lost");
+  assert(!failed.includes("message_stop"), "Failed stream reported as complete");
+  await messages({
+    messages: [
+      {
+        role: "user",
+        content: [
+          { type: "text", text: "look" },
+          { type: "image", source: { type: "base64", media_type: "image/png", data: "QUJD" } },
+        ],
+      },
+    ],
+  });
+  assert(
+    JSON.stringify(lastUpstreamBody).includes('"url":"data:image/png;base64,QUJD"'),
+    "Image block dropped",
+  );
+
+  // 10. A busy cloud provider fails over
+  gwProc.stdin.write(
+    `${JSON.stringify({
+      type: "router_config",
+      cloudUpstream: `http://127.0.0.1:${mockServer.port}/busy`,
+      cloudApiKey: "k",
+      cloudModel: "primary",
+      failoverCandidates: [
+        { baseUrl: `http://127.0.0.1:${mockServer.port}`, apiKey: "k2", model: "backup", label: "b" },
+      ],
+    })}\n`,
+  );
+  await Bun.sleep(100);
+  const before = upstreamRequests;
+  const viaBackup = await messages({ model: "stoa-cloud", messages: [{ role: "user", content: "hi" }] });
+  assert(viaBackup.status === 200, `Expected failover to answer, got ${viaBackup.status}`);
+  assert(upstreamRequests === before + 1 && lastUpstreamBody.model === "backup", "Failover target not used");
+
+  // 11. Clean stdin EOF shutdown
   gwProc.stdin.end();
   const exitCode = await Promise.race([
     gwProc.exited,
@@ -201,7 +345,7 @@ try {
   assert(exitCode === 0, `Expected clean exit 0 on stdin EOF, got ${exitCode}`);
 
   console.log(
-    "✓ Gateway E2E passed (401 auth, 403 Origin, /v1/models, /v1/messages, /pair-pin 401/200, revoke 403 + PIN un-revoke, clean stdin-EOF exit)",
+    "✓ Gateway E2E passed (auth, Origin, models, messages translation, PIN pairing, revocation, encrypted commands, cancellation, failover, clean exit)",
   );
 } finally {
   try {

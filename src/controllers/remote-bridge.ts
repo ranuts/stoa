@@ -4,7 +4,6 @@ import {
   fetchRemoteDesktopStatus,
   isRelayRoomUrl,
   pairDesktopByPin,
-  pairDesktopByRelayCode,
   parsePairingLink,
   saveRemoteDevices,
   type RemoteDesktopConfig,
@@ -17,7 +16,6 @@ export interface RemoteBridgeController {
   deviceOnlineMap: Signal<Record<string, boolean>>;
   openDeviceSwitcher: () => void;
   pairDesktopFromLink: (raw: string) => boolean;
-  pairDesktopFromRelayCode: (code: string, relayUrlOverride?: string) => Promise<boolean>;
   pairDesktopFromPin: (hostOrIp: string, pin: string) => Promise<boolean>;
   retryRemoteConnection: () => void;
   selectRemoteDevice: (id: string) => void;
@@ -83,22 +81,6 @@ export function createRemoteBridgeController(opts: {
     return true;
   };
 
-  const pairDesktopFromRelayCode = async (
-    code: string,
-    relayUrlOverride?: string,
-  ): Promise<boolean> => {
-    try {
-      const targetRelay = (relayUrlOverride ?? store.customRelayUrl()).trim();
-      const paired = await pairDesktopByRelayCode(code, targetRelay || undefined);
-      savePairedDevice(paired);
-      return true;
-    } catch (err) {
-      const msg = err instanceof Error ? err.message : String(err);
-      showNotice(msg);
-      return false;
-    }
-  };
-
   const pairDesktopFromPin = async (hostOrIp: string, pin: string): Promise<boolean> => {
     try {
       const paired = await pairDesktopByPin(hostOrIp, pin);
@@ -162,7 +144,6 @@ export function createRemoteBridgeController(opts: {
     deviceOnlineMap,
     openDeviceSwitcher,
     pairDesktopFromLink,
-    pairDesktopFromRelayCode,
     pairDesktopFromPin,
     retryRemoteConnection,
     selectRemoteDevice,

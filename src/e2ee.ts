@@ -1,17 +1,28 @@
 /**
  * Zero-dependency Web Crypto AES-256-GCM End-to-End Encryption (E2EE)
- * for Stoa Desktop <-> Mobile Relay communication.
+ * for Stoa Desktop <-> Mobile communication, over the relay and over LAN.
  *
  * The 256-bit `e2eeKey` is generated on Desktop, persisted in Keychain, and
  * shared with Mobile only during pairing. The Relay server never receives this
- * key and blindly forwards `{ type: "e2ee", iv, ct }` ciphertext envelopes.
+ * key and blindly forwards `{ type: "e2ee", kind, iv, ct }` ciphertext envelopes.
+ *
+ * `kind` and `delta` stay readable for the relay but are authenticated, so it cannot
+ * relabel an envelope or send a phone's own command back to it as desktop state.
+ * The gateway (`src/gateway-script.ts`) implements the same wire format.
  */
 
 export interface E2eeEnvelope {
   type: "e2ee";
   iv: string;
   ct: string;
-  kind?: "state" | "screen_frame" | "command";
+  kind: E2eeKind;
+  delta?: boolean;
+}
+
+export type E2eeKind = "state" | "screen_frame" | "command";
+
+function envelopeAad(kind: E2eeKind, delta: boolean): Uint8Array<ArrayBuffer> {
+  return new Uint8Array(new TextEncoder().encode(`stoa-e2ee-v2|${kind}|${delta ? "1" : "0"}`));
 }
 
 type SubtleCryptoKey = Awaited<ReturnType<typeof crypto.subtle.importKey>>;
@@ -63,20 +74,16 @@ async function importAesKey(keyB64Url: string): Promise<SubtleCryptoKey> {
 }
 
 export async function encryptE2eeJson(
-  payload: unknown,
+  payload: Record<string, unknown>,
   keyB64Url: string,
-  kind?: E2eeEnvelope["kind"],
+  kind: E2eeKind,
 ): Promise<E2eeEnvelope> {
   const key = await importAesKey(keyB64Url);
   const iv = new Uint8Array(12);
   crypto.getRandomValues(iv);
-  const wrapped =
-    payload && typeof payload === "object" && !Array.isArray(payload)
-      ? { ...(payload as Record<string, unknown>), _ts: Date.now() }
-      : payload;
-  const plain = new TextEncoder().encode(JSON.stringify(wrapped));
+  const plain = new TextEncoder().encode(JSON.stringify({ ...payload, _ts: Date.now() }));
   const cipherBuf = await crypto.subtle.encrypt(
-    { name: "AES-GCM", iv },
+    { name: "AES-GCM", iv, additionalData: envelopeAad(kind, false) },
     key,
     plain,
   );
@@ -84,13 +91,14 @@ export async function encryptE2eeJson(
     type: "e2ee",
     iv: bytesToBase64(iv),
     ct: bytesToBase64(new Uint8Array(cipherBuf)),
-    ...(kind ? { kind } : {}),
+    kind,
   };
 }
 
 export async function decryptE2eeJson<T>(
-  envelope: { iv?: string; ct?: string },
+  envelope: { iv?: string; ct?: string; delta?: boolean },
   keyB64Url: string,
+  kind: E2eeKind,
   opts?: { allowStale?: boolean },
 ): Promise<T | null> {
   if (!envelope?.iv || !envelope?.ct || !keyB64Url) return null;
@@ -102,6 +110,7 @@ export async function decryptE2eeJson<T>(
       {
         name: "AES-GCM",
         iv: iv.buffer.slice(iv.byteOffset, iv.byteOffset + iv.byteLength) as ArrayBuffer,
+        additionalData: envelopeAad(kind, envelope.delta === true),
       },
       key,
       ct.buffer.slice(ct.byteOffset, ct.byteOffset + ct.byteLength) as ArrayBuffer,
@@ -110,10 +119,7 @@ export async function decryptE2eeJson<T>(
     const parsed = JSON.parse(text) as Record<string, unknown>;
     if (
       !opts?.allowStale &&
-      parsed &&
-      typeof parsed === "object" &&
-      typeof parsed._ts === "number" &&
-      Math.abs(Date.now() - parsed._ts) > 180_000
+      (typeof parsed?._ts !== "number" || Math.abs(Date.now() - parsed._ts) > 180_000)
     ) {
       return null;
     }
