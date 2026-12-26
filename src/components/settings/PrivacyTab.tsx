@@ -13,16 +13,15 @@ export function PrivacyTab(props: SettingsModalProps) {
   const L = (k: I18nKey, p?: Record<string, string | number>) => tr(props.locale(), k, p);
 
   return (
-    <View class="flex-col gap-5">
+    <View class="flex-col gap-6">
       <SettingsPageHeader
         title={L("settings.tabPrivacy")}
-        subtitle={L("settings.privacySubtitle")}
       />
 
       {/* Section 1: Agent Execution Safety & Local Tools */}
       <View class="flex-col gap-1.5">
         <SectionLabel title={L("settings.sectionSafety")} />
-        <View class="rounded-xl bg-card border border-border/80">
+        <View class="rounded-2xl bg-secondary">
           <SegmentedRow
             label={L("settings.defaultPermLabel")}
             desc={L("settings.defaultPermDesc")}

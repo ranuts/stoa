@@ -1,6 +1,8 @@
 import { Clipboard, effect, signal, Text, View } from "nsh";
 import { Input } from "nsh/base";
 import { wiredLimitCommand } from "../../fit";
+import type { SpecMode } from "../../engine";
+import type { ContextMode } from "../../fit";
 import { tr, type I18nKey } from "../../i18n";
 import {
   detectRuntimeEnvironment,
@@ -21,6 +23,9 @@ import {
   SwitchRow,
   type SettingsModalProps,
 } from "./shared";
+
+const CONTEXT_MODES: ContextMode[] = ["16k", "32k-q8", "32k-q8q4", "64k-q4"];
+const SPEC_MODES: SpecMode[] = ["ngram", "draft", "mtp"];
 
 export function AdvancedTab(props: SettingsModalProps) {
   const L = (k: I18nKey, p?: Record<string, string | number>) => tr(props.locale(), k, p);
@@ -84,33 +89,32 @@ export function AdvancedTab(props: SettingsModalProps) {
       .map((d) => d.id);
 
   return (
-    <View class="flex-col gap-5 pb-4">
+    <View class="flex-col gap-6 pb-4">
       <SettingsPageHeader
         title={L("settings.tabRuntime")}
-        subtitle={L("settings.runtimeSubtitle")}
       />
 
       {/* Section 0: Cross-Platform On-Demand Runtime Dependencies */}
       <If when={props.desktop}>
         <View class="flex-col gap-1.5">
-          <View class="flex-row items-center justify-between">
+          <View class="flex-row items-end justify-between pr-4">
             <SectionLabel title={L("runtime.sectionTitle")} />
             <If when={Boolean(runtimeEnv())}>
               <Text class="text-xs text-muted-foreground">{runtimeEnv()?.label ?? ""}</Text>
             </If>
           </View>
-          <View class="rounded-xl bg-card border border-border/80 p-3 flex-col gap-2.5">
+          <View class="rounded-2xl bg-secondary p-4 flex-col gap-3">
             <Each of={runtimeDeps()} key={(d) => d.id}>
               {(dep) => (
                 <View class="flex-row items-center justify-between gap-2">
                   <View class="flex-row items-center gap-2 flex-1 min-w-0">
                     <View
-                      class={`w-2 h-2 rounded-full ${
+                      class={`w-1.5 h-1.5 rounded-full ${
                         dep().installed ? "bg-emerald-500" : "bg-muted-foreground/50"
                       }`}
                     />
                     <View class="flex-col flex-1 min-w-0">
-                      <Text class="text-xs font-medium text-foreground">
+                      <Text class="text-sm font-medium text-foreground">
                         {depLabel(dep().id)}
                       </Text>
                       <Text class="text-xs text-muted-foreground">
@@ -123,7 +127,7 @@ export function AdvancedTab(props: SettingsModalProps) {
                   <If when={!dep().installed}>
                     <View
                       role="button"
-                      class="px-2.5 py-1 rounded-lg bg-secondary border border-border/80 hover:bg-muted active:scale-95 transition-all"
+                      class="px-2.5 py-1 rounded-lg bg-background border border-border/80 hover:bg-muted active:scale-95 transition-all"
                       onPress={() => void runInstall([dep().id])}
                     >
                       <Text class="text-xs font-medium text-foreground">
@@ -142,7 +146,7 @@ export function AdvancedTab(props: SettingsModalProps) {
             <View class="flex-row items-center justify-end gap-2 pt-1 border-t border-border/60">
               <View
                 role="button"
-                class="px-2.5 py-1 rounded-lg bg-secondary border border-border/80 hover:bg-muted active:scale-95 transition-all"
+                class="px-2.5 py-1 rounded-lg bg-background border border-border/80 hover:bg-muted active:scale-95 transition-all"
                 onPress={refreshRuntime}
               >
                 <Text class="text-xs font-medium text-muted-foreground">{L("runtime.recheck")}</Text>
@@ -166,7 +170,7 @@ export function AdvancedTab(props: SettingsModalProps) {
       {/* Section 1: Engine & Memory */}
       <View class="flex-col gap-1.5">
         <SectionLabel title={L("advanced.sectionEngine")} />
-        <View class="rounded-xl bg-card border border-border/80">
+        <View class="rounded-2xl bg-secondary">
           <If when={props.isMac}>
             <SegmentedRow
               label={L("advanced.inferenceBackend")}
@@ -180,20 +184,20 @@ export function AdvancedTab(props: SettingsModalProps) {
               }}
             />
           </If>
-          <FormRow
+          <SegmentedRow
             label={L("advanced.contextKv")}
             desc={L("advanced.contextKvDesc")}
-            value={CTX_LABELS[props.contextMode()]}
-            active={props.contextMode() !== "16k"}
+            value={props.contextMode}
+            options={CONTEXT_MODES.map((id) => ({ id, label: CTX_LABELS[id] }))}
             last
-            onPress={props.onCycleContextMode}
+            onChange={props.onSelectContextMode}
           />
         </View>
       </View>
 
       {/* Progressive Disclosure: Pro / Low-Level Tuning, Eco/JSON Modes & KV Snapshots */}
       <View class="flex-col gap-1.5">
-        <View class="rounded-xl bg-card border border-border/80 overflow-hidden">
+        <View class="rounded-2xl bg-secondary overflow-hidden">
           <View
             role="button"
             class="px-4 py-3 flex-row items-center justify-between gap-3 hover:bg-muted/40 active:opacity-80 transition-colors"
@@ -210,7 +214,7 @@ export function AdvancedTab(props: SettingsModalProps) {
                 {props.cpuMoeOffload() ? " · MoE Offload" : ""}
               </Text>
             </View>
-            <View class="px-2.5 py-1 rounded-md bg-secondary border border-border/70">
+            <View class="px-2.5 py-1 rounded-md bg-background">
               <Text class="text-xs font-medium text-foreground">
                 {proTuningOpen() ? L("common.hide") : L("common.configure")}
               </Text>
@@ -219,12 +223,12 @@ export function AdvancedTab(props: SettingsModalProps) {
 
           <If when={proTuningOpen()}>
             <View class="border-t border-border/60 flex-col">
-              <FormRow
+              <SegmentedRow
                 label={L("advanced.specDecode")}
                 desc={L("advanced.specDecodeDesc")}
-                value={SPEC_LABELS[props.specMode()]}
-                active
-                onPress={props.onCycleSpecMode}
+                value={props.specMode}
+                options={SPEC_MODES.map((id) => ({ id, label: SPEC_LABELS[id] }))}
+                onChange={props.onSelectSpecMode}
               />
               <SwitchRow
                 label={L("advanced.moeOffload")}
@@ -261,14 +265,14 @@ export function AdvancedTab(props: SettingsModalProps) {
                 <View class="flex-row gap-2">
                   <View
                     role="button"
-                    class="flex-1 py-2 rounded-lg bg-card border border-border/80 hover:bg-muted/70 active:scale-95 items-center transition-all duration-150"
+                    class="flex-1 py-2 rounded-lg bg-background border border-border/80 hover:bg-muted/70 active:scale-95 items-center transition-all duration-150"
                     onPress={props.onSaveKvSlot}
                   >
                     <Text class="text-xs font-medium text-foreground">{props.t().saveKv}</Text>
                   </View>
                   <View
                     role="button"
-                    class="flex-1 py-2 rounded-lg bg-card border border-border/80 hover:bg-muted/70 active:scale-95 items-center transition-all duration-150"
+                    class="flex-1 py-2 rounded-lg bg-background border border-border/80 hover:bg-muted/70 active:scale-95 items-center transition-all duration-150"
                     onPress={props.onRestoreKvSlot}
                   >
                     <Text class="text-xs font-medium text-foreground">{props.t().loadKv}</Text>
@@ -285,13 +289,13 @@ export function AdvancedTab(props: SettingsModalProps) {
                 </View>
 
                 <If when={Boolean(props.engineLog())}>
-                  <View class="rounded-lg bg-secondary/70 border border-border/70 px-3 py-2 flex-row items-center justify-between gap-2">
+                  <View class="rounded-lg bg-background px-3 py-2 flex-row items-center justify-between gap-2">
                     <Text class="text-xs text-muted-foreground flex-1" style={{ numberOfLines: 2 }}>
                       {props.engineLog()}
                     </Text>
                     <View
                       role="button"
-                      class="px-2 py-1 rounded-md bg-card border border-border hover:bg-muted/80"
+                      class="px-2 py-1 rounded-md bg-background border border-border/80 hover:bg-muted/80"
                       onPress={() => {
                         void Clipboard.writeText(props.engineLog()).then(() => {
                           props.onNotice(L("common.copied"));

@@ -4,6 +4,7 @@ Process notes, architecture decisions, and verification logs for `chaxus/stoa`.
 
 | Date | Entry | Summary |
 | --- | --- | --- |
+| 2026-12-27 | [quieter-settings](2026-12-27-quieter-settings.md) | Settings in one style, with plainer wording |
 | 2026-12-27 | [site-settings-across-tabs](2026-12-27-site-settings-across-tabs.md) | Take over settings saved in another tab and keep session keys out of permanent storage |
 | 2026-12-27 | [pairing-keeps-own-threads](2026-12-27-pairing-keeps-own-threads.md) | Never drop a phone's own messages when pairing and explain gateway and command failures |
 | 2026-12-27 | [risky-command-coverage](2026-12-27-risky-command-coverage.md) | Recognise more destructive forms and stop asking about harmless file names |

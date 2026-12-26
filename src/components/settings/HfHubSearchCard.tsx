@@ -69,8 +69,8 @@ export function HfHubSearchCard(props: HfHubSearchCardProps) {
   };
 
   return (
-    <View class="rounded-xl bg-card border border-border p-3 flex-col gap-2">
-      <Text class="text-xs font-medium text-foreground">{L("hf.title")}</Text>
+    <View class="rounded-2xl bg-secondary p-4 flex-col gap-2">
+      <Text class="text-sm font-medium text-foreground">{L("hf.title")}</Text>
       <View class="flex-row gap-2">
         <Input
           class="flex-1 px-2.5 py-1.5 rounded-lg bg-background border border-border text-xs text-foreground placeholder:text-muted-foreground"

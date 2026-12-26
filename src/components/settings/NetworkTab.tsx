@@ -1,5 +1,5 @@
 import { Clipboard, Image, signal, Text, View } from "nsh";
-import { Input } from "nsh/base";
+import { Input, Switch } from "nsh/base";
 import { Icon } from "../Icon";
 import {
   DEFAULT_GATEWAY_PORT,
@@ -76,7 +76,6 @@ export function NetworkTab(props: SettingsModalProps) {
       <If when={props.desktop}>
         <SettingsPageHeader
           title={L("settings.tabNetwork")}
-          subtitle={L("settings.networkSubtitle")}
         />
       </If>
 
@@ -85,16 +84,11 @@ export function NetworkTab(props: SettingsModalProps) {
         <If when={props.desktop}>
           <SectionLabel title={L("settings.sectionMobileSync")} />
         </If>
-        <View class="rounded-2xl bg-card border border-border/80">
+        <View class="rounded-2xl bg-secondary">
           <If when={props.desktop}>
-            <View class="px-5 py-4 flex-col gap-4">
+            <View class="p-4 flex-col gap-4">
               <View class="flex-row items-center justify-between gap-3">
                 <View class="flex-row items-center gap-2.5 flex-1 min-w-0">
-                  <View
-                    class={`w-2 h-2 rounded-full shrink-0 ${
-                      phonesOn() ? "bg-emerald-500" : "bg-muted-foreground/40"
-                    }`}
-                  />
                   <View class="flex-1 min-w-0">
                     <Text class="text-sm font-medium text-foreground">
                       {L("settings.mobileBridgeHostTitle")}
@@ -104,25 +98,13 @@ export function NetworkTab(props: SettingsModalProps) {
                     </Text>
                   </View>
                 </View>
-                <View
-                  role="button"
-                  class={`px-3.5 py-1.5 rounded-lg active:scale-95 transition-all ${
-                    phonesOn()
-                      ? "bg-secondary border border-border hover:bg-muted/80"
-                      : "bg-primary hover:opacity-90"
-                  }`}
-                  onPress={() => {
-                    props.onTogglePhoneAccess();
-                  }}
-                >
-                  <Text
-                    class={`text-xs font-medium ${
-                      phonesOn() ? "text-foreground" : "text-primary-foreground"
-                    }`}
-                  >
-                    {phonesOn() ? props.t().stop : props.t().start}
-                  </Text>
-                </View>
+                <Switch
+                  checked={phonesOn()}
+                  onChange={() => props.onTogglePhoneAccess()}
+                  accessibilityLabel={L("settings.mobileBridgeHostTitle")}
+                  trackClass="w-9 h-5 rounded-full bg-foreground/15 checked:bg-primary p-0.5 transition-colors"
+                  thumbClass="w-4 h-4 rounded-full bg-background shadow-sm checked:translate-x-4 transition-transform"
+                />
               </View>
 
               {/* Flat, serene QR Pairing Area (zero Russian-doll nesting) */}
@@ -149,7 +131,7 @@ export function NetworkTab(props: SettingsModalProps) {
                       </Text>
                     </View>
                     <If when={Boolean(getGatewayPairPin())}>
-                      <View class="mt-0.5 px-3 py-2 rounded-xl bg-secondary/70 border border-border/60 flex-col gap-0.5">
+                      <View class="mt-0.5 px-3 py-2 rounded-xl bg-background flex-col gap-0.5">
                         <View class="flex-row items-center justify-between gap-2">
                           <Text class="text-xs text-muted-foreground">
                             {L("settings.pairPinLabel")}
@@ -173,7 +155,7 @@ export function NetworkTab(props: SettingsModalProps) {
                     <View class="flex-row items-center gap-2 pt-1 flex-wrap">
                       <View
                         role="button"
-                        class="px-3 py-1.5 rounded-lg bg-secondary border border-border hover:bg-muted/80 active:scale-95 transition-all"
+                        class="px-3 py-1.5 rounded-lg bg-background border border-border/80 hover:bg-muted/80 active:scale-95 transition-all"
                         onPress={copyDesktopPairingLink}
                       >
                         <Text class="text-xs font-medium text-foreground">
@@ -213,7 +195,7 @@ export function NetworkTab(props: SettingsModalProps) {
                     <View class="flex-col gap-1.5">
                       <Each of={props.connectedMobilePeers?.() ?? []} key={(p) => p.id}>
                         {(peer) => (
-                          <View class="px-3 py-2 rounded-xl bg-secondary/50 border border-border/60 flex-row items-center justify-between gap-2">
+                          <View class="px-3 py-2 rounded-xl bg-background flex-row items-center justify-between gap-2">
                             <View class="flex-row items-center gap-2.5 flex-1 min-w-0">
                               <View class="w-2 h-2 rounded-full bg-emerald-500 shrink-0" />
                               <View class="flex-1 min-w-0">
@@ -265,7 +247,7 @@ export function NetworkTab(props: SettingsModalProps) {
                     </View>
                     <View
                       role="button"
-                      class="px-2.5 py-1 rounded-md bg-card border border-border hover:bg-muted/80 active:scale-95"
+                      class="px-2.5 py-1 rounded-md bg-background border border-border/80 hover:bg-muted/80 active:scale-95"
                       onPress={() => {
                         if (relayExpanded()) {
                           relayExpanded.set(false);
@@ -285,7 +267,7 @@ export function NetworkTab(props: SettingsModalProps) {
                   </View>
 
                   <If when={relayExpanded()}>
-                    <View class="p-2.5 rounded-lg bg-secondary/60 border border-border/60 flex-col gap-2">
+                    <View class="p-2.5 rounded-lg bg-background flex-col gap-2">
                       <Input
                         class="w-full px-3 py-1.5 rounded-lg bg-background border border-input text-xs text-foreground placeholder:text-muted-foreground"
                         placeholder="https://your-relay.workers.dev?key=..."
@@ -304,7 +286,7 @@ export function NetworkTab(props: SettingsModalProps) {
                           <If when={Boolean(relayInfo().host)}>
                             <View
                               role="button"
-                              class="px-2.5 py-1 rounded-md bg-card border border-border hover:bg-muted/80 active:scale-95"
+                              class="px-2.5 py-1 rounded-md bg-background border border-border/80 hover:bg-muted/80 active:scale-95"
                               onPress={() => {
                                 props.onSaveCustomRelayUrl?.("");
                                 relayDraft.set("");
@@ -404,7 +386,7 @@ export function NetworkTab(props: SettingsModalProps) {
                               else={
                                 <View
                                   role="button"
-                                  class="px-2 py-1 rounded-md bg-card border border-border active:scale-95"
+                                  class="px-2 py-1 rounded-md bg-background border border-border/80 active:scale-95"
                                   onPress={() => props.onSelectRemoteDevice?.(dev().id)}
                                 >
                                   <Text class="text-xs font-medium text-foreground">
@@ -528,10 +510,10 @@ export function NetworkTab(props: SettingsModalProps) {
       <If when={props.desktop}>
         <View class="flex-col gap-1.5">
           <SectionLabel title={L("settings.sectionDevApi")} />
-          <View class="rounded-2xl bg-card border border-border/80 overflow-hidden">
+          <View class="rounded-2xl bg-secondary overflow-hidden">
             <View
               role="button"
-              class="px-5 py-3.5 flex-row items-center justify-between gap-3 hover:bg-muted/40 transition-colors"
+              class="px-4 py-3.5 flex-row items-center justify-between gap-3 hover:bg-muted/40 transition-colors"
               onPress={() => devApiExpanded.update((v) => !v)}
             >
               <View class="flex-1 min-w-0">
@@ -552,7 +534,7 @@ export function NetworkTab(props: SettingsModalProps) {
             <If when={devApiExpanded()}>
               <View class="border-t border-border/60 flex-col">
                 <If when={!props.gatewayRunning()}>
-                  <View class="px-5 py-3 border-b border-border/50 flex-row items-center justify-between gap-3 bg-secondary/40">
+                  <View class="px-4 py-3 border-b border-border/50 flex-row items-center justify-between gap-3 bg-secondary/40">
                     <Text class="text-xs text-muted-foreground flex-1">
                       {L("settings.devApiStartHint")}
                     </Text>
@@ -567,7 +549,7 @@ export function NetworkTab(props: SettingsModalProps) {
                     </View>
                   </View>
                 </If>
-                <View class="px-5 py-3 border-b border-border/50 flex-row items-center justify-between gap-3">
+                <View class="px-4 py-3 border-b border-border/50 flex-row items-center justify-between gap-3">
                   <View class="flex-1 min-w-0">
                     <Text class="text-xs font-medium text-foreground">Claude Code CLI</Text>
                     <Text
@@ -582,7 +564,7 @@ export function NetworkTab(props: SettingsModalProps) {
                   </View>
                   <View
                     role="button"
-                    class="px-2.5 py-1 rounded-lg bg-secondary border border-border hover:bg-muted/80 active:scale-95 shrink-0"
+                    class="px-2.5 py-1 rounded-lg bg-background border border-border/80 hover:bg-muted/80 active:scale-95 shrink-0"
                     onPress={() => {
                       const tok = getGatewayAuthToken() ?? "";
                       if (!tok) {
@@ -601,7 +583,7 @@ export function NetworkTab(props: SettingsModalProps) {
                   </View>
                 </View>
 
-                <View class="px-5 py-3 border-b border-border/50 flex-row items-center justify-between gap-3">
+                <View class="px-4 py-3 border-b border-border/50 flex-row items-center justify-between gap-3">
                   <View class="flex-1 min-w-0">
                     <Text class="text-xs font-medium text-foreground">Cursor / OpenAI SDK (Auto-Router)</Text>
                     <Text
@@ -613,7 +595,7 @@ export function NetworkTab(props: SettingsModalProps) {
                   </View>
                   <View
                     role="button"
-                    class="px-2.5 py-1 rounded-lg bg-secondary border border-border hover:bg-muted/80 active:scale-95 shrink-0"
+                    class="px-2.5 py-1 rounded-lg bg-background border border-border/80 hover:bg-muted/80 active:scale-95 shrink-0"
                     onPress={() => {
                       const url = `http://127.0.0.1:${DEFAULT_GATEWAY_PORT}/v1`;
                       void Clipboard.writeText(url).then(() => {
@@ -627,7 +609,7 @@ export function NetworkTab(props: SettingsModalProps) {
                   </View>
                 </View>
 
-                <View class="px-5 py-3 flex-row items-center justify-between gap-3">
+                <View class="px-4 py-3 flex-row items-center justify-between gap-3">
                   <View class="flex-1 min-w-0">
                     <Text class="text-xs font-medium text-foreground">API Token</Text>
                     <Text
@@ -641,7 +623,7 @@ export function NetworkTab(props: SettingsModalProps) {
                   </View>
                   <View
                     role="button"
-                    class="px-2.5 py-1 rounded-lg bg-secondary border border-border hover:bg-muted/80 active:scale-95 shrink-0"
+                    class="px-2.5 py-1 rounded-lg bg-background border border-border/80 hover:bg-muted/80 active:scale-95 shrink-0"
                     onPress={() => {
                       const tok = getGatewayAuthToken() ?? "";
                       if (!tok) return;

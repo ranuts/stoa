@@ -14,6 +14,13 @@ import {
  * Assistant Tab (merges Persona/Presets, Persistent Memory, Custom /Skills,
  * and Local RAG into one cohesive "How Stoa thinks and remembers" surface).
  */
+const PRESET_LABEL_KEYS: Record<string, I18nKey> = {
+  "fast-9b": "presets.fast",
+  "deep-think": "presets.deep",
+  "vision-4b": "presets.extract",
+  "logic-12b": "presets.review",
+};
+
 export function MemoryTab(props: SettingsModalProps) {
   const draft = signal("");
   const newSkillCmd = signal("");
@@ -42,17 +49,16 @@ export function MemoryTab(props: SettingsModalProps) {
   };
 
   return (
-    <View class="flex-col gap-5">
+    <View class="flex-col gap-6">
       <SettingsPageHeader
         title={L("settings.tabAssistant")}
-        subtitle={L("settings.assistantSubtitle")}
       />
 
       {/* Section 1: Agent Persona & System Prompt */}
       <View class="flex-col gap-1.5">
         <SectionLabel title={L("settings.sectionPersona")} />
-        <View class="rounded-xl bg-card border border-border/80">
-          <View class="px-4 py-3 border-b border-border/70 flex-col gap-2">
+        <View class="rounded-2xl bg-secondary">
+          <View class="px-4 py-3 border-b border-border/60 flex-col gap-2">
             <Text class="text-sm font-medium text-foreground">{props.t().agentPreset}</Text>
             <View class="flex-row flex-wrap gap-1.5">
               <Each of={PRESETS} key={(p) => p.id}>
@@ -64,7 +70,7 @@ export function MemoryTab(props: SettingsModalProps) {
                       class={`px-2.5 py-1 rounded-lg border transition-all duration-150 active:scale-95 focus-visible:ring-2 focus-visible:ring-ring ${
                         active()
                           ? "bg-primary border-primary"
-                          : "bg-secondary/70 border-border/80 hover:bg-muted/80"
+                          : "bg-background border-border/80 hover:bg-muted"
                       }`}
                       onPress={() => props.onSelectPreset(p().id)}
                     >
@@ -73,7 +79,7 @@ export function MemoryTab(props: SettingsModalProps) {
                           active() ? "text-primary-foreground" : "text-foreground"
                         }`}
                       >
-                        {p().label}
+                        {L(PRESET_LABEL_KEYS[p().id] ?? "presets.fast")}
                       </Text>
                     </View>
                   );
@@ -98,7 +104,7 @@ export function MemoryTab(props: SettingsModalProps) {
       {/* Section 2: Long-Term Persistent Memory */}
       <View class="flex-col gap-1.5">
         <SectionLabel title={L("memory.title")} />
-        <View class="rounded-xl bg-card border border-border/80 p-3.5 flex-col gap-3">
+        <View class="rounded-2xl bg-secondary p-4 flex-col gap-3">
           <View class="flex-row items-center gap-2">
             <Input
               class="flex-1 px-3 py-1.5 rounded-lg bg-background border border-input text-sm text-foreground placeholder:text-muted-foreground"
@@ -124,14 +130,14 @@ export function MemoryTab(props: SettingsModalProps) {
                 <View class="flex-row flex-wrap justify-center gap-1.5">
                   <View
                     role="button"
-                    class="px-2.5 py-1 rounded-full bg-secondary hover:bg-muted/80"
+                    class="px-2.5 py-1 rounded-full bg-background hover:bg-muted"
                     onPress={() => props.onAddMemory(L("memory.starter1"))}
                   >
                     <Text class="text-xs text-foreground">+ {L("memory.starter1")}</Text>
                   </View>
                   <View
                     role="button"
-                    class="px-2.5 py-1 rounded-full bg-secondary hover:bg-muted/80"
+                    class="px-2.5 py-1 rounded-full bg-background hover:bg-muted"
                     onPress={() => props.onAddMemory(L("memory.starter2"))}
                   >
                     <Text class="text-xs text-foreground">+ {L("memory.starter2")}</Text>
@@ -166,7 +172,7 @@ export function MemoryTab(props: SettingsModalProps) {
                       <Switch
                         checked={mem().enabled}
                         onChange={() => props.onToggleMemory(mem().id)}
-                        trackClass="w-9 h-5 rounded-full bg-muted checked:bg-primary p-0.5 transition-colors"
+                        trackClass="w-9 h-5 rounded-full bg-foreground/15 checked:bg-primary p-0.5 transition-colors"
                         thumbClass="w-4 h-4 rounded-full bg-background shadow-sm checked:translate-x-4 transition-transform"
                       />
                       <ConfirmActionButton
@@ -187,14 +193,14 @@ export function MemoryTab(props: SettingsModalProps) {
       {/* Section 3: Custom Slash Skills */}
       <View class="flex-col gap-1.5">
         <SectionLabel title={L("settings.customSkills", { count: props.customSkills().length })} />
-        <View class="rounded-xl bg-card border border-border/80 p-3.5 flex-col gap-2.5">
+        <View class="rounded-2xl bg-secondary p-4 flex-col gap-2.5">
           <If when={props.customSkills().length > 0}>
             <View class="flex-col gap-1.5">
               <Each of={props.customSkills()} key={(sk) => sk.id}>
                 {(sk) => (
-                  <View class="px-3 py-2 rounded-lg bg-secondary/50 border border-border/60 flex-row items-center justify-between gap-2">
+                  <View class="px-3 py-2 rounded-lg bg-background flex-row items-center justify-between gap-2">
                     <View class="flex-1 min-w-0">
-                      <Text class="text-sm font-medium text-accent">{sk().command}</Text>
+                      <Text class="text-sm font-medium text-foreground">{sk().command}</Text>
                       <Text class="text-xs text-muted-foreground" style={{ numberOfLines: 1 }}>
                         {sk().prompt}
                       </Text>
@@ -241,7 +247,7 @@ export function MemoryTab(props: SettingsModalProps) {
       {/* Section 4: Context Retrieval */}
       <View class="flex-col gap-1.5">
         <SectionLabel title={L("advanced.sectionIntelligence")} />
-        <View class="rounded-xl bg-card border border-border/80">
+        <View class="rounded-2xl bg-secondary">
           <SwitchRow
             label={L("advanced.localRag")}
             desc={L("settings.localRagDesc")}

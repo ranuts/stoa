@@ -26,15 +26,15 @@ export function ShortcutsCard(props: { locale: () => Locale; isMac?: boolean }) 
   return (
     <View class="flex-col gap-1.5">
       <SectionLabel title={L("shortcuts.title")} />
-      <View class="rounded-xl bg-card border border-border/80 px-4 py-2 flex-col">
+      <View class="rounded-2xl bg-secondary px-4 py-2 flex-col">
         {SHORTCUT_ROWS.map(([key, combo], idx) => (
           <View
-            class={`py-1.5 flex-row items-center justify-between ${
+            class={`py-2 flex-row items-center justify-between ${
               idx > 0 ? "border-t border-border/60" : ""
             }`}
           >
             <Text class="text-sm text-foreground">{L(key)}</Text>
-            <Text class="text-xs font-medium text-muted-foreground px-1.5 py-0.5 rounded-md bg-secondary">
+            <Text class="text-xs font-medium text-muted-foreground px-1.5 py-0.5 rounded-md bg-background">
               {fmt(combo)}
             </Text>
           </View>

@@ -24,7 +24,7 @@ export function FailoverChainCard(props: FailoverChainCardProps) {
 
   return (
     <If when={props.configuredProviderCount() >= 1}>
-      <View class="rounded-xl bg-card border border-border/80 p-3.5 flex-col gap-2.5">
+      <View class="rounded-2xl bg-secondary p-3.5 flex-col gap-2.5">
         <View class="flex-row items-center justify-between gap-2">
           <Text class="text-xs font-medium text-foreground">
             {props.configuredProviderCount() >= 2
@@ -57,7 +57,7 @@ export function FailoverChainCard(props: FailoverChainCardProps) {
                 return getProviderHealth(cand().providerId).lastLatencyMs;
               };
               return (
-                <View class="px-2.5 py-1.5 rounded-lg bg-secondary/70 border border-border/60 flex-row items-center justify-between gap-2">
+                <View class="px-2.5 py-1.5 rounded-lg bg-background flex-row items-center justify-between gap-2">
                   <View class="flex-row items-center gap-2 flex-1 min-w-0">
                     <View
                       class={`w-1.5 h-1.5 rounded-full shrink-0 ${
@@ -92,7 +92,7 @@ export function FailoverChainCard(props: FailoverChainCardProps) {
                       <View
                         role="button"
                         accessibilityLabel={L("a11y.moveFailoverUp")}
-                        class="px-1.5 py-0.5 rounded bg-card border border-border hover:bg-muted/80"
+                        class="px-1.5 py-0.5 rounded bg-background border border-border/80 hover:bg-muted/80"
                         onPress={() => props.onMoveFailoverProvider(cand().providerId, -1)}
                       >
                         <Text class="text-xs text-muted-foreground">↑</Text>
@@ -102,7 +102,7 @@ export function FailoverChainCard(props: FailoverChainCardProps) {
                       <View
                         role="button"
                         accessibilityLabel={L("a11y.moveFailoverDown")}
-                        class="px-1.5 py-0.5 rounded bg-card border border-border hover:bg-muted/80"
+                        class="px-1.5 py-0.5 rounded bg-background border border-border/80 hover:bg-muted/80"
                         onPress={() => props.onMoveFailoverProvider(cand().providerId, 1)}
                       >
                         <Text class="text-xs text-muted-foreground">↓</Text>

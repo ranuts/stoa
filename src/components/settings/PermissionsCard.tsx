@@ -64,7 +64,7 @@ export function PermissionsCard(props: { locale: () => Locale }) {
   return (
     <If when={perms().length > 0}>
       <View class="flex-col gap-1.5">
-        <View class="flex-row items-center justify-between pr-1">
+        <View class="flex-row items-end justify-between pr-2">
           <SectionLabel title={L("permissions.title")} />
           <View
             role="button"
@@ -86,7 +86,7 @@ export function PermissionsCard(props: { locale: () => Locale }) {
             </Text>
           </View>
         </View>
-        <View class="rounded-xl bg-card border border-border/80 overflow-hidden">
+        <View class="rounded-2xl bg-secondary overflow-hidden">
           <Each of={perms()} key={(p) => p.id}>
             {(item, idx) => {
               const badge = () => permBadge(item().status);

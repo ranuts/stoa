@@ -295,13 +295,13 @@ test("renders ultra-minimal Stoa workbench and 2-column macOS Settings modal", a
   expect(app.texts()).toContain("Models");
   expect(app.texts()).toContain("Integrations");
   expect(app.texts()).toContain("Privacy & Access");
-  expect(app.texts()).toContain("Network & Sync");
-  expect(app.texts()).toContain("Runtime & Storage");
+  expect(app.texts()).toContain("Phone & API");
+  expect(app.texts()).toContain("Engine & Storage");
 
   // Toggle Language to Chinese and back to English
   await app.press("简体中文");
-  expect(app.texts()).toContain("界面语言");
-  expect(app.texts()).toContain("外观主题");
+  expect(app.texts()).toContain("语言");
+  expect(app.texts()).toContain("外观");
   await app.press("English");
   expect(app.texts()).toContain("Language");
 
@@ -321,15 +321,15 @@ test("renders ultra-minimal Stoa workbench and 2-column macOS Settings modal", a
 
   // Switch to Privacy & Access tab
   await app.press("Privacy & Access");
-  expect(app.texts()).toContain("Default Agent Permission");
+  expect(app.texts()).toContain("Before changing files or running commands");
 
   // Switch to Network & Sync tab
-  await app.press("Network & Sync");
+  await app.press("Phone & API");
   expect(app.texts()).toContain("Allow Phone Connection");
 
   // Switch to Runtime & Storage tab and verify grouped form controls
-  await app.press("Runtime & Storage");
-  expect(app.texts()).toContain("Context & KV Quant");
+  await app.press("Engine & Storage");
+  expect(app.texts()).toContain("Conversation length");
   expect(app.texts()).toContain("32K Q8");
   await app.press("32K Q8");
   expect(app.texts()).toContain("32K Q8/Q4");

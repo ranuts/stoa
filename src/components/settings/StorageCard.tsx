@@ -157,7 +157,7 @@ export function StorageCard(props: SettingsModalProps) {
 
   return (
     <View class="flex-col gap-1.5">
-      <View class="flex-row items-center justify-between">
+      <View class="flex-row items-end justify-between pr-4">
         <SectionLabel title={L("storage.sectionTitle")} />
         <If when={props.desktop && Boolean(storageUsage())}>
           <Text class="text-xs text-muted-foreground" style={monoStyle()}>
@@ -165,12 +165,12 @@ export function StorageCard(props: SettingsModalProps) {
           </Text>
         </If>
       </View>
-      <View class="rounded-xl bg-card border border-border/80">
+      <View class="rounded-2xl bg-secondary">
         <If when={props.desktop}>
           <View class="px-4 py-3.5 flex-col gap-3">
             <Text class="text-xs text-muted-foreground leading-4">{L("storage.desktopDesc")}</Text>
 
-            <View class="rounded-lg bg-secondary/60 border border-border/60 px-3 py-2 flex-col gap-1.5">
+            <View class="rounded-lg bg-background px-3 py-2 flex-col gap-1.5">
               <View class="flex-row items-center justify-between gap-2">
                 <Text class="text-xs text-foreground">{L("storage.kvSlots")}</Text>
                 <Text class="text-xs text-muted-foreground" style={monoStyle()}>
@@ -211,7 +211,7 @@ export function StorageCard(props: SettingsModalProps) {
                   <If when={(storageUsage()?.modelFiles.length ?? 0) > 0}>
                     <View
                       role="button"
-                      class="px-1.5 py-0.5 rounded bg-card border border-border/80 hover:bg-muted active:scale-95"
+                      class="px-1.5 py-0.5 rounded bg-background border border-border/80 hover:bg-muted active:scale-95"
                       onPress={() => modelsListOpen.update((v) => !v)}
                     >
                       <Text class="text-xs font-medium text-foreground">
@@ -225,10 +225,10 @@ export function StorageCard(props: SettingsModalProps) {
 
             {/* Expandable Per-Model Delete List (GGUF + Whisper) */}
             <If when={modelsListOpen() && (storageUsage()?.modelFiles.length ?? 0) > 0}>
-              <View class="rounded-lg bg-secondary/40 border border-border/60 p-2 flex-col gap-1.5">
+              <View class="rounded-lg bg-background p-2 flex-col gap-1.5">
                 <Each of={storageUsage()?.modelFiles ?? []} key={(m) => m.path}>
                   {(m) => (
-                    <View class="flex-row items-center justify-between gap-2 px-2 py-1.5 rounded-md bg-card/70 border border-border/40">
+                    <View class="flex-row items-center justify-between gap-2 px-2 py-1.5 rounded-md bg-background">
                       <View class="flex-row items-center gap-1.5 flex-1 min-w-0">
                         <View class="px-1.5 py-0.5 rounded bg-secondary">
                           <Text class="text-xs font-medium text-muted-foreground">
@@ -283,7 +283,7 @@ export function StorageCard(props: SettingsModalProps) {
               <If when={Boolean(props.onExportThreadsBackup)}>
                 <View
                   role="button"
-                  class="px-2.5 py-1.5 rounded-lg bg-secondary border border-border/80 hover:bg-muted active:scale-95 transition-all"
+                  class="px-2.5 py-1.5 rounded-lg bg-background border border-border/80 hover:bg-muted active:scale-95 transition-all"
                   onPress={props.onExportThreadsBackup}
                 >
                   <Text class="text-xs font-medium text-foreground">
@@ -294,7 +294,7 @@ export function StorageCard(props: SettingsModalProps) {
               <If when={Boolean(props.onImportThreadsBackup)}>
                 <View
                   role="button"
-                  class="px-2.5 py-1.5 rounded-lg bg-secondary border border-border/80 hover:bg-muted active:scale-95 transition-all"
+                  class="px-2.5 py-1.5 rounded-lg bg-background border border-border/80 hover:bg-muted active:scale-95 transition-all"
                   onPress={props.onImportThreadsBackup}
                 >
                   <Text class="text-xs font-medium text-foreground">
@@ -311,7 +311,7 @@ export function StorageCard(props: SettingsModalProps) {
               </If>
               <View
                 role="button"
-                class="px-2.5 py-1.5 rounded-lg bg-secondary border border-border/80 hover:bg-muted active:scale-95 transition-all"
+                class="px-2.5 py-1.5 rounded-lg bg-background border border-border/80 hover:bg-muted active:scale-95 transition-all"
                 onPress={refreshStorageUsage}
               >
                 <Text class="text-xs font-medium text-foreground">{L("storage.refreshBtn")}</Text>
@@ -319,7 +319,7 @@ export function StorageCard(props: SettingsModalProps) {
               <If when={Boolean(storageUsage()?.dataDir)}>
                 <View
                   role="button"
-                  class="px-2.5 py-1.5 rounded-lg bg-secondary border border-border/80 hover:bg-muted active:scale-95 transition-all"
+                  class="px-2.5 py-1.5 rounded-lg bg-background border border-border/80 hover:bg-muted active:scale-95 transition-all"
                   onPress={() => {
                     const dir = storageUsage()?.dataDir;
                     if (dir) void revealPath(dir).catch(() => undefined);
@@ -378,7 +378,7 @@ export function StorageCard(props: SettingsModalProps) {
                 <If when={Boolean(props.onExportThreadsBackup)}>
                   <View
                     role="button"
-                    class="px-2.5 py-1.5 rounded-lg bg-secondary border border-border/80 active:scale-95"
+                    class="px-2.5 py-1.5 rounded-lg bg-background border border-border/80 active:scale-95"
                     onPress={props.onExportThreadsBackup}
                   >
                     <Text class="text-xs font-medium text-foreground">
@@ -389,7 +389,7 @@ export function StorageCard(props: SettingsModalProps) {
                 <If when={Boolean(props.onImportThreadsBackup)}>
                   <View
                     role="button"
-                    class="px-2.5 py-1.5 rounded-lg bg-secondary border border-border/80 active:scale-95"
+                    class="px-2.5 py-1.5 rounded-lg bg-background border border-border/80 active:scale-95"
                     onPress={props.onImportThreadsBackup}
                   >
                     <Text class="text-xs font-medium text-foreground">
@@ -434,7 +434,7 @@ export function StorageCard(props: SettingsModalProps) {
             <View class="flex-row flex-wrap gap-1.5">
               <Each of={storedCreds()} key={(c) => c.id}>
                 {(c) => (
-                  <View class="px-2 py-0.5 rounded-full bg-secondary border border-border/60">
+                  <View class="px-2 py-0.5 rounded-full bg-background">
                     <Text class="text-xs text-foreground/85">{c().label}</Text>
                   </View>
                 )}

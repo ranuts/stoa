@@ -1,7 +1,6 @@
 import { Text, View } from "nsh";
 import { SUPPORTED_LOCALES, tr, type I18nKey } from "../../i18n";
 import {
-  FormRow,
   SectionLabel,
   SegmentedRow,
   SettingsPageHeader,
@@ -11,20 +10,21 @@ import {
 import { detectPlatform } from "../../platform";
 import { ShortcutsCard } from "./ShortcutsCard";
 
+const IDLE_UNLOAD_MINS = [0, 5, 10, 30];
+
 export function GeneralTab(props: SettingsModalProps) {
   const L = (k: I18nKey, p?: Record<string, string | number>) => tr(props.locale(), k, p);
 
   return (
-    <View class="flex-col gap-5">
+    <View class="flex-col gap-6">
       <SettingsPageHeader
         title={L("settings.tabGeneral")}
-        subtitle={L("settings.generalSubtitle")}
       />
 
       {/* Section 1: Appearance & Language */}
       <View class="flex-col gap-1.5">
         <SectionLabel title={L("settings.sectionAppearance")} />
-        <View class="rounded-xl bg-card border border-border/80">
+        <View class="rounded-2xl bg-secondary">
           <SegmentedRow
             label={L("settings.languageLabel")}
             value={props.locale}
@@ -46,9 +46,11 @@ export function GeneralTab(props: SettingsModalProps) {
       </View>
 
       {/* Section 2: App Lifecycle & Chat Behavior */}
+      {/* The paired computer queues follow-ups itself, so a phone has no choice to make here */}
+      <If when={props.desktop || !props.remoteDesktop?.()}>
       <View class="flex-col gap-1.5">
         <SectionLabel title={L("settings.sectionBehavior")} />
-        <View class="rounded-xl bg-card border border-border/80">
+        <View class="rounded-2xl bg-secondary">
           <If when={props.desktop}>
             <SwitchRow
               label={L("settings.autoStartLabel")}
@@ -70,16 +72,15 @@ export function GeneralTab(props: SettingsModalProps) {
                 onToggle={props.onToggleCloudVoice}
               />
             </If>
-            <FormRow
+            <SegmentedRow
               label={L("settings.idleUnloadLabel")}
               desc={L("settings.idleUnloadDesc")}
-              value={
-                props.idleUnloadMins() === 0
-                  ? L("common.off")
-                  : L("settings.idleUnloadMins", { mins: props.idleUnloadMins() })
-              }
-              active={props.idleUnloadMins() > 0}
-              onPress={props.onCycleIdleUnload}
+              value={() => String(props.idleUnloadMins())}
+              options={IDLE_UNLOAD_MINS.map((mins) => ({
+                id: String(mins),
+                label: mins === 0 ? L("common.off") : L("settings.idleUnloadMins", { mins }),
+              }))}
+              onChange={(id) => props.onSelectIdleUnload(Number(id))}
             />
           </If>
           <SegmentedRow
@@ -95,6 +96,7 @@ export function GeneralTab(props: SettingsModalProps) {
           />
         </View>
       </View>
+      </If>
 
       {/* Section 3: Platform-Aware Keyboard Shortcuts (desktop only) */}
       <If when={props.desktop}>

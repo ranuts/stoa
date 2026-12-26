@@ -1,5 +1,6 @@
 import { cleanup, signal, Text, View } from "nsh";
 import { Switch } from "nsh/base";
+import { isMobilePlatform } from "../../platform";
 import type { JSX } from "nsh/jsx-runtime";
 import type { CustomSkill } from "../../commands";
 import type { DiscoveredGguf, DownloadProgress, LocalModelPaths, SpecMode } from "../../engine";
@@ -26,6 +27,7 @@ export type SettingsTab =
   | "advanced";
 
 export interface SettingsModalProps {
+  embedded?: boolean;
   t: () => UiStrings;
   locale: () => Locale;
   desktop: boolean;
@@ -91,13 +93,13 @@ export interface SettingsModalProps {
   engineBackend: () => EngineBackend;
   onToggleBackend: () => void;
   contextMode: () => ContextMode;
-  onCycleContextMode: () => void;
+  onSelectContextMode: (mode: ContextMode) => void;
   specMode: () => SpecMode;
-  onCycleSpecMode: () => void;
+  onSelectSpecMode: (mode: SpecMode) => void;
   ecoMode: () => boolean;
   onToggleEcoMode: () => void;
   idleUnloadMins: () => number;
-  onCycleIdleUnload: () => void;
+  onSelectIdleUnload: (mins: number) => void;
   cpuMoeOffload: () => boolean;
   onToggleCpuMoe: () => void;
   autoRoute: () => boolean;
@@ -161,7 +163,6 @@ export interface SettingsModalProps {
   onCheckUpdates: () => void;
   onClose: () => void;
   onNotice: (msg: string) => void;
-  embedded?: boolean;
   mobileDetailOpen?: () => boolean;
   onSetMobileDetailOpen?: (open: boolean) => void;
 }
@@ -179,32 +180,23 @@ export const SPEC_LABELS: Record<SpecMode, string> = {
   mtp: "MTP",
 };
 
-export function SettingsPageHeader(p: {
-  title: string;
-  subtitle?: string;
-  right?: JSX.Element;
-}) {
+/** Phones show the title in the page bar, so only the action is drawn there. */
+export function SettingsPageHeader(p: { title: string; right?: JSX.Element }) {
+  const phone = isMobilePlatform();
   return (
-    <View class="pb-4 mb-1 border-b border-border/65 flex-row items-start justify-between gap-3">
-      <View class="flex-1 min-w-0">
-        <Text class="text-lg font-medium text-foreground tracking-tight">{p.title}</Text>
-        <If when={Boolean(p.subtitle)}>
-          <Text class="text-sm text-muted-foreground mt-1 leading-4">
-            {p.subtitle ?? ""}
-          </Text>
-        </If>
+    <If when={!phone || Boolean(p.right)}>
+      <View class={`flex-row items-center justify-between gap-3 ${phone ? "" : "pb-2"}`}>
+        <Text class="flex-1 min-w-0 text-2xl font-semibold text-foreground tracking-tight">
+          {phone ? "" : p.title}
+        </Text>
+        <If when={Boolean(p.right)}>{p.right}</If>
       </View>
-      <If when={Boolean(p.right)}>{p.right}</If>
-    </View>
+    </If>
   );
 }
 
 export function SectionLabel(p: { title: string }) {
-  return (
-    <Text class="text-xs font-medium uppercase tracking-wider text-muted-foreground/80 px-1 pt-2">
-      {p.title}
-    </Text>
-  );
+  return <Text class="text-xs font-medium text-muted-foreground px-4 pt-2">{p.title}</Text>;
 }
 
 export function SegmentedRow<T extends string>(p: {
@@ -218,7 +210,7 @@ export function SegmentedRow<T extends string>(p: {
   return (
     <View
       class={`px-4 py-3 flex-row items-center justify-between gap-3 flex-wrap ${
-        p.last ? "" : "border-b border-border/70"
+        p.last ? "" : "border-b border-border/60"
       }`}
     >
       <View class="flex-1 min-w-44">
@@ -227,7 +219,7 @@ export function SegmentedRow<T extends string>(p: {
           <Text class="text-xs text-muted-foreground mt-0.5">{p.desc ?? ""}</Text>
         </If>
       </View>
-      <View class="p-0.5 rounded-lg bg-muted/90 flex-row gap-0.5">
+      <View class="p-0.5 rounded-lg bg-foreground/5 flex-row gap-0.5">
         <Each of={p.options} key={(opt) => opt.id}>
           {(opt) => {
             const active = () => p.value() === opt().id;
@@ -235,7 +227,7 @@ export function SegmentedRow<T extends string>(p: {
               <View
                 role="button"
                 class={`px-2.5 py-1 rounded-md transition-all duration-150 active:scale-95 focus-visible:ring-2 focus-visible:ring-ring ${
-                  active() ? "bg-card shadow-xs" : "hover:bg-card/45"
+                  active() ? "bg-background shadow-xs" : "hover:bg-background/50"
                 }`}
                 onPress={() => p.onChange(opt().id)}
               >
@@ -313,7 +305,7 @@ export function FormRow(p: {
   return (
     <View
       class={`px-4 py-3 flex-row items-center justify-between gap-3 ${
-        p.last ? "" : "border-b border-border/70"
+        p.last ? "" : "border-b border-border/60"
       }`}
     >
       <View class="flex-1 min-w-0">
@@ -327,7 +319,7 @@ export function FormRow(p: {
         class={`px-3 py-1 rounded-lg border active:scale-95 transition-all duration-150 focus-visible:ring-2 focus-visible:ring-ring ${
           p.active
             ? "bg-accent/10 border-accent/30 hover:bg-accent/15"
-            : "bg-muted/80 border-border/80 hover:bg-muted"
+            : "bg-background border-border/80 hover:bg-muted"
         }`}
         onPress={p.onPress}
       >
@@ -353,7 +345,7 @@ export function SwitchRow(p: {
   return (
     <View
       class={`px-4 py-3 flex-row items-center justify-between gap-3 ${
-        p.last ? "" : "border-b border-border/70"
+        p.last ? "" : "border-b border-border/60"
       }`}
     >
       <View class="flex-1 min-w-0">
@@ -366,7 +358,7 @@ export function SwitchRow(p: {
         checked={p.checked}
         onChange={() => p.onToggle()}
         accessibilityLabel={p.label}
-        trackClass="w-9 h-5 rounded-full bg-muted checked:bg-primary p-0.5 transition-colors"
+        trackClass="w-9 h-5 rounded-full bg-foreground/15 checked:bg-primary p-0.5 transition-colors"
         thumbClass="w-4 h-4 rounded-full bg-background shadow-sm checked:translate-x-4 transition-transform"
       />
     </View>

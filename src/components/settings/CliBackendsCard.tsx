@@ -72,7 +72,7 @@ export function CliBackendsCard(props: CliBackendsCardProps) {
   };
 
   return (
-    <View class="rounded-xl bg-card border border-border/80 p-3.5 flex-col gap-2.5">
+    <View class="rounded-2xl bg-secondary p-3.5 flex-col gap-2.5">
       <View class="flex-row items-center justify-between gap-2">
         <View class="flex-1 min-w-0">
           <Text class="text-sm font-semibold text-foreground">{L("models.cliBackendsTitle")}</Text>
@@ -127,7 +127,7 @@ export function CliBackendsCard(props: CliBackendsCardProps) {
               };
 
               return (
-                <View class="px-2.5 py-2 rounded-lg bg-secondary/70 border border-border/60 flex-row items-center justify-between gap-2">
+                <View class="px-2.5 py-2 rounded-lg bg-background flex-row items-center justify-between gap-2">
                   <View class="flex-row items-center gap-2 flex-1 min-w-0">
                     <View
                       class={`w-2 h-2 rounded-full shrink-0 ${dotClass()}`}
@@ -174,7 +174,7 @@ export function CliBackendsCard(props: CliBackendsCardProps) {
                     <If when={!isReady()}>
                       <View
                         role="button"
-                        class="px-2 py-1 rounded-md bg-card border border-border hover:bg-muted/80 active:scale-95"
+                        class="px-2 py-1 rounded-md bg-background border border-border/80 hover:bg-muted/80 active:scale-95"
                         onPress={() => {
                           const cmd = cli().installed ? cli().loginCmd : cli().installCmd;
                           void Clipboard.writeText(cmd).then(() =>

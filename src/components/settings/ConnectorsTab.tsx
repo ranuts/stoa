@@ -155,12 +155,11 @@ export function ConnectorsTab(props: SettingsModalProps) {
   return (
     <View class="flex-col gap-4">
       <SettingsPageHeader
-        title={L("connectors.title")}
-        subtitle={L("connectors.subtitle")}
+        title={L("settings.tabIntegrations")}
         right={
           <View
             role="button"
-            class="px-2.5 py-1.5 rounded-lg bg-secondary border border-border hover:bg-muted/80 active:scale-95 flex-row items-center gap-1 transition-all duration-150 shrink-0"
+            class="px-2.5 py-1.5 rounded-lg bg-background border border-border/80 hover:bg-muted/80 active:scale-95 flex-row items-center gap-1 transition-all duration-150 shrink-0"
             onPress={() => openConnectorForm("mcp", props.mcpUrl())}
           >
             <Icon name="plus" size={12} tone="foreground" />
@@ -172,7 +171,7 @@ export function ConnectorsTab(props: SettingsModalProps) {
       />
 
       {/* Live Search Bar */}
-      <View class="px-3 py-1.5 rounded-xl bg-card border border-border flex-row items-center gap-2">
+      <View class="px-3 py-1.5 rounded-2xl bg-secondary flex-row items-center gap-2">
         <Icon name="search" size={13} tone="muted" />
         <Input
           class="flex-1 text-sm text-foreground bg-transparent border-0 placeholder:text-muted-foreground"
@@ -194,7 +193,7 @@ export function ConnectorsTab(props: SettingsModalProps) {
 
       {/* Inline Authenticated MCP Form (GitHub / Gmail / Custom Streamable HTTP) */}
       <If when={expandedForm() !== null}>
-        <View class="rounded-xl bg-secondary/70 border border-border p-3.5 flex-col gap-2">
+        <View class="rounded-2xl bg-secondary p-4 flex-col gap-2">
           <View class="flex-row items-center justify-between">
             <Text class="text-sm font-medium text-foreground">
               {expandedForm() === "github"
@@ -256,14 +255,18 @@ export function ConnectorsTab(props: SettingsModalProps) {
       </If>
 
       {/* Declarative Connector Catalog */}
-      <View class="flex-col gap-2">
+      <View class="rounded-2xl bg-secondary">
         <Each of={filteredConnectors()} key={(e) => e.id}>
-          {(entry) => {
+          {(entry, idx) => {
             const rt = computed(() => runtimeFor(entry()));
             return (
-              <View class="rounded-xl bg-card border border-border px-3.5 py-3 flex-row items-center justify-between gap-3 hover:border-foreground/20 transition-colors">
+              <View
+                class={`px-4 py-3 flex-row items-center justify-between gap-3 ${
+                  idx() > 0 ? "border-t border-border/60" : ""
+                }`}
+              >
                 <View class="flex-row items-center gap-3 flex-1 min-w-0">
-                  <View class="w-9 h-9 rounded-xl bg-secondary border border-border items-center justify-center">
+                  <View class="w-9 h-9 rounded-xl bg-background items-center justify-center">
                     <Icon
                       name={entry().icon}
                       size={16}
@@ -273,7 +276,7 @@ export function ConnectorsTab(props: SettingsModalProps) {
                   <View class="flex-1 min-w-0">
                     <View class="flex-row items-center gap-1.5">
                       <Text class="text-sm font-medium text-foreground">{entry().name}</Text>
-                      <View class="px-1.5 py-0.5 rounded-md bg-secondary border border-border">
+                      <View class="px-1.5 py-0.5 rounded-md bg-background">
                         <Text class="text-xs text-muted-foreground">{entry().badge}</Text>
                       </View>
                       <If when={rt().connected}>
@@ -310,16 +313,12 @@ export function ConnectorsTab(props: SettingsModalProps) {
                 </View>
                 <View
                   role="button"
-                  class={`px-3 py-1.5 rounded-lg border active:scale-95 transition-all duration-150 ${
-                    rt().connected
-                      ? "bg-secondary border-border hover:bg-muted/80"
-                      : "bg-primary border-primary hover:opacity-90"
-                  }`}
+                  class="px-3 py-1.5 rounded-lg border border-border/80 bg-background hover:bg-muted active:scale-95 transition-all duration-150"
                   onPress={() => rt().onAction()}
                 >
                   <Text
                     class={`text-xs font-medium ${
-                      rt().connected ? "text-foreground" : "text-primary-foreground"
+                      rt().connected ? "text-muted-foreground" : "text-foreground"
                     }`}
                   >
                     {rt().actionLabel}
@@ -332,7 +331,7 @@ export function ConnectorsTab(props: SettingsModalProps) {
       </View>
 
       {/* Optional Cloud Search API (Tavily / Brave) — zero macOS permission alternative */}
-      <View class="rounded-xl bg-card border border-border p-3.5 flex-col gap-2.5 mt-1">
+      <View class="rounded-2xl bg-secondary p-4 flex-col gap-2.5 mt-1">
         <View class="flex-row items-center justify-between gap-2">
           <View class="flex-1 min-w-0">
             <View class="flex-row items-center gap-2">
@@ -362,7 +361,7 @@ export function ConnectorsTab(props: SettingsModalProps) {
           </View>
         </View>
 
-        <View class="flex-row items-center gap-1.5 p-1 rounded-lg bg-secondary border border-border self-start">
+        <View class="flex-row items-center gap-1.5 p-0.5 rounded-lg bg-foreground/5 self-start">
           {(["none", "tavily", "brave"] as const).map((prov) => {
             const active = () => props.searchApiProvider() === prov;
             const label = () =>
@@ -375,7 +374,7 @@ export function ConnectorsTab(props: SettingsModalProps) {
               <View
                 role="button"
                 class={`px-2.5 py-1 rounded-md transition-all duration-150 ${
-                  active() ? "bg-card shadow-xs" : "hover:bg-card/55"
+                  active() ? "bg-background shadow-xs" : "hover:bg-background/50"
                 }`}
                 onPress={() => props.onSetSearchApiProvider(prov)}
               >
@@ -424,10 +423,10 @@ export function ConnectorsTab(props: SettingsModalProps) {
       </View>
 
       {/* Multi-MCP Server Registry (mcp.json · HTTP + stdio) */}
-      <View class="rounded-xl bg-card border border-border p-3.5 flex-col gap-2.5">
+      <View class="rounded-2xl bg-secondary p-4 flex-col gap-2.5">
         <View class="flex-row items-center justify-between gap-2">
           <View class="flex-1 min-w-0">
-            <Text class="text-xs font-medium text-foreground">
+            <Text class="text-sm font-medium text-foreground">
               {L("mcpRegistry.title")}
             </Text>
             <Text class="text-xs text-muted-foreground mt-0.5">
@@ -436,7 +435,7 @@ export function ConnectorsTab(props: SettingsModalProps) {
           </View>
           <View
             role="button"
-            class="px-2.5 py-1 rounded-lg bg-secondary border border-border hover:bg-muted"
+            class="px-2.5 py-1 rounded-lg bg-background border border-border/80 hover:bg-muted"
             onPress={() => regFormOpen.update((v) => !v)}
           >
             <Text class="text-xs font-medium text-foreground">
@@ -446,7 +445,7 @@ export function ConnectorsTab(props: SettingsModalProps) {
         </View>
 
         <If when={regFormOpen()}>
-          <View class="rounded-lg bg-secondary/70 border border-border p-2.5 flex-col gap-2">
+          <View class="rounded-lg bg-background p-2.5 flex-col gap-2">
             <View class="flex-row gap-1.5">
               {(["http", "stdio"] as const).map((trMode) => (
                 <View

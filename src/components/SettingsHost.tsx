@@ -201,24 +201,13 @@ export function SettingsHost(props: SettingsHostProps) {
           store.engineBackend.set(store.engineBackend() === "llama.cpp" ? "mlx" : "llama.cpp")
         }
         contextMode={store.contextMode}
-        onCycleContextMode={() => {
-          const order: ContextMode[] = ["16k", "32k-q8", "32k-q8q4", "64k-q4"];
-          store.contextMode.set(order[(order.indexOf(store.contextMode()) + 1) % order.length]);
-        }}
+        onSelectContextMode={(mode) => store.contextMode.set(mode)}
         specMode={store.specMode}
-        onCycleSpecMode={() => {
-          const order: SpecMode[] = ["ngram", "draft", "mtp"];
-          store.specMode.set(order[(order.indexOf(store.specMode()) + 1) % order.length]);
-        }}
+        onSelectSpecMode={(mode) => store.specMode.set(mode)}
         ecoMode={store.ecoMode}
         onToggleEcoMode={() => store.ecoMode.update((v) => !v)}
         idleUnloadMins={store.idleUnloadMins}
-        onCycleIdleUnload={() => {
-          const order = [0, 5, 10, 30];
-          store.idleUnloadMins.set(
-            order[(order.indexOf(store.idleUnloadMins()) + 1) % order.length],
-          );
-        }}
+        onSelectIdleUnload={(mins) => store.idleUnloadMins.set(mins)}
         cpuMoeOffload={store.cpuMoeOffload}
         onToggleCpuMoe={() => store.cpuMoeOffload.update((v) => !v)}
         autoRoute={store.autoRoute}
