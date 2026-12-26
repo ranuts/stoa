@@ -7,22 +7,29 @@ $ErrorActionPreference = "Stop"
 # Lightweight Windows bundler for Stoa (on-demand runtime install by default; pass -Standalone to embed llama-server.exe).
 # Usage: pwsh scripts/package-windows.ps1 [-Standalone]
 
+# `$ErrorActionPreference` does not cover native commands: a failed check would still be packaged.
+function Invoke-Nsh {
+  nsh @args
+  if ($LASTEXITCODE -ne 0) { throw "nsh $args failed ($LASTEXITCODE)" }
+}
+
 Set-Location (Join-Path $PSScriptRoot "..")
 
 Write-Host "==> Checking and testing Stoa"
-nsh check
-nsh test
+Invoke-Nsh check
+Invoke-Nsh test
 
 if (Test-Path "assets/bin") {
   Remove-Item -Recurse -Force "assets/bin"
 }
 
 Write-Host "==> Packaging Stoa for Windows"
-nsh package --target windows
+Invoke-Nsh package --target windows
 
 $outDir = ".nsh/out"
 $exe = Get-ChildItem -Path $outDir -Recurse -Filter "*.exe" -ErrorAction SilentlyContinue | Select-Object -First 1
-$bundleRoot = if ($exe) { Split-Path $exe.FullName } else { $outDir }
+if (-not $exe) { throw "nsh package wrote no .exe to $outDir" }
+$bundleRoot = Split-Path $exe.FullName
 
 if ($Standalone) {
   $llama = Get-Command "llama-server.exe" -ErrorAction SilentlyContinue

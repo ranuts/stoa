@@ -29,6 +29,7 @@ case "$TARGET" in
     nsh package --target linux
 
     OUT_DIR=".nsh/out"
+    BUNDLE_DIR="$OUT_DIR/Stoa"
     STANDALONE=false
     for arg in "$@"; do
       if [[ "$arg" == "--standalone" || "$arg" == "--bundle-llama" ]]; then
@@ -37,7 +38,7 @@ case "$TARGET" in
     done
     if [[ "$STANDALONE" == true ]] && command -v llama-server >/dev/null 2>&1; then
       LLAMA_BIN="$(command -v llama-server)"
-      BIN_DIR="$OUT_DIR/bin"
+      BIN_DIR="$BUNDLE_DIR/bin"
       mkdir -p "$BIN_DIR"
       echo "==> Embedding llama-server and shared libraries into $BIN_DIR"
       cp -L "$LLAMA_BIN" "$BIN_DIR/llama-server"
@@ -53,14 +54,9 @@ case "$TARGET" in
       echo "==> Packaged lightweight Linux shell (users install llama-server on demand via Settings -> Runtime)"
     fi
 
-    if [[ -d "$OUT_DIR" ]]; then
-      TAR_PATH="$OUT_DIR/Stoa-linux-x64.tar.gz"
-      TMP_TAR="/tmp/Stoa-linux-x64.tar.gz"
-      rm -f "$TAR_PATH" "$TMP_TAR"
-      tar -czf "$TMP_TAR" -C "$OUT_DIR" .
-      mv "$TMP_TAR" "$TAR_PATH"
-      echo "==> Ready: $TAR_PATH"
-    fi
+    TAR_PATH="$OUT_DIR/Stoa-linux-x64.tar.gz"
+    tar -czf "$TAR_PATH" -C "$OUT_DIR" Stoa
+    echo "==> Ready: $TAR_PATH"
     ;;
   windows)
     echo "==> Checking and testing Stoa"

@@ -29,6 +29,9 @@
   ],
   "private": true,
   "type": "module",
+  "engines": {
+    "nsh": ">=0.11.0"
+  },
   "scripts": {
     "verify": "bun scripts/verify-quality.ts",
     "check": "nsh check",
