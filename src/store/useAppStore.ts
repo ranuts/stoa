@@ -54,7 +54,9 @@ export function makeSession(title = "New Thread"): Session {
  * matching ChatGPT / Claude Desktop behavior.
  */
 export function openOrCreateEmptyThread(store: AppStore): Session {
-  const existingEmpty = store.sessions().find((s) => s.messages.length === 0);
+  const existingEmpty = store
+    .sessions()
+    .find((s) => s.messagesLoaded !== false && s.messages.length === 0);
   if (existingEmpty) {
     batch(() => {
       store.activeSessionId.set(existingEmpty.id);
@@ -151,6 +153,8 @@ export function createAppStore(mobile: boolean) {
     const aid = activeRemoteDeviceId();
     return list.find((d) => d.id === aid) ?? list[0] ?? null;
   });
+  /** This device's own threads, set aside while `sessions` mirrors a paired desktop. */
+  const localThreadsStash = signal<{ sessions: Session[]; activeSessionId: string } | null>(null);
   const remoteConnected = signal<boolean>(false);
   const remoteLastError = signal<string>("");
   const remoteRetryNonce = signal<number>(0);
@@ -328,6 +332,7 @@ export function createAppStore(mobile: boolean) {
     remoteDevices,
     activeRemoteDeviceId,
     remoteDesktop,
+    localThreadsStash,
     remoteConnected,
     remoteLastError,
     remoteRetryNonce,
@@ -392,6 +397,33 @@ export function createAppStore(mobile: boolean) {
 
 export type AppStore = ReturnType<typeof createAppStore>;
 
+/** Replaces the visible threads with a paired desktop's, keeping this device's own aside. */
+export function mirrorRemoteSessions(store: AppStore, sessions: Session[], activeId: string): void {
+  batch(() => {
+    if (!store.localThreadsStash()) {
+      store.localThreadsStash.set({
+        sessions: store.sessions(),
+        activeSessionId: store.activeSessionId(),
+      });
+    }
+    store.sessions.set(sessions);
+    if (!sessions.some((s) => s.id === store.activeSessionId())) {
+      store.activeSessionId.set(activeId || sessions[0].id);
+    }
+  });
+}
+
+/** Drops the mirrored desktop threads and brings this device's own back. */
+export function restoreLocalSessions(store: AppStore): void {
+  const own = store.localThreadsStash();
+  if (!own) return;
+  batch(() => {
+    store.sessions.set(own.sessions);
+    store.activeSessionId.set(own.activeSessionId);
+    store.localThreadsStash.set(null);
+  });
+}
+
 export function hydrateAppStore(
   store: AppStore,
   persisted: PersistedState | null,
@@ -409,7 +441,7 @@ export function hydrateAppStore(
     // Prune duplicate empty draft threads (keep at most one empty thread)
     let keptEmpty = false;
     const cleaned = persisted.sessions.filter((s) => {
-      if (s.messages.length > 0) return true;
+      if (s.messages.length > 0 || s.messagesLoaded === false) return true;
       if (!keptEmpty) {
         keptEmpty = true;
         return true;
@@ -491,9 +523,13 @@ export function hydrateAppStore(
 }
 
 export function snapshotAppStore(store: AppStore): PersistedState {
-  return {
+  // While a paired desktop is mirrored, only this device's own threads are persisted.
+  const own = store.localThreadsStash() ?? {
     sessions: store.sessions(),
     activeSessionId: store.activeSessionId(),
+  };
+  return {
+    ...own,
     settings: {
       locale: store.locale(),
       themePref: store.themePref(),

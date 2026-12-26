@@ -152,6 +152,8 @@ export interface Session {
   workspaceDir?: string;
   unread?: boolean;
   messagesLoaded?: boolean;
+  /** The thread file exists but could not be read; it must never be overwritten. */
+  loadError?: boolean;
   searchSnippet?: string;
   forkOriginCount?: number;
   cliSessionIds?: Partial<Record<"claude" | "codex" | "gemini", string>>;

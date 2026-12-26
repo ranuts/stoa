@@ -42,11 +42,13 @@ import { loadUserDiskSkills } from "../skills-loader";
 import {
   hydrateSessionMessages,
   loadPersistedState,
+  onStorageProblem,
   savePersistedState,
 } from "../storage";
 import {
   hydrateAppStore,
   makeSession,
+  mirrorRemoteSessions,
   snapshotAppStore,
   type AppStore,
 } from "../store/useAppStore";
@@ -72,6 +74,10 @@ export interface AppLifecycleHooks {
   onPairDeepLink?: (rawUrl: string) => void;
 }
 
+const SAVE_DEBOUNCE_MS = 350;
+const CHECKPOINT_INTERVAL_MS = 3000;
+const SAVE_FAILURE_NOTICE_MS = 60_000;
+
 /**
  * Registers all background/lifecycle effects extracted from App.tsx:
  * launch hydration, debounced persistence, lazy thread loading, scheduled
@@ -79,6 +85,8 @@ export interface AppLifecycleHooks {
  */
 export function registerAppLifecycle(hooks: AppLifecycleHooks): void {
   const { desktop, store, showNotice } = hooks;
+  let lastSaveAt = 0;
+  let lastSaveFailureNoticeAt = 0;
 
   // 1. Hydrate persisted state + hardware + Keychain + MCP Registry + Auto-Start
   effect(() => {
@@ -205,7 +213,7 @@ export function registerAppLifecycle(hooks: AppLifecycleHooks): void {
   // 2. Lazy-load JSONL messages when switching to an older unloaded session
   effect(() => {
     const active = store.activeSession();
-    if (!active || active.messagesLoaded !== false) return;
+    if (!active || active.messagesLoaded !== false || active.loadError) return;
     const targetId = active.id;
     let cancelled = false;
     cleanup(() => {
@@ -226,19 +234,40 @@ export function registerAppLifecycle(hooks: AppLifecycleHooks): void {
         if (cancelled) return;
         store.sessions.update((list) =>
           list.map((s) =>
-            s.id === targetId && s.messagesLoaded === false ? { ...s, messagesLoaded: true } : s,
+            s.id === targetId && s.messagesLoaded === false ? { ...s, loadError: true } : s,
           ),
         );
+        showNotice(tr(store.locale(), "notices.threadReadFailed"));
       });
   });
 
-  // 3. Debounced persistence (pauses during active streaming)
+  onStorageProblem((problem) => {
+    const now = Date.now();
+    if (problem === "save-failed" && now - lastSaveFailureNoticeAt < SAVE_FAILURE_NOTICE_MS) return;
+    if (problem === "save-failed") lastSaveFailureNoticeAt = now;
+    showNotice(
+      tr(
+        store.locale(),
+        problem === "save-failed"
+          ? "notices.saveFailed"
+          : problem === "read-failed"
+            ? "notices.threadReadFailed"
+            : "notices.indexRecovered",
+      ),
+    );
+  });
+
+  // 3. Debounced persistence, checkpointed at a fixed pace during long agent turns
   effect(() => {
-    if (!store.hydrated() || store.isGenerating()) return;
+    if (!store.hydrated()) return;
     const payload = snapshotAppStore(store);
+    const delay = store.isGenerating()
+      ? Math.max(SAVE_DEBOUNCE_MS, lastSaveAt + CHECKPOINT_INTERVAL_MS - Date.now())
+      : SAVE_DEBOUNCE_MS;
     const timer = setTimeout(() => {
+      lastSaveAt = Date.now();
       void savePersistedState(payload);
-    }, 350);
+    }, delay);
     cleanup(() => clearTimeout(timer));
   });
 
@@ -656,7 +685,8 @@ export function registerAppLifecycle(hooks: AppLifecycleHooks): void {
           typeof st.sessionsRev !== "number" || st.sessionsRev !== lastAppliedSessionsRev;
         if (Array.isArray(st.sessions) && st.sessions.length > 0 && revChanged) {
           if (typeof st.sessionsRev === "number") lastAppliedSessionsRev = st.sessionsRev;
-          store.sessions.set(
+          mirrorRemoteSessions(
+            store,
             st.sessions.map((s) => ({
               id: s.id,
               title: s.title,
@@ -678,10 +708,8 @@ export function registerAppLifecycle(hooks: AppLifecycleHooks): void {
               })),
               messagesLoaded: true,
             })),
+            st.activeSessionId,
           );
-          if (!st.sessions.some((s) => s.id === store.activeSessionId())) {
-            store.activeSessionId.set(st.activeSessionId || st.sessions[0].id);
-          }
         }
         if (incoming && !samePending) {
           store.pendingApproval.set({

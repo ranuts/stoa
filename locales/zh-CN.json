@@ -440,6 +440,9 @@
     "openBrowser": "浏览器打开 ↗"
   },
   "notices": {
+    "saveFailed": "会话保存失败，请检查磁盘空间和文件夹权限。",
+    "threadReadFailed": "无法读取已保存的会话，原文件未被改动。",
+    "indexRecovered": "会话索引已损坏，已从会话文件重建，旧索引已保留。",
     "steeringNow": "已打断当前生成，立即发送新消息…",
     "autoStarting": "本地引擎未启动，正在自动拉起 {{model}}…",
     "noCachedLocal": "未检测到已缓存模型，请在右侧「模型」面板点击启动或下载",

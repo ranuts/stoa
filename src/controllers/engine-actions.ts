@@ -35,6 +35,7 @@ import { connectChromeMcp, disconnectChromeMcp } from "../mcp-stdio";
 import { createCustomModelSpec, type ModelSpec } from "../models";
 import { PRESETS } from "../presets";
 import { exportSessionToMarkdown, forkSessionAtMessage } from "../session-utils";
+import { withLoadedMessages } from "../storage";
 import { nextId, parsePort, type AppStore } from "../store/useAppStore";
 import type { Session } from "../types";
 
@@ -411,9 +412,13 @@ export function createEngineActions(hooks: EngineActionHooks) {
     const target = sessionId
       ? store.sessions().find((s) => s.id === sessionId) ?? store.activeSession()
       : store.activeSession();
-    const md = exportSessionToMarkdown(target);
-    await Clipboard.writeText(md);
-    showNotice(tr(store.locale(), "notices.exportedMarkdown"));
+    try {
+      const [loaded] = await withLoadedMessages([target]);
+      await Clipboard.writeText(exportSessionToMarkdown(loaded));
+      showNotice(tr(store.locale(), "notices.exportedMarkdown"));
+    } catch {
+      showNotice(tr(store.locale(), "notices.threadReadFailed"));
+    }
   }
 
   function handleEditAndBranch(msgId: string, editedContent?: string) {

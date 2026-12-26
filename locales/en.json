@@ -440,6 +440,9 @@
     "openBrowser": "Open ↗"
   },
   "notices": {
+    "saveFailed": "Could not save your threads. Check free disk space and folder permissions.",
+    "threadReadFailed": "Could not read saved threads. The files were left untouched.",
+    "indexRecovered": "The thread index was damaged. Threads were rebuilt from their files and the old index was kept.",
     "steeringNow": "Interrupting current reply to send now…",
     "autoStarting": "Local engine offline — auto-starting {{model}}…",
     "noCachedLocal": "No cached local model found — start or download one in Models",

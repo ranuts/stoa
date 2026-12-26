@@ -11,14 +11,14 @@ import type { ContextMode } from "../fit";
 import { connectGoogleGmailOneClick, disconnectGoogleGmail } from "../gmail";
 import { tr } from "../i18n";
 import { saveCloudApiKeySecure, saveSearchApiKeySecure } from "../keychain";
-import { deletePersistedThread } from "../storage";
+import { deletePersistedThread, withLoadedMessages } from "../storage";
 import {
   exportAllThreadsBackup,
   parseThreadsBackupJson,
   pruneOldUnpinnedThreads,
   saveThreadsBackupFile,
 } from "../storage-maintenance";
-import { nextId, type AppStore } from "../store/useAppStore";
+import { nextId, restoreLocalSessions, type AppStore } from "../store/useAppStore";
 import { applyThemePreference } from "../theme";
 import { EngineDrawer } from "./EngineDrawer";
 
@@ -322,21 +322,21 @@ export function SettingsHost(props: SettingsHostProps) {
         settingsSearchQuery={store.settingsSearchQuery}
         onSetSettingsSearchQuery={(q) => store.settingsSearchQuery.set(q)}
         onExportThreadsBackup={() => {
-          const all = store.sessions();
-          if (desktop) {
-            void saveThreadsBackupFile(all)
-              .then((savedPath) => {
+          void (async () => {
+            try {
+              const all = await withLoadedMessages(store.sessions());
+              if (desktop) {
+                const savedPath = await saveThreadsBackupFile(all);
                 showNotice(tr(store.locale(), "storage.backupSavedNotice", { count: all.length }));
                 void revealPath(savedPath).catch(() => undefined);
-              })
-              .catch((err) => {
-                showNotice(err instanceof Error ? err.message : String(err));
-              });
-          } else {
-            void Clipboard.writeText(exportAllThreadsBackup(all)).then(() => {
-              showNotice(tr(store.locale(), "storage.backupCopiedNotice", { count: all.length }));
-            });
-          }
+              } else {
+                await Clipboard.writeText(exportAllThreadsBackup(all));
+                showNotice(tr(store.locale(), "storage.backupCopiedNotice", { count: all.length }));
+              }
+            } catch (err) {
+              showNotice(err instanceof Error ? err.message : String(err));
+            }
+          })();
         }}
         onImportThreadsBackup={() => {
           const mergeImported = (rawText: string) => {
@@ -397,6 +397,7 @@ export function SettingsHost(props: SettingsHostProps) {
             store.cloudConfig.set({ ...store.cloudConfig(), apiKey: "" });
             store.customRelayUrl.set("");
             store.remoteDevices.set([]);
+            restoreLocalSessions(store);
             store.activeRemoteDeviceId.set(null);
             store.remoteConnected.set(false);
           });

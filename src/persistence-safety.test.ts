@@ -1,0 +1,130 @@
+import * as fs from "fs/promises";
+import { afterEach, beforeEach, describe, expect, test } from "nsh/test";
+import os from "os";
+import process from "process";
+import {
+  hydrateSessionMessages,
+  loadPersistedState,
+  onStorageProblem,
+  savePersistedState,
+  type StorageProblem,
+} from "./storage";
+import {
+  createAppStore,
+  hydrateAppStore,
+  mirrorRemoteSessions,
+  openOrCreateEmptyThread,
+  restoreLocalSessions,
+  snapshotAppStore,
+} from "./store/useAppStore";
+import { removeTestDir } from "./test-fs";
+import type { ChatMessage, Session } from "./types";
+
+const message = (id: string, content: string): ChatMessage => ({ id, role: "user", content });
+// The save cache is keyed by thread id, so every test needs ids of its own
+let run = 0;
+const tid = (n: number) => `t${run}-${n}`;
+const thread = (n: number): Session => ({
+  id: tid(n),
+  title: `Thread ${n}`,
+  updatedAt: 1000 - n,
+  messages: [message(`m${n}`, `hello ${n}`)],
+  messagesLoaded: true,
+});
+
+describe("Thread persistence never loses data", () => {
+  let dir = "";
+  let problems: StorageProblem[] = [];
+
+  beforeEach(async () => {
+    dir = `${process.dataDir || os.homedir()}/.stoa-persist-test-${Math.random().toString(36).slice(2)}`;
+    problems = [];
+    run += 1;
+    onStorageProblem((p) => problems.push(p));
+    await fs.mkdir(dir, { recursive: true });
+  });
+  afterEach(async () => {
+    onStorageProblem(null);
+    await removeTestDir(dir);
+  });
+
+  async function saveThreads(count: number) {
+    const store = createAppStore(false);
+    const sessions = Array.from({ length: count }, (_, i) => thread(i));
+    store.sessions.set(sessions);
+    store.activeSessionId.set(tid(0));
+    await savePersistedState(snapshotAppStore(store), dir);
+  }
+
+  test("30 threads survive restart, hydration and another save", async () => {
+    await saveThreads(30);
+    const store = createAppStore(false);
+    const state = await loadPersistedState(dir);
+    expect(state?.sessions.some((s) => s.messagesLoaded === false)).toBe(true);
+    hydrateAppStore(store, state, "", () => undefined);
+    expect(store.sessions().length).toBe(30);
+    await savePersistedState(snapshotAppStore(store), dir);
+    expect((await hydrateSessionMessages(tid(29), dir))[0].content).toBe("hello 29");
+  });
+
+  test("New thread never reopens an old one that is not loaded yet", () => {
+    const store = createAppStore(false);
+    store.sessions.set([{ ...thread(1), messages: [], messagesLoaded: false }]);
+    store.activeSessionId.set(tid(1));
+    openOrCreateEmptyThread(store);
+    expect(store.activeSessionId()).not.toBe(tid(1));
+    expect(store.sessions().length).toBe(2);
+  });
+
+  test("a damaged index is kept aside and threads are rebuilt from their files", async () => {
+    await saveThreads(3);
+    await fs.writeFile(`${dir}/index.json`, "{ broken");
+    const state = await loadPersistedState(dir);
+    expect(state?.sessions.map((s) => s.title).sort()).toEqual(["hello 0", "hello 1", "hello 2"]);
+    expect(problems).toEqual(["index-recovered"]);
+    const kept = (await fs.readdir(dir)).find((n) => n.startsWith("index.json.corrupt-"));
+    expect(await fs.readFile(`${dir}/${kept}`, "utf8")).toBe("{ broken");
+  });
+
+  test("threads missing from the index are found again", async () => {
+    await saveThreads(2);
+    await fs.writeFile(`${dir}/threads/lost.jsonl`, `${JSON.stringify(message("x", "lost one"))}\n`);
+    const state = await loadPersistedState(dir);
+    expect(state?.sessions.find((s) => s.id === "lost")?.title).toBe("lost one");
+  });
+
+  test("an unreadable thread is reported and never overwritten", async () => {
+    await saveThreads(2);
+    // A folder in place of the file makes every read fail
+    await fs.unlink(`${dir}/threads/${tid(1)}.jsonl`);
+    await fs.mkdir(`${dir}/threads/${tid(1)}.jsonl`);
+    const state = await loadPersistedState(dir);
+    const broken = state?.sessions.find((s) => s.id === tid(1));
+    expect(broken?.messagesLoaded).toBe(false);
+    expect(broken?.loadError).toBe(true);
+    expect(problems).toEqual(["read-failed"]);
+    await savePersistedState(state!, dir);
+    expect((await fs.stat(`${dir}/threads/${tid(1)}.jsonl`)).isDirectory()).toBe(true);
+  });
+
+  test("a failed save is reported", async () => {
+    const store = createAppStore(false);
+    store.sessions.set([thread(1)]);
+    await fs.writeFile(`${dir}/file`, "x");
+    await savePersistedState(snapshotAppStore(store), `${dir}/file`);
+    expect(problems).toEqual(["save-failed"]);
+  });
+
+  test("mirroring a desktop neither persists its threads nor drops this device's own", () => {
+    const store = createAppStore(false);
+    store.sessions.set([thread(1)]);
+    store.activeSessionId.set(tid(1));
+    mirrorRemoteSessions(store, [thread(7)], tid(7));
+    mirrorRemoteSessions(store, [thread(8)], tid(8));
+    expect(store.activeSessionId()).toBe(tid(8));
+    expect(snapshotAppStore(store).sessions.map((s) => s.id)).toEqual([tid(1)]);
+    restoreLocalSessions(store);
+    expect(store.sessions().map((s) => s.id)).toEqual([tid(1)]);
+    expect(store.activeSessionId()).toBe(tid(1));
+  });
+});

@@ -73,6 +73,8 @@ interface ThreadMeta {
   pinned?: boolean;
   workspaceDir?: string;
   searchSnippet?: string;
+  forkOriginCount?: number;
+  cliSessionIds?: Session["cliSessionIds"];
 }
 
 interface PersistedIndex {
@@ -82,14 +84,23 @@ interface PersistedIndex {
   settings: PersistedSettings;
 }
 
-function indexFilePath(): string | null {
-  if (!process.dataDir) return null;
-  return `${process.dataDir}/index.json`;
+export type StorageProblem = "save-failed" | "read-failed" | "index-recovered";
+
+let storageProblemListener: ((problem: StorageProblem) => void) | null = null;
+// Set when existing data could not be read: saving would replace it with defaults.
+let writesBlocked = false;
+
+/** Registers the UI callback told about storage failures that would otherwise be silent. */
+export function onStorageProblem(listener: ((problem: StorageProblem) => void) | null): void {
+  storageProblemListener = listener;
 }
 
-function threadsDirPath(): string | null {
-  if (!process.dataDir) return null;
-  return `${process.dataDir}/threads`;
+function indexFilePath(dataDir = process.dataDir): string | null {
+  return dataDir ? `${dataDir}/index.json` : null;
+}
+
+function threadsDirPath(dataDir = process.dataDir): string | null {
+  return dataDir ? `${dataDir}/threads` : null;
 }
 
 function safeThreadFile(id: string): string {
@@ -242,31 +253,54 @@ async function hydrateMessageImages(messages: ChatMessage[]): Promise<ChatMessag
   return out;
 }
 
-async function loadThreadMessages(dir: string, id: string): Promise<ChatMessage[]> {
-  try {
-    const raw = await fs.readFile(`${dir}/${safeThreadFile(id)}`, "utf8");
-    const messages: ChatMessage[] = [];
-    for (const line of raw.replaceAll("\r\n", "\n").replaceAll("\r", "\n").split("\n")) {
-      const trimmed = line.trim();
-      if (!trimmed) continue;
-      try {
-        messages.push(JSON.parse(trimmed) as ChatMessage);
-      } catch {
-        // Skip corrupted line without breaking the rest of the thread
-      }
+function parseThreadLines(raw: string): { messages: ChatMessage[]; corrupted: boolean } {
+  const messages: ChatMessage[] = [];
+  let corrupted = false;
+  for (const line of raw.replaceAll("\r\n", "\n").replaceAll("\r", "\n").split("\n")) {
+    const trimmed = line.trim();
+    if (!trimmed) continue;
+    try {
+      messages.push(JSON.parse(trimmed) as ChatMessage);
+    } catch {
+      corrupted = true;
     }
-    return await hydrateMessageImages(messages);
-  } catch {
-    return [];
   }
+  return { messages, corrupted };
+}
+
+/** Reads one thread. A missing file is an empty thread; an unreadable one throws. */
+async function loadThreadMessages(dir: string, id: string): Promise<ChatMessage[]> {
+  const file = `${dir}/${safeThreadFile(id)}`;
+  if (!(await fs.exists(file))) return [];
+  const raw = await fs.readFile(file, "utf8");
+  const { messages, corrupted } = parseThreadLines(raw);
+  // The next save drops unparsable lines, so keep the original next to it.
+  if (corrupted) await fs.writeFile(`${file}.corrupt-${Date.now().toString(36)}`, raw);
+  return hydrateMessageImages(messages);
 }
 
 const EAGER_THREAD_LOAD_LIMIT = 12;
 
-export async function hydrateSessionMessages(id: string): Promise<ChatMessage[]> {
-  const tDir = threadsDirPath();
+export async function hydrateSessionMessages(
+  id: string,
+  dataDir = process.dataDir,
+): Promise<ChatMessage[]> {
+  const tDir = threadsDirPath(dataDir);
   if (!tDir) return [];
   return loadThreadMessages(tDir, id);
+}
+
+/** Returns `sessions` with every lazily loaded thread read from disk. Rejects if one is unreadable. */
+export async function withLoadedMessages(sessions: Session[]): Promise<Session[]> {
+  const out: Session[] = [];
+  for (const s of sessions) {
+    out.push(
+      s.messagesLoaded === false
+        ? { ...s, messages: await hydrateSessionMessages(s.id), messagesLoaded: true }
+        : s,
+    );
+  }
+  return out;
 }
 
 function buildSearchSnippet(messages: ChatMessage[]): string {
@@ -281,9 +315,49 @@ function buildSearchSnippet(messages: ChatMessage[]): string {
 
 const WEB_STATE_STORAGE_KEY = "stoa.web.state.v2";
 
-export async function loadPersistedState(): Promise<PersistedState | null> {
-  const idxPath = indexFilePath();
-  const tDir = threadsDirPath();
+/** Finds non-empty thread files the index no longer lists. */
+async function recoverOrphanThreads(tDir: string, knownFiles: Set<string>): Promise<Session[]> {
+  const names = await fs.readdir(tDir).catch(() => [] as string[]);
+  const out: Session[] = [];
+  for (const name of names) {
+    if (!name.endsWith(".jsonl") || knownFiles.has(name)) continue;
+    try {
+      const file = `${tDir}/${name}`;
+      const { messages } = parseThreadLines(await fs.readFile(file, "utf8"));
+      if (messages.length === 0) continue;
+      const stat = await fs.stat(file);
+      const firstUser = messages.find((m) => m.role === "user" && m.content.trim());
+      out.push({
+        id: name.slice(0, -".jsonl".length),
+        title: firstUser?.content.trim().slice(0, 32) || "Recovered Thread",
+        updatedAt: Number(stat.mtimeMs) || Date.now(),
+        messages: [],
+        messagesLoaded: false,
+        searchSnippet: buildSearchSnippet(messages),
+      });
+    } catch {
+      // Unreadable orphan: leave the file untouched for a later attempt.
+    }
+  }
+  return out.sort((a, b) => (b.updatedAt ?? 0) - (a.updatedAt ?? 0));
+}
+
+/** Moves an unparsable index aside. Returns false when the original could not be preserved. */
+async function setAsideCorruptIndex(idxPath: string, raw: string): Promise<boolean> {
+  try {
+    await fs.writeFile(`${idxPath}.corrupt-${Date.now().toString(36)}`, raw);
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+export async function loadPersistedState(
+  dataDir = process.dataDir,
+): Promise<PersistedState | null> {
+  writesBlocked = false;
+  const idxPath = indexFilePath(dataDir);
+  const tDir = threadsDirPath(dataDir);
   if (!idxPath || !tDir) {
     try {
       const raw = await Storage.getItem(WEB_STATE_STORAGE_KEY);
@@ -302,34 +376,59 @@ export async function loadPersistedState(): Promise<PersistedState | null> {
     }
   }
   try {
-    const raw = await fs.readFile(idxPath, "utf8");
-    const parsed = JSON.parse(raw) as Partial<PersistedIndex>;
-    if (!Array.isArray(parsed.threads) || parsed.threads.length === 0 || !parsed.settings) {
-      return null;
+    let parsed: Partial<PersistedIndex> = {};
+    if (await fs.exists(idxPath)) {
+      const raw = await fs.readFile(idxPath, "utf8");
+      try {
+        const value = JSON.parse(raw) as Partial<PersistedIndex> | null;
+        if (!value || typeof value !== "object") throw new Error("Invalid index");
+        parsed = value;
+      } catch {
+        if (!(await setAsideCorruptIndex(idxPath, raw))) {
+          writesBlocked = true;
+          storageProblemListener?.("read-failed");
+          return null;
+        }
+        storageProblemListener?.("index-recovered");
+      }
     }
-    const activeId = parsed.activeSessionId ?? parsed.threads[0].id;
+    const threads = Array.isArray(parsed.threads) ? parsed.threads : [];
+    const recovered = await recoverOrphanThreads(
+      tDir,
+      new Set(threads.map((t) => safeThreadFile(t.id))),
+    );
+    if (threads.length === 0 && recovered.length === 0) return null;
+    const activeId = parsed.activeSessionId ?? threads[0]?.id ?? recovered[0].id;
+    let unreadable = false;
     const sessions = await Promise.all(
-      parsed.threads.map(async (meta, i): Promise<Session> => {
+      threads.map(async (meta, i): Promise<Session> => {
         const shouldEagerLoad = meta.id === activeId || i < EAGER_THREAD_LOAD_LIMIT;
-        const messages = shouldEagerLoad ? await loadThreadMessages(tDir, meta.id) : [];
+        let messages: ChatMessage[] = [];
+        if (shouldEagerLoad) {
+          try {
+            messages = await loadThreadMessages(tDir, meta.id);
+          } catch {
+            unreadable = true;
+            return { ...meta, messages: [], messagesLoaded: false, loadError: true };
+          }
+        }
         return {
-          id: meta.id,
-          title: meta.title,
-          updatedAt: meta.updatedAt,
-          pinned: meta.pinned,
-          workspaceDir: meta.workspaceDir,
+          ...meta,
           messages,
           messagesLoaded: shouldEagerLoad,
           searchSnippet: meta.searchSnippet ?? (shouldEagerLoad ? buildSearchSnippet(messages) : ""),
         };
       }),
     );
+    if (unreadable) storageProblemListener?.("read-failed");
     return {
-      sessions,
+      sessions: [...sessions, ...recovered],
       activeSessionId: activeId,
       settings: normalizeSettings(parsed.settings),
     };
   } catch {
+    writesBlocked = true;
+    storageProblemListener?.("read-failed");
     return null;
   }
 }
@@ -377,13 +476,17 @@ async function atomicWriteText(targetPath: string, content: string): Promise<voi
   }
 }
 
-export function savePersistedState(state: PersistedState): Promise<void> {
+export function savePersistedState(
+  state: PersistedState,
+  dataDir = process.dataDir,
+): Promise<void> {
   saveQueue = saveQueue
     .catch(() => undefined)
     .then(async () => {
-      const idxPath = indexFilePath();
-      const tDir = threadsDirPath();
-      if (!idxPath || !tDir || !process.dataDir) {
+      if (writesBlocked) return;
+      const idxPath = indexFilePath(dataDir);
+      const tDir = threadsDirPath(dataDir);
+      if (!idxPath || !tDir) {
         try {
           const compact: PersistedState = {
             activeSessionId: state.activeSessionId,
@@ -399,7 +502,7 @@ export function savePersistedState(state: PersistedState): Promise<void> {
           };
           await Storage.setItem(WEB_STATE_STORAGE_KEY, JSON.stringify(compact));
         } catch {
-          // Ignore browser storage quota/private-mode errors
+          storageProblemListener?.("save-failed");
         }
         return;
       }
@@ -415,6 +518,8 @@ export function savePersistedState(state: PersistedState): Promise<void> {
             updatedAt: s.updatedAt,
             pinned: s.pinned,
             workspaceDir: s.workspaceDir,
+            forkOriginCount: s.forkOriginCount,
+            cliSessionIds: s.cliSessionIds,
             searchSnippet:
               s.messagesLoaded === false
                 ? s.searchSnippet
@@ -488,7 +593,7 @@ export function savePersistedState(state: PersistedState): Promise<void> {
           });
         }
       } catch {
-        // Ignore storage errors in sandboxed/headless environments
+        storageProblemListener?.("save-failed");
       }
     });
   return saveQueue;

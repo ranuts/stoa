@@ -9,7 +9,7 @@ import {
   saveRemoteDevices,
   type RemoteDesktopConfig,
 } from "../remote-client";
-import { makeSession, type AppStore } from "../store/useAppStore";
+import { restoreLocalSessions, type AppStore } from "../store/useAppStore";
 
 export interface RemoteBridgeController {
   remoteScreenOpen: Signal<boolean>;
@@ -148,10 +148,8 @@ export function createRemoteBridgeController(opts: {
         store.remoteModelName.set("");
         store.remoteWorkspaceDir.set("");
         store.remoteRttMs.set(null);
-        // Privacy: wipe synced desktop conversation history from mobile when unpaired
-        const fresh = makeSession();
-        store.sessions.set([fresh]);
-        store.activeSessionId.set(fresh.id);
+        // Privacy: the mirrored desktop history leaves this device when unpaired
+        restoreLocalSessions(store);
       }
     });
     void saveRemoteDevices(nextList, nextActive);
