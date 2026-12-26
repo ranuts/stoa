@@ -304,7 +304,7 @@ export const CURATED_TOOLS: OpenAIToolDef[] = [
     function: {
       name: "edit_file",
       description:
-        "Precisely replace an exact text snippet inside an existing local file (safer and more compact than rewriting the whole file; requires user approval).",
+        "Replace an exact text snippet that occurs once inside an existing local file (safer and more compact than rewriting the whole file; requires user approval).",
       parameters: {
         type: "object",
         properties: {
@@ -313,7 +313,7 @@ export const CURATED_TOOLS: OpenAIToolDef[] = [
           new_str: { type: "string", description: "Replacement text" },
           replace_all: {
             type: "boolean",
-            description: "Replace all occurrences instead of the first match (default false)",
+            description: "Replace every occurrence. Required when old_str is not unique (default false)",
           },
         },
         required: ["path", "old_str", "new_str"],

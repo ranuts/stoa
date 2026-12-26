@@ -15,8 +15,30 @@ export interface ToolRiskAssessment {
   reason?: string;
 }
 
-const HIGH_RISK_SHELL_RE =
-  /(^|[;&|\n\r]\s*)(?:env\s+)?(?:\/[^\s]*\/)?(sudo\b|rm\s+[^\n]*(-[^\n]*r[^\n]*f|-[^\n]*f[^\n]*r|-r\s+-f|-f\s+-r|--recursive[^\n]*--force|--force[^\n]*--recursive)|mkfs\b|dd\s+if=|shutdown\b|reboot\b|chmod\s+(-R\s+)?777\b|curl\b[^\n]*\|\s*(?:\/[^\s]*\/)?((ba|z)?sh|python3?|node)\b|wget\b[^\n]*\|\s*(?:\/[^\s]*\/)?((ba|z)?sh|python3?|node)\b)/i;
+// Where a command name can start: the line, after a separator, or inside quotes / $(…) passed to
+// another shell, optionally behind wrappers such as `env`, `xargs` or `VAR=1`, or a path prefix.
+const CMD_START = "(?:^|[;&|\\n\\r`(\"'{])\\s*(?:(?:(?:env|command|nohup|time|exec|xargs|then|do|else)\\b(?:\\s+-\\S+)*|\\w+=\\S*)\\s+)*(?:/[^\\s]*/)?";
+const ARGS = "[^;&|\\n]*";
+
+const HIGH_RISK_COMMANDS = [
+  "(?:sudo|doas|mkfs|shutdown|reboot|halt|poweroff|shred|truncate|eval)\\b",
+  `rm\\s${ARGS}(?:-\\w*r|--recursive)`,
+  "dd\\s+(?:if|of)=",
+  `find\\s${ARGS}\\s-(?:delete|exec|execdir|ok|okdir)\\b`,
+  "chmod\\s+(?:-R\\s+)?0?777\\b",
+  `(?:chmod|chown)\\s${ARGS}(?:-\\w*R|--recursive)`,
+  "diskutil\\s+(?:erase|partition|apfs\\s+delete)",
+  "crontab\\s+-r",
+  `git\\s${ARGS}\\breset\\s${ARGS}--hard`,
+  `git\\s${ARGS}\\bclean\\s${ARGS}(?:-\\w*f|--force)`,
+  `git\\s${ARGS}\\bpush\\b${ARGS}\\s(?:--force|--delete|--mirror|-\\w*[fd]\\b|[+:]\\S)`,
+  `git\\s${ARGS}\\bbranch\\s${ARGS}(?:-\\w*D|--delete)`,
+  `git\\s${ARGS}\\bcheckout\\s(?:${ARGS}\\s)?(?:--|\\.|-f)(?:\\s|$)`,
+  `git\\s${ARGS}\\b(?:restore|filter-branch|filter-repo)\\b`,
+  `git\\s${ARGS}\\bstash\\s+(?:drop|clear)`,
+  `(?:curl|wget|base64)\\b[^\\n]*\\|\\s*(?:/[^\\s]*/)?(?:(?:ba|z|da)?sh|python3?|node|perl|ruby|bun)\\b`,
+];
+const HIGH_RISK_SHELL_RE = new RegExp(`${CMD_START}(?:${HIGH_RISK_COMMANDS.join("|")})`, "i");
 
 const SHELL_METACHAR_RE = /[;&|$`()<>\n\r]/;
 
@@ -48,10 +70,10 @@ const SAFE_SESSION_SHELL_BINS = new Set([
 const SAFE_GIT_SUBCOMMANDS = new Set(["status", "diff", "log", "branch", "show", "rev-parse"]);
 
 /**
- * Computes a fine-grained session approval key so allowing `ls` or `git status`
- * in `run_shell` never silently auto-approves `rm`, `curl`, `find -exec`, or
- * compound commands. Returns `null` for high-risk, interpreter, or compound
- * calls that must ALWAYS prompt individually.
+ * Computes a session approval key. For `run_shell` it covers only the exact
+ * command that was shown, because harmless binaries turn unsafe through their
+ * arguments (`cat <any path>`, `rg --pre sh`, `git diff --output=…`). Returns
+ * `null` for calls that must ALWAYS prompt individually.
  */
 export function approvalScopeKey(
   toolName: string,
@@ -77,12 +99,12 @@ export function approvalScopeKey(
       if (firstToken === "git") {
         const sub = tokens[1] ?? "";
         if (SAFE_GIT_SUBCOMMANDS.has(sub)) {
-          return { key: `run_shell:git ${sub}`, label: `git ${sub}` };
+          return { key: `run_shell:${cmd}`, label: cmd };
         }
         return { key: null, label: "" };
       }
       if (firstToken && SAFE_SESSION_SHELL_BINS.has(firstToken)) {
-        return { key: `run_shell:${firstToken}`, label: firstToken };
+        return { key: `run_shell:${cmd}`, label: cmd };
       }
       return { key: null, label: "" };
     }
@@ -216,6 +238,7 @@ interface FileBackupEntry {
   fullPath: string;
   existed: boolean;
   previousContent?: string;
+  writtenContent?: string;
   undone?: boolean;
 }
 
@@ -234,16 +257,25 @@ export async function captureWriteBackup(
     if (!rawPath) return;
     const fullPath = resolveToolPath(rawPath, workspaceDir);
     const realPath = await resolveSymlinkTarget(fullPath);
-    try {
+    if (await fs.exists(realPath)) {
       const prev = await fs.readFile(realPath, "utf8");
+      // Text that does not survive a UTF-8 round trip cannot be restored faithfully.
+      if (prev.includes("\uFFFD")) return;
       fileBackups.set(toolCallId, { fullPath: realPath, existed: true, previousContent: prev });
-    } catch {
+    } else {
       fileBackups.set(toolCallId, { fullPath: realPath, existed: false });
     }
     backupVersion.update((v) => v + 1);
   } catch {
-    // ignore
+    // No snapshot means no undo button; guessing "new file" here would let undo delete it.
   }
+}
+
+/** Remembers what the tool wrote, so undo can tell whether the file was edited since. */
+export async function recordWrittenContent(toolCallId: string): Promise<void> {
+  const entry = fileBackups.get(toolCallId);
+  if (!entry) return;
+  entry.writtenContent = await fs.readFile(entry.fullPath, "utf8").catch(() => undefined);
 }
 
 export function hasUndoableBackup(toolCallId: string): boolean {
@@ -259,6 +291,10 @@ export async function undoFileWrite(toolCallId: string): Promise<{ ok: boolean; 
     return { ok: false, message: "No backup available to undo" };
   }
   try {
+    const current = await fs.readFile(entry.fullPath, "utf8").catch(() => undefined);
+    if (entry.writtenContent !== undefined && current !== entry.writtenContent) {
+      return { ok: false, message: "File changed after this edit, so it was not undone" };
+    }
     if (entry.existed) {
       await fs.writeFile(entry.fullPath, entry.previousContent ?? "");
     } else {

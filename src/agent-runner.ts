@@ -763,6 +763,7 @@ export async function executeAssistantTurn(ctx: AgentTurnContext): Promise<strin
             publishedArtifacts,
             nextId,
             updateSession: ctx.updateSession,
+            abortSignal: ctx.abortSignal,
             requestToolApproval: ctx.requestToolApproval,
             requestAskUser: ctx.requestAskUser,
             onPublishArtifact: ctx.onPublishArtifact,

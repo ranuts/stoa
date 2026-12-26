@@ -65,40 +65,64 @@ const BINARY_EXTS = new Set([
   ".exe",
 ]);
 
-/**
- * Pure iterative glob matcher (supports `*`, `**`, `?`, case-insensitive)
- * with zero `new RegExp` allocation.
- */
-function matchGlob(pattern: string, target: string): boolean {
-  const p = pattern.toLowerCase();
-  const s = target.toLowerCase();
+/** Matches one path segment against a pattern with `*` and `?`, in linear space without RegExp. */
+function matchSegment(p: string, s: string): boolean {
   let pi = 0;
   let si = 0;
   let starPi = -1;
   let starSi = -1;
-  let starMatchesSlash = false;
-
   while (si < s.length) {
-    if (pi < p.length && p[pi] === "*") {
-      const isGlobstar = p[pi + 1] === "*";
-      while (pi < p.length && p[pi] === "*") pi++;
-      starPi = pi;
+    if (p[pi] === "*") {
+      starPi = ++pi;
       starSi = si;
-      starMatchesSlash = isGlobstar;
     } else if (pi < p.length && (p[pi] === "?" || p[pi] === s[si])) {
       pi++;
       si++;
-    } else if (starPi !== -1 && (starMatchesSlash || s[starSi] !== "/")) {
-      starSi++;
-      si = starSi;
+    } else if (starPi !== -1) {
+      si = ++starSi;
       pi = starPi;
     } else {
       return false;
     }
   }
-  while (pi < p.length && p[pi] === "*") pi++;
+  while (p[pi] === "*") pi++;
   return pi === p.length;
 }
+
+/**
+ * Case-insensitive glob over a relative path. `**` spans any number of folders,
+ * including none, and a pattern without `/` matches file names at any depth.
+ */
+export function matchGlob(pattern: string, target: string): boolean {
+  const clean = pattern.toLowerCase().replace(/^\.?\//, "");
+  const segments = target.toLowerCase().split("/");
+  if (!clean.includes("/") && clean !== "**") {
+    return matchSegment(clean, segments[segments.length - 1]);
+  }
+  // reachable[i]: the pattern read so far can end right before segments[i]
+  let reachable = segments.map(() => false).concat(false);
+  reachable[0] = true;
+  for (const part of clean.split("/")) {
+    const next = reachable.map(() => false);
+    if (part === "**") {
+      let open = false;
+      for (let i = 0; i < reachable.length; i++) {
+        open = open || reachable[i];
+        next[i] = open;
+      }
+    } else {
+      for (let i = 0; i < segments.length; i++) {
+        if (reachable[i] && matchSegment(part, segments[i])) next[i + 1] = true;
+      }
+    }
+    reachable = next;
+  }
+  return reachable[segments.length];
+}
+
+const MAX_WALK_FILES = 5000;
+const MAX_WALK_DEPTH = 12;
+const WALK_LIMIT_NOTE = `Only the first ${MAX_WALK_FILES} files were scanned. Pass a narrower path to cover the rest.`;
 
 async function walkWorkspaceFiles(
   rootDir: string,
@@ -176,12 +200,38 @@ async function readClipboardCrossPlatform(
   });
 }
 
+let atomicWriteSeq = 0;
+
+/**
+ * Writes through a sibling temp file so an interrupted write never truncates the original.
+ * The runtime has no chmod, so a file with special permissions is written in place instead.
+ */
+async function writeFileAtomic(target: string, content: string): Promise<void> {
+  const tmp = `${target}.stoa-tmp-${Date.now().toString(36)}-${++atomicWriteSeq}`;
+  const mode = await fs
+    .stat(target)
+    .then((st) => st.mode)
+    .catch(() => undefined);
+  try {
+    await fs.writeFile(tmp, content);
+    if (mode !== undefined && (await fs.stat(tmp)).mode !== mode) {
+      await fs.unlink(tmp);
+      await fs.writeFile(target, content);
+      return;
+    }
+    await fs.rename(tmp, target);
+  } catch (err) {
+    await fs.unlink(tmp).catch(() => undefined);
+    throw err;
+  }
+}
+
 export async function executeLocalTool(
   name: string,
   rawArgs: string,
   workspaceDir?: string,
   onProgress?: (partial: string) => void,
-  options?: { sandboxMode?: OsSandboxMode; timeoutMs?: number },
+  options?: { sandboxMode?: OsSandboxMode; timeoutMs?: number; signal?: AbortSignal },
 ): Promise<string> {
   let args: Record<string, unknown> = {};
   if (rawArgs.trim()) {
@@ -252,17 +302,19 @@ export async function executeLocalTool(
         const limit =
           typeof args.limit === "number" ? Math.min(100, Math.max(1, Math.floor(args.limit))) : 40;
         const allFiles: string[] = [];
-        await walkWorkspaceFiles(realBaseDir, "", allFiles, 600, 5);
+        await walkWorkspaceFiles(realBaseDir, "", allFiles, MAX_WALK_FILES, MAX_WALK_DEPTH);
         const hasWildcard = pattern.includes("*") || pattern.includes("?");
         const needle = pattern.toLowerCase();
-        const matches = allFiles
-          .filter((rel) => (hasWildcard ? matchGlob(pattern, rel) : rel.toLowerCase().includes(needle)))
-          .slice(0, limit);
+        const matched = allFiles.filter((rel) =>
+          hasWildcard ? matchGlob(pattern, rel) : rel.toLowerCase().includes(needle),
+        );
+        const matches = matched.slice(0, limit);
         return compactToolOutput(
           JSON.stringify({
             root: baseDir,
             pattern,
-            totalMatched: matches.length,
+            totalMatched: matched.length,
+            ...(allFiles.length >= MAX_WALK_FILES ? { note: WALK_LIMIT_NOTE } : {}),
             files: matches,
           }),
         );
@@ -299,12 +351,17 @@ export async function executeLocalTool(
         }
         const needle = query.toLowerCase();
         const allFiles: string[] = [];
-        await walkWorkspaceFiles(realBaseDir, "", allFiles, 400, 5);
+        await walkWorkspaceFiles(realBaseDir, "", allFiles, MAX_WALK_FILES, MAX_WALK_DEPTH);
 
         const hits: string[] = [];
         const searchDeadline = Date.now() + SEARCH_WORKSPACE_DEADLINE_MS;
+        let incomplete = allFiles.length >= MAX_WALK_FILES ? WALK_LIMIT_NOTE : "";
         for (const rel of allFiles) {
-          if (hits.length >= limit || Date.now() > searchDeadline) break;
+          if (hits.length >= limit) break;
+          if (Date.now() > searchDeadline) {
+            incomplete = "The search ran out of time before every file was read. Pass a narrower path.";
+            break;
+          }
           const dotIdx = rel.lastIndexOf(".");
           const ext = dotIdx >= 0 ? rel.slice(dotIdx).toLowerCase() : "";
           if (BINARY_EXTS.has(ext)) continue;
@@ -328,10 +385,10 @@ export async function executeLocalTool(
           }
         }
         if (hits.length === 0) {
-          return `No matches found for "${query}" in ${baseDir}.`;
+          return `No matches found for "${query}" in ${baseDir}.${incomplete ? ` ${incomplete}` : ""}`;
         }
         return compactToolOutput(
-          `[Workspace Search: "${query}" · ${hits.length} match(es)]\n${hits.join("\n")}`,
+          `[Workspace Search: "${query}" · ${hits.length} match(es)]\n${hits.join("\n")}${incomplete ? `\n[${incomplete}]` : ""}`,
         );
       }
 
@@ -377,8 +434,7 @@ export async function executeLocalTool(
           () => readClipboardCrossPlatform((c) => { clipProc = c; }),
           () => {
             try { clipProc?.kill(); } catch { /* ignore */ }
-          },
-        );
+          }, options?.signal);
         return compactToolOutput(out || "(clipboard is empty)");
       }
 
@@ -408,8 +464,7 @@ export async function executeLocalTool(
             }),
           () => {
             try { chromeProc?.kill(); } catch { /* ignore */ }
-          },
-        );
+          }, options?.signal);
         const [title, url] = tabMeta.split(" ||| ");
         if (!url || !/^https?:\/\//i.test(url)) {
           return JSON.stringify({ title: title || "(no active web tab)", url: url || "" });
@@ -450,8 +505,7 @@ export async function executeLocalTool(
         const text = await withToolTimeout(
           "fetch_url",
           options?.timeoutMs ?? DEFAULT_TOOL_TIMEOUT_MS,
-          () => fetchWebPage(url),
-        );
+          () => fetchWebPage(url), undefined, options?.signal);
         return compactToolOutput(text || "(empty page)");
       }
 
@@ -479,8 +533,7 @@ export async function executeLocalTool(
             }),
           () => {
             try { appleProc?.kill(); } catch { /* ignore */ }
-          },
-        );
+          }, options?.signal);
         return compactToolOutput(output);
       }
 
@@ -501,8 +554,7 @@ export async function executeLocalTool(
             }),
           () => {
             try { openProc?.kill(); } catch { /* ignore */ }
-          },
-        );
+          }, options?.signal);
         return JSON.stringify({ ok: code === 0, target, exitCode: code });
       }
 
@@ -517,7 +569,7 @@ export async function executeLocalTool(
           return "Error: writing outside bound workspace is blocked";
         }
         const content = String(args.content ?? "");
-        await fs.writeFile(realPath, content);
+        await writeFileAtomic(realPath, content);
         return JSON.stringify({ ok: true, path: realPath, bytes: content.length });
       }
 
@@ -538,12 +590,13 @@ export async function executeLocalTool(
         if (!current.includes(oldStr)) {
           return `Error: old_str not found in ${realPath}. Read the file first to copy exact lines.`;
         }
-        const replaceAll = Boolean(args.replace_all);
-        const updated = replaceAll
-          ? current.split(oldStr).join(newStr)
-          : current.replace(oldStr, newStr);
-        const count = replaceAll ? current.split(oldStr).length - 1 : 1;
-        await fs.writeFile(realPath, updated);
+        const parts = current.split(oldStr);
+        const count = parts.length - 1;
+        if (count > 1 && !args.replace_all) {
+          return `Error: old_str appears ${count} times in ${realPath}. Add surrounding lines to make it unique, or set replace_all.`;
+        }
+        const updated = parts.join(newStr);
+        await writeFileAtomic(realPath, updated);
         return JSON.stringify({ ok: true, path: realPath, replacements: count });
       }
 
@@ -609,8 +662,7 @@ export async function executeLocalTool(
             } catch {
               // ignore kill failure
             }
-          },
-        );
+          }, options?.signal);
         return compactToolOutput(output);
       }
 

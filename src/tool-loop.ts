@@ -6,14 +6,17 @@ import {
   isReadFsTool,
   isSensitiveReadTool,
   spillAndCompactToolOutput,
+  withToolTimeout,
   type ApprovalOutcome,
   type ApprovalRequest,
 } from "./harness";
+import { isOsSandboxAvailable } from "./tools/os-sandbox";
 import {
   approvalScopeKey,
   assessToolRisk,
   buildWriteFileDiffPreview,
   captureWriteBackup,
+  recordWrittenContent,
 } from "./hitl";
 import { callMcpTool, type McpServerConnection } from "./mcp";
 import { callChromeMcpTool, type StdioMcpConnection } from "./mcp-stdio";
@@ -31,6 +34,7 @@ export interface SingleToolExecutionContext {
   publishedArtifacts: ArtifactItem[];
   nextId: (prefix: string) => string;
   updateSession: (id: string, fn: (s: Session) => Session) => void;
+  abortSignal?: AbortSignal;
   requestToolApproval: (req: ApprovalRequest) => Promise<ApprovalOutcome>;
   requestAskUser: (question: string, options: string[]) => Promise<string>;
   onPublishArtifact?: (artifact: ArtifactItem) => void;
@@ -204,33 +208,44 @@ export async function executeSingleToolCall(
     } else if (isMutatingTool(tc.name)) {
       if (ctx.permissionMode === "readonly") {
         approved = false;
-      } else if (ctx.permissionMode === "ask") {
-        const risk = assessToolRisk(tc.name, tc.args, ctx.workspaceDir || undefined);
-        const scope = approvalScopeKey(tc.name, tc.args, ctx.workspaceDir || undefined);
-        const diffDetail =
-          tc.name === "write_text_file" || tc.name === "edit_file"
-            ? await buildWriteFileDiffPreview(tc.args, ctx.workspaceDir || undefined)
-            : null;
-        const outcome = await ctx.requestToolApproval({
-          toolName: tc.name,
-          summary:
-            tc.name === "run_shell"
-              ? "Run shell command"
-              : tc.name === "run_applescript"
-                ? "Run AppleScript"
-                : tc.name === "open_app_or_url"
-                  ? "Open app or URL"
-                  : tc.name === "edit_file"
-                    ? "Edit local file"
-                    : "Write local file",
-          detail: diffDetail ?? formatApprovalDetail(tc.name, tc.args),
-          riskLevel: risk.level,
-          riskReason: risk.reason,
-          scopeKey: scope.key,
-          scopeLabel: scope.label,
-        });
-        approved = outcome.decision !== "deny";
-        denialFeedback = outcome.feedback;
+      } else {
+        const workspace = ctx.workspaceDir || undefined;
+        const unconfinedShell = tc.name === "run_shell" && !(await isOsSandboxAvailable());
+        const risk = unconfinedShell
+          ? { level: "high" as const, reason: "No OS sandbox on this machine confines the command" }
+          : assessToolRisk(tc.name, tc.args, workspace);
+        const scope =
+          risk.level === "high"
+            ? { key: null, label: "" }
+            : approvalScopeKey(tc.name, tc.args, workspace);
+        // Auto mode skips routine confirmations only; destructive calls still need one.
+        const needsApproval = ctx.permissionMode === "ask" || risk.level === "high";
+        if (needsApproval) {
+          const diffDetail =
+            tc.name === "write_text_file" || tc.name === "edit_file"
+              ? await buildWriteFileDiffPreview(tc.args, ctx.workspaceDir || undefined)
+              : null;
+          const outcome = await ctx.requestToolApproval({
+            toolName: tc.name,
+            summary:
+              tc.name === "run_shell"
+                ? "Run shell command"
+                : tc.name === "run_applescript"
+                  ? "Run AppleScript"
+                  : tc.name === "open_app_or_url"
+                    ? "Open app or URL"
+                    : tc.name === "edit_file"
+                      ? "Edit local file"
+                      : "Write local file",
+            detail: diffDetail ?? formatApprovalDetail(tc.name, tc.args),
+            riskLevel: risk.level,
+            riskReason: risk.reason,
+            scopeKey: scope.key,
+            scopeLabel: scope.label,
+          });
+          approved = outcome.decision !== "deny";
+          denialFeedback = outcome.feedback;
+        }
       }
     }
 
@@ -257,7 +272,11 @@ export async function executeSingleToolCall(
           ),
         }));
       }
-      const extraOut = ctx.callExtraMcpTool ? await ctx.callExtraMcpTool(tc.name, tc.args) : null;
+      const stoppable = <T>(call: Promise<T>) =>
+        withToolTimeout(tc.name, 0, () => call, undefined, ctx.abortSignal);
+      const extraOut = ctx.callExtraMcpTool
+        ? await stoppable(ctx.callExtraMcpTool(tc.name, tc.args))
+        : null;
       const isMcp = extraOut === null && tc.name.startsWith("mcp__") && ctx.mcpConn !== null;
       const isChrome =
         extraOut === null && tc.name.startsWith("chrome__") && ctx.chromeMcpConn !== null;
@@ -268,9 +287,9 @@ export async function executeSingleToolCall(
           extraOut !== null
             ? extraOut
             : isMcp
-              ? await callMcpTool(ctx.mcpConn!.url, tc.name, tc.args, ctx.mcpConn!.authToken)
+              ? await stoppable(callMcpTool(ctx.mcpConn!.url, tc.name, tc.args, ctx.mcpConn!.authToken))
               : isChrome
-                ? await callChromeMcpTool(tc.name, tc.args)
+                ? await stoppable(callChromeMcpTool(tc.name, tc.args))
                 : await executeLocalTool(
                     tc.name,
                     tc.args,
@@ -296,6 +315,7 @@ export async function executeSingleToolCall(
                           }));
                         }
                       : undefined,
+                    { signal: ctx.abortSignal },
                   );
       } catch (toolErr) {
         rawOut = `Error running ${tc.name}: ${toolErr instanceof Error ? toolErr.message : String(toolErr)}`;
@@ -303,6 +323,7 @@ export async function executeSingleToolCall(
       output = await spillAndCompactToolOutput(tc.name, rawOut);
       if (!output.startsWith("Error")) {
         ctx.onRecordDeliverable(tc.name, tc.args, tcId);
+        await recordWrittenContent(tcId);
       }
       if (liveIndex >= 0) {
         executedTools[liveIndex] = { id: tcId, name: tc.name, args: tc.args, result: output };

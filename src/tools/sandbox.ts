@@ -33,25 +33,37 @@ export async function withToolTimeout<T>(
   timeoutMs: number,
   fn: () => Promise<T>,
   onTimeout?: () => void,
+  signal?: AbortSignal,
 ): Promise<T> {
-  if (timeoutMs <= 0) return fn();
+  if (signal?.aborted) throw new Error(`Tool "${toolName}" was stopped by the user`);
+  if (timeoutMs <= 0 && !signal) return fn();
   let timer: ReturnType<typeof setTimeout> | undefined;
+  let onAbort: (() => void) | undefined;
   try {
     return await Promise.race([
       fn(),
       new Promise<T>((_, reject) => {
-        timer = setTimeout(() => {
+        const stop = (reason: string) => {
           try {
             onTimeout?.();
           } catch {
-            // ignore cleanup error on timeout
+            // The process may already be gone.
           }
-          reject(new Error(`Tool "${toolName}" timed out after ${Math.round(timeoutMs / 1000)}s`));
-        }, timeoutMs);
+          reject(new Error(`Tool "${toolName}" ${reason}`));
+        };
+        if (timeoutMs > 0) {
+          timer = setTimeout(
+            () => stop(`timed out after ${Math.round(timeoutMs / 1000)}s`),
+            timeoutMs,
+          );
+        }
+        onAbort = () => stop("was stopped by the user");
+        signal?.addEventListener("abort", onAbort, { once: true });
       }),
     ]);
   } finally {
     if (timer !== undefined) clearTimeout(timer);
+    if (onAbort) signal?.removeEventListener("abort", onAbort);
   }
 }
 

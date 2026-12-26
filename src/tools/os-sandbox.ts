@@ -1,8 +1,8 @@
 import * as fs from "fs/promises";
 import os from "os";
-import process from "process";
+import process, { run } from "process";
 import { detectPlatform } from "../platform";
-import { SENSITIVE_HOME_REL_PATHS } from "./sandbox";
+import { resolveSymlinkTarget, SENSITIVE_HOME_REL_PATHS } from "./sandbox";
 
 export type OsSandboxMode = "readonly" | "workspace-write" | "unrestricted";
 
@@ -25,8 +25,6 @@ function expandMacPrivateAlias(p: string): string[] {
   if (clean.startsWith("/etc/") || clean === "/etc") return [clean, `/private${clean}`];
   return [clean];
 }
-
-import { resolveSymlinkTarget } from "./sandbox";
 
 async function canonicalizePath(p?: string | null): Promise<string | undefined> {
   const trimmed = p?.trim();
@@ -93,11 +91,68 @@ export function buildSeatbeltProfile(
   return lines.join("\n");
 }
 
+const BWRAP_BIN = "/usr/bin/bwrap";
+let bwrapUsable: Promise<boolean> | null = null;
+
+/** bubblewrap may be installed yet refused by the kernel, so it has to be tried once. */
+function canUseBwrap(): Promise<boolean> {
+  bwrapUsable ??= run(BWRAP_BIN, ["--ro-bind", "/", "/", "--dev", "/dev", "/bin/true"])
+    .then((res) => res.code === 0)
+    .catch(() => false);
+  return bwrapUsable;
+}
+
+/** Whether shell commands can be confined on this machine. */
+export async function isOsSandboxAvailable(platform = detectPlatform()): Promise<boolean> {
+  if (platform === "macos") return fs.exists("/usr/bin/sandbox-exec").catch(() => false);
+  if (platform === "linux") return canUseBwrap();
+  return false;
+}
+
+/**
+ * Builds bubblewrap arguments with the same rules as the Seatbelt profile: the
+ * filesystem is read-only except the workspace and `/tmp`, credentials are hidden.
+ */
+export function buildBwrapArgs(
+  fullCmd: string,
+  mode: Exclude<OsSandboxMode, "unrestricted">,
+  workspaceDir: string | undefined,
+  hidden: Array<{ path: string; isDirectory: boolean }>,
+): string[] {
+  const args = ["--die-with-parent", "--ro-bind", "/", "/", "--dev", "/dev"];
+  if (mode === "workspace-write") {
+    args.push("--bind", "/tmp", "/tmp");
+    if (workspaceDir?.trim()) args.push("--bind", workspaceDir.trim(), workspaceDir.trim());
+  }
+  for (const entry of hidden) {
+    if (entry.isDirectory) args.push("--tmpfs", entry.path);
+    else args.push("--ro-bind", "/dev/null", entry.path);
+  }
+  if (workspaceDir?.trim()) args.push("--chdir", workspaceDir.trim());
+  return [...args, "/bin/sh", "-c", fullCmd];
+}
+
+async function existingCredentialPaths(
+  homeDir: string,
+  dataDir: string,
+): Promise<Array<{ path: string; isDirectory: boolean }>> {
+  const candidates = [
+    ...(homeDir ? SENSITIVE_HOME_REL_PATHS.map((rel) => `${homeDir}/${rel}`) : []),
+    ...(dataDir ? [dataDir] : []),
+  ];
+  const found: Array<{ path: string; isDirectory: boolean }> = [];
+  for (const candidate of candidates) {
+    const st = await fs.stat(candidate).catch(() => null);
+    if (st) found.push({ path: candidate, isDirectory: st.isDirectory() });
+  }
+  return found;
+}
+
 /**
  * Wraps a shell command invocation in an OS-level sandbox when supported:
  * - macOS: `/usr/bin/sandbox-exec -p <profile> sh -c <cmd>`
- * - Linux: falls back to `sh -c` unless `bwrap` is explicitly available
- * - Windows / unrestricted: direct `sh -c`
+ * - Linux: `bwrap`, when installed and permitted by the kernel
+ * - otherwise: direct `sh -c`, which `tool-loop` treats as high risk
  */
 export async function wrapCommandWithOsSandbox(
   fullCmd: string,
@@ -138,6 +193,27 @@ export async function wrapCommandWithOsSandbox(
         backend: "seatbelt",
       };
     }
+  }
+
+  if (platform === "linux" && (await canUseBwrap())) {
+    let rawHome = "";
+    try {
+      rawHome = os.homedir();
+    } catch {
+      // No home folder means there are no user credentials to hide.
+    }
+    const [realWorkspace, realHome, realDataDir] = await Promise.all([
+      canonicalizePath(workspaceDir),
+      canonicalizePath(rawHome),
+      canonicalizePath(process.dataDir),
+    ]);
+    const hidden = await existingCredentialPaths(realHome ?? "", realDataDir ?? "");
+    return {
+      bin: BWRAP_BIN,
+      args: buildBwrapArgs(fullCmd, mode, realWorkspace, hidden),
+      sandboxed: true,
+      backend: "bwrap",
+    };
   }
 
   return { bin: "sh", args: ["-c", fullCmd], sandboxed: false, backend: "none" };
