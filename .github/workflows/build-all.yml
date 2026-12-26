@@ -10,16 +10,28 @@ on:
 permissions:
   contents: read
 
+env:
+  # Read by NSH's install.sh and install.ps1, which check the archive's SHA-256.
+  NSH_VERSION: v0.11.1
+  BUN_VERSION: 1.4.2
+
 jobs:
   verify:
     runs-on: ubuntu-24.04
     steps:
-      - uses: actions/checkout@v4
-      - uses: oven-sh/setup-bun@v2
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          persist-credentials: false
+      - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2.2.0
+        with:
+          bun-version: ${{ env.BUN_VERSION }}
       - name: Install dependencies
         run: bun install --frozen-lockfile
       - name: Install NSH CLI
-        run: curl -fsSL https://nsh.dev/install.sh | sh && echo "$HOME/.nsh/bin" >> "$GITHUB_PATH"
+        run: |
+          curl -fsSL -o "$RUNNER_TEMP/nsh-install.sh" "https://github.com/longbridge/nsh/releases/download/$NSH_VERSION/install.sh"
+          sh "$RUNNER_TEMP/nsh-install.sh"
+          echo "$HOME/.nsh/bin" >> "$GITHUB_PATH"
       - name: Verify tag matches manifest version
         if: startsWith(github.ref, 'refs/tags/v')
         run: |
@@ -36,6 +48,18 @@ jobs:
           nsh check
           nsh test
           nsh build
+      # The relay's tests (relay/index.test.ts) already ran in `nsh test` above.
+      - name: Type-check relay
+        working-directory: relay
+        run: |
+          bun install --frozen-lockfile
+          bun run typecheck
+      - name: Test and build site
+        working-directory: site
+        run: |
+          bun install --frozen-lockfile
+          bun run test
+          bun run build
 
   package-desktop:
     needs: verify
@@ -52,17 +76,29 @@ jobs:
             target: windows
     runs-on: ${{ matrix.os }}
     steps:
-      - uses: actions/checkout@v4
-      - uses: oven-sh/setup-bun@v2
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          persist-credentials: false
+      - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2.2.0
+        with:
+          bun-version: ${{ env.BUN_VERSION }}
       - name: Install dependencies
         run: bun install --frozen-lockfile
       - name: Install NSH CLI (Unix)
         if: runner.os != 'Windows'
-        run: curl -fsSL https://nsh.dev/install.sh | sh && echo "$HOME/.nsh/bin" >> "$GITHUB_PATH"
+        run: |
+          curl -fsSL -o "$RUNNER_TEMP/nsh-install.sh" "https://github.com/longbridge/nsh/releases/download/$NSH_VERSION/install.sh"
+          sh "$RUNNER_TEMP/nsh-install.sh"
+          echo "$HOME/.nsh/bin" >> "$GITHUB_PATH"
       - name: Install NSH CLI (Windows)
         if: runner.os == 'Windows'
         shell: pwsh
-        run: irm https://nsh.dev/install.ps1 | iex
+        # The installer edits the user's PATH in the registry, which later steps do not see.
+        run: |
+          $script = Join-Path $env:RUNNER_TEMP "nsh-install.ps1"
+          Invoke-WebRequest -Uri "https://github.com/longbridge/nsh/releases/download/$env:NSH_VERSION/install.ps1" -OutFile $script
+          & $script
+          Join-Path $env:LOCALAPPDATA "nsh\bin" | Out-File -FilePath $env:GITHUB_PATH -Append -Encoding utf8
 
       - name: Build slim macOS DMG (on-demand engine install)
         if: matrix.target == 'macos'
@@ -82,7 +118,7 @@ jobs:
           pwsh scripts/package-windows.ps1
 
       - name: Upload artifact
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         with:
           name: stoa-${{ matrix.target }}
           path: |
@@ -90,43 +126,55 @@ jobs:
             .nsh/out/Stoa-windows-x64.zip
             .nsh/out/Stoa-linux-x64.tar.gz
           if-no-files-found: error
+          include-hidden-files: true
 
   package-android:
     needs: verify
     if: github.event_name == 'workflow_dispatch' || startsWith(github.ref, 'refs/tags/v')
     runs-on: ubuntu-24.04
     steps:
-      - uses: actions/checkout@v4
-      - uses: oven-sh/setup-bun@v2
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          persist-credentials: false
+      - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2.2.0
+        with:
+          bun-version: ${{ env.BUN_VERSION }}
       - name: Install dependencies
         run: bun install --frozen-lockfile
       - name: Install NSH CLI & Android runtime component
         run: |
-          curl -fsSL https://nsh.dev/install.sh | sh
+          curl -fsSL -o "$RUNNER_TEMP/nsh-install.sh" "https://github.com/longbridge/nsh/releases/download/$NSH_VERSION/install.sh"
+          sh "$RUNNER_TEMP/nsh-install.sh"
           echo "$HOME/.nsh/bin" >> "$GITHUB_PATH"
           "$HOME/.nsh/bin/nsh" component add android
       - name: Package slim Android APK (arm64-v8a)
         env:
           STOA_ANDROID_KEYSTORE_BASE64: ${{ secrets.STOA_ANDROID_KEYSTORE_BASE64 }}
-          STOA_ANDROID_KEYSTORE_PASS: ${{ secrets.STOA_ANDROID_KEYSTORE_PASS }}
+          # `nsh package` reads this itself, so the password is never in a command line.
+          NSH_KEYSTORE_PASSWORD: ${{ secrets.STOA_ANDROID_KEYSTORE_PASS }}
           STOA_ANDROID_KEY_ALIAS: ${{ secrets.STOA_ANDROID_KEY_ALIAS }}
         run: |
           if [ -n "${STOA_ANDROID_KEYSTORE_BASE64:-}" ]; then
-            echo "$STOA_ANDROID_KEYSTORE_BASE64" | base64 --decode > /tmp/stoa-release.keystore
+            KEY_DIR="$(mktemp -d "$RUNNER_TEMP/keystore.XXXXXX")"
+            trap 'rm -rf "$KEY_DIR"' EXIT
+            printf '%s' "$STOA_ANDROID_KEYSTORE_BASE64" | base64 --decode > "$KEY_DIR/release.keystore"
+            unset STOA_ANDROID_KEYSTORE_BASE64
             nsh package --target android --abi arm64-v8a \
-              --keystore /tmp/stoa-release.keystore \
-              --keystore-pass "${STOA_ANDROID_KEYSTORE_PASS}" \
+              --keystore "$KEY_DIR/release.keystore" \
               --key-alias "${STOA_ANDROID_KEY_ALIAS:-stoa}"
-            rm -f /tmp/stoa-release.keystore
           else
+            echo "::warning::STOA_ANDROID_KEYSTORE_BASE64 is not set: this APK has a debug signature and cannot update an installed release."
+            unset NSH_KEYSTORE_PASSWORD
             nsh package --target android --abi arm64-v8a
           fi
           cp .nsh/out/Stoa.apk .nsh/out/Stoa-android.apk
       - name: Upload Android APK artifact
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         with:
           name: stoa-android
           path: .nsh/out/Stoa-android.apk
+          if-no-files-found: error
+          include-hidden-files: true
 
   release:
     needs: [package-desktop, package-android]
@@ -135,16 +183,19 @@ jobs:
       contents: write
     runs-on: ubuntu-24.04
     steps:
-      - uses: actions/download-artifact@v4
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
         with:
           path: release-artifacts
-      - name: Collect release binaries
+      - name: Collect release binaries and checksums
         run: |
           mkdir -p release-files
           find release-artifacts -type f \( -name "*.dmg" -o -name "*.zip" -o -name "*.tar.gz" -o -name "*.apk" \) -exec cp {} release-files/ \;
-          ls -la release-files
+          cd release-files
+          sha256sum Stoa-* > SHA256SUMS
+          cat SHA256SUMS
       - name: Publish GitHub Release
-        uses: softprops/action-gh-release@v2
+        uses: softprops/action-gh-release@3bb12739c298aeb8a4eeaf626c5b8d85266b0e65 # v2.6.2
         with:
           files: release-files/*
+          fail_on_unmatched_files: true
           generate_release_notes: true
