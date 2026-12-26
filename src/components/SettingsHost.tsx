@@ -85,7 +85,9 @@ export function SettingsHost(props: SettingsHostProps) {
         externalGgufs={store.externalGgufs}
         onScanExternalGgufs={() => {
           void actions.refreshModelsAndGgufs().then(() =>
-            showNotice(`Found ${store.externalGgufs().length} local GGUFs across caches`),
+            showNotice(
+              tr(store.locale(), "notices.ggufsFound", { count: store.externalGgufs().length }),
+            ),
           );
         }}
         runningModelId={store.runningModelId}
@@ -116,6 +118,8 @@ export function SettingsHost(props: SettingsHostProps) {
         onToggleAutoStartModel={() => store.autoStartModel.update((v) => !v)}
         backgroundMode={store.backgroundMode}
         onToggleBackgroundMode={() => store.backgroundMode.update((v) => !v)}
+        cloudVoice={store.cloudVoice}
+        onToggleCloudVoice={() => store.cloudVoice.update((v) => !v)}
         permissionMode={store.permissionMode}
         onSetPermissionMode={setPermissionMode}
         midStreamBehavior={store.midStreamBehavior}

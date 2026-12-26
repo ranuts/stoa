@@ -138,6 +138,7 @@ export function createAppStore(mobile: boolean) {
   const gatewayAutoStart = signal<boolean>(false);
   const phoneAccess = signal<boolean>(false);
   const backgroundMode = signal<boolean>(true);
+  const cloudVoice = signal<boolean>(false);
   const lastModelId = signal<string>("");
   const customSkills = signal<CustomSkill[]>(DEFAULT_CUSTOM_SKILLS);
   const mcpUrl = signal<string>("");
@@ -261,11 +262,14 @@ export function createAppStore(mobile: boolean) {
     return `${tokStr} / ${maxK}`;
   });
 
+  const localContextTokens = computed(() =>
+    contextMode() === "64k-q4" ? 65536 : contextMode() === "16k" ? 16384 : 32768,
+  );
+
   const contextPercent = computed(() => {
     const estTokens = estimatedContextTokens();
     if (estTokens === 0) return 0;
-    const cap = contextMode() === "64k-q4" ? 65536 : contextMode() === "16k" ? 16384 : 32768;
-    return Math.min(100, Math.round((estTokens / cap) * 100));
+    return Math.min(100, Math.round((estTokens / localContextTokens()) * 100));
   });
 
   return {
@@ -304,6 +308,7 @@ export function createAppStore(mobile: boolean) {
     enableThinking,
     cachePrompt,
     contextMode,
+    localContextTokens,
     cpuMoeOffload,
     ecoMode,
     idleUnloadMins,
@@ -323,6 +328,7 @@ export function createAppStore(mobile: boolean) {
     gatewayAutoStart,
     phoneAccess,
     backgroundMode,
+    cloudVoice,
     lastModelId,
     customSkills,
     mcpUrl,
@@ -497,6 +503,7 @@ export function hydrateAppStore(
   if (s.gatewayAutoStart !== undefined) store.gatewayAutoStart.set(s.gatewayAutoStart);
   if (s.phoneAccess !== undefined) store.phoneAccess.set(s.phoneAccess);
   if (s.backgroundMode !== undefined) store.backgroundMode.set(s.backgroundMode);
+  if (s.cloudVoice !== undefined) store.cloudVoice.set(s.cloudVoice);
     if (s.webSearchEnabled !== undefined) store.webSearchEnabled.set(s.webSearchEnabled);
   if (s.chromeMcpAutoConnect !== undefined) store.chromeMcpAutoConnect.set(s.chromeMcpAutoConnect);
   if (s.searchApiProvider) store.searchApiProvider.set(s.searchApiProvider);
@@ -553,6 +560,7 @@ export function snapshotAppStore(store: AppStore): PersistedState {
       gatewayAutoStart: store.gatewayAutoStart(),
       phoneAccess: store.phoneAccess(),
       backgroundMode: store.backgroundMode(),
+      cloudVoice: store.cloudVoice(),
       webSearchEnabled: store.webSearchEnabled(),
       chromeMcpAutoConnect: store.chromeMcpAutoConnect(),
       searchApiProvider: store.searchApiProvider(),

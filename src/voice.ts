@@ -1,7 +1,15 @@
 import * as fs from "fs/promises";
 import os from "os";
 import process, { type ChildProcess, run, spawn } from "process";
+import { versionedApiBase } from "./client";
 import { detectPlatform } from "./platform";
+import {
+  findWhisperModel,
+  getRuntimeBinDir,
+  getRuntimeWhisperDir,
+  isProbeable,
+  toSpawnCommand,
+} from "./runtime-installer";
 export {
   cleanTextForSpeech,
   detectSpeechLanguage,
@@ -76,7 +84,9 @@ async function findFirstExisting(
   }
   for (const c of candidates) {
     try {
-      const res = await run(c, probeArgs, { timeoutMs: 1500 });
+      if (!(await isProbeable(c))) continue;
+      const command = toSpawnCommand(c, probeArgs);
+      const res = await run(command.cmd, command.args, { timeoutMs: 1500 });
       if (res.code === 0 || (res.stdout + res.stderr).trim().length > 0) {
         binaryProbeCache.set(cacheKey, { value: c, expiresAt: Date.now() + BINARY_PROBE_TTL_MS });
         return c;
@@ -90,12 +100,11 @@ async function findFirstExisting(
 }
 
 async function findSttBinaries(): Promise<{ recorder: string | null; whisperCli: string | null }> {
-  const runtimeBinDir = process.dataDir ? `${process.dataDir}/runtime/bin` : "";
   const exe = detectPlatform() === "windows" ? ".exe" : "";
   const [recorder, whisperCli] = await Promise.all([
     findFirstExisting(
       [
-        ...(runtimeBinDir ? [`${runtimeBinDir}/ffmpeg${exe}`] : []),
+        `${getRuntimeBinDir()}/ffmpeg${exe}`,
         "/opt/homebrew/bin/rec",
         "/usr/local/bin/rec",
         "/opt/homebrew/bin/sox",
@@ -108,7 +117,7 @@ async function findSttBinaries(): Promise<{ recorder: string | null; whisperCli:
     ),
     findFirstExisting(
       [
-        ...(runtimeBinDir ? [`${runtimeBinDir}/whisper-cli${exe}`] : []),
+        `${getRuntimeWhisperDir()}/whisper-cli${exe}`,
         "/opt/homebrew/bin/whisper-cli",
         "/usr/local/bin/whisper-cli",
         "/usr/bin/whisper-cli",
@@ -149,36 +158,7 @@ export async function findLocalWhisperModel(): Promise<string | null> {
     home ? `${home}/.cache/whisper` : "",
     home ? `${home}/Library/Application Support/Stoa/models` : "",
   ].filter(Boolean);
-  for (const dir of dirs) {
-    try {
-      const entries = await fs.readdir(dir);
-      const hit = entries.find(
-        (n) => n.toLowerCase().includes("ggml-") && n.toLowerCase().endsWith(".bin"),
-      );
-      if (hit) return `${dir}/${hit}`;
-    } catch {
-      // skip missing dir
-    }
-  }
-  return null;
-}
-
-/**
- * Downloads the compact 99-language `ggml-base.bin` (~142 MB) Whisper model
- * into Stoa's local models directory with HTTP Range resume (`curl -C -`).
- */
-export async function downloadWhisperBaseModel(): Promise<string> {
-  const dir = process.dataDir ? `${process.dataDir}/models` : `${os.homedir()}/.cache/whisper`;
-  await fs.mkdir(dir, { recursive: true });
-  const dest = `${dir}/ggml-base.bin`;
-  const partDest = `${dest}.part`;
-  const url = "https://huggingface.co/ggerganov/whisper.cpp/resolve/main/ggml-base.bin";
-  const res = await run("curl", ["-fSL", "-C", "-", "-o", partDest, url], { timeoutMs: 300_000 });
-  if (res.code !== 0) {
-    throw new Error(res.stderr.trim() || `curl exit ${res.code}`);
-  }
-  await fs.rename(partDest, dest);
-  return dest;
+  return await findWhisperModel(dirs);
 }
 
 /**
@@ -307,7 +287,8 @@ export async function startVoiceRecording(recorderBin?: string): Promise<VoiceRe
   await fs.mkdir(dir, { recursive: true });
   const wavPath = `${dir}/input-${Date.now().toString(36)}.wav`;
   const args = buildRecorderArgs(rec, wavPath);
-  const child = spawn(rec, args, { lines: true });
+  const command = toSpawnCommand(rec, args);
+  const child = spawn(command.cmd, command.args, { lines: true });
   activeRecorder = child;
 
   let exited = false;
@@ -439,12 +420,9 @@ export async function ensureWarmWhisperServer(modelPath: string): Promise<boolea
   startPromise = (async (): Promise<boolean> => {
     const isWin = detectPlatform() === "windows";
     const exe = isWin ? ".exe" : "";
-    const runtimeWhisper = process.dataDir
-      ? `${process.dataDir}/runtime/bin/whisper-server${exe}`
-      : "";
     const serverBin = await findFirstExisting(
       [
-        ...(runtimeWhisper ? [runtimeWhisper] : []),
+        `${getRuntimeWhisperDir()}/whisper-server${exe}`,
         "/opt/homebrew/bin/whisper-server",
         "/usr/local/bin/whisper-server",
         "/usr/bin/whisper-server",
@@ -456,20 +434,17 @@ export async function ensureWarmWhisperServer(modelPath: string): Promise<boolea
 
     stopWarmWhisperServer(true);
     try {
-      const child = spawn(
-        serverBin,
-        [
-          "-m",
-          modelPath,
-          "-l",
-          "auto",
-          "--host",
-          "127.0.0.1",
-          "--port",
-          String(WHISPER_SERVER_PORT),
-        ],
-        { lines: true },
-      );
+      const command = toSpawnCommand(serverBin, [
+        "-m",
+        modelPath,
+        "-l",
+        "auto",
+        "--host",
+        "127.0.0.1",
+        "--port",
+        String(WHISPER_SERVER_PORT),
+      ]);
+      const child = spawn(command.cmd, command.args, { lines: true });
       warmWhisperServer = child;
       warmWhisperModelPath = modelPath;
       warmWhisperReady = false;
@@ -531,9 +506,7 @@ export async function transcribeAudioFile(
   const backend = opts?.backend;
 
   if (backend?.kind === "cloud-whisper" && backend.cloudUrl && backend.cloudKey) {
-    const endpoint = backend.cloudUrl.endsWith("/v1")
-      ? `${backend.cloudUrl}/audio/transcriptions`
-      : `${backend.cloudUrl}/v1/audio/transcriptions`;
+    const endpoint = `${versionedApiBase(backend.cloudUrl)}/audio/transcriptions`;
     const model = backend.cloudUrl.includes("groq.com")
       ? "whisper-large-v3-turbo"
       : "whisper-1";
@@ -620,11 +593,10 @@ export async function transcribeAudioFile(
     let stdout = "";
     let stderr = "";
     let settled = false;
-    const child = spawn(
-      whisperCli,
-      ["-m", modelPath, "-f", wavPath, "-l", lang, "--no-timestamps"],
-      { lines: true },
-    );
+    const command = toSpawnCommand(whisperCli, [
+      "-m", modelPath, "-f", wavPath, "-l", lang, "--no-timestamps",
+    ]);
+    const child = spawn(command.cmd, command.args, { lines: true });
     const timer = setTimeout(() => {
       if (settled) return;
       settled = true;

@@ -27,13 +27,163 @@ export interface RuntimeDepStatus {
 
 export interface RuntimeInstallPlan {
   id: RuntimeDepId;
-  strategy: "github-release" | "direct-url" | "pkg-manager";
-  assetPattern?: string;
-  repo?: string;
-  url?: string;
+  strategy: "github-release" | "direct-url" | "pkg-manager" | "unavailable";
+  /** Files to download, each checked against its sha256 before use. */
+  downloads?: Array<PinnedAsset & { url: string }>;
+  /** Why this target cannot be installed automatically (`strategy: "unavailable"`). */
+  reason?: string;
   pkgCmd?: string[];
   binaryName: string;
   sizeHint: string;
+}
+
+export interface PinnedAsset {
+  name: string;
+  size: number;
+  sha256: string;
+}
+
+interface PinnedRelease {
+  tag: string;
+  /** The first archive holds the binary; CUDA builds add their runtime libraries. */
+  assets: PinnedAsset[];
+}
+
+/**
+ * Sizes and digests read from the GitHub releases API on 2026-12-27. `b13368` is
+ * the build llama.cpp's stable `v1.2.0` release names in its `nightly-tag.txt`
+ * (that release itself carries no binaries). Intel Mac builds stopped being
+ * published before it, so that target stays on an older build.
+ */
+const LLAMA_RELEASES: Record<string, PinnedRelease> = {
+  "macos-arm64": {
+    tag: "b13368",
+    assets: [
+      { name: "llama-b13368-bin-macos-arm64.tar.gz", size: 17_629_551, sha256: "615d610946ca893197d29d6fe4fced29db4a65aafc06c6883617902cdf8b066c" },
+    ],
+  },
+  "macos-x64": {
+    tag: "b13132",
+    assets: [
+      { name: "llama-b13132-bin-macos-x64.tar.gz", size: 12_840_545, sha256: "74bfdbd08e8443ed6773c5027c9b2b9b71a5c557da68e95fffae665fa7d7cc34" },
+    ],
+  },
+  "linux-x64-cpu": {
+    tag: "b13368",
+    assets: [
+      { name: "llama-b13368-bin-ubuntu-x64.tar.gz", size: 24_501_903, sha256: "20bc773e5520fd593df1cd7f51d9845f4b7e565296fbda940db739727358ba83" },
+    ],
+  },
+  "linux-x64-vulkan": {
+    tag: "b13368",
+    assets: [
+      { name: "llama-b13368-bin-ubuntu-vulkan-x64.tar.gz", size: 29_003_767, sha256: "cf3808175fe69d93f2b5283a9585638603cb61a7b4e6bb7e03fc2f8994ebddd5" },
+    ],
+  },
+  "linux-x64-cuda": {
+    tag: "b13368",
+    assets: [
+      { name: "llama-b13368-bin-ubuntu-cuda-12.8-x64.tar.gz", size: 242_645_820, sha256: "ded84158a9ea5af84349398dee449a17ab266584a2aa77ddfd1cf8dd7729cf82" },
+      { name: "cudart-llama-b13368-bin-ubuntu-cuda-12.8-x64.tar.gz", size: 594_379_620, sha256: "c9bd3c9415eecbd5295e160845264d153e6715977be83b3469130d2900f5bc22" },
+    ],
+  },
+  "linux-arm64-cpu": {
+    tag: "b13368",
+    assets: [
+      { name: "llama-b13368-bin-ubuntu-arm64.tar.gz", size: 19_904_357, sha256: "d8d87879ea308f4f3e6bfcd2ed2b913e39da20d1da890958607be6aa51494580" },
+    ],
+  },
+  "linux-arm64-vulkan": {
+    tag: "b13368",
+    assets: [
+      { name: "llama-b13368-bin-ubuntu-vulkan-arm64.tar.gz", size: 24_392_530, sha256: "fc115b1915440b027e787cbeb323afca71c79f461ac3e264f0df744b0c4f31be" },
+    ],
+  },
+  "linux-arm64-cuda": {
+    tag: "b13368",
+    assets: [
+      { name: "llama-b13368-bin-ubuntu-cuda-13.5-arm64.tar.gz", size: 222_838_975, sha256: "0fbf1afb636afa30ec80a8b9c2befd03c2a1e73d4fa9ebd3778fa2d69ff2242e" },
+      { name: "cudart-llama-b13368-bin-ubuntu-cuda-13.5-arm64.tar.gz", size: 559_874_467, sha256: "256a0f9dd41147b7d6cee13a6f949b3d6a3500123a3b187695cec4566cb3257d" },
+    ],
+  },
+  "windows-x64-cpu": {
+    tag: "b13368",
+    assets: [
+      { name: "llama-b13368-bin-win-cpu-x64.zip", size: 27_446_602, sha256: "6ddc1b22f4d41c191097cb1474e6ccc64d76f006c2b178cb04c61e64cddc103f" },
+    ],
+  },
+  "windows-x64-vulkan": {
+    tag: "b13368",
+    assets: [
+      { name: "llama-b13368-bin-win-vulkan-x64.zip", size: 30_696_248, sha256: "77549767d85ad0fa04d8c5823394baad7b24ee032e2f444b065c65d51e125a07" },
+    ],
+  },
+  "windows-x64-cuda": {
+    tag: "b13368",
+    assets: [
+      { name: "llama-b13368-bin-win-cuda-12.4-x64.zip", size: 389_543_210, sha256: "3295675782a69300436556f588fc56c3bd09200c6c9a259aca1114c0bcd56654" },
+      { name: "cudart-llama-bin-win-cuda-12.4-x64.zip", size: 391_443_627, sha256: "8c79a9b226de4b3cacfd1f83d24f962d0773be79f1e7b75c6af4ded7e32ae1d6" },
+    ],
+  },
+  "windows-arm64-cpu": {
+    tag: "b13368",
+    assets: [
+      { name: "llama-b13368-bin-win-cpu-arm64.zip", size: 15_285_060, sha256: "657c75770f99e64ad1be8714244af0889e68fa77cb12fc080867e497286c7598" },
+    ],
+  },
+  "windows-arm64-vulkan": {
+    tag: "b13368",
+    assets: [
+      { name: "llama-b13368-bin-win-vulkan-arm64.zip", size: 18_888_251, sha256: "2ec662c8493b390b331fd7ac5162a7841f8c41555422f30767326817c0947400" },
+    ],
+  },
+  "windows-arm64-cuda": {
+    tag: "b13368",
+    assets: [
+      { name: "llama-b13368-bin-win-cuda-13.5-arm64.zip", size: 216_817_086, sha256: "f3c6af15f4eedbeeb960a9c926150a4ef8585be1f25088a3e18315959ecfa53c" },
+      { name: "cudart-llama-bin-win-cuda-13.5-arm64.zip", size: 278_821_062, sha256: "f89e7b2457f627d052dd99f42205ddfd01964454809754cdc649cffc74320dca" },
+    ],
+  },
+};
+
+/** `v1.9.6` has no assets; its prebuilt archives are published under `b5907`. macOS has no CLI archive. */
+const WHISPER_RELEASES: Record<string, PinnedRelease> = {
+  "linux-x64": {
+    tag: "b5907",
+    assets: [
+      { name: "whisper-bin-ubuntu-x64.tar.gz", size: 10_413_708, sha256: "a6199027fe5b4239c84171d2bca4c0ff44ec86a515494d5a39b237b212d429bd" },
+    ],
+  },
+  "linux-arm64": {
+    tag: "b5907",
+    assets: [
+      { name: "whisper-bin-ubuntu-arm64.tar.gz", size: 4_623_550, sha256: "da2e86ac058e1db0281167355428665b82c0d92e4506d186a3894bec55ceefef" },
+    ],
+  },
+  "windows-x64": {
+    tag: "b5907",
+    assets: [
+      { name: "whisper-bin-x64.zip", size: 9_168_428, sha256: "ecca07b277d943e9b9f4712856a144b857271a6b333104e511e1988e80db582b" },
+    ],
+  },
+  "windows-arm64": {
+    tag: "b5907",
+    assets: [
+      { name: "whisper-bin-win-cpu-arm64.zip", size: 4_379_517, sha256: "4e522946827dcbc517d3cd7ee8d6cfe760e8143076924ac8513622694aa3ccfd" },
+    ],
+  },
+};
+
+/** From the Hugging Face API at the pinned revision on 2026-12-27. */
+const WHISPER_MODEL = {
+  name: "ggml-base.bin",
+  size: 147_951_465,
+  sha256: "60ed5bc3dd14eea856493d334349b405782ddcaf0028d4b5df4088345fba2efe",
+  url: "https://huggingface.co/ggerganov/whisper.cpp/resolve/5359861c739e955e79d9a303bcbc70fb988958b1/ggml-base.bin",
+};
+
+function megabytes(assets: Array<{ size: number }>): string {
+  return `~${Math.round(assets.reduce((sum, a) => sum + a.size, 0) / 1_000_000)} MB`;
 }
 
 export interface RuntimeInstallEvent {
@@ -140,9 +290,27 @@ export async function detectRuntimeEnvironment(): Promise<RuntimeEnvironment> {
   };
 }
 
+function releasePlan(
+  id: RuntimeDepId,
+  repo: string,
+  release: PinnedRelease,
+  binaryName: string,
+): RuntimeInstallPlan {
+  return {
+    id,
+    strategy: "github-release",
+    downloads: release.assets.map((a) => ({
+      ...a,
+      url: `https://github.com/${repo}/releases/download/${release.tag}/${a.name}`,
+    })),
+    binaryName,
+    sizeHint: megabytes(release.assets),
+  };
+}
+
 /**
- * Pure cross-platform dependency planner: picks the exact prebuilt asset
- * pattern or package-manager fallback for each OS × Arch × GPU target.
+ * Pure cross-platform dependency planner: picks the pinned prebuilt archives
+ * or the package-manager fallback for each OS × Arch × GPU target.
  */
 export function resolveDepInstallPlan(
   id: RuntimeDepId,
@@ -152,62 +320,48 @@ export function resolveDepInstallPlan(
   const exe = isWin ? ".exe" : "";
 
   if (id === "llama-server") {
-    let assetPattern = "bin-ubuntu-x64.tar.gz";
-    if (env.platform === "macos") {
-      assetPattern = env.arch === "arm64" ? "bin-macos-arm64" : "bin-macos-x64";
-    } else if (isWin) {
-      assetPattern =
-        env.gpu === "cuda"
-          ? "bin-win-cuda-cu12"
-          : env.gpu === "vulkan"
-            ? "bin-win-vulkan-x64"
-            : "bin-win-cpu-x64";
-    } else if (env.platform === "linux") {
-      assetPattern =
-        env.arch === "arm64"
-          ? "bin-ubuntu-arm64"
-          : env.gpu === "vulkan"
-            ? "bin-ubuntu-vulkan-x64"
-            : "bin-ubuntu-x64";
+    const release =
+      env.platform === "macos"
+        ? LLAMA_RELEASES[`macos-${env.arch}`]
+        : LLAMA_RELEASES[`${env.platform}-${env.arch}-${env.gpu}`];
+    if (!release) {
+      return {
+        id,
+        strategy: "unavailable",
+        reason: `llama.cpp publishes no prebuilt llama-server for ${env.platform} ${env.arch} (${env.gpu}).`,
+        binaryName: `llama-server${exe}`,
+        sizeHint: "",
+      };
     }
-    return {
-      id,
-      strategy: "github-release",
-      repo: "ggml-org/llama.cpp",
-      assetPattern,
-      binaryName: `llama-server${exe}`,
-      sizeHint: isWin && env.gpu === "cuda" ? "~120 MB" : "~35 MB",
-    };
+    return releasePlan(id, "ggml-org/llama.cpp", release, `llama-server${exe}`);
   }
 
   if (id === "whisper-model") {
     return {
       id,
       strategy: "direct-url",
-      url: "https://huggingface.co/ggerganov/whisper.cpp/resolve/main/ggml-base.bin",
-      binaryName: "ggml-base.bin",
-      sizeHint: "~142 MB",
+      downloads: [WHISPER_MODEL],
+      binaryName: WHISPER_MODEL.name,
+      sizeHint: megabytes([WHISPER_MODEL]),
     };
   }
 
   if (id === "whisper-cli") {
-    if (isWin) {
+    const release = WHISPER_RELEASES[`${env.platform}-${env.arch}`];
+    if (release) return releasePlan(id, "ggml-org/whisper.cpp", release, `whisper-cli${exe}`);
+    if (env.platform !== "macos") {
       return {
         id,
-        strategy: "github-release",
-        repo: "ggml-org/whisper.cpp",
-        assetPattern: env.arch === "arm64" ? "whisper-bin-arm64" : "whisper-bin-x64",
-        binaryName: "whisper-cli.exe",
-        sizeHint: "~18 MB",
+        strategy: "unavailable",
+        reason: `whisper.cpp publishes no prebuilt whisper-cli for ${env.platform} ${env.arch}.`,
+        binaryName: `whisper-cli${exe}`,
+        sizeHint: "",
       };
     }
     return {
       id,
       strategy: "pkg-manager",
-      pkgCmd:
-        env.platform === "macos"
-          ? ["sh", "-c", "BREW=$(command -v brew || ([ -x /opt/homebrew/bin/brew ] && echo /opt/homebrew/bin/brew) || ([ -x /usr/local/bin/brew ] && echo /usr/local/bin/brew)); [ -n \"$BREW\" ] && \"$BREW\" install whisper-cpp || (echo 'Homebrew not found' >&2; exit 1)"]
-          : ["sh", "-c", "command -v brew >/dev/null && brew install whisper-cpp || (echo 'Install whisper-cpp via your Linux package manager' >&2; exit 1)"],
+      pkgCmd: ["sh", "-c", "BREW=$(command -v brew || ([ -x /opt/homebrew/bin/brew ] && echo /opt/homebrew/bin/brew) || ([ -x /usr/local/bin/brew ] && echo /usr/local/bin/brew)); [ -n \"$BREW\" ] && \"$BREW\" install whisper-cpp || (echo 'Homebrew not found' >&2; exit 1)"],
       binaryName: "whisper-cli",
       sizeHint: "~12 MB",
     };
@@ -234,10 +388,60 @@ export function resolveDepInstallPlan(
   };
 }
 
+/**
+ * Command line for a possibly downloaded binary. The app may only execute the
+ * programs `nsh.json` lists by exact path, and it cannot list a path in the data
+ * directory, so binaries there start through a listed launcher.
+ */
+export function toSpawnCommand(
+  binary: string,
+  args: string[],
+  runtimeBinDir = getRuntimeBinDir(),
+  platform: StoaPlatform = detectPlatform(),
+): { cmd: string; args: string[] } {
+  if (!binary.startsWith(`${runtimeBinDir}/`)) return { cmd: binary, args };
+  if (platform !== "windows") return { cmd: "/usr/bin/env", args: [binary, ...args] };
+  const quoted = [binary, ...args].map((a) => `'${a.replaceAll("'", "''")}'`).join(" ");
+  return {
+    cmd: "powershell.exe",
+    args: ["-NoProfile", "-Command", `& ${quoted}; exit $LASTEXITCODE`],
+  };
+}
+
+/** Directory of the downloaded whisper.cpp build, whose ggml libraries clash with llama.cpp's. */
+export function getRuntimeWhisperDir(): string {
+  return `${getRuntimeBinDir()}/whisper`;
+}
+
+/** Whether `binary` can be probed: the launcher would report a missing file as output. */
+export async function isProbeable(binary: string): Promise<boolean> {
+  if (!binary.startsWith(`${getRuntimeBinDir()}/`)) return true;
+  return await fs.exists(binary).catch(() => false);
+}
+
+/** First complete Whisper GGML model in `dirs`; a truncated `ggml-base.bin` is skipped. */
+export async function findWhisperModel(
+  dirs: string[],
+  io: Pick<InstallerIo, "readdir" | "size"> = defaultIo,
+): Promise<string | null> {
+  for (const dir of dirs) {
+    for (const name of await io.readdir(dir)) {
+      const lower = name.toLowerCase();
+      if (!lower.includes("ggml-") || !lower.endsWith(".bin")) continue;
+      const path = `${dir}/${name}`;
+      if (lower === WHISPER_MODEL.name && ((await io.size(path)) ?? 0) < WHISPER_MODEL.size) continue;
+      return path;
+    }
+  }
+  return null;
+}
+
 async function probeBinary(candidates: string[], probeArgs: string[]): Promise<string | null> {
   for (const c of candidates) {
     try {
-      const res = await run(c, probeArgs, { timeoutMs: 1500 });
+      if (!(await isProbeable(c))) continue;
+      const command = toSpawnCommand(c, probeArgs);
+      const res = await run(command.cmd, command.args, { timeoutMs: 5000 });
       if (res.code === 0 || (res.stdout + res.stderr).trim().length > 0) {
         return c;
       }
@@ -249,9 +453,9 @@ async function probeBinary(candidates: string[], probeArgs: string[]): Promise<s
 }
 
 export async function inspectRuntimeDependencies(): Promise<RuntimeDepStatus[]> {
-  const binDir = getRuntimeBinDir();
-  const modelsDir = getRuntimeModelsDir();
-  const isWin = detectPlatform() === "windows";
+  const env = await detectRuntimeEnvironment();
+  const binDir = env.runtimeBinDir;
+  const isWin = env.platform === "windows";
   const exe = isWin ? ".exe" : "";
 
   const classify = (hit: string | null): RuntimeDepStatus["source"] => {
@@ -284,7 +488,7 @@ export async function inspectRuntimeDependencies(): Promise<RuntimeDepStatus[]> 
     ),
     probeBinary(
       [
-        `${binDir}/whisper-cli${exe}`,
+        `${getRuntimeWhisperDir()}/whisper-cli${exe}`,
         "/opt/homebrew/bin/whisper-cli",
         "/usr/local/bin/whisper-cli",
         "/usr/bin/whisper-cli",
@@ -294,7 +498,6 @@ export async function inspectRuntimeDependencies(): Promise<RuntimeDepStatus[]> 
     ),
   ]);
 
-  let whisperModelPath: string | null = null;
   const home = (() => {
     try {
       return os.homedir();
@@ -302,20 +505,9 @@ export async function inspectRuntimeDependencies(): Promise<RuntimeDepStatus[]> 
       return process.env.HOME ?? "";
     }
   })();
-  for (const dir of [modelsDir, home ? `${home}/.cache/whisper` : ""].filter(Boolean)) {
-    try {
-      const entries = await fs.readdir(dir);
-      const found = entries.find(
-        (n) => n.toLowerCase().includes("ggml-") && n.toLowerCase().endsWith(".bin"),
-      );
-      if (found) {
-        whisperModelPath = `${dir}/${found}`;
-        break;
-      }
-    } catch {
-      // skip
-    }
-  }
+  const whisperModelPath = await findWhisperModel(
+    [env.modelsDir, home ? `${home}/.cache/whisper` : ""].filter(Boolean),
+  );
 
   return [
     {
@@ -323,7 +515,7 @@ export async function inspectRuntimeDependencies(): Promise<RuntimeDepStatus[]> 
       installed: Boolean(llamaHit),
       path: llamaHit,
       source: classify(llamaHit),
-      sizeHint: "~35 MB",
+      sizeHint: resolveDepInstallPlan("llama-server", env).sizeHint,
       optional: false,
     },
     {
@@ -331,7 +523,7 @@ export async function inspectRuntimeDependencies(): Promise<RuntimeDepStatus[]> 
       installed: Boolean(ffmpegHit),
       path: ffmpegHit,
       source: classify(ffmpegHit),
-      sizeHint: "~45 MB",
+      sizeHint: resolveDepInstallPlan("ffmpeg", env).sizeHint,
       optional: true,
     },
     {
@@ -339,7 +531,7 @@ export async function inspectRuntimeDependencies(): Promise<RuntimeDepStatus[]> 
       installed: Boolean(whisperHit),
       path: whisperHit,
       source: classify(whisperHit),
-      sizeHint: "~12 MB",
+      sizeHint: resolveDepInstallPlan("whisper-cli", env).sizeHint,
       optional: true,
     },
     {
@@ -347,141 +539,208 @@ export async function inspectRuntimeDependencies(): Promise<RuntimeDepStatus[]> 
       installed: Boolean(whisperModelPath),
       path: whisperModelPath,
       source: whisperModelPath ? "runtime" : "none",
-      sizeHint: "~142 MB",
+      sizeHint: resolveDepInstallPlan("whisper-model", env).sizeHint,
       optional: true,
     },
   ];
 }
 
-async function resolveGithubReleaseAssetUrl(
-  repo: string,
-  assetPattern: string,
-): Promise<{ url: string; name: string }> {
-  const apiUrl = `https://api.github.com/repos/${repo}/releases/latest`;
-  const res = await run(
-    "curl",
-    ["-fsSL", "-H", "Accept: application/vnd.github+json", apiUrl],
-    { timeoutMs: 20_000 },
-  );
-  if (res.code !== 0) {
-    throw new Error(res.stderr.trim() || `GitHub API failed (${res.code})`);
+/** The host operations an install needs. */
+export interface InstallerIo {
+  run: (
+    cmd: string,
+    args: string[],
+    options: { timeoutMs: number },
+  ) => Promise<{ code?: number | null; stdout: string; stderr: string }>;
+  mkdir: (path: string) => Promise<void>;
+  /** The file's size, or null when it does not exist. */
+  size: (path: string) => Promise<number | null>;
+  /** Names in a directory; empty when it does not exist. */
+  readdir: (path: string) => Promise<string[]>;
+  unlink: (path: string) => Promise<void>;
+  rename: (from: string, to: string) => Promise<void>;
+}
+
+const defaultIo: InstallerIo = {
+  run,
+  mkdir: (path) => fs.mkdir(path, { recursive: true }),
+  size: async (path) => (await fs.stat(path).catch(() => null))?.size ?? null,
+  readdir: (path) => fs.readdir(path).catch((): string[] => []),
+  unlink: fs.unlink,
+  rename: fs.rename,
+};
+
+// The CUDA archives are 0.8 GB; a stalled transfer is ended by curl's own speed check.
+const DOWNLOAD_TIMEOUT_MS = 2 * 60 * 60_000;
+const UNPACK_TIMEOUT_MS = 10 * 60_000;
+
+async function sha256OfFile(
+  path: string,
+  platform: StoaPlatform,
+  io: InstallerIo,
+): Promise<string> {
+  const res =
+    platform === "windows"
+      ? await io.run(
+          "powershell.exe",
+          [
+            "-NoProfile",
+            "-Command",
+            `(Get-FileHash -Algorithm SHA256 -LiteralPath '${path.replaceAll("'", "''")}').Hash`,
+          ],
+          { timeoutMs: UNPACK_TIMEOUT_MS },
+        )
+      : await io.run(
+          "sh",
+          [
+            "-c",
+            'if command -v sha256sum >/dev/null 2>&1; then sha256sum "$1"; else /usr/bin/shasum -a 256 "$1"; fi',
+            "sh",
+            path,
+          ],
+          { timeoutMs: UNPACK_TIMEOUT_MS },
+        );
+  const digest = res.stdout.match(/\b[0-9a-f]{64}\b/i)?.[0];
+  if (res.code !== 0 || !digest) {
+    throw new Error(`Could not compute the sha256 of ${path}: ${res.stderr.trim() || `exit ${res.code}`}`);
   }
-  const data = JSON.parse(res.stdout) as {
-    assets?: Array<{ name: string; browser_download_url: string }>;
+  return digest.toLowerCase();
+}
+
+/**
+ * Downloads to `<dest>.part` (resumable) and moves it to `dest` only once its
+ * size and sha256 match the pinned values; a mismatching file is deleted.
+ */
+async function downloadVerified(
+  asset: PinnedAsset & { url: string },
+  dest: string,
+  platform: StoaPlatform,
+  io: InstallerIo,
+  onVerify: () => void,
+): Promise<void> {
+  const part = `${dest}.part`;
+  const reject = async (why: string): Promise<never> => {
+    await io.unlink(part);
+    throw new Error(`${asset.name} ${why}. The downloaded file was deleted and nothing was installed.`);
   };
-  const match = (data.assets ?? []).find(
-    (a) =>
-      a.name.toLowerCase().includes(assetPattern.toLowerCase()) &&
-      (a.name.endsWith(".zip") || a.name.endsWith(".tar.gz")),
-  );
-  if (!match) {
-    throw new Error(`No prebuilt asset matching "${assetPattern}" in ${repo}`);
+
+  const already = await io.size(part);
+  if (already !== null && already > asset.size) await io.unlink(part);
+  if (already !== asset.size) {
+    const dl = await io.run(
+      "curl",
+      [
+        "-fsSL",
+        "--connect-timeout", "30",
+        "--speed-limit", "1024",
+        "--speed-time", "60",
+        "-C", "-",
+        "-o", part,
+        asset.url,
+      ],
+      { timeoutMs: DOWNLOAD_TIMEOUT_MS },
+    );
+    if (dl.code !== 0) throw new Error(dl.stderr.trim() || `Download failed (${dl.code})`);
   }
-  return { url: match.browser_download_url, name: match.name };
+
+  onVerify();
+  const size = await io.size(part);
+  if (size !== asset.size) await reject(`has ${size ?? 0} bytes instead of ${asset.size}`);
+  const digest = await sha256OfFile(part, platform, io);
+  if (digest !== asset.sha256) {
+    await reject(`failed its checksum (expected sha256 ${asset.sha256}, got ${digest})`);
+  }
+  await io.rename(part, dest);
+}
+
+async function extractArchive(
+  archivePath: string,
+  destDir: string,
+  platform: StoaPlatform,
+  io: InstallerIo,
+): Promise<void> {
+  let res: Awaited<ReturnType<InstallerIo["run"]>>;
+  if (platform === "windows") {
+    const q = (s: string) => `'${s.replaceAll("'", "''")}'`;
+    // Unpack aside: the archives nest differently, and the target may hold other builds.
+    const staging = `${destDir}/.unpack`;
+    const script = [
+      "$ErrorActionPreference = 'Stop'",
+      `if (Test-Path ${q(staging)}) { Remove-Item -Recurse -Force ${q(staging)} }`,
+      `Expand-Archive -Force ${q(archivePath)} ${q(staging)}`,
+      `Get-ChildItem -Path ${q(staging)} -Recurse -File -Include '*.exe','*.dll' | ForEach-Object { Move-Item -Force $_.FullName ${q(destDir)} }`,
+      `Remove-Item -Recurse -Force ${q(staging)}`,
+    ].join("; ");
+    res = await io.run("powershell.exe", ["-NoProfile", "-Command", script], {
+      timeoutMs: UNPACK_TIMEOUT_MS,
+    });
+  } else {
+    res = await io.run("tar", ["-xzf", archivePath, "-C", destDir, "--strip-components=1"], {
+      timeoutMs: UNPACK_TIMEOUT_MS,
+    });
+  }
+  if (res.code !== 0) {
+    throw new Error(res.stderr.trim() || `Archive extraction failed (exit ${res.code})`);
+  }
 }
 
 async function installSingleDependency(
   id: RuntimeDepId,
   env: RuntimeEnvironment,
+  io: InstallerIo,
   onEvent?: (ev: RuntimeInstallEvent) => void,
 ): Promise<void> {
   const plan = resolveDepInstallPlan(id, env);
-  await fs.mkdir(env.runtimeBinDir, { recursive: true });
-  await fs.mkdir(env.modelsDir, { recursive: true });
-
-  if (plan.strategy === "direct-url" && plan.url) {
-    const dest = `${env.modelsDir}/${plan.binaryName}`;
-    onEvent?.({ id, phase: "downloading", detail: `${plan.binaryName} (${plan.sizeHint})` });
-    const dl = await run("curl", ["-fSL", "-C", "-", "-o", dest, plan.url], {
-      timeoutMs: 300_000,
-    });
-    if (dl.code !== 0) {
-      throw new Error(dl.stderr.trim() || `Download failed (${dl.code})`);
-    }
-    onEvent?.({ id, phase: "done", detail: dest });
-    return;
+  if (plan.strategy === "unavailable") {
+    throw new Error(plan.reason ?? `${id} cannot be installed automatically on this device.`);
   }
 
-  if (plan.strategy === "github-release" && plan.repo && plan.assetPattern) {
-    onEvent?.({ id, phase: "checking", detail: `${plan.repo} (${plan.assetPattern})` });
-    const asset = await resolveGithubReleaseAssetUrl(plan.repo, plan.assetPattern);
-    const archivePath = `${env.runtimeBinDir}/${asset.name}`;
-    onEvent?.({ id, phase: "downloading", detail: `${asset.name} (${plan.sizeHint})` });
-    const dl = await run("curl", ["-fSL", "-C", "-", "-o", archivePath, asset.url], {
-      timeoutMs: 300_000,
-    });
-    if (dl.code !== 0) {
-      throw new Error(dl.stderr.trim() || `Download failed (${dl.code})`);
+  if (plan.strategy === "direct-url" || plan.strategy === "github-release") {
+    const isArchive = plan.strategy === "github-release";
+    const destDir = !isArchive
+      ? env.modelsDir
+      : id === "whisper-cli"
+        ? `${env.runtimeBinDir}/whisper`
+        : env.runtimeBinDir;
+    await io.mkdir(destDir);
+
+    const files: string[] = [];
+    for (const asset of plan.downloads ?? []) {
+      const dest = `${destDir}/${asset.name}`;
+      onEvent?.({ id, phase: "downloading", detail: `${asset.name} (${megabytes([asset])})` });
+      await downloadVerified(asset, dest, env.platform, io, () =>
+        onEvent?.({ id, phase: "verifying", detail: asset.name }),
+      );
+      files.push(dest);
     }
 
-    onEvent?.({ id, phase: "extracting", detail: asset.name });
-    let extractCode = 0;
-    let extractErr = "";
-    if (asset.name.endsWith(".tar.gz")) {
-      const ext = await run(
-        "tar",
-        ["-xzf", archivePath, "-C", env.runtimeBinDir, "--strip-components=1"],
-        { timeoutMs: 60_000 },
-      );
-      if (ext.code !== 0) {
-        // Fallback without --strip-components if archive is flat
-        const ext2 = await run("tar", ["-xzf", archivePath, "-C", env.runtimeBinDir], {
-          timeoutMs: 60_000,
-        });
-        extractCode = ext2.code ?? -1;
-        extractErr = ext2.stderr.trim();
+    const target = `${destDir}/${plan.binaryName}`;
+    if (isArchive) {
+      onEvent?.({ id, phase: "extracting", detail: plan.binaryName });
+      for (const file of files) {
+        await extractArchive(file, destDir, env.platform, io);
+        await io.unlink(file).catch(() => undefined);
       }
-    } else if (env.platform === "windows") {
-      const escArchive = archivePath.replaceAll("'", "''");
-      const escDest = env.runtimeBinDir.replaceAll("'", "''");
-      const psScript = [
-        `Expand-Archive -Force '${escArchive}' '${escDest}'`,
-        `Get-ChildItem -Path '${escDest}' -Recurse -File -Include '*.exe','*.dll' | ForEach-Object { if ($_.DirectoryName -ne '${escDest}') { Move-Item -Force $_.FullName '${escDest}' } }`,
-      ].join("; ");
-      const ext = await run(
-        "powershell.exe",
-        ["-NoProfile", "-Command", psScript],
-        { timeoutMs: 60_000 },
-      );
-      extractCode = ext.code ?? -1;
-      extractErr = ext.stderr.trim();
-    } else {
-      const ext = await run("unzip", ["-o", "-j", archivePath, "-d", env.runtimeBinDir], {
-        timeoutMs: 60_000,
-      });
-      extractCode = ext.code ?? -1;
-      extractErr = ext.stderr.trim();
+      if ((await io.size(target)) === null) {
+        throw new Error(`Extracted archive did not contain expected binary: ${plan.binaryName}`);
+      }
+      if (env.platform === "macos") {
+        await io
+          .run("/usr/bin/xattr", ["-dr", "com.apple.quarantine", destDir], { timeoutMs: 5000 })
+          .catch(() => undefined);
+      }
+      if (env.platform !== "windows") {
+        await io.run("/bin/chmod", ["755", target], { timeoutMs: 3000 }).catch(() => undefined);
+      }
     }
-    await fs.unlink(archivePath).catch(() => undefined);
-
-    if (extractCode !== 0) {
-      throw new Error(extractErr || `Archive extraction failed (exit ${extractCode})`);
-    }
-
-    const expectedBin = `${env.runtimeBinDir}/${plan.binaryName}`;
-    if (!(await fs.exists(expectedBin).catch(() => false))) {
-      throw new Error(`Extracted archive did not contain expected binary: ${plan.binaryName}`);
-    }
-
-    if (env.platform === "macos") {
-      await run("/usr/bin/xattr", ["-dr", "com.apple.quarantine", env.runtimeBinDir], {
-        timeoutMs: 5000,
-      }).catch(() => undefined);
-    }
-    if (env.platform !== "windows") {
-      await run("/bin/chmod", ["755", expectedBin], {
-        timeoutMs: 3000,
-      }).catch(() => undefined);
-    }
-
-    onEvent?.({ id, phase: "done", detail: expectedBin });
+    onEvent?.({ id, phase: "done", detail: target });
     return;
   }
 
   if (plan.strategy === "pkg-manager" && plan.pkgCmd && plan.pkgCmd.length > 0) {
     onEvent?.({ id, phase: "downloading", detail: plan.pkgCmd.join(" ") });
     const [cmd, ...args] = plan.pkgCmd;
-    const res = await run(cmd, args, { timeoutMs: 300_000 });
+    const res = await io.run(cmd, args, { timeoutMs: 300_000 });
     if (res.code !== 0) {
       throw new Error(res.stderr.trim() || `${cmd} exited with code ${res.code}`);
     }
@@ -496,14 +755,15 @@ async function installSingleDependency(
 export async function installRuntimeDependencies(
   ids: RuntimeDepId[],
   onEvent?: (ev: RuntimeInstallEvent) => void,
+  host?: { env: RuntimeEnvironment; io: InstallerIo },
 ): Promise<{ installed: RuntimeDepId[]; failed: Array<{ id: RuntimeDepId; error: string }> }> {
-  const env = await detectRuntimeEnvironment();
+  const env = host?.env ?? (await detectRuntimeEnvironment());
   const installed: RuntimeDepId[] = [];
   const failed: Array<{ id: RuntimeDepId; error: string }> = [];
 
   for (const id of ids) {
     try {
-      await installSingleDependency(id, env, onEvent);
+      await installSingleDependency(id, env, host?.io ?? defaultIo, onEvent);
       installed.push(id);
     } catch (err) {
       const error = err instanceof Error ? err.message : String(err);

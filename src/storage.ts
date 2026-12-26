@@ -35,6 +35,7 @@ export interface PersistedSettings {
   gatewayAutoStart?: boolean;
   phoneAccess?: boolean;
   backgroundMode?: boolean;
+  cloudVoice?: boolean;
   webSearchEnabled?: boolean;
   chromeMcpAutoConnect?: boolean;
   searchApiProvider?: SearchApiProvider;
@@ -141,6 +142,7 @@ function normalizeSettings(raw?: Partial<PersistedSettings>): PersistedSettings 
     // Until this setting existed a running gateway always accepted phones, so keep paired ones connected
     phoneAccess: raw?.phoneAccess ?? raw?.gatewayAutoStart ?? false,
     backgroundMode: raw?.backgroundMode ?? true,
+    cloudVoice: raw?.cloudVoice ?? false,
     webSearchEnabled: raw?.webSearchEnabled ?? true,
     chromeMcpAutoConnect: raw?.chromeMcpAutoConnect ?? false,
     searchApiProvider: raw?.searchApiProvider ?? "none",

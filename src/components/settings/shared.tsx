@@ -66,6 +66,8 @@ export interface SettingsModalProps {
   onToggleAutoStartModel: () => void;
   backgroundMode: () => boolean;
   onToggleBackgroundMode: () => void;
+  cloudVoice: () => boolean;
+  onToggleCloudVoice: () => void;
   permissionMode: () => "ask" | "readonly" | "auto";
   onSetPermissionMode: (mode: "ask" | "readonly" | "auto") => void;
   midStreamBehavior: () => "queue" | "steer";

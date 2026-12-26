@@ -3,9 +3,11 @@ import os from "os";
 import process, { type ChildProcess, spawn } from "process";
 import { checkServerHealth } from "./client";
 import type { ContextMode } from "./fit";
+import { splitGgufParts } from "./hf-search";
 import type { ModelSpec } from "./models";
 import { detectPlatform, isDesktopPlatform } from "./platform";
-import type { EngineBackend } from "./types";
+import { getRuntimeBinDir, toSpawnCommand } from "./runtime-installer";
+import type { EngineBackend, ServerStatus } from "./types";
 
 export type SpecMode = "ngram" | "draft" | "mtp";
 
@@ -30,6 +32,7 @@ export interface EngineLaunchOptions {
 let activeChild: ChildProcess | null = null;
 let activeModelId: string | null = null;
 let activeDownloadChild: ChildProcess | null = null;
+let downloadGen = 0;
 
 export interface DownloadProgress {
   modelId: string;
@@ -38,6 +41,7 @@ export interface DownloadProgress {
 }
 
 export function cancelActiveDownload(): boolean {
+  downloadGen++;
   if (!activeDownloadChild) return false;
   try {
     activeDownloadChild.kill();
@@ -173,20 +177,54 @@ export async function discoverExternalGgufs(): Promise<DiscoveredGguf[]> {
   return out;
 }
 
+/** The file name of a repo path such as `Q4_K_M/model-00001-of-00002.gguf`. */
+function repoFileName(path: string): string {
+  return path.split("/").pop() ?? path;
+}
+
 export function buildResumableDownloadArgs(
   model: ModelSpec,
   destPath: string,
+  repoPath = model.hfFileHint,
 ): { url: string; args: string[] } {
-  const url = `https://huggingface.co/${model.hfRepo}/resolve/main/${model.hfFileHint}`;
+  const url = `https://huggingface.co/${model.hfRepo}/resolve/main/${repoPath}`;
   return {
     url,
     args: ["-fSL", "-C", "-", "--progress-bar", "-o", destPath, url],
   };
 }
 
+/** Downloads one file; `onLine` gets curl's progress lines with the percentage when there is one. */
+function downloadFile(
+  args: string[],
+  partPath: string,
+  destPath: string,
+  onLine: (line: string, percent?: number) => void,
+): Promise<void> {
+  return new Promise<void>((resolve, reject) => {
+    const child = spawn("curl", args, { lines: true });
+    activeDownloadChild = child;
+    child.on("stderr", (line) => {
+      const t = line.trim();
+      if (!t) return;
+      const pctMatch = t.match(/(\d+(?:\.\d+)?)%/);
+      onLine(t.slice(0, 64), pctMatch ? Math.min(100, parseFloat(pctMatch[1])) : undefined);
+    });
+    child.on("exit", (res) => {
+      if (activeDownloadChild === child) activeDownloadChild = null;
+      if (res.code === 0) {
+        fs.rename(partPath, destPath).then(resolve, reject);
+      } else {
+        reject(new Error(res.code === null ? "Download cancelled" : `curl exited with code ${res.code}`));
+      }
+    });
+  });
+}
+
 /**
- * Downloads a model GGUF into Stoa's local model directory with HTTP Range
- * resume (`curl -C -`) so interrupted multi-GB transfers never start over.
+ * Downloads a model GGUF, every part of it when it is split, into Stoa's local
+ * model directory with HTTP Range resume (`curl -C -`) so interrupted multi-GB
+ * transfers never start over. Resolves with the path to load.
  */
 export async function downloadModelResumable(
   model: ModelSpec,
@@ -196,54 +234,37 @@ export async function downloadModelResumable(
     throw new Error("Resumable GGUF download is only available on desktop.");
   }
   cancelActiveDownload();
+  const gen = downloadGen;
   const home = safeHomedir();
   const dir = process.dataDir
     ? `${process.dataDir}/models`
     : `${home ?? "."}/Library/Application Support/Stoa/models`;
   await fs.mkdir(dir, { recursive: true });
-  const destPath = `${dir}/${model.hfFileHint}`;
-  const partPath = `${destPath}.part`;
-  const { args } = buildResumableDownloadArgs(model, partPath);
 
   onProgress(`Downloading ${model.name} (resumable)…`, {
     modelId: model.id,
     percent: 0,
     detail: "Connecting…",
   });
-  return await new Promise<string>((resolve, reject) => {
-    const child = spawn("curl", args, { lines: true });
-    activeDownloadChild = child;
-    child.on("stderr", (line) => {
-      const t = line.trim();
-      if (!t) return;
-      const pctMatch = t.match(/(\d+(?:\.\d+)?)%/);
-      const percent = pctMatch ? Math.min(100, Math.round(parseFloat(pctMatch[1]))) : undefined;
-      onProgress(
-        t.slice(0, 64),
-        percent !== undefined
-          ? { modelId: model.id, percent, detail: `${percent}%` }
-          : undefined,
-      );
-    });
-    child.on("exit", (res) => {
-      if (activeDownloadChild === child) activeDownloadChild = null;
-      if (res.code === 0) {
-        void fs
-          .rename(partPath, destPath)
-          .then(() => {
-            onProgress(`Downloaded ${model.name}`, {
-              modelId: model.id,
-              percent: 100,
-              detail: "Done",
-            });
-            resolve(destPath);
-          })
-          .catch((err) => reject(err));
-      } else {
-        reject(new Error(res.code === null ? "Download cancelled" : `curl exited with code ${res.code}`));
+  const parts = splitGgufParts(model.hfFileHint);
+  for (const [i, repoPath] of parts.entries()) {
+    if (gen !== downloadGen) throw new Error("Download cancelled");
+    const destPath = `${dir}/${repoFileName(repoPath)}`;
+    if (parts.length > 1 && (await fs.exists(destPath))) continue;
+    const partPath = `${destPath}.part`;
+    const { args } = buildResumableDownloadArgs(model, partPath, repoPath);
+    const label = parts.length > 1 ? ` (${i + 1}/${parts.length})` : "";
+    await downloadFile(args, partPath, destPath, (line, filePercent) => {
+      if (filePercent === undefined) {
+        onProgress(line);
+        return;
       }
+      const percent = Math.round((i * 100 + filePercent) / parts.length);
+      onProgress(line, { modelId: model.id, percent, detail: `${percent}%${label}` });
     });
-  });
+  }
+  onProgress(`Downloaded ${model.name}`, { modelId: model.id, percent: 100, detail: "Done" });
+  return `${dir}/${repoFileName(parts[0])}`;
 }
 
 function normalizeModelToken(s: string): string {
@@ -261,7 +282,7 @@ export function matchesModelFilename(
 ): boolean {
   const lower = fileName.toLowerCase();
   if (!lower.endsWith(".gguf") || lower.includes("mmproj")) return false;
-  const hintLower = model.hfFileHint.toLowerCase();
+  const hintLower = repoFileName(model.hfFileHint).toLowerCase();
   if (lower === hintLower) return true;
   if (insideOwnHfRepo) {
     return lower.includes(model.quant.toLowerCase()) || lower.includes(hintLower);
@@ -277,26 +298,59 @@ export function matchesModelFilename(
   return hasModelIdentity && (quantLower === "gguf" || lower.includes(quantLower));
 }
 
+/**
+ * Whether an `mmproj` file belongs to a model. In a directory shared by several
+ * models its name must carry the model's or repository's name.
+ */
+export function matchesMmprojFilename(
+  fileName: string,
+  model: ModelSpec,
+  insideOwnHfRepo = false,
+): boolean {
+  const lower = fileName.toLowerCase();
+  if (!lower.endsWith(".gguf") || !lower.includes("mmproj")) return false;
+  if (insideOwnHfRepo) return true;
+  const file = normalizeModelToken(fileName);
+  const repoName = (model.hfRepo.split("/").pop() ?? "").replace(/-gguf$/i, "");
+  return [repoName, model.id.replace(/-moe$/, ""), model.name.replace(/-qat$/i, "")]
+    .map(normalizeModelToken)
+    .some((identity) => identity.length >= 6 && file.includes(identity));
+}
+
+/** Picks a model's files from one directory listing; a split model counts only when complete. */
+export function pickModelFiles(
+  entries: string[],
+  model: ModelSpec,
+  insideOwnHfRepo = false,
+): { model: string; mmproj?: string } | null {
+  const present = new Set(entries);
+  const names = entries
+    .filter((name) => matchesModelFilename(name, model, insideOwnHfRepo))
+    .filter((name) => {
+      const parts = splitGgufParts(name);
+      return parts[0] === name && parts.every((p) => present.has(p));
+    });
+  const hint = repoFileName(model.hfFileHint).toLowerCase();
+  const chosen = names.find((name) => name.toLowerCase() === hint) ?? names[names.length - 1];
+  if (!chosen) return null;
+  return {
+    model: chosen,
+    mmproj: entries.find((name) => matchesMmprojFilename(name, model, insideOwnHfRepo)),
+  };
+}
+
 async function findGgufInDir(
   dir: string,
   model: ModelSpec,
   insideOwnHfRepo = false,
 ): Promise<LocalModelPaths | null> {
   try {
-    const entries = await fs.readdir(dir);
-    let modelPath: string | null = null;
-    let mmprojPath: string | undefined;
-
-    for (const name of entries) {
-      if (!name.endsWith(".gguf")) continue;
-      const lower = name.toLowerCase();
-      if (lower.includes("mmproj")) {
-        mmprojPath = `${dir}/${name}`;
-      } else if (matchesModelFilename(name, model, insideOwnHfRepo)) {
-        modelPath = `${dir}/${name}`;
-      }
-    }
-    if (modelPath) return { modelPath, mmprojPath };
+    const picked = pickModelFiles(await fs.readdir(dir), model, insideOwnHfRepo);
+    if (!picked) return null;
+    return {
+      modelPath: `${dir}/${picked.model}`,
+      mmprojPath: picked.mmproj ? `${dir}/${picked.mmproj}` : undefined,
+    };
   } catch {
     // Directory missing or unreadable
   }
@@ -363,7 +417,12 @@ export async function findLocalModel(
 
   // Fallback: match against LM Studio / external GGUF caches already on disk
   const external = preScannedExternal ?? (await discoverExternalGgufs());
-  const hit = external.find((g) => matchesModelFilename(g.name, model, false));
+  const paths = new Set(external.map((g) => g.path));
+  const hit = external.find((g) => {
+    if (!matchesModelFilename(g.name, model, false)) return false;
+    const parts = splitGgufParts(g.path);
+    return parts[0] === g.path && parts.every((p) => paths.has(p));
+  });
   if (hit) {
     return { modelPath: hit.path };
   }
@@ -384,15 +443,11 @@ export async function scanCachedModels(models: ModelSpec[]): Promise<Record<stri
 
 async function resolveLlamaServerBinary(): Promise<string> {
   const platform = detectPlatform();
-  const runtimeBin = process.dataDir
-    ? `${process.dataDir}/runtime/bin/${platform === "windows" ? "llama-server.exe" : "llama-server"}`
-    : null;
-  if (runtimeBin) {
-    try {
-      if (await fs.exists(runtimeBin)) return runtimeBin;
-    } catch {
-      // ignore
-    }
+  const runtimeBin = `${getRuntimeBinDir()}/${platform === "windows" ? "llama-server.exe" : "llama-server"}`;
+  try {
+    if (await fs.exists(runtimeBin)) return runtimeBin;
+  } catch {
+    // ignore
   }
   if (platform === "windows") {
     for (const candidate of ["./bin/llama-server.exe", "bin\\llama-server.exe"]) {
@@ -443,6 +498,9 @@ export function buildEngineArgs(
   }
 
   args.push(
+    // Reported by /v1/models, so a launch can tell its own server from another one.
+    "--alias",
+    opts.model.id,
     "--host",
     "127.0.0.1",
     "--port",
@@ -510,10 +568,19 @@ export function buildEngineArgs(
   return args;
 }
 
+/** On Windows a downloaded engine runs under a PowerShell launcher, and killing only that leaves the server up. */
+function killEngineProcess(child: ChildProcess): void {
+  if (detectPlatform() === "windows" && child.pid) {
+    spawn("powershell.exe", ["-NoProfile", "-Command", `taskkill /PID ${child.pid} /T /F`]);
+    return;
+  }
+  child.kill();
+}
+
 export function stopManagedEngine(): void {
   if (activeChild) {
     try {
-      activeChild.kill();
+      killEngineProcess(activeChild);
     } catch {
       // ignore already exited
     }
@@ -538,7 +605,7 @@ async function stopManagedEngineAndWait(timeoutMs = 2500): Promise<void> {
     const timer = setTimeout(finish, timeoutMs);
     try {
       prev.on("exit", finish);
-      prev.kill();
+      killEngineProcess(prev);
     } catch {
       finish();
     }
@@ -551,16 +618,110 @@ export function getManagedModelId(): string | null {
 
 let launchGen = 0;
 
+const PORT_RELEASE_CHECKS = 5;
+/** What `checkServerHealth` reports while the model list cannot be read. */
+const PLACEHOLDER_MODEL_NAME = "llama-server";
+
+/** Fails when another server answers on the port; a server just stopped gets a moment to release it. */
+export async function assertPortFree(
+  port: number,
+  probe: () => Promise<ServerStatus>,
+  sleep: (ms: number) => Promise<void> = (ms) => new Promise((r) => setTimeout(r, ms)),
+): Promise<void> {
+  for (let attempt = 1; ; attempt++) {
+    const status = await probe();
+    if (status.state !== "online" && !status.detail.startsWith("HTTP ")) return;
+    if (attempt === PORT_RELEASE_CHECKS) {
+      const named = status.state === "online" && status.modelName !== PLACEHOLDER_MODEL_NAME;
+      const who = named ? ` (${status.modelName})` : "";
+      throw new Error(
+        `Port ${port} is already used by another server${who}. Quit it or choose another port, then start again.`,
+      );
+    }
+    await sleep(500);
+  }
+}
+
+/** Bytes of a model that llama-server or mlx has put in the Hugging Face or llama.cpp cache so far. */
+async function measureDownloadedBytes(repos: string[]): Promise<number> {
+  const home = safeHomedir();
+  if (!home) return 0;
+  const sizeOf = async (dir: string, accepts: (name: string) => boolean): Promise<number> => {
+    const names = (await fs.readdir(dir).catch((): string[] => [])).filter(accepts);
+    const sizes = await Promise.all(names.map((n) => fs.stat(`${dir}/${n}`).then((st) => st.size, () => 0)));
+    return sizes.reduce((sum, n) => sum + n, 0);
+  };
+  const totals = await Promise.all(
+    repos.flatMap((repo) => {
+      const flat = repo.replace("/", "_");
+      return [
+        sizeOf(`${home}/.cache/huggingface/hub/models--${repo.replace("/", "--")}/blobs`, () => true),
+        sizeOf(`${home}/Library/Caches/llama.cpp`, (n) => n.startsWith(flat)),
+        sizeOf(`${home}/.cache/llama.cpp`, (n) => n.startsWith(flat)),
+      ];
+    }),
+  );
+  return totals.reduce((sum, n) => sum + n, 0);
+}
+
+const START_TIMEOUT_MS = 10 * 60_000;
+
+export interface EngineReadinessOptions {
+  /** The model id `/v1/models` must report, or null when the server cannot be asked. */
+  expectedModel: string | null;
+  isAlive: () => boolean;
+  probe: () => Promise<ServerStatus>;
+  downloadedBytes: () => Promise<number>;
+  timeoutMs?: number;
+  now?: () => number;
+  sleep?: (ms: number) => Promise<void>;
+}
+
+/**
+ * Resolves once the started server is healthy and serves the expected model.
+ * The timeout restarts whenever the model download grows, so only a stalled
+ * download or load ends the wait.
+ */
+export async function waitForEngineReady(opts: EngineReadinessOptions): Promise<void> {
+  const now = opts.now ?? Date.now;
+  const sleep = opts.sleep ?? ((ms: number) => new Promise<void>((r) => setTimeout(r, ms)));
+  const timeoutMs = opts.timeoutMs ?? START_TIMEOUT_MS;
+  let bytes = await opts.downloadedBytes();
+  let lastProgress = now();
+  while (now() - lastProgress < timeoutMs) {
+    if (!opts.isAlive()) throw new Error("llama-server exited before becoming ready");
+    const status = await opts.probe();
+    if (!opts.isAlive()) throw new Error("llama-server exited before becoming ready");
+    if (status.state === "online") {
+      if (opts.expectedModel === null || status.modelName === opts.expectedModel) return;
+      if (status.modelName !== PLACEHOLDER_MODEL_NAME) {
+        throw new Error(
+          `The server on this port runs ${status.modelName}, not ${opts.expectedModel}. Quit it or choose another port.`,
+        );
+      }
+    }
+    const current = await opts.downloadedBytes();
+    if (current !== bytes) {
+      bytes = current;
+      lastProgress = now();
+    }
+    await sleep(1000);
+  }
+  throw new Error("Timed out waiting for llama-server /health");
+}
+
 export async function startManagedEngine(opts: EngineLaunchOptions): Promise<void> {
   if (!isDesktopPlatform()) {
     throw new Error("Local engine spawning is available on macOS, Windows, and Linux desktops. On mobile, connect to your LAN server or switch to Cloud.");
   }
   const myGen = ++launchGen;
   await stopManagedEngineAndWait();
+  await assertPortFree(opts.port, () => checkServerHealth(`http://127.0.0.1:${opts.port}`));
 
   let child: ChildProcess;
 
-  if (opts.backend === "mlx" && detectPlatform() === "macos") {
+  const usesMlx = opts.backend === "mlx" && detectPlatform() === "macos";
+  if (usesMlx) {
     opts.onLog(`Starting Apple MLX server for ${opts.model.name}…`);
     const mlxArgs = [
       "--model",
@@ -606,12 +767,13 @@ export async function startManagedEngine(opts: EngineLaunchOptions): Promise<voi
       if (myGen !== launchGen) {
         throw new Error("Engine launch superseded by a newer request");
       }
-      child = spawn(bin, args, { lines: true });
+      const command = toSpawnCommand(bin, args);
+      child = spawn(command.cmd, command.args, { lines: true });
     }
   }
 
   if (myGen !== launchGen) {
-    try { child.kill(); } catch { /* ignore */ }
+    try { killEngineProcess(child); } catch { /* ignore */ }
     throw new Error("Engine launch superseded by a newer request");
   }
 
@@ -641,24 +803,22 @@ export async function startManagedEngine(opts: EngineLaunchOptions): Promise<voi
     opts.onExit(res.code ?? null);
   });
 
-  // Poll /health until ready (up to 10 minutes to accommodate initial model download).
   const baseUrl = `http://127.0.0.1:${opts.port}`;
-  for (let i = 0; i < 600; i++) {
-    if (exited || activeChild !== child || myGen !== launchGen) {
-      throw new Error("llama-server exited before becoming ready");
+  const repos = [opts.model.hfRepo, opts.model.draftHfRepo].filter((r): r is string => Boolean(r));
+  try {
+    await waitForEngineReady({
+      expectedModel: usesMlx ? null : opts.model.id,
+      isAlive: () => !exited && activeChild === child && myGen === launchGen,
+      probe: () => checkServerHealth(baseUrl),
+      downloadedBytes: () => measureDownloadedBytes(repos),
+    });
+  } catch (err) {
+    if (activeChild === child) {
+      stopManagedEngine();
+    } else {
+      try { killEngineProcess(child); } catch { /* ignore */ }
     }
-    const status = await checkServerHealth(baseUrl);
-    if (status.state === "online") {
-      opts.onLog(`Ready: ${opts.model.name} on :${opts.port}`);
-      return;
-    }
-    await new Promise((r) => setTimeout(r, 1000));
+    throw err;
   }
-
-  if (activeChild === child) {
-    stopManagedEngine();
-  } else {
-    try { child.kill(); } catch { /* ignore */ }
-  }
-  throw new Error("Timed out waiting for llama-server /health");
+  opts.onLog(`Ready: ${opts.model.name} on :${opts.port}`);
 }

@@ -2,6 +2,7 @@ import * as fs from "fs/promises";
 import process, { type ChildProcess, run, spawn } from "process";
 import { parseInlineMarkdown, parseMarkdown, type MarkdownInline } from "ranlexer/markdown";
 import { detectPlatform, resolveJsRuntimeBinary } from "./platform";
+import { maskSecretsForCloud } from "./secret-mask";
 
 export type SpeechLang = "auto" | "zh" | "en" | "ja" | "ko";
 
@@ -114,6 +115,20 @@ const NEURAL_VOICES: Record<"zh" | "ja" | "ko" | "en", { voice: string; xmlLang:
   ko: { voice: "ko-KR-SunHiNeural", xmlLang: "ko-KR" },
 };
 
+let cloudVoiceEnabled = false;
+
+/**
+ * Opts in to Microsoft's online neural voices (macOS only). Off by default:
+ * while on, the reply text is sent to `speech.platform.bing.com`.
+ */
+export function setCloudVoiceEnabled(enabled: boolean): void {
+  cloudVoiceEnabled = enabled;
+}
+
+export function isCloudVoiceEnabled(): boolean {
+  return cloudVoiceEnabled;
+}
+
 let activeSpeaker: ChildProcess | null = null;
 let speakGeneration = 0;
 
@@ -214,7 +229,7 @@ function speakWithOsNativeFallback(
     let child: ChildProcess;
     if (plat === "macos") {
       const voice = MACOS_DEFAULT_VOICES[detected];
-      child = spawn("/usr/bin/say", ["-v", voice, clean], { lines: true });
+      child = spawn("/usr/bin/say", ["-v", voice, "--", clean], { lines: true });
     } else if (plat === "windows") {
       child = spawn(
         "powershell.exe",
@@ -306,6 +321,15 @@ export function splitSpeechSentences(text: string): string[] {
   return chunks.slice(0, 24);
 }
 
+/**
+ * Text chunks as sent to the online voice, with secrets masked. Masking runs
+ * before cleaning, which may cut a secret in two, and before splitting.
+ */
+export function prepareCloudSpeechChunks(rawMarkdown: string, lang: "zh" | "ja" | "ko" | "en"): string[] {
+  const masked = cleanTextForSpeech(maskSecretsForCloud(rawMarkdown).text, lang);
+  return splitSpeechSentences(maskSecretsForCloud(masked).text);
+}
+
 async function synthesizeNeuralChunk(
   runtimeBin: string,
   meta: { voice: string; xmlLang: string },
@@ -352,7 +376,8 @@ function playMp3Once(mp3Path: string, gen: number): Promise<boolean> {
 }
 
 /**
- * Speaks a reply aloud using a sentence-streaming Neural TTS pipeline
+ * Speaks a reply aloud with the operating system's voice. When the user enabled
+ * the online voice, macOS uses a sentence-streaming Neural TTS pipeline instead
  * (`XiaoxiaoNeural` / `AriaNeural` / `NanamiNeural` / `SunHiNeural` via
  * zero-dependency WebSocket + `/usr/bin/afplay`). Sentence #1 plays in
  * ~250-350ms while Sentence #2 prefetches in parallel for 0ms gaps.
@@ -366,17 +391,20 @@ export function speakText(
   const detected =
     opts?.lang && opts.lang !== "auto" ? opts.lang : detectSpeechLanguage(rawMarkdown);
   const clean = cleanTextForSpeech(rawMarkdown, detected);
-  const chunks = splitSpeechSentences(clean);
-  if (chunks.length === 0) {
+  if (!clean) {
     opts?.onEnd?.();
     return false;
   }
+  if (!cloudVoiceEnabled || detectPlatform() !== "macos") {
+    speakWithOsNativeFallback(clean, detected, gen, opts?.onEnd);
+    return true;
+  }
 
-  const plat = detectPlatform();
+  const chunks = prepareCloudSpeechChunks(rawMarkdown, detected);
   void (async () => {
     try {
       const runtimeBin = await resolveJsRuntimeBinary();
-      if (!runtimeBin || plat !== "macos") {
+      if (!runtimeBin || chunks.length === 0) {
         speakWithOsNativeFallback(clean, detected, gen, opts?.onEnd);
         return;
       }

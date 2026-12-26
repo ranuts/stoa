@@ -1,4 +1,4 @@
-import { batch, cleanup, effect, UrlScheme } from "nsh";
+import { batch, cleanup, effect, untracked, UrlScheme } from "nsh";
 import { cliDetectionDone, readyCliProviderIds } from "../cli-backend";
 import { restoreKvSlot, saveKvSlot } from "../client";
 import { CLOUD_PROVIDERS, detectCloudProvider, isCloudConfigReady } from "../cloud-presets";
@@ -55,6 +55,7 @@ import {
 import { cleanupOldSpillFiles } from "../tools/sandbox";
 import { parseStoaUrl } from "../url-handler";
 import { cleanupOldVoiceFiles } from "../voice";
+import { setCloudVoiceEnabled } from "../voice-tts";
 
 export interface AppLifecycleHooks {
   desktop: boolean;
@@ -382,6 +383,19 @@ export function registerAppLifecycle(hooks: AppLifecycleHooks): void {
   });
 
   // 9. Desktop -> Gateway Remote Companion state push (delta streaming + 180ms throttle)
+  // The workspace follows the active thread, however it was opened
+  effect(() => {
+    const id = store.activeSessionId();
+    untracked(() => {
+      const dir = store.sessions().find((s) => s.id === id)?.workspaceDir;
+      if (!dir || dir === store.workspaceDir()) return;
+      store.workspaceDir.set(dir);
+      void hooks.refreshWorkspaceFiles(dir);
+    });
+  });
+
+  effect(() => setCloudVoiceEnabled(store.cloudVoice()));
+
   const REMOTE_PUSH_INTERVAL_MS = 180;
   let lastRemotePushAt = 0;
   let remotePushTimer: ReturnType<typeof setTimeout> | null = null;

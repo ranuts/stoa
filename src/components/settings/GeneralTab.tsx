@@ -8,6 +8,7 @@ import {
   SwitchRow,
   type SettingsModalProps,
 } from "./shared";
+import { detectPlatform } from "../../platform";
 import { ShortcutsCard } from "./ShortcutsCard";
 
 export function GeneralTab(props: SettingsModalProps) {
@@ -61,6 +62,14 @@ export function GeneralTab(props: SettingsModalProps) {
               checked={props.backgroundMode()}
               onToggle={props.onToggleBackgroundMode}
             />
+            <If when={detectPlatform() === "macos"}>
+              <SwitchRow
+                label={L("settings.cloudVoiceLabel")}
+                desc={L("settings.cloudVoiceDesc")}
+                checked={props.cloudVoice()}
+                onToggle={props.onToggleCloudVoice}
+              />
+            </If>
             <FormRow
               label={L("settings.idleUnloadLabel")}
               desc={L("settings.idleUnloadDesc")}

@@ -201,7 +201,7 @@ test("runtime dependency planner adapts llama-server and voice assets across OS,
     gpu: "metal",
   });
   expect(macArm.strategy).toBe("github-release");
-  expect(macArm.assetPattern).toBe("bin-macos-arm64");
+  expect(macArm.downloads?.[0].name).toContain("bin-macos-arm64");
   expect(macArm.binaryName).toBe("llama-server");
 
   const winCuda = resolveDepInstallPlan("llama-server", {
@@ -209,7 +209,7 @@ test("runtime dependency planner adapts llama-server and voice assets across OS,
     arch: "x64",
     gpu: "cuda",
   });
-  expect(winCuda.assetPattern).toBe("bin-win-cuda-cu12");
+  expect(winCuda.downloads?.[0].name).toContain("bin-win-cuda-12.4-x64");
   expect(winCuda.binaryName).toBe("llama-server.exe");
 
   const linuxVk = resolveDepInstallPlan("llama-server", {
@@ -217,7 +217,7 @@ test("runtime dependency planner adapts llama-server and voice assets across OS,
     arch: "x64",
     gpu: "vulkan",
   });
-  expect(linuxVk.assetPattern).toBe("bin-ubuntu-vulkan-x64");
+  expect(linuxVk.downloads?.[0].name).toContain("bin-ubuntu-vulkan-x64");
 
   const model = resolveDepInstallPlan("whisper-model", {
     platform: "macos",
@@ -225,5 +225,5 @@ test("runtime dependency planner adapts llama-server and voice assets across OS,
     gpu: "metal",
   });
   expect(model.strategy).toBe("direct-url");
-  expect(model.url).toContain("ggml-base.bin");
+  expect(model.downloads?.[0].url).toContain("ggml-base.bin");
 });

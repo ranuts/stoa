@@ -46,16 +46,38 @@ export function parseHfRepoList(payload: unknown): HfRepoSummary[] {
   return out;
 }
 
+/**
+ * Lists every file of a split GGUF (`…-00001-of-00003.gguf`) in order, or the
+ * file itself when it is not split.
+ */
+export function splitGgufParts(fileName: string): string[] {
+  const m = fileName.match(/^(.*-)(\d{5})-of-(\d{5})(\.gguf)$/i);
+  if (!m) return [fileName];
+  const [, prefix, , total, ext] = m;
+  return Array.from(
+    { length: Number(total) },
+    (_, i) => `${prefix}${String(i + 1).padStart(5, "0")}-of-${total}${ext}`,
+  );
+}
+
+/** Parses a repo tree; a split GGUF is one entry, named by its first part and sized as a whole. */
 export function parseHfGgufTree(repoId: string, payload: unknown): HfGgufFile[] {
   if (!Array.isArray(payload)) return [];
-  const out: HfGgufFile[] = [];
+  const sizes = new Map<string, number>();
   for (const item of payload) {
     if (!item || typeof item !== "object") continue;
     const obj = item as { path?: string; size?: number; lfs?: { size?: number } };
     const fileName = String(obj.path ?? "").trim();
     if (!fileName.toLowerCase().endsWith(".gguf")) continue;
     if (fileName.toLowerCase().includes("mmproj")) continue;
-    const sizeBytes = Number(obj.lfs?.size ?? obj.size ?? 0);
+    sizes.set(fileName, Number(obj.lfs?.size ?? obj.size ?? 0));
+  }
+
+  const out: HfGgufFile[] = [];
+  for (const fileName of sizes.keys()) {
+    const parts = splitGgufParts(fileName);
+    if (parts[0] !== fileName || parts.some((p) => !sizes.has(p))) continue;
+    const sizeBytes = parts.reduce((sum, p) => sum + (sizes.get(p) ?? 0), 0);
     const sizeGb = Math.max(0.1, Number((sizeBytes / 1024 ** 3).toFixed(1)));
     out.push({
       repoId,
@@ -68,16 +90,23 @@ export function parseHfGgufTree(repoId: string, payload: unknown): HfGgufFile[] 
   return out.sort((a, b) => a.sizeBytes - b.sizeBytes);
 }
 
+const MAX_MODEL_ID_LENGTH = 44;
+
 export function buildModelSpecFromHfFile(file: HfGgufFile): ModelSpec {
   const shortRepo = file.repoId.split("/").pop() ?? file.repoId;
   const cleanName = shortRepo
     .replace(/-GGUF$/i, "")
     .replace(/-gguf$/i, "")
     .slice(0, 28);
-  const id = `hf-${file.repoId}-${file.quant}`
-    .toLowerCase()
-    .replace(/[^a-z0-9]+/g, "-")
-    .slice(0, 44);
+  const slug = `hf-${file.repoId}-${file.quant}`.toLowerCase().replace(/[^a-z0-9]+/g, "-");
+  const id =
+    slug.length <= MAX_MODEL_ID_LENGTH
+      ? slug
+      : `${slug.slice(0, MAX_MODEL_ID_LENGTH - 9)}-${crypto
+          .createHash("sha256")
+          .update(`${file.repoId}/${file.fileName}`)
+          .digest("hex")
+          .slice(0, 8)}`;
   const isMoe = /\b(moe|a\d+b)\b/i.test(file.repoId) || /\b(moe|a\d+b)\b/i.test(file.fileName);
   return {
     id,
@@ -113,7 +142,7 @@ export async function searchHuggingFaceGgufRepos(
  * Lists downloadable `.gguf` quantization files in a HuggingFace repository.
  */
 export async function listRepoGgufFiles(repoId: string): Promise<HfGgufFile[]> {
-  const url = `https://huggingface.co/api/models/${repoId}/tree/main`;
+  const url = `https://huggingface.co/api/models/${repoId}/tree/main?recursive=true`;
   const res = await fetch(url, { headers: { Accept: "application/json" } });
   if (!res.ok) throw new Error(`HuggingFace HTTP ${res.status}`);
   return parseHfGgufTree(repoId, await res.json());
