@@ -162,6 +162,7 @@ test("a long prompt is only shortened over its budget and keeps its start, end a
   const order = Array.from(cut.prompt.matchAll(/\[Excerpt (\d+)\//g)).map((m) => Number(m[1]));
   expect(order).toEqual([...order].sort((a, b) => a - b));
   expect(promptCharBudget(128_000, "你好".repeat(50))).toBeLessThan(promptCharBudget(128_000, "hello"));
+  expect(promptCharBudget(32_000, "4821,9073\n".repeat(50))).toBeLessThan(25_000);
 });
 
 function docOf(id: string, words: string[]): AttachedDocument {

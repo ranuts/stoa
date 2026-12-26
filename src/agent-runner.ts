@@ -60,6 +60,9 @@ import type {
 import { stripTags } from "ranlexer/stream";
 import { buildWebGroundingContext, rewriteSearchQuery, type CloudSearchConfig } from "./web";
 
+/** Cloud models differ and rarely report their size; 128K is the smallest common one. */
+const CLOUD_CONTEXT_TOKENS = 128_000;
+
 export interface AgentTurnContext {
   sessionId: string;
   session: Session;
@@ -78,7 +81,7 @@ export interface AgentTurnContext {
   cloudProviderKeys?: Record<string, string>;
   cloudProviderUrls?: Record<string, string>;
   cloudProviderModels?: Record<string, string[]>;
-  contextTokens: number;
+  localContextTokens: number;
   localRag: boolean;
   attachedDocs: AttachedDocument[];
   embeddingConfig?: EmbeddingConfig;
@@ -268,6 +271,13 @@ export async function executeAssistantTurn(ctx: AgentTurnContext): Promise<strin
     }));
   };
 
+  // Decided first: how much of the prompt fits depends on the model that receives it
+  const rec = ctx.autoRoute ? recommendRoute(userText, images.length > 0) : null;
+  const autoCloud =
+    rec?.suggestedRoute === "cloud" && isCloudConfigReady(ctx.cloudConfig, ctx.cloudProviderUrls);
+  const goesToCloud = autoCloud || ctx.routeTarget === "cloud";
+  const contextTokens = goesToCloud ? CLOUD_CONTEXT_TOKENS : ctx.localContextTokens;
+
   let promptToSend = userText;
   if (ctx.localRag && ctx.attachedDocs.length > 0) {
     const rag = await retrieveFromDocumentsHybrid(
@@ -289,7 +299,7 @@ export async function executeAssistantTurn(ctx: AgentTurnContext): Promise<strin
       syncTools();
     }
   } else if (ctx.localRag) {
-    const rag = applyLocalRagIfLong(userText, promptCharBudget(ctx.contextTokens, userText));
+    const rag = applyLocalRagIfLong(userText, promptCharBudget(contextTokens, userText));
     if (rag.compacted) {
       promptToSend = rag.prompt;
       executedTools.push({
@@ -396,20 +406,18 @@ export async function executeAssistantTurn(ctx: AgentTurnContext): Promise<strin
     }
   }
 
-  let effectiveRoute: RouteTarget = ctx.routeTarget;
+  let effectiveRoute: RouteTarget = goesToCloud ? "cloud" : ctx.routeTarget;
   let effectiveThinking = ctx.enableThinking;
   let effectiveMaxTokens = ctx.maxTokens;
   let actualModelName = ctx.modelName;
   let routeReason: string | undefined;
   let failoverFrom: string | undefined;
-  if (ctx.autoRoute) {
-    const rec = recommendRoute(userText, images.length > 0);
-    if (effectiveRoute === "local") {
+  if (rec) {
+    if (ctx.routeTarget === "local") {
       effectiveThinking = rec.enableThinking;
       ctx.setEnableThinking(rec.enableThinking);
     }
-    if (rec.suggestedRoute === "cloud" && isCloudConfigReady(ctx.cloudConfig, ctx.cloudProviderUrls)) {
-      effectiveRoute = "cloud";
+    if (autoCloud) {
       actualModelName = ctx.cloudConfig.model || actualModelName;
       routeReason = rec.reason;
     } else if (rec.suggestedModelId && ctx.onSuggestedLocalModel) {
@@ -461,6 +469,8 @@ export async function executeAssistantTurn(ctx: AgentTurnContext): Promise<strin
     lang: responseLang,
   });
   const finalUserPrompt = `${promptToSend}\n\n${dynamicReminder}`;
+  // Fits even when every character is a token
+  const overflowPromptChars = Math.floor(contextTokens * 0.4);
 
   const history = compactConversationHistory(session.messages);
   let messagesForApi: ChatMessage[] = [
@@ -685,11 +695,19 @@ export async function executeAssistantTurn(ctx: AgentTurnContext): Promise<strin
         } else {
           throw firstErr;
         }
-      } else if (isContextOverflowError(firstMsg) && messagesForApi.length > 2) {
+      } else if (
+        isContextOverflowError(firstMsg) &&
+        (messagesForApi.length > 2 || finalUserPrompt.length > overflowPromptChars)
+      ) {
         ctx.showNotice(tr(ctx.locale, "notices.contextOverflowRetry"));
         const offloaded = offloadHistoryImages(messagesForApi, 1);
         const compacted = compactConversationHistory(offloaded.messages, 2000, 2);
-        messagesForApi = compacted;
+        // Older messages are not always what is too long: the new prompt alone can fill the context
+        messagesForApi = compacted.map((m, i) =>
+          i === compacted.length - 1
+            ? { ...m, content: applyLocalRagIfLong(m.content, overflowPromptChars).prompt }
+            : m,
+        );
         streamedContent = "";
         streamedReasoning = "";
         ctx.setStreamingOverlay({ msgId: assistantMsg.id, content: "", reasoning: "" });

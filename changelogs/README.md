@@ -4,6 +4,7 @@ Process notes, architecture decisions, and verification logs for `chaxus/stoa`.
 
 | Date | Entry | Summary |
 | --- | --- | --- |
+| 2026-12-27 | [prompt-budget-by-route](2026-12-27-prompt-budget-by-route.md) | Shorten long prompts for the model that receives them and recover when they still do not fit |
 | 2026-12-27 | [site-key-storage-tabs](2026-12-27-site-key-storage-tabs.md) | Keep saved API keys when another tab is open and show dollar signs in inline code |
 | 2026-12-27 | [queued-commands-own-thread](2026-12-27-queued-commands-own-thread.md) | Run queued slash commands in the thread they were typed in and keep the composer's text |
 | 2026-12-27 | [remote-command-receipts](2026-12-27-remote-command-receipts.md) | Confirm every phone command, send phones the current state, and renew pairing reliably |

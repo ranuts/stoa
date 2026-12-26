@@ -690,15 +690,18 @@ const LATIN_CHARS_PER_TOKEN = 3.2;
 
 /**
  * Characters one prompt may take in a model's context, leaving the rest for the
- * system prompt, history and the reply. CJK text counts one token per character.
+ * system prompt, history and the reply. CJK text, digits and punctuation count one
+ * token per character, as in Qwen's tokenizer: tables of numbers are that dense.
  */
 export function promptCharBudget(contextTokens: number, prompt: string): number {
-  let cjk = 0;
+  let dense = 0;
   for (let i = 0; i < prompt.length; i++) {
-    if (prompt.charCodeAt(i) >= 0x2e80) cjk++;
+    const c = prompt.charCodeAt(i);
+    const isAsciiLetter = (c >= 0x41 && c <= 0x5a) || (c >= 0x61 && c <= 0x7a);
+    if (c >= 0x2e80 || (c > 0x20 && c < 0x7f && !isAsciiLetter)) dense++;
   }
-  const cjkShare = prompt.length > 0 ? cjk / prompt.length : 0;
-  const tokensPerChar = cjkShare + (1 - cjkShare) / LATIN_CHARS_PER_TOKEN;
+  const denseShare = prompt.length > 0 ? dense / prompt.length : 0;
+  const tokensPerChar = denseShare + (1 - denseShare) / LATIN_CHARS_PER_TOKEN;
   return Math.floor((contextTokens * PROMPT_CONTEXT_SHARE) / tokensPerChar);
 }
 

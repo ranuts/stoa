@@ -127,8 +127,7 @@ export function createTurnController(hooks: TurnControllerHooks) {
         cloudProviderKeys: store.cloudProviderKeys(),
         cloudProviderUrls: store.cloudProviderUrls(),
         cloudProviderModels: store.cloudProviderModels(),
-        // Cloud models differ and rarely report their size; 128K is the smallest common one
-        contextTokens: store.routeTarget() === "cloud" ? 128_000 : store.localContextTokens(),
+        localContextTokens: store.localContextTokens(),
         localRag: store.localRag(),
         attachedDocs: store.attachedDocs(),
         webSearchEnabled: store.webSearchEnabled(),

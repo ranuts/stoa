@@ -67,7 +67,12 @@ export async function getEngineRssMb(): Promise<number | null> {
         let buf = "";
         const ps = spawn(
           "powershell.exe",
-          ["-NoProfile", "-Command", `(Get-Process -Id ${pid} -ErrorAction SilentlyContinue).WorkingSet64`],
+          // A downloaded engine runs below a PowerShell launcher, whose own memory says nothing
+          [
+            "-NoProfile",
+            "-Command",
+            `$c = Get-CimInstance Win32_Process -Filter 'ParentProcessId=${pid}' | Where-Object Name -eq 'llama-server.exe' | Select-Object -First 1; if ($c) { $c.WorkingSetSize } else { (Get-Process -Id ${pid} -ErrorAction SilentlyContinue).WorkingSet64 }`,
+          ],
           { lines: true },
         );
         ps.on("stdout", (line) => {
