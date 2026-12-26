@@ -4,6 +4,7 @@ Process notes, architecture decisions, and verification logs for `chaxus/stoa`.
 
 | Date | Entry | Summary |
 | --- | --- | --- |
+| 2026-12-27 | [risky-command-wrappers](2026-12-27-risky-command-wrappers.md) | Ask before destructive commands that hide behind xargs, timeout, env and similar wrappers |
 | 2026-12-27 | [chat-polish](2026-12-27-chat-polish.md) | Show fast output without delay, confirm thread deletion by shortcut, keep the workspace with its thread, and translate remaining notices |
 | 2026-12-27 | [outbound-requests-and-context](2026-12-27-outbound-requests-and-context.md) | Shorten only prompts that exceed the context, block page reads of local services, support versioned provider URLs, and stop MCP servers on exit |
 | 2026-12-27 | [verified-local-runtime](2026-12-27-verified-local-runtime.md) | Pin and verify downloaded engines, make them start, detect port conflicts, and keep read-aloud on the device |

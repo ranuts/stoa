@@ -336,3 +336,24 @@ describe("Security & runtime hardening regressions", () => {
     expect(EMBEDDED_GATEWAY_SCRIPT).toContain("screen-tmp");
   });
 });
+
+test("destructive commands are recognised behind wrappers", () => {
+  const level = (command: string) =>
+    assessToolRisk("run_shell", JSON.stringify({ command }), "/tmp/ws").level;
+  for (const command of [
+    "ls | xargs -I {} rm -rf {}",
+    "ls | xargs -n 1 rm -rf",
+    "env -u A rm -rf x",
+    "timeout 5 rm -rf x",
+    "nice -n 5 rm -rf x",
+    "! rm -rf x",
+    "\\rm -rf x",
+  ]) {
+    expect(level(command)).toBe("high");
+  }
+  expect(level("ls -la")).toBe("normal");
+  expect(level("time bun test")).toBe("normal");
+  const startedAt = Date.now();
+  level(`${"time env ".repeat(400)}x`);
+  expect(Date.now() - startedAt).toBeLessThan(1000);
+});

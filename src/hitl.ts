@@ -17,7 +17,9 @@ export interface ToolRiskAssessment {
 
 // Where a command name can start: the line, after a separator, or inside quotes / $(…) passed to
 // another shell, optionally behind wrappers such as `env`, `xargs` or `VAR=1`, or a path prefix.
-const CMD_START = "(?:^|[;&|\\n\\r`(\"'{])\\s*(?:(?:(?:env|command|nohup|time|exec|xargs|then|do|else)\\b(?:\\s+-\\S+)*|\\w+=\\S*)\\s+)*(?:/[^\\s]*/)?";
+const CMD_WRAPPERS = "env|command|nohup|time|timeout|nice|ionice|setsid|stdbuf|caffeinate|exec|xargs|if|elif|while|until|then|do|else";
+// A wrapper may take a few options and values of its own before the command (`xargs -n 1 rm`)
+const CMD_START = `(?:^|[;&|\\n\\r\`("'{])\\s*(?:!\\s*)?(?:(?:(?:/[^\\s]*/)?(?:${CMD_WRAPPERS})\\b(?:\\s+[^\\s;&|]+){0,6}?|\\w+=\\S*)\\s+){0,4}\\\\?(?:/[^\\s]*/)?`;
 const ARGS = "[^;&|\\n]*";
 
 const HIGH_RISK_COMMANDS = [
