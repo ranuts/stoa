@@ -332,7 +332,7 @@ export function Composer(props: ComposerProps) {
             </View>
             <View
               role="button"
-              accessibilityLabel="Clear queued prompts"
+              accessibilityLabel={L("a11y.clearQueuedPrompts")}
               class="w-6 h-6 rounded-md items-center justify-center hover:bg-muted"
               onPress={props.onClearQueue}
             >
@@ -346,7 +346,7 @@ export function Composer(props: ComposerProps) {
         <View
           role="button"
           focusable={false}
-          accessibilityLabel="Dismiss menu"
+          accessibilityLabel={L("a11y.dismissMenu")}
           class="absolute"
           style={{ top: -2000, bottom: -2000, left: -2000, right: -2000 }}
           onPress={() => {
@@ -573,7 +573,7 @@ export function Composer(props: ComposerProps) {
                   <If when={!props.desktop && Boolean(props.remoteModelLabel?.()) && Boolean(props.onOpenRemoteModelSheet)}>
                     <View
                       role="button"
-                      accessibilityLabel="Choose Desktop Model"
+                      accessibilityLabel={L("a11y.chooseDesktopModel")}
                       class="h-9 px-3 rounded-full bg-secondary/80 border border-border/70 active:scale-95 flex-row items-center gap-1.5 max-w-44 overflow-hidden transition-all"
                       onPress={props.onOpenRemoteModelSheet}
                     >
@@ -652,7 +652,7 @@ export function Composer(props: ComposerProps) {
                   <If when={props.desktop || props.webSearchEnabled()}>
                   <View
                     role="button"
-                    accessibilityLabel="Toggle web search"
+                    accessibilityLabel={L("a11y.toggleWebSearch")}
                     tooltip={<Tooltip>{L("composer.webSearchMenu")}</Tooltip>}
                     class={`${props.desktop ? "h-8" : "h-8 px-2.5"} rounded-full flex-row items-center justify-center gap-1 transition-all duration-150 active:scale-95 focus-visible:ring-2 focus-visible:ring-ring ${
                       props.webSearchEnabled()
@@ -686,7 +686,7 @@ export function Composer(props: ComposerProps) {
                   >
                     <View
                       role="button"
-                      accessibilityLabel="Compact context"
+                      accessibilityLabel={L("a11y.compactContext")}
                       tooltip={
                         <Tooltip>
                           {L("composer.contextTooltip", { percent: props.contextPercent?.() ?? 0 })}

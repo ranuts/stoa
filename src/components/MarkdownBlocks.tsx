@@ -299,7 +299,7 @@ export function MarkdownBlocks(props: MarkdownBlocksProps) {
                     </Text>
                     <View
                       role="button"
-                      accessibilityLabel="Copy table"
+                      accessibilityLabel={tr(props.locale?.() ?? "en", "a11y.copyTable")}
                       class={`px-1.5 py-0.5 rounded-md flex-row items-center gap-1 active:scale-95 transition-all duration-150 ${
                         copiedBlockKey() === `tbl-${blockIdx()}`
                           ? "bg-primary/10"
@@ -466,7 +466,7 @@ export function MarkdownBlocks(props: MarkdownBlocksProps) {
                     <If when={Boolean(props.onOpenArtifact)}>
                       <View
                         role="button"
-                        accessibilityLabel="Open in Artifacts"
+                        accessibilityLabel={tr(props.locale?.() ?? "en", "a11y.openInArtifacts")}
                         class="flex-row items-center gap-1 hover:opacity-80 active:scale-95 transition-all duration-150"
                         onPress={() =>
                           props.onOpenArtifact?.({
@@ -483,7 +483,7 @@ export function MarkdownBlocks(props: MarkdownBlocksProps) {
                     <If when={isDesktop}>
                       <View
                         role="button"
-                        accessibilityLabel="Download code"
+                        accessibilityLabel={tr(props.locale?.() ?? "en", "a11y.downloadCode")}
                         class={`px-1.5 py-0.5 rounded-md flex-row items-center gap-1 active:scale-95 transition-all duration-150 ${
                           copiedBlockKey() === `dl-${blockIdx()}`
                             ? "bg-primary/10"
@@ -508,7 +508,7 @@ export function MarkdownBlocks(props: MarkdownBlocksProps) {
                     </If>
                     <View
                       role="button"
-                      accessibilityLabel="Copy code"
+                      accessibilityLabel={tr(props.locale?.() ?? "en", "a11y.copyCode")}
                       class={`px-1.5 py-0.5 rounded-md flex-row items-center gap-1 active:scale-95 transition-all duration-150 ${
                         copiedBlockKey() === `code-${blockIdx()}`
                           ? "bg-primary/10"

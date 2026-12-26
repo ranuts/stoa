@@ -60,7 +60,7 @@ export function WorkspaceChangesTab(props: WorkspaceChangesTabProps) {
                   </View>
                   <View
                     role="button"
-                    accessibilityLabel="Reveal in Finder"
+                    accessibilityLabel={L("a11y.revealInFinder")}
                     class="px-2 py-0.5 rounded-md bg-muted hover:bg-muted/80"
                     onPress={() => {
                       try {

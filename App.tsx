@@ -151,6 +151,9 @@ function App() {
     handleToggleSpeak,
   } = createVoiceController({ desktop, store, focusComposer, showNotice });
 
+  // Deleting a thread by shortcut cannot be undone, so it takes a second press
+  let armedDelete: { id: string; at: number } | null = null;
+
   // Auto mode can only be turned on at the desktop itself
   const cycleRemotePermission = () => {
     const cfg = store.remoteDesktop();
@@ -530,7 +533,14 @@ function App() {
       chooseWorkspaceDir: () => void actions.handleChooseWorkspaceDir(),
       focusComposer,
       deleteActiveSession: () => {
-        deleteSessions([store.activeSession().id]);
+        const { id, title } = store.activeSession();
+        if (armedDelete?.id !== id || Date.now() - armedDelete.at > 4000) {
+          armedDelete = { id, at: Date.now() };
+          showNotice(tr(store.locale(), "notices.confirmDeleteThread", { title }));
+          return;
+        }
+        armedDelete = null;
+        deleteSessions([id]);
         showNotice(tr(store.locale(), "notices.deletedThread"));
       },
       showNotice,
@@ -590,7 +600,7 @@ function App() {
       onImportGguf: actions.handleImportLocalGgufPath,
       onMountFiles: (mounted) => {
         store.attachedDocs.update((list) => [...list, ...mounted]);
-        showNotice(`Mounted ${mounted.length} file(s) from Finder for Local RAG`);
+        showNotice(tr(store.locale(), "notices.mountedFiles", { count: mounted.length }));
       },
     });
     cleanup(dispose);
@@ -648,7 +658,7 @@ function App() {
           store.attachedDocs.update((list) =>
             list.some((d) => d.name === doc.name) ? list : [...list, doc],
           );
-          showNotice(`Mounted @${doc.name} for Local RAG`);
+          showNotice(tr(store.locale(), "notices.mountedFile", { name: doc.name }));
         }
       });
     }
@@ -757,7 +767,7 @@ function App() {
         void pickLocalDocuments().then((picked) => {
           if (picked.length > 0) {
             store.attachedDocs.update((list) => [...list, ...picked]);
-            showNotice(`Mounted ${picked.length} local file(s) for RAG`);
+            showNotice(tr(store.locale(), "notices.mountedFiles", { count: picked.length }));
           }
         });
       }}
@@ -896,7 +906,7 @@ function App() {
       <If when={mobile && store.sidebarOpen()}>
         <View
           role="button"
-          accessibilityLabel="Close sidebar"
+          accessibilityLabel={tr(store.locale(), "a11y.closeSidebar")}
           class="absolute inset-0 z-20"
           style={{ backgroundColor: "rgba(0, 0, 0, 0.28)" }}
           onPress={() => store.sidebarOpen.set(false)}
@@ -965,10 +975,6 @@ function App() {
             const target = store.sessions().find((s) => s.id === id);
             if (target?.unread) {
               updateSession(id, (s) => ({ ...s, unread: false }));
-            }
-            if (target?.workspaceDir && target.workspaceDir !== store.workspaceDir()) {
-              store.workspaceDir.set(target.workspaceDir);
-              void actions.refreshWorkspaceFiles(target.workspaceDir);
             }
           }}
           onDeleteSession={(id) => deleteSessions([id])}

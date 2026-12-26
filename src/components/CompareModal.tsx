@@ -214,7 +214,7 @@ export function CompareModal(props: CompareModalProps) {
         <View
           role="button"
           focusable={false}
-          accessibilityLabel="Close compare modal"
+          accessibilityLabel={L("a11y.closeCompareModal")}
           class="absolute inset-0"
           style={{ backgroundColor: "rgba(0,0,0,0.45)" }}
           onPress={() => {
@@ -236,7 +236,7 @@ export function CompareModal(props: CompareModalProps) {
             </View>
             <View
               role="button"
-              accessibilityLabel="Close compare modal"
+              accessibilityLabel={L("a11y.closeCompareModal")}
               class={`${desktop ? "w-7 h-7" : "w-9 h-9"} rounded-lg items-center justify-center hover:bg-muted active:scale-95`}
               onPress={() => {
                 abortCtrl?.abort();

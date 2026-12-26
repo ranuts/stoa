@@ -206,7 +206,7 @@ export function ToolActivityTimeline(props: ToolActivityTimelineProps) {
                       >
                         <View
                           role="button"
-                          accessibilityLabel="Undo file write"
+                          accessibilityLabel={tr(props.locale(), "a11y.undoFileWrite")}
                           class="px-2 py-0.5 rounded-md bg-card border border-border hover:bg-muted focus-visible:ring-2 focus-visible:ring-ring"
                           onPress={() => {
                             void undoFileWrite(tc().id).then((res) => {
@@ -227,6 +227,7 @@ export function ToolActivityTimeline(props: ToolActivityTimelineProps) {
                       </If>
                       <View
                         role="button"
+                        accessibilityLabel={tr(props.locale(), "a11y.toggleToolDetails")}
                         class="p-1"
                         onPress={() =>
                           expandedTools.update((prev) => ({

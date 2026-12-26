@@ -456,7 +456,7 @@ export function RemoteScreenModal(props: RemoteScreenModalProps) {
               else={
                 <View
                   role="button"
-                  accessibilityLabel="Remote desktop screen"
+                  accessibilityLabel={L("a11y.remoteDesktopScreen")}
                   class="w-full relative rounded-lg overflow-hidden bg-black border border-zinc-800"
                   style={{
                     aspectRatio:
@@ -528,7 +528,7 @@ export function RemoteScreenModal(props: RemoteScreenModalProps) {
                 <Scroll class="flex-1">
                   <View
                     role="button"
-                    accessibilityLabel="Remote desktop screen zoomed"
+                    accessibilityLabel={L("a11y.remoteDesktopScreenZoomed")}
                     class="relative rounded-lg overflow-hidden bg-black border border-zinc-800"
                     style={{
                       width: 960,

@@ -552,7 +552,7 @@ export function WorkspacePanel(props: WorkspacePanelProps) {
                   <View class="flex-row items-center gap-0.5 px-1 py-0.5 rounded-md bg-muted">
                     <View
                       role="button"
-                      accessibilityLabel="Previous artifact version"
+                      accessibilityLabel={L("a11y.previousArtifactVersion")}
                       class="px-0.5 hover:opacity-75"
                       onPress={() => {
                         const vers = props.artifact()?.versions ?? [];
@@ -571,7 +571,7 @@ export function WorkspacePanel(props: WorkspacePanelProps) {
                     </Text>
                     <View
                       role="button"
-                      accessibilityLabel="Next artifact version"
+                      accessibilityLabel={L("a11y.nextArtifactVersion")}
                       class="px-0.5 hover:opacity-75"
                       onPress={() => {
                         const vers = props.artifact()?.versions ?? [];

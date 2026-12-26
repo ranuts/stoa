@@ -88,7 +88,7 @@ export function TopBar(props: TopBarProps) {
             <View class="flex-row items-center gap-1">
               <View
                 role="button"
-                accessibilityLabel="Toggle Sidebar"
+                accessibilityLabel={tr(props.locale?.() ?? "en", "a11y.toggleSidebar")}
                 class="w-11 h-11 rounded-xl active:bg-muted/70 active:scale-95 items-center justify-center transition-all"
                 onPress={() => {
                   hapticSelection();
@@ -102,7 +102,7 @@ export function TopBar(props: TopBarProps) {
             <View class="flex-1 min-w-0 items-center justify-center px-1">
               <View
                 role="button"
-                accessibilityLabel="Switch Model or Desktop"
+                accessibilityLabel={tr(props.locale?.() ?? "en", "a11y.switchModelOrDesktop")}
                 class="h-10 px-3 rounded-full bg-card border border-border/80 active:bg-muted active:scale-95 flex-row items-center gap-1.5 max-w-full overflow-hidden transition-all"
                 onPress={() => {
                   hapticSelection();
@@ -192,7 +192,7 @@ export function TopBar(props: TopBarProps) {
       <View class="flex-1 min-w-0 flex-row items-center gap-1.5">
         <View
           role="button"
-          accessibilityLabel="Toggle Sidebar"
+          accessibilityLabel={tr(props.locale?.() ?? "en", "a11y.toggleSidebar")}
           tooltip={
             <Tooltip>
               {tr(
@@ -282,7 +282,7 @@ export function TopBar(props: TopBarProps) {
         <If when={props.desktop && (Boolean(props.workspaceDir()) || Boolean(props.hasRightDockContent?.()))}>
           <View
             role="button"
-            accessibilityLabel="Toggle Workspace Dock"
+            accessibilityLabel={tr(props.locale?.() ?? "en", "a11y.toggleWorkspaceDock")}
             tooltip={<Tooltip>{props.t().workspaceFolder}</Tooltip>}
             class={`w-7 h-7 rounded-lg items-center justify-center transition-all duration-150 active:scale-95 focus-visible:ring-2 focus-visible:ring-ring ${
               props.workspacePanelOpen() ? "bg-muted" : "hover:bg-muted/70"
@@ -301,7 +301,7 @@ export function TopBar(props: TopBarProps) {
         <If when={!props.desktop && Boolean(props.remoteDeviceName?.()) && Boolean(props.onOpenDeviceSwitcher)}>
           <View
             role="button"
-            accessibilityLabel="Switch Desktop Device"
+            accessibilityLabel={tr(props.locale?.() ?? "en", "a11y.switchDesktopDevice")}
             class="h-10 px-2.5 rounded-lg bg-secondary/90 hover:bg-muted active:scale-95 flex-row items-center gap-1.5 transition-all duration-150"
             onPress={props.onOpenDeviceSwitcher}
           >
@@ -324,7 +324,7 @@ export function TopBar(props: TopBarProps) {
         <If when={!props.desktop && Boolean(props.remoteConnected?.()) && Boolean(props.onOpenRemoteScreen)}>
           <View
             role="button"
-            accessibilityLabel="Remote Screen"
+            accessibilityLabel={tr(props.locale?.() ?? "en", "a11y.remoteScreen")}
             class="w-10 h-10 rounded-lg bg-secondary/90 hover:bg-muted active:scale-95 items-center justify-center transition-all duration-150"
             onPress={props.onOpenRemoteScreen}
           >
@@ -369,7 +369,7 @@ export function TopBar(props: TopBarProps) {
         <If when={!props.sidebarOpen?.()}>
           <View
             role="button"
-            accessibilityLabel="Settings"
+            accessibilityLabel={tr(props.locale?.() ?? "en", "a11y.settings")}
             tooltip={<Tooltip>{props.t().settingsLabel} ({isMac ? "⌘," : "Ctrl+,"})</Tooltip>}
             class={`${props.desktop ? "w-7 h-7" : "w-10 h-10"} rounded-lg items-center justify-center transition-all duration-150 active:scale-95 focus-visible:ring-2 focus-visible:ring-ring ${
               props.settingsActive() ? "bg-muted" : "hover:bg-muted/70"

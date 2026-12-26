@@ -96,7 +96,7 @@ export function SourcesDrawer(props: SourcesDrawerProps) {
               </View>
               <View
                 role="button"
-                accessibilityLabel="Close sources"
+                accessibilityLabel={tr(props.locale(), "a11y.closeSources")}
                 class="w-9 h-9 rounded-lg items-center justify-center hover:bg-muted active:scale-95"
                 onPress={props.onClose}
               >
@@ -129,7 +129,7 @@ export function SourcesDrawer(props: SourcesDrawerProps) {
             </View>
             <View
               role="button"
-              accessibilityLabel="Close sources"
+              accessibilityLabel={tr(props.locale(), "a11y.closeSources")}
               class="w-7 h-7 -mr-1.5 rounded-lg items-center justify-center hover:bg-sidebar-accent transition-colors"
               onPress={props.onClose}
             >

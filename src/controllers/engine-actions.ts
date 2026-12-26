@@ -133,9 +133,9 @@ export function createEngineActions(hooks: EngineActionHooks) {
       const spec = createCustomModelSpec(filePath, st.size ?? 0);
       store.customModels.update((prev) => [spec, ...prev.filter((m) => m.id !== spec.id)]);
       await refreshModelsAndGgufs();
-      showNotice(`Imported ${spec.name} (${spec.sizeLabel})`);
+      showNotice(tr(store.locale(), "notices.ggufImported", { name: spec.name, size: spec.sizeLabel }));
     } catch (err) {
-      showNotice(`Import GGUF failed: ${err instanceof Error ? err.message : String(err)}`);
+      showNotice(tr(store.locale(), "notices.ggufImportFailed", { error: err instanceof Error ? err.message : String(err) }));
     }
   }
 
@@ -161,7 +161,7 @@ export function createEngineActions(hooks: EngineActionHooks) {
       return;
     }
     if (modelStartInFlight) {
-      showNotice("Already starting a model…");
+      showNotice(tr(store.locale(), "notices.modelStarting"));
       return;
     }
     modelStartInFlight = true;
@@ -216,7 +216,7 @@ export function createEngineActions(hooks: EngineActionHooks) {
 
   async function handleDownloadModel(model: ModelSpec) {
     if (modelDownloadInFlight) {
-      showNotice("A model download is already in progress");
+      showNotice(tr(store.locale(), "notices.modelDownloading"));
       return;
     }
     modelDownloadInFlight = true;
@@ -226,8 +226,11 @@ export function createEngineActions(hooks: EngineActionHooks) {
         if (prog) store.downloadProgress.set(prog);
       });
       await refreshModelsAndGgufs();
-      showNotice(`Downloaded ${model.name}`);
-      notifyIfBackground("Stoa · Model Ready", `${model.name} (${model.quant}) finished downloading.`);
+      showNotice(tr(store.locale(), "notices.modelDownloaded", { name: model.name }));
+      notifyIfBackground(
+        "Stoa",
+        tr(store.locale(), "notices.modelDownloaded", { name: `${model.name} (${model.quant})` }),
+      );
     } catch (err) {
       store.engineLog.set(err instanceof Error ? err.message : String(err));
     } finally {
@@ -383,7 +386,7 @@ export function createEngineActions(hooks: EngineActionHooks) {
       try {
         const conn = await connectMcpServer(url, token || undefined);
         store.mcpConn.set(conn);
-        showNotice(`MCP connected: ${conn.serverName} (${conn.tools.length} tools)`);
+        showNotice(tr(store.locale(), "notices.mcpConnected", { name: conn.serverName, count: conn.tools.length }));
         return;
       } catch (firstErr) {
         const errText = firstErr instanceof Error ? firstErr.message : String(firstErr);
@@ -395,10 +398,10 @@ export function createEngineActions(hooks: EngineActionHooks) {
         await saveCloudApiKeySecure(oauth.accessToken, keychainSlot);
         const conn = await connectMcpServer(url, oauth.accessToken);
         store.mcpConn.set(conn);
-        showNotice(`MCP connected: ${conn.serverName} (${conn.tools.length} tools)`);
+        showNotice(tr(store.locale(), "notices.mcpConnected", { name: conn.serverName, count: conn.tools.length }));
       }
     } catch (err) {
-      showNotice(`MCP error: ${err instanceof Error ? err.message : String(err)}`);
+      showNotice(tr(store.locale(), "notices.mcpError", { name: "MCP", error: err instanceof Error ? err.message : String(err) }));
     }
   }
 
@@ -417,7 +420,7 @@ export function createEngineActions(hooks: EngineActionHooks) {
       store.chromeMcpAutoConnect.set(true);
       showNotice(tr(store.locale(), "notices.chromeConnected", { count: conn.tools.length }));
     } catch (err) {
-      showNotice(`Chrome MCP: ${err instanceof Error ? err.message : String(err)}`);
+      showNotice(tr(store.locale(), "notices.mcpError", { name: "Chrome", error: err instanceof Error ? err.message : String(err) }));
     }
   }
 
@@ -463,13 +466,13 @@ export function createEngineActions(hooks: EngineActionHooks) {
     store.mcpRegistryEntries.set(next);
     await saveMcpRegistryEntries(next);
     if (entry.enabled) {
-      showNotice(`Connecting MCP: ${entry.name}…`);
+      showNotice(tr(store.locale(), "notices.mcpConnecting", { name: entry.name }));
       const conn = await connectMcpRegistryEntry(entry);
       store.mcpRegistryConns.update((list) => [...list.filter((c) => c.id !== entry.id), conn]);
       if (conn.status === "connected") {
-        showNotice(`MCP connected: ${conn.name} (${conn.tools.length} tools)`);
+        showNotice(tr(store.locale(), "notices.mcpConnected", { name: conn.name, count: conn.tools.length }));
       } else {
-        showNotice(`MCP error (${entry.name}): ${conn.error ?? "failed"}`);
+        showNotice(tr(store.locale(), "notices.mcpError", { name: entry.name, error: conn.error ?? "" }));
       }
     }
   }
@@ -484,14 +487,14 @@ export function createEngineActions(hooks: EngineActionHooks) {
     if (!updated.enabled) {
       disconnectRegistryStdio(id);
       store.mcpRegistryConns.update((list) => list.filter((c) => c.id !== id));
-      showNotice(`MCP disabled: ${updated.name}`);
+      showNotice(tr(store.locale(), "notices.mcpDisabled", { name: updated.name }));
     } else {
       const conn = await connectMcpRegistryEntry(updated);
       store.mcpRegistryConns.update((list) => [...list.filter((c) => c.id !== id), conn]);
       showNotice(
         conn.status === "connected"
-          ? `MCP connected: ${conn.name} (${conn.tools.length} tools)`
-          : `MCP error (${updated.name}): ${conn.error ?? "failed"}`,
+          ? tr(store.locale(), "notices.mcpConnected", { name: conn.name, count: conn.tools.length })
+          : tr(store.locale(), "notices.mcpError", { name: updated.name, error: conn.error ?? "" }),
       );
     }
   }
@@ -502,7 +505,7 @@ export function createEngineActions(hooks: EngineActionHooks) {
     store.mcpRegistryEntries.set(next);
     store.mcpRegistryConns.update((list) => list.filter((c) => c.id !== id));
     await saveMcpRegistryEntries(next);
-    showNotice("MCP server removed");
+    showNotice(tr(store.locale(), "notices.mcpRemoved"));
   }
 
   function handleAddHfModel(spec: ModelSpec) {

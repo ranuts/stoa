@@ -762,7 +762,7 @@ export function MessageList(props: MessageListProps) {
                         <View class="flex-row items-center gap-1 ml-1 px-1.5 py-0.5 rounded-md bg-secondary border border-border">
                           <View
                             role="button"
-                            accessibilityLabel="Previous version"
+                            accessibilityLabel={tr(props.locale?.() ?? "en", "a11y.previousVersion")}
                             class="px-1 hover:opacity-80"
                             onPress={() => {
                               const total = msg().versions?.length ?? 1;
@@ -781,7 +781,7 @@ export function MessageList(props: MessageListProps) {
                           </Text>
                           <View
                             role="button"
-                            accessibilityLabel="Next version"
+                            accessibilityLabel={tr(props.locale?.() ?? "en", "a11y.nextVersion")}
                             class="px-1 hover:opacity-80"
                             onPress={() => {
                               const total = msg().versions?.length ?? 1;
@@ -873,7 +873,7 @@ export function MessageList(props: MessageListProps) {
         <View class="absolute bottom-4 left-0 right-0 items-center" style={{ pointerEvents: "box-none" }}>
           <View
             role="button"
-            accessibilityLabel="Scroll to latest message"
+            accessibilityLabel={tr(props.locale?.() ?? "en", "a11y.scrollToLatestMessage")}
             class={`${isDesktop ? "w-8 h-8" : "w-10 h-10"} rounded-full bg-card border border-border shadow-md items-center justify-center hover:bg-muted active:scale-95 transition-transform`}
             onPress={() => {
               listRef?.scrollToEnd({ animated: true });

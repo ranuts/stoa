@@ -167,7 +167,7 @@ export function QuickAskPanel(props: QuickAskProps) {
                   <Image src={img().dataUrl} class="w-10 h-10 rounded" />
                   <View
                     role="button"
-                    accessibilityLabel="Remove image"
+                    accessibilityLabel={L("a11y.removeImage")}
                     onPress={() =>
                       attachments.update((list) => list.filter((x) => x.id !== img().id))
                     }
@@ -256,7 +256,7 @@ export function QuickAskPanel(props: QuickAskProps) {
           </Text>
           <View class="flex-row items-center gap-3">
             <If when={Boolean(answer())}>
-              <View role="button" accessibilityLabel="Copy answer" onPress={() => void copyAnswer()}>
+              <View role="button" accessibilityLabel={L("a11y.copyAnswer")} onPress={() => void copyAnswer()}>
                 <Text class="text-xs font-medium text-accent">
                   {copied() ? props.t().copied : props.t().copy}
                 </Text>

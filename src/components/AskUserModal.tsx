@@ -43,7 +43,7 @@ export function AskUserModal(props: AskUserModalProps) {
       <View
         role="button"
         focusable={false}
-        accessibilityLabel="Dismiss question"
+        accessibilityLabel={L("a11y.dismissQuestion")}
         class="absolute inset-0"
         style={{ backgroundColor: desktop ? "rgba(0, 0, 0, 0.35)" : "rgba(0, 0, 0, 0.5)" }}
         onPress={dismiss}
@@ -84,7 +84,7 @@ export function AskUserModal(props: AskUserModalProps) {
           </View>
           <View
             role="button"
-            accessibilityLabel="Skip question"
+            accessibilityLabel={L("a11y.skipQuestion")}
             class="px-2 py-1 rounded-md bg-secondary hover:bg-muted/80 active:scale-95"
             onPress={dismiss}
           >

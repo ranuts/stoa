@@ -91,7 +91,7 @@ export function FailoverChainCard(props: FailoverChainCardProps) {
                     <If when={cIdx() > 0}>
                       <View
                         role="button"
-                        accessibilityLabel="Move failover up"
+                        accessibilityLabel={L("a11y.moveFailoverUp")}
                         class="px-1.5 py-0.5 rounded bg-card border border-border hover:bg-muted/80"
                         onPress={() => props.onMoveFailoverProvider(cand().providerId, -1)}
                       >
@@ -101,7 +101,7 @@ export function FailoverChainCard(props: FailoverChainCardProps) {
                     <If when={cIdx() < props.failoverChain().length - 1}>
                       <View
                         role="button"
-                        accessibilityLabel="Move failover down"
+                        accessibilityLabel={L("a11y.moveFailoverDown")}
                         class="px-1.5 py-0.5 rounded bg-card border border-border hover:bg-muted/80"
                         onPress={() => props.onMoveFailoverProvider(cand().providerId, 1)}
                       >

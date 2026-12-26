@@ -49,15 +49,17 @@ export function remendStreamingMarkdown(raw: string): string {
  * only re-parses the single open tail block instead of the entire message.
  */
 const prefixBlockCache = new Map<string, ContentBlock[]>();
+let lastSplitPrefix = "";
 
 export function parseStreamingBlocksCached(raw: string): ContentBlock[] {
   if (!raw) return [];
   const healed = remendStreamingMarkdown(raw);
 
-  // Locate the last top-level `\n\n` boundary outside fenced code blocks
+  // Locate the last top-level `\n\n` boundary outside fenced code blocks, continuing from the
+  // previous boundary when this is the same message grown longer
   let inFence = false;
-  let splitIdx = -1;
-  let i = 0;
+  let splitIdx = lastSplitPrefix && healed.startsWith(lastSplitPrefix) ? lastSplitPrefix.length : -1;
+  let i = Math.max(0, splitIdx);
   while (i < healed.length) {
     if (healed.startsWith("```", i) && (i === 0 || healed[i - 1] === "\n")) {
       inFence = !inFence;
@@ -78,6 +80,7 @@ export function parseStreamingBlocksCached(raw: string): ContentBlock[] {
 
   const completedPrefix = healed.slice(0, splitIdx);
   const openTail = healed.slice(splitIdx);
+  lastSplitPrefix = completedPrefix;
 
   let prefixBlocks = prefixBlockCache.get(completedPrefix);
   if (!prefixBlocks) {
@@ -112,6 +115,8 @@ export function createStreamPacer(
   const MIN_CPS = 20;
   const MAX_CPS = 95;
   const EMA_ALPHA = 0.2;
+  // Whatever has piled up is shown within this time, however fast the model writes
+  const MAX_LAG_SEC = 0.5;
 
   let contentBuf = "";
   let reasoningBuf = "";
@@ -157,6 +162,8 @@ export function createStreamPacer(
     } else {
       desiredCps = Math.max(MIN_CPS, emaCps * 0.85);
     }
+
+    desiredCps = Math.max(desiredCps, totalPending / MAX_LAG_SEC);
 
     carryChars += (desiredCps * commitMs) / 1000;
     const emitBudget = Math.max(1, Math.floor(carryChars));

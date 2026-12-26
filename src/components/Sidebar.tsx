@@ -408,7 +408,7 @@ export function Sidebar(props: SidebarProps) {
                           <If when={!multiSelect()}>
                             <View
                               role="button"
-                              accessibilityLabel="Thread actions"
+                              accessibilityLabel={L("a11y.threadActions")}
                               class={`${isDesktop ? "w-6 h-6" : "w-8 h-8"} shrink-0 rounded-md items-center justify-center transition-opacity duration-150 ${
                                 !isDesktop || active() || hoveredId() === s().id
                                   ? "opacity-75 hover:opacity-100 hover:bg-muted/80"
@@ -600,7 +600,7 @@ export function Sidebar(props: SidebarProps) {
             <If when={!isMobilePlatform()}>
               <View
                 role="button"
-                accessibilityLabel="Settings"
+                accessibilityLabel={L("a11y.settings")}
                 class={`px-2.5 ${isDesktop ? "py-2" : "py-2.5"} rounded-lg hover:bg-muted/70 active:scale-95 flex-row items-center justify-between transition-all duration-150 focus-visible:ring-2 focus-visible:ring-ring`}
                 onPress={props.onOpenSettings}
               >

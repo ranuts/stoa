@@ -29,7 +29,7 @@ export function WebSetupModal(props: WebSetupModalProps) {
       <View
         role="button"
         focusable={false}
-        accessibilityLabel="Dismiss web search setup"
+        accessibilityLabel={L("a11y.dismissWebSearchSetup")}
         class="absolute inset-0"
         style={{ backgroundColor: "rgba(0, 0, 0, 0.35)" }}
         onPress={() => props.pending()?.resolve("local-only")}
