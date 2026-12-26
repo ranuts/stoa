@@ -336,7 +336,18 @@ try {
   assert(viaBackup.status === 200, `Expected failover to answer, got ${viaBackup.status}`);
   assert(upstreamRequests === before + 1 && lastUpstreamBody.model === "backup", "Failover target not used");
 
-  // 11. Clean stdin EOF shutdown
+  // 11. Guesses sent at once share one limit
+  const guesses = await Promise.all(
+    Array.from({ length: 40 }, (_, i) =>
+      fetch(`${base}/stoa/v1/pair-pin`, {
+        method: "POST",
+        body: JSON.stringify({ pin: String(100000 + i) }),
+      }).then((r) => r.status),
+    ),
+  );
+  assert(guesses.filter((s) => s === 401).length <= 6, `Too many PIN guesses checked: ${guesses}`);
+
+  // 12. Clean stdin EOF shutdown
   gwProc.stdin.end();
   const exitCode = await Promise.race([
     gwProc.exited,

@@ -134,7 +134,10 @@ export async function loadOrCreateCompanionSecrets(forceRotate = false): Promise
   companionToken: string;
   e2eeKey: string;
   relayRoomId: string;
+  /** False when new credentials could not be stored, so the next launch would load the old ones. */
+  saved: boolean;
 }> {
+  const saves: Array<Promise<boolean>> = [];
   let companionToken = "";
   let e2eeKey = "";
   let relayRoomId = "";
@@ -154,17 +157,18 @@ export async function loadOrCreateCompanionSecrets(forceRotate = false): Promise
   }
   if (!companionToken) {
     companionToken = generateGatewayToken();
-    void saveCloudApiKeySecure(companionToken, GATEWAY_COMPANION_KEYCHAIN_ACCOUNT).catch(() => undefined);
+    saves.push(saveCloudApiKeySecure(companionToken, GATEWAY_COMPANION_KEYCHAIN_ACCOUNT));
   }
   if (!e2eeKey) {
     e2eeKey = generateE2eeKey();
-    void saveCloudApiKeySecure(e2eeKey, GATEWAY_E2EE_KEYCHAIN_ACCOUNT).catch(() => undefined);
+    saves.push(saveCloudApiKeySecure(e2eeKey, GATEWAY_E2EE_KEYCHAIN_ACCOUNT));
   }
   if (!relayRoomId) {
     relayRoomId = generateGatewayToken().slice(0, 20);
-    void saveCloudApiKeySecure(relayRoomId, GATEWAY_ROOM_KEYCHAIN_ACCOUNT).catch(() => undefined);
+    saves.push(saveCloudApiKeySecure(relayRoomId, GATEWAY_ROOM_KEYCHAIN_ACCOUNT));
   }
-  return { companionToken, e2eeKey, relayRoomId };
+  const saved = (await Promise.all(saves.map((p) => p.catch(() => false)))).every(Boolean);
+  return { companionToken, e2eeKey, relayRoomId, saved };
 }
 
 export function revokeGatewayPeer(clientId: string): void {
@@ -503,10 +507,15 @@ export async function startLocalGateway(opts: GatewayOptions): Promise<string> {
     }
   });
 
+  // A newer start may own the global state by now, so a failed one only cleans up its own process
+  const stopThisGateway = () => {
+    if (gatewayChild === child) stopLocalGateway();
+    else if (!childExited) child.kill();
+  };
   const healthUrl = `http://127.0.0.1:${port}/health`;
   for (let i = 0; i < 20; i++) {
     if (gatewayError || childExited) {
-      stopLocalGateway();
+      stopThisGateway();
       const detail = gatewayError || stderrTail.trim() || "process exited early";
       throw new Error(`Stoa Gateway failed to start on :${port} (${detail})`);
     }
@@ -520,6 +529,6 @@ export async function startLocalGateway(opts: GatewayOptions): Promise<string> {
     }
     await new Promise((r) => setTimeout(r, 150));
   }
-  stopLocalGateway();
+  stopThisGateway();
   throw new Error(`Stoa Gateway did not respond on :${port}`);
 }

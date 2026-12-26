@@ -295,6 +295,10 @@ function App() {
     }
   }
 
+  function reportRemoteError(err: unknown) {
+    showNotice(err instanceof Error ? err.message : String(err));
+  }
+
   function updateSession(id: string, fn: (s: Session) => Session) {
     store.sessions.set(store.sessions().map((s) => (s.id === id ? fn(s) : s)));
   }
@@ -439,7 +443,7 @@ function App() {
     loadMcpRegistry: () => actions.handleLoadMcpRegistry(),
     startModel: (m) => actions.handleStartModel(m),
     autoStartGateway: async () => {
-      await actions.startGatewayWithCurrentConfig();
+      await actions.autoStartGateway();
     },
     stopEngine: () => actions.handleStopEngine(),
     sendPrompt: (text) => void sendPrompt(text, undefined, []),
@@ -798,7 +802,7 @@ function App() {
           if (!cfg) return;
           const next = !store.remoteWebSearchEnabled();
           store.remoteWebSearchEnabled.set(next);
-          void setRemoteDesktopTurnOptions(cfg, { webSearchEnabled: next }).catch(() => undefined);
+          void setRemoteDesktopTurnOptions(cfg, { webSearchEnabled: next }).catch(reportRemoteError);
           return;
         }
         store.webSearchEnabled.update((v) => !v);
@@ -812,7 +816,7 @@ function App() {
           if (!cfg) return;
           const next = !store.remoteEnableThinking();
           store.remoteEnableThinking.set(next);
-          void setRemoteDesktopTurnOptions(cfg, { enableThinking: next }).catch(() => undefined);
+          void setRemoteDesktopTurnOptions(cfg, { enableThinking: next }).catch(reportRemoteError);
           return;
         }
         store.enableThinking.update((v) => !v);
@@ -1064,7 +1068,7 @@ function App() {
               if (!cfg) return;
               const next = !store.remoteAutoRoute();
               store.remoteAutoRoute.set(next);
-              void setRemoteDesktopAutoRoute(cfg, next).catch(() => undefined);
+              void setRemoteDesktopAutoRoute(cfg, next).catch(reportRemoteError);
               showNotice(
                 tr(
                   store.locale(),
@@ -1075,7 +1079,7 @@ function App() {
             onCyclePermission={cycleRemotePermission}
             onStopGeneration={() => {
               const cfg = store.remoteDesktop();
-              if (cfg) void sendRemoteAbort(cfg).catch(() => undefined);
+              if (cfg) void sendRemoteAbort(cfg).catch(reportRemoteError);
             }}
             autoExpandManual={mobileAutoExpandManualPair}
             onConsumeAutoExpandManual={() => mobileAutoExpandManualPair.set(false)}
@@ -1256,7 +1260,7 @@ function App() {
                   onPress={() => {
                     hapticImpact("medium");
                     const cfg = store.remoteDesktop();
-                    if (cfg) void sendRemoteAbort(cfg).catch(() => undefined);
+                    if (cfg) void sendRemoteAbort(cfg).catch(reportRemoteError);
                   }}
                 >
                   <Text class="text-xs font-medium text-destructive">
@@ -1576,7 +1580,7 @@ function App() {
           if (!cfg) return;
           const next = !store.remoteAutoRoute();
           store.remoteAutoRoute.set(next);
-          void setRemoteDesktopAutoRoute(cfg, next).catch(() => undefined);
+          void setRemoteDesktopAutoRoute(cfg, next).catch(reportRemoteError);
           showNotice(
             tr(
               store.locale(),

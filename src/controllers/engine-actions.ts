@@ -239,12 +239,28 @@ export function createEngineActions(hooks: EngineActionHooks) {
     }
   }
 
+  // Starting, stopping and renewing credentials run one at a time: overlapping starts kill each other's process
+  let gatewayQueue: Promise<unknown> = Promise.resolve();
+  let gatewayBusy = false;
+  function runGatewayTask<T>(task: () => Promise<T>): Promise<T> {
+    const run = gatewayQueue.then(async () => {
+      gatewayBusy = true;
+      try {
+        return await task();
+      } finally {
+        gatewayBusy = false;
+      }
+    });
+    gatewayQueue = run.catch(() => undefined);
+    return run;
+  }
+
   async function startGatewayWithCurrentConfig(
     preserveAuthToken?: string,
     forceRotateCompanion = false,
   ): Promise<string> {
     const relayOrigin = store.customRelayUrl().trim() || undefined;
-    const { companionToken, e2eeKey, relayRoomId } =
+    const { companionToken, e2eeKey, relayRoomId, saved } =
       await loadOrCreateCompanionSecrets(forceRotateCompanion);
     const url = await startLocalGateway({
       localUpstream: store.baseUrl(),
@@ -265,6 +281,7 @@ export function createEngineActions(hooks: EngineActionHooks) {
       },
     });
     store.gatewayRunning.set(true);
+    if (forceRotateCompanion && !saved) showNotice(tr(store.locale(), "notices.pairingNotSaved"));
     return url;
   }
 
@@ -272,28 +289,35 @@ export function createEngineActions(hooks: EngineActionHooks) {
   async function handleRevokeMobilePeer(clientId: string) {
     revokeGatewayPeer(clientId);
     store.connectedMobilePeers.update((list) => list.filter((p) => p.id !== clientId));
-    // Leave the relay a moment to close that phone's socket before this room goes away
-    await new Promise((r) => setTimeout(r, 300));
-    await rotatePairing("settings.peerRevokedNotice");
+    await runGatewayTask(async () => {
+      // Leave the relay a moment to close that phone's socket before this room goes away
+      await new Promise((r) => setTimeout(r, 300));
+      await rotatePairing("settings.peerRevokedNotice");
+    });
   }
 
   async function rotatePairing(doneNotice: I18nKey) {
-    if (!store.gatewayRunning()) return;
+    if (!store.gatewayRunning()) {
+      // Stopped meanwhile: the old credentials must still not work after the next start
+      const { saved } = await loadOrCreateCompanionSecrets(true);
+      showNotice(tr(store.locale(), saved ? doneNotice : "notices.pairingNotSaved"));
+      return;
+    }
     // Preserve developer API authToken so Cursor / Claude Code / MCP stay connected
     const existingAuthToken = getGatewayAuthToken() ?? undefined;
     stopLocalGateway();
     store.gatewayRunning.set(false);
     store.connectedMobilePeers.set([]);
     try {
-      await startGatewayWithCurrentConfig(existingAuthToken, true);
       showNotice(tr(store.locale(), doneNotice));
+      await startGatewayWithCurrentConfig(existingAuthToken, true);
     } catch (err) {
       showNotice(err instanceof Error ? err.message : String(err));
     }
   }
 
   /** Opens the gateway to phones or closes it again. API clients on this computer keep their token. */
-  async function handleTogglePhoneAccess() {
+  async function togglePhoneAccess() {
     const next = !(store.gatewayRunning() && store.phoneAccess());
     const existingAuthToken = getGatewayAuthToken() ?? undefined;
     store.phoneAccess.set(next);
@@ -304,11 +328,12 @@ export function createEngineActions(hooks: EngineActionHooks) {
       store.gatewayAutoStart.set(true);
       showNotice(tr(store.locale(), next ? "notices.phoneAccessOn" : "notices.phoneAccessOff"));
     } catch (err) {
+      store.phoneAccess.set(false);
       showNotice(err instanceof Error ? err.message : String(err));
     }
   }
 
-  async function handleToggleGateway() {
+  async function toggleGateway() {
     if (store.gatewayRunning()) {
       stopLocalGateway();
       store.gatewayRunning.set(false);
@@ -335,21 +360,24 @@ export function createEngineActions(hooks: EngineActionHooks) {
     }
     await saveCustomRelayUrl(clean);
     store.customRelayUrl.set(clean);
-    if (store.gatewayRunning()) {
-      const existingAuthToken = getGatewayAuthToken() ?? undefined;
-      store.gatewayRunning.set(false);
-      store.connectedMobilePeers.set([]);
-      try {
-        await startGatewayWithCurrentConfig(existingAuthToken);
-        const info = formatDisplayRemoteHost(clean);
-        showNotice(
-          info.host
-            ? tr(store.locale(), "remote.switchedRelay", { host: info.host })
-            : tr(store.locale(), "remote.switchedLan"),
-        );
-      } catch (err) {
-        showNotice(err instanceof Error ? err.message : String(err));
-      }
+    if (store.gatewayRunning() || gatewayBusy) {
+      await runGatewayTask(async () => {
+        if (!store.gatewayRunning()) return;
+        const existingAuthToken = getGatewayAuthToken() ?? undefined;
+        store.gatewayRunning.set(false);
+        store.connectedMobilePeers.set([]);
+        try {
+          await startGatewayWithCurrentConfig(existingAuthToken);
+          const info = formatDisplayRemoteHost(clean);
+          showNotice(
+            info.host
+              ? tr(store.locale(), "remote.switchedRelay", { host: info.host })
+              : tr(store.locale(), "remote.switchedLan"),
+          );
+        } catch (err) {
+          showNotice(err instanceof Error ? err.message : String(err));
+        }
+      });
     } else {
       showNotice(
         clean
@@ -527,11 +555,16 @@ export function createEngineActions(hooks: EngineActionHooks) {
     handleStartModel,
     handleStopEngine,
     handleDownloadModel,
-    startGatewayWithCurrentConfig,
-    handleToggleGateway,
-    handleTogglePhoneAccess,
+    autoStartGateway: () => runGatewayTask(() => startGatewayWithCurrentConfig()),
+    // A click while the gateway is changing is dropped: queued, it would undo what is just happening
+    handleToggleGateway: async () => {
+      if (!gatewayBusy) await runGatewayTask(toggleGateway);
+    },
+    handleTogglePhoneAccess: async () => {
+      if (!gatewayBusy) await runGatewayTask(togglePhoneAccess);
+    },
     handleRevokeMobilePeer,
-    handleResetPairingCode: () => rotatePairing("settings.pairingResetNotice"),
+    handleResetPairingCode: () => runGatewayTask(() => rotatePairing("settings.pairingResetNotice")),
     handleSaveCustomRelayUrl,
     handleConnectMcp,
     handleLoadMcpRegistry,

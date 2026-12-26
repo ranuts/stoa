@@ -255,10 +255,10 @@
     "wiredLimitLabel": "macOS GPU Wired Limit",
     "copyCmd": "Copy cmd ↗",
     "copiedWiredLimit": "Copied macOS wired_limit_mb command",
-    "cloudIntro": "Click a provider to configure its API key (OS Keychain) and Base URL. Supports Custom OpenAI-compatible gateways and manual model IDs.",
+    "cloudIntro": "Click a provider to configure its API key and Base URL. Supports Custom OpenAI-compatible gateways and manual model IDs.",
     "providerReady": "Ready · {{count}}",
     "providerSetup": "Setup",
-    "apiKeyLabel": "API Key (OS Keychain)",
+    "apiKeyLabel": "API Key (stays on this device)",
     "fetchBtn": "Fetch",
     "fetchingBtn": "Fetching…",
     "baseUrlLabel": "API Base URL",
@@ -269,7 +269,7 @@
     "fetchFailed": "{{provider}} fetch failed ({{error}}) — you can add model IDs manually",
     "openrouterOAuthBtn": "Sign in with OpenRouter",
     "oauthConnecting": "Connecting…",
-    "openrouterOAuthHint": "Official PKCE sign-in — auto-saves your API key to Keychain.",
+    "openrouterOAuthHint": "Official PKCE sign-in — saves your API key on this device.",
     "openrouterConnected": "OpenRouter connected via OAuth PKCE",
     "failoverPoolActive": "Compliant Failover Pool active ({{count}} providers)",
     "failoverSingleHint": "Add a 2nd provider below to enable automatic 429/5xx failover",
@@ -332,7 +332,7 @@
     "localServerUrl": "Local Server URL",
     "cloudBaseUrl": "Cloud Base URL",
     "cloudModel": "Cloud Model",
-    "cloudApiKey": "Cloud API Key (OS Keychain / DPAPI)",
+    "cloudApiKey": "Cloud API Key (stays on this device)",
     "gmailChromeReuseHint": "Already using your signed-in Google Chrome Gmail session (no setup needed). Fill below only for an external Gmail MCP.",
     "oauthOrTokenPlaceholder": "Leave blank for browser OAuth 2.1 (or paste Token)",
     "githubGhReused": "Reused local GitHub CLI (gh) auth"
@@ -441,6 +441,7 @@
     "openBrowser": "Open ↗"
   },
   "notices": {
+    "pairingNotSaved": "New pairing codes are active, but could not be saved to the keychain. The old ones will work again after a restart.",
     "mcpRemoved": "Removed the MCP server",
     "mcpDisabled": "Turned off {{name}}",
     "mcpConnecting": "Connecting to {{name}}…",

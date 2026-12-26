@@ -19,7 +19,7 @@ export interface E2eeEnvelope {
   delta?: boolean;
 }
 
-export type E2eeKind = "state" | "screen_frame" | "command";
+export type E2eeKind = "state" | "screen_frame" | "command" | "ack";
 
 function envelopeAad(kind: E2eeKind, delta: boolean): Uint8Array<ArrayBuffer> {
   return new Uint8Array(new TextEncoder().encode(`stoa-e2ee-v2|${kind}|${delta ? "1" : "0"}`));

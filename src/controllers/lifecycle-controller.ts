@@ -651,15 +651,27 @@ export function registerAppLifecycle(hooks: AppLifecycleHooks): void {
   });
 
   // 10. Mobile Companion -> Desktop live sync (WebSocket Hibernation for relay, HTTP poll for LAN)
+  let wasPaired = false;
   effect(() => {
     store.remoteRetryNonce();
     const cfg = store.remoteDesktop();
     if (desktop || !cfg) {
+      if (wasPaired) {
+        // What the desktop was doing would otherwise look like this phone's own running reply
+        batch(() => {
+          store.isGenerating.set(false);
+          store.generatingSessionId.set(null);
+          store.streamingOverlay.set(null);
+          store.pendingApproval.set(null);
+        });
+        wasPaired = false;
+      }
       store.remoteConnected.set(false);
       store.remoteLastError.set("");
       return;
     }
     store.remoteLastError.set("");
+    wasPaired = true;
 
     let lastAppliedSessionsRev = -1;
     let answeredApprovalId = "";
@@ -800,8 +812,8 @@ export function registerAppLifecycle(hooks: AppLifecycleHooks): void {
               if (!sawDisconnect) return;
               sawDisconnect = false;
               if (!res.ok || !res.state) return;
+              // The socket delivers the current state; this copy may be older and only feeds the notice
               store.remoteConnected.set(true);
-              applySnapshot(res.state);
               const hasPending = Boolean(res.state.pendingApproval);
               pushAppNotification({
                 category: hasPending ? "approval" : "system",

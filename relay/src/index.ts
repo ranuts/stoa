@@ -22,10 +22,18 @@ export interface Env {
 
 const WS_PROTOCOL = "stoa.v2";
 
+interface PeerAttachment {
+  clientId?: string;
+  name?: string;
+  platform?: string;
+  ip?: string;
+  connectedAt?: number;
+}
+
 /** One opaque ciphertext. `kind` and `delta` are readable for routing and authenticated by the two ends. */
 interface Envelope {
   type: "e2ee";
-  kind: "state" | "screen_frame" | "command";
+  kind: "state" | "screen_frame" | "command" | "ack";
   iv: string;
   ct: string;
   delta?: true;
@@ -35,7 +43,9 @@ function toEnvelope(value: unknown): Envelope | null {
   if (!value || typeof value !== "object") return null;
   const v = value as Record<string, unknown>;
   if (v.type !== "e2ee" || typeof v.iv !== "string" || typeof v.ct !== "string") return null;
-  if (v.kind !== "state" && v.kind !== "screen_frame" && v.kind !== "command") return null;
+  if (v.kind !== "state" && v.kind !== "screen_frame" && v.kind !== "command" && v.kind !== "ack") {
+    return null;
+  }
   return { type: "e2ee", kind: v.kind, iv: v.iv, ct: v.ct, ...(v.delta === true ? { delta: true } : {}) };
 }
 
@@ -88,7 +98,8 @@ function extractToken(request: Request): string {
   return token.length >= 16 ? token : "";
 }
 
-const MAX_MOBILE_PAYLOAD_BYTES = 64 * 1024; // 64 KB
+// Fits the longest prompt the desktop takes (32,000 characters) in any script, encrypted and base64 encoded
+const MAX_MOBILE_PAYLOAD_BYTES = 256 * 1024;
 const MAX_DESKTOP_PAYLOAD_BYTES = 2 * 1024 * 1024; // 2 MB
 
 async function readBoundedJson<T>(request: Request, maxBytes: number): Promise<T | null> {
@@ -128,15 +139,9 @@ export class StoaRoom {
     }> = [];
     const seen = new Set<string>();
     for (const sock of this.ctx.getWebSockets("mobile")) {
-      let att: {
-        clientId?: string;
-        name?: string;
-        platform?: string;
-        ip?: string;
-        connectedAt?: number;
-      } | null = null;
+      let att: PeerAttachment | null = null;
       try {
-        att = sock.deserializeAttachment() as typeof att;
+        att = sock.deserializeAttachment() as PeerAttachment | null;
       } catch {
         att = null;
       }
@@ -307,8 +312,8 @@ export class StoaRoom {
         } catch {
           // ignore if attachment serialization unavailable in test mock
         }
-        // Send immediate snapshot to newly connected mobile client; if DO woke from
-        // hibernation with empty RAM state, ask desktop WS to push a fresh snapshot immediately.
+        // The kept snapshot shows something at once, but misses everything sent as a delta since,
+        // so the desktop is always asked for a fresh one.
         const online = this.isDesktopOnline();
         const state = online ? this.latestState : null;
         try {
@@ -316,9 +321,7 @@ export class StoaRoom {
         } catch {
           // ignore
         }
-        if (online && !state) {
-          this.sendToDesktop({ type: "request_state" });
-        }
+        if (online) this.sendToDesktop({ type: "request_state" });
         this.pushPeersToDesktop();
       }
 
@@ -391,9 +394,9 @@ export class StoaRoom {
       const envelope = toEnvelope(parsed);
       if (envelope?.kind === "state") {
         // A delta lacks the thread list, so it must not replace the full state kept for new phones
-        if (!envelope.delta || !this.latestState) this.latestState = envelope;
+        if (!envelope.delta) this.latestState = envelope;
         this.broadcastToMobiles({ type: "status", ok: true, state: envelope });
-      } else if (envelope?.kind === "screen_frame") {
+      } else if (envelope?.kind === "screen_frame" || envelope?.kind === "ack") {
         this.broadcastToMobiles(envelope);
       } else if (parsed.type === "notify" && (parsed.event === "approval" || parsed.event === "reply")) {
         this.ctx.waitUntil(this.sendOfflinePush(parsed.event));
@@ -422,7 +425,16 @@ export class StoaRoom {
 
     // Phones may only send commands, and only encrypted ones
     const envelope = toEnvelope(parsed);
-    if (envelope?.kind === "command") this.sendToDesktop(envelope);
+    if (envelope?.kind !== "command") return;
+    if (this.ctx.getWebSockets("desktop").length > 0) {
+      this.sendToDesktop(envelope);
+      return;
+    }
+    try {
+      ws.send(JSON.stringify({ type: "undelivered", id: envelope.iv }));
+    } catch {
+      // the phone gives up waiting by itself
+    }
   }
 
   private handleSocketDisconnect(ws: WebSocket): void {

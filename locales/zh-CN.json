@@ -255,10 +255,10 @@
     "wiredLimitLabel": "macOS 显存上限解锁",
     "copyCmd": "复制命令 ↗",
     "copiedWiredLimit": "已复制 macOS wired_limit_mb 命令",
-    "cloudIntro": "点击任一服务商展开配置 API Key（系统 Keychain 加密）与接口地址；支持自定义 OpenAI 兼容网关及手动添加模型。",
+    "cloudIntro": "点击任一服务商展开配置 API Key 与接口地址；支持自定义 OpenAI 兼容网关及手动添加模型。",
     "providerReady": "已配置 · {{count}}",
     "providerSetup": "未配置",
-    "apiKeyLabel": "API Key（系统 Keychain 加密）",
+    "apiKeyLabel": "API Key（仅保存在本设备）",
     "fetchBtn": "验证并拉取",
     "fetchingBtn": "拉取中…",
     "baseUrlLabel": "API 接口地址 (Base URL)",
@@ -269,7 +269,7 @@
     "fetchFailed": "{{provider}} 拉取失败（{{error}}），可手动添加模型 ID",
     "openrouterOAuthBtn": "一键登录 OpenRouter",
     "oauthConnecting": "正在授权…",
-    "openrouterOAuthHint": "官方 PKCE 一键授权，自动写入系统 Keychain，无需复制 Key。",
+    "openrouterOAuthHint": "官方 PKCE 登录，自动将 API Key 保存在本设备。",
     "openrouterConnected": "OpenRouter 已通过官方 OAuth PKCE 连接",
     "failoverPoolActive": "合规多渠道自动降级池已启用（{{count}} 个通道）",
     "failoverSingleHint": "再配置第 2 个云端渠道即可自动开启 429/5xx 故障降级",
@@ -332,7 +332,7 @@
     "localServerUrl": "本地服务地址",
     "cloudBaseUrl": "云端 API 地址",
     "cloudModel": "云端模型名",
-    "cloudApiKey": "云端 API Key（系统 Keychain / DPAPI 加密）",
+    "cloudApiKey": "云端 API Key（仅保存在本设备）",
     "gmailChromeReuseHint": "已通过 Google Chrome 自动复用 Gmail 登录态，无需填写以下内容；仅在使用外部远程 Gmail MCP 时填写。",
     "oauthOrTokenPlaceholder": "留空则自动走浏览器 OAuth 2.1 授权（也可手填 Token）",
     "githubGhReused": "已自动复用本机 GitHub CLI (gh) 登录态"
@@ -441,6 +441,7 @@
     "openBrowser": "浏览器打开 ↗"
   },
   "notices": {
+    "pairingNotSaved": "新的配对凭证已生效，但未能保存到钥匙串；重启后旧凭证会重新可用。",
     "mcpRemoved": "已移除该 MCP 服务",
     "mcpDisabled": "已停用 {{name}}",
     "mcpConnecting": "正在连接 {{name}}…",

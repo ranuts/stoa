@@ -301,6 +301,7 @@ export function connectRemoteDesktopWs(
   let pongTimer: ReturnType<typeof setTimeout> | null = null;
   let retryTimer: ReturnType<typeof setTimeout> | null = null;
   let backoffMs = 1500;
+  let statusQueue: Promise<void> = Promise.resolve();
 
   const clearTimers = () => {
     if (pingTimer) {
@@ -373,6 +374,7 @@ export function connectRemoteDesktopWs(
         try {
           const msg = JSON.parse(raw) as {
             type?: string;
+            id?: string;
             ok?: boolean;
             state?: E2eeEnvelope | null;
             iv?: string;
@@ -381,8 +383,19 @@ export function connectRemoteDesktopWs(
           };
           if (msg.type === "status") {
             const online = Boolean(msg.ok);
-            void openRemoteState(cfg, msg.state).then((state) => {
+            // One after another, so a small update cannot overtake the larger one before it
+            statusQueue = statusQueue.then(async () => {
+              const state = await openRemoteState(cfg, msg.state);
               if (!closed) handlers.onStatus(online, state);
+            }).catch(() => undefined);
+          } else if (msg.type === "undelivered" && msg.id) {
+            pendingCommands.get(msg.id)?.undelivered();
+          } else if (msg.type === "e2ee" && msg.kind === "ack" && cfg.e2eeKey) {
+            void decryptE2eeJson<{ id: string; ok: boolean }>(msg, cfg.e2eeKey, "ack", {
+              // The id ties it to one command, and a wrong clock must still produce a clear refusal
+              allowStale: true,
+            }).then((ack) => {
+              if (ack) pendingCommands.get(ack.id)?.answered(ack.ok === true);
             });
           } else if (msg.type === "e2ee" && msg.kind === "screen_frame") {
             void openRemoteFrame(cfg, msg).then((frame) => {
@@ -488,6 +501,10 @@ async function openRemoteFrame(
   };
 }
 
+const COMMAND_ACK_TIMEOUT_MS = 10_000;
+/** Commands sent through the relay that wait for the desktop's answer, by envelope iv. */
+const pendingCommands = new Map<string, { answered: (ok: boolean) => void; undelivered: () => void }>();
+
 /** Sends one command to the paired desktop, always encrypted: through the relay socket, or by HTTP on LAN. */
 async function sendRemoteCommand(
   cfg: RemoteDesktopConfig,
@@ -496,14 +513,34 @@ async function sendRemoteCommand(
   if (!cfg.e2eeKey) {
     throw new Error("This pairing has no encryption key. Pair again with a new link from the desktop.");
   }
-  const envelope = JSON.stringify(await encryptE2eeJson(payload, cfg.e2eeKey, "command"));
+  const envelope = await encryptE2eeJson(payload, cfg.e2eeKey, "command");
+  const body = JSON.stringify(envelope);
   if (!isRelayRoomUrl(cfg.url)) {
-    return fetchRemoteJson(cfg, "/stoa/v1/command", { method: "POST", body: envelope }, 6000);
+    return fetchRemoteJson(cfg, "/stoa/v1/command", { method: "POST", body }, 6000);
   }
   if (!activeMobileWs || activeMobileWs.readyState !== 1 || activeMobileWsUrl !== cfg.url) {
     throw new Error("Not connected to the desktop. Try again once the connection is back.");
   }
-  activeMobileWs.send(envelope);
+  const ws = activeMobileWs;
+  const accepted = await new Promise<boolean>((resolve, reject) => {
+    const timer = setTimeout(() => {
+      pendingCommands.delete(envelope.iv);
+      reject(new Error("The desktop did not confirm. Check it before sending again."));
+    }, COMMAND_ACK_TIMEOUT_MS);
+    const settle = (finish: () => void) => {
+      clearTimeout(timer);
+      pendingCommands.delete(envelope.iv);
+      finish();
+    };
+    pendingCommands.set(envelope.iv, {
+      answered: (ok) => settle(() => resolve(ok)),
+      undelivered: () => settle(() => reject(new Error("The desktop is offline."))),
+    });
+    ws.send(body);
+  });
+  if (!accepted) {
+    throw new Error("The desktop refused this command. Check that both devices show the right time.");
+  }
   return { ok: true };
 }
 

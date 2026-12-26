@@ -28,6 +28,7 @@ import { DEFAULT_BASE_URL, PRESETS } from "../presets";
 import { setProviderFailoverOrder } from "../provider-pool";
 import type { AttachedDocument } from "../rag";
 import type { PersistedState } from "../storage";
+import { deletePersistedThread } from "../storage";
 import { applyThemePreference, type ThemePreference } from "../theme";
 import type { SearchApiProvider } from "../web";
 import type {
@@ -405,13 +406,22 @@ export function createAppStore(mobile: boolean) {
 
 export type AppStore = ReturnType<typeof createAppStore>;
 
-/** Replaces the visible threads with a paired desktop's, keeping this device's own aside. */
+/**
+ * Replaces the visible threads with a paired desktop's, keeping this device's own aside.
+ * Earlier versions saved mirrored threads as the phone's own; those are dropped, files included.
+ */
 export function mirrorRemoteSessions(store: AppStore, sessions: Session[], activeId: string): void {
   batch(() => {
     if (!store.localThreadsStash()) {
+      const mirrored = new Set(sessions.map((s) => s.id));
+      const own = store.sessions().filter((s) => !mirrored.has(s.id));
+      for (const s of store.sessions()) if (mirrored.has(s.id)) void deletePersistedThread(s.id);
+      const kept = own.length > 0 ? own : [makeSession()];
       store.localThreadsStash.set({
-        sessions: store.sessions(),
-        activeSessionId: store.activeSessionId(),
+        sessions: kept,
+        activeSessionId: kept.some((s) => s.id === store.activeSessionId())
+          ? store.activeSessionId()
+          : kept[0].id,
       });
     }
     store.sessions.set(sessions);

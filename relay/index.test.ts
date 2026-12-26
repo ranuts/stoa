@@ -134,6 +134,31 @@ describe("stoa-relay Worker & StoaRoom", () => {
     expect(mobile.sent.length).toBe(1);
   });
 
+  test("reports a command that no desktop could receive and never keeps a delta as the full state", async () => {
+    const { room, MockWs, sockets } = createMockRoom();
+    const mobile = new MockWs();
+    sockets.push({ ws: mobile, tags: ["mobile"] });
+    const send = (from: InstanceType<typeof MockWs>, msg: unknown) =>
+      room.webSocketMessage(from as unknown as WebSocket, JSON.stringify(msg));
+    await send(mobile, { type: "e2ee", kind: "command", iv: "cmd-1", ct: "b" });
+    expect(JSON.parse(mobile.sent[0])).toEqual({ type: "undelivered", id: "cmd-1" });
+
+    const token = "a".repeat(32);
+    const headers = { Authorization: `Bearer ${token}`, "Content-Type": "application/json" };
+    await room.fetch(
+      new Request("https://relay.example.com/stoa/v1/desktop/push", {
+        method: "POST",
+        headers,
+        body: "{}",
+      }),
+    );
+    const desktop = new MockWs();
+    sockets.push({ ws: desktop, tags: ["desktop"] });
+    await send(desktop, { type: "e2ee", kind: "state", iv: "a", ct: "b", delta: true });
+    const res = await room.fetch(new Request("https://relay.example.com/stoa/v1/status", { headers }));
+    expect(((await res.json()) as { state: unknown }).state).toBeNull();
+  });
+
   test("tells mobiles when the desktop socket fails", async () => {
     const { room, MockWs, sockets } = createMockRoom();
     const desktop = new MockWs();

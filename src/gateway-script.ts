@@ -182,6 +182,9 @@ const COMPANION_TOKEN = String(cfg.companionToken || AUTH_TOKEN);
 const E2EE_KEY = String(cfg.e2eeKey || "");
 const PAIR_PIN = String(cfg.pairPin || "").replace(/\\D/g, "").slice(0, 6);
 const pinAttemptsByIp = new Map();
+// Across all addresses, for the life of one code
+const MAX_PIN_ATTEMPTS = 30;
+let pinAttempts = 0;
 
 let e2eeCryptoKeyPromise = null;
 function b64ToU8(b64) {
@@ -696,19 +699,21 @@ if (RELAY_ORIGIN && RELAY_ROOM_ID && COMPANION_TOKEN && E2EE_KEY) {
       void sendScreenFrameNow(true).then(() => scheduleNextFrame());
     };
 
+    let stateSends = Promise.resolve();
     const sendStateNow = (full = false) => {
       if (ws && ws.readyState === 1) {
         const snap = full ? latestDesktopState : (latestWireSnapshot || latestDesktopState);
         if (!snap) return;
         const isDelta = !full && !Array.isArray(snap.sessions);
-        void (async () => {
+        // One after another, so a small update cannot overtake the larger one before it
+        stateSends = stateSends.then(async () => {
           try {
             const enc = await encryptE2eeEnvelope(snap, "state", isDelta);
             if (enc && ws && ws.readyState === 1) ws.send(JSON.stringify(enc));
           } catch {
             // reconnect will sync state
           }
-        })();
+        });
       }
     };
     // The relay cannot read the state, so tell it only that something happened: it may alert a closed phone app.
@@ -789,8 +794,18 @@ if (RELAY_ORIGIN && RELAY_ROOM_ID && COMPANION_TOKEN && E2EE_KEY) {
             }
             if (msg && msg.type === "e2ee" && msg.iv && msg.ct) {
               void decryptCommandEnvelope(msg).then((cmd) => {
-                if (!cmd || typeof cmd !== "object") return;
+                // The phone waits for this answer: a socket send alone does not prove that anything arrived
+                const answer = (ok) => {
+                  void encryptE2eeEnvelope({ id: msg.iv, ok }, "ack").then((enc) => {
+                    if (enc && sock.readyState === 1) sock.send(JSON.stringify(enc));
+                  }).catch(() => {});
+                };
+                if (!cmd || typeof cmd !== "object") {
+                  answer(false);
+                  return;
+                }
                 if (cmd.type === "screen_control") {
+                  answer(true);
                   if (cmd.action === "start") startScreenStream();
                   else if (cmd.action === "stop") stopScreenStream();
                   else if (cmd.action === "snapshot") void sendScreenFrameNow(true);
@@ -801,11 +816,12 @@ if (RELAY_ORIGIN && RELAY_ROOM_ID && COMPANION_TOKEN && E2EE_KEY) {
                     clearTimeout(screenIdleStopTimer);
                     screenIdleStopTimer = setTimeout(stopScreenStream, 180000);
                   }
-                  void executeScreenInput(cmd).then(() => {
+                  void executeScreenInput(cmd).then((result) => {
+                    answer(Boolean(result?.ok));
                     setTimeout(() => void sendScreenFrameNow(true), 260);
                   });
                 } else {
-                  emitRemoteCmd(cmd);
+                  answer(emitRemoteCmd(cmd));
                 }
               });
               return;
@@ -836,32 +852,9 @@ if (RELAY_ORIGIN && RELAY_ROOM_ID && COMPANION_TOKEN && E2EE_KEY) {
     };
     connectRelayWs();
   } else {
-    // Fallback for Node runtimes without global WebSocket: adaptive push-on-change
-    const pushUrl = \`\${RELAY_ORIGIN}/room/\${RELAY_ROOM_ID}/stoa/v1/desktop/push\`;
-    let relayBusy = false;
-    const pushOnce = async () => {
-      if (relayBusy) return;
-      relayBusy = true;
-      try {
-        const state = latestDesktopState ? await encryptE2eeEnvelope(latestDesktopState, "state") : null;
-        await fetch(pushUrl, {
-          method: "POST",
-          headers: {
-            Authorization: \`Bearer \${COMPANION_TOKEN}\`,
-            ...(RELAY_SECRET ? { "X-Relay-Secret": RELAY_SECRET } : {}),
-            "Content-Type": "application/json",
-          },
-          body: JSON.stringify({ state }),
-        });
-      } catch {
-        // retry next tick
-      } finally {
-        relayBusy = false;
-      }
-    };
-    onDesktopStateChanged = () => { void pushOnce(); };
-    void pushOnce();
-    setInterval(() => { void pushOnce(); }, 10000);
+    // Pushing state over HTTP would look connected while every command from the phone got lost
+    console.log(JSON.stringify({ __stoa_error: "phone access through a relay needs Bun, or Node.js 22 or newer" }));
+    process.exit(1);
   }
 }
 
@@ -1157,11 +1150,19 @@ async function handleRequest(req, res) {
     const rawIp = String(req.socket?.remoteAddress || "").replace(/^::ffff:/, "") || "lan";
     const now = Date.now();
     const bucket = (pinAttemptsByIp.get(rawIp) || []).filter((ts) => now - ts < 60000);
+    if (pinAttempts >= MAX_PIN_ATTEMPTS) {
+      res.writeHead(403, { "Content-Type": "application/json" });
+      res.end(JSON.stringify({ error: { message: "This pairing code is locked after too many attempts. Reset pairing on the desktop." } }));
+      return;
+    }
     if (bucket.length >= 6) {
       res.writeHead(429, { "Content-Type": "application/json" });
       res.end(JSON.stringify({ error: { message: "Too many PIN attempts. Wait 1 minute." } }));
       return;
     }
+    // Counted before the body arrives: guesses sent at the same time must not all pass the check above
+    pinAttempts += 1;
+    pinAttemptsByIp.set(rawIp, [...bucket, now]);
     let body = {};
     try {
       body = JSON.parse((await readBody(req)).toString("utf8") || "{}");
@@ -1172,12 +1173,11 @@ async function handleRequest(req, res) {
     }
     const candidate = String(body.pin || "").replace(/\\D/g, "").slice(0, 6);
     if (!candidate || !safeEqualStr(candidate, PAIR_PIN)) {
-      bucket.push(now);
-      pinAttemptsByIp.set(rawIp, bucket);
       res.writeHead(401, { "Content-Type": "application/json" });
       res.end(JSON.stringify({ error: { message: "Invalid 6-digit pairing code" } }));
       return;
     }
+    pinAttempts -= 1;
     pinAttemptsByIp.delete(rawIp);
     res.writeHead(200, { "Content-Type": "application/json", "Cache-Control": "no-store" });
     res.end(JSON.stringify({
