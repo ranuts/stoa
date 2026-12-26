@@ -1517,11 +1517,14 @@ document.addEventListener("keydown", (e) => {
   }
 });
 
-// Another tab switched to session-only keys: follow it, or our next save would put them back.
+// Another tab changed where keys are kept: follow it, or our next save would undo that,
+// putting removed keys back or erasing the ones it just saved.
 window.addEventListener("storage", (e) => {
-  if (e.key !== STORAGE_SETTINGS_KEY || settings.keyStorage === "session") return;
-  if (loadWebSettings(localStorage, sessionStorage).keyStorage !== "session") return;
-  settings.keyStorage = "session";
+  if (e.key !== STORAGE_SETTINGS_KEY) return;
+  const saved = loadWebSettings(localStorage, sessionStorage);
+  if (saved.keyStorage === settings.keyStorage) return;
+  settings.keyStorage = saved.keyStorage;
+  if (saved.keyStorage === "local") settings.keys = { ...settings.keys, ...saved.keys };
   saveSettings();
   if (settingsOpen) render();
 });

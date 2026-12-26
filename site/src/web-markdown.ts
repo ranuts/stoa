@@ -76,7 +76,7 @@ function renderInline(raw: string): string {
   out = out.replace(/(^|[^*])\*([^*\n]+)\*(?!\*)/g, "$1<em>$2</em>");
 
   for (let i = 0; i < codePlaceholders.length; i++) {
-    out = out.replaceAll(`\u0000CODE${i}\u0000`, codePlaceholders[i]);
+    out = out.replaceAll(`\u0000CODE${i}\u0000`, () => codePlaceholders[i]);
   }
   return out;
 }

@@ -46,3 +46,9 @@ for (let i = 0; i <= md.length; i++) renderMarkdown(md.slice(0, i), "Copy");`;
     expect(html).toContain("&lt;script&gt;");
   });
 });
+
+test("inline code keeps dollar signs as typed", () => {
+  const html = renderMarkdown("Use `$$` and `$&` here");
+  expect(html).toContain(">$$</code>");
+  expect(html).toContain(">$&amp;</code>");
+});
