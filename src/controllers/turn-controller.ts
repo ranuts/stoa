@@ -123,6 +123,8 @@ export function createTurnController(hooks: TurnControllerHooks) {
         cloudProviderKeys: store.cloudProviderKeys(),
         cloudProviderUrls: store.cloudProviderUrls(),
         cloudProviderModels: store.cloudProviderModels(),
+        // Cloud models differ and rarely report their size; 128K is the smallest common one
+        contextTokens: store.routeTarget() === "cloud" ? 128_000 : store.localContextTokens(),
         localRag: store.localRag(),
         attachedDocs: store.attachedDocs(),
         webSearchEnabled: store.webSearchEnabled(),
@@ -248,7 +250,8 @@ export function createTurnController(hooks: TurnControllerHooks) {
         showNotice(tr(store.locale(), "remote.sentToDesktop"));
       } catch (err) {
         const msg = err instanceof Error ? err.message : String(err);
-        showNotice(`Desktop bridge: ${msg}`);
+        if (!overrideText && !store.draft().trim()) store.draft.set(text);
+        showNotice(tr(store.locale(), "notices.desktopSendFailed", { error: msg }));
       }
       return;
     }

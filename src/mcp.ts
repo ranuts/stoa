@@ -1,4 +1,8 @@
+import pkg from "../package.json";
 import { compactToolOutput, type OpenAIToolDef } from "./harness";
+
+/** Identity sent in every MCP `initialize` handshake. */
+export const MCP_CLIENT_INFO = { name: "stoa", version: pkg.version };
 
 export interface McpToolInfo {
   name: string;
@@ -100,7 +104,7 @@ export async function connectMcpServer(
     {
       protocolVersion: "2024-11-05",
       capabilities: {},
-      clientInfo: { name: "stoa", version: "0.1.5" },
+      clientInfo: MCP_CLIENT_INFO,
     },
     cleanToken,
   );

@@ -1,7 +1,7 @@
 import * as fs from "fs/promises";
 import process, { type ChildProcess, spawn } from "process";
 import { compactToolOutput, type OpenAIToolDef } from "./harness";
-import { callMcpTool, connectMcpServer, type McpToolInfo } from "./mcp";
+import { callMcpTool, connectMcpServer, MCP_CLIENT_INFO, type McpToolInfo } from "./mcp";
 
 export type McpTransport = "http" | "stdio";
 
@@ -239,7 +239,7 @@ async function connectGenericStdioMcp(entry: McpRegistryEntry): Promise<McpRegis
   const init = await sendStdioRpc<{ serverInfo?: { name?: string } }>(client, "initialize", {
     protocolVersion: "2024-11-05",
     capabilities: {},
-    clientInfo: { name: "stoa", version: "0.1.4" },
+    clientInfo: MCP_CLIENT_INFO,
   });
   try {
     child.write(`${JSON.stringify({ jsonrpc: "2.0", method: "notifications/initialized" })}\n`);
@@ -288,6 +288,8 @@ export async function connectMcpRegistryEntry(
       status: "connected",
     };
   } catch (err) {
+    // A server that failed its handshake may still be running.
+    if (entry.transport === "stdio") disconnectRegistryStdio(entry.id);
     return {
       id: entry.id,
       name: entry.name,

@@ -3,6 +3,7 @@ import { spawn } from "process";
 import { Picker } from "nsh";
 import { FileDialog, isAvailable as isDesktop } from "nsh/desktop";
 import { detectPlatform } from "./platform";
+import { versionedApiBase } from "./client";
 import { maskSecretsForCloud } from "./secret-mask";
 import type { ChatMessage } from "./types";
 
@@ -298,15 +299,15 @@ export async function fetchEmbeddings(
   texts: string[],
   config: EmbeddingConfig,
   signal?: AbortSignal,
+  /** Called after each finished batch, so a later failure does not lose earlier vectors. */
+  onBatch?: (start: number, vectors: number[][]) => void,
 ): Promise<number[][] | null> {
   if (!config.baseUrl.trim() || !config.model.trim() || texts.length === 0) return null;
   if (signal?.aborted) return null;
   const cleanBase = config.baseUrl.trim().replace(/\/+$/, "");
-  const url = cleanBase.endsWith("/v1")
-    ? `${cleanBase}/embeddings`
-    : cleanBase.endsWith("/embeddings")
-      ? cleanBase
-      : `${cleanBase}/v1/embeddings`;
+  const url = cleanBase.endsWith("/embeddings")
+    ? cleanBase
+    : `${versionedApiBase(cleanBase)}/embeddings`;
   const headers: Record<string, string> = { "Content-Type": "application/json" };
   if (config.apiKey?.trim()) headers.Authorization = `Bearer ${config.apiKey.trim()}`;
 
@@ -340,6 +341,7 @@ export async function fetchEmbeddings(
       const vecs = (json.data ?? []).map((d) => d.embedding ?? []);
       if (vecs.length !== batch.length) return null;
       allVecs.push(...vecs);
+      onBatch?.(start, vecs);
     } catch {
       return null;
     } finally {
@@ -419,7 +421,8 @@ export async function retrieveFromDocumentsHybrid(
   }
 
   const bm25Ranked = rankChunksBm25(allChunks, query);
-  const bm25Order = bm25Ranked.map((r) => r.order);
+  // Chunks with no query term have no lexical rank; listing them would vote for document order.
+  const bm25Order = bm25Ranked.filter((r) => r.score > 0).map((r) => r.order);
 
 function fnv1aHex(text: string): string {
   let h = 0x811c9dc5;
@@ -450,7 +453,26 @@ function makeEmbeddingCacheKey(model: string, c: TextChunk): string {
     return null;
   });
 
-  const queryVecs = await fetchEmbeddings([query, ...missingTexts], embeddingConfig, signal);
+  // Everything this query needs must fit, or a large document would evict its own vectors.
+  const cacheLimit = Math.max(MAX_EMBEDDING_CACHE, allChunks.length);
+  const queryVecs = await fetchEmbeddings(
+    [query, ...missingTexts],
+    embeddingConfig,
+    signal,
+    (start, vectors) => {
+      vectors.forEach((vec, i) => {
+        // Index 0 is the query itself.
+        const chunkIdx = missingIdx[start + i - 1];
+        if (chunkIdx === undefined || vec.length === 0) return;
+        embeddingCache.set(makeEmbeddingCacheKey(embeddingConfig.model, allChunks[chunkIdx]), vec);
+      });
+      while (embeddingCache.size > cacheLimit) {
+        const oldest = embeddingCache.keys().next().value;
+        if (oldest === undefined) break;
+        embeddingCache.delete(oldest);
+      }
+    },
+  );
   if (!queryVecs || queryVecs.length !== 1 + missingTexts.length) {
     const topBm25 = bm25Ranked
       .slice(0, topK)
@@ -474,15 +496,7 @@ function makeEmbeddingCacheKey(model: string, c: TextChunk): string {
 
   const qVec = queryVecs[0];
   missingIdx.forEach((chunkIdx, i) => {
-    const vec = queryVecs[i + 1];
-    chunkVecs[chunkIdx] = vec;
-    const c = allChunks[chunkIdx];
-    const key = makeEmbeddingCacheKey(embeddingConfig.model, c);
-    if (embeddingCache.size >= MAX_EMBEDDING_CACHE) {
-      const first = embeddingCache.keys().next().value;
-      if (first) embeddingCache.delete(first);
-    }
-    embeddingCache.set(key, vec);
+    chunkVecs[chunkIdx] = queryVecs[i + 1];
   });
 
   const vectorOrder = chunkVecs
@@ -669,25 +683,78 @@ export async function pickLocalDocuments(): Promise<AttachedDocument[]> {
   }
 }
 
-export function applyLocalRagIfLong(prompt: string, thresholdChars = 4500): {
+/** Used when the caller does not know the model's context size (about 15K English tokens). */
+const DEFAULT_PROMPT_BUDGET_CHARS = 48_000;
+const PROMPT_CONTEXT_SHARE = 0.6;
+const LATIN_CHARS_PER_TOKEN = 3.2;
+
+/**
+ * Characters one prompt may take in a model's context, leaving the rest for the
+ * system prompt, history and the reply. CJK text counts one token per character.
+ */
+export function promptCharBudget(contextTokens: number, prompt: string): number {
+  let cjk = 0;
+  for (let i = 0; i < prompt.length; i++) {
+    if (prompt.charCodeAt(i) >= 0x2e80) cjk++;
+  }
+  const cjkShare = prompt.length > 0 ? cjk / prompt.length : 0;
+  const tokensPerChar = cjkShare + (1 - cjkShare) / LATIN_CHARS_PER_TOKEN;
+  return Math.floor((contextTokens * PROMPT_CONTEXT_SHARE) / tokensPerChar);
+}
+
+/** Moves a cut point off the middle of a surrogate pair. */
+function safeCut(text: string, at: number): number {
+  const c = text.charCodeAt(at);
+  return c >= 0xdc00 && c <= 0xdfff ? at - 1 : at;
+}
+
+/**
+ * Shortens a prompt only when it exceeds `budgetChars`. The beginning and end
+ * stay verbatim; the middle is replaced by its most relevant excerpts, in order.
+ */
+export function applyLocalRagIfLong(prompt: string, budgetChars = DEFAULT_PROMPT_BUDGET_CHARS): {
   prompt: string;
   compacted: boolean;
   keptChunks: number;
   totalChunks: number;
 } {
-  if (prompt.length <= thresholdChars) {
+  const budget = Math.max(2000, budgetChars);
+  if (prompt.length <= budget) {
     return { prompt, compacted: false, keptChunks: 1, totalChunks: 1 };
   }
 
-  const query = prompt.slice(-300);
-  const all = chunkDocument(prompt);
-  const top = scoreChunks(all, query, 5);
-  const contextBody = top.map((c) => `[Excerpt ${c.index + 1}]\n${c.text}`).join("\n\n");
+  const edge = Math.floor(budget * 0.35);
+  const headEnd = safeCut(prompt, edge);
+  const tailStart = safeCut(prompt, prompt.length - edge);
+  const head = prompt.slice(0, headEnd);
+  const tail = prompt.slice(tailStart);
+  const middle = prompt.slice(headEnd, tailStart);
+  const opening =
+    `[Note: this message was too long for the model's context, so its middle ` +
+    `(${middle.length} characters) was shortened. The text before and after this note is ` +
+    `complete. Below are the excerpts of the middle most relevant to the request, in their original order.]`;
+  const closing = "[End of the shortened middle]";
+
+  const all = chunkDocument(middle);
+  const query = `${head.slice(0, 300)}\n${tail.slice(-300)}`;
+  let room = budget - head.length - tail.length - opening.length - closing.length - 8;
+  const kept: Array<{ order: number; text: string }> = [];
+  for (const { chunk, score, order } of rankChunksBm25(all, query)) {
+    if (score <= 0) break;
+    const text = `[Excerpt ${chunk.index + 1}/${all.length}]\n${chunk.text}\n\n`;
+    if (text.length > room) continue;
+    room -= text.length;
+    kept.push({ order, text });
+  }
+  const excerpts = kept
+    .sort((a, b) => a.order - b.order)
+    .map((k) => k.text)
+    .join("");
 
   return {
-    prompt: `Relevant excerpts retrieved locally (${top.length}/${all.length} chunks):\n\n${contextBody}\n\nUser request:\n${query}`,
+    prompt: `${head}\n\n${opening}\n\n${excerpts}${closing}\n\n${tail}`,
     compacted: true,
-    keptChunks: top.length,
+    keptChunks: kept.length,
     totalChunks: all.length,
   };
 }

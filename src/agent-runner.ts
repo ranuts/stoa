@@ -33,7 +33,7 @@ import {
   recordProviderSuccess,
 } from "./provider-pool";
 import {
-  applyLocalRagIfLong,
+  applyLocalRagIfLong, promptCharBudget,
   compactConversationHistory,
   offloadHistoryImages,
   retrieveFromDocumentsHybrid,
@@ -78,6 +78,7 @@ export interface AgentTurnContext {
   cloudProviderKeys?: Record<string, string>;
   cloudProviderUrls?: Record<string, string>;
   cloudProviderModels?: Record<string, string[]>;
+  contextTokens: number;
   localRag: boolean;
   attachedDocs: AttachedDocument[];
   embeddingConfig?: EmbeddingConfig;
@@ -288,7 +289,7 @@ export async function executeAssistantTurn(ctx: AgentTurnContext): Promise<strin
       syncTools();
     }
   } else if (ctx.localRag) {
-    const rag = applyLocalRagIfLong(userText);
+    const rag = applyLocalRagIfLong(userText, promptCharBudget(ctx.contextTokens, userText));
     if (rag.compacted) {
       promptToSend = rag.prompt;
       executedTools.push({

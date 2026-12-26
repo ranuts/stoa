@@ -1,3 +1,5 @@
+import { versionedApiBase } from "./client";
+
 export type CloudProviderId =
   | "claude-cli"
   | "codex-cli"
@@ -245,7 +247,7 @@ export function isCloudConfigReady(
 }
 
 /**
- * Validates an API key and fetches live available model IDs via GET /v1/models.
+ * Validates an API key and fetches live available model IDs via the provider's `/models` endpoint.
  */
 export async function fetchProviderModels(
   baseUrl: string,
@@ -257,7 +259,7 @@ export async function fetchProviderModels(
     return { ok: true, models: preset?.models ?? [] };
   }
   const isAnthropic = clean.toLowerCase().includes("anthropic.com");
-  const endpoint = clean.endsWith("/v1") ? `${clean}/models` : `${clean}/v1/models`;
+  const endpoint = `${versionedApiBase(clean)}/models`;
   const ctrl = new AbortController();
   const timer = setTimeout(() => ctrl.abort(), 8000);
   try {

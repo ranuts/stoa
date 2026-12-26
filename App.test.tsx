@@ -57,7 +57,7 @@ test("local RAG compacts massive prompts, queries mounted files, and trims old t
   const needle = "The exact x2t-wasm bundle size is 6.6 MB after brotli compression. ";
   const bigPrompt = `${filler}\n${needle}\n${filler}\nQuestion: What is the x2t-wasm bundle size?`;
 
-  const rag = applyLocalRagIfLong(bigPrompt);
+  const rag = applyLocalRagIfLong(bigPrompt, 4500);
   expect(rag.compacted).toBe(true);
   expect(rag.prompt).toContain("6.6 MB");
   expect(rag.prompt.length).toBeLessThan(bigPrompt.length);

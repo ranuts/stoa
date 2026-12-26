@@ -22,24 +22,65 @@ export interface WebGroundingOutcome {
   provider: "chrome" | "tavily" | "brave" | "none";
 }
 
-async function fetchWithTimeout(
-  url: string,
-  init: RequestInit = {},
-  timeoutMs = 6000,
-  parentSignal?: AbortSignal,
-): Promise<Response> {
-  const ctrl = new AbortController();
-  const onParentAbort = () => ctrl.abort();
-  if (parentSignal) {
-    if (parentSignal.aborted) ctrl.abort();
-    else parentSignal.addEventListener("abort", onParentAbort, { once: true });
+interface FetchedText {
+  res: Response;
+  text: string;
+  /** The body was longer than the byte limit and was cut. */
+  truncated: boolean;
+}
+
+const MAX_BODY_BYTES = 2 * 1024 * 1024;
+
+async function readBodyCapped(res: Response, maxBytes: number): Promise<{ text: string; truncated: boolean }> {
+  if (!res.body) return { text: await res.text(), truncated: false };
+  const reader = res.body.getReader();
+  const decoder = new TextDecoder();
+  let text = "";
+  let received = 0;
+  while (true) {
+    const { done, value } = await reader.read();
+    if (done || !value) return { text: text + decoder.decode(), truncated: false };
+    const room = maxBytes - received;
+    if (value.length > room) {
+      text += decoder.decode(value.subarray(0, room));
+      void reader.cancel().catch(() => undefined);
+      return { text, truncated: true };
+    }
+    received += value.length;
+    text += decoder.decode(value, { stream: true });
   }
-  const timer = setTimeout(() => ctrl.abort(), timeoutMs);
+}
+
+/** Fetches a URL and reads its body; `timeoutMs` covers both, `maxBytes` caps the body. */
+async function fetchText(
+  url: string,
+  init: RequestInit,
+  timeoutMs: number,
+  maxBytes: number,
+  parentSignal?: AbortSignal,
+): Promise<FetchedText> {
+  const ctrl = new AbortController();
+  let onAbort: () => void = () => undefined;
+  const aborted = new Promise<never>((_, reject) => {
+    onAbort = () => {
+      ctrl.abort();
+      reject(new Error(parentSignal?.aborted ? "Aborted" : `Timed out after ${timeoutMs}ms`));
+    };
+  });
+  const timer = setTimeout(onAbort, timeoutMs);
+  if (parentSignal?.aborted) onAbort();
+  else parentSignal?.addEventListener("abort", onAbort, { once: true });
+  const request = (async () => {
+    const res = await fetch(url, { ...init, signal: ctrl.signal });
+    return { res, ...(await readBodyCapped(res, maxBytes)) };
+  })();
   try {
-    return await fetch(url, { ...init, signal: ctrl.signal });
+    return await Promise.race([request, aborted]);
   } finally {
     clearTimeout(timer);
-    parentSignal?.removeEventListener("abort", onParentAbort);
+    parentSignal?.removeEventListener("abort", onAbort);
+    // When the timeout won, the request rejects later with nobody listening.
+    request.catch(() => undefined);
   }
 }
 
@@ -152,7 +193,7 @@ export async function rewriteSearchQuery(opts: {
     if (opts.route !== "cloud") {
       bodyPayload.chat_template_kwargs = { enable_thinking: false };
     }
-    const res = await fetchWithTimeout(
+    const { res, text: body } = await fetchText(
       buildChatUrl(opts.baseUrl),
       {
         method: "POST",
@@ -160,10 +201,11 @@ export async function rewriteSearchQuery(opts: {
         body: JSON.stringify(bodyPayload),
       },
       4500,
+      MAX_BODY_BYTES,
       opts.signal,
     );
     if (!res.ok) return opts.userText;
-    const data = (await res.json()) as {
+    const data = JSON.parse(body) as {
       choices?: Array<{ message?: { content?: string } }>;
     };
     const raw = stripXmlTags(
@@ -198,7 +240,7 @@ export async function searchViaCloudApi(
   if (!key || !q || config.provider === "none") return [];
 
   if (config.provider === "tavily") {
-    const res = await fetchWithTimeout(
+    const { res, text: body } = await fetchText(
       "https://api.tavily.com/search",
       {
         method: "POST",
@@ -211,10 +253,11 @@ export async function searchViaCloudApi(
         }),
       },
       8000,
+      MAX_BODY_BYTES,
       signal,
     );
     if (!res.ok) throw new Error(`Tavily HTTP ${res.status}`);
-    const data = (await res.json()) as {
+    const data = JSON.parse(body) as {
       results?: Array<{ title?: string; url?: string; content?: string }>;
     };
     return (data.results ?? [])
@@ -229,7 +272,7 @@ export async function searchViaCloudApi(
 
   if (config.provider === "brave") {
     const url = `https://api.search.brave.com/res/v1/web/search?q=${encodeURIComponent(q)}&count=${limit}`;
-    const res = await fetchWithTimeout(
+    const { res, text: body } = await fetchText(
       url,
       {
         headers: {
@@ -238,10 +281,11 @@ export async function searchViaCloudApi(
         },
       },
       8000,
+      MAX_BODY_BYTES,
       signal,
     );
     if (!res.ok) throw new Error(`Brave Search HTTP ${res.status}`);
-    const data = (await res.json()) as {
+    const data = JSON.parse(body) as {
       web?: { results?: Array<{ title?: string; url?: string; description?: string }> };
     };
     return (data.web?.results ?? [])
@@ -327,70 +371,152 @@ export async function buildWebGroundingContext(
   return { query: effectiveQuery, contextBlock: "", sources: [], provider: "none" };
 }
 
-function isBlockedSsrfHost(hostname: string): boolean {
-  const h = hostname.trim().toLowerCase().replace(/^\[|\]$/g, "");
+function isPrivateIpv4([a, b, c]: number[]): boolean {
+  return (
+    a === 0 ||
+    a === 10 ||
+    a === 127 ||
+    a >= 224 || // multicast, reserved, broadcast
+    (a === 100 && b >= 64 && b <= 127) ||
+    (a === 169 && b === 254) ||
+    (a === 172 && b >= 16 && b <= 31) ||
+    (a === 192 && b === 168) ||
+    (a === 192 && b === 0 && c === 0) ||
+    (a === 198 && (b === 18 || b === 19))
+  );
+}
+
+function parseIpv4(host: string): number[] | null {
+  const parts = host.split(".");
+  if (parts.length !== 4 || !parts.every((p) => /^\d{1,3}$/.test(p))) return null;
+  const nums = parts.map(Number);
+  return nums.every((n) => n <= 255) ? nums : null;
+}
+
+/** Expands an IPv6 literal (without brackets) to its eight 16-bit groups. */
+function parseIpv6(host: string): number[] | null {
+  let text = host.split("%")[0];
+  const lastColon = text.lastIndexOf(":");
+  if (text.includes(".")) {
+    const v4 = parseIpv4(text.slice(lastColon + 1));
+    if (!v4) return null;
+    const hex = (hi: number, lo: number) => ((hi << 8) | lo).toString(16);
+    text = `${text.slice(0, lastColon + 1)}${hex(v4[0], v4[1])}:${hex(v4[2], v4[3])}`;
+  }
+  const halves = text.split("::");
+  if (halves.length > 2) return null;
+  const [head, tail] = halves.map((h) => (h ? h.split(":") : []));
+  const missing = 8 - head.length - (tail?.length ?? 0);
+  if (tail ? missing < 1 : missing !== 0) return null;
+  const groups = [...head, ...Array<string>(missing).fill("0"), ...(tail ?? [])];
+  if (!groups.every((g) => /^[0-9a-f]{1,4}$/.test(g))) return null;
+  return groups.map((g) => parseInt(g, 16));
+}
+
+function isPrivateIpv6(g: number[]): boolean {
+  const v4At = (i: number) => isPrivateIpv4([g[i] >> 8, g[i] & 255, g[i + 1] >> 8, g[i + 1] & 255]);
+  const zeroUntil = (n: number) => g.slice(0, n).every((x) => x === 0);
+  // `::`, `::1` and IPv4-compatible, then IPv4-mapped and IPv4-translated addresses.
+  if (zeroUntil(6)) return g[6] === 0 || v4At(6);
+  if (zeroUntil(5) && g[5] === 0xffff) return v4At(6);
+  if (zeroUntil(4) && g[4] === 0xffff && g[5] === 0) return v4At(6);
+  // NAT64 and 6to4 embed the IPv4 address they reach.
+  if (g[0] === 0x64 && g[1] === 0xff9b) return g[2] !== 0 || v4At(6);
+  if (g[0] === 0x2002) return v4At(1);
+  if (g[0] === 0x2001 && g[1] === 0) return true; // Teredo
+  return (
+    (g[0] & 0xfe00) === 0xfc00 || // fc00::/7
+    (g[0] & 0xff80) === 0xfe80 || // fe80::/10 and fec0::/10
+    (g[0] & 0xff00) === 0xff00 // multicast
+  );
+}
+
+/** Names that never belong to a public site. */
+const PRIVATE_NAME_SUFFIXES = ["localhost", "local", "internal", "intranet", "lan", "home.arpa"];
+
+/** Public DNS services whose names resolve to loopback or to an address in the name. */
+const WILDCARD_DNS_SUFFIXES = [
+  "nip.io", "sslip.io", "xip.io", "backname.io", "localtest.me", "lvh.me", "vcap.me",
+  "lacolhost.com", "local.gd", "localho.st", "traefik.me",
+];
+
+/**
+ * Whether a URL host is loopback, private or link-local. NSH has no DNS lookup, so
+ * a public name whose record points at a private address is not detected.
+ */
+export function isBlockedSsrfHost(hostname: string): boolean {
+  const h = hostname.trim().toLowerCase().replace(/\.+$/, "");
   if (!h) return true;
-  if (h === "localhost" || h.endsWith(".localhost") || h === "::1" || h === "0.0.0.0") {
-    return true;
+  if (h.startsWith("[") || h.includes(":")) {
+    const v6 = parseIpv6(h.replace(/^\[|\]$/g, ""));
+    return !v6 || isPrivateIpv6(v6);
   }
-  if (h.startsWith("fe80:") || h.startsWith("fc") || h.startsWith("fd") || h.startsWith("::ffff:")) {
-    return true;
+  const v4 = parseIpv4(h);
+  if (v4) return isPrivateIpv4(v4);
+  // A single label resolves through the local network's search domain.
+  if (!h.includes(".")) return true;
+  return [...PRIVATE_NAME_SUFFIXES, ...WILDCARD_DNS_SUFFIXES].some((d) => h === d || h.endsWith(`.${d}`));
+}
+
+const PAGE_TIMEOUT_MS = 15_000;
+const MAX_REDIRECTS = 5;
+const REDIRECT_STATUSES = new Set([301, 302, 303, 307, 308]);
+
+function parsePublicUrl(raw: string, base?: URL): URL {
+  let url: URL;
+  try {
+    url = new URL(raw, base);
+  } catch {
+    throw new Error("Invalid URL");
   }
-  const parts = h.split(".");
-  if (parts.length === 4 && parts.every((p) => /^\d+$/.test(p))) {
-    const [a, b] = parts.map(Number);
-    if (a === 127 || a === 10 || a === 0) return true;
-    if (a === 169 && b === 254) return true;
-    if (a === 172 && b >= 16 && b <= 31) return true;
-    if (a === 192 && b === 168) return true;
-    if (a === 100 && b >= 64 && b <= 127) return true;
+  if (url.protocol !== "http:" && url.protocol !== "https:") {
+    throw new Error("Only http:// and https:// URLs are supported");
   }
-  return false;
+  if (isBlockedSsrfHost(url.hostname)) {
+    throw new Error(
+      base
+        ? "Blocked redirect to private/loopback URL (SSRF protection)"
+        : "Blocked private/loopback URL (SSRF protection)",
+    );
+  }
+  return url;
 }
 
 /**
  * Fetches an explicit user- or tool-specified URL and extracts readable plain text.
- * Blocks loopback, RFC1918, and cloud metadata IP ranges to prevent SSRF.
+ * Every hop, redirects included, is checked before its request is sent.
  */
 export async function fetchWebPage(rawUrl: string, maxChars = 6000): Promise<string> {
-  const url = rawUrl.trim();
-  if (!/^https?:\/\//i.test(url)) {
+  if (!/^https?:\/\//i.test(rawUrl.trim())) {
     throw new Error("Only http:// and https:// URLs are supported");
   }
-  let parsed: URL;
-  try {
-    parsed = new URL(url);
-  } catch {
-    throw new Error("Invalid URL");
-  }
-  if (isBlockedSsrfHost(parsed.hostname)) {
-    throw new Error("Blocked private/loopback URL (SSRF protection)");
-  }
-  const res = await fetchWithTimeout(
-    url,
-    {
-      headers: {
-        "User-Agent":
-          "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36",
-        Accept: "text/html,application/json,text/plain,*/*",
+  let url = parsePublicUrl(rawUrl.trim());
+  const deadline = Date.now() + PAGE_TIMEOUT_MS;
+  for (let hop = 0; hop <= MAX_REDIRECTS; hop++) {
+    const { res, text: raw, truncated } = await fetchText(
+      url.href,
+      {
+        redirect: "manual",
+        headers: {
+          "User-Agent":
+            "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36",
+          Accept: "text/html,application/json,text/plain,*/*",
+        },
       },
-    },
-    8000,
-  );
-  if (res.url) {
-    try {
-      const finalUrl = new URL(res.url);
-      if (isBlockedSsrfHost(finalUrl.hostname)) {
-        throw new Error("Blocked redirect to private/loopback URL (SSRF protection)");
-      }
-    } catch (err) {
-      if (err instanceof Error && err.message.includes("SSRF")) throw err;
+      Math.max(1, deadline - Date.now()),
+      MAX_BODY_BYTES,
+    );
+    const location = REDIRECT_STATUSES.has(res.status) ? res.headers.get("location") : null;
+    if (location) {
+      url = parsePublicUrl(location, url);
+      continue;
     }
+    if (!res.ok) {
+      throw new Error(`HTTP ${res.status} fetching ${url.href}`);
+    }
+    const text = stripHtmlToText(raw);
+    if (text.length > maxChars) return `${text.slice(0, maxChars)}\n…[truncated]`;
+    return truncated ? `${text}\n…[truncated]` : text;
   }
-  if (!res.ok) {
-    throw new Error(`HTTP ${res.status} fetching ${url}`);
-  }
-  const raw = await res.text();
-  const text = stripHtmlToText(raw);
-  return text.length > maxChars ? `${text.slice(0, maxChars)}\n…[truncated]` : text;
+  throw new Error(`Too many redirects (more than ${MAX_REDIRECTS})`);
 }

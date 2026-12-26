@@ -6,11 +6,19 @@ function normalizeBaseUrl(raw: string, fallback = "http://127.0.0.1:8080"): stri
   return raw.trim().replace(/\/+$/, "") || fallback;
 }
 
+/**
+ * Appends `/v1` unless the base URL already ends in a version segment
+ * (`/v1`, GLM's `/v4`, Gemini's `/v1beta`).
+ */
+export function versionedApiBase(baseUrl: string): string {
+  const clean = normalizeBaseUrl(baseUrl);
+  return /\/v\d+(?:(?:alpha|beta|preview)\d*)?$/i.test(clean) ? clean : `${clean}/v1`;
+}
+
 export function buildChatUrl(baseUrl: string): string {
   const clean = normalizeBaseUrl(baseUrl);
-  if (clean.endsWith("/v1")) return `${clean}/chat/completions`;
   if (clean.endsWith("/chat/completions")) return clean;
-  return `${clean}/v1/chat/completions`;
+  return `${versionedApiBase(clean)}/chat/completions`;
 }
 
 async function fetchWithTimeout(
@@ -565,6 +573,12 @@ async function streamAnthropicChat(params: StreamChatParams): Promise<StreamChat
   };
 }
 
+/** Providers name the thinking text `reasoning_content` (DeepSeek, GLM) or `reasoning` (OpenRouter, vLLM). */
+function readReasoning(part: { reasoning_content?: string; reasoning?: unknown }): string | undefined {
+  if (part.reasoning_content) return part.reasoning_content;
+  return typeof part.reasoning === "string" && part.reasoning ? part.reasoning : undefined;
+}
+
 export async function streamChat(params: StreamChatParams): Promise<StreamChatResult> {
   if (params.route === "cloud" && isAnthropicEndpoint(params.baseUrl)) {
     return await streamAnthropicChat(params);
@@ -645,6 +659,7 @@ export async function streamChat(params: StreamChatParams): Promise<StreamChatRe
           delta?: {
             content?: string;
             reasoning_content?: string;
+            reasoning?: unknown;
             tool_calls?: Array<{
               index?: number;
               id?: string;
@@ -665,11 +680,9 @@ export async function streamChat(params: StreamChatParams): Promise<StreamChatRe
         finishReason = chunk.choices[0].finish_reason;
       }
       const delta = chunk.choices?.[0]?.delta;
-      if (delta?.content || delta?.reasoning_content) {
-        params.onDelta({
-          content: delta.content,
-          reasoning: delta.reasoning_content,
-        });
+      const reasoning = delta ? readReasoning(delta) : undefined;
+      if (delta?.content || reasoning) {
+        params.onDelta({ content: delta?.content, reasoning });
       }
       if (delta?.tool_calls) {
         for (const tc of delta.tool_calls) {
@@ -712,6 +725,7 @@ export async function streamChat(params: StreamChatParams): Promise<StreamChatRe
         message?: {
           content?: string;
           reasoning_content?: string;
+          reasoning?: unknown;
           tool_calls?: Array<{
             id?: string;
             function?: { name?: string; arguments?: string };
@@ -721,11 +735,9 @@ export async function streamChat(params: StreamChatParams): Promise<StreamChatRe
       timings?: LlamaTimings;
     };
     const msg = json.choices?.[0]?.message;
-    if (msg?.content || msg?.reasoning_content) {
-      params.onDelta({
-        content: msg.content,
-        reasoning: msg.reasoning_content,
-      });
+    const reasoning = msg ? readReasoning(msg) : undefined;
+    if (msg?.content || reasoning) {
+      params.onDelta({ content: msg?.content, reasoning });
     }
     if (msg?.tool_calls) {
       msg.tool_calls.forEach((tc, idx) => {

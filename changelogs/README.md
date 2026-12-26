@@ -4,6 +4,7 @@ Process notes, architecture decisions, and verification logs for `chaxus/stoa`.
 
 | Date | Entry | Summary |
 | --- | --- | --- |
+| 2026-12-27 | [outbound-requests-and-context](2026-12-27-outbound-requests-and-context.md) | Shorten only prompts that exceed the context, block page reads of local services, support versioned provider URLs, and stop MCP servers on exit |
 | 2026-12-27 | [verified-local-runtime](2026-12-27-verified-local-runtime.md) | Pin and verify downloaded engines, make them start, detect port conflicts, and keep read-aloud on the device |
 | 2026-12-27 | [remote-gateway-security](2026-12-27-remote-gateway-security.md) | Keep pairing secrets off the relay, encrypt every phone command, bind approvals to one request, stay local by default, and fix cancellation and the Anthropic endpoint |
 | 2026-12-27 | [web-workbench-hardening](2026-12-27-web-workbench-hardening.md) | Fix the Markdown hang, remove the non-working relay mode, verify OAuth state, add security headers and session-only keys, and guard deploys against a missing OTA manifest |

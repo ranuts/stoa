@@ -1,3 +1,4 @@
+import { disconnectAllRegistryStdio } from "./mcp-registry";
 import { Notifications, UrlScheme } from "nsh";
 import { Application, GlobalShortcut, Window } from "nsh/desktop";
 import { cancelActiveDownload, stopManagedEngine } from "./engine";
@@ -104,6 +105,7 @@ export function registerDesktopBridge(handlers: DesktopBridgeHandlers): () => vo
     }
     clearSystemBars();
     disconnectChromeMcp();
+    disconnectAllRegistryStdio();
     stopLocalGateway();
     cancelActiveDownload();
     stopManagedEngine();
