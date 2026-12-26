@@ -17,13 +17,17 @@ export interface ToolRiskAssessment {
 
 // Where a command name can start: the line, after a separator, or inside quotes / $(…) passed to
 // another shell, optionally behind wrappers such as `env`, `xargs` or `VAR=1`, or a path prefix.
-const CMD_WRAPPERS = "env|command|nohup|time|timeout|nice|ionice|setsid|stdbuf|caffeinate|exec|xargs|if|elif|while|until|then|do|else";
-// A wrapper may take a few options and values of its own before the command (`xargs -n 1 rm`)
-const CMD_START = `(?:^|[;&|\\n\\r\`("'{])\\s*(?:!\\s*)?(?:(?:(?:/[^\\s]*/)?(?:${CMD_WRAPPERS})\\b(?:\\s+[^\\s;&|]+){0,6}?|\\w+=\\S*)\\s+){0,4}\\\\?(?:/[^\\s]*/)?`;
+// Shell words and wrappers that put the command right after their own dash options
+const PLAIN_PREFIX =
+  "(?:(?:(?:/[^\\s]*/)?(?:command|builtin|nohup|time|setsid)|if|elif|while|until|then|do|else)\\b(?:\\s+-\\S+)*|!|\\w+=\\S*)\\s+";
+// These also take values before the command (`xargs -n 1 rm`, `timeout 5 rm`)
+const VALUE_PREFIX =
+  "(?:/[^\\s]*/)?(?:env|exec|timeout|nice|ionice|stdbuf|caffeinate|xargs|watch|parallel)\\b(?:\\s+-\\S+)*(?:\\s+[^\\s;&|]+){0,6}?\\s+";
+const CMD_START = `(?:^|[;&|\\n\\r\`("'{)])[^\\S\\n\\r]*(?:${PLAIN_PREFIX})*(?:${VALUE_PREFIX}(?:${PLAIN_PREFIX})*){0,4}(?:/[^\\s]*/)?`;
 const ARGS = "[^;&|\\n]*";
 
 const HIGH_RISK_COMMANDS = [
-  "(?:sudo|doas|mkfs|shutdown|reboot|halt|poweroff|shred|truncate|eval)\\b",
+  "(?:sudo|doas|mkfs(?:\\.\\w+)?|shutdown|reboot|halt|poweroff|shred|truncate|eval)(?=$|[\\s;&|<>()\"'`}])",
   `rm\\s${ARGS}(?:-\\w*r|--recursive)`,
   "dd\\s+(?:if|of)=",
   `find\\s${ARGS}\\s-(?:delete|exec|execdir|ok|okdir)\\b`,
@@ -41,6 +45,16 @@ const HIGH_RISK_COMMANDS = [
   `(?:curl|wget|base64)\\b[^\\n]*\\|\\s*(?:/[^\\s]*/)?(?:(?:ba|z|da)?sh|python3?|node|perl|ruby|bun)\\b`,
 ];
 const HIGH_RISK_SHELL_RE = new RegExp(`${CMD_START}(?:${HIGH_RISK_COMMANDS.join("|")})`, "i");
+// Matching grows with the square of the length on hostile input; a command this long deserves a look anyway
+const MAX_CHECKED_COMMAND_CHARS = 4000;
+
+function isHighRiskCommand(cmd: string): boolean {
+  if (cmd.length > MAX_CHECKED_COMMAND_CHARS || HIGH_RISK_SHELL_RE.test(cmd)) return true;
+  // The shell runs `'rm'` and `\rm` like `rm`
+  const unquoted = cmd.replace(/(["'])([\w./-]+)\1/g, "$2").replace(/\\(?=[a-z])/gi, "");
+  return unquoted !== cmd && HIGH_RISK_SHELL_RE.test(unquoted);
+}
+
 
 const SHELL_METACHAR_RE = /[;&|$`()<>\n\r]/;
 
@@ -146,7 +160,7 @@ export function assessToolRisk(
     const parsed = JSON.parse(rawArgs) as Record<string, unknown>;
     if (toolName === "run_shell") {
       const cmd = String(parsed.command ?? "");
-      if (HIGH_RISK_SHELL_RE.test(cmd)) {
+      if (isHighRiskCommand(cmd)) {
         return { level: "high", reason: "Destructive or privileged shell command" };
       }
     }

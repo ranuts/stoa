@@ -348,12 +348,33 @@ test("destructive commands are recognised behind wrappers", () => {
     "nice -n 5 rm -rf x",
     "! rm -rf x",
     "\\rm -rf x",
+    "'rm' -rf x",
+    "A=1 B=2 C=3 D=4 E=5 rm -rf x",
+    "PGHOST=h PGUSER=u PGPASSWORD=p PGPORT=1 PGDATABASE=d sudo x",
+    "xargs -0 -r -t -x -p -P4 -n1 rm -rf",
+    "case a in a) rm -rf x;; esac",
+    "! ! rm -rf x",
+    "watch -n 5 rm -rf x",
+    "if true; then rm -rf x; fi",
+    "sudo ls",
+    "mkfs.ext4 /dev/sda",
   ]) {
     expect(level(command)).toBe("high");
   }
   expect(level("ls -la")).toBe("normal");
-  expect(level("time bun test")).toBe("normal");
+  for (const command of [
+    "time bun test",
+    "timeout 60 python eval.py",
+    "time cat shutdown.md",
+    "if grep -q truncate f; then echo yes; fi",
+    'git commit -m "time to reboot"',
+  ]) {
+    expect(level(command)).toBe("normal");
+  }
   const startedAt = Date.now();
-  level(`${"time env ".repeat(400)}x`);
+  for (const part of ["time env ", "(time git push x ", "\n", "A=1 "]) {
+    level(part.repeat(3990 / part.length));
+    level(part.repeat(4000));
+  }
   expect(Date.now() - startedAt).toBeLessThan(1000);
 });

@@ -4,6 +4,7 @@ Process notes, architecture decisions, and verification logs for `chaxus/stoa`.
 
 | Date | Entry | Summary |
 | --- | --- | --- |
+| 2026-12-27 | [risky-command-coverage](2026-12-27-risky-command-coverage.md) | Recognise more destructive forms and stop asking about harmless file names |
 | 2026-12-27 | [verified-releases](2026-12-27-verified-releases.md) | Verify downloads, keep the installed app when an update fails, and sign updates only from a clean main |
 | 2026-12-27 | [prompt-budget-by-route](2026-12-27-prompt-budget-by-route.md) | Shorten long prompts for the model that receives them and recover when they still do not fit |
 | 2026-12-27 | [site-key-storage-tabs](2026-12-27-site-key-storage-tabs.md) | Keep saved API keys when another tab is open and show dollar signs in inline code |
