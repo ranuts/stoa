@@ -1523,8 +1523,8 @@ window.addEventListener("storage", (e) => {
   if (e.key !== STORAGE_SETTINGS_KEY) return;
   const saved = loadWebSettings(localStorage, sessionStorage);
   if (saved.keyStorage === settings.keyStorage) return;
-  settings.keyStorage = saved.keyStorage;
-  if (saved.keyStorage === "local") settings.keys = { ...settings.keys, ...saved.keys };
+  // Take over everything it saved. Keys this tab kept for the session never move to permanent storage.
+  settings = { ...saved, keys: saved.keyStorage === "session" ? settings.keys : saved.keys };
   saveSettings();
   if (settingsOpen) render();
 });
