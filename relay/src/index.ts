@@ -188,8 +188,8 @@ export class StoaRoom {
     if (!webhookUrl || this.ctx.getWebSockets("mobile").length > 0) return;
     const [title, body] =
       event === "approval"
-        ? ["Stoa needs your approval", "Open Stoa Mobile to approve or deny."]
-        : ["Stoa reply ready", "Your desktop finished generating."];
+        ? ["Stoa is waiting for you", "Open Stoa on your phone to answer."]
+        : ["Stoa is done", "Open Stoa on your phone to see the result."];
     try {
       await fetch(webhookUrl, {
         method: "POST",

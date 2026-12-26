@@ -31,6 +31,34 @@ export const unreadNotificationCount = computed(
   () => appNotifications().filter((n) => !n.read).length,
 );
 
+const PREVIEW_CHARS = 140;
+
+/** A reply as one short plain line: a banner shows Markdown marks as they are. */
+export function plainPreview(markdown: string): string {
+  const text = markdown
+    .replace(/```[\s\S]*?(?:```|$)/g, " ")
+    .replace(/!?\[([^\]]*)\]\([^)]*\)/g, "$1")
+    .replace(/^\s*(?:#{1,6}|>|[-*+]|\d+\.)\s+/gm, "")
+    .replace(/\*\*|__|`/g, "")
+    .replace(/\s+/g, " ")
+    .trim();
+  return text.length > PREVIEW_CHARS ? `${text.slice(0, PREVIEW_CHARS - 1)}…` : text;
+}
+
+/** Opens the thread a system notification was about when the user taps it. */
+export function onNotificationPress(open: (sessionId: string) => void): () => void {
+  try {
+    return Notifications.on("press", ({ id }) => {
+      const item = appNotifications().find((n) => n.id === id);
+      if (!item?.sessionId) return;
+      markNotificationRead(item.id);
+      open(item.sessionId);
+    });
+  } catch {
+    return () => {};
+  }
+}
+
 let seq = 0;
 function makeNotificationId(): string {
   seq += 1;
@@ -111,7 +139,8 @@ export async function requestOsNotificationPermission(): Promise<NotificationPer
 
 export function pushAppNotification(input: PushNotificationInput): AppNotificationItem {
   const title = input.title.trim();
-  const body = (input.body ?? "").trim();
+  const raw = (input.body ?? "").trim();
+  const body = input.category === "reply" ? plainPreview(raw) : raw;
   const now = Date.now();
   const prev = appNotifications();
 

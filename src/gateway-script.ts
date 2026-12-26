@@ -260,11 +260,20 @@ async function decryptCommandEnvelope(env) {
 /** Turns a decrypted phone command into the event the desktop app reads, or null when it is not allowed. */
 function toRemoteEvent(cmd) {
   const type = cmd?.type;
+  // The desktop names a thread's file after its id
+  const sessionId = /^[A-Za-z0-9_-]{1,128}$/.test(String(cmd?.sessionId ?? "")) ? cmd.sessionId : undefined;
+  if (cmd?.sessionId && !sessionId) return null;
   if (type === "prompt") {
     const text = String(cmd.text || "").trim().slice(0, 32000);
-    const sessionId = typeof cmd.sessionId === "string" ? cmd.sessionId.slice(0, 128) : undefined;
     return text ? { __stoa_remote: type, sessionId, text } : null;
   }
+  if (type === "answer") {
+    const text = String(cmd.text || "").trim().slice(0, 8000);
+    const questionId = typeof cmd.questionId === "string" ? cmd.questionId.slice(0, 64) : "";
+    return text && questionId ? { __stoa_remote: type, questionId, text } : null;
+  }
+  if (type === "abort") return { __stoa_remote: type, sessionId };
+  if (type === "load_session") return sessionId ? { __stoa_remote: type, sessionId } : null;
   if (type === "approval") {
     const { decision, approvalId } = cmd;
     if (decision !== "allow-once" && decision !== "allow-session" && decision !== "deny") return null;
@@ -290,7 +299,7 @@ function toRemoteEvent(cmd) {
       ...(typeof cmd.enableThinking === "boolean" ? { enableThinking: cmd.enableThinking } : {}),
     };
   }
-  return type === "abort" || type === "new_session" ? { __stoa_remote: type } : null;
+  return type === "new_session" ? { __stoa_remote: type } : null;
 }
 function emitRemoteCmd(cmd) {
   const event = toRemoteEvent(cmd);
@@ -717,16 +726,17 @@ if (RELAY_ORIGIN && RELAY_ROOM_ID && COMPANION_TOKEN && E2EE_KEY) {
       }
     };
     // The relay cannot read the state, so tell it only that something happened: it may alert a closed phone app.
-    let notifiedApprovalId = "";
-    let wasGenerating = false;
+    let notifiedAskId = "";
+    let runningSessionId = "";
     const notifyRelay = () => {
-      const approvalId = String(latestWireSnapshot?.pendingApproval?.id || "");
-      const generating = Boolean(latestWireSnapshot?.isGenerating);
-      const event = approvalId && approvalId !== notifiedApprovalId
+      const snap = latestWireSnapshot;
+      const askId = String(snap?.pendingApproval?.id || snap?.pendingQuestion?.id || "");
+      const running = snap?.isGenerating ? String(snap.generatingSessionId || snap.activeSessionId || "") : "";
+      const event = askId && askId !== notifiedAskId
         ? "approval"
-        : wasGenerating && !generating ? "reply" : "";
-      notifiedApprovalId = approvalId;
-      wasGenerating = generating;
+        : runningSessionId && running !== runningSessionId ? "reply" : "";
+      notifiedAskId = askId;
+      runningSessionId = running;
       if (event && ws && ws.readyState === 1) {
         try { ws.send(JSON.stringify({ type: "notify", event })); } catch {}
       }

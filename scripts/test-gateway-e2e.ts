@@ -257,7 +257,19 @@ try {
     await seal({ type: "approval", approvalId: "approval-1", decision: "allow-once" }),
   );
   assert(withId.status === 202, "Approval with id refused");
+  const badThread = await command(await seal({ type: "load_session", sessionId: "../secrets" }));
+  assert(badThread.status === 400, "A thread id that is a path was accepted");
+  const badTarget = await command(await seal({ type: "prompt", text: "x", sessionId: "../secrets" }));
+  assert(badTarget.status === 400, "A prompt for a thread id that is a path was accepted");
+  const goodThread = await command(await seal({ type: "load_session", sessionId: "thread-1" }));
+  assert(goodThread.status === 202, "Loading a thread refused");
+  const noQuestion = await command(await seal({ type: "answer", text: "yes" }));
+  assert(noQuestion.status === 400, "Answer without a question id accepted");
+  const answer = await command(await seal({ type: "answer", questionId: "question-1", text: "yes" }));
+  assert(answer.status === 202, "Answer refused");
   await Bun.sleep(100);
+  assert(stdoutLog.includes('"questionId":"question-1"'), "Question id lost");
+  assert(stdoutLog.includes('"sessionId":"thread-1"'), "Thread id lost");
   assert(stdoutLog.split("hello-from-phone").length === 2, "Prompt must reach the desktop exactly once");
   assert(stdoutLog.includes('"approvalId":"approval-1"'), "Approval id lost");
 

@@ -69,6 +69,8 @@ export interface RemoteDesktopSnapshot {
   activeToolLabel?: string;
   mcpServerCount?: number;
   isGenerating: boolean;
+  /** The thread that is running, which need not be the one open on the desktop. */
+  generatingSessionId?: string | null;
   activeSessionId: string;
   streamingOverlay: { msgId: string; content: string; reasoning: string } | null;
   pendingApproval: {
@@ -80,10 +82,15 @@ export interface RemoteDesktopSnapshot {
     riskLevel?: "normal" | "high";
     riskReason?: string;
   } | null;
+  pendingQuestion?: { id: string; question: string; options: string[] } | null;
+  queued?: Array<{ sessionId: string; text: string }>;
   sessions?: Array<{
     id: string;
     title: string;
     updatedAt?: number;
+    /** False while the desktop has not read this thread from disk; `load_session` asks for it. */
+    loaded?: boolean;
+    loadFailed?: boolean;
     messages: Array<{
       id: string;
       role: "user" | "assistant";
@@ -93,6 +100,8 @@ export interface RemoteDesktopSnapshot {
       metrics?: { predTps?: number; wallMs?: number };
       sources?: Array<{ title: string; url: string; snippet?: string }>;
       toolCalls?: Array<{ id: string; name: string; args: string; result?: string }>;
+      error?: string;
+      interrupted?: boolean;
     }>;
   }>;
 }
@@ -105,7 +114,9 @@ export type RemoteIncomingCommand =
       decision: "allow-once" | "allow-session" | "deny";
       feedback?: string;
     }
-  | { type: "abort" }
+  | { type: "answer"; questionId: string; text: string }
+  | { type: "abort"; sessionId?: string }
+  | { type: "load_session"; sessionId: string }
   | { type: "select_model"; modelId: string }
   | { type: "set_permission"; mode: "readonly" | "ask" }
   | { type: "set_auto_route"; enabled: boolean }
@@ -403,7 +414,9 @@ export async function startLocalGateway(opts: GatewayOptions): Promise<string> {
         __stoa_remote?:
           | "prompt"
           | "approval"
+          | "answer"
           | "abort"
+          | "load_session"
           | "add_memory"
           | "select_model"
           | "set_permission"
@@ -419,6 +432,7 @@ export async function startLocalGateway(opts: GatewayOptions): Promise<string> {
         enableThinking?: boolean;
         decision?: "allow-once" | "allow-session" | "deny";
         approvalId?: string;
+        questionId?: string;
         feedback?: string;
         id?: string;
         content?: string;
@@ -452,7 +466,11 @@ export async function startLocalGateway(opts: GatewayOptions): Promise<string> {
           feedback: ev.feedback,
         });
       } else if (ev.__stoa_remote === "abort") {
-        opts.onRemoteCommand?.({ type: "abort" });
+        opts.onRemoteCommand?.({ type: "abort", sessionId: ev.sessionId });
+      } else if (ev.__stoa_remote === "answer" && ev.questionId && ev.text) {
+        opts.onRemoteCommand?.({ type: "answer", questionId: ev.questionId, text: ev.text });
+      } else if (ev.__stoa_remote === "load_session" && ev.sessionId) {
+        opts.onRemoteCommand?.({ type: "load_session", sessionId: ev.sessionId });
       } else if (ev.__stoa_remote === "select_model" && ev.modelId) {
         opts.onRemoteCommand?.({ type: "select_model", modelId: ev.modelId });
       } else if (
