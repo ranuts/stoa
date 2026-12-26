@@ -4,6 +4,7 @@ Process notes, architecture decisions, and verification logs for `chaxus/stoa`.
 
 | Date | Entry | Summary |
 | --- | --- | --- |
+| 2026-12-27 | [queue-and-approval-scoping](2026-12-27-queue-and-approval-scoping.md) | Make Clear Queue and thread deletion stop real work, pin queued prompts to their thread and workspace, and scope session approvals to one thread |
 | 2026-12-27 | [thread-persistence-safety](2026-12-27-thread-persistence-safety.md) | Keep lazily loaded threads on startup, recover from a damaged index or missing entries, report read/save failures, checkpoint long turns, and keep paired desktop threads out of local storage |
 | 2026-12-25 | [update-gemini-cli-3x-model-presets](2026-12-25-update-gemini-cli-3x-model-presets.md) | Update `gemini-cli` presets to Gemini 3.x (`auto-gemini-3`, `gemini-3.1-pro`, `gemini-3.8-flash`), hide un-downloaded local GGUFs & unlogged-in CLI backends from Desktop `ComposerPopovers` and Mobile `RemoteModelSheet` via reactive `readyCliProviderIds`, shorten CLI badges to prevent model-name truncation, and ship OTA `#8` (`77/77` tests) |
 | 2026-12-25 | [ota-strip-debug-patch-pruning-and-lazy-loading](2026-12-25-ota-strip-debug-patch-pruning-and-lazy-loading.md) | Enable `nsh publish --strip-debug` + stale `.nshpatch` pruning in `scripts/publish-ota.ts` for smaller OTA bundles & delta patches, and lazy-load `cli-backend.ts` and `storage-maintenance.ts` so Mobile skips desktop-only startup code (`77/77` tests) |

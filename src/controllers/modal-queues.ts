@@ -8,7 +8,10 @@ export interface ModalQueues {
   requestToolApproval: (req: ApprovalRequest) => Promise<ApprovalOutcome>;
   requestAskUser: (question: string, options: string[]) => Promise<string>;
   requestWebSetup: (query: string) => Promise<WebSetupDecision>;
-  clearSessionApprovals: () => void;
+  /** Forgets "allow for this session" grants, for one thread or for all of them. */
+  clearSessionApprovals: (sessionId?: string) => void;
+  /** Closes every open or waiting dialog with its safe default. */
+  cancelPendingPrompts: () => void;
 }
 
 /**
@@ -19,12 +22,22 @@ export interface ModalQueues {
 export function createModalQueues(
   store: Pick<
     AppStore,
-    "pendingApproval" | "pendingAskUser" | "pendingWebSetup" | "locale" | "activeSessionId"
+    | "pendingApproval"
+    | "pendingAskUser"
+    | "pendingWebSetup"
+    | "locale"
+    | "activeSessionId"
+    | "generatingSessionId"
   >,
 ): ModalQueues {
-  const sessionApprovedTools = new Set<string>();
+  const sessionApprovedTools = new Map<string, Set<string>>();
+  const requestingSessionId = () => store.generatingSessionId() ?? store.activeSessionId();
 
-  const approvalQueue: Array<{ req: ApprovalRequest; resolve: (o: ApprovalOutcome) => void }> = [];
+  const approvalQueue: Array<{
+    req: ApprovalRequest;
+    sessionId: string;
+    resolve: (o: ApprovalOutcome) => void;
+  }> = [];
   const pumpApprovalQueue = () => {
     if (store.pendingApproval() || approvalQueue.length === 0) return;
     const next = approvalQueue.shift()!;
@@ -37,7 +50,9 @@ export function createModalQueues(
           next.req.scopeKey &&
           next.req.riskLevel !== "high"
         ) {
-          sessionApprovedTools.add(next.req.scopeKey);
+          const granted = sessionApprovedTools.get(next.sessionId) ?? new Set<string>();
+          granted.add(next.req.scopeKey);
+          sessionApprovedTools.set(next.sessionId, granted);
         }
         next.resolve(outcome);
         pumpApprovalQueue();
@@ -46,18 +61,23 @@ export function createModalQueues(
   };
 
   function requestToolApproval(req: ApprovalRequest): Promise<ApprovalOutcome> {
-    if (req.scopeKey && req.riskLevel !== "high" && sessionApprovedTools.has(req.scopeKey)) {
+    const sessionId = requestingSessionId();
+    if (
+      req.scopeKey &&
+      req.riskLevel !== "high" &&
+      sessionApprovedTools.get(sessionId)?.has(req.scopeKey)
+    ) {
       return Promise.resolve({ decision: "allow-session" });
     }
     pushAppNotification({
       category: "approval",
       title: tr(store.locale(), "notifications.approvalRequired", { tool: req.toolName }),
       body: req.summary,
-      sessionId: store.activeSessionId(),
+      sessionId,
       osNotify: true,
     });
     return new Promise<ApprovalOutcome>((resolve) => {
-      approvalQueue.push({ req, resolve });
+      approvalQueue.push({ req, sessionId, resolve });
       pumpApprovalQueue();
     });
   }
@@ -110,6 +130,17 @@ export function createModalQueues(
     requestToolApproval,
     requestAskUser,
     requestWebSetup,
-    clearSessionApprovals: () => sessionApprovedTools.clear(),
+    clearSessionApprovals: (sessionId) => {
+      if (sessionId === undefined) sessionApprovedTools.clear();
+      else sessionApprovedTools.delete(sessionId);
+    },
+    cancelPendingPrompts: () => {
+      for (const item of approvalQueue.splice(0)) item.resolve({ decision: "deny" });
+      for (const item of askUserQueue.splice(0)) item.resolve("");
+      for (const item of webSetupQueue.splice(0)) item.resolve("local-only");
+      store.pendingApproval()?.resolve({ decision: "deny" });
+      store.pendingAskUser()?.resolve("");
+      store.pendingWebSetup()?.resolve("local-only");
+    },
   };
 }

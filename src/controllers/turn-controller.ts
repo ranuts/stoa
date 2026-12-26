@@ -6,6 +6,7 @@ import type { SettingsTab } from "../components/EngineDrawer";
 import type { WebSetupDecision } from "../components/WebSetupModal";
 import type { ApprovalOutcome, ApprovalRequest } from "../harness";
 import { callGmailTool, GMAIL_OPENAI_TOOLS, isGmailTool } from "../gmail";
+import { hydrateSessionMessages } from "../storage";
 import { tr } from "../i18n";
 import { extractExplicitMemory, extractImplicitMemories, mergeMemories, workspaceScopeName } from "../memory";
 import { callRegistryMcpTool, registryToolsToOpenAI } from "../mcp-registry";
@@ -21,7 +22,7 @@ export interface TurnControllerHooks {
   updateSession: (id: string, fn: (s: Session) => Session) => void;
   openDrawer: (tab: SettingsTab) => void;
   showNotice: (msg: string) => void;
-  executeSlashCommand: (cmd: SlashCommand, trailingText: string) => void;
+  executeSlashCommand: (cmd: SlashCommand, trailingText: string, sessionId: string) => void;
   requestToolApproval: (req: ApprovalRequest) => Promise<ApprovalOutcome>;
   requestAskUser: (question: string, options: string[]) => Promise<string>;
   requestWebSetup: (query: string) => Promise<WebSetupDecision>;
@@ -31,13 +32,41 @@ export interface TurnControllerHooks {
   onNotifyIfBackground: (title: string, body: string) => void;
   onActivity: () => void;
   consumeIdleUnloadedModelId: () => string | null;
+  /** Closes approval and question dialogs that belong to a stopped turn. */
+  cancelPendingPrompts: () => void;
 }
 
 export function createTurnController(hooks: TurnControllerHooks) {
   const { desktop, store, updateSession, openDrawer, showNotice } = hooks;
   let activeAbort: AbortController | null = null;
   let turnLock = false;
-  const queuedEntries: Array<{ sessionId: string; text: string; images?: ImageAttachment[] }> = [];
+  const queuedEntries: Array<{
+    sessionId: string;
+    text: string;
+    images: ImageAttachment[];
+    workspaceDir: string;
+  }> = [];
+
+  /** A thread runs in its own folder; the window's folder only covers threads without one. */
+  const workspaceForSession = (id: string): string =>
+    store.sessions().find((s) => s.id === id)?.workspaceDir ?? store.workspaceDir();
+
+  /** Reads a lazily loaded thread before it is appended to. Returns false if it cannot be read. */
+  async function ensureMessagesLoaded(id: string): Promise<boolean> {
+    if (store.sessions().find((s) => s.id === id)?.messagesLoaded !== false) return true;
+    try {
+      const messages = await hydrateSessionMessages(id);
+      updateSession(id, (s) =>
+        s.messagesLoaded === false
+          ? { ...s, messages, messagesLoaded: true, loadError: undefined }
+          : s,
+      );
+      return true;
+    } catch {
+      showNotice(tr(store.locale(), "notices.threadReadFailed"));
+      return false;
+    }
+  }
 
   function raceWithAbort<T>(promise: Promise<T>, signal: AbortSignal, fallback: T): Promise<T> {
     if (signal.aborted) return Promise.resolve(fallback);
@@ -65,6 +94,7 @@ export function createTurnController(hooks: TurnControllerHooks) {
     sessionId: string,
     userText: string,
     images: ImageAttachment[],
+    workspaceDir: string,
     previousVersions?: MessageVersion[],
   ) {
     hooks.onActivity();
@@ -74,6 +104,7 @@ export function createTurnController(hooks: TurnControllerHooks) {
     store.isGenerating.set(true);
     store.generatingSessionId.set(sessionId);
     activeAbort = new AbortController();
+    activeAbort.signal.addEventListener("abort", hooks.cancelPendingPrompts, { once: true });
 
     try {
       await executeAssistantTurn({
@@ -108,8 +139,8 @@ export function createTurnController(hooks: TurnControllerHooks) {
         strictJson: store.strictJson(),
         toolsEnabled: store.toolsEnabled(),
         permissionMode: store.permissionMode(),
-        workspaceDir: store.workspaceDir(),
-        workspaceFiles: store.workspaceFiles(),
+        workspaceDir,
+        workspaceFiles: workspaceDir === store.workspaceDir() ? store.workspaceFiles() : [],
         memories: store.memories(),
         systemPrompt: store.systemPrompt(),
         customSystemPrompt: store.customSystemPrompt(),
@@ -164,7 +195,7 @@ export function createTurnController(hooks: TurnControllerHooks) {
           return false;
         },
         onAutoExtractMemories: (uText, aText) => {
-          const scope = workspaceScopeName(store.workspaceDir());
+          const scope = workspaceScopeName(workspaceDir);
           const candidates = extractImplicitMemories(uText, aText, scope);
           if (candidates.length === 0) return;
           const merged = mergeMemories(store.memories(), candidates);
@@ -197,9 +228,14 @@ export function createTurnController(hooks: TurnControllerHooks) {
     overrideText?: string,
     targetSessionId?: string,
     overrideImages?: ImageAttachment[],
+    overrideWorkspaceDir?: string,
   ) {
     const text = (overrideText ?? store.draft()).trim();
-    const pendingImgs = overrideImages ?? (!overrideText ? store.pendingImages() : []);
+    const pendingImgs = [...(overrideImages ?? store.pendingImages())];
+    const takeComposerInput = () => {
+      if (!overrideText) store.draft.set("");
+      if (!overrideImages) store.pendingImages.set([]);
+    };
     const hasPendingImages = pendingImgs.length > 0;
     if (!text && !hasPendingImages) return;
 
@@ -220,18 +256,20 @@ export function createTurnController(hooks: TurnControllerHooks) {
     const intendedSessionId = targetSessionId ?? store.activeSession().id;
 
     if (store.isGenerating() || turnLock) {
-      const queuedImages = pendingImgs.length > 0 ? [...pendingImgs] : undefined;
-      if (!overrideText) {
-        store.draft.set("");
-        store.pendingImages.set([]);
-      }
+      const entry = {
+        sessionId: intendedSessionId,
+        text,
+        images: pendingImgs,
+        workspaceDir: workspaceForSession(intendedSessionId),
+      };
+      takeComposerInput();
       if (store.midStreamBehavior() === "steer") {
-        queuedEntries.unshift({ sessionId: intendedSessionId, text, images: queuedImages });
+        queuedEntries.unshift(entry);
         syncQueuedLabels();
         activeAbort?.abort();
         showNotice(tr(store.locale(), "notices.steeringNow"));
       } else {
-        queuedEntries.push({ sessionId: intendedSessionId, text, images: queuedImages });
+        queuedEntries.push(entry);
         syncQueuedLabels();
         showNotice(`${store.t().queuedLabel} (${queuedEntries.length})`);
       }
@@ -240,14 +278,17 @@ export function createTurnController(hooks: TurnControllerHooks) {
 
     const slash = resolveExactSlashCommand(text, store.customSkills());
     if (slash) {
-      hooks.executeSlashCommand(slash, text.slice(slash.command.length).trim());
+      hooks.executeSlashCommand(slash, text.slice(slash.command.length).trim(), intendedSessionId);
+      // A command that starts no turn would otherwise leave the rest of the queue waiting.
+      if (!turnLock && !store.isGenerating()) drainQueuedPrompt();
       return;
     }
 
     // Proactive capture of explicit "remember ..." statements into scoped memory
     const explicitFact = extractExplicitMemory(text);
+    const workspaceDir = overrideWorkspaceDir ?? workspaceForSession(intendedSessionId);
     if (explicitFact) {
-      const scope = workspaceScopeName(store.workspaceDir());
+      const scope = workspaceScopeName(workspaceDir);
       const merged = mergeMemories(store.memories(), [
         { id: nextId("mem"), content: explicitFact, enabled: true, createdAt: Date.now(), scope },
       ]);
@@ -258,7 +299,18 @@ export function createTurnController(hooks: TurnControllerHooks) {
     }
 
     turnLock = true;
+    takeComposerInput();
+    const returnComposerInput = () => {
+      if (!overrideText && !store.draft().trim()) store.draft.set(text);
+      if (!overrideImages && pendingImgs.length > 0) {
+        store.pendingImages.update((list) => [...pendingImgs, ...list]);
+      }
+    };
     try {
+      if (!(await ensureMessagesLoaded(intendedSessionId))) {
+        returnComposerInput();
+        return;
+      }
       // Auto-wake or auto-start a cached local model if local server is offline
       if (desktop && store.routeTarget() === "local") {
         const currentHealth = await checkServerHealth(store.baseUrl());
@@ -290,17 +342,18 @@ export function createTurnController(hooks: TurnControllerHooks) {
           } else {
             openDrawer("models");
             showNotice(tr(store.locale(), "notices.noCachedLocal"));
+            returnComposerInput();
             return;
           }
         }
       }
 
-      const imgs = overrideImages ?? store.pendingImages();
-      if (!overrideText) store.draft.set("");
-      if (!overrideImages) store.pendingImages.set([]);
-
-      const cur =
-        store.sessions().find((s) => s.id === intendedSessionId) ?? store.activeSession();
+      const imgs = pendingImgs;
+      const cur = store.sessions().find((s) => s.id === intendedSessionId);
+      if (!cur) {
+        showNotice(tr(store.locale(), "notices.threadGone"));
+        return;
+      }
       const displayText = text || (imgs.length > 0 ? `[${imgs.length} image${imgs.length > 1 ? "s" : ""}]` : "");
       const userMsg: ChatMessage = {
         id: nextId("msg"),
@@ -402,7 +455,7 @@ export function createTurnController(hooks: TurnControllerHooks) {
         return;
       }
 
-      await runAssistantTurn(cur.id, text, imgs);
+      await runAssistantTurn(cur.id, text, imgs, workspaceDir);
     } catch (err) {
       showNotice(err instanceof Error ? err.message : String(err));
     } finally {
@@ -415,8 +468,28 @@ export function createTurnController(hooks: TurnControllerHooks) {
     const nextQueued = queuedEntries.shift();
     syncQueuedLabels();
     if (nextQueued) {
-      void sendPrompt(nextQueued.text, nextQueued.sessionId, nextQueued.images);
+      void sendPrompt(
+        nextQueued.text,
+        nextQueued.sessionId,
+        nextQueued.images,
+        nextQueued.workspaceDir,
+      );
     }
+  }
+
+  function clearQueue() {
+    queuedEntries.length = 0;
+    syncQueuedLabels();
+  }
+
+  /** Stops the work of deleted threads and drops what they still had queued. */
+  function discardSessions(ids: string[]) {
+    const gone = new Set(ids);
+    const kept = queuedEntries.filter((e) => !gone.has(e.sessionId));
+    queuedEntries.splice(0, queuedEntries.length, ...kept);
+    syncQueuedLabels();
+    const running = store.generatingSessionId();
+    if (running && gone.has(running)) activeAbort?.abort();
   }
 
   async function handleRegenerate(assistantMsgId: string) {
@@ -448,7 +521,13 @@ export function createTurnController(hooks: TurnControllerHooks) {
     turnLock = true;
     try {
       updateSession(cur.id, (s) => ({ ...s, messages: s.messages.slice(0, idx) }));
-      await runAssistantTurn(cur.id, prevUser.content, prevUser.images ?? [], priorVersions);
+      await runAssistantTurn(
+        cur.id,
+        prevUser.content,
+        prevUser.images ?? [],
+        workspaceForSession(cur.id),
+        priorVersions,
+      );
     } finally {
       turnLock = false;
       drainQueuedPrompt();
@@ -493,5 +572,7 @@ export function createTurnController(hooks: TurnControllerHooks) {
     handleRegenerate,
     handleSwitchVersion,
     abortActiveTurn,
+    clearQueue,
+    discardSessions,
   };
 }

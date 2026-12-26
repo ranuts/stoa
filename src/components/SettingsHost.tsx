@@ -11,6 +11,7 @@ import type { ContextMode } from "../fit";
 import { connectGoogleGmailOneClick, disconnectGoogleGmail } from "../gmail";
 import { tr } from "../i18n";
 import { saveCloudApiKeySecure, saveSearchApiKeySecure } from "../keychain";
+import { clearWorkspace } from "../controllers/session-actions";
 import { deletePersistedThread, withLoadedMessages } from "../storage";
 import {
   exportAllThreadsBackup,
@@ -109,8 +110,7 @@ export function SettingsHost(props: SettingsHostProps) {
         workspaceDir={store.workspaceDir}
         onChooseWorkspaceDir={() => void actions.handleChooseWorkspaceDir()}
         onClearWorkspaceDir={() => {
-          store.workspaceDir.set("");
-          store.workspaceFiles.set([]);
+          clearWorkspace(store);
         }}
         autoStartModel={store.autoStartModel}
         onToggleAutoStartModel={() => store.autoStartModel.update((v) => !v)}

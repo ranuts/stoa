@@ -35,25 +35,17 @@ export function forkSessionAtMessage(
   showNotice(tr(store.locale(), "chatExtra.forkedNotice"));
 }
 
-/**
- * Pure session & workspace drop helpers extracted from App.tsx to keep
- * the root component compact and maintainable.
- */
-export function deleteSessionById(store: AppStore, id: string): void {
-  void deletePersistedThread(id);
-  const next = store.sessions().filter((s) => s.id !== id);
-  if (next.length === 0) {
-    const fresh = makeSession(store.t().newThread);
-    store.sessions.set([fresh]);
-    store.activeSessionId.set(fresh.id);
-    return;
-  }
-  store.sessions.set(next);
-  if (store.activeSessionId() === id) {
-    store.activeSessionId.set(next[0].id);
-  }
+/** Unbinds the workspace folder from the window and from the active thread. */
+export function clearWorkspace(store: AppStore): void {
+  const activeId = store.activeSessionId();
+  store.workspaceDir.set("");
+  store.workspaceFiles.set([]);
+  store.sessions.update((list) =>
+    list.map((s) => (s.id === activeId ? { ...s, workspaceDir: undefined } : s)),
+  );
 }
 
+/** Removes threads from the list and from disk, always leaving one to work in. */
 export function batchDeleteSessionsByIds(store: AppStore, ids: string[]): void {
   for (const id of ids) {
     void deletePersistedThread(id);

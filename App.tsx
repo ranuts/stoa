@@ -34,7 +34,7 @@ import { createModalQueues } from "./src/controllers/modal-queues";
 import { createRemoteBridgeController } from "./src/controllers/remote-bridge";
 import {
   batchDeleteSessionsByIds,
-  deleteSessionById,
+  clearWorkspace,
   forkSessionAtMessage,
   handleDroppedFileUris,
 } from "./src/controllers/session-actions";
@@ -276,7 +276,19 @@ function App() {
     store.sessions.set(store.sessions().map((s) => (s.id === id ? fn(s) : s)));
   }
 
-  const { requestToolApproval, requestAskUser, requestWebSetup } = createModalQueues(store);
+  const {
+    requestToolApproval,
+    requestAskUser,
+    requestWebSetup,
+    clearSessionApprovals,
+    cancelPendingPrompts,
+  } = createModalQueues(store);
+
+  function deleteSessions(ids: string[]) {
+    turns.discardSessions(ids);
+    for (const id of ids) clearSessionApprovals(id);
+    batchDeleteSessionsByIds(store, ids);
+  }
 
   const actions = createEngineActions({
     desktop,
@@ -291,7 +303,7 @@ function App() {
         if (cmd.sessionId && store.sessions().some((s) => s.id === cmd.sessionId)) {
           store.activeSessionId.set(cmd.sessionId);
         }
-        void sendPrompt(cmd.text, cmd.sessionId);
+        void sendPrompt(cmd.text, cmd.sessionId, []);
       } else if (cmd.type === "approval") {
         const pending = store.pendingApproval();
         if (pending) {
@@ -349,11 +361,11 @@ function App() {
     },
   });
 
-  function executeSlashCommand(cmd: SlashCommand, trailingText = "") {
+  function executeSlashCommand(cmd: SlashCommand, trailingText = "", sessionId?: string) {
     dispatchSlashCommand(cmd, trailingText, {
       store,
       updateSession,
-      sendPrompt: (text) => void sendPrompt(text),
+      sendPrompt: (text) => void sendPrompt(text, sessionId),
       openDrawer,
       exportSession: () => void actions.handleExportSession(),
       stopEngine: actions.handleStopEngine,
@@ -373,6 +385,7 @@ function App() {
     requestToolApproval,
     requestAskUser,
     requestWebSetup,
+    cancelPendingPrompts,
     onToggleChromeMcp: () => actions.handleToggleChromeMcp(),
     onRefreshModelsAndGgufs: () => actions.refreshModelsAndGgufs(),
     onStartModel: (m) => actions.handleStartModel(m),
@@ -406,7 +419,7 @@ function App() {
       await actions.startGatewayWithCurrentConfig();
     },
     stopEngine: () => actions.handleStopEngine(),
-    sendPrompt: (text) => void sendPrompt(text),
+    sendPrompt: (text) => void sendPrompt(text, undefined, []),
     onPairDeepLink: remoteBridge.pairDesktopFromLink,
   });
 
@@ -497,7 +510,7 @@ function App() {
       chooseWorkspaceDir: () => void actions.handleChooseWorkspaceDir(),
       focusComposer,
       deleteActiveSession: () => {
-        deleteSessionById(store, store.activeSession().id);
+        deleteSessions([store.activeSession().id]);
         showNotice(tr(store.locale(), "notices.deletedThread"));
       },
       showNotice,
@@ -623,6 +636,7 @@ function App() {
 
   function setPermissionMode(next: "ask" | "readonly" | "auto") {
     store.permissionMode.set(next);
+    clearSessionApprovals();
     showNotice(
       tr(
         store.locale(),
@@ -672,7 +686,7 @@ function App() {
       onSteerNow={() => {
         if (store.queuedPrompts().length > 0) abortActiveTurn();
       }}
-      onClearQueue={() => store.queuedPrompts.set([])}
+      onClearQueue={() => turns.clearQueue()}
       atMentionMatches={atMentionMatches}
       onInsertAtMention={insertAtMention}
       slashMatches={slashMatches}
@@ -714,9 +728,7 @@ function App() {
       workspaceFiles={store.workspaceFiles}
       onChooseWorkspaceDir={() => void actions.handleChooseWorkspaceDir()}
       onClearWorkspaceDir={() => {
-        store.workspaceDir.set("");
-        store.workspaceFiles.set([]);
-        updateSession(store.activeSessionId(), (s) => ({ ...s, workspaceDir: undefined }));
+        clearWorkspace(store);
       }}
       permissionMode={store.permissionMode}
       onSetPermissionMode={setPermissionMode}
@@ -939,8 +951,8 @@ function App() {
               void actions.refreshWorkspaceFiles(target.workspaceDir);
             }
           }}
-          onDeleteSession={(id) => deleteSessionById(store, id)}
-          onBatchDeleteSessions={(ids) => batchDeleteSessionsByIds(store, ids)}
+          onDeleteSession={(id) => deleteSessions([id])}
+          onBatchDeleteSessions={deleteSessions}
           onRenameSession={(id, title) =>
             updateSession(id, (s) => ({ ...s, title, updatedAt: Date.now() }))
           }

@@ -440,6 +440,7 @@
     "openBrowser": "浏览器打开 ↗"
   },
   "notices": {
+    "threadGone": "该会话已删除，消息没有发送。",
     "saveFailed": "会话保存失败，请检查磁盘空间和文件夹权限。",
     "threadReadFailed": "无法读取已保存的会话，原文件未被改动。",
     "indexRecovered": "会话索引已损坏，已从会话文件重建，旧索引已保留。",

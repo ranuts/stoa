@@ -59,6 +59,7 @@ describe("Modal queues & local small-model optimizations", () => {
     } | null>(null);
     const locale = signal<"en" | "zh">("en");
     const activeSessionId = signal("sess-1");
+    const generatingSessionId = signal<string | null>(null);
 
     const queues = createModalQueues({
       pendingApproval,
@@ -66,6 +67,7 @@ describe("Modal queues & local small-model optimizations", () => {
       pendingWebSetup,
       locale,
       activeSessionId,
+      generatingSessionId,
     });
 
     const p1 = queues.requestAskUser("Q1?", ["A"]);
@@ -99,6 +101,28 @@ describe("Modal queues & local small-model optimizations", () => {
     });
     expect(a2.decision).toBe("allow-session");
     expect(pendingApproval()).toBeNull();
+
+    // The grant belongs to that thread; another one asks again
+    const sameCall: ApprovalRequest = {
+      toolName: "write_text_file",
+      summary: "Write file",
+      detail: "a.txt",
+      riskLevel: "normal",
+      scopeKey: "write:a.txt",
+    };
+    generatingSessionId.set("sess-2");
+    const other = queues.requestToolApproval(sameCall);
+    const waiting = queues.requestToolApproval(sameCall);
+    const question = queues.requestAskUser("Q3?", ["C"]);
+    expect(pendingApproval()?.req.detail).toBe("a.txt");
+
+    // Stopping the turn denies what is open and what is still waiting
+    queues.cancelPendingPrompts();
+    expect((await other).decision).toBe("deny");
+    expect((await waiting).decision).toBe("deny");
+    expect(await question).toBe("");
+    expect(pendingApproval()).toBeNull();
+    expect(pendingAskUser()).toBeNull();
   });
 
   test("getDailyUsageSummary aggregates local token savings vs cloud spend", () => {
