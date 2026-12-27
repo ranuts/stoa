@@ -1,11 +1,11 @@
 import { computed, effect, keyboardFrame, Scroll, signal, Text, View } from "nsh";
 import { Input } from "nsh/base";
 import { cliDetectionDone, readyCliProviderIds } from "../cli-backend";
-import { CLOUD_PROVIDERS, detectCloudProvider, quickModels, type CloudProviderId } from "../cloud-presets";
+import { CLOUD_PROVIDERS, detectCloudProvider, quickModels, type CloudProviderId } from "../inference/cloud-presets";
 import { commandDesc, commandLabel } from "../commands";
 import { tr, type I18nKey } from "../i18n";
-import type { ModelSpec } from "../models";
-import { isProviderCoolingDown, providerHealthVersion } from "../provider-pool";
+import type { ModelSpec } from "../inference/models";
+import { isProviderCoolingDown, providerHealthVersion } from "../inference/provider-pool";
 import { getMonoFontFamily } from "../theme";
 import type { ComposerProps } from "./Composer";
 import { Icon } from "./Icon";

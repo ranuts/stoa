@@ -1,5 +1,5 @@
 import { expect, test } from "nsh/test";
-import { buildDynamicTurnReminder, buildStaticSystemPrompt } from "./agent-runner";
+import { buildDynamicTurnReminder, buildStaticSystemPrompt } from "./harness/agent-runner";
 import {
   checkReadPathSecurity,
   executeLocalTool,
@@ -11,15 +11,15 @@ import {
   extractQuantTag,
   parseHfGgufTree,
   parseHfRepoList,
-} from "./hf-search";
+} from "./inference/hf-search";
 import {
   parseMcpRegistryJson,
   registryToolsToOpenAI,
   serializeMcpRegistryJson,
   type McpRegistryConnection,
 } from "./mcp-registry";
-import { extractImplicitMemories, mergeMemories } from "./memory";
-import { chunkDocument, rankChunksBm25 } from "./rag";
+import { extractImplicitMemories, mergeMemories } from "./harness/memory";
+import { chunkDocument, rankChunksBm25 } from "./harness/rag";
 import { buildRecorderArgs } from "./voice";
 
 test("static system prompt preserves KV prefix across minutes while dynamic reminder carries volatile state", () => {

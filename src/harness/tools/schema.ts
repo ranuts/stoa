@@ -1,16 +1,10 @@
-import { ARTIFACT_TOOL_DESCRIPTION } from "../artifact-skill";
-import { LOCAL_MODEL_MCP_TOOLS } from "../mcp";
-import { detectPlatform } from "../platform";
+import { ARTIFACT_TOOL_DESCRIPTION } from "../../artifact-skill";
+import { LOCAL_MODEL_MCP_TOOLS } from "../../mcp";
+import { detectPlatform } from "../../platform";
+import type { OpenAIToolDef } from "../../types";
 import { MAX_SHELL_TIMEOUT_SEC } from "./sandbox";
 
-export interface OpenAIToolDef {
-  type: "function";
-  function: {
-    name: string;
-    description: string;
-    parameters: Record<string, unknown>;
-  };
-}
+export type { OpenAIToolDef };
 
 const READ_ONLY_CHROME_MCP_TOOLS = new Set([
   "chrome__list_pages",

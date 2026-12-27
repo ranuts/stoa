@@ -12,12 +12,12 @@ import {
   OTA_RESUME_MIN_INTERVAL_MS,
   otaState,
 } from "./src/ota-updater";
-import { restoreKvSlot, saveKvSlot } from "./src/client";
+import { restoreKvSlot, saveKvSlot } from "./src/inference/client";
 import {
   CLOUD_PROVIDERS,
   isCloudConfigReady,
   type CloudProviderId,
-} from "./src/cloud-presets";
+} from "./src/inference/cloud-presets";
 import { matchSlashCommands, type SlashCommand } from "./src/commands";
 import { Composer } from "./src/components/Composer";
 import type { SettingsTab } from "./src/components/EngineDrawer";
@@ -93,7 +93,7 @@ import {
   compactSession,
   mountFileFromPath,
   pickLocalDocuments,
-} from "./src/rag";
+} from "./src/harness/rag";
 import {
   createAppStore,
   makeSession,

@@ -6,7 +6,7 @@ import { approvalScopeKey, assessToolRisk, captureWriteBackup, saveWriteBackup, 
 import { executeLocalTool, matchGlob } from "./tools/executor";
 import { buildBwrapArgs } from "./tools/os-sandbox";
 import { withToolTimeout } from "./tools/sandbox";
-import { removeTestDir, setDataDir } from "./test-fs";
+import { removeTestDir, setDataDir } from "../test-fs";
 
 const shell = (command: string) => JSON.stringify({ command });
 

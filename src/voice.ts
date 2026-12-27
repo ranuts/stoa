@@ -1,7 +1,7 @@
 import * as fs from "fs/promises";
 import os from "os";
 import process, { type ChildProcess, run, spawn } from "process";
-import { versionedApiBase } from "./client";
+import { versionedApiBase } from "./inference/client";
 import { detectPlatform } from "./platform";
 import {
   findWhisperModel,

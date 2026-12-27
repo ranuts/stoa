@@ -4,7 +4,7 @@ import os from "os";
 import process from "process";
 import { ChangedFiles } from "./components/task/ChangedFiles";
 import { WorkspaceChangesTab } from "./components/workspace/ChangesTab";
-import { saveWriteBackup } from "./hitl";
+import { saveWriteBackup } from "./harness/hitl";
 import { removeTestDir, setDataDir } from "./test-fs";
 import type { ChatMessage, Session } from "./types";
 

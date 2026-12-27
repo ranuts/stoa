@@ -1,7 +1,7 @@
 import * as fs from "fs/promises";
 import os from "os";
 import { spawn } from "process";
-import { isDesktopPlatform } from "./platform";
+import { isDesktopPlatform } from "../platform";
 
 export type PermissionId =
   | "chrome_data"

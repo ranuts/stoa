@@ -1,18 +1,18 @@
 import type { OpenWork } from "../remote-sessions";
 import { batch, computed, signal, untracked } from "nsh";
 import { DEFAULT_CUSTOM_SKILLS, type CustomSkill } from "../commands";
-import type { PendingApprovalState } from "../approvals";
-import type { PendingAskUserState } from "../approvals";
+import type { PendingApprovalState } from "../harness/approvals";
+import type { PendingAskUserState } from "../harness/approvals";
 import type { PendingWebSetupState } from "../components/WebSetupModal";
 import type { SettingsTab } from "../components/EngineDrawer";
 import type { StreamingOverlay } from "../components/MessageList";
 import type { RightDockTab } from "../components/WorkspacePanel";
 import type { DetectedCliAgent } from "../cli-backend";
-import { DEFAULT_CLOUD } from "../cloud-presets";
+import { DEFAULT_CLOUD } from "../inference/cloud-presets";
 import { cleanModelDisplayName } from "../desktop-bridge";
-import { friendlyModelName } from "../model-names";
-import type { DiscoveredGguf, DownloadProgress, LocalModelPaths, SpecMode } from "../engine";
-import { buildHardwareProfile, type ContextMode, type HardwareProfile } from "../fit";
+import { friendlyModelName } from "../inference/model-names";
+import type { DiscoveredGguf, DownloadProgress, LocalModelPaths, SpecMode } from "../inference/engine";
+import { buildHardwareProfile, type ContextMode, type HardwareProfile } from "../inference/fit";
 import {
   isGatewayRunning,
   type ConnectedMobilePeer,
@@ -26,11 +26,11 @@ import { detectDefaultLocale, getStrings, tr, type Locale, type UiStrings } from
 import type { McpServerConnection } from "../mcp";
 import type { McpRegistryConnection, McpRegistryEntry } from "../mcp-registry";
 import type { StdioMcpConnection } from "../mcp-stdio";
-import { MODELS, type ModelSpec } from "../models";
+import { MODELS, type ModelSpec } from "../inference/models";
 import { isDesktopPlatform, isMobilePlatform } from "../platform";
-import { DEFAULT_BASE_URL, PRESETS } from "../presets";
-import { setProviderFailoverOrder } from "../provider-pool";
-import { sessionContextTokens, type AttachedDocument } from "../rag";
+import { DEFAULT_BASE_URL, PRESETS } from "../inference/presets";
+import { setProviderFailoverOrder } from "../inference/provider-pool";
+import { sessionContextTokens, type AttachedDocument } from "../harness/rag";
 import type { ComposerInput, PersistedState } from "../storage";
 import type { TaskRecord } from "../schedule";
 import { pushAppNotification } from "../notifications";

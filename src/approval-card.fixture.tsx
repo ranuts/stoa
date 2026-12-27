@@ -1,5 +1,5 @@
 import { mount, signal, Text, View } from "nsh";
-import type { PendingApprovalState } from "./approvals";
+import type { PendingApprovalState } from "./harness/approvals";
 import { ApprovalCard } from "./components/task/ApprovalCard";
 
 /** Two requests in a row, a dangerous one first, with the answers given so far. */

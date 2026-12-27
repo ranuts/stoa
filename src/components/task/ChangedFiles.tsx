@@ -1,5 +1,5 @@
 import { computed, signal, Text, View } from "nsh";
-import { contentBeforeWrite, buildLineDiff, hasUndoableBackup, isEarlierTextMissing, isTooLargeToUndo, undoFileWrite } from "../../hitl";
+import { contentBeforeWrite, buildLineDiff, hasUndoableBackup, isEarlierTextMissing, isTooLargeToUndo, undoFileWrite } from "../../harness/hitl";
 import { tr, type I18nKey, type Locale } from "../../i18n";
 import { changedFiles, writeArgs, type ChangedFile } from "../../task-state";
 import type { ChatMessage, ToolCallRecord } from "../../types";

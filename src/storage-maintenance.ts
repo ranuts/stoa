@@ -1,7 +1,7 @@
 import * as fs from "fs/promises";
 import process from "process";
-import { CLOUD_PROVIDERS } from "./cloud-presets";
-import type { DiscoveredGguf } from "./engine";
+import { CLOUD_PROVIDERS } from "./inference/cloud-presets";
+import type { DiscoveredGguf } from "./inference/engine";
 import { loadCloudApiKeySecure, saveCloudApiKeySecure } from "./keychain";
 import { isDesktopPlatform } from "./platform";
 import type { Session } from "./types";

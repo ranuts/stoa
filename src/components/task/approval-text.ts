@@ -1,6 +1,6 @@
 import { tr, type I18nKey, type Locale } from "../../i18n";
 import type { ApprovalRequest } from "../../harness";
-import { toolDisplayName } from "../../tools/schema";
+import { toolDisplayName } from "../../harness/tools/schema";
 
 const QUESTIONS: Record<string, I18nKey> = {
   run_shell: "task.askShell",

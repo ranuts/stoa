@@ -8,7 +8,7 @@ import {
   isSandboxPermissionDenied,
   withToolTimeout,
 } from "./harness";
-import { compactConversationHistory, offloadHistoryImages } from "./rag";
+import { compactConversationHistory, offloadHistoryImages } from "./harness/rag";
 import { forkSessionAtMessage } from "./session-utils";
 import { resolveDepInstallPlan } from "./runtime-installer";
 import { parseSkillMarkdown } from "./skills-loader";

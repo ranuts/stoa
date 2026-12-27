@@ -1,9 +1,9 @@
 import { signal } from "nsh";
 import { describe, expect, test } from "nsh/test";
-import { isLiveFactQuery } from "./agent-runner";
+import { isLiveFactQuery } from "./harness/agent-runner";
 import type { WebSetupDecision } from "./components/WebSetupModal";
 import { createModalQueues } from "./controllers/modal-queues";
-import type { PendingApprovalState, PendingAskUserState } from "./approvals";
+import type { PendingApprovalState, PendingAskUserState } from "./harness/approvals";
 import type { ApprovalRequest } from "./harness";
 import {
   appNotifications,
@@ -14,9 +14,9 @@ import {
   getDailyUsageSummary,
   recordProviderSuccess,
   resetProviderPoolForTests,
-} from "./provider-pool";
+} from "./inference/provider-pool";
 import type { DoneAlert } from "./storage";
-import { selectToolsForTurn } from "./tools/schema";
+import { selectToolsForTurn } from "./harness/tools/schema";
 
 function makeQueues() {
   const store = {

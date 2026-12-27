@@ -1,6 +1,6 @@
 import * as fs from "fs/promises";
 import { run } from "process";
-import { detectPlatform } from "./platform";
+import { detectPlatform } from "../platform";
 
 export type FitStatus = "fits" | "tight" | "swap";
 export type ContextMode = "16k" | "32k-q8" | "32k-q8q4" | "64k-q4";

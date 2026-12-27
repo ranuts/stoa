@@ -1,12 +1,12 @@
 import { cleanup, computed, effect, keymap, List, signal, Text, untracked, View, type ListRef } from "nsh";
 import { Input } from "nsh/base";
 import { tr, type I18nKey, type Locale, type UiStrings } from "../../i18n";
-import { friendlyModelName } from "../../model-names";
+import { friendlyModelName } from "../../inference/model-names";
 import type { ProcessView } from "../../storage";
 import { taskHeading, toTurns, type TaskState, type TaskTurn } from "../../task-state";
 import type { Session } from "../../types";
-import type { PendingApprovalState } from "../../approvals";
-import type { PendingAskUserState } from "../../approvals";
+import type { PendingApprovalState } from "../../harness/approvals";
+import type { PendingAskUserState } from "../../harness/approvals";
 import type { StreamingOverlay } from "../MessageList";
 import { Icon } from "../Icon";
 import { ApprovalCard } from "./ApprovalCard";

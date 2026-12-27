@@ -1,4 +1,4 @@
-import { isContextOverflowError } from "./secret-mask";
+import { isContextOverflowError } from "../secret-mask";
 import { describe, expect, test } from "nsh/test";
 import { CLOUD_PROVIDERS, detectCloudProvider, quickModels } from "./cloud-presets";
 import {

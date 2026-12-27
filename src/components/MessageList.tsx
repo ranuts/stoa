@@ -1,11 +1,11 @@
-import { wholeRequest } from "../rag";
+import { wholeRequest } from "../harness/rag";
 import { cleanup, Clipboard, computed, effect, Image, List, screenReaderEnabled, Text, View, signal, windowSize, type ListRef } from "nsh";
 import { AlertDialog, Input, Tooltip, type AlertDialogAction } from "nsh/base";
-import { stripLeakedToolCalls } from "../agent-runner";
+import { stripLeakedToolCalls } from "../harness/agent-runner";
 import { tr, type Locale, type UiStrings } from "../i18n";
 import { parseContentBlocks, type ContentBlock } from "../markdown";
 import { hapticSelection } from "../mobile-haptics";
-import { friendlyModelName } from "../model-names";
+import { friendlyModelName } from "../inference/model-names";
 import { isMobilePlatform } from "../platform";
 import type { ProcessView } from "../storage";
 import { parseStreamingBlocksCached } from "../stream-smooth";

@@ -1,4 +1,4 @@
-import { wholeRequest } from "./rag";
+import { wholeRequest } from "./harness/rag";
 import type { Session } from "./types";
 
 /**

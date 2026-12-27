@@ -4,7 +4,7 @@ import os from "os";
 import process from "process";
 import en from "../locales/en.json";
 import { commentsMessage, reviewLines } from "./components/workspace/review";
-import { captureWriteBackup, saveWriteBackup, undoFileWrite } from "./hitl";
+import { captureWriteBackup, saveWriteBackup, undoFileWrite } from "./harness/hitl";
 import { removeTestDir, setDataDir } from "./test-fs";
 
 const t = en.changes;

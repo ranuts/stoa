@@ -1,7 +1,7 @@
 import * as fs from "fs/promises";
 import os from "os";
 import process, { run } from "process";
-import { detectPlatform } from "../platform";
+import { detectPlatform } from "../../platform";
 import { resolveSymlinkTarget, SENSITIVE_HOME_REL_PATHS } from "./sandbox";
 
 export type OsSandboxMode = "readonly" | "workspace-write" | "unrestricted";

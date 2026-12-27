@@ -1,8 +1,8 @@
-import type { CliAgentId } from "./cli-backend";
+import type { CliAgentId } from "../cli-backend";
 import { isReadOnlyShellCall } from "./hitl";
-import { dropSignedThinking, isCutOff, isRefusal, streamChat } from "./client";
-import type { StreamingOverlay } from "./components/MessageList";
-import type { WebSetupDecision } from "./components/WebSetupModal";
+import { dropSignedThinking, isCutOff, isRefusal, streamChat } from "../inference/client";
+import type { StreamingOverlay } from "../components/MessageList";
+import type { WebSetupDecision } from "../components/WebSetupModal";
 import { detectPreferredResponseLang } from "./tools/sandbox";
 import {
   checkReadPathSecurity,
@@ -15,19 +15,19 @@ import {
   type ApprovalOutcome,
   type ApprovalRequest,
   type OpenAIToolDef,
-} from "./harness";
-import { tr, type I18nKey, type Locale } from "./i18n";
+} from "./";
+import { tr, type I18nKey, type Locale } from "../i18n";
 import { selectRelevantMemories } from "./memory";
-import { mcpToolsToOpenAI, type McpServerConnection } from "./mcp";
+import { mcpToolsToOpenAI, type McpServerConnection } from "../mcp";
 import {
   chromeMcpToolsToOpenAI,
   getLastChromeSearchDiagnostic,
   isChromeMcpConnected,
   searchInConnectedChrome,
   type StdioMcpConnection,
-} from "./mcp-stdio";
+} from "../mcp-stdio";
 import { executeSingleToolCall } from "./tool-loop";
-import { CLOUD_PROVIDERS, detectCloudProvider, isCloudConfigReady } from "./cloud-presets";
+import { CLOUD_PROVIDERS, detectCloudProvider, isCloudConfigReady } from "../inference/cloud-presets";
 import {
   buildCompliantFailoverCandidates,
   isFailoverEligibleError,
@@ -35,7 +35,7 @@ import {
   isProviderCoolingDown,
   recordProviderFailure,
   recordProviderSuccess,
-} from "./provider-pool";
+} from "../inference/provider-pool";
 import {
   applyLocalRagIfLong, promptCharBudget,
   buildAttachedDocsBlock,
@@ -48,9 +48,9 @@ import {
   type AttachedDocument,
   unfinishedStepsNote,
 } from "./rag";
-import { recommendRoute, type RouteKind } from "./router";
-import { isContextOverflowError, maskSecretsForCloud } from "./secret-mask";
-import { createStreamPacer } from "./stream-smooth";
+import { recommendRoute, type RouteKind } from "../inference/router";
+import { isContextOverflowError, maskSecretsForCloud } from "../secret-mask";
+import { createStreamPacer } from "../stream-smooth";
 import type {
   ArtifactItem,
   ChatMessage,
@@ -65,9 +65,9 @@ import type {
   Supplement,
   ToolCallRecord,
   WebSource,
-} from "./types";
+} from "../types";
 import { stripTags } from "ranlexer/stream";
-import { buildWebGroundingContext, rewriteSearchQuery, type CloudSearchConfig } from "./web";
+import { buildWebGroundingContext, rewriteSearchQuery, type CloudSearchConfig } from "../web";
 
 /** Cloud models differ and rarely report their size; 128K is the smallest common one. */
 const CLOUD_CONTEXT_TOKENS = 128_000;
@@ -672,7 +672,7 @@ export async function executeAssistantTurn(ctx: AgentTurnContext): Promise<strin
       let askedCli: CliAgentId | null = null;
       try {
         const isCliUrl = effectiveRoute === "cloud" && activeBaseUrl.toLowerCase().startsWith("cli://");
-        const cliMod = isCliUrl ? await import("./cli-backend") : null;
+        const cliMod = isCliUrl ? await import("../cli-backend") : null;
         const cliAgent = cliMod ? cliMod.parseCliBaseUrl(activeBaseUrl) : null;
         askedCli = cliAgent;
         const result =

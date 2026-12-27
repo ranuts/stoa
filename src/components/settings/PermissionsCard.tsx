@@ -4,7 +4,7 @@ import {
   checkSystemPermissions,
   openSystemPermissionSettings,
   type SystemPermissionStatus,
-} from "../../permissions";
+} from "../../harness/permissions";
 import { SectionLabel } from "./shared";
 
 export function PermissionsCard(props: { locale: () => Locale }) {

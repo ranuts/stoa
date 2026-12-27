@@ -1,8 +1,8 @@
 import { effect, signal, Text, View } from "nsh";
 import { revealPath } from "nsh/desktop";
-import { findLocalModel, isSameModelFile } from "../../engine";
+import { findLocalModel, isSameModelFile } from "../../inference/engine";
 import { tr, type I18nKey } from "../../i18n";
-import { MODELS } from "../../models";
+import { MODELS } from "../../inference/models";
 import { appNotifications, clearAllNotifications } from "../../notifications";
 import {
   clearAllStoredCredentials,

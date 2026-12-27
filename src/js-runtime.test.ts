@@ -9,7 +9,7 @@ import {
   resolveDepInstallPlan,
   type RuntimeEnvironment,
 } from "./runtime-installer";
-import { shellCommandIn, wrapCommandWithOsSandbox } from "./tools/os-sandbox";
+import { shellCommandIn, wrapCommandWithOsSandbox } from "./harness/tools/os-sandbox";
 import nshConfig from "../nsh.json";
 
 const granted = new Set(nshConfig.capabilities.process.execute);

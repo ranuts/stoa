@@ -1,4 +1,4 @@
-import type { MemoryItem } from "./types";
+import type { MemoryItem } from "../types";
 
 /** Extracts a short workspace folder name for scoped memory tagging. */
 export function workspaceScopeName(workspaceDir?: string): string {

@@ -233,6 +233,26 @@ if (fs.existsSync(relayEntry)) {
   }
 }
 
+// 11. Enforce unidirectional architecture boundary: src/inference/** must not import harness/UI/store/controllers
+const inferencePrefix = path.join(root, "src/inference") + path.sep;
+const forbiddenInferenceImportRe =
+  /\b(?:from|import)\s*(?:\(\s*)?["'](?:\.\.?\/)+(?:harness|components|controllers|store)(?:\/|["'])/;
+const boundaryViolations: string[] = [];
+for (const file of srcFiles) {
+  if (!file.startsWith(inferencePrefix) || file.endsWith(".test.ts")) continue;
+  const text = fs.readFileSync(file, "utf8");
+  if (forbiddenInferenceImportRe.test(text)) {
+    boundaryViolations.push(path.relative(root, file));
+  }
+}
+if (boundaryViolations.length > 0) {
+  fail(
+    `Architecture boundary violation: src/inference/ imports harness/UI/store/controllers in: ${boundaryViolations.join(", ")}`,
+  );
+} else {
+  pass("Inference layer boundary clean (zero imports from harness/components/controllers/store)");
+}
+
 if (failures > 0) {
   process.exit(1);
 }

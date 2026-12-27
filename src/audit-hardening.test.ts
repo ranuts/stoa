@@ -3,32 +3,32 @@ import {
   buildDynamicTurnReminder,
   buildFinalSynthesisGuardMessage,
   buildStaticSystemPrompt,
-} from "./agent-runner";
-import { buildAnthropicMessagesPayload } from "./client";
-import { isCloudConfigReady } from "./cloud-presets";
-import { approvalScopeKey, assessToolRisk } from "./hitl";
+} from "./harness/agent-runner";
+import { buildAnthropicMessagesPayload } from "./inference/client";
+import { isCloudConfigReady } from "./inference/cloud-presets";
+import { approvalScopeKey, assessToolRisk } from "./harness/hitl";
 import { isSafeOAuthEndpoint } from "./mcp-oauth";
-import { mergeMemories, selectRelevantMemories } from "./memory";
-import { recordProviderFailure, resetProviderPoolForTests } from "./provider-pool";
-import { chunkDocument, rankChunksBm25 } from "./rag";
+import { mergeMemories, selectRelevantMemories } from "./harness/memory";
+import { recordProviderFailure, resetProviderPoolForTests } from "./inference/provider-pool";
+import { chunkDocument, rankChunksBm25 } from "./harness/rag";
 import { parsePairingLink } from "./remote-client";
 import { maskSecretsForCloud } from "./secret-mask";
-import { executeLocalTool } from "./tools/executor";
-import { buildSeatbeltProfile } from "./tools/os-sandbox";
+import { executeLocalTool } from "./harness/tools/executor";
+import { buildSeatbeltProfile } from "./harness/tools/os-sandbox";
 import {
   detectPreferredResponseLang,
   isSensitivePath,
   normalizePosixPath,
   RepeatCallGuard,
   resolveToolPath,
-} from "./tools/sandbox";
+} from "./harness/tools/sandbox";
 import {
   isMutatingTool,
   isReadOnlyParallelizableTool,
   isSensitiveReadTool,
   selectToolsForTurn,
   type OpenAIToolDef,
-} from "./tools/schema";
+} from "./harness/tools/schema";
 import { parseStoaUrl } from "./url-handler";
 import { fetchWebPage } from "./web";
 

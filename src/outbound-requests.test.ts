@@ -1,13 +1,13 @@
 import { expect, test } from "nsh/test";
 import pkg from "../package.json";
-import { buildChatUrl, streamChat } from "./client";
-import { fetchProviderModels } from "./cloud-presets";
+import { buildChatUrl, streamChat } from "./inference/client";
+import { fetchProviderModels } from "./inference/cloud-presets";
 import { connectMcpServer, MCP_CLIENT_INFO } from "./mcp";
 import {
   applyLocalRagIfLong,
   promptCharBudget,
   type AttachedDocument,
-} from "./rag";
+} from "./harness/rag";
 import { prepareCloudSpeechChunks } from "./voice-tts";
 import { fetchWebPage, isBlockedSsrfHost, searchViaCloudApi } from "./web";
 

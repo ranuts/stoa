@@ -1,8 +1,8 @@
 import { Clipboard, effect, signal, Text, View } from "nsh";
 import { Input } from "nsh/base";
-import { wiredLimitCommand } from "../../fit";
-import type { SpecMode } from "../../engine";
-import type { ContextMode } from "../../fit";
+import { wiredLimitCommand } from "../../inference/fit";
+import type { SpecMode } from "../../inference/engine";
+import type { ContextMode } from "../../inference/fit";
 import { tr, type I18nKey } from "../../i18n";
 import {
   detectRuntimeEnvironment,

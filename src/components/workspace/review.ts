@@ -1,5 +1,5 @@
 import { batch, signal } from "nsh";
-import { hasUndoableBackup } from "../../hitl";
+import { hasUndoableBackup } from "../../harness/hitl";
 import { tr, type Locale } from "../../i18n";
 import { resolveToolPath } from "../../harness";
 import { changedFiles, writeArgs, type ChangedFile } from "../../task-state";

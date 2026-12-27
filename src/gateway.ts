@@ -1,11 +1,11 @@
-import { DEFAULT_CLOUD, detectCloudProvider } from "./cloud-presets";
+import { DEFAULT_CLOUD, detectCloudProvider } from "./inference/cloud-presets";
 import * as fs from "fs/promises";
 import process, { type ChildProcess, spawn } from "process";
 import { signal } from "nsh";
 import { generateE2eeKey } from "./e2ee";
 import { randomHex, savedCompanionSecrets } from "./gateway-credentials";
 import { isDesktopPlatform, spawnJsRuntime } from "./platform";
-import { recordProviderFailure, recordProviderSuccess } from "./provider-pool";
+import { recordProviderFailure, recordProviderSuccess } from "./inference/provider-pool";
 import type {
   ConnectedMobilePeer,
   GatewayConfig,

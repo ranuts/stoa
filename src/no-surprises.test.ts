@@ -1,8 +1,8 @@
 import { expect, test } from "nsh/test";
 import { cliWorkingDir, resumableCliSession } from "./cli-backend";
 import { createTurnController, type TurnControllerHooks } from "./controllers/turn-controller";
-import { isSameModelFile } from "./engine";
-import { buildLineDiff } from "./hitl";
+import { isSameModelFile } from "./inference/engine";
+import { buildLineDiff } from "./harness/hitl";
 import {
   createAppStore,
   makeSession,
@@ -10,7 +10,7 @@ import {
   threadsForDisk,
   type AppStore,
 } from "./store/useAppStore";
-import { isUnreachableError } from "./provider-pool";
+import { isUnreachableError } from "./inference/provider-pool";
 import type { ChatMessage, Session } from "./types";
 
 const user = (id: string, content = id): ChatMessage => ({ id, role: "user", content });

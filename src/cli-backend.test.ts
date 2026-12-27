@@ -10,12 +10,12 @@ import {
   parseCodexStreamLine,
   parseGeminiStreamLine,
 } from "./cli-backend";
-import { detectCloudProvider } from "./cloud-presets";
+import { detectCloudProvider } from "./inference/cloud-presets";
 import {
   buildCompliantFailoverCandidates,
   isFailoverEligibleError,
   resetProviderPoolForTests,
-} from "./provider-pool";
+} from "./inference/provider-pool";
 
 describe("Official CLI subprocess backends (Route B: claude / codex / gemini)", () => {
   test("parses cli:// URLs and maps them to built-in cli-agent presets", () => {

@@ -1,7 +1,7 @@
 import * as fs from "fs/promises";
 import { batch, Clipboard } from "nsh";
 import { FileDialog } from "nsh/desktop";
-import { checkServerHealth, restoreKvSlot, saveKvSlot } from "../client";
+import { checkServerHealth, restoreKvSlot, saveKvSlot } from "../inference/client";
 import { CONNECTOR_CATALOG } from "../connectors";
 import {
   discoverExternalGgufs,
@@ -10,7 +10,7 @@ import {
   scanCachedModels,
   startManagedEngine,
   stopManagedEngine,
-} from "../engine";
+} from "../inference/engine";
 import {
   getGatewayAuthToken,
   loadOrCreateCompanionSecrets,
@@ -42,9 +42,9 @@ import {
 } from "../mcp-credentials";
 import { runMcpOAuthFlow, tryReadLocalGhToken } from "../mcp-oauth";
 import { connectChromeMcp, disconnectChromeMcp } from "../mcp-stdio";
-import { createCustomModelSpec, type ModelSpec } from "../models";
+import { createCustomModelSpec, type ModelSpec } from "../inference/models";
 import { onJsRuntimeMissing } from "../platform";
-import { PRESETS } from "../presets";
+import { PRESETS } from "../inference/presets";
 import { inspectRuntimeDependencies, installRuntimeDependencies } from "../runtime-installer";
 import { exportSessionToMarkdown, forkSessionAtMessage } from "../session-utils";
 import { withLoadedMessages } from "../storage";

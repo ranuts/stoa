@@ -1,5 +1,5 @@
 import { stripHtmlToText, stripTags as stripXmlTags } from "ranlexer/stream";
-import { buildChatUrl, isAnthropicEndpoint } from "./client";
+import { buildChatUrl, isAnthropicEndpoint } from "./inference/client";
 import { maskSecretsForCloud } from "./secret-mask";
 
 export interface WebSearchResult {

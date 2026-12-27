@@ -1,7 +1,7 @@
 import { Text, View } from "nsh";
 import { Menu } from "nsh/desktop";
 import { tr, type I18nKey, type Locale } from "../../i18n";
-import { friendlyModelName } from "../../model-names";
+import { friendlyModelName } from "../../inference/model-names";
 import { Icon } from "../Icon";
 
 type PermissionMode = "ask" | "readonly" | "auto";

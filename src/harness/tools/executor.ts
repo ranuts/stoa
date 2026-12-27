@@ -5,9 +5,9 @@ import {
   getLastChromeSearchDiagnostic,
   isChromeMcpConnected,
   searchInConnectedChrome,
-} from "../mcp-stdio";
-import { detectPlatform } from "../platform";
-import { fetchWebPage } from "../web";
+} from "../../mcp-stdio";
+import { detectPlatform } from "../../platform";
+import { fetchWebPage } from "../../web";
 import {
   DEFAULT_TOOL_TIMEOUT_MS,
   isRealPathInsideWorkspace,

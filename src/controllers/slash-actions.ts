@@ -1,8 +1,8 @@
 import type { SlashCommand } from "../commands";
 import type { SettingsTab } from "../components/EngineDrawer";
 import { tr } from "../i18n";
-import { workspaceScopeName } from "../memory";
-import { compactSession } from "../rag";
+import { workspaceScopeName } from "../harness/memory";
+import { compactSession } from "../harness/rag";
 import { nextId, openOrCreateEmptyThread, type AppStore } from "../store/useAppStore";
 import type { Session } from "../types";
 

@@ -1,9 +1,9 @@
 import { batch, cleanup, effect, lifecycle, untracked, UrlScheme } from "nsh";
 import { cliDetectionDone, readyCliProviderIds } from "../cli-backend";
-import { restoreKvSlot, saveKvSlot } from "../client";
-import { CLOUD_PROVIDERS, detectCloudProvider, isCloudConfigReady, quickModels } from "../cloud-presets";
-import { getEngineRssMb } from "../engine";
-import { detectHardwareProfile } from "../fit";
+import { restoreKvSlot, saveKvSlot } from "../inference/client";
+import { CLOUD_PROVIDERS, detectCloudProvider, isCloudConfigReady, quickModels } from "../inference/cloud-presets";
+import { getEngineRssMb } from "../inference/engine";
+import { detectHardwareProfile } from "../inference/fit";
 import {
   pushGatewayRouterConfig,
   pushRemoteDesktopState,
@@ -16,14 +16,14 @@ import {
 import { loadGoogleGmailSession } from "../gmail";
 import { tr } from "../i18n";
 import { approvalQuestion } from "../components/task/approval-text";
-import { SessionKvSlotManager } from "../kv-cache";
+import { SessionKvSlotManager } from "../inference/kv-cache";
 import { markNotificationRead, notifyUser } from "../notifications";
 import {
   buildCompliantFailoverCandidates,
   getDailyUsageSummary,
   getProviderHealth,
   providerHealthVersion,
-} from "../provider-pool";
+} from "../inference/provider-pool";
 import {
   connectRemoteDesktopWs,
   fetchRemoteDesktopStatus,
@@ -43,9 +43,9 @@ import {
   loadSearchApiKeySecure,
 } from "../keychain";
 import { connectChromeMcp, isChromeMcpConnected } from "../mcp-stdio";
-import type { PendingApprovalState } from "../approvals";
-import type { PendingAskUserState } from "../approvals";
-import type { ModelSpec } from "../models";
+import type { PendingApprovalState } from "../harness/approvals";
+import type { PendingAskUserState } from "../harness/approvals";
+import type { ModelSpec } from "../inference/models";
 import { detectPlatform } from "../platform";
 import { runScheduler } from "./scheduler";
 import { loadUserDiskSkills } from "../skills-loader";
@@ -65,7 +65,7 @@ import {
   type WaitingPrompt,
 } from "../store/useAppStore";
 import { fitSnapshot, OPEN_WORK_MS, toRemoteSessions, withOpenThread } from "../remote-sessions";
-import { cleanupOldSpillFiles } from "../tools/sandbox";
+import { cleanupOldSpillFiles } from "../harness/tools/sandbox";
 import { remoteProblemText } from "./remote-bridge";
 import { parseStoaUrl } from "../url-handler";
 import { cleanupOldVoiceFiles } from "../voice";

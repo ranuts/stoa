@@ -1,7 +1,7 @@
 import { Clipboard, Image, Scroll, signal, Text, View } from "nsh";
 import { Input } from "nsh/base";
 import { Window } from "nsh/desktop";
-import { streamChat } from "./client";
+import { streamChat } from "./inference/client";
 import { MarkdownBlocks } from "./components/MarkdownBlocks";
 import { tr, type I18nKey, type Locale, type UiStrings } from "./i18n";
 import { pasteClipboardImage, pickLocalImages } from "./images";

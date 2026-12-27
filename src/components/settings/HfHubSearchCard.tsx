@@ -1,15 +1,15 @@
 import { signal, Text, View } from "nsh";
 import { Input } from "nsh/base";
-import { evaluateModelFit, type ContextMode, type HardwareProfile } from "../../fit";
+import { evaluateModelFit, type ContextMode, type HardwareProfile } from "../../inference/fit";
 import {
   buildModelSpecFromHfFile,
   listRepoGgufFiles,
   searchHuggingFaceGgufRepos,
   type HfGgufFile,
   type HfRepoSummary,
-} from "../../hf-search";
+} from "../../inference/hf-search";
 import { tr, type I18nKey, type Locale } from "../../i18n";
-import type { ModelSpec } from "../../models";
+import type { ModelSpec } from "../../inference/models";
 
 export interface HfHubSearchCardProps {
   locale: () => Locale;

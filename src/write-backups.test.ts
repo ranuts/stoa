@@ -10,10 +10,10 @@ import {
   isTooLargeToUndo,
   MAX_BACKUP_BYTES,
   undoFileWrite,
-} from "./hitl";
+} from "./harness/hitl";
 import { deletePersistedThread } from "./storage";
 import { removeTestDir, setDataDir } from "./test-fs";
-import { executeSingleToolCall, type SingleToolExecutionContext } from "./tool-loop";
+import { executeSingleToolCall, type SingleToolExecutionContext } from "./harness/tool-loop";
 import type { ToolCallRecord } from "./types";
 
 const previousDataDir = process.dataDir;

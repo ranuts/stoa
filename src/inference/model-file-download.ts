@@ -1,7 +1,7 @@
 import * as fs from "fs/promises";
 import { run } from "process";
-import { detectPlatform } from "./platform";
-import { sha256OfFile } from "./runtime-installer";
+import { detectPlatform } from "../platform";
+import { sha256OfFile } from "../runtime-installer";
 
 /** What Hugging Face says about one file of a repository right now. */
 export interface HfFileInfo {

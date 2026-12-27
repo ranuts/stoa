@@ -13,13 +13,13 @@ import {
   type ViewRef,
 } from "nsh";
 import { Input, Tooltip } from "nsh/base";
-import type { CloudProviderId } from "../cloud-presets";
+import type { CloudProviderId } from "../inference/cloud-presets";
 import type { SlashCommand } from "../commands";
-import type { LocalModelPaths } from "../engine";
+import type { LocalModelPaths } from "../inference/engine";
 import { tr, type I18nKey, type Locale, type UiStrings } from "../i18n";
-import type { ModelSpec } from "../models";
+import type { ModelSpec } from "../inference/models";
 import { isMobilePlatform } from "../platform";
-import type { AttachedDocument } from "../rag";
+import type { AttachedDocument } from "../harness/rag";
 import { getMonoFontFamily } from "../theme";
 import type { CloudConfig, ImageAttachment, RouteTarget } from "../types";
 import type { SpeechLang } from "../voice";

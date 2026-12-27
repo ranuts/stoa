@@ -1,5 +1,5 @@
 import { mount, signal, Text, View } from "nsh";
-import type { PendingApprovalState, PendingAskUserState } from "./approvals";
+import type { PendingApprovalState, PendingAskUserState } from "./harness/approvals";
 import { AskSheet } from "./components/AskSheet";
 
 const answers = signal<string[]>([]);

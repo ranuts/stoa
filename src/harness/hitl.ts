@@ -2,7 +2,7 @@ import * as fs from "fs/promises";
 import { signal, untracked } from "nsh";
 import path from "path";
 import process from "process";
-import { sha256Hex } from "./gateway-credentials";
+import { sha256Hex } from "../gateway-credentials";
 import { hasDestructiveName, isExternalTool, isMutatingTool, toolDisplayName } from "./tools/schema";
 import {
   isSensitivePath,

@@ -1,13 +1,13 @@
 import { Text, View } from "nsh";
-import { detectCloudProvider } from "../../cloud-presets";
+import { detectCloudProvider } from "../../inference/cloud-presets";
 import { tr, type I18nKey, type Locale } from "../../i18n";
-import { friendlyModelName } from "../../model-names";
+import { friendlyModelName } from "../../inference/model-names";
 import {
   getProviderHealth,
   providerHealthVersion,
   resetProviderCooldown,
   type FailoverCandidate,
-} from "../../provider-pool";
+} from "../../inference/provider-pool";
 import type { CloudConfig } from "../../types";
 
 export interface FailoverChainCardProps {

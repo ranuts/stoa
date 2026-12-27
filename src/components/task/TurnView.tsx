@@ -1,10 +1,10 @@
-import { wholeRequest } from "../../rag";
+import { wholeRequest } from "../../harness/rag";
 import { cleanup, Clipboard, computed, effect, Image, signal, Text, View } from "nsh";
 import { Input, Tooltip } from "nsh/base";
 import { Menu } from "nsh/desktop";
-import { stripLeakedToolCalls } from "../../agent-runner";
+import { stripLeakedToolCalls } from "../../harness/agent-runner";
 import { tr, type I18nKey, type Locale, type UiStrings } from "../../i18n";
-import { friendlyModelName } from "../../model-names";
+import { friendlyModelName } from "../../inference/model-names";
 import type { ProcessView } from "../../storage";
 import { parseStreamingBlocksCached } from "../../stream-smooth";
 import type { TaskTurn } from "../../task-state";

@@ -1,7 +1,7 @@
 import { effect, keyboardFrame, safeArea, Scroll, signal, Text, View } from "nsh";
 import { tr, type I18nKey, type Locale } from "../i18n";
 import { hapticImpact, hapticSelection } from "../mobile-haptics";
-import { friendlyModelName } from "../model-names";
+import { friendlyModelName } from "../inference/model-names";
 import { formatDisplayRemoteHost, type RemoteDesktopConfig } from "../remote-client";
 import { PageHeader } from "./PageHeader";
 import { Icon } from "./Icon";

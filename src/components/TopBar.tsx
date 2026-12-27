@@ -1,7 +1,7 @@
 import { safeArea, Text, View } from "nsh";
 import { tr, type Locale, type UiStrings } from "../i18n";
 import { hapticSelection } from "../mobile-haptics";
-import { friendlyModelName } from "../model-names";
+import { friendlyModelName } from "../inference/model-names";
 import { Icon } from "./Icon";
 
 export interface TopBarProps {

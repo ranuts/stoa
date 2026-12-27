@@ -6,9 +6,9 @@ import type { ContextMode } from "./fit";
 import { splitGgufParts } from "./hf-search";
 import { downloadHfFile, hfFileUrl, modelDownloadIo } from "./model-file-download";
 import type { ModelSpec } from "./models";
-import { detectPlatform, isDesktopPlatform } from "./platform";
-import { getRuntimeBinDir, toSpawnCommand } from "./runtime-installer";
-import type { EngineBackend, ServerStatus } from "./types";
+import { detectPlatform, isDesktopPlatform } from "../platform";
+import { getRuntimeBinDir, toSpawnCommand } from "../runtime-installer";
+import type { EngineBackend, ServerStatus } from "../types";
 
 export type SpecMode = "ngram" | "draft" | "mtp";
 

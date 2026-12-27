@@ -189,3 +189,12 @@ export interface Session {
   /** The last message each CLI session has seen; anything after it makes the session stale. */
   cliSyncedIds?: Partial<Record<"claude" | "codex" | "gemini", string>>;
 }
+
+export interface OpenAIToolDef {
+  type: "function";
+  function: {
+    name: string;
+    description: string;
+    parameters: Record<string, unknown>;
+  };
+}

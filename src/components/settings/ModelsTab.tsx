@@ -7,11 +7,11 @@ import {
   fetchProviderModels,
   isCloudConfigReady,
   type CloudProviderPreset,
-} from "../../cloud-presets";
-import { evaluateModelFit, wiredLimitCommand } from "../../fit";
+} from "../../inference/cloud-presets";
+import { evaluateModelFit, wiredLimitCommand } from "../../inference/fit";
 import { tr, type I18nKey } from "../../i18n";
-import { friendlyModelName } from "../../model-names";
-import { MODELS, type ModelSpec } from "../../models";
+import { friendlyModelName } from "../../inference/model-names";
+import { MODELS, type ModelSpec } from "../../inference/models";
 import { connectOpenRouterOAuthPkce } from "../../openrouter-oauth";
 import {
   buildCompliantFailoverCandidates,
@@ -21,7 +21,7 @@ import {
   providerHealthVersion,
   setProviderFailoverOrder,
   type DetectedLocalGateway,
-} from "../../provider-pool";
+} from "../../inference/provider-pool";
 import { CliBackendsCard } from "./CliBackendsCard";
 import { FailoverChainCard } from "./FailoverChainCard";
 import { HfHubSearchCard } from "./HfHubSearchCard";

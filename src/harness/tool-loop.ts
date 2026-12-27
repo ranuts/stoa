@@ -10,7 +10,7 @@ import {
   withToolTimeout,
   type ApprovalOutcome,
   type ApprovalRequest,
-} from "./harness";
+} from "./";
 import { tokensPerChar } from "./rag";
 import { compactToolOutput } from "./tools/sandbox";
 import { isExternalTool, toolDisplayName } from "./tools/schema";
@@ -22,9 +22,9 @@ import {
   captureWriteBackup,
   saveWriteBackup,
 } from "./hitl";
-import { callMcpTool, type McpServerConnection } from "./mcp";
-import { callChromeMcpTool, type StdioMcpConnection } from "./mcp-stdio";
-import type { ArtifactItem, PlanStep, Session, ToolCallRecord } from "./types";
+import { callMcpTool, type McpServerConnection } from "../mcp";
+import { callChromeMcpTool, type StdioMcpConnection } from "../mcp-stdio";
+import type { ArtifactItem, PlanStep, Session, ToolCallRecord } from "../types";
 
 /** One result may take this share of the context, so that several still fit in a turn. */
 const OUTPUT_CONTEXT_SHARE = 0.04;

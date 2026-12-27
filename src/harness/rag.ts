@@ -2,9 +2,9 @@ import * as fs from "fs/promises";
 import { spawn } from "process";
 import { Picker } from "nsh";
 import { FileDialog, isAvailable as isDesktop } from "nsh/desktop";
-import { detectPlatform } from "./platform";
+import { detectPlatform } from "../platform";
 import { compactToolOutput, savedOutputNote } from "./tools/sandbox";
-import type { ChatMessage, Session, Supplement } from "./types";
+import type { ChatMessage, Session, Supplement } from "../types";
 
 export interface TextChunk {
   index: number;

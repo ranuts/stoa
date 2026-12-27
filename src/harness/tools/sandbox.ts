@@ -1,7 +1,7 @@
 import * as fs from "fs/promises";
 import os from "os";
 import process from "process";
-import { maskSecretsForCloud } from "../secret-mask";
+import { maskSecretsForCloud } from "../../secret-mask";
 import { tokenizeTs } from "ranlexer/ts";
 
 function sanitizeSlug(raw: string): string {

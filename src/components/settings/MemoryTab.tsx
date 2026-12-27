@@ -2,7 +2,7 @@ import { describeSkill } from "../../commands";
 import { signal, Text, View } from "nsh";
 import { Input, Switch } from "nsh/base";
 import { tr, type I18nKey } from "../../i18n";
-import { PRESETS } from "../../presets";
+import { PRESETS } from "../../inference/presets";
 import {
   ConfirmActionButton,
   SectionLabel,

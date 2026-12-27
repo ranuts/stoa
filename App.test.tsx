@@ -1,17 +1,17 @@
 import { expect, open, test } from "nsh/test";
 import { DEFAULT_CUSTOM_SKILLS, matchSlashCommands, resolveExactSlashCommand } from "./src/commands";
-import { formatApprovalDetail } from "./src/approvals";
+import { formatApprovalDetail } from "./src/harness/approvals";
 import { CONNECTOR_CATALOG, filterConnectorCatalog } from "./src/connectors";
-import { buildEngineArgs, buildResumableDownloadArgs, matchesModelFilename } from "./src/engine";
-import { buildHardwareProfile, evaluateModelFit, wiredLimitCommand } from "./src/fit";
+import { buildEngineArgs, buildResumableDownloadArgs, matchesModelFilename } from "./src/inference/engine";
+import { buildHardwareProfile, evaluateModelFit, wiredLimitCommand } from "./src/inference/fit";
 import { compactToolOutput, CURATED_TOOLS, executeLocalTool, RepeatCallGuard, safeCalculate } from "./src/harness";
-import { approvalScopeKey, assessToolRisk, buildLineDiff } from "./src/hitl";
+import { approvalScopeKey, assessToolRisk, buildLineDiff } from "./src/harness/hitl";
 import { bytesToBase64, makeDataUrl } from "./src/images";
-import { stripLeakedToolCalls } from "./src/agent-runner";
+import { stripLeakedToolCalls } from "./src/harness/agent-runner";
 import { parseChromeSearchEvalOutput } from "./src/mcp-stdio";
 import { beautifyLatex, parseContentBlocks } from "./src/markdown";
 import { mcpToolsToOpenAI } from "./src/mcp";
-import { createCustomModelSpec, MODELS } from "./src/models";
+import { createCustomModelSpec, MODELS } from "./src/inference/models";
 import { checkReadPathSecurity, isMutatingTool, WEB_TOOLS } from "./src/harness";
 import {
   createStreamPacer,
@@ -23,14 +23,14 @@ import {
   applyLocalRagIfLong,
   compactConversationHistory,
   retrieveFromDocuments,
-} from "./src/rag";
-import { recommendRoute } from "./src/router";
+} from "./src/harness/rag";
+import { recommendRoute } from "./src/inference/router";
 import { isContextOverflowError, maskSecretsForCloud } from "./src/secret-mask";
 import {
   exportSessionToMarkdown,
   forkSessionAtMessage,
 } from "./src/session-utils";
-import { isAnthropicEndpoint } from "./src/client";
+import { isAnthropicEndpoint } from "./src/inference/client";
 import en from "./locales/en.json";
 import zh from "./locales/zh-CN.json";
 import { SUPPORTED_LOCALES, tr } from "./src/i18n";
@@ -42,7 +42,7 @@ import {
 } from "./src/components/TurnProcessView";
 import { buildArtifactPreviewHtml } from "./src/components/ArtifactPreview";
 import { parseWwwAuthenticateResourceMetadata } from "./src/mcp-oauth";
-import { extractExplicitMemory, selectRelevantMemories } from "./src/memory";
+import { extractExplicitMemory, selectRelevantMemories } from "./src/harness/memory";
 import { buildWebGroundingContext, filterRelevantResults, rewriteSearchQuery } from "./src/web";
 
 test("auto-router selects vision, hard logic, cloud, and fast daily tiers", () => {

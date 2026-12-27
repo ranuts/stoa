@@ -4,7 +4,7 @@ import type { ApprovalOutcome } from "../../harness";
 import { tr, type I18nKey, type Locale } from "../../i18n";
 import { detectPlatform, isDesktopPlatform } from "../../platform";
 import { getMonoFontFamily } from "../../theme";
-import type { PendingApprovalState } from "../../approvals";
+import type { PendingApprovalState } from "../../harness/approvals";
 import { approvalImpact, approvalQuestion } from "./approval-text";
 import { DiffLines } from "./DiffLines";
 

@@ -1,4 +1,4 @@
-import type { ApprovalOutcome, ApprovalRequest } from "./harness";
+import type { ApprovalOutcome, ApprovalRequest } from "./";
 import { capApprovalText } from "./hitl";
 
 export interface PendingApprovalState {

@@ -1,7 +1,7 @@
 import { batch, computed, effect, signal, Text, View, windowSize, type JSX } from "nsh";
 import { Tooltip } from "nsh/base";
 import { Menu } from "nsh/desktop";
-import { isCloudConfigReady } from "../../cloud-presets";
+import { isCloudConfigReady } from "../../inference/cloud-presets";
 import { tr, type I18nKey } from "../../i18n";
 import { applyDownloadedOta, otaReadyInfo, otaState } from "../../ota-updater";
 import { detectPlatform } from "../../platform";

@@ -1,8 +1,8 @@
 import { describe, expect, test } from "nsh/test";
 import { dropSignedThinking, streamChat, type StreamChatParams } from "./client";
 import { fetchProviderModels } from "./cloud-presets";
-import type { OpenAIToolDef } from "./harness";
-import type { ChatMessage } from "./types";
+import type { OpenAIToolDef } from "../harness";
+import type { ChatMessage } from "../types";
 
 function makeChunkedSseResponse(chunks: string[], status = 200): Response {
   const encoder = new TextEncoder();

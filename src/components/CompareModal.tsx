@@ -1,6 +1,6 @@
 import { computed, effect, keyboardFrame, safeArea, Scroll, signal, Text, View } from "nsh";
 import { Input } from "nsh/base";
-import { streamChat } from "../client";
+import { streamChat } from "../inference/client";
 import { getStrings, tr, type I18nKey, type Locale } from "../i18n";
 import { isDesktopPlatform } from "../platform";
 import { parseStreamingBlocksCached } from "../stream-smooth";

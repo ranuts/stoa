@@ -2,7 +2,7 @@ import * as fs from "fs/promises";
 import os from "os";
 import process, { spawn } from "process";
 import { signal } from "nsh";
-import type { StreamChatResult } from "./client";
+import type { StreamChatResult } from "./inference/client";
 import { detectPlatform, nvmBinDirs, userProgramPath } from "./platform";
 import { maskSecretsForCloud } from "./secret-mask";
 import type { ChatMessage, Session, TurnMetrics } from "./types";

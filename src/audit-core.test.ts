@@ -5,20 +5,20 @@ import process from "process";
 import en from "../locales/en.json";
 import { cliExitOutcome } from "./cli-backend";
 import { resolveExactSlashCommand } from "./commands";
-import { formatApprovalDetail } from "./approvals";
+import { formatApprovalDetail } from "./harness/approvals";
 import { dispatchSlashCommand } from "./controllers/slash-actions";
 import {
   approvalScopeKey,
   assessToolRisk,
   buildWriteFileDiffPreview,
   isReadOnlyShellCall,
-} from "./hitl";
-import { compactConversationHistory, historyForModel, sessionContextTokens } from "./rag";
+} from "./harness/hitl";
+import { compactConversationHistory, historyForModel, sessionContextTokens } from "./harness/rag";
 import { createAppStore, makeSession } from "./store/useAppStore";
 import { removeTestDir, setDataDir } from "./test-fs";
-import { executeLocalTool } from "./tools/executor";
-import { checkReadPathSecurity, spillAndCompactToolOutput } from "./tools/sandbox";
-import { isMutatingTool } from "./tools/schema";
+import { executeLocalTool } from "./harness/tools/executor";
+import { checkReadPathSecurity, spillAndCompactToolOutput } from "./harness/tools/sandbox";
+import { isMutatingTool } from "./harness/tools/schema";
 import type { ChatMessage, Session } from "./types";
 
 const levelOf = (command: string) =>

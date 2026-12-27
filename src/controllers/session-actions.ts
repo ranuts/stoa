@@ -1,7 +1,7 @@
 import { batch } from "nsh";
 import { tr } from "../i18n";
 import { isImageFilePath, loadImageFromPath } from "../images";
-import { mountFileFromPath, type AttachedDocument } from "../rag";
+import { mountFileFromPath, type AttachedDocument } from "../harness/rag";
 import { deletePersistedThread } from "../storage";
 import { makeSession, nextId, type AppStore, threadsForDisk } from "../store/useAppStore";
 import type { ImageAttachment } from "../types";

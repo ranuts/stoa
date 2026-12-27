@@ -2,7 +2,7 @@ import { computed, Scroll, Text, untracked, View } from "nsh";
 import { revealPath } from "nsh/desktop";
 import { tr, type I18nKey, type Locale } from "../../i18n";
 import { resolveToolPath } from "../../harness";
-import { hasUndoableBackup, isEarlierTextMissing, isTooLargeToUndo, undoFileWrite } from "../../hitl";
+import { hasUndoableBackup, isEarlierTextMissing, isTooLargeToUndo, undoFileWrite } from "../../harness/hitl";
 import type { ChangedFile } from "../../task-state";
 import type { DeliverableFile, Session } from "../../types";
 import { Icon } from "../Icon";

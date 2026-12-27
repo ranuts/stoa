@@ -1,4 +1,4 @@
-import type { RouteTarget } from "./types";
+import type { RouteTarget } from "../types";
 
 /** Why a model was picked; `notices.route*` words it. */
 export type RouteKind = "vision" | "long" | "hard" | "chat";

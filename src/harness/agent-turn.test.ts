@@ -3,12 +3,12 @@ import { afterEach, beforeEach, expect, test } from "nsh/test";
 import os from "os";
 import process from "process";
 import { executeAssistantTurn, type AgentTurnContext } from "./agent-runner";
-import type { ApprovalRequest } from "./harness";
+import type { ApprovalRequest } from "./";
 import { hasUndoableBackup, undoFileWrite } from "./hitl";
-import { isProviderCoolingDown, resetProviderPoolForTests } from "./provider-pool";
-import { makeSession, nextId } from "./store/useAppStore";
-import { removeTestDir, setDataDir } from "./test-fs";
-import type { ChatMessage, Session } from "./types";
+import { isProviderCoolingDown, resetProviderPoolForTests } from "../inference/provider-pool";
+import { makeSession, nextId } from "../store/useAppStore";
+import { removeTestDir, setDataDir } from "../test-fs";
+import type { ChatMessage, Session } from "../types";
 
 type Call = { id?: string; name: string; args: Record<string, unknown> };
 type Reply = { text?: string; calls?: Call[]; end?: "both" | "done" | "finish" | "none"; finish?: string; status?: number };

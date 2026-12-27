@@ -1,5 +1,5 @@
 import { Clipboard, Scroll, Text, View, signal } from "nsh";
-import { hasUndoableBackup, isTooLargeToUndo, undoFileWrite } from "../hitl";
+import { hasUndoableBackup, isTooLargeToUndo, undoFileWrite } from "../harness/hitl";
 import { tr, type I18nKey, type Locale } from "../i18n";
 import { getMonoFontFamily } from "../theme";
 import type { ToolCallRecord } from "../types";

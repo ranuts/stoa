@@ -1,5 +1,5 @@
 import { safeArea, Scroll, Text, View } from "nsh";
-import { CLOUD_PROVIDERS } from "../cloud-presets";
+import { CLOUD_PROVIDERS } from "../inference/cloud-presets";
 import type { RemoteBridgeController } from "../controllers/remote-bridge";
 import { tr } from "../i18n";
 import { detectPlatform } from "../platform";

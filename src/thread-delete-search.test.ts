@@ -3,7 +3,7 @@ import { afterEach, beforeEach, describe, expect, test } from "nsh/test";
 import os from "os";
 import process from "process";
 import { deleteSessionsWithUndo, finishPendingDeletes, keepDeletedSession } from "./controllers/session-actions";
-import { compactSession } from "./rag";
+import { compactSession } from "./harness/rag";
 import { loadPersistedState, savePersistedState, searchThreadFiles } from "./storage";
 import { createAppStore, snapshotAppStore } from "./store/useAppStore";
 import { removeTestDir } from "./test-fs";

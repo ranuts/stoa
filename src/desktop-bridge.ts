@@ -1,10 +1,10 @@
 import { disconnectAllRegistryStdio } from "./mcp-registry";
 import { Notifications, UrlScheme } from "nsh";
 import { Application, GlobalShortcut, Window } from "nsh/desktop";
-import { cancelActiveDownload, stopManagedEngine } from "./engine";
+import { cancelActiveDownload, stopManagedEngine } from "./inference/engine";
 import { stopLocalGateway } from "./gateway";
 import { disconnectChromeMcp } from "./mcp-stdio";
-import { mountFileFromPath, type AttachedDocument } from "./rag";
+import { mountFileFromPath, type AttachedDocument } from "./harness/rag";
 import { clearSystemBars } from "./system-bar";
 import { parseStoaUrl } from "./url-handler";
 

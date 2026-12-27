@@ -5,9 +5,9 @@ import {
   buildResumableDownloadArgs,
   pickModelFiles,
   waitForEngineReady,
-} from "./engine";
-import { buildModelSpecFromHfFile, parseHfGgufTree, splitGgufParts, type HfGgufFile } from "./hf-search";
-import { MODELS, type ModelSpec } from "./models";
+} from "./inference/engine";
+import { buildModelSpecFromHfFile, parseHfGgufTree, splitGgufParts, type HfGgufFile } from "./inference/hf-search";
+import { MODELS, type ModelSpec } from "./inference/models";
 import {
   findWhisperModel,
   installRuntimeDependencies,

@@ -1,5 +1,5 @@
 import { keyboardFrame, safeArea, View } from "nsh";
-import type { PendingApprovalState, PendingAskUserState } from "../approvals";
+import type { PendingApprovalState, PendingAskUserState } from "../harness/approvals";
 import type { Locale } from "../i18n";
 import { isDesktopPlatform } from "../platform";
 import { ApprovalCard } from "./task/ApprovalCard";
