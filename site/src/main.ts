@@ -20,7 +20,7 @@ import {
 import { fetchWithRetry, formatBytes } from "ranuts/utils";
 import {
   ALL_PLATFORMS,
-  BREW_CMD,
+  BUILD_GUIDE_URL,
   DEFAULT_TAG,
   DESKTOP_PLATFORMS,
   FAQ_ITEMS,
@@ -91,7 +91,6 @@ const [releaseDate, setReleaseDate] = signal<string>("");
 const [releaseHtmlUrl, setReleaseHtmlUrl] = signal<string>(RELEASES_BASE);
 const [liveAssets, setLiveAssets] = signal<Record<string, ReleaseAssetInfo>>({});
 const [assetsLoaded, setAssetsLoaded] = signal<boolean>(false);
-const [copiedBrew, setCopiedBrew] = signal<boolean>(false);
 
 const dict = computed<Dict>(() => I18N[lang()]);
 
@@ -111,22 +110,19 @@ window.matchMedia?.("(prefers-color-scheme: dark)").addEventListener("change", (
   if (!getTheme() || getTheme() === "system") setIsDark(resolveIsDark());
 });
 
-function assetDownloadUrl(assetName: string): string {
-  const hit = liveAssets()[assetName];
+/** The latest release may already have a file that this build of the site does not know of. */
+const hasPackage = (p: PlatformSpec): boolean => p.released || Boolean(liveAssets()[p.asset]);
+
+function assetDownloadUrl(p: PlatformSpec): string {
+  const hit = liveAssets()[p.asset];
   if (hit) return hit.url;
-  return assetsLoaded() ? releaseHtmlUrl() : `${RELEASES_BASE}/latest/download/${assetName}`;
+  if (!p.released) return BUILD_GUIDE_URL;
+  return assetsLoaded() ? releaseHtmlUrl() : `${RELEASES_BASE}/latest/download/${p.asset}`;
 }
 
 function assetSizeLabel(assetName: string): string {
   const hit = liveAssets()[assetName];
   return hit && hit.size > 0 ? formatBytes(hit.size) : "";
-}
-
-function copyBrewCommand(): void {
-  void navigator.clipboard?.writeText(BREW_CMD).then(() => {
-    setCopiedBrew(true);
-    setTimeout(() => setCopiedBrew(false), 1600);
-  });
 }
 
 async function hydrateLatestRelease(): Promise<void> {
@@ -193,8 +189,9 @@ function renderFolioRow(p: PlatformSpec) {
       ),
       View("a")
         .class("folio-action")
-        .attr("href", () => assetDownloadUrl(p.asset))
+        .attr("href", () => assetDownloadUrl(p))
         .text(() => {
+          if (!hasPackage(p)) return dict().buildFromSource;
           if (assetsLoaded() && !liveAssets()[p.asset]) return dict().viewRelease;
           return `↓ ${p.format}`;
         }),
@@ -301,10 +298,11 @@ if (appRoot) {
                 .children(
                   View("a")
                     .class("btn-ink")
-                    .attr("href", () => assetDownloadUrl(detected.asset))
+                    .attr("href", () => assetDownloadUrl(detected))
                     .children(
                       Span().unsafeHtml(OS_SVG[detected.id]),
                       Span().text(() => {
+                        if (!hasPackage(detected)) return `${detected.name} · ${dict().buildFromSource}`;
                         const sz = assetSizeLabel(detected.asset);
                         const base = dict().ctaFor.replace("{os}", detected.name);
                         return sz ? `${base} · ${sz}` : base;
@@ -314,17 +312,6 @@ if (appRoot) {
                     .class("btn-quiet")
                     .attr("href", "/")
                     .text(() => (lang() === "zh" ? "打开网页版 →" : "Open Web App →")),
-                ),
-              Div()
-                .class("brew-line")
-                .children(
-                  Span().text("$"),
-                  View("code").text(BREW_CMD),
-                  View("button")
-                    .class("brew-copy")
-                    .attr("type", "button")
-                    .on("click", copyBrewCommand)
-                    .text(() => (copiedBrew() ? dict().copied : dict().copy)),
                 ),
               Div()
                 .class("hero-note")

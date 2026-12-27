@@ -481,25 +481,13 @@ export async function streamPreviewDemo(
 你正在使用 **Stoa Web 预览模式** —— 无需注册、完全纯浏览器运行。连接真实模型只需 10 秒，有两种方式：
 
 1. **云端 API（推荐浏览器直连）**：点击左下角模型栏或按 \`⌘,\` 打开设置，支持 **OpenRouter 一键登录**，或填入 **OpenAI / Anthropic / Gemini / DeepSeek** API Key（密钥仅保存在你当前的浏览器，直连模型厂商，绝不经过 Stoa 服务器）。
-2. **下载原生桌面端（本地离线模型）**：需要本地运行 Qwen / DeepSeek GGUF、Apple MLX、离线语音或 Seatbelt 沙箱 Agent 时，直接安装约 14 MB 的原生客户端：
-
-\`\`\`bash
-brew install --cask chaxus/stoa/stoa
-\`\`\`
-
-也可以直接点击右上角 **下载客户端** 前往五端下载页。`
+2. **下载原生桌面端（本地离线模型）**：需要本地运行 Qwen / DeepSeek GGUF、Apple MLX、离线语音或 Seatbelt 沙箱 Agent 时，点击右上角 **下载客户端** 安装约 14 MB 的原生客户端。`
       : `Got your prompt: "${shortPrompt}"
 
 You are in **Stoa Web Preview Mode** — zero sign-up, running natively in your browser. Two ways to run a live model:
 
 1. **Bring Your Own Cloud API (BYOK)**: Click the model pill below or press \`⌘,\` to sign in with **OpenRouter OAuth** in one click, or paste an **OpenAI / Anthropic / Gemini / DeepSeek** API key (stored solely in your browser, sent directly to your provider).
-2. **Native Desktop App (Local Models)**: Want offline GGUF / Apple MLX models, local voice dictation, and sandboxed workspace tools? Install the ~14 MB native client:
-
-\`\`\`bash
-brew install --cask chaxus/stoa/stoa
-\`\`\`
-
-Or click **Get App** in the top bar to visit the 5-platform download page.`;
+2. **Native Desktop App (Local Models)**: Want offline GGUF / Apple MLX models, local voice dictation, and sandboxed workspace tools? Click **Get App** in the top bar to install the ~14 MB native client.`;
 
   const sleep = (ms: number) =>
     new Promise<void>((resolve, reject) => {

@@ -194,15 +194,16 @@ if (jitHits.length > 0) {
   pass(`Zero Tailwind arbitrary JIT tokens (${srcFiles.filter((f) => f.endsWith(".tsx")).length} TSX files checked)`);
 }
 
-// 9. Homebrew Cask version parity
+// 9. The Homebrew Cask names a published release: its sha256 exists only once that release
+//    does, so it may trail the app's version but never lead it
 const caskPath = path.join(root, "packaging/homebrew/stoa.rb");
 if (fs.existsSync(caskPath)) {
   const caskMatch = fs.readFileSync(caskPath, "utf8").match(/^\s*version\s+"([^"]+)"/m);
   const caskVer = caskMatch?.[1] ?? "";
-  if (caskVer !== nshJson.version) {
-    fail(`Homebrew Cask version drift: stoa.rb=${caskVer} vs nsh.json=${nshJson.version}`);
+  if (!caskVer || Bun.semver.order(caskVer, nshJson.version) > 0) {
+    fail(`Homebrew Cask is ahead of the app: stoa.rb=${caskVer} vs nsh.json=${nshJson.version}`);
   } else {
-    pass(`Homebrew Cask version parity (${caskVer})`);
+    pass(`Homebrew Cask names release ${caskVer} (app is ${nshJson.version})`);
   }
 }
 

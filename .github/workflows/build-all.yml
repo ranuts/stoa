@@ -163,6 +163,9 @@ jobs:
             nsh package --target android --abi arm64-v8a \
               --keystore "$KEY_DIR/release.keystore" \
               --key-alias "${STOA_ANDROID_KEY_ALIAS:-stoa}"
+          elif [ "${GITHUB_REF_TYPE:-}" = "tag" ]; then
+            echo "::error::STOA_ANDROID_KEYSTORE_BASE64 is not set. A release APK with a debug signature could never be updated, so tag builds need the release keystore."
+            exit 1
           else
             echo "::warning::STOA_ANDROID_KEYSTORE_BASE64 is not set: this APK has a debug signature and cannot update an installed release."
             unset NSH_KEYSTORE_PASSWORD

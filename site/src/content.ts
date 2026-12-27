@@ -1,3 +1,4 @@
+import sitePackage from "../package.json";
 export type Lang = "zh" | "en";
 export type PlatformId = "macos" | "windows" | "linux" | "android" | "ios";
 
@@ -7,6 +8,8 @@ export interface PlatformSpec {
   arch: string;
   format: string;
   asset: string;
+  /** Whether the latest release has this file. */
+  released: boolean;
   category: "desktop" | "mobile";
   descKey: keyof Dict;
   btnKey: keyof Dict;
@@ -31,8 +34,7 @@ export interface Dict {
   heroSub: string;
   allPlatforms: string;
   slimNote: string;
-  copy: string;
-  copied: string;
+  buildFromSource: string;
   stageCaption: string;
   dlIndex: string;
   dlTitle: string;
@@ -81,8 +83,9 @@ export interface Dict {
 export const SITE_ORIGIN = "https://stoa.chaxus.com";
 export const REPO_URL = "https://github.com/chaxus/stoa";
 export const RELEASES_BASE = `${REPO_URL}/releases`;
-export const BREW_CMD = "brew install --cask chaxus/stoa/stoa";
-export const DEFAULT_VERSION = "0.1.5";
+/** How to build the desktop app on a system that has no package yet. */
+export const BUILD_GUIDE_URL = `${REPO_URL}#windows--linux-x64`;
+export const DEFAULT_VERSION: string = sitePackage.version;
 export const DEFAULT_TAG = `v${DEFAULT_VERSION}`;
 
 export const I18N: Record<Lang, Dict> = {
@@ -96,8 +99,7 @@ export const I18N: Record<Lang, Dict> = {
       "一套原生代码覆盖 macOS、Windows、Linux、Android 与 iOS。融合本地 GGUF / MLX 引擎、云端多模型容灾、官方 CLI 子进程与 5G 手机远程控制。",
     allPlatforms: "全部 5 个平台",
     slimNote: "轻量安装包（~14 MB）· 首次使用时按需自动安装 llama-server 与语音组件 · MIT 开源",
-    copy: "复制",
-    copied: "已复制",
+    buildFromSource: "从源码构建",
     stageCaption: "Stoa — Local Workbench · 原生 AppKit / Metal GPU",
     dlIndex: "01 / DOWNLOADS",
     dlTitle: "选择你的平台",
@@ -156,8 +158,7 @@ export const I18N: Record<Lang, Dict> = {
       "One native codebase across macOS, Windows, Linux, Android, and iOS. Uniting local GGUF / MLX inference, multi-provider cloud failover, official CLIs, and 5G mobile remote control.",
     allPlatforms: "All 5 Platforms",
     slimNote: "Slim installer (~14 MB) · downloads llama-server & voice runtimes on demand · MIT Open Source",
-    copy: "Copy",
-    copied: "Copied",
+    buildFromSource: "Build from source",
     stageCaption: "Stoa — Local Workbench · Native AppKit / Metal GPU",
     dlIndex: "01 / DOWNLOADS",
     dlTitle: "Choose your platform",
@@ -209,17 +210,18 @@ export const I18N: Record<Lang, Dict> = {
 };
 
 export const DESKTOP_PLATFORMS: readonly PlatformSpec[] = [
-  { id: "macos", name: "macOS", arch: "Apple Silicon", format: "DMG", asset: "Stoa-macos.dmg", category: "desktop", descKey: "descMac", btnKey: "btnMac" },
-  { id: "windows", name: "Windows", arch: "x64", format: "ZIP", asset: "Stoa-windows-x64.zip", category: "desktop", descKey: "descWin", btnKey: "btnWin" },
-  { id: "linux", name: "Linux", arch: "x64 · GTK", format: "TAR.GZ", asset: "Stoa-linux-x64.tar.gz", category: "desktop", descKey: "descLinux", btnKey: "btnLinux" },
+  { id: "macos", name: "macOS", arch: "Apple Silicon", format: "DMG", asset: "Stoa-macos.dmg", released: true, category: "desktop", descKey: "descMac", btnKey: "btnMac" },
+  { id: "windows", name: "Windows", arch: "x64", format: "ZIP", asset: "Stoa-windows-x64.zip", released: false, category: "desktop", descKey: "descWin", btnKey: "btnWin" },
+  { id: "linux", name: "Linux", arch: "x64 · GTK", format: "TAR.GZ", asset: "Stoa-linux-x64.tar.gz", released: false, category: "desktop", descKey: "descLinux", btnKey: "btnLinux" },
 ];
 
 export const MOBILE_PLATFORMS: readonly PlatformSpec[] = [
-  { id: "android", name: "Android", arch: "arm64-v8a", format: "APK", asset: "Stoa-android.apk", category: "mobile", descKey: "descAndroid", btnKey: "btnAndroid" },
-  { id: "ios", name: "iOS", arch: "iPhone · iPad", format: "ZIP (.app)", asset: "Stoa-ios.zip", category: "mobile", descKey: "descIos", btnKey: "btnIos" },
+  { id: "android", name: "Android", arch: "arm64-v8a", format: "APK", asset: "Stoa-android.apk", released: true, category: "mobile", descKey: "descAndroid", btnKey: "btnAndroid" },
+  { id: "ios", name: "iOS", arch: "iPhone · iPad", format: "ZIP (.app)", asset: "Stoa-ios.zip", released: true, category: "mobile", descKey: "descIos", btnKey: "btnIos" },
 ];
 
 export const ALL_PLATFORMS: readonly PlatformSpec[] = [...DESKTOP_PLATFORMS, ...MOBILE_PLATFORMS];
+export const RELEASED_PLATFORMS: readonly PlatformSpec[] = ALL_PLATFORMS.filter((p) => p.released);
 
 export const SPEC_ROWS: readonly SpecRow[] = [
   { labelKey: "specEngineLabel", valueKey: "specEngineVal" },

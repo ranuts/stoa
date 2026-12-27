@@ -4,11 +4,12 @@ import fs from "node:fs";
 import path from "node:path";
 import {
   ALL_PLATFORMS,
-  BREW_CMD,
+  BUILD_GUIDE_URL,
   DEFAULT_TAG,
   DEFAULT_VERSION,
   FAQ_ITEMS,
   I18N,
+  RELEASED_PLATFORMS,
   RELEASES_BASE,
   REPO_URL,
   SITE_ORIGIN,
@@ -166,7 +167,11 @@ const ssrRowsHtml = ALL_PLATFORMS.map(
   (p) => `<div class="folio-row">
     <div class="folio-left"><div><div class="folio-name">${esc(p.name)}</div><div class="folio-arch">${esc(p.arch)}</div></div></div>
     <div><div class="folio-desc">${esc(zh[p.descKey])}</div><div class="folio-file">${esc(p.asset)}</div></div>
-    <a class="folio-action" href="${RELEASES_BASE}/latest/download/${encodeURIComponent(p.asset)}">↓ ${esc(p.format)}</a>
+    ${
+      p.released
+        ? `<a class="folio-action" href="${RELEASES_BASE}/latest/download/${encodeURIComponent(p.asset)}">↓ ${esc(p.format)}</a>`
+        : `<a class="folio-action" href="${BUILD_GUIDE_URL}">${esc(zh.buildFromSource)}</a>`
+    }
   </div>`,
 ).join("\n");
 
@@ -184,7 +189,6 @@ const ssrDownloadHtml = `<main class="spine">
     <h1 class="hero-h1">${esc(zh.heroTitlePre)}<em>${esc(zh.heroTitleItalic)}</em></h1>
     <p class="hero-sub">${esc(zh.heroSub)}</p>
     <div class="cta-row"><a class="btn-ink" href="${RELEASES_BASE}/tag/${DEFAULT_TAG}">Download Stoa ${DEFAULT_TAG}</a><a class="btn-quiet" href="/">Open Web App →</a></div>
-    <div class="brew-line"><span>$</span><code>${esc(BREW_CMD)}</code></div>
     <div class="hero-note">${esc(zh.slimNote)}</div>
   </section>
   <section id="downloads" class="section">
@@ -224,15 +228,13 @@ const llmsTxt = `# Stoa
 - Latest Version: ${DEFAULT_TAG} (${today})
 - Machine-readable Release Manifest: ${SITE_ORIGIN}/releases.json
 
-## Quick Install
-
-- macOS (Homebrew Cask): \`${BREW_CMD}\`
-
 ## Direct Downloads (${DEFAULT_TAG})
 
-${ALL_PLATFORMS.map(
+${RELEASED_PLATFORMS.map(
   (p) => `- **${p.name}** (${p.arch}, ${p.format}): ${RELEASES_BASE}/latest/download/${p.asset} — ${en[p.descKey]}`,
 ).join("\n")}
+
+Windows and Linux have no package yet; build them from source: ${BUILD_GUIDE_URL}
 
 ## Technical Architecture
 
@@ -255,8 +257,7 @@ const releasesJson = {
   repository: REPO_URL,
   releaseUrl: `${RELEASES_BASE}/tag/${DEFAULT_TAG}`,
   llmsTxt: `${SITE_ORIGIN}/llms.txt`,
-  homebrew: BREW_CMD,
-  platforms: ALL_PLATFORMS.map((p) => ({
+  platforms: RELEASED_PLATFORMS.map((p) => ({
     id: p.id,
     name: p.name,
     category: p.category,
