@@ -1,7 +1,6 @@
 import { describe, expect, test } from "nsh/test";
+import { isBlackBmpBytes } from "../gateway/src/black-frame";
 import { decryptE2eeJson, encryptE2eeJson, generateE2eeKey } from "./e2ee";
-import { EMBEDDED_GATEWAY_SCRIPT } from "./gateway";
-import { isBlackBmpBytes } from "./gateway-script";
 import {
   formatDisplayRemoteHost,
   isRelayRoomUrl,
@@ -54,20 +53,6 @@ describe("Mobile Companion remote bridge, multi-desktop & deep links", () => {
     expect(parsed.pairUrl).toBe("https://relay.example.com/room/room99");
     expect(parsed.pairToken).toBe("tok_999");
     expect(parsed.pairName).toBe("Mac-Studio");
-  });
-
-  test("embedded gateway includes remote screen endpoints, display wake, and hardened black-frame guard", () => {
-    expect(EMBEDDED_GATEWAY_SCRIPT.includes("/stoa/v1/screen/frame")).toBe(true);
-    expect(EMBEDDED_GATEWAY_SCRIPT.includes("/stoa/v1/command")).toBe(true);
-    expect(EMBEDDED_GATEWAY_SCRIPT.includes("/usr/bin/caffeinate")).toBe(true);
-    expect(EMBEDDED_GATEWAY_SCRIPT.includes("wakeMacDisplay")).toBe(true);
-    expect(EMBEDDED_GATEWAY_SCRIPT.includes("isBlackBmpBuffer")).toBe(true);
-    expect(EMBEDDED_GATEWAY_SCRIPT.includes("isMostlyBlackJpeg")).toBe(true);
-    expect(EMBEDDED_GATEWAY_SCRIPT.includes("maxCh < 10 && avg < 1.5")).toBe(true);
-    expect(EMBEDDED_GATEWAY_SCRIPT.includes("Date.now() - lastDisplayWakeAt >= 8000")).toBe(true);
-    expect(EMBEDDED_GATEWAY_SCRIPT.includes('action === "wake"')).toBe(true);
-    expect(EMBEDDED_GATEWAY_SCRIPT.includes("screen_frame")).toBe(true);
-    expect(EMBEDDED_GATEWAY_SCRIPT.includes("screen_control")).toBe(true);
   });
 
   test("an envelope opens only with its own key, kind and delta flag", async () => {

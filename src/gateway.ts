@@ -1,15 +1,32 @@
+import { DEFAULT_CLOUD } from "./cloud-presets";
 import * as fs from "fs/promises";
 import process, { type ChildProcess, spawn } from "process";
 import { signal } from "nsh";
 import { generateE2eeKey } from "./e2ee";
 import { randomHex, savedCompanionSecrets } from "./gateway-credentials";
-import { detectPlatform, isDesktopPlatform, resolveJsRuntimeBinary } from "./platform";
-import type { ArtifactItem, DeliverableFile, MessageWork } from "./types";
+import { isDesktopPlatform, spawnJsRuntime } from "./platform";
+import type {
+  ConnectedMobilePeer,
+  GatewayConfig,
+  GatewayMessage,
+  RelayFailure,
+  RemoteDesktopSnapshot,
+  RemoteIncomingCommand,
+  RouterConfig,
+} from "./gateway-protocol";
 
 export { loadOrCreateCompanionSecrets } from "./gateway-credentials";
+export type {
+  ConnectedMobilePeer,
+  RelayFailure,
+  RemoteAvailableModel,
+  RemoteDailyUsage,
+  RemoteDesktopSnapshot,
+  RemoteIncomingCommand,
+  RemoteProviderHealth,
+} from "./gateway-protocol";
 
 export const DEFAULT_GATEWAY_PORT = 11435;
-export const DEFAULT_MCP_SERVER_URL = `http://127.0.0.1:${DEFAULT_GATEWAY_PORT}/mcp`;
 export const DEFAULT_RELAY_ORIGIN = "";
 
 let gatewayChild: ChildProcess | null = null;
@@ -24,22 +41,18 @@ let activeRelayRoomId: string | null = null;
 /** The gateway replaces the code while it runs, so the settings page must follow it. */
 const activePairPin = signal<string | null>(null);
 
-export type RelayFailure =
-  | "relay_secret"
-  | "not_configured"
-  | "credentials"
-  | "desktop_credential"
-  | "room_closed"
-  | "not_relay"
-  | "interrupted"
-  | "unreachable";
-
 export type RelayStatus =
   | { state: "connecting" | "connected" }
   | { state: "failed"; reason: RelayFailure };
 
 /** The desktop's own connection to its relay; null while no relay is in use. */
 export const gatewayRelayStatus = signal<RelayStatus | null>(null);
+
+/** What relay/src/index.ts takes from a desktop in one message, in characters. */
+const RELAY_MESSAGE_CHARS = 2 * 1024 * 1024;
+const MIN_RELAY_MESSAGE = 256 * 1024;
+/** The longest encrypted state to send; lower once a relay refused one as too large. */
+export const relayMessageLimit = signal(RELAY_MESSAGE_CHARS);
 
 const RELAY_FAILURES: readonly string[] = [
   "relay_secret",
@@ -53,111 +66,6 @@ const RELAY_FAILURES: readonly string[] = [
 ] satisfies RelayFailure[];
 const isRelayFailure = (v: string | undefined): v is RelayFailure =>
   v !== undefined && RELAY_FAILURES.includes(v);
-
-export interface RemoteAvailableModel {
-  id: string;
-  label: string;
-  provider: string;
-  kind: "local" | "cli" | "cloud";
-  active: boolean;
-  loaded?: boolean;
-}
-
-export interface RemoteProviderHealth {
-  id: string;
-  label: string;
-  kind: "local" | "cli" | "cloud";
-  healthy: boolean;
-  cooldownSec?: number;
-  requestsToday: number;
-  lastLatencyMs?: number;
-  lastError?: string;
-}
-
-export interface RemoteDailyUsage {
-  localRequests: number;
-  cloudRequests: number;
-  localOutputTokens: number;
-  cloudOutputTokens: number;
-  estimatedLocalSavedUsd: number;
-}
-
-export interface RemoteDesktopSnapshot {
-  sessionsRev?: number;
-  modelName: string;
-  autoRoute?: boolean;
-  routeTarget?: "local" | "cloud";
-  availableModels?: RemoteAvailableModel[];
-  providerHealth?: RemoteProviderHealth[];
-  dailyUsage?: RemoteDailyUsage;
-  workspaceDir: string;
-  permissionMode?: "readonly" | "ask" | "auto";
-  webSearchEnabled?: boolean;
-  enableThinking?: boolean;
-  engineRssMb?: number | null;
-  contextOccupancyLabel?: string;
-  isGenerating: boolean;
-  /** The thread that is running, which need not be the one open on the desktop. */
-  generatingSessionId?: string | null;
-  activeSessionId: string;
-  streamingOverlay: { msgId: string; content: string; reasoning: string } | null;
-  pendingApproval: {
-    /** Names one request: a decision that arrives late must never answer the next one. */
-    id: string;
-    toolName: string;
-    summary: string;
-    detail: string;
-    riskLevel?: "normal" | "high";
-    riskReason?: string;
-  } | null;
-  pendingQuestion?: { id: string; question: string; options: string[] } | null;
-  queued?: Array<{ id: string; sessionId: string; text: string; supplement: boolean }>;
-  sessions?: Array<{
-    id: string;
-    title: string;
-    updatedAt?: number;
-    /** False while only the title is sent; `load_session` asks for the messages. */
-    loaded?: boolean;
-    loadFailed?: boolean;
-    /** The newest reply ended in an error. */
-    failed?: boolean;
-    messages: Array<{
-      id: string;
-      role: "user" | "assistant";
-      content: string;
-      reasoning?: string;
-      modelName?: string;
-      metrics?: { predTps?: number; wallMs?: number };
-      sources?: Array<{ title: string; url: string; snippet?: string }>;
-      toolCalls?: Array<{ id: string; name: string; args: string; result?: string }>;
-      supplements?: Array<{ id: string; text: string }>;
-      deliverables?: DeliverableFile[];
-      artifacts?: Array<Omit<ArtifactItem, "content" | "versions">>;
-      /** Sent once a phone asked with `load_work`. */
-      work?: MessageWork;
-      error?: string;
-      interrupted?: boolean;
-    }>;
-  }>;
-}
-
-export type RemoteIncomingCommand =
-  | { type: "prompt"; sessionId?: string; text: string }
-  | {
-      type: "approval";
-      approvalId: string;
-      decision: "allow-once" | "allow-session" | "deny";
-      feedback?: string;
-    }
-  | { type: "answer"; questionId: string; text: string }
-  | { type: "abort"; sessionId?: string }
-  | { type: "load_session"; sessionId: string }
-  | { type: "load_work"; sessionId: string; messageId: string }
-  | { type: "select_model"; modelId: string }
-  | { type: "set_permission"; mode: "readonly" | "ask" }
-  | { type: "set_auto_route"; enabled: boolean }
-  | { type: "set_turn_options"; webSearchEnabled?: boolean; enableThinking?: boolean }
-  | { type: "add_memory"; id: string; content: string; scope: string; createdAt: number };
 
 export function getGatewayLanIp(): string | null {
   return activeGatewayLanIp;
@@ -194,8 +102,8 @@ function parseRelayUrl(raw: string): { origin: string; secret: string } {
 
 /**
  * Asks the relay to close this desktop's room for good, before its credentials are replaced: every
- * phone is dropped and nobody can join again. Never rejects. A relay that is older or out of reach
- * keeps the room, which is then only an empty room that no desktop joins.
+ * phone is dropped and nobody can join again. Never rejects. A relay that is out of reach keeps the
+ * room, which is then only an empty room that no desktop joins.
  */
 export async function retireRelayRoom(
   relayUrl: string,
@@ -222,13 +130,16 @@ export async function retireRelayRoom(
   }
 }
 
-export function revokeGatewayPeer(clientId: string): void {
-  if (!gatewayChild || !clientId) return;
+function tellGateway(msg: GatewayMessage): void {
   try {
-    gatewayChild.write(`${JSON.stringify({ type: "revoke_peer", clientId })}\n`);
+    gatewayChild?.write(`${JSON.stringify(msg)}\n`);
   } catch {
-    // ignore if gateway process exited
+    // The process just exited
   }
+}
+
+export function revokeGatewayPeer(clientId: string): void {
+  if (clientId) tellGateway({ type: "revoke_peer", clientId });
 }
 
 export function getMobilePairingLink(port = DEFAULT_GATEWAY_PORT): string | null {
@@ -246,27 +157,16 @@ export function getMobilePairingLink(port = DEFAULT_GATEWAY_PORT): string | null
 }
 
 export function pushRemoteDesktopState(snapshot: RemoteDesktopSnapshot): void {
-  if (!gatewayChild) return;
-  try {
-    gatewayChild.write(`${JSON.stringify({ type: "state", snapshot })}\n`);
-  } catch {
-    // ignore if gateway child closed
-  }
+  tellGateway({ type: "state", snapshot });
 }
 
-export function pushGatewayRouterConfig(cfg: {
-  cloudUpstream?: string;
-  cloudApiKey?: string;
-  cloudModel?: string;
-  autoRoute?: boolean;
-  failoverCandidates?: Array<{ baseUrl: string; apiKey: string; model: string; label: string }>;
-}): void {
-  if (!gatewayChild) return;
-  try {
-    gatewayChild.write(`${JSON.stringify({ type: "router_config", ...cfg })}\n`);
-  } catch {
-    // ignore if gateway child closed
-  }
+/** Turning it off also ends a running stream. */
+export function pushScreenAccess(enabled: boolean): void {
+  tellGateway({ type: "screen_access", enabled });
+}
+
+export function pushGatewayRouterConfig(cfg: RouterConfig): void {
+  tellGateway({ type: "router_config", ...cfg });
 }
 
 const generateGatewayToken = () => randomHex(24);
@@ -296,20 +196,12 @@ export function stopLocalGateway(): void {
   activeE2eeKey = null;
   activePairPin.set(null);
   gatewayRelayStatus.set(null);
+  relayMessageLimit.set(RELAY_MESSAGE_CHARS);
   activeGatewayLanIp = null;
   activeGatewayHostName = null;
   activeRelayOrigin = null;
   activeRelaySecret = null;
   activeRelayRoomId = null;
-}
-
-export interface ConnectedMobilePeer {
-  id: string;
-  name: string;
-  platform: string;
-  transport: "lan" | "relay";
-  ip: string;
-  lastSeenAt: number;
 }
 
 export interface GatewayOptions {
@@ -325,6 +217,8 @@ export interface GatewayOptions {
   desktopSecret?: string;
   /** Lets paired phones connect over LAN and the relay. Off: only this computer can reach the gateway. */
   phoneAccess?: boolean;
+  /** Whether paired phones may see this screen and click or type on it. */
+  phoneScreenControl?: boolean;
   relayOrigin?: string;
   keepAwake?: boolean;
   onRemoteCommand?: (cmd: RemoteIncomingCommand) => void;
@@ -345,7 +239,6 @@ export async function startLocalGateway(opts: GatewayOptions): Promise<string> {
   stopLocalGateway();
 
   const port = opts.port ?? DEFAULT_GATEWAY_PORT;
-  const nodeBin = await resolveJsRuntimeBinary();
   const authToken = opts.authToken?.trim() || generateGatewayToken();
   const companionToken =
     opts.companionToken?.trim() || (opts.authToken?.trim() ? authToken : generateGatewayToken());
@@ -356,9 +249,9 @@ export async function startLocalGateway(opts: GatewayOptions): Promise<string> {
     ? (opts.relayOrigin ?? process.env.STOA_RELAY_URL ?? DEFAULT_RELAY_ORIGIN).trim()
     : "";
   const { origin: relayOrigin, secret: relaySecret } = parseRelayUrl(rawRelay);
-  const relayRoomId = relayOrigin
-    ? opts.relayRoomId?.trim() || generateGatewayToken().slice(0, 20)
-    : "";
+  const desktopSecret = opts.desktopSecret ?? "";
+  // The room is named after the secret, so one is worth nothing without the other
+  const relayRoomId = relayOrigin && desktopSecret ? (opts.relayRoomId ?? "") : "";
   activeGatewayToken = authToken;
   activeCompanionToken = phoneAccess ? companionToken : null;
   activeE2eeKey = e2eeKey;
@@ -367,34 +260,16 @@ export async function startLocalGateway(opts: GatewayOptions): Promise<string> {
   activeRelaySecret = relaySecret || null;
   activeRelayRoomId = relayRoomId || null;
 
-  const isBunRuntime = /(^|[\\/])bun(\.exe)?$/i.test(nodeBin);
-  const evalArgs = isBunRuntime
-    ? ["-e", EMBEDDED_GATEWAY_SCRIPT]
-    : ["--input-type=module", "-e", EMBEDDED_GATEWAY_SCRIPT];
-  const directGranted = new Set([
-    "bun",
-    "/opt/homebrew/bin/bun",
-    "/usr/local/bin/bun",
-    "/usr/bin/bun",
-    "bun.exe",
-    "node",
-    "/opt/homebrew/bin/node",
-    "/usr/local/bin/node",
-    "/usr/bin/node",
-  ]);
-  const useEnvWrapper = detectPlatform() !== "windows" && !directGranted.has(nodeBin);
-  const child = useEnvWrapper
-    ? spawn("/usr/bin/env", [nodeBin, ...evalArgs], { lines: true, stdin: "pipe" })
-    : spawn(nodeBin, evalArgs, { lines: true, stdin: "pipe" });
+  const child = await spawnJsRuntime(EMBEDDED_GATEWAY_SCRIPT);
   gatewayChild = child;
 
-  const configPayload = JSON.stringify({
+  const config: GatewayConfig = {
     port,
     dataDir: process.dataDir ?? "",
     localUpstream: opts.localUpstream,
     cloudUpstream: opts.cloudUpstream ?? "",
     cloudApiKey: opts.cloudApiKey ?? "",
-    cloudModel: opts.cloudModel ?? "gpt-4o-mini",
+    cloudModel: opts.cloudModel ?? DEFAULT_CLOUD.model,
     authToken,
     companionToken,
     e2eeKey,
@@ -404,8 +279,9 @@ export async function startLocalGateway(opts: GatewayOptions): Promise<string> {
     relayOrigin,
     relaySecret,
     relayRoomId,
-    desktopSecret: opts.desktopSecret ?? "",
-  });
+    desktopSecret,
+    phoneScreenControl: opts.phoneScreenControl ?? false,
+  };
 
   let gatewayReady = false;
   let gatewayError = "";
@@ -430,6 +306,7 @@ export async function startLocalGateway(opts: GatewayOptions): Promise<string> {
         __stoa_peers?: ConnectedMobilePeer[];
         __stoa_pin?: string;
         __stoa_paired?: string;
+        __stoa_too_large?: number;
         __stoa_relay?: "connecting" | "connected" | "failed";
         reason?: string;
         __stoa_remote?:
@@ -491,6 +368,12 @@ export async function startLocalGateway(opts: GatewayOptions): Promise<string> {
         );
         return;
       }
+      if (ev.__stoa_too_large) {
+        const accepted = ev.__stoa_too_large;
+        // Refused although it should have fitted: aim lower
+        relayMessageLimit.update((aimed) => Math.max(MIN_RELAY_MESSAGE, Math.min(accepted, aimed / 2)));
+        return;
+      }
       if (Array.isArray(ev.__stoa_peers)) {
         opts.onPeersChange?.(ev.__stoa_peers);
         return;
@@ -546,7 +429,7 @@ export async function startLocalGateway(opts: GatewayOptions): Promise<string> {
   });
 
   try {
-    child.write(`${configPayload}\n`);
+    child.write(`${JSON.stringify(config)}\n`);
   } catch {
     // ignore if child exited immediately
   }

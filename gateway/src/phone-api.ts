@@ -1,0 +1,75 @@
+import type { IncomingMessage, ServerResponse } from "node:http";
+import type { E2eeEnvelope } from "../../src/e2ee.ts";
+import type { CommandAnswer } from "../../src/gateway-protocol.ts";
+import { forwardCommand } from "./commands.ts";
+import { latestState, stateVersion } from "./desktop-state.ts";
+import { openCommand, seal } from "./envelope.ts";
+import { lanIp } from "./net.ts";
+import { isRevoked, sawLanPeer } from "./peers.ts";
+import { captureScreenFrame, executeScreenInput, SCREEN_OFF } from "./screen.ts";
+import { COMPANION_TOKEN, isScreenShared } from "./settings.ts";
+import { hasToken, readJsonObject, sendJson } from "./util.ts";
+
+const header = (req: IncomingMessage, name: string, max: number) =>
+  String(req.headers[name] || "").trim().slice(0, max);
+
+/** /stoa/v1/*: a paired phone on the same Wi-Fi. */
+export async function handlePhoneRequest(
+  req: IncomingMessage,
+  res: ServerResponse,
+  url: string,
+  ip: string,
+): Promise<void> {
+  const send = (status: number, body: unknown) => sendJson(res, status, body, { "Cache-Control": "no-store" });
+  if (!hasToken(req, COMPANION_TOKEN)) {
+    send(401, { error: { message: "Unauthorized: valid Companion token required" } });
+    return;
+  }
+  const clientId = header(req, "x-stoa-client-id", 64) || `lan-${ip}`;
+  if (isRevoked(clientId)) {
+    send(403, { error: { message: "Device disconnected by desktop" } });
+    return;
+  }
+  sawLanPeer({
+    id: clientId,
+    name: header(req, "x-stoa-device-name", 48) || "Stoa Mobile",
+    platform: header(req, "x-stoa-platform", 24) || "mobile",
+    transport: "lan",
+    ip,
+    lastSeenAt: Date.now(),
+  });
+
+  if (url === "/stoa/v1/status" && req.method === "GET") {
+    const version = stateVersion();
+    const isKnown = req.headers["x-stoa-state"] === version;
+    const latest = latestState();
+    const state = latest && !isKnown ? await seal(latest, "state") : null;
+    send(200, { ok: true, lanIp: lanIp || null, version, state });
+  } else if (url === "/stoa/v1/screen/frame" && req.method === "GET") {
+    const captured = await captureScreenFrame();
+    if (!isScreenShared()) {
+      send(403, { error: { code: SCREEN_OFF.code, message: SCREEN_OFF.error } });
+      return;
+    }
+    const frame = captured ?? { dataUrl: "", width: 0, height: 0, ts: Date.now() };
+    send(200, await seal(frame, "screen_frame"));
+  } else if (url === "/stoa/v1/command" && req.method === "POST") {
+    await handleCommand(req, send);
+  } else {
+    send(404, { error: { message: "Unknown route" } });
+  }
+}
+
+/** Every phone command arrives as one encrypted envelope, here as well as through the relay. */
+async function handleCommand(req: IncomingMessage, send: (status: number, body: unknown) => void): Promise<void> {
+  const envelope = await readJsonObject<E2eeEnvelope>(req);
+  const { cmd, refusal } = await openCommand(envelope);
+  if (refusal?.stale) {
+    // Sealed, because it names the run that the phone puts into its next commands
+    send(409, await seal({ id: envelope?.iv, ...refusal }, "ack"));
+    return;
+  }
+  const answer: CommandAnswer =
+    refusal ?? (cmd.type === "screen_input" ? await executeScreenInput(cmd) : forwardCommand(cmd));
+  send(answer.ok ? 202 : 400, answer);
+}

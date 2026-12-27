@@ -1,0 +1,313 @@
+import type { E2eeEnvelope } from "../../src/e2ee.ts";
+import type { CommandAnswer, ConnectedMobilePeer } from "../../src/gateway-protocol.ts";
+import { forwardCommand } from "./commands.ts";
+import { latestState, latestWireState } from "./desktop-state.ts";
+import { openCommand, seal, type PhoneCommand } from "./envelope.ts";
+import { config, onShutdown, tellHost } from "./host.ts";
+import { setRelayPeers } from "./peers.ts";
+import { captureScreenFrame, executeScreenInput, SCREEN_OFF } from "./screen.ts";
+import { COMPANION_TOKEN, E2EE_KEY, isScreenShared, trimSlash } from "./settings.ts";
+import { errorText } from "./util.ts";
+
+const RELAY_ORIGIN = trimSlash(config.relayOrigin);
+const { relaySecret: RELAY_SECRET, relayRoomId: ROOM_ID, desktopSecret: DESKTOP_SECRET } = config;
+
+const PING_INTERVAL_MS = 30_000;
+const PONG_TIMEOUT_MS = 10_000;
+const MIN_BACKOFF_MS = 2000;
+const MAX_BACKOFF_MS = 30_000;
+/** A stream nobody touches ends by itself. */
+const SCREEN_IDLE_MS = 180_000;
+
+export const isRelayConfigured = Boolean(
+  RELAY_ORIGIN && ROOM_ID && DESKTOP_SECRET && COMPANION_TOKEN && E2EE_KEY,
+);
+
+let ws: WebSocket | null = null;
+const openSocket = () => (ws?.readyState === WebSocket.OPEN ? ws : null);
+
+let reportedRelay = "";
+function reportRelay(state: "connecting" | "connected" | "failed", reason = ""): void {
+  const key = `${state} ${reason}`;
+  if (key === reportedRelay) return;
+  reportedRelay = key;
+  tellHost({ __stoa_relay: state, reason });
+}
+
+/** A refused WebSocket does not say why, so the same question is asked over HTTP. */
+async function explainRelayFailure(): Promise<string> {
+  try {
+    const res = await fetch(`${RELAY_ORIGIN}/room/${ROOM_ID}/stoa/v1/status?role=desktop`, {
+      headers: {
+        Authorization: `Bearer ${COMPANION_TOKEN}`,
+        ...(RELAY_SECRET ? { "X-Relay-Secret": RELAY_SECRET } : {}),
+        "X-Stoa-Desktop": DESKTOP_SECRET,
+      },
+      signal: AbortSignal.timeout(8000),
+    });
+    const body = (await res.json().catch(() => null)) as { ok?: unknown; error?: { code?: unknown } } | null;
+    const code = body?.error?.code;
+    if (typeof code === "string") return code;
+    return typeof body?.ok === "boolean" ? "interrupted" : "not_relay";
+  } catch {
+    return "unreachable";
+  }
+}
+
+let isStreaming = false;
+/** Counts starts and stops, so that a picture taken for an earlier stream does not continue it. */
+let streamRun = 0;
+let frameTimer: NodeJS.Timeout | undefined;
+let idleStopTimer: NodeJS.Timeout | undefined;
+let lastScreenHash = "";
+let lastScreenInputAt = 0;
+let unchangedStreak = 0;
+
+async function sendScreenFrame(force: boolean): Promise<void> {
+  if (!openSocket()) return;
+  const frame = await captureScreenFrame(force ? "" : lastScreenHash);
+  if (!frame) return;
+  if (frame.unchanged) {
+    unchangedStreak++;
+    return;
+  }
+  unchangedStreak = 0;
+  if (frame.hash) lastScreenHash = frame.hash;
+  const { dataUrl, width, height, error, ts } = frame;
+  const enc = await seal({ type: "screen_frame", dataUrl, width, height, error, ts }, "screen_frame");
+  if (isScreenShared()) openSocket()?.send(JSON.stringify(enc));
+}
+
+function stopScreenStream(): void {
+  isStreaming = false;
+  streamRun += 1;
+  lastScreenHash = "";
+  unchangedStreak = 0;
+  clearTimeout(frameTimer);
+  clearTimeout(idleStopTimer);
+}
+
+/** Phones may no longer see the screen: ends a running stream, and says so to a phone that shows a picture. */
+export function stopSharingScreen(): void {
+  stopScreenStream();
+  const { code, error } = SCREEN_OFF;
+  void seal({ dataUrl: "", width: 0, height: 0, ts: Date.now(), code, error }, "screen_frame").then((enc) =>
+    openSocket()?.send(JSON.stringify(enc)),
+  );
+}
+
+function scheduleNextFrame(run: number): void {
+  if (run !== streamRun || !openSocket()) return;
+  // Adaptive FPS: ~3 FPS right after user input, 0.5 FPS when screen is static, 1.3 FPS normal
+  const sinceInput = Date.now() - lastScreenInputAt;
+  const intervalMs = sinceInput < 3500 ? 350 : unchangedStreak >= 3 ? 2000 : 750;
+  frameTimer = setTimeout(() => void sendScreenFrame(false).then(() => scheduleNextFrame(run)), intervalMs);
+}
+
+function keepStreaming(): void {
+  clearTimeout(idleStopTimer);
+  idleStopTimer = setTimeout(stopScreenStream, SCREEN_IDLE_MS);
+}
+
+function startScreenStream(): void {
+  keepStreaming();
+  if (isStreaming) return;
+  isStreaming = true;
+  const run = ++streamRun;
+  lastScreenHash = "";
+  unchangedStreak = 0;
+  void sendScreenFrame(true).then(() => scheduleNextFrame(run));
+}
+
+let stateSends: Promise<void> = Promise.resolve();
+function sendState(full: boolean): void {
+  const snap = full ? latestState() : latestWireState();
+  if (!openSocket() || !snap) return;
+  const isDelta = !full && !snap.sessions;
+  // One after another, so a small update cannot overtake the larger one before it
+  stateSends = stateSends.then(async () => {
+    const enc = await seal(snap, "state", isDelta);
+    openSocket()?.send(JSON.stringify(enc));
+  });
+}
+
+let notifiedAskId = "";
+let runningSessionId = "";
+/** The relay cannot read the state, so tell it only that something happened: it may alert a closed phone app. */
+function notifyRelay(): void {
+  const snap = latestWireState();
+  const askId = snap?.pendingApproval?.id || snap?.pendingQuestion?.id || "";
+  const running = snap?.isGenerating ? snap.generatingSessionId || snap.activeSessionId || "" : "";
+  const socket = openSocket();
+  const event =
+    askId && askId !== notifiedAskId
+      ? "approval"
+      : runningSessionId && running !== runningSessionId
+        ? "reply"
+        : "";
+  if (notifiedAskId && askId !== notifiedAskId) socket?.send(JSON.stringify({ type: "notify_cancel" }));
+  if (event) {
+    // Kept for the next connection: marking it as told now would lose it
+    if (!socket) return;
+    socket.send(JSON.stringify({ type: "notify", event }));
+  }
+  notifiedAskId = askId;
+  runningSessionId = running;
+}
+
+async function runCommand(cmd: PhoneCommand): Promise<CommandAnswer> {
+  const { type, action } = cmd;
+  if (type === "screen_control") {
+    if (action === "stop") stopScreenStream();
+    else if (!isScreenShared()) return SCREEN_OFF;
+    else if (action === "start") startScreenStream();
+    else if (action === "snapshot") void sendScreenFrame(true);
+    return { ok: true };
+  }
+  if (type === "screen_input") {
+    lastScreenInputAt = Date.now();
+    unchangedStreak = 0;
+    if (isStreaming) keepStreaming();
+    const result = await executeScreenInput(cmd);
+    if (result.ok) setTimeout(() => void sendScreenFrame(true), 260);
+    return result;
+  }
+  return forwardCommand(cmd);
+}
+
+type RelayMessage =
+  | { type: "request_state" }
+  | { type: "no_viewers" }
+  | { type: "too_large"; limit: number }
+  | { type: "peers"; peers?: ConnectedMobilePeer[] }
+  | E2eeEnvelope;
+
+/** One bad message must not end the gateway, which also serves the programs on this computer. */
+function reportBadMessage(err: unknown): void {
+  console.error(`Relay message ignored: ${errorText(err)}`);
+}
+
+function receive(sock: WebSocket, raw: string): void {
+  let msg: RelayMessage | null;
+  try {
+    msg = JSON.parse(raw) as RelayMessage | null;
+  } catch {
+    return;
+  }
+  if (msg?.type === "request_state") sendState(true);
+  else if (msg?.type === "too_large") tellHost({ __stoa_too_large: msg.limit });
+  else if (msg?.type === "no_viewers") stopScreenStream();
+  else if (msg?.type === "peers") {
+    if (Array.isArray(msg.peers)) setRelayPeers(msg.peers);
+  }
+  else if (msg?.type === "e2ee") {
+    const { iv } = msg;
+    void openCommand(msg)
+      .then(({ cmd, refusal }) => refusal ?? runCommand(cmd))
+      // The phone waits for this answer: a socket send alone does not prove that anything arrived
+      .then((answer) => seal({ id: iv, ...answer }, "ack"))
+      .then((enc) => {
+        if (sock.readyState === WebSocket.OPEN) sock.send(JSON.stringify(enc));
+      })
+      .catch(reportBadMessage);
+  }
+}
+
+let backoffMs = MIN_BACKOFF_MS;
+let reconnectTimer: NodeJS.Timeout | undefined;
+let pingTimer: NodeJS.Timeout | undefined;
+let pongTimer: NodeJS.Timeout | undefined;
+
+function connect(): void {
+  // Credentials travel as subprotocols: URLs end up in access logs, headers do not.
+  const encoded = (s: string) => Buffer.from(s).toString("base64url");
+  const sock = new WebSocket(`${RELAY_ORIGIN.replace(/^http/, "ws")}/room/${ROOM_ID}/stoa/v1/ws?role=desktop`, [
+    "stoa.v2",
+    `auth.${encoded(COMPANION_TOKEN)}`,
+    ...(RELAY_SECRET ? [`key.${encoded(RELAY_SECRET)}`] : []),
+    // Never part of a pairing link: it keeps phones from connecting as this desktop
+    `desk.${encoded(DESKTOP_SECRET)}`,
+  ]);
+  ws = sock;
+  let opened = false;
+  sock.addEventListener("open", () => {
+    backoffMs = MIN_BACKOFF_MS;
+    opened = true;
+    reportRelay("connected");
+    sendState(true);
+    notifyRelay();
+    // "ping" is answered at Cloudflare edge without waking Durable Object from hibernation
+    pingTimer = setInterval(() => {
+      if (sock.readyState !== WebSocket.OPEN) return;
+      sock.send("ping");
+      clearTimeout(pongTimer);
+      pongTimer = setTimeout(() => sock.close(), PONG_TIMEOUT_MS);
+    }, PING_INTERVAL_MS);
+  });
+  sock.addEventListener("message", (ev) => {
+    clearTimeout(pongTimer);
+    if (typeof ev.data !== "string" || ev.data === "pong") return;
+    try {
+      receive(sock, ev.data);
+    } catch (err) {
+      reportBadMessage(err);
+    }
+  });
+  sock.addEventListener("error", () => sock.close());
+  let isGone = false;
+  sock.addEventListener("close", (ev) => {
+    if (isGone) return;
+    isGone = true;
+    stopScreenStream();
+    clearInterval(pingTimer);
+    clearTimeout(pongTimer);
+    if (ws === sock) ws = null;
+    // The room is gone for good; only new pairing credentials help
+    if (ev.code === 4001) {
+      reportRelay("failed", "room_closed");
+      return;
+    }
+    if (opened) reportRelay("connecting");
+    else {
+      void explainRelayFailure().then((reason) => {
+        if (openSocket()) return;
+        reportRelay("failed", reason);
+        if (reason === "room_closed") clearTimeout(reconnectTimer);
+      });
+    }
+    connectLater();
+  });
+}
+
+function connectLater(): void {
+  reconnectTimer = setTimeout(tryConnect, backoffMs);
+  backoffMs = Math.min(backoffMs * 2, MAX_BACKOFF_MS);
+}
+
+function tryConnect(): void {
+  try {
+    connect();
+  } catch {
+    reportRelay("failed", "unreachable");
+    connectLater();
+  }
+}
+
+export function startRelay(): void {
+  onShutdown(() => {
+    stopScreenStream();
+    ws?.close(1000, "shutdown");
+  });
+  reportRelay("connecting");
+  tryConnect();
+}
+
+export function relayDesktopState(): void {
+  if (!isRelayConfigured) return;
+  sendState(false);
+  notifyRelay();
+}
+
+export function relayRevoke(clientId: string): void {
+  openSocket()?.send(JSON.stringify({ type: "revoke_peer", clientId }));
+}

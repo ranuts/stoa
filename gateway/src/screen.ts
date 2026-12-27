@@ -1,0 +1,334 @@
+import { execFile, spawn as spawnChild } from "node:child_process";
+import crypto from "node:crypto";
+import fs from "node:fs/promises";
+import os from "node:os";
+import path from "node:path";
+import process from "node:process";
+import { promisify } from "node:util";
+import type { CommandAnswer } from "../../src/gateway-protocol.ts";
+import { isBlackBmpBytes } from "./black-frame.ts";
+import { mayControlScreen } from "./desktop-state.ts";
+import type { PhoneCommand } from "./envelope.ts";
+import { config } from "./host.ts";
+import { DATA_DIR, isScreenShared } from "./settings.ts";
+import { errorText } from "./util.ts";
+
+const execFileAsync = promisify(execFile);
+let frameSeq = 0;
+
+/** What the failed program printed says more than the exit status. */
+const commandError = (err: unknown): string =>
+  (err instanceof Error && "stderr" in err && String(err.stderr)) || errorText(err);
+
+// Prevent macOS idle/AC system sleep while Gateway & Mobile Bridge are active (display can still sleep; auto-releases on exit)
+export function keepMacAwake(): void {
+  if (!config.keepAwake || process.platform !== "darwin") return;
+  try {
+    const caff = spawnChild("/usr/bin/caffeinate", ["-i", "-s", "-w", String(process.pid)], {
+      stdio: "ignore",
+      detached: false,
+    });
+    caff.on("error", () => {});
+  } catch {
+    // non-fatal if caffeinate unavailable
+  }
+}
+
+// Remote Desktop screen capture & input synthesis (macOS native, zero external deps)
+let cachedScreenSize = { w: 1440, h: 900, at: 0 };
+let lastDisplayWakeAt = 0;
+function wakeMacDisplay(seconds: number): void {
+  if (process.platform !== "darwin") return;
+  const now = Date.now();
+  if (now - lastDisplayWakeAt < 8000) return;
+  lastDisplayWakeAt = now;
+  try {
+    const child = spawnChild("/usr/bin/caffeinate", ["-u", "-t", String(Math.max(5, Math.min(60, seconds)))], {
+      stdio: "ignore",
+      detached: false,
+    });
+    child.on("error", () => {});
+  } catch {
+    // The capture below reports a screen that stayed dark
+  }
+}
+
+async function isMacDisplayAsleep(): Promise<boolean> {
+  if (process.platform !== "darwin") return false;
+  try {
+    const { stdout } = await execFileAsync("/usr/bin/osascript", [
+      "-l", "JavaScript", "-e",
+      'ObjC.import("CoreGraphics"); JSON.stringify({ asleep: Boolean($.CGDisplayIsAsleep($.CGMainDisplayID())) });',
+    ], { timeout: 2000 });
+    return (JSON.parse(stdout.trim()) as { asleep: boolean }).asleep;
+  } catch {
+    return false;
+  }
+}
+
+async function isMostlyBlackJpeg(jpgPath: string, jpgBytes: number): Promise<boolean> {
+  // Normal 1280px desktop screenshots are 40KB-250KB; solid-black captures are tiny (<24KB).
+  if (jpgBytes >= 24000) return false;
+  const bmpPath = jpgPath + ".luma.bmp";
+  try {
+    await execFileAsync("/usr/bin/sips", ["-z", "8", "12", "-s", "format", "bmp", jpgPath, "--out", bmpPath], { timeout: 2500 });
+    const bmp = await fs.readFile(bmpPath);
+    return isBlackBmpBytes(bmp);
+  } catch {
+    return false;
+  } finally {
+    await fs.unlink(bmpPath).catch(() => {});
+  }
+}
+
+async function getMacScreenSize(): Promise<{ w: number; h: number }> {
+  if (Date.now() - cachedScreenSize.at < 30000 && cachedScreenSize.w > 0) {
+    return { w: cachedScreenSize.w, h: cachedScreenSize.h };
+  }
+  if (process.platform !== "darwin") return { w: 1440, h: 900 };
+  try {
+    const { stdout } = await execFileAsync("/usr/bin/osascript", [
+      "-l", "JavaScript", "-e",
+      'ObjC.import("CoreGraphics"); const m = $.CGMainDisplayID(); JSON.stringify({ w: Number($.CGDisplayPixelsWide(m)), h: Number($.CGDisplayPixelsHigh(m)) });',
+    ], { timeout: 3000 });
+    const parsed = JSON.parse(stdout.trim()) as { w: number; h: number };
+    if (parsed.w > 0 && parsed.h > 0) {
+      cachedScreenSize = { w: parsed.w, h: parsed.h, at: Date.now() };
+      return parsed;
+    }
+  } catch {
+    // The last known size is close enough to click by
+  }
+  return { w: cachedScreenSize.w, h: cachedScreenSize.h };
+}
+
+export interface ScreenFrame {
+  dataUrl: string;
+  width: number;
+  height: number;
+  ts: number;
+  hash?: string;
+  error?: string;
+  /** Same picture as `previousHash`, so `dataUrl` is empty. */
+  unchanged?: boolean;
+}
+
+export const SCREEN_OFF: CommandAnswer = {
+  ok: false,
+  code: "screen_off",
+  error: "This desktop does not let phones see its screen.",
+};
+
+let captureInFlight = false;
+/** Null while another capture is running, and while phones may not see the screen. */
+export async function captureScreenFrame(previousHash = ""): Promise<ScreenFrame | null> {
+  if (!isScreenShared()) return null;
+  const frame = await capture(previousHash);
+  // Turned off while the picture was being taken
+  return isScreenShared() ? frame : null;
+}
+
+async function capture(previousHash: string): Promise<ScreenFrame | null> {
+  if (process.platform !== "darwin") {
+    return { dataUrl: "", width: 0, height: 0, ts: Date.now(), error: "Remote Screen is currently supported on macOS desktop." };
+  }
+  if (captureInFlight) return null;
+  captureInFlight = true;
+  const screenDir = DATA_DIR ? path.join(DATA_DIR, "screen-tmp") : path.join(os.tmpdir(), `stoa-screen-${process.pid}`);
+  const randHex = crypto.randomBytes(8).toString("hex");
+  const tmpFile = path.join(screenDir, `frame-${++frameSeq}-${randHex}.jpg`);
+  try {
+    await fs.mkdir(screenDir, { recursive: true, mode: 0o700 });
+    const needsSleepCheck = Date.now() - lastDisplayWakeAt >= 8000;
+    const wasAsleep = needsSleepCheck ? await isMacDisplayAsleep() : false;
+    wakeMacDisplay(25);
+    if (wasAsleep) {
+      await new Promise((r) => setTimeout(r, 550));
+    }
+    const { w, h } = await getMacScreenSize();
+    const runCapture = async () => {
+      await execFileAsync("/usr/sbin/screencapture", ["-x", "-t", "jpg", "-C", tmpFile], { timeout: 4000 });
+      await execFileAsync("/usr/bin/sips", ["-Z", "1280", "-s", "formatOptions", "58", tmpFile, "--out", tmpFile], { timeout: 4000 });
+      return fs.readFile(tmpFile);
+    };
+    let buf = await runCapture();
+    if (await isMostlyBlackJpeg(tmpFile, buf.length)) {
+      // Display may still be waking from sleep — force wake once and retry capture
+      lastDisplayWakeAt = 0;
+      wakeMacDisplay(30);
+      await new Promise((r) => setTimeout(r, 700));
+      buf = await runCapture();
+      if (await isMostlyBlackJpeg(tmpFile, buf.length)) {
+        return {
+          dataUrl: "",
+          width: w,
+          height: h,
+          ts: Date.now(),
+          error: "Mac screen captured black — display may be locked/asleep, or re-enable Screen Recording for Stoa in macOS System Settings → Privacy & Security.",
+        };
+      }
+    }
+    const hash = crypto.createHash("sha1").update(buf).digest("hex");
+    if (previousHash && hash === previousHash) {
+      return { unchanged: true, hash, dataUrl: "", width: w, height: h, ts: Date.now() };
+    }
+    return {
+      dataUrl: `data:image/jpeg;base64,${buf.toString("base64")}`,
+      hash,
+      width: w,
+      height: h,
+      ts: Date.now(),
+    };
+  } catch (err) {
+    const msg = commandError(err);
+    const permErr = msg.includes("could not create image")
+      ? "Screen Recording permission required on Mac (Settings → Privacy & Access)"
+      : msg.slice(0, 180);
+    return { dataUrl: "", width: 0, height: 0, ts: Date.now(), error: permErr };
+  } finally {
+    captureInFlight = false;
+    await fs.unlink(tmpFile).catch(() => {});
+  }
+}
+
+const MAC_KEY_CODES: Record<string, number> = {
+  Enter: 36,
+  Return: 36,
+  Escape: 53,
+  Tab: 48,
+  Backspace: 51,
+  Delete: 117,
+  Space: 49,
+  ArrowUp: 126,
+  ArrowDown: 125,
+  ArrowLeft: 123,
+  ArrowRight: 124,
+};
+
+export async function executeScreenInput(cmd: PhoneCommand): Promise<CommandAnswer> {
+  if (!isScreenShared()) return SCREEN_OFF;
+  if (cmd.action !== "wake" && !mayControlScreen()) {
+    return { ok: false, code: "read_only", error: "This desktop is in read-only mode." };
+  }
+  if (process.platform !== "darwin") {
+    return { ok: false, error: "Remote control is currently supported on macOS desktop." };
+  }
+  try {
+    const action = String(cmd.action || "");
+    if (action === "wake") {
+      lastDisplayWakeAt = 0;
+      wakeMacDisplay(30);
+      await new Promise((r) => setTimeout(r, 500));
+      return { ok: true };
+    }
+    wakeMacDisplay(25);
+    if (action === "click" || action === "double_click" || action === "right_click") {
+      const { w, h } = await getMacScreenSize();
+      const nx = Math.max(0, Math.min(1, Number(cmd.x ?? 0.5)));
+      const ny = Math.max(0, Math.min(1, Number(cmd.y ?? 0.5)));
+      const px = Math.round(nx * w);
+      const py = Math.round(ny * h);
+      const jxa = `
+ObjC.import("CoreGraphics");
+const env = ObjC.unwrap($.NSProcessInfo.processInfo.environment);
+const x = Number(ObjC.unwrap(env.objectForKey("STOA_X")));
+const y = Number(ObjC.unwrap(env.objectForKey("STOA_Y")));
+const act = ObjC.unwrap(env.objectForKey("STOA_ACT"));
+const pt = $.CGPointMake(x, y);
+const move = $.CGEventCreateMouseEvent(null, $.kCGEventMouseMoved, pt, $.kCGMouseButtonLeft);
+$.CGEventPost($.kCGHIDEventTap, move);
+if (act === "right_click") {
+  const d = $.CGEventCreateMouseEvent(null, $.kCGEventRightMouseDown, pt, $.kCGMouseButtonRight);
+  const u = $.CGEventCreateMouseEvent(null, $.kCGEventRightMouseUp, pt, $.kCGMouseButtonRight);
+  $.CGEventPost($.kCGHIDEventTap, d);
+  $.CGEventPost($.kCGHIDEventTap, u);
+} else {
+  const clicks = act === "double_click" ? 2 : 1;
+  for (let i = 1; i <= clicks; i++) {
+    const d = $.CGEventCreateMouseEvent(null, $.kCGEventLeftMouseDown, pt, $.kCGMouseButtonLeft);
+    const u = $.CGEventCreateMouseEvent(null, $.kCGEventLeftMouseUp, pt, $.kCGMouseButtonLeft);
+    $.CGEventSetIntegerValueField(d, $.kCGMouseEventClickState, i);
+    $.CGEventSetIntegerValueField(u, $.kCGMouseEventClickState, i);
+    $.CGEventPost($.kCGHIDEventTap, d);
+    $.CGEventPost($.kCGHIDEventTap, u);
+  }
+}
+`;
+      await execFileAsync("/usr/bin/osascript", ["-l", "JavaScript", "-e", jxa], {
+        env: { ...process.env, STOA_X: String(px), STOA_Y: String(py), STOA_ACT: action },
+        timeout: 4000,
+      });
+      return { ok: true };
+    }
+
+    if (action === "scroll") {
+      const dy = Math.max(-30, Math.min(30, Math.round(Number(cmd.dy ?? 0))));
+      const jxa = `
+ObjC.import("CoreGraphics");
+const env = ObjC.unwrap($.NSProcessInfo.processInfo.environment);
+const dy = Number(ObjC.unwrap(env.objectForKey("STOA_DY")));
+const ev = $.CGEventCreateScrollWheelEvent(null, $.kCGScrollEventUnitLine, 1, dy);
+$.CGEventPost($.kCGHIDEventTap, ev);
+`;
+      await execFileAsync("/usr/bin/osascript", ["-l", "JavaScript", "-e", jxa], {
+        env: { ...process.env, STOA_DY: String(dy) },
+        timeout: 4000,
+      });
+      return { ok: true };
+    }
+
+    if (action === "type") {
+      const text = String(cmd.text ?? "").slice(0, 2000);
+      if (!text) return { ok: true };
+      // Use pbcopy + Cmd+V so CJK, Emoji, and multi-line text input work reliably everywhere on macOS
+      await new Promise<void>((resolve, reject) => {
+        const pb = spawnChild("/usr/bin/pbcopy", [], { stdio: ["pipe", "ignore", "ignore"] });
+        pb.on("error", reject);
+        pb.on("close", (code) => (code === 0 ? resolve() : reject(new Error("pbcopy failed"))));
+        pb.stdin.end(text, "utf8");
+      });
+      await execFileAsync("/usr/bin/osascript", [
+        "-e", 'tell application "System Events" to keystroke "v" using command down',
+      ], { timeout: 4000 });
+      return { ok: true };
+    }
+
+    if (action === "key") {
+      const key = String(cmd.key ?? "");
+      const mods = Array.isArray(cmd.modifiers) ? cmd.modifiers : [];
+      const usingParts: string[] = [];
+      if (mods.includes("cmd") || mods.includes("meta")) usingParts.push("command down");
+      if (mods.includes("ctrl")) usingParts.push("control down");
+      if (mods.includes("alt")) usingParts.push("option down");
+      if (mods.includes("shift")) usingParts.push("shift down");
+      const usingClause = usingParts.length > 0 ? ` using {${usingParts.join(", ")}}` : "";
+      if (Object.hasOwn(MAC_KEY_CODES, key)) {
+        const code = MAC_KEY_CODES[key];
+        await execFileAsync("/usr/bin/osascript", [
+          "-e", `tell application "System Events" to key code ${code}${usingClause}`,
+        ], { timeout: 4000 });
+        return { ok: true };
+      }
+      if (key.length === 1) {
+        const ch = key.charCodeAt(0);
+        const isAlnum = (ch >= 48 && ch <= 57) || (ch >= 65 && ch <= 90) || (ch >= 97 && ch <= 122);
+        if (isAlnum) {
+          await execFileAsync("/usr/bin/osascript", [
+            "-e", `tell application "System Events" to keystroke "${key.toLowerCase()}"${usingClause}`,
+          ], { timeout: 4000 });
+          return { ok: true };
+        }
+      }
+      return { ok: false, error: `Unsupported key: ${key}` };
+    }
+    return { ok: false, error: "Unknown screen input action" };
+  } catch (err) {
+    const msg = commandError(err);
+    return {
+      ok: false,
+      error: msg.includes("1002") || msg.includes("not allowed")
+        ? "Accessibility permission required on Mac (Settings → Privacy & Access)"
+        : msg.slice(0, 180),
+    };
+  }
+}

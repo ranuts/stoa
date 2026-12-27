@@ -88,7 +88,7 @@ describe("several pairing links", () => {
 });
 
 describe("a busy computer", () => {
-  test("is reported as busy, not as outdated", async () => {
+  test("is reported as busy", async () => {
     const busy = pairWithPin(async () => ({ status: 429, body: { error: {} } }), "123456");
     expect(await busy.catch((err: PinPairError) => err.code)).toBe("wait");
   });
@@ -101,15 +101,15 @@ describe("6-digit code", () => {
       (err: unknown) => (err instanceof PinPairError ? err.code : String(err)),
     );
 
-  test("an older desktop never gets to see the code", async () => {
+  test("the code is never sent, and an address without Stoa cannot be paired with", async () => {
     const sent: string[] = [];
     const result = await codeOf(
       pairWithPin(async (body) => {
         sent.push(JSON.stringify(body));
-        return { status: 401, body: { error: { message: "Invalid 6-digit pairing code" } } };
+        return { status: 404, body: {} };
       }, "482910"),
     );
-    expect(result).toBe("update_desktop");
+    expect(result).toBe("unreachable");
     expect(sent.join("").includes("482910")).toBe(false);
   });
 
@@ -120,8 +120,8 @@ describe("6-digit code", () => {
       pairWithPin(
         async (body) =>
           body.pub
-            ? { status: 200, body: { v: 2, id: "x", pub: btoa(String.fromCharCode(...pub)) } }
-            : { status: 200, body: { v: 2, iv: "AAAAAAAAAAAAAAAA", ct: "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA" } },
+            ? { status: 200, body: { id: "x", pub: btoa(String.fromCharCode(...pub)) } }
+            : { status: 200, body: { iv: "AAAAAAAAAAAAAAAA", ct: "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA" } },
         "482910",
       ),
     );
@@ -129,124 +129,62 @@ describe("6-digit code", () => {
   });
 });
 
-function memoryStore(initial: Record<string, string>) {
-  const entries = new Map(Object.entries(initial));
-  const failing = new Set<string>();
+function memoryStore() {
+  const entries = new Map<string, string>();
+  const state = { isLocked: false, isFull: false };
   const store: SecretStore = {
     read: async (account) => {
-      if (failing.has(account)) return { status: "failed", error: "locked" };
+      if (state.isLocked) return { status: "failed", error: "locked" };
       const value = entries.get(account);
       return value ? { status: "found", value } : { status: "missing" };
     },
     save: async (value, account) => {
-      if (value) entries.set(account, value);
-      else entries.delete(account);
+      if (state.isFull) return false;
+      entries.set(account, value);
       return true;
     },
   };
-  return { store, entries, failing };
+  return { store, entries, state };
 }
 
-describe("gateway credentials", () => {
-  const OLD = {
-    "gateway-companion-token": "t".repeat(48),
-    "gateway-e2ee-key": "e".repeat(44),
-    "gateway-relay-room-id": "r".repeat(20),
-  };
+/** As after a restart of the app. */
+const loadAgain = (store: SecretStore) => {
+  forgetCompanionSecrets();
+  return loadOrCreateCompanionSecrets(false, store);
+};
 
-  test("the three old entries become one, so phones stay paired", async () => {
-    forgetCompanionSecrets();
-    const { store, entries } = memoryStore(OLD);
-    const first = await loadOrCreateCompanionSecrets(false, store);
-    expect([first.companionToken, first.e2eeKey, first.relayRoomId]).toEqual(Object.values(OLD));
-    expect(first.desktopSecret.length >= 32).toBe(true);
-    forgetCompanionSecrets();
-    for (const account of Object.keys(OLD)) entries.delete(account);
-    expect((await loadOrCreateCompanionSecrets(false, store)).desktopSecret).toBe(first.desktopSecret);
+describe("gateway credentials", () => {
+  test("stay the same over restarts, and are replaced only as a whole", async () => {
+    const { store } = memoryStore();
+    const first = await loadAgain(store);
+    expect(first.saved).toBe(true);
+    expect(first.relayRoomId.startsWith("d1-") && first.desktopSecret.length >= 32).toBe(true);
+    expect(await loadAgain(store)).toEqual(first);
+
+    const renewed = await loadOrCreateCompanionSecrets(true, store);
+    for (const key of ["companionToken", "e2eeKey", "relayRoomId", "desktopSecret"] as const) {
+      expect(renewed[key] === first[key]).toBe(false);
+    }
+    expect(await loadAgain(store)).toEqual(renewed);
   });
 
   test("a keychain that does not answer changes nothing", async () => {
-    forgetCompanionSecrets();
-    const { store, entries, failing } = memoryStore(OLD);
-    failing.add("gateway-e2ee-key");
-    const before = JSON.stringify([...entries]);
-    await expect(loadOrCreateCompanionSecrets(false, store)).rejects.toThrow(/could not be read/);
-    expect(JSON.stringify([...entries])).toBe(before);
+    const { store, state } = memoryStore();
+    const first = await loadAgain(store);
+    state.isLocked = true;
+    await expect(loadAgain(store)).rejects.toThrow(/could not be read/);
+    state.isLocked = false;
+    expect(await loadAgain(store)).toEqual(first);
   });
 
-  test("pairing renewed by an older app after a rollback is not undone by the next update", async () => {
-    forgetCompanionSecrets();
-    const { store, entries } = memoryStore(OLD);
-    const migrated = await loadOrCreateCompanionSecrets(false, store);
-    forgetCompanionSecrets();
-    expect((await loadOrCreateCompanionSecrets(false, store)).desktopSecret).toBe(migrated.desktopSecret);
-    entries.set("gateway-companion-token", "n".repeat(48));
-    entries.set("gateway-e2ee-key", "k".repeat(44));
-    entries.set("gateway-relay-room-id", "q".repeat(20));
-    forgetCompanionSecrets();
-    const after = await loadOrCreateCompanionSecrets(false, store);
-    expect([after.companionToken, after.relayRoomId]).toEqual(["n".repeat(48), "q".repeat(20)]);
-  });
-
-  test("old entries that cannot be removed do not bring a renewed pairing back", async () => {
-    forgetCompanionSecrets();
-    const { store } = memoryStore(OLD);
-    const save = store.save;
-    store.save = async (value, account) => (value ? save(value, account) : false);
-    const renewed = await loadOrCreateCompanionSecrets(true, store);
-    forgetCompanionSecrets();
-    expect((await loadOrCreateCompanionSecrets(false, store)).companionToken).toBe(renewed.companionToken);
-  });
-
-  test("a secret that could not be saved is not shown to the relay for an old room", async () => {
-    forgetCompanionSecrets();
-    const { store } = memoryStore(OLD);
-    store.save = async () => false;
-    const loaded = await loadOrCreateCompanionSecrets(false, store);
-    expect([loaded.companionToken, loaded.desktopSecret, loaded.saved]).toEqual(["t".repeat(48), "", false]);
-    // A new room is named after its secret, so there the relay needs it
-    const fresh = await loadOrCreateCompanionSecrets(true, store);
-    expect(fresh.relayRoomId.startsWith("d1-") && fresh.desktopSecret.length >= 32).toBe(true);
-  });
-
-  test("a failed look at the old entries neither repeats the migration nor revives revoked credentials", async () => {
-    const { store } = memoryStore(OLD);
-    const read = store.read;
-    const save = store.save;
-    let oldReads = 0;
-    store.read = async (account) =>
-      account === "gateway-companion-token" && ++oldReads > 1
-        ? { status: "failed", error: "busy" }
-        : read(account);
-    forgetCompanionSecrets();
-    const migrated = await loadOrCreateCompanionSecrets(false, store);
-    store.save = async (value, account) => (value ? save(value, account) : true);
-    store.read = read;
-    forgetCompanionSecrets();
-    expect((await loadOrCreateCompanionSecrets(false, store)).desktopSecret).toBe(migrated.desktopSecret);
-
-    store.read = async (account) =>
-      account === "gateway-companion-token" ? { status: "failed", error: "busy" } : read(account);
-    const renewed = await loadOrCreateCompanionSecrets(true, store);
-    store.read = read;
-    forgetCompanionSecrets();
-    expect((await loadOrCreateCompanionSecrets(false, store)).companionToken).toBe(renewed.companionToken);
-  });
-
-  test("a half-missing pairing is replaced as a whole, and renewing leaves no old entry", async () => {
-    forgetCompanionSecrets();
-    const { store, entries } = memoryStore({ "gateway-companion-token": "t".repeat(48) });
-    const fresh = await loadOrCreateCompanionSecrets(false, store);
-    expect(fresh.companionToken === "t".repeat(48)).toBe(false);
-    const renewed = await loadOrCreateCompanionSecrets(true, store);
-    expect(renewed.relayRoomId === fresh.relayRoomId).toBe(false);
-    expect([...entries.keys()]).toEqual(["gateway-credentials"]);
-    forgetCompanionSecrets();
+  test("credentials that could not be saved are reported", async () => {
+    const { store, state } = memoryStore();
+    state.isFull = true;
+    expect((await loadAgain(store)).saved).toBe(false);
   });
 
   test("closing the old relay room proves the desktop and never blocks renewing", async () => {
-    forgetCompanionSecrets();
-    const secrets = await loadOrCreateCompanionSecrets(false, memoryStore(OLD).store);
+    const secrets = await loadAgain(memoryStore().store);
     const realFetch = globalThis.fetch;
     const calls: Array<{ url: string; headers: Headers }> = [];
     let answer: () => Promise<Response> = async () => new Response("{}");
@@ -284,10 +222,11 @@ describe("gateway credentials", () => {
   });
 });
 
-test("a phone learns why it cannot join, from old and new relays", () => {
+test("a phone learns why it cannot join", () => {
   expect(remoteProblemOf(new RemoteHttpError(410, "", "room_closed"))).toBe("room_closed");
   expect(remoteProblemOf(new RemoteHttpError(403, "", "revoked"))).toBe("revoked");
-  expect(remoteProblemOf(new RemoteHttpError(403))).toBe("relay_secret");
-  expect(remoteProblemOf(new RemoteHttpError(401))).toBe("credentials");
+  expect(remoteProblemOf(new RemoteHttpError(403, "", "relay_secret"))).toBe("relay_secret");
+  expect(remoteProblemOf(new RemoteHttpError(403, "", "credentials"))).toBe("credentials");
+  expect(remoteProblemOf(new RemoteHttpError(404))).toBe("not_relay");
   expect(remoteProblemOf(new TypeError("Network request failed"))).toBe("unreachable");
 });

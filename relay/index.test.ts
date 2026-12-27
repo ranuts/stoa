@@ -1,30 +1,44 @@
-import { describe, expect, test } from "nsh/test";
+import { afterEach, describe, expect, test } from "nsh/test";
 import worker, { StoaRoom, type Env } from "./src/index";
+
+const realNow = Date.now;
+/** Lets time pass for the room without waiting. */
+const later = (ms: number) => {
+  const now = Date.now();
+  Date.now = () => now + ms;
+};
+afterEach(() => {
+  Date.now = realNow;
+});
+
+class MockWs {
+  sent: string[] = [];
+  closed = false;
+  closeCode = 0;
+  pingedAt = 0;
+  attachment: unknown = null;
+  send(msg: string) {
+    this.sent.push(msg);
+  }
+  close(code = 1000) {
+    this.closed = true;
+    this.closeCode = code;
+  }
+  serializeAttachment(v: unknown) {
+    this.attachment = v;
+  }
+  deserializeAttachment() {
+    return this.attachment;
+  }
+  /** The last message, parsed. */
+  last(): unknown {
+    return JSON.parse(this.sent.at(-1) ?? "null");
+  }
+}
 
 function createMockRoom(extraEnv: Partial<Env> = {}) {
   const storageMap = new Map<string, unknown>();
   const sockets: Array<{ ws: MockWs; tags: string[] }> = [];
-
-  class MockWs {
-    sent: string[] = [];
-    closed = false;
-    closeCode = 0;
-    pingedAt = 0;
-    attachment: unknown = null;
-    send(msg: string) {
-      this.sent.push(msg);
-    }
-    close(code = 1000) {
-      this.closed = true;
-      this.closeCode = code;
-    }
-    serializeAttachment(v: unknown) {
-      this.attachment = v;
-    }
-    deserializeAttachment() {
-      return this.attachment;
-    }
-  }
 
   const ctx = {
     setWebSocketAutoResponse: () => {},
@@ -50,6 +64,7 @@ function createMockRoom(extraEnv: Partial<Env> = {}) {
         storageMap.set(k, v);
       },
       delete: async (k: string) => storageMap.delete(k),
+      getAlarm: async () => storageMap.get("alarm") ?? null,
       setAlarm: async (at: number) => {
         storageMap.set("alarm", at);
       },
@@ -58,21 +73,44 @@ function createMockRoom(extraEnv: Partial<Env> = {}) {
 
   const env: Env = { STOA_ROOM: {} as DurableObjectNamespace, ...extraEnv };
   const room = new StoaRoom(ctx, env);
-  return { room, MockWs, sockets, storageMap };
+  /** Runs the alarm when it is due, as Cloudflare does: it is no longer set while it runs. */
+  const alarm = async () => {
+    const at = Number(storageMap.get("alarm") ?? Infinity);
+    if (at > Date.now()) return;
+    storageMap.delete("alarm");
+    await room.alarm();
+  };
+  const connect = (role: "desktop" | "mobile") => {
+    const ws = new MockWs();
+    ws.attachment = { connectedAt: Date.now() };
+    sockets.push({ ws, tags: [role] });
+    return ws;
+  };
+  const send = (from: MockWs, msg: unknown) =>
+    room.webSocketMessage(from as unknown as WebSocket, typeof msg === "string" ? msg : JSON.stringify(msg));
+  return { room, connect, send, alarm, storageMap };
 }
 
 const TOKEN = "a".repeat(32);
 const DESKTOP_SECRET = "d".repeat(48);
 
-function call(room: StoaRoom, path: string, init: { method?: string; desktop?: string } = {}) {
+async function sha256Hex(text: string): Promise<string> {
+  const digest = await crypto.subtle.digest("SHA-256", new TextEncoder().encode(text));
+  return Array.from(new Uint8Array(digest), (b) => b.toString(16).padStart(2, "0")).join("");
+}
+/** The name of the room that belongs to `DESKTOP_SECRET`. */
+const ownRoom = async () => `d1-${(await sha256Hex(DESKTOP_SECRET)).slice(0, 32)}`;
+const status = (ok: boolean, state: unknown = null) => ({ type: "status", ok, state });
+
+async function call(room: StoaRoom, path: string, init: { method?: string; desktop?: string } = {}) {
   return room.fetch(
     new Request(`https://relay.example.com/stoa/v1/${path}`, {
       method: init.method ?? "GET",
       headers: {
         Authorization: `Bearer ${TOKEN}`,
+        "X-Stoa-Room": await ownRoom(),
         ...(init.desktop ? { "X-Stoa-Desktop": init.desktop } : {}),
       },
-      ...(init.method === "POST" ? { body: "{}" } : {}),
     }),
   );
 }
@@ -118,38 +156,30 @@ describe("stoa-relay Worker & StoaRoom", () => {
     expect(locked.status).toBe(404);
   });
 
-  test("stores only encrypted state and rejects oversized pushes", async () => {
-    const { room } = createMockRoom();
-    const headers = { Authorization: `Bearer ${"a".repeat(32)}`, "Content-Type": "application/json" };
-    const push = (body: unknown) =>
-      room.fetch(
-        new Request("https://relay.example.com/stoa/v1/desktop/push", {
-          method: "POST",
-          headers,
-          body: JSON.stringify(body),
-        }),
-      );
-    const readState = async () => {
-      const res = await room.fetch(
-        new Request("https://relay.example.com/stoa/v1/status", { headers }),
-      );
-      return ((await res.json()) as { state: unknown }).state;
-    };
-    expect((await push({ state: { isGenerating: false } })).status).toBe(200);
+  test("keeps only encrypted state, and says so when a message is too long", async () => {
+    const { room, connect, send, storageMap } = createMockRoom();
+    storageMap.set("tokenHash", await sha256Hex(TOKEN));
+    const desktop = connect("desktop");
+    const mobile = connect("mobile");
+    const readState = async () => ((await (await call(room, "status")).json()) as { state: unknown }).state;
+    await send(desktop, { type: "state", state: { isGenerating: false } });
     expect(await readState()).toBeNull();
     const envelope = { type: "e2ee", kind: "state", iv: "aXY=", ct: "Y3Q=" };
-    await push({ state: envelope });
+    await send(desktop, envelope);
     expect(await readState()).toEqual(envelope);
-    expect((await push({ state: "x".repeat(2 * 1024 * 1024) })).status).toBe(413);
+    expect(mobile.last()).toEqual(status(true, envelope));
+
+    await send(desktop, { ...envelope, ct: "x".repeat(2 * 1024 * 1024) });
+    expect(desktop.last()).toEqual({ type: "too_large", limit: 2 * 1024 * 1024 });
+    await send(mobile, { ...envelope, kind: "command", ct: "x".repeat(256 * 1024) });
+    expect(mobile.last()).toEqual({ type: "too_large", limit: 256 * 1024 });
+    expect(await readState()).toEqual(envelope);
   });
 
   test("forwards only encrypted commands from phones and only state or frames from the desktop", async () => {
-    const { room, MockWs, sockets } = createMockRoom();
-    const desktop = new MockWs();
-    const mobile = new MockWs();
-    sockets.push({ ws: desktop, tags: ["desktop"] }, { ws: mobile, tags: ["mobile"] });
-    const send = (from: InstanceType<typeof MockWs>, msg: unknown) =>
-      room.webSocketMessage(from as unknown as WebSocket, JSON.stringify(msg));
+    const { connect, send } = createMockRoom();
+    const desktop = connect("desktop");
+    const mobile = connect("mobile");
 
     await send(mobile, { type: "prompt", text: "plain" });
     await send(mobile, { type: "e2ee", kind: "state", iv: "a", ct: "b" });
@@ -165,63 +195,86 @@ describe("stoa-relay Worker & StoaRoom", () => {
   });
 
   test("reports a command that no desktop could receive and never keeps a delta as the full state", async () => {
-    const { room, MockWs, sockets } = createMockRoom();
-    const mobile = new MockWs();
-    sockets.push({ ws: mobile, tags: ["mobile"] });
-    const send = (from: InstanceType<typeof MockWs>, msg: unknown) =>
-      room.webSocketMessage(from as unknown as WebSocket, JSON.stringify(msg));
+    const { room, connect, send, storageMap } = createMockRoom();
+    storageMap.set("tokenHash", await sha256Hex(TOKEN));
+    const mobile = connect("mobile");
     await send(mobile, { type: "e2ee", kind: "command", iv: "cmd-1", ct: "b" });
-    expect(JSON.parse(mobile.sent[0])).toEqual({ type: "undelivered", id: "cmd-1" });
+    expect(mobile.last()).toEqual({ type: "undelivered", id: "cmd-1" });
 
-    const token = "a".repeat(32);
-    const headers = { Authorization: `Bearer ${token}`, "Content-Type": "application/json" };
-    await room.fetch(
-      new Request("https://relay.example.com/stoa/v1/desktop/push", {
-        method: "POST",
-        headers,
-        body: "{}",
-      }),
-    );
-    const desktop = new MockWs();
-    sockets.push({ ws: desktop, tags: ["desktop"] });
-    await send(desktop, { type: "e2ee", kind: "state", iv: "a", ct: "b", delta: true });
-    const res = await room.fetch(new Request("https://relay.example.com/stoa/v1/status", { headers }));
-    expect(((await res.json()) as { state: unknown }).state).toBeNull();
+    await send(connect("desktop"), { type: "e2ee", kind: "state", iv: "a", ct: "b", delta: true });
+    expect(await (await call(room, "status")).json()).toEqual({ ok: true, lanIp: null, state: null });
+  });
+
+  test("a computer that fell asleep is reported as offline, and commands to it as undelivered", async () => {
+    const { room, connect, send, alarm, storageMap } = createMockRoom();
+    storageMap.set("tokenHash", await sha256Hex(TOKEN));
+    const mobile = connect("mobile");
+    const desktop = connect("desktop");
+    const isOnline = async () => ((await (await call(room, "status")).json()) as { ok: boolean }).ok;
+    // The room looks at the desktop from its next alarm on
+    storageMap.set("alarm", Date.now());
+    await alarm();
+    expect(mobile.sent).toEqual([]);
+
+    // Pings keep coming
+    later(74_000);
+    desktop.pingedAt = Date.now();
+    later(3000);
+    await alarm();
+    expect(await isOnline()).toBe(true);
+    expect(mobile.sent).toEqual([]);
+
+    // Then the lid closes: the socket stays open and says nothing
+    later(80_000);
+    expect(await isOnline()).toBe(false);
+    await send(mobile, { type: "e2ee", kind: "command", iv: "cmd-2", ct: "b" });
+    expect(mobile.last()).toEqual({ type: "undelivered", id: "cmd-2" });
+    await alarm();
+    expect(mobile.last()).toEqual(status(false));
+    expect(desktop.closed).toBe(true);
+    expect(storageMap.has("alarm")).toBe(false);
   });
 
   test("tells mobiles when the desktop socket fails", async () => {
-    const { room, MockWs, sockets } = createMockRoom();
-    const desktop = new MockWs();
-    const mobile = new MockWs();
-    sockets.push({ ws: desktop, tags: ["desktop"] }, { ws: mobile, tags: ["mobile"] });
+    const { room, connect } = createMockRoom();
+    const desktop = connect("desktop");
+    const mobile = connect("mobile");
     await room.webSocketError(desktop as unknown as WebSocket);
     expect(desktop.closed).toBe(true);
-    expect(mobile.sent.some((m) => m.includes('"ok":false'))).toBe(true);
+    expect(mobile.last()).toEqual(status(false));
   });
 
-  test("a paired phone cannot act as the desktop, and rooms from before the desktop secret adopt it", async () => {
-    const { room } = createMockRoom();
-    // A room made by an older desktop, which has no secret yet
-    expect((await call(room, "desktop/push", { method: "POST" })).status).toBe(200);
-    expect((await call(room, "desktop/push", { method: "POST", desktop: DESKTOP_SECRET })).status).toBe(200);
-    const asDesktop = await call(room, "desktop/push", { method: "POST" });
-    expect(asDesktop.status).toBe(403);
-    expect(await codeOf(asDesktop)).toBe("desktop_credential");
-    expect((await call(room, "room/close", { method: "POST" })).status).toBe(403);
-    expect((await call(room, "status")).status).toBe(200);
+  test("a paired phone cannot act as the desktop, not even in a room nobody used yet", async () => {
+    const { room, storageMap } = createMockRoom();
+    for (const secret of [undefined, "p".repeat(48)]) {
+      for (const [path, method] of [["status?role=desktop"], ["ws?role=desktop"], ["room/close", "POST"]]) {
+        const res = await room.fetch(
+          new Request(`https://relay.example.com/stoa/v1/${path}`, {
+            method: method ?? "GET",
+            headers: {
+              Authorization: `Bearer ${TOKEN}`,
+              Upgrade: "websocket",
+              "X-Stoa-Room": await ownRoom(),
+              ...(secret ? { "X-Stoa-Desktop": secret } : {}),
+            },
+          }),
+        );
+        expect(res.status).toBe(403);
+        expect(await codeOf(res)).toBe("desktop_credential");
+      }
+    }
+    expect(storageMap.size).toBe(0);
   });
 
   test("closing a room drops its phones with 4001 and lets nobody back in", async () => {
-    const { room, MockWs, sockets } = createMockRoom();
-    await call(room, "status?role=desktop", { desktop: DESKTOP_SECRET });
-    const phone = new MockWs();
-    sockets.push({ ws: phone, tags: ["mobile"] });
+    const { room, connect } = createMockRoom();
+    const phone = connect("mobile");
     expect((await call(room, "room/close", { method: "POST", desktop: DESKTOP_SECRET })).status).toBe(200);
     expect(phone.closeCode).toBe(4001);
     for (const res of [
       await call(room, "status"),
       await call(room, "status?role=desktop", { desktop: DESKTOP_SECRET }),
-      await call(room, "desktop/push", { method: "POST", desktop: DESKTOP_SECRET }),
+      await call(room, "ws?role=desktop", { desktop: DESKTOP_SECRET }),
     ]) {
       expect(res.status).toBe(410);
       expect(await codeOf(res)).toBe("room_closed");
@@ -229,7 +282,7 @@ describe("stoa-relay Worker & StoaRoom", () => {
   });
 
   test("pushes to a phone that fell silent, not to one that still answers", async () => {
-    const { room, MockWs, sockets, storageMap } = createMockRoom({
+    const { connect, send, alarm, storageMap } = createMockRoom({
       PUSH_WEBHOOK_URL: "https://push.example.com/hook",
     });
     const pushed: string[] = [];
@@ -239,14 +292,11 @@ describe("stoa-relay Worker & StoaRoom", () => {
       return new Response("");
     }) as typeof fetch;
     try {
-      const desktop = new MockWs();
-      const phone = new MockWs();
-      sockets.push({ ws: desktop, tags: ["desktop"] }, { ws: phone, tags: ["mobile"] });
+      const desktop = connect("desktop");
+      const phone = connect("mobile");
+      phone.attachment = null;
       const notify = async () => {
-        await room.webSocketMessage(
-          desktop as unknown as WebSocket,
-          JSON.stringify({ type: "notify", event: "approval" }),
-        );
+        await send(desktop, { type: "notify", event: "approval" });
         await new Promise((r) => setTimeout(r, 5));
       };
       phone.pingedAt = Date.now() - 60_000;
@@ -258,12 +308,15 @@ describe("stoa-relay Worker & StoaRoom", () => {
       await notify();
       expect(pushed.length).toBe(1);
       expect(Number(storageMap.get("alarm")) > Date.now()).toBe(true);
-      await room.alarm();
+      later(36_000);
+      await alarm();
       expect(pushed.length).toBe(2);
 
+      phone.pingedAt = Date.now() - 1000;
       await notify();
-      phone.pingedAt = Date.now() + 1000;
-      await room.alarm();
+      later(36_000);
+      phone.pingedAt = Date.now() - 1000;
+      await alarm();
       expect(pushed.length).toBe(2);
 
       // An answered question takes no other news with it
@@ -273,53 +326,48 @@ describe("stoa-relay Worker & StoaRoom", () => {
         { type: "notify", event: "approval" },
         { type: "notify_cancel" },
       ]) {
-        await room.webSocketMessage(desktop as unknown as WebSocket, JSON.stringify(message));
+        await send(desktop, message);
         await new Promise((r) => setTimeout(r, 5));
       }
-      await room.alarm();
+      later(36_000);
+      await alarm();
       expect(pushed.length).toBe(3);
       pushed.pop();
 
       // Answered on the desktop before the second look: nobody is waiting any more
       phone.pingedAt = Date.now() - 1000;
       await notify();
-      await room.webSocketMessage(
-        desktop as unknown as WebSocket,
-        JSON.stringify({ type: "notify_cancel" }),
-      );
+      await send(desktop, { type: "notify_cancel" });
       await new Promise((r) => setTimeout(r, 5));
-      await room.alarm();
+      later(36_000);
+      await alarm();
       expect(pushed.length).toBe(2);
     } finally {
       globalThis.fetch = realFetch;
     }
   });
 
-  test("a room named after the desktop's secret cannot be claimed by a phone, not even first", async () => {
-    const { room, storageMap } = createMockRoom();
-    const digest = await crypto.subtle.digest("SHA-256", new TextEncoder().encode(DESKTOP_SECRET));
-    const hex = Array.from(new Uint8Array(digest), (b) => b.toString(16).padStart(2, "0")).join("");
+  test("the Worker names the room itself and takes only rooms that belong to a desktop", async () => {
+    const { room } = createMockRoom();
     const env = {
       RELAY_SECRET: "owner-secret-value",
       STOA_ROOM: { idFromName: (n: string) => n, get: () => room } as unknown as DurableObjectNamespace,
     };
-    const push = (secret: string) =>
+    const ask = async (roomId: string, secret: string) =>
       worker.fetch(
-        new Request(`https://relay.example.com/room/d1-${hex.slice(0, 32)}/stoa/v1/desktop/push`, {
-          method: "POST",
+        new Request(`https://relay.example.com/room/${roomId}/stoa/v1/status?role=desktop`, {
           headers: {
             Authorization: `Bearer ${TOKEN}`,
             "X-Relay-Secret": "owner-secret-value",
             "X-Stoa-Desktop": secret,
-            "X-Stoa-Room": "some-other-room",
+            "X-Stoa-Room": await ownRoom(),
           },
-          body: "{}",
         }),
         env,
       );
-    expect(await codeOf(await push("p".repeat(48)))).toBe("desktop_credential");
-    expect(storageMap.size).toBe(0);
-    expect((await push(DESKTOP_SECRET)).status).toBe(200);
+    expect((await ask(await ownRoom(), DESKTOP_SECRET)).status).toBe(200);
+    expect(await codeOf(await ask(`d1-${"0".repeat(32)}`, DESKTOP_SECRET))).toBe("desktop_credential");
+    expect((await ask("room12345678", DESKTOP_SECRET)).status).toBe(400);
   });
 
   test("asking for the status claims nothing", async () => {

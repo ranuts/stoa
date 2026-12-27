@@ -18,6 +18,7 @@ import {
   fetchRemoteScreenFrame,
   formatDisplayRemoteHost,
   isRelayRoomUrl,
+  RemoteHttpError,
   sendRemoteScreenControl,
   sendRemoteScreenInput,
   subscribeRemoteScreenFrames,
@@ -68,6 +69,8 @@ export function RemoteScreenModal(props: RemoteScreenModalProps) {
   let lastTapPos = { x: 0, y: 0 };
   let latestSlot: 0 | 1 = 0;
 
+  const isSharingOff = () => frame()?.code === "screen_off";
+
   let pendingClickTimer: ReturnType<typeof setTimeout> | null = null;
   let tapMarkerTimer: ReturnType<typeof setTimeout> | null = null;
   let lanRefreshTimer: ReturnType<typeof setTimeout> | null = null;
@@ -114,6 +117,7 @@ export function RemoteScreenModal(props: RemoteScreenModalProps) {
       clearTimeout(wakeRetryTimer);
       wakeRetryTimer = null;
     }
+    if (next.code === "screen_off") resetScreenState(true);
     batch(() => {
       if (next.dataUrl) {
         imageError.set(null);
@@ -145,6 +149,19 @@ export function RemoteScreenModal(props: RemoteScreenModalProps) {
         }
       }
       frame.set(next);
+    });
+  };
+
+  const showFrameError = (err: unknown) => {
+    if (!props.open()) return;
+    const code = err instanceof RemoteHttpError ? err.code : "";
+    applyFrame({
+      dataUrl: code === "screen_off" ? "" : (frame()?.dataUrl ?? ""),
+      width: frame()?.width ?? 0,
+      height: frame()?.height ?? 0,
+      ts: Date.now(),
+      error: err instanceof Error ? err.message : String(err),
+      code,
     });
   };
 
@@ -200,14 +217,14 @@ export function RemoteScreenModal(props: RemoteScreenModalProps) {
         if (next.dataUrl || next.error) applyFrame(next);
       });
       if (isLive) {
-        sendRemoteScreenControl(cfg, "start");
+        void sendRemoteScreenControl(cfg, "start").catch(showFrameError);
       } else {
-        sendRemoteScreenControl(cfg, "stop");
-        sendRemoteScreenControl(cfg, "snapshot");
+        void sendRemoteScreenControl(cfg, "stop").catch(() => undefined);
+        void sendRemoteScreenControl(cfg, "snapshot").catch(showFrameError);
       }
       cleanup(() => {
         unsub();
-        sendRemoteScreenControl(cfg, "stop");
+        void sendRemoteScreenControl(cfg, "stop").catch(() => undefined);
       });
       return;
     }
@@ -223,15 +240,7 @@ export function RemoteScreenModal(props: RemoteScreenModalProps) {
           applyFrame(next);
         }
       } catch (err) {
-        if (!cancelled) {
-          frame.set({
-            dataUrl: frame()?.dataUrl ?? "",
-            width: frame()?.width ?? 0,
-            height: frame()?.height ?? 0,
-            ts: Date.now(),
-            error: err instanceof Error ? err.message : String(err),
-          });
-        }
+        if (!cancelled) showFrameError(err);
       }
       if (!cancelled && isLive) {
         timer = setTimeout(() => void pullOnce(), 800);
@@ -333,13 +342,13 @@ export function RemoteScreenModal(props: RemoteScreenModalProps) {
     const cfg = props.remoteConfig();
     if (!cfg) return;
     if (isRelayRoomUrl(cfg.url)) {
-      sendRemoteScreenControl(cfg, "snapshot");
+      void sendRemoteScreenControl(cfg, "snapshot").catch(showFrameError);
     } else {
       void fetchRemoteScreenFrame(cfg)
         .then((next) => {
           if (next.dataUrl || next.error) applyFrame(next);
         })
-        .catch(() => undefined);
+        .catch(showFrameError);
     }
   };
 
@@ -472,9 +481,11 @@ export function RemoteScreenModal(props: RemoteScreenModalProps) {
                   {imageError() || frame()?.error ? L("remote.captureUnavailable") : L("remote.connectingScreen")}
                 </Text>
                 <Text class="text-xs text-zinc-400 text-center">
-                  {imageError() ?? frame()?.error ?? L("remote.gestureHint")}
+                  {isSharingOff()
+                    ? L("remote.screenOff")
+                    : (imageError() ?? frame()?.error ?? L("remote.gestureHint"))}
                 </Text>
-                <If when={Boolean(imageError() || frame()?.error)}>
+                <If when={Boolean(imageError() || frame()?.error) && !isSharingOff()}>
                   <View
                     role="button"
                     class="mt-1 px-4 py-2 rounded-full bg-sky-500 active:scale-95"

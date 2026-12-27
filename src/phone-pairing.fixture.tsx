@@ -35,7 +35,6 @@ function App() {
             locale={() => "en"}
             onOpenNetwork={() => page.set("connect")}
             onOpenModels={() => note("cloud")}
-            onSelectStarter={() => {}}
           />
         }
       >

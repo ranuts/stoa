@@ -131,6 +131,22 @@ export function NetworkTab(props: SettingsModalProps) {
                 />
               </View>
 
+              <If when={phonesOn()}>
+                <View class="flex-row items-center justify-between gap-3 pt-4 border-t border-border/60">
+                  <View class="flex-1 min-w-0">
+                    <Text class="text-sm font-medium text-foreground">{L("settings.phoneScreenTitle")}</Text>
+                    <Text class="text-xs text-muted-foreground mt-0.5">{L("settings.phoneScreenDesc")}</Text>
+                  </View>
+                  <Switch
+                    checked={props.phoneScreenControl()}
+                    onChange={() => props.onTogglePhoneScreenControl()}
+                    accessibilityLabel={L("settings.phoneScreenTitle")}
+                    trackClass="w-9 h-5 rounded-full bg-foreground/15 checked:bg-primary p-0.5 transition-colors"
+                    thumbClass="w-4 h-4 rounded-full bg-background shadow-sm checked:translate-x-4 transition-transform"
+                  />
+                </View>
+              </If>
+
               <If when={props.pairingUnreadable()}>
                 <View class="flex-row items-center justify-between gap-3">
                   <Text class="flex-1 min-w-0 text-xs text-foreground leading-5">

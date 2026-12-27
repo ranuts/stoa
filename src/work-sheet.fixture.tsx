@@ -77,6 +77,7 @@ function App() {
         })}
         {button("answer", () => show({ ...summary, work: messageWork(reply) }))}
         {button("answer long", () => show({ ...summary, work: messageWork(reply, 0) }))}
+        {button("reply not listed", () => store.sessions.update((list) => list.map((s) => ({ ...s, messages: [] }))))}
         {button("forget", () => show(summary))}
         {button("back", () => note(`back:${sheet.close()}`))}
       </View>

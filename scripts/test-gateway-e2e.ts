@@ -4,16 +4,28 @@
  * Spawns the actual `EMBEDDED_GATEWAY_SCRIPT` on an ephemeral localhost port against
  * a mock OpenAI upstream server and verifies:
  *  - 401 when Authorization / x-api-key is missing
- *  - 403 when cross-origin browser `Origin` header is sent
+ *  - 403 when cross-origin browser `Origin` header is sent, or a foreign or no Host
+ *  - The API token opens nothing for phones, and the phones' token nothing else
  *  - 200 on `/v1/models` with valid Bearer token
  *  - 200 on `/v1/messages` Anthropic Messages API translation round-trip
  *  - Cancellation, failover, images, usage and stop reasons on both chat endpoints
- *  - 6-digit pairing: nothing readable on the wire, one-time codes, limited guesses, no secrets for old phones
+ *  - 6-digit pairing: nothing readable on the wire, one-time codes, limited guesses
  *  - Relay: tells why it cannot connect, sends missed notifications later, refuses commands for an earlier run
- *  - Phone commands: encrypted only, single use, approval id required, no remote switch to Auto
+ *  - Phone commands: encrypted only, single use, for this run only, approval id required, no remote switch to Auto
+ *  - The screen: refused on every path while it is off, and no clicks in read-only mode
+ *  - A malformed relay message is ignored, and a screen stream that is restarted runs once
+ *  - MCP memories, secret masking on the way to the cloud, streamed tool calls
  *  - Clean shutdown on stdin EOF (zero orphan processes)
+ *
+ * The gateway runs under Bun, or under the program named as the argument: `bun scripts/test-gateway-e2e.ts node`.
  */
+import http from "node:http";
+import { mkdtemp, rm } from "node:fs/promises";
+import os from "node:os";
+import path from "node:path";
+import { GENERATED_FILE, generateGatewayScript } from "../gateway/build.ts";
 import { decryptE2eeJson, encryptE2eeJson, generateE2eeKey } from "../src/e2ee.ts";
+import type { CommandAnswer, GatewayConfig, GatewayMessage } from "../src/gateway-protocol.ts";
 import { EMBEDDED_GATEWAY_SCRIPT } from "../src/gateway-script.ts";
 import { pairWithPin, PinPairError } from "../src/pin-pairing.ts";
 
@@ -23,6 +35,64 @@ function assert(cond: unknown, msg: string): void {
     process.exit(1);
   }
 }
+
+const generated = await Bun.file(GENERATED_FILE).text();
+assert(generated === (await generateGatewayScript()), "src/gateway-script.ts is stale: run `bun gateway/build.ts`");
+
+const runtime = process.argv[2] ?? process.execPath;
+const runtimeArgs = runtime === process.execPath ? ["-e"] : ["--input-type=module", "-e"];
+const spawnGateway = (script = EMBEDDED_GATEWAY_SCRIPT) =>
+  Bun.spawn([runtime, ...runtimeArgs, script], { stdin: "pipe", stdout: "pipe", stderr: "pipe" });
+
+const token = "stoa-e2e-secret-token-123456";
+const companionToken = "stoa-e2e-companion-token-654321";
+const baseConfig: Omit<GatewayConfig, "port"> = {
+  dataDir: "",
+  localUpstream: "",
+  cloudUpstream: "",
+  cloudApiKey: "",
+  cloudModel: "mock-model",
+  authToken: token,
+  companionToken,
+  e2eeKey: "",
+  pairPin: "",
+  allowLan: false,
+  keepAwake: false,
+  relayOrigin: "",
+  relaySecret: "",
+  relayRoomId: "",
+  desktopSecret: "",
+  phoneScreenControl: false,
+};
+
+/** Runs `work` as a phone whose clock is this far off. */
+async function withClockOff<T>(ms: number, work: () => Promise<T>): Promise<T> {
+  const realNow = Date.now;
+  Date.now = () => realNow() + ms;
+  try {
+    return await work();
+  } finally {
+    Date.now = realNow;
+  }
+}
+
+/** The gateway on a Mac whose programs are stand-ins: every picture takes 400 ms and differs from the last. */
+const SCRIPT_WITH_FAKE_SCREEN = EMBEDDED_GATEWAY_SCRIPT.replace(
+  'import { execFile, spawn as spawnChild } from "node:child_process";',
+  `import { writeFileSync } from "node:fs";
+  import { EventEmitter } from "node:events";
+  Object.defineProperty(globalThis.process, "platform", { value: "darwin" });
+  const spawnChild = () => new EventEmitter();
+  let pictures = 0;
+  const execFile = (program, args, _options, done) => {
+    const isPicture = program.endsWith("screencapture");
+    if (isPicture) writeFileSync(args.at(-1), Buffer.alloc(30000, ++pictures));
+    setTimeout(() => done(null, { stdout: "{}", stderr: "" }), isPicture ? 400 : 0);
+  };`,
+);
+assert(SCRIPT_WITH_FAKE_SCREEN !== EMBEDDED_GATEWAY_SCRIPT, "The stand-ins for the Mac's programs are not in place");
+
+type GatewayInput = GatewayConfig | GatewayMessage | { type: "state"; snapshot: object };
 
 let upstreamCancelled = false;
 let upstreamRequests = 0;
@@ -65,6 +135,14 @@ const mockServer = Bun.serve({
           ],
           "",
         );
+      }
+      if (JSON.stringify(body).includes("STREAM_TOOL")) {
+        const call = (fn: object) => ({ choices: [{ delta: { tool_calls: [{ index: 0, id: "call-1", function: fn }] } }] });
+        return sse([
+          call({ name: "read_file", arguments: '{"path":' }),
+          call({ arguments: '"/a"}' }),
+          { choices: [{ delta: {}, finish_reason: "tool_calls" }] },
+        ]);
       }
       if (JSON.stringify(body).includes("STREAM_ERROR")) {
         return sse([{ choices: [{ delta: { content: "x" } }] }, { error: { message: "overloaded" } }]);
@@ -117,29 +195,24 @@ async function testRelay(): Promise<void> {
     },
   });
   const key = generateE2eeKey();
-  const start = () => {
-    const proc = Bun.spawn([process.execPath, "-e", EMBEDDED_GATEWAY_SCRIPT], {
-      stdin: "pipe",
-      stdout: "pipe",
-      stderr: "ignore",
-    });
+  const start = (script?: string, dataDir = "") => {
+    const proc = spawnGateway(script);
     let out = "";
     void (async () => {
       for await (const chunk of proc.stdout) out += new TextDecoder().decode(chunk);
     })();
-    const send = (msg: unknown) => {
+    const send = (msg: GatewayInput) => {
       proc.stdin.write(`${JSON.stringify(msg)}\n`);
       proc.stdin.flush();
     };
     send({
+      ...baseConfig,
+      dataDir,
       port: 28000 + Math.floor(Math.random() * 9000),
-      dataDir: "",
-      authToken: "stoa-e2e-secret-token-123456",
-      companionToken: "stoa-e2e-companion-token-654321",
       desktopSecret: "stoa-e2e-desktop-secret-777777",
       e2eeKey: key,
       relayOrigin: `http://127.0.0.1:${relay.port}`,
-      relayRoomId: "room-e2e-0001",
+      relayRoomId: "d1-00000000000000000000000000000001",
     });
     return { proc, send, out: () => out };
   };
@@ -186,13 +259,14 @@ async function testRelay(): Promise<void> {
     await until(() => received.some((m) => m.kind === "state"), "No connection after the restart");
     const secondRun = await runOf();
     assert(secondRun !== firstRun, "Two runs have the same name");
+    type Ack = CommandAnswer & { id: string };
     const deliver = async (envelope: { iv: string }) => {
       socket?.send(JSON.stringify(envelope));
-      let ack: { id: string; ok: boolean; stale?: boolean } | null = null;
+      let ack: Ack | null = null;
       for (let i = 0; i < 60 && !ack; i++) {
         await Bun.sleep(50);
         for (const m of received.filter((r) => r.kind === "ack")) {
-          const opened = await decryptE2eeJson<{ id: string; ok: boolean; stale?: boolean }>(m, key, "ack");
+          const opened = await decryptE2eeJson<Ack>(m, key, "ack");
           if (opened?.id === envelope.iv) ack = opened;
         }
       }
@@ -206,6 +280,72 @@ async function testRelay(): Promise<void> {
     assert(fresh?.ok === true, "A command for this run was refused");
     assert(!gateway.out().includes("kept-"), "A replayed command reached the desktop");
 
+    const wrongClock = await deliver(
+      await withClockOff(-200_000, () => command({ type: "abort", _epoch: secondRun })),
+    );
+    assert(wrongClock?.code === "clock", "A wrong clock is not named as the reason");
+
+    // The screen. Nothing here may be allowed to run: it would capture and click on this computer
+    const refusalOf = async (payload: Record<string, unknown>) =>
+      (await deliver(await command({ ...payload, _epoch: secondRun })))?.code;
+    const click = { type: "screen_input", action: "click", x: 0, y: 0 };
+    for (const payload of [click, { type: "screen_control", action: "start" }, { type: "screen_control", action: "snapshot" }]) {
+      assert((await refusalOf(payload)) === "screen_off", `The screen is off, but not for ${JSON.stringify(payload)}`);
+    }
+    gateway.send({ type: "screen_access", enabled: true });
+    for (const permissionMode of [undefined, "readonly"]) {
+      gateway.send({ type: "state", snapshot: { sessions: [], permissionMode } });
+      await Bun.sleep(50);
+      assert((await refusalOf(click)) === "read_only", `A click was accepted in mode ${permissionMode}`);
+    }
+    gateway.send({ type: "screen_access", enabled: false });
+    await until(() => received.some((m) => m.kind === "screen_frame"), "A watching phone is not told that the screen is off");
+    const last = await decryptE2eeJson<{ code: string }>(received.find((m) => m.kind === "screen_frame") ?? {}, key, "screen_frame");
+    assert(last?.code === "screen_off", "The last picture does not say why it is the last");
+    assert((await refusalOf(click)) === "screen_off", "The screen stayed on after it was turned off");
+
+    for (const bad of ["null", "7", '{"type":"peers"}', '{"type":"peers","peers":[null]}', '{"type":"e2ee","iv":{}}', '{"type":"e2ee"}']) {
+      socket?.send(bad);
+    }
+    const afterBad = await deliver(await command({ type: "prompt", text: "still-here", _epoch: secondRun }));
+    assert(afterBad?.ok === true, "A malformed relay message ended the gateway");
+
+    socket?.send(JSON.stringify({ type: "too_large", limit: 1000 }));
+    await until(() => gateway.out().includes('"__stoa_too_large":1000'), "The desktop does not learn that its state was refused");
+
+    // A stream that is stopped and started while a picture is being taken
+    gateway.proc.stdin.end();
+    await gateway.proc.exited;
+    received.length = 0;
+    const screenDir = await mkdtemp(path.join(os.tmpdir(), "stoa-e2e-"));
+    gateway = start(SCRIPT_WITH_FAKE_SCREEN, screenDir);
+    gateway.send({ type: "state", snapshot: { sessions: [], permissionMode: "ask" } });
+    gateway.send({ type: "screen_access", enabled: true });
+    await until(() => received.some((m) => m.kind === "state"), "No connection for the screen");
+    const screenRun = await runOf();
+    const control = async (action: string) => {
+      const ack = await deliver(await command({ type: "screen_control", action, _epoch: screenRun }));
+      assert(ack?.ok === true, `The screen command ${action} was refused`);
+    };
+    const pictures = () => received.filter((m) => m.kind === "screen_frame").length;
+    const picturesIn = async (ms: number) => {
+      const before = pictures();
+      await Bun.sleep(ms);
+      return pictures() - before;
+    };
+    await control("start");
+    const single = await picturesIn(6000);
+    for (let i = 0; i < 4; i++) {
+      await control("stop");
+      await control("start");
+    }
+    const restarted = await picturesIn(6000);
+    assert(single > 2 && restarted <= single + 1, `Restarting the stream added another one: ${single}, then ${restarted} pictures`);
+    await control("stop");
+    await Bun.sleep(500);
+    assert((await picturesIn(1500)) === 0, "The stream goes on after it was stopped");
+    await rm(screenDir, { recursive: true, force: true });
+
     // Closed for good: no more attempts
     socket?.close(4001, "room closed");
     await until(() => gateway.out().includes('"reason":"room_closed"'), "A closed room is not reported");
@@ -216,37 +356,24 @@ async function testRelay(): Promise<void> {
 }
 
 const gwPort = 18000 + Math.floor(Math.random() * 9000);
-const token = "stoa-e2e-secret-token-123456";
-const companionToken = "stoa-e2e-companion-token-654321";
 const pairPin = "482910";
 const e2eeKey = generateE2eeKey();
 
-const gwProc = Bun.spawn([process.execPath, "-e", EMBEDDED_GATEWAY_SCRIPT], {
-  stdin: "pipe",
-  stdout: "pipe",
-  stderr: "pipe",
-});
+const gwProc = spawnGateway();
+const dataDir = await mkdtemp(path.join(os.tmpdir(), "stoa-e2e-"));
+const send = (msg: GatewayInput) => gwProc.stdin.write(`${JSON.stringify(msg)}\n`);
 
 try {
-  gwProc.stdin.write(
-    `${JSON.stringify({
-      port: gwPort,
-      dataDir: "",
-      localUpstream: `http://127.0.0.1:${mockServer.port}`,
-      cloudUpstream: "",
-      cloudApiKey: "",
-      cloudModel: "mock-model",
-      authToken: token,
-      companionToken,
-      pairPin,
-      e2eeKey,
-      allowLan: true,
-      keepAwake: false,
-      relayOrigin: "",
-      relaySecret: "",
-      relayRoomId: "",
-    })}\n`,
-  );
+  const config: GatewayConfig = {
+    ...baseConfig,
+    dataDir,
+    port: gwPort,
+    localUpstream: `http://127.0.0.1:${mockServer.port}`,
+    pairPin,
+    e2eeKey,
+    allowLan: true,
+  };
+  send(config);
 
   // Wait for gateway ready JSON event on stdout
   const reader = gwProc.stdout.getReader();
@@ -287,6 +414,23 @@ try {
     headers: { Authorization: `Bearer ${token}`, Origin: "https://evil.example" },
   });
   assert(badOrigin.status === 403, `Expected 403 for cross-origin Origin, got ${badOrigin.status}`);
+
+  const statusForHost = (headers: http.OutgoingHttpHeaders) =>
+    new Promise<number>((resolve, reject) => {
+      const req = http.get(
+        { host: "127.0.0.1", port: gwPort, path: "/v1/models", headers: { Authorization: `Bearer ${token}`, ...headers } },
+        (res) => {
+          res.resume();
+          resolve(res.statusCode ?? 0);
+        },
+      );
+      req.on("error", reject);
+    });
+  assert((await statusForHost({ Host: `evil.example:${gwPort}` })) === 403, "A foreign Host was accepted");
+  const otherToken = async (route: string, bearer: string) =>
+    (await fetch(`${base}${route}`, { headers: { Authorization: `Bearer ${bearer}` } })).status;
+  assert((await otherToken("/stoa/v1/status", token)) === 401, "The API token opens the phone routes");
+  assert((await otherToken("/v1/models", companionToken)) === 401, "The phones' token opens the API");
 
   // 3. Valid Bearer token -> 200 /v1/models
   const okModels = await fetch(`${base}/v1/models`, {
@@ -333,9 +477,6 @@ try {
     pairWithPin(postPin, pin).catch((err: unknown) =>
       err instanceof PinPairError ? err.code : Promise.reject(err),
     );
-  const oldPhone = await postPin({ pin: pairPin });
-  const oldPhoneError = oldPhone.body.error as { message: string };
-  assert(oldPhone.status === 426 && oldPhoneError.message.includes("Update Stoa"), "Old phone not told to update");
   assert((await tryPin("000000")) === "wrong", "A wrong code was accepted");
   // Two phones at once: a code is good for one of them
   const both = await Promise.all([tryPin(pairPin), tryPin(pairPin)]);
@@ -345,11 +486,10 @@ try {
     paired && typeof paired === "object" && paired.token === companionToken && paired.e2eeKey === e2eeKey && paired.name,
     `Pairing with the right code failed: ${JSON.stringify(paired)}`,
   );
-  const seen = wire.slice(2).join("");
+  const seen = wire.join("");
   for (const secret of [companionToken, e2eeKey, pairPin]) {
     assert(!seen.includes(secret), "A pairing secret or the code was readable on the network");
   }
-  assert(!wire.slice(0, 2)[1].includes(companionToken), "An old phone still receives the token");
   await Bun.sleep(50);
   assert(stdoutLog.includes('"__stoa_paired":"E2E Phone"'), "The desktop was not told about the new phone");
   const nextPin = /"__stoa_pin":"(\d{6})"/.exec(stdoutLog)?.[1] ?? "";
@@ -366,7 +506,7 @@ try {
   });
   assert(okStatus.status === 200, `Expected 200 on /stoa/v1/status, got ${okStatus.status}`);
 
-  gwProc.stdin.write(`${JSON.stringify({ type: "revoke_peer", clientId: "mob-e2e-1" })}\n`);
+  send({ type: "revoke_peer", clientId: "mob-e2e-1" });
   await new Promise((r) => setTimeout(r, 120));
 
   const revokedStatus = await fetch(`${base}/stoa/v1/status`, {
@@ -381,7 +521,25 @@ try {
   const phone = { Authorization: `Bearer ${companionToken}`, "X-Stoa-Client-Id": "mob-e2e-2" };
   const command = (body: unknown) =>
     fetch(`${base}/stoa/v1/command`, { method: "POST", headers: phone, body: JSON.stringify(body) });
-  const seal = (payload: Record<string, unknown>) => encryptE2eeJson(payload, e2eeKey, "command");
+  let run = "";
+  const seal = (payload: Record<string, unknown>) => encryptE2eeJson({ _epoch: run, ...payload }, e2eeKey, "command");
+  // The first command of a phone names no run: it is refused, and told the name
+  const nameless = await command(await seal({ type: "prompt", text: "nameless-command" }));
+  assert(nameless.status === 409, `A command that names no run got ${nameless.status}`);
+  const told = await decryptE2eeJson<CommandAnswer & { _epoch: string }>(
+    (await nameless.json()) as Record<string, string>,
+    e2eeKey,
+    "ack",
+  );
+  assert(told?.stale === true && told._epoch, "The phone does not learn the name of the run");
+  run = told?._epoch ?? "";
+  const wrongClock = await command(await withClockOff(200_000, () => seal({ type: "abort" })));
+  assert(((await wrongClock.json()) as CommandAnswer).code === "clock", "A wrong clock is not named as the reason");
+  const frame = await fetch(`${base}/stoa/v1/screen/frame`, { headers: phone });
+  const frameError = ((await frame.json()) as { error?: { code?: string } }).error;
+  assert(frame.status === 403 && frameError?.code === "screen_off", "The screen is sent although it is off");
+  const click = await command(await seal({ type: "screen_input", action: "click", x: 0, y: 0 }));
+  assert(((await click.json()) as CommandAnswer).code === "screen_off", "A click was accepted although the screen is off");
   assert((await command({ type: "prompt", text: "plain" })).status === 400, "Plaintext command accepted");
   const legacy = await fetch(`${base}/stoa/v1/prompt`, { method: "POST", headers: phone, body: '{"text":"x"}' });
   assert(legacy.status === 404, `Plaintext prompt route still exists: ${legacy.status}`);
@@ -419,7 +577,15 @@ try {
   assert(stdoutLog.split("hello-from-phone").length === 2, "Prompt must reach the desktop exactly once");
   assert(stdoutLog.includes('"approvalId":"approval-1"'), "Approval id lost");
 
-  gwProc.stdin.write(`${JSON.stringify({ type: "state", snapshot: { modelName: "m1", sessions: [] } })}\n`);
+  // As much as the relay takes, in Chinese: the direct way must carry the same state
+  const bigText = "很长的内容".repeat(100_000);
+  send({ type: "state", snapshot: { modelName: "big", sessions: [], workspaceDir: bigText } });
+  await Bun.sleep(300);
+  const big = (await (await fetch(`${base}/stoa/v1/status`, { headers: phone })).json()) as { state: { iv: string; ct: string } };
+  const opened = await decryptE2eeJson<{ workspaceDir: string }>(big.state, e2eeKey, "state");
+  assert(opened?.workspaceDir === bigText, "A large state does not arrive over Wi-Fi");
+
+  send({ type: "state", snapshot: { modelName: "m1", sessions: [] } });
   await Bun.sleep(100);
   const status = (await (await fetch(`${base}/stoa/v1/status`, { headers: phone })).json()) as {
     version: string;
@@ -430,7 +596,7 @@ try {
       await fetch(`${base}/stoa/v1/status`, { headers: { ...phone, "X-Stoa-State": version } })
     ).json()) as { version: string; state: unknown };
   assert((await statusSince(status.version)).state === null, "An unchanged state was sent again");
-  gwProc.stdin.write(`${JSON.stringify({ type: "state", snapshot: { modelName: "m2" } })}\n`);
+  send({ type: "state", snapshot: { modelName: "m2" } });
   await Bun.sleep(100);
   const changed = await statusSince(status.version);
   assert(changed.state !== null && changed.version !== status.version, "A changed state was not sent");
@@ -486,6 +652,25 @@ try {
     "Image block dropped",
   );
 
+  const tool = await (await messages({ stream: true, messages: [{ role: "user", content: "STREAM_TOOL" }] })).text();
+  assert(tool.includes('"type":"tool_use"') && tool.includes('"name":"read_file"'), "Streamed tool call lost");
+  assert(tool.split("input_json_delta").length === 3, "The arguments of a streamed tool call were lost");
+  assert(tool.includes('"stop_reason":"tool_use"'), "Stop reason of a tool call lost");
+
+  // Memories over MCP
+  await Bun.write(path.join(dataDir, "index.json"), JSON.stringify({ settings: { memories: [] }, threads: [] }));
+  const mcp = async (name: string, args: Record<string, unknown>) =>
+    (
+      await fetch(`${base}/mcp`, {
+        method: "POST",
+        headers: { Authorization: `Bearer ${token}` },
+        body: JSON.stringify({ jsonrpc: "2.0", id: 1, method: "tools/call", params: { name, arguments: args } }),
+      })
+    ).text();
+  await mcp("stoa_add_memory", { content: "e2e prefers tea" });
+  assert((await mcp("stoa_list_memories", {})).includes("e2e prefers tea"), "A saved memory is not listed");
+  assert(/"__stoa_remote":"add_memory".*e2e prefers tea/.test(stdoutLog), "The desktop is not told about a new memory");
+
   // 10. A busy cloud provider fails over
   gwProc.stdin.write(
     `${JSON.stringify({
@@ -504,10 +689,15 @@ try {
   assert(viaBackup.status === 200, `Expected failover to answer, got ${viaBackup.status}`);
   assert(upstreamRequests === before + 1 && lastUpstreamBody.model === "backup", "Failover target not used");
 
+  const secretKey = `sk-${"a1B2".repeat(12)}`;
+  await messages({ model: "stoa-cloud", messages: [{ role: "user", content: `my key is ${secretKey}` }] });
+  assert(JSON.stringify(lastUpstreamBody).includes("my key is"), "The request did not reach the cloud");
+  assert(!JSON.stringify(lastUpstreamBody).includes(secretKey), "A secret left this computer in the clear");
+
   // 11. Guesses sent at once share one limit, and a proof is good for one try
   const guess = async () => {
-    const hello = await postPin({ v: 2, pub: await somePublicKey() });
-    return (await postPin({ v: 2, id: hello.body.id, proof: "x" })).status;
+    const hello = await postPin({ pub: await somePublicKey() });
+    return (await postPin({ id: hello.body.id, proof: "x" })).status;
   };
   const guesses: number[] = [];
   for (let i = 0; i < 3; i++) guesses.push(...(await Promise.all([guess(), guess(), guess()])));
@@ -516,7 +706,7 @@ try {
 
   // Proofs without a session check no guess, so they must not lock the code for everybody
   for (let i = 0; i < 40; i++) {
-    const { status } = await postPin({ v: 2, id: `nobody-${i}`, proof: "x" });
+    const { status } = await postPin({ id: `nobody-${i}`, proof: "x" });
     assert(status === 401, `A proof without a session got ${status}`);
   }
 
@@ -540,4 +730,5 @@ try {
     // ignore
   }
   mockServer.stop(true);
+  await rm(dataDir, { recursive: true, force: true });
 }

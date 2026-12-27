@@ -46,12 +46,12 @@ test("a queued /clear empties its own thread and leaves the composer alone", () 
   expect(store.draft()).toBe("half-written");
 });
 
-test("unpairing leaves none of the desktop's threads, not even ones an older version saved", () => {
+test("unpairing leaves none of the desktop's threads and brings this phone's own back", () => {
   const store = createAppStore(true);
   const own = withMessage("own");
   const desktopThread = withMessage("desktop");
-  store.sessions.set([desktopThread, own]);
-  store.activeSessionId.set(desktopThread.id);
+  store.sessions.set([own]);
+  store.activeSessionId.set(own.id);
   mirrorRemoteSessions(store, [desktopThread], desktopThread.id);
   restoreLocalSessions(store);
   expect(store.sessions().map((s) => s.id)).toEqual([own.id]);

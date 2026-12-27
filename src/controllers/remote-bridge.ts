@@ -48,9 +48,6 @@ export interface RemoteBridgeController {
   /** Render `PairLinkModal` while this is set. */
   pendingPairLink: Signal<PendingPairLink | null>;
   remoteScreenOpen: Signal<boolean>;
-  deviceSwitcherOpen: Signal<boolean>;
-  deviceOnlineMap: Signal<Record<string, boolean>>;
-  openDeviceSwitcher: () => void;
   /** For a link the user pasted or typed. */
   pairDesktopFromLink: (raw: string) => boolean;
   /** For a link another app opened: any web page can do that, so it asks first. */
@@ -71,23 +68,7 @@ export function createRemoteBridgeController(opts: {
 }): RemoteBridgeController {
   const { store, showNotice } = opts;
   const remoteScreenOpen = signal(false);
-  const deviceSwitcherOpen = signal(false);
   const pendingPairLink = signal<PendingPairLink | null>(null);
-  const deviceOnlineMap = signal<Record<string, boolean>>({});
-
-  const openDeviceSwitcher = () => {
-    deviceSwitcherOpen.set(true);
-    const list = store.remoteDevices();
-    for (const dev of list) {
-      void fetchRemoteDesktopStatus(dev)
-        .then((res) => {
-          deviceOnlineMap.update((m) => ({ ...m, [dev.id]: Boolean(res.ok) }));
-        })
-        .catch(() => {
-          deviceOnlineMap.update((m) => ({ ...m, [dev.id]: false }));
-        });
-    }
-  };
 
   /** The relay key in the address may change; host and room name the computer. */
   const findSameComputer = (dev: RemoteDesktopConfig) =>
@@ -182,8 +163,7 @@ export function createRemoteBridgeController(opts: {
       wait: "pairing.pinWait",
       locked: "pairing.pinLocked",
       disabled: "pairing.pinDisabled",
-      update_desktop: "pairing.pinUpdateDesktop",
-      unreachable: "pairing.pinUnreachable",
+        unreachable: "pairing.pinUnreachable",
       untrusted: "pairing.pinUntrusted",
     };
     return tr(store.locale(), key[err.code]);
@@ -212,7 +192,6 @@ export function createRemoteBridgeController(opts: {
     batch(() => {
       store.activeRemoteDeviceId.set(target.id);
       store.remoteConnected.set(false);
-      deviceSwitcherOpen.set(false);
     });
     void saveRemoteDevices(list, target.id);
     showNotice(tr(store.locale(), "remote.switchedNotice", { name: target.name }));
@@ -246,9 +225,6 @@ export function createRemoteBridgeController(opts: {
   return {
     pendingPairLink,
     remoteScreenOpen,
-    deviceSwitcherOpen,
-    deviceOnlineMap,
-    openDeviceSwitcher,
     pairDesktopFromLink,
     pairDesktopFromDeepLink,
     pairDesktopFromPin,

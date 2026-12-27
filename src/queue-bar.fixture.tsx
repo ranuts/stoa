@@ -37,7 +37,6 @@ function App() {
         slashMatches={() => []}
         onExecuteSlash={nothing}
         modelMenuOpen={store.modelMenuOpen}
-        onToggleModelMenu={nothing}
         onCloseModelMenu={nothing}
         plusMenuOpen={store.plusMenuOpen}
         onTogglePlusMenu={nothing}
@@ -53,8 +52,6 @@ function App() {
         cloudProviderKeys={store.cloudProviderKeys}
         cloudProviderUrls={store.cloudProviderUrls}
         cloudProviderModels={store.cloudProviderModels}
-        status={store.status}
-        currentModelDisplay={() => "model"}
         onSelectLocalModel={nothing}
         onActivateCloudModel={nothing}
         onOpenModels={nothing}

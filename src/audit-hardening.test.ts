@@ -6,7 +6,6 @@ import {
 } from "./agent-runner";
 import { buildAnthropicMessagesPayload } from "./client";
 import { isCloudConfigReady } from "./cloud-presets";
-import { EMBEDDED_GATEWAY_SCRIPT } from "./gateway";
 import { approvalScopeKey, assessToolRisk } from "./hitl";
 import { isSafeOAuthEndpoint } from "./mcp-oauth";
 import { mergeMemories, selectRelevantMemories } from "./memory";
@@ -157,20 +156,6 @@ describe("Security & runtime hardening regressions", () => {
     expect(selected.map((m) => m.id)).toEqual(["1", "3"]);
   });
 
-  test("embedded local gateway enforces auth/origin checks, timingSafeEqual, stdin EOF exit, and streaming tool_use", () => {
-    expect(EMBEDDED_GATEWAY_SCRIPT).not.toContain('Access-Control-Allow-Origin", "*"');
-    expect(EMBEDDED_GATEWAY_SCRIPT).toContain("isAuthorized");
-    expect(EMBEDDED_GATEWAY_SCRIPT).toContain("timingSafeEqual");
-    expect(EMBEDDED_GATEWAY_SCRIPT).toContain('rl.on("close"');
-    expect(EMBEDDED_GATEWAY_SCRIPT).toContain("CLOUD_HTTP_READY");
-    expect(EMBEDDED_GATEWAY_SCRIPT).toContain("maskOutboundPayload");
-    expect(EMBEDDED_GATEWAY_SCRIPT).toContain("input_json_delta");
-    expect(EMBEDDED_GATEWAY_SCRIPT).toContain("pongTimer");
-    expect(EMBEDDED_GATEWAY_SCRIPT).toContain("lastScreenHash");
-    expect(EMBEDDED_GATEWAY_SCRIPT).toContain("unchangedStreak");
-    expect(EMBEDDED_GATEWAY_SCRIPT).toContain("Cross-origin browser requests are blocked");
-  });
-
   test("Multi-MCP registry tool names (mcp_<sid>__<tool>) respect mutating/readonly gates", () => {
     expect(isMutatingTool("mcp_memory__create_entity")).toBe(true);
     expect(isMutatingTool("mcp_github__delete_issue")).toBe(true);
@@ -289,12 +274,6 @@ describe("Security & runtime hardening regressions", () => {
     );
     expect(merged.length).toBe(2);
 
-    // Embedded gateway strips Authorization on local upstream, rejects missing Host, and isolates Companion token
-    expect(EMBEDDED_GATEWAY_SCRIPT).toContain("if (!hostHeader) return false");
-    expect(EMBEDDED_GATEWAY_SCRIPT).toContain("Object.hasOwn(MAC_KEY_CODES, key)");
-    expect(EMBEDDED_GATEWAY_SCRIPT).not.toContain("else if (req.headers.authorization)");
-    expect(EMBEDDED_GATEWAY_SCRIPT).toContain("isCompanionAuthorized(req)");
-
     // Sensitive read tools require HITL approval in ask mode and are not silently parallelized
     expect(isSensitiveReadTool("read_clipboard")).toBe(true);
     expect(isSensitiveReadTool("read_chrome_tab")).toBe(true);
@@ -302,7 +281,7 @@ describe("Security & runtime hardening regressions", () => {
     expect(isReadOnlyParallelizableTool("read_chrome_tab")).toBe(false);
   });
 
-  test("OAuth SSRF guard, CJK sliding bigram RAG recall, ReDoS rejection, Seatbelt shared paths & gateway ready IPC", async () => {
+  test("OAuth SSRF guard, CJK sliding bigram RAG recall, ReDoS rejection, Seatbelt shared paths", async () => {
     // 1. MCP OAuth endpoint guard blocks private/link-local/metadata IPs
     expect(isSafeOAuthEndpoint("https://169.254.169.254/latest/meta-data")).toBe(false);
     expect(isSafeOAuthEndpoint("https://10.0.0.1/oauth")).toBe(false);
@@ -328,12 +307,6 @@ describe("Security & runtime hardening regressions", () => {
     const profile = buildSeatbeltProfile("workspace-write", "/tmp/demo");
     expect(profile).toContain("Library/Application Support/Arc");
     expect(profile).toContain("Library/Safari");
-
-    // 5. Embedded gateway script emits ready/error IPC, uses version 0.1.5, and private screen-tmp
-    expect(EMBEDDED_GATEWAY_SCRIPT).toContain("__stoa_ready");
-    expect(EMBEDDED_GATEWAY_SCRIPT).toContain("__stoa_error");
-    expect(EMBEDDED_GATEWAY_SCRIPT).toContain('version: "0.1.5"');
-    expect(EMBEDDED_GATEWAY_SCRIPT).toContain("screen-tmp");
   });
 });
 

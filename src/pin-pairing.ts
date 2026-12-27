@@ -1,14 +1,13 @@
 import { base64ToBytes, bytesToBase64 } from "./e2ee";
 
 /**
- * Pairing with the 6-digit code, phone side. `src/gateway-script.ts` has the desktop side.
+ * Pairing with the 6-digit code, phone side. `gateway/src/pin.ts` has the desktop side.
  *
  * Both sides make a one-time P-256 key pair. Every derived key mixes the shared secret with the code,
  * so somebody who only listens learns nothing. This is not a PAKE: somebody who answers in place of
  * the desktop gets one value to test codes against, and a million codes are quickly tried. PBKDF2 and
  * codes that change only make that dearer, so the screen recommends the QR code on other people's networks.
  */
-const VERSION = 2;
 /** OWASP's 2023 minimum for PBKDF2-HMAC-SHA256. */
 const PBKDF2_ITERATIONS = 600_000;
 const AAD = "stoa-pair-v2";
@@ -20,7 +19,6 @@ export type PinPairErrorCode =
   | "wait"
   | "locked"
   | "disabled"
-  | "update_desktop"
   | "unreachable"
   | "untrusted";
 
@@ -87,13 +85,11 @@ export async function pairWithPin(
   const pair = await crypto.subtle.generateKey({ name: "ECDH", namedCurve: "P-256" }, false, ["deriveBits"]);
   const phonePub = new Uint8Array(await crypto.subtle.exportKey("raw", pair.publicKey));
 
-  const hello = await post({ v: VERSION, pub: bytesToBase64(phonePub) });
+  const hello = await post({ pub: bytesToBase64(phonePub) });
   if (hello.status === 403) throw new PinPairError("disabled");
   if (hello.status === 429) throw new PinPairError("wait");
-  // An older desktop looks for the code itself, which is never sent
-  if (hello.body.v !== VERSION || typeof hello.body.pub !== "string") {
-    throw new PinPairError("update_desktop");
-  }
+  // Whatever answers there is not a Stoa desktop
+  if (typeof hello.body.pub !== "string") throw new PinPairError("unreachable");
   const { proof, secretsKey } = await deriveKeys(
     pair.privateKey,
     phonePub,
@@ -101,7 +97,7 @@ export async function pairWithPin(
     pin,
   );
 
-  const answer = await post({ v: VERSION, id: hello.body.id, proof });
+  const answer = await post({ id: hello.body.id, proof });
   if (answer.status === 401) throw new PinPairError("wrong");
   if (answer.status === 429) throw new PinPairError("wait");
   if (answer.status === 403) throw new PinPairError("locked");

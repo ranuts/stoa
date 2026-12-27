@@ -8,11 +8,12 @@
  *
  * - Primary: `/room/<roomId>/stoa/v1/ws?role=desktop|mobile`, credentials in `Sec-WebSocket-Protocol`
  *   (`stoa.v2, auth.<base64url token>, key.<base64url RELAY_SECRET>`) because URLs end up in logs.
- *   The desktop adds `desk.<base64url secret>`, which no pairing link carries: once a room has seen it,
- *   a paired phone can no longer connect as the desktop.
+ *   The desktop adds `desk.<base64url secret>`. The room is named after that secret and no pairing link
+ *   carries it, so a paired phone cannot connect as the desktop.
  *   `"ping"` -> `"pong"` is answered without waking the Durable Object.
- * - `POST …/stoa/v1/desktop/push` for desktops without WebSocket, `GET …/stoa/v1/status` for phones
- *   (and for either side to learn why its socket was refused: every refusal carries a `code`).
+ *   A message that is too long is answered with `{type: "too_large", limit}`.
+ * - `GET …/stoa/v1/status` for phones, and for either side to learn why its socket was refused:
+ *   every refusal carries a `code`.
  * - `POST …/stoa/v1/room/close` from the desktop retires the room for good when pairing is renewed.
  */
 
@@ -25,8 +26,8 @@ export interface Env {
 }
 
 const WS_PROTOCOL = "stoa.v2";
-/** Rooms named `d1-<first 32 hex digits of the SHA-256 of the desktop secret>`; older rooms have random names. */
-const OWNED_ROOM_PREFIX = "d1-";
+/** `d1-<first 32 hex digits of the SHA-256 of the desktop secret>` */
+const ROOM_ID = /^d1-[0-9a-f]{32}$/;
 /** Set by the Worker, never taken from the client. */
 const ROOM_HEADER = "X-Stoa-Room";
 
@@ -107,7 +108,7 @@ function json(body: unknown, status = 200): Response {
   });
 }
 
-/** `code` tells the two ends why they were refused; older ones only read the status. */
+/** Tells the two ends why they were refused. */
 type RefusalCode =
   | "relay_secret"
   | "not_configured"
@@ -131,22 +132,12 @@ function extractToken(request: Request): string {
 // An open phone app pings every 30 seconds; a suspended one keeps its socket but falls silent
 const PHONE_SILENT_AFTER_MS = 40_000;
 const PUSH_RECHECK_MS = 35_000;
+// The desktop pings every 30 seconds, so two missed pings and some delay mean that it sleeps or lost its network
+const DESKTOP_SILENT_AFTER_MS = 75_000;
 
 // Fits the longest prompt the desktop takes (32,000 characters) in any script, encrypted and base64 encoded
 const MAX_MOBILE_PAYLOAD_BYTES = 256 * 1024;
 const MAX_DESKTOP_PAYLOAD_BYTES = 2 * 1024 * 1024; // 2 MB
-
-async function readBoundedJson<T>(request: Request, maxBytes: number): Promise<T | null> {
-  const cl = Number(request.headers.get("content-length") ?? "0");
-  if (Number.isFinite(cl) && cl > maxBytes) return null;
-  const text = await request.text();
-  if (text.length > maxBytes) return null;
-  try {
-    return JSON.parse(text) as T;
-  } catch {
-    return null;
-  }
-}
 
 export class StoaRoom {
   private ctx: DurableObjectState;
@@ -215,9 +206,9 @@ export class StoaRoom {
     }
   }
 
-  /** When a phone last proved that its app is running: it connected, or its ping was answered. */
-  private lastPhoneSignAt(): number {
-    return this.ctx.getWebSockets("mobile").reduce((latest, sock) => {
+  /** When this side last proved that it is running: it connected, or its ping was answered. */
+  private lastSignAt(role: "mobile" | "desktop"): number {
+    return this.ctx.getWebSockets(role).reduce((latest, sock) => {
       let connectedAt = 0;
       try {
         connectedAt = (sock.deserializeAttachment() as PeerAttachment | null)?.connectedAt ?? 0;
@@ -236,12 +227,18 @@ export class StoaRoom {
   private async notifyPhones(event: PushEvent): Promise<void> {
     if (!(this.env.PUSH_WEBHOOK_URL ?? "").trim()) return;
     const now = Date.now();
-    if (now - this.lastPhoneSignAt() > PHONE_SILENT_AFTER_MS) {
+    if (now - this.lastSignAt("mobile") > PHONE_SILENT_AFTER_MS) {
       await this.sendOfflinePush(event);
       return;
     }
     await this.ctx.storage.put(pendingPushKey(event), { event, at: now } satisfies PendingPush);
-    await this.ctx.storage.setAlarm(now + PUSH_RECHECK_MS);
+    await this.wakeBy(now + PUSH_RECHECK_MS);
+  }
+
+  /** The room has one alarm for everything that waits, so an earlier one stays. */
+  private async wakeBy(at: number): Promise<void> {
+    const planned = await this.ctx.storage.getAlarm();
+    if (planned === null || planned > at) await this.ctx.storage.setAlarm(at);
   }
 
   /** The question was answered, so nobody is waiting any more. */
@@ -250,11 +247,39 @@ export class StoaRoom {
   }
 
   async alarm(): Promise<void> {
+    const now = Date.now();
     for (const event of ["approval", "reply"] as const) {
       const pending = await this.ctx.storage.get<PendingPush>(pendingPushKey(event));
       if (!pending) continue;
+      if (now < pending.at + PUSH_RECHECK_MS) {
+        await this.wakeBy(pending.at + PUSH_RECHECK_MS);
+        continue;
+      }
       await this.ctx.storage.delete(pendingPushKey(event));
-      if (this.lastPhoneSignAt() <= pending.at) await this.sendOfflinePush(event);
+      if (this.lastSignAt("mobile") <= pending.at) await this.sendOfflinePush(event);
+    }
+    await this.watchDesktop();
+  }
+
+  /**
+   * A computer that falls asleep keeps its socket and closes nothing, so while a phone is connected the
+   * room looks again when the desktop's pings would be overdue, and tells the phones.
+   */
+  private async watchDesktop(): Promise<void> {
+    const desktops = this.ctx.getWebSockets("desktop");
+    if (desktops.length === 0 || this.ctx.getWebSockets("mobile").length === 0) return;
+    if (this.isDesktopOnline()) {
+      await this.wakeBy(this.lastDesktopSignAt() + DESKTOP_SILENT_AFTER_MS + 1000);
+      return;
+    }
+    this.broadcastToMobiles({ type: "status", ok: false, state: null });
+    for (const sock of desktops) {
+      try {
+        // Awake again, it finds this and connects anew
+        sock.close(1001, "silent");
+      } catch {
+        // already closed
+      }
     }
   }
 
@@ -290,11 +315,7 @@ export class StoaRoom {
     await this.ctx.storage.put("tokenHash", hash);
   }
 
-  /**
-   * Admits a desktop, or says why not. The first desktop to come claims the room, and the first
-   * desktop secret is kept: rooms made before that secret existed take it from their next connection,
-   * and desktops too old to send one keep working until then.
-   */
+  /** Admits a desktop, or says why not. The first to come with the room's secret sets the phones' token. */
   private async admitDesktop(
     request: Request,
     tokenHash: string,
@@ -306,19 +327,11 @@ export class StoaRoom {
     }
     const secret =
       (request.headers.get("X-Stoa-Desktop") ?? "").trim() || readProtocolCredential(request, "desk");
-    const secretHash = secret.length >= 16 ? await sha256Hex(secret) : "";
-    const knownSecret = await this.ctx.storage.get<string>("desktopHash");
-    // A room named after its desktop's secret belongs to that desktop before it ever connected
     const roomId = request.headers.get(ROOM_HEADER) ?? "";
-    const isOwner =
-      !roomId.startsWith(OWNED_ROOM_PREFIX) ||
-      safeEqual(roomId.slice(OWNED_ROOM_PREFIX.length), secretHash.slice(0, 32));
-    if (!isOwner || (knownSecret && !safeEqual(knownSecret, secretHash))) {
+    if (!safeEqual(roomId, `d1-${(await sha256Hex(secret)).slice(0, 32)}`)) {
       return refuse(403, "desktop_credential", "Forbidden: only the desktop that owns this room may do this");
     }
-    if (!isClaiming) return null;
-    if (!known) await this.setTokenHash(tokenHash);
-    if (!knownSecret && secretHash) await this.ctx.storage.put("desktopHash", secretHash);
+    if (isClaiming && !known) await this.setTokenHash(tokenHash);
     return null;
   }
 
@@ -336,9 +349,13 @@ export class StoaRoom {
     }
   }
 
+  private lastDesktopSignAt(): number {
+    return Math.max(this.lastSignAt("desktop"), this.lastDesktopSeenAt);
+  }
+
   private isDesktopOnline(): boolean {
-    if (this.ctx.getWebSockets("desktop").length > 0) return true;
-    return Date.now() - this.lastDesktopSeenAt < 15_000;
+    if (this.ctx.getWebSockets("desktop").length === 0) return false;
+    return Date.now() - this.lastDesktopSignAt() <= DESKTOP_SILENT_AFTER_MS;
   }
 
   private broadcastToMobiles(payload: unknown): void {
@@ -414,6 +431,7 @@ export class StoaRoom {
           }
         }
         this.lastDesktopSeenAt = Date.now();
+        server.serializeAttachment({ connectedAt: this.lastDesktopSeenAt } satisfies PeerAttachment);
         this.pushPeersToDesktop();
       } else {
         const clientId =
@@ -447,29 +465,13 @@ export class StoaRoom {
         if (online) this.sendToDesktop({ type: "request_state" });
         this.pushPeersToDesktop();
       }
+      await this.watchDesktop();
 
       return new Response(null, {
         status: 101,
         webSocket: client,
         headers: { "Sec-WebSocket-Protocol": WS_PROTOCOL },
       });
-    }
-
-    // HTTP Desktop heartbeat & state push (for desktops without WebSocket)
-    if (path === "/stoa/v1/desktop/push" && request.method === "POST") {
-      const refusal = await this.admitDesktop(request, incomingHash);
-      if (refusal) return refusal;
-      const body = await readBoundedJson<{ state?: unknown }>(request, MAX_DESKTOP_PAYLOAD_BYTES);
-      if (body === null) {
-        return json({ error: { message: "Payload too large or invalid JSON" } }, 413);
-      }
-      this.lastDesktopSeenAt = Date.now();
-      const state = toEnvelope(body.state);
-      if (state?.kind === "state") {
-        this.latestState = state;
-        this.broadcastToMobiles({ type: "status", ok: true, state });
-      }
-      return json({ ok: true });
     }
 
     if (path === "/stoa/v1/room/close" && request.method === "POST") {
@@ -512,7 +514,15 @@ export class StoaRoom {
     const tags = this.ctx.getTags(ws);
     const isDesktop = tags.includes("desktop");
     const maxChars = isDesktop ? MAX_DESKTOP_PAYLOAD_BYTES : MAX_MOBILE_PAYLOAD_BYTES;
-    if (message.length > maxChars) return;
+    if (message.length > maxChars) {
+      // Dropped in silence, the sender would go on as if it had arrived
+      try {
+        ws.send(JSON.stringify({ type: "too_large", limit: maxChars }));
+      } catch {
+        // the socket closed meanwhile
+      }
+      return;
+    }
 
     let parsed: Record<string, unknown>;
     try {
@@ -560,7 +570,7 @@ export class StoaRoom {
     // Phones may only send commands, and only encrypted ones
     const envelope = toEnvelope(parsed);
     if (envelope?.kind !== "command") return;
-    if (this.ctx.getWebSockets("desktop").length > 0) {
+    if (this.isDesktopOnline()) {
       this.sendToDesktop(envelope);
       return;
     }
@@ -641,7 +651,7 @@ export default {
     }
     const roomId = rest.slice(0, slashIdx);
     const subPath = rest.slice(slashIdx);
-    if (!/^[a-zA-Z0-9_-]{8,64}$/.test(roomId)) {
+    if (!ROOM_ID.test(roomId)) {
       return json({ error: { message: "Invalid room ID" } }, 400);
     }
     if (!subPath.startsWith("/stoa/v1/")) {

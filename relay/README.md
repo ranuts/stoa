@@ -48,27 +48,26 @@ bunx wrangler secret put PUSH_WEBHOOK_URL
    https://stoa-relay.<your-subdomain>.workers.dev?key=<your-secret>
    ```
    Click **Save** (stored encrypted in your OS Keychain; once saved, restarting Desktop automatically reconnects to the same E2EE room).
-3. Turn on **Allow Phone Connection** (`允许手机连接这台电脑`), then click **Copy Pair Link** (or scan the QR code).
-4. Open **Stoa Mobile** → **Remote (`远程`) Tab** → scan the QR code with the phone camera, or open **Other ways** and paste the link.
+3. Turn on **Allow phone connection** (`允许手机连接这台电脑`), then click **Copy Pair Link** (or scan the QR code).
+4. In **Stoa Mobile**, open the menu → **Computer** (`电脑`) → scan the QR code with the phone camera, or open **Other ways** and paste the link.
 
 If the desktop cannot use the relay, **Settings → Phone & API** says why (wrong key, not configured, out of reach, …).
-
-> **Upgrading:** redeploy the Relay first, then update Desktop, then Mobile. Each works with the previous version of the others, except that the 6-digit code needs both apps updated. Existing pairings stay valid. Rooms made by an updated desktop are named after a secret that pairing links do not contain, so no phone can pose as the desktop in them. A room from before the update is protected from the updated desktop's first connection on, unless a phone that holds the pairing link claimed it earlier: then the desktop is refused, and renewing the pairing solves it. An older desktop can no longer use a room that an updated one has used.
 
 ## Pairing Security
 
 - **QR code / pairing link**: carries the token and the encryption key directly from screen to phone. Treat it like a password.
 - **6-digit code** (same network only): both sides make a one-time ECDH P-256 key pair and mix the code in through PBKDF2 (600,000 rounds) and HKDF; the token and key travel encrypted under the result. Somebody who only listens learns nothing. It is **not** a PAKE: an attacker who can redirect traffic and answer in place of the desktop receives one value against which all million codes can be tried offline, within minutes to hours. The code changes every 10 minutes and after each use, and guesses are limited to 6 a minute per address and 30 per code; after 300 wrong codes the 6-digit way stays off until phone access is turned on again, but do not use it on a network you do not trust.
-- **Renewing pairing** (or disconnecting a phone) closes the old room: the Relay drops its phones with close code `4001` and refuses the room for good. If the Relay is out of reach or older, the old room merely stays empty.
+- **Renewing pairing** (or disconnecting a phone) closes the old room: the Relay drops its phones with close code `4001` and refuses the room for good. If the Relay is out of reach, the old room merely stays empty.
 - All paired phones share one token and key, so disconnecting one phone means pairing the others again.
 
 ---
 
 ## Protocol, E2EE & Free-Tier Efficiency
 
-- **Application-Layer E2EE (`src/e2ee.ts`)**: 256-bit AES-GCM with per-message random 96-bit IV; the message kind is authenticated, and the desktop accepts each command once, and only commands meant for its current run (from older phones: within 3 minutes and sent after it started). The Relay Durable Object stores only encrypted state envelopes in RAM and never sees plaintext or decryption keys.
+- **Application-Layer E2EE (`src/e2ee.ts`)**: 256-bit AES-GCM with per-message random 96-bit IV; the message kind is authenticated, and the desktop accepts each command once, and only commands meant for its current run. The Relay Durable Object stores only encrypted state envelopes in RAM and never sees plaintext or decryption keys.
 - **WebSocket Hibernation** (`GET /room/<roomId>/stoa/v1/ws?role=desktop|mobile`, credentials in `Sec-WebSocket-Protocol`; the desktop adds a secret that pairing links do not contain):
   - Idle connections hibernate at the Cloudflare edge (**0 polling requests**, **0 GB-s billed**).
-  - Keepalive `"ping"` → `"pong"` is answered via `setWebSocketAutoResponse` without waking the Durable Object.
+  - Keepalive `"ping"` → `"pong"` is answered via `setWebSocketAutoResponse` without waking the Durable Object. A desktop silent for more than 75 seconds counts as offline.
+  - A message over 2 MB is answered with `{"type":"too_large","limit":…}` and not passed on.
   - Real-time peer presence (`peers`) and disconnecting a phone (`revoke_peer` → close code `4003`). The desktop then renews token, key and room, so the removed phone cannot come back; other phones pair again.
 - **Health Check**: `GET /health` → `{"ok":true,"service":"stoa-relay","transport":"ws-hibernation+http","authRequired":true,"configured":true|false}`.

@@ -1,0 +1,14 @@
+{
+  "name": "stoa-gateway",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "build": "bun build.ts",
+    "typecheck": "bun --bun tsc -p tsconfig.json"
+  },
+  "devDependencies": {
+    "@types/bun": "1.4.2",
+    "@types/node": "26.6.12",
+    "typescript": "7.1.2"
+  }
+}

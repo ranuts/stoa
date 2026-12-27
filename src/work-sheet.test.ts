@@ -53,6 +53,15 @@ test("a refused request can be tried again", async () => {
   expect(app.texts()).toContain("log ask:t:a1,ask:t:a1");
 });
 
+test("a reply that dropped out of the phone's list is asked for as well", async () => {
+  const app = await openPhone();
+  await app.press("reply not listed");
+  await app.press("changes");
+  expect(app.texts()).toContain(words.loading);
+  await app.press("answer");
+  expect(app.texts()).toContain("2 files changed");
+});
+
 test("what is too long to send says where to read it", async () => {
   const app = await openPhone();
   await app.press("answer long");

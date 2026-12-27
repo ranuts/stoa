@@ -8,7 +8,7 @@
  *
  * `kind` and `delta` stay readable for the relay but are authenticated, so it cannot
  * relabel an envelope or send a phone's own command back to it as desktop state.
- * The gateway (`src/gateway-script.ts`) implements the same wire format.
+ * The gateway (`gateway/src`) uses this file too, so nothing here may come from nsh.
  */
 
 export interface E2eeEnvelope {
@@ -77,13 +77,14 @@ export async function encryptE2eeJson(
   payload: Record<string, unknown>,
   keyB64Url: string,
   kind: E2eeKind,
+  delta = false,
 ): Promise<E2eeEnvelope> {
   const key = await importAesKey(keyB64Url);
   const iv = new Uint8Array(12);
   crypto.getRandomValues(iv);
   const plain = new TextEncoder().encode(JSON.stringify({ ...payload, _ts: Date.now() }));
   const cipherBuf = await crypto.subtle.encrypt(
-    { name: "AES-GCM", iv, additionalData: envelopeAad(kind, false) },
+    { name: "AES-GCM", iv, additionalData: envelopeAad(kind, delta) },
     key,
     plain,
   );
@@ -92,6 +93,7 @@ export async function encryptE2eeJson(
     iv: bytesToBase64(iv),
     ct: bytesToBase64(new Uint8Array(cipherBuf)),
     kind,
+    ...(delta ? { delta: true } : {}),
   };
 }
 

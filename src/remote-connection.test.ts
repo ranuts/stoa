@@ -1,0 +1,244 @@
+import { afterEach, beforeEach, expect, test } from "nsh/test";
+import en from "../locales/en.json";
+import { decryptE2eeJson, encryptE2eeJson, generateE2eeKey } from "./e2ee";
+import {
+  connectRemoteDesktopWs,
+  fetchRemoteScreenFrame,
+  type RemoteConnection,
+  type RemoteDesktopConfig,
+  sendRemotePrompt,
+  sendRemoteScreenInput,
+} from "./remote-client";
+
+const e2eeKey = generateE2eeKey();
+const viaRelay: RemoteDesktopConfig = {
+  id: "d",
+  name: "Mac",
+  url: "https://relay.example.com/room/d1-00000000000000000000000000000001",
+  token: "tok_1234567890123456",
+  e2eeKey,
+};
+const onWifi: RemoteDesktopConfig = { ...viaRelay, url: "http://192.168.1.2:11435" };
+
+/** The relay's end of a phone's socket. A dead network neither answers nor reports that it closed. */
+class FakeSocket extends EventTarget {
+  static readonly OPEN = 1;
+  static all: FakeSocket[] = [];
+  static answers: (sock: FakeSocket, message: string) => void = () => {};
+  static isRefusing = false;
+  readyState = 0;
+  sent: string[] = [];
+  constructor() {
+    super();
+    FakeSocket.all.push(this);
+    const { isRefusing } = FakeSocket;
+    setTimeout(() => {
+      this.readyState = isRefusing ? 3 : 1;
+      this.dispatchEvent(new Event(isRefusing ? "error" : "open"));
+    }, 5);
+  }
+  send(message: string) {
+    this.sent.push(message);
+    FakeSocket.answers(this, message);
+  }
+  close() {
+    this.readyState = 2;
+  }
+  say(message: string) {
+    this.dispatchEvent(Object.assign(new Event("message"), { data: message }));
+  }
+}
+
+const realTimeout = globalThis.setTimeout;
+const realInterval = globalThis.setInterval;
+const globals = globalThis as { WebSocket?: unknown };
+const real = { WebSocket: globals.WebSocket, fetch: globalThis.fetch };
+let connection: RemoteConnection | null = null;
+let requests: string[] = [];
+
+beforeEach(() => {
+  FakeSocket.all = [];
+  FakeSocket.isRefusing = false;
+  FakeSocket.answers = (sock, message) => {
+    if (message === "ping") setTimeout(() => sock.say("pong"), 40);
+  };
+  requests = [];
+  globals.WebSocket = FakeSocket;
+  globalThis.fetch = (async (url: unknown) => {
+    requests.push(String(url));
+    return Response.json({ error: { code: "relay_secret" } }, { status: 403 });
+  }) as typeof fetch;
+});
+afterEach(() => {
+  connection?.close();
+  connection = null;
+  globalThis.setTimeout = realTimeout;
+  globalThis.setInterval = realInterval;
+  globals.WebSocket = real.WebSocket;
+  globalThis.fetch = real.fetch;
+});
+
+/** Lets the timers of a test and of the connection run this many times faster. */
+function speedUp(factor: number) {
+  globalThis.setTimeout = ((work: () => void, ms = 0) => realTimeout(work, ms / factor)) as typeof setTimeout;
+  globalThis.setInterval = ((work: () => void, ms = 0) => realInterval(work, ms / factor)) as typeof setInterval;
+}
+
+const wait = (ms: number) => new Promise((r) => setTimeout(r, ms));
+const failure = (work: Promise<unknown>) => work.then(() => "done", (err: Error) => err.message);
+
+function connect() {
+  const changes: boolean[] = [];
+  const trips: number[] = [];
+  connection = connectRemoteDesktopWs(viaRelay, {
+    onStatus: () => {},
+    onConnectionChange: (connected) => changes.push(connected),
+    onRoundTrip: (ms) => trips.push(ms),
+  });
+  return { connection, changes, trips };
+}
+
+test("the round trip is measured without asking for the desktop's state", async () => {
+  const { trips } = connect();
+  await wait(150);
+  expect(trips.length).toBe(1);
+  expect(trips[0] >= 30 && trips[0] < 140).toBe(true);
+  expect(requests).toEqual([]);
+});
+
+test("back in the foreground, a socket that died meanwhile is replaced within three seconds", async () => {
+  const { connection, changes } = connect();
+  await wait(100);
+  const [dead] = FakeSocket.all;
+  FakeSocket.answers = (sock, message) => {
+    if (sock !== dead && message === "ping") setTimeout(() => sock.say("pong"), 40);
+  };
+  connection.check();
+  await wait(2800);
+  expect(changes).toEqual([true]);
+  expect(FakeSocket.all.map((s) => s.readyState)).toEqual([2, 1]);
+  void sendRemotePrompt(viaRelay, "hi").catch(() => undefined);
+  await wait(50);
+  expect(FakeSocket.all.map((s) => s.sent.filter((m) => m !== "ping").length)).toEqual([0, 1]);
+});
+
+test("back in the foreground, a socket that still answers is kept", async () => {
+  const { connection, changes } = connect();
+  await wait(100);
+  connection.check();
+  await wait(2700);
+  expect(changes).toEqual([true]);
+  expect(FakeSocket.all.length).toBe(1);
+});
+
+const status = JSON.stringify({ type: "status", ok: true, state: null });
+
+test("on a slow network the first state may take longer than the answer to a ping", async () => {
+  speedUp(20);
+  FakeSocket.answers = (sock, message) => {
+    if (message !== "ping") return;
+    setTimeout(() => {
+      if (sock.readyState !== FakeSocket.OPEN) return;
+      sock.say(status);
+      sock.say("pong");
+    }, 15_000);
+  };
+  const { changes } = connect();
+  await wait(28_000);
+  expect(changes).toEqual([true]);
+  expect(FakeSocket.all.length).toBe(1);
+});
+
+test("a slow socket that delivers after all is kept, and its replacement closed", async () => {
+  speedUp(5);
+  const { connection, changes } = connect();
+  await wait(500);
+  const [slow] = FakeSocket.all;
+  FakeSocket.answers = (sock, message) => {
+    if (message === "ping") setTimeout(() => sock.say("pong"), sock === slow ? 4000 : 9000);
+  };
+  connection.check();
+  await wait(6000);
+  expect(changes).toEqual([true]);
+  expect(FakeSocket.all.map((s) => s.readyState)).toEqual([1, 2]);
+});
+
+test("without any answer the phone says that it is not connected, and goes on trying", async () => {
+  speedUp(20);
+  FakeSocket.answers = () => {};
+  const { changes } = connect();
+  await wait(39_000);
+  expect(changes).toEqual([true]);
+  await wait(8000);
+  expect(changes).toEqual([true, false, true]);
+});
+
+test("back in the foreground, a phone that waits for its next attempt tries at once", async () => {
+  FakeSocket.isRefusing = true;
+  const { connection, changes } = connect();
+  await wait(50);
+  expect(FakeSocket.all.length).toBe(1);
+  FakeSocket.isRefusing = false;
+  connection.check();
+  await wait(50);
+  expect(changes).toEqual([false, true]);
+});
+
+/** Answers every command as a desktop would. */
+function answerCommands(answer: object) {
+  FakeSocket.answers = (sock, message) => {
+    if (message === "ping") return;
+    const { iv } = JSON.parse(message) as { iv: string };
+    void encryptE2eeJson({ id: iv, ...answer }, e2eeKey, "ack").then((ack) => sock.say(JSON.stringify(ack)));
+  };
+}
+
+test("a refusal says what to do: the clock, read-only mode, a message that is too long", async () => {
+  connect();
+  await wait(50);
+  answerCommands({ ok: false, code: "clock", error: "raw" });
+  expect(await failure(sendRemotePrompt(viaRelay, "hi"))).toBe(en.remoteProblem.clock);
+  answerCommands({ ok: false, code: "read_only", error: "raw" });
+  expect(await failure(sendRemoteScreenInput(viaRelay, { action: "click" }))).toBe(en.remote.screenReadOnly);
+
+  FakeSocket.answers = (sock) => sock.say(JSON.stringify({ type: "too_large", limit: 256 * 1024 }));
+  expect(await failure(sendRemotePrompt(viaRelay, "长".repeat(100_000)))).toBe(en.remoteProblem.tooLong);
+});
+
+test("on Wi-Fi a refusal says the same, and the picture of a hidden screen says where to allow it", async () => {
+  globalThis.fetch = (async () => Response.json({ ok: false, code: "clock" }, { status: 400 })) as typeof fetch;
+  expect(await failure(sendRemotePrompt(onWifi, "hi"))).toBe(en.remoteProblem.clock);
+  globalThis.fetch = (async () =>
+    Response.json({ error: { code: "screen_off", message: "raw" } }, { status: 403 })) as typeof fetch;
+  expect(await failure(fetchRemoteScreenFrame(onWifi))).toBe(en.remote.screenOff);
+});
+
+test("a command for an earlier run is sent again once, for the run the desktop named", async () => {
+  const runs: unknown[] = [];
+  globalThis.fetch = (async (_url: unknown, init?: RequestInit) => {
+    const envelope = JSON.parse(String(init?.body)) as { iv: string; ct: string };
+    const cmd = await decryptE2eeJson<{ _epoch: string }>(envelope, e2eeKey, "command");
+    runs.push(cmd?._epoch);
+    if (cmd?._epoch === "run-2") return Response.json({ ok: true }, { status: 202 });
+    const ack = await encryptE2eeJson({ id: envelope.iv, ok: false, stale: true, _epoch: "run-2" }, e2eeKey, "ack");
+    return Response.json(ack, { status: 409 });
+  }) as typeof fetch;
+  expect(await failure(sendRemotePrompt(onWifi, "hi"))).toBe("done");
+  expect(runs.at(-1)).toBe("run-2");
+  expect(runs.length).toBe(2);
+});
+
+test("a refused second connection does not end the first, which was only slow", async () => {
+  const { connection, changes } = connect();
+  await wait(100);
+  const [first] = FakeSocket.all;
+  FakeSocket.answers = () => {};
+  FakeSocket.isRefusing = true;
+  connection.check();
+  for (let i = 0; i < 200 && FakeSocket.all.length < 2; i++) await wait(100);
+  expect(FakeSocket.all.length).toBe(2);
+  await wait(50);
+  first.say("pong");
+  await wait(50);
+  expect(changes).toEqual([true]);
+});

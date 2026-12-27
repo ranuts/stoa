@@ -64,7 +64,8 @@ export function createWorkSheet(opts: {
   const isMissing = computed(() => Boolean(opened()?.messageId) && work() === null);
   const status = (): WorkSheetStatus => {
     if (!isMissing()) return "ready";
-    if (hasFailed() || !isMirroring() || !message()) return "failed";
+    // The reply itself may be missing here too: the computer sends it along with its work
+    if (hasFailed() || !isMirroring()) return "failed";
     return store.remoteConnected() ? "loading" : "offline";
   };
 
