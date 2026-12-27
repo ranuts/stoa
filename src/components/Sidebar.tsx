@@ -1,9 +1,8 @@
-import { batch, cleanup, colorScheme, computed, effect, Image, keymap, safeArea, Scroll, Text, View, signal } from "nsh";
+import { cleanup, colorScheme, computed, effect, Image, keymap, safeArea, Scroll, Text, View, signal } from "nsh";
 import { Input } from "nsh/base";
-import { Menu, isAvailable as isDesktop } from "nsh/desktop";
 import appIcon from "../../assets/logo-mark.png";
 import { tr, type I18nKey, type Locale, type UiStrings } from "../i18n";
-import { detectPlatform, isMobilePlatform, isWebPlatform, openDownloadPage } from "../platform";
+import { isMobilePlatform, isWebPlatform, openDownloadPage } from "../platform";
 import { hasFailed } from "../task-state";
 import { titleOf } from "../store/useAppStore";
 import type { Session } from "../types";
@@ -25,13 +24,9 @@ export interface SidebarProps {
   onNewThread: () => void;
   onSelectSession: (id: string) => void;
   onDeleteSession: (id: string) => void;
-  onBatchDeleteSessions?: (ids: string[]) => void;
   onRenameSession: (id: string, title: string) => void;
   onTogglePinSession: (id: string) => void;
   onExportSession: (id: string) => void;
-  mainView: () => "chat" | "scheduled";
-  scheduledCount: () => number;
-  onOpenScheduled: () => void;
   onOpenSettings: () => void;
   /** The threads live on another device and are changed there. */
   readOnly?: () => boolean;
@@ -93,41 +88,22 @@ export function Sidebar(props: SidebarProps) {
   const isWeb = isWebPlatform();
   const renamingId = signal<string | null>(null);
   const renameDraft = signal("");
-  const hoveredId = signal<string | null>(null);
-  const multiSelect = signal<boolean>(false);
-  const selectedIds = signal<Record<string, boolean>>({});
   let lastClick = { id: "", ts: 0 };
   const L = (k: I18nKey, p?: Record<string, string | number>) =>
     tr(props.locale?.() ?? "en", k, p);
 
-  // Cancel inline rename or multi-select on first Escape press
+  // Esc only gives up the rename
   effect(() => {
-    if (!renamingId() && !multiSelect()) return;
+    if (!renamingId()) return;
     const offEsc = keymap.bind(
       "escape",
       () => {
-        if (renamingId()) renamingId.set(null);
-        else if (multiSelect()) exitMultiSelect();
+        renamingId.set(null);
       },
       { when: "always", overFocused: true },
     );
     cleanup(offEsc);
   });
-
-  const selectedCount = computed(() =>
-    Object.values(selectedIds()).filter(Boolean).length,
-  );
-
-  const toggleSelectId = (id: string) => {
-    selectedIds.update((prev) => ({ ...prev, [id]: !prev[id] }));
-  };
-
-  const exitMultiSelect = () => {
-    batch(() => {
-      multiSelect.set(false);
-      selectedIds.set({});
-    });
-  };
 
   const groups = computed(() =>
     groupSessionsByDate(props.sessions(), props.t(), {
@@ -166,59 +142,19 @@ export function Sidebar(props: SidebarProps) {
     return parts.join(" · ");
   };
 
-  const openThreadMenu = (s: Session, pos?: { x: number; y: number }) => {
+  const openThreadMenu = (s: Session) => {
     if (props.readOnly?.()) return;
-    if (!isDesktop) {
-      mobileActionSession.set(s);
-      return;
-    }
-    const t = props.t();
-    void Menu.popup(
-      [
-        {
-          label: t.renameThread,
-          onSelect: () => {
-            renamingId.set(s.id);
-            renameDraft.set(s.title);
-          },
-        },
-        {
-          label: s.pinned ? t.unpinThread : t.pinThread,
-          onSelect: () => props.onTogglePinSession(s.id),
-        },
-        {
-          label: t.exportMd,
-          onSelect: () => props.onExportSession(s.id),
-        },
-        props.sessions().length > 1
-          ? {
-              label: L("sidebar.multiSelect"),
-              onSelect: () => {
-                multiSelect.set(true);
-                selectedIds.set({ [s.id]: true });
-              },
-            }
-          : false,
-        props.sessions().length > 1 ? { type: "separator" as const } : false,
-        props.sessions().length > 1
-          ? {
-              label: t.deleteThread,
-              onSelect: () => props.onDeleteSession(s.id),
-            }
-          : false,
-      ],
-      pos,
-    );
+    mobileActionSession.set(s);
   };
 
   return (
     <View
-      class={`${isDesktop ? "w-60" : "w-80"} shrink-0 bg-sidebar border-r border-sidebar-border flex-col relative`}
+      class={`${isWeb ? "w-60" : "w-80"} shrink-0 bg-sidebar border-r border-sidebar-border flex-col relative`}
     >
-      {/* macOS Traffic-Light Clearance / Mobile SafeArea + Brand Mark */}
+      {/* Safe area + brand mark */}
       <View
-        class={`px-5 ${isDesktop && detectPlatform() === "macos" ? "pt-10" : isDesktop ? "pt-3" : ""} pb-2`}
-        style={!isDesktop ? { paddingTop: Math.max(safeArea().top, 12) } : undefined}
+        class="px-5 pb-2"
+        style={{ paddingTop: Math.max(safeArea().top, 12) }}
       >
         <View class="h-9 flex-row items-center gap-2">
           <Image src={appIcon} class="w-5 h-5 rounded-md" />
@@ -228,27 +164,22 @@ export function Sidebar(props: SidebarProps) {
         </View>
       </View>
 
-      {/* Primary Action Stack (New Chat -> Search -> Scheduled): borderless ghost rows */}
+      {/* Primary Action Stack (New Chat -> Search): borderless ghost rows */}
       <View class="px-2.5 pb-2.5 flex-col gap-0.5">
         <View
           role="button"
-          class={`px-2.5 ${isDesktop ? "py-2" : "py-2.5"} rounded-lg hover:bg-sidebar-accent/80 active:scale-95 flex-row items-center justify-between transition-all duration-150 focus-visible:ring-2 focus-visible:ring-ring`}
+          class="px-2.5 py-2.5 rounded-lg hover:bg-sidebar-accent/80 active:scale-95 flex-row items-center justify-between transition-all duration-150 focus-visible:ring-2 focus-visible:ring-ring"
           onPress={props.onNewThread}
         >
           <View class="flex-row items-center gap-2.5">
             <Icon name="pen-line" size={14} tone="foreground" />
             <Text class="text-sm font-medium text-sidebar-foreground">{props.t().newThread}</Text>
           </View>
-          <If when={isDesktop}>
-            <Text class="text-xs text-muted-foreground/60">
-              {detectPlatform() === "macos" ? "⌘N" : "Ctrl+N"}
-            </Text>
-          </If>
         </View>
 
         <View
           role="button"
-          class={`px-2.5 ${isDesktop ? "py-2" : "py-2.5"} rounded-lg hover:bg-sidebar-accent/80 active:scale-95 flex-row items-center justify-between transition-all duration-150 focus-visible:ring-2 focus-visible:ring-ring`}
+          class="px-2.5 py-2.5 rounded-lg hover:bg-sidebar-accent/80 active:scale-95 flex-row items-center justify-between transition-all duration-150 focus-visible:ring-2 focus-visible:ring-ring"
           onPress={props.onOpenSearch}
         >
           <View class="flex-row items-center gap-2.5 flex-1 min-w-0">
@@ -257,42 +188,8 @@ export function Sidebar(props: SidebarProps) {
               {props.t().searchThreads}
             </Text>
           </View>
-          <If when={isDesktop}>
-            <Text class="text-xs text-muted-foreground/60">
-              {detectPlatform() === "macos" ? "⌘K" : "Ctrl+K"}
-            </Text>
-          </If>
         </View>
 
-        <If when={isDesktop}>
-        <View
-          role="button"
-          class={`px-2.5 ${isDesktop ? "py-2" : "py-2.5"} rounded-lg active:scale-95 flex-row items-center justify-between transition-all duration-150 focus-visible:ring-2 focus-visible:ring-ring ${
-            props.mainView() === "scheduled" ? "bg-sidebar-accent shadow-xs" : "hover:bg-sidebar-accent/80"
-          }`}
-          onPress={props.onOpenScheduled}
-        >
-          <View class="flex-row items-center gap-2.5">
-            <Icon
-              name="clock"
-              size={14}
-              tone={props.mainView() === "scheduled" ? "foreground" : "muted"}
-            />
-            <Text
-              class={`text-sm ${
-                props.mainView() === "scheduled"
-                  ? "font-medium text-sidebar-foreground"
-                  : "text-sidebar-foreground/85"
-              }`}
-            >
-              {L("scheduled.title")}
-            </Text>
-          </View>
-          <If when={props.scheduledCount() > 0}>
-            <Text class="text-xs font-medium text-accent">{props.scheduledCount()}</Text>
-          </If>
-        </View>
-        </If>
       </View>
 
       {/* Grouped Thread List with Soft Edge Fade Overlays (GPUI-native linear gradient) */}
@@ -307,7 +204,7 @@ export function Sidebar(props: SidebarProps) {
               <Each of={group().items} key={(s) => s.id}>
                 {(s) => {
                   const active = () =>
-                    props.mainView() === "chat" && props.activeSessionId() === s().id;
+                    props.activeSessionId() === s().id;
                   const isRenaming = () => renamingId() === s().id;
 
                   return (
@@ -316,22 +213,12 @@ export function Sidebar(props: SidebarProps) {
                       else={
                         <View
                           role="button"
-                          class={`group px-2.5 ${isDesktop ? "h-8" : "min-h-12 py-1.5"} mb-0.5 rounded-lg border flex-row items-center justify-between gap-1.5 transition-colors duration-150 focus-visible:ring-2 focus-visible:ring-ring ${
-                            multiSelect() && selectedIds()[s().id]
-                              ? "bg-accent/15 border-accent/30"
-                              : active()
-                                ? "bg-sidebar-accent border-border/65 shadow-xs"
-                                : "border-transparent hover:bg-sidebar-accent/70"
+                          class={`group px-2.5 min-h-12 py-1.5 mb-0.5 rounded-lg border flex-row items-center justify-between gap-1.5 transition-colors duration-150 focus-visible:ring-2 focus-visible:ring-ring ${
+                            active()
+                              ? "bg-sidebar-accent border-border/65 shadow-xs"
+                              : "border-transparent hover:bg-sidebar-accent/70"
                           }`}
-                          onMouseEnter={() => hoveredId.set(s().id)}
-                          onMouseLeave={() => {
-                            if (hoveredId() === s().id) hoveredId.set(null);
-                          }}
                           onPress={() => {
-                            if (multiSelect()) {
-                              toggleSelectId(s().id);
-                              return;
-                            }
                             const now = Date.now();
                             if (!props.readOnly?.() && lastClick.id === s().id && now - lastClick.ts < 340) {
                               lastClick = { id: "", ts: 0 };
@@ -342,23 +229,9 @@ export function Sidebar(props: SidebarProps) {
                             lastClick = { id: s().id, ts: now };
                             props.onSelectSession(s().id);
                           }}
-                          onContextMenu={(e) => openThreadMenu(s(), e.pagePosition)}
+                          onContextMenu={() => openThreadMenu(s())}
                         >
-                          <If when={multiSelect()}>
-                            <View
-                              class={`w-3.5 h-3.5 rounded border items-center justify-center ${
-                                selectedIds()[s().id]
-                                  ? "bg-primary border-primary"
-                                  : "border-muted-foreground/50 bg-background"
-                              }`}
-                            >
-                              <If when={Boolean(selectedIds()[s().id])}>
-                                <Text class="text-xs font-bold text-primary-foreground">✓</Text>
-                              </If>
-                            </View>
-                          </If>
-                          <If when={!multiSelect()}>
-                            <If
+                          <If
                               when={
                                 props.generatingSessionId?.() === s().id ||
                                 Boolean(s().unread) ||
@@ -382,10 +255,9 @@ export function Sidebar(props: SidebarProps) {
                             <If when={Boolean(s().workspaceDir)}>
                               <Icon name="folder" size={11} tone="muted" />
                             </If>
-                          </If>
                           <View class="flex-1 min-w-0 flex-col">
                             <Text
-                              class={`${isDesktop ? "text-xs" : "text-base"} ${
+                              class={`text-base ${
                                 active()
                                   ? "font-medium text-sidebar-foreground"
                                   : "text-sidebar-foreground/75"
@@ -394,7 +266,7 @@ export function Sidebar(props: SidebarProps) {
                             >
                               {titleOf(s(), props.t())}
                             </Text>
-                            <If when={!isDesktop && Boolean(formatSessionMeta(s()))}>
+                            <If when={Boolean(formatSessionMeta(s()))}>
                               <Text
                                 class={`text-xs mt-0.5 ${
                                   props.generatingSessionId?.() === s().id
@@ -409,26 +281,12 @@ export function Sidebar(props: SidebarProps) {
                               </Text>
                             </If>
                           </View>
-                          <If when={!multiSelect() && !props.readOnly?.()}>
+                          <If when={!props.readOnly?.()}>
                             <View
                               role="button"
                               accessibilityLabel={L("a11y.threadActions")}
-                              class={`${isDesktop ? "w-6 h-6" : "w-11 h-11 -my-2 -mr-1.5"} shrink-0 rounded-md items-center justify-center transition-opacity duration-150 ${
-                                !isDesktop || active() || hoveredId() === s().id
-                                  ? "opacity-75 hover:opacity-100 hover:bg-muted/80"
-                                  : "opacity-0"
-                              }`}
-                              style={{
-                                pointerEvents:
-                                  !isDesktop || active() || hoveredId() === s().id ? "auto" : "none",
-                              }}
-                              onPress={(e) => {
-                                openThreadMenu(
-                                  s(),
-                                  (e as unknown as { pagePosition?: { x: number; y: number } })
-                                    ?.pagePosition,
-                                );
-                              }}
+                              class="w-11 h-11 -my-2 -mr-1.5 shrink-0 rounded-md items-center justify-center transition-opacity duration-150 opacity-75 hover:opacity-100 hover:bg-muted/80"
+                              onPress={() => openThreadMenu(s())}
                             >
                               <Text class="text-xs font-medium text-muted-foreground">···</Text>
                             </View>
@@ -502,7 +360,7 @@ export function Sidebar(props: SidebarProps) {
       </View>
 
       {/* Mobile Thread Action Sheet */}
-      <If when={!isDesktop && Boolean(mobileActionSession())}>
+      <If when={Boolean(mobileActionSession())}>
         <View
           class="absolute inset-0 z-40 bg-black/40 justify-end"
           role="button"
@@ -575,9 +433,9 @@ export function Sidebar(props: SidebarProps) {
       {/* Bottom Footer: Web Native-App Download Card + Settings */}
       <View
         class="p-2.5 border-t border-sidebar-border flex-col gap-2"
-        style={!isDesktop && !isWeb ? { paddingBottom: Math.max(safeArea().bottom, 12) } : undefined}
+        style={!isWeb ? { paddingBottom: Math.max(safeArea().bottom, 12) } : undefined}
       >
-        <If when={isWeb && !multiSelect()}>
+        <If when={isWeb}>
           <View
             role="button"
             accessibilityLabel={L("web.nativeCardTitle")}
@@ -598,9 +456,6 @@ export function Sidebar(props: SidebarProps) {
             </Text>
           </View>
         </If>
-        <If
-          when={multiSelect()}
-          else={
             <If
               when={!isMobilePlatform()}
               else={
@@ -647,69 +502,15 @@ export function Sidebar(props: SidebarProps) {
               <View
                 role="button"
                 accessibilityLabel={L("a11y.settings")}
-                class={`px-2.5 ${isDesktop ? "py-2" : "py-2.5"} rounded-lg hover:bg-muted/70 active:scale-95 flex-row items-center justify-between transition-all duration-150 focus-visible:ring-2 focus-visible:ring-ring`}
+                class="px-2.5 py-2.5 rounded-lg hover:bg-muted/70 active:scale-95 flex-row items-center justify-between transition-all duration-150 focus-visible:ring-2 focus-visible:ring-ring"
                 onPress={props.onOpenSettings}
               >
                 <View class="flex-row items-center gap-2.5">
                   <Icon name="settings" size={14} tone="muted" />
                   <Text class="text-sm text-muted-foreground">{props.t().settingsLabel}</Text>
                 </View>
-                <If when={isDesktop}>
-                  <Text class="text-xs text-muted-foreground/70">
-                    {detectPlatform() === "macos" ? "⌘," : "Ctrl+,"}
-                  </Text>
-                </If>
               </View>
             </If>
-          }
-        >
-          <View class="flex-col gap-1.5">
-            <View class="flex-row items-center justify-between gap-1.5">
-              <View
-                role="button"
-                class="flex-1 py-1.5 rounded-lg bg-card border border-border/80 hover:bg-muted/70 items-center"
-                onPress={() => {
-                  const all: Record<string, boolean> = {};
-                  for (const item of props.sessions()) all[item.id] = true;
-                  selectedIds.set(all);
-                }}
-              >
-                <Text class="text-xs font-medium text-foreground">
-                  {L("sidebar.selectAll")}
-                </Text>
-              </View>
-              <View
-                role="button"
-                class="flex-1 py-1.5 rounded-lg bg-card border border-border/80 hover:bg-muted/70 items-center"
-                onPress={exitMultiSelect}
-              >
-                <Text class="text-xs text-muted-foreground">{props.t().cancel}</Text>
-              </View>
-            </View>
-            <View
-              role="button"
-              class={`w-full py-1.5 rounded-lg items-center active:scale-95 transition-all ${
-                selectedCount() > 0 ? "bg-destructive" : "bg-muted"
-              }`}
-              onPress={() => {
-                const ids = Object.entries(selectedIds())
-                  .filter(([, v]) => v)
-                  .map(([k]) => k);
-                if (ids.length === 0) return;
-                props.onBatchDeleteSessions?.(ids);
-                exitMultiSelect();
-              }}
-            >
-              <Text
-                class={`text-xs font-medium ${
-                  selectedCount() > 0 ? "text-destructive-foreground" : "text-muted-foreground"
-                }`}
-              >
-                {L("sidebar.deleteSelected", { count: selectedCount() })}
-              </Text>
-            </View>
-          </View>
-        </If>
       </View>
     </View>
   );

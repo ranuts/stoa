@@ -1,5 +1,4 @@
 import { Image, keyboardFrame, Scroll, Text, View } from "nsh";
-import type { JSX } from "nsh/jsx-runtime";
 import appIcon from "../../assets/logo-mark.png";
 import { tr, type I18nKey, type Locale, type UiStrings } from "../i18n";
 import { isWebPlatform, openDownloadPage } from "../platform";
@@ -8,8 +7,6 @@ import { Icon } from "./Icon";
 export interface WelcomeStageProps {
   t: () => UiStrings;
   locale?: () => Locale;
-  desktop?: boolean;
-  children?: JSX.Element;
   readinessLabel?: () => string;
   isReady?: () => boolean;
   onOpenModels?: () => void;
@@ -20,9 +17,9 @@ export interface WelcomeStageProps {
 export function WelcomeStage(props: WelcomeStageProps) {
   const L = (k: I18nKey) => tr(props.locale?.() ?? "en", k);
   const isWeb = isWebPlatform();
-  const mobileKeyboardOpen = () => !props.desktop && !isWeb && keyboardFrame().height > 0;
+  const mobileKeyboardOpen = () => !isWeb && keyboardFrame().height > 0;
   const showMobileOnboarding = () =>
-    !props.desktop && !isWeb && !props.isReady?.() && !mobileKeyboardOpen();
+    !isWeb && !props.isReady?.() && !mobileKeyboardOpen();
 
   return (
     <Scroll
@@ -30,13 +27,11 @@ export function WelcomeStage(props: WelcomeStageProps) {
       contentClass={
         mobileKeyboardOpen()
           ? "grow items-center justify-center px-5 py-4"
-          : props.desktop
-            ? "grow items-center justify-center px-6 py-10"
-            : "grow items-center justify-center px-5 py-6"
+          : "grow items-center justify-center px-5 py-6"
       }
     >
       <View class="w-full max-w-2xl items-center">
-        <If when={props.desktop || isWeb || showMobileOnboarding()}>
+        <If when={isWeb || showMobileOnboarding()}>
           <Image src={appIcon} class="w-11 h-11 rounded-2xl mb-3.5" />
         </If>
         <If
@@ -66,18 +61,14 @@ export function WelcomeStage(props: WelcomeStageProps) {
                 </If>
               </If>
 
-              <If when={Boolean(props.children)}>
-                <View class="w-full relative z-20">{props.children}</View>
-              </If>
-
               {/* Elevated hairline Starter Chips (Claude Desktop / Linear surface craft) */}
-              <If when={props.desktop || isWeb}>
+              <If when={isWeb}>
                 <View class="flex-row flex-wrap items-center justify-center gap-2 mt-4">
                   <Each of={props.t().starterChips} key={(c) => c.label}>
                     {(chip) => (
                       <View
                         role="button"
-                        class={`${props.desktop ? "h-8" : "h-11"} px-3.5 rounded-full bg-card border border-border hover:border-foreground/25 hover:bg-secondary/50 active:scale-95 flex-row items-center gap-1.5 transition-all duration-150 focus-visible:ring-2 focus-visible:ring-ring`}
+                        class="h-11 px-3.5 rounded-full bg-card border border-border hover:border-foreground/25 hover:bg-secondary/50 active:scale-95 flex-row items-center gap-1.5 transition-all duration-150 focus-visible:ring-2 focus-visible:ring-ring"
                         onPress={() => props.onSelectStarter(chip().prompt)}
                       >
                         <Icon name={chip().icon} size={14} tone="muted" />

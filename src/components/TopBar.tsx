@@ -3,34 +3,25 @@ import { Input, Tooltip } from "nsh/base";
 import { tr, type Locale, type UiStrings } from "../i18n";
 import { hapticSelection } from "../mobile-haptics";
 import { friendlyModelName } from "../model-names";
-import { detectPlatform, isWebPlatform, openDownloadPage } from "../platform";
+import { isWebPlatform, openDownloadPage } from "../platform";
 import { Icon } from "./Icon";
 
 export interface TopBarProps {
   t: () => UiStrings;
   locale?: () => Locale;
-  desktop: boolean;
   sidebarOpen?: () => boolean;
   isEmptyThread: () => boolean;
   sessionTitle: () => string;
-  isGenerating: () => boolean;
   /** The shown thread is stopped at a question or an approval. */
   isWaiting?: () => boolean;
   /** Something outside the shown thread wants a look; marks the menu button. */
   hasNews?: () => boolean;
-  progressDots: () => string;
-  engineRssMb: () => number | null;
-  contextOccupancyLabel: () => string;
-  workspaceDir: () => string;
-  hasRightDockContent?: () => boolean;
-  workspacePanelOpen: () => boolean;
   settingsActive: () => boolean;
   remoteDeviceName?: () => string | null;
   remoteDeviceCount?: () => number;
   remoteConnected?: () => boolean;
   modelLabel?: () => string;
   isModelReady?: () => boolean;
-  onOpenModelMenu?: () => void;
   unreadNotifications?: () => number;
   onOpenNotifications?: () => void;
   onOpenDeviceSwitcher?: () => void;
@@ -40,10 +31,7 @@ export interface TopBarProps {
   onToggleSidebar: () => void;
   onOpenModels: () => void;
   onOpenNetwork?: () => void;
-  onToggleWorkspacePanel: () => void;
-  mainView?: () => "chat" | "scheduled";
   onNewThread?: () => void;
-  onExportMarkdown?: () => void;
   onRenameSession?: (title: string) => void;
   onOpenSettings: () => void;
 }
@@ -71,25 +59,19 @@ export function TopBar(props: TopBarProps) {
     );
     cleanup(offEsc);
   });
-  const isMac = detectPlatform() === "macos";
   const isWeb = isWebPlatform();
-  const useDesktopBar = props.desktop || isWeb;
-  const needsTrafficLightPad = () => props.desktop && isMac && !props.sidebarOpen?.();
-  const isScheduledView = () => props.mainView?.() === "scheduled";
   /** The first screen has its own button for this in the middle. */
   const showsModelPill = () =>
-    Boolean(props.isModelReady?.()) || !props.isEmptyThread() || isScheduledView();
+    Boolean(props.isModelReady?.()) || !props.isEmptyThread();
 
   return (
     <View
-      class={`${useDesktopBar ? "pt-2.5 pr-5" : "pr-3"} pb-1.5 ${
-        needsTrafficLightPad() ? "pl-20" : useDesktopBar ? "pl-5" : "pl-3"
-      }`}
-      style={!useDesktopBar ? { paddingTop: Math.max(safeArea().top, 12) } : undefined}
+      class={isWeb ? "pt-2.5 px-5 pb-1.5" : "px-3 pb-1.5"}
+      style={!isWeb ? { paddingTop: Math.max(safeArea().top, 12) } : undefined}
     >
-      <View class={`${useDesktopBar ? "h-8" : "h-11"} flex-row items-center justify-between gap-2`}>
+      <View class={`${isWeb ? "h-8" : "h-11"} flex-row items-center justify-between gap-2`}>
       <If
-        when={useDesktopBar}
+        when={isWeb}
         else={
           /* Mobile Native TopBar: [menu] [title] [new] */
           <>
@@ -208,28 +190,28 @@ export function TopBar(props: TopBarProps) {
                 props.locale?.() ?? "en",
                 props.sidebarOpen?.() ? "topbar.hideSidebar" : "topbar.showSidebar",
               )}{" "}
-              ({isMac ? "⌘\\" : "Ctrl+\\"})
+              (Ctrl+\)
             </Tooltip>
           }
-          class={`${props.desktop ? "w-7 h-7" : "w-10 h-10"} rounded-lg hover:bg-muted/70 active:scale-95 items-center justify-center transition-all duration-150 focus-visible:ring-2 focus-visible:ring-ring`}
+          class="w-10 h-10 rounded-lg hover:bg-muted/70 active:scale-95 items-center justify-center transition-all duration-150 focus-visible:ring-2 focus-visible:ring-ring"
           onPress={props.onToggleSidebar}
         >
-          <Icon name="panel-left" size={props.desktop ? 15 : 17} tone="muted" />
+          <Icon name="panel-left" size={17} tone="muted" />
         </View>
 
         <If when={!props.sidebarOpen?.() && Boolean(props.onNewThread)}>
           <View
             role="button"
             accessibilityLabel={props.t().newThread}
-            tooltip={<Tooltip>{props.t().newThread} ({isMac ? "⌘N" : "Ctrl+N"})</Tooltip>}
-            class={`${props.desktop ? "w-7 h-7" : "w-10 h-10"} rounded-lg hover:bg-muted/70 active:scale-95 items-center justify-center transition-all duration-150 focus-visible:ring-2 focus-visible:ring-ring`}
+            tooltip={<Tooltip>{props.t().newThread} (Ctrl+N)</Tooltip>}
+            class="w-10 h-10 rounded-lg hover:bg-muted/70 active:scale-95 items-center justify-center transition-all duration-150 focus-visible:ring-2 focus-visible:ring-ring"
             onPress={props.onNewThread}
           >
-            <Icon name="pen-line" size={props.desktop ? 14 : 16} tone="muted" />
+            <Icon name="pen-line" size={16} tone="muted" />
           </View>
         </If>
 
-        <If when={!isScheduledView() && !props.isEmptyThread()}>
+        <If when={!props.isEmptyThread()}>
           <If
             when={editingTitle()}
             else={
@@ -282,26 +264,8 @@ export function TopBar(props: TopBarProps) {
       </View>
 
       <View class="flex-row items-center gap-1">
-        <If when={props.desktop && (Boolean(props.workspaceDir()) || Boolean(props.hasRightDockContent?.()))}>
-          <View
-            role="button"
-            accessibilityLabel={tr(props.locale?.() ?? "en", "a11y.toggleWorkspaceDock")}
-            tooltip={<Tooltip>{props.t().workspaceFolder}</Tooltip>}
-            class={`w-7 h-7 rounded-lg items-center justify-center transition-all duration-150 active:scale-95 focus-visible:ring-2 focus-visible:ring-ring ${
-              props.workspacePanelOpen() ? "bg-muted" : "hover:bg-muted/70"
-            }`}
-            onPress={props.onToggleWorkspacePanel}
-          >
-            <Icon
-              name="folder"
-              size={14}
-              tone={props.workspacePanelOpen() ? "foreground" : "muted"}
-            />
-          </View>
-        </If>
-
-        {/* Mobile Desktop Device Switcher pill (when 1+ desktops paired) */}
-        <If when={!props.desktop && Boolean(props.remoteDeviceName?.()) && Boolean(props.onOpenDeviceSwitcher)}>
+        {/* Which computer this page is paired with */}
+        <If when={Boolean(props.remoteDeviceName?.()) && Boolean(props.onOpenDeviceSwitcher)}>
           <View
             role="button"
             accessibilityLabel={tr(props.locale?.() ?? "en", "a11y.switchDesktopDevice")}
@@ -323,8 +287,8 @@ export function TopBar(props: TopBarProps) {
           </View>
         </If>
 
-        {/* Mobile Remote Screen button when paired with Desktop */}
-        <If when={!props.desktop && Boolean(props.remoteConnected?.()) && Boolean(props.onOpenRemoteScreen)}>
+        {/* The paired computer's screen */}
+        <If when={Boolean(props.remoteConnected?.()) && Boolean(props.onOpenRemoteScreen)}>
           <View
             role="button"
             accessibilityLabel={tr(props.locale?.() ?? "en", "a11y.remoteScreen")}
@@ -356,13 +320,13 @@ export function TopBar(props: TopBarProps) {
             role="button"
             accessibilityLabel={props.t().notificationsLabel}
             tooltip={<Tooltip>{props.t().notificationsLabel}</Tooltip>}
-            class={`relative ${props.desktop ? "w-7 h-7" : "w-10 h-10"} rounded-lg items-center justify-center hover:bg-muted/70 active:scale-95 transition-all duration-150 focus-visible:ring-2 focus-visible:ring-ring`}
+            class="relative w-10 h-10 rounded-lg items-center justify-center hover:bg-muted/70 active:scale-95 transition-all duration-150 focus-visible:ring-2 focus-visible:ring-ring"
             onPress={props.onOpenNotifications}
           >
-            <Icon name="bell" size={props.desktop ? 14 : 16} tone="muted" />
+            <Icon name="bell" size={16} tone="muted" />
             <If when={(props.unreadNotifications?.() ?? 0) > 0}>
               <View
-                class={`absolute ${props.desktop ? "top-1 right-1" : "top-2 right-2"} w-2 h-2 rounded-full bg-accent border border-background`}
+                class="absolute top-2 right-2 w-2 h-2 rounded-full bg-accent border border-background"
               />
             </If>
           </View>
@@ -373,15 +337,15 @@ export function TopBar(props: TopBarProps) {
           <View
             role="button"
             accessibilityLabel={tr(props.locale?.() ?? "en", "a11y.settings")}
-            tooltip={<Tooltip>{props.t().settingsLabel} ({isMac ? "⌘," : "Ctrl+,"})</Tooltip>}
-            class={`${props.desktop ? "w-7 h-7" : "w-10 h-10"} rounded-lg items-center justify-center transition-all duration-150 active:scale-95 focus-visible:ring-2 focus-visible:ring-ring ${
+            tooltip={<Tooltip>{props.t().settingsLabel} (Ctrl+,)</Tooltip>}
+            class={`w-10 h-10 rounded-lg items-center justify-center transition-all duration-150 active:scale-95 focus-visible:ring-2 focus-visible:ring-ring ${
               props.settingsActive() ? "bg-muted" : "hover:bg-muted/70"
             }`}
             onPress={props.onOpenSettings}
           >
             <Icon
               name="settings"
-              size={props.desktop ? 14 : 16}
+              size={16}
               tone={props.settingsActive() ? "foreground" : "muted"}
             />
           </View>

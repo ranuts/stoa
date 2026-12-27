@@ -6,14 +6,14 @@ import { tr, type Locale, type UiStrings } from "../i18n";
 import { parseContentBlocks, type ContentBlock } from "../markdown";
 import { hapticSelection } from "../mobile-haptics";
 import { friendlyModelName } from "../model-names";
-import { isDesktopPlatform, isMobilePlatform } from "../platform";
+import { isMobilePlatform } from "../platform";
 import type { ProcessView } from "../storage";
 import { parseStreamingBlocksCached } from "../stream-smooth";
 import { getMonoFontFamily } from "../theme";
 import type { ArtifactItem, ChatMessage, TurnMetrics } from "../types";
 import { Icon } from "./Icon";
 import { MarkdownBlocks } from "./MarkdownBlocks";
-import { formatDurationCompact, TurnProcessView } from "./TurnProcessView";
+import { TurnProcessView } from "./TurnProcessView";
 
 export interface StreamingOverlay {
   msgId: string;
@@ -82,13 +82,6 @@ function formatMetrics(m: TurnMetrics, locale: Locale): string {
     parts.push(tr(locale, "metrics.ngram", { pct }));
   }
   parts.push(tr(locale, "metrics.wall", { sec: (m.wallMs / 1000).toFixed(2) }));
-  return parts.join(" · ");
-}
-
-function formatMetricsCompact(m: TurnMetrics, locale: Locale): string {
-  const parts: string[] = [];
-  if (m.predTps) parts.push(tr(locale, "metrics.tokPerSec", { rate: m.predTps.toFixed(1) }));
-  parts.push(formatDurationCompact(m.wallMs));
   return parts.join(" · ");
 }
 
@@ -184,10 +177,9 @@ export function MessageList(props: MessageListProps) {
 
   const currentLocale = (): Locale => props.locale?.() ?? "en";
 
-  const isDesktop = isDesktopPlatform();
   /** Actions open from a long press there; a mouse gets a row of buttons. */
   const isPhone = isMobilePlatform();
-  const isWide = () => isDesktop || windowSize().width >= 768;
+  const isWide = () => windowSize().width >= 768;
   const iconButton = () => (isWide() ? "w-7 h-7" : "w-11 h-11");
   const iconSize = () => (isWide() ? 13 : 15);
 
@@ -285,7 +277,7 @@ export function MessageList(props: MessageListProps) {
           {() => (
       <List
         class="flex-1"
-        contentClass={isDesktop ? "px-6 py-6" : "px-4 pt-3 pb-5"}
+        contentClass="px-4 pt-3 pb-5"
         fadingEdgeLength={EDGE_FADE}
         each={visibleMessages()}
         keyExtractor={(m) => m.id}
@@ -401,9 +393,7 @@ export function MessageList(props: MessageListProps) {
                       }
                       class={
                         isUser()
-                          ? isDesktop
-                            ? "px-4 py-2.5 rounded-2xl rounded-tr-sm bg-secondary/90 border border-border/50"
-                            : "px-4 py-2.5 rounded-3xl bg-muted"
+                          ? "px-4 py-2.5 rounded-3xl bg-muted"
                           : "w-full"
                       }
                     >
@@ -452,11 +442,7 @@ export function MessageList(props: MessageListProps) {
                       <Each of={msg().supplements ?? []} key={(s) => s.id}>
                         {(added) => (
                           <View
-                            class={
-                              isDesktop
-                                ? "mb-3 self-end max-w-xl px-4 py-2.5 rounded-2xl rounded-tr-sm bg-secondary/90 border border-border/50"
-                                : "mb-3 self-end px-4 py-2.5 rounded-3xl bg-muted"
-                            }
+                            class="mb-3 self-end px-4 py-2.5 rounded-3xl bg-muted"
                           >
                             <Text class={isPhone ? "text-base text-foreground" : "text-sm text-foreground"}>
                               {added().text}
@@ -678,7 +664,7 @@ export function MessageList(props: MessageListProps) {
                   }
                 >
                   {/* Inline Message Editor */}
-                  <View class={`${isDesktop ? "w-full max-w-lg" : "w-full"} max-w-full rounded-2xl bg-card border border-accent p-3 flex-col gap-2`}>
+                  <View class="w-full rounded-2xl bg-card border border-accent p-3 flex-col gap-2">
                     <Input
                       autoFocus
                       class="min-h-16 max-h-40 text-sm text-foreground bg-transparent border-0 placeholder:text-muted-foreground"
@@ -722,18 +708,11 @@ export function MessageList(props: MessageListProps) {
                   </View>
                 </If>
 
-                {/* Quiet Footer Actions: always visible on latest reply & mobile, hover-reveal on desktop history */}
+                {/* Quiet footer actions */}
                 <If when={!isEditing() && (showsButtons() || showsPhoneRow())}>
                   <View
-                    class={`flex-row flex-wrap items-center mt-1 gap-x-3 gap-y-1.5 transition-opacity duration-150 ${
+                    class={`flex-row flex-wrap items-center mt-1 gap-x-3 gap-y-1.5 ${
                       isUser() ? "justify-end px-1" : "justify-between"
-                    } ${
-                      !isDesktop ||
-                      isLastMessage() ||
-                      props.activeSourcesMsgId?.() === msg().id ||
-                      copiedMsgId() === msg().id
-                        ? "opacity-100"
-                        : "opacity-0 group-hover:opacity-100 group-focus-within:opacity-100"
                     }`}
                   >
                     <View class="flex-row flex-wrap items-center gap-1 -ml-1">
@@ -930,16 +909,8 @@ export function MessageList(props: MessageListProps) {
                         </If>
                         <Text
                           class="text-xs text-muted-foreground/75"
-                          style={isDesktop ? monoFont() : undefined}
                         >
-                          {[
-                            friendlyModelName(msg().modelName ?? ""),
-                            isDesktop && msg().metrics
-                              ? formatMetricsCompact(msg().metrics!, currentLocale())
-                              : "",
-                          ]
-                            .filter(Boolean)
-                            .join(" · ")}
+                          {friendlyModelName(msg().modelName ?? "")}
                         </Text>
                       </View>
                     </If>
@@ -960,13 +931,13 @@ export function MessageList(props: MessageListProps) {
           <View
             role="button"
             accessibilityLabel={tr(props.locale?.() ?? "en", "a11y.scrollToLatestMessage")}
-            class={`${isDesktop ? "w-8 h-8" : "w-10 h-10"} rounded-full bg-card border border-border shadow-md items-center justify-center hover:bg-muted active:scale-95 transition-transform`}
+            class="w-10 h-10 rounded-full bg-card border border-border shadow-md items-center justify-center hover:bg-muted active:scale-95 transition-transform"
             onPress={() => {
               listRef?.scrollToEnd({ animated: true });
               showJumpBottom.set(false);
             }}
           >
-            <Icon name="chevron-down" size={isDesktop ? 15 : 17} tone="foreground" />
+            <Icon name="chevron-down" size={17} tone="foreground" />
           </View>
         </View>
       </If>

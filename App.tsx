@@ -1,4 +1,4 @@
-import { batch, cleanup, Clipboard, computed, effect, keyboardFrame, lifecycle, mount, safeArea, signal, Text, View } from "nsh";
+import { batch, cleanup, computed, effect, keyboardFrame, lifecycle, mount, safeArea, signal, Text, View } from "nsh";
 import { Application, Window } from "nsh/desktop";
 import {
   BackHandler,
@@ -1100,7 +1100,6 @@ function App() {
       onDeleteTask={(id) =>
         store.scheduledTasks.update((list) => list.filter((tk) => tk.id !== id))
       }
-      onBackToChat={desktop ? undefined : () => store.mainView.set("chat")}
     />
   );
 
@@ -1270,7 +1269,6 @@ function App() {
           }}
           onSelectSession={selectSession}
           onDeleteSession={(id) => deleteSessions([id])}
-          onBatchDeleteSessions={deleteSessions}
           onRenameSession={(id, title) =>
             updateSession(id, (s) => ({ ...s, title, updatedAt: Date.now() }))
           }
@@ -1278,13 +1276,6 @@ function App() {
             updateSession(id, (s) => ({ ...s, pinned: !s.pinned }))
           }
           onExportSession={(id) => void actions.handleExportSession(id)}
-          mainView={store.mainView}
-          scheduledCount={() => store.scheduledTasks().filter((tk) => tk.enabled).length}
-          onOpenScheduled={() => {
-            if (mobile) store.sidebarOpen.set(false);
-            activeSourcesPanel.set(null);
-            store.mainView.set(store.mainView() === "scheduled" ? "chat" : "scheduled");
-          }}
           onOpenSettings={() => {
             if (mobile) store.sidebarOpen.set(false);
             openDrawer("general");
@@ -1316,22 +1307,14 @@ function App() {
         <TopBar
           t={store.t}
           locale={store.locale}
-          desktop={desktop}
           sidebarOpen={store.sidebarOpen}
           isEmptyThread={store.isEmptyThread}
           sessionTitle={() => titleOf(store.activeSession(), store.t())}
-          isGenerating={() => (paired() ? isActiveThreadRunning() : store.isGenerating())}
           isWaiting={() => waitingThread()?.id === store.activeSession().id}
           hasNews={() =>
             unreadNotificationCount() > 0 ||
             (waitingThread() !== null && waitingThread()?.id !== store.activeSession().id)
           }
-          progressDots={store.progressDots}
-          engineRssMb={store.engineRssMb}
-          contextOccupancyLabel={store.contextOccupancyLabel}
-          workspaceDir={store.workspaceDir}
-          hasRightDockContent={() => Boolean(store.activeArtifact()) || activeDeliverables().length > 0}
-          workspacePanelOpen={store.workspacePanelOpen}
           settingsActive={() => store.drawerOpen() && store.drawerTab() !== "models"}
           remoteDeviceName={() => store.remoteDesktop()?.name ?? null}
           remoteDeviceCount={() => store.remoteDevices().length}
@@ -1342,11 +1325,6 @@ function App() {
             (store.routeTarget() === "cloud" &&
               isCloudConfigReady(store.cloudConfig(), store.cloudProviderUrls()))
           }
-          onOpenModelMenu={() => {
-            store.plusMenuOpen.set(false);
-            store.permMenuOpen.set(false);
-            store.modelMenuOpen.update((v) => !v);
-          }}
           unreadNotifications={unreadNotificationCount}
           onOpenNotifications={() => notificationsOpen.update((v) => !v)}
           remoteModelLabel={() => {
@@ -1366,14 +1344,11 @@ function App() {
             openDrawer("models");
           }}
           onOpenNetwork={openConnectPage}
-          onToggleWorkspacePanel={toggleWorkspacePanel}
-          mainView={store.mainView}
           onNewThread={() => {
             activeSourcesPanel.set(null);
             openOrCreateEmptyThread(store);
             focusComposer();
           }}
-          onExportMarkdown={() => void actions.handleExportSession()}
           onRenameSession={(title) =>
             updateSession(store.activeSession().id, (s) => ({
               ...s,
@@ -1385,104 +1360,96 @@ function App() {
         />
 
         <If
-          when={store.mainView() === "scheduled"}
+          when={store.isEmptyThread()}
           else={
-            <If
-              when={store.isEmptyThread()}
-              else={
-                <View class="flex-1 flex-col">
-                  <MessageList
-                    t={store.t}
-                    locale={store.locale}
-                    sessionId={store.activeSessionId}
-                    messagesLoaded={() => store.activeSession().messagesLoaded !== false}
-                    loadFailed={() => Boolean(store.activeSession().loadError)}
-                    messages={() => store.activeSession().messages}
-                    streamingOverlay={store.streamingOverlay}
-                    isGenerating={() => (paired() ? isActiveThreadRunning() : store.isGenerating())}
-                    readOnly={() => paired() && store.localThreadsStash() !== null}
-                    progressDots={store.progressDots}
-                    processView={store.processView}
-                    onEditAndBranch={actions.handleEditAndBranch}
-                    onForkFromMessage={(id) => forkSessionAtMessage(store, id, showNotice)}
-                    onQuoteReply={quoteReply}
-                    onRegenerate={(id) => void handleRegenerate(id)}
-                    onSwitchVersion={handleSwitchVersion}
-                    onQuickPrompt={(p) => void sendPrompt(p)}
-                    onEnableWebAndRetry={enableWebAndRetry}
-                    onOpenArtifact={openArtifact}
-                    onOpenWorkspaceFile={openWorkspaceFile}
-                    onOpenDeliverables={() => {
-                      store.rightDockTab.set("changes");
-                      store.workspacePanelOpen.set(true);
-                    }}
-                    forkOriginCount={() => store.activeSession().forkOriginCount}
-                    activeSourcesMsgId={() => activeSourcesPanel()?.msgId ?? null}
-                    onToggleSources={toggleSources}
-                    onCopied={showNotice}
-                  />
-                  <View class="px-3 pb-3 pt-2">
-                    {renderPhoneAsk()}
-                    {renderComposer("up")}
-                  </View>
-                </View>
-              }
-            >
-              <View class="flex-1 flex-col">
-                <WelcomeStage
-                  t={store.t}
-                  locale={store.locale}
-                  desktop={desktop}
-                  isReady={() =>
-                    Boolean(mobile && store.remoteDesktop()) ||
-                    (store.routeTarget() === "local" && store.status().state === "online") ||
-                    (store.routeTarget() === "cloud" &&
-                      isCloudConfigReady(store.cloudConfig(), store.cloudProviderUrls()))
-                  }
-                  readinessLabel={() => {
-                    const ready =
-                      Boolean(mobile && store.remoteDesktop()) ||
-                      (store.routeTarget() === "local" && store.status().state === "online") ||
-                      (store.routeTarget() === "cloud" &&
-                        isCloudConfigReady(store.cloudConfig(), store.cloudProviderUrls()));
-                    if (ready) {
-                      const modeTag = store.routeTarget() === "cloud" ? "Cloud" : "Local";
-                      return `${modeTag} · ${store.currentModelDisplay()}`;
-                    }
-                    return tr(store.locale(), web ? "web.welcomeSetupKey" : "a11y.chooseModelOrCloud");
-                  }}
-                  onOpenModels={() => {
-                    store.modelsSubTab.set("cloud");
-                    openDrawer("models");
-                  }}
-                  onOpenNetwork={openConnectPage}
-                  onSelectStarter={(prompt) => {
-                    if (prompt.endsWith("\n\n")) {
-                      store.draft.set(prompt);
-                    } else {
-                      void sendPrompt(prompt);
-                    }
-                  }}
-                />
-                <If
-                  when={
-                    web ||
-                    Boolean(mobile && store.remoteDesktop()) ||
-                    (store.routeTarget() === "local" && store.status().state === "online") ||
-                    (store.routeTarget() === "cloud" &&
-                      isCloudConfigReady(store.cloudConfig(), store.cloudProviderUrls()))
-                  }
-                >
-                  <View class="px-3 pb-3 pt-1.5">
-                    {renderPhoneAsk()}
-                    {renderComposer("up")}
-                  </View>
-                </If>
+            <View class="flex-1 flex-col">
+              <MessageList
+                t={store.t}
+                locale={store.locale}
+                sessionId={store.activeSessionId}
+                messagesLoaded={() => store.activeSession().messagesLoaded !== false}
+                loadFailed={() => Boolean(store.activeSession().loadError)}
+                messages={() => store.activeSession().messages}
+                streamingOverlay={store.streamingOverlay}
+                isGenerating={() => (paired() ? isActiveThreadRunning() : store.isGenerating())}
+                readOnly={() => paired() && store.localThreadsStash() !== null}
+                progressDots={store.progressDots}
+                processView={store.processView}
+                onEditAndBranch={actions.handleEditAndBranch}
+                onForkFromMessage={(id) => forkSessionAtMessage(store, id, showNotice)}
+                onQuoteReply={quoteReply}
+                onRegenerate={(id) => void handleRegenerate(id)}
+                onSwitchVersion={handleSwitchVersion}
+                onQuickPrompt={(p) => void sendPrompt(p)}
+                onEnableWebAndRetry={enableWebAndRetry}
+                onOpenArtifact={openArtifact}
+                onOpenWorkspaceFile={openWorkspaceFile}
+                onOpenDeliverables={() => {
+                  store.rightDockTab.set("changes");
+                  store.workspacePanelOpen.set(true);
+                }}
+                forkOriginCount={() => store.activeSession().forkOriginCount}
+                activeSourcesMsgId={() => activeSourcesPanel()?.msgId ?? null}
+                onToggleSources={toggleSources}
+                onCopied={showNotice}
+              />
+              <View class="px-3 pb-3 pt-2">
+                {renderPhoneAsk()}
+                {renderComposer("up")}
               </View>
-            </If>
+            </View>
           }
         >
-          {renderScheduledPage()}
+          <View class="flex-1 flex-col">
+            <WelcomeStage
+              t={store.t}
+              locale={store.locale}
+              isReady={() =>
+                Boolean(mobile && store.remoteDesktop()) ||
+                (store.routeTarget() === "local" && store.status().state === "online") ||
+                (store.routeTarget() === "cloud" &&
+                  isCloudConfigReady(store.cloudConfig(), store.cloudProviderUrls()))
+              }
+              readinessLabel={() => {
+                const ready =
+                  Boolean(mobile && store.remoteDesktop()) ||
+                  (store.routeTarget() === "local" && store.status().state === "online") ||
+                  (store.routeTarget() === "cloud" &&
+                    isCloudConfigReady(store.cloudConfig(), store.cloudProviderUrls()));
+                if (ready) {
+                  const modeTag = store.routeTarget() === "cloud" ? "Cloud" : "Local";
+                  return `${modeTag} · ${store.currentModelDisplay()}`;
+                }
+                return tr(store.locale(), web ? "web.welcomeSetupKey" : "a11y.chooseModelOrCloud");
+              }}
+              onOpenModels={() => {
+                store.modelsSubTab.set("cloud");
+                openDrawer("models");
+              }}
+              onOpenNetwork={openConnectPage}
+              onSelectStarter={(prompt) => {
+                if (prompt.endsWith("\n\n")) {
+                  store.draft.set(prompt);
+                } else {
+                  void sendPrompt(prompt);
+                }
+              }}
+            />
+            <If
+              when={
+                web ||
+                Boolean(mobile && store.remoteDesktop()) ||
+                (store.routeTarget() === "local" && store.status().state === "online") ||
+                (store.routeTarget() === "cloud" &&
+                  isCloudConfigReady(store.cloudConfig(), store.cloudProviderUrls()))
+              }
+            >
+              <View class="px-3 pb-3 pt-1.5">
+                {renderPhoneAsk()}
+                {renderComposer("up")}
+              </View>
+            </If>
+          </View>
         </If>
       </View>
 

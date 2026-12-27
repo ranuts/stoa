@@ -67,9 +67,7 @@
     "renameThread": "重命名",
     "deleteThread": "删除对话",
     "settings": "设置",
-    "multiSelect": "多选",
-    "selectAll": "全选",
-    "deleteSelected": "删除 ({{count}})"
+    "selectAll": "全选"
   },
   "composer": {
     "placeholderMobile": "发消息…",

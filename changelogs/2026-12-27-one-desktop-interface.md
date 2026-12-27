@@ -10,4 +10,5 @@
 - **Approvals and questions use one card everywhere**, also over settings and on a phone that works alone.
 - `Ctrl+Tab` walks through the conversations and `⌘/` lists the shortcuts.
 - **Esc while renaming or selecting several only leaves that mode**; it no longer stops the reply being written. A title being typed is kept while a reply goes on.
+- The parts shared by the phone and web pages no longer carry the previous desktop layout. On the web, the sidebar fits its column, so the menu of each conversation is visible again.
 - The interface says "conversation" throughout.

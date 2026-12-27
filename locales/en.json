@@ -67,9 +67,7 @@
     "renameThread": "Rename",
     "deleteThread": "Delete",
     "settings": "Settings",
-    "multiSelect": "Select multiple",
-    "selectAll": "Select all",
-    "deleteSelected": "Delete ({{count}})"
+    "selectAll": "Select all"
   },
   "composer": {
     "placeholderMobile": "Message Stoa…",

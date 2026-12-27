@@ -14,7 +14,6 @@ export interface ScheduledPageProps {
   onRunTaskNow: (task: ScheduledTask) => void;
   onDeleteTask: (id: string) => void;
   /** Absent where a sidebar already leads back. */
-  onBackToChat?: () => void;
 }
 
 const STARTER_TEMPLATES: Array<{
@@ -94,21 +93,9 @@ export function ScheduledPage(props: ScheduledPageProps) {
   return (
     <Scroll class="flex-1" contentClass="px-4 sm:px-8 py-6">
       <View class="max-w-2xl w-full self-center flex-col gap-6 pb-12">
-        {/* Editorial Page Header with Back to Chat button */}
+        {/* Editorial Page Header */}
         <View class="flex-row flex-wrap items-end justify-between gap-3">
           <View class="flex-1 min-w-48">
-            <If when={props.onBackToChat !== undefined}>
-              <View
-                role="button"
-                class="self-start flex-row items-center gap-1 px-2 py-1 -ml-2 mb-1 rounded-lg hover:bg-muted/70 active:scale-95 transition-all focus-visible:ring-2 focus-visible:ring-ring"
-                onPress={() => props.onBackToChat?.()}
-              >
-                <Icon name="chevron-left" size={14} tone="muted" />
-                <Text class="text-xs font-medium text-muted-foreground">
-                  {L("settings.backToChat")}
-                </Text>
-              </View>
-            </If>
             <Text class="text-2xl font-medium text-foreground">{L("scheduled.title")}</Text>
             <Text class="text-sm text-muted-foreground mt-1">{L("scheduled.subtitle")}</Text>
           </View>
