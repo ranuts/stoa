@@ -6,8 +6,9 @@ import {
   streamWebCompletion,
   type WebMessage,
   type WebProviderId,
+  type WebSettings,
 } from "./web-providers";
-import { SESSION_KEYS_KEY, STORAGE_SETTINGS_KEY, loadWebSettings, saveWebSettings } from "./web-settings";
+import { SESSION_KEYS_KEY, STORAGE_SETTINGS_KEY, followWebSettings, loadWebSettings, saveWebSettings } from "./web-settings";
 
 function memoryStore(initial: Record<string, string> = {}) {
   const map = new Map(Object.entries(initial));
@@ -110,23 +111,83 @@ describe("OpenRouter OAuth", () => {
 describe("streamWebCompletion", () => {
   const image = "data:image/png;base64,aGk=";
 
-  async function run(providerId: WebProviderId, sse: string, message: Partial<WebMessage> = {}): Promise<string> {
-    stubFetch(sse);
+  const user = (content: string): WebMessage => ({ id: content, role: "user", content, createdAt: 0 });
+
+  /** Returns the streamed text, followed by how the answer ended. */
+  async function run(
+    providerId: WebProviderId,
+    sse: string,
+    messages: WebMessage[] = [user("hi")],
+    change: Partial<WebSettings> = {},
+  ): Promise<string> {
+    if (sse) stubFetch(sse);
     let text = "";
-    const settings = { ...defaultWebSettings(), providerId, model: "m", keys: { [providerId]: "k" } };
-    const user: WebMessage = { id: "1", role: "user", content: "hi", createdAt: 0, ...message };
+    const settings = { ...defaultWebSettings(), providerId, model: "m", keys: { [providerId]: "k" }, ...change };
     try {
-      await streamWebCompletion(
-        { id: "t", title: "", messages: [user], createdAt: 0, updatedAt: 0 },
+      const end = await streamWebCompletion(
+        { id: "t", title: "", messages, createdAt: 0, updatedAt: 0 },
         settings,
         new AbortController().signal,
-        { onDelta: (c) => (text += c), onDone: () => (text += "[done]") },
+        { onDelta: (c) => (text += c) },
       );
+      return `${text}[${end ?? "complete"}]`;
     } catch (err) {
       return `${text}|${err instanceof Error ? err.message : err}`;
     }
-    return text;
   }
+
+  const openAiEnd = (reason: string) =>
+    `data: {"choices":[{"delta":{"content":"par"}}]}\n\ndata: {"choices":[{"delta":{},"finish_reason":"${reason}"}]}\n\ndata: [DONE]\n\n`;
+  const anthropicEnd = (reason: string) =>
+    'data: {"type":"content_block_delta","delta":{"type":"text_delta","text":"par"}}\n\n' +
+    `data: {"type":"message_delta","delta":{"stop_reason":"${reason}"}}\n\ndata: {"type":"message_stop"}\n\n`;
+
+  test.each([
+    ["openai", openAiEnd("stop"), "par[complete]"],
+    ["openai", openAiEnd("length"), "par[cut-off]"],
+    ["deepseek", openAiEnd("insufficient_system_resource"), "par[cut-off]"],
+    ["openai", openAiEnd("content_filter"), "par[refused]"],
+    ["custom", 'data: {"choices":[{"delta":{"content":"par"}}]}\n\ndata: [DONE]\n\n', "par[complete]"],
+    ["openai", 'data: {"choices":[{"delta":{"content":"par"}}]}\n\n', "par[cut-off]"],
+    ["anthropic", anthropicEnd("end_turn"), "par[complete]"],
+    ["anthropic", anthropicEnd("max_tokens"), "par[cut-off]"],
+    ["anthropic", anthropicEnd("refusal"), "par[refused]"],
+    ["anthropic", 'data: {"type":"content_block_delta","delta":{"type":"text_delta","text":"par"}}\n\n', "par[cut-off]"],
+  ] as Array<[WebProviderId, string, string]>)("%s says how an answer ended (%#)", async (provider, sse, expected) => {
+    expect(await run(provider, sse, undefined, { customBaseUrl: "https://llm.test/v1", customModel: "m" })).toBe(expected);
+  });
+
+  test.each(["openai", "anthropic"] as const)("%s is asked to go on with an answer that was cut off", async (provider) => {
+    const answer: WebMessage = { id: "a", role: "assistant", content: "half an ans", incomplete: "cut-off", createdAt: 0 };
+    await run(provider, openAiEnd("stop"), [user("hi"), answer]);
+    const { messages } = JSON.parse(requests[0].body);
+    expect(messages.map((m: { role: string }) => m.role)).toEqual(["user", "assistant", "user"]);
+    expect(JSON.stringify(messages[1])).toContain("half an ans");
+    expect(JSON.stringify(messages[2])).toContain("Continue");
+  });
+
+  test("sends Claude no sampling settings, even when a temperature is set", async () => {
+    await run("anthropic", anthropicEnd("end_turn"), undefined, { temperature: 0.3 });
+    const body = JSON.parse(requests[0].body);
+    expect(Object.keys(body).filter((k) => ["temperature", "top_p", "top_k"].includes(k))).toEqual([]);
+    expect(body.max_tokens).toBeGreaterThan(4096);
+  });
+
+  test("sends a temperature only when one is set, and does without it when the model refuses", async () => {
+    await run("openai", openAiEnd("stop"));
+    expect(JSON.parse(requests[0].body)).not.toHaveProperty("temperature");
+
+    requests = [];
+    stubGlobal("fetch", async (url: string, init?: RequestInit) => {
+      requests.push({ url, body: String(init?.body) });
+      return String(init?.body).includes("temperature")
+        ? new Response('{"error":{"message":"Unsupported parameter: temperature"}}', { status: 400 })
+        : new Response(openAiEnd("stop"));
+    });
+    expect(await run("openai", "", undefined, { temperature: 0.3 })).toBe("par[complete]");
+    expect(JSON.parse(requests[0].body).temperature).toBe(0.3);
+    expect(requests).toHaveLength(2);
+  });
 
   test("reports Anthropic mid-stream errors", async () => {
     const sse =
@@ -145,16 +206,19 @@ describe("streamWebCompletion", () => {
 
   test("skips malformed chunks and reads a final line without a newline", async () => {
     const sse = 'data: {oops\n: ping\ndata: [DONE]\ndata: {"choices":[{"delta":{"content":"ok"}}]}';
-    expect(await run("openai", sse)).toBe("ok[done]");
+    expect(await run("openai", sse)).toBe("ok[complete]");
   });
 
   test("sends image and text attachments to Anthropic", async () => {
-    await run("anthropic", "", {
-      attachments: [
-        { id: "a", name: "p.png", kind: "image", dataUrl: image, size: 2 },
-        { id: "b", name: "n.txt", kind: "text", textContent: "note", size: 4 },
-      ],
-    });
+    await run("anthropic", anthropicEnd("end_turn"), [
+      {
+        ...user("hi"),
+        attachments: [
+          { id: "a", name: "p.png", kind: "image", dataUrl: image, size: 2 },
+          { id: "b", name: "n.txt", kind: "text", textContent: "note", size: 4 },
+        ],
+      },
+    ]);
     const { messages } = JSON.parse(requests[0].body);
     expect(messages).toEqual([
       {
@@ -169,32 +233,6 @@ describe("streamWebCompletion", () => {
 });
 
 describe("web settings storage", () => {
-  test("migrates a saved relay setup to direct mode and deletes its token", () => {
-    const local = memoryStore({
-      [STORAGE_SETTINGS_KEY]: JSON.stringify({
-        mode: "relay",
-        relayUrl: "https://relay.test/room/x",
-        relayToken: "secret-token",
-        relayName: "Mac",
-        providerId: "openai",
-        model: "gpt-4o",
-        keys: { openai: "sk-1" },
-        temperature: 0.3,
-      }),
-    });
-    const settings = loadWebSettings(local, memoryStore());
-    expect(settings).toEqual({
-      ...defaultWebSettings(),
-      providerId: "openai",
-      model: "gpt-4o",
-      keys: { openai: "sk-1" },
-      temperature: 0.3,
-    });
-    const stored = local.getItem(STORAGE_SETTINGS_KEY) ?? "";
-    expect(stored).not.toContain("relay");
-    expect(stored).not.toContain("secret-token");
-  });
-
   test("falls back to defaults on corrupt or malformed data", () => {
     for (const raw of ["{", "null", "[]", '{"providerId":"nope","keys":5,"temperature":"hot"}']) {
       expect(loadWebSettings(memoryStore({ [STORAGE_SETTINGS_KEY]: raw }), memoryStore())).toEqual(
@@ -218,5 +256,18 @@ describe("web settings storage", () => {
     saveWebSettings(settings, local, session);
     expect(session.getItem(SESSION_KEYS_KEY)).toBeNull();
     expect(loadWebSettings(local, session).keys).toEqual({ openai: "sk-1" });
+  });
+
+  test("a tab takes over another tab's new key, and keeps its own when keys are for the session", () => {
+    const local = memoryStore();
+    const tabA = { ...defaultWebSettings(), keys: { openai: "sk-1" } };
+    saveWebSettings({ ...tabA, model: "other", keys: { openai: "sk-1", gemini: "g-2" } }, local, memoryStore());
+    expect(followWebSettings(tabA, local, memoryStore())).toMatchObject({
+      model: "other",
+      keys: { openai: "sk-1", gemini: "g-2" },
+    });
+
+    saveWebSettings({ ...tabA, keyStorage: "session", keys: { gemini: "g-3" } }, local, memoryStore());
+    expect(followWebSettings(tabA, local, memoryStore())).toMatchObject({ keyStorage: "session", keys: { openai: "sk-1" } });
   });
 });

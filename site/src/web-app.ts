@@ -18,7 +18,16 @@ import {
   type WebSettings,
   type WebThread,
 } from "./web-providers";
-import { STORAGE_SETTINGS_KEY, loadWebSettings, saveWebSettings } from "./web-settings";
+import { endWriting, isBeingWritten, runAnswer, writingEnd } from "./web-answer";
+import { STORAGE_SETTINGS_KEY, followWebSettings, loadWebSettings, saveWebSettings } from "./web-settings";
+import {
+  STORAGE_DELETED_KEY,
+  STORAGE_THREADS_KEY,
+  saveThreads as writeThreads,
+  syncThreads,
+  type Unsaved,
+} from "./web-threads";
+import { createToasts } from "./web-toasts";
 
 type Lang = "zh" | "en";
 type SettingsTab = "cloud" | "general";
@@ -31,7 +40,6 @@ interface CmdEntry {
   href?: string;
 }
 
-const STORAGE_THREADS_KEY = "stoa.web.threads.v1";
 const STORAGE_ACTIVE_KEY = "stoa.web.activeThread.v1";
 const STORAGE_LANG_KEY = "stoa-lang";
 
@@ -40,7 +48,7 @@ const COPY = {
     newChat: "新对话",
     search: "搜索对话",
     settings: "设置",
-    getApp: "下载客户端",
+    getApp: "桌面端应用",
     greetMorning: "上午好，今天想聊点什么",
     greetAfternoon: "下午好，今天想聊点什么",
     greetEvening: "晚上好，今天想聊点什么",
@@ -67,7 +75,7 @@ const COPY = {
     dockNote: "密钥与对话记录仅保存在当前浏览器，直连模型厂商。",
     popCloudHeader: "云端模型 · 浏览器直连",
     popConfigure: "配置 API Key / 更多模型…",
-    popNativeApp: "需要本地 GGUF / MLX 离线推理与语音？下载桌面端 →",
+    popNativeApp: "想用本地模型和离线语音？了解桌面端应用 →",
     settingsTitle: "Stoa Web 设置",
     tabCloud: "云端 API (BYOK)",
     tabGeneral: "通用与数据",
@@ -78,12 +86,16 @@ const COPY = {
     modelLabel: "模型",
     customBaseLabel: "兼容 OpenAI 的 Base URL",
     customModelLabel: "模型 ID",
+    modelHelp: "可以选择下面的模型，也可以输入该服务商的其他模型名称。",
+    customIncomplete: "请填写 Base URL 和模型 ID",
     orOAuthBtn: "OpenRouter 一键 OAuth 登录",
     saveBtn: "保存并启用",
     savedToast: "设置已保存",
     privacyNote: "Stoa Web 是纯静态浏览器应用，没有后端代理。你的 API Key 仅存储在当前浏览器（默认 localStorage），请求由浏览器直接发往你选择的服务商。",
     sysPromptLabel: "系统提示词（System Prompt）",
-    tempLabel: "采样温度（Temperature）",
+    tempLabel: "采样温度（Temperature，0–2）",
+    tempDefault: "由模型决定",
+    tempHelp: "留空则由模型决定。Claude 和其他推理模型不使用这个值。",
     exportAllBtn: "导出全部对话 (.json)",
     clearAllBtn: "清空本地对话记录",
     cmdPlaceholder: "搜索对话或执行快捷命令…",
@@ -91,7 +103,7 @@ const COPY = {
     cmdThreads: "历史对话",
     cmdNewChat: "新建对话",
     cmdOpenSettings: "配置云端 API Key",
-    cmdDownload: "下载五端原生客户端（macOS / Win / Linux / iOS / Android）",
+    cmdDownload: "桌面端与手机端应用",
     cmdToggleTheme: "切换浅色 / 深色主题",
     cmdToggleLang: "Switch to English",
     cmdHintNav: "↑↓ 移动",
@@ -99,17 +111,26 @@ const COPY = {
     cmdHintEsc: "Esc 关闭",
     attachTooltip: "上传图片或代码/文本文件",
     previewBtnKey: "配置 API Key",
-    previewBtnApp: "下载原生客户端 →",
+    previewBtnApp: "了解桌面端应用 →",
     exportMd: "导出 Markdown",
     renamePrompt: "重命名对话：",
     deleteConfirm: "确定清空所有本地浏览器对话吗？",
+    deletedOne: "已删除对话",
+    deletedAll: "已清空对话",
+    undo: "撤销",
+    cutOff: "回答不完整，在这里中断了。",
+    refused: "模型拒绝继续回答。",
+    continueBtn: "继续",
+    unsavedAttachments: "浏览器存储空间已满：较早对话里的图片和文件没有保存，关闭此标签页后会丢失。删除一些对话可以腾出空间。",
+    unsavedAll: "浏览器存储空间已满：新的改动没有保存，关闭此标签页后会丢失。请导出对话，或删除一些对话。",
+    settingsUnsaved: "浏览器存储空间已满，设置没有保存",
     oauthSuccess: "OpenRouter 授权成功，已自动填入 API Key",
   },
   en: {
     newChat: "New chat",
     search: "Search",
     settings: "Settings",
-    getApp: "Get App",
+    getApp: "Desktop app",
     greetMorning: "Good morning, ",
     greetAfternoon: "Good afternoon, ",
     greetEvening: "Good evening, ",
@@ -137,7 +158,7 @@ const COPY = {
     dockNote: "Keys and conversations stay in your browser — requests go directly to your provider.",
     popCloudHeader: "Cloud Models · Direct from Browser",
     popConfigure: "Configure API Key / Providers…",
-    popNativeApp: "Need local GGUF / MLX models & offline voice? Get Desktop App →",
+    popNativeApp: "Want local models and offline voice? See the desktop app →",
     settingsTitle: "Stoa Web Settings",
     tabCloud: "Cloud API (BYOK)",
     tabGeneral: "General & Data",
@@ -148,12 +169,16 @@ const COPY = {
     modelLabel: "Model",
     customBaseLabel: "OpenAI-compatible Base URL",
     customModelLabel: "Model ID",
+    modelHelp: "Pick one below, or type the name of any other model this provider has.",
+    customIncomplete: "Enter both the base URL and the model ID",
     orOAuthBtn: "Sign in with OpenRouter OAuth",
     saveBtn: "Save & Activate",
     savedToast: "Settings saved",
     privacyNote: "Stoa Web is a pure static browser app with zero proxy backend. Your API keys stay in this browser (localStorage by default) and requests go directly from your browser to the chosen provider.",
     sysPromptLabel: "System Prompt",
-    tempLabel: "Temperature",
+    tempLabel: "Temperature (0–2)",
+    tempDefault: "Model default",
+    tempHelp: "Leave empty to let the model decide. Claude and other reasoning models do not use it.",
     exportAllBtn: "Export all conversations (.json)",
     clearAllBtn: "Clear local conversations",
     cmdPlaceholder: "Search conversations or run a command…",
@@ -161,7 +186,7 @@ const COPY = {
     cmdThreads: "Conversations",
     cmdNewChat: "New chat",
     cmdOpenSettings: "Configure Cloud API Key",
-    cmdDownload: "Download Native Apps (macOS / Win / Linux / iOS / Android)",
+    cmdDownload: "Desktop and phone apps",
     cmdToggleTheme: "Toggle Light / Dark Theme",
     cmdToggleLang: "切换到简体中文",
     cmdHintNav: "↑↓ Navigate",
@@ -169,10 +194,19 @@ const COPY = {
     cmdHintEsc: "Esc Close",
     attachTooltip: "Attach image or code/text file",
     previewBtnKey: "Configure API Key",
-    previewBtnApp: "Download Native App →",
+    previewBtnApp: "See the desktop app →",
     exportMd: "Export Markdown",
     renamePrompt: "Rename conversation:",
     deleteConfirm: "Clear all conversations stored in this browser?",
+    deletedOne: "Conversation deleted",
+    deletedAll: "Conversations cleared",
+    undo: "Undo",
+    cutOff: "This answer was cut off.",
+    refused: "The model declined to continue.",
+    continueBtn: "Continue",
+    unsavedAttachments: "This browser's storage is full: images and files in older conversations are not saved and will be gone when you close this tab. Delete some conversations to make room.",
+    unsavedAll: "This browser's storage is full: new changes are not saved and will be gone when you close this tab. Export your conversations, or delete some.",
+    settingsUnsaved: "This browser's storage is full, so the settings were not saved",
     oauthSuccess: "Signed in with OpenRouter — API key saved",
   },
 } as const;
@@ -200,7 +234,7 @@ const ICONS = {
 
 let lang: Lang = loadLang();
 let settings: WebSettings = loadWebSettings(localStorage, sessionStorage);
-let threads: WebThread[] = loadThreads();
+let threads: WebThread[] = syncThreads(localStorage, []);
 let activeThreadId: string = loadActiveThreadId();
 let draft = "";
 let attachments: WebAttachment[] = [];
@@ -212,9 +246,9 @@ let settingsTab: SettingsTab = "cloud";
 let cmdOpen = false;
 let cmdQuery = "";
 let cmdActiveIdx = 0;
-let isStreaming = false;
-let activeAbort: AbortController | null = null;
-let toastTimer: number | null = null;
+/** The answer being written in the open conversation. */
+let live: { msg: WebMessage; abort: AbortController } | null = null;
+let unsaved: Unsaved = null;
 
 function uid(): string {
   return `${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 8)}`;
@@ -226,42 +260,73 @@ function loadLang(): Lang {
   return navigator.language.toLowerCase().startsWith("zh") ? "zh" : "en";
 }
 
-function saveSettings(): void {
-  saveWebSettings(settings, localStorage, sessionStorage);
+function saveSettings(): boolean {
+  try {
+    saveWebSettings(settings, localStorage, sessionStorage);
+    return true;
+  } catch {
+    showToast(COPY[lang].settingsUnsaved);
+    return false;
+  }
 }
 
-function loadThreads(): WebThread[] {
+function saveThreads(change?: { remove?: readonly string[]; restore?: readonly string[] }): void {
+  ({ threads, unsaved } = writeThreads(localStorage, threads, { ...change, liveId: live?.msg.id }));
+  ensureActiveThread();
   try {
-    const raw = localStorage.getItem(STORAGE_THREADS_KEY);
-    if (raw) {
-      const parsed = JSON.parse(raw) as WebThread[];
-      if (Array.isArray(parsed) && parsed.length > 0) return parsed;
-    }
+    localStorage.setItem(STORAGE_ACTIVE_KEY, activeThreadId);
   } catch {
-    // ignore
+    unsaved = "all";
   }
-  return [createEmptyThread()];
 }
 
-function saveThreads(): void {
-  const trimmed = threads.slice(0, 40).map((t) => ({
-    ...t,
-    messages: t.messages.slice(-80),
-  }));
-  try {
-    localStorage.setItem(STORAGE_THREADS_KEY, JSON.stringify(trimmed));
-  } catch {
-    const textOnly = trimmed.map((t) => ({
-      ...t,
-      messages: t.messages.map((m) => ({ ...m, attachments: undefined })),
-    }));
-    try {
-      localStorage.setItem(STORAGE_THREADS_KEY, JSON.stringify(textOnly));
-    } catch {
-      // ignore
-    }
+/** Saves while an answer is being written, and shows what that brought in from other tabs. */
+function saveAndRepaint(): void {
+  const before = getActiveThread();
+  saveThreads();
+  repaintThreads(before);
+}
+
+/** Takes over what another tab saved or deleted, without disturbing what is being typed here. */
+function followOtherTabs(): void {
+  const before = getActiveThread();
+  threads = syncThreads(localStorage, threads, live?.msg.id);
+  ensureActiveThread();
+  repaintThreads(before);
+  watchOtherWriter();
+}
+
+function repaintThreads(before: WebThread): void {
+  const active = getActiveThread();
+  if (active.id !== before.id) {
+    stopStreaming();
+    render();
+    return;
   }
-  localStorage.setItem(STORAGE_ACTIVE_KEY, activeThreadId);
+  const list = document.querySelector(".sb-threads");
+  if (list) list.innerHTML = renderThreadListHtml();
+  if (active === before) return;
+  const title = document.querySelector(".tb-title-btn");
+  if (title) title.textContent = active.title;
+  const scroller = document.getElementById("wb-scroll");
+  if (scroller && active.messages.length > 0) scroller.innerHTML = renderFeedHtml(active);
+}
+
+/** The open conversation as other tabs left it: an empty one when they deleted it. */
+function syncActiveThread(): WebThread {
+  threads = syncThreads(localStorage, threads, live?.msg.id);
+  if (!threads.some((t) => t.id === activeThreadId)) {
+    const t = createEmptyThread();
+    threads = [t, ...threads];
+    activeThreadId = t.id;
+  }
+  return getActiveThread();
+}
+
+function ensureActiveThread(): void {
+  if (threads.some((t) => t.id === activeThreadId)) return;
+  if (threads.length === 0) threads = [createEmptyThread()];
+  activeThreadId = threads[0].id;
 }
 
 function createEmptyThread(): WebThread {
@@ -272,6 +337,8 @@ function createEmptyThread(): WebThread {
 function loadActiveThreadId(): string {
   const saved = localStorage.getItem(STORAGE_ACTIVE_KEY);
   if (saved && threads.some((t) => t.id === saved)) return saved;
+  // The one open last time was an empty one, which is not saved.
+  threads = [createEmptyThread(), ...threads];
   return threads[0].id;
 }
 
@@ -290,14 +357,25 @@ function getGreetingHtml(): string {
   return `${escapeHtml(pre)}<em>${escapeHtml(d.greetItalic)}</em>`;
 }
 
-function showToast(msg: string): void {
-  const el = document.getElementById("toast");
+const showToast = createToasts((toasts) => {
+  const el = document.getElementById("toasts");
   if (!el) return;
-  el.textContent = msg;
-  el.classList.add("show");
-  if (toastTimer) window.clearTimeout(toastTimer);
-  toastTimer = window.setTimeout(() => el.classList.remove("show"), 2200);
-}
+  el.replaceChildren(
+    ...toasts.map((toast) => {
+      const row = document.createElement("div");
+      row.className = "wb-toast";
+      row.textContent = toast.text;
+      if (toast.undo) {
+        const btn = document.createElement("button");
+        btn.type = "button";
+        btn.textContent = COPY[lang].undo;
+        btn.addEventListener("click", toast.undo);
+        row.append(btn);
+      }
+      return row;
+    }),
+  );
+});
 
 function isDarkTheme(): boolean {
   const attr = document.documentElement.getAttribute("data-ran-theme");
@@ -348,24 +426,26 @@ function selectThread(id: string): void {
   render();
 }
 
-function deleteThread(id: string): void {
-  if (threads.length <= 1) {
-    threads = [createEmptyThread()];
-    activeThreadId = threads[0].id;
-  } else {
-    threads = threads.filter((t) => t.id !== id);
-    if (activeThreadId === id) activeThreadId = threads[0].id;
-  }
-  saveThreads();
+function deleteThreads(ids: readonly string[], toast: string): void {
+  const removed = threads.filter((t) => ids.includes(t.id));
+  const wasActive = activeThreadId;
+  if (ids.includes(wasActive)) stopStreaming();
+  saveThreads({ remove: ids });
   render();
+  showToast(toast, () => {
+    threads = [...removed, ...threads];
+    if (ids.includes(wasActive) && getActiveThread().messages.length === 0) activeThreadId = wasActive;
+    saveThreads({ restore: ids });
+    render();
+  });
 }
 
 function renameThread(id: string): void {
-  const t = threads.find((x) => x.id === id);
-  if (!t) return;
-  const next = window.prompt(COPY[lang].renamePrompt, t.title)?.trim();
+  const title = threads.find((t) => t.id === id)?.title;
+  if (title === undefined) return;
+  const next = window.prompt(COPY[lang].renamePrompt, title)?.trim();
   if (!next) return;
-  t.title = next;
+  threads = threads.map((t) => (t.id === id ? { ...t, title: next, titledAt: Date.now() } : t));
   saveThreads();
   render();
 }
@@ -394,11 +474,22 @@ function downloadBlob(filename: string, content: string, mime: string): void {
 }
 
 function stopStreaming(): void {
-  if (activeAbort) {
-    activeAbort.abort();
-    activeAbort = null;
-  }
-  isStreaming = false;
+  if (!live) return;
+  live.abort.abort();
+  endWriting(live.msg);
+  live = null;
+}
+
+let otherWriterTimer: number | undefined;
+/** Offers Continue once a tab that was writing the last answer has gone silent. */
+function watchOtherWriter(): void {
+  window.clearTimeout(otherWriterTimer);
+  const last = getActiveThread().messages.at(-1);
+  if (!last || last.id === live?.msg.id || !isBeingWritten(last)) return;
+  otherWriterTimer = window.setTimeout(() => {
+    const scroller = document.getElementById("wb-scroll");
+    if (scroller) scroller.innerHTML = renderFeedHtml(getActiveThread());
+  }, writingEnd(last) - Date.now() + 100);
 }
 
 function focusComposer(): void {
@@ -433,11 +524,11 @@ async function handleFiles(fileList: FileList | File[]): Promise<void> {
 }
 
 async function sendPrompt(overrideText?: string): Promise<void> {
-  if (isStreaming) return;
+  if (live) return;
   const text = (overrideText ?? draft).trim();
   if (!text && attachments.length === 0) return;
 
-  const thread = getActiveThread();
+  const thread = syncActiveThread();
   if (thread.messages.length === 0 && text) thread.title = text.replace(/\s+/g, " ").slice(0, 36);
 
   thread.messages.push({
@@ -448,150 +539,89 @@ async function sendPrompt(overrideText?: string): Promise<void> {
     createdAt: Date.now(),
   });
 
-  const configured = isWebConfigured(settings);
-  const endpointInfo = getActiveEndpointLabel(settings, lang);
-  const assistantMsg: WebMessage = {
-    id: uid(),
-    role: "assistant",
-    content: "",
-    reasoning: "",
-    model: configured ? endpointInfo.label : lang === "zh" ? "预览模式" : "Preview",
-    isPreview: !configured,
-    createdAt: Date.now(),
-  };
+  const assistantMsg = createAnswer();
   thread.messages.push(assistantMsg);
   thread.updatedAt = Date.now();
 
   if (overrideText === undefined) draft = "";
   attachments = [];
   modelMenuOpen = false;
-  isStreaming = true;
-  activeAbort = new AbortController();
-  saveThreads();
-  render();
-  scrollToBottom();
-
-  let rafScheduled = false;
-  const scheduleStreamPaint = () => {
-    if (rafScheduled) return;
-    rafScheduled = true;
-    window.requestAnimationFrame(() => {
-      rafScheduled = false;
-      updateStreamingMessageDom(assistantMsg);
-    });
-  };
-
-  try {
-    if (configured) {
-      await streamWebCompletion(thread, settings, activeAbort.signal, {
-        onReasoning: (c) => {
-          assistantMsg.reasoning = (assistantMsg.reasoning ?? "") + c;
-          scheduleStreamPaint();
-        },
-        onDelta: (c) => {
-          assistantMsg.content += c;
-          scheduleStreamPaint();
-        },
-        onDone: () => undefined,
-      });
-    } else {
-      await streamPreviewDemo(text, lang, activeAbort.signal, {
-        onReasoning: (c) => {
-          assistantMsg.reasoning = (assistantMsg.reasoning ?? "") + c;
-          scheduleStreamPaint();
-        },
-        onDelta: (c) => {
-          assistantMsg.content += c;
-          scheduleStreamPaint();
-        },
-        onDone: () => undefined,
-      });
-    }
-  } catch (err) {
-    if (!(err instanceof DOMException && err.name === "AbortError")) {
-      assistantMsg.error = err instanceof Error ? err.message : String(err);
-    }
-  } finally {
-    isStreaming = false;
-    activeAbort = null;
-    thread.updatedAt = Date.now();
-    saveThreads();
-    render();
-    scrollToBottom();
-  }
+  await streamAnswer(thread, assistantMsg, text);
 }
 
-async function regenerateLast(): Promise<void> {
-  if (isStreaming) return;
-  const thread = getActiveThread();
-  const revIdx = [...thread.messages].reverse().findIndex((m) => m.role === "assistant");
-  if (revIdx === -1) return;
-  const idx = thread.messages.length - 1 - revIdx;
-  const prevUser = thread.messages.slice(0, idx).reverse().find((m) => m.role === "user");
-  if (!prevUser) return;
-  thread.messages = thread.messages.slice(0, idx);
-
+function createAnswer(): WebMessage {
   const configured = isWebConfigured(settings);
-  const endpointInfo = getActiveEndpointLabel(settings, lang);
-  const assistantMsg: WebMessage = {
+  return {
     id: uid(),
     role: "assistant",
     content: "",
     reasoning: "",
-    model: configured ? endpointInfo.label : lang === "zh" ? "预览模式" : "Preview",
+    model: configured ? getActiveEndpointLabel(settings, lang).label : lang === "zh" ? "预览模式" : "Preview",
     isPreview: !configured,
     createdAt: Date.now(),
   };
-  thread.messages.push(assistantMsg);
-  isStreaming = true;
-  activeAbort = new AbortController();
-  render();
+}
 
+/** Streams into `msg`, the last message of `thread`: a new answer, or the rest of one that was cut off. */
+async function streamAnswer(thread: WebThread, msg: WebMessage, prompt: string): Promise<void> {
+  const abort = new AbortController();
+  const own = { msg, abort };
+  live = own;
   let rafScheduled = false;
-  const scheduleStreamPaint = () => {
+  const paint = () => {
     if (rafScheduled) return;
     rafScheduled = true;
     window.requestAnimationFrame(() => {
       rafScheduled = false;
-      updateStreamingMessageDom(assistantMsg);
+      if (live === own) updateStreamingMessageDom(msg);
     });
   };
-  try {
-    if (configured) {
-      await streamWebCompletion(thread, settings, activeAbort.signal, {
-        onReasoning: (c) => {
-          assistantMsg.reasoning = (assistantMsg.reasoning ?? "") + c;
-          scheduleStreamPaint();
-        },
-        onDelta: (c) => {
-          assistantMsg.content += c;
-          scheduleStreamPaint();
-        },
-        onDone: () => undefined,
-      });
-    } else {
-      await streamPreviewDemo(prevUser.content, lang, activeAbort.signal, {
-        onReasoning: (c) => {
-          assistantMsg.reasoning = (assistantMsg.reasoning ?? "") + c;
-          scheduleStreamPaint();
-        },
-        onDelta: (c) => {
-          assistantMsg.content += c;
-          scheduleStreamPaint();
-        },
-        onDone: () => undefined,
-      });
-    }
-  } catch (err) {
-    if (!(err instanceof DOMException && err.name === "AbortError")) {
-      assistantMsg.error = err instanceof Error ? err.message : String(err);
-    }
-  } finally {
-    isStreaming = false;
-    activeAbort = null;
-    saveThreads();
+  const answered = runAnswer(
+    msg,
+    abort.signal,
+    async (cb) => {
+      if (!msg.isPreview) return streamWebCompletion(thread, settings, abort.signal, cb);
+      await streamPreviewDemo(prompt, lang, abort.signal, cb);
+      return undefined;
+    },
+    { change: paint, save: saveAndRepaint },
+  );
+  render();
+  scrollToBottom();
+  await answered;
+  // Stopped, and maybe already answering something else.
+  if (live !== own) return;
+  live = null;
+  render();
+  scrollToBottom();
+}
+
+async function regenerateLast(): Promise<void> {
+  if (live) return;
+  const thread = syncActiveThread();
+  const old = thread.messages.findLast((m) => m.role === "assistant");
+  const prevUser = old && thread.messages.slice(0, thread.messages.indexOf(old)).findLast((m) => m.role === "user");
+  if (!old || !prevUser || isBeingWritten(old)) {
     render();
+    return;
   }
+  const answer = createAnswer();
+  thread.messages = [...thread.messages.filter((m) => m !== old), answer];
+  thread.replaced = [...(thread.replaced ?? []), old.id];
+  thread.updatedAt = Date.now();
+  await streamAnswer(thread, answer, prevUser.content);
+}
+
+async function continueLast(): Promise<void> {
+  if (live) return;
+  const thread = syncActiveThread();
+  const last = thread.messages.at(-1);
+  if (last?.incomplete !== "cut-off" || last.isPreview || isBeingWritten(last)) {
+    render();
+    return;
+  }
+  thread.updatedAt = Date.now();
+  await streamAnswer(thread, last, "");
 }
 
 function updateStreamingMessageDom(msg: WebMessage): void {
@@ -694,6 +724,16 @@ function renderAssistantInnerHtml(msg: WebMessage, live: boolean): string {
     parts.push(`<span class="stream-caret" aria-hidden="true"></span>`);
   }
   if (msg.error) parts.push(`<div class="msg-error">${escapeHtml(msg.error)}</div>`);
+  if (msg.incomplete && !live) {
+    const canContinue = msg.incomplete === "cut-off" && !msg.isPreview && getActiveThread().messages.at(-1) === msg;
+    parts.push(
+      `<div class="cut-note"><span>${escapeHtml(msg.incomplete === "refused" ? dict.refused : dict.cutOff)}</span>${
+        canContinue
+          ? `<button type="button" class="btn-quiet-sm" data-action="continue">${escapeHtml(dict.continueBtn)}</button>`
+          : ""
+      }</div>`,
+    );
+  }
   if (msg.isPreview && !live && !msg.error) {
     parts.push(
       `<div class="preview-cta-row"><button type="button" class="btn-ink-sm" data-action="open-settings-cloud">${escapeHtml(
@@ -712,11 +752,11 @@ function renderModelPopoverHtml(): string {
   let hasAnyKey = false;
   for (const p of WEB_PROVIDERS) {
     const key = (settings.keys[p.id] ?? "").trim();
-    const isCustomReady = p.id === "custom" && Boolean(settings.customBaseUrl.trim());
-    if (!key && !isCustomReady) continue;
+    const isCustomReady = Boolean(settings.customBaseUrl.trim() && settings.customModel.trim());
+    if (p.id === "custom" ? !isCustomReady : !key) continue;
     hasAnyKey = true;
-    const modelList =
-      p.id === "custom" ? [settings.customModel.trim() || "custom-model"] : p.models;
+    const typedModel = settings.providerId === p.id && !p.models.includes(settings.model) ? [settings.model] : [];
+    const modelList = p.id === "custom" ? [settings.customModel.trim()] : [...typedModel, ...p.models];
     for (const m of modelList) {
       const selected =
         settings.providerId === p.id &&
@@ -786,10 +826,10 @@ function renderComposerHtml(): string {
         </button>
       </div>
       <button type="button" class="composer-send${
-        isStreaming ? " streaming" : canSend ? " ready" : ""
-      }" data-action="${isStreaming ? "stop" : "send"}" aria-label="${
-        isStreaming ? "Stop" : "Send"
-      }">${isStreaming ? ICONS.stop : ICONS.arrowUp}</button>
+        live ? " streaming" : canSend ? " ready" : ""
+      }" data-action="${live ? "stop" : "send"}" aria-label="${
+        live ? "Stop" : "Send"
+      }">${live ? ICONS.stop : ICONS.arrowUp}</button>
     </div>
   </div>`;
 }
@@ -819,22 +859,26 @@ function renderSettingsModalHtml(): string {
           </div>
           <div>
             <label class="field-label">${escapeHtml(dict.customModelLabel)}</label>
-            <input id="set-custom-model" class="field-input field-mono" type="text" placeholder="gpt-4o" value="${escapeHtml(
+            <input id="set-custom-model" class="field-input field-mono" type="text" value="${escapeHtml(
               settings.customModel,
             )}" />
           </div>`
         : `<div>
-            <label class="field-label">${escapeHtml(dict.modelLabel)}</label>
-            <select id="set-model-select" class="field-select field-mono">
+            <label class="field-label" for="set-model">${escapeHtml(dict.modelLabel)}</label>
+            <input id="set-model" class="field-input field-mono" type="text" autocomplete="off" spellcheck="false" placeholder="${escapeHtml(
+              preset.defaultModel,
+            )}" value="${escapeHtml(settings.model)}" />
+            <p class="field-help">${escapeHtml(dict.modelHelp)}</p>
+            <div class="provider-pills model-pills">
               ${preset.models
                 .map(
                   (m) =>
-                    `<option value="${escapeHtml(m)}"${
-                      settings.model === m ? " selected" : ""
-                    }>${escapeHtml(m)}</option>`,
+                    `<button type="button" class="provider-pill field-mono" data-fill-model="${escapeHtml(m)}">${escapeHtml(
+                      m,
+                    )}</button>`,
                 )
                 .join("")}
-            </select>
+            </div>
           </div>`;
 
     tabBody = `
@@ -880,12 +924,11 @@ function renderSettingsModalHtml(): string {
         )}</textarea>
       </div>
       <div>
-        <label class="field-label">${escapeHtml(dict.tempLabel)}: <span id="temp-val">${settings.temperature.toFixed(
-          1,
-        )}</span></label>
-        <input id="set-temp" type="range" min="0" max="1.5" step="0.1" value="${
-          settings.temperature
-        }" style="width:100%" />
+        <label class="field-label" for="set-temp">${escapeHtml(dict.tempLabel)}</label>
+        <input id="set-temp" class="field-input field-mono" type="number" min="0" max="2" step="0.1" placeholder="${escapeHtml(
+          dict.tempDefault,
+        )}" value="${settings.temperature ?? ""}" />
+        <p class="field-help">${escapeHtml(dict.tempHelp)}</p>
       </div>
       <div class="row-actions">
         <button type="button" class="btn-ink-sm" data-action="save-general">${escapeHtml(
@@ -960,23 +1003,10 @@ function renderCmdModalHtml(): string {
   </div>`;
 }
 
-function render(): void {
-  const app = document.getElementById("app");
-  if (!app) return;
+function renderThreadListHtml(): string {
   const dict = COPY[lang];
-  const thread = getActiveThread();
-  const isWelcome = thread.messages.length === 0;
-  const configured = isWebConfigured(settings);
-  const ep = getActiveEndpointLabel(settings, lang);
-  const dark = isDarkTheme();
-
-  app.className = `wb-shell${sidebarCollapsed ? " sidebar-collapsed" : ""}${
-    mobileSidebarOpen ? " mobile-sidebar-open" : ""
-  }`;
-
   const grouped = groupNonEmptyThreads();
-  const threadsHtml =
-    grouped.length === 0
+  return grouped.length === 0
       ? `<div class="sb-empty">${escapeHtml(dict.emptySidebar)}</div>`
       : grouped
           .map(
@@ -1002,6 +1032,78 @@ function render(): void {
                 .join(""),
           )
           .join("");
+}
+
+function renderFeedHtml(thread: WebThread): string {
+  const dict = COPY[lang];
+  return `<div class="msg-feed">
+    ${thread.messages
+      .map((m, idx) => {
+        if (m.role === "user") {
+          const attHtml = m.attachments?.length
+            ? `<div class="msg-attachments">${m.attachments
+                .map((a) =>
+                  a.kind === "image" && a.dataUrl
+                    ? `<img class="msg-att-img" src="${escapeHtml(a.dataUrl)}" alt="${escapeHtml(a.name)}" />`
+                    : `<span class="msg-att-file">${escapeHtml(a.name)}</span>`,
+                )
+                .join("")}</div>`
+            : "";
+          return `<div class="msg-row user">${attHtml}<div class="msg-user-bubble">${escapeHtml(
+            m.content,
+          )}</div></div>`;
+        }
+        const isLive = live?.msg.id === m.id || isBeingWritten(m);
+        return `<div class="msg-row assistant">
+          <div class="msg-assistant-body" id="msg-body-${m.id}">${renderAssistantInnerHtml(
+            m,
+            isLive,
+          )}</div>
+          ${
+            !isLive
+              ? `<div class="msg-meta-bar">
+                  <button type="button" class="msg-action-btn" data-copy-msg="${m.id}">${ICONS.copy}<span>${escapeHtml(
+                    dict.copy,
+                  )}</span></button>
+                  ${
+                    idx === thread.messages.length - 1
+                      ? `<button type="button" class="msg-action-btn" data-action="regenerate">${ICONS.refresh}<span>${escapeHtml(
+                          dict.regenerate,
+                        )}</span></button>`
+                      : ""
+                  }
+                  ${m.model ? `<span class="msg-model-tag">${escapeHtml(m.model)}</span>` : ""}
+                </div>`
+              : ""
+          }
+        </div>`;
+      })
+      .join("")}
+  </div>`;
+}
+
+function renderUnsavedHtml(): string {
+  if (!unsaved) return "";
+  const dict = COPY[lang];
+  return `<div class="save-notice" role="alert">${escapeHtml(
+    unsaved === "all" ? dict.unsavedAll : dict.unsavedAttachments,
+  )}</div>`;
+}
+
+function render(): void {
+  const app = document.getElementById("app");
+  if (!app) return;
+  const dict = COPY[lang];
+  const thread = getActiveThread();
+  watchOtherWriter();
+  const isWelcome = thread.messages.length === 0;
+  const configured = isWebConfigured(settings);
+  const ep = getActiveEndpointLabel(settings, lang);
+  const dark = isDarkTheme();
+
+  app.className = `wb-shell${sidebarCollapsed ? " sidebar-collapsed" : ""}${
+    mobileSidebarOpen ? " mobile-sidebar-open" : ""
+  }`;
 
   const statusCardTitle = configured ? ep.label : dict.statusPreviewTitle;
   const statusCardSub = configured ? dict.statusCloudSub : dict.statusPreviewSub;
@@ -1024,51 +1126,6 @@ function render(): void {
     </div>
   </div>`;
 
-  const feedHtml = `<div class="msg-feed">
-    ${thread.messages
-      .map((m, idx) => {
-        if (m.role === "user") {
-          const attHtml = m.attachments?.length
-            ? `<div class="msg-attachments">${m.attachments
-                .map((a) =>
-                  a.kind === "image" && a.dataUrl
-                    ? `<img class="msg-att-img" src="${escapeHtml(a.dataUrl)}" alt="${escapeHtml(a.name)}" />`
-                    : `<span class="msg-att-file">${escapeHtml(a.name)}</span>`,
-                )
-                .join("")}</div>`
-            : "";
-          return `<div class="msg-row user">${attHtml}<div class="msg-user-bubble">${escapeHtml(
-            m.content,
-          )}</div></div>`;
-        }
-        const isLastStreaming = isStreaming && idx === thread.messages.length - 1;
-        return `<div class="msg-row assistant">
-          <div class="msg-assistant-body" id="msg-body-${m.id}">${renderAssistantInnerHtml(
-            m,
-            isLastStreaming,
-          )}</div>
-          ${
-            !isLastStreaming
-              ? `<div class="msg-meta-bar">
-                  <button type="button" class="msg-action-btn" data-copy-msg="${m.id}">${ICONS.copy}<span>${escapeHtml(
-                    dict.copy,
-                  )}</span></button>
-                  ${
-                    idx === thread.messages.length - 1
-                      ? `<button type="button" class="msg-action-btn" data-action="regenerate">${ICONS.refresh}<span>${escapeHtml(
-                          dict.regenerate,
-                        )}</span></button>`
-                      : ""
-                  }
-                  ${m.model ? `<span class="msg-model-tag">${escapeHtml(m.model)}</span>` : ""}
-                </div>`
-              : ""
-          }
-        </div>`;
-      })
-      .join("")}
-  </div>`;
-
   app.innerHTML = `
     <div class="wb-backdrop" data-action="close-mobile-sidebar"></div>
     <aside class="wb-sidebar" aria-label="Sidebar">
@@ -1089,7 +1146,7 @@ function render(): void {
           <span class="sb-kbd">⌘K</span>
         </button>
       </div>
-      <nav class="sb-threads" aria-label="Conversations">${threadsHtml}</nav>
+      <nav class="sb-threads" aria-label="Conversations">${renderThreadListHtml()}</nav>
       <div class="sb-foot">
         <button type="button" class="sb-status-card" data-action="open-settings-cloud">
           <span class="sb-status-left">
@@ -1134,8 +1191,9 @@ function render(): void {
         </div>
       </header>
 
+      ${renderUnsavedHtml()}
       <main class="wb-scroll${isWelcome ? " is-welcome" : ""}" id="wb-scroll">
-        ${isWelcome ? welcomeHtml : feedHtml}
+        ${isWelcome ? welcomeHtml : renderFeedHtml(thread)}
       </main>
 
       ${
@@ -1161,7 +1219,7 @@ function bindDynamicElements(): void {
       draft = ta.value;
       autoResizeTextarea(ta);
       const sendBtn = document.querySelector(".composer-send");
-      if (sendBtn && !isStreaming) {
+      if (sendBtn && !live) {
         sendBtn.classList.toggle("ready", Boolean(draft.trim() || attachments.length > 0));
       }
     });
@@ -1204,12 +1262,6 @@ function bindDynamicElements(): void {
   keySession?.addEventListener("change", () => {
     settings.keyStorage = keySession.checked ? "session" : "local";
     saveSettings();
-  });
-
-  const tempRange = document.getElementById("set-temp") as HTMLInputElement | null;
-  tempRange?.addEventListener("input", () => {
-    const lbl = document.getElementById("temp-val");
-    if (lbl) lbl.textContent = Number(tempRange.value).toFixed(1);
   });
 
   const cmdInput = document.getElementById("cmd-input") as HTMLInputElement | null;
@@ -1305,7 +1357,7 @@ document.addEventListener("click", (e) => {
   if (deleteThreadBtn) {
     e.stopPropagation();
     const id = deleteThreadBtn.getAttribute("data-delete-thread");
-    if (id) deleteThread(id);
+    if (id) deleteThreads([id], COPY[lang].deletedOne);
     return;
   }
 
@@ -1335,16 +1387,22 @@ document.addEventListener("click", (e) => {
     return;
   }
 
+  const fillModelBtn = target.closest("[data-fill-model]") as HTMLElement | null;
+  if (fillModelBtn) {
+    const input = document.getElementById("set-model") as HTMLInputElement | null;
+    if (input) input.value = fillModelBtn.getAttribute("data-fill-model") ?? "";
+    return;
+  }
+
   const settingsProvBtn = target.closest("[data-settings-provider]") as HTMLElement | null;
   if (settingsProvBtn) {
     const prov = settingsProvBtn.getAttribute("data-settings-provider") as WebProviderId;
     const curKeyEl = document.getElementById("set-api-key") as HTMLInputElement | null;
     if (curKeyEl) settings.keys[settings.providerId] = curKeyEl.value.trim();
-    settings.providerId = prov;
-    const preset = getProviderPreset(prov);
-    if (prov !== "custom" && !preset.models.includes(settings.model)) {
-      settings.model = preset.defaultModel;
+    if (prov !== settings.providerId && prov !== "custom") {
+      settings.model = getProviderPreset(prov).defaultModel;
     }
+    settings.providerId = prov;
     render();
     return;
   }
@@ -1425,6 +1483,9 @@ function runAction(act: string): void {
     case "regenerate":
       void regenerateLast();
       break;
+    case "continue":
+      void continueLast();
+      break;
     case "openrouter-oauth":
       void startOpenRouterOAuth();
       break;
@@ -1436,27 +1497,29 @@ function runAction(act: string): void {
           (document.getElementById("set-custom-url") as HTMLInputElement | null)?.value.trim() ?? "";
         settings.customModel =
           (document.getElementById("set-custom-model") as HTMLInputElement | null)?.value.trim() ?? "";
+        if (Boolean(settings.customBaseUrl) !== Boolean(settings.customModel)) {
+          showToast(COPY[lang].customIncomplete);
+          break;
+        }
       } else {
-        const sel = document.getElementById("set-model-select") as HTMLSelectElement | null;
-        if (sel) settings.model = sel.value;
+        const typed = (document.getElementById("set-model") as HTMLInputElement | null)?.value.trim();
+        settings.model = typed || getProviderPreset(settings.providerId).defaultModel;
       }
-      saveSettings();
+      if (saveSettings()) showToast(COPY[lang].savedToast);
       settingsOpen = false;
-      showToast(COPY[lang].savedToast);
       render();
       break;
     }
-    case "save-general":
+    case "save-general": {
       settings.systemPrompt =
         (document.getElementById("set-sys-prompt") as HTMLTextAreaElement | null)?.value ?? "";
-      settings.temperature = Number(
-        (document.getElementById("set-temp") as HTMLInputElement | null)?.value ?? 0.7,
-      );
-      saveSettings();
+      const temp = (document.getElementById("set-temp") as HTMLInputElement | null)?.value ?? "";
+      settings.temperature = temp === "" ? null : Math.min(2, Math.max(0, Number(temp)));
+      if (saveSettings()) showToast(COPY[lang].savedToast);
       settingsOpen = false;
-      showToast(COPY[lang].savedToast);
       render();
       break;
+    }
     case "export-all":
       downloadBlob(
         `stoa-web-threads-${new Date().toISOString().slice(0, 10)}.json`,
@@ -1466,11 +1529,12 @@ function runAction(act: string): void {
       break;
     case "clear-all":
       if (window.confirm(COPY[lang].deleteConfirm)) {
-        threads = [createEmptyThread()];
-        activeThreadId = threads[0].id;
-        saveThreads();
         settingsOpen = false;
-        render();
+        syncActiveThread();
+        deleteThreads(
+          threads.map((t) => t.id),
+          COPY[lang].deletedAll,
+        );
       }
       break;
   }
@@ -1510,7 +1574,7 @@ document.addEventListener("keydown", (e) => {
       settingsOpen = false;
       modelMenuOpen = false;
       render();
-    } else if (isStreaming) {
+    } else if (live) {
       stopStreaming();
       render();
     }
@@ -1520,13 +1584,26 @@ document.addEventListener("keydown", (e) => {
 // Another tab changed where keys are kept: follow it, or our next save would undo that,
 // putting removed keys back or erasing the ones it just saved.
 window.addEventListener("storage", (e) => {
+  if (e.key === STORAGE_THREADS_KEY || e.key === STORAGE_DELETED_KEY) {
+    followOtherTabs();
+    return;
+  }
   if (e.key !== STORAGE_SETTINGS_KEY) return;
-  const saved = loadWebSettings(localStorage, sessionStorage);
-  if (saved.keyStorage === settings.keyStorage) return;
-  // Take over everything it saved. Keys this tab kept for the session never move to permanent storage.
-  settings = { ...saved, keys: saved.keyStorage === "session" ? settings.keys : saved.keys };
-  saveSettings();
-  if (settingsOpen) render();
+  const moved = settings.keyStorage;
+  settings = followWebSettings(settings, localStorage, sessionStorage);
+  // The keys move to where the other tab chose to keep them.
+  if (settings.keyStorage !== moved) saveSettings();
+  const typing = document.activeElement?.id === "composer-ta";
+  render();
+  if (typing) focusComposer();
+});
+
+// Stopped first: the browser ends the request anyway, which would be saved as a network error.
+window.addEventListener("pagehide", () => {
+  if (!live) return;
+  stopStreaming();
+  saveThreads();
+  render();
 });
 
 async function boot(): Promise<void> {
@@ -1539,8 +1616,7 @@ async function boot(): Promise<void> {
     if (key) {
       settings.keys.openrouter = key;
       settings.providerId = "openrouter";
-      saveSettings();
-      showToast(COPY[lang].oauthSuccess);
+      if (saveSettings()) showToast(COPY[lang].oauthSuccess);
       render();
     }
   } catch (err) {

@@ -7,6 +7,7 @@ import {
   BUILD_GUIDE_URL,
   DEFAULT_TAG,
   DEFAULT_VERSION,
+  DOWNLOADS_PUBLIC,
   FAQ_ITEMS,
   I18N,
   RELEASED_PLATFORMS,
@@ -32,6 +33,13 @@ if (process.argv.includes("--for-deploy")) {
   }
 }
 
+/** Bun would embed every font in the stylesheet; `publishFonts` serves them as files instead. */
+const bundleOptions: Partial<Bun.BuildConfig> = {
+  target: "browser",
+  minify: true,
+  external: ["*.woff2", "*.woff"],
+};
+
 fs.rmSync(distDir, { recursive: true, force: true });
 fs.mkdirSync(downloadDistDir, { recursive: true });
 
@@ -46,7 +54,7 @@ const softwareJsonLd = {
   name: "Stoa",
   alternateName: "Stoa Local-First AI Workbench",
   url: `${SITE_ORIGIN}/`,
-  downloadUrl: `${SITE_ORIGIN}/download`,
+  ...(DOWNLOADS_PUBLIC ? { downloadUrl: `${SITE_ORIGIN}/download`, codeRepository: REPO_URL } : {}),
   softwareVersion: DEFAULT_VERSION,
   datePublished: today,
   applicationCategory: "DeveloperApplication",
@@ -54,7 +62,6 @@ const softwareJsonLd = {
   license: "https://opensource.org/licenses/MIT",
   isAccessibleForFree: true,
   offers: { "@type": "Offer", price: "0", priceCurrency: "USD" },
-  codeRepository: REPO_URL,
   screenshot: `${SITE_ORIGIN}/screenshot-dark.png`,
   description: en.heroSub,
 };
@@ -83,8 +90,7 @@ console.log("==> Building Web-Native Stoa Workbench for /");
 const webAppBuild = await Bun.build({
   entrypoints: [path.join(siteDir, "src/web-app.ts")],
   outdir: distDir,
-  target: "browser",
-  minify: true,
+  ...bundleOptions,
 });
 if (!webAppBuild.success) {
   for (const log of webAppBuild.logs) console.error(log);
@@ -94,14 +100,14 @@ if (!webAppBuild.success) {
 const ssrWorkbenchHtml = `<div class="wb-main" style="width:100%">
   <header class="wb-topbar">
     <div class="tb-left"><a class="sb-brand" href="/"><img src="/download/logo.png" alt="Stoa" width="22" height="22" /><span>Stoa</span></a></div>
-    <div class="tb-right"><a class="c-download-link" href="/download"><span>Download App</span></a></div>
+    <div class="tb-right"><a class="c-download-link" href="/download"><span>Desktop app</span></a></div>
   </header>
   <main class="wb-scroll is-welcome">
     <div class="welcome-wrap">
       <img class="welcome-mark" src="/download/logo.png" alt="Stoa" width="44" height="44" />
       <h1 class="welcome-h1">Stoa — <em>Local-First AI Workbench</em></h1>
       <p class="welcome-sub">${esc(en.heroSub)}</p>
-      <div class="preview-cta-row"><a class="btn-ink-sm" href="/download">Download Native Apps (${DEFAULT_TAG})</a><a class="btn-quiet-sm" href="/llms.txt">llms.txt</a></div>
+      <div class="preview-cta-row"><a class="btn-ink-sm" href="/download">Native apps (${DEFAULT_TAG})</a><a class="btn-quiet-sm" href="/llms.txt">llms.txt</a></div>
     </div>
   </main>
 </div>`;
@@ -111,8 +117,7 @@ console.log("==> Building Architectural Blueprint /download page");
 const dlBuild = await Bun.build({
   entrypoints: [path.join(siteDir, "src/main.ts")],
   outdir: downloadDistDir,
-  target: "browser",
-  minify: true,
+  ...bundleOptions,
 });
 if (!dlBuild.success) {
   for (const log of dlBuild.logs) console.error(log);
@@ -123,6 +128,35 @@ function fileHash(filePath: string): string {
   const data = fs.readFileSync(filePath);
   return crypto.createHash("sha256").update(data).digest("hex").slice(0, 8);
 }
+
+/**
+ * Copies the fonts a stylesheet names to /fonts and points it at them, so a page loads only the
+ * ones its text uses. Returns the URL of the font for Latin text, which every page needs.
+ */
+function publishFonts(cssPath: string): string {
+  const fontDirs = ["@fontsource-variable/ysabeau", "@fontsource/newsreader"].map((pkg) =>
+    path.join(siteDir, "node_modules", pkg, "files"),
+  );
+  fs.mkdirSync(path.join(distDir, "fonts"), { recursive: true });
+  let latin = "";
+  const css = fs.readFileSync(cssPath, "utf8").replace(/url\(\.\/files\/([\w-]+)\.(woff2?)\)/g, (_, name: string, ext: string) => {
+    const source = fontDirs.map((dir) => path.join(dir, `${name}.${ext}`)).find((file) => fs.existsSync(file));
+    if (!source) throw new Error(`Font file not found: ${name}.${ext}`);
+    const url = `/fonts/${name}-${fileHash(source)}.${ext}`;
+    fs.copyFileSync(source, path.join(distDir, url));
+    if (name === "ysabeau-latin-wght-normal") latin = url;
+    return `url(${url})`;
+  });
+  if (!latin || css.includes("data:font/") || css.includes("./files/")) {
+    throw new Error(`Fonts are not separate files in ${cssPath}`);
+  }
+  fs.writeFileSync(cssPath, css);
+  return latin;
+}
+
+const latinFont = publishFonts(path.join(distDir, "web-app.css"));
+publishFonts(path.join(downloadDistDir, "main.css"));
+const fontPreload = `<link rel="preload" as="font" type="font/woff2" href="${latinFont}" crossorigin />`;
 
 const staticAssets = [
   "logo.png",
@@ -157,6 +191,7 @@ fs.writeFileSync(
   wbTemplate
     .replace("<!--__JSONLD__-->", jsonLdBlock)
     .replace("<!--__SSR_WORKBENCH__-->", ssrWorkbenchHtml)
+    .replace("<!--__FONT_PRELOAD__-->", fontPreload)
     .replace('href="/web-app.css"', `href="/web-app.css?v=${webCssVer}"`)
     .replace('src="/web-app.js"', `src="/web-app.js?v=${webJsVer}"`)
     .replace('href="/favicon.svg"', `href="/favicon.svg?v=${favSvgVer}"`)
@@ -168,7 +203,9 @@ const ssrRowsHtml = ALL_PLATFORMS.map(
     <div class="folio-left"><div><div class="folio-name">${esc(p.name)}</div><div class="folio-arch">${esc(p.arch)}</div></div></div>
     <div><div class="folio-desc">${esc(zh[p.descKey])}</div><div class="folio-file">${esc(p.asset)}</div></div>
     ${
-      p.released
+      !DOWNLOADS_PUBLIC
+        ? `<span class="folio-soon">${esc(zh.notPublicShort)}</span>`
+        : p.released
         ? `<a class="folio-action" href="${RELEASES_BASE}/latest/download/${encodeURIComponent(p.asset)}">↓ ${esc(p.format)}</a>`
         : `<a class="folio-action" href="${BUILD_GUIDE_URL}">${esc(zh.buildFromSource)}</a>`
     }
@@ -188,8 +225,12 @@ const ssrDownloadHtml = `<main class="spine">
     <div class="kicker">${DEFAULT_TAG} · ${esc(zh.eyebrow)}</div>
     <h1 class="hero-h1">${esc(zh.heroTitlePre)}<em>${esc(zh.heroTitleItalic)}</em></h1>
     <p class="hero-sub">${esc(zh.heroSub)}</p>
-    <div class="cta-row"><a class="btn-ink" href="${RELEASES_BASE}/tag/${DEFAULT_TAG}">Download Stoa ${DEFAULT_TAG}</a><a class="btn-quiet" href="/">Open Web App →</a></div>
-    <div class="hero-note">${esc(zh.slimNote)}</div>
+    <div class="cta-row">${
+      DOWNLOADS_PUBLIC
+        ? `<a class="btn-ink" href="${RELEASES_BASE}/tag/${DEFAULT_TAG}">Download Stoa ${DEFAULT_TAG}</a><a class="btn-quiet" href="/">打开网页版 →</a>`
+        : `<a class="btn-ink" href="/">打开网页版 →</a>`
+    }</div>
+    <div class="hero-note">${esc(DOWNLOADS_PUBLIC ? zh.slimNote : zh.dlNotPublic)}</div>
   </section>
   <section id="downloads" class="section">
     <div class="section-kicker">${esc(zh.dlIndex)}</div>
@@ -210,6 +251,7 @@ fs.writeFileSync(
   dlTemplate
     .replace("<!--__JSONLD__-->", jsonLdBlock)
     .replace("<!--__SSR_APP__-->", ssrDownloadHtml)
+    .replace("<!--__FONT_PRELOAD__-->", fontPreload)
     .replace('href="/download/main.css"', `href="/download/main.css?v=${dlCssVer}"`)
     .replace('src="/download/main.js"', `src="/download/main.js?v=${dlJsVer}"`)
     .replace('href="/favicon.svg"', `href="/favicon.svg?v=${favSvgVer}"`)
@@ -222,19 +264,20 @@ const llmsTxt = `# Stoa
 > Local-first native AI workbench (~14 MB, non-Electron) for macOS, Windows, Linux, Android, and iOS, plus a browser chat app. The native apps unify local llama.cpp / Apple MLX inference, multi-provider Cloud APIs, official CLIs (Claude Code / Codex / Gemini), and 5G Mobile Companion remote control.
 
 - Web App (BYOK Cloud API, chat only; does not control Stoa Desktop): ${SITE_ORIGIN}/
-- Downloads Page: ${SITE_ORIGIN}/download
-- Repository: ${REPO_URL}
-- License: MIT
-- Latest Version: ${DEFAULT_TAG} (${today})
+- Apps Page: ${SITE_ORIGIN}/download
+${DOWNLOADS_PUBLIC ? `- Repository: ${REPO_URL}\n` : ""}- License: MIT
+- Current Version: ${DEFAULT_TAG}
 - Machine-readable Release Manifest: ${SITE_ORIGIN}/releases.json
 
-## Direct Downloads (${DEFAULT_TAG})
+## Downloads
 
-${RELEASED_PLATFORMS.map(
-  (p) => `- **${p.name}** (${p.arch}, ${p.format}): ${RELEASES_BASE}/latest/download/${p.asset} — ${en[p.descKey]}`,
-).join("\n")}
-
-Windows and Linux have no package yet; build them from source: ${BUILD_GUIDE_URL}
+${
+  DOWNLOADS_PUBLIC
+    ? `${RELEASED_PLATFORMS.map(
+        (p) => `- **${p.name}** (${p.arch}, ${p.format}): ${RELEASES_BASE}/latest/download/${p.asset} — ${en[p.descKey]}`,
+      ).join("\n")}\n\nBuild the app for any other platform from source: ${BUILD_GUIDE_URL}`
+    : `${en.dlNotPublic}\n\n${ALL_PLATFORMS.map((p) => `- **${p.name}** (${p.arch}): ${en[p.descKey]}`).join("\n")}`
+}
 
 ## Technical Architecture
 
@@ -254,10 +297,10 @@ const releasesJson = {
   license: "MIT",
   webAppUrl: `${SITE_ORIGIN}/`,
   downloadPageUrl: `${SITE_ORIGIN}/download`,
-  repository: REPO_URL,
-  releaseUrl: `${RELEASES_BASE}/tag/${DEFAULT_TAG}`,
   llmsTxt: `${SITE_ORIGIN}/llms.txt`,
-  platforms: RELEASED_PLATFORMS.map((p) => ({
+  downloadsPublic: DOWNLOADS_PUBLIC,
+  ...(DOWNLOADS_PUBLIC ? { repository: REPO_URL, releaseUrl: `${RELEASES_BASE}/tag/${DEFAULT_TAG}` } : {}),
+  platforms: (DOWNLOADS_PUBLIC ? RELEASED_PLATFORMS : []).map((p) => ({
     id: p.id,
     name: p.name,
     category: p.category,
@@ -347,7 +390,7 @@ for (const ref of ["/web-app.js", "/web-app.css", 'href="/download"', "SoftwareA
   }
 }
 const dlHtml = fs.readFileSync(path.join(downloadDistDir, "index.html"), "utf8");
-for (const ref of ["/download/main.js", "/download/main.css", "SoftwareApplication", "FAQPage", "Stoa-macos.dmg"]) {
+for (const ref of ["/download/main.js", "/download/main.css", "SoftwareApplication", "FAQPage", DOWNLOADS_PUBLIC ? "/latest/download/Stoa-macos.dmg" : zh.notPublicShort]) {
   if (!dlHtml.includes(ref)) {
     console.error(`✗ /download/index.html missing expected marker: ${ref}`);
     process.exit(1);

@@ -24,13 +24,13 @@ export const WEB_PROVIDERS: readonly WebProviderPreset[] = [
     id: "openrouter",
     label: "OpenRouter",
     baseUrl: "https://openrouter.ai/api/v1",
-    defaultModel: "anthropic/claude-sonnet-4",
+    defaultModel: "anthropic/claude-sonnet-5.6",
     models: [
-      "anthropic/claude-sonnet-4",
-      "openai/gpt-4o",
-      "google/gemini-2.5-pro",
-      "deepseek/deepseek-r1",
-      "qwen/qwen3-235b-a22b",
+      "anthropic/claude-sonnet-5.6",
+      "openai/gpt-6.2-sol",
+      "google/gemini-4-neon",
+      "deepseek/deepseek-v4.1-flash",
+      "qwen/qwen4-max",
     ],
     keyPlaceholder: "sk-or-v1-...",
     protocol: "openai",
@@ -42,8 +42,8 @@ export const WEB_PROVIDERS: readonly WebProviderPreset[] = [
     id: "openai",
     label: "OpenAI",
     baseUrl: "https://api.openai.com/v1",
-    defaultModel: "gpt-4o",
-    models: ["gpt-4o", "gpt-4o-mini", "o3-mini"],
+    defaultModel: "gpt-6.2-sol",
+    models: ["gpt-6.2-sol", "gpt-6.3-astra", "gpt-6-luna"],
     keyPlaceholder: "sk-proj-...",
     protocol: "openai",
     corsNoteZh: "浏览器直连 OpenAI 官方接口（密钥仅存本机浏览器）",
@@ -53,8 +53,8 @@ export const WEB_PROVIDERS: readonly WebProviderPreset[] = [
     id: "anthropic",
     label: "Anthropic",
     baseUrl: "https://api.anthropic.com/v1",
-    defaultModel: "claude-sonnet-4-20250514",
-    models: ["claude-sonnet-4-20250514", "claude-3-7-sonnet-latest", "claude-3-5-haiku-latest"],
+    defaultModel: "claude-sonnet-5-6",
+    models: ["claude-sonnet-5-6", "claude-opus-5-6", "claude-haiku-5-5"],
     keyPlaceholder: "sk-ant-...",
     protocol: "anthropic",
     corsNoteZh: "启用 Anthropic 官方浏览器直连头，零中转直连 Claude",
@@ -64,8 +64,8 @@ export const WEB_PROVIDERS: readonly WebProviderPreset[] = [
     id: "gemini",
     label: "Google Gemini",
     baseUrl: "https://generativelanguage.googleapis.com/v1beta/openai",
-    defaultModel: "gemini-2.5-flash",
-    models: ["gemini-2.5-flash", "gemini-2.5-pro"],
+    defaultModel: "gemini-helium",
+    models: ["gemini-helium", "gemini-4-neon", "gemini-4-carbon"],
     keyPlaceholder: "AIza...",
     protocol: "openai",
     corsNoteZh: "通过 Gemini OpenAI 兼容端点浏览器直连",
@@ -74,19 +74,19 @@ export const WEB_PROVIDERS: readonly WebProviderPreset[] = [
   {
     id: "deepseek",
     label: "DeepSeek",
-    baseUrl: "https://api.deepseek.com/v1",
-    defaultModel: "deepseek-chat",
-    models: ["deepseek-chat", "deepseek-reasoner"],
+    baseUrl: "https://api.deepseek.com",
+    defaultModel: "deepseek-flash",
+    models: ["deepseek-flash", "deepseek-v4-pro"],
     keyPlaceholder: "sk-...",
     protocol: "openai",
-    corsNoteZh: "支持 DeepSeek V3 对话与 R1 深度推理思考过程",
-    corsNoteEn: "Supports DeepSeek V3 chat and R1 reasoning stream",
+    corsNoteZh: "浏览器直连 DeepSeek，并显示思考过程",
+    corsNoteEn: "Direct browser connection to DeepSeek, with its reasoning shown",
   },
   {
     id: "custom",
     label: "Custom OpenAI API",
     baseUrl: "",
-    defaultModel: "gpt-4o",
+    defaultModel: "",
     models: [],
     keyPlaceholder: "sk-...",
     protocol: "openai",
@@ -104,7 +104,8 @@ export interface WebSettings {
   customBaseUrl: string;
   customModel: string;
   systemPrompt: string;
-  temperature: number;
+  /** null leaves it to the model. */
+  temperature: number | null;
 }
 
 export interface WebAttachment {
@@ -125,13 +126,22 @@ export interface WebMessage {
   model?: string;
   isPreview?: boolean;
   error?: string;
+  /** Why the answer is incomplete, when it is. */
+  incomplete?: "cut-off" | "refused";
+  /** Set while a tab writes this answer. One that was closed or crashed no longer renews `writtenAt`. */
+  isWriting?: boolean;
+  writtenAt?: number;
   createdAt: number;
 }
 
 export interface WebThread {
   id: string;
   title: string;
+  /** When the user renamed it. */
+  titledAt?: number;
   messages: WebMessage[];
+  /** Ids of answers that a new answer took the place of. */
+  replaced?: string[];
   createdAt: number;
   updatedAt: number;
 }
@@ -143,22 +153,27 @@ export function getProviderPreset(id: WebProviderId): WebProviderPreset {
 export function defaultWebSettings(): WebSettings {
   return {
     providerId: "openrouter",
-    model: "anthropic/claude-sonnet-4",
+    model: WEB_PROVIDERS[0].defaultModel,
     keys: {},
     keyStorage: "local",
     customBaseUrl: "",
     customModel: "",
     systemPrompt: "",
-    temperature: 0.7,
+    temperature: null,
   };
 }
 
 export function isWebConfigured(settings: WebSettings): boolean {
   const key = (settings.keys[settings.providerId] ?? "").trim();
   if (settings.providerId === "custom") {
-    return Boolean(settings.customBaseUrl.trim());
+    return Boolean(settings.customBaseUrl.trim() && settings.customModel.trim());
   }
   return Boolean(key);
+}
+
+function activeModel(settings: WebSettings): string {
+  if (settings.providerId === "custom") return settings.customModel.trim();
+  return settings.model || getProviderPreset(settings.providerId).defaultModel;
 }
 
 export function getActiveEndpointLabel(settings: WebSettings, lang: "zh" | "en"): {
@@ -166,10 +181,7 @@ export function getActiveEndpointLabel(settings: WebSettings, lang: "zh" | "en")
   tone: "ready" | "preview";
 } {
   if (isWebConfigured(settings)) {
-    const model =
-      settings.providerId === "custom"
-        ? settings.customModel.trim() || "Custom Model"
-        : settings.model || getProviderPreset(settings.providerId).defaultModel;
+    const model = activeModel(settings);
     const shortModel = model.includes("/") ? model.split("/").pop() ?? model : model;
     return { label: shortModel, tone: "ready" };
   }
@@ -239,8 +251,16 @@ function base64UrlEncode(bytes: Uint8Array): string {
 export interface StreamCallbacks {
   onDelta: (text: string) => void;
   onReasoning?: (text: string) => void;
-  onDone: () => void;
 }
+
+/** Undefined when the model finished its answer. */
+export type Incomplete = WebMessage["incomplete"];
+
+const CONTINUE_PROMPT =
+  "Your last answer was cut off. Continue exactly where it stopped, without repeating anything or commenting on it.";
+
+/** Room for the thinking and a long answer. Every offered Claude model accepts up to 128K. */
+const ANTHROPIC_MAX_TOKENS = 64_000;
 
 interface ApiMsg {
   role: "system" | "user" | "assistant";
@@ -253,6 +273,11 @@ function textWithFiles(m: WebMessage): string {
     .reduce((body, f) => `${body}\n\n--- File: ${f.name} ---\n\`\`\`\n${f.textContent}\n\`\`\``, m.content);
 }
 
+/** Whether the request would end with an unfinished answer, which the model is then asked to continue. */
+function endsWithAnswer(messages: ReadonlyArray<{ role: string }>): boolean {
+  return messages.at(-1)?.role === "assistant";
+}
+
 type AnthropicBlock =
   | { type: "text"; text: string }
   | { type: "image"; source: { type: "base64"; media_type: string; data: string } };
@@ -260,8 +285,8 @@ type AnthropicBlock =
 function buildAnthropicMessages(
   thread: WebThread,
 ): Array<{ role: WebMessage["role"]; content: AnthropicBlock[] }> {
-  return thread.messages
-    .filter((m) => !m.isPreview && !m.error)
+  const out = thread.messages
+    .filter((m) => !m.isPreview)
     .map((m) => {
       const content: AnthropicBlock[] = [];
       for (const a of m.role === "user" ? (m.attachments ?? []) : []) {
@@ -278,6 +303,9 @@ function buildAnthropicMessages(
       return { role: m.role, content };
     })
     .filter((m) => m.content.length > 0);
+  return endsWithAnswer(out)
+    ? [...out, { role: "user", content: [{ type: "text", text: CONTINUE_PROMPT }] }]
+    : out;
 }
 
 function buildOpenAiMessages(thread: WebThread, settings: WebSettings): ApiMsg[] {
@@ -286,7 +314,7 @@ function buildOpenAiMessages(thread: WebThread, settings: WebSettings): ApiMsg[]
     out.push({ role: "system", content: settings.systemPrompt.trim() });
   }
   for (const m of thread.messages) {
-    if (m.isPreview || m.error) continue;
+    if (m.isPreview) continue;
     if (m.role === "assistant" && !m.content.trim()) continue;
     const textBody = textWithFiles(m);
     const images = (m.attachments ?? []).filter((a) => a.kind === "image" && a.dataUrl);
@@ -305,6 +333,7 @@ function buildOpenAiMessages(thread: WebThread, settings: WebSettings): ApiMsg[]
       out.push({ role: m.role, content: textBody });
     }
   }
+  if (endsWithAnswer(out)) out.push({ role: "user", content: CONTINUE_PROMPT });
   return out;
 }
 
@@ -313,7 +342,7 @@ export async function streamWebCompletion(
   settings: WebSettings,
   signal: AbortSignal,
   cb: StreamCallbacks,
-): Promise<void> {
+): Promise<Incomplete> {
   const preset = getProviderPreset(settings.providerId);
   const apiKey = (settings.keys[settings.providerId] ?? "").trim();
 
@@ -327,9 +356,8 @@ export async function streamWebCompletion(
         "anthropic-dangerous-direct-browser-access": "true",
       },
       body: JSON.stringify({
-        model: settings.model || preset.defaultModel,
-        max_tokens: 4096,
-        temperature: settings.temperature,
+        model: activeModel(settings),
+        max_tokens: ANTHROPIC_MAX_TOKENS,
         system: settings.systemPrompt.trim() || undefined,
         messages: buildAnthropicMessages(thread),
         stream: true,
@@ -340,11 +368,12 @@ export async function streamWebCompletion(
       const errText = await res.text().catch(() => "");
       throw new Error(`Anthropic API ${res.status}: ${errText.slice(0, 240)}`);
     }
+    let stopReason = "";
     await readSseLines(res, (data) => {
       const evt = data as {
         type?: string;
         error?: { type?: string; message?: string };
-        delta?: { type?: string; text?: string; thinking?: string };
+        delta?: { type?: string; text?: string; thinking?: string; stop_reason?: string | null };
       };
       if (evt.type === "error") {
         throw new Error(evt.error?.message || evt.error?.type || "Anthropic stream error");
@@ -355,9 +384,11 @@ export async function streamWebCompletion(
           cb.onReasoning?.(evt.delta.thinking);
         }
       }
+      if (evt.type === "message_delta" && evt.delta?.stop_reason) stopReason = evt.delta.stop_reason;
     });
-    cb.onDone();
-    return;
+    if (stopReason === "refusal") return "refused";
+    // No reason at all means that the connection ended before the answer did.
+    return ["", "max_tokens", "model_context_window_exceeded"].includes(stopReason) ? "cut-off" : undefined;
   }
 
   const baseUrl =
@@ -367,11 +398,6 @@ export async function streamWebCompletion(
   const endpoint = baseUrl.endsWith("/chat/completions")
     ? baseUrl
     : `${baseUrl}/chat/completions`;
-  const model =
-    settings.providerId === "custom"
-      ? settings.customModel.trim() || "gpt-4o"
-      : settings.model || preset.defaultModel;
-
   const headers: Record<string, string> = { "Content-Type": "application/json" };
   if (apiKey) headers.Authorization = `Bearer ${apiKey}`;
   if (settings.providerId === "openrouter") {
@@ -379,10 +405,10 @@ export async function streamWebCompletion(
     headers["X-Title"] = "Stoa Web";
   }
 
-  await streamOpenAiCompatible(
+  return streamOpenAiCompatible(
     endpoint,
     headers,
-    model,
+    activeModel(settings),
     buildOpenAiMessages(thread, settings),
     settings.temperature,
     signal,
@@ -395,25 +421,32 @@ async function streamOpenAiCompatible(
   headers: Record<string, string>,
   model: string,
   messages: ApiMsg[],
-  temperature: number,
+  temperature: number | null,
   signal: AbortSignal,
   cb: StreamCallbacks,
-): Promise<void> {
-  const res = await fetch(endpoint, {
-    method: "POST",
-    headers,
-    body: JSON.stringify({ model, messages, temperature, stream: true }),
-    signal,
-  });
-  if (!res.ok) {
-    const errText = await res.text().catch(() => "");
-    throw new Error(`API ${res.status}: ${errText.slice(0, 240)}`);
+): Promise<Incomplete> {
+  const send = (withTemperature: boolean) =>
+    fetch(endpoint, {
+      method: "POST",
+      headers,
+      body: JSON.stringify({ model, messages, stream: true, ...(withTemperature ? { temperature } : {}) }),
+      signal,
+    });
+  let res = await send(temperature !== null);
+  let errText = res.ok ? "" : await res.text().catch(() => "");
+  // Reasoning models refuse a temperature.
+  if (res.status === 400 && temperature !== null && /temperature/i.test(errText)) {
+    res = await send(false);
+    errText = res.ok ? "" : await res.text().catch(() => "");
   }
-  await readSseLines(res, (data) => {
+  if (!res.ok) throw new Error(`API ${res.status}: ${errText.slice(0, 240)}`);
+  let finishReason = "";
+  const sawDone = await readSseLines(res, (data) => {
     const chunk = data as {
       error?: { message?: string } | string;
       choices?: Array<{
         delta?: { content?: string; reasoning_content?: string; reasoning?: string };
+        finish_reason?: string | null;
       }>;
     };
     if (chunk.error) {
@@ -421,26 +454,40 @@ async function streamOpenAiCompatible(
         typeof chunk.error === "string" ? chunk.error : chunk.error.message || "Upstream stream error",
       );
     }
+    finishReason = chunk.choices?.[0]?.finish_reason || finishReason;
     const delta = chunk.choices?.[0]?.delta;
     if (!delta) return;
     const reason = delta.reasoning_content ?? delta.reasoning;
     if (reason) cb.onReasoning?.(reason);
     if (delta.content) cb.onDelta(delta.content);
   });
-  cb.onDone();
+  if (finishReason === "content_filter") return "refused";
+  // Some servers send no reason, only the end mark. Neither means that the connection ended early.
+  if (!finishReason) return sawDone ? undefined : "cut-off";
+  // The last two are DeepSeek's.
+  return ["length", "insufficient_system_resource", "aborted"].includes(finishReason) ? "cut-off" : undefined;
 }
 
-/** Skips malformed chunks, but lets errors thrown by `onData` fail the request. */
-async function readSseLines(res: Response, onData: (event: object) => void): Promise<void> {
+/**
+ * Skips malformed chunks, but lets errors thrown by `onData` fail the request.
+ * Resolves to whether the `[DONE]` mark came.
+ */
+async function readSseLines(res: Response, onData: (event: object) => void): Promise<boolean> {
   const reader = res.body?.getReader();
-  if (!reader) return;
+  if (!reader) return false;
+  let sawDone = false;
   const decoder = new TextDecoder();
   const handleLine = (raw: string) => {
     const line = raw.trim();
     if (!line.startsWith("data:")) return;
+    const payload = line.slice(5).trim();
+    if (payload === "[DONE]") {
+      sawDone = true;
+      return;
+    }
     let event: unknown;
     try {
-      event = JSON.parse(line.slice(5));
+      event = JSON.parse(payload);
     } catch {
       return;
     }
@@ -460,6 +507,7 @@ async function readSseLines(res: Response, onData: (event: object) => void): Pro
     void reader.cancel().catch(() => undefined);
     throw err;
   }
+  return sawDone;
 }
 
 export async function streamPreviewDemo(
@@ -481,13 +529,13 @@ export async function streamPreviewDemo(
 你正在使用 **Stoa Web 预览模式** —— 无需注册、完全纯浏览器运行。连接真实模型只需 10 秒，有两种方式：
 
 1. **云端 API（推荐浏览器直连）**：点击左下角模型栏或按 \`⌘,\` 打开设置，支持 **OpenRouter 一键登录**，或填入 **OpenAI / Anthropic / Gemini / DeepSeek** API Key（密钥仅保存在你当前的浏览器，直连模型厂商，绝不经过 Stoa 服务器）。
-2. **下载原生桌面端（本地离线模型）**：需要本地运行 Qwen / DeepSeek GGUF、Apple MLX、离线语音或 Seatbelt 沙箱 Agent 时，点击右上角 **下载客户端** 安装约 14 MB 的原生客户端。`
+2. **桌面端应用（本地模型）**：想在本机运行 GGUF / Apple MLX 模型、离线语音或能操作文件的 Agent，点击右上角 **桌面端应用** 了解。`
       : `Got your prompt: "${shortPrompt}"
 
 You are in **Stoa Web Preview Mode** — zero sign-up, running natively in your browser. Two ways to run a live model:
 
 1. **Bring Your Own Cloud API (BYOK)**: Click the model pill below or press \`⌘,\` to sign in with **OpenRouter OAuth** in one click, or paste an **OpenAI / Anthropic / Gemini / DeepSeek** API key (stored solely in your browser, sent directly to your provider).
-2. **Native Desktop App (Local Models)**: Want offline GGUF / Apple MLX models, local voice dictation, and sandboxed workspace tools? Click **Get App** in the top bar to install the ~14 MB native client.`;
+2. **Desktop app (local models)**: For GGUF / Apple MLX models on your own computer, offline voice and tools that work on your files, see **Desktop app** in the top bar.`;
 
   const sleep = (ms: number) =>
     new Promise<void>((resolve, reject) => {
@@ -513,5 +561,4 @@ You are in **Stoa Web Preview Mode** — zero sign-up, running natively in your 
     cb.onDelta(body.slice(i, i + 6));
     await sleep(12);
   }
-  cb.onDone();
 }

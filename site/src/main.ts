@@ -22,6 +22,7 @@ import {
   ALL_PLATFORMS,
   BUILD_GUIDE_URL,
   DEFAULT_TAG,
+  DOWNLOADS_PUBLIC,
   DESKTOP_PLATFORMS,
   FAQ_ITEMS,
   I18N,
@@ -128,8 +129,8 @@ function assetSizeLabel(assetName: string): string {
 async function hydrateLatestRelease(): Promise<void> {
   try {
     const res = await fetchWithRetry("https://api.github.com/repos/chaxus/stoa/releases/latest", {
-      headers: { Accept: "application/vnd.github+json" },
-      retries: 1,
+      init: { headers: { Accept: "application/vnd.github+json" } },
+      attempts: 2,
     });
     if (!res.ok) return;
     const rel = (await res.json()) as {
@@ -156,6 +157,16 @@ async function hydrateLatestRelease(): Promise<void> {
 
 function renderFolioRow(p: PlatformSpec) {
   const isCurrent = p.id === detected.id;
+  const action = DOWNLOADS_PUBLIC
+    ? View("a")
+        .class("folio-action")
+        .attr("href", () => assetDownloadUrl(p))
+        .text(() => {
+          if (!hasPackage(p)) return dict().buildFromSource;
+          if (assetsLoaded() && !liveAssets()[p.asset]) return dict().viewRelease;
+          return `↓ ${p.format}`;
+        })
+    : Span().class("folio-soon").text(() => dict().notPublicShort);
   return Div()
     .class(isCurrent ? "folio-row is-current" : "folio-row")
     .children(
@@ -187,14 +198,7 @@ function renderFolioRow(p: PlatformSpec) {
             return sz ? `${p.asset} · ${sz}` : p.asset;
           }),
       ),
-      View("a")
-        .class("folio-action")
-        .attr("href", () => assetDownloadUrl(p))
-        .text(() => {
-          if (!hasPackage(p)) return dict().buildFromSource;
-          if (assetsLoaded() && !liveAssets()[p.asset]) return dict().viewRelease;
-          return `↓ ${p.format}`;
-        }),
+      action,
     );
 }
 
@@ -224,22 +228,30 @@ if (appRoot) {
                       View("a")
                         .attr("href", "/")
                         .text(() => (lang() === "zh" ? "网页版" : "Web App")),
-                      View("a")
-                        .class("c-hide-sm")
-                        .attr("href", () => releaseHtmlUrl())
-                        .attr("target", "_blank")
-                        .attr("rel", "noreferrer")
-                        .text(() => dict().navReleases),
+                      Show({
+                        when: () => DOWNLOADS_PUBLIC,
+                        children: () =>
+                          View("a")
+                            .class("c-hide-sm")
+                            .attr("href", () => releaseHtmlUrl())
+                            .attr("target", "_blank")
+                            .attr("rel", "noreferrer")
+                            .text(() => dict().navReleases),
+                      }),
                       View("a")
                         .class("is-mono c-hide-sm")
                         .attr("href", "/llms.txt")
                         .text("llms.txt"),
-                      View("a")
-                        .class("c-hide-sm")
-                        .attr("href", REPO_URL)
-                        .attr("target", "_blank")
-                        .attr("rel", "noreferrer")
-                        .text("GitHub"),
+                      Show({
+                        when: () => DOWNLOADS_PUBLIC,
+                        children: () =>
+                          View("a")
+                            .class("c-hide-sm")
+                            .attr("href", REPO_URL)
+                            .attr("target", "_blank")
+                            .attr("rel", "noreferrer")
+                            .text("GitHub"),
+                      }),
                     ),
                   Div()
                     .class("c-tools")
@@ -296,26 +308,30 @@ if (appRoot) {
               Div()
                 .class("cta-row")
                 .children(
+                  Show({
+                    when: () => DOWNLOADS_PUBLIC,
+                    children: () =>
+                      View("a")
+                        .class("btn-ink")
+                        .attr("href", () => assetDownloadUrl(detected))
+                        .children(
+                          Span().unsafeHtml(OS_SVG[detected.id]),
+                          Span().text(() => {
+                            if (!hasPackage(detected)) return `${detected.name} · ${dict().buildFromSource}`;
+                            const sz = assetSizeLabel(detected.asset);
+                            const base = dict().ctaFor.replace("{os}", detected.name);
+                            return sz ? `${base} · ${sz}` : base;
+                          }),
+                        ),
+                  }),
                   View("a")
-                    .class("btn-ink")
-                    .attr("href", () => assetDownloadUrl(detected))
-                    .children(
-                      Span().unsafeHtml(OS_SVG[detected.id]),
-                      Span().text(() => {
-                        if (!hasPackage(detected)) return `${detected.name} · ${dict().buildFromSource}`;
-                        const sz = assetSizeLabel(detected.asset);
-                        const base = dict().ctaFor.replace("{os}", detected.name);
-                        return sz ? `${base} · ${sz}` : base;
-                      }),
-                    ),
-                  View("a")
-                    .class("btn-quiet")
+                    .class(DOWNLOADS_PUBLIC ? "btn-quiet" : "btn-ink")
                     .attr("href", "/")
                     .text(() => (lang() === "zh" ? "打开网页版 →" : "Open Web App →")),
                 ),
               Div()
                 .class("hero-note")
-                .text(() => dict().slimNote),
+                .text(() => (DOWNLOADS_PUBLIC ? dict().slimNote : dict().dlNotPublic)),
             ),
 
           Div()
@@ -341,7 +357,7 @@ if (appRoot) {
             .children(
               Div().class("section-kicker").text(() => dict().dlIndex),
               View("h2").class("section-h2").text(() => dict().dlTitle),
-              View("p").class("section-desc").text(() => dict().dlDesc),
+              View("p").class("section-desc").text(() => (DOWNLOADS_PUBLIC ? dict().dlDesc : dict().dlNotPublic)),
               Div().class("folio-group").text(() => dict().groupDesktop),
               Div()
                 .class("folio-list")
@@ -411,8 +427,16 @@ if (appRoot) {
                 .class("footer-links")
                 .children(
                   View("a").attr("href", "/").text("web"),
-                  View("a").attr("href", REPO_URL).attr("target", "_blank").attr("rel", "noreferrer").text("github"),
-                  View("a").attr("href", RELEASES_BASE).attr("target", "_blank").attr("rel", "noreferrer").text("releases"),
+                  Show({
+                    when: () => DOWNLOADS_PUBLIC,
+                    children: () =>
+                      View("a").attr("href", REPO_URL).attr("target", "_blank").attr("rel", "noreferrer").text("github"),
+                  }),
+                  Show({
+                    when: () => DOWNLOADS_PUBLIC,
+                    children: () =>
+                      View("a").attr("href", RELEASES_BASE).attr("target", "_blank").attr("rel", "noreferrer").text("releases"),
+                  }),
                   View("a").attr("href", "/llms.txt").text("llms.txt"),
                   View("a").attr("href", "/releases.json").text("releases.json"),
                 ),
@@ -424,4 +448,4 @@ if (appRoot) {
   });
 }
 
-void hydrateLatestRelease();
+if (DOWNLOADS_PUBLIC) void hydrateLatestRelease();

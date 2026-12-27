@@ -33,7 +33,6 @@ function isProviderId(value: unknown): value is WebProviderId {
   return WEB_PROVIDERS.some((p) => p.id === value);
 }
 
-/** Loads settings, dropping the removed relay mode and its stored token from localStorage. */
 export function loadWebSettings(local: KeyValueStore, session: KeyValueStore): WebSettings {
   const saved = readRecord(local, STORAGE_SETTINGS_KEY);
   const base = defaultWebSettings();
@@ -42,7 +41,7 @@ export function loadWebSettings(local: KeyValueStore, session: KeyValueStore): W
     return typeof value === "string" ? value : base[key];
   };
   const keyStorage = saved.keyStorage === "session" ? "session" : "local";
-  const settings: WebSettings = {
+  return {
     providerId: isProviderId(saved.providerId) ? saved.providerId : base.providerId,
     model: str("model"),
     keys: parseKeys(keyStorage === "session" ? readRecord(session, SESSION_KEYS_KEY) : saved.keys),
@@ -52,10 +51,6 @@ export function loadWebSettings(local: KeyValueStore, session: KeyValueStore): W
     systemPrompt: str("systemPrompt"),
     temperature: typeof saved.temperature === "number" ? saved.temperature : base.temperature,
   };
-  if (["mode", "relayUrl", "relayToken", "relayName"].some((key) => key in saved)) {
-    saveWebSettings(settings, local, session);
-  }
-  return settings;
 }
 
 /** Persists settings; API keys live in exactly one of localStorage or sessionStorage. */
@@ -71,4 +66,13 @@ export function saveWebSettings(
     local.setItem(STORAGE_SETTINGS_KEY, JSON.stringify(settings));
     session.removeItem(SESSION_KEYS_KEY);
   }
+}
+
+/**
+ * This tab's settings after another tab saved its own. Keys kept for the session never reach
+ * other tabs, so this tab keeps those it has.
+ */
+export function followWebSettings(current: WebSettings, local: KeyValueStore, session: KeyValueStore): WebSettings {
+  const saved = loadWebSettings(local, session);
+  return saved.keyStorage === "session" ? { ...saved, keys: current.keys } : saved;
 }
