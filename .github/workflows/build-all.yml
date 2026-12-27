@@ -42,10 +42,16 @@ jobs:
             exit 1
           fi
           bun scripts/publish-ota.ts --installer
+      - name: Type-check the gateway
+        working-directory: gateway
+        run: |
+          bun install --frozen-lockfile
+          bun run typecheck
       - name: Type-check, test, and build bytecode
         run: |
           bun scripts/verify-quality.ts
           bun scripts/test-gateway-e2e.ts
+          bun scripts/test-gateway-e2e.ts node
           nsh check
           nsh test
           nsh build
@@ -59,6 +65,7 @@ jobs:
         working-directory: site
         run: |
           bun install --frozen-lockfile
+          bun run typecheck
           bun run test
           bun run build
 
@@ -148,14 +155,17 @@ jobs:
           sh "$RUNNER_TEMP/nsh-install.sh"
           echo "$HOME/.nsh/bin" >> "$GITHUB_PATH"
           "$HOME/.nsh/bin/nsh" component add android
+      # Without the release keystore a tag's release goes out without an APK: one with a debug
+      # signature could never be updated.
       - name: Package slim Android APK (arm64-v8a)
+        id: apk
         env:
           STOA_ANDROID_KEYSTORE_BASE64: ${{ secrets.STOA_ANDROID_KEYSTORE_BASE64 }}
           # `nsh package` reads this itself, so the password is never in a command line.
           NSH_KEYSTORE_PASSWORD: ${{ secrets.STOA_ANDROID_KEYSTORE_PASS }}
           STOA_ANDROID_KEY_ALIAS: ${{ secrets.STOA_ANDROID_KEY_ALIAS }}
         run: |
-          if [ -n "${STOA_ANDROID_KEYSTORE_BASE64:-}" ]; then
+          if [ -n "${STOA_ANDROID_KEYSTORE_BASE64:-}" ] && [ -n "${NSH_KEYSTORE_PASSWORD:-}" ]; then
             KEY_DIR="$(mktemp -d "$RUNNER_TEMP/keystore.XXXXXX")"
             trap 'rm -rf "$KEY_DIR"' EXIT
             printf '%s' "$STOA_ANDROID_KEYSTORE_BASE64" | base64 --decode > "$KEY_DIR/release.keystore"
@@ -164,15 +174,19 @@ jobs:
               --keystore "$KEY_DIR/release.keystore" \
               --key-alias "${STOA_ANDROID_KEY_ALIAS:-stoa}"
           elif [ "${GITHUB_REF_TYPE:-}" = "tag" ]; then
-            echo "::error::STOA_ANDROID_KEYSTORE_BASE64 is not set. A release APK with a debug signature could never be updated, so tag builds need the release keystore."
-            exit 1
+            MESSAGE="This release has no Android APK: the secrets STOA_ANDROID_KEYSTORE_BASE64 and STOA_ANDROID_KEYSTORE_PASS are not both set. See docs/publish-app-updates.md."
+            echo "::warning title=No Android APK::$MESSAGE"
+            echo "$MESSAGE" >> "$GITHUB_STEP_SUMMARY"
+            exit 0
           else
-            echo "::warning::STOA_ANDROID_KEYSTORE_BASE64 is not set: this APK has a debug signature and cannot update an installed release."
+            echo "::warning::The Android keystore secrets are not both set: this APK has a debug signature and cannot update an installed release."
             unset NSH_KEYSTORE_PASSWORD
             nsh package --target android --abi arm64-v8a
           fi
           cp .nsh/out/Stoa.apk .nsh/out/Stoa-android.apk
+          echo "built=true" >> "$GITHUB_OUTPUT"
       - name: Upload Android APK artifact
+        if: steps.apk.outputs.built == 'true'
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         with:
           name: stoa-android

@@ -3,11 +3,10 @@
 // Checks:
 //  1. Locale key parity between locales/en.json and locales/zh-CN.json
 //  2. Version parity between nsh.json and package.json
-//  3. Zero legacy ./vendor/ranlexer imports
-//  4. Valid frontmatter in bundled skills/*/SKILL.md
-//  5. Bidirectional parity between changelogs/*.md and changelogs/README.md
-//  6. Zero TypeScript type escapes (@ts-ignore, @ts-expect-error, as any)
-//  7. Zero stray .js / .mjs / .cjs files in repository source & scripts
+//  3. Valid frontmatter in bundled skills/*/SKILL.md
+//  4. Bidirectional parity between changelogs/*.md and changelogs/README.md
+//  5. Zero TypeScript type escapes (@ts-ignore, @ts-expect-error, as any)
+//  6. Zero stray .js / .mjs / .cjs files in repository source & scripts
 import fs from "node:fs";
 import path from "node:path";
 
@@ -63,7 +62,6 @@ if (nshJson.version !== pkgJson.version) {
   pass(`Version parity (${nshJson.version}, build ${nshJson.build ?? 0})`);
 }
 
-// 3. No legacy vendor/ranlexer imports
 function scanFiles(dir: string, matcher: (name: string) => boolean, out: string[] = []): string[] {
   for (const entry of fs.readdirSync(dir, { withFileTypes: true })) {
     if (
@@ -83,21 +81,10 @@ function scanFiles(dir: string, matcher: (name: string) => boolean, out: string[
 const srcFiles = [
   path.join(root, "App.tsx"),
   ...scanFiles(path.join(root, "src"), (name) => /\.(ts|tsx)$/.test(name)),
+  ...scanFiles(path.join(root, "gateway"), (name) => /\.ts$/.test(name)),
 ];
-const vendorHits: string[] = [];
-for (const file of srcFiles) {
-  const txt = fs.readFileSync(file, "utf8");
-  if (txt.includes("./vendor/ranlexer")) {
-    vendorHits.push(path.relative(root, file));
-  }
-}
-if (vendorHits.length > 0) {
-  fail(`Legacy ./vendor/ranlexer import found in: ${vendorHits.join(", ")}`);
-} else {
-  pass(`Zero legacy ./vendor/ranlexer imports (${srcFiles.length} TS/TSX files checked)`);
-}
 
-// 4. Validate bundled skills/*/SKILL.md frontmatter
+// 3. Validate bundled skills/*/SKILL.md frontmatter
 const skillsDir = path.join(root, "skills");
 if (fs.existsSync(skillsDir)) {
   const skillFolders = fs
@@ -122,7 +109,7 @@ if (fs.existsSync(skillsDir)) {
   }
 }
 
-// 5. Changelog directory <-> changelogs/README.md bidirectional parity
+// 4. Changelog directory <-> changelogs/README.md bidirectional parity
 const changelogsDir = path.join(root, "changelogs");
 const changelogIndexPath = path.join(changelogsDir, "README.md");
 if (fs.existsSync(changelogsDir) && fs.existsSync(changelogIndexPath)) {
@@ -147,7 +134,7 @@ if (fs.existsSync(changelogsDir) && fs.existsSync(changelogIndexPath)) {
   }
 }
 
-// 6. Zero TypeScript type escapes (@ts-ignore, @ts-expect-error, as any)
+// 5. Zero TypeScript type escapes (@ts-ignore, @ts-expect-error, as any)
 const escapeHits: string[] = [];
 const escapeRe = /@ts-ignore|@ts-expect-error|\bas any\b/;
 for (const file of srcFiles) {
@@ -162,7 +149,7 @@ if (escapeHits.length > 0) {
   pass(`Zero TypeScript type escapes (${srcFiles.length} TS/TSX files checked)`);
 }
 
-// 7. Zero legacy JavaScript (.js / .mjs / .cjs) files in project source & scripts
+// 6. Zero legacy JavaScript (.js / .mjs / .cjs) files in project source & scripts
 const strayJsFiles = scanFiles(root, (name) => /\.(js|mjs|cjs)$/.test(name)).map((f) =>
   path.relative(root, f),
 );
@@ -172,7 +159,7 @@ if (strayJsFiles.length > 0) {
   pass("Zero legacy .js/.mjs/.cjs files (100% TypeScript + Bun)");
 }
 
-// 8. Zero Tailwind CSS arbitrary-value JIT syntax ([...]) — enforce standard Tailwind design tokens
+// 7. Zero Tailwind CSS arbitrary-value JIT syntax ([...]) — enforce standard Tailwind design tokens
 const jitTokenRe =
   /(?<![A-Za-z0-9_-])(?:[a-z0-9-]+:)*(?:!)?(?:-)?(?:text|w|h|min-w|max-w|min-h|max-h|p|px|py|pt|pb|pl|pr|m|mx|my|mt|mb|ml|mr|gap|rounded|rounded-t|rounded-b|rounded-l|rounded-r|top|bottom|left|right|inset|bg|border|leading|tracking|scale|translate-x|translate-y|z|space-x|space-y|size|basis|shadow|ring|outline|opacity)(?:-[a-z0-9-]+)*-(?:\[[^\]]+\]|(?:[a-z0-9-]+\/\[[^\]]+\]))/g;
 const jitHits: string[] = [];
@@ -194,20 +181,7 @@ if (jitHits.length > 0) {
   pass(`Zero Tailwind arbitrary JIT tokens (${srcFiles.filter((f) => f.endsWith(".tsx")).length} TSX files checked)`);
 }
 
-// 9. The Homebrew Cask names a published release: its sha256 exists only once that release
-//    does, so it may trail the app's version but never lead it
-const caskPath = path.join(root, "packaging/homebrew/stoa.rb");
-if (fs.existsSync(caskPath)) {
-  const caskMatch = fs.readFileSync(caskPath, "utf8").match(/^\s*version\s+"([^"]+)"/m);
-  const caskVer = caskMatch?.[1] ?? "";
-  if (!caskVer || Bun.semver.order(caskVer, nshJson.version) > 0) {
-    fail(`Homebrew Cask is ahead of the app: stoa.rb=${caskVer} vs nsh.json=${nshJson.version}`);
-  } else {
-    pass(`Homebrew Cask names release ${caskVer} (app is ${nshJson.version})`);
-  }
-}
-
-// 10. Explicit `key` prop on all <Each> lists (AGENTS.md §4)
+// 8. Explicit `key` prop on all <Each> lists (AGENTS.md §4)
 const unkeyedEachHits: string[] = [];
 for (const file of srcFiles.filter((f) => f.endsWith(".tsx"))) {
   const txt = fs.readFileSync(file, "utf8");
@@ -224,7 +198,7 @@ if (unkeyedEachHits.length > 0) {
   pass("All <Each> lists declare explicit key props");
 }
 
-// 11. Syntax-validate EMBEDDED_GATEWAY_SCRIPT with Bun.Transpiler + version parity
+// 9. Syntax-validate EMBEDDED_GATEWAY_SCRIPT with Bun.Transpiler + version parity
 try {
   const { EMBEDDED_GATEWAY_SCRIPT } = (await import(
     path.join(root, "src/gateway-script.ts")
@@ -242,7 +216,7 @@ try {
   fail(`Embedded gateway script syntax error: ${err instanceof Error ? err.message : String(err)}`);
 }
 
-// 12. Validate relay/src/index.ts TypeScript syntax & zero type escapes
+// 10. Validate relay/src/index.ts TypeScript syntax & zero type escapes
 const relayEntry = path.join(root, "relay/src/index.ts");
 if (fs.existsSync(relayEntry)) {
   try {

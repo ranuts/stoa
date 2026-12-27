@@ -6,22 +6,18 @@ set -euo pipefail
 #   bundled engine binaries; users install llama-server, ffmpeg, whisper-cli, and models step-by-step
 #   on demand via Settings -> Runtime & Engine.
 # - --standalone / --bundle-llama: embeds llama-server + @rpath dylibs + Metal/CPU plugins into Stoa.app.
-# - --dmg: additionally creates a compressed macOS .dmg image in .nsh/out/.
 # - --bundle-models: copies cached GGUF weights into Stoa.app (standalone mode).
 
 ROOT_DIR="$(cd "$(dirname "$0")/.." && pwd)"
 cd "$ROOT_DIR"
 
 THIN_MODE=true
-BUILD_DMG=false
 BUNDLE_MODELS=false
 for arg in "$@"; do
   if [[ "$arg" == "--thin" ]]; then
     THIN_MODE=true
   elif [[ "$arg" == "--standalone" || "$arg" == "--bundle-llama" ]]; then
     THIN_MODE=false
-  elif [[ "$arg" == "--dmg" ]]; then
-    BUILD_DMG=true
   elif [[ "$arg" == "--bundle-models" ]]; then
     BUNDLE_MODELS=true
   fi
@@ -170,19 +166,6 @@ if [[ "$BUNDLE_MODELS" == true && "$THIN_MODE" == false ]]; then
   find "$HOME/.cache/huggingface/hub" -name "*Q6_K*.gguf" -o -name "*Q4_K_M*.gguf" -o -name "*mmproj*.gguf" 2>/dev/null | while IFS= read -r f; do
     cp -L "$f" "$APP_BUNDLE/Contents/Resources/models/"
   done
-fi
-
-if [[ "$BUILD_DMG" == true ]]; then
-  DMG_NAME="Stoa$( [[ "$THIN_MODE" == true ]] && echo "-thin" || echo "" ).dmg"
-  DMG_PATH=".nsh/out/$DMG_NAME"
-  STAGING_DIR="$(mktemp -d)"
-  cp -R "$APP_BUNDLE" "$STAGING_DIR/Stoa.app"
-  ln -s /Applications "$STAGING_DIR/Applications"
-  rm -f "$DMG_PATH"
-  echo "==> Creating compressed macOS installer image $DMG_PATH"
-  hdiutil create -volname "Stoa" -srcfolder "$STAGING_DIR" -ov -format UDZO "$DMG_PATH" >/dev/null
-  rm -rf "$STAGING_DIR"
-  echo "==> Created $DMG_PATH ($(du -sh "$DMG_PATH" | awk '{print $1}'))"
 fi
 
 echo "==> Done! $APP_BUNDLE is ready ($(du -sh "$APP_BUNDLE" | awk '{print $1}'))."

@@ -2,13 +2,12 @@
 set -euo pipefail
 
 # Unified cross-platform bundler for Stoa using Longbridge NSH.
+# Windows has its own script: pwsh scripts/package-windows.ps1
 # Usage:
-#   bash scripts/package.sh macos [--bundle-models]
-#   bash scripts/package.sh linux
-#   bash scripts/package.sh windows
+#   bash scripts/package.sh macos [--standalone [--bundle-models]]
+#   bash scripts/package.sh linux [--standalone]
 #   bash scripts/package.sh ios
 #   bash scripts/package.sh android
-#   bash scripts/package.sh web
 
 ROOT_DIR="$(cd "$(dirname "$0")/.." && pwd)"
 cd "$ROOT_DIR"
@@ -58,13 +57,6 @@ case "$TARGET" in
     tar -czf "$TAR_PATH" -C "$OUT_DIR" Stoa
     echo "==> Ready: $TAR_PATH"
     ;;
-  windows)
-    echo "==> Checking and testing Stoa"
-    nsh check
-    nsh test
-    echo "==> Packaging Windows app with nsh package --target windows"
-    nsh package --target windows
-    ;;
   android)
     echo "==> Checking and testing Stoa"
     nsh check
@@ -73,16 +65,16 @@ case "$TARGET" in
     echo "==> Packaging slim Android APK (arm64-v8a) with nsh package --target android --abi arm64-v8a"
     nsh package --target android --abi arm64-v8a "$@"
     ;;
-  ios|web)
+  ios)
     echo "==> Checking and testing Stoa"
     nsh check
     nsh test
     rm -rf assets/bin
-    echo "==> Packaging $TARGET app with nsh package --target $TARGET"
-    nsh package --target "$TARGET" "$@"
+    echo "==> Packaging iOS app with nsh package --target ios"
+    nsh package --target ios "$@"
     ;;
   *)
-    echo "Unsupported target: $TARGET (expected: macos | linux | windows | ios | android | web)" >&2
+    echo "Unsupported target: $TARGET (expected: macos | linux | ios | android; for Windows run scripts/package-windows.ps1)" >&2
     exit 1
     ;;
 esac

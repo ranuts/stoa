@@ -8,7 +8,8 @@ This file defines mandatory repository conventions for AI agents and contributor
 - `nsh` must be 0.11.0 or newer (`nsh --version`): the source uses APIs older versions lack. CI pins the exact version in `.github/workflows/build-all.yml` and `publish-ota.yml`; keep both the same.
 - Always use `bun install`, `bun run ...`, and `bun <script.ts>` (and `bun.lock` as the sole lockfile).
 - Never create `.js`, `.mjs`, or `.cjs` files, and never introduce Node-specific toolchains or `package-lock.json` (`scripts/verify-quality.ts` mechanically rejects stray JS files).
-- For embedded subprocess scripts (e.g. Local Gateway / Neural TTS), always prefer `bun` via `resolveJsRuntimeBinary()` in `src/platform.ts`.
+- For embedded subprocess scripts (e.g. Local Gateway / Neural TTS), always start them with `spawnJsRuntime()` in `src/platform.ts`, which prefers `bun`.
+- The Local Gateway's source is `gateway/`. `src/gateway-script.ts` is generated from it: run `bun gateway/build.ts` after a change, and never edit the generated file.
 
 ## 1. Changelog Requirement (Mandatory for `feat` / `fix` / `perf` / `refactor`)
 
@@ -33,7 +34,6 @@ For release or structural changes, also verify `nsh build`.
 `scripts/verify-quality.ts` mechanically enforces:
 - Locale key parity between `locales/en.json` and `locales/zh-CN.json`
 - Version parity between `nsh.json` and `package.json`
-- Zero legacy `./vendor/ranlexer` imports
 - Valid frontmatter in bundled `skills/*/SKILL.md`
 - Bidirectional parity between `changelogs/*.md` files and `changelogs/README.md` index links
 - Zero TypeScript type escapes (`@ts-ignore`, `@ts-expect-error`, `as any`)

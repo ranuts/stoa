@@ -20,8 +20,9 @@ bun run ota:status
 The workflow runs every check, takes the live build number plus one, signs, deploys and compares
 the live files with what it signed. Nothing has to be committed afterwards.
 
-An update carries the app's code and the capabilities in `nsh.json`. A new NSH runtime, icon, URL
-scheme or updater key needs a new installer.
+An update carries only the app's code and texts. It cannot give an installed app more than its
+installer did, so these need a new installer: a new capability in `nsh.json` (also a new program or
+host in one), a new NSH version, the icon, name, URL schemes, permissions and the updater key.
 
 Publish from one place at a time, and do not roll `stoa-ota` back in Cloudflare: a build number would
 be used twice, and apps that have it would skip the update. To go back, revert on `main` and publish.
@@ -35,6 +36,24 @@ shows whether it is, and the tag's workflow refuses to build when it is not:
 ```bash
 bun scripts/publish-ota.ts --installer
 ```
+
+## Secrets
+
+All of them are repository secrets on GitHub. Only their names belong in this repository.
+
+| Secret | Used for | Without it |
+| --- | --- | --- |
+| `STOA_OTA_RELEASE_SECRET` | Signing the update package | No update is published |
+| `STOA_OTA_RELEASE_CERT` | Proof that the root key trusts the release key | No update is published |
+| `STOA_OTA_MANIFEST_SECRET` | Signing the list of updates | No update is published |
+| `CLOUDFLARE_API_TOKEN` | Deploying to Cloudflare | No update is published |
+| `CLOUDFLARE_ACCOUNT_ID` | Deploying to Cloudflare | No update is published |
+| `STOA_ANDROID_KEYSTORE_BASE64` | The Android release keystore, as base64 | A `v*` release has no APK |
+| `STOA_ANDROID_KEYSTORE_PASS` | The password of that keystore | A `v*` release has no APK |
+| `STOA_ANDROID_KEY_ALIAS` | The name of the key in it | The name `stoa` is used |
+
+A release without an APK shows a warning on the workflow run. An APK with a debug signature is never
+published, because no later version could update it.
 
 ## Set up once
 
@@ -59,6 +78,14 @@ gh secret set CLOUDFLARE_API_TOKEN -R chaxus/stoa
 
 Create the token from Cloudflare's **Edit Cloudflare Workers** template, limited to this account
 and to the zone `chaxus.com`.
+
+For an APK in releases, send the Android release keystore too (the second command asks for the
+password):
+
+```bash
+base64 < path/to/release.keystore | gh secret set STOA_ANDROID_KEYSTORE_BASE64 -R chaxus/stoa
+gh secret set STOA_ANDROID_KEYSTORE_PASS -R chaxus/stoa
+```
 
 - **Back up the keys offline.** GitHub never shows a secret again, and installed apps accept no
   other key.

@@ -4,6 +4,11 @@ Process notes, architecture decisions, and verification logs for `chaxus/stoa`.
 
 | Date | Entry | Summary |
 | --- | --- | --- |
+| 2026-12-27 | [longer-runs](2026-12-27-longer-runs.md) | Finish long tasks, use current models and cache what repeats |
+| 2026-12-27 | [work-that-stays](2026-12-27-work-that-stays.md) | Keep undo, drafts and attachments, and retry scheduled tasks |
+| 2026-12-27 | [phone-link-that-holds](2026-12-27-phone-link-that-holds.md) | Fit long threads, notice a sleeping computer and ask before showing the screen |
+| 2026-12-27 | [sign-ins-and-connectors](2026-12-27-sign-ins-and-connectors.md) | Start every helper, install Bun from the app and renew sign-ins |
+| 2026-12-27 | [honest-web-app](2026-12-27-honest-web-app.md) | Keep web conversations safe and say that downloads are not public |
 | 2026-12-27 | [ota-auto-check-ready-pill-and-shortcuts](2026-12-27-ota-auto-check-ready-pill-and-shortcuts.md) | Add OTA publish shortcuts, `[ota]` workflow trigger, foreground checks & ready pill |
 | 2026-12-27 | [open-changes-on-phone](2026-12-27-open-changes-on-phone.md) | Open changed files and pages on a phone and on the web |
 | 2026-12-27 | [one-desktop-interface](2026-12-27-one-desktop-interface.md) | Keep one desktop interface and drafts with their conversation |

@@ -13,7 +13,7 @@
 
 Native cross-platform local LLM & Agent workbench built with [Longbridge NSH (Native Shell)](https://github.com/longbridge/nsh) and [`llama.cpp`](https://github.com/ggml-org/llama.cpp) — running natively across **macOS, Windows, Linux, iOS, Android**, plus a zero-install **Web Workbench** at **[stoa.chaxus.com](https://stoa.chaxus.com)**.
 
-Stoa combines a **native lightweight footprint** (AppKit / Win32 / GTK4 / UIKit / Android + Rust runtime, ~14 MB slim bundles with 1-click on-demand `llama-server` install, zero Electron tax), **maximum out-of-the-box local performance** (`32K Q8` KV cache, zero-VRAM `N-gram` speculative decoding, SSD KV slot persistence, seamless auto-start/auto-unload), a **Mobile Companion & Remote Desktop bridge** (run prompts, approve HITL tool calls, switch across multiple computers, and view/control your Mac screen over LAN Wi-Fi or a self-hosted Cloudflare Worker relay), and an instant **Web Workbench** (`BYOK` Cloud APIs).
+Stoa combines a **native lightweight footprint** (AppKit / Win32 / GTK4 / UIKit / Android + Rust runtime, ~14 MB slim bundles with 1-click on-demand `llama-server` install, zero Electron tax), **maximum out-of-the-box local performance** (`32K Q8` KV cache, zero-VRAM `N-gram` speculative decoding, SSD KV slot persistence, seamless auto-start/auto-unload), a **Mobile Companion & Remote Desktop bridge** (run prompts, approve HITL tool calls, switch across multiple computers, and view your Mac screen, or control it if you allow that, over LAN Wi-Fi or a self-hosted Cloudflare Worker relay), and an instant **Web Workbench** (`BYOK` Cloud APIs).
 
 <p align="center">
   <picture>
@@ -25,10 +25,12 @@ Stoa combines a **native lightweight footprint** (AppKit / Win32 / GTK4 / UIKit 
 
 ## Quick Start
 
+> **Downloads are not public yet.** This repository is private, so the one-line installer does not work, and only people with access can open the release links. The web app works for everybody.
+
 ### Web Workbench — Zero Install
 
 - **Try instantly in browser**: Open **[stoa.chaxus.com](https://stoa.chaxus.com)** — stream an interactive preview immediately with zero sign-up, or bring your own Cloud API key (OpenRouter / OpenAI / Anthropic / Gemini / DeepSeek).
-- **All-platform Download Portal**: Visit **[stoa.chaxus.com/download](https://stoa.chaxus.com/download)** (also serves [`/llms.txt`](https://stoa.chaxus.com/llms.txt) and [`/releases.json`](https://stoa.chaxus.com/releases.json) for AI agents and automated installers).
+- **Apps page**: Visit **[stoa.chaxus.com/download](https://stoa.chaxus.com/download)** (also serves [`/llms.txt`](https://stoa.chaxus.com/llms.txt) and [`/releases.json`](https://stoa.chaxus.com/releases.json) for AI agents). It links to the downloads once they are public.
 
 ### macOS (Apple Silicon) — Slim Native Bundle
 
@@ -44,20 +46,12 @@ The script checks the DMG against the SHA-256 published with the release, and ke
 
 **Option 2 — Direct DMG Download**
 
-1. Download **`Stoa-macos.dmg`** from [stoa.chaxus.com/download](https://stoa.chaxus.com/download) or [GitHub Releases](https://github.com/chaxus/stoa/releases/latest) and drag **`Stoa.app`** into **`Applications`**.
+1. Download **`Stoa-macos.dmg`** from [GitHub Releases](https://github.com/chaxus/stoa/releases/latest) and drag **`Stoa.app`** into **`Applications`**.
 2. Stoa is ad-hoc signed, not notarized by Apple, so macOS refuses to open it at first. To allow it, run once:
    ```bash
    xattr -cr /Applications/Stoa.app
    ```
    This removes the quarantine mark, so macOS skips its Gatekeeper check for this app: Apple has not scanned the build, and you trust this repository instead. The one-line installer does the same.
-
-**Option 3 — Homebrew Cask**
-
-```bash
-brew install --cask --no-quarantine https://raw.githubusercontent.com/chaxus/stoa/main/packaging/homebrew/stoa.rb
-```
-
-This needs an older Homebrew: version 7 accepts neither `--no-quarantine` nor a cask from a URL, so use option 1 or 2 there. `--no-quarantine` skips the same Gatekeeper check as the `xattr` command above.
 
 ### Windows & Linux (x64)
 
@@ -68,25 +62,26 @@ Releases up to v0.1.5 have no Windows or Linux package. Until [a release](https:
 
 ### Android & iOS (Mobile Companion 2.0 + Remote Desktop)
 
-- **Android**: Download **`Stoa-android.apk`** from [stoa.chaxus.com/download](https://stoa.chaxus.com/download) or [GitHub Releases](https://github.com/chaxus/stoa/releases/latest) (or build locally with `nsh package --target android`). Signed `.nshpkg` OTA hot-updates are delivered automatically after initial install.
-- **iOS**: Build from source on macOS with Xcode via `nsh run --target ios`.
+- **Android**: Download **`Stoa-android.apk`** from [GitHub Releases](https://github.com/chaxus/stoa/releases/latest) (or build locally with `nsh package --target android`). Signed `.nshpkg` OTA hot-updates are delivered automatically after initial install.
+- **iOS**: There is no download. Build it from source on macOS with Xcode via `nsh run --target ios`.
 - **Pair with Desktop**:
-  1. On Desktop Stoa, open **Settings → Phone & API** and turn on **Allow Phone Connection**. It is off by default, and the gateway then listens on this computer only.
+  1. On Desktop Stoa, open **Settings → Phone & API** and turn on **Allow phone connection**. It is off by default, and the gateway then listens on this computer only. The gateway needs Bun or Node; if the computer has neither, Stoa can install it for you.
   2. Scan the QR code with your phone, or click **Copy Pair Link** and tap **Paste from Clipboard & Connect** on the **Computer** page, opened from the menu in Mobile Stoa. This works on the same Wi-Fi and through your [self-hosted relay](relay/README.md).
   3. On the same Wi-Fi you can also enter the computer's IP and the 6-digit code. That code exchange is plain HTTP on the local network, so use the QR code or link on Wi-Fi you do not trust.
 - **After pairing**: phone commands and desktop state are end-to-end encrypted. Removing a phone renews the credentials, so every other phone must pair again. A phone cannot switch the desktop to Auto mode.
-- **Upgrading**: update the relay, desktop and phone together, then pair again.
+- **Screen control**: a phone can control this computer's mouse and keyboard only after you allow it on the desktop, in **Settings → Phone & API**. It is off by default.
+- **Upgrading**: update the relay, desktop and phone together. If a phone cannot connect afterwards, pair it again.
 
 ## Highlights
 
 - **Web Workbench (`stoa.chaxus.com`) & Monochrome Editorial Download Site (`site/`)**
-  - **Instant Browser Workbench (`/`)**: Pure Web-Native Stoa Workbench (`site/src/web-app.ts`) with browser `Storage` persistence, BYOK Cloud-API direct SSE, OpenRouter OAuth, and contextual native-app download links.
+  - **Instant Browser Workbench (`/`)**: Pure Web-Native Stoa Workbench (`site/src/web-app.ts`) with browser `Storage` persistence, BYOK Cloud-API direct SSE, OpenRouter OAuth, and links to the desktop app.
   - **Agent- & SEO-Ready Download Route (`/download`)**: Built with `ranui`, `@alixex/ranview`, and `ranuts` on Cloudflare Workers Static Assets — zero-JS SSR HTML, `SoftwareApplication` & `FAQPage` JSON-LD, Light/Dark screenshots, plus machine-readable `/llms.txt` and `/releases.json`.
 - **Mobile Companion 2.0, Multi-Desktop Switcher & Remote Screen Control**
   - **Mobile-Native UX**: 2-path first-run onboarding (Pair Desktop vs Cloud API), then a single chat page: threads, the paired computer, notifications and settings sit in the side menu, and tapping the title picks the model.
   - **Multi-Desktop Management**: Pair one phone with multiple computers (home Mac, office MacBook, Linux workstation) via hostname-tagged `stoa://pair` links; switch active machines from the **Computer** page with on-demand online status probing.
   - **Zero-Idle-Cost Relay (`relay/`)**: Self-host your own Cloudflare Workers + Durable Objects relay with **WebSocket Hibernation** (0 idle polling requests). `RELAY_SECRET` is required: without it the relay refuses all traffic, and a wrong one gets `403` before touching any Durable Object. The relay forwards ciphertext and sees metadata only (who is connected, when, message sizes and kinds). Desktop automatically holds a zero-permission macOS `caffeinate` assertion while the bridge is running so the display can sleep without dropping your connection.
-  - **Interactive Remote Desktop Viewer**: Open a live on-demand view of your Mac screen right inside Mobile Stoa — tap to left-click, double-tap to double-click, long-press to right-click, scroll up/down, and send CJK/English text & shortcuts (`⏎`, `Esc`, `Tab`, `⌫`, `⌘C`, `⌘V`, `⌘Z`, arrows).
+  - **Interactive Remote Desktop Viewer**: Open a live on-demand view of your Mac screen right inside Mobile Stoa. Once the desktop allows screen control (off by default), tap to left-click, double-tap to double-click, long-press to right-click, scroll up/down, and send CJK/English text & shortcuts (`⏎`, `Esc`, `Tab`, `⌫`, `⌘C`, `⌘V`, `⌘Z`, arrows).
 - **Local AI Gateway (`:11435`), Official CLI Backends & Compliant Failover Pool**
   - Exposes both **OpenAI (`/v1/chat/completions`)** and **Anthropic (`/v1/messages`)** protocols with 1-click **Claude Code** launch command copy, `Bearer` / `x-api-key` auth, and strict origin/host guards.
   - Built-in **1-click Localhost Scanner** (`Ollama` / `LM Studio` / `LiteLLM` / `Magpie`), official **OpenRouter OAuth PKCE** 1-click sign-in, compliant **Official CLI subprocess backends** (`cli://claude`, `cli://codex`, `cli://gemini`), and a visual **Failover Chain** with per-provider cooldown & daily usage tracking.
@@ -96,7 +91,7 @@ Releases up to v0.1.5 have no Windows or Linux package. Until [a release](https:
   - Claude Desktop / Linear-style **Full-Window Settings View** (`⌘F` global search across `General`, `Assistant`, `Models`, `Integrations`, `Phone & API`, `Privacy & access`, and `Engine & storage`).
   - Searchable **Connectors & Multi-MCP Directory** (`mcp.json` HTTP + Stdio) with 1-click **Google Chrome (`chrome-devtools-mcp`)**, **Google Gmail OAuth**, **GitHub**, **Context7 Docs**, and optional Cloud Search API (Tavily / Brave).
 - **Sandboxed L3–L4 Agent Harness & Workbench Craft**
-  - Bind any local folder (`⌘O`) for the **Right Workspace & Artifacts Dock** (`Files | Artifact | Changes` with 1-click Undo), parallel read-only workspace search (`glob_files` / `search_workspace`), N-step autonomous loop with `RepeatCallGuard`, `ask_user`, workspace-write shell sandbox (**Seatbelt** on macOS, **bubblewrap** on Linux when `/usr/bin/bwrap` is installed and works; elsewhere nothing confines shell commands, so each one needs your approval, even in Auto mode), component-wise symlink & sensitive-path guard (`.env`, `.ssh`, keychains), and centralized outbound Cloud secret masking.
+  - Bind any local folder (`⌘O`) for the **Right Workspace & Artifacts Dock** (`Files | Artifact | Changes` with 1-click Undo), parallel read-only workspace search (`glob_files` / `search_workspace`), autonomous loop (up to 40 steps on cloud models, 8 on local ones) with `RepeatCallGuard`, `ask_user`, diff preview and three permission modes, workspace-write shell sandbox (**Seatbelt** on macOS, **bubblewrap** on Linux when `/usr/bin/bwrap` is installed and works; elsewhere nothing confines shell commands, so each one needs your approval, even in Auto mode), component-wise symlink & sensitive-path guard (`.env`, `.ssh`, keychains), and centralized outbound Cloud secret masking.
   - **Where credentials are kept**: macOS Keychain, Linux Secret Service (`secret-tool`), or a file encrypted for your Windows account (DPAPI). The phone apps use the app's own storage, not the system keychain. The Web Workbench uses the browser's `localStorage`, or `sessionStorage` if you choose to forget keys when the tab closes.
   - Unified collapsible **Turn Process** timeline, zero-regex `ranlexer` AST Markdown/LaTeX/diff rendering, side-by-side **`/compare` Arena**, offline **`/voice` dictation**, **Scheduled Tasks**, persistent **Memory**, `⌘K` Command & Fuzzy Search Palette, and bilingual `EN / 简体中文` UI.
 
@@ -137,7 +132,7 @@ cd site && bun install && bun run build
 
 ## Multi-Platform Support & Packaging
 
-Built once on [Longbridge NSH](https://github.com/longbridge/nsh), Stoa targets 5 native platforms plus the Web:
+Built once on [Longbridge NSH](https://github.com/longbridge/nsh), Stoa targets 5 native platforms. The web app is a separate, smaller app:
 
 | Platform | UI Backend | Engine / Bridge | Packaging Command |
 | --- | --- | --- | --- |
@@ -146,11 +141,11 @@ Built once on [Longbridge NSH](https://github.com/longbridge/nsh), Stoa targets 
 | **Linux** | GTK 4 / Pango | On-demand `llama-server`, or embedded with `--standalone` (`Stoa-linux-x64.tar.gz`) | `bash scripts/package.sh linux` |
 | **Android** | Native Android Views | Mobile Companion 2.0 + Remote Screen (LAN Wi-Fi / Relay) + Cloud APIs | `nsh package --target android` |
 | **iOS** | UIKit / CoreText | Mobile Companion 2.0 + Remote Screen (LAN Wi-Fi / Relay) + Cloud APIs | `nsh package --target ios` |
-| **Web** | Browser (`stoa.chaxus.com`) | Tailored `nsh` Web Workbench (BYOK Cloud APIs) + `/download` portal | `cd site && bun run build` |
+| **Web** | Browser (`stoa.chaxus.com`) | Separate browser app (BYOK Cloud APIs) + `/download` page, both in `site/` | `cd site && bun run build` |
 
 ## Documentation & Changelogs
 
-- Live Web Workbench & Download Portal: [stoa.chaxus.com](https://stoa.chaxus.com) · [stoa.chaxus.com/download](https://stoa.chaxus.com/download)
+- Live Web Workbench & apps page: [stoa.chaxus.com](https://stoa.chaxus.com) · [stoa.chaxus.com/download](https://stoa.chaxus.com/download)
 - Self-hosted WebSocket Hibernation Relay guide: [`relay/README.md`](relay/README.md)
 - Repository engineering & security invariants: [`AGENTS.md`](AGENTS.md)
 - Chronological architecture notes & verification logs: [`changelogs/README.md`](changelogs/README.md)
