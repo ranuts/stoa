@@ -146,6 +146,32 @@ export class StoaRoom {
   private latestState: Envelope | null = null;
   private lastDesktopSeenAt = 0;
   private revokedClientIds = new Set<string>();
+  private revokedLoaded = false;
+
+  private async ensureRevokedLoaded(): Promise<Set<string>> {
+    if (this.revokedLoaded) return this.revokedClientIds;
+    this.revokedLoaded = true;
+    try {
+      const saved = await this.ctx.storage.get<string[]>("revokedClientIds");
+      if (Array.isArray(saved)) {
+        for (const id of saved) {
+          if (typeof id === "string" && id) this.revokedClientIds.add(id);
+        }
+      }
+    } catch {
+      // ignore storage errors
+    }
+    return this.revokedClientIds;
+  }
+
+  private async persistRevokedClientIds(): Promise<void> {
+    try {
+      const list = Array.from(this.revokedClientIds).slice(-256);
+      await this.ctx.storage.put("revokedClientIds", list);
+    } catch {
+      // ignore
+    }
+  }
   private listMobilePeers(): Array<{
     id: string;
     name: string;
@@ -410,7 +436,8 @@ export class StoaRoom {
           return refuse(401, "credentials", "Unauthorized or desktop offline");
         }
         const incomingClientId = (url.searchParams.get("clientId") ?? "").trim().slice(0, 64);
-        if (incomingClientId && this.revokedClientIds.has(incomingClientId)) {
+        const revoked = await this.ensureRevokedLoaded();
+        if (incomingClientId && revoked.has(incomingClientId)) {
           return refuse(403, "revoked", "Device disconnected by desktop");
         }
       }
@@ -546,7 +573,9 @@ export class StoaRoom {
         this.ctx.waitUntil(this.cancelApprovalPush());
       } else if (parsed.type === "revoke_peer" && typeof parsed.clientId === "string" && parsed.clientId) {
         const targetId = parsed.clientId.slice(0, 64);
+        await this.ensureRevokedLoaded();
         this.revokedClientIds.add(targetId);
+        this.ctx.waitUntil(this.persistRevokedClientIds());
         for (const sock of this.ctx.getWebSockets("mobile")) {
           let att: { clientId?: string } | null = null;
           try {

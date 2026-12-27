@@ -917,6 +917,11 @@ export function registerAppLifecycle(hooks: AppLifecycleHooks): { saveNow: () =>
     const poll = async () => {
       if (cancelled) return;
       timer = null;
+      // Pause LAN polling while backgrounded on mobile to save battery
+      if (untracked(() => lifecycle()) !== "active") {
+        timer = setTimeout(() => void poll(), 3000);
+        return;
+      }
       let nextDelay = 1200;
       try {
         if (untracked(() => store.remoteStateStale())) {

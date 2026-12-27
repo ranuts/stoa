@@ -73,6 +73,20 @@ export function SettingsHost(props: SettingsHostProps) {
     showNotice,
   } = props;
 
+  const keySaveTimers = new Map<string, ReturnType<typeof setTimeout>>();
+  const scheduleKeychainSave = (key: string, providerId?: string) => {
+    const slot = providerId ?? "__active__";
+    const prev = keySaveTimers.get(slot);
+    if (prev) clearTimeout(prev);
+    keySaveTimers.set(
+      slot,
+      setTimeout(() => {
+        keySaveTimers.delete(slot);
+        void saveCloudApiKeySecure(key, providerId);
+      }, 400),
+    );
+  };
+
   return (
     <If when={store.drawerOpen()}>
       <EngineDrawer
@@ -161,7 +175,7 @@ export function SettingsHost(props: SettingsHostProps) {
         onSaveProviderKey={(providerId, key) => {
           resetProviderCooldown(providerId);
           store.cloudProviderKeys.update((prev) => ({ ...prev, [providerId]: key }));
-          void saveCloudApiKeySecure(key, providerId);
+          scheduleKeychainSave(key, providerId);
           const activeProv = detectCloudProvider(
             store.cloudConfig().baseUrl,
             store.cloudProviderUrls(),
@@ -169,7 +183,7 @@ export function SettingsHost(props: SettingsHostProps) {
           if (store.routeTarget() === "cloud" && activeProv?.id === providerId) {
             store.cloudConfig.set({ ...store.cloudConfig(), apiKey: key });
             // The next start reads the key of the model in use from its own place
-            void saveCloudApiKeySecure(key);
+            scheduleKeychainSave(key);
             if (!key.trim() && !activeProv.isCustom) {
               store.routeTarget.set("local");
             }

@@ -389,6 +389,11 @@ export function connectRemoteDesktopWs(
 
   const lose = (wasOpen: boolean) => {
     endAll();
+    // Fail in-flight commands immediately instead of hanging for the 10s ack timeout
+    for (const [id, pending] of pendingCommands) {
+      pendingCommands.delete(id);
+      pending.failed("Connection to desktop lost");
+    }
     handlers.onConnectionChange?.(false);
     if (!wasOpen) void explainFailure();
     const wait = backoffMs + Math.floor(Math.random() * 400);

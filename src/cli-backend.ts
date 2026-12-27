@@ -1140,7 +1140,7 @@ export async function streamCliBackend(
   };
 
   try {
-    if (params.agent === "claude" && params.resumeSessionId) {
+    if (params.resumeSessionId) {
       try {
         return await runOnce(params.resumeSessionId);
       } catch (err) {

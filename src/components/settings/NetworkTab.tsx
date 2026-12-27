@@ -634,7 +634,10 @@ export function NetworkTab(props: SettingsModalProps) {
                     class="px-2.5 py-1 rounded-lg bg-background border border-border/80 hover:bg-muted/80 active:scale-95 shrink-0"
                     onPress={() => {
                       const tok = getGatewayAuthToken() ?? "";
-                      if (!tok) return;
+                      if (!tok) {
+                        props.onNotice(L("settings.devApiStartHint"));
+                        return;
+                      }
                       void Clipboard.writeText(tok).then(() => {
                         props.onNotice(L("common.copied"));
                       });

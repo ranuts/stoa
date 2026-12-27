@@ -1,4 +1,5 @@
 import type { IncomingMessage, ServerResponse } from "node:http";
+import { tellHost } from "./host.ts";
 import { isCloudReady, router } from "./settings.ts";
 import {
   abortWhenClientLeaves,
@@ -168,6 +169,8 @@ async function passThrough(
 ): Promise<boolean> {
   const base = router.cloudUpstream;
   const url = base.endsWith("/messages") ? base : `${base}${base.endsWith("/v1") ? "" : "/v1"}/messages`;
+  const t0 = Date.now();
+  const betaHeader = req.headers["anthropic-beta"];
   try {
     const upstream = await fetch(url, {
       method: "POST",
@@ -175,17 +178,53 @@ async function passThrough(
         "Content-Type": "application/json",
         "x-api-key": router.cloudKey,
         "anthropic-version": String(req.headers["anthropic-version"] || "2023-06-01"),
+        ...(typeof betaHeader === "string" && betaHeader.trim()
+          ? { "anthropic-beta": betaHeader }
+          : {}),
       },
       body: JSON.stringify(maskOutboundPayload(body)),
       signal,
     });
-    if (isRetryableStatus(upstream.status) && failoverTargets().length > 0) return false;
+    if (isRetryableStatus(upstream.status) && failoverTargets().length > 0) {
+      tellHost({
+        __stoa_metric: {
+          baseUrl: base,
+          route: "cloud",
+          ok: false,
+          status: upstream.status,
+          latencyMs: Date.now() - t0,
+          error: `HTTP ${upstream.status}`,
+        },
+      });
+      return false;
+    }
+    tellHost({
+      __stoa_metric: {
+        baseUrl: base,
+        route: "cloud",
+        ok: upstream.ok,
+        status: upstream.status,
+        latencyMs: Date.now() - t0,
+        ...(upstream.ok ? {} : { error: `HTTP ${upstream.status}` }),
+      },
+    });
     res.writeHead(upstream.status, {
       "Content-Type": upstream.headers.get("content-type") || "application/json",
       "X-Stoa-Route": "cloud",
     });
     await pipeBody(upstream, res);
   } catch (err) {
+    if (!signal.aborted) {
+      tellHost({
+        __stoa_metric: {
+          baseUrl: base,
+          route: "cloud",
+          ok: false,
+          latencyMs: Date.now() - t0,
+          error: errorText(err).slice(0, 140),
+        },
+      });
+    }
     if (res.headersSent || signal.aborted) res.end();
     else if (failoverTargets().length > 0) return false;
     else sendJson(res, 502, apiError(errorText(err)));
@@ -197,6 +236,7 @@ async function fetchFirstWorking(targets: Target[], request: object, signal: Abo
   for (const [i, t] of targets.entries()) {
     const isLast = i === targets.length - 1;
     const payload = { ...request, model: t.model };
+    const t0 = Date.now();
     try {
       const upstream = await fetch(toChatUrl(t.baseUrl), {
         method: "POST",
@@ -207,8 +247,42 @@ async function fetchFirstWorking(targets: Target[], request: object, signal: Abo
         body: JSON.stringify(t.route === "local" ? payload : maskOutboundPayload(payload)),
         signal,
       });
-      if (isLast || !isRetryableStatus(upstream.status)) return { upstream, route: t.route };
+      if (!isLast && isRetryableStatus(upstream.status)) {
+        tellHost({
+          __stoa_metric: {
+            baseUrl: t.baseUrl,
+            route: t.route,
+            ok: false,
+            status: upstream.status,
+            latencyMs: Date.now() - t0,
+            error: `HTTP ${upstream.status}`,
+          },
+        });
+        continue;
+      }
+      tellHost({
+        __stoa_metric: {
+          baseUrl: t.baseUrl,
+          route: t.route,
+          ok: upstream.ok,
+          status: upstream.status,
+          latencyMs: Date.now() - t0,
+          ...(upstream.ok ? {} : { error: `HTTP ${upstream.status}` }),
+        },
+      });
+      return { upstream, route: t.route };
     } catch (err) {
+      if (!signal.aborted) {
+        tellHost({
+          __stoa_metric: {
+            baseUrl: t.baseUrl,
+            route: t.route,
+            ok: false,
+            latencyMs: Date.now() - t0,
+            error: errorText(err).slice(0, 140),
+          },
+        });
+      }
       if (isLast || signal.aborted) throw err;
     }
   }

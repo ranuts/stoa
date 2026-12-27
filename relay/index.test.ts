@@ -375,4 +375,13 @@ describe("stoa-relay Worker & StoaRoom", () => {
     expect((await call(room, "status?role=desktop", { desktop: DESKTOP_SECRET })).status).toBe(200);
     expect(storageMap.size).toBe(0);
   });
+
+  test("revoked mobile clientId persists in DO storage across hibernation", async () => {
+    const { connect, send, storageMap } = createMockRoom();
+    const desktop = connect("desktop");
+    await send(desktop, { type: "revoke_peer", clientId: "mob-revoked-1" });
+    const saved = storageMap.get("revokedClientIds") as string[] | undefined;
+    expect(Array.isArray(saved)).toBe(true);
+    expect(saved).toContain("mob-revoked-1");
+  });
 });

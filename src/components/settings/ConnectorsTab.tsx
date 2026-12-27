@@ -227,6 +227,11 @@ export function ConnectorsTab(props: SettingsModalProps) {
               );
             }}
           </Each>
+          <If when={filteredConnectors().length === 0}>
+            <View class="px-4 py-6 items-center">
+              <Text class="text-xs text-muted-foreground">{L("settings.noMatches")}</Text>
+            </View>
+          </If>
         </View>
       </View>
 

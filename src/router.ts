@@ -38,17 +38,43 @@ function isHardLogicPrompt(prompt: string): boolean {
   return HARD_LOGIC_KEYWORDS.some((kw) => lower.includes(kw));
 }
 
+export interface RouterPoolHints {
+  cachedLocalModels?: Array<{ id: string; supportsVision?: boolean; ramGb?: number }>;
+  hasReadyCloud?: boolean;
+}
+
+function pickLocalModel(
+  fallbackId: string,
+  hints: RouterPoolHints | undefined,
+  tier: "vision" | "hard" | "chat",
+): string {
+  const cached = hints?.cachedLocalModels;
+  if (!cached || cached.length === 0) return fallbackId;
+  if (cached.some((m) => m.id === fallbackId)) return fallbackId;
+  if (tier === "vision") {
+    const vis = cached.find((m) => m.supportsVision);
+    return vis?.id ?? cached[0].id;
+  }
+  const sorted = [...cached].sort((a, b) => (a.ramGb ?? 0) - (b.ramGb ?? 0));
+  return tier === "hard" ? sorted[sorted.length - 1].id : sorted[0].id;
+}
+
 /**
  * Zero-latency heuristic router that selects optimal Thinking budget and
- * recommends model/route switches based on prompt shape and attachments.
+ * recommends model/route switches based on prompt shape, attachments, and
+ * currently downloaded local models.
  */
-export function recommendRoute(prompt: string, hasImages: boolean): RouteAdvice {
+export function recommendRoute(
+  prompt: string,
+  hasImages: boolean,
+  hints?: RouterPoolHints,
+): RouteAdvice {
   const len = prompt.length;
 
   if (hasImages) {
     return {
       suggestedRoute: "local",
-      suggestedModelId: "gemma4-e4b",
+      suggestedModelId: pickLocalModel("gemma4-e4b", hints, "vision"),
       enableThinking: false,
       maxTokens: 0,
       kind: "vision",
@@ -67,7 +93,7 @@ export function recommendRoute(prompt: string, hasImages: boolean): RouteAdvice 
   if (isHardLogicPrompt(prompt)) {
     return {
       suggestedRoute: "local",
-      suggestedModelId: "gemma4-12b",
+      suggestedModelId: pickLocalModel("gemma4-12b", hints, "hard"),
       enableThinking: true,
       maxTokens: 0,
       kind: "hard",
@@ -76,7 +102,7 @@ export function recommendRoute(prompt: string, hasImages: boolean): RouteAdvice 
 
   return {
     suggestedRoute: "local",
-    suggestedModelId: "qwen3.5-9b",
+    suggestedModelId: pickLocalModel("qwen3.5-9b", hints, "chat"),
     enableThinking: false,
     maxTokens: 0,
     kind: "chat",

@@ -1,10 +1,11 @@
-import { DEFAULT_CLOUD } from "./cloud-presets";
+import { DEFAULT_CLOUD, detectCloudProvider } from "./cloud-presets";
 import * as fs from "fs/promises";
 import process, { type ChildProcess, spawn } from "process";
 import { signal } from "nsh";
 import { generateE2eeKey } from "./e2ee";
 import { randomHex, savedCompanionSecrets } from "./gateway-credentials";
 import { isDesktopPlatform, spawnJsRuntime } from "./platform";
+import { recordProviderFailure, recordProviderSuccess } from "./provider-pool";
 import type {
   ConnectedMobilePeer,
   GatewayConfig,
@@ -304,6 +305,14 @@ export async function startLocalGateway(opts: GatewayOptions): Promise<string> {
         __stoa_lan?: string;
         __stoa_host?: string;
         __stoa_peers?: ConnectedMobilePeer[];
+        __stoa_metric?: {
+          baseUrl?: string;
+          route?: string;
+          ok?: boolean;
+          status?: number;
+          latencyMs?: number;
+          error?: string;
+        };
         __stoa_pin?: string;
         __stoa_paired?: string;
         __stoa_too_large?: number;
@@ -376,6 +385,19 @@ export async function startLocalGateway(opts: GatewayOptions): Promise<string> {
       }
       if (Array.isArray(ev.__stoa_peers)) {
         opts.onPeersChange?.(ev.__stoa_peers);
+        return;
+      }
+      if (ev.__stoa_metric) {
+        const m = ev.__stoa_metric;
+        const provId =
+          m.route === "local"
+            ? "local"
+            : (detectCloudProvider(m.baseUrl ?? "")?.id ?? "custom");
+        if (m.ok) {
+          recordProviderSuccess(provId, { wallMs: m.latencyMs });
+        } else {
+          recordProviderFailure(provId, m.error || `HTTP ${m.status ?? 502}`);
+        }
         return;
       }
       if (ev.__stoa_remote === "prompt" && ev.text) {

@@ -33,7 +33,23 @@ export const cloudTargets = (model: string): Target[] => [
 
 export const isAnthropicUpstream = () => router.cloudUpstream.toLowerCase().includes("anthropic.com");
 
-export const isRetryableStatus = (status: number) => [429, 502, 503, 504].includes(status);
+export const isRetryableStatus = (status: number) =>
+  [402, 429, 500, 502, 503, 504, 529].includes(status);
+
+export function measureMessageChars(content: unknown): number {
+  if (typeof content === "string") return content.length;
+  if (Array.isArray(content)) {
+    let total = 0;
+    for (const part of content) {
+      if (typeof part === "string") total += part.length;
+      else if (part && typeof part === "object" && typeof (part as { text?: unknown }).text === "string") {
+        total += (part as { text: string }).text.length;
+      }
+    }
+    return total;
+  }
+  return 0;
+}
 
 export const toChatUrl = (base: string) =>
   base.endsWith("/chat/completions") ? base : `${base}${base.endsWith("/v1") ? "" : "/v1"}/chat/completions`;

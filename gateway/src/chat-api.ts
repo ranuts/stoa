@@ -1,4 +1,5 @@
 import type { IncomingMessage, ServerResponse } from "node:http";
+import { tellHost } from "./host.ts";
 import { isCloudReady, LOCAL_UPSTREAM, router } from "./settings.ts";
 import {
   abortWhenClientLeaves,
@@ -7,6 +8,7 @@ import {
   isRetryableStatus,
   localTarget,
   maskOutboundPayload,
+  measureMessageChars,
   pipeBody,
   toChatUrl,
 } from "./upstream.ts";
@@ -57,18 +59,27 @@ export async function handleChatCompletions(req: IncomingMessage, res: ServerRes
   const isVirtualCloudTier = lowerModel === "stoa/code" || lowerModel === "stoa/reasoning";
   const isVirtualFast = lowerModel === "stoa/fast" || lowerModel === "stoa-local";
   const promptChars = Array.isArray(parsed.messages)
-    ? parsed.messages.reduce((acc, m) => acc + String(m?.content || "").length, 0)
+    ? parsed.messages.reduce((acc, m) => acc + measureMessageChars(m?.content), 0)
     : 0;
   const autoWantsCloud =
     (isVirtualAuto || (router.autoRoute && !isVirtualFast && !rawModel)) && promptChars > 6000;
+  const isCloudPrefix =
+    lowerModel.startsWith("claude-") ||
+    lowerModel.startsWith("gpt-") ||
+    lowerModel.startsWith("o1") ||
+    lowerModel.startsWith("o3") ||
+    lowerModel.startsWith("o4") ||
+    lowerModel.startsWith("gemini-") ||
+    lowerModel.startsWith("deepseek-") ||
+    lowerModel.startsWith("kimi-") ||
+    lowerModel.startsWith("glm-");
   const forceCloud =
     req.headers["x-stoa-route"] === "cloud" ||
     lowerModel === "stoa-cloud" ||
     lowerModel === "cloud" ||
     isVirtualCloudTier ||
     autoWantsCloud ||
-    lowerModel.startsWith("claude-") ||
-    lowerModel.startsWith("gpt-");
+    isCloudPrefix;
   const isAliasModel =
     !rawModel ||
     lowerModel.startsWith("stoa/") ||
@@ -80,13 +91,22 @@ export async function handleChatCompletions(req: IncomingMessage, res: ServerRes
   const ac = abortWhenClientLeaves(res);
   const targets =
     forceCloud && isCloudReady()
-      ? cloudTargets(isAliasModel ? router.cloudModel : rawModel)
-      : [localTarget(rawModel)];
+      ? [
+          ...cloudTargets(isAliasModel ? router.cloudModel : rawModel),
+          ...(router.autoRoute ? [localTarget("local")] : []),
+        ]
+      : [
+          localTarget(rawModel),
+          ...(router.autoRoute && !isVirtualFast && isCloudReady()
+            ? cloudTargets(router.cloudModel)
+            : []),
+        ];
 
   let lastErr: unknown = null;
   for (const [i, t] of targets.entries()) {
     const isLocal = t.route === "local";
     const payload = !isLocal && t.model ? { ...parsed, model: t.model } : parsed;
+    const t0 = Date.now();
     try {
       const upstream = await fetch(toChatUrl(t.baseUrl), {
         method: "POST",
@@ -97,7 +117,29 @@ export async function handleChatCompletions(req: IncomingMessage, res: ServerRes
         body: JSON.stringify(isLocal ? payload : maskOutboundPayload(payload)),
         signal: ac.signal,
       });
-      if (i < targets.length - 1 && isRetryableStatus(upstream.status)) continue;
+      if (i < targets.length - 1 && isRetryableStatus(upstream.status)) {
+        tellHost({
+          __stoa_metric: {
+            baseUrl: t.baseUrl,
+            route: t.route,
+            ok: false,
+            status: upstream.status,
+            latencyMs: Date.now() - t0,
+            error: `HTTP ${upstream.status}`,
+          },
+        });
+        continue;
+      }
+      tellHost({
+        __stoa_metric: {
+          baseUrl: t.baseUrl,
+          route: t.route,
+          ok: upstream.ok,
+          status: upstream.status,
+          latencyMs: Date.now() - t0,
+          ...(upstream.ok ? {} : { error: `HTTP ${upstream.status}` }),
+        },
+      });
       res.writeHead(upstream.status, {
         "Content-Type": upstream.headers.get("content-type") || "application/json",
         "X-Stoa-Route": t.route,
@@ -107,6 +149,17 @@ export async function handleChatCompletions(req: IncomingMessage, res: ServerRes
       return;
     } catch (err) {
       lastErr = err;
+      if (!ac.signal.aborted) {
+        tellHost({
+          __stoa_metric: {
+            baseUrl: t.baseUrl,
+            route: t.route,
+            ok: false,
+            latencyMs: Date.now() - t0,
+            error: errorText(err).slice(0, 140),
+          },
+        });
+      }
       if (res.headersSent || ac.signal.aborted) break;
     }
   }

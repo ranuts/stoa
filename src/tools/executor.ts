@@ -26,6 +26,14 @@ import {
   type OsSandboxMode,
 } from "./os-sandbox";
 
+function isInsideWorkspace(targetPath: string, workspaceDir: string): boolean {
+  const norm = (p: string) => p.replaceAll("\\", "/").replace(/\/+$/, "");
+  const t = norm(targetPath);
+  const w = norm(workspaceDir);
+  if (!t || !w) return false;
+  return t === w || t.startsWith(`${w}/`);
+}
+
 const SKIP_WALK_DIRS = new Set([
   "node_modules",
   ".git",
@@ -275,7 +283,12 @@ export async function executeLocalTool(
         if (isSensitivePath(realDir)) {
           return "Error: access to sensitive directory blocked";
         }
-        if (workspaceDir && realDir !== dirPath && !(await isRealPathInsideWorkspace(realDir, workspaceDir))) {
+        if (
+          workspaceDir &&
+          isInsideWorkspace(dirPath, workspaceDir) &&
+          realDir !== dirPath &&
+          !(await isRealPathInsideWorkspace(realDir, workspaceDir))
+        ) {
           return "Error: symlink pointing outside bound workspace is blocked";
         }
         const entries = await fs.readdir(realDir);
@@ -399,7 +412,13 @@ export async function executeLocalTool(
         if (!isSpill && isSensitivePath(realPath)) {
           return "Error: reading sensitive file via symlink is blocked";
         }
-        if (!isSpill && workspaceDir && realPath !== filePath && !(await isRealPathInsideWorkspace(realPath, workspaceDir))) {
+        if (
+          !isSpill &&
+          workspaceDir &&
+          isInsideWorkspace(filePath, workspaceDir) &&
+          realPath !== filePath &&
+          !(await isRealPathInsideWorkspace(realPath, workspaceDir))
+        ) {
           return "Error: symlink pointing outside bound workspace is blocked";
         }
         const fileStat = await fs.stat(realPath);
