@@ -20,7 +20,7 @@ export function PrivacyTab(props: SettingsModalProps) {
 
       {/* Section 1: Agent Execution Safety & Local Tools */}
       <View class="flex-col gap-1.5">
-        <SectionLabel title={L("settings.sectionSafety")} />
+        <SectionLabel id="settings.sectionSafety" title={L("settings.sectionSafety")} />
         <View class="rounded-2xl bg-secondary">
           <SegmentedRow
             label={L("settings.defaultPermLabel")}

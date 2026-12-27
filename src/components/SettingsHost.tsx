@@ -3,7 +3,7 @@ import { batch, Clipboard } from "nsh";
 import { FileDialog, revealPath } from "nsh/desktop";
 import { checkAndDownloadOta } from "../ota-updater";
 import { restoreKvSlot, saveKvSlot } from "../client";
-import { CLOUD_PROVIDERS, detectCloudProvider, type CloudProviderId } from "../cloud-presets";
+import { CLOUD_PROVIDERS, detectCloudProvider, isCloudConfigReady, type CloudProviderId } from "../cloud-presets";
 import type { createEngineActions } from "../controllers/engine-actions";
 import type { RemoteBridgeController } from "../controllers/remote-bridge";
 import { cancelActiveDownload, type SpecMode } from "../engine";
@@ -24,6 +24,16 @@ import { applyThemePreference } from "../theme";
 import { EngineDrawer } from "./EngineDrawer";
 
 type EngineActions = ReturnType<typeof createEngineActions>;
+
+/** Keys arrive as they are typed; no provider issues shorter ones. */
+const MIN_KEY_LENGTH = 16;
+
+function hasUsableModel(store: AppStore): boolean {
+  if (store.routeTarget() === "cloud") {
+    return isCloudConfigReady(store.cloudConfig(), store.cloudProviderUrls());
+  }
+  return store.status().state === "online" || Object.values(store.cachedModels()).some(Boolean);
+}
 
 export interface SettingsHostProps {
   desktop: boolean;
@@ -93,6 +103,7 @@ export function SettingsHost(props: SettingsHostProps) {
         engineLog={store.engineLog}
         onStartModel={(m) => void actions.handleStartModel(m)}
         onStopEngine={actions.handleStopEngine}
+        onEngineInstalled={actions.handleEngineInstalled}
         onDownloadModel={(m) => void actions.handleDownloadModel(m)}
         downloadProgress={store.downloadProgress}
         onCancelDownload={() => {
@@ -142,9 +153,14 @@ export function SettingsHost(props: SettingsHostProps) {
           );
           if (store.routeTarget() === "cloud" && activeProv?.id === providerId) {
             store.cloudConfig.set({ ...store.cloudConfig(), apiKey: key });
+            // The next start reads the key of the model in use from its own place
+            void saveCloudApiKeySecure(key);
             if (!key.trim() && !activeProv.isCustom) {
               store.routeTarget.set("local");
             }
+          } else if (key.trim().length >= MIN_KEY_LENGTH && !hasUsableModel(store)) {
+            const preset = CLOUD_PROVIDERS.find((p) => p.id === providerId);
+            if (preset && !preset.isCustom) activateCloudModel(preset.id, preset.defaultModel);
           }
         }}
         cloudProviderUrls={store.cloudProviderUrls}

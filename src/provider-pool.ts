@@ -205,6 +205,13 @@ export function recordProviderSuccess(
   providerHealthVersion.update((v) => v + 1);
 }
 
+/** Nothing answered at the address, as opposed to an answer that reports a problem. */
+export function isUnreachableError(message: string): boolean {
+  return /network request failed|failed to fetch|failed to lookup|network is unreachable|fetch failed|econnrefused|econnreset|enotfound|ehostunreach|connection refused|error sending request|dns error/i.test(
+    message,
+  );
+}
+
 export function isFailoverEligibleError(errMsg: string): boolean {
   return /\b(402|429|500|502|503|504|529)\b|rate[\s_-]?limit|usage[\s_-]?limit|limit reached|hit your limit|quota|insufficient_quota|overloaded|temporarily unavailable|fetch failed|econnrefused|network|timed out/i.test(
     errMsg,

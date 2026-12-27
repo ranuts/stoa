@@ -1,3 +1,4 @@
+import type { CliAgentId } from "./cli-backend";
 import { streamChat } from "./client";
 import type { StreamingOverlay } from "./components/MessageList";
 import type { WebSetupDecision } from "./components/WebSetupModal";
@@ -13,7 +14,7 @@ import {
   type ApprovalRequest,
   type OpenAIToolDef,
 } from "./harness";
-import { tr, type Locale } from "./i18n";
+import { tr, type I18nKey, type Locale } from "./i18n";
 import { selectRelevantMemories } from "./memory";
 import { mcpToolsToOpenAI, type McpServerConnection } from "./mcp";
 import {
@@ -24,10 +25,11 @@ import {
   type StdioMcpConnection,
 } from "./mcp-stdio";
 import { executeSingleToolCall } from "./tool-loop";
-import { detectCloudProvider, isCloudConfigReady } from "./cloud-presets";
+import { CLOUD_PROVIDERS, detectCloudProvider, isCloudConfigReady } from "./cloud-presets";
 import {
   buildCompliantFailoverCandidates,
   isFailoverEligibleError,
+  isUnreachableError,
   isProviderCoolingDown,
   recordProviderFailure,
   recordProviderSuccess,
@@ -40,7 +42,7 @@ import {
   type AttachedDocument,
   type EmbeddingConfig,
 } from "./rag";
-import { recommendRoute } from "./router";
+import { recommendRoute, type RouteKind } from "./router";
 import { isContextOverflowError, maskSecretsForCloud } from "./secret-mask";
 import { createStreamPacer } from "./stream-smooth";
 import type {
@@ -62,6 +64,15 @@ import { buildWebGroundingContext, rewriteSearchQuery, type CloudSearchConfig } 
 
 /** Cloud models differ and rarely report their size; 128K is the smallest common one. */
 const CLOUD_CONTEXT_TOKENS = 128_000;
+
+const providerLabel = (id: string) => CLOUD_PROVIDERS.find((p) => p.id === id)?.label ?? id;
+
+const ROUTE_REASONS: Record<RouteKind, I18nKey> = {
+  vision: "notices.routeVision",
+  long: "notices.routeCloud",
+  hard: "notices.routeDeepThink",
+  chat: "notices.routeFastChat",
+};
 
 export interface AgentTurnContext {
   sessionId: string;
@@ -107,7 +118,6 @@ export interface AgentTurnContext {
   callExtraMcpTool?: (toolName: string, rawArgs: string) => Promise<string | null>;
 
   // Side-effect callbacks into App state
-  setEnableThinking: (v: boolean) => void;
   setMaxTokens: (v: number) => void;
   setStreamingOverlay: (v: StreamingOverlay | null) => void;
   updateSession: (id: string, fn: (s: Session) => Session) => void;
@@ -242,7 +252,16 @@ export async function executeAssistantTurn(ctx: AgentTurnContext): Promise<strin
     content: "",
     modelName: ctx.modelName,
   };
-  ctx.updateSession(sessionId, (s) => ({ ...s, messages: [...s.messages, assistantMsg] }));
+  const previousVersions = ctx.previousVersions ?? [];
+  /** The earlier replies with this one after them, so a failed redo never costs a good answer. */
+  const withVersion = (version: MessageVersion): Partial<ChatMessage> =>
+    previousVersions.length > 0
+      ? { versions: [...previousVersions, version], activeVersionIndex: previousVersions.length }
+      : {};
+  ctx.updateSession(sessionId, (s) => ({
+    ...s,
+    messages: [...s.messages, { ...assistantMsg, ...withVersion({ content: "" }) }],
+  }));
 
   const executedTools: ToolCallRecord[] = [];
   const deliverables: DeliverableFile[] = [];
@@ -273,8 +292,23 @@ export async function executeAssistantTurn(ctx: AgentTurnContext): Promise<strin
 
   // Decided first: how much of the prompt fits depends on the model that receives it
   const rec = ctx.autoRoute ? recommendRoute(userText, images.length > 0) : null;
-  const autoCloud =
-    rec?.suggestedRoute === "cloud" && isCloudConfigReady(ctx.cloudConfig, ctx.cloudProviderUrls);
+  let autoCloud = false;
+  if (
+    rec?.suggestedRoute === "cloud" &&
+    ctx.routeTarget === "local" &&
+    isCloudConfigReady(ctx.cloudConfig, ctx.cloudProviderUrls)
+  ) {
+    // The user runs a local model, so text leaves this computer only when they say so
+    const send = tr(ctx.locale, "notices.longTextCloud");
+    const answer = await ctx.requestAskUser(
+      tr(ctx.locale, "notices.longTextAsk", {
+        count: userText.length,
+        model: ctx.cloudConfig.model,
+      }),
+      [send, tr(ctx.locale, "notices.longTextLocal")],
+    );
+    autoCloud = answer === send;
+  }
   const goesToCloud = autoCloud || ctx.routeTarget === "cloud";
   const contextTokens = goesToCloud ? CLOUD_CONTEXT_TOKENS : ctx.localContextTokens;
 
@@ -413,18 +447,18 @@ export async function executeAssistantTurn(ctx: AgentTurnContext): Promise<strin
   let routeReason: string | undefined;
   let failoverFrom: string | undefined;
   if (rec) {
-    if (ctx.routeTarget === "local") {
-      effectiveThinking = rec.enableThinking;
-      ctx.setEnableThinking(rec.enableThinking);
-    }
+    if (ctx.routeTarget === "local") effectiveThinking = rec.enableThinking;
     if (autoCloud) {
       actualModelName = ctx.cloudConfig.model || actualModelName;
-      routeReason = rec.reason;
+      routeReason = tr(ctx.locale, ROUTE_REASONS[rec.kind]);
     } else if (rec.suggestedModelId && ctx.onSuggestedLocalModel) {
-      const switched = await ctx.onSuggestedLocalModel(rec.suggestedModelId, rec.reason);
+      const switched = await ctx.onSuggestedLocalModel(
+        rec.suggestedModelId,
+        tr(ctx.locale, ROUTE_REASONS[rec.kind]),
+      );
       if (switched) {
         actualModelName = rec.suggestedModelId;
-        routeReason = rec.reason;
+        routeReason = tr(ctx.locale, ROUTE_REASONS[rec.kind]);
       }
     }
   }
@@ -554,7 +588,10 @@ export async function executeAssistantTurn(ctx: AgentTurnContext): Promise<strin
       activeModelId = next.model;
       activeProviderId = next.providerId;
       actualModelName = next.model;
-      routeReason = `${failoverFrom} (cooldown) → ${next.label}`;
+      routeReason = tr(ctx.locale, "notices.routeFailover", {
+        from: providerLabel(failoverFrom),
+        to: next.label,
+      });
       ctx.showNotice(
         ctx.locale === "zh"
           ? `主渠道冷却中，已自动路由至备用通道：${next.label} (${next.model})`
@@ -563,6 +600,18 @@ export async function executeAssistantTurn(ctx: AgentTurnContext): Promise<strin
     }
   }
 
+  const markCliSynced = (agent: CliAgentId) =>
+    ctx.updateSession(sessionId, (s) => ({
+      ...s,
+      cliSyncedIds: { ...s.cliSyncedIds, [agent]: assistantMsg.id },
+    }));
+
+  const forgetCliSession = (agent: CliAgentId) =>
+    ctx.updateSession(sessionId, (s) => ({
+      ...s,
+      cliSyncedIds: { ...s.cliSyncedIds, [agent]: undefined },
+    }));
+
   const invokeStream = async (
     hist: ChatMessage[],
     extra?: Array<Record<string, unknown>>,
@@ -570,10 +619,13 @@ export async function executeAssistantTurn(ctx: AgentTurnContext): Promise<strin
   ) => {
     while (true) {
       let emittedAnyDelta = false;
+      let resumedCli: CliAgentId | null = null;
+      let askedCli: CliAgentId | null = null;
       try {
         const isCliUrl = effectiveRoute === "cloud" && activeBaseUrl.toLowerCase().startsWith("cli://");
         const cliMod = isCliUrl ? await import("./cli-backend") : null;
         const cliAgent = cliMod ? cliMod.parseCliBaseUrl(activeBaseUrl) : null;
+        askedCli = cliAgent;
         const result =
           cliAgent && cliMod
             ? await cliMod.streamCliBackend({
@@ -583,8 +635,9 @@ export async function executeAssistantTurn(ctx: AgentTurnContext): Promise<strin
               systemPrompt: effectiveSystem,
               workspaceDir: ctx.workspaceDir,
               permissionMode: ctx.permissionMode,
-              resumeSessionId: session.cliSessionIds?.[cliAgent],
+              resumeSessionId: cliMod.resumableCliSession(session, cliAgent),
               onSessionId: (sid) => {
+                resumedCli = cliAgent;
                 ctx.updateSession(sessionId, (s) => ({
                   ...s,
                   cliSessionIds: { ...s.cliSessionIds, [cliAgent]: sid },
@@ -617,10 +670,13 @@ export async function executeAssistantTurn(ctx: AgentTurnContext): Promise<strin
               },
             });
         pacer.flushAll();
+        if (cliAgent) markCliSynced(cliAgent);
         recordProviderSuccess(activeProviderId, result.metrics);
         return result;
       } catch (err) {
         pacer.flushAll();
+        // It may already have done part of the work, so asking again must not resume it
+        if (askedCli && !ctx.abortSignal.aborted) forgetCliSession(askedCli);
         const errMsg = err instanceof Error ? err.message : String(err);
         if (
           effectiveRoute === "cloud" &&
@@ -647,7 +703,10 @@ export async function executeAssistantTurn(ctx: AgentTurnContext): Promise<strin
             activeModelId = next.model;
             activeProviderId = next.providerId;
             actualModelName = next.model;
-            routeReason = `${failoverFrom} (failover) → ${next.label}`;
+            routeReason = tr(ctx.locale, "notices.routeFailover", {
+              from: providerLabel(failoverFrom),
+              to: next.label,
+            });
             ctx.showNotice(
               ctx.locale === "zh"
                 ? `主渠道受限，已自动切换至备用通道：${next.label} (${next.model})`
@@ -656,7 +715,10 @@ export async function executeAssistantTurn(ctx: AgentTurnContext): Promise<strin
             continue;
           }
         }
-        if (!ctx.abortSignal.aborted) {
+        // A stopped CLI session still holds the request and the steps it took
+        if (ctx.abortSignal.aborted) {
+          if (resumedCli) markCliSynced(resumedCli);
+        } else {
           recordProviderFailure(activeProviderId, errMsg);
         }
         throw err;
@@ -916,8 +978,6 @@ export async function executeAssistantTurn(ctx: AgentTurnContext): Promise<strin
           routeReason,
           failoverFrom,
         };
-        const prevVersions = ctx.previousVersions ?? [];
-        const allVersions = prevVersions.length > 0 ? [...prevVersions, nextVersion] : undefined;
         const isTruncated =
           currentRes.finishReason === "length" || currentRes.finishReason === "max_tokens";
         const shouldSuggestWebRetry =
@@ -941,26 +1001,35 @@ export async function executeAssistantTurn(ctx: AgentTurnContext): Promise<strin
           routeReason,
           failoverFrom,
           truncated: isTruncated || undefined,
-          versions: allVersions,
-          activeVersionIndex: allVersions ? allVersions.length - 1 : undefined,
+          ...withVersion(nextVersion),
         };
       }),
     }));
     finalizedContent = cleanFinalContent;
     finalized = true;
   } catch (err) {
-    const msg = err instanceof Error ? err.message : String(err);
+    const raw = err instanceof Error ? err.message : String(err);
+    const msg = isUnreachableError(raw)
+      ? tr(ctx.locale, goesToCloud ? "task.cloudUnreachable" : "task.localOffline", {
+          model: goesToCloud ? ctx.cloudConfig.model : "",
+        })
+      : raw;
     const wasAborted = ctx.abortSignal.aborted;
     const safeStreamed = stripLeakedToolCalls(streamedContent);
+    const shownContent = wasAborted ? safeStreamed : safeStreamed || `Error: ${msg}`;
     ctx.updateSession(sessionId, (s) => ({
       ...s,
       messages: s.messages.map((m) =>
         m.id === assistantMsg.id
           ? {
               ...m,
-              content: wasAborted
-                ? safeStreamed
-                : safeStreamed || `Error: ${msg}`,
+              ...withVersion({
+                content: shownContent,
+                reasoning: streamedReasoning || undefined,
+                toolCalls: m.toolCalls,
+                modelName: m.modelName,
+              }),
+              content: shownContent,
               reasoning: streamedReasoning || undefined,
               interrupted: wasAborted || undefined,
               error: wasAborted ? undefined : msg,

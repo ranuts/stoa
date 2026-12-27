@@ -5,6 +5,7 @@ import { checkServerHealth, restoreKvSlot, saveKvSlot } from "../client";
 import {
   discoverExternalGgufs,
   downloadModelResumable,
+  EngineMissingError,
   scanCachedModels,
   startManagedEngine,
   stopManagedEngine,
@@ -33,6 +34,7 @@ import { runMcpOAuthFlow, tryReadLocalGhToken } from "../mcp-oauth";
 import { connectChromeMcp, disconnectChromeMcp } from "../mcp-stdio";
 import { createCustomModelSpec, type ModelSpec } from "../models";
 import { PRESETS } from "../presets";
+import { inspectRuntimeDependencies } from "../runtime-installer";
 import { exportSessionToMarkdown, forkSessionAtMessage } from "../session-utils";
 import { withLoadedMessages } from "../storage";
 import { nextId, parsePort, type AppStore } from "../store/useAppStore";
@@ -152,19 +154,42 @@ export function createEngineActions(hooks: EngineActionHooks) {
     }
   }
 
-  let modelStartInFlight = false;
+  let modelStart: Promise<string | null> | null = null;
+  let startingModelId = "";
+  let modelStartCancelled = false;
+  /** The model that could not start because the engine is not installed. */
+  let waitingForEngine: ModelSpec | null = null;
   let modelDownloadInFlight = false;
 
-  async function handleStartModel(model: ModelSpec) {
+  /** Starts a model. Resolves with what went wrong, or null once it answers. */
+  function handleStartModel(model: ModelSpec): Promise<string | null> {
     if (!desktop) {
-      showNotice(tr(store.locale(), "notices.desktopOnlyEngine"));
-      return;
+      const msg = tr(store.locale(), "notices.desktopOnlyEngine");
+      showNotice(msg);
+      return Promise.resolve(msg);
     }
-    if (modelStartInFlight) {
-      showNotice(tr(store.locale(), "notices.modelStarting"));
-      return;
+    if (modelStart) {
+      const busy = tr(store.locale(), "notices.modelStarting");
+      showNotice(busy);
+      // Another model is on its way, and its success says nothing about this one
+      return startingModelId === model.id ? modelStart : modelStart.then(() => busy);
     }
-    modelStartInFlight = true;
+    startingModelId = model.id;
+    modelStart = startModel(model).finally(() => {
+      modelStart = null;
+    });
+    return modelStart;
+  }
+
+  async function engineInstalled(): Promise<boolean> {
+    if (store.engineBackend() === "mlx") return true;
+    const deps = await inspectRuntimeDependencies().catch(() => []);
+    return deps.find((d) => d.id === "llama-server")?.installed ?? true;
+  }
+
+  async function startModel(model: ModelSpec): Promise<string | null> {
+    modelStartCancelled = false;
+    waitingForEngine = null;
     store.busyModelId.set(model.id);
     const prevId = store.runningModelId();
     if (prevId && prevId !== model.id) {
@@ -192,21 +217,37 @@ export function createEngineActions(hooks: EngineActionHooks) {
       await refreshHealth();
       await refreshModelsAndGgufs();
       void restoreKvSlot(store.baseUrl(), `stoa-${model.id}.bin`).catch(() => undefined);
+      return null;
     } catch (err) {
-      const msg = err instanceof Error ? err.message : String(err);
-      store.engineLog.set(msg);
-      if (msg.toLowerCase().includes("not found") || msg.toLowerCase().includes("llama-server")) {
+      const error = err instanceof Error ? err.message : String(err);
+      store.engineLog.set(error);
+      if (modelStartCancelled) return tr(store.locale(), "notices.modelStartStopped");
+      const usesMlx = store.engineBackend() === "mlx";
+      if (!usesMlx && (err instanceof EngineMissingError || !(await engineInstalled()))) {
+        waitingForEngine = model;
         store.drawerTab.set("advanced");
         store.drawerOpen.set(true);
-        showNotice(tr(store.locale(), "notices.missingLlamaServer"));
+        const missing = tr(store.locale(), "notices.missingLlamaServer");
+        showNotice(missing);
+        return missing;
       }
+      const failed = tr(store.locale(), "notices.modelStartFailed", { name: model.name, error });
+      showNotice(failed);
+      return failed;
     } finally {
-      modelStartInFlight = false;
       store.busyModelId.set(null);
     }
   }
 
+  /** Picks up the model that was waiting for the engine. */
+  function handleEngineInstalled() {
+    const model = waitingForEngine;
+    waitingForEngine = null;
+    if (model) void handleStartModel(model);
+  }
+
   function handleStopEngine() {
+    modelStartCancelled = true;
     stopManagedEngine();
     store.runningModelId.set(null);
     store.engineRssMb.set(null);
@@ -232,7 +273,11 @@ export function createEngineActions(hooks: EngineActionHooks) {
         tr(store.locale(), "notices.modelDownloaded", { name: `${model.name} (${model.quant})` }),
       );
     } catch (err) {
-      store.engineLog.set(err instanceof Error ? err.message : String(err));
+      const error = err instanceof Error ? err.message : String(err);
+      store.engineLog.set(error);
+      if (!/cancel|abort/i.test(error)) {
+        showNotice(tr(store.locale(), "notices.modelDownloadFailed", { name: model.name, error }));
+      }
     } finally {
       modelDownloadInFlight = false;
       store.downloadProgress.set(null);
@@ -566,6 +611,7 @@ export function createEngineActions(hooks: EngineActionHooks) {
     handleImportLocalGguf,
     handleStartModel,
     handleStopEngine,
+    handleEngineInstalled,
     handleDownloadModel,
     autoStartGateway: () => runGatewayTask(() => startGatewayWithCurrentConfig()),
     // A click while the gateway is changing is not queued: it would undo what is just happening

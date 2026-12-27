@@ -59,6 +59,7 @@ export function AdvancedTab(props: SettingsModalProps) {
         installDetail.set(ev.detail ? `${ev.id}: ${ev.phase} (${ev.detail})` : `${ev.id}: ${ev.phase}`);
       });
       refreshRuntime();
+      if (res.installed.includes("llama-server")) props.onEngineInstalled?.();
       if (res.failed.length === 0) {
         props.onNotice?.(L("runtime.doneNotice", { count: res.installed.length }));
       } else {
@@ -98,7 +99,7 @@ export function AdvancedTab(props: SettingsModalProps) {
       <If when={props.desktop}>
         <View class="flex-col gap-1.5">
           <View class="flex-row items-end justify-between pr-4">
-            <SectionLabel title={L("runtime.sectionTitle")} />
+            <SectionLabel id="runtime.sectionTitle" title={L("runtime.sectionTitle")} />
             <If when={Boolean(runtimeEnv())}>
               <Text class="text-xs text-muted-foreground">{runtimeEnv()?.label ?? ""}</Text>
             </If>
@@ -169,7 +170,7 @@ export function AdvancedTab(props: SettingsModalProps) {
 
       {/* Section 1: Engine & Memory */}
       <View class="flex-col gap-1.5">
-        <SectionLabel title={L("advanced.sectionEngine")} />
+        <SectionLabel id="advanced.sectionEngine" title={L("advanced.sectionEngine")} />
         <View class="rounded-2xl bg-secondary">
           <If when={props.isMac}>
             <SegmentedRow

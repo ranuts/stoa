@@ -82,7 +82,7 @@ export function NetworkTab(props: SettingsModalProps) {
       {/* Card 1: Mobile Companion Connection (Plain-Language, Zero Nested Boxes) */}
       <View class="flex-col gap-1.5">
         <If when={props.desktop}>
-          <SectionLabel title={L("settings.sectionMobileSync")} />
+          <SectionLabel id="settings.sectionMobileSync" title={L("settings.sectionMobileSync")} />
         </If>
         <View class="rounded-2xl bg-secondary">
           <If when={props.desktop}>
@@ -509,7 +509,7 @@ export function NetworkTab(props: SettingsModalProps) {
       {/* Card 2 (Desktop only): Progressive-Disclosure Developer Local API */}
       <If when={props.desktop}>
         <View class="flex-col gap-1.5">
-          <SectionLabel title={L("settings.sectionDevApi")} />
+          <SectionLabel id="settings.sectionDevApi" title={L("settings.sectionDevApi")} />
           <View class="rounded-2xl bg-secondary overflow-hidden">
             <View
               role="button"

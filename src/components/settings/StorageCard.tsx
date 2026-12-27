@@ -1,6 +1,8 @@
 import { effect, signal, Text, View } from "nsh";
 import { revealPath } from "nsh/desktop";
+import { findLocalModel, isSameModelFile } from "../../engine";
 import { tr, type I18nKey } from "../../i18n";
+import { MODELS } from "../../models";
 import { appNotifications, clearAllNotifications } from "../../notifications";
 import {
   clearAllStoredCredentials,
@@ -99,11 +101,24 @@ export function StorageCard(props: SettingsModalProps) {
       });
   };
 
-  const handleDeleteLocalModel = (filePath: string, name: string) => {
+  /** Whether the running engine has this file open; "yes" when that cannot be told. */
+  const isRunningModelFile = async (filePath: string): Promise<boolean> => {
+    const id = props.runningModelId();
+    if (!id) return false;
+    const spec = [...MODELS, ...props.customModels()].find((m) => m.id === id);
+    const local = spec ? await findLocalModel(spec).catch(() => null) : null;
+    if (!local) return true;
+    return Object.values(local).some((p) => typeof p === "string" && isSameModelFile(p, filePath));
+  };
+
+  const handleDeleteLocalModel = (filePath: string, name: string, kind: string) => {
     if (storageBusy()) return;
-    if (props.runningModelId()) props.onStopEngine();
     storageBusy.set(true);
-    void deleteLocalModelFile(filePath)
+    void (kind === "whisper" ? Promise.resolve(false) : isRunningModelFile(filePath))
+      .then((running) => {
+        if (running) props.onStopEngine();
+        return deleteLocalModelFile(filePath);
+      })
       .then((res) => {
         if (res.ok) {
           props.onNotice(
@@ -158,7 +173,7 @@ export function StorageCard(props: SettingsModalProps) {
   return (
     <View class="flex-col gap-1.5">
       <View class="flex-row items-end justify-between pr-4">
-        <SectionLabel title={L("storage.sectionTitle")} />
+        <SectionLabel id="storage.sectionTitle" title={L("storage.sectionTitle")} />
         <If when={props.desktop && Boolean(storageUsage())}>
           <Text class="text-xs text-muted-foreground" style={monoStyle()}>
             {L("storage.totalLabel", { size: formatBytes(storageUsage()?.totalBytes ?? 0) })}
@@ -246,7 +261,7 @@ export function StorageCard(props: SettingsModalProps) {
                         <ConfirmActionButton
                           label={L("common.delete")}
                           confirmLabel={L("common.deleteShort")}
-                          onConfirm={() => handleDeleteLocalModel(m().path, m().name)}
+                          onConfirm={() => handleDeleteLocalModel(m().path, m().name, m().kind)}
                         />
                       </View>
                     </View>
@@ -373,7 +388,8 @@ export function StorageCard(props: SettingsModalProps) {
                 }}
               />
             </View>
-            <If when={Boolean(props.onExportThreadsBackup) || Boolean(props.onImportThreadsBackup)}>
+            {/* A paired phone shows the computer's threads, which are not its own to back up or delete */}
+            <If when={!props.remoteDesktop?.() && Boolean(props.onExportThreadsBackup || props.onImportThreadsBackup)}>
               <View class="flex-row flex-wrap items-center gap-1.5">
                 <If when={Boolean(props.onExportThreadsBackup)}>
                   <View
@@ -421,11 +437,16 @@ export function StorageCard(props: SettingsModalProps) {
                   ? L("storage.credentialsCount", { count: storedCreds().length })
                   : L("storage.credentialsEmpty")}
               </Text>
+              <If when={storedCreds().length > 0}>
+                <Text class="text-xs text-muted-foreground mt-0.5">
+                  {L(props.desktop ? "storage.clearCredsScopeDesktop" : "storage.clearCredsScope")}
+                </Text>
+              </If>
             </View>
             <If when={storedCreds().length > 0}>
               <ConfirmActionButton
                 label={L("storage.clearCredsBtn")}
-                confirmLabel={L("common.deleteShort")}
+                confirmLabel={L("storage.clearCredsConfirm")}
                 onConfirm={handleClearAllCredentials}
               />
             </If>

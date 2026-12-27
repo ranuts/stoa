@@ -1,11 +1,14 @@
 import type { RouteTarget } from "./types";
 
+/** Why a model was picked; `notices.route*` words it. */
+export type RouteKind = "vision" | "long" | "hard" | "chat";
+
 export interface RouteAdvice {
   suggestedRoute: RouteTarget;
   suggestedModelId?: string;
   enableThinking: boolean;
   maxTokens: number;
-  reason: string;
+  kind: RouteKind;
 }
 
 const HARD_LOGIC_KEYWORDS = [
@@ -48,7 +51,7 @@ export function recommendRoute(prompt: string, hasImages: boolean): RouteAdvice 
       suggestedModelId: "gemma4-e4b",
       enableThinking: false,
       maxTokens: 0,
-      reason: "Image attached -> Gemma4-E4B (2.7s offline vision)",
+      kind: "vision",
     };
   }
 
@@ -57,7 +60,7 @@ export function recommendRoute(prompt: string, hasImages: boolean): RouteAdvice 
       suggestedRoute: "cloud",
       enableThinking: false,
       maxTokens: 0,
-      reason: "Very long multi-file input (>14K chars) -> Cloud or RAG recommended",
+      kind: "long",
     };
   }
 
@@ -67,7 +70,7 @@ export function recommendRoute(prompt: string, hasImages: boolean): RouteAdvice 
       suggestedModelId: "gemma4-12b",
       enableThinking: true,
       maxTokens: 0,
-      reason: "Debugging / concurrency / math -> Thinking ON (Auto) or 12B",
+      kind: "hard",
     };
   }
 
@@ -76,6 +79,6 @@ export function recommendRoute(prompt: string, hasImages: boolean): RouteAdvice 
     suggestedModelId: "qwen3.5-9b",
     enableThinking: false,
     maxTokens: 0,
-    reason: "Standard edit / chat -> Fast 9B (Thinking OFF + N-gram)",
+    kind: "chat",
   };
 }

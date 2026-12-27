@@ -8,6 +8,7 @@ import type { WebSetupDecision } from "../components/WebSetupModal";
 import type { ApprovalOutcome, ApprovalRequest } from "../harness";
 import { callGmailTool, GMAIL_OPENAI_TOOLS, isGmailTool } from "../gmail";
 import { hydrateSessionMessages } from "../storage";
+import { forkSessionAtMessage } from "./session-actions";
 import { tr } from "../i18n";
 import { extractExplicitMemory, extractImplicitMemories, mergeMemories, workspaceScopeName } from "../memory";
 import { callRegistryMcpTool, registryToolsToOpenAI } from "../mcp-registry";
@@ -30,7 +31,8 @@ export interface TurnControllerHooks {
   requestWebSetup: (query: string) => Promise<WebSetupDecision>;
   onToggleChromeMcp: () => Promise<void>;
   onRefreshModelsAndGgufs: () => Promise<void>;
-  onStartModel: (model: ModelSpec) => Promise<void>;
+  /** Resolves with what went wrong, or null once the model answers. */
+  onStartModel: (model: ModelSpec) => Promise<string | null>;
   onNotifyIfBackground: (title: string, body: string, sessionId: string) => void;
   onActivity: () => void;
   consumeIdleUnloadedModelId: () => string | null;
@@ -40,6 +42,7 @@ export interface TurnControllerHooks {
 
 /** A prompt that waits for its turn, with everything it was sent with. */
 export interface QueuedPrompt {
+  id: string;
   sessionId: string;
   text: string;
   images: ImageAttachment[];
@@ -51,6 +54,8 @@ export function createTurnController(hooks: TurnControllerHooks) {
   let activeAbort: AbortController | null = null;
   let turnLock = false;
   const queuedEntries: QueuedPrompt[] = [];
+  /** Sent, but not in its thread yet: starting a local model can take minutes. */
+  let startingEntry: QueuedPrompt | null = null;
 
   /** A thread runs in its own folder; the window's folder only covers threads without one. */
   const workspaceForSession = (id: string): string =>
@@ -164,7 +169,6 @@ export function createTurnController(hooks: TurnControllerHooks) {
           isGmailTool(toolName)
             ? callGmailTool(toolName, rawArgs)
             : callRegistryMcpTool(store.mcpRegistryConns(), toolName, rawArgs),
-        setEnableThinking: (v) => store.enableThinking.set(v),
         setMaxTokens: (v) => store.maxTokens.set(v),
         setStreamingOverlay: (v) => store.streamingOverlay.set(v),
         updateSession,
@@ -190,17 +194,10 @@ export function createTurnController(hooks: TurnControllerHooks) {
           const cached = store.cachedModels()[suggestedId];
           const spec = store.allModels().find((m) => m.id === suggestedId);
           if (cached && spec) {
-            const lower = reason.toLowerCase();
-            const shortReason = lower.includes("vision") || lower.includes("image")
-              ? tr(store.locale(), "notices.routeVision")
-              : lower.includes("hard") || lower.includes("logic") || lower.includes("reason")
-                ? tr(store.locale(), "notices.routeDeepThink")
-                : lower.includes("cloud")
-                  ? tr(store.locale(), "notices.routeCloud")
-                  : tr(store.locale(), "notices.routeFastChat");
-            showNotice(tr(store.locale(), "notices.autoRouted", { model: spec.name, reason: shortReason }));
-            await hooks.onStartModel(spec);
-            return true;
+            showNotice(tr(store.locale(), "notices.autoRouted", { model: spec.name, reason }));
+            if ((await hooks.onStartModel(spec)) === null) return true;
+            // The model that was answering has been stopped for this one, so bring it back
+            await ensureLocalModel();
           }
           return false;
         },
@@ -298,13 +295,16 @@ export function createTurnController(hooks: TurnControllerHooks) {
     const intendedSessionId = targetSessionId ?? store.activeSession().id;
 
     if (store.isGenerating() || turnLock) {
-      const entry = {
+      const entry: QueuedPrompt = {
+        id: nextId("msg"),
         sessionId: intendedSessionId,
         text,
         images: pendingImgs,
         workspaceDir: workspaceForSession(intendedSessionId),
       };
       takeComposerInput();
+      // Only loaded threads are saved, and a waiting request must survive the app closing
+      void ensureMessagesLoaded(intendedSessionId);
       const isRunningThread = intendedSessionId === store.generatingSessionId();
       if (store.midStreamBehavior() === "steer" && isRunningThread) {
         queuedEntries.unshift(entry);
@@ -324,6 +324,7 @@ export function createTurnController(hooks: TurnControllerHooks) {
       const queued = fromComposer
         ? undefined
         : {
+            id: nextId("msg"),
             sessionId: intendedSessionId,
             text,
             images: pendingImgs,
@@ -350,6 +351,13 @@ export function createTurnController(hooks: TurnControllerHooks) {
     }
 
     turnLock = true;
+    startingEntry = {
+      id: nextId("msg"),
+      sessionId: intendedSessionId,
+      text,
+      images: pendingImgs,
+      workspaceDir,
+    };
     store.startingSessionId.set(intendedSessionId);
     takeComposerInput();
     const returnComposerInput = () => {
@@ -363,58 +371,28 @@ export function createTurnController(hooks: TurnControllerHooks) {
         returnComposerInput();
         return;
       }
-      // Auto-wake or auto-start a cached local model if local server is offline
-      if (desktop && store.routeTarget() === "local") {
-        const currentHealth = await checkServerHealth(store.baseUrl());
-        store.status.set(currentHealth);
-        if (currentHealth.state !== "online") {
-          let targetSpec: ModelSpec | undefined;
-          let shouldRestoreKv = false;
-          const catalog = store.allModels();
-          const idleId = hooks.consumeIdleUnloadedModelId();
-          if (idleId) {
-            targetSpec = catalog.find((m) => m.id === idleId);
-            shouldRestoreKv = true;
-          } else {
-            const cached = store.cachedModels();
-            targetSpec = catalog.find((m) => Boolean(cached[m.id]));
-            if (!targetSpec) {
-              await hooks.onRefreshModelsAndGgufs();
-              const rescanned = store.cachedModels();
-              targetSpec = catalog.find((m) => Boolean(rescanned[m.id]));
-            }
-          }
-
-          if (targetSpec) {
-            showNotice(tr(store.locale(), "notices.autoStarting", { model: targetSpec.name }));
-            await hooks.onStartModel(targetSpec);
-            if (shouldRestoreKv) {
-              await restoreKvSlot(store.baseUrl(), `stoa-${targetSpec.id}.bin`).catch(() => undefined);
-            }
-          } else {
-            openDrawer("models");
-            showNotice(tr(store.locale(), "notices.noCachedLocal"));
-            returnComposerInput();
-            if (!fromComposer) {
-              // Nobody may be watching, so the item itself has to say why nothing happened
-              updateSession(intendedSessionId, (s) => ({
-                ...s,
-                updatedAt: Date.now(),
-                messages: [
-                  ...s.messages,
-                  { id: nextId("msg"), role: "user", content: text },
-                  {
-                    id: nextId("msg"),
-                    role: "assistant",
-                    content: "",
-                    error: tr(store.locale(), "task.needsModel"),
-                  },
-                ],
-              }));
-            }
-            return;
-          }
+      const modelProblem = await ensureLocalModel();
+      if (modelProblem) {
+        startingEntry = null;
+        returnComposerInput();
+        if (!fromComposer) {
+          // Nobody may be watching, so the item itself has to say why nothing happened
+          updateSession(intendedSessionId, (s) => ({
+            ...s,
+            updatedAt: Date.now(),
+            messages: [
+              ...s.messages,
+              {
+                id: nextId("msg"),
+                role: "user",
+                content: text,
+                images: pendingImgs.length > 0 ? pendingImgs : undefined,
+              },
+              { id: nextId("msg"), role: "assistant", content: "", error: modelProblem },
+            ],
+          }));
         }
+        return;
       }
 
       const imgs = pendingImgs;
@@ -435,6 +413,7 @@ export function createTurnController(hooks: TurnControllerHooks) {
           ? displayText.slice(0, 32) + (displayText.length > 32 ? "…" : "")
           : cur.title;
 
+      startingEntry = null;
       updateSession(cur.id, (s) => ({
         ...s,
         title: nextTitle,
@@ -529,6 +508,7 @@ export function createTurnController(hooks: TurnControllerHooks) {
       showNotice(err instanceof Error ? err.message : String(err));
     } finally {
       turnLock = false;
+      startingEntry = null;
       store.startingSessionId.set(null);
       drainQueuedPrompt();
     }
@@ -572,18 +552,61 @@ export function createTurnController(hooks: TurnControllerHooks) {
     if (running && gone.has(running)) activeAbort?.abort();
   }
 
+  /** Wakes a downloaded model when none answers. Resolves with what went wrong, or null. */
+  async function ensureLocalModel(): Promise<string | null> {
+    if (!desktop || store.routeTarget() !== "local") return null;
+    const health = await checkServerHealth(store.baseUrl());
+    store.status.set(health);
+    if (health.state === "online") return null;
+    const catalog = store.allModels();
+    const idleId = hooks.consumeIdleUnloadedModelId();
+    let spec = idleId ? catalog.find((m) => m.id === idleId) : undefined;
+    if (!spec) {
+      // The model used last comes before whichever is listed first
+      const pick = () => {
+        const cached = store.cachedModels();
+        const usable = catalog.filter((m) => Boolean(cached[m.id]));
+        return usable.find((m) => m.id === store.lastModelId()) ?? usable[0];
+      };
+      spec = pick();
+      if (!spec) {
+        await hooks.onRefreshModelsAndGgufs();
+        spec = pick();
+      }
+    }
+    if (!spec) {
+      openDrawer("models");
+      showNotice(tr(store.locale(), "notices.noCachedLocal"));
+      return tr(store.locale(), "task.needsModel");
+    }
+    showNotice(tr(store.locale(), "notices.autoStarting", { model: spec.name }));
+    const problem = await hooks.onStartModel(spec);
+    if (problem && (await checkServerHealth(store.baseUrl())).state === "online") return null;
+    if (!problem && idleId) {
+      await restoreKvSlot(store.baseUrl(), `stoa-${spec.id}.bin`).catch(() => undefined);
+    }
+    return problem;
+  }
+
   async function handleRegenerate(assistantMsgId: string) {
     if (store.isGenerating() || turnLock) return;
-    const cur = store.activeSession();
+    let cur = store.activeSession();
     const idx = cur.messages.findIndex((m) => m.id === assistantMsgId);
     if (idx <= 0) return;
+    if (cur.messages[idx - 1].role !== "user") return;
+    if (idx < cur.messages.length - 1) {
+      // Redoing an earlier reply drops what followed it, so that happens in a copy
+      forkSessionAtMessage(store, assistantMsgId, showNotice);
+      cur = store.activeSession();
+    }
     const prevUser = cur.messages[idx - 1];
     const oldAssistant = cur.messages[idx];
-    if (prevUser.role !== "user") return;
     const priorVersions: MessageVersion[] =
       oldAssistant.versions && oldAssistant.versions.length > 0
-        ? oldAssistant.versions
-        : oldAssistant.content
+        ? oldAssistant.versions.filter(
+            (_, i) => !oldAssistant.error || i !== oldAssistant.activeVersionIndex,
+          )
+        : oldAssistant.content && !oldAssistant.error
           ? [
               {
                 content: oldAssistant.content,
@@ -599,7 +622,18 @@ export function createTurnController(hooks: TurnControllerHooks) {
             ]
           : [];
     turnLock = true;
+    store.startingSessionId.set(cur.id);
     try {
+      const modelProblem = await ensureLocalModel();
+      if (modelProblem) {
+        updateSession(cur.id, (s) => ({
+          ...s,
+          messages: s.messages.map((m) =>
+            m.id === oldAssistant.id && (m.error || !m.content) ? { ...m, error: modelProblem } : m,
+          ),
+        }));
+        return;
+      }
       updateSession(cur.id, (s) => ({ ...s, messages: s.messages.slice(0, idx) }));
       await runAssistantTurn(
         cur.id,
@@ -610,6 +644,7 @@ export function createTurnController(hooks: TurnControllerHooks) {
       );
     } finally {
       turnLock = false;
+      store.startingSessionId.set(null);
       drainQueuedPrompt();
     }
   }
@@ -618,6 +653,7 @@ export function createTurnController(hooks: TurnControllerHooks) {
     const cur = store.activeSession();
     updateSession(cur.id, (s) => ({
       ...s,
+      cliSyncedIds: undefined,
       messages: s.messages.map((m) => {
         if (m.id !== msgId || !m.versions || !m.versions[versionIndex]) return m;
         const v = m.versions[versionIndex];
@@ -659,5 +695,8 @@ export function createTurnController(hooks: TurnControllerHooks) {
     steerNow,
     discardSessions,
     ensureMessagesLoaded,
+    /** Everything sent that is not in a thread yet, in the order it will run. */
+    waitingEntries: (): readonly QueuedPrompt[] =>
+      startingEntry ? [startingEntry, ...queuedEntries] : queuedEntries,
   };
 }

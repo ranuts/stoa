@@ -56,7 +56,7 @@ export function MemoryTab(props: SettingsModalProps) {
 
       {/* Section 1: Agent Persona & System Prompt */}
       <View class="flex-col gap-1.5">
-        <SectionLabel title={L("settings.sectionPersona")} />
+        <SectionLabel id="settings.sectionPersona" title={L("settings.sectionPersona")} />
         <View class="rounded-2xl bg-secondary">
           <View class="px-4 py-3 border-b border-border/60 flex-col gap-2">
             <Text class="text-sm font-medium text-foreground">{props.t().agentPreset}</Text>
@@ -103,7 +103,7 @@ export function MemoryTab(props: SettingsModalProps) {
 
       {/* Section 2: Long-Term Persistent Memory */}
       <View class="flex-col gap-1.5">
-        <SectionLabel title={L("memory.title")} />
+        <SectionLabel id="memory.title" title={L("memory.title")} />
         <View class="rounded-2xl bg-secondary p-4 flex-col gap-3">
           <View class="flex-row items-center gap-2">
             <Input
@@ -171,6 +171,7 @@ export function MemoryTab(props: SettingsModalProps) {
                     <View class="flex-row items-center gap-2">
                       <Switch
                         checked={mem().enabled}
+                        accessibilityLabel={mem().content}
                         onChange={() => props.onToggleMemory(mem().id)}
                         trackClass="w-9 h-5 rounded-full bg-foreground/15 checked:bg-primary p-0.5 transition-colors"
                         thumbClass="w-4 h-4 rounded-full bg-background shadow-sm checked:translate-x-4 transition-transform"
@@ -192,7 +193,7 @@ export function MemoryTab(props: SettingsModalProps) {
 
       {/* Section 3: Custom Slash Skills */}
       <View class="flex-col gap-1.5">
-        <SectionLabel title={L("settings.customSkills", { count: props.customSkills().length })} />
+        <SectionLabel id="settings.customSkills" title={L("settings.customSkills", { count: props.customSkills().length })} />
         <View class="rounded-2xl bg-secondary p-4 flex-col gap-2.5">
           <If when={props.customSkills().length > 0}>
             <View class="flex-col gap-1.5">
@@ -246,7 +247,7 @@ export function MemoryTab(props: SettingsModalProps) {
 
       {/* Section 4: Context Retrieval */}
       <View class="flex-col gap-1.5">
-        <SectionLabel title={L("advanced.sectionIntelligence")} />
+        <SectionLabel id="advanced.sectionIntelligence" title={L("advanced.sectionIntelligence")} />
         <View class="rounded-2xl bg-secondary">
           <SwitchRow
             label={L("advanced.localRag")}

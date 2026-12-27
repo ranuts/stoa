@@ -288,6 +288,11 @@ export function TurnView(props: TurnViewProps) {
         />
       </If>
 
+      <If when={settled() && Boolean(reply()?.routeReason)}>
+        <Text class="mt-3 text-xs text-muted-foreground">
+          {[reply()?.modelName ?? "", reply()?.routeReason ?? ""].filter(Boolean).join(" · ")}
+        </Text>
+      </If>
       <If when={settled() && Boolean(content())}>
         <View class="mt-3 -ml-1.5 flex-row flex-wrap items-center gap-0.5">
           <QuietButton

@@ -56,6 +56,7 @@ import {
   mirrorRemoteSessions,
   snapshotAppStore,
   type AppStore,
+  type WaitingPrompt,
 } from "../store/useAppStore";
 import { toRemoteSessions, withOpenThread } from "../remote-sessions";
 import { cleanupOldSpillFiles } from "../tools/sandbox";
@@ -69,6 +70,7 @@ export interface AppLifecycleHooks {
   mainWindowOpen: () => boolean;
   getLastActivityAt: () => number;
   setIdleUnloadedModelId: (id: string | null) => void;
+  waitingEntries: () => readonly WaitingPrompt[];
   showNotice: (msg: string) => void;
   /** The user is looking at this thread right now, so it needs no notification. */
   isShowingThread: (sessionId: string) => boolean;
@@ -92,7 +94,7 @@ const SAVE_FAILURE_NOTICE_MS = 60_000;
  * launch hydration, debounced persistence, lazy thread loading, scheduled
  * tasks ticker, live RSS monitor, and background/idle KV-saving auto-unload.
  */
-export function registerAppLifecycle(hooks: AppLifecycleHooks): void {
+export function registerAppLifecycle(hooks: AppLifecycleHooks): { saveNow: () => Promise<void> } {
   const { desktop, store, showNotice } = hooks;
   let lastSaveAt = 0;
   let lastSaveFailureNoticeAt = 0;
@@ -286,15 +288,28 @@ export function registerAppLifecycle(hooks: AppLifecycleHooks): void {
   // 3. Debounced persistence, checkpointed at a fixed pace during long agent turns
   effect(() => {
     if (!store.hydrated()) return;
-    const payload = snapshotAppStore(store);
+    store.queuedSessionIds();
+    store.startingSessionId();
+    // Read here only to be told of changes; what is written is taken when the timer fires
+    snapshotAppStore(store, hooks.waitingEntries());
     const delay = store.isGenerating()
       ? Math.max(SAVE_DEBOUNCE_MS, lastSaveAt + CHECKPOINT_INTERVAL_MS - Date.now())
       : SAVE_DEBOUNCE_MS;
-    const timer = setTimeout(() => {
-      lastSaveAt = Date.now();
-      void savePersistedState(payload);
-    }, delay);
+    const timer = setTimeout(() => void saveNow(), delay);
     cleanup(() => clearTimeout(timer));
+  });
+
+  const saveNow = async (): Promise<void> => {
+    if (!untracked(() => store.hydrated())) return;
+    lastSaveAt = Date.now();
+    await savePersistedState(untracked(() => snapshotAppStore(store, hooks.waitingEntries())));
+  };
+
+  // 3b. Streamed text lives outside the thread until the turn ends, so nothing above notices it
+  effect(() => {
+    if (!store.isGenerating()) return;
+    const id = setInterval(() => void saveNow(), CHECKPOINT_INTERVAL_MS);
+    cleanup(() => clearInterval(id));
   });
 
   // 4. Animated progress dots while generating
@@ -319,11 +334,10 @@ export function registerAppLifecycle(hooks: AppLifecycleHooks): void {
         list.map((tk) => (tk.id === due.id ? { ...tk, lastRunAt: now } : tk)),
       );
       const s = {
-        ...makeSession(`[Auto] ${due.title}`),
+        ...makeSession(due.title),
         workspaceDir: due.workspaceDir,
       };
       store.sessions.set([s, ...store.sessions()]);
-      if (!store.taskUi()) store.activeSessionId.set(s.id);
       hooks.sendPrompt(due.prompt, s.id);
     }, 60_000);
     cleanup(() => clearInterval(id));
@@ -977,4 +991,6 @@ export function registerAppLifecycle(hooks: AppLifecycleHooks): void {
     lastKvSessionId = sid;
     lastKvSessionHadMessages = currentHasMessages;
   });
+
+  return { saveNow };
 }

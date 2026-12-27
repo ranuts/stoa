@@ -37,7 +37,11 @@ export function PermissionsCard(props: { locale: () => Locale }) {
       ? L("permissions.chromeDataTitle")
       : id === "files_folders"
         ? L("permissions.filesTitle")
-        : L("permissions.automationTitle");
+        : id === "screen_recording"
+          ? L("permissions.screenTitle")
+          : id === "accessibility"
+            ? L("permissions.accessibilityTitle")
+            : L("permissions.automationTitle");
 
   const permDesc = (item: SystemPermissionStatus) =>
     item.id === "chrome_data"
@@ -46,7 +50,11 @@ export function PermissionsCard(props: { locale: () => Locale }) {
         : L("permissions.chromeDataDesc")
       : item.id === "files_folders"
         ? L("permissions.filesDesc")
-        : L("permissions.automationDesc");
+        : item.id === "screen_recording"
+          ? L("permissions.screenDesc")
+          : item.id === "accessibility"
+            ? L("permissions.accessibilityDesc")
+            : L("permissions.automationDesc");
 
   const permBadge = (status: SystemPermissionStatus["status"]) => {
     if (status === "granted") {
@@ -65,7 +73,7 @@ export function PermissionsCard(props: { locale: () => Locale }) {
     <If when={perms().length > 0}>
       <View class="flex-col gap-1.5">
         <View class="flex-row items-end justify-between pr-2">
-          <SectionLabel title={L("permissions.title")} />
+          <SectionLabel id="permissions.title" title={L("permissions.title")} />
           <View
             role="button"
             class={`px-2 py-0.5 rounded-md active:scale-95 transition-all duration-150 ${

@@ -9,6 +9,7 @@ import { clearSystemBars } from "./system-bar";
 import { parseStoaUrl } from "./url-handler";
 
 export interface DesktopBridgeHandlers {
+  onQuit: () => Promise<void>;
   onReopen: () => void;
   onToggleQuickAsk: () => void;
   onOpenQuickAsk: () => void;
@@ -29,11 +30,19 @@ export function registerDesktopBridge(handlers: DesktopBridgeHandlers): () => vo
   let unsubFiles: (() => void) | undefined;
   let unsubNotif: (() => void) | undefined;
   let unsubReopen: (() => void) | undefined;
+  let unsubQuit: (() => void) | undefined;
 
   try {
     unsubReopen = Application.on("reopen", () => {
       handlers.onReopen();
     });
+  } catch {
+    // ignore in headless test runner
+  }
+
+  try {
+    // The system waits 200 ms at most for the returned promise
+    unsubQuit = Application.on("quit", () => handlers.onQuit());
   } catch {
     // ignore in headless test runner
   }
@@ -98,6 +107,7 @@ export function registerDesktopBridge(handlers: DesktopBridgeHandlers): () => vo
     unsubFiles?.();
     unsubNotif?.();
     unsubReopen?.();
+    unsubQuit?.();
     try {
       void GlobalShortcut.unregister(shortcut);
     } catch {

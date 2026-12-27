@@ -362,6 +362,12 @@ async function findGgufInDir(
   return null;
 }
 
+/** Same model on disk; the numbered parts of a split model count as one. */
+export function isSameModelFile(a: string, b: string): boolean {
+  const key = (p: string) => p.replace(/\\/g, "/").replace(/-\d{5}-of-\d{5}(?=\.gguf$)/i, "");
+  return key(a) === key(b);
+}
+
 /**
  * Discovers whether a model is already cached locally (in app dataDir,
  * Hugging Face hub cache, or llama.cpp cache) so Stoa never re-downloads it.
@@ -623,6 +629,17 @@ export function getManagedModelId(): string | null {
 
 let launchGen = 0;
 
+/** The engine program itself could not be found or started. */
+export class EngineMissingError extends Error {}
+
+function spawnEngine(command: string, args: string[]): ChildProcess {
+  try {
+    return spawn(command, args, { lines: true });
+  } catch (err) {
+    throw new EngineMissingError(err instanceof Error ? err.message : String(err));
+  }
+}
+
 const PORT_RELEASE_CHECKS = 5;
 /** What `checkServerHealth` reports while the model list cannot be read. */
 const PLACEHOLDER_MODEL_NAME = "llama-server";
@@ -736,7 +753,7 @@ export async function startManagedEngine(opts: EngineLaunchOptions): Promise<voi
       "--port",
       String(opts.port),
     ];
-    child = spawn("mlx_lm.server", mlxArgs, { lines: true });
+    child = spawnEngine("mlx_lm.server", mlxArgs);
   } else {
     let slotDir = opts.slotSavePath;
     if (!slotDir && process.dataDir) {
@@ -773,7 +790,7 @@ export async function startManagedEngine(opts: EngineLaunchOptions): Promise<voi
         throw new Error("Engine launch superseded by a newer request");
       }
       const command = toSpawnCommand(bin, args);
-      child = spawn(command.cmd, command.args, { lines: true });
+      child = spawnEngine(command.cmd, command.args);
     }
   }
 
@@ -786,9 +803,11 @@ export async function startManagedEngine(opts: EngineLaunchOptions): Promise<voi
   activeModelId = opts.model.id;
 
   let exited = false;
+  let lastErrorLine = "";
   child.on("stderr", (line) => {
     const trimmed = line.trim();
     if (!trimmed) return;
+    if (/error|failed|unable|cannot/i.test(trimmed)) lastErrorLine = trimmed.slice(0, 240);
     if (
       trimmed.includes("%") ||
       trimmed.includes("loading") ||
@@ -823,7 +842,7 @@ export async function startManagedEngine(opts: EngineLaunchOptions): Promise<voi
     } else {
       try { killEngineProcess(child); } catch { /* ignore */ }
     }
-    throw err;
+    throw exited && lastErrorLine ? new Error(lastErrorLine) : err;
   }
   opts.onLog(`Ready: ${opts.model.name} on :${opts.port}`);
 }

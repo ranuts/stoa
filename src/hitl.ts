@@ -190,7 +190,76 @@ export function assessToolRisk(
  * Produces a compact unified-style `- / +` preview when overwriting an existing
  * file, or a clean new-file preview when creating one.
  */
-export function buildLineDiff(oldText: string, newText: string, maxLines = 18): string {
+const DIFF_CONTEXT_LINES = 2;
+/** Lines of an approval preview; the card scrolls. */
+const APPROVAL_DIFF_LINES = 200;
+/** Above this many compared pairs the changed region is shown as one replaced block. */
+const MAX_DIFF_CELLS = 1_000_000;
+
+const NEW_FILE_PREVIEW_CHARS = 8000;
+
+interface DiffLine {
+  kind: "same" | "del" | "add";
+  text: string;
+}
+
+/** Longest-common-subsequence diff, deletions before additions within a change. */
+function diffLines(a: string[], b: string[]): DiffLine[] {
+  const del = (text: string): DiffLine => ({ kind: "del", text });
+  const add = (text: string): DiffLine => ({ kind: "add", text });
+  if (a.length * b.length > MAX_DIFF_CELLS) return [...a.map(del), ...b.map(add)];
+  const width = b.length + 1;
+  const common = new Uint32Array((a.length + 1) * width);
+  for (let i = a.length - 1; i >= 0; i--) {
+    for (let j = b.length - 1; j >= 0; j--) {
+      common[i * width + j] =
+        a[i] === b[j]
+          ? common[(i + 1) * width + j + 1] + 1
+          : Math.max(common[(i + 1) * width + j], common[i * width + j + 1]);
+    }
+  }
+  const out: DiffLine[] = [];
+  let added: DiffLine[] = [];
+  let i = 0;
+  let j = 0;
+  while (i < a.length || j < b.length) {
+    if (i < a.length && j < b.length && a[i] === b[j]) {
+      out.push(...added, { kind: "same", text: a[i] });
+      added = [];
+      i++;
+      j++;
+    } else if (
+      j >= b.length ||
+      (i < a.length && common[(i + 1) * width + j] >= common[i * width + j + 1])
+    ) {
+      out.push(del(a[i++]));
+    } else {
+      added.push(add(b[j++]));
+    }
+  }
+  return [...out, ...added];
+}
+
+/** One run of unchanged lines, or one change with its deletions and additions. */
+function groupDiff(lines: DiffLine[]): Array<{ same: string[]; del: string[]; add: string[] }> {
+  const groups: Array<{ same: string[]; del: string[]; add: string[] }> = [];
+  for (const line of lines) {
+    const last = groups[groups.length - 1];
+    const isSame = line.kind === "same";
+    const group =
+      last && last.same.length > 0 === isSame ? last : { same: [], del: [], add: [] };
+    if (group !== last) groups.push(group);
+    group[line.kind].push(line.text);
+  }
+  return groups;
+}
+
+/** A readable diff. When it has to be cut, deletions and additions are cut alike. */
+export function buildLineDiff(
+  oldText: string,
+  newText: string,
+  maxLines = APPROVAL_DIFF_LINES,
+): string {
   const oldLines = oldText.split(/\r?\n/);
   const newLines = newText.split(/\r?\n/);
   const out: string[] = [];
@@ -208,14 +277,35 @@ export function buildLineDiff(oldText: string, newText: string, maxLines = 18): 
   }
 
   if (start > 0) out.push(`  … (${start} unchanged lines)`);
-  for (let i = start; i <= endOld && out.length < maxLines; i++) {
-    out.push(`- ${oldLines[i]}`);
+  let left = maxLines;
+  let hidden = 0;
+  for (const g of groupDiff(
+    diffLines(oldLines.slice(start, endOld + 1), newLines.slice(start, endNew + 1)),
+  )) {
+    if (g.same.length > 0) {
+      if (left <= 0) continue;
+      const skipped = g.same.length - DIFF_CONTEXT_LINES * 2;
+      const shown =
+        skipped > 1
+          ? [
+              ...g.same.slice(0, DIFF_CONTEXT_LINES).map((l) => `  ${l}`),
+              `  … (${skipped} unchanged lines)`,
+              ...g.same.slice(-DIFF_CONTEXT_LINES).map((l) => `  ${l}`),
+            ]
+          : g.same.map((l) => `  ${l}`);
+      out.push(...shown);
+      left -= shown.length;
+      continue;
+    }
+    const budget = Math.max(0, left);
+    const dels = Math.min(g.del.length, Math.max(Math.floor(budget / 2), budget - g.add.length));
+    const adds = Math.min(g.add.length, budget - dels);
+    out.push(...g.del.slice(0, dels).map((l) => `- ${l}`));
+    out.push(...g.add.slice(0, adds).map((l) => `+ ${l}`));
+    left -= dels + adds;
+    hidden += g.del.length - dels + (g.add.length - adds);
   }
-  for (let i = start; i <= endNew && out.length < maxLines; i++) {
-    out.push(`+ ${newLines[i]}`);
-  }
-  const remaining = Math.max(0, endOld - start + 1 + (endNew - start + 1) - (out.length - (start > 0 ? 1 : 0)));
-  if (remaining > 0) out.push(`  … (+${remaining} more changed lines)`);
+  if (hidden > 0) out.push(`  … (+${hidden} more changed lines)`);
   return out.join("\n");
 }
 
@@ -228,7 +318,7 @@ export async function buildWriteFileDiffPreview(
     const rawPath = String(parsed.path ?? "").trim();
     if (!rawPath) return null;
     if (typeof parsed.old_str === "string" && typeof parsed.new_str === "string") {
-      const diff = buildLineDiff(parsed.old_str, parsed.new_str, 18);
+      const diff = buildLineDiff(parsed.old_str, parsed.new_str);
       return `Edit: ${rawPath}\n\n${diff}`;
     }
     const newContent = String(parsed.content ?? "");
@@ -243,7 +333,7 @@ export async function buildWriteFileDiffPreview(
       const diff = buildLineDiff(oldContent, newContent);
       return `Modify: ${rawPath} (${lines} lines, ${newContent.length} bytes)\n\n${diff}`;
     } catch {
-      return `Create: ${rawPath} (${lines} lines, ${newContent.length} bytes)\n\n${newContent.slice(0, 480)}${newContent.length > 480 ? "\n…" : ""}`;
+      return `Create: ${rawPath} (${lines} lines, ${newContent.length} bytes)\n\n${newContent.slice(0, NEW_FILE_PREVIEW_CHARS)}${newContent.length > NEW_FILE_PREVIEW_CHARS ? "\n…" : ""}`;
     }
   } catch {
     return null;

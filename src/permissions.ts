@@ -3,7 +3,12 @@ import os from "os";
 import { spawn } from "process";
 import { isDesktopPlatform } from "./platform";
 
-export type PermissionId = "chrome_data" | "files_folders" | "automation";
+export type PermissionId =
+  | "chrome_data"
+  | "files_folders"
+  | "automation"
+  | "screen_recording"
+  | "accessibility";
 export type PermissionState = "granted" | "denied" | "needs_setup" | "unknown";
 
 export interface SystemPermissionStatus {
@@ -16,6 +21,8 @@ export const MACOS_PRIVACY_URLS: Record<PermissionId, string> = {
   chrome_data: "x-apple.systempreferences:com.apple.preference.security?Privacy_AllFiles",
   files_folders: "x-apple.systempreferences:com.apple.preference.security?Privacy_FilesAndFolders",
   automation: "x-apple.systempreferences:com.apple.preference.security?Privacy_Automation",
+  screen_recording: "x-apple.systempreferences:com.apple.preference.security?Privacy_ScreenCapture",
+  accessibility: "x-apple.systempreferences:com.apple.preference.security?Privacy_Accessibility",
 };
 
 function isPermissionDeniedError(err: unknown): boolean {
@@ -47,6 +54,7 @@ export function isMacOsChromePermissionError(text: string): boolean {
  * 1. Chrome App Data / Full Disk Access (for Chrome MCP live web search)
  * 2. Files & Folders (for bound workspace / Desktop access)
  * 3. Automation (for optional Chrome tab & macOS app control)
+ * 4. Screen Recording and Accessibility (for seeing and using this screen from a phone); neither can be probed
  */
 export async function checkSystemPermissions(
   workspaceDir?: string,
@@ -94,6 +102,8 @@ export async function checkSystemPermissions(
     { id: "chrome_data", status: chromeStatus, settingsUrl: MACOS_PRIVACY_URLS.chrome_data },
     { id: "files_folders", status: filesStatus, settingsUrl: MACOS_PRIVACY_URLS.files_folders },
     { id: "automation", status: automationStatus, settingsUrl: MACOS_PRIVACY_URLS.automation },
+    { id: "screen_recording", status: "unknown", settingsUrl: MACOS_PRIVACY_URLS.screen_recording },
+    { id: "accessibility", status: "unknown", settingsUrl: MACOS_PRIVACY_URLS.accessibility },
   ];
 }
 

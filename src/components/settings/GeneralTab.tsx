@@ -23,7 +23,7 @@ export function GeneralTab(props: SettingsModalProps) {
 
       {/* Section 1: Appearance & Language */}
       <View class="flex-col gap-1.5">
-        <SectionLabel title={L("settings.sectionAppearance")} />
+        <SectionLabel id="settings.sectionAppearance" title={L("settings.sectionAppearance")} />
         <View class="rounded-2xl bg-secondary">
           <SegmentedRow
             label={L("settings.languageLabel")}
@@ -49,7 +49,7 @@ export function GeneralTab(props: SettingsModalProps) {
       {/* The paired computer queues follow-ups itself, so a phone has no choice to make here */}
       <If when={props.desktop || !props.remoteDesktop?.()}>
       <View class="flex-col gap-1.5">
-        <SectionLabel title={L("settings.sectionBehavior")} />
+        <SectionLabel id="settings.sectionBehavior" title={L("settings.sectionBehavior")} />
         <View class="rounded-2xl bg-secondary">
           <If when={props.desktop}>
             <SwitchRow

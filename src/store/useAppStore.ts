@@ -1,4 +1,4 @@
-import { batch, computed, signal } from "nsh";
+import { batch, computed, signal, untracked } from "nsh";
 import { DEFAULT_CUSTOM_SKILLS, type CustomSkill } from "../commands";
 import type { PendingApprovalState } from "../components/ApprovalModal";
 import type { PendingAskUserState } from "../components/AskUserModal";
@@ -16,7 +16,7 @@ import {
 } from "../gateway";
 import type { GmailSession } from "../gmail";
 import type { RemoteDesktopConfig } from "../remote-client";
-import { detectDefaultLocale, getStrings, type Locale } from "../i18n";
+import { detectDefaultLocale, getStrings, tr, type Locale } from "../i18n";
 import type { McpServerConnection } from "../mcp";
 import type { McpRegistryConnection, McpRegistryEntry } from "../mcp-registry";
 import type { StdioMcpConnection } from "../mcp-stdio";
@@ -31,6 +31,7 @@ import { applyThemePreference, type ThemePreference } from "../theme";
 import type { SearchApiProvider } from "../web";
 import type {
   ArtifactItem,
+  ChatMessage,
   CloudConfig,
   EngineBackend,
   ImageAttachment,
@@ -589,10 +590,78 @@ export function hydrateAppStore(
   });
 }
 
-export function snapshotAppStore(store: AppStore): PersistedState {
+export interface WaitingPrompt {
+  id: string;
+  sessionId: string;
+  text: string;
+  images: ImageAttachment[];
+}
+
+/**
+ * Threads as they are written to disk: a reply still being written keeps what has arrived,
+ * and a request that has not started is listed as such, so closing the app loses neither.
+ */
+export function threadsForDisk(
+  sessions: Session[],
+  running: { sessionId: string | null; overlay: StreamingOverlay | null },
+  waiting: readonly WaitingPrompt[],
+  notStarted: string,
+): Session[] {
+  return sessions.map((s) => {
+    if (s.messagesLoaded === false) return s;
+    let messages = s.messages;
+    let updatedAt = s.updatedAt;
+    const last = messages.at(-1);
+    if (s.id === running.sessionId && last?.role === "assistant") {
+      // After a crash a phone must read this again, not keep the half it saw
+      updatedAt = Date.now();
+      const live = running.overlay?.msgId === last.id ? running.overlay : null;
+      messages = [
+        ...messages.slice(0, -1),
+        {
+          ...last,
+          content: live?.content || last.content,
+          reasoning: live?.reasoning || last.reasoning,
+          interrupted: true,
+        },
+      ];
+    }
+    const own = waiting.filter((w) => w.sessionId === s.id);
+    if (own.length > 0) {
+      messages = [
+        ...messages,
+        ...own.flatMap((w): ChatMessage[] => [
+          {
+            id: w.id,
+            role: "user",
+            content: w.text,
+            images: w.images.length > 0 ? w.images : undefined,
+          },
+          { id: `${w.id}-reply`, role: "assistant", content: "", error: notStarted },
+        ]),
+      ];
+    }
+    if (messages === s.messages) return s;
+    const title = s.messages.length === 0 && own[0]?.text ? own[0].text.slice(0, 32) : s.title;
+    return { ...s, title, messages, updatedAt };
+  });
+}
+
+export function snapshotAppStore(
+  store: AppStore,
+  waiting: readonly WaitingPrompt[] = [],
+): PersistedState {
   // While a paired desktop is mirrored, only this device's own threads are persisted.
   const own = store.localThreadsStash() ?? {
-    sessions: store.sessions(),
+    sessions: threadsForDisk(
+      store.sessions(),
+      {
+        sessionId: store.generatingSessionId(),
+        overlay: untracked(() => store.streamingOverlay()),
+      },
+      waiting,
+      tr(store.locale(), "task.notStarted"),
+    ),
     activeSessionId: store.activeSessionId(),
   };
   return {

@@ -819,10 +819,10 @@ export function MessageList(props: MessageListProps) {
                           msg().routeReason || msg().metrics ? (
                             <Tooltip>
                               {[
-                                msg().failoverFrom
+                                msg().failoverFrom && !msg().routeReason
                                   ? `Failover ← ${msg().failoverFrom}`
                                   : msg().routeReason
-                                    ? `Auto-Router: ${msg().routeReason}`
+                                    ? msg().routeReason
                                     : "",
                                 msg().metrics ? formatMetrics(msg().metrics!, currentLocale()) : "",
                               ]

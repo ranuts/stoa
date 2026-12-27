@@ -5,7 +5,7 @@ import { signal } from "nsh";
 import type { StreamChatResult } from "./client";
 import { detectPlatform } from "./platform";
 import { maskSecretsForCloud } from "./secret-mask";
-import type { ChatMessage, TurnMetrics } from "./types";
+import type { ChatMessage, Session, TurnMetrics } from "./types";
 
 export type CliAgentId = "claude" | "codex" | "gemini";
 
@@ -545,6 +545,23 @@ export interface CliSpawnSpec {
   stdinText: string;
 }
 
+/** The CLI session that has seen everything before the newest request, if there is one. */
+export function resumableCliSession(session: Session, agent: CliAgentId): string | undefined {
+  const covered = session.cliSyncedIds?.[agent];
+  return covered && session.messages.at(-2)?.id === covered
+    ? session.cliSessionIds?.[agent]
+    : undefined;
+}
+
+/** The folder to start a CLI in. The app may only start programs inside the home folder. */
+export function cliWorkingDir(workspaceDir: string | undefined, home: string): string | undefined {
+  const norm = (p: string) => p.trim().replace(/\\/g, "/").replace(/\/+$/, "");
+  const dir = norm(workspaceDir ?? "");
+  const root = norm(home);
+  if (!dir || !root || dir.split("/").includes("..")) return undefined;
+  return dir === root || dir.startsWith(`${root}/`) ? workspaceDir?.trim() : undefined;
+}
+
 export function buildCliSpawnArgs(params: {
   agent: CliAgentId;
   binaryPath: string;
@@ -956,7 +973,7 @@ export async function streamCliBackend(
     const startedAt = Date.now();
     const isWin = detectPlatform() === "windows";
     const IDLE_TIMEOUT_MS = 5 * 60_000;
-    const HARD_TIMEOUT_MS = 15 * 60_000;
+    const cwd = cliWorkingDir(params.workspaceDir, os.homedir());
 
     return new Promise<StreamChatResult>((resolve, reject) => {
       if (params.signal?.aborted) {
@@ -974,21 +991,18 @@ export async function streamCliBackend(
       let settled = false;
 
       const child = isWin
-        ? spawn(spec.binaryPath, spec.args, { lines: true, stdin: "pipe" })
+        ? spawn(spec.binaryPath, spec.args, { lines: true, stdin: "pipe", cwd })
         : spawn(
             "/usr/bin/env",
             [`PATH=${mergedPath}`, spec.binaryPath, ...spec.args],
-            { lines: true, stdin: "pipe" },
+            { lines: true, stdin: "pipe", cwd },
           );
 
       let idleTimer: ReturnType<typeof setTimeout> | null = null;
-      let hardTimer: ReturnType<typeof setTimeout> | null = null;
 
       const clearTimers = () => {
         if (idleTimer) clearTimeout(idleTimer);
-        if (hardTimer) clearTimeout(hardTimer);
         idleTimer = null;
-        hardTimer = null;
       };
 
       const failWithTimeout = (reason: string) => {
@@ -1011,7 +1025,6 @@ export async function streamCliBackend(
       };
 
       resetIdleTimer();
-      hardTimer = setTimeout(() => failWithTimeout("15m limit"), HARD_TIMEOUT_MS);
 
       const onAbort = () => {
         clearTimers();
@@ -1089,6 +1102,7 @@ export async function streamCliBackend(
 
       child.on("stderr", (line) => {
         if (settled) return;
+        resetIdleTimer();
         if (stderrBuf.length < 4000) {
           stderrBuf += `${line}\n`;
         }

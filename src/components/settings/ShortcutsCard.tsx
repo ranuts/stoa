@@ -25,7 +25,7 @@ export function ShortcutsCard(props: { locale: () => Locale; isMac?: boolean }) 
 
   return (
     <View class="flex-col gap-1.5">
-      <SectionLabel title={L("shortcuts.title")} />
+      <SectionLabel id="shortcuts.title" title={L("shortcuts.title")} />
       <View class="rounded-2xl bg-secondary px-4 py-2 flex-col">
         {SHORTCUT_ROWS.map(([key, combo], idx) => (
           <View

@@ -462,7 +462,7 @@ function App() {
   });
   const { sendPrompt, handleRegenerate, handleSwitchVersion, abortActiveTurn } = turns;
 
-  registerAppLifecycle({
+  const { saveNow } = registerAppLifecycle({
     desktop,
     store,
     mainWindowOpen: () => mainWindowOpen(),
@@ -470,6 +470,7 @@ function App() {
     setIdleUnloadedModelId: (id) => {
       idleUnloadedModelId = id;
     },
+    waitingEntries: turns.waitingEntries,
     showNotice,
     isShowingThread: (id) =>
       lifecycle() === "active" &&
@@ -480,7 +481,9 @@ function App() {
     refreshHealth: () => actions.refreshHealth(),
     refreshModelsAndGgufs: () => actions.refreshModelsAndGgufs(),
     loadMcpRegistry: () => actions.handleLoadMcpRegistry(),
-    startModel: (m) => actions.handleStartModel(m),
+    startModel: async (m) => {
+      await actions.handleStartModel(m);
+    },
     autoStartGateway: async () => {
       await actions.autoStartGateway();
     },
@@ -630,6 +633,7 @@ function App() {
           }
         }
       },
+      onQuit: saveNow,
       onToggleQuickAsk: () => store.quickAskOpen.update((v) => !v),
       onOpenQuickAsk: () => store.quickAskOpen.set(true),
       onNewThread: () => {
@@ -812,13 +816,13 @@ function App() {
           void actions.handleDownloadModel(m);
           return;
         }
-        if (task) store.autoRoute.set(false);
+        store.autoRoute.set(false);
         const isRun = store.routeTarget() === "local" && store.runningModelId() === m.id;
         store.routeTarget.set("local");
         if (!isRun) void actions.handleStartModel(m);
       }}
       onActivateCloudModel={(providerId, model) => {
-        if (task) store.autoRoute.set(false);
+        store.autoRoute.set(false);
         activateCloudModel(providerId, model);
       }}
       onOpenModels={() => {

@@ -1,4 +1,4 @@
-import { cleanup, signal, Text, View } from "nsh";
+import { cleanup, effect, signal, Text, View, type ViewRef } from "nsh";
 import { Switch } from "nsh/base";
 import { isMobilePlatform } from "../../platform";
 import type { JSX } from "nsh/jsx-runtime";
@@ -7,7 +7,7 @@ import type { DiscoveredGguf, DownloadProgress, LocalModelPaths, SpecMode } from
 import type { ContextMode, HardwareProfile } from "../../fit";
 import type { ConnectedMobilePeer } from "../../gateway";
 import type { GmailSession } from "../../gmail";
-import type { Locale, UiStrings } from "../../i18n";
+import type { I18nKey, Locale, UiStrings } from "../../i18n";
 import type { RemoteDesktopConfig } from "../../remote-client";
 import type { McpServerConnection } from "../../mcp";
 import type { McpRegistryConnection, McpRegistryEntry } from "../../mcp-registry";
@@ -50,6 +50,7 @@ export interface SettingsModalProps {
   engineLog: () => string;
   onStartModel: (model: ModelSpec) => void;
   onStopEngine: () => void;
+  onEngineInstalled?: () => void;
   onDownloadModel: (model: ModelSpec) => void;
   downloadProgress: () => DownloadProgress | null;
   onCancelDownload: () => void;
@@ -196,8 +197,26 @@ export function SettingsPageHeader(p: { title: string; right?: JSX.Element }) {
   );
 }
 
-export function SectionLabel(p: { title: string }) {
-  return <Text class="text-xs font-medium text-muted-foreground px-4 pt-2">{p.title}</Text>;
+/** The section a search result leads to; its label scrolls into view and clears it. */
+export const sectionToShow = signal<I18nKey | null>(null);
+
+export function SectionLabel(p: { title: string; id?: I18nKey }) {
+  let ref: ViewRef | null = null;
+  effect(() => {
+    const wanted = sectionToShow();
+    if (!wanted || wanted !== p.id) return;
+    ref?.reveal({ vertical: "start" });
+    sectionToShow.set(null);
+  });
+  return (
+    <View
+      ref={(el: ViewRef) => {
+        ref = el;
+      }}
+    >
+      <Text class="text-xs font-medium text-muted-foreground px-4 pt-2">{p.title}</Text>
+    </View>
+  );
 }
 
 export function SegmentedRow<T extends string>(p: {
@@ -227,7 +246,7 @@ export function SegmentedRow<T extends string>(p: {
             return (
               <View
                 role="button"
-                class={`px-2.5 py-1 rounded-md transition-all duration-150 active:scale-95 focus-visible:ring-2 focus-visible:ring-ring ${
+                class={`${isMobilePlatform() ? "h-9 px-3" : "px-2.5 py-1"} rounded-md items-center justify-center transition-all duration-150 active:scale-95 focus-visible:ring-2 focus-visible:ring-ring ${
                   active() ? "bg-background shadow-xs" : "hover:bg-background/50"
                 }`}
                 onPress={() => p.onChange(opt().id)}
