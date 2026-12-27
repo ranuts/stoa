@@ -1,5 +1,7 @@
 import { ARTIFACT_TOOL_DESCRIPTION } from "../artifact-skill";
+import { LOCAL_MODEL_MCP_TOOLS } from "../mcp";
 import { detectPlatform } from "../platform";
+import { MAX_SHELL_TIMEOUT_SEC } from "./sandbox";
 
 export interface OpenAIToolDef {
   type: "function";
@@ -315,6 +317,10 @@ export const CURATED_TOOLS: OpenAIToolDef[] = [
         type: "object",
         properties: {
           command: { type: "string", description: "Shell command to execute" },
+          timeoutSec: {
+            type: "integer",
+            description: `Seconds the command may run before it is stopped (default 120, max ${MAX_SHELL_TIMEOUT_SEC}). Raise it for builds, installs and test suites.`,
+          },
         },
         required: ["command"],
         additionalProperties: false,
@@ -491,7 +497,7 @@ export function selectToolsForTurn(opts: ToolSelectionOptions): OpenAIToolDef[] 
       opts.permissionMode === "readonly"
         ? opts.mcpTools.filter((t) => !isMutatingTool(t.function.name))
         : opts.mcpTools;
-    const cap = opts.routeTarget === "local" ? 16 : 64;
+    const cap = opts.routeTarget === "local" ? LOCAL_MODEL_MCP_TOOLS : 64;
     out.push(...filteredMcp.slice(0, cap));
   }
 

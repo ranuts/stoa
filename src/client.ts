@@ -126,6 +126,8 @@ export interface StreamChatParams {
   cachePrompt: boolean;
   strictJson?: boolean;
   tools?: OpenAIToolDef[];
+  /** The model may not call the tools it is shown. They stay in the request because removing them empties the cache. */
+  noToolCalls?: boolean;
   maxTokens: number;
   temperature: number;
   signal: AbortSignal;
@@ -237,6 +239,72 @@ export interface StreamChatResult {
   finishReason?: string;
   /** The answer broke off: nothing said it was finished. Its tool calls may be cut, so none are passed on. */
   incomplete?: boolean;
+  /** With tool calls: this round as a message for `extraMessages`, before the results of its tools. */
+  assistantTurn?: Record<string, unknown>;
+}
+
+/** The reply reached the most text it may have. */
+export const isCutOff = (finishReason?: string): boolean =>
+  ["length", "max_tokens", "model_context_window_exceeded"].includes(finishReason ?? "");
+
+/** The provider or the model declined to answer. */
+export const isRefusal = (finishReason?: string): boolean =>
+  ["refusal", "content_filter"].includes(finishReason ?? "");
+
+/**
+ * A round exactly as its provider sent it. Thinking and signatures must go back unchanged for the
+ * tools to go on, and only to the model that wrote them.
+ */
+interface ProviderReplay {
+  source: string;
+  message: Record<string, unknown>;
+}
+
+const sourceOf = (params: StreamChatParams): string =>
+  `${normalizeBaseUrl(params.baseUrl)}|${params.modelId?.trim() ?? ""}`;
+
+function assistantTurnOf(
+  text: string,
+  toolCalls: ToolCallRecord[],
+  replay?: ProviderReplay,
+): Record<string, unknown> | undefined {
+  if (toolCalls.length === 0) return undefined;
+  return {
+    role: "assistant",
+    content: text || null,
+    tool_calls: toolCalls.map((tc) => ({
+      id: tc.id,
+      type: "function",
+      function: { name: tc.name, arguments: tc.args },
+    })),
+    ...(replay ? { replay } : {}),
+  };
+}
+
+/** The rounds so far: as the provider sent them if it is still the same model, plain for any other. */
+function roundsFor(params: StreamChatParams): Array<Record<string, unknown>> {
+  return (params.extraMessages ?? []).map(({ replay, ...plain }) => {
+    const own = replay as ProviderReplay | undefined;
+    return params.route === "cloud" && own?.source === sourceOf(params) ? own.message : plain;
+  });
+}
+
+const isThinkingBlock = (block: unknown): boolean =>
+  /thinking$/.test(String((block as { type?: unknown } | null)?.type));
+
+/** Signed thinking is only valid after the exact text it followed, so it goes when that text is shortened. */
+export function dropSignedThinking(
+  extraMessages: Array<Record<string, unknown>>,
+): Array<Record<string, unknown>> {
+  return extraMessages.map((m) => {
+    const replay = m.replay as ProviderReplay | undefined;
+    if (!replay) return m;
+    const { reasoning_details: _signed, ...message } = replay.message;
+    const content = Array.isArray(message.content)
+      ? message.content.filter((block) => !isThinkingBlock(block))
+      : message.content;
+    return { ...m, replay: { ...replay, message: { ...message, content } } };
+  });
 }
 
 interface LlamaTimings {
@@ -265,6 +333,38 @@ function toOpenAIMessage(m: ChatMessage): Record<string, unknown> {
     return { role: m.role, content: parts };
   }
   return { role: m.role, content: m.content };
+}
+
+/** Some chat templates reject two user turns in a row. */
+function joinUserTurns(history: ChatMessage[]): ChatMessage[] {
+  return history.reduce<ChatMessage[]>((out, m) => {
+    const last = out.at(-1);
+    if (m.role !== "user" || last?.role !== "user") return [...out, m];
+    const images = [...(last.images ?? []), ...(m.images ?? [])];
+    return [
+      ...out.slice(0, -1),
+      {
+        ...m,
+        content: [last.content, m.content].filter(Boolean).join("\n\n"),
+        images: images.length > 0 ? images : undefined,
+      },
+    ];
+  }, []);
+}
+
+/** With tools in the request, DeepSeek wants the thinking of every earlier reply back, even an empty one. */
+const wantsPastReasoning = (baseUrl: string): boolean => /deepseek\.com/i.test(baseUrl);
+
+/** OpenRouter passes these marks on to Claude; other models there cache on their own. */
+const isClaudeOnOpenRouter = (params: StreamChatParams): boolean =>
+  /openrouter\.ai/i.test(params.baseUrl) && /^~?anthropic\//i.test(params.modelId?.trim() ?? "");
+
+const CACHED = { cache_control: { type: "ephemeral" } } as const;
+
+function withCacheMark(message: Record<string, unknown>): Record<string, unknown> {
+  return typeof message.content === "string" && message.content
+    ? { ...message, content: [{ type: "text", text: message.content, ...CACHED }] }
+    : message;
 }
 
 export function isAnthropicEndpoint(baseUrl: string): boolean {
@@ -301,7 +401,11 @@ function sanitizeCloudMessage(msg: Record<string, unknown>): Record<string, unkn
   const out: Record<string, unknown> = { ...msg };
   if (typeof out.content === "string") {
     out.content = maskSecretsForCloud(out.content).text;
-  } else if (Array.isArray(out.content)) {
+  }
+  if (typeof out.reasoning_content === "string") {
+    out.reasoning_content = maskSecretsForCloud(out.reasoning_content).text;
+  }
+  if (Array.isArray(out.content)) {
     out.content = out.content.map((block) => {
       if (!block || typeof block !== "object") return block;
       const b = { ...(block as Record<string, unknown>) };
@@ -384,12 +488,42 @@ function appendAnthropicMessage(
   }
 }
 
+function markLastBlockCached(messages: Array<Record<string, unknown>>): void {
+  const last = messages.at(-1);
+  if (!last || !Array.isArray(last.content)) return;
+  last.content = last.content.map((block: Record<string, unknown>, i: number, all: unknown[]) =>
+    i === all.length - 1 ? { ...block, ...CACHED } : block,
+  );
+}
+
+/** Thinking is signed, so it is the one thing that goes back as it came. */
+function maskAnthropicBlock(block: Record<string, unknown>): Record<string, unknown> {
+  if (typeof block.text === "string") return { ...block, text: maskSecretsForCloud(block.text).text };
+  if (block.type === "tool_use") return { ...block, input: sanitizeJsonValue(block.input) };
+  return block;
+}
+
+function parseToolInput(args: string): Record<string, unknown> {
+  try {
+    const parsed = JSON.parse(args || "{}") as unknown;
+    return parsed && typeof parsed === "object" && !Array.isArray(parsed)
+      ? (parsed as Record<string, unknown>)
+      : {};
+  } catch {
+    // The tool itself reports arguments it cannot read
+    return {};
+  }
+}
+
 export function buildAnthropicMessagesPayload(
   history: ChatMessage[],
   extraMessages: Array<Record<string, unknown>> = [],
 ): Array<Record<string, unknown>> {
   const messages: Array<Record<string, unknown>> = [];
-  for (const m of history.filter((msg) => !msg.error)) {
+  const sent = history.filter((msg) => !msg.error);
+  for (const m of sent) {
+    // Everything before the newest question is the same next time; the question itself is not
+    if (m === sent.at(-1)) markLastBlockCached(messages);
     if (m.role === "user" && m.images && m.images.length > 0) {
       const blocks: Array<Record<string, unknown>> = [];
       for (const img of m.images) {
@@ -413,7 +547,9 @@ export function buildAnthropicMessagesPayload(
   }
 
   for (const extra of extraMessages) {
-    if (extra.role === "assistant") {
+    if (extra.role === "assistant" && Array.isArray(extra.content)) {
+      appendAnthropicMessage(messages, "assistant", extra.content.map(maskAnthropicBlock));
+    } else if (extra.role === "assistant") {
       const blocks: Array<Record<string, unknown>> = [];
       if (typeof extra.content === "string" && extra.content) {
         blocks.push({ type: "text", text: maskSecretsForCloud(extra.content).text });
@@ -425,20 +561,11 @@ export function buildAnthropicMessagesPayload(
         }>) {
           const name = tc.function?.name;
           if (!name) continue;
-          let inputObj: Record<string, unknown> = {};
-          try {
-            const parsed = JSON.parse(tc.function?.arguments || "{}") as unknown;
-            if (parsed && typeof parsed === "object" && !Array.isArray(parsed)) {
-              inputObj = sanitizeJsonValue(parsed) as Record<string, unknown>;
-            }
-          } catch {
-            // fallback to empty object
-          }
           blocks.push({
             type: "tool_use",
             id: tc.id || `call_${blocks.length}`,
             name,
-            input: inputObj,
+            input: sanitizeJsonValue(parseToolInput(tc.function?.arguments ?? "")),
           });
         }
       }
@@ -461,16 +588,26 @@ export function buildAnthropicMessagesPayload(
   return messages;
 }
 
+interface AnthropicUsage {
+  input_tokens?: number;
+  cache_creation_input_tokens?: number;
+  cache_read_input_tokens?: number;
+}
+
 async function streamAnthropicChat(params: StreamChatParams): Promise<StreamChatResult> {
   const endpoint = buildAnthropicMessagesUrl(params.baseUrl);
   const t0 = Date.now();
-  const messages = buildAnthropicMessagesPayload(params.history, params.extraMessages);
+  const messages = buildAnthropicMessagesPayload(params.history, roundsFor(params));
 
+  // Current models refuse temperature, top_p and top_k, and decide themselves how long to think
   const payload: Record<string, unknown> = {
-    model: params.modelId?.trim() || "claude-sonnet-4-20250514",
+    model: params.modelId?.trim() || "claude-sonnet-5-6",
     max_tokens: params.maxTokens > 0 ? params.maxTokens : 16384,
-    temperature: params.temperature,
-    system: maskSecretsForCloud(params.systemPrompt).text,
+    // The mark here covers the tools too; the one for the whole request moves on with every round
+    system: [{ type: "text", text: maskSecretsForCloud(params.systemPrompt).text, ...CACHED }],
+    // Without `display` the text of the thinking stays empty, and the wait looks like a hang
+    thinking: { type: "adaptive", display: "summarized" },
+    ...CACHED,
     stream: true,
     messages,
   };
@@ -481,28 +618,38 @@ async function streamAnthropicChat(params: StreamChatParams): Promise<StreamChat
       description: t.function.description,
       input_schema: t.function.parameters,
     }));
+    if (params.noToolCalls) payload.tool_choice = { type: "none" };
   }
 
-  const response = await fetchWithTransientRetry(endpoint, {
-    method: "POST",
-    headers: {
-      "Content-Type": "application/json",
-      "x-api-key": (params.apiKey ?? "").trim(),
-      "anthropic-version": "2023-06-01",
-    },
-    signal: params.signal,
-    body: JSON.stringify(payload),
-  });
+  const { response, errorBody } = await sendAccepted(sourceOf(params), payload, (body) =>
+    fetchWithTransientRetry(endpoint, {
+      method: "POST",
+      headers: {
+        "Content-Type": "application/json",
+        "x-api-key": (params.apiKey ?? "").trim(),
+        "anthropic-version": "2023-06-01",
+      },
+      signal: params.signal,
+      body,
+    }),
+  );
 
   if (!response.ok) {
-    const body = await response.text().catch(() => "");
-    throw new Error(`Anthropic API HTTP ${response.status}${body ? `: ${body.slice(0, 120)}` : ""}`);
+    throw new Error(`Anthropic API HTTP ${response.status}${errorBody ? `: ${errorBody.slice(0, 120)}` : ""}`);
   }
 
-  const toolAcc = new Map<number, { id: string; name: string; args: string }>();
+  const blocks = new Map<number, Record<string, unknown>>();
+  const toolArgs = new Map<number, string>();
+  let text = "";
   let outputTokens = 0;
+  let usage: AnthropicUsage | undefined;
   let finishReason: string | undefined;
   let sawEnd = false;
+
+  const append = (index: number, field: string, more: string) => {
+    const block = blocks.get(index);
+    if (block) blocks.set(index, { ...block, [field]: `${String(block[field] ?? "")}${more}` });
+  };
 
   const processAnthropicLine = (rawLine: string) => {
     const line = rawLine.trim();
@@ -513,11 +660,13 @@ async function streamAnthropicChat(params: StreamChatParams): Promise<StreamChat
       type?: string;
       index?: number;
       error?: { type?: string; message?: string };
-      content_block?: { type?: string; id?: string; name?: string };
+      message?: { usage?: AnthropicUsage };
+      content_block?: Record<string, unknown>;
       delta?: {
         type?: string;
         text?: string;
         thinking?: string;
+        signature?: string;
         partial_json?: string;
         stop_reason?: string;
       };
@@ -531,23 +680,24 @@ async function streamAnthropicChat(params: StreamChatParams): Promise<StreamChat
     if (ev.type === "error") {
       throw new Error(ev.error?.message || ev.error?.type || "Anthropic stream error");
     }
+    const index = ev.index ?? 0;
     if (ev.type === "message_stop" || ev.delta?.stop_reason) sawEnd = true;
-    if (ev.type === "content_block_start" && ev.content_block?.type === "tool_use") {
-      const idx = ev.index ?? toolAcc.size;
-      toolAcc.set(idx, {
-        id: ev.content_block.id || `call_${crypto.randomUUID()}`,
-        name: ev.content_block.name ?? "",
-        args: "",
-      });
+    if (ev.type === "message_start") {
+      usage = ev.message?.usage;
+    } else if (ev.type === "content_block_start" && ev.content_block) {
+      blocks.set(index, ev.content_block);
     } else if (ev.type === "content_block_delta" && ev.delta) {
       if (ev.delta.type === "text_delta" && ev.delta.text) {
+        text += ev.delta.text;
+        append(index, "text", ev.delta.text);
         params.onDelta({ content: ev.delta.text });
       } else if (ev.delta.type === "thinking_delta" && ev.delta.thinking) {
+        append(index, "thinking", ev.delta.thinking);
         params.onDelta({ reasoning: ev.delta.thinking });
+      } else if (ev.delta.type === "signature_delta" && ev.delta.signature) {
+        append(index, "signature", ev.delta.signature);
       } else if (ev.delta.type === "input_json_delta" && ev.delta.partial_json) {
-        const idx = ev.index ?? 0;
-        const prev = toolAcc.get(idx);
-        if (prev) prev.args += ev.delta.partial_json;
+        toolArgs.set(index, (toolArgs.get(index) ?? "") + ev.delta.partial_json);
       }
     } else if (ev.type === "message_delta") {
       if (ev.usage?.output_tokens) outputTokens = ev.usage.output_tokens;
@@ -562,27 +712,131 @@ async function streamAnthropicChat(params: StreamChatParams): Promise<StreamChat
   const incomplete = Boolean(response.body) && !sawEnd;
 
   const wallMs = Date.now() - t0;
-  const toolCalls: ToolCallRecord[] = Array.from(toolAcc.entries())
-    .sort(([a], [b]) => a - b)
-    .map(([, tc]) => ({ id: tc.id, name: tc.name, args: tc.args || "{}" }))
-    .filter((tc) => Boolean(tc.name));
+  const ordered = Array.from(blocks.entries()).sort(([a], [b]) => a - b);
+  // Arguments of a reply that was cut off or refused may be half there
+  const canRunTools = !incomplete && !isCutOff(finishReason) && !isRefusal(finishReason);
+  const toolCalls: ToolCallRecord[] = canRunTools
+    ? ordered
+        .filter(([, block]) => block.type === "tool_use" && Boolean(block.name))
+        .map(([index, block]) => ({
+          id: String(block.id),
+          name: String(block.name),
+          args: toolArgs.get(index) || "{}",
+        }))
+    : [];
+  const content = ordered
+    // An empty text block is refused when it is sent back
+    .filter(([, block]) => block.type !== "text" || String(block.text ?? "").trim())
+    .map(([index, block]) =>
+      block.type === "tool_use"
+        ? { ...block, input: parseToolInput(toolArgs.get(index) ?? "") }
+        : block,
+    );
 
   return {
     metrics: {
       wallMs,
+      promptN: usage
+        ? (usage.input_tokens ?? 0) + (usage.cache_creation_input_tokens ?? 0)
+        : undefined,
+      cacheN: usage?.cache_read_input_tokens || undefined,
       predictedN: outputTokens || undefined,
       predTps: outputTokens > 0 && wallMs > 0 ? outputTokens / (wallMs / 1000) : undefined,
     },
-    toolCalls: incomplete ? [] : toolCalls,
+    toolCalls,
+    assistantTurn: assistantTurnOf(text, toolCalls, {
+      source: sourceOf(params),
+      message: { role: "assistant", content },
+    }),
     finishReason,
     incomplete: incomplete || undefined,
   };
+}
+
+interface OpenAIReplyPart {
+  content?: string | null;
+  reasoning_content?: string;
+  reasoning?: unknown;
+  reasoning_details?: ReasoningDetail[];
+  tool_calls?: Array<{
+    index?: number;
+    id?: string;
+    function?: { name?: string; arguments?: string };
+    /** Gemini's thought signature. */
+    extra_content?: unknown;
+  }>;
 }
 
 /** Providers name the thinking text `reasoning_content` (DeepSeek, GLM) or `reasoning` (OpenRouter, vLLM). */
 function readReasoning(part: { reasoning_content?: string; reasoning?: unknown }): string | undefined {
   if (part.reasoning_content) return part.reasoning_content;
   return typeof part.reasoning === "string" && part.reasoning ? part.reasoning : undefined;
+}
+
+type DeclinedParam = "temperature" | "max_tokens" | "thinking";
+
+/** Settings a model turned down, so that its later requests leave them out. */
+const declinedParams = new Map<string, Set<DeclinedParam>>();
+
+function withoutDeclined(
+  { temperature, max_tokens, thinking, ...rest }: Record<string, unknown>,
+  declined: Set<DeclinedParam>,
+): Record<string, unknown> {
+  return {
+    ...rest,
+    ...(declined.has("temperature") ? {} : { temperature }),
+    ...(declined.has("thinking") ? {} : { thinking }),
+    ...(declined.has("max_tokens") ? { max_completion_tokens: max_tokens } : { max_tokens }),
+  };
+}
+
+/** Reasoning models take no `temperature`, and `max_tokens` only by its newer name. The error says which. */
+function declinedIn(
+  errorBody: string,
+  payload: Record<string, unknown>,
+  known: Set<DeclinedParam>,
+): DeclinedParam | undefined {
+  if (!known.has("max_tokens") && errorBody.includes("max_completion_tokens")) return "max_tokens";
+  return (["temperature", "thinking"] as const).find(
+    (name) => name in payload && !known.has(name) && new RegExp(`\\b${name}\\b`).test(errorBody),
+  );
+}
+
+/** Sends a request, again without each setting the model turns down, and remembers those for the next one. */
+async function sendAccepted(
+  source: string,
+  payload: Record<string, unknown>,
+  send: (body: string) => Promise<Response>,
+): Promise<{ response: Response; errorBody: string }> {
+  const declined = new Set(declinedParams.get(source));
+  while (true) {
+    const response = await send(JSON.stringify(withoutDeclined(payload, declined)));
+    if (response.ok) {
+      if (declined.size > 0) declinedParams.set(source, declined);
+      return { response, errorBody: "" };
+    }
+    const errorBody = await response.text().catch(() => "");
+    const named = response.status === 400 ? declinedIn(errorBody, payload, declined) : undefined;
+    if (!named) return { response, errorBody };
+    declined.add(named);
+  }
+}
+
+type ReasoningDetail = Record<string, unknown>;
+
+/** OpenRouter streams one thinking block in pieces; sent back, the pieces must be one block again. */
+function addReasoningDetail(all: ReasoningDetail[], next: ReasoningDetail): ReasoningDetail[] {
+  const last = all.at(-1);
+  const isPieceOfLast =
+    last?.type === next.type && last?.index === next.index && next.type !== "reasoning.encrypted";
+  if (!last || !isPieceOfLast) return [...all, next];
+  const joined = { ...last };
+  for (const [key, value] of Object.entries(next)) {
+    if (value === null || value === undefined) continue;
+    const isPiece = key === "text" || key === "summary";
+    joined[key] = isPiece ? `${String(last[key] ?? "")}${String(value)}` : value;
+  }
+  return [...all.slice(0, -1), joined];
 }
 
 export async function streamChat(params: StreamChatParams): Promise<StreamChatResult> {
@@ -592,10 +846,23 @@ export async function streamChat(params: StreamChatParams): Promise<StreamChatRe
   const endpoint = buildChatUrl(params.baseUrl);
   const t0 = Date.now();
 
+  const hasTools = Boolean(params.tools && params.tools.length > 0);
+  const withReasoning = params.route === "cloud" && hasTools && wantsPastReasoning(params.baseUrl);
+  const past = joinUserTurns(params.history.filter((m) => !m.error)).map((m) =>
+    withReasoning && m.role === "assistant"
+      ? { ...toOpenAIMessage(m), reasoning_content: m.reasoning ?? "" }
+      : toOpenAIMessage(m),
+  );
+  const rounds = roundsFor(params).map((m) =>
+    withReasoning && m.role === "assistant" ? { reasoning_content: "", ...m } : m,
+  );
+  const marksCache = params.route === "cloud" && isClaudeOnOpenRouter(params);
+  const system = { role: "system", content: params.systemPrompt };
   const rawMessages: Array<Record<string, unknown>> = [
-    { role: "system", content: params.systemPrompt },
-    ...params.history.filter((m) => !m.error).map(toOpenAIMessage),
-    ...(params.extraMessages ?? []),
+    marksCache ? withCacheMark(system) : system,
+    // Everything before the newest question is the same next time; the question itself is not
+    ...past.map((m, i) => (marksCache && i === past.length - 2 ? withCacheMark(m) : m)),
+    ...rounds,
   ];
   const messages =
     params.route === "cloud" ? rawMessages.map(sanitizeCloudMessage) : rawMessages;
@@ -606,10 +873,11 @@ export async function streamChat(params: StreamChatParams): Promise<StreamChatRe
   }
 
   const payload: Record<string, unknown> = {
-    model: params.route === "cloud" ? params.modelId?.trim() || "gpt-4o-mini" : "local",
+    model: params.route === "cloud" ? params.modelId?.trim() || "gpt-6.2-sol" : "local",
     stream: true,
     temperature: params.temperature,
-    ...(params.maxTokens > 0 ? { max_tokens: params.maxTokens } : {}),
+    max_tokens: params.maxTokens > 0 ? params.maxTokens : undefined,
+    ...(marksCache ? CACHED : {}),
     messages,
   };
 
@@ -622,31 +890,42 @@ export async function streamChat(params: StreamChatParams): Promise<StreamChatRe
     payload.response_format = { type: "json_object" };
   }
 
-  if (params.tools && params.tools.length > 0) {
+  if (hasTools) {
     payload.tools = params.tools;
-    payload.tool_choice = "auto";
+    payload.tool_choice = params.noToolCalls ? "none" : "auto";
   }
 
-  const response = await fetchWithTransientRetry(
-    endpoint,
-    {
-      method: "POST",
-      headers,
-      signal: params.signal,
-      body: JSON.stringify(payload),
-    },
-    params.route === "cloud" ? 2 : 0,
+  const source = sourceOf(params);
+  const { response, errorBody } = await sendAccepted(source, payload, (body) =>
+    fetchWithTransientRetry(
+      endpoint,
+      { method: "POST", headers, signal: params.signal, body },
+      params.route === "cloud" ? 2 : 0,
+    ),
   );
 
   if (!response.ok) {
-    const body = await response.text().catch(() => "");
     const prefix = params.route === "cloud" ? "Cloud API" : "llama-server";
-    throw new Error(`${prefix} HTTP ${response.status}${body ? `: ${body.slice(0, 120)}` : ""}`);
+    throw new Error(`${prefix} HTTP ${response.status}${errorBody ? `: ${errorBody.slice(0, 120)}` : ""}`);
   }
 
   let timings: LlamaTimings | undefined;
   let finishReason: string | undefined;
-  const toolAcc = new Map<number, { id: string; name: string; args: string }>();
+  const toolAcc = new Map<number, { id: string; name: string; args: string; extra?: unknown }>();
+  let text = "";
+  let reasoningContent: string | undefined;
+  let reasoningDetails: ReasoningDetail[] = [];
+  const takeParts = (part: OpenAIReplyPart) => {
+    text += part.content ?? "";
+    if (typeof part.reasoning_content === "string") {
+      reasoningContent = (reasoningContent ?? "") + part.reasoning_content;
+    }
+    if (Array.isArray(part.reasoning_details)) {
+      reasoningDetails = part.reasoning_details.reduce(addReasoningDetail, reasoningDetails);
+    }
+    const reasoning = readReasoning(part);
+    if (part.content || reasoning) params.onDelta({ content: part.content ?? undefined, reasoning });
+  };
   const toolIdToIdx = new Map<string, number>();
   let nextSyntheticToolIdx = 0;
   let streamChunkError: string | null = null;
@@ -665,16 +944,7 @@ export async function streamChat(params: StreamChatParams): Promise<StreamChatRe
         error?: { message?: string } | string;
         choices?: Array<{
           finish_reason?: string | null;
-          delta?: {
-            content?: string;
-            reasoning_content?: string;
-            reasoning?: unknown;
-            tool_calls?: Array<{
-              index?: number;
-              id?: string;
-              function?: { name?: string; arguments?: string };
-            }>;
-          };
+          delta?: OpenAIReplyPart;
         }>;
         timings?: LlamaTimings;
       };
@@ -690,10 +960,7 @@ export async function streamChat(params: StreamChatParams): Promise<StreamChatRe
         sawEnd = true;
       }
       const delta = chunk.choices?.[0]?.delta;
-      const reasoning = delta ? readReasoning(delta) : undefined;
-      if (delta?.content || reasoning) {
-        params.onDelta({ content: delta?.content, reasoning });
-      }
+      if (delta) takeParts(delta);
       if (delta?.tool_calls) {
         for (const tc of delta.tool_calls) {
           let idx: number;
@@ -712,6 +979,7 @@ export async function streamChat(params: StreamChatParams): Promise<StreamChatRe
             name: "",
             args: "",
           };
+          if (tc.extra_content) prev.extra = tc.extra_content;
           if (tc.id) prev.id = tc.id;
           if (tc.function?.name) prev.name += tc.function.name;
           if (tc.function?.arguments) prev.args += tc.function.arguments;
@@ -732,29 +1000,19 @@ export async function streamChat(params: StreamChatParams): Promise<StreamChatRe
   } else {
     const json = (await response.json()) as {
       choices?: Array<{
-        message?: {
-          content?: string;
-          reasoning_content?: string;
-          reasoning?: unknown;
-          tool_calls?: Array<{
-            id?: string;
-            function?: { name?: string; arguments?: string };
-          }>;
-        };
+        message?: OpenAIReplyPart;
       }>;
       timings?: LlamaTimings;
     };
     const msg = json.choices?.[0]?.message;
-    const reasoning = msg ? readReasoning(msg) : undefined;
-    if (msg?.content || reasoning) {
-      params.onDelta({ content: msg?.content, reasoning });
-    }
+    if (msg) takeParts(msg);
     if (msg?.tool_calls) {
       msg.tool_calls.forEach((tc, idx) => {
         toolAcc.set(idx, {
           id: tc.id || `call_${crypto.randomUUID()}`,
           name: tc.function?.name ?? "",
           args: tc.function?.arguments ?? "",
+          extra: tc.extra_content,
         });
       });
     }
@@ -766,10 +1024,13 @@ export async function streamChat(params: StreamChatParams): Promise<StreamChatRe
   }
   const incomplete = Boolean(response.body) && !sawEnd;
 
-  const toolCalls: ToolCallRecord[] = Array.from(toolAcc.entries())
+  const canRunTools = !incomplete && !isCutOff(finishReason) && !isRefusal(finishReason);
+  const calls = Array.from(toolAcc.entries())
     .sort(([a], [b]) => a - b)
-    .map(([, tc]) => ({ id: tc.id, name: tc.name, args: tc.args }))
-    .filter((tc) => Boolean(tc.name));
+    .map(([, tc]) => tc)
+    .filter((tc) => canRunTools && Boolean(tc.name));
+  const toolCalls: ToolCallRecord[] = calls.map(({ id, name, args }) => ({ id, name, args }));
+  const plainTurn = assistantTurnOf(text, toolCalls);
 
   return {
     metrics: {
@@ -782,7 +1043,24 @@ export async function streamChat(params: StreamChatParams): Promise<StreamChatRe
       draftN: timings?.draft_n,
       draftAccepted: timings?.draft_n_accepted,
     },
-    toolCalls: incomplete ? [] : toolCalls,
+    toolCalls,
+    assistantTurn: plainTurn && {
+      ...plainTurn,
+      replay: {
+        source,
+        message: {
+          ...plainTurn,
+          tool_calls: calls.map(({ id, name, args, extra }) => ({
+            id,
+            type: "function",
+            function: { name, arguments: args },
+            ...(extra ? { extra_content: extra } : {}),
+          })),
+          ...(reasoningContent === undefined ? {} : { reasoning_content: reasoningContent }),
+          ...(reasoningDetails.length > 0 ? { reasoning_details: reasoningDetails } : {}),
+        },
+      },
+    },
     finishReason,
     incomplete: incomplete || undefined,
   };

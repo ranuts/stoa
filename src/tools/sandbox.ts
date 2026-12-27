@@ -19,10 +19,18 @@ function sanitizeSlug(raw: string): string {
   return out;
 }
 
-export const MAX_AGENT_STEPS = 8;
+/** A cloud model can follow a long task; a small local one fills its context and starts to go round in circles. */
+export const MAX_AGENT_STEPS = { cloud: 40, local: 8 } as const;
 export const MAX_TOOL_OUTPUT_CHARS = 2400;
 export const DEFAULT_TOOL_TIMEOUT_MS = 20_000;
-export const DEFAULT_SHELL_TIMEOUT_MS = 60_000;
+const DEFAULT_SHELL_TIMEOUT_SEC = 120;
+export const MAX_SHELL_TIMEOUT_SEC = 600;
+
+/** How long a command may run: what the model asked for, within bounds. */
+export function shellTimeoutSec(requested: unknown): number {
+  const sec = Number(requested);
+  return sec > 0 ? Math.min(MAX_SHELL_TIMEOUT_SEC, Math.ceil(sec)) : DEFAULT_SHELL_TIMEOUT_SEC;
+}
 
 /**
  * Enforces a hard deadline on async tool execution so hanging network/MCP/CLI
@@ -140,6 +148,10 @@ export async function spillAndCompactToolOutput(
     return compact;
   }
 }
+
+/** The line that says where the whole output was saved, if it was. */
+export const savedOutputNote = (output: string): string =>
+  output.match(/\[Full \d+-char output spilled to: [^\]]+\]/)?.[0] ?? "";
 
 /**
  * Removes old tool spill files from `${dataDir}/spills/` so disk usage stays bounded.

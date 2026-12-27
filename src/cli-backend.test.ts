@@ -2,7 +2,6 @@ import { describe, expect, test } from "nsh/test";
 import {
   buildCliConversationPrompt,
   buildCliSpawnArgs,
-  isCliBackendUrl,
   parseClaudeAuthStatusOutput,
   parseClaudeStreamLine,
   parseCliBaseUrl,
@@ -24,8 +23,7 @@ describe("Official CLI subprocess backends (Route B: claude / codex / gemini)", 
     expect(parseCliBaseUrl("cli://codex")).toBe("codex");
     expect(parseCliBaseUrl("cli://gemini")).toBe("gemini");
     expect(parseCliBaseUrl("https://api.openai.com")).toBeNull();
-    expect(isCliBackendUrl("cli://claude")).toBe(true);
-    expect(isCliBackendUrl("http://127.0.0.1:11434/v1")).toBe(false);
+    expect(parseCliBaseUrl("http://127.0.0.1:11434/v1")).toBeNull();
 
     expect(detectCloudProvider("cli://claude")?.id).toBe("claude-cli");
     expect(detectCloudProvider("cli://codex")?.id).toBe("codex-cli");

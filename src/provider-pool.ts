@@ -109,7 +109,7 @@ export async function detectLocalGateways(timeoutMs = 900): Promise<DetectedLoca
         if (!res.ok) return null;
         const data = (await res.json()) as { data?: Array<{ id?: string }> };
         const models = Array.isArray(data?.data)
-          ? data.data.map((m) => String(m?.id ?? "")).filter(Boolean).slice(0, 16)
+          ? data.data.map((m) => String(m?.id ?? "")).filter(Boolean)
           : [];
         return {
           name: probe.name,
@@ -203,10 +203,20 @@ export function isUnreachableError(message: string): boolean {
   );
 }
 
+const LIMIT_RE =
+  /rate[\s_-]?limit|usage[\s_-]?limit|limit reached|hit your limit|quota|credit balance|overloaded|temporarily unavailable/i;
+
+/** Some providers answer an account that has run out as a bad or forbidden request. */
+const BILLING_RE = /credit balance|insufficient_quota|usage[\s_-]?limit/i;
+
+/** Whether another provider may take over. A wrong key or a bad request is for the user to see. */
 export function isFailoverEligibleError(errMsg: string): boolean {
-  return /\b(402|429|500|502|503|504|529)\b|rate[\s_-]?limit|usage[\s_-]?limit|limit reached|hit your limit|quota|insufficient_quota|overloaded|temporarily unavailable|fetch failed|econnrefused|network|timed out/i.test(
-    errMsg,
-  );
+  const status = errMsg.match(/\bHTTP (\d{3})\b/)?.[1];
+  // The rest of the message quotes the provider and may hold any number or word
+  if (status === "400" || status === "403") return BILLING_RE.test(errMsg);
+  if (status) return /^(402|429|500|502|503|504|529)$/.test(status);
+  if (LIMIT_RE.test(errMsg)) return true;
+  return /\b(402|429|500|502|503|504|529)\b|fetch failed|econnrefused|network|timed out/i.test(errMsg);
 }
 
 export function recordProviderFailure(
@@ -288,11 +298,10 @@ export interface DailyUsageSummary {
   localOutputTokens: number;
   cloudRequests: number;
   cloudOutputTokens: number;
-  estimatedCloudUsd: number;
   estimatedLocalSavedUsd: number;
 }
 
-// Blended flagship cloud output rate ($15 / 1M output tokens) for savings/spend estimates
+// Blended flagship cloud output rate ($15 / 1M output tokens) for what local replies would have cost
 const BLENDED_CLOUD_USD_PER_1K_OUT = 0.015;
 
 const NON_PER_TOKEN_PROVIDERS = new Set([
@@ -325,7 +334,6 @@ export function getDailyUsageSummary(now = Date.now()): DailyUsageSummary {
     localOutputTokens,
     cloudRequests,
     cloudOutputTokens,
-    estimatedCloudUsd: (cloudOutputTokens / 1000) * BLENDED_CLOUD_USD_PER_1K_OUT,
     estimatedLocalSavedUsd: (localOutputTokens / 1000) * BLENDED_CLOUD_USD_PER_1K_OUT,
   };
 }

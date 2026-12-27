@@ -27,6 +27,8 @@ export interface MessageListProps {
   sessionId?: () => string;
   messagesLoaded?: () => boolean;
   loadFailed?: () => boolean;
+  /** Older messages that this phone did not get from the computer. */
+  olderOnComputer?: () => number;
   messages: () => ChatMessage[];
   streamingOverlay?: () => StreamingOverlay | null;
   isGenerating: () => boolean;
@@ -283,6 +285,13 @@ export function MessageList(props: MessageListProps) {
         each={visibleMessages()}
         keyExtractor={(m) => m.id}
         initialScrollAtEnd
+        header={
+          <If when={hiddenCount() === 0 && (props.olderOnComputer?.() ?? 0) > 0}>
+            <Text class="py-2 text-xs text-muted-foreground text-center">
+              {tr(currentLocale(), "remote.olderOnComputer", { count: props.olderOnComputer?.() ?? 0 })}
+            </Text>
+          </If>
+        }
         maintainVisibleContentPosition={
           props.isGenerating()
             ? { autoscrollToBottomThreshold: 80, animated: false }
@@ -615,13 +624,13 @@ export function MessageList(props: MessageListProps) {
 
                       {/* 1-click Continue banner if reply hit max_tokens */}
                       <If when={!isUser() && !isStreamingThis() && Boolean(msg().truncated)}>
-                        <View class="mt-2 self-start px-2.5 py-1 rounded-lg bg-secondary/80 border border-border/70 flex-row items-center gap-2">
-                          <Text class="text-xs text-muted-foreground">
+                        <View class="mt-2 self-start max-w-full px-2.5 py-1 rounded-lg bg-secondary/80 border border-border/70 flex-row items-center gap-2">
+                          <Text class="shrink min-w-0 text-xs text-muted-foreground">
                             {tr(currentLocale(), "process.truncatedHint")}
                           </Text>
                           <View
                             role="button"
-                            class="px-2 py-0.5 rounded-md bg-primary active:scale-95"
+                            class="shrink-0 px-2 py-0.5 rounded-md bg-primary active:scale-95"
                             onPress={() =>
                               props.onQuickPrompt(tr(currentLocale(), "chatExtra.continuePrompt"))
                             }

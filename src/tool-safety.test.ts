@@ -2,21 +2,25 @@ import * as fs from "fs/promises";
 import { afterEach, beforeEach, describe, expect, test } from "nsh/test";
 import os from "os";
 import process from "process";
-import { approvalScopeKey, assessToolRisk, captureWriteBackup, hasUndoableBackup, recordWrittenContent, undoFileWrite } from "./hitl";
+import { approvalScopeKey, assessToolRisk, captureWriteBackup, saveWriteBackup, undoFileWrite } from "./hitl";
 import { executeLocalTool, matchGlob } from "./tools/executor";
 import { buildBwrapArgs } from "./tools/os-sandbox";
 import { withToolTimeout } from "./tools/sandbox";
-import { removeTestDir } from "./test-fs";
+import { removeTestDir, setDataDir } from "./test-fs";
 
 const shell = (command: string) => JSON.stringify({ command });
 
 describe("Tool execution safety", () => {
   let dir = "";
+  const previousDataDir = process.dataDir;
   beforeEach(async () => {
     dir = `${process.dataDir || os.homedir()}/stoa-tool-test-${Math.random().toString(36).slice(2)}`;
     await fs.mkdir(dir, { recursive: true });
   });
-  afterEach(() => removeTestDir(dir));
+  afterEach(async () => {
+    setDataDir(previousDataDir);
+    await removeTestDir(dir);
+  });
 
   test("destructive commands are high risk however they are wrapped", () => {
     const risky = [
@@ -100,11 +104,11 @@ describe("Tool execution safety", () => {
   });
 
   test("undo keeps later edits and never deletes a file it could not read", async () => {
-    const args = JSON.stringify({ path: "a.txt" });
+    setDataDir(`${dir}/data`);
     await fs.writeFile(`${dir}/a.txt`, "before");
-    await captureWriteBackup("c1", args, dir);
+    const backup = await captureWriteBackup(JSON.stringify({ path: "a.txt" }), dir);
     await fs.writeFile(`${dir}/a.txt`, "tool");
-    await recordWrittenContent("c1");
+    await saveWriteBackup("s1", "c1", backup!);
     await fs.writeFile(`${dir}/a.txt`, "user edit");
     expect((await undoFileWrite("c1")).ok).toBe(false);
     expect(await fs.readFile(`${dir}/a.txt`, "utf8")).toBe("user edit");
@@ -113,8 +117,7 @@ describe("Tool execution safety", () => {
     expect(await fs.readFile(`${dir}/a.txt`, "utf8")).toBe("before");
 
     await fs.mkdir(`${dir}/unreadable`);
-    await captureWriteBackup("c2", JSON.stringify({ path: "unreadable" }), dir);
-    expect(hasUndoableBackup("c2")).toBe(false);
+    expect(await captureWriteBackup(JSON.stringify({ path: "unreadable" }), dir)).toBeNull();
   });
 
   test("bubblewrap exposes only the workspace and /tmp for writing", () => {

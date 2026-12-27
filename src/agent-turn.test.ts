@@ -5,16 +5,18 @@ import process from "process";
 import { executeAssistantTurn, type AgentTurnContext } from "./agent-runner";
 import type { ApprovalRequest } from "./harness";
 import { hasUndoableBackup, undoFileWrite } from "./hitl";
+import { isProviderCoolingDown, resetProviderPoolForTests } from "./provider-pool";
 import { makeSession, nextId } from "./store/useAppStore";
 import { removeTestDir, setDataDir } from "./test-fs";
 import type { ChatMessage, Session } from "./types";
 
 type Call = { id?: string; name: string; args: Record<string, unknown> };
-type Reply = { text?: string; calls?: Call[]; end?: "both" | "done" | "finish" | "none" };
+type Reply = { text?: string; calls?: Call[]; end?: "both" | "done" | "finish" | "none"; finish?: string; status?: number };
 
-const sse = ({ text, calls, end = "both" }: Reply) => {
-  const chunk = (delta: object, finish?: string) =>
-    `data: ${JSON.stringify({ choices: [{ delta, finish_reason: finish ?? null }] })}\n\n`;
+const sse = ({ text, calls, end = "both", finish = calls ? "tool_calls" : "stop", status }: Reply) => {
+  if (status) return new Response(text, { status });
+  const chunk = (delta: object, reason?: string) =>
+    `data: ${JSON.stringify({ choices: [{ delta, finish_reason: reason ?? null }] })}\n\n`;
   const tool_calls = calls?.map((c, index) => ({
     index,
     id: c.id ?? `call_${index}`,
@@ -23,7 +25,7 @@ const sse = ({ text, calls, end = "both" }: Reply) => {
   return new Response(
     (text ? chunk({ content: text }) : "") +
       (tool_calls ? chunk({ tool_calls }) : "") +
-      (end === "both" || end === "finish" ? chunk({}, calls ? "tool_calls" : "stop") : "") +
+      (end === "both" || end === "finish" ? chunk({}, finish) : "") +
       (end === "both" || end === "done" ? "data: [DONE]\n\n" : ""),
   );
 };
@@ -72,7 +74,7 @@ async function runTurn(
       cachePrompt: false,
       strictJson: false,
       toolsEnabled: true,
-      permissionMode: "auto",
+      permissionMode: () => "auto",
       workspaceDir: "",
       workspaceFiles: [],
       memories: [],
@@ -80,7 +82,6 @@ async function runTurn(
       customSystemPrompt: "",
       mcpConn: null,
       chromeMcpConn: null,
-      setMaxTokens: () => undefined,
       setStreamingOverlay: () => undefined,
       updateSession: (_id, fn) => {
         session = fn(session);
@@ -109,6 +110,7 @@ const message = (role: "user" | "assistant", content: string): ChatMessage => ({
   role,
   content,
 });
+const textOf = (sent: Sent[]) => sent[0].messages.map((m) => m.content).join("\n");
 const promptOf = (sent: Sent[]) => sent[0].messages.at(-1)?.content ?? "";
 
 const previousDataDir = process.dataDir;
@@ -240,7 +242,7 @@ test("an attached document that fits is sent whole, with or without lookup", asy
       attachedDocs: [doc("contract.md", text)],
       userText: "Summarize the contract",
     });
-    expect(promptOf(sent)).toContain(text);
+    expect(textOf(sent)).toContain(text);
     expect(notices).toEqual([]);
   }
 });
@@ -249,9 +251,9 @@ test("a document that does not fit is cut openly", async () => {
   const long = "All work and no play makes a dull report. ".repeat(6000);
   const attachedDocs = [doc("long.txt", long), doc("short.txt", "the short one")];
   const cut = await runTurn([{ text: "ok" }], { attachedDocs });
-  expect(promptOf(cut.sent)).toContain("the short one");
-  expect(promptOf(cut.sent)).toContain("characters of this file are not included");
-  expect(promptOf(cut.sent).length).toBeLessThan(32_768 * 3.2);
+  expect(textOf(cut.sent)).toContain("the short one");
+  expect(textOf(cut.sent)).toContain("characters of this file are not included");
+  expect(textOf(cut.sent).length).toBeLessThan(32_768 * 3.2);
   expect(cut.notices.length).toBe(1);
 
   const found = await runTurn([{ text: "ok" }], {
@@ -325,4 +327,124 @@ test("an answer without steps, and the last one a request may have, leave what w
   expect(sent.length).toBe(3);
   // Once after the first step, not again before the closing answer
   expect(asked).toBe(1);
+});
+
+const calc = (n: number) => ({ name: "calculate", args: { expression: `${n}+1` } });
+const cloud = {
+  routeTarget: "cloud" as const,
+  cloudConfig: { baseUrl: "https://api.deepseek.com", model: "m", apiKey: "test-key" },
+};
+
+test("a long task goes on for many steps on a cloud model, and says so when it reaches the limit", async () => {
+  const work = Array.from({ length: 60 }, (_, i) => ({ calls: [calc(i)] }));
+  const finishes = await runTurn([...work.slice(0, 20), { text: "done" }], cloud);
+  expect([finishes.sent.length, finishes.reply?.truncated]).toEqual([21, undefined]);
+
+  const stopped = await runTurn(work, cloud);
+  const local = await runTurn(work);
+  expect(stopped.reply?.truncated).toBe(true);
+  expect(local.reply?.truncated).toBe(true);
+  expect(local.sent.length).toBeLessThan(10);
+  expect(stopped.sent.length).toBeGreaterThan(35);
+  expect(stopped.sent.length).toBeLessThan(45);
+});
+
+test("going on after a reply that ended early starts from the steps it had taken", async () => {
+  const steps = Array.from({ length: 80 }, (_, i) => ({
+    id: `t${i}`,
+    name: "run_shell",
+    args: JSON.stringify({ command: `step-${i}` }),
+    result: `${"x".repeat(400)} result-${i}`,
+  }));
+  const past = (over: Partial<ChatMessage>) => [
+    message("user", "Do it"),
+    { ...message("assistant", "Working on it"), toolCalls: steps, ...over },
+  ];
+  const promptAfter = async (over: Partial<ChatMessage>) =>
+    promptOf((await runTurn([{ text: "ok" }], { ...cloud, userText: "Continue" }, past(over))).sent);
+  for (const ended of [{ truncated: true }, { interrupted: true }, { error: "HTTP 500" }]) {
+    const prompt = await promptAfter(ended);
+    expect(prompt).toContain("step-79");
+    expect(prompt).toContain("result-79");
+    expect(prompt).not.toContain("step-1\"");
+    expect(prompt.length).toBeLessThan(9000);
+    expect(prompt).toContain("\n\nContinue");
+  }
+  expect(await promptAfter({})).not.toContain("step-");
+});
+
+test("a Continue that failed too does not lose the steps taken before it", async () => {
+  const step = (n: number) => ({ id: `t${n}`, name: "run_shell", args: `{"command":"step-${n}"}`, result: "ok" });
+  const past = [
+    message("user", "Older"),
+    { ...message("assistant", "Finished"), toolCalls: [step(0)] },
+    message("user", "Do it"),
+    { ...message("assistant", "Half"), truncated: true, toolCalls: [step(1)] },
+    message("user", "Continue"),
+    { ...message("assistant", "Error"), error: "offline" },
+  ];
+  const prompt = promptOf((await runTurn([{ text: "ok" }], { ...cloud, userText: "Continue" }, past)).sent);
+  expect(prompt).toContain("step-1");
+  expect(prompt).not.toContain("step-0");
+});
+
+test("attached documents stand before the conversation, the same for every question", async () => {
+  const past = [message("user", "Hi"), message("assistant", "Hello")];
+  const docs = [doc("a.md", "The fee is 5 euros. ".repeat(100))];
+  const [first, second] = ["What is the fee?", "And who pays it, in which month, and how?"];
+  const sentFor = async (userText: string) =>
+    (await runTurn([{ text: "ok" }], { ...cloud, attachedDocs: docs, userText }, past)).sent[0].messages;
+  const [a, b] = [await sentFor(first), await sentFor(second)];
+  expect(a.at(-1)?.content.startsWith(first)).toBe(true);
+  expect(a[1].content).toContain("The fee is 5 euros.");
+  expect(a.slice(0, -1)).toEqual(b.slice(0, -1));
+});
+
+test("a wrong key or a bad request does not send the next message to another company", async () => {
+  resetProviderPoolForTests();
+  const failWith = (status: number, text: string) =>
+    runTurn([{ status, text }], { ...cloud, cloudProviderKeys: { deepseek: "a" } });
+  await failWith(401, "invalid api key");
+  await failWith(400, "maximum is 500 network tokens");
+  expect(isProviderCoolingDown("deepseek")).toBe(false);
+  await failWith(402, "pay first");
+  expect(isProviderCoolingDown("deepseek")).toBe(true);
+  resetProviderPoolForTests();
+});
+
+test("a reply stopped while a tool runs is marked as stopped, its text kept", async () => {
+  const stop = new AbortController();
+  const { reply } = await runTurn(
+    [{ text: "First I look it up.", calls: [{ name: "mcp_srv__get_report", args: {} }] }, { text: "no" }],
+    {
+      abortSignal: stop.signal,
+      callExtraMcpTool: async () => {
+        stop.abort();
+        return "late";
+      },
+    },
+  );
+  expect(reply?.interrupted).toBe(true);
+  expect(reply?.content).toContain("First I look it up.");
+});
+
+test("switching to read-only counts for the next tool of a running reply", async () => {
+  let mode: "auto" | "readonly" = "auto";
+  const write = (path: string) => ({ name: "write_text_file", args: { path, content: "x" } });
+  const switchMode = { name: "mcp_srv__get_report", args: {} };
+  await runTurn([{ calls: [write("a.txt")] }, { calls: [switchMode, write("b.txt")] }, { text: "ok" }], {
+    workspaceDir: dir,
+    permissionMode: () => mode,
+    callExtraMcpTool: async (name) => {
+      if (name !== switchMode.name) return null;
+      mode = "readonly";
+      return "done";
+    },
+  });
+  expect(await fs.readdir(dir)).toEqual(["a.txt"]);
+});
+
+test("a model that declines gives a plain reason", async () => {
+  const { reply } = await runTurn([{ text: "", finish: "content_filter" }], cloud);
+  expect(reply?.error).toContain("declined");
 });

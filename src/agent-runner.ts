@@ -1,6 +1,6 @@
 import type { CliAgentId } from "./cli-backend";
 import { isReadOnlyShellCall } from "./hitl";
-import { streamChat } from "./client";
+import { dropSignedThinking, isCutOff, isRefusal, streamChat } from "./client";
 import type { StreamingOverlay } from "./components/MessageList";
 import type { WebSetupDecision } from "./components/WebSetupModal";
 import { detectPreferredResponseLang } from "./tools/sandbox";
@@ -10,6 +10,7 @@ import {
   isReadOnlyParallelizableTool,
   MAX_AGENT_STEPS,
   RepeatCallGuard,
+  savedOutputNote,
   selectToolsForTurn,
   type ApprovalOutcome,
   type ApprovalRequest,
@@ -45,7 +46,7 @@ import {
   historyForModel,
   offloadHistoryImages,
   type AttachedDocument,
-  type EmbeddingConfig,
+  unfinishedStepsNote,
 } from "./rag";
 import { recommendRoute, type RouteKind } from "./router";
 import { isContextOverflowError, maskSecretsForCloud } from "./secret-mask";
@@ -103,7 +104,6 @@ export interface AgentTurnContext {
   localContextTokens: number;
   localRag: boolean;
   attachedDocs: AttachedDocument[];
-  embeddingConfig?: EmbeddingConfig;
   webSearchEnabled: boolean;
   chromeMcpAutoConnect?: boolean;
   searchApiConfig?: CloudSearchConfig;
@@ -114,7 +114,8 @@ export interface AgentTurnContext {
   cachePrompt: boolean;
   strictJson: boolean;
   toolsEnabled: boolean;
-  permissionMode: "ask" | "readonly" | "auto";
+  /** Read at every tool call, because the user may change it while the reply runs. */
+  permissionMode: () => "ask" | "readonly" | "auto";
   workspaceDir: string;
   workspaceFiles: string[];
   memories: MemoryItem[];
@@ -126,7 +127,6 @@ export interface AgentTurnContext {
   callExtraMcpTool?: (toolName: string, rawArgs: string) => Promise<string | null>;
 
   // Side-effect callbacks into App state
-  setMaxTokens: (v: number) => void;
   setStreamingOverlay: (v: StreamingOverlay | null) => void;
   updateSession: (id: string, fn: (s: Session) => Session) => void;
   requestToolApproval: (req: ApprovalRequest) => Promise<ApprovalOutcome>;
@@ -137,7 +137,7 @@ export interface AgentTurnContext {
   disableWebSearch: () => void;
   showNotice: (msg: string) => void;
   onSuggestedLocalModel?: (modelId: string, reason: string) => Promise<boolean> | void;
-  onAutoExtractMemories?: (userText: string, assistantText: string) => void;
+  onAutoExtractMemories?: (userText: string) => void;
   onPublishArtifact?: (artifact: ArtifactItem) => void;
   /** Hands over what the user added since the last step, at most `maxChars` of it. */
   takeSupplements?: (maxChars: number) => Supplement[];
@@ -216,13 +216,13 @@ export function buildFinalSynthesisGuardMessage(opts: {
     const reasonText =
       opts.reason === "repeat-loop"
         ? "检测到重复调用相同工具且未获得新信息，已终止工具循环。"
-        : "工具调用步数已达上限，已停止继续调用工具。";
+        : "工具调用步数已达上限，已停止继续调用工具。请说明哪些已经完成、哪些还没做。";
     return `【系统指令 · 最终答复】${reasonText}请不要再输出 <tool_call> 或调用任何工具。\n1. 语言要求：请全程严格使用简体中文回答，严禁切换为英文。\n2. 事实与拒答要求：如果上方工具结果中没有包含用户询问的实时数据（如股市行情、新闻、天气）或确凿证据，请直接如实说明“当前未能获取到最新实时数据”，并建议用户开启联网搜索（点击输入框下方的搜索图标）或提供具体网页链接；严禁凭当前日期或常识猜测编造结论。`;
   }
   const reasonText =
     opts.reason === "repeat-loop"
       ? "Repeated identical tool calls produced no new information; tool execution has been halted."
-      : "Tool call limit reached; no further tool calls are allowed.";
+      : "Tool call limit reached; no further tool calls are allowed. Say what is done and what is still open.";
   return `[System · Final Answer] ${reasonText} Do NOT emit <tool_call> XML or call any more tools.\n1. Language: Respond strictly in English.\n2. Grounding & Abstention: If the tool outputs above do not contain the live data or concrete evidence needed (e.g. live stock prices, news, weather), honestly state that you could not retrieve the live data and suggest enabling Web Search or providing a specific URL. Never guess or fabricate facts from the date or prior knowledge.`;
 }
 
@@ -252,7 +252,7 @@ export function isLiveFactQuery(text: string): boolean {
 /**
  * Runs one complete assistant turn:
  * Local RAG → Proactive Web Grounding → Auto-Route → Secret Masking →
- * EMA-paced streaming → Context-Overflow auto-compaction → 8-step Agent Tool Loop.
+ * EMA-paced streaming → Context-Overflow auto-compaction → Agent Tool Loop.
  */
 export async function executeAssistantTurn(ctx: AgentTurnContext): Promise<string> {
   const { sessionId, session, userText, images, nextId } = ctx;
@@ -324,16 +324,21 @@ export async function executeAssistantTurn(ctx: AgentTurnContext): Promise<strin
   const contextTokens = goesToCloud ? CLOUD_CONTEXT_TOKENS : ctx.localContextTokens;
 
   let promptToSend = userText;
+  /** Goes before the whole conversation, where it stays the same from one question to the next. */
+  let docsMessage: ChatMessage | null = null;
   if (ctx.attachedDocs.length > 0) {
-    const attached = await buildAttachedDocsBlock({
+    const attached = buildAttachedDocsBlock({
       docs: ctx.attachedDocs,
       userText,
       contextTokens,
       lookup: ctx.localRag,
-      embeddingConfig: ctx.embeddingConfig,
-      signal: ctx.abortSignal,
     });
-    promptToSend = `${attached.block}\n\nUser request:\n${userText}`;
+    if (attached.mode === "excerpts") {
+      // Picked for this question, so they belong to it
+      promptToSend = `${attached.block}\n\nUser request:\n${userText}`;
+    } else {
+      docsMessage = { id: "attached-docs", role: "user", content: attached.block };
+    }
     ragExcerpts = attached.excerpts;
     if (attached.omittedChars > 0) {
       ctx.showNotice(
@@ -362,6 +367,9 @@ export async function executeAssistantTurn(ctx: AgentTurnContext): Promise<strin
       syncTools();
     }
   }
+
+  const stepsNote = unfinishedStepsNote(session, Math.min(8000, contextTokens / 4));
+  if (stepsNote) promptToSend = `${stepsNote}\n\n${promptToSend}`;
 
   let groundedSources: WebSource[] = [];
   if (ctx.webSearchEnabled) {
@@ -482,13 +490,16 @@ export async function executeAssistantTurn(ctx: AgentTurnContext): Promise<strin
 
   if (effectiveRoute === "cloud") {
     const masked = maskSecretsForCloud(promptToSend);
-    if (masked.maskedCount > 0) {
+    const maskedDocs = maskSecretsForCloud(docsMessage?.content ?? "");
+    const maskedCount = masked.maskedCount + maskedDocs.maskedCount;
+    if (maskedCount > 0) {
       promptToSend = masked.text;
+      if (docsMessage) docsMessage = { ...docsMessage, content: maskedDocs.text };
       executedTools.push({
         id: nextId("tc"),
         name: "mask_secrets",
-        args: JSON.stringify({ count: masked.maskedCount }),
-        result: tr(ctx.locale, "notices.maskedSecrets", { count: masked.maskedCount }),
+        args: JSON.stringify({ count: maskedCount }),
+        result: tr(ctx.locale, "notices.maskedSecrets", { count: maskedCount }),
       });
       syncTools();
     }
@@ -532,7 +543,7 @@ export async function executeAssistantTurn(ctx: AgentTurnContext): Promise<strin
     webSearchEnabled: ctx.webSearchEnabled,
     canWebSearch: isChromeMcpConnected(),
     hasWorkspace: Boolean(ctx.workspaceDir),
-    permissionMode: ctx.permissionMode,
+    permissionMode: ctx.permissionMode(),
     userText,
     routeTarget: effectiveRoute,
     mcpTools: mergedMcpTools,
@@ -552,6 +563,7 @@ export async function executeAssistantTurn(ctx: AgentTurnContext): Promise<strin
   const fullHistory = historyForModel(session);
   const otherTokens =
     estimateTokens(finalUserPrompt) +
+    estimateTokens(docsMessage?.content ?? "") +
     estimateTokens(effectiveSystem) +
     estimateTokens(JSON.stringify(openAiTools)) +
     Math.min(effectiveMaxTokens, contextTokens / 4);
@@ -564,6 +576,14 @@ export async function executeAssistantTurn(ctx: AgentTurnContext): Promise<strin
     ...history.slice(0, -1),
     { ...history[history.length - 1], content: finalUserPrompt, images },
   ];
+
+  /** The files right in front of the question instead of before the conversation. */
+  const withDocsInQuestion = (hist: ChatMessage[]): ChatMessage[] => {
+    if (!docsMessage) return hist;
+    const question = hist[hist.length - 1];
+    const content = `${docsMessage.content}\n\nUser request:\n${question.content}`;
+    return [...hist.slice(0, -1), { ...question, content }];
+  };
 
   let streamedContent = "";
   let streamedReasoning = "";
@@ -660,10 +680,11 @@ export async function executeAssistantTurn(ctx: AgentTurnContext): Promise<strin
             ? await cliMod.streamCliBackend({
               agent: cliAgent,
               modelId: activeModelId,
-              history: hist,
+              // A resumed CLI session is only sent the question
+              history: withDocsInQuestion(hist),
               systemPrompt: effectiveSystem,
               workspaceDir: ctx.workspaceDir,
-              permissionMode: ctx.permissionMode,
+              permissionMode: ctx.permissionMode(),
               resumeSessionId: cliMod.resumableCliSession(session, cliAgent),
               onSessionId: (sid) => {
                 resumedCli = cliAgent;
@@ -683,7 +704,7 @@ export async function executeAssistantTurn(ctx: AgentTurnContext): Promise<strin
               baseUrl: activeBaseUrl,
               apiKey: activeApiKey,
               modelId: activeModelId,
-              history: hist,
+              history: docsMessage ? [docsMessage, ...hist] : hist,
               extraMessages: extra,
               systemPrompt: effectiveSystem,
               enableThinking: effectiveThinking,
@@ -691,7 +712,12 @@ export async function executeAssistantTurn(ctx: AgentTurnContext): Promise<strin
               strictJson: ctx.strictJson,
               maxTokens: effectiveMaxTokens,
               temperature: ctx.temperature,
-              tools: allowTools && openAiTools.length > 0 ? openAiTools : undefined,
+              // Without its tools a cloud request would miss the cache; a local one is shorter without
+              tools:
+                openAiTools.length > 0 && (allowTools || effectiveRoute === "cloud")
+                  ? openAiTools
+                  : undefined,
+              noToolCalls: !allowTools,
               signal: ctx.abortSignal,
               onDelta: (delta) => {
                 emittedAnyDelta = true;
@@ -711,14 +737,9 @@ export async function executeAssistantTurn(ctx: AgentTurnContext): Promise<strin
         // It may already have done part of the work, so asking again must not resume it
         if (askedCli && !ctx.abortSignal.aborted) forgetCliSession(askedCli);
         const errMsg = err instanceof Error ? err.message : String(err);
-        if (
-          effectiveRoute === "cloud" &&
-          !emittedAnyDelta &&
-          !ctx.abortSignal.aborted &&
-          isFailoverEligibleError(errMsg) &&
-          ctx.cloudProviderKeys
-        ) {
-          recordProviderFailure(activeProviderId, errMsg);
+        const canFailOver = !ctx.abortSignal.aborted && isFailoverEligibleError(errMsg);
+        if (canFailOver) recordProviderFailure(activeProviderId, errMsg);
+        if (effectiveRoute === "cloud" && !emittedAnyDelta && canFailOver && ctx.cloudProviderKeys) {
           const fallbacks = buildCompliantFailoverCandidates({
             primaryBaseUrl: activeBaseUrl,
             primaryModel: activeModelId ?? "",
@@ -749,11 +770,7 @@ export async function executeAssistantTurn(ctx: AgentTurnContext): Promise<strin
           }
         }
         // A stopped CLI session still holds the request and the steps it took
-        if (ctx.abortSignal.aborted) {
-          if (resumedCli) markCliSynced(resumedCli);
-        } else {
-          recordProviderFailure(activeProviderId, errMsg);
-        }
+        if (ctx.abortSignal.aborted && resumedCli) markCliSynced(resumedCli);
         throw err;
       }
     }
@@ -809,10 +826,12 @@ export async function executeAssistantTurn(ctx: AgentTurnContext): Promise<strin
         }
       } else if (
         isContextOverflowError(firstMsg) &&
-        (messagesForApi.length > 2 || finalUserPrompt.length > overflowPromptChars)
+        (messagesForApi.length > 2 ||
+          finalUserPrompt.length + (docsMessage?.content.length ?? 0) > overflowPromptChars)
       ) {
         ctx.showNotice(tr(ctx.locale, "notices.contextOverflowRetry"));
-        const offloaded = offloadHistoryImages(messagesForApi, 1);
+        const offloaded = offloadHistoryImages(withDocsInQuestion(messagesForApi), 1);
+        docsMessage = null;
         const compacted = compactConversationHistory(offloaded.messages, 2000, 2);
         // Older messages are not always what is too long: the new prompt alone can fill the context
         messagesForApi = compacted.map((m, i) =>
@@ -836,27 +855,16 @@ export async function executeAssistantTurn(ctx: AgentTurnContext): Promise<strin
     }
 
     let guard = new RepeatCallGuard(responseLang);
-    const extraMessages: Array<Record<string, unknown>> = [];
+    let extraMessages: Array<Record<string, unknown>> = [];
     let latestPlan: PlanStep[] | undefined;
     let currentRes = res;
     let step = 0;
+    let hitStepLimit = false;
+    const maxSteps = MAX_AGENT_STEPS[effectiveRoute];
 
-    while (
-      currentRes.toolCalls &&
-      currentRes.toolCalls.length > 0 &&
-      step < MAX_AGENT_STEPS &&
-      !ctx.abortSignal.aborted
-    ) {
+    while (currentRes.assistantTurn && step < maxSteps && !ctx.abortSignal.aborted) {
       step++;
-      extraMessages.push({
-        role: "assistant",
-        content: null,
-        tool_calls: currentRes.toolCalls.map((tc) => ({
-          id: tc.id,
-          type: "function",
-          function: { name: tc.name, arguments: tc.args },
-        })),
-      });
+      extraMessages.push(currentRes.assistantTurn);
 
       const canRunInParallel = (tc: { name: string; args: string }): boolean => {
         if (!isReadOnlyParallelizableTool(tc.name)) return false;
@@ -885,7 +893,9 @@ export async function executeAssistantTurn(ctx: AgentTurnContext): Promise<strin
           {
             sessionId,
             assistantMsgId: assistantMsg.id,
-            permissionMode: ctx.permissionMode,
+            get permissionMode() {
+              return ctx.permissionMode();
+            },
             workspaceDir: ctx.workspaceDir,
             mcpConn: ctx.mcpConn,
             chromeMcpConn: ctx.chromeMcpConn,
@@ -976,7 +986,8 @@ export async function executeAssistantTurn(ctx: AgentTurnContext): Promise<strin
       const allRepeatedThisStep =
         guardChecks.length > 0 && guardChecks.every((chk) => chk.repeated);
       const hitRepeatBreaker = allRepeatedThisStep || guard.getRepeatCount() >= 2;
-      const allowMoreTools = !hitRepeatBreaker && step < MAX_AGENT_STEPS - 1;
+      const allowMoreTools = !hitRepeatBreaker && step < maxSteps - 1;
+      hitStepLimit = !allowMoreTools && !hitRepeatBreaker;
       if (!allowMoreTools) {
         extraMessages.push({
           role: "user",
@@ -1000,14 +1011,15 @@ export async function executeAssistantTurn(ctx: AgentTurnContext): Promise<strin
             1600,
             2,
           );
-          for (let i = 0; i < extraMessages.length; i++) {
-            const em = extraMessages[i];
-            const limit = i >= extraMessages.length - 2 ? 1200 : 480;
-            if (em.role === "tool" && typeof em.content === "string" && em.content.length > limit) {
-              const saved = em.content.match(/\[Full \d+-char output spilled to: [^\]]+\]/)?.[0] ?? "";
-              em.content = `${em.content.slice(0, limit)}\n… [compacted tool output] ${saved}`.trimEnd();
+          extraMessages = dropSignedThinking(extraMessages).map((em, i, all) => {
+            const limit = i >= all.length - 2 ? 1200 : 480;
+            if (em.role !== "tool" || typeof em.content !== "string" || em.content.length <= limit) {
+              return em;
             }
-          }
+            const content =
+              `${em.content.slice(0, limit)}\n… [compacted tool output] ${savedOutputNote(em.content)}`.trimEnd();
+            return { ...em, content };
+          });
           currentRes = await invokeStream(messagesForApi, extraMessages, allowMoreTools);
         } else {
           throw stepErr;
@@ -1016,9 +1028,11 @@ export async function executeAssistantTurn(ctx: AgentTurnContext): Promise<strin
       if (!allowMoreTools) break;
     }
 
+    if (isRefusal(currentRes.finishReason)) throw new Error(tr(ctx.locale, "notices.modelRefused"));
+
     const cleanFinalContent = stripLeakedToolCalls(streamedContent);
     if (cleanFinalContent && ctx.onAutoExtractMemories) {
-      ctx.onAutoExtractMemories(wholeRequest(userText, addedTexts), cleanFinalContent);
+      ctx.onAutoExtractMemories(wholeRequest(userText, addedTexts));
     }
     ctx.updateSession(sessionId, (s) => ({
       ...s,
@@ -1029,6 +1043,10 @@ export async function executeAssistantTurn(ctx: AgentTurnContext): Promise<strin
         const finalDeliverables = deliverables.length > 0 ? [...deliverables] : m.deliverables;
         const finalArtifacts = publishedArtifacts.length > 0 ? [...publishedArtifacts] : m.artifacts;
         const finalPlan = latestPlan ?? m.plan;
+        const ending = {
+          truncated: isCutOff(currentRes.finishReason) || hitStepLimit || undefined,
+          interrupted: currentRes.incomplete || ctx.abortSignal.aborted || undefined,
+        };
         const nextVersion: MessageVersion = {
           supplements: m.supplements,
           content: cleanFinalContent,
@@ -1042,9 +1060,8 @@ export async function executeAssistantTurn(ctx: AgentTurnContext): Promise<strin
           modelName: actualModelName,
           routeReason,
           failoverFrom,
+          ...ending,
         };
-        const isTruncated =
-          currentRes.finishReason === "length" || currentRes.finishReason === "max_tokens";
         const shouldSuggestWebRetry =
           !ctx.webSearchEnabled &&
           groundedSources.length === 0 &&
@@ -1067,8 +1084,7 @@ export async function executeAssistantTurn(ctx: AgentTurnContext): Promise<strin
           modelName: actualModelName,
           routeReason,
           failoverFrom,
-          truncated: isTruncated || undefined,
-          interrupted: currentRes.incomplete || undefined,
+          ...ending,
           ...withVersion(nextVersion),
         };
       }),
@@ -1097,6 +1113,7 @@ export async function executeAssistantTurn(ctx: AgentTurnContext): Promise<strin
                 toolCalls: m.toolCalls,
                 supplements: m.supplements,
                 modelName: m.modelName,
+                interrupted: wasAborted || undefined,
               }),
               content: shownContent,
               reasoning: streamedReasoning || undefined,

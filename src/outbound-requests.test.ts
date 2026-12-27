@@ -6,10 +6,9 @@ import { connectMcpServer, MCP_CLIENT_INFO } from "./mcp";
 import {
   applyLocalRagIfLong,
   promptCharBudget,
-  retrieveFromDocumentsHybrid,
   type AttachedDocument,
 } from "./rag";
-import { isCloudVoiceEnabled, prepareCloudSpeechChunks } from "./voice-tts";
+import { prepareCloudSpeechChunks } from "./voice-tts";
 import { fetchWebPage, isBlockedSsrfHost, searchViaCloudApi } from "./web";
 
 async function withFetch<T>(
@@ -191,66 +190,7 @@ test("a long prompt is only shortened over its budget and keeps its start, end a
   expect(promptCharBudget(32_000, "4821,9073\n".repeat(50))).toBeLessThan(25_000);
 });
 
-function docOf(id: string, words: string[]): AttachedDocument {
-  const text = words.map((w) => `# ${w}\n${`${w} text. `.repeat(45)}`).join("\n\n");
-  return { id, name: `${id}.md`, text, chars: text.length };
-}
-
-/** An embeddings server that fails after `okBatches` batches and counts the texts it embedded. */
-function embeddingServer(okBatches: number, vectorOf: (text: string) => number[] = () => [1, 0]) {
-  const state = { batches: 0, embedded: 0 };
-  const handler = (_url: string, init?: RequestInit) => {
-    if (++state.batches > okBatches) return new Response("busy", { status: 503 });
-    const { input } = JSON.parse(String(init?.body)) as { input: string[] };
-    state.embedded += input.length;
-    return Response.json({ data: input.map((t) => ({ embedding: vectorOf(t) })) });
-  };
-  return { state, handler };
-}
-
-const embedding = (model: string) => ({ baseUrl: "http://127.0.0.1:9", model });
-
-test("embeddings finished before a failed batch are not requested again", async () => {
-  const doc = docOf("partial", Array.from({ length: 120 }, (_, i) => `word${i}`));
-  const failing = embeddingServer(2);
-  const first = await withFetch(failing.handler, () =>
-    retrieveFromDocumentsHybrid([doc], "word7", 3, embedding("m1")),
-  );
-  expect(first.mode).toBe("bm25");
-  const working = embeddingServer(Infinity);
-  const second = await withFetch(working.handler, () =>
-    retrieveFromDocumentsHybrid([doc], "word7", 3, embedding("m1")),
-  );
-  expect(second.mode).toBe("hybrid");
-  // Each call embeds the query once; the 95 chunks of the first two batches are reused.
-  expect(working.state.embedded).toBe(second.totalChunks - 95 + 1);
-});
-
-test("documents with more than 2048 chunks stay cached between questions", async () => {
-  const docs = Array.from({ length: 5 }, (_, d) =>
-    docOf(`big${d}`, Array.from({ length: 450 }, (_, i) => `w${d}x${i}`)),
-  );
-  const server = embeddingServer(Infinity);
-  const first = await withFetch(server.handler, () =>
-    retrieveFromDocumentsHybrid(docs, "w1x1", 3, embedding("m2")),
-  );
-  expect(first.totalChunks).toBeGreaterThan(2048);
-  const before = server.state.embedded;
-  await withFetch(server.handler, () => retrieveFromDocumentsHybrid(docs, "w2x2", 3, embedding("m2")));
-  expect(server.state.embedded - before).toBe(1);
-});
-
-test("chunks without any query word do not outrank the semantic match", async () => {
-  const doc = docOf("sem", ["alpha", "bravo", "charlie", "delta", "echo", "foxtrot"]);
-  const server = embeddingServer(Infinity, (t) => (t === "zulu" || t.includes("foxtrot") ? [1, 0] : [0, 1]));
-  const res = await withFetch(server.handler, () =>
-    retrieveFromDocumentsHybrid([doc], "zulu", 1, embedding("m3")),
-  );
-  expect(res.contextBlock).toContain("foxtrot");
-});
-
-test("the online voice is off by default and never receives secrets", () => {
-  expect(isCloudVoiceEnabled()).toBe(false);
+test("the online voice never receives secrets", () => {
   const key = `sk-proj-${"a1B2".repeat(10)}`;
   const spoken = prepareCloudSpeechChunks(`Your key is ${key}. Keep it safe.`, "en").join(" ");
   expect(spoken).not.toContain("a1B2a1B2");

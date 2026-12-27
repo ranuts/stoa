@@ -19,7 +19,7 @@ import {
   type McpRegistryConnection,
 } from "./mcp-registry";
 import { extractImplicitMemories, mergeMemories } from "./memory";
-import { chunkDocument, cosineSimilarity, fuseRrfRankings, rankChunksBm25 } from "./rag";
+import { chunkDocument, rankChunksBm25 } from "./rag";
 import { buildRecorderArgs } from "./voice";
 
 test("static system prompt preserves KV prefix across minutes while dynamic reminder carries volatile state", () => {
@@ -126,6 +126,7 @@ test("multi-MCP registry parses/serializes mcp.json and namespaces enabled tools
         { name: "create_entity", description: "Create", inputSchema: {} },
         { name: "delete_entity", description: "Delete", inputSchema: {} },
       ],
+      leftOutTools: 0,
     },
   ];
   const openAi = registryToolsToOpenAI(conns, entries);
@@ -162,16 +163,10 @@ test("structure-aware RAG preserves fenced code blocks and fuses BM25 + vector v
 
   const bm25 = rankChunksBm25(chunks, "magicKvCache");
   expect(bm25[0].chunk.text).toContain("magicKvCache");
-
-  expect(cosineSimilarity([1, 0], [1, 0])).toBe(1);
-  expect(cosineSimilarity([1, 0], [0, 1])).toBe(0);
-
-  const fused = fuseRrfRankings([2, 0, 1], [1, 2, 0]);
-  expect(fused[0]).toBe(2);
 });
 
 test("implicit memory extraction, deduplication, and voice args work", () => {
-  const extracted = extractImplicitMemories("以后请用 TypeScript 写示例代码。", "好的", "stoa");
+  const extracted = extractImplicitMemories("以后请用 TypeScript 写示例代码。", "stoa");
   expect(extracted.length).toBe(1);
   expect(extracted[0].scope).toBe("stoa");
 

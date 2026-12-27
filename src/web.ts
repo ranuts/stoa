@@ -186,11 +186,12 @@ export async function rewriteSearchQuery(opts: {
     const bodyPayload: Record<string, unknown> = {
       model: opts.modelId || "local",
       messages: [{ role: "user", content: prompt }],
-      max_tokens: 48,
-      temperature: 0,
       stream: false,
     };
+    // Reasoning models refuse these two, or spend so few tokens on thinking alone
     if (opts.route !== "cloud") {
+      bodyPayload.max_tokens = 48;
+      bodyPayload.temperature = 0;
       bodyPayload.chat_template_kwargs = { enable_thinking: false };
     }
     const { res, text: body } = await fetchText(

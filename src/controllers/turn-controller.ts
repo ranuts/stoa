@@ -1,7 +1,6 @@
 import { batch } from "nsh";
 import { executeAssistantTurn } from "../agent-runner";
 import { checkServerHealth, restoreKvSlot } from "../client";
-import { isCloudConfigReady } from "../cloud-presets";
 import { resolveExactSlashCommand, type SlashCommand } from "../commands";
 import type { SettingsTab } from "../components/EngineDrawer";
 import type { WebSetupDecision } from "../components/WebSetupModal";
@@ -13,9 +12,9 @@ import { tr } from "../i18n";
 import { extractExplicitMemory, extractImplicitMemories, mergeMemories, workspaceScopeName } from "../memory";
 import { callRegistryMcpTool, registryToolsToOpenAI } from "../mcp-registry";
 import type { ModelSpec } from "../models";
-import { isWebPlatform } from "../platform";
 import { sendRemoteAbort, sendRemotePrompt } from "../remote-client";
-import { wholeRequest, type AttachedDocument } from "../rag";
+import { compactForNewRun, wholeRequest, type AttachedDocument } from "../rag";
+import { forgetRunRequest, noteRunRequest } from "./scheduler";
 import { nextId, titleOf, type AppStore, type QueuedItem } from "../store/useAppStore";
 import type { ChatMessage, ImageAttachment, MessageVersion, Session, Supplement } from "../types";
 
@@ -219,7 +218,7 @@ export function createTurnController(hooks: TurnControllerHooks) {
         cachePrompt: store.cachePrompt(),
         strictJson: store.strictJson(),
         toolsEnabled: store.toolsEnabled(),
-        permissionMode: store.permissionMode(),
+        permissionMode: () => store.permissionMode(),
         workspaceDir,
         workspaceFiles: workspaceDir === store.workspaceDir() ? store.workspaceFiles() : [],
         memories: store.memories(),
@@ -235,7 +234,6 @@ export function createTurnController(hooks: TurnControllerHooks) {
           isGmailTool(toolName)
             ? callGmailTool(toolName, rawArgs)
             : callRegistryMcpTool(store.mcpRegistryConns(), toolName, rawArgs),
-        setMaxTokens: (v) => store.maxTokens.set(v),
         setStreamingOverlay: (v) => store.streamingOverlay.set(v),
         updateSession,
         requestToolApproval: (req) =>
@@ -267,9 +265,9 @@ export function createTurnController(hooks: TurnControllerHooks) {
           }
           return false;
         },
-        onAutoExtractMemories: (uText, aText) => {
+        onAutoExtractMemories: (uText) => {
           const scope = workspaceScopeName(workspaceDir);
-          const candidates = extractImplicitMemories(uText, aText, scope);
+          const candidates = extractImplicitMemories(uText, scope);
           if (candidates.length === 0) return;
           const merged = mergeMemories(store.memories(), candidates);
           if (merged.length > store.memories().length) {
@@ -323,6 +321,7 @@ export function createTurnController(hooks: TurnControllerHooks) {
     };
     const hasPendingImages = pendingImgs.length > 0;
     if (!text && !hasPendingImages) return;
+    if (fromComposer) forgetRunRequest(targetSessionId ?? composerId);
 
     // Mobile Companion Mode: forward prompt directly to paired Desktop Stoa for execution
     const remoteCfg = !desktop ? store.remoteDesktop() : null;
@@ -332,10 +331,6 @@ export function createTurnController(hooks: TurnControllerHooks) {
         return;
       }
       const target = store.sessions().find((s) => s.id === targetSessionId) ?? store.activeSession();
-      if (store.remoteOutdated() && target.messages.length === 0) {
-        showNotice(tr(store.locale(), "remote.updateDesktop"));
-        return;
-      }
       const sent: ChatMessage = { id: nextId("msg"), role: "user", content: text };
       // While something runs the desktop queues the request, and the queue is shown instead
       const showsNow = !store.isGenerating() || target.messages.length === 0;
@@ -471,94 +466,16 @@ export function createTurnController(hooks: TurnControllerHooks) {
         cur.messages.length === 0 ? titleFrom(requestLabel(text, imgs)) : cur.title;
 
       startingEntry = null;
-      updateSession(cur.id, (s) => ({
-        ...s,
-        title: nextTitle,
-        updatedAt: Date.now(),
-        messages: [...s.messages, userMsg],
-      }));
-
-      // Zero-friction interactive Web preview when no Cloud API key is configured yet
-      if (
-        isWebPlatform() &&
-        !isCloudConfigReady(store.cloudConfig(), store.cloudProviderUrls())
-      ) {
-        const isZh = store.locale() === "zh";
-        const demoId = nextId("msg");
-        const demoReasoning = isZh
-          ? `检测到当前处于 Stoa Web 体验模式，尚未配置云端 API Key。\n准备展示流式排版、可折叠思考过程与接入指引，帮助用户 1 分钟内切换为真实云端对话或下载原生客户端。`
-          : `Detected Stoa Web preview mode with no Cloud API key configured yet.\nPreparing a live streaming walkthrough with collapsible reasoning, Markdown formatting, and quick setup steps.`;
-        const demoReply = isZh
-          ? [
-              `你刚才问了：「**${text.slice(0, 120)}**」`,
-              "",
-              "当前是 **Stoa Web 体验模式**（无需注册即可预览界面与流式渲染）。接下来有两种方式开启完整实时对话：",
-              "",
-              "1. **在浏览器直接对话（BYOK 云端 API）**：点击左下角 **设置 → 模型**，填入 OpenRouter / DeepSeek / OpenAI / Gemini 等 API Key（仅保存在当前浏览器本地）。",
-              "2. **下载原生客户端（推荐 · ~14 MB）**：前往 [stoa.chaxus.com/download](https://stoa.chaxus.com/download) 下载 **macOS / Windows / Linux / Android / iOS** 原生客户端，解锁本地 `llama.cpp` / Apple MLX 零费用离线推理、离线 Whisper 语音与 Seatbelt 工作区沙箱。",
-              "",
-              "```bash",
-              "# macOS 一键安装",
-              "brew install --cask chaxus/stoa/stoa",
-              "```",
-            ].join("\n")
-          : [
-              `You asked: "**${text.slice(0, 120)}**"`,
-              "",
-              "You're currently in **Stoa Web Preview Mode** (zero-friction UI & streaming preview). Two ways to unlock full live responses:",
-              "",
-              "1. **Chat right in the browser (BYOK Cloud API)**: Open **Settings → Models** and paste an OpenRouter, DeepSeek, OpenAI, or Gemini API key (stored locally in your browser).",
-              "2. **Download the native app (Recommended · ~14 MB)**: Visit [stoa.chaxus.com/download](https://stoa.chaxus.com/download) for **macOS, Windows, Linux, Android & iOS** to run local `llama.cpp` / Apple MLX models offline with Whisper dictation and Seatbelt sandboxing.",
-              "",
-              "```bash",
-              "# Install on macOS via Homebrew",
-              "brew install --cask chaxus/stoa/stoa",
-              "```",
-            ].join("\n");
-
-        updateSession(cur.id, (s) => ({
+      const isNewRun = noteRunRequest(store, cur.id, userMsg.id);
+      updateSession(cur.id, (s) => {
+        const next = {
           ...s,
-          messages: [
-            ...s.messages,
-            { id: demoId, role: "assistant", content: "", modelName: "Stoa Web Preview" },
-          ],
-        }));
-        store.isGenerating.set(true);
-        store.generatingSessionId.set(cur.id);
-        const ctrl = new AbortController();
-        activeAbort = ctrl;
-        try {
-          let rAcc = "";
-          for (let i = 0; i < demoReasoning.length; i += 14) {
-            if (ctrl.signal.aborted) break;
-            rAcc += demoReasoning.slice(i, i + 14);
-            store.streamingOverlay.set({ msgId: demoId, content: "", reasoning: rAcc });
-            await new Promise((r) => setTimeout(r, 18));
-          }
-          let cAcc = "";
-          for (let i = 0; i < demoReply.length; i += 18) {
-            if (ctrl.signal.aborted) break;
-            cAcc += demoReply.slice(i, i + 18);
-            store.streamingOverlay.set({ msgId: demoId, content: cAcc, reasoning: rAcc });
-            await new Promise((r) => setTimeout(r, 16));
-          }
-          updateSession(cur.id, (s) => ({
-            ...s,
-            updatedAt: Date.now(),
-            messages: s.messages.map((m) =>
-              m.id === demoId
-                ? { ...m, content: cAcc || demoReply, reasoning: rAcc || demoReasoning }
-                : m,
-            ),
-          }));
-        } finally {
-          store.streamingOverlay.set(null);
-          store.isGenerating.set(false);
-          store.generatingSessionId.set(null);
-          activeAbort = null;
-        }
-        return;
-      }
+          title: nextTitle,
+          updatedAt: Date.now(),
+          messages: [...s.messages, userMsg],
+        };
+        return isNewRun ? compactForNewRun(next) : next;
+      });
 
       await runAssistantTurn(cur.id, text, imgs, workspaceDir);
     } catch (err) {
@@ -694,6 +611,8 @@ export function createTurnController(hooks: TurnControllerHooks) {
                 deliverables: oldAssistant.deliverables,
                 artifacts: oldAssistant.artifacts,
                 modelName: oldAssistant.modelName,
+                interrupted: oldAssistant.interrupted,
+                truncated: oldAssistant.truncated,
               },
             ]
           : [];
@@ -746,6 +665,8 @@ export function createTurnController(hooks: TurnControllerHooks) {
           deliverables: v.deliverables,
           artifacts: v.artifacts,
           modelName: v.modelName,
+          interrupted: v.interrupted,
+          truncated: v.truncated,
           error: undefined,
           activeVersionIndex: versionIndex,
         };

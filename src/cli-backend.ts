@@ -3,7 +3,7 @@ import os from "os";
 import process, { spawn } from "process";
 import { signal } from "nsh";
 import type { StreamChatResult } from "./client";
-import { detectPlatform } from "./platform";
+import { detectPlatform, nvmBinDirs, userProgramPath } from "./platform";
 import { maskSecretsForCloud } from "./secret-mask";
 import type { ChatMessage, Session, TurnMetrics } from "./types";
 
@@ -98,89 +98,39 @@ export function parseCliBaseUrl(baseUrl: string): CliAgentId | null {
   return null;
 }
 
-export function isCliBackendUrl(baseUrl: string): boolean {
-  return parseCliBaseUrl(baseUrl) !== null;
-}
-
-function compareSemverDesc(a: string, b: string): number {
-  const pa = a.replace(/^v/i, "").split(".").map((n) => parseInt(n, 10) || 0);
-  const pb = b.replace(/^v/i, "").split(".").map((n) => parseInt(n, 10) || 0);
-  for (let i = 0; i < 3; i++) {
-    if ((pb[i] ?? 0) !== (pa[i] ?? 0)) return (pb[i] ?? 0) - (pa[i] ?? 0);
+/**
+ * The name to start a Windows CLI by, from what `where.exe` found. nsh.json grants only these
+ * names, and npm also installs a script without an extension that Windows cannot run.
+ */
+export function windowsCliCommand(binaryName: string, found: string[]): string | null {
+  for (const path of found) {
+    if (/\.exe$/i.test(path)) return binaryName;
+    if (/\.cmd$/i.test(path)) return `${binaryName}.cmd`;
   }
-  return b.localeCompare(a);
-}
-
-async function buildMergedPath(): Promise<string> {
-  if (detectPlatform() === "windows") {
-    return process.env.PATH ?? "";
-  }
-  const dirs: string[] = [];
-  try {
-    const home = os.homedir();
-    dirs.push(
-      `${home}/.local/bin`,
-      `${home}/.npm-global/bin`,
-      `${home}/.bun/bin`,
-      `${home}/.cargo/bin`,
-    );
-    const nvmDir = `${home}/.nvm/versions/node`;
-    const versions = await fs.readdir(nvmDir).catch(() => [] as string[]);
-    const latest = versions.sort(compareSemverDesc)[0];
-    if (latest) dirs.unshift(`${nvmDir}/${latest}/bin`);
-  } catch {
-    // ignore
-  }
-  dirs.push("/opt/homebrew/bin", "/usr/local/bin", "/usr/bin", "/bin");
-  const hostPath = process.env.PATH ?? "";
-  if (hostPath) dirs.push(hostPath);
-  return dirs.join(":");
+  return null;
 }
 
 async function resolveCliBinaryPath(binaryName: string): Promise<string | null> {
   const isWin = detectPlatform() === "windows";
-  const home = (() => {
-    try {
-      return os.homedir();
-    } catch {
-      return "";
-    }
-  })();
-
-  const candidates: string[] = isWin
-    ? []
-    : [`/opt/homebrew/bin/${binaryName}`, `/usr/local/bin/${binaryName}`];
-  if (home && !isWin) {
-    candidates.unshift(
+  if (!isWin) {
+    const home = os.homedir();
+    const candidates = [
       `${home}/.local/bin/${binaryName}`,
       `${home}/.npm-global/bin/${binaryName}`,
       `${home}/.bun/bin/${binaryName}`,
-    );
-    try {
-      const nvmDir = `${home}/.nvm/versions/node`;
-      const versions = await fs.readdir(nvmDir).catch(() => [] as string[]);
-      for (const v of versions.sort(compareSemverDesc)) {
-        candidates.push(`${nvmDir}/${v}/bin/${binaryName}`);
-      }
-    } catch {
-      // ignore
-    }
-  }
-
-  for (const candidate of candidates) {
-    try {
-      if (await fs.exists(candidate)) {
-        return candidate;
-      }
-    } catch {
-      // ignore
+      `/opt/homebrew/bin/${binaryName}`,
+      `/usr/local/bin/${binaryName}`,
+      ...(await nvmBinDirs()).map((dir) => `${dir}/${binaryName}`),
+    ];
+    for (const candidate of candidates) {
+      if (await fs.exists(candidate).catch(() => false)) return candidate;
     }
   }
 
   // Fallback to PATH lookup via `where.exe` (Windows) or `/usr/bin/env which` (macOS/Linux)
-  const mergedPath = await buildMergedPath();
+  const mergedPath = await userProgramPath();
   return new Promise<string | null>((resolve) => {
-    let out = "";
+    const found: string[] = [];
     try {
       const child = isWin
         ? spawn("where.exe", [binaryName], { lines: true, timeoutMs: 2000 })
@@ -189,10 +139,11 @@ async function resolveCliBinaryPath(binaryName: string): Promise<string | null> 
             timeoutMs: 2000,
           });
       child.on("stdout", (line) => {
-        if (!out && line.trim()) out = line.trim();
+        if (line.trim()) found.push(line.trim());
       });
       child.on("exit", (res) => {
-        resolve((res.code ?? -1) === 0 && out ? out : null);
+        if (res.code !== 0) resolve(null);
+        else resolve(isWin ? windowsCliCommand(binaryName, found) : (found[0] ?? null));
       });
     } catch {
       resolve(null);
@@ -451,7 +402,7 @@ async function probeCliAuthAndModels(
  * without ever reading or touching OAuth tokens or credential secrets.
  */
 export async function detectInstalledCliAgents(): Promise<DetectedCliAgent[]> {
-  const mergedPath = await buildMergedPath();
+  const mergedPath = await userProgramPath();
   const ids: CliAgentId[] = ["claude", "codex", "gemini"];
   const results = await Promise.all(
     ids.map(async (id): Promise<DetectedCliAgent> => {
@@ -945,7 +896,7 @@ export async function streamCliBackend(
     );
   }
 
-  const mergedPath = await buildMergedPath();
+  const mergedPath = await userProgramPath();
   // Always mask secrets across all history turns and system prompt before invoking cloud-backed CLIs.
   const maskedHistory = params.history.map((m) => ({
     ...m,

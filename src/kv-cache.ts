@@ -39,10 +39,6 @@ export class SessionKvSlotManager {
     return this.lruOrder.includes(sessionId);
   }
 
-  getCachedSessionIds(): string[] {
-    return [...this.lruOrder];
-  }
-
   private touch(sessionId: string): void {
     const idx = this.lruOrder.indexOf(sessionId);
     if (idx >= 0) this.lruOrder.splice(idx, 1);

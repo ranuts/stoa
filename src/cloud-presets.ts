@@ -100,12 +100,12 @@ export const CLOUD_PROVIDERS: CloudProviderPreset[] = [
     subtitleEn: "Official OAuth PKCE sign-in — compliant access to Claude, GPT, Gemini & DeepSeek",
     category: "aggregator",
     baseUrl: "https://openrouter.ai/api/v1",
-    defaultModel: "anthropic/claude-sonnet-4",
+    defaultModel: "anthropic/claude-sonnet-5.6",
     models: [
-      "anthropic/claude-sonnet-4",
-      "openai/gpt-4o",
-      "google/gemini-2.5-pro",
-      "deepseek/deepseek-chat-v3-0324",
+      "anthropic/claude-sonnet-5.6",
+      "openai/gpt-6.2-sol",
+      "google/gemini-4-carbon",
+      "deepseek/deepseek-v4-pro-0813",
     ],
     keyPlaceholder: "sk-or-v1-...",
     supportsOAuth: true,
@@ -115,8 +115,8 @@ export const CLOUD_PROVIDERS: CloudProviderPreset[] = [
     label: "DeepSeek",
     category: "official",
     baseUrl: "https://api.deepseek.com",
-    defaultModel: "deepseek-chat",
-    models: ["deepseek-chat", "deepseek-reasoner"],
+    defaultModel: "deepseek-flash",
+    models: ["deepseek-flash", "deepseek-v4-pro"],
     keyPlaceholder: "sk-...",
   },
   {
@@ -124,8 +124,8 @@ export const CLOUD_PROVIDERS: CloudProviderPreset[] = [
     label: "ChatGPT (OpenAI)",
     category: "official",
     baseUrl: "https://api.openai.com",
-    defaultModel: "gpt-4o",
-    models: ["gpt-4o", "gpt-4o-mini", "o3-mini"],
+    defaultModel: "gpt-6.2-sol",
+    models: ["gpt-6.2-sol", "gpt-6.3-astra"],
     keyPlaceholder: "sk-proj-...",
   },
   {
@@ -133,8 +133,8 @@ export const CLOUD_PROVIDERS: CloudProviderPreset[] = [
     label: "Claude (Anthropic)",
     category: "official",
     baseUrl: "https://api.anthropic.com/v1",
-    defaultModel: "claude-sonnet-4-20250514",
-    models: ["claude-sonnet-4-20250514", "claude-3-7-sonnet-latest"],
+    defaultModel: "claude-sonnet-5-6",
+    models: ["claude-sonnet-5-6", "claude-opus-5-6", "claude-haiku-5-5"],
     keyPlaceholder: "sk-ant-...",
   },
   {
@@ -145,8 +145,8 @@ export const CLOUD_PROVIDERS: CloudProviderPreset[] = [
     subtitleEn: "Official flat-rate Coding Plan for high-frequency agentic coding",
     category: "coding-plan",
     baseUrl: "https://open.bigmodel.cn/api/coding/paas/v4",
-    defaultModel: "glm-4.5",
-    models: ["glm-4.5", "glm-4.5-air"],
+    defaultModel: "glm-5.4",
+    models: ["glm-5.4", "glm-5.3-flash"],
     keyPlaceholder: "your-zhipu-api-key",
   },
   {
@@ -157,8 +157,8 @@ export const CLOUD_PROVIDERS: CloudProviderPreset[] = [
     subtitleEn: "Official Moonshot Kimi API for long-context coding & tool use",
     category: "coding-plan",
     baseUrl: "https://api.moonshot.cn/v1",
-    defaultModel: "kimi-k2-0711-preview",
-    models: ["kimi-k2-0711-preview", "moonshot-v1-128k"],
+    defaultModel: "kimi-k3.1-pro",
+    models: ["kimi-k3.1-pro", "kimi-k3"],
     keyPlaceholder: "sk-...",
   },
   {
@@ -166,8 +166,8 @@ export const CLOUD_PROVIDERS: CloudProviderPreset[] = [
     label: "Grok (xAI)",
     category: "official",
     baseUrl: "https://api.x.ai",
-    defaultModel: "grok-3",
-    models: ["grok-3", "grok-3-mini"],
+    defaultModel: "grok-4.7",
+    models: ["grok-4.7"],
     keyPlaceholder: "xai-...",
   },
   {
@@ -198,6 +198,18 @@ export const CLOUD_PROVIDERS: CloudProviderPreset[] = [
     isCustom: true,
   },
 ];
+
+/** The cloud model used until the user picks one. */
+export const DEFAULT_CLOUD = { baseUrl: "https://api.deepseek.com", model: "deepseek-flash" };
+
+const MAX_QUICK_MODELS = 8;
+
+/** The few models of a provider worth a place in a short list: the one in use, then the known ones. */
+export function quickModels(prov: CloudProviderPreset, fetched?: string[], current?: string): string[] {
+  const all = fetched?.length ? fetched : prov.models;
+  const known = prov.models.filter((m) => all.includes(m));
+  return [...new Set([...(current ? [current] : []), ...known, ...all])].slice(0, MAX_QUICK_MODELS);
+}
 
 export function detectCloudProvider(
   baseUrl: string,
@@ -259,7 +271,7 @@ export async function fetchProviderModels(
     return { ok: true, models: preset?.models ?? [] };
   }
   const isAnthropic = clean.toLowerCase().includes("anthropic.com");
-  const endpoint = `${versionedApiBase(clean)}/models`;
+  const endpoint = `${versionedApiBase(clean)}/models${isAnthropic ? "?limit=1000" : ""}`;
   const ctrl = new AbortController();
   const timer = setTimeout(() => ctrl.abort(), 8000);
   try {
@@ -277,8 +289,7 @@ export async function fetchProviderModels(
     const data = (await res.json()) as { data?: Array<{ id?: string }> };
     const ids = (data.data ?? [])
       .map((m) => m.id ?? "")
-      .filter((id) => Boolean(id) && !/embedding|whisper|tts|dall-e|moderation/i.test(id))
-      .slice(0, 16);
+      .filter((id) => Boolean(id) && !/embedding|whisper|tts|dall-e|moderation/i.test(id));
     return { ok: true, models: ids };
   } catch (err) {
     return {

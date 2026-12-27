@@ -20,7 +20,7 @@ import {
   assessToolRisk,
   buildWriteFileDiffPreview,
   captureWriteBackup,
-  recordWrittenContent,
+  saveWriteBackup,
 } from "./hitl";
 import { callMcpTool, type McpServerConnection } from "./mcp";
 import { callChromeMcpTool, type StdioMcpConnection } from "./mcp-stdio";
@@ -290,9 +290,10 @@ export async function executeSingleToolCall(
             ? `User denied "${tc.name}" with feedback: "${denialFeedback}". Adjust your approach based on this guidance.`
             : `User denied execution of "${tc.name}". Continue without running this tool.`;
     } else {
-      if (tc.name === "write_text_file" || tc.name === "edit_file") {
-        await captureWriteBackup(tcId, tc.args, ctx.workspaceDir || undefined);
-      }
+      const backup =
+        tc.name === "write_text_file" || tc.name === "edit_file"
+          ? await captureWriteBackup(tc.args, ctx.workspaceDir || undefined)
+          : null;
       let liveIndex = -1;
       if (tc.name === "run_shell") {
         liveIndex = executedTools.length;
@@ -319,7 +320,7 @@ export async function executeSingleToolCall(
           extraOut !== null
             ? extraOut
             : isMcp
-              ? await stoppable(callMcpTool(ctx.mcpConn!.url, tc.name, tc.args, ctx.mcpConn!.authToken))
+              ? await stoppable(callMcpTool(ctx.mcpConn!.url, tc.name, tc.args))
               : isChrome
                 ? await stoppable(callChromeMcpTool(tc.name, tc.args))
                 : await executeLocalTool(
@@ -360,7 +361,7 @@ export async function executeSingleToolCall(
       if (isMutatingTool(tc.name) && !FAILED_OUTPUT_RE.test(rawOut)) ctx.onChanged?.();
       if (!rawOut.startsWith("Error")) {
         ctx.onRecordDeliverable(tc.name, tc.args, tcId);
-        await recordWrittenContent(tcId);
+        if (backup) await saveWriteBackup(sessionId, tcId, backup);
       }
       if (liveIndex >= 0) {
         executedTools[liveIndex] = {

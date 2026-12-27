@@ -161,7 +161,7 @@ describe("Modal queues & local small-model optimizations", () => {
     expect(appNotifications().length).toBe(3);
   });
 
-  test("getDailyUsageSummary aggregates local token savings vs cloud spend", () => {
+  test("getDailyUsageSummary aggregates local token savings and cloud use", () => {
     resetProviderPoolForTests();
     const now = Date.now();
     recordProviderSuccess("local", { wallMs: 500, predictedN: 2000 }, now);
@@ -172,6 +172,5 @@ describe("Modal queues & local small-model optimizations", () => {
     expect(summary.cloudRequests).toBe(1);
     expect(summary.cloudOutputTokens).toBe(1000);
     expect(summary.estimatedLocalSavedUsd).toBeCloseTo(0.03, 4);
-    expect(summary.estimatedCloudUsd).toBeCloseTo(0.015, 4);
   });
 });

@@ -42,7 +42,7 @@ export function maskSecretsForCloud(text: string): { text: string; maskedCount: 
  * or OpenAI-compatible Cloud endpoints so Stoa can compact and retry in-place.
  */
 export function isContextOverflowError(errMsg: string): boolean {
-  return /exceeds the available context size|context_length_exceeded|maximum context length|too many tokens|n_ctx/i.test(
+  return /exceeds the available context size|context_length_exceeded|maximum context length|too many tokens|prompt is too long|n_ctx/i.test(
     errMsg,
   );
 }

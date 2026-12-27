@@ -118,6 +118,8 @@ export interface MessageVersion {
   modelName?: string;
   routeReason?: string;
   failoverFrom?: string;
+  interrupted?: boolean;
+  truncated?: boolean;
 }
 
 export interface ChatMessage {

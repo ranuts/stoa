@@ -3,8 +3,7 @@ import { spawn } from "process";
 import { Picker } from "nsh";
 import { FileDialog, isAvailable as isDesktop } from "nsh/desktop";
 import { detectPlatform } from "./platform";
-import { versionedApiBase } from "./client";
-import { maskSecretsForCloud } from "./secret-mask";
+import { compactToolOutput, savedOutputNote } from "./tools/sandbox";
 import type { ChatMessage, Session, Supplement } from "./types";
 
 export interface TextChunk {
@@ -24,12 +23,6 @@ export interface AttachedDocument {
   path?: string;
   /** Characters of the file left out because it is too large to hold. */
   omittedChars?: number;
-}
-
-export interface EmbeddingConfig {
-  baseUrl: string;
-  apiKey?: string;
-  model: string;
 }
 
 function isAsciiWordChar(c: number): boolean {
@@ -258,102 +251,6 @@ function scoreChunks(chunks: TextChunk[], query: string, topK: number): TextChun
     .map((s) => s.chunk);
 }
 
-export function cosineSimilarity(a: number[], b: number[]): number {
-  const len = Math.min(a.length, b.length);
-  if (len === 0) return 0;
-  let dot = 0;
-  let na = 0;
-  let nb = 0;
-  for (let i = 0; i < len; i++) {
-    dot += a[i] * b[i];
-    na += a[i] * a[i];
-    nb += b[i] * b[i];
-  }
-  const denom = Math.sqrt(na) * Math.sqrt(nb);
-  return denom > 0 ? dot / denom : 0;
-}
-
-/**
- * Reciprocal Rank Fusion (RRF) combining lexical BM25 and dense vector rankings.
- */
-export function fuseRrfRankings(
-  bm25Order: number[],
-  vectorOrder: number[],
-  k = 60,
-): number[] {
-  const scores = new Map<number, number>();
-  bm25Order.forEach((idx, rank) => {
-    scores.set(idx, (scores.get(idx) ?? 0) + 1 / (k + rank + 1));
-  });
-  vectorOrder.forEach((idx, rank) => {
-    scores.set(idx, (scores.get(idx) ?? 0) + 1 / (k + rank + 1));
-  });
-  return Array.from(scores.entries())
-    .sort((a, b) => b[1] - a[1] || a[0] - b[0])
-    .map(([idx]) => idx);
-}
-
-const embeddingCache = new Map<string, number[]>();
-const MAX_EMBEDDING_CACHE = 2048;
-const EMBEDDING_BATCH_SIZE = 48;
-
-export async function fetchEmbeddings(
-  texts: string[],
-  config: EmbeddingConfig,
-  signal?: AbortSignal,
-  /** Called after each finished batch, so a later failure does not lose earlier vectors. */
-  onBatch?: (start: number, vectors: number[][]) => void,
-): Promise<number[][] | null> {
-  if (!config.baseUrl.trim() || !config.model.trim() || texts.length === 0) return null;
-  if (signal?.aborted) return null;
-  const cleanBase = config.baseUrl.trim().replace(/\/+$/, "");
-  const url = cleanBase.endsWith("/embeddings")
-    ? cleanBase
-    : `${versionedApiBase(cleanBase)}/embeddings`;
-  const headers: Record<string, string> = { "Content-Type": "application/json" };
-  if (config.apiKey?.trim()) headers.Authorization = `Bearer ${config.apiKey.trim()}`;
-
-  const isLoopback = (() => {
-    try {
-      const h = new URL(url).hostname.toLowerCase();
-      return h === "127.0.0.1" || h === "localhost" || h === "::1" || h === "[::1]";
-    } catch {
-      return false;
-    }
-  })();
-
-  const allVecs: number[][] = [];
-  for (let start = 0; start < texts.length; start += EMBEDDING_BATCH_SIZE) {
-    if (signal?.aborted) return null;
-    const rawBatch = texts.slice(start, start + EMBEDDING_BATCH_SIZE);
-    const batch = isLoopback ? rawBatch : rawBatch.map((t) => maskSecretsForCloud(t).text);
-    const ctrl = new AbortController();
-    const onParentAbort = () => ctrl.abort();
-    signal?.addEventListener("abort", onParentAbort, { once: true });
-    const timer = setTimeout(() => ctrl.abort(), 15_000);
-    try {
-      const res = await fetch(url, {
-        method: "POST",
-        headers,
-        signal: ctrl.signal,
-        body: JSON.stringify({ model: config.model, input: batch }),
-      });
-      if (!res.ok) return null;
-      const json = (await res.json()) as { data?: Array<{ embedding?: number[] }> };
-      const vecs = (json.data ?? []).map((d) => d.embedding ?? []);
-      if (vecs.length !== batch.length) return null;
-      allVecs.push(...vecs);
-      onBatch?.(start, vecs);
-    } catch {
-      return null;
-    } finally {
-      clearTimeout(timer);
-      signal?.removeEventListener("abort", onParentAbort);
-    }
-  }
-  return allVecs.length === texts.length ? allVecs : null;
-}
-
 export interface RagExcerpt {
   source: string;
   snippet: string;
@@ -384,140 +281,6 @@ export function retrieveFromDocuments(
     contextBlock: `Relevant excerpts from attached local files (${top.length}/${allChunks.length} chunks):\n\n${body}`,
     keptChunks: top.length,
     totalChunks: allChunks.length,
-    excerpts,
-  };
-}
-
-/**
- * Hybrid BM25 + optional Embedding RRF retrieval. Falls back to zero-overhead
- * BM25 automatically whenever `embeddingConfig` is unset or unreachable.
- */
-export async function retrieveFromDocumentsHybrid(
-  docs: AttachedDocument[],
-  query: string,
-  topK = 5,
-  embeddingConfig?: EmbeddingConfig,
-  signal?: AbortSignal,
-): Promise<{
-  contextBlock: string;
-  keptChunks: number;
-  totalChunks: number;
-  mode: "bm25" | "hybrid";
-  excerpts: RagExcerpt[];
-}> {
-  const allChunks: TextChunk[] = [];
-  for (const doc of docs) {
-    const chunks = getCachedDocChunks(doc);
-    for (const c of chunks) allChunks.push(c);
-  }
-  if (allChunks.length === 0) {
-    return { contextBlock: "", keptChunks: 0, totalChunks: 0, mode: "bm25", excerpts: [] };
-  }
-  if (!embeddingConfig?.baseUrl || !embeddingConfig.model || allChunks.length <= topK) {
-    const base = retrieveFromDocuments(docs, query, topK);
-    return { ...base, mode: "bm25" };
-  }
-
-  const bm25Ranked = rankChunksBm25(allChunks, query);
-  // Chunks with no query term have no lexical rank; listing them would vote for document order.
-  const bm25Order = bm25Ranked.filter((r) => r.score > 0).map((r) => r.order);
-
-function fnv1aHex(text: string): string {
-  let h = 0x811c9dc5;
-  for (let i = 0; i < text.length; i++) {
-    h ^= text.charCodeAt(i);
-    h = Math.imul(h, 0x01000193);
-  }
-  return (h >>> 0).toString(16);
-}
-
-function makeEmbeddingCacheKey(model: string, c: TextChunk): string {
-  return `${model}:${c.sourceName ?? ""}:${c.index}:${c.text.length}:${fnv1aHex(c.text)}`;
-}
-
-  const missingIdx: number[] = [];
-  const missingTexts: string[] = [];
-  const chunkVecs: Array<number[] | null> = allChunks.map((c, idx) => {
-    const key = makeEmbeddingCacheKey(embeddingConfig.model, c);
-    const cached = embeddingCache.get(key);
-    if (cached) {
-      // Touch for LRU ordering
-      embeddingCache.delete(key);
-      embeddingCache.set(key, cached);
-      return cached;
-    }
-    missingIdx.push(idx);
-    missingTexts.push(c.text.slice(0, 1200));
-    return null;
-  });
-
-  // Everything this query needs must fit, or a large document would evict its own vectors.
-  const cacheLimit = Math.max(MAX_EMBEDDING_CACHE, allChunks.length);
-  const queryVecs = await fetchEmbeddings(
-    [query, ...missingTexts],
-    embeddingConfig,
-    signal,
-    (start, vectors) => {
-      vectors.forEach((vec, i) => {
-        // Index 0 is the query itself.
-        const chunkIdx = missingIdx[start + i - 1];
-        if (chunkIdx === undefined || vec.length === 0) return;
-        embeddingCache.set(makeEmbeddingCacheKey(embeddingConfig.model, allChunks[chunkIdx]), vec);
-      });
-      while (embeddingCache.size > cacheLimit) {
-        const oldest = embeddingCache.keys().next().value;
-        if (oldest === undefined) break;
-        embeddingCache.delete(oldest);
-      }
-    },
-  );
-  if (!queryVecs || queryVecs.length !== 1 + missingTexts.length) {
-    const topBm25 = bm25Ranked
-      .slice(0, topK)
-      .sort((a, b) => a.order - b.order)
-      .map((r) => r.chunk);
-    const body = topBm25
-      .map((c) => `[File: ${c.sourceName ?? "doc"} · Excerpt ${c.index + 1}]\n${c.text}`)
-      .join("\n\n");
-    const excerpts: RagExcerpt[] = topBm25.map((c) => ({
-      source: `${c.sourceName ?? "doc"} #${c.index + 1}`,
-      snippet: c.text.replace(/\s+/g, " ").trim().slice(0, 180),
-    }));
-    return {
-      contextBlock: `Relevant excerpts from attached local files (${topBm25.length}/${allChunks.length} chunks):\n\n${body}`,
-      keptChunks: topBm25.length,
-      totalChunks: allChunks.length,
-      mode: "bm25",
-      excerpts,
-    };
-  }
-
-  const qVec = queryVecs[0];
-  missingIdx.forEach((chunkIdx, i) => {
-    chunkVecs[chunkIdx] = queryVecs[i + 1];
-  });
-
-  const vectorOrder = chunkVecs
-    .map((vec, idx) => ({ idx, sim: vec ? cosineSimilarity(qVec, vec) : 0 }))
-    .sort((a, b) => b.sim - a.sim || a.idx - b.idx)
-    .map((x) => x.idx);
-
-  const fused = fuseRrfRankings(bm25Order, vectorOrder)
-    .slice(0, topK)
-    .sort((a, b) => a - b);
-  const top = fused.map((idx) => allChunks[idx]);
-  const body = top
-    .map((c) => `[File: ${c.sourceName ?? "doc"} · Excerpt ${c.index + 1}]\n${c.text}`)
-    .join("\n\n");
-  const excerpts: RagExcerpt[] = top.map((c) => ({
-    source: `${c.sourceName ?? "doc"} #${c.index + 1}`,
-    snippet: c.text.replace(/\s+/g, " ").trim().slice(0, 180),
-  }));
-  return {
-    contextBlock: `Relevant excerpts from attached local files (${top.length}/${allChunks.length} chunks, hybrid BM25+vector):\n\n${body}`,
-    keptChunks: top.length,
-    totalChunks: allChunks.length,
-    mode: "hybrid",
     excerpts,
   };
 }
@@ -724,6 +487,7 @@ export interface AttachedDocsBlock {
 }
 
 const DOC_CHUNK_CHARS = 520;
+const QUESTION_STEP_CHARS = 2000;
 
 /** Shares `room` between the documents: short ones go in whole, the long ones split what is left. */
 function shareRoom(sizes: number[], room: number): number[] {
@@ -741,33 +505,24 @@ function shareRoom(sizes: number[], room: number): number[] {
  * The attached documents as the model gets them: whole when they fit, otherwise the
  * passages that match the request, or the beginning of each when lookup is off.
  */
-export async function buildAttachedDocsBlock(opts: {
+export function buildAttachedDocsBlock(opts: {
   docs: AttachedDocument[];
   userText: string;
   contextTokens: number;
   lookup: boolean;
-  embeddingConfig?: EmbeddingConfig;
-  signal?: AbortSignal;
-}): Promise<AttachedDocsBlock> {
+}): AttachedDocsBlock {
   const { docs, userText } = opts;
   const allText = docs.map((d) => d.text).join("\n");
   const headings = docs.reduce((sum, d) => sum + d.name.length + 80, 0);
-  const room = Math.max(
-    2000,
-    promptCharBudget(opts.contextTokens, allText) - userText.length - headings,
-  );
+  // In steps, so that questions of different length get the same text and the provider can cache it
+  const forQuestion = Math.ceil(userText.length / QUESTION_STEP_CHARS) * QUESTION_STEP_CHARS;
+  const room = Math.max(2000, promptCharBudget(opts.contextTokens, allText) - forQuestion - headings);
   const total = docs.reduce((sum, d) => sum + d.text.length, 0);
   const notLoaded = docs.reduce((sum, d) => sum + (d.omittedChars ?? 0), 0);
 
   if (total > room && opts.lookup) {
     const topK = Math.max(5, Math.floor(room / (DOC_CHUNK_CHARS * 1.2)));
-    const rag = await retrieveFromDocumentsHybrid(
-      docs,
-      userText,
-      topK,
-      opts.embeddingConfig,
-      opts.signal,
-    );
+    const rag = retrieveFromDocuments(docs, userText, topK);
     if (rag.contextBlock) {
       const sent = Math.round((total * rag.keptChunks) / Math.max(1, rag.totalChunks));
       return {
@@ -775,7 +530,7 @@ export async function buildAttachedDocsBlock(opts: {
         mode: "excerpts",
         excerpts: rag.excerpts.slice(0, 5),
         omittedChars: notLoaded + total - sent,
-        summary: `${rag.keptChunks}/${rag.totalChunks} (${rag.mode})`,
+        summary: `${rag.keptChunks}/${rag.totalChunks}`,
       };
     }
   }
@@ -975,6 +730,60 @@ function joinSupplements(messages: ChatMessage[]): ChatMessage[] {
   });
 }
 
+const STEP_ARGS_CHARS = 240;
+const STEP_RESULT_CHARS = 700;
+/** Entries the app adds about its own work, not steps the model took. */
+const OWN_ENTRIES = new Set(["local_rag", "mask_secrets"]);
+
+const endedEarly = (m: ChatMessage): boolean => Boolean(m.truncated || m.interrupted || m.error);
+
+/** The replies right before the newest request that ended early. What is only known as a digest is over. */
+function unfinishedReplies({ messages, compactedThroughId }: CompactableSession): ChatMessage[] {
+  const replies: ChatMessage[] = [];
+  for (const m of messages.slice(0, -1).reverse()) {
+    if (m.id === compactedThroughId) break;
+    if (m.role === "user") continue;
+    if (!endedEarly(m)) break;
+    replies.unshift(m);
+  }
+  return replies;
+}
+
+/**
+ * What the last replies had already done when they ended early, so that "Continue" goes on from
+ * there. Tool results of past replies are not sent otherwise. The oldest steps go first when it gets long.
+ */
+export function unfinishedStepsNote(session: CompactableSession, maxChars: number): string {
+  const steps = unfinishedReplies(session)
+    .flatMap((m) => m.toolCalls ?? [])
+    .filter((tc) => !OWN_ENTRIES.has(tc.name));
+  const lines: string[] = [];
+  let room = maxChars;
+  for (let i = steps.length - 1; i >= 0; i--) {
+    const { name, args, result = "" } = steps[i];
+    const shown = compactToolOutput(result.replace(savedOutputNote(result), "").trim(), STEP_RESULT_CHARS);
+    const line = [
+      `${i + 1}. ${name} ${compactToolOutput(args, STEP_ARGS_CHARS)}`,
+      shown,
+      savedOutputNote(result),
+    ]
+      .filter(Boolean)
+      .join("\n");
+    if (line.length > room) break;
+    room -= line.length;
+    lines.unshift(line);
+  }
+  if (lines.length === 0) return "";
+  const missing = steps.length - lines.length;
+  return [
+    "<previous-steps>",
+    "The work was not finished when your last reply ended. These steps were already taken; do not repeat them without a reason.",
+    ...(missing > 0 ? [`(${missing} earlier steps are not listed)`] : []),
+    ...lines,
+    "</previous-steps>",
+  ].join("\n");
+}
+
 type CompactableSession = Pick<Session, "messages" | "compactedThroughId">;
 
 /**
@@ -1003,6 +812,15 @@ export function compactSession(session: Session, keepRecent = 4): Session {
   if (at < 0 || at <= before) return session;
   // A CLI keeps its own full history, so it has to start over to get the digest
   return { ...session, compactedThroughId: messages[at].id, cliSyncedIds: undefined };
+}
+
+/**
+ * Prepares the thread of a scheduled task for a new run, whose request is its newest message. Of the
+ * earlier runs only the last answer stays in full, to compare with; one that ended early is not gone on with.
+ */
+export function compactForNewRun(session: Session): Session {
+  const last = session.messages.at(-2);
+  return compactSession(session, last && !endedEarly(last) ? 3 : 1);
 }
 
 /** Tokens the thread takes in the model's context, for the usage display. */

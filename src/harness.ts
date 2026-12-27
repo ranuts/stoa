@@ -12,7 +12,6 @@ export {
 export {
   checkReadPathSecurity,
   compactToolOutput,
-  DEFAULT_SHELL_TIMEOUT_MS,
   DEFAULT_TOOL_TIMEOUT_MS,
   isSensitivePath,
   MAX_AGENT_STEPS,
@@ -21,6 +20,7 @@ export {
   RepeatCallGuard,
   resolveToolPath,
   safeCalculate,
+  savedOutputNote,
   spillAndCompactToolOutput,
   withToolTimeout,
   type ApprovalDecision,

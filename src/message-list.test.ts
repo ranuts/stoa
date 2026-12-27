@@ -42,8 +42,8 @@ test("the answer follows its request closely", async () => {
   expect(answer.y - (request.y + request.height)).toBeLessThan(56);
 });
 
-test("on the web the actions stay visible as buttons", async () => {
-  const app = await open("./message-list.fixture.tsx", { platform: "web", width: 1000, height: 800 });
+test("on a computer the actions stay visible as buttons", async () => {
+  const app = await open("./message-list.fixture.tsx", { platform: "macos", width: 1000, height: 800 });
   await app.press(`label:${en.common.regenerate}`);
   expect(app.texts()).toContain("log regenerate:a1");
   expect(app.texts()).toContain("Claude Sonnet 4.5");

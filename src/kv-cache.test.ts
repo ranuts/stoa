@@ -38,7 +38,7 @@ describe("Per-Session LRU KV Slot cache manager", () => {
       toSessionId: "s2",
     });
     expect(r1).toEqual({ saved: true, restored: false });
-    expect(mgr.getCachedSessionIds()).toEqual(["s1"]);
+    expect(mgr.hasSlot("s1")).toBe(true);
 
     // s2 -> s1 saves s2 and restores warm s1
     const r2 = await mgr.switchSession({
@@ -64,7 +64,7 @@ describe("Per-Session LRU KV Slot cache manager", () => {
       fromHasMessages: true,
       toSessionId: "s4",
     });
-    expect(mgr.getCachedSessionIds()).toEqual(["s1", "s3"]);
+    expect([mgr.hasSlot("s1"), mgr.hasSlot("s3")]).toEqual([true, true]);
     expect(mgr.hasSlot("s2")).toBe(false);
     expect(saved.length).toBe(4);
   });

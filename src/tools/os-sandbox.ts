@@ -148,11 +148,19 @@ async function existingCredentialPaths(
   return found;
 }
 
+/** `command` run inside `dir`, written for the platform's shell. */
+export function shellCommandIn(dir: string, command: string, platform = detectPlatform()): string {
+  // Windows PowerShell 5 has no `&&`
+  return platform === "windows"
+    ? `Set-Location -LiteralPath '${dir.replaceAll("'", "''")}' -ErrorAction Stop; ${command}`
+    : `cd '${dir.replaceAll("'", "'\\''")}' && ${command}`;
+}
+
 /**
  * Wraps a shell command invocation in an OS-level sandbox when supported:
  * - macOS: `/usr/bin/sandbox-exec -p <profile> sh -c <cmd>`
  * - Linux: `bwrap`, when installed and permitted by the kernel
- * - otherwise: direct `sh -c`, which `tool-loop` treats as high risk
+ * - otherwise: the system's shell directly, which `tool-loop` treats as high risk
  */
 export async function wrapCommandWithOsSandbox(
   fullCmd: string,
@@ -160,9 +168,14 @@ export async function wrapCommandWithOsSandbox(
   workspaceDir?: string,
   platform = detectPlatform(),
 ): Promise<SandboxedSpawnSpec> {
-  if (mode === "unrestricted") {
-    return { bin: "sh", args: ["-c", fullCmd], sandboxed: false, backend: "none" };
-  }
+  const unconfined: SandboxedSpawnSpec = {
+    ...(platform === "windows"
+      ? { bin: "powershell.exe", args: ["-NoProfile", "-NonInteractive", "-Command", fullCmd] }
+      : { bin: "sh", args: ["-c", fullCmd] }),
+    sandboxed: false,
+    backend: "none",
+  };
+  if (mode === "unrestricted") return unconfined;
 
   if (platform === "macos") {
     const hasSeatbelt = await fs.exists("/usr/bin/sandbox-exec").catch(() => false);
@@ -216,7 +229,7 @@ export async function wrapCommandWithOsSandbox(
     };
   }
 
-  return { bin: "sh", args: ["-c", fullCmd], sandboxed: false, backend: "none" };
+  return unconfined;
 }
 
 /**

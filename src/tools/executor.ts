@@ -9,19 +9,20 @@ import {
 import { detectPlatform } from "../platform";
 import { fetchWebPage } from "../web";
 import {
-  DEFAULT_SHELL_TIMEOUT_MS,
   DEFAULT_TOOL_TIMEOUT_MS,
   isRealPathInsideWorkspace,
   isSensitivePath,
   isSpillFile,
+  MAX_SHELL_TIMEOUT_SEC,
   resolveSymlinkTarget,
   resolveToolPath,
   safeCalculate,
+  shellTimeoutSec,
   withToolTimeout,
 } from "./sandbox";
 import {
   isSandboxPermissionDenied,
-  wrapCommandWithOsSandbox,
+  shellCommandIn, wrapCommandWithOsSandbox,
   type OsSandboxMode,
 } from "./os-sandbox";
 
@@ -600,22 +601,24 @@ export async function executeLocalTool(
       case "run_shell": {
         const command = String(args.command ?? "").trim();
         if (!command) return "Error: command is required";
-        const safeWs = workspaceDir ? `'${workspaceDir.replaceAll("'", "'\\''")}'` : "";
-        const fullCmd = safeWs ? `cd ${safeWs} && ${command}` : command;
+        const fullCmd = workspaceDir ? shellCommandIn(workspaceDir, command) : command;
         const sandboxMode: OsSandboxMode =
           options?.sandboxMode ?? (workspaceDir ? "workspace-write" : "readonly");
         const spec = await wrapCommandWithOsSandbox(fullCmd, sandboxMode, workspaceDir);
-        const timeoutMs = options?.timeoutMs ?? DEFAULT_SHELL_TIMEOUT_MS;
+        const timeoutSec = shellTimeoutSec(args.timeoutSec);
         const MAX_SHELL_BUF = 512 * 1024;
         let activeProc: ReturnType<typeof spawn> | null = null;
         const output = await withToolTimeout(
           "run_shell",
-          timeoutMs,
+          // Ends the command itself below, to keep what it printed
+          0,
           () =>
             new Promise<string>((resolve) => {
               let buf = "";
               let truncated = false;
               let lastEmit = 0;
+              // What a stopped command still prints must not replace its result
+              let hasEnded = false;
               const appendLine = (line: string) => {
                 if (buf.length < MAX_SHELL_BUF) {
                   buf += `${line}\n`;
@@ -625,7 +628,7 @@ export async function executeLocalTool(
                 }
               };
               const emit = () => {
-                if (!onProgress) return;
+                if (!onProgress || hasEnded || options?.signal?.aborted) return;
                 const now = Date.now();
                 if (now - lastEmit >= 120) {
                   lastEmit = now;
@@ -634,6 +637,13 @@ export async function executeLocalTool(
               };
               const child = spawn(spec.bin, spec.args, { lines: true });
               activeProc = child;
+              const timer = setTimeout(() => {
+                hasEnded = true;
+                child.kill();
+                resolve(
+                  `${buf.trim()}\n[Stopped after ${timeoutSec}s because the command had not finished. Above is what it printed until then. If it needs longer, set timeoutSec (max ${MAX_SHELL_TIMEOUT_SEC}).]`.trim(),
+                );
+              }, timeoutSec * 1000);
               child.on("stdout", (line) => {
                 appendLine(line);
                 emit();
@@ -643,6 +653,7 @@ export async function executeLocalTool(
                 emit();
               });
               child.on("exit", (res) => {
+                clearTimeout(timer);
                 const body = `${buf.trim()}\n[exit ${res.code ?? -1}]`.trim();
                 if (spec.sandboxed && (res.code ?? 0) !== 0 && isSandboxPermissionDenied(body)) {
                   resolve(

@@ -12,12 +12,10 @@ import { evaluateModelFit, wiredLimitCommand } from "../../fit";
 import { tr, type I18nKey } from "../../i18n";
 import { friendlyModelName } from "../../model-names";
 import { MODELS, type ModelSpec } from "../../models";
-import { isWebPlatform, openDownloadPage } from "../../platform";
 import { connectOpenRouterOAuthPkce } from "../../openrouter-oauth";
 import {
   buildCompliantFailoverCandidates,
   detectLocalGateways,
-  getDailyUsageSummary,
   getProviderFailoverOrder,
   getProviderHealth,
   providerHealthVersion,
@@ -33,8 +31,7 @@ const PRIMARY_MODELS = MODELS.slice(0, 3);
 const EXTRA_MODELS = MODELS.slice(3);
 
 export function ModelsTab(props: SettingsModalProps) {
-  const isWeb = isWebPlatform();
-  const cloudOnly = isWeb || !props.desktop;
+  const cloudOnly = !props.desktop;
   const visibleCloudProviders = computed(() =>
     // Subscriptions have a card of their own above this list
     CLOUD_PROVIDERS.filter((p) => p.category !== "cli-agent" && !(cloudOnly && p.allowEmptyKey)),
@@ -304,20 +301,6 @@ export function ModelsTab(props: SettingsModalProps) {
               <Text class="text-xs text-muted-foreground mt-0.5">
                 {routeSummary()}
               </Text>
-              {(() => {
-                const u = getDailyUsageSummary();
-                if (u.localRequests + u.cloudRequests === 0) return null;
-                return (
-                  <Text class="text-xs text-muted-foreground mt-0.5" style={{ numberOfLines: 1 }}>
-                    {L("models.dailyUsageLine", {
-                      localTok: u.localOutputTokens.toLocaleString(),
-                      saved: u.estimatedLocalSavedUsd.toFixed(2),
-                      cloudTok: u.cloudOutputTokens.toLocaleString(),
-                      cost: u.estimatedCloudUsd.toFixed(2),
-                    })}
-                  </Text>
-                );
-              })()}
             </View>
           </View>
           <If when={!cloudOnly}>
@@ -459,28 +442,6 @@ export function ModelsTab(props: SettingsModalProps) {
 
       <If when={cloudOnly || props.modelsSubTab() === "cloud"}>
         <View class="flex-col gap-3">
-          <If when={isWeb}>
-            <View class="rounded-2xl bg-secondary px-4 py-3 flex-row items-center justify-between gap-3">
-              <View class="flex-1 min-w-0 flex-col gap-0.5">
-                <Text class="text-sm font-medium text-foreground">
-                  {L("web.modelsLocalBannerTitle")}
-                </Text>
-                <Text class="text-xs text-muted-foreground leading-4">
-                  {L("web.modelsLocalBannerDesc")}
-                </Text>
-              </View>
-              <View
-                role="button"
-                class="px-3 py-1.5 rounded-lg bg-primary active:scale-95 shrink-0 transition-all"
-                onPress={openDownloadPage}
-              >
-                <Text class="text-xs font-medium text-primary-foreground">
-                  {L("web.modelsDownloadCta")}
-                </Text>
-              </View>
-            </View>
-          </If>
-
           <Text class="text-xs text-muted-foreground">{L("models.cloudIntro")}</Text>
 
           {/* Official Subscription CLI Backends (Route B: spawns native `claude` / `codex` / `gemini` binaries) */}

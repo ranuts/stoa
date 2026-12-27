@@ -110,7 +110,6 @@ const IMPLICIT_PREFERENCE_PATTERNS: RegExp[] = [
  */
 export function extractImplicitMemories(
   userText: string,
-  _assistantText: string,
   scope = "global",
 ): MemoryItem[] {
   const trimmed = userText.trim();

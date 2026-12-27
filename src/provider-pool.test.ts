@@ -1,6 +1,6 @@
+import { isContextOverflowError } from "./secret-mask";
 import { describe, expect, test } from "nsh/test";
-import { CLOUD_PROVIDERS, detectCloudProvider } from "./cloud-presets";
-import { EMBEDDED_GATEWAY_SCRIPT } from "./gateway";
+import { CLOUD_PROVIDERS, detectCloudProvider, quickModels } from "./cloud-presets";
 import {
   buildCompliantFailoverCandidates,
   getProviderFailoverOrder,
@@ -32,6 +32,12 @@ describe("Compliant multi-provider pool, presets & gateway translation", () => {
     expect(isFailoverEligibleError("insufficient_quota on billing account")).toBe(true);
     expect(isFailoverEligibleError("fetch failed: ECONNREFUSED")).toBe(true);
     expect(isFailoverEligibleError("Cloud API HTTP 401: invalid api key")).toBe(false);
+    expect(isFailoverEligibleError("Cloud API HTTP 400: max_tokens is over 500 for this network")).toBe(false);
+    expect(isFailoverEligibleError("Anthropic API HTTP 400: Your credit balance is too low")).toBe(true);
+    expect(isFailoverEligibleError("Cloud API HTTP 401: invalid api key, see quota page")).toBe(false);
+    expect(isFailoverEligibleError("Cloud API HTTP 400: max_tokens limit reached")).toBe(false);
+    expect(isFailoverEligibleError("Cloud API HTTP 403: usage limit exceeded")).toBe(true);
+    expect(isFailoverEligibleError("Cloud API HTTP 403: rate limit page is not for this key")).toBe(false);
   });
 
   test("buildCompliantFailoverCandidates orders configured backup providers and skips cooling-down ones", () => {
@@ -107,11 +113,18 @@ describe("Compliant multi-provider pool, presets & gateway translation", () => {
     expect(st.outputTokensToday).toBe(350);
     expect(st.lastLatencyMs).toBe(820);
   });
+});
 
-  test("embedded local gateway supports /v1/messages Anthropic protocol and x-api-key auth", () => {
-    expect(EMBEDDED_GATEWAY_SCRIPT).toContain('url.startsWith("/v1/messages")');
-    expect(EMBEDDED_GATEWAY_SCRIPT).toContain('req.headers["x-api-key"]');
-    expect(EMBEDDED_GATEWAY_SCRIPT).toContain("content_block_delta");
-    expect(EMBEDDED_GATEWAY_SCRIPT).toContain("tool_use");
-  });
+test("a short model list keeps the one in use and the known ones, however many a provider offers", () => {
+  const openrouter = CLOUD_PROVIDERS.find((p) => p.id === "openrouter");
+  if (!openrouter) throw new Error("no OpenRouter preset");
+  const known = openrouter.models[0];
+  const fetched = [...Array.from({ length: 300 }, (_, i) => `vendor/model-${i}`), known];
+  const quick = quickModels(openrouter, fetched, "vendor/model-250");
+  expect(quick.slice(0, 2)).toEqual(["vendor/model-250", known]);
+  expect(quick.length).toBe(8);
+});
+
+test("a Claude request that is too long is known as such", () => {
+  expect(isContextOverflowError("prompt is too long: 1204000 tokens > 1000000 maximum")).toBe(true);
 });

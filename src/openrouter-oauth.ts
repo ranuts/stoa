@@ -1,6 +1,6 @@
 import { openUrl } from "nsh";
 import { spawn } from "process";
-import { detectPlatform, isDesktopPlatform, resolveJsRuntimeBinary } from "./platform";
+import { detectPlatform, isDesktopPlatform, spawnJsRuntime } from "./platform";
 
 const OPENROUTER_AUTH_URL = "https://openrouter.ai/auth";
 const OPENROUTER_EXCHANGE_URL = "https://openrouter.ai/api/v1/auth/keys";
@@ -74,12 +74,9 @@ export async function connectOpenRouterOAuthPkce(
   if (!isDesktopPlatform()) {
     throw new Error("OpenRouter browser sign-in is only available on desktop.");
   }
-  const nodeBin = await resolveJsRuntimeBinary();
+  const child = await spawnJsRuntime(OPENROUTER_LOOPBACK_SCRIPT);
 
   return await new Promise<{ apiKey: string }>((resolve, reject) => {
-    const child = spawn(nodeBin, ["--input-type=module", "-e", OPENROUTER_LOOPBACK_SCRIPT], {
-      lines: true,
-    });
     let verifier = "";
     let callbackReceived = false;
     let settled = false;
