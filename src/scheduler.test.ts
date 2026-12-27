@@ -1,5 +1,6 @@
 import { expect, test } from "nsh/test";
-import { checkTasks, noteRunRequest } from "./controllers/scheduler";
+import { checkTasks, noteRunRequest, SCHEDULED_PROMPT_TIMEOUT_MS } from "./controllers/scheduler";
+import type { ApprovalOutcome } from "./harness";
 import { nextRetryAt, type TaskRecord } from "./schedule";
 import { createAppStore } from "./store/useAppStore";
 import type { ChatMessage } from "./types";
@@ -116,4 +117,64 @@ test("nothing starts while a reply is being written", () => {
   d.store.isGenerating.set(true);
   d.tick(0);
   expect(d.runs).toEqual([]);
+});
+
+test("a scheduled task waiting on approval yields after timeout once another scheduled task is due", () => {
+  const d = desk({ id: "t1", threadId: "s-t1", lastRunAt: T0 });
+  d.store.scheduledTasks.update((list) => [
+    ...list,
+    { id: "t2", title: "Digest", prompt: "Summarize PRs", intervalMins: 60, enabled: true },
+  ]);
+  const outcomes: ApprovalOutcome[] = [];
+  d.store.isGenerating.set(true);
+  d.store.generatingSessionId.set("s-t1");
+  d.store.pendingApproval.set({
+    id: "appr-1",
+    req: {
+      toolName: "run_shell",
+      summary: "Run shell command",
+      detail: "$ ls",
+      riskLevel: "normal",
+    },
+    resolve: (o) => {
+      outcomes.push(o);
+      d.store.pendingApproval.set(null);
+      d.store.isGenerating.set(false);
+      d.store.generatingSessionId.set(null);
+    },
+  });
+
+  // Before timeout elapses, the approval stays open for the user
+  d.tick(0);
+  d.tick(Math.floor(SCHEDULED_PROMPT_TIMEOUT_MS / MIN) - 1);
+  expect(outcomes.length).toBe(0);
+
+  // Once timeout is reached and t2 is due, t1's approval is safely denied so t2 can run next
+  d.tick(Math.ceil(SCHEDULED_PROMPT_TIMEOUT_MS / MIN));
+  expect(outcomes.length).toBe(1);
+  expect(outcomes[0]?.decision).toBe("deny");
+
+  d.tick(Math.ceil(SCHEDULED_PROMPT_TIMEOUT_MS / MIN) + 1);
+  expect(d.runs.length).toBe(1);
+});
+
+test("an interactive user chat waiting on approval is never auto-denied by scheduled tasks", () => {
+  const d = desk({ id: "t1", threadId: "s-t1", lastRunAt: T0 - 2000 * MIN });
+  const outcomes: ApprovalOutcome[] = [];
+  d.store.isGenerating.set(true);
+  d.store.generatingSessionId.set("user-chat-1");
+  d.store.pendingApproval.set({
+    id: "appr-user",
+    req: {
+      toolName: "run_shell",
+      summary: "Run shell command",
+      detail: "$ ls",
+      riskLevel: "normal",
+    },
+    resolve: (o) => outcomes.push(o),
+  });
+
+  d.tick(0);
+  d.tick(30);
+  expect(outcomes.length).toBe(0);
 });

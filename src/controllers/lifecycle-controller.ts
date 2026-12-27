@@ -85,7 +85,7 @@ export interface AppLifecycleHooks {
   refreshHealth: () => Promise<void>;
   refreshModelsAndGgufs: () => Promise<void>;
   loadMcpRegistry: () => Promise<void>;
-  startModel: (spec: ModelSpec) => Promise<void>;
+  startModel: (spec: ModelSpec, opts?: { background?: boolean }) => Promise<void>;
   autoStartGateway?: () => Promise<void>;
   stopEngine: () => void;
   sendPrompt: (text: string, sessionId?: string) => void;
@@ -224,10 +224,7 @@ export function registerAppLifecycle(hooks: AppLifecycleHooks): { saveNow: () =>
             ? catalog.find((m) => m.id === store.lastModelId() && Boolean(cached[m.id]))
             : undefined) ?? catalog.find((m) => Boolean(cached[m.id]));
         if (preferred) {
-          showNotice(tr(store.locale(), "notices.autoWarming", { model: preferred.name }));
-          void hooks.startModel(preferred).then(() => {
-            void restoreKvSlot(store.baseUrl(), `stoa-${preferred.id}.bin`).catch(() => undefined);
-          });
+          void hooks.startModel(preferred, { background: true });
         }
       }
     })();

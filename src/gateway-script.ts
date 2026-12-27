@@ -485,7 +485,7 @@ function hasToken(req, token) {
 // gateway/src/screen.ts
 var execFileAsync = promisify(execFile);
 var frameSeq = 0;
-var commandError = (err) => err instanceof Error && ("stderr" in err) && String(err.stderr) || errorText(err);
+var commandError = (err) => err instanceof Error && "stderr" in err && String(err.stderr) || errorText(err);
 function keepMacAwake() {
   if (!config.keepAwake || process2.platform !== "darwin")
     return;

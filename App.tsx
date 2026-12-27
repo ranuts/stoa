@@ -542,8 +542,8 @@ function App() {
     refreshHealth: () => actions.refreshHealth(),
     refreshModelsAndGgufs: () => actions.refreshModelsAndGgufs(),
     loadMcpRegistry: () => actions.handleLoadMcpRegistry(),
-    startModel: async (m) => {
-      await actions.handleStartModel(m);
+    startModel: async (m, opts) => {
+      await actions.handleStartModel(m, opts);
     },
     autoStartGateway: async () => {
       await actions.autoStartGateway();

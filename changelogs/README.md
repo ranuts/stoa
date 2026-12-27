@@ -4,6 +4,7 @@ Process notes, architecture decisions, and verification logs for `chaxus/stoa`.
 
 | Date | Entry | Summary |
 | --- | --- | --- |
+| 2026-12-27 | [scheduled-task-approval-timeout](2026-12-27-scheduled-task-approval-timeout.md) | Yield stalled scheduled task approvals after 5m when another scheduled task is due |
 | 2026-12-27 | [longer-runs](2026-12-27-longer-runs.md) | Finish long tasks, use current models and cache what repeats |
 | 2026-12-27 | [work-that-stays](2026-12-27-work-that-stays.md) | Keep undo, drafts and attachments, and retry scheduled tasks |
 | 2026-12-27 | [phone-link-that-holds](2026-12-27-phone-link-that-holds.md) | Fit long threads, notice a sleeping computer and ask before showing the screen |

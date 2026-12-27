@@ -5,8 +5,53 @@ import { hasFailed, taskStateOf } from "../task-state";
 import type { Session } from "../types";
 
 const CHECK_EVERY_MS = 60_000;
+/** How long an unattended scheduled task may hold an approval/question before yielding to another due task. */
+export const SCHEDULED_PROMPT_TIMEOUT_MS = 5 * 60_000;
 
 type SendPrompt = (prompt: string, sessionId: string) => unknown;
+
+const waitingPromptByStore = new WeakMap<AppStore, { key: string; at: number }>();
+
+function hasAnotherScheduledTaskDue(store: AppStore, now: number, excludeThreadId: string | null): boolean {
+  return store.scheduledTasks().some((task) => {
+    if (!task.enabled || (excludeThreadId && task.threadId === excludeThreadId)) return false;
+    return isTaskDue(task, now) || (nextRetryAt(task) ?? Infinity) <= now;
+  });
+}
+
+/**
+ * Prevents an unattended scheduled task waiting on approval or a question from starving
+ * later scheduled tasks indefinitely. Never interrupts interactive user chats or tasks
+ * when nothing else is due.
+ */
+function releaseStalledScheduledPrompt(store: AppStore, now: number): void {
+  const genId = store.generatingSessionId();
+  const approval = store.pendingApproval();
+  const question = store.pendingAskUser();
+  const promptKey = approval ? `a:${approval.id}` : question ? `q:${question.id}` : null;
+  const isScheduledRun = Boolean(genId && store.scheduledTasks().some((t) => t.threadId === genId));
+  if (!isScheduledRun || !promptKey) {
+    waitingPromptByStore.delete(store);
+    return;
+  }
+  const fullKey = `${genId}:${promptKey}`;
+  const prev = waitingPromptByStore.get(store);
+  if (!prev || prev.key !== fullKey) {
+    waitingPromptByStore.set(store, { key: fullKey, at: now });
+    return;
+  }
+  if (now - prev.at < SCHEDULED_PROMPT_TIMEOUT_MS) return;
+  if (!hasAnotherScheduledTaskDue(store, now, genId)) return;
+  waitingPromptByStore.delete(store);
+  if (approval) {
+    approval.resolve({
+      decision: "deny",
+      feedback: "Timed out waiting for approval while another scheduled task was due.",
+    });
+  } else if (question) {
+    question.resolve("No answer received before the next scheduled task.");
+  }
+}
 
 /** The thread of a task. One that cannot be read any more is replaced, or the task would never run again. */
 const threadOf = (store: AppStore, task: TaskRecord): Session | undefined =>
@@ -61,7 +106,11 @@ export function runTask(store: AppStore, task: TaskRecord, sendPrompt: SendPromp
 
 /** Notes failed runs, then starts the first task that is due, or a planned retry when none is. */
 export function checkTasks(store: AppStore, sendPrompt: SendPrompt, now: number): void {
-  if (store.isGenerating() || store.startingSessionId()) return;
+  if (store.isGenerating() || store.startingSessionId()) {
+    releaseStalledScheduledPrompt(store, now);
+    return;
+  }
+  waitingPromptByStore.delete(store);
   for (const task of store.scheduledTasks()) {
     const thread = threadOf(store, task);
     if (!task.enabled || (thread && taskStateOf(thread.id, store.taskActivity()) !== "done")) continue;

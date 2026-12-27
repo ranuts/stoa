@@ -182,20 +182,20 @@ export function createEngineActions(hooks: EngineActionHooks, loadCredentials = 
   let modelDownloadInFlight = false;
 
   /** Starts a model. Resolves with what went wrong, or null once it answers. */
-  function handleStartModel(model: ModelSpec): Promise<string | null> {
+  function handleStartModel(model: ModelSpec, opts?: { background?: boolean }): Promise<string | null> {
     if (!desktop) {
       const msg = tr(store.locale(), "notices.desktopOnlyEngine");
-      showNotice(msg);
+      if (!opts?.background) showNotice(msg);
       return Promise.resolve(msg);
     }
     if (modelStart) {
       const busy = tr(store.locale(), "notices.modelStarting");
-      showNotice(busy);
+      if (!opts?.background) showNotice(busy);
       // Another model is on its way, and its success says nothing about this one
       return startingModelId === model.id ? modelStart : modelStart.then(() => busy);
     }
     startingModelId = model.id;
-    modelStart = startModel(model).finally(() => {
+    modelStart = startModel(model, Boolean(opts?.background)).finally(() => {
       modelStart = null;
     });
     return modelStart;
@@ -219,7 +219,13 @@ export function createEngineActions(hooks: EngineActionHooks, loadCredentials = 
     showNotice(tr(store.locale(), "notices.engineInstallFailed", { error: failed[0].error }));
   }
 
-  async function startModel(model: ModelSpec): Promise<string | null> {
+  async function startModel(model: ModelSpec, background = false): Promise<string | null> {
+    if (background && !(await engineInstalled())) {
+      return null;
+    }
+    if (background) {
+      showNotice(tr(store.locale(), "notices.autoWarming", { model: model.name }));
+    }
     modelStartCancelled = false;
     waitingForEngine = null;
     store.busyModelId.set(model.id);
@@ -257,9 +263,9 @@ export function createEngineActions(hooks: EngineActionHooks, loadCredentials = 
       const usesMlx = store.engineBackend() === "mlx";
       if (!usesMlx && (err instanceof EngineMissingError || !(await engineInstalled()))) {
         waitingForEngine = model;
-        openNeededPrograms();
+        if (!background) openNeededPrograms();
         const missing = tr(store.locale(), "notices.missingLlamaServer");
-        showNotice(missing);
+        if (!background) showNotice(missing);
         return missing;
       }
       const failed = tr(store.locale(), "notices.modelStartFailed", { name: model.name, error });
