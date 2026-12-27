@@ -4,6 +4,7 @@ import process, { type ChildProcess, spawn } from "process";
 import { checkServerHealth } from "./client";
 import type { ContextMode } from "./fit";
 import { splitGgufParts } from "./hf-search";
+import { downloadHfFile, hfFileUrl, modelDownloadIo } from "./model-file-download";
 import type { ModelSpec } from "./models";
 import { detectPlatform, isDesktopPlatform } from "./platform";
 import { getRuntimeBinDir, toSpawnCommand } from "./runtime-installer";
@@ -30,7 +31,6 @@ export interface EngineLaunchOptions {
 }
 
 let activeChild: ChildProcess | null = null;
-let activeModelId: string | null = null;
 let activeDownloadChild: ChildProcess | null = null;
 let downloadGen = 0;
 
@@ -191,19 +191,22 @@ export function buildResumableDownloadArgs(
   model: ModelSpec,
   destPath: string,
   repoPath = model.hfFileHint,
+  url = hfFileUrl(model.hfRepo, repoPath),
 ): { url: string; args: string[] } {
-  const url = `https://huggingface.co/${model.hfRepo}/resolve/main/${repoPath}`;
   return {
     url,
-    args: ["-fSL", "-C", "-", "--progress-bar", "-o", destPath, url],
+    args: [
+      "-fSL",
+      // A transfer that stands still for a minute ends; the next attempt goes on from there
+      ...["--connect-timeout", "30", "--speed-limit", "1024", "--speed-time", "60"],
+      ...["-C", "-", "--progress-bar", "-o", destPath, url],
+    ],
   };
 }
 
 /** Downloads one file; `onLine` gets curl's progress lines with the percentage when there is one. */
 function downloadFile(
   args: string[],
-  partPath: string,
-  destPath: string,
   onLine: (line: string, percent?: number) => void,
 ): Promise<void> {
   return new Promise<void>((resolve, reject) => {
@@ -218,7 +221,7 @@ function downloadFile(
     child.on("exit", (res) => {
       if (activeDownloadChild === child) activeDownloadChild = null;
       if (res.code === 0) {
-        fs.rename(partPath, destPath).then(resolve, reject);
+        resolve();
       } else {
         reject(new Error(res.code === null ? "Download cancelled" : `curl exited with code ${res.code}`));
       }
@@ -229,7 +232,8 @@ function downloadFile(
 /**
  * Downloads a model GGUF, every part of it when it is split, into Stoa's local
  * model directory with HTTP Range resume (`curl -C -`) so interrupted multi-GB
- * transfers never start over. Resolves with the path to load.
+ * transfers never start over. A file is put in place only after its checksum was
+ * checked. Resolves with the path to load.
  */
 export async function downloadModelResumable(
   model: ModelSpec,
@@ -252,21 +256,42 @@ export async function downloadModelResumable(
     detail: "Connecting…",
   });
   const parts = splitGgufParts(model.hfFileHint);
-  for (const [i, repoPath] of parts.entries()) {
+  let revision: string | undefined;
+  const stopIfCancelled = () => {
     if (gen !== downloadGen) throw new Error("Download cancelled");
-    const destPath = `${dir}/${repoFileName(repoPath)}`;
-    if (parts.length > 1 && (await fs.exists(destPath))) continue;
-    const partPath = `${destPath}.part`;
-    const { args } = buildResumableDownloadArgs(model, partPath, repoPath);
+  };
+  for (const [i, repoPath] of parts.entries()) {
+    stopIfCancelled();
     const label = parts.length > 1 ? ` (${i + 1}/${parts.length})` : "";
-    await downloadFile(args, partPath, destPath, (line, filePercent) => {
-      if (filePercent === undefined) {
-        onProgress(line);
-        return;
-      }
+    const report = (line: string, filePercent: number, detail?: string) => {
       const percent = Math.round((i * 100 + filePercent) / parts.length);
-      onProgress(line, { modelId: model.id, percent, detail: `${percent}%${label}` });
-    });
+      onProgress(line, { modelId: model.id, percent, detail: `${detail ?? `${percent}%`}${label}` });
+    };
+    revision = await downloadHfFile(
+      {
+        repo: model.hfRepo,
+        path: repoPath,
+        destPath: `${dir}/${repoFileName(repoPath)}`,
+        revision,
+        keepExisting: parts.length > 1,
+      },
+      {
+        ...modelDownloadIo,
+        fetchTo: async (url, partPath) => {
+          stopIfCancelled();
+          const { args } = buildResumableDownloadArgs(model, partPath, repoPath, url);
+          await downloadFile(args, (line, filePercent) => {
+            if (filePercent === undefined) onProgress(line);
+            else report(line, filePercent);
+          });
+        },
+        rename: async (from, to) => {
+          stopIfCancelled();
+          await modelDownloadIo.rename(from, to);
+        },
+      },
+      () => report(`Checking ${model.name}…`, 100, "Checking…"),
+    );
   }
   onProgress(`Downloaded ${model.name}`, { modelId: model.id, percent: 100, detail: "Done" });
   return `${dir}/${repoFileName(parts[0])}`;
@@ -597,13 +622,11 @@ export function stopManagedEngine(): void {
     }
     activeChild = null;
   }
-  activeModelId = null;
 }
 
 async function stopManagedEngineAndWait(timeoutMs = 2500): Promise<void> {
   const prev = activeChild;
   activeChild = null;
-  activeModelId = null;
   if (!prev) return;
   await new Promise<void>((resolve) => {
     let done = false;
@@ -621,10 +644,6 @@ async function stopManagedEngineAndWait(timeoutMs = 2500): Promise<void> {
       finish();
     }
   });
-}
-
-export function getManagedModelId(): string | null {
-  return activeModelId;
 }
 
 let launchGen = 0;
@@ -800,7 +819,6 @@ export async function startManagedEngine(opts: EngineLaunchOptions): Promise<voi
   }
 
   activeChild = child;
-  activeModelId = opts.model.id;
 
   let exited = false;
   let lastErrorLine = "";
@@ -822,7 +840,6 @@ export async function startManagedEngine(opts: EngineLaunchOptions): Promise<voi
     exited = true;
     if (activeChild === child) {
       activeChild = null;
-      activeModelId = null;
     }
     opts.onExit(res.code ?? null);
   });

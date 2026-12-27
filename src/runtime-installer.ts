@@ -574,10 +574,11 @@ const defaultIo: InstallerIo = {
 const DOWNLOAD_TIMEOUT_MS = 2 * 60 * 60_000;
 const UNPACK_TIMEOUT_MS = 10 * 60_000;
 
-async function sha256OfFile(
+export async function sha256OfFile(
   path: string,
   platform: StoaPlatform,
-  io: InstallerIo,
+  io: Pick<InstallerIo, "run">,
+  timeoutMs = UNPACK_TIMEOUT_MS,
 ): Promise<string> {
   const res =
     platform === "windows"
@@ -588,7 +589,7 @@ async function sha256OfFile(
             "-Command",
             `(Get-FileHash -Algorithm SHA256 -LiteralPath '${path.replaceAll("'", "''")}').Hash`,
           ],
-          { timeoutMs: UNPACK_TIMEOUT_MS },
+          { timeoutMs },
         )
       : await io.run(
           "sh",
@@ -598,7 +599,7 @@ async function sha256OfFile(
             "sh",
             path,
           ],
-          { timeoutMs: UNPACK_TIMEOUT_MS },
+          { timeoutMs },
         );
   const digest = res.stdout.match(/\b[0-9a-f]{64}\b/i)?.[0];
   if (res.code !== 0 || !digest) {
