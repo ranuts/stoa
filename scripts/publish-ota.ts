@@ -189,7 +189,7 @@ console.log("==> Checking the source to publish");
 capture(["git", "fetch", "--quiet", "origin", "+refs/heads/main:refs/remotes/origin/main"]);
 requirePublishedMain();
 
-const versions = ["package.json", "nsh.json", "site/package.json"].map((file) => {
+const versions = ["package.json", "nsh.json"].map((file) => {
   const { version } = JSON.parse(fs.readFileSync(path.join(root, file), "utf8")) as { version: string };
   return { file, version };
 });
