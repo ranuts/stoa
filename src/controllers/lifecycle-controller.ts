@@ -1,12 +1,14 @@
-import { batch, cleanup, effect, untracked, UrlScheme } from "nsh";
+import { batch, cleanup, effect, lifecycle, untracked, UrlScheme } from "nsh";
 import { cliDetectionDone, readyCliProviderIds } from "../cli-backend";
 import { restoreKvSlot, saveKvSlot } from "../client";
-import { CLOUD_PROVIDERS, detectCloudProvider, isCloudConfigReady } from "../cloud-presets";
+import { CLOUD_PROVIDERS, detectCloudProvider, isCloudConfigReady, quickModels } from "../cloud-presets";
 import { getEngineRssMb } from "../engine";
 import { detectHardwareProfile } from "../fit";
 import {
   pushGatewayRouterConfig,
   pushRemoteDesktopState,
+  pushScreenAccess,
+  relayMessageLimit,
   type RemoteAvailableModel,
   type RemoteDesktopSnapshot,
   type RemoteProviderHealth,
@@ -14,7 +16,6 @@ import {
 import { loadGoogleGmailSession } from "../gmail";
 import { tr } from "../i18n";
 import { approvalQuestion } from "../components/task/approval-text";
-import { isTaskDue } from "../schedule";
 import { SessionKvSlotManager } from "../kv-cache";
 import { markNotificationRead, notifyUser } from "../notifications";
 import {
@@ -34,6 +35,7 @@ import {
   requestRemoteSession,
   sendRemoteAnswer,
   sendRemoteApproval,
+  setRemoteLocale,
 } from "../remote-client";
 import {
   loadAllProviderApiKeys,
@@ -45,6 +47,7 @@ import type { PendingApprovalState } from "../approvals";
 import type { PendingAskUserState } from "../approvals";
 import type { ModelSpec } from "../models";
 import { detectPlatform } from "../platform";
+import { runScheduler } from "./scheduler";
 import { loadUserDiskSkills } from "../skills-loader";
 import {
   hydrateSessionMessages,
@@ -61,7 +64,7 @@ import {
   type AppStore,
   type WaitingPrompt,
 } from "../store/useAppStore";
-import { OPEN_WORK_MS, toRemoteSessions, withOpenThread } from "../remote-sessions";
+import { fitSnapshot, OPEN_WORK_MS, toRemoteSessions, withOpenThread } from "../remote-sessions";
 import { cleanupOldSpillFiles } from "../tools/sandbox";
 import { remoteProblemText } from "./remote-bridge";
 import { parseStoaUrl } from "../url-handler";
@@ -232,19 +235,29 @@ export function registerAppLifecycle(hooks: AppLifecycleHooks): { saveNow: () =>
 
   // 2. Lazy-load JSONL messages when switching to an older unloaded session
   let requestedThreadId = "";
+  /** Asked for once each time it is opened: phones that show different threads would otherwise take turns for ever. */
+  let askedOpenId = "";
   effect(() => {
     const active = store.activeSession();
     if (!active || active.loadError) return;
-    if (active.messagesLoaded !== false) {
-      requestedThreadId = "";
-      return;
-    }
     const targetId = active.id;
     const remoteCfg = desktop ? null : store.remoteDesktop();
+    if (askedOpenId !== targetId) askedOpenId = "";
+    if (active.messagesLoaded !== false) {
+      requestedThreadId = "";
+      const isPartial = store.remoteCuts()[targetId]?.isPartial;
+      if (!remoteCfg || !isPartial || askedOpenId || !store.remoteConnected()) return;
+      askedOpenId = targetId;
+      void requestRemoteSession(remoteCfg, targetId).catch(() => {
+        askedOpenId = "";
+      });
+      return;
+    }
     if (remoteCfg && store.localThreadsStash()) {
       if (!store.remoteConnected()) requestedThreadId = "";
       if (!store.remoteConnected() || requestedThreadId === targetId) return;
       requestedThreadId = targetId;
+      askedOpenId = targetId;
       void requestRemoteSession(remoteCfg, targetId).catch(() => {
         requestedThreadId = "";
       });
@@ -329,26 +342,8 @@ export function registerAppLifecycle(hooks: AppLifecycleHooks): { saveNow: () =>
     cleanup(() => clearInterval(id));
   });
 
-  // 5. Scheduled Tasks ticker (checks every 60s when idle)
-  effect(() => {
-    if (!desktop) return;
-    const id = setInterval(() => {
-      if (store.isGenerating()) return;
-      const now = Date.now();
-      const due = store.scheduledTasks().find((tk) => isTaskDue(tk, now));
-      if (!due) return;
-      store.scheduledTasks.update((list) =>
-        list.map((tk) => (tk.id === due.id ? { ...tk, lastRunAt: now } : tk)),
-      );
-      const s = {
-        ...makeSession(due.title),
-        workspaceDir: due.workspaceDir,
-      };
-      store.sessions.set([s, ...store.sessions()]);
-      hooks.sendPrompt(due.prompt, s.id);
-    }, 60_000);
-    cleanup(() => clearInterval(id));
-  });
+  // 5. Scheduled tasks
+  if (desktop) runScheduler(store, hooks.sendPrompt);
 
   // 6. Live RSS memory monitor while local engine is running
   effect(() => {
@@ -452,6 +447,8 @@ export function registerAppLifecycle(hooks: AppLifecycleHooks): { saveNow: () =>
   let cachedRemoteOpenKey = "";
   let cachedRemoteSessionsRef: ReturnType<AppStore["sessions"]> | null = null;
   let cachedRemoteSessionsSnap: NonNullable<RemoteDesktopSnapshot["sessions"]> = [];
+  // Names this run of the desktop, so that a phone never takes a new list for one it already has
+  const sessionsRun = Math.random().toString(36).slice(2, 10);
   let sessionsRev = 0;
   let lastSentSessionsRev = -1;
   const buildRemoteSnapshot = (): RemoteDesktopSnapshot => {
@@ -459,18 +456,18 @@ export function registerAppLifecycle(hooks: AppLifecycleHooks): { saveNow: () =>
     const question = store.pendingAskUser();
     const rawSessions = store.sessions();
     const generatingId = store.generatingSessionId();
-    const openIds = new Set(
-      [store.activeSessionId(), generatingId, ...store.remoteThreadIds()].filter(
-        (id): id is string => Boolean(id),
-      ),
+    const messageLimit = relayMessageLimit();
+    // Most important first, in case they do not all fit
+    const openIds = [...store.remoteThreadIds(), generatingId, store.activeSessionId()].filter(
+      (id): id is string => Boolean(id),
     );
     const openWorks = store.remoteOpenWorks();
-    const openKey = JSON.stringify([[...openIds].sort(), openWorks]);
+    const openKey = JSON.stringify([openIds, openWorks, messageLimit]);
     if (rawSessions !== cachedRemoteSessionsRef || openKey !== cachedRemoteOpenKey) {
       cachedRemoteOpenKey = openKey;
       cachedRemoteSessionsRef = rawSessions;
       sessionsRev += 1;
-      cachedRemoteSessionsSnap = toRemoteSessions(rawSessions, openIds, openWorks);
+      cachedRemoteSessionsSnap = toRemoteSessions(rawSessions, openIds, openWorks, messageLimit);
     }
     // Build live list of downloaded Local GGUFs + authorized CLI / Cloud models on Desktop
     const availableModels: RemoteAvailableModel[] = [];
@@ -535,18 +532,15 @@ export function registerAppLifecycle(hooks: AppLifecycleHooks): { saveNow: () =>
         lastLatencyMs: st.lastLatencyMs,
         lastError: st.lastError,
       });
-      const list = fetchedModels[prov.id]?.length ? fetchedModels[prov.id] : prov.models;
-      for (const modelName of list.slice(0, 6)) {
+      const inUse =
+        curTarget === "cloud" && curCloud.baseUrl === (urls[prov.id]?.trim() || prov.baseUrl);
+      for (const modelName of quickModels(prov, fetchedModels[prov.id], inUse ? curCloud.model : undefined)) {
         availableModels.push({
           id: `cloud:${prov.id}:${modelName}`,
           label: modelName,
           provider: prov.label,
           kind: isCli ? "cli" : "cloud",
-          active:
-            curTarget === "cloud" &&
-            curCloud.model === modelName &&
-            (curCloud.baseUrl === (urls[prov.id]?.trim() || prov.baseUrl) ||
-              (isCli && curCloud.baseUrl === prov.baseUrl)),
+          active: inUse && curCloud.model === modelName,
         });
       }
     }
@@ -554,8 +548,8 @@ export function registerAppLifecycle(hooks: AppLifecycleHooks): { saveNow: () =>
     const usage = getDailyUsageSummary(nowMs);
     const includeSessions = sessionsRev !== lastSentSessionsRev;
     lastSentSessionsRev = sessionsRev;
-    return {
-      sessionsRev,
+    const snapshot: RemoteDesktopSnapshot = {
+      sessionsRev: `${sessionsRun}-${sessionsRev}`,
       modelName: store.currentModelDisplay(),
       autoRoute: store.autoRoute(),
       routeTarget: curTarget,
@@ -594,9 +588,11 @@ export function registerAppLifecycle(hooks: AppLifecycleHooks): { saveNow: () =>
       queued: store.queued().map((q) => ({ ...q, text: q.text.slice(0, 200) })),
       ...(includeSessions ? { sessions: cachedRemoteSessionsSnap } : {}),
     };
+    return fitSnapshot(snapshot, messageLimit);
   };
   // Every signal the snapshot reads. The effect only watches them; the snapshot itself is built when it is sent.
   const remoteSnapshotSources: Array<() => unknown> = [
+    relayMessageLimit,
     store.pendingApproval,
     store.pendingAskUser,
     store.generatingSessionId,
@@ -654,6 +650,11 @@ export function registerAppLifecycle(hooks: AppLifecycleHooks): { saveNow: () =>
     }, wait);
   });
 
+  effect(() => {
+    const enabled = store.phoneScreenControl();
+    if (desktop && store.gatewayRunning()) pushScreenAccess(enabled);
+  });
+
   // 9b. Hot-reload Local Gateway router config whenever Cloud/Auto-Router/Failover changes
   effect(() => {
     if (!desktop || !store.gatewayRunning()) return;
@@ -682,6 +683,13 @@ export function registerAppLifecycle(hooks: AppLifecycleHooks): { saveNow: () =>
         label: c.label,
       })),
     });
+  });
+
+  effect(() => setRemoteLocale(store.locale()));
+  /** Tests the link to the paired desktop now rather than at its next turn. */
+  let checkRemoteLink: (() => void) | null = null;
+  effect(() => {
+    if (lifecycle() === "active") checkRemoteLink?.();
   });
 
   // 10. Mobile Companion -> Desktop live sync (WebSocket Hibernation for relay, HTTP poll for LAN)
@@ -716,10 +724,12 @@ export function registerAppLifecycle(hooks: AppLifecycleHooks): { saveNow: () =>
     store.remoteLastError.set("");
     wasPaired = true;
 
-    let lastAppliedSessionsRev = -1;
+    let lastAppliedSessionsRev = "";
     let answeredApprovalId = "";
     let answeredQuestionId = "";
     const reportError = (err: unknown) => showNotice(err instanceof Error ? err.message : String(err));
+    const withShortenedNote = (text: string) =>
+      [text, tr(store.locale(), "remote.shortened")].filter(Boolean).join("\n\n");
     const applySnapshot = (st: RemoteDesktopSnapshot | null) => {
       if (!st) return;
       const finishedId = store.generatingSessionId();
@@ -731,8 +741,6 @@ export function registerAppLifecycle(hooks: AppLifecycleHooks): { saveNow: () =>
       // A snapshot taken before the desktop received our answer still lists the answered request
       const incoming = st.pendingApproval?.id === answeredApprovalId ? null : st.pendingApproval;
       const samePending = Boolean(incoming) && curPending?.id === incoming?.id;
-      // Older desktops send no queue and do not know threads started on a phone
-      store.remoteOutdated.set(st.queued === undefined);
       batch(() => {
         store.isGenerating.set(st.isGenerating);
         store.generatingSessionId.set(runningId);
@@ -757,10 +765,8 @@ export function registerAppLifecycle(hooks: AppLifecycleHooks): { saveNow: () =>
         if (typeof st.enableThinking === "boolean") {
           store.remoteEnableThinking.set(st.enableThinking);
         }
-        const revChanged =
-          typeof st.sessionsRev !== "number" || st.sessionsRev !== lastAppliedSessionsRev;
-        if (Array.isArray(st.sessions) && st.sessions.length > 0 && revChanged) {
-          if (typeof st.sessionsRev === "number") lastAppliedSessionsRev = st.sessionsRev;
+        if (Array.isArray(st.sessions) && st.sessions.length > 0 && st.sessionsRev !== lastAppliedSessionsRev) {
+          lastAppliedSessionsRev = st.sessionsRev;
           mirrorRemoteSessions(
             store,
             st.sessions.map((s) => ({
@@ -770,7 +776,7 @@ export function registerAppLifecycle(hooks: AppLifecycleHooks): { saveNow: () =>
               messages: s.messages.map((m) => ({
                 id: m.id,
                 role: m.role,
-                content: m.content,
+                content: m.shortened ? withShortenedNote(m.content) : m.content,
                 reasoning: m.reasoning,
                 modelName: m.modelName,
                 sources: m.sources,
@@ -793,12 +799,15 @@ export function registerAppLifecycle(hooks: AppLifecycleHooks): { saveNow: () =>
               failed: s.failed,
             })),
             st.activeSessionId,
+            Object.fromEntries(
+              st.sessions.map((s) => [s.id, { omitted: s.omitted ?? 0, isPartial: s.partial === true }]),
+            ),
           );
         }
         if (incoming && !samePending) {
           const card: PendingApprovalState = {
             id: incoming.id,
-            req: incoming,
+            req: incoming.shortened ? { ...incoming, detail: withShortenedNote(incoming.detail) } : incoming,
             resolve: (outcome) => {
               store.pendingApproval.set(null);
               answeredApprovalId = incoming.id;
@@ -867,26 +876,19 @@ export function registerAppLifecycle(hooks: AppLifecycleHooks): { saveNow: () =>
     };
 
     if (isRelayRoomUrl(cfg.url) && typeof WebSocket !== "undefined") {
-      const disconnect = connectRemoteDesktopWs(cfg, {
+      const connection = connectRemoteDesktopWs(cfg, {
         onProblem: (p) => store.remoteLastError.set(p ? remoteProblemText(store.locale(), p) : ""),
         onStatus: (online, st) => {
           store.remoteConnected.set(online);
           applySnapshot(st);
         },
         onConnectionChange: (connected) => {
-          if (!connected) {
-            store.remoteConnected.set(false);
-            store.remoteRttMs.set(null);
-            return;
-          }
-          // The socket delivers the state; this only measures the round trip
-          void fetchRemoteDesktopStatus(cfg)
-            .then((res) => {
-              if (res.rttMs) store.remoteRttMs.set(res.rttMs);
-              if (res.ok && res.state) store.remoteConnected.set(true);
-            })
-            .catch(() => undefined);
+          // Connected to the relay says nothing about the desktop: its status follows
+          if (connected) return;
+          store.remoteConnected.set(false);
+          store.remoteRttMs.set(null);
         },
+        onRoundTrip: (ms) => store.remoteRttMs.set(ms),
         onRevoked: (reason) => {
           store.remoteConnected.set(false);
           store.remoteLastError.set(
@@ -904,7 +906,11 @@ export function registerAppLifecycle(hooks: AppLifecycleHooks): { saveNow: () =>
           );
         },
       });
-      cleanup(disconnect);
+      checkRemoteLink = connection.check;
+      cleanup(() => {
+        checkRemoteLink = null;
+        connection.close();
+      });
       return;
     }
 
@@ -913,6 +919,7 @@ export function registerAppLifecycle(hooks: AppLifecycleHooks): { saveNow: () =>
     let timer: ReturnType<typeof setTimeout> | null = null;
     const poll = async () => {
       if (cancelled) return;
+      timer = null;
       let nextDelay = 1200;
       try {
         if (untracked(() => store.remoteStateStale())) {
@@ -957,7 +964,14 @@ export function registerAppLifecycle(hooks: AppLifecycleHooks): { saveNow: () =>
       }
     };
     void poll();
+    checkRemoteLink = () => {
+      // Without a timer a request is under way already
+      if (!timer) return;
+      clearTimeout(timer);
+      void poll();
+    };
     cleanup(() => {
+      checkRemoteLink = null;
       cancelled = true;
       if (timer) clearTimeout(timer);
     });

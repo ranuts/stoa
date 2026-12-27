@@ -20,7 +20,7 @@ import {
   otaReadyInfo,
   otaState,
 } from "../ota-updater";
-import { detectPlatform, isWebPlatform } from "../platform";
+import { detectPlatform } from "../platform";
 import { PageHeader } from "./PageHeader";
 import { Icon, type IconName } from "./Icon";
 import { AdvancedTab } from "./settings/AdvancedTab";
@@ -54,9 +54,6 @@ const NAV_ITEMS: NavItemDef[] = [
 
 const WORKBENCH_NAV = NAV_ITEMS.filter((n) => n.group === "workbench");
 const SYSTEM_NAV = NAV_ITEMS.filter((n) => n.group === "system");
-const WEB_ALLOWED_TABS = new Set<SettingsTab>(["general", "memory", "models", "network"]);
-const WEB_WORKBENCH_NAV = WORKBENCH_NAV.filter((n) => WEB_ALLOWED_TABS.has(n.id));
-const WEB_SYSTEM_NAV = SYSTEM_NAV.filter((n) => WEB_ALLOWED_TABS.has(n.id));
 const MOBILE_PRIMARY_NAV: NavItemDef[] = [
   { id: "models", icon: "cpu", labelKey: "settings.tabModels", group: "workbench" },
 ];
@@ -104,7 +101,7 @@ const SETTINGS_SEARCH_INDEX: SettingsSearchEntry[] = [
   { tab: "privacy", section: "permissions.title", os: "macos", titleEn: "macOS permissions", titleZh: "macOS 权限", keywords: "系统权限 自动化 macos tcc full disk access chrome files automation privacy" },
   { tab: "network", section: "settings.sectionDevApi", titleEn: "API for other apps", titleZh: "给其他程序用的接口", keywords: "网关 gateway 11435 anthropic claude code token bearer" },
   { tab: "network", section: "settings.sectionMobileSync", titleEn: "Connect a phone", titleZh: "连接手机", keywords: "中继 配对 手机 mobile pair qr 5g relay cloudflare remote screen desktop lan caffeinate" },
-  { tab: "advanced", section: "runtime.sectionTitle", titleEn: "Needed programs (llama-server, ffmpeg, whisper)", titleZh: "需要的程序（llama-server、ffmpeg、whisper）", keywords: "运行时 依赖 安装 runtime dependency install llama-server ffmpeg whisper voice" },
+  { tab: "advanced", section: "runtime.sectionTitle", titleEn: "Needed programs (llama-server, Bun, ffmpeg, whisper)", titleZh: "需要的程序（llama-server、Bun、ffmpeg、whisper）", keywords: "运行时 依赖 安装 runtime dependency install llama-server bun node ffmpeg whisper voice" },
   { tab: "advanced", section: "advanced.sectionEngine", titleEn: "Engine and conversation length", titleZh: "引擎与对话长度", keywords: "推理 上下文 backend mlx llama context kv quant 32k 64k speculative mtp draft moe wired limit" },
   { tab: "advanced", section: "advanced.proTuningTitle", titleEn: "Rarely used engine options", titleZh: "不常用的引擎选项", keywords: "省电 eco battery strict json gbnf kv slot endpoint url" },
   { tab: "advanced", section: "storage.sectionTitle", titleEn: "Storage, cleanup and backups", titleZh: "存储、清理与备份", keywords: "缓存 storage cache cleanup disk kv slots voice spills part downloads backup import prune credentials keychain space" },
@@ -122,13 +119,11 @@ export function EngineDrawer(props: SettingsModalProps) {
   const zh = () => props.locale() === "zh";
   const L = (k: I18nKey, p?: Record<string, string | number>) => tr(props.locale(), k, p);
 
-  const isWeb = isWebPlatform();
   const searchHits = computed(() => {
     const q = searchQuery().trim().toLowerCase();
     if (!q) return [] as SettingsSearchEntry[];
     return SETTINGS_SEARCH_INDEX.filter(
       (item) =>
-        (!isWeb || (WEB_ALLOWED_TABS.has(item.tab) && !item.isUpdateCheck)) &&
         (!item.os || (props.desktop && item.os === detectPlatform())) &&
         (!item.isDesktopOnly || props.desktop) &&
         (item.titleEn.toLowerCase().includes(q) ||
@@ -295,7 +290,7 @@ export function EngineDrawer(props: SettingsModalProps) {
       style={{ zIndex: 60 }}
     >
       <If
-        when={props.desktop || isWeb}
+        when={props.desktop}
         else={
           /* Mobile Native Master-Detail Settings (iOS / Material 3 Inset Grouped List -> Push Detail) */
           <View
@@ -541,7 +536,7 @@ export function EngineDrawer(props: SettingsModalProps) {
                         <Text class="px-2.5 py-1 text-xs font-medium text-muted-foreground">
                           {L("settings.groupWorkbench")}
                         </Text>
-                        <Each of={isWeb ? WEB_WORKBENCH_NAV : WORKBENCH_NAV} key={(item) => item.id}>
+                        <Each of={WORKBENCH_NAV} key={(item) => item.id}>
                           {(item) => renderNavRow(item)}
                         </Each>
                       </View>
@@ -549,7 +544,7 @@ export function EngineDrawer(props: SettingsModalProps) {
                         <Text class="px-2.5 py-1 text-xs font-medium text-muted-foreground">
                           {L("settings.groupSystem")}
                         </Text>
-                        <Each of={isWeb ? WEB_SYSTEM_NAV : SYSTEM_NAV} key={(item) => item.id}>
+                        <Each of={SYSTEM_NAV} key={(item) => item.id}>
                           {(item) => renderNavRow(item)}
                         </Each>
                       </View>
@@ -603,33 +598,31 @@ export function EngineDrawer(props: SettingsModalProps) {
               <Text class="text-xs text-muted-foreground/75" style={{ numberOfLines: 1 }}>
                 Stoa {getRunningBuildLabel()}
               </Text>
-              <If when={!isWeb}>
-                <View
-                  role="button"
-                  class={`px-2 py-0.5 rounded-md transition-colors shrink-0 ${
+              <View
+                role="button"
+                class={`px-2 py-0.5 rounded-md transition-colors shrink-0 ${
+                  otaState() === "ready"
+                    ? "bg-accent/15 hover:bg-accent/25"
+                    : "hover:bg-sidebar-accent/80"
+                }`}
+                onPress={props.onCheckUpdates}
+              >
+                <Text
+                  class={`text-xs ${
                     otaState() === "ready"
-                      ? "bg-accent/15 hover:bg-accent/25"
-                      : "hover:bg-sidebar-accent/80"
+                      ? "font-semibold text-accent"
+                      : "text-muted-foreground"
                   }`}
-                  onPress={props.onCheckUpdates}
                 >
-                  <Text
-                    class={`text-xs ${
-                      otaState() === "ready"
-                        ? "font-semibold text-accent"
-                        : "text-muted-foreground"
-                    }`}
-                  >
-                    {otaState() === "ready" && otaReadyInfo()
-                      ? L("ota.restartPill", { build: otaReadyInfo()!.build })
-                      : otaState() === "downloading"
-                        ? L("ota.downloadingPct", { pct: otaProgressPct() })
-                        : otaState() === "checking"
-                          ? L("ota.checking")
-                          : L("settings.checkUpdates")}
-                  </Text>
-                </View>
-              </If>
+                  {otaState() === "ready" && otaReadyInfo()
+                    ? L("ota.restartPill", { build: otaReadyInfo()!.build })
+                    : otaState() === "downloading"
+                      ? L("ota.downloadingPct", { pct: otaProgressPct() })
+                      : otaState() === "checking"
+                        ? L("ota.checking")
+                        : L("settings.checkUpdates")}
+                </Text>
+              </View>
             </View>
           </View>
 

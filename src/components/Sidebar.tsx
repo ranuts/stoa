@@ -3,7 +3,6 @@ import { Input } from "nsh/base";
 import appIcon from "../../assets/logo-mark.png";
 import { tr, type I18nKey, type Locale, type UiStrings } from "../i18n";
 import { otaReadyInfo, otaState } from "../ota-updater";
-import { isMobilePlatform, isWebPlatform, openDownloadPage } from "../platform";
 import { hasFailed } from "../task-state";
 import { titleOf } from "../store/useAppStore";
 import type { Session } from "../types";
@@ -87,7 +86,6 @@ function groupSessionsByDate(
 }
 
 export function Sidebar(props: SidebarProps) {
-  const isWeb = isWebPlatform();
   const renamingId = signal<string | null>(null);
   const renameDraft = signal("");
   let lastClick = { id: "", ts: 0 };
@@ -151,7 +149,7 @@ export function Sidebar(props: SidebarProps) {
 
   return (
     <View
-      class={`${isWeb ? "w-60" : "w-80"} shrink-0 bg-sidebar border-r border-sidebar-border flex-col relative`}
+      class="w-80 shrink-0 bg-sidebar border-r border-sidebar-border flex-col relative"
     >
       {/* Safe area + brand mark */}
       <View
@@ -432,103 +430,63 @@ export function Sidebar(props: SidebarProps) {
         </View>
       </If>
 
-      {/* Bottom Footer: Web Native-App Download Card + Settings */}
+      {/* Paired computer, notifications and settings */}
       <View
         class="p-2.5 border-t border-sidebar-border flex-col gap-2"
-        style={!isWeb ? { paddingBottom: Math.max(safeArea().bottom, 12) } : undefined}
+        style={{ paddingBottom: Math.max(safeArea().bottom, 12) }}
       >
-        <If when={isWeb}>
-          <View
-            role="button"
-            accessibilityLabel={L("web.nativeCardTitle")}
-            class="px-3 py-2.5 rounded-xl bg-card border border-border/80 hover:border-foreground/25 active:scale-95 flex-col gap-1 transition-all duration-150"
-            onPress={openDownloadPage}
-          >
-            <View class="flex-row items-center justify-between gap-2">
-              <View class="flex-row items-center gap-1.5">
-                <Icon name="download" size={12} tone="foreground" />
-                <Text class="text-xs font-medium text-foreground">
-                  {L("web.nativeCardTitle")}
-                </Text>
-              </View>
-              <Icon name="chevron-right" size={11} tone="muted" />
-            </View>
-            <Text class="text-xs text-muted-foreground leading-4">
-              {L("web.nativeCardDesc")}
-            </Text>
-          </View>
-        </If>
-        <If when={!isWeb && isMobilePlatform() && otaState() === "ready" && Boolean(otaReadyInfo())}>
+        <If when={otaState() === "ready" && Boolean(otaReadyInfo())}>
           <View
             role="button"
             accessibilityLabel={L("ota.readyPill")}
-            class="px-3 py-2 rounded-xl bg-accent/15 active:bg-accent/25 flex-row items-center gap-2 transition-colors"
+            class="mb-1 px-3 min-h-11 rounded-xl bg-accent/15 active:bg-accent/25 flex-row items-center gap-2 transition-colors"
             onPress={() => props.onApplyUpdate?.()}
           >
             <Icon name="download" size={14} tone="accent" />
             <Text class="flex-1 text-xs font-medium text-accent" style={{ numberOfLines: 1 }}>
               {L("ota.readyPill")}
             </Text>
-            <Text class="text-xs font-medium text-accent/80 shrink-0">
-              {`#${otaReadyInfo()?.build ?? ""}`}
-            </Text>
+            <Text class="text-xs font-medium text-accent shrink-0">{`#${otaReadyInfo()?.build ?? ""}`}</Text>
           </View>
         </If>
-            <If
-              when={!isMobilePlatform()}
-              else={
-                <View class="flex-row items-center gap-1">
-                  <View
-                    role="button"
-                    class="flex-1 min-w-0 min-h-12 px-2.5 rounded-xl active:bg-sidebar-accent flex-row items-center gap-3 transition-colors"
-                    onPress={() => props.onOpenComputer?.()}
-                  >
-                    <Icon name="monitor" size={18} tone="foreground" />
-                    <View class="flex-1 min-w-0">
-                      <Text class="text-sm text-sidebar-foreground" style={{ numberOfLines: 1 }}>
-                        {props.remoteDeviceName?.() ?? L("mobileHub.connectComputer")}
-                      </Text>
-                      <If when={Boolean(props.remoteDeviceName?.())}>
-                        <Text class="text-xs text-muted-foreground">
-                          {L(props.remoteConnected?.() ? "remote.online" : "remote.offline")}
-                        </Text>
-                      </If>
-                    </View>
-                  </View>
-                  <View
-                    role="button"
-                    accessibilityLabel={props.t().notificationsLabel}
-                    class="relative w-11 h-11 rounded-full active:bg-sidebar-accent items-center justify-center transition-colors"
-                    onPress={() => props.onOpenNotifications?.()}
-                  >
-                    <Icon name="bell" size={18} tone="foreground" />
-                    <If when={(props.unreadNotifications?.() ?? 0) > 0}>
-                      <View class="absolute top-2 right-2 w-2 h-2 rounded-full bg-accent" />
-                    </If>
-                  </View>
-                  <View
-                    role="button"
-                    accessibilityLabel={L("a11y.settings")}
-                    class="w-11 h-11 rounded-full active:bg-sidebar-accent items-center justify-center transition-colors"
-                    onPress={props.onOpenSettings}
-                  >
-                    <Icon name="settings" size={18} tone="foreground" />
-                  </View>
-                </View>
-              }
-            >
-              <View
-                role="button"
-                accessibilityLabel={L("a11y.settings")}
-                class="px-2.5 py-2.5 rounded-lg hover:bg-muted/70 active:scale-95 flex-row items-center justify-between transition-all duration-150 focus-visible:ring-2 focus-visible:ring-ring"
-                onPress={props.onOpenSettings}
-              >
-                <View class="flex-row items-center gap-2.5">
-                  <Icon name="settings" size={14} tone="muted" />
-                  <Text class="text-sm text-muted-foreground">{props.t().settingsLabel}</Text>
-                </View>
-              </View>
+        <View class="flex-row items-center gap-1">
+          <View
+            role="button"
+            class="flex-1 min-w-0 min-h-12 px-2.5 rounded-xl active:bg-sidebar-accent flex-row items-center gap-3 transition-colors"
+            onPress={() => props.onOpenComputer?.()}
+          >
+            <Icon name="monitor" size={18} tone="foreground" />
+            <View class="flex-1 min-w-0">
+              <Text class="text-sm text-sidebar-foreground" style={{ numberOfLines: 1 }}>
+                {props.remoteDeviceName?.() ?? L("mobileHub.connectComputer")}
+              </Text>
+              <If when={Boolean(props.remoteDeviceName?.())}>
+                <Text class="text-xs text-muted-foreground">
+                  {L(props.remoteConnected?.() ? "remote.online" : "remote.offline")}
+                </Text>
+              </If>
+            </View>
+          </View>
+          <View
+            role="button"
+            accessibilityLabel={props.t().notificationsLabel}
+            class="relative w-11 h-11 rounded-full active:bg-sidebar-accent items-center justify-center transition-colors"
+            onPress={() => props.onOpenNotifications?.()}
+          >
+            <Icon name="bell" size={18} tone="foreground" />
+            <If when={(props.unreadNotifications?.() ?? 0) > 0}>
+              <View class="absolute top-2 right-2 w-2 h-2 rounded-full bg-accent" />
             </If>
+          </View>
+          <View
+            role="button"
+            accessibilityLabel={L("a11y.settings")}
+            class="w-11 h-11 rounded-full active:bg-sidebar-accent items-center justify-center transition-colors"
+            onPress={props.onOpenSettings}
+          >
+            <Icon name="settings" size={18} tone="foreground" />
+          </View>
+        </View>
       </View>
     </View>
   );

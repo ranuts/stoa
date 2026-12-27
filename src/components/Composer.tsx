@@ -18,10 +18,10 @@ import type { SlashCommand } from "../commands";
 import type { LocalModelPaths } from "../engine";
 import { tr, type I18nKey, type Locale, type UiStrings } from "../i18n";
 import type { ModelSpec } from "../models";
-import { isMobilePlatform, isWebPlatform, openDownloadPage } from "../platform";
+import { isMobilePlatform } from "../platform";
 import type { AttachedDocument } from "../rag";
 import { getMonoFontFamily } from "../theme";
-import type { CloudConfig, ImageAttachment, RouteTarget, ServerStatus } from "../types";
+import type { CloudConfig, ImageAttachment, RouteTarget } from "../types";
 import type { SpeechLang } from "../voice";
 import { ComposerPopovers } from "./ComposerPopovers";
 import { Icon } from "./Icon";
@@ -58,7 +58,6 @@ export interface ComposerProps {
   slashMatches: () => SlashCommand[];
   onExecuteSlash: (cmd: SlashCommand) => void;
   modelMenuOpen: () => boolean;
-  onToggleModelMenu: () => void;
   onCloseModelMenu: () => void;
   plusMenuOpen: () => boolean;
   onTogglePlusMenu: () => void;
@@ -74,8 +73,6 @@ export interface ComposerProps {
   cloudProviderKeys: () => Record<string, string>;
   cloudProviderUrls: () => Record<string, string>;
   cloudProviderModels: () => Record<string, string[]>;
-  status: () => ServerStatus;
-  currentModelDisplay: () => string;
   onSelectLocalModel: (m: ModelSpec) => void;
   onActivateCloudModel: (providerId: CloudProviderId, model: string) => void;
   onOpenModels: () => void;
@@ -105,7 +102,6 @@ export interface ComposerProps {
   canSend: () => boolean;
   popoverPlacement?: "up" | "down";
   focusNonce?: () => number;
-  startingModelId?: () => string | null;
   contextPercent?: () => number;
   onCompactContext?: () => void;
   promptHistory?: () => string[];
@@ -715,7 +711,6 @@ export function Composer(props: ComposerProps) {
                 <View class="flex-col">
                   {inputBox()}
 
-                  {/* Refined Action Bar: Desktop full strip vs Mobile ultra-clean thumb bar */}
                   <View class="flex-row items-center justify-between pt-2 gap-2">
                     <View class="flex-row items-center gap-1.5 flex-wrap flex-1 min-w-0">
                       {plusButton()}
@@ -723,96 +718,6 @@ export function Composer(props: ComposerProps) {
                       <If when={Boolean(props.taskControls)}>
                         {folderButton()}
                         {props.taskControls?.()}
-                      </If>
-
-                      {/* Phones pick the model in the header */}
-                      <If when={isWebPlatform()}>
-                      <View
-                        role="button"
-                        accessibilityLabel={L("composer.switchModel")}
-                        tooltip={<Tooltip>{props.currentModelDisplay()}</Tooltip>}
-                        class={`h-8 px-2.5 rounded-full active:scale-95 flex-row items-center gap-1.5 transition-all duration-150 focus-visible:ring-2 focus-visible:ring-ring ${
-                          props.modelMenuOpen() ? "bg-muted" : "hover:bg-muted/70"
-                        }`}
-                        onPress={() => {
-                          props.onClosePlusMenu();
-                          props.onClosePermMenu();
-                          props.onToggleModelMenu();
-                        }}
-                      >
-                        <View
-                          class={`w-1.5 h-1.5 rounded-full ${
-                            props.startingModelId?.()
-                              ? "bg-amber-500"
-                              : (props.routeTarget() === "local" && props.status().state === "online") ||
-                                  (props.routeTarget() === "cloud" &&
-                                    (Boolean(props.cloudConfig().apiKey.trim()) ||
-                                      props.cloudConfig().baseUrl.startsWith("cli://") ||
-                                      props.cloudConfig().baseUrl.includes("127.0.0.1") ||
-                                      props.cloudConfig().baseUrl.includes("localhost")))
-                                ? "bg-emerald-500"
-                                : "bg-muted-foreground/50"
-                          }`}
-                        />
-                        <Text
-                          class="text-xs leading-4 font-medium text-foreground max-w-44"
-                          style={{ numberOfLines: 1 }}
-                        >
-                          {props.currentModelDisplay()}
-                        </Text>
-                        <If when={Boolean(props.startingModelId?.())}>
-                          <Text class="text-xs leading-4 text-muted-foreground">
-                            · {L("tools.loadingModel")}
-                          </Text>
-                        </If>
-                        <Icon name="chevron-down" size={13} tone="muted" />
-                      </View>
-                      </If>
-
-                      {/* Contextual native-app trigger on Web: Local GGUF/MLX models require Desktop/Mobile */}
-                      <If when={isWebPlatform()}>
-                        <View
-                          role="button"
-                          accessibilityLabel={L("web.localModelsTooltip")}
-                          tooltip={<Tooltip>{L("web.localModelsTooltip")}</Tooltip>}
-                          class="h-8 px-2.5 rounded-full hover:bg-muted/70 active:scale-95 flex-row items-center gap-1.5 transition-all duration-150 focus-visible:ring-2 focus-visible:ring-ring"
-                          onPress={openDownloadPage}
-                        >
-                          <Icon name="lock" size={11} tone="muted" />
-                          <Text class="text-xs leading-4 text-muted-foreground">
-                            {L("web.localModelsPill")}
-                          </Text>
-                        </View>
-                      </If>
-
-                      {/* Direct 1-click off switches, shown only while the mode is on */}
-                      <If when={isWebPlatform() && props.enableThinking()}>
-                        <View
-                          role="button"
-                          accessibilityLabel={props.t().thinkingOn}
-                          tooltip={<Tooltip>{props.t().thinkingOn}</Tooltip>}
-                          class="h-8 px-2.5 rounded-full bg-accent/15 border border-accent/30 flex-row items-center justify-center gap-1 transition-all duration-150 active:scale-95 focus-visible:ring-2 focus-visible:ring-ring"
-                          onPress={props.onToggleThinking}
-                        >
-                          <Icon name="sparkles" size={13} tone="accent" />
-                          <Text class="text-xs leading-4 font-medium text-accent">
-                            {L("composerBar.think")}
-                          </Text>
-                        </View>
-                      </If>
-                      <If when={isWebPlatform() && props.webSearchEnabled()}>
-                        <View
-                          role="button"
-                          accessibilityLabel={L("a11y.toggleWebSearch")}
-                          tooltip={<Tooltip>{L("composer.webSearchMenu")}</Tooltip>}
-                          class="h-8 px-2.5 rounded-full bg-accent/15 border border-accent/30 flex-row items-center justify-center gap-1 transition-all duration-150 active:scale-95 focus-visible:ring-2 focus-visible:ring-ring"
-                          onPress={props.onToggleWebSearch}
-                        >
-                          <Icon name="search" size={13} tone="accent" />
-                          <Text class="text-xs leading-4 font-medium text-accent">
-                            {L("composerBar.web")}
-                          </Text>
-                        </View>
                       </If>
                     </View>
 

@@ -31,7 +31,9 @@ import {
   forkSessionAtMessage,
 } from "./src/session-utils";
 import { isAnthropicEndpoint } from "./src/client";
-import { getLocaleKeys, SUPPORTED_LOCALES, tr } from "./src/i18n";
+import en from "./locales/en.json";
+import zh from "./locales/zh-CN.json";
+import { SUPPORTED_LOCALES, tr } from "./src/i18n";
 import { parseStoaUrl } from "./src/url-handler";
 import {
   cleanReasoningText,
@@ -466,10 +468,14 @@ test("guards workspace queries from web search, caches streaming blocks, formats
   expect(matchesModelFilename(gemmaFile, devstral24b, false)).toBe(false);
 
   // JSON locale catalogs must stay 100% key-aligned with en.json and support {{var}} interpolation
-  const enKeys = getLocaleKeys("en");
-  expect(enKeys.length).toBeGreaterThan(100);
+  const leafKeys = (node: object, prefix = ""): string[] =>
+    Object.entries(node)
+      .flatMap(([k, v]) => (v && typeof v === "object" ? leafKeys(v, `${prefix}${k}.`) : [`${prefix}${k}`]))
+      .sort();
+  const catalogs = { en, zh };
+  expect(leafKeys(en).length).toBeGreaterThan(100);
   for (const loc of SUPPORTED_LOCALES) {
-    expect(getLocaleKeys(loc.code)).toEqual(enKeys);
+    expect(leafKeys(catalogs[loc.code])).toEqual(leafKeys(en));
   }
   expect(tr("en", "models.foundCount", { count: 3 })).toBe("3 found");
   expect(tr("zh", "models.foundCount", { count: 3 })).toBe("已发现 3 个");

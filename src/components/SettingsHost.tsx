@@ -6,6 +6,7 @@ import { restoreKvSlot, saveKvSlot } from "../client";
 import { CLOUD_PROVIDERS, detectCloudProvider, isCloudConfigReady, type CloudProviderId } from "../cloud-presets";
 import type { createEngineActions } from "../controllers/engine-actions";
 import type { RemoteBridgeController } from "../controllers/remote-bridge";
+import { resetProviderCooldown } from "../provider-pool";
 import { cancelActiveDownload, type SpecMode } from "../engine";
 import type { ContextMode } from "../fit";
 import { connectGoogleGmailOneClick, disconnectGoogleGmail } from "../gmail";
@@ -158,6 +159,7 @@ export function SettingsHost(props: SettingsHostProps) {
         onSelectModelsSubTab={(sub) => store.modelsSubTab.set(sub)}
         cloudProviderKeys={store.cloudProviderKeys}
         onSaveProviderKey={(providerId, key) => {
+          resetProviderCooldown(providerId);
           store.cloudProviderKeys.update((prev) => ({ ...prev, [providerId]: key }));
           void saveCloudApiKeySecure(key, providerId);
           const activeProv = detectCloudProvider(
@@ -319,6 +321,8 @@ export function SettingsHost(props: SettingsHostProps) {
         pairingUnreadable={store.pairingUnreadable}
         phoneAccess={store.phoneAccess}
         onTogglePhoneAccess={() => void actions.handleTogglePhoneAccess()}
+        phoneScreenControl={store.phoneScreenControl}
+        onTogglePhoneScreenControl={() => store.phoneScreenControl.update((on) => !on)}
         connectedMobilePeers={store.connectedMobilePeers}
         onRevokeMobilePeer={(id) => void actions.handleRevokeMobilePeer(id)}
         onResetPairingCode={() => void actions.handleResetPairingCode()}
@@ -421,6 +425,7 @@ export function SettingsHost(props: SettingsHostProps) {
             locale: store.locale(),
             desktop,
             quiet: false,
+            isReplying: store.isGenerating,
             onNotice: showNotice,
           });
         }}

@@ -52,6 +52,7 @@ import {
   forkSessionAtMessage,
   handleDroppedFileUris,
 } from "./src/controllers/session-actions";
+import { runTask } from "./src/controllers/scheduler";
 import { registerGlobalKeymap } from "./src/controllers/shortcuts";
 import { dispatchSlashCommand } from "./src/controllers/slash-actions";
 import { createTurnController, type QueuedPrompt } from "./src/controllers/turn-controller";
@@ -78,7 +79,6 @@ import {
   detectPlatform,
   isDesktopPlatform,
   isMobilePlatform,
-  isWebPlatform,
   quickAskShortcutLabel,
 } from "./src/platform";
 import {
@@ -113,7 +113,6 @@ function App() {
   const platform = detectPlatform();
   const desktop = isDesktopPlatform();
   const mobile = isMobilePlatform();
-  const web = isWebPlatform();
   const shortcutLabel = quickAskShortcutLabel();
 
   const store = createAppStore(mobile);
@@ -218,7 +217,6 @@ function App() {
     notificationsOpen,
     remoteModelSheetOpen,
     remoteBridge.remoteScreenOpen,
-    remoteBridge.deviceSwitcherOpen,
     store.searchOpen,
     store.sidebarOpen,
   ];
@@ -254,10 +252,6 @@ function App() {
       if (workSheet.close()) return true;
       if (activeSourcesPanel()) {
         activeSourcesPanel.set(null);
-        return true;
-      }
-      if (remoteBridge.deviceSwitcherOpen()) {
-        remoteBridge.deviceSwitcherOpen.set(false);
         return true;
       }
       if (remoteModelSheetOpen()) {
@@ -610,6 +604,7 @@ function App() {
           desktop,
           quiet: false,
           onNotice: showNotice,
+          isReplying: store.isGenerating,
         });
       },
     });
@@ -617,7 +612,7 @@ function App() {
 
   // Background quiet OTA .nshpkg check (launch + hourly poll + foreground resume)
   effect(() => {
-    if (web || !store.hydrated()) return;
+    if (!store.hydrated()) return;
     const launchTimer = setTimeout(() => {
       void checkAndDownloadOta({
         locale: store.locale(),
@@ -642,7 +637,7 @@ function App() {
 
   let wasAppAwayForOta = false;
   effect(() => {
-    if (web || !store.hydrated()) return;
+    if (!store.hydrated()) return;
     const state = lifecycle();
     if (state !== "active") {
       wasAppAwayForOta = true;
@@ -686,11 +681,6 @@ function App() {
       dismissRemoteScreen: () => {
         if (!remoteBridge.remoteScreenOpen()) return false;
         remoteBridge.remoteScreenOpen.set(false);
-        return true;
-      },
-      dismissDeviceSwitcher: () => {
-        if (!remoteBridge.deviceSwitcherOpen()) return false;
-        remoteBridge.deviceSwitcherOpen.set(false);
         return true;
       },
       dismissSourcesDrawer: () => {
@@ -905,7 +895,6 @@ function App() {
       slashMatches={slashMatches}
       onExecuteSlash={executeSlashCommand}
       modelMenuOpen={store.modelMenuOpen}
-      onToggleModelMenu={() => store.modelMenuOpen.update((v) => !v)}
       onCloseModelMenu={() => store.modelMenuOpen.set(false)}
       plusMenuOpen={store.plusMenuOpen}
       onTogglePlusMenu={() => store.plusMenuOpen.update((v) => !v)}
@@ -921,8 +910,6 @@ function App() {
       cloudProviderKeys={store.cloudProviderKeys}
       cloudProviderUrls={store.cloudProviderUrls}
       cloudProviderModels={store.cloudProviderModels}
-      status={store.status}
-      currentModelDisplay={store.currentModelDisplay}
       onSelectLocalModel={(m) => {
         if (!m.isCustom && store.engineBackend() !== "mlx" && !store.cachedModels()[m.id]) {
           void actions.handleDownloadModel(m);
@@ -1034,7 +1021,6 @@ function App() {
       isGenerating={() => (task || paired() ? isActiveThreadRunning() : store.isGenerating())}
       canSend={store.canSend}
       focusNonce={composerFocusNonce}
-      startingModelId={store.busyModelId}
       contextPercent={contextPercent}
       onCompactContext={() => {
         const s = store.activeSession();
@@ -1135,20 +1121,10 @@ function App() {
               : tk)),
         )
       }
-      onRunTaskNow={(tk) => {
-        store.scheduledTasks.update((list) =>
-          list.map((item) =>
-            item.id === tk.id ? { ...item, lastRunAt: Date.now() } : item,
-          ),
-        );
-        const s = {
-          ...makeSession(tk.title),
-          workspaceDir: tk.workspaceDir,
-        };
-        store.sessions.set([s, ...store.sessions()]);
-        store.activeSessionId.set(s.id);
+      onRunTaskNow={(task) => {
+        const id = runTask(store, task, (text, threadId) => void sendPrompt(text, threadId, []));
+        store.activeSessionId.set(id);
         store.mainView.set("chat");
-        void sendPrompt(tk.prompt, s.id, []);
       }}
       onDeleteTask={(id) =>
         store.scheduledTasks.update((list) => list.filter((tk) => tk.id !== id))
@@ -1175,7 +1151,7 @@ function App() {
   };
   const enableWebAndRetry = (prompt: string) => {
     store.webSearchEnabled.set(true);
-    void sendPrompt(prompt);
+    void sendPrompt(prompt, undefined, []);
   };
   const toggleSources = (msgId: string, sources: NonNullable<ChatMessage["sources"]>) => {
     if (activeSourcesPanel()?.msgId === msgId) {
@@ -1235,7 +1211,7 @@ function App() {
             onQuote: quoteReply,
             onSwitchVersion: handleSwitchVersion,
             onToggleSpeak: handleToggleSpeak,
-            onContinue: () => void sendPrompt(tr(store.locale(), "chatExtra.continuePrompt")),
+            onContinue: () => void sendPrompt(tr(store.locale(), "chatExtra.continuePrompt"), undefined, []),
             onEnableWebAndRetry: enableWebAndRetry,
             onOpenArtifact: openArtifact,
             onOpenFile: openWorkspaceFile,
@@ -1334,7 +1310,7 @@ function App() {
             openDrawer("general");
           }}
           onApplyUpdate={() => {
-            void applyDownloadedOta(store.locale(), desktop, showNotice);
+            void applyDownloadedOta(store.locale(), desktop, showNotice, store.isGenerating);
           }}
         />
       </View>
@@ -1363,7 +1339,6 @@ function App() {
         <TopBar
           t={store.t}
           locale={store.locale}
-          sidebarOpen={store.sidebarOpen}
           isEmptyThread={store.isEmptyThread}
           sessionTitle={() => titleOf(store.activeSession(), store.t())}
           isWaiting={() => waitingThread()?.id === store.activeSession().id}
@@ -1372,9 +1347,7 @@ function App() {
             otaState() === "ready" ||
             (waitingThread() !== null && waitingThread()?.id !== store.activeSession().id)
           }
-          settingsActive={() => store.drawerOpen() && store.drawerTab() !== "models"}
           remoteDeviceName={() => store.remoteDesktop()?.name ?? null}
-          remoteDeviceCount={() => store.remoteDevices().length}
           remoteConnected={store.remoteConnected}
           modelLabel={store.currentModelDisplay}
           isModelReady={() =>
@@ -1382,8 +1355,6 @@ function App() {
             (store.routeTarget() === "cloud" &&
               isCloudConfigReady(store.cloudConfig(), store.cloudProviderUrls()))
           }
-          unreadNotifications={unreadNotificationCount}
-          onOpenNotifications={() => notificationsOpen.update((v) => !v)}
           remoteModelLabel={() => {
             const name =
               store.remoteModelName() ||
@@ -1393,8 +1364,6 @@ function App() {
             return !store.remoteAutoRoute() ? name : name ? `${auto} · ${name}` : auto;
           }}
           onOpenRemoteModels={() => remoteModelSheetOpen.set(true)}
-          onOpenDeviceSwitcher={remoteBridge.openDeviceSwitcher}
-          onOpenRemoteScreen={() => remoteBridge.remoteScreenOpen.set(true)}
           onToggleSidebar={() => store.sidebarOpen.update((v) => !v)}
           onOpenModels={() => {
             store.modelsSubTab.set("cloud");
@@ -1406,14 +1375,6 @@ function App() {
             openOrCreateEmptyThread(store);
             focusComposer();
           }}
-          onRenameSession={(title) =>
-            updateSession(store.activeSession().id, (s) => ({
-              ...s,
-              title,
-              updatedAt: Date.now(),
-            }))
-          }
-          onOpenSettings={() => toggleDrawer("general")}
         />
 
         <If
@@ -1426,6 +1387,7 @@ function App() {
                 sessionId={store.activeSessionId}
                 messagesLoaded={() => store.activeSession().messagesLoaded !== false}
                 loadFailed={() => Boolean(store.activeSession().loadError)}
+                olderOnComputer={() => store.remoteCuts()[store.activeSessionId()]?.omitted ?? 0}
                 messages={() => store.activeSession().messages}
                 streamingOverlay={store.streamingOverlay}
                 isGenerating={() => (paired() ? isActiveThreadRunning() : store.isGenerating())}
@@ -1437,7 +1399,7 @@ function App() {
                 onQuoteReply={quoteReply}
                 onRegenerate={(id) => void handleRegenerate(id)}
                 onSwitchVersion={handleSwitchVersion}
-                onQuickPrompt={(p) => void sendPrompt(p)}
+                onQuickPrompt={(p) => void sendPrompt(p, undefined, [])}
                 onEnableWebAndRetry={enableWebAndRetry}
                 onOpenArtifact={workSheet.openArtifact}
                 onOpenWorkspaceFile={(path) => {
@@ -1466,34 +1428,14 @@ function App() {
                 (store.routeTarget() === "cloud" &&
                   isCloudConfigReady(store.cloudConfig(), store.cloudProviderUrls()))
               }
-              readinessLabel={() => {
-                const ready =
-                  Boolean(mobile && store.remoteDesktop()) ||
-                  (store.routeTarget() === "local" && store.status().state === "online") ||
-                  (store.routeTarget() === "cloud" &&
-                    isCloudConfigReady(store.cloudConfig(), store.cloudProviderUrls()));
-                if (ready) {
-                  const modeTag = store.routeTarget() === "cloud" ? "Cloud" : "Local";
-                  return `${modeTag} · ${store.currentModelDisplay()}`;
-                }
-                return tr(store.locale(), web ? "web.welcomeSetupKey" : "a11y.chooseModelOrCloud");
-              }}
               onOpenModels={() => {
                 store.modelsSubTab.set("cloud");
                 openDrawer("models");
               }}
               onOpenNetwork={openConnectPage}
-              onSelectStarter={(prompt) => {
-                if (prompt.endsWith("\n\n")) {
-                  store.draft.set(prompt);
-                } else {
-                  void sendPrompt(prompt);
-                }
-              }}
             />
             <If
               when={
-                web ||
                 Boolean(mobile && store.remoteDesktop()) ||
                 (store.routeTarget() === "local" && store.status().state === "online") ||
                 (store.routeTarget() === "cloud" &&
@@ -1596,7 +1538,7 @@ function App() {
         />
       </If>
 
-      {/* Settings: two columns on desktop and web, list then detail on phones */}
+      {/* Settings: two columns on desktop, list then detail on phones */}
       <SettingsHost
           mobileDetailOpen={settingsDetailOpen}
           onSetMobileDetailOpen={(v) => settingsDetailOpen.set(v)}

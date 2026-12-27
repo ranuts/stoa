@@ -211,7 +211,7 @@ export function TaskWorkbench(props: TaskWorkbenchProps) {
           onMenu={openItemMenu}
           onOpenScheduled={() => store.mainView.set("scheduled")}
           onOpenSettings={props.onOpenSettings}
-          onApplyUpdate={() => void applyDownloadedOta(store.locale(), true, props.onNotice)}
+          onApplyUpdate={() => void applyDownloadedOta(store.locale(), true, props.onNotice, store.isGenerating)}
           marked={selectedIds}
           onMark={(ids) => selectedIds.set(ids)}
           onDeleteMarked={() => {
@@ -265,7 +265,7 @@ export function TaskWorkbench(props: TaskWorkbenchProps) {
                 accessibilityLabel={L("ota.restartPill")}
                 tooltip={<Tooltip>{`${L("ota.restartPill")} (#${otaReadyInfo()?.build ?? ""})`}</Tooltip>}
                 class="h-8 px-2.5 rounded-lg bg-accent/15 hover:bg-accent/25 active:scale-95 flex-row items-center gap-1.5 transition-all focus-visible:ring-2 focus-visible:ring-ring"
-                onPress={() => void applyDownloadedOta(store.locale(), true, props.onNotice)}
+                onPress={() => void applyDownloadedOta(store.locale(), true, props.onNotice, store.isGenerating)}
               >
                 <Icon name="download" size={13} tone="accent" />
                 <Text class="text-xs font-medium text-accent">{L("ota.restartPill")}</Text>

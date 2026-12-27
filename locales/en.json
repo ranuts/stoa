@@ -75,7 +75,6 @@
     "dropFilesHint": "Drop to add",
     "webSearch": "Web",
     "attachOptions": "Attachments and options",
-    "switchModel": "Switch model",
     "stopGeneration": "Stop generation",
     "sendMessage": "Send message",
     "clearFolder": "Clear folder",
@@ -187,7 +186,7 @@
     "tabNetwork": "Phone & API",
     "sectionMobileSync": "Phone",
     "mobileBridgeHostTitle": "Allow phone connection",
-    "mobileBridgeHostDesc": "Scan a code to chat, approve steps and see this screen from your phone.",
+    "mobileBridgeHostDesc": "Scan a code to chat and approve steps from your phone.",
     "connectedPhonesTitle": "Connected Devices ({count})",
     "connectedPhonesEmpty": "No phones connected yet.",
     "disconnectPeerBtn": "Disconnect",
@@ -213,7 +212,9 @@
     "relayKeySaved": " · key saved",
     "devApiRunning": "Running",
     "devApiToken": "Access token",
-    "devApiTokenLater": "Created when it starts"
+    "devApiTokenLater": "Created when it starts",
+    "phoneScreenTitle": "Let phones see and control this screen",
+    "phoneScreenDesc": "Connected phones can see the whole screen, click and type."
   },
   "models": {
     "localSubTab": "Local models",
@@ -273,7 +274,6 @@
     "cliStatusNotInstalled": "Not installed",
     "cliLoginPrompt": "Run `{{cmd}}` in terminal to sign in",
     "cliModelCount": "{{count}} models",
-    "dailyUsageLine": "Written today (tokens): local {{localTok}}, about ${{saved}} saved; cloud {{cloudTok}}, about ${{cost}}",
     "primaryBadge": "First",
     "downloadSize": "Download {{size}}",
     "localStandby": "Local model not started",
@@ -301,7 +301,9 @@
     "cloudModel": "Cloud model",
     "cloudApiKey": "Cloud API Key (stays on this device)",
     "githubGhReused": "Using the GitHub sign-in on this computer",
-    "title": "Apps"
+    "title": "Apps",
+    "toolsLeftOut": "{{count}} tools in use, {{left}} more left out because of the limit",
+    "localToolLimit": "local models use at most {{count}} in total"
   },
   "advanced": {
     "inferenceBackend": "What runs local models",
@@ -369,7 +371,8 @@
     "friday": "Friday",
     "saturday": "Saturday",
     "dailyAt": "Daily at {{time}}",
-    "weeklyAt": "{{day}} at {{time}}"
+    "weeklyAt": "{{day}} at {{time}}",
+    "retryAt": "Last run failed. Trying again at {{time}}"
   },
   "hitl": {
     "deny": "Deny",
@@ -464,7 +467,6 @@
     "exportedMarkdown": "Copied the conversation as Markdown",
     "branchedEdited": "Started a new conversation from the edited message",
     "branchedTurn": "Started a new conversation from here",
-    "checkedUpdates": "Checked for Stoa updates",
     "downloadCancelled": "Download cancelled",
     "memorySaved": "Saved to memory ({{scope}})",
     "memoryUsageHint": "Usage: /remember <preference or project fact>",
@@ -498,7 +500,11 @@
     "gmailDisconnected": "Disconnected Gmail",
     "gmailOpening": "Opening the browser to sign in to Google…",
     "gmailConnected": "Connected Gmail ({{email}})",
-    "mcpTokenNotKept": "Connected {{name}}, but its token could not be saved. You will have to enter it again next time"
+    "mcpTokenNotKept": "Connected {{name}}, but its token or variables could not be saved. You will have to enter them or sign in again next time",
+    "attachmentsLost": "Could not read these attachments, so they are no longer attached: {{names}}. Add them again if you need them.",
+    "missingJsRuntime": "Phone access and browser sign-in need Bun, a small free program this computer does not have yet. Press Install on this page, then try again.",
+    "modelRefused": "The model declined to answer. Rephrase the request or choose another model.",
+    "mcpCredentialsUnreadable": "The saved credentials could not be read. Unlock the system keychain, then connect again."
   },
   "tools": {
     "taskPlan": "Task plan",
@@ -521,12 +527,12 @@
     "runningTools": "Running tools ({{count}})…",
     "searchedWeb": "Searched the web · {{count}} queries",
     "completedSteps": "Completed {{count}} steps",
-    "loadingModel": "Loading…",
     "contextHighHint": "Context {{pct}}% full",
     "compactNow": "Compact now",
     "sourcesCount": "Sources · {{count}}",
     "searchFiles": "Search files",
-    "findFiles": "Find files"
+    "findFiles": "Find files",
+    "tooLargeToUndo": "Too large to undo"
   },
   "shortcuts": {
     "title": "Keyboard shortcuts",
@@ -550,10 +556,6 @@
     "nextThread": "Next conversation",
     "prevThread": "Previous conversation",
     "showAll": "Show all shortcuts"
-  },
-  "topbar": {
-    "hideSidebar": "Hide sidebar",
-    "showSidebar": "Show sidebar"
   },
   "permissions": {
     "title": "macOS permissions",
@@ -599,7 +601,7 @@
     "searchSuffix": "{{count}} searches",
     "stepsSuffix": "{{count}} steps",
     "liveWorking": "Working…",
-    "truncatedHint": "Reached output limit",
+    "truncatedHint": "Reached the limit for one reply. The work may not be finished.",
     "continueReply": "Continue",
     "recalledContext": "Recalled context",
     "memoriesUsed": "{{count}} memory",
@@ -608,8 +610,6 @@
     "enableWebAndRetry": "Enable web search & retry"
   },
   "composerBar": {
-    "think": "Think",
-    "web": "Web",
     "mic": "Mic"
   },
   "changes": {
@@ -627,7 +627,8 @@
     "showMore": "Show more ({{count}} lines left)",
     "commentEdit": "Edit",
     "commentRemove": "Remove",
-    "reveal": "Show in folder"
+    "reveal": "Show in folder",
+    "earlierTextMissing": "The earlier content is not shown because the file was too large."
   },
   "chatExtra": {
     "inheritedHistory": "Inherited history above",
@@ -683,7 +684,9 @@
     "remove": "Remove",
     "byUrl": "Address",
     "byCommand": "Command",
-    "tokenPlaceholder": "Access token (optional; the browser opens if sign-in is needed)"
+    "tokenPlaceholder": "Access token (optional; the browser opens if sign-in is needed)",
+    "envPlaceholder": "Variables, one per line, e.g. API_KEY=abc (optional, kept in the system keychain)",
+    "envBadLine": "Line {{line}} of the variables is not right. Write NAME=value, using letters, digits and underscores for the name."
   },
   "voice": {
     "noAudio": "No audio recorded",
@@ -716,7 +719,8 @@
     "depLlama": "Runs local models (llama-server)",
     "depFfmpeg": "Records sound (ffmpeg)",
     "depWhisperCli": "Turns speech into text (whisper-cli)",
-    "depWhisperModel": "Speech model (ggml-base.bin)"
+    "depWhisperModel": "Speech model (ggml-base.bin)",
+    "depBun": "Connects phones and signs in with the browser (Bun)"
   },
   "remote": {
     "screenTitle": "Remote screen",
@@ -735,8 +739,6 @@
     "gestureHint": "Tap = Click · Double-tap = Double-click · Long-press = Right-click",
     "typePlaceholder": "Type text to send to Mac cursor…",
     "send": "Send",
-    "switchDesktopTitle": "Switch desktop device",
-    "addDesktopBtn": "+ Add Desktop",
     "online": "Online",
     "offline": "Offline",
     "invalidPairLink": "Invalid pairing link (expected stoa://pair?url=...&token=...)",
@@ -755,7 +757,10 @@
     "clearedRelay": "Cleared. Phones must be on the same Wi-Fi.",
     "imagesStayHere": "Images can’t be sent to your computer yet. Remove them to send the text.",
     "viaRelay": "Forwarding server",
-    "updateDesktop": "Update Stoa on the computer to start new chats from the phone"
+    "screenOff": "This computer does not show its screen to phones. Turn on “Let phones see and control this screen” there, in Settings → Phone & API.",
+    "screenReadOnly": "The computer is in read-only mode, so a phone can only watch, not click or type.",
+    "shortened": "(Too long, so it was shortened. See all of it on the computer.)",
+    "olderOnComputer": "Earlier messages only on the computer: {count}."
   },
   "notifications": {
     "title": "Notifications",
@@ -825,18 +830,15 @@
   "a11y": {
     "toggleToolDetails": "Show or hide tool details",
     "undoFileWrite": "Undo file write",
-    "toggleWebSearch": "Toggle web search",
     "toggleWorkspaceDock": "Toggle workspace dock",
     "toggleSidebar": "Toggle sidebar",
     "threadActions": "Conversation actions",
     "switchModelOrDesktop": "Switch Model or Desktop",
-    "switchDesktopDevice": "Switch desktop device",
     "settings": "Settings",
     "scrollToLatestMessage": "Scroll to latest message",
     "removeImage": "Remove image",
     "remoteDesktopScreenZoomed": "Remote desktop screen zoomed",
     "remoteDesktopScreen": "Remote desktop screen",
-    "remoteScreen": "Remote screen",
     "previousVersion": "Previous version",
     "previousArtifactVersion": "Previous artifact version",
     "openInArtifacts": "Open in Artifacts",
@@ -859,26 +861,12 @@
     "mentionFile": "Mention file in prompt",
     "closePreview": "Close file preview",
     "mountedRag": "Added @{name}. Answers will look things up in it.",
-    "chooseModelOrCloud": "Choose a local model or connect Cloud",
     "moreLines": "… ({count} more lines)",
     "switchSpeechLang": "Switch speech language",
     "kvSaved": "Model state saved",
     "kvSaveFailed": "Could not save the model state",
     "kvRestored": "Model state restored",
     "kvRestoreFailed": "Could not restore the model state"
-  },
-  "web": {
-    "getNativeApp": "Get app",
-    "nativeCardTitle": "Get Stoa native app",
-    "nativeCardDesc": "macOS · Win · Linux · iOS · Android — local GGUF/MLX & offline voice",
-    "welcomeSetupKey": "Add your Cloud API Key to start chatting",
-    "welcomeNativeHint": "You are using Stoa on the web with your own API key · ",
-    "welcomeNativeLink": "Download native app for local models →",
-    "modelsLocalBannerTitle": "Local models need the Stoa app",
-    "modelsLocalBannerDesc": "On the web you can use cloud models with your own key.",
-    "modelsDownloadCta": "Get the app",
-    "localModelsPill": "Local",
-    "localModelsTooltip": "Download Stoa Desktop to run local GGUF / MLX models"
   },
   "mobileOnboard": {
     "title": "Welcome to Stoa",
@@ -942,7 +930,8 @@
     "reopenToApply": "Close and reopen Stoa to use the update.",
     "restartFailed": "Failed to restart: {{error}}",
     "upToDate": "Stoa is already on the latest build.",
-    "checkFailed": "Update check failed: {{error}}"
+    "checkFailed": "Update check failed: {{error}}",
+    "restartCutsReply": "A reply is still being written, and restarting now cuts it off. Wait for it to finish, or press again within 10 seconds to restart anyway."
   },
   "presets": {
     "fast": "Quick answers",
@@ -1065,7 +1054,6 @@
     "pinWait": "Too many tries. Wait a minute, or scan the QR code.",
     "pinLocked": "Too many attempts, so this code is locked. A new one appears on the computer within 10 minutes. If that is refused too, turn phone access off and on there, or scan the QR code.",
     "pinDisabled": "The computer does not accept phones right now. Allow it in Settings → Phone & API there.",
-    "pinUpdateDesktop": "Update Stoa on the computer to use the 6-digit code, or scan its QR code.",
     "pinUnreachable": "Cannot reach that address. Check it, and that both are on the same Wi-Fi.",
     "pinUntrusted": "The answer did not come from your computer, so nothing was saved. Scan the QR code instead."
   },
@@ -1089,7 +1077,9 @@
     "notConfigured": "The relay is not set up completely. Check it on the computer.",
     "credentials": "The relay does not know this pairing. Open Stoa on the computer; if that does not help, scan its QR code again.",
     "notRelay": "There is no Stoa relay at the saved address. Scan the QR code on the computer again.",
-    "unreachable": "Cannot reach the relay. Check this phone's network. Trying again."
+    "unreachable": "Cannot reach the relay. Check this phone's network. Trying again.",
+    "clock": "This phone's clock and the computer's differ by more than 3 minutes. Set both to automatic time and try again.",
+    "tooLong": "This is too long to send to the computer. Shorten it and try again."
   },
   "queue": {
     "title": "Waiting to be sent: {{count}}",

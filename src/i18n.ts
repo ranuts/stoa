@@ -59,11 +59,6 @@ const FLAT_CATALOGS: Record<Locale, Record<string, string>> = {
   zh: flattenCatalog(zhCatalog as unknown as Record<string, unknown>),
 };
 
-/** Returns sorted leaf keys of a locale catalog (used by automated parity tests). */
-export function getLocaleKeys(locale: Locale): string[] {
-  return Object.keys(FLAT_CATALOGS[locale]).sort();
-}
-
 export function normalizeLocale(raw?: string | null): Locale {
   const lower = (raw ?? "").trim().toLowerCase();
   if (lower.startsWith("zh")) return "zh";

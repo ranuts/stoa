@@ -1,25 +1,19 @@
 import { Image, keyboardFrame, Scroll, Text, View } from "nsh";
 import appIcon from "../../assets/logo-mark.png";
 import { tr, type I18nKey, type Locale, type UiStrings } from "../i18n";
-import { isWebPlatform, openDownloadPage } from "../platform";
-import { Icon } from "./Icon";
 
 export interface WelcomeStageProps {
   t: () => UiStrings;
   locale?: () => Locale;
-  readinessLabel?: () => string;
   isReady?: () => boolean;
   onOpenModels?: () => void;
   onOpenNetwork?: () => void;
-  onSelectStarter: (prompt: string) => void;
 }
 
 export function WelcomeStage(props: WelcomeStageProps) {
   const L = (k: I18nKey) => tr(props.locale?.() ?? "en", k);
-  const isWeb = isWebPlatform();
-  const mobileKeyboardOpen = () => !isWeb && keyboardFrame().height > 0;
-  const showMobileOnboarding = () =>
-    !isWeb && !props.isReady?.() && !mobileKeyboardOpen();
+  const mobileKeyboardOpen = () => keyboardFrame().height > 0;
+  const showMobileOnboarding = () => !props.isReady?.() && !mobileKeyboardOpen();
 
   return (
     <Scroll
@@ -31,7 +25,7 @@ export function WelcomeStage(props: WelcomeStageProps) {
       }
     >
       <View class="w-full max-w-2xl items-center">
-        <If when={isWeb || showMobileOnboarding()}>
+        <If when={showMobileOnboarding()}>
           <Image src={appIcon} class="w-11 h-11 rounded-2xl mb-3.5" />
         </If>
         <If
@@ -47,53 +41,6 @@ export function WelcomeStage(props: WelcomeStageProps) {
               >
                 {props.t().welcomeTitle}
               </Text>
-              <If when={!mobileKeyboardOpen()}>
-                <If when={Boolean(props.readinessLabel?.()) && !props.isReady?.()}>
-                  <View
-                    role="button"
-                    class="h-8 px-3.5 mb-5 rounded-full flex-row items-center gap-1.5 transition-all duration-150 active:scale-95 focus-visible:ring-2 focus-visible:ring-ring bg-amber-500/15 hover:bg-amber-500/20 border border-amber-500/35"
-                    onPress={() => props.onOpenModels?.()}
-                  >
-                    <View class="w-1.5 h-1.5 rounded-full bg-amber-500" />
-                    <Text class="text-xs font-medium text-foreground">{props.readinessLabel?.()}</Text>
-                    <Icon name="chevron-right" size={11} tone="foreground" />
-                  </View>
-                </If>
-              </If>
-
-              {/* Elevated hairline Starter Chips (Claude Desktop / Linear surface craft) */}
-              <If when={isWeb}>
-                <View class="flex-row flex-wrap items-center justify-center gap-2 mt-4">
-                  <Each of={props.t().starterChips} key={(c) => c.label}>
-                    {(chip) => (
-                      <View
-                        role="button"
-                        class="h-11 px-3.5 rounded-full bg-card border border-border hover:border-foreground/25 hover:bg-secondary/50 active:scale-95 flex-row items-center gap-1.5 transition-all duration-150 focus-visible:ring-2 focus-visible:ring-ring"
-                        onPress={() => props.onSelectStarter(chip().prompt)}
-                      >
-                        <Icon name={chip().icon} size={14} tone="muted" />
-                        <Text class="text-xs leading-4 font-medium text-foreground">{chip().label}</Text>
-                      </View>
-                    )}
-                  </Each>
-                </View>
-                {/* Subtle native-app download strip on Web */}
-                <If when={isWeb}>
-                  <View
-                    role="button"
-                    accessibilityLabel={tr(props.locale?.() ?? "en", "web.getNativeApp")}
-                    class="mt-5 px-3.5 py-2 rounded-full bg-secondary/70 border border-border/70 hover:border-foreground/25 active:scale-95 flex-row flex-wrap items-center justify-center gap-1 transition-all duration-150"
-                    onPress={openDownloadPage}
-                  >
-                    <Text class="text-xs text-muted-foreground">
-                      {tr(props.locale?.() ?? "en", "web.welcomeNativeHint")}
-                    </Text>
-                    <Text class="text-xs font-medium text-foreground">
-                      {tr(props.locale?.() ?? "en", "web.welcomeNativeLink")}
-                    </Text>
-                  </View>
-                </If>
-              </If>
             </>
           }
         >

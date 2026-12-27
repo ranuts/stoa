@@ -75,7 +75,6 @@
     "dropFilesHint": "松开即可添加",
     "webSearch": "联网",
     "attachOptions": "附件与选项",
-    "switchModel": "切换模型",
     "stopGeneration": "停止生成",
     "sendMessage": "发送消息",
     "clearFolder": "取消绑定目录",
@@ -187,7 +186,7 @@
     "tabNetwork": "手机与接口",
     "sectionMobileSync": "手机",
     "mobileBridgeHostTitle": "允许手机连接这台电脑",
-    "mobileBridgeHostDesc": "手机扫码后，可以在外面对话、同意操作、查看电脑屏幕。",
+    "mobileBridgeHostDesc": "手机扫码后，可以在外面对话、同意操作。",
     "connectedPhonesTitle": "已连接手机（{count}）",
     "connectedPhonesEmpty": "还没有手机连接。",
     "disconnectPeerBtn": "断开",
@@ -213,7 +212,9 @@
     "relayKeySaved": " · 密钥已保存",
     "devApiRunning": "正在运行",
     "devApiToken": "访问密钥",
-    "devApiTokenLater": "启动后生成"
+    "devApiTokenLater": "启动后生成",
+    "phoneScreenTitle": "允许手机查看和操作屏幕",
+    "phoneScreenDesc": "已连接的手机可以看到整个屏幕，并点击和输入。"
   },
   "models": {
     "localSubTab": "本地模型",
@@ -273,7 +274,6 @@
     "cliStatusNotInstalled": "未安装",
     "cliLoginPrompt": "请先在终端执行 `{{cmd}}` 登录",
     "cliModelCount": "{{count}} 个模型",
-    "dailyUsageLine": "今天生成（token）：本地 {{localTok}}，约省 ${{saved}}；云端 {{cloudTok}}，约花 ${{cost}}",
     "primaryBadge": "首选",
     "downloadSize": "下载 {{size}}",
     "localStandby": "本地模型未启动",
@@ -301,7 +301,9 @@
     "cloudModel": "云端模型名",
     "cloudApiKey": "云端 API Key（仅保存在本设备）",
     "githubGhReused": "已使用这台电脑上的 GitHub 登录",
-    "title": "应用"
+    "title": "应用",
+    "toolsLeftOut": "用了 {{count}} 个工具，另有 {{left}} 个超出上限没有用上",
+    "localToolLimit": "本地模型合计最多用 {{count}} 个"
   },
   "advanced": {
     "inferenceBackend": "用什么运行本地模型",
@@ -369,7 +371,8 @@
     "friday": "周五",
     "saturday": "周六",
     "dailyAt": "每天 {{time}}",
-    "weeklyAt": "每{{day}} {{time}}"
+    "weeklyAt": "每{{day}} {{time}}",
+    "retryAt": "上次没有成功，{{time}} 再试"
   },
   "hitl": {
     "deny": "拒绝",
@@ -464,7 +467,6 @@
     "exportedMarkdown": "已把对话复制为 Markdown",
     "branchedEdited": "已用修改后的消息另开一个对话",
     "branchedTurn": "已从这里另开一个对话",
-    "checkedUpdates": "已检查 Stoa 更新",
     "downloadCancelled": "已取消模型下载",
     "memorySaved": "已存入长期记忆（{{scope}}）",
     "memoryUsageHint": "用法：/remember <需要长期记住的偏好或项目约定>",
@@ -498,7 +500,11 @@
     "gmailDisconnected": "已断开 Gmail",
     "gmailOpening": "正在打开浏览器登录 Google…",
     "gmailConnected": "已连接 Gmail（{{email}}）",
-    "mcpTokenNotKept": "已连接 {{name}}，但令牌没能保存，下次打开要重新填"
+    "mcpTokenNotKept": "已连接 {{name}}，但令牌或变量没能保存，下次需要重新填写或登录",
+    "attachmentsLost": "读不出之前添加的附件，已移除：{{names}}。需要的话请重新添加。",
+    "missingJsRuntime": "连接手机和浏览器登录需要一个免费的小程序 Bun，这台电脑上还没有。请在这一页点「安装」，装好后再试一次。",
+    "modelRefused": "模型拒绝回答这个请求。可以换个说法，或换一个模型。",
+    "mcpCredentialsUnreadable": "读不到已保存的登录信息。请先解锁系统钥匙串，再重新连接。"
   },
   "tools": {
     "taskPlan": "任务进度",
@@ -521,12 +527,12 @@
     "runningTools": "正在执行操作（{{count}} 步）…",
     "searchedWeb": "已搜索网页 · {{count}} 次检索",
     "completedSteps": "已完成 {{count}} 项操作",
-    "loadingModel": "加载中…",
     "contextHighHint": "上下文已用 {{pct}}%",
     "compactNow": "一键压缩",
     "sourcesCount": "参考来源 · {{count}}",
     "searchFiles": "搜索文件内容",
-    "findFiles": "查找文件"
+    "findFiles": "查找文件",
+    "tooLargeToUndo": "文件太大，无法撤销"
   },
   "shortcuts": {
     "title": "快捷键",
@@ -550,10 +556,6 @@
     "nextThread": "下一个对话",
     "prevThread": "上一个对话",
     "showAll": "查看所有快捷键"
-  },
-  "topbar": {
-    "hideSidebar": "隐藏侧边栏",
-    "showSidebar": "展开侧边栏"
   },
   "permissions": {
     "title": "macOS 权限",
@@ -599,7 +601,7 @@
     "searchSuffix": "{{count}} 次检索",
     "stepsSuffix": "{{count}} 项操作",
     "liveWorking": "正在处理…",
-    "truncatedHint": "已达单次输出上限",
+    "truncatedHint": "已到单次回复的上限，可能还没做完",
     "continueReply": "继续生成",
     "recalledContext": "召回上下文",
     "memoriesUsed": "{{count}} 条记忆",
@@ -608,8 +610,6 @@
     "enableWebAndRetry": "开启联网搜索并重试"
   },
   "composerBar": {
-    "think": "思考",
-    "web": "联网",
     "mic": "语音"
   },
   "changes": {
@@ -627,7 +627,8 @@
     "showMore": "继续显示（还有 {{count}} 行）",
     "commentEdit": "修改",
     "commentRemove": "去掉",
-    "reveal": "在文件夹中显示"
+    "reveal": "在文件夹中显示",
+    "earlierTextMissing": "原文件太大，这里不显示原来的内容"
   },
   "chatExtra": {
     "inheritedHistory": "以上为继承的历史消息",
@@ -683,7 +684,9 @@
     "remove": "删除",
     "byUrl": "网址",
     "byCommand": "本机命令",
-    "tokenPlaceholder": "访问密钥（可不填，需要登录时会打开浏览器）"
+    "tokenPlaceholder": "访问密钥（可不填，需要登录时会打开浏览器）",
+    "envPlaceholder": "变量，每行一个，例如 API_KEY=abc（可不填，保存在系统钥匙串）",
+    "envBadLine": "第 {{line}} 行变量写得不对。请写成 名称=值，名称只能用字母、数字和下划线。"
   },
   "voice": {
     "noAudio": "未录到音频",
@@ -716,7 +719,8 @@
     "depLlama": "运行本地模型（llama-server）",
     "depFfmpeg": "录音（ffmpeg）",
     "depWhisperCli": "把语音转成文字（whisper-cli）",
-    "depWhisperModel": "语音识别用的模型（ggml-base.bin）"
+    "depWhisperModel": "语音识别用的模型（ggml-base.bin）",
+    "depBun": "连接手机和浏览器登录（Bun）"
   },
   "remote": {
     "screenTitle": "远程桌面",
@@ -735,8 +739,6 @@
     "gestureHint": "轻点 = 左键 · 双击 = 双击 · 长按 = 右键",
     "typePlaceholder": "输入文字发送到 Mac 当前光标处…",
     "send": "发送",
-    "switchDesktopTitle": "切换桌面端设备",
-    "addDesktopBtn": "+ 添加电脑",
     "online": "在线",
     "offline": "离线",
     "invalidPairLink": "无效的配对链接（应以 stoa://pair?url=...&token=... 开头）",
@@ -755,7 +757,10 @@
     "clearedRelay": "已清除，手机要在同一 Wi-Fi 下连接。",
     "imagesStayHere": "图片还不能发到电脑上，去掉图片后再发送文字。",
     "viaRelay": "中转服务器",
-    "updateDesktop": "电脑上的 Stoa 版本较旧，更新后才能从手机新建对话"
+    "screenOff": "这台电脑没有开启查看屏幕。请在电脑的「设置 → 手机与接口」里开启「允许手机查看和操作屏幕」。",
+    "screenReadOnly": "电脑处于只读模式，手机只能查看屏幕，不能点击或输入。",
+    "shortened": "（内容太长，已缩短。完整内容请在电脑上查看。）",
+    "olderOnComputer": "更早的 {count} 条消息只在电脑上。"
   },
   "notifications": {
     "title": "通知中心",
@@ -825,18 +830,15 @@
   "a11y": {
     "toggleToolDetails": "展开或收起工具详情",
     "undoFileWrite": "撤销文件修改",
-    "toggleWebSearch": "开关联网搜索",
     "toggleWorkspaceDock": "显示或隐藏工作区面板",
     "toggleSidebar": "显示或隐藏侧边栏",
     "threadActions": "对话操作",
     "switchModelOrDesktop": "切换模型或电脑",
-    "switchDesktopDevice": "切换电脑",
     "settings": "设置",
     "scrollToLatestMessage": "滚动到最新消息",
     "removeImage": "移除图片",
     "remoteDesktopScreenZoomed": "放大的电脑屏幕画面",
     "remoteDesktopScreen": "电脑屏幕画面",
-    "remoteScreen": "远程屏幕",
     "previousVersion": "上一个版本",
     "previousArtifactVersion": "上一个产物版本",
     "openInArtifacts": "在产物面板中打开",
@@ -859,26 +861,12 @@
     "mentionFile": "在输入框中引用该文件",
     "closePreview": "关闭文件预览",
     "mountedRag": "已添加 @{name}，回答时会查找它",
-    "chooseModelOrCloud": "选择本地模型或连接云端 API",
     "moreLines": "…（还有 {count} 行）",
     "switchSpeechLang": "切换语音识别语言",
     "kvSaved": "已保存模型状态",
     "kvSaveFailed": "没能保存模型状态",
     "kvRestored": "已恢复模型状态",
     "kvRestoreFailed": "没能恢复模型状态"
-  },
-  "web": {
-    "getNativeApp": "下载客户端",
-    "nativeCardTitle": "下载 Stoa 原生客户端",
-    "nativeCardDesc": "macOS · Win · Linux · iOS · Android — 解锁本地 GGUF/MLX 模型与离线语音",
-    "welcomeSetupKey": "配置云端 API Key 开始对话",
-    "welcomeNativeHint": "当前为网页版，使用你自己的 API Key · ",
-    "welcomeNativeLink": "下载桌面/移动端运行本地模型 →",
-    "modelsLocalBannerTitle": "本地模型需要安装 Stoa 应用",
-    "modelsLocalBannerDesc": "网页上可以用自己的密钥连接云端模型。",
-    "modelsDownloadCta": "下载应用",
-    "localModelsPill": "本地模型",
-    "localModelsTooltip": "下载 Stoa 桌面端以运行本地 GGUF / MLX 模型"
   },
   "mobileOnboard": {
     "title": "欢迎使用 Stoa",
@@ -942,7 +930,8 @@
     "reopenToApply": "关闭并重新打开 Stoa，更新就会生效。",
     "restartFailed": "重启失败：{{error}}",
     "upToDate": "当前已是最新版本。",
-    "checkFailed": "检查更新失败：{{error}}"
+    "checkFailed": "检查更新失败：{{error}}",
+    "restartCutsReply": "还有一条回复没写完，现在重启会中断它。可以等它写完，或在 10 秒内再点一次直接重启。"
   },
   "presets": {
     "fast": "快速回答",
@@ -1065,7 +1054,6 @@
     "pinWait": "尝试次数过多，请等一分钟，或改用扫码。",
     "pinLocked": "尝试次数过多，这个配对码已锁定。10 分钟内电脑上会换新码；如果仍被拒绝，请在电脑上关闭再开启手机连接，或改用扫码。",
     "pinDisabled": "电脑没有开启手机连接，请在电脑的「设置 → 手机与接口」里开启。",
-    "pinUpdateDesktop": "电脑上的 Stoa 版本较旧，更新后才能使用配对码；也可以直接扫码。",
     "pinUnreachable": "连不上这个地址，请检查是否输对，以及是否在同一 Wi-Fi。",
     "pinUntrusted": "回应的不是你的电脑，已停止连接。请改用扫码。"
   },
@@ -1089,7 +1077,9 @@
     "notConfigured": "中继还没有部署完成，请在电脑上检查。",
     "credentials": "中继找不到这份配对。请先在电脑上打开 Stoa，仍不行就重新扫码。",
     "notRelay": "保存的地址上没有 Stoa 中继，请重新扫描电脑上的二维码。",
-    "unreachable": "连不上中继，请检查手机的网络，正在重试。"
+    "unreachable": "连不上中继，请检查手机的网络，正在重试。",
+    "clock": "手机和电脑的时间相差超过 3 分钟。请把两边都设为自动校准时间，再试一次。",
+    "tooLong": "内容太长，发不到电脑上。请缩短后再试。"
   },
   "queue": {
     "title": "等着发出的消息：{{count}} 条",

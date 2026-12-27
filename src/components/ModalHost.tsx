@@ -14,7 +14,6 @@ import type { SettingsTab } from "./EngineDrawer";
 import { Icon } from "./Icon";
 import { NotificationCenterModal } from "./NotificationCenterModal";
 import { RemoteScreenModal } from "./RemoteScreenModal";
-import { DeviceSwitcherSheet } from "./DeviceSwitcherSheet";
 import { WebSetupModal } from "./WebSetupModal";
 
 export interface ModalHostProps {
@@ -207,21 +206,6 @@ export function ModalHost(props: ModalHostProps) {
         }}
         onClose={() => props.setNotificationsOpen(false)}
         onNotice={showNotice}
-      />
-
-      <DeviceSwitcherSheet
-        open={() => !desktop && remoteBridge.deviceSwitcherOpen()}
-        locale={store.locale}
-        devices={store.remoteDevices}
-        activeDevice={store.remoteDesktop}
-        activeConnected={store.remoteConnected}
-        onlineMap={remoteBridge.deviceOnlineMap}
-        onSelect={remoteBridge.selectRemoteDevice}
-        onAddDesktop={() => {
-          remoteBridge.deviceSwitcherOpen.set(false);
-          openDrawer("network");
-        }}
-        onClose={() => remoteBridge.deviceSwitcherOpen.set(false)}
       />
 
       {/* Notices, at the top and clear of the composer: the offer to undo stays for a while */}
