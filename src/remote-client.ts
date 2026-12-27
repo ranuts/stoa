@@ -647,11 +647,14 @@ export async function pairDesktopByPin(
   }
 }
 
+/** With the version already shown, an unchanged desktop answers without its state. */
 export async function fetchRemoteDesktopStatus(
   cfg: RemoteDesktopConfig,
+  knownVersion = "",
 ): Promise<{
   ok: boolean;
   lanIp: string | null;
+  version?: string;
   state: RemoteDesktopSnapshot | null;
   rttMs?: number;
 }> {
@@ -659,10 +662,16 @@ export async function fetchRemoteDesktopStatus(
   const res = await fetchRemoteJson<{
     ok: boolean;
     lanIp: string | null;
+    version?: string;
     state: E2eeEnvelope | null;
-  }>(cfg, "/stoa/v1/status", { method: "GET" }, 4000);
+  }>(
+    cfg,
+    "/stoa/v1/status",
+    { method: "GET", headers: knownVersion ? { "X-Stoa-State": knownVersion } : {} },
+    4000,
+  );
   const state = await openRemoteState(cfg, res.state);
-  return { ok: res.ok, lanIp: res.lanIp, state, rttMs: Math.max(1, Date.now() - t0) };
+  return { ok: res.ok, lanIp: res.lanIp, version: res.version, state, rttMs: Math.max(1, Date.now() - t0) };
 }
 
 export async function sendRemotePrompt(

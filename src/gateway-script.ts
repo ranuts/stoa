@@ -60,6 +60,8 @@ const rl = readline.createInterface({ input: process.stdin, crlfDelay: Infinity 
 let cfgResolve;
 const cfgPromise = new Promise((r) => { cfgResolve = r; });
 let latestDesktopState = null;
+const stateEpoch = Date.now().toString(36);
+let stateCount = 0;
 let latestWireSnapshot = null;
 const connectedPeers = new Map();
 const relayPeers = new Map();
@@ -134,6 +136,7 @@ rl.on("line", (line) => {
       r(msg);
     } else if (msg && msg.type === "state" && msg.snapshot) {
       latestWireSnapshot = msg.snapshot;
+      stateCount += 1;
       latestDesktopState = {
         ...msg.snapshot,
         sessions: Array.isArray(msg.snapshot.sessions)
@@ -299,7 +302,7 @@ function toRemoteEvent(cmd) {
       ...(typeof cmd.enableThinking === "boolean" ? { enableThinking: cmd.enableThinking } : {}),
     };
   }
-  return type === "new_session" ? { __stoa_remote: type } : null;
+  return null;
 }
 function emitRemoteCmd(cmd) {
   const event = toRemoteEvent(cmd);
@@ -1239,8 +1242,10 @@ async function handleRequest(req, res) {
       res.end(JSON.stringify(body));
     };
     if (url === "/stoa/v1/status" && req.method === "GET") {
-      const state = latestDesktopState ? await encryptE2eeEnvelope(latestDesktopState, "state") : null;
-      sendJson(200, { ok: true, lanIp: lanIp || null, state });
+      const version = stateEpoch + "-" + stateCount;
+      const isKnown = req.headers["x-stoa-state"] === version;
+      const state = latestDesktopState && !isKnown ? await encryptE2eeEnvelope(latestDesktopState, "state") : null;
+      sendJson(200, { ok: true, lanIp: lanIp || null, version, state });
       return;
     }
     if (url === "/stoa/v1/screen/frame" && req.method === "GET") {

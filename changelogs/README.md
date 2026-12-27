@@ -4,6 +4,7 @@ Process notes, architecture decisions, and verification logs for `chaxus/stoa`.
 
 | Date | Entry | Summary |
 | --- | --- | --- |
+| 2026-12-27 | [lighter-phone-sync](2026-12-27-lighter-phone-sync.md) | Send a phone only the threads it opens |
 | 2026-12-27 | [task-workbench](2026-12-27-task-workbench.md) | A trial desktop interface that shows one item at a time |
 | 2026-12-27 | [phone-single-chat](2026-12-27-phone-single-chat.md) | Phone: one chat page with a side menu, no bottom tabs |
 | 2026-12-27 | [phone-thread-commands](2026-12-27-phone-thread-commands.md) | Commands for one thread from a paired phone |

@@ -8,6 +8,7 @@ import type { Locale } from "./i18n";
 import type { ModelSpec } from "./models";
 import type { ThemePreference } from "./theme";
 import type { SearchApiProvider } from "./web";
+import { hasFailed } from "./task-state";
 import type {
   ChatMessage,
   CloudConfig,
@@ -78,6 +79,8 @@ interface ThreadMeta {
   searchSnippet?: string;
   forkOriginCount?: number;
   cliSessionIds?: Session["cliSessionIds"];
+  cliSyncedIds?: Session["cliSyncedIds"];
+  failed?: boolean;
 }
 
 interface PersistedIndex {
@@ -527,6 +530,8 @@ export function savePersistedState(
             workspaceDir: s.workspaceDir,
             forkOriginCount: s.forkOriginCount,
             cliSessionIds: s.cliSessionIds,
+            cliSyncedIds: s.cliSyncedIds,
+            failed: hasFailed(s) || undefined,
             searchSnippet:
               s.messagesLoaded === false
                 ? s.searchSnippet

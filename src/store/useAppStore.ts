@@ -223,8 +223,12 @@ export function createAppStore(mobile: boolean) {
   const queuedPrompts = signal<string[]>([]);
   /** The thread of each queued prompt, in the same order. */
   const queuedSessionIds = signal<string[]>([]);
+  /** Desktop: threads phones opened or started, newest first. */
+  const remoteThreadIds = signal<string[]>([]);
   /** A thread whose request was accepted but has no message yet, e.g. while its model starts. */
   const startingSessionId = signal<string | null>(null);
+  /** A phone command failed, so what the phone shows may not be what the desktop has. */
+  const remoteStateStale = signal(false);
   const pendingApproval = signal<PendingApprovalState | null>(null);
   const pendingAskUser = signal<PendingAskUserState | null>(null);
   const pendingWebSetup = signal<PendingWebSetupState | null>(null);
@@ -408,7 +412,9 @@ export function createAppStore(mobile: boolean) {
     isFileDragOver,
     queuedPrompts,
     queuedSessionIds,
+    remoteThreadIds,
     startingSessionId,
+    remoteStateStale,
     pendingApproval,
     pendingAskUser,
     pendingWebSetup,
@@ -429,6 +435,7 @@ export type AppStore = ReturnType<typeof createAppStore>;
  */
 export function mirrorRemoteSessions(store: AppStore, sessions: Session[], activeId: string): void {
   batch(() => {
+    const wasMirroring = store.localThreadsStash() !== null;
     if (!store.localThreadsStash()) {
       const isMirrorCopy = (s: Session) => {
         const remote = sessions.find((r) => r.id === s.id);
@@ -446,11 +453,22 @@ export function mirrorRemoteSessions(store: AppStore, sessions: Session[], activ
           : kept[0].id,
       });
     }
-    const started = store.sessions().find((s) => s.id === store.phoneThreadId());
-    const isListed = sessions.some((s) => s.id === started?.id && s.messages.length > 0);
+    const shownBefore = new Map(store.sessions().map((s) => [s.id, s]));
+    const started = shownBefore.get(store.phoneThreadId() ?? "");
+    const isListed = sessions.some(
+      (s) => s.id === started?.id && (s.messages.length > 0 || s.messagesLoaded === false),
+    );
     if (isListed) store.phoneThreadId.set(null);
+    // Only the title came: what this phone already read stays, unless the thread moved on
+    const listed = sessions.map((s) => {
+      const before = shownBefore.get(s.id);
+      const isCurrent = before?.messagesLoaded !== false && before?.updatedAt === s.updatedAt;
+      return wasMirroring && s.messagesLoaded === false && before && isCurrent
+        ? { ...s, messages: before.messages, messagesLoaded: true }
+        : s;
+    });
     const shown =
-      started && !isListed ? [started, ...sessions.filter((s) => s.id !== started.id)] : sessions;
+      started && !isListed ? [started, ...listed.filter((s) => s.id !== started.id)] : listed;
     store.sessions.set(shown);
     if (!shown.some((s) => s.id === store.activeSessionId())) {
       store.activeSessionId.set(activeId || sessions[0].id);

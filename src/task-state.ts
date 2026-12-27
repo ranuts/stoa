@@ -3,6 +3,12 @@ import type { ChatMessage, Session, ToolCallRecord } from "./types";
 /** What an item is doing, from the user's point of view. */
 export type TaskState = "waiting" | "running" | "queued" | "done";
 
+/** Whether the newest reply ended in an error. */
+export function hasFailed(s: Session): boolean {
+  if (s.messagesLoaded === false) return Boolean(s.failed);
+  return Boolean(s.messages[s.messages.length - 1]?.error);
+}
+
 export interface TaskActivity {
   generatingSessionId: string | null;
   /** The running item needs an approval or an answer. */
@@ -18,25 +24,26 @@ export function taskStateOf(id: string, activity: TaskActivity): TaskState {
 export interface TaskGroups {
   waiting: Session[];
   active: Session[];
+  failed: Session[];
   done: Session[];
 }
 
 /** Splits items by what the user has to do about them. Blank ones are not items yet. */
 export function groupTasks(sessions: Session[], activity: TaskActivity): TaskGroups {
-  const groups: TaskGroups = { waiting: [], active: [], done: [] };
+  const groups: TaskGroups = { waiting: [], active: [], failed: [], done: [] };
   for (const s of sessions) {
     const state = taskStateOf(s.id, activity);
     const isBlank = s.messagesLoaded !== false && s.messages.length === 0;
     if (state === "waiting") groups.waiting.push(s);
     else if (state === "running") groups.active.unshift(s);
     else if (state === "queued") groups.active.push(s);
+    else if (hasFailed(s)) groups.failed.push(s);
     else if (!isBlank) groups.done.push(s);
   }
-  groups.done.sort(
-    (a, b) =>
-      Number(Boolean(b.pinned)) - Number(Boolean(a.pinned)) ||
-      (b.updatedAt ?? 0) - (a.updatedAt ?? 0),
-  );
+  const byRecency = (a: Session, b: Session) =>
+    Number(Boolean(b.pinned)) - Number(Boolean(a.pinned)) || (b.updatedAt ?? 0) - (a.updatedAt ?? 0);
+  groups.failed.sort(byRecency);
+  groups.done.sort(byRecency);
   return groups;
 }
 

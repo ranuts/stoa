@@ -57,6 +57,7 @@ import {
   snapshotAppStore,
   type AppStore,
 } from "../store/useAppStore";
+import { toRemoteSessions, withOpenThread } from "../remote-sessions";
 import { cleanupOldSpillFiles } from "../tools/sandbox";
 import { parseStoaUrl } from "../url-handler";
 import { cleanupOldVoiceFiles } from "../voice";
@@ -424,6 +425,7 @@ export function registerAppLifecycle(hooks: AppLifecycleHooks): void {
   const REMOTE_PUSH_INTERVAL_MS = 180;
   let lastRemotePushAt = 0;
   let remotePushTimer: ReturnType<typeof setTimeout> | null = null;
+  let cachedRemoteOpenKey = "";
   let cachedRemoteSessionsRef: ReturnType<AppStore["sessions"]> | null = null;
   let cachedRemoteSessionsSnap: NonNullable<RemoteDesktopSnapshot["sessions"]> = [];
   let sessionsRev = 0;
@@ -432,36 +434,18 @@ export function registerAppLifecycle(hooks: AppLifecycleHooks): void {
     const pending = store.pendingApproval();
     const question = store.pendingAskUser();
     const rawSessions = store.sessions();
-    if (rawSessions !== cachedRemoteSessionsRef) {
+    const generatingId = store.generatingSessionId();
+    const openIds = new Set(
+      [store.activeSessionId(), generatingId, ...store.remoteThreadIds()].filter(
+        (id): id is string => Boolean(id),
+      ),
+    );
+    const openKey = [...openIds].sort().join();
+    if (rawSessions !== cachedRemoteSessionsRef || openKey !== cachedRemoteOpenKey) {
+      cachedRemoteOpenKey = openKey;
       cachedRemoteSessionsRef = rawSessions;
       sessionsRev += 1;
-      const recent = [...rawSessions].sort((a, b) => (b.updatedAt ?? 0) - (a.updatedAt ?? 0));
-      cachedRemoteSessionsSnap = recent.slice(0, 20).map((s) => ({
-        id: s.id,
-        title: s.title,
-        updatedAt: s.updatedAt,
-        loaded: s.messagesLoaded !== false,
-        ...(s.loadError ? { loadFailed: true } : {}),
-        messages: s.messages.slice(-40).map((m) => ({
-          id: m.id,
-          role: m.role,
-          content: m.content,
-          reasoning: m.reasoning,
-          modelName: m.modelName,
-          metrics: m.metrics
-            ? { predTps: m.metrics.predTps, wallMs: m.metrics.wallMs }
-            : undefined,
-          sources: m.sources?.slice(0, 6),
-          toolCalls: m.toolCalls?.map((tc) => ({
-            id: tc.id,
-            name: tc.name,
-            args: tc.args,
-            result: tc.result?.slice(0, 800),
-          })),
-          error: m.error,
-          interrupted: m.interrupted,
-        })),
-      }));
+      cachedRemoteSessionsSnap = toRemoteSessions(rawSessions, openIds);
     }
     // Build live list of downloaded Local GGUFs + authorized CLI / Cloud models on Desktop
     const availableModels: RemoteAvailableModel[] = [];
@@ -543,28 +527,6 @@ export function registerAppLifecycle(hooks: AppLifecycleHooks): void {
     }
 
     const usage = getDailyUsageSummary(nowMs);
-    const generatingId = store.generatingSessionId();
-    const runningSess = rawSessions.find((s) => s.id === generatingId) ?? store.activeSession();
-    const lastAssist = runningSess.messages
-      .slice()
-      .reverse()
-      .find((m) => m.role === "assistant");
-    const runningTool = lastAssist?.toolCalls?.slice().reverse().find((tc) => tc.result === undefined);
-    const overlay = store.streamingOverlay();
-    const activeToolLabel = !store.isGenerating()
-      ? ""
-      : pending
-        ? pending.req.toolName
-        : runningTool
-          ? runningTool.name
-          : overlay?.reasoning && !overlay.content
-            ? "thinking"
-            : "";
-    const mcpServerCount =
-      store.mcpRegistryConns().length +
-      (store.mcpConn() ? 1 : 0) +
-      (store.chromeMcpConn() ? 1 : 0);
-
     const includeSessions = sessionsRev !== lastSentSessionsRev;
     lastSentSessionsRev = sessionsRev;
     return {
@@ -587,12 +549,10 @@ export function registerAppLifecycle(hooks: AppLifecycleHooks): void {
       enableThinking: store.enableThinking(),
       engineRssMb: store.engineRssMb(),
       contextOccupancyLabel: store.contextOccupancyLabel(),
-      activeToolLabel,
-      mcpServerCount,
       isGenerating: store.isGenerating(),
       generatingSessionId: generatingId,
       activeSessionId: store.activeSessionId(),
-      streamingOverlay: overlay,
+      streamingOverlay: store.streamingOverlay(),
       pendingApproval: pending
         ? {
             id: pending.id,
@@ -621,6 +581,7 @@ export function registerAppLifecycle(hooks: AppLifecycleHooks): void {
     store.queuedPrompts,
     store.queuedSessionIds,
     store.sessions,
+    store.remoteThreadIds,
     store.activeSessionId,
     store.streamingOverlay,
     store.isGenerating,
@@ -643,10 +604,12 @@ export function registerAppLifecycle(hooks: AppLifecycleHooks): void {
     store.enableThinking,
     store.engineRssMb,
     store.contextOccupancyLabel,
-    store.mcpRegistryConns,
-    store.mcpConn,
-    store.chromeMcpConn,
   ];
+  // A thread that ran stays in full, so a phone can quote its result when it ends
+  effect(() => {
+    const id = store.generatingSessionId();
+    if (desktop && id) store.remoteThreadIds.update((ids) => withOpenThread(ids, id));
+  });
   effect(() => {
     if (!desktop || !store.gatewayRunning() || !store.phoneAccess()) {
       if (remotePushTimer) clearTimeout(remotePushTimer);
@@ -791,6 +754,7 @@ export function registerAppLifecycle(hooks: AppLifecycleHooks): void {
               })),
               messagesLoaded: s.loaded !== false,
               loadError: s.loadFailed,
+              failed: s.failed,
             })),
             st.activeSessionId,
           );
@@ -905,18 +869,24 @@ export function registerAppLifecycle(hooks: AppLifecycleHooks): void {
     }
 
     let cancelled = false;
+    let stateVersion = "";
     let timer: ReturnType<typeof setTimeout> | null = null;
     const poll = async () => {
       if (cancelled) return;
       let nextDelay = 1200;
       try {
-        const res = await fetchRemoteDesktopStatus(cfg);
+        if (untracked(() => store.remoteStateStale())) {
+          stateVersion = "";
+          store.remoteStateStale.set(false);
+        }
+        const res = await fetchRemoteDesktopStatus(cfg, stateVersion);
         if (cancelled) return;
+        if (res.state) stateVersion = res.version ?? "";
         store.remoteConnected.set(true);
         store.remoteLastError.set("");
         if (res.rttMs) store.remoteRttMs.set(res.rttMs);
         applySnapshot(res.state);
-        if (res.state?.isGenerating) nextDelay = 350;
+        if (store.isGenerating()) nextDelay = 350;
       } catch (err) {
         if (!cancelled) store.remoteConnected.set(false);
         if (err instanceof RemoteHttpError && (err.status === 401 || err.status === 403)) {

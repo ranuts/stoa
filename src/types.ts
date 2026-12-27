@@ -158,9 +158,13 @@ export interface Session {
   workspaceDir?: string;
   unread?: boolean;
   messagesLoaded?: boolean;
+  /** While the messages are not loaded: the newest reply ended in an error. */
+  failed?: boolean;
   /** The thread file exists but could not be read; it must never be overwritten. */
   loadError?: boolean;
   searchSnippet?: string;
   forkOriginCount?: number;
   cliSessionIds?: Partial<Record<"claude" | "codex" | "gemini", string>>;
+  /** The last message each CLI session has seen; anything after it makes the session stale. */
+  cliSyncedIds?: Partial<Record<"claude" | "codex" | "gemini", string>>;
 }

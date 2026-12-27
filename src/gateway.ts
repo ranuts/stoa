@@ -66,8 +66,6 @@ export interface RemoteDesktopSnapshot {
   enableThinking?: boolean;
   engineRssMb?: number | null;
   contextOccupancyLabel?: string;
-  activeToolLabel?: string;
-  mcpServerCount?: number;
   isGenerating: boolean;
   /** The thread that is running, which need not be the one open on the desktop. */
   generatingSessionId?: string | null;
@@ -88,9 +86,11 @@ export interface RemoteDesktopSnapshot {
     id: string;
     title: string;
     updatedAt?: number;
-    /** False while the desktop has not read this thread from disk; `load_session` asks for it. */
+    /** False while only the title is sent; `load_session` asks for the messages. */
     loaded?: boolean;
     loadFailed?: boolean;
+    /** The newest reply ended in an error. */
+    failed?: boolean;
     messages: Array<{
       id: string;
       role: "user" | "assistant";
@@ -121,7 +121,6 @@ export type RemoteIncomingCommand =
   | { type: "set_permission"; mode: "readonly" | "ask" }
   | { type: "set_auto_route"; enabled: boolean }
   | { type: "set_turn_options"; webSearchEnabled?: boolean; enableThinking?: boolean }
-  | { type: "new_session" }
   | { type: "add_memory"; id: string; content: string; scope: string; createdAt: number };
 
 export function getGatewayLanIp(): string | null {
@@ -421,8 +420,7 @@ export async function startLocalGateway(opts: GatewayOptions): Promise<string> {
           | "select_model"
           | "set_permission"
           | "set_auto_route"
-          | "set_turn_options"
-          | "new_session";
+          | "set_turn_options";
         sessionId?: string;
         text?: string;
         modelId?: string;
@@ -490,8 +488,6 @@ export async function startLocalGateway(opts: GatewayOptions): Promise<string> {
             ? { enableThinking: ev.enableThinking }
             : {}),
         });
-      } else if (ev.__stoa_remote === "new_session") {
-        opts.onRemoteCommand?.({ type: "new_session" });
       } else if (ev.__stoa_remote === "add_memory" && ev.content) {
         opts.onRemoteCommand?.({
           type: "add_memory",

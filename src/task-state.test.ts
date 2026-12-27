@@ -40,6 +40,20 @@ describe("Items and their states", () => {
     expect(groups.done.map((s) => s.id)).toEqual(["old", "new", "lazy"]);
   });
 
+  test("keeps an item that stopped on an error apart from the finished ones", () => {
+    const activity = { generatingSessionId: null, needsUser: false, queuedSessionIds: [] };
+    const groups = groupTasks(
+      [
+        session("ok"),
+        session("bad", { messages: [msg("u", "user"), msg("a", "assistant", { error: "boom" })] }),
+        session("bad-unread", { messages: [], messagesLoaded: false, failed: true }),
+      ],
+      activity,
+    );
+    expect(groups.failed.map((s) => s.id)).toEqual(["bad", "bad-unread"]);
+    expect(groups.done.map((s) => s.id)).toEqual(["ok"]);
+  });
+
   test("pairs requests with replies and shows the full request as the heading", () => {
     const turns = toTurns([msg("u1", "user"), msg("a1", "assistant"), msg("u2", "user")]);
     expect(turns.map((t) => [t.user?.id, t.reply?.id])).toEqual([

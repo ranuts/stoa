@@ -19,6 +19,7 @@ import { MessageList } from "./src/components/MessageList";
 import { MobileRemoteHub } from "./src/components/MobileRemoteHub";
 import { ModalHost } from "./src/components/ModalHost";
 import { RemoteModelSheet } from "./src/components/RemoteModelSheet";
+import { withOpenThread } from "./src/remote-sessions";
 import { ScheduledPage } from "./src/components/ScheduledPage";
 import { SettingsHost } from "./src/components/SettingsHost";
 import { Sidebar } from "./src/components/Sidebar";
@@ -302,11 +303,24 @@ function App() {
   }
 
   function reportRemoteError(err: unknown) {
+    // The setting shown was only a guess, so ask for the real one again
+    store.remoteStateStale.set(true);
     showNotice(err instanceof Error ? err.message : String(err));
   }
 
   function updateSession(id: string, fn: (s: Session) => Session) {
-    store.sessions.set(store.sessions().map((s) => (s.id === id ? fn(s) : s)));
+    store.sessions.set(
+      store.sessions().map((s) => {
+        if (s.id !== id) return s;
+        const next = fn(s);
+        // Phones keep what they read until this moves, so every change to the messages moves it
+        const isStale =
+          s.messagesLoaded !== false &&
+          next.messages !== s.messages &&
+          next.updatedAt === s.updatedAt;
+        return isStale ? { ...next, updatedAt: Date.now() } : next;
+      }),
+    );
   }
 
   const {
@@ -340,6 +354,7 @@ function App() {
             ...list,
           ]);
         }
+        if (sessionId) store.remoteThreadIds.update((ids) => withOpenThread(ids, sessionId));
         void sendPrompt(cmd.text, cmd.sessionId, []);
       } else if (cmd.type === "approval") {
         const pending = store.pendingApproval();
@@ -352,9 +367,8 @@ function App() {
       } else if (cmd.type === "abort") {
         if (!cmd.sessionId || cmd.sessionId === store.generatingSessionId()) abortActiveTurn();
       } else if (cmd.type === "load_session") {
+        store.remoteThreadIds.update((ids) => withOpenThread(ids, cmd.sessionId));
         void turns.ensureMessagesLoaded(cmd.sessionId);
-      } else if (cmd.type === "new_session") {
-        openOrCreateEmptyThread(store);
       } else if (cmd.type === "set_permission") {
         setPermissionMode(cmd.mode);
       } else if (cmd.type === "set_auto_route") {
@@ -859,7 +873,10 @@ function App() {
           if (!cfg) return;
           const next = !store.remoteWebSearchEnabled();
           store.remoteWebSearchEnabled.set(next);
-          void setRemoteDesktopTurnOptions(cfg, { webSearchEnabled: next }).catch(reportRemoteError);
+          void setRemoteDesktopTurnOptions(cfg, { webSearchEnabled: next }).catch((err) => {
+            store.remoteWebSearchEnabled.set(!next);
+            reportRemoteError(err);
+          });
           return;
         }
         store.webSearchEnabled.update((v) => !v);
@@ -873,7 +890,10 @@ function App() {
           if (!cfg) return;
           const next = !store.remoteEnableThinking();
           store.remoteEnableThinking.set(next);
-          void setRemoteDesktopTurnOptions(cfg, { enableThinking: next }).catch(reportRemoteError);
+          void setRemoteDesktopTurnOptions(cfg, { enableThinking: next }).catch((err) => {
+            store.remoteEnableThinking.set(!next);
+            reportRemoteError(err);
+          });
           return;
         }
         store.enableThinking.update((v) => !v);
@@ -1562,16 +1582,25 @@ function App() {
         onSelectAuto={() => {
           const cfg = store.remoteDesktop();
           if (!cfg) return;
+          const before = store.remoteAutoRoute();
           store.remoteAutoRoute.set(true);
-          void setRemoteDesktopAutoRoute(cfg, true).catch(reportRemoteError);
+          void setRemoteDesktopAutoRoute(cfg, true).catch((err) => {
+            store.remoteAutoRoute.set(before);
+            reportRemoteError(err);
+          });
         }}
         models={store.remoteAvailableModels}
         onSelectModel={(m) => {
           const cfg = store.remoteDesktop();
           if (!cfg) return;
+          const before = { name: store.remoteModelName(), auto: store.remoteAutoRoute() };
           store.remoteModelName.set(m.label);
           store.remoteAutoRoute.set(false);
-          void selectRemoteDesktopModel(cfg, m.id).catch(reportRemoteError);
+          void selectRemoteDesktopModel(cfg, m.id).catch((err) => {
+            store.remoteModelName.set(before.name);
+            store.remoteAutoRoute.set(before.auto);
+            reportRemoteError(err);
+          });
         }}
         onClose={() => remoteModelSheetOpen.set(false)}
       />

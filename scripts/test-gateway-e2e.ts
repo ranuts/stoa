@@ -276,8 +276,18 @@ try {
   gwProc.stdin.write(`${JSON.stringify({ type: "state", snapshot: { modelName: "m1", sessions: [] } })}\n`);
   await Bun.sleep(100);
   const status = (await (await fetch(`${base}/stoa/v1/status`, { headers: phone })).json()) as {
+    version: string;
     state: { iv?: string; ct?: string };
   };
+  const statusSince = async (version: string) =>
+    (await (
+      await fetch(`${base}/stoa/v1/status`, { headers: { ...phone, "X-Stoa-State": version } })
+    ).json()) as { version: string; state: unknown };
+  assert((await statusSince(status.version)).state === null, "An unchanged state was sent again");
+  gwProc.stdin.write(`${JSON.stringify({ type: "state", snapshot: { modelName: "m2" } })}\n`);
+  await Bun.sleep(100);
+  const changed = await statusSince(status.version);
+  assert(changed.state !== null && changed.version !== status.version, "A changed state was not sent");
   const state = await decryptE2eeJson<{ modelName: string }>(status.state, e2eeKey, "state");
   assert(state?.modelName === "m1", "Phone cannot open the desktop state");
 
