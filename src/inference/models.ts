@@ -1,3 +1,5 @@
+import type { EngineBackend } from "../types";
+
 export interface ModelSpec {
   id: string;
   name: string;
@@ -6,6 +8,14 @@ export interface ModelSpec {
   rssGb: number;
   isMoe?: boolean;
   isCustom?: boolean;
+  /** Ultra-low-bit quant (IQ1/IQ2/sub-2-bit) that benefits from stricter anti-repetition sampling. */
+  isUltraLowBit?: boolean;
+  /** Model natively exposes Multi-Token Prediction (MTP) heads for draft-mtp speculation. */
+  supportsMtp?: boolean;
+  /** Preferred backend driver when the user picks this model ("pick the model, not the engine"). */
+  preferredBackend?: EngineBackend;
+  /** Model slug passed to `fermion serve <slug>` when running on the Fermion driver. */
+  fermionModelId?: string;
   localPath?: string;
   draftHfRepo?: string;
   hfRepo: string;
@@ -59,6 +69,7 @@ export const MODELS: ModelSpec[] = [
     quant: "Q4_K_M",
     sizeLabel: "8.8 GB",
     rssGb: 8.8,
+    draftHfRepo: "unsloth/gemma-4-E2B-it-GGUF:Q4_K_M",
     hfRepo: "HauhauCS/Gemma4-12B-QAT-Uncensored-HauhauCS-Balanced",
     hfFileHint: "Gemma4-12B-QAT-Uncensored-HauhauCS-Balanced-Q4_K_M.gguf",
     defaultPresetId: "logic-12b",
@@ -108,11 +119,28 @@ export const MODELS: ModelSpec[] = [
     sizeLabel: "16.2 GB",
     rssGb: 16.2,
     isMoe: true,
+    draftHfRepo: "unsloth/gemma-4-E2B-it-GGUF:Q4_K_M",
     hfRepo: "unsloth/gemma-4-26B-A4B-it-GGUF",
     hfFileHint: "gemma-4-26B-A4B-it-Q4_K_M.gguf",
     defaultPresetId: "logic-12b",
     description: "32 GB+ Sparse MoE · 4B active · auto --cpu-moe",
     descZh: "32 GB+ 稀疏 MoE · 4B 激活 · 自动 CPU 分流",
+  },
+  {
+    id: "qwen3.5-35b-ud-iq2",
+    name: "Qwen3.5-35B-A3B · UD-IQ2",
+    quant: "UD-IQ2_XXS",
+    sizeLabel: "10.8 GB",
+    rssGb: 10.8,
+    isMoe: true,
+    isUltraLowBit: true,
+    supportsMtp: true,
+    draftHfRepo: "Qwen/Qwen3-0.6B-GGUF:Q8_0",
+    hfRepo: "unsloth/Qwen3.5-35B-A3B-GGUF",
+    hfFileHint: "Qwen3.5-35B-A3B-UD-IQ2_XXS.gguf",
+    defaultPresetId: "fast-9b",
+    description: "16 GB Dynamic Ultra-Low-Bit MoE · 3B active · llama.cpp native",
+    descZh: "16 GB 动态超低比特 MoE · 3B 激活 · llama.cpp 原生直跑",
   },
   {
     id: "qwen3.5-35b-moe",
@@ -121,10 +149,28 @@ export const MODELS: ModelSpec[] = [
     sizeLabel: "20.5 GB",
     rssGb: 20.5,
     isMoe: true,
+    supportsMtp: true,
+    draftHfRepo: "Qwen/Qwen3-0.6B-GGUF:Q8_0",
     hfRepo: "unsloth/Qwen3.5-35B-A3B-GGUF",
     hfFileHint: "Qwen3.5-35B-A3B-Q4_K_M.gguf",
     defaultPresetId: "fast-9b",
     description: "32–48 GB Sparse MoE · 3B active · 50–100 tok/s",
     descZh: "32–48 GB 稀疏 MoE · 3B 激活 · 极速生成",
+  },
+  {
+    id: "neutrino-2",
+    name: "Neutrino-2 (26.4B Looped)",
+    quant: "SUB-2BIT",
+    sizeLabel: "4.8 GB",
+    rssGb: 6.3,
+    isMoe: true,
+    isUltraLowBit: true,
+    preferredBackend: "fermion",
+    fermionModelId: "neutrino-2",
+    hfRepo: "FermionResearch/Neutrino-2",
+    hfFileHint: "neutrino-2",
+    defaultPresetId: "deep-think",
+    description: "4.8 GB sub-2-bit Looped MoE · 100+ tok/s · 131K KV in 6.3 GB (via fermion)",
+    descZh: "4.8 GB 亚 2-bit 循环 MoE · 100+ tok/s · 6.3 GB 跑 131K（Fermion 后端）",
   },
 ];

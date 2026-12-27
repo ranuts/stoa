@@ -4,6 +4,7 @@ Process notes, architecture decisions, and verification logs for `chaxus/stoa`.
 
 | Date | Entry | Summary |
 | --- | --- | --- |
+| 2026-12-27 | [unified-inference-backends-auto-tuner-and-repetition-guard](2026-12-27-unified-inference-backends-auto-tuner-and-repetition-guard.md) | Add pluggable `llama`/`mlx`/`fermion` drivers, hardware auto-tuner, anti-repetition guard, `reasoning_effort`, and `bench:local` |
 | 2026-12-27 | [split-inference-and-harness-layers](2026-12-27-split-inference-and-harness-layers.md) | Organize `src/inference/` and `src/harness/` with a mechanical dependency boundary guard |
 | 2026-12-27 | [gateway-529-metrics-relay-revocation-and-ux-polish](2026-12-27-gateway-529-metrics-relay-revocation-and-ux-polish.md) | Persist Relay `revokedClientIds` across DO hibernation, upgrade Gateway with `529/500/402` failover, `anthropic-beta` passthrough, multimodal length & prefix routing, and `__stoa_metric` reporting to `provider-pool`, unlock Codex/Gemini CLI session resume, add dynamic `RouterPoolHints`, fix macOS `/tmp` symlink false blocks, pause background Mobile LAN polling, fail pending WS commands on disconnect, debounce Keychain saves, and polish Connectors/Network settings |
 | 2026-12-27 | [scheduled-task-approval-timeout](2026-12-27-scheduled-task-approval-timeout.md) | Yield stalled scheduled task approvals after 5m when another scheduled task is due |

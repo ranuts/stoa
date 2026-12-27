@@ -223,7 +223,11 @@ export function ModelsTab(props: SettingsModalProps) {
           <View class="flex-row items-center gap-1.5">
             <If
               when={
-                !cached() && !m().isCustom && !active() && props.engineBackend() !== "mlx"
+                !cached() &&
+                !m().isCustom &&
+                !active() &&
+                props.engineBackend() !== "mlx" &&
+                m().preferredBackend !== "fermion"
               }
             >
               <View
@@ -236,7 +240,15 @@ export function ModelsTab(props: SettingsModalProps) {
                 </Text>
               </View>
             </If>
-            <If when={cached() || m().isCustom || active() || props.engineBackend() === "mlx"}>
+            <If
+              when={
+                cached() ||
+                m().isCustom ||
+                active() ||
+                props.engineBackend() === "mlx" ||
+                m().preferredBackend === "fermion"
+              }
+            >
             <View
               role="button"
               class={`px-3 py-1.5 rounded-lg transition-all ${

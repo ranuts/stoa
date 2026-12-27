@@ -2,11 +2,13 @@ import { maskSecretsForCloud } from "../secret-mask";
 import type {
   ChatMessage,
   OpenAIToolDef,
+  ReasoningEffort,
   RouteTarget,
   ServerStatus,
   ToolCallRecord,
   TurnMetrics,
 } from "../types";
+import { createRepetitionGuard } from "./stream-guard";
 
 function normalizeBaseUrl(raw: string, fallback = "http://127.0.0.1:8080"): string {
   return raw.trim().replace(/\/+$/, "") || fallback;
@@ -129,6 +131,8 @@ export interface StreamChatParams {
   history: ChatMessage[];
   extraMessages?: Array<Record<string, unknown>>;
   enableThinking: boolean;
+  /** Optional graded reasoning budget (`none` | `low` | `medium` | `high`) for engines that support it. */
+  reasoningEffort?: ReasoningEffort;
   cachePrompt: boolean;
   strictJson?: boolean;
   tools?: OpenAIToolDef[];
@@ -136,6 +140,12 @@ export interface StreamChatParams {
   noToolCalls?: boolean;
   maxTokens: number;
   temperature: number;
+  /** Optional anti-repetition sampling parameters for local/low-bit models (auto-dropped if a server declines them). */
+  minP?: number;
+  repeatPenalty?: number;
+  presencePenalty?: number;
+  /** Enables streaming n-gram repetition-loop circuit breaking (defaults to true for local routes). */
+  detectRepetitionLoop?: boolean;
   signal: AbortSignal;
   /** Optional per-chunk idle timeout in ms (defaults to 90_000) to abort stalled SSE streams. */
   streamIdleTimeoutMs?: number;
@@ -779,19 +789,39 @@ function readReasoning(part: { reasoning_content?: string; reasoning?: unknown }
   return typeof part.reasoning === "string" && part.reasoning ? part.reasoning : undefined;
 }
 
-type DeclinedParam = "temperature" | "max_tokens" | "thinking";
+type DeclinedParam =
+  | "temperature"
+  | "max_tokens"
+  | "thinking"
+  | "reasoning_effort"
+  | "min_p"
+  | "repeat_penalty"
+  | "presence_penalty";
 
 /** Settings a model turned down, so that its later requests leave them out. */
 const declinedParams = new Map<string, Set<DeclinedParam>>();
 
 function withoutDeclined(
-  { temperature, max_tokens, thinking, ...rest }: Record<string, unknown>,
+  {
+    temperature,
+    max_tokens,
+    thinking,
+    reasoning_effort,
+    min_p,
+    repeat_penalty,
+    presence_penalty,
+    ...rest
+  }: Record<string, unknown>,
   declined: Set<DeclinedParam>,
 ): Record<string, unknown> {
   return {
     ...rest,
     ...(declined.has("temperature") ? {} : { temperature }),
     ...(declined.has("thinking") ? {} : { thinking }),
+    ...(declined.has("reasoning_effort") ? {} : { reasoning_effort }),
+    ...(declined.has("min_p") ? {} : { min_p }),
+    ...(declined.has("repeat_penalty") ? {} : { repeat_penalty }),
+    ...(declined.has("presence_penalty") ? {} : { presence_penalty }),
     ...(declined.has("max_tokens") ? { max_completion_tokens: max_tokens } : { max_tokens }),
   };
 }
@@ -803,7 +833,16 @@ function declinedIn(
   known: Set<DeclinedParam>,
 ): DeclinedParam | undefined {
   if (!known.has("max_tokens") && errorBody.includes("max_completion_tokens")) return "max_tokens";
-  return (["temperature", "thinking"] as const).find(
+  return (
+    [
+      "temperature",
+      "thinking",
+      "reasoning_effort",
+      "min_p",
+      "repeat_penalty",
+      "presence_penalty",
+    ] as const
+  ).find(
     (name) => name in payload && !known.has(name) && new RegExp(`\\b${name}\\b`).test(errorBody),
   );
 }
@@ -890,6 +929,12 @@ export async function streamChat(params: StreamChatParams): Promise<StreamChatRe
   if (params.route === "local") {
     payload.cache_prompt = params.cachePrompt;
     payload.chat_template_kwargs = { enable_thinking: params.enableThinking };
+    if (params.reasoningEffort) payload.reasoning_effort = params.reasoningEffort;
+    if (typeof params.minP === "number") payload.min_p = params.minP;
+    if (typeof params.repeatPenalty === "number") payload.repeat_penalty = params.repeatPenalty;
+    if (typeof params.presencePenalty === "number") payload.presence_penalty = params.presencePenalty;
+  } else if (params.reasoningEffort && params.reasoningEffort !== "none") {
+    payload.reasoning_effort = params.reasoningEffort;
   }
 
   if (params.strictJson) {
@@ -937,6 +982,8 @@ export async function streamChat(params: StreamChatParams): Promise<StreamChatRe
   let streamChunkError: string | null = null;
   // Some providers send only one of the two, so either will do
   let sawEnd = false;
+  const repGuard =
+    (params.detectRepetitionLoop ?? params.route === "local") ? createRepetitionGuard() : null;
 
   const processOpenAiLine = (rawLine: string): boolean | void => {
     const line = rawLine.trim();
@@ -966,7 +1013,18 @@ export async function streamChat(params: StreamChatParams): Promise<StreamChatRe
         sawEnd = true;
       }
       const delta = chunk.choices?.[0]?.delta;
-      if (delta) takeParts(delta);
+      if (delta) {
+        takeParts(delta);
+        if (repGuard && delta.content && repGuard.push(delta.content)) {
+          const note =
+            "\n\n[Stopped: repetition loop detected — try a shorter context or switch model]";
+          text += note;
+          params.onDelta({ content: note });
+          finishReason = "repetition_loop";
+          sawEnd = true;
+          return false;
+        }
+      }
       if (delta?.tool_calls) {
         for (const tc of delta.tool_calls) {
           let idx: number;

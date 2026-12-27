@@ -2,6 +2,7 @@ import * as fs from "fs/promises";
 import os from "os";
 import process, { type ChildProcess, spawn } from "process";
 import { checkServerHealth } from "./client";
+import { BACKEND_DRIVERS, buildFermionArgs, buildMlxArgs, resolveEffectiveBackend } from "./backends";
 import type { ContextMode } from "./fit";
 import { splitGgufParts } from "./hf-search";
 import { downloadHfFile, hfFileUrl, modelDownloadIo } from "./model-file-download";
@@ -515,6 +516,18 @@ async function resolveLlamaServerBinary(): Promise<string> {
   return "llama-server";
 }
 
+async function resolveFermionBinary(): Promise<string> {
+  const candidates = ["/opt/homebrew/bin/fermion", "/usr/local/bin/fermion"];
+  for (const bin of candidates) {
+    try {
+      if (await fs.exists(bin)) return bin;
+    } catch {
+      // ignore
+    }
+  }
+  return "fermion";
+}
+
 export function buildEngineArgs(
   opts: Pick<
     EngineLaunchOptions,
@@ -579,7 +592,7 @@ export function buildEngineArgs(
       "--spec-ngram-simple-size-m",
       "32",
     );
-  } else if (opts.specMode === "draft" && opts.model.draftHfRepo) {
+  } else if (opts.specMode === "draft" && opts.model.draftHfRepo && opts.contextMode !== "64k-q4") {
     args.push(
       "--spec-type",
       "draft-simple,ngram-simple",
@@ -761,18 +774,19 @@ export async function startManagedEngine(opts: EngineLaunchOptions): Promise<voi
 
   let child: ChildProcess;
 
-  const usesMlx = opts.backend === "mlx" && detectPlatform() === "macos";
-  if (usesMlx) {
+  const effectiveBackend = resolveEffectiveBackend(opts.model, opts.backend, detectPlatform());
+  const driver = BACKEND_DRIVERS[effectiveBackend];
+  if (effectiveBackend === "fermion") {
+    opts.onLog(`Starting Fermion server for ${opts.model.name}…`);
+    const fermionBin = await resolveFermionBinary();
+    if (myGen !== launchGen) {
+      throw new Error("Engine launch superseded by a newer request");
+    }
+    const fermionArgs = buildFermionArgs(opts.model, opts.port, opts.contextMode, Boolean(opts.ecoMode));
+    child = spawnEngine(fermionBin, fermionArgs);
+  } else if (effectiveBackend === "mlx") {
     opts.onLog(`Starting Apple MLX server for ${opts.model.name}…`);
-    const mlxArgs = [
-      "--model",
-      opts.model.hfRepo,
-      "--host",
-      "127.0.0.1",
-      "--port",
-      String(opts.port),
-    ];
-    child = spawnEngine("mlx_lm.server", mlxArgs);
+    child = spawnEngine("mlx_lm.server", buildMlxArgs(opts.model, opts.port));
   } else {
     let slotDir = opts.slotSavePath;
     if (!slotDir && process.dataDir) {
@@ -848,7 +862,7 @@ export async function startManagedEngine(opts: EngineLaunchOptions): Promise<voi
   const repos = [opts.model.hfRepo, opts.model.draftHfRepo].filter((r): r is string => Boolean(r));
   try {
     await waitForEngineReady({
-      expectedModel: usesMlx ? null : opts.model.id,
+      expectedModel: driver.reportsAliasModelId ? opts.model.id : null,
       isAlive: () => !exited && activeChild === child && myGen === launchGen,
       probe: () => checkServerHealth(baseUrl),
       downloadedBytes: () => measureDownloadedBytes(repos),

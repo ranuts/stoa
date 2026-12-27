@@ -260,8 +260,9 @@ export function createEngineActions(hooks: EngineActionHooks, loadCredentials = 
       const error = err instanceof Error ? err.message : String(err);
       store.engineLog.set(error);
       if (modelStartCancelled) return tr(store.locale(), "notices.modelStartStopped");
-      const usesMlx = store.engineBackend() === "mlx";
-      if (!usesMlx && (err instanceof EngineMissingError || !(await engineInstalled()))) {
+      const usesExternalBackend =
+        store.engineBackend() === "mlx" || model.preferredBackend === "fermion";
+      if (!usesExternalBackend && (err instanceof EngineMissingError || !(await engineInstalled()))) {
         waitingForEngine = model;
         if (!background) openNeededPrograms();
         const missing = tr(store.locale(), "notices.missingLlamaServer");

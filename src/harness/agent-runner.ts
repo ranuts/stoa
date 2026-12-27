@@ -1,6 +1,8 @@
 import type { CliAgentId } from "../cli-backend";
 import { isReadOnlyShellCall } from "./hitl";
+import { recommendSamplingProfile } from "../inference/auto-tuner";
 import { dropSignedThinking, isCutOff, isRefusal, streamChat } from "../inference/client";
+import { MODELS } from "../inference/models";
 import type { StreamingOverlay } from "../components/MessageList";
 import type { WebSetupDecision } from "../components/WebSetupModal";
 import { detectPreferredResponseLang } from "./tools/sandbox";
@@ -699,31 +701,46 @@ export async function executeAssistantTurn(ctx: AgentTurnContext): Promise<strin
                 pacer.push(delta.content ?? "", delta.reasoning ?? "");
               },
             })
-          : await streamChat({
-              route: effectiveRoute,
-              baseUrl: activeBaseUrl,
-              apiKey: activeApiKey,
-              modelId: activeModelId,
-              history: docsMessage ? [docsMessage, ...hist] : hist,
-              extraMessages: extra,
-              systemPrompt: effectiveSystem,
-              enableThinking: effectiveThinking,
-              cachePrompt: ctx.cachePrompt,
-              strictJson: ctx.strictJson,
-              maxTokens: effectiveMaxTokens,
-              temperature: ctx.temperature,
-              // Without its tools a cloud request would miss the cache; a local one is shorter without
-              tools:
-                openAiTools.length > 0 && (allowTools || effectiveRoute === "cloud")
-                  ? openAiTools
-                  : undefined,
-              noToolCalls: !allowTools,
-              signal: ctx.abortSignal,
-              onDelta: (delta) => {
-                emittedAnyDelta = true;
-                pacer.push(delta.content ?? "", delta.reasoning ?? "");
-              },
-            });
+          : await (() => {
+              const localSpec =
+                effectiveRoute === "local"
+                  ? MODELS.find((m) => m.id === activeModelId)
+                  : undefined;
+              const localSampling =
+                effectiveRoute === "local"
+                  ? recommendSamplingProfile(localSpec ?? { quant: "Q4_K_M" })
+                  : undefined;
+              return streamChat({
+                route: effectiveRoute,
+                baseUrl: activeBaseUrl,
+                apiKey: activeApiKey,
+                modelId: activeModelId,
+                history: docsMessage ? [docsMessage, ...hist] : hist,
+                extraMessages: extra,
+                systemPrompt: effectiveSystem,
+                enableThinking: effectiveThinking,
+                reasoningEffort:
+                  effectiveRoute === "local" ? (effectiveThinking ? "high" : "none") : undefined,
+                cachePrompt: ctx.cachePrompt,
+                strictJson: ctx.strictJson,
+                maxTokens: effectiveMaxTokens,
+                temperature: ctx.temperature,
+                minP: localSampling?.minP,
+                repeatPenalty: localSampling?.repeatPenalty,
+                presencePenalty: localSampling?.presencePenalty,
+                // Without its tools a cloud request would miss the cache; a local one is shorter without
+                tools:
+                  openAiTools.length > 0 && (allowTools || effectiveRoute === "cloud")
+                    ? openAiTools
+                    : undefined,
+                noToolCalls: !allowTools,
+                signal: ctx.abortSignal,
+                onDelta: (delta) => {
+                  emittedAnyDelta = true;
+                  pacer.push(delta.content ?? "", delta.reasoning ?? "");
+                },
+              });
+            })();
         pacer.flushAll();
         if (result.incomplete) {
           if (cliAgent && !ctx.abortSignal.aborted) forgetCliSession(cliAgent);

@@ -1,6 +1,7 @@
 export type Role = "user" | "assistant";
 export type RouteTarget = "local" | "cloud";
-export type EngineBackend = "llama.cpp" | "mlx";
+export type EngineBackend = "llama.cpp" | "mlx" | "fermion";
+export type ReasoningEffort = "none" | "low" | "medium" | "high";
 
 export interface DeliverableFile {
   path: string;
@@ -156,9 +157,13 @@ export interface PresetProfile {
   label: string;
   subtitle: string;
   enableThinking: boolean;
+  reasoningEffort?: ReasoningEffort;
   cachePrompt: boolean;
   maxTokens: number;
   temperature: number;
+  minP?: number;
+  repeatPenalty?: number;
+  presencePenalty?: number;
   systemPrompt: string;
 }
 

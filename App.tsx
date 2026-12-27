@@ -911,7 +911,9 @@ function App() {
       cloudProviderUrls={store.cloudProviderUrls}
       cloudProviderModels={store.cloudProviderModels}
       onSelectLocalModel={(m) => {
-        if (!m.isCustom && store.engineBackend() !== "mlx" && !store.cachedModels()[m.id]) {
+        const managesOwnWeights =
+          store.engineBackend() === "mlx" || m.preferredBackend === "fermion";
+        if (!m.isCustom && !managesOwnWeights && !store.cachedModels()[m.id]) {
           void actions.handleDownloadModel(m);
           return;
         }

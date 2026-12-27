@@ -42,7 +42,8 @@
     "deploy:ota": "bunx wrangler@4.177.0 deploy --config ota/wrangler.jsonc",
     "ota": "bun scripts/publish-ota.ts",
     "ota:ci": "gh workflow run publish-ota.yml --ref main",
-    "ota:status": "bun scripts/publish-ota.ts --status"
+    "ota:status": "bun scripts/publish-ota.ts --status",
+    "bench:local": "bun scripts/bench-local.ts"
   },
   "dependencies": {
     "ranlexer": "^0.3.0"
