@@ -96,6 +96,8 @@
         "/opt/homebrew/bin/node",
         "/usr/local/bin/node",
         "/usr/bin/node",
+        "node.exe",
+        "cmd.exe",
         "powershell.exe",
         "where.exe",
         "claude",

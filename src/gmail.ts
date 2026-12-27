@@ -2,7 +2,7 @@ import { openUrl } from "nsh";
 import { spawn } from "process";
 import type { OpenAIToolDef } from "./harness";
 import { loadCloudApiKeySecure, saveCloudApiKeySecure } from "./keychain";
-import { detectPlatform, resolveJsRuntimeBinary } from "./platform";
+import { detectPlatform, spawnJsRuntime } from "./platform";
 
 export const DEFAULT_STOA_AUTH_ORIGIN = "https://auth.chaxus.com";
 const KEYCHAIN_ACCOUNT = "google-gmail";
@@ -105,7 +105,7 @@ export async function disconnectGoogleGmail(): Promise<void> {
 export async function connectGoogleGmailOneClick(
   authOrigin = DEFAULT_STOA_AUTH_ORIGIN,
 ): Promise<GmailSession> {
-  const nodeBin = await resolveJsRuntimeBinary();
+  const child = await spawnJsRuntime(GMAIL_LOOPBACK_SCRIPT);
   let cleanOrigin = authOrigin.trim();
   while (cleanOrigin.endsWith("/")) cleanOrigin = cleanOrigin.slice(0, -1);
 
@@ -118,10 +118,6 @@ export async function connectGoogleGmailOneClick(
       settled = true;
       fn();
     };
-
-    const child = spawn(nodeBin, ["--input-type=module", "-e", GMAIL_LOOPBACK_SCRIPT], {
-      lines: true,
-    });
 
     child.on("stdout", (line) => {
       const trimmed = line.trim();

@@ -1,7 +1,7 @@
 import * as fs from "fs/promises";
-import process, { type ChildProcess, run, spawn } from "process";
+import process, { type ChildProcess, spawn } from "process";
 import { parseInlineMarkdown, parseMarkdown, type MarkdownInline } from "ranlexer/markdown";
-import { detectPlatform, resolveJsRuntimeBinary } from "./platform";
+import { detectPlatform, findJsRuntime, spawnJsRuntime } from "./platform";
 import { maskSecretsForCloud } from "./secret-mask";
 
 export type SpeechLang = "auto" | "zh" | "en" | "ja" | "ko";
@@ -125,10 +125,6 @@ export function setCloudVoiceEnabled(enabled: boolean): void {
   cloudVoiceEnabled = enabled;
 }
 
-export function isCloudVoiceEnabled(): boolean {
-  return cloudVoiceEnabled;
-}
-
 let activeSpeaker: ChildProcess | null = null;
 let speakGeneration = 0;
 
@@ -146,9 +142,11 @@ function escapeXml(s: string): string {
   return out;
 }
 
-const NEURAL_TTS_NODE_SCRIPT = `
-const fs=require("fs"),crypto=require("crypto");
-const [voice,xmlLang,textPath,outPath]=process.argv.slice(1);
+/** Runs after a line that sets `ARGS` to the voice, its language, the text file and the sound file. */
+const NEURAL_TTS_SCRIPT = `
+import fs from "node:fs";
+import crypto from "node:crypto";
+const [voice,xmlLang,textPath,outPath]=ARGS;
 const text=fs.readFileSync(textPath,"utf8");
 const TOKEN="6A5AA1D4EAFF4E9FB37E23D68491D6F4";
 const EDGE_COPY="Copyright (C) Microsoft Corporation. All rights reserved.";
@@ -331,7 +329,6 @@ export function prepareCloudSpeechChunks(rawMarkdown: string, lang: "zh" | "ja" 
 }
 
 async function synthesizeNeuralChunk(
-  runtimeBin: string,
   meta: { voice: string; xmlLang: string },
   chunkText: string,
   dir: string,
@@ -340,13 +337,15 @@ async function synthesizeNeuralChunk(
   const textPath = `${dir}/tts-${tag}.txt`;
   const mp3Path = `${dir}/tts-${tag}.mp3`;
   await fs.writeFile(textPath, escapeXml(chunkText));
-  const synth = await run(
-    runtimeBin,
-    ["-e", NEURAL_TTS_NODE_SCRIPT, meta.voice, meta.xmlLang, textPath, mp3Path],
-    { timeoutMs: 12_000 },
-  ).catch(() => null);
+  const args = JSON.stringify([meta.voice, meta.xmlLang, textPath, mp3Path]);
+  const child = await spawnJsRuntime(`const ARGS=${args};\n${NEURAL_TTS_SCRIPT}`).catch(() => null);
+  // The script ends itself after 12 seconds
+  const code = await new Promise<number | null>((resolve) => {
+    if (child) child.on("exit", (res) => resolve(res.code ?? null));
+    else resolve(null);
+  });
   await fs.unlink(textPath).catch(() => undefined);
-  if (!synth || synth.code !== 0 || !(await fs.exists(mp3Path).catch(() => false))) {
+  if (code !== 0 || !(await fs.exists(mp3Path).catch(() => false))) {
     await fs.unlink(mp3Path).catch(() => undefined);
     return null;
   }
@@ -403,8 +402,7 @@ export function speakText(
   const chunks = prepareCloudSpeechChunks(rawMarkdown, detected);
   void (async () => {
     try {
-      const runtimeBin = await resolveJsRuntimeBinary();
-      if (!runtimeBin || chunks.length === 0) {
+      if (chunks.length === 0 || !(await findJsRuntime())) {
         speakWithOsNativeFallback(clean, detected, gen, opts?.onEnd);
         return;
       }
@@ -415,7 +413,6 @@ export function speakText(
 
       // Kick off Chunk 0 immediately; prefetch Chunk i+1 while Chunk i plays
       let nextPromise: Promise<string | null> | null = synthesizeNeuralChunk(
-        runtimeBin,
         meta,
         chunks[0],
         dir,
@@ -442,7 +439,7 @@ export function speakText(
         }
         nextPromise =
           i + 1 < chunks.length
-            ? synthesizeNeuralChunk(runtimeBin, meta, chunks[i + 1], dir, `${stamp}-${i + 1}`)
+            ? synthesizeNeuralChunk(meta, chunks[i + 1], dir, `${stamp}-${i + 1}`)
             : null;
 
         const continued = await playMp3Once(currentMp3, gen);

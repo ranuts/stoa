@@ -1,7 +1,18 @@
 import * as fs from "fs/promises";
-import process, { type ChildProcess, spawn } from "process";
+import process, { type ChildProcess } from "process";
 import type { OpenAIToolDef } from "./harness";
-import { callMcpTool, connectMcpServer, MCP_CLIENT_INFO, type McpToolInfo } from "./mcp";
+import {
+  callMcpHttpTool,
+  createMcpHttpClient,
+  MCP_CLIENT_INFO,
+  McpClosedError,
+  type McpHttpClient,
+  type McpTokenSource,
+  type McpToolInfo,
+  openMcpServer,
+  pickMcpTools,
+} from "./mcp";
+import { spawnMcpServer } from "./mcp-stdio";
 
 export type McpTransport = "http" | "stdio";
 
@@ -10,9 +21,12 @@ export interface McpRegistryEntry {
   name: string;
   transport: McpTransport;
   url?: string;
+  /** Typed in the app; kept in the system's secret store, never in mcp.json. */
   authToken?: string;
+  headers?: Record<string, string>;
   command?: string;
   args?: string[];
+  env?: Record<string, string>;
   enabled: boolean;
   disabledTools?: string[];
 }
@@ -23,8 +37,10 @@ export interface McpRegistryFile {
     {
       transport?: McpTransport;
       url?: string;
+      headers?: Record<string, string>;
       command?: string;
       args?: string[];
+      env?: Record<string, string>;
       enabled?: boolean;
       disabledTools?: string[];
     }
@@ -36,8 +52,9 @@ export interface McpRegistryConnection {
   name: string;
   transport: McpTransport;
   url?: string;
-  authToken?: string;
   tools: McpToolInfo[];
+  /** Tools the server offers beyond the number Stoa uses. */
+  leftOutTools: number;
   status: "connected" | "error";
   error?: string;
 }
@@ -48,17 +65,40 @@ interface ActiveStdioClient {
   pending: Map<number, { resolve: (v: unknown) => void; reject: (e: Error) => void }>;
 }
 
-const activeStdioClients = new Map<string, ActiveStdioClient>();
+/** `npx` and `uvx` download a server before its first start. */
+const FIRST_START_TIMEOUT_MS = 60_000;
 
-function sanitizeServerId(raw: string): string {
-  return (
-    raw
-      .trim()
-      .toLowerCase()
-      .replace(/[^a-z0-9_-]+/g, "_")
-      .replace(/^_+|_+$/g, "")
-      .slice(0, 24) || "server"
-  );
+const activeStdioClients = new Map<string, ActiveStdioClient>();
+const activeHttpClients = new Map<string, McpHttpClient>();
+
+/** Text values of a hand-written `env` or `headers` object. */
+function readTextMap(raw: unknown): Record<string, string> | undefined {
+  if (!raw || typeof raw !== "object" || Array.isArray(raw)) return undefined;
+  const pairs = Object.entries(raw)
+    .filter(([, value]) => ["string", "number", "boolean"].includes(typeof value))
+    .map(([key, value]) => [key, String(value)] as const);
+  return pairs.length > 0 ? Object.fromEntries(pairs) : undefined;
+}
+
+/** FNV-1a, 32 bits, in at most 7 characters. */
+function shortHash(text: string): string {
+  let hash = 0x811c9dc5;
+  for (const byte of new TextEncoder().encode(text)) {
+    hash = Math.imul(hash ^ byte, 0x01000193) >>> 0;
+  }
+  return hash.toString(36);
+}
+
+/**
+ * The id of the service with this name. It becomes a part of tool names, so it holds only
+ * `a-z0-9_-`, no `__`, and at most 24 characters; a name that does not fit gets a hash,
+ * which keeps "a b" and "a_b", or two Chinese names, apart.
+ */
+export function mcpServerId(name: string): string {
+  const clean = (text: string) => text.replace(/[^a-z0-9-]+/g, "_").replace(/^_+|_+$/g, "");
+  const plain = clean(name.toLowerCase());
+  if (plain === name && plain.length > 0 && plain.length <= 24) return plain;
+  return `${clean(plain.slice(0, 16)) || "server"}_${shortHash(name)}`;
 }
 
 export function mcpRegistryFilePath(): string | null {
@@ -77,12 +117,14 @@ export function parseMcpRegistryJson(raw: string): McpRegistryEntry[] {
       const transport: McpTransport =
         cfg.transport === "stdio" || (!cfg.url && Boolean(cfg.command)) ? "stdio" : "http";
       out.push({
-        id: sanitizeServerId(key),
+        id: mcpServerId(key),
         name: key,
         transport,
         url: cfg.url?.trim() || undefined,
+        headers: readTextMap(cfg.headers),
         command: cfg.command?.trim() || undefined,
         args: Array.isArray(cfg.args) ? cfg.args.map(String) : undefined,
+        env: readTextMap(cfg.env),
         enabled: cfg.enabled !== false,
         disabledTools: Array.isArray(cfg.disabledTools) ? cfg.disabledTools.map(String) : undefined,
       });
@@ -99,8 +141,10 @@ export function serializeMcpRegistryJson(entries: McpRegistryEntry[]): string {
     mcpServers[e.name || e.id] = {
       transport: e.transport,
       ...(e.url ? { url: e.url } : {}),
+      ...(e.headers ? { headers: e.headers } : {}),
       ...(e.command ? { command: e.command } : {}),
       ...(e.args && e.args.length > 0 ? { args: e.args } : {}),
+      ...(e.env ? { env: e.env } : {}),
       enabled: e.enabled,
       ...(e.disabledTools && e.disabledTools.length > 0
         ? { disabledTools: e.disabledTools }
@@ -171,12 +215,15 @@ function sendStdioRpc<T>(
   });
 }
 
-export function disconnectRegistryStdio(serverId: string): void {
+/** Also ends a connection that is still being opened. */
+export function disconnectRegistryServer(serverId: string): void {
+  activeHttpClients.get(serverId)?.token.close?.();
+  activeHttpClients.delete(serverId);
   const client = activeStdioClients.get(serverId);
   if (!client) return;
   activeStdioClients.delete(serverId);
   for (const [, p] of client.pending) {
-    p.reject(new Error("Stdio MCP disconnected"));
+    p.reject(new McpClosedError());
   }
   client.pending.clear();
   try {
@@ -188,15 +235,21 @@ export function disconnectRegistryStdio(serverId: string): void {
 
 export function disconnectAllRegistryStdio(): void {
   for (const id of Array.from(activeStdioClients.keys())) {
-    disconnectRegistryStdio(id);
+    disconnectRegistryServer(id);
   }
+}
+
+/** 127 is how a shell says that there is no such program. */
+export function describeMcpExit(command: string, code: number | null | undefined, lastError: string): string {
+  if (code === 127) return `${command} was not found on this computer`;
+  return `${command} stopped (${lastError.slice(0, 200) || `exit code ${code ?? "unknown"}`})`;
 }
 
 async function connectGenericStdioMcp(entry: McpRegistryEntry): Promise<McpRegistryConnection> {
   if (!entry.command) throw new Error("Stdio MCP command is required");
-  disconnectRegistryStdio(entry.id);
+  disconnectRegistryServer(entry.id);
 
-  const child = spawn(entry.command, entry.args ?? [], { lines: true });
+  const child = await spawnMcpServer(entry.command, entry.args ?? [], entry.env);
   const client: ActiveStdioClient = {
     child,
     nextId: 1,
@@ -226,12 +279,17 @@ async function connectGenericStdioMcp(entry: McpRegistryEntry): Promise<McpRegis
     }
   });
 
-  child.on("exit", () => {
+  let lastError = "";
+  child.on("stderr", (line) => {
+    if (line.trim()) lastError = line.trim();
+  });
+
+  child.on("exit", (res) => {
     if (activeStdioClients.get(entry.id) === client) {
       activeStdioClients.delete(entry.id);
     }
     for (const [, p] of client.pending) {
-      p.reject(new Error("Stdio MCP exited"));
+      p.reject(new Error(describeMcpExit(entry.command ?? "", res.code, lastError)));
     }
     client.pending.clear();
   });
@@ -240,7 +298,7 @@ async function connectGenericStdioMcp(entry: McpRegistryEntry): Promise<McpRegis
     protocolVersion: "2024-11-05",
     capabilities: {},
     clientInfo: MCP_CLIENT_INFO,
-  });
+  }, FIRST_START_TIMEOUT_MS);
   try {
     child.write(`${JSON.stringify({ jsonrpc: "2.0", method: "notifications/initialized" })}\n`);
   } catch {
@@ -251,51 +309,48 @@ async function connectGenericStdioMcp(entry: McpRegistryEntry): Promise<McpRegis
     "tools/list",
     {},
   );
-  const tools: McpToolInfo[] = (listed.tools ?? [])
-    .filter((t): t is McpToolInfo => Boolean(t.name))
-    .slice(0, 24)
-    .map((t) => ({
-      name: t.name,
-      description: t.description ?? "Stdio MCP tool",
-      inputSchema: t.inputSchema ?? { type: "object", properties: {} },
-    }));
-
   return {
     id: entry.id,
     name: init.serverInfo?.name || entry.name,
     transport: "stdio",
-    tools,
+    ...pickMcpTools(listed.tools ?? [], entry.disabledTools),
     status: "connected",
   };
 }
 
 export async function connectMcpRegistryEntry(
   entry: McpRegistryEntry,
+  token: McpTokenSource = async () => entry.authToken,
 ): Promise<McpRegistryConnection> {
   try {
     if (entry.transport === "stdio") {
       return await connectGenericStdioMcp(entry);
     }
     if (!entry.url) throw new Error("HTTP MCP URL is required");
-    const conn = await connectMcpServer(entry.url, entry.authToken);
+    disconnectRegistryServer(entry.id);
+    const client = createMcpHttpClient(entry.url, token, entry.headers);
+    activeHttpClients.set(entry.id, client);
+    const { serverName, ...opened } = await openMcpServer(client, entry.disabledTools).finally(() => {
+      if (activeHttpClients.get(entry.id) !== client) throw new McpClosedError();
+    });
     return {
       id: entry.id,
-      name: entry.name || conn.serverName,
+      name: entry.name || serverName,
       transport: "http",
-      url: conn.url,
-      authToken: conn.authToken,
-      tools: conn.tools,
+      url: entry.url,
+      ...opened,
       status: "connected",
     };
   } catch (err) {
-    // A server that failed its handshake may still be running.
-    if (entry.transport === "stdio") disconnectRegistryStdio(entry.id);
+    // A server that failed its handshake may still be running; a closed one may have a successor
+    if (!(err instanceof McpClosedError)) disconnectRegistryServer(entry.id);
     return {
       id: entry.id,
       name: entry.name,
       transport: entry.transport,
       url: entry.url,
       tools: [],
+      leftOutTools: 0,
       status: "error",
       error: err instanceof Error ? err.message : String(err),
     };
@@ -313,13 +368,12 @@ export function registryToolsToOpenAI(
     const entry = entryMap.get(conn.id);
     if (entry && !entry.enabled) continue;
     const disabled = new Set(entry?.disabledTools ?? []);
-    const sid = sanitizeServerId(conn.id);
     for (const t of conn.tools) {
       if (disabled.has(t.name)) continue;
       out.push({
         type: "function",
         function: {
-          name: `mcp_${sid}__${t.name}`,
+          name: `mcp_${conn.id}__${t.name}`,
           description: `[${conn.name}] ${t.description}`,
           parameters: t.inputSchema,
         },
@@ -339,14 +393,11 @@ export async function callRegistryMcpTool(
   if (sepIdx <= 4) return null;
   const serverId = prefixedName.slice(4, sepIdx);
   const realToolName = prefixedName.slice(sepIdx + 2);
-  const conn = connections.find(
-    (c) => sanitizeServerId(c.id) === serverId && c.status === "connected",
-  );
+  const conn = connections.find((c) => c.id === serverId && c.status === "connected");
   if (!conn) return null;
 
-  if (conn.transport === "http" && conn.url) {
-    return callMcpTool(conn.url, `mcp__${realToolName}`, rawArgs, conn.authToken);
-  }
+  const httpClient = activeHttpClients.get(conn.id);
+  if (httpClient) return callMcpHttpTool(httpClient, realToolName, rawArgs);
 
   const stdioClient = activeStdioClients.get(conn.id);
   if (!stdioClient) {

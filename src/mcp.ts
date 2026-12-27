@@ -14,10 +14,65 @@ export interface McpServerConnection {
   url: string;
   serverName: string;
   tools: McpToolInfo[];
-  authToken?: string;
+  /** Tools the server offers beyond `MAX_MCP_TOOLS`. */
+  leftOutTools: number;
 }
 
-const MAX_ACTIVE_MCP_TOOLS = 4; // Combined with 4 built-in tools -> stays <= 8 total for 9B/12B reliability.
+/** Per server. What one request carries is limited again by `selectToolsForTurn`, more tightly for local models. */
+export const MAX_MCP_TOOLS = 24;
+
+/** How many tools of all connected services together a local model gets in one request. */
+export const LOCAL_MODEL_MCP_TOOLS = 8;
+
+/** The tools of a server that Stoa uses, without the ones the user turned off. */
+export function pickMcpTools(
+  listed: Array<Partial<McpToolInfo>>,
+  disabled: string[] = [],
+): { tools: McpToolInfo[]; leftOutTools: number } {
+  const wanted = listed.filter(
+    (t): t is Partial<McpToolInfo> & { name: string } => Boolean(t.name) && !disabled.includes(t.name ?? ""),
+  );
+  return {
+    tools: wanted.slice(0, MAX_MCP_TOOLS).map((t) => ({
+      name: t.name,
+      description: t.description ?? "MCP tool",
+      inputSchema: t.inputSchema ?? { type: "object", properties: {} },
+    })),
+    leftOutTools: Math.max(0, wanted.length - MAX_MCP_TOOLS),
+  };
+}
+
+/** Gives the token for the next request. `refused` is one the server just answered 401 to. */
+export interface McpTokenSource {
+  (refused?: string): Promise<string | undefined>;
+  /** Gives no more tokens and saves none, not even one that is on its way. */
+  close?: () => void;
+}
+
+/** The user disconnected a server while it was being connected. */
+export class McpClosedError extends Error {
+  constructor() {
+    super("Disconnected");
+    this.name = "McpClosedError";
+  }
+}
+
+export interface McpHttpClient {
+  url: string;
+  headers: Record<string, string>;
+  token: McpTokenSource;
+  /** Named by the server in its answer to `initialize`. */
+  sessionId: string | null;
+}
+
+export function createMcpHttpClient(
+  url: string,
+  token: McpTokenSource,
+  headers: Record<string, string> = {},
+): McpHttpClient {
+  return { url, headers, token, sessionId: null };
+}
+
 let rpcId = 1;
 
 const MAX_REDIRECTS = 3;
@@ -36,38 +91,49 @@ async function mcpPost(url: string, init: RequestInit): Promise<Response> {
   throw new Error("MCP redirects too often");
 }
 
+/** Sends one message; a refused token is replaced once. */
+async function sendMcp(client: McpHttpClient, body: string, signal: AbortSignal): Promise<Response> {
+  const post = (token: string | undefined) =>
+    mcpPost(client.url, {
+      headers: {
+        ...client.headers,
+        "Content-Type": "application/json",
+        Accept: "application/json, text/event-stream",
+        ...(token ? { Authorization: `Bearer ${token}` } : {}),
+        ...(client.sessionId ? { "Mcp-Session-Id": client.sessionId } : {}),
+      },
+      signal,
+      body,
+    });
+  const token = await client.token();
+  const res = await post(token);
+  if (res.status !== 401 || !token) return res;
+  const renewed = await client.token(token);
+  return renewed && renewed !== token ? post(renewed) : res;
+}
+
 async function mcpRpc<T>(
-  url: string,
+  client: McpHttpClient,
   method: string,
-  params?: Record<string, unknown>,
-  authToken?: string,
+  params: Record<string, unknown>,
   timeoutMs = 20_000,
 ): Promise<T> {
-  const headers: Record<string, string> = {
-    "Content-Type": "application/json",
-    Accept: "application/json, text/event-stream",
-  };
-  if (authToken?.trim()) {
-    headers.Authorization = `Bearer ${authToken.trim()}`;
-  }
   const ac = new AbortController();
   const timer = setTimeout(() => ac.abort(), timeoutMs);
   let rawJsonText: string;
   let ct = "";
   try {
-    const res = await mcpPost(url, {
-      headers,
-      signal: ac.signal,
-      body: JSON.stringify({
-        jsonrpc: "2.0",
-        id: rpcId++,
-        method,
-        ...(params ? { params } : {}),
-      }),
-    });
+    const body = JSON.stringify({ jsonrpc: "2.0", id: rpcId++, method, params });
+    let res = await sendMcp(client, body, ac.signal);
+    if (res.status === 404 && client.sessionId && method !== "initialize") {
+      // The server forgot this session
+      await startMcpSession(client);
+      res = await sendMcp(client, body, ac.signal);
+    }
     if (!res.ok) {
       throw new Error(`MCP HTTP ${res.status}`);
     }
+    if (method === "initialize") client.sessionId = res.headers.get("mcp-session-id");
     ct = res.headers.get("content-type") ?? "";
     rawJsonText = await res.text();
   } finally {
@@ -101,63 +167,68 @@ async function mcpRpc<T>(
   return json.result;
 }
 
-/**
- * Connects to a standard Streamable HTTP MCP server, completes the initialize
- * handshake, and fetches up to 4 curated tools.
- */
+async function startMcpSession(client: McpHttpClient): Promise<{ serverInfo?: { name?: string } }> {
+  client.sessionId = null;
+  const init = await mcpRpc<{ serverInfo?: { name?: string } }>(client, "initialize", {
+    protocolVersion: "2024-11-05",
+    capabilities: {},
+    clientInfo: MCP_CLIENT_INFO,
+  });
+  const initialized = JSON.stringify({ jsonrpc: "2.0", method: "notifications/initialized" });
+  // Only strict servers need this, and those refuse the next request without it
+  await sendMcp(client, initialized, AbortSignal.timeout(5_000)).catch(() => undefined);
+  return init;
+}
+
+/** Starts a session on a Streamable HTTP MCP server and lists its tools. */
+export async function openMcpServer(
+  client: McpHttpClient,
+  disabledTools: string[] = [],
+): Promise<{ serverName: string; tools: McpToolInfo[]; leftOutTools: number }> {
+  const init = await startMcpSession(client);
+  const listed = await mcpRpc<{ tools?: Array<Partial<McpToolInfo>> }>(client, "tools/list", {});
+  return {
+    serverName: init.serverInfo?.name ?? "MCP Server",
+    ...pickMcpTools(listed.tools ?? [], disabledTools),
+  };
+}
+
+/** The one server connected from the list of apps. */
+let appClient: McpHttpClient | null = null;
+/** The one that may take its place. */
+let openingClient: McpHttpClient | null = null;
+
 export async function connectMcpServer(
   rawUrl: string,
-  authToken?: string,
+  auth?: string | McpTokenSource,
 ): Promise<McpServerConnection> {
   const url = rawUrl.trim();
   if (!url) throw new Error("MCP URL is required");
-  const cleanToken = authToken?.trim() || undefined;
-
-  const init = await mcpRpc<{ serverInfo?: { name?: string } }>(
-    url,
-    "initialize",
-    {
-      protocolVersion: "2024-11-05",
-      capabilities: {},
-      clientInfo: MCP_CLIENT_INFO,
-    },
-    cleanToken,
-  );
-
-  // Send JSON-RPC notification `notifications/initialized` (best-effort; strict MCP servers require it)
+  const token: McpTokenSource =
+    typeof auth === "function" ? auth : async () => auth?.trim() || undefined;
+  const client = createMcpHttpClient(url, token);
+  openingClient?.token.close?.();
+  openingClient = client;
   try {
-    const notifHeaders: Record<string, string> = { "Content-Type": "application/json" };
-    if (cleanToken) notifHeaders.Authorization = `Bearer ${cleanToken}`;
-    await mcpPost(url, {
-      headers: notifHeaders,
-      signal: AbortSignal.timeout(5_000),
-      body: JSON.stringify({ jsonrpc: "2.0", method: "notifications/initialized" }),
+    const opened = await openMcpServer(client).finally(() => {
+      if (openingClient !== client) throw new McpClosedError();
     });
-  } catch {
-    // non-fatal for servers that do not require the notification
+    appClient?.token.close?.();
+    appClient = client;
+    return { url, ...opened };
+  } catch (err) {
+    token.close?.();
+    throw err;
+  } finally {
+    if (openingClient === client) openingClient = null;
   }
+}
 
-  const listed = await mcpRpc<{ tools?: Array<Partial<McpToolInfo>> }>(
-    url,
-    "tools/list",
-    {},
-    cleanToken,
-  );
-  const tools: McpToolInfo[] = (listed.tools ?? [])
-    .filter((t): t is McpToolInfo => Boolean(t.name))
-    .slice(0, MAX_ACTIVE_MCP_TOOLS)
-    .map((t) => ({
-      name: t.name,
-      description: t.description ?? "MCP external tool",
-      inputSchema: t.inputSchema ?? { type: "object", properties: {} },
-    }));
-
-  return {
-    url,
-    serverName: init.serverInfo?.name ?? "MCP Server",
-    tools,
-    authToken: cleanToken,
-  };
+/** Drops the connection, also one being opened, together with the token it holds. */
+export function disconnectMcpServer(): void {
+  for (const client of [appClient, openingClient]) client?.token.close?.();
+  appClient = null;
+  openingClient = null;
 }
 
 export function mcpToolsToOpenAI(tools: McpToolInfo[]): OpenAIToolDef[] {
@@ -175,9 +246,16 @@ export async function callMcpTool(
   url: string,
   prefixedName: string,
   rawArgs: string,
-  authToken?: string,
 ): Promise<string> {
-  const realName = prefixedName.startsWith("mcp__") ? prefixedName.slice(5) : prefixedName;
+  if (appClient?.url !== url) return "Error: this MCP server is not connected any more.";
+  return callMcpHttpTool(appClient, prefixedName.replace(/^mcp__/, ""), rawArgs);
+}
+
+export async function callMcpHttpTool(
+  client: McpHttpClient,
+  realName: string,
+  rawArgs: string,
+): Promise<string> {
   let args: Record<string, unknown> = {};
   if (rawArgs.trim()) {
     try {
@@ -190,7 +268,7 @@ export async function callMcpTool(
   try {
     const result = await mcpRpc<{
       content?: Array<{ type?: string; text?: string }>;
-    }>(url, "tools/call", { name: realName, arguments: args }, authToken);
+    }>(client, "tools/call", { name: realName, arguments: args });
     const text = (result.content ?? [])
       .map((c) => c.text ?? "")
       .filter(Boolean)

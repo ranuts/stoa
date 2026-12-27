@@ -8,7 +8,6 @@ import {
   shellInfo,
 } from "nsh/updater";
 import { tr, type Locale } from "./i18n";
-import { isWebPlatform } from "./platform";
 import pkg from "../package.json";
 
 export type OtaState = "idle" | "checking" | "downloading" | "ready" | "up-to-date" | "error";
@@ -55,20 +54,30 @@ export function getRunningBuildLabel(): string {
       return `v${shell.version} · #${shell.build}`;
     }
   } catch {
-    // web / dev / test fallback
+    // dev / test fallback
   }
   return `v${pkg.version}`;
 }
+
+const RESTART_CONFIRM_MS = 10_000;
+let restartAskedAt = 0;
 
 export async function applyDownloadedOta(
   locale: Locale,
   desktop: boolean,
   onNotice: (msg: string) => void,
+  isReplying?: () => boolean,
 ): Promise<void> {
   if (!desktop) {
     onNotice(tr(locale, "ota.reopenToApply"));
     return;
   }
+  if (isReplying?.() && Date.now() - restartAskedAt > RESTART_CONFIRM_MS) {
+    restartAskedAt = Date.now();
+    onNotice(tr(locale, "ota.restartCutsReply"));
+    return;
+  }
+  restartAskedAt = 0;
   try {
     await restartToPackage();
   } catch (err) {
@@ -99,17 +108,15 @@ export async function checkAndDownloadOta(opts: {
   desktop: boolean;
   quiet?: boolean;
   onNotice: (msg: string) => void;
+  /** A restart would cut off a reply; the user is asked to press again. */
+  isReplying?: () => boolean;
 }): Promise<OtaState> {
-  if (isWebPlatform()) {
-    if (!opts.quiet) opts.onNotice(tr(opts.locale, "notices.checkedUpdates"));
-    return "up-to-date";
-  }
   if (otaState() === "checking" || otaState() === "downloading") {
     return otaState();
   }
   if (otaState() === "ready" && otaReadyInfo()) {
     if (!opts.quiet) {
-      await applyDownloadedOta(opts.locale, opts.desktop, opts.onNotice);
+      await applyDownloadedOta(opts.locale, opts.desktop, opts.onNotice, opts.isReplying);
     }
     return "ready";
   }

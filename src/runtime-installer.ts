@@ -1,11 +1,11 @@
 import * as fs from "fs/promises";
 import os from "os";
 import process, { run } from "process";
-import { detectPlatform, type StoaPlatform } from "./platform";
+import { detectPlatform, findJsRuntime, type StoaPlatform } from "./platform";
 
 export type CpuArch = "arm64" | "x64";
 export type GpuBackend = "metal" | "cuda" | "vulkan" | "cpu";
-export type RuntimeDepId = "llama-server" | "ffmpeg" | "whisper-cli" | "whisper-model";
+export type RuntimeDepId = "llama-server" | "bun" | "ffmpeg" | "whisper-cli" | "whisper-model";
 
 export interface RuntimeEnvironment {
   platform: StoaPlatform;
@@ -174,6 +174,17 @@ const WHISPER_RELEASES: Record<string, PinnedRelease> = {
   },
 };
 
+/** From the GitHub releases API on 2026-12-27. The baseline builds also run on older x64 processors. */
+const BUN_TAG = "bun-v1.5.0";
+const BUN_ASSETS: Record<string, PinnedAsset> = {
+  "macos-arm64": { name: "bun-darwin-aarch64.zip", size: 67_869_248, sha256: "f194c2c97c18cf3b1e55b5be86bcc6f31d8fb614e196da266986df44027e6e67" },
+  "macos-x64": { name: "bun-darwin-x64-baseline.zip", size: 72_715_989, sha256: "4a680c67c2534ead464546ef32f541a74de6559790ff9876e029e937d0dfc4ec" },
+  "linux-arm64": { name: "bun-linux-aarch64.zip", size: 76_281_633, sha256: "24f0230bcb70747cf48920197a22ba4e057d67636381a3a764b6a77f7062f159" },
+  "linux-x64": { name: "bun-linux-x64-baseline.zip", size: 79_855_524, sha256: "95e57eecbe15d4570b0353bad0e9eee33656c8a4e533aee867781adbe2da701d" },
+  "windows-arm64": { name: "bun-windows-aarch64.zip", size: 77_585_480, sha256: "57487677cf4310a3770b6eab8758611cb267a40b50df5f13eefd0bcdff2e42c5" },
+  "windows-x64": { name: "bun-windows-x64-baseline.zip", size: 81_664_491, sha256: "b6f2774ac46a886adfc51882b1246fb2bc7ea54eda23de045877c09c65990238" },
+};
+
 /** From the Hugging Face API at the pinned revision on 2026-12-27. */
 const WHISPER_MODEL = {
   name: "ggml-base.bin",
@@ -336,6 +347,20 @@ export function resolveDepInstallPlan(
     return releasePlan(id, "ggml-org/llama.cpp", release, `llama-server${exe}`);
   }
 
+  if (id === "bun") {
+    const asset = BUN_ASSETS[`${env.platform}-${env.arch}`];
+    if (!asset) {
+      return {
+        id,
+        strategy: "unavailable",
+        reason: `Bun is not published for ${env.platform} ${env.arch}.`,
+        binaryName: `bun${exe}`,
+        sizeHint: "",
+      };
+    }
+    return releasePlan(id, "oven-sh/bun", { tag: BUN_TAG, assets: [asset] }, `bun${exe}`);
+  }
+
   if (id === "whisper-model") {
     return {
       id,
@@ -465,7 +490,8 @@ export async function inspectRuntimeDependencies(): Promise<RuntimeDepStatus[]> 
     return "system";
   };
 
-  const [llamaHit, ffmpegHit, whisperHit] = await Promise.all([
+  const [bunHit, llamaHit, ffmpegHit, whisperHit] = await Promise.all([
+    findJsRuntime(),
     probeBinary(
       [
         `${binDir}/llama-server${exe}`,
@@ -517,6 +543,14 @@ export async function inspectRuntimeDependencies(): Promise<RuntimeDepStatus[]> 
       source: classify(llamaHit),
       sizeHint: resolveDepInstallPlan("llama-server", env).sizeHint,
       optional: false,
+    },
+    {
+      id: "bun",
+      installed: Boolean(bunHit),
+      path: bunHit,
+      source: classify(bunHit),
+      sizeHint: resolveDepInstallPlan("bun", env).sizeHint,
+      optional: true,
     },
     {
       id: "ffmpeg",
@@ -675,6 +709,15 @@ async function extractArchive(
     res = await io.run("powershell.exe", ["-NoProfile", "-Command", script], {
       timeoutMs: UNPACK_TIMEOUT_MS,
     });
+  } else if (archivePath.endsWith(".zip")) {
+    // GNU tar cannot read zip files
+    try {
+      res = await io.run("unzip", ["-o", "-j", archivePath, "-d", destDir], {
+        timeoutMs: UNPACK_TIMEOUT_MS,
+      });
+    } catch {
+      throw new Error("The program unzip is needed to unpack this download. Install unzip, then try again.");
+    }
   } else {
     res = await io.run("tar", ["-xzf", archivePath, "-C", destDir, "--strip-components=1"], {
       timeoutMs: UNPACK_TIMEOUT_MS,

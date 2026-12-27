@@ -5,7 +5,11 @@ import {
   filterConnectorCatalog,
   type ConnectorCatalogEntry,
 } from "../../connectors";
-import { tr, type I18nKey } from "../../i18n";
+import { tr, type I18nKey, type Locale } from "../../i18n";
+import { LOCAL_MODEL_MCP_TOOLS } from "../../mcp";
+import { mcpServerId } from "../../mcp-registry";
+import { parseEnvLines } from "../../mcp-stdio";
+import { detectPlatform } from "../../platform";
 import { Icon } from "../Icon";
 import {
   ConfirmActionButton,
@@ -23,6 +27,19 @@ interface ConnectorRuntimeView {
   onHelper: () => void;
 }
 
+export function connectorToolsText(
+  locale: Locale,
+  conn: { tools: unknown[]; leftOutTools?: number },
+): string {
+  const count = conn.tools.length;
+  const text = conn.leftOutTools
+    ? tr(locale, "connectors.toolsLeftOut", { count, left: conn.leftOutTools })
+    : tr(locale, "connectors.toolsCount", { count });
+  return count > LOCAL_MODEL_MCP_TOOLS
+    ? `${text} · ${tr(locale, "connectors.localToolLimit", { count: LOCAL_MODEL_MCP_TOOLS })}`
+    : text;
+}
+
 export function ConnectorsTab(props: SettingsModalProps) {
   const connectorSearch = signal("");
   const copiedHelperId = signal<string | null>(null);
@@ -32,7 +49,10 @@ export function ConnectorsTab(props: SettingsModalProps) {
   const regTargetDraft = signal("");
   const regArgsDraft = signal("");
   const regTokenDraft = signal("");
+  const regEnvDraft = signal("");
   const regFormOpen = signal(false);
+  // A Windows program only gets the variables set in Windows itself
+  const canPassEnv = detectPlatform() !== "windows";
   const L = (k: I18nKey, p?: Record<string, string | number>) => tr(props.locale(), k, p);
   const filteredConnectors = computed(() =>
     filterConnectorCatalog(CONNECTOR_CATALOG, connectorSearch(), props.desktop),
@@ -47,6 +67,8 @@ export function ConnectorsTab(props: SettingsModalProps) {
     });
   };
   const zh = () => props.locale() === "zh";
+  const toolsText = (conn: { tools: unknown[]; leftOutTools?: number }) =>
+    connectorToolsText(props.locale(), conn);
 
   const runtimeFor = (entry: ConnectorCatalogEntry): ConnectorRuntimeView => {
     switch (entry.id) {
@@ -66,7 +88,7 @@ export function ConnectorsTab(props: SettingsModalProps) {
         const isGh = Boolean(conn) && props.mcpUrl().toLowerCase().includes("github");
         return {
           connected: isGh,
-          statusText: isGh ? L("connectors.toolsCount", { count: conn?.tools.length ?? 0 }) : "",
+          statusText: isGh && conn ? toolsText(conn) : "",
           actionLabel: isGh ? L("common.connected") : L("common.connect"),
           onAction: () => {
             props.onConnectMcp(entry.defaultMcpUrl ?? "https://api.githubcopilot.com/mcp/");
@@ -95,7 +117,7 @@ export function ConnectorsTab(props: SettingsModalProps) {
         const isC7 = Boolean(conn) && props.mcpUrl().includes("context7.com");
         return {
           connected: isC7,
-          statusText: isC7 ? L("connectors.toolsCount", { count: conn?.tools.length ?? 0 }) : "",
+          statusText: isC7 && conn ? toolsText(conn) : "",
           actionLabel: isC7 ? L("common.connected") : L("common.connect"),
           onAction: () => {
             props.onConnectMcp(entry.defaultMcpUrl ?? "https://mcp.context7.com/mcp");
@@ -368,6 +390,15 @@ export function ConnectorsTab(props: SettingsModalProps) {
                   value={regArgsDraft()}
                   onChange={(e) => regArgsDraft.set(e.value)}
                 />
+                <If when={canPassEnv}>
+                  <Input
+                    class="w-full min-h-16 px-2.5 py-1.5 rounded-lg bg-background border border-border text-xs text-foreground placeholder:text-muted-foreground"
+                    multiline
+                    placeholder={L("mcpRegistry.envPlaceholder")}
+                    value={regEnvDraft()}
+                    onChange={(e) => regEnvDraft.set(e.value)}
+                  />
+                </If>
               </If>
               <View class="flex-row justify-end">
                 <View
@@ -377,27 +408,33 @@ export function ConnectorsTab(props: SettingsModalProps) {
                     const name = regNameDraft().trim();
                     const target = regTargetDraft().trim();
                     if (!name || !target || !props.onAddMcpRegistryEntry) return;
-                    const id = name.toLowerCase().replace(/[^a-z0-9_-]+/g, "_") || "mcp";
+                    const isCommand = regTransport() === "stdio";
+                    const { env, badLine } = parseEnvLines(isCommand ? regEnvDraft() : "");
+                    if (badLine) {
+                      props.onNotice(L("mcpRegistry.envBadLine", { line: badLine }));
+                      return;
+                    }
                     const args =
-                      regTransport() === "stdio"
+                      isCommand
                         ? regArgsDraft()
                             .trim()
                             .split(/\s+/)
                             .filter(Boolean)
                         : undefined;
                     props.onAddMcpRegistryEntry({
-                      id,
+                      id: mcpServerId(name),
                       name,
                       transport: regTransport(),
                       ...(regTransport() === "http"
                         ? { url: target, authToken: regTokenDraft().trim() || undefined }
-                        : { command: target, args }),
+                        : { command: target, args, env }),
                       enabled: true,
                     });
                     regNameDraft.set("");
                     regTargetDraft.set("");
                     regArgsDraft.set("");
                     regTokenDraft.set("");
+                    regEnvDraft.set("");
                     regFormOpen.set(false);
                   }}
                 >
@@ -428,7 +465,7 @@ export function ConnectorsTab(props: SettingsModalProps) {
                     </Text>
                     <Text class="text-xs text-muted-foreground" style={{ numberOfLines: 1 }}>
                       {conn()?.status === "connected"
-                        ? L("connectors.toolsCount", { count: conn()!.tools.length })
+                        ? toolsText(conn()!)
                         : conn()?.status === "error"
                           ? (conn()!.error ?? "")
                           : entry().enabled

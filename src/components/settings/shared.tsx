@@ -154,6 +154,8 @@ export interface SettingsModalProps {
   pairingUnreadable: () => boolean;
   phoneAccess: () => boolean;
   onTogglePhoneAccess: () => void;
+  phoneScreenControl: () => boolean;
+  onTogglePhoneScreenControl: () => void;
   connectedMobilePeers?: () => ConnectedMobilePeer[];
   onRevokeMobilePeer?: (clientId: string) => void;
   onResetPairingCode?: () => void;

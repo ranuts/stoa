@@ -1,10 +1,15 @@
 import { openUrl } from "nsh";
-import process, { run, spawn } from "process";
-import { detectPlatform, resolveJsRuntimeBinary } from "./platform";
+import { run, spawn } from "process";
+import { detectPlatform, spawnJsRuntime } from "./platform";
 
 export interface OAuthTokenResult {
   accessToken: string;
   refreshToken?: string;
+  /** When the access token ends, in ms since 1970; absent when the server does not say. */
+  expiresAt?: number;
+  /** Who the refresh token was given to, and where it is exchanged. */
+  clientId: string;
+  tokenEndpoint: string;
 }
 
 export interface OAuthServerMetadata {
@@ -284,6 +289,47 @@ async function openBrowserUrl(url: string): Promise<void> {
   await openUrl(url);
 }
 
+/** Sends a token request and reads the answer. It carries secrets, so a redirect is not followed. */
+async function requestToken(
+  tokenEndpoint: string,
+  form: Record<string, string>,
+): Promise<{ accessToken: string; refreshToken?: string; expiresAt?: number }> {
+  const res = await fetch(tokenEndpoint, {
+    method: "POST",
+    headers: {
+      "Content-Type": "application/x-www-form-urlencoded",
+      Accept: "application/json",
+    },
+    redirect: "manual",
+    signal: AbortSignal.timeout(OAUTH_FETCH_TIMEOUT_MS),
+    body: new URLSearchParams(form).toString(),
+  });
+  if (!res.ok) throw new Error(`OAuth token exchange failed (HTTP ${res.status})`);
+  const tok = (await res.json()) as {
+    access_token?: string;
+    refresh_token?: string;
+    expires_in?: number;
+  };
+  if (!tok.access_token) throw new Error("OAuth response missing access_token");
+  const lifetime = Number(tok.expires_in);
+  return {
+    accessToken: tok.access_token,
+    ...(tok.refresh_token ? { refreshToken: tok.refresh_token } : {}),
+    expiresAt: lifetime > 0 ? Date.now() + lifetime * 1000 : undefined,
+  };
+}
+
+/** Trades a refresh token for a new access token. Servers may replace the refresh token as well. */
+export function refreshMcpToken(
+  grant: Required<Pick<OAuthTokenResult, "refreshToken" | "clientId" | "tokenEndpoint">>,
+): Promise<{ accessToken: string; refreshToken?: string; expiresAt?: number }> {
+  return requestToken(grant.tokenEndpoint, {
+    grant_type: "refresh_token",
+    refresh_token: grant.refreshToken,
+    client_id: grant.clientId,
+  });
+}
+
 /**
  * Executes a full standard MCP OAuth 2.1 + PKCE + Dynamic Client Registration
  * browser sign-in flow using an ephemeral local 127.0.0.1 callback server.
@@ -298,10 +344,9 @@ export async function runMcpOAuthFlow(
     throw new Error("OAuth server does not support Dynamic Client Registration (DCR).");
   }
 
-  const nodeBin = await resolveJsRuntimeBinary();
+  const child = await spawnJsRuntime(OAUTH_LOOPBACK_SCRIPT);
 
   return await new Promise<OAuthTokenResult>((resolve, reject) => {
-    const child = spawn(nodeBin, ["--input-type=module", "-e", OAUTH_LOOPBACK_SCRIPT], { lines: true });
     let verifier = "";
     let expectedState = "";
     let redirectUri = "";
@@ -390,35 +435,15 @@ export async function runMcpOAuthFlow(
         void (async () => {
           try {
             onStatus?.("Exchanging OAuth token…");
-            const body = new URLSearchParams({
+            const token = await requestToken(meta.tokenEndpoint, {
               grant_type: "authorization_code",
               code,
               redirect_uri: redirectUri,
               client_id: clientId,
               code_verifier: verifier,
             });
-            const tokRes = await fetch(meta.tokenEndpoint, {
-              method: "POST",
-              headers: {
-                "Content-Type": "application/x-www-form-urlencoded",
-                Accept: "application/json",
-              },
-              signal: AbortSignal.timeout(OAUTH_FETCH_TIMEOUT_MS),
-              body: body.toString(),
-            });
-            if (!tokRes.ok) {
-              throw new Error(`OAuth token exchange failed (HTTP ${tokRes.status})`);
-            }
-            const tok = (await tokRes.json()) as {
-              access_token?: string;
-              refresh_token?: string;
-            };
-            if (!tok.access_token) throw new Error("OAuth response missing access_token");
             settled = true;
-            resolve({
-              accessToken: tok.access_token,
-              refreshToken: tok.refresh_token,
-            });
+            resolve({ ...token, clientId, tokenEndpoint: meta.tokenEndpoint });
           } catch (e) {
             fail(e instanceof Error ? e : new Error(String(e)));
           }

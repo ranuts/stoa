@@ -1,8 +1,15 @@
 import * as fs from "fs/promises";
 import os from "os";
-import process, { spawn, type ChildProcess } from "process";
+import { spawn, type ChildProcess } from "process";
 import type { OpenAIToolDef } from "./harness";
 import { extractJsonArray } from "ranlexer/stream";
+import {
+  detectPlatform,
+  nvmBinDirs,
+  userProgramPath,
+  windowsLauncher,
+  type StoaPlatform,
+} from "./platform";
 import type { WebSearchResult } from "./web";
 
 export interface StdioMcpTool {
@@ -72,46 +79,72 @@ function sendNotification(method: string, params: Record<string, unknown> = {}) 
   }
 }
 
-function compareSemverDesc(a: string, b: string): number {
-  const pa = a.replace(/^v/i, "").split(".").map((n) => Number.parseInt(n, 10) || 0);
-  const pb = b.replace(/^v/i, "").split(".").map((n) => Number.parseInt(n, 10) || 0);
-  for (let i = 0; i < Math.max(pa.length, pb.length); i++) {
-    const diff = (pb[i] ?? 0) - (pa[i] ?? 0);
-    if (diff !== 0) return diff;
-  }
-  return 0;
+/** Reads `KEY=value` lines up to an empty one, then becomes the program. */
+const STDIN_ENV_SCRIPT =
+  'while IFS= read -r kv && [ -n "$kv" ]; do export "$kv"; done; exec "$@"';
+
+/**
+ * Command line for an MCP server. nsh.json cannot name the programs people use, so a granted
+ * one starts them; on macOS and Linux it takes the environment from its input.
+ */
+export function mcpServerCommand(
+  command: string,
+  args: string[],
+  platform: StoaPlatform,
+): { cmd: string; args: string[] } {
+  if (platform === "windows") return windowsLauncher(command, args);
+  return { cmd: "/bin/sh", args: ["-c", STDIN_ENV_SCRIPT, "sh", command, ...args] };
 }
 
-async function resolveChromeMcpBinary(): Promise<{ cmd: string; args: string[] }> {
-  const candidates = [
-    "/opt/homebrew/bin/chrome-devtools-mcp",
-    "/usr/local/bin/chrome-devtools-mcp",
-  ];
-  try {
-    const home = os.homedir();
-    const nvmDir = `${home}/.nvm/versions/node`;
-    const versions = await fs.readdir(nvmDir).catch(() => [] as string[]);
-    versions.sort(compareSemverDesc);
-    for (const v of versions.reverse()) {
-      candidates.unshift(`${nvmDir}/${v}/bin/chrome-devtools-mcp`);
-    }
-  } catch {
-    // ignore
-  }
+const ENV_NAME = /^[A-Za-z_][A-Za-z0-9_]*$/;
 
-  for (const bin of candidates) {
-    try {
-      if (await fs.exists(bin)) {
-        return { cmd: "/usr/bin/env", args: [bin, "--autoConnect", "--no-usage-statistics"] };
-      }
-    } catch {
-      // ignore
-    }
+/** Reads what the user typed as one `KEY=value` per line; `badLine` is the number of one that is not. */
+export function parseEnvLines(text: string): { env?: Record<string, string>; badLine?: string } {
+  const lines = text.split(/\r?\n/).map((l) => l.trim()).filter(Boolean);
+  const pairs: Array<[string, string]> = [];
+  for (const [index, line] of lines.entries()) {
+    const at = line.indexOf("=");
+    const key = line.slice(0, Math.max(at, 0)).trim();
+    // The line may hold a secret, so it is named by its number
+    if (!ENV_NAME.test(key)) return { badLine: String(index + 1) };
+    pairs.push([key, line.slice(at + 1).trim()]);
   }
-  return {
-    cmd: "/usr/bin/env",
-    args: ["chrome-devtools-mcp", "--autoConnect", "--no-usage-statistics"],
-  };
+  return pairs.length > 0 ? { env: Object.fromEntries(pairs) } : {};
+}
+
+/** The first input of `mcpServerCommand`: secrets here never show in the list of processes. */
+export function mcpEnvironmentInput(env: Record<string, string>): string {
+  const lines = Object.entries(env).map(([key, value]) => {
+    if (!ENV_NAME.test(key)) throw new Error(`"${key}" is not a valid variable name`);
+    if (/[\r\n\0]/.test(value)) throw new Error(`The value of ${key} has to be on one line`);
+    return `${key}=${value}\n`;
+  });
+  return `${lines.join("")}\n`;
+}
+
+/** Starts an MCP server with the user's PATH and its input open. */
+export async function spawnMcpServer(
+  command: string,
+  args: string[],
+  env: Record<string, string> = {},
+): Promise<ChildProcess> {
+  const platform = detectPlatform();
+  if (platform === "windows" && Object.keys(env).length > 0) {
+    throw new Error("Stoa cannot pass variables to a program on Windows yet. Set them in Windows instead.");
+  }
+  const input = mcpEnvironmentInput({ PATH: await userProgramPath(), ...env });
+  const line = mcpServerCommand(command, args, platform);
+  const child = spawn(line.cmd, line.args, { lines: true, stdin: "pipe" });
+  if (platform !== "windows") child.write(input);
+  return child;
+}
+
+async function resolveChromeMcpBinary(): Promise<string> {
+  for (const dir of detectPlatform() === "windows" ? [] : await nvmBinDirs()) {
+    const bin = `${dir}/chrome-devtools-mcp`;
+    if (await fs.exists(bin).catch(() => false)) return bin;
+  }
+  return "chrome-devtools-mcp";
 }
 
 function isSafeWsPath(wsPath: string): boolean {
@@ -158,20 +191,6 @@ export function disconnectChromeMcp(): void {
 export async function connectChromeMcp(onExit?: () => void): Promise<StdioMcpConnection> {
   disconnectChromeMcp();
 
-  const { cmd, args } = await resolveChromeMcpBinary();
-  // Ensure PATH includes nvm / homebrew node so `#!/usr/bin/env node` resolves cleanly
-  let extraPath = "/opt/homebrew/bin:/usr/local/bin:/usr/bin:/bin";
-  try {
-    const home = os.homedir();
-    const nvmDir = `${home}/.nvm/versions/node`;
-    const versions = await fs.readdir(nvmDir).catch(() => [] as string[]);
-    versions.sort(compareSemverDesc);
-    const latest = versions[0];
-    if (latest) extraPath = `${nvmDir}/${latest}/bin:${extraPath}`;
-  } catch {
-    // ignore
-  }
-
   // If Stoa itself can read Chrome's DevToolsActivePort, pass --wsEndpoint directly
   // so the spawned Node child process never hits macOS TCC EPERM reading Chrome's container.
   const connectArgs: string[] = ["--autoConnect"];
@@ -194,13 +213,8 @@ export async function connectChromeMcp(onExit?: () => void): Promise<StdioMcpCon
     // Fall back to --autoConnect
   }
 
-  const hostPath = process.env.PATH ?? "";
-  const mergedPath = hostPath ? `${extraPath}:${hostPath}` : extraPath;
-  const proc = spawn(
-    "/usr/bin/env",
-    [`PATH=${mergedPath}`, args[0], ...connectArgs, "--no-usage-statistics"],
-    { lines: true, stdin: "pipe" },
-  );
+  const command = await resolveChromeMcpBinary();
+  const proc = await spawnMcpServer(command, [...connectArgs, "--no-usage-statistics"]);
   activeProc = proc;
 
   proc.on("stdout", (line) => {
@@ -272,7 +286,7 @@ export async function connectChromeMcp(onExit?: () => void): Promise<StdioMcpCon
 
     activeConn = {
       name: "Local Chrome (CDP)",
-      command: cmd,
+      command,
       tools,
     };
     return activeConn;

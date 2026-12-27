@@ -1,16 +1,18 @@
 import * as fs from "fs/promises";
-import { openUrl } from "nsh";
 import os from "os";
-import process, { spawn } from "process";
+import process, { type ChildProcess, run, spawn } from "process";
+import { sha256Hex } from "./gateway-credentials";
+import { getRuntimeBinDir } from "./runtime-installer";
 
-export type StoaPlatform = "macos" | "windows" | "linux" | "ios" | "android" | "web";
+export type StoaPlatform = "macos" | "windows" | "linux" | "ios" | "android";
 
 export function detectPlatform(): StoaPlatform {
   const p = (process.platform || "").toLowerCase();
   if (p === "macos" || p === "windows" || p === "linux" || p === "ios" || p === "android") {
     return p;
   }
-  return "web";
+  // An unknown system gets the version without programs, files or a menu bar
+  return "android";
 }
 
 export function isDesktopPlatform(p: StoaPlatform = detectPlatform()): boolean {
@@ -21,113 +23,153 @@ export function isMobilePlatform(p: StoaPlatform = detectPlatform()): boolean {
   return p === "ios" || p === "android";
 }
 
-export function isWebPlatform(p: StoaPlatform = detectPlatform()): boolean {
-  return p === "web";
-}
-
-export function openDownloadPage(): void {
-  if (isWebPlatform()) {
-    const loc = (globalThis as { location?: { assign?: (url: string) => void } }).location;
-    if (loc && typeof loc.assign === "function") {
-      loc.assign("/download");
-      return;
-    }
-  }
-  void openUrl("https://stoa.chaxus.com/download").catch(() => undefined);
-}
-
 export function quickAskShortcutLabel(p: StoaPlatform = detectPlatform()): string {
   return p === "macos" ? "⌘⇧K" : "Ctrl+⇧K";
 }
 
-/**
- * Resolves a usable JS/TS runtime binary across macOS, Linux, and Windows.
- * Prefers Bun (`~/.bun/bin/bun`, Homebrew, system PATH) for instant cold-start
- * and falls back to Node.js if Bun is not installed on the host.
- */
-export async function resolveJsRuntimeBinary(): Promise<string> {
-  const plat = detectPlatform();
-  if (plat === "windows") {
-    const candidates = [
-      `${os.homedir()}\\.bun\\bin\\bun.exe`,
-      "C:\\Program Files\\nodejs\\node.exe",
-      `${os.homedir()}\\AppData\\Local\\Programs\\nodejs\\node.exe`,
-    ];
-    for (const c of candidates) {
-      try {
-        if (await fs.exists(c)) return c;
-      } catch {
-        // ignore
-      }
-    }
-    return "bun.exe";
-  }
-
-async function canExecuteBinary(bin: string): Promise<boolean> {
-  return new Promise<boolean>((resolve) => {
-    try {
-      const child = spawn(bin, ["--version"], { lines: true });
-      const timer = setTimeout(() => {
-        try {
-          child.kill();
-        } catch {
-          // ignore
-        }
-        resolve(false);
-      }, 1500);
-      child.on("exit", (res) => {
-        clearTimeout(timer);
-        resolve(res.code === 0);
-      });
-    } catch {
-      resolve(false);
-    }
-  });
-}
-
-  const bunCandidates = [
+/** The runtimes nsh.json lets the app start by this exact name; any other path goes through `env`. */
+const GRANTED_RUNTIMES = {
+  unix: [
     "/opt/homebrew/bin/bun",
     "/usr/local/bin/bun",
     "/usr/bin/bun",
     "bun",
-    `${os.homedir()}/.bun/bin/bun`,
-  ];
-  for (const c of bunCandidates) {
-    try {
-      if (c.startsWith(os.homedir())) {
-        if (await fs.exists(c)) return c;
-      } else if (await canExecuteBinary(c)) {
-        return c;
-      }
-    } catch {
-      // ignore
-    }
-  }
+    "/opt/homebrew/bin/node",
+    "/usr/local/bin/node",
+    "/usr/bin/node",
+    "node",
+  ],
+  windows: ["bun.exe", "node.exe"],
+};
+const grantedRuntimes = (platform: StoaPlatform) =>
+  GRANTED_RUNTIMES[platform === "windows" ? "windows" : "unix"];
 
-  const nodeCandidates = ["/opt/homebrew/bin/node", "/usr/local/bin/node", "/usr/bin/node"];
-  try {
-    const nvmDir = `${os.homedir()}/.nvm/versions/node`;
-    const versions = await fs.readdir(nvmDir).catch(() => [] as string[]);
-    const sorted = versions.sort((a, b) => {
-      const pa = a.replace(/^v/i, "").split(".").map((n) => parseInt(n, 10) || 0);
-      const pb = b.replace(/^v/i, "").split(".").map((n) => parseInt(n, 10) || 0);
-      for (let i = 0; i < 3; i++) {
-        if ((pb[i] ?? 0) !== (pa[i] ?? 0)) return (pb[i] ?? 0) - (pa[i] ?? 0);
-      }
-      return b.localeCompare(a);
-    });
-    for (const v of sorted) {
-      nodeCandidates.unshift(`${nvmDir}/${v}/bin/node`);
-    }
-  } catch {
-    // ignore
+const isBun = (bin: string) => /(^|[\\/])bun(\.exe)?$/i.test(bin);
+
+/**
+ * Starts a program Windows does not let the app start by its own path, or one that is a `.cmd` file.
+ * `cmd.exe` reads the whole line as a command, and `call` and a `.cmd` file read it again, each with
+ * its own rules for escaping, so text that would mean something to them is refused.
+ */
+export function windowsLauncher(program: string, args: string[]): { cmd: string; args: string[] } {
+  const special = [program, ...args].join(" ").match(/[&|<>^%!"\r\n]/)?.[0];
+  if (special) {
+    // The argument itself may be a secret
+    const shown = /[\r\n]/.test(special) ? "a line break" : special;
+    throw new Error(`On Windows, a command and its arguments cannot contain ${shown}`);
   }
-  for (const c of nodeCandidates) {
+  return { cmd: "cmd.exe", args: ["/d", "/c", "call", program.replaceAll("/", "\\"), ...args] };
+}
+
+/**
+ * How to run a script in Bun or Node. `script` is its source, except on Windows, where a
+ * command line is too short for one and it is the path of a file.
+ */
+export function jsRuntimeCommand(
+  bin: string,
+  script: string,
+  platform: StoaPlatform = detectPlatform(),
+): { cmd: string; args: string[] } {
+  const isGranted = grantedRuntimes(platform).includes(bin);
+  if (platform === "windows") {
+    return isGranted ? { cmd: bin, args: [script] } : windowsLauncher(bin, [script]);
+  }
+  const args = isBun(bin) ? ["-e", script] : ["--input-type=module", "-e", script];
+  return isGranted ? { cmd: bin, args } : { cmd: "/usr/bin/env", args: [bin, ...args] };
+}
+
+/** Newest first. */
+export function compareVersionsDesc(a: string, b: string): number {
+  const parts = (v: string) => v.replace(/^v/i, "").split(".").map((n) => Number.parseInt(n, 10) || 0);
+  const [pa, pb] = [parts(a), parts(b)];
+  for (let i = 0; i < Math.max(pa.length, pb.length); i++) {
+    const diff = (pb[i] ?? 0) - (pa[i] ?? 0);
+    if (diff !== 0) return diff;
+  }
+  return 0;
+}
+
+/** The `bin` folders of the Node versions nvm installed, newest first. */
+export async function nvmBinDirs(): Promise<string[]> {
+  const dir = `${os.homedir()}/.nvm/versions/node`;
+  const versions = await fs.readdir(dir).catch((): string[] => []);
+  return versions.sort(compareVersionsDesc).map((v) => `${dir}/${v}/bin`);
+}
+
+/** PATH for programs the user installed; an app started from the desktop does not get theirs. */
+export async function userProgramPath(): Promise<string> {
+  const hostPath = process.env.PATH ?? "";
+  if (detectPlatform() === "windows") return hostPath;
+  const home = os.homedir();
+  return [
+    ...(await nvmBinDirs()).slice(0, 1),
+    `${home}/.local/bin`,
+    `${home}/.npm-global/bin`,
+    `${home}/.bun/bin`,
+    `${home}/.cargo/bin`,
+    "/opt/homebrew/bin",
+    "/usr/local/bin",
+    "/usr/bin",
+    "/bin",
+    ...(hostPath ? [hostPath] : []),
+  ].join(":");
+}
+
+interface RuntimeHost {
+  platform: StoaPlatform;
+  /** Whether a program that may be started by its name answers. */
+  answers: (bin: string) => Promise<boolean>;
+  exists: (path: string) => Promise<boolean>;
+}
+
+const thisHost = (): RuntimeHost => ({
+  platform: detectPlatform(),
+  answers: async (bin) => {
     try {
-      if (await fs.exists(c)) return c;
+      return (await run(bin, ["--version"], { timeoutMs: 1500 })).code === 0;
     } catch {
-      // ignore
+      return false; // not installed
     }
+  },
+  exists: (path) => fs.exists(path).catch(() => false),
+});
+
+/** Bun or Node: one already on this computer, else the Bun that Stoa installed. */
+export async function findJsRuntime(host = thisHost()): Promise<string | null> {
+  const isWindows = host.platform === "windows";
+  // Only the home and data folders can be looked into; the others show by answering
+  const granted = grantedRuntimes(host.platform);
+  const candidates = [
+    ...granted.filter(isBun),
+    ...(isWindows ? [] : [`${os.homedir()}/.bun/bin/bun`]),
+    ...granted.filter((bin) => !isBun(bin)),
+    ...(isWindows ? [] : (await nvmBinDirs()).map((dir) => `${dir}/node`)),
+    `${getRuntimeBinDir()}/bun${isWindows ? ".exe" : ""}`,
+  ];
+  for (const bin of candidates) {
+    if (await (granted.includes(bin) ? host.answers(bin) : host.exists(bin))) return bin;
   }
-  return "bun";
+  return null;
+}
+
+let describeMissingRuntime = () => "Bun is not installed. Install it in Settings, under Engine.";
+
+/** Lets the app offer the install; the returned text becomes the error the user reads. */
+export function onJsRuntimeMissing(describe: () => string): void {
+  describeMissingRuntime = describe;
+}
+
+/** Runs a script in Bun or Node with its input open. */
+export async function spawnJsRuntime(script: string, find = findJsRuntime): Promise<ChildProcess> {
+  const bin = await find();
+  if (!bin) throw new Error(describeMissingRuntime());
+  let source = script;
+  if (detectPlatform() === "windows") {
+    const dir = `${getRuntimeBinDir()}/scripts`;
+    await fs.mkdir(dir, { recursive: true });
+    source = `${dir}/${(await sha256Hex(script)).slice(0, 16)}.mjs`;
+    await fs.writeFile(source, script);
+  }
+  const { cmd, args } = jsRuntimeCommand(bin, source);
+  return spawn(cmd, args, { lines: true, stdin: "pipe" });
 }

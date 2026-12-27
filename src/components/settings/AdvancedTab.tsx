@@ -79,6 +79,7 @@ export function AdvancedTab(props: SettingsModalProps) {
 
   const depLabel = (id: RuntimeDepId): string => {
     if (id === "llama-server") return L("runtime.depLlama");
+    if (id === "bun") return L("runtime.depBun");
     if (id === "ffmpeg") return L("runtime.depFfmpeg");
     if (id === "whisper-cli") return L("runtime.depWhisperCli");
     return L("runtime.depWhisperModel");

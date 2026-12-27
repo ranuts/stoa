@@ -6,6 +6,8 @@ import { detectPlatform } from "./platform";
 
 const SERVICE = "com.chaxus.stoa";
 const ACCOUNT = "cloud-api-key";
+/** `security -i` splits longer lines and runs the rest as another command. */
+const SECURITY_LINE_MAX = 4000;
 
 function escapePsSingle(val: string): string {
   return val.replaceAll("'", "''");
@@ -88,6 +90,7 @@ export async function saveCloudApiKeySecure(
       }
       // Pass secret via `security -i` stdin so the API key never appears in `ps` args
       const line = `add-generic-password -U -s "${escapeSecurityArg(SERVICE)}" -a "${escapeSecurityArg(acct)}" -w "${escapeSecurityArg(trimmed)}"\n`;
+      if (line.length > SECURITY_LINE_MAX) return false;
       return await runWithStdin("/usr/bin/security", ["-i"], line, 2500, true);
     } catch {
       return false;
@@ -134,7 +137,7 @@ export async function saveCloudApiKeySecure(
     }
   }
 
-  if (platform === "ios" || platform === "android" || platform === "web") {
+  if (platform === "ios" || platform === "android") {
     const key = `stoa.secure.${acct}`;
     try {
       if (!trimmed) {
@@ -224,7 +227,7 @@ export async function readSecret(providerId?: string): Promise<SecretRead> {
       const out = await run(lookup.command, lookup.args, { timeoutMs: lookup.timeoutMs });
       return classifySecretLookup(out, lookup.missingCode);
     }
-    if (platform === "ios" || platform === "android" || platform === "web") {
+    if (platform === "ios" || platform === "android") {
       const value = (await Storage.getItem(`stoa.secure.${accountName(providerId)}`))?.trim() ?? "";
       return value ? { status: "found", value } : { status: "missing" };
     }
