@@ -1,0 +1,15 @@
+{
+  // Serves only the signed app updates. The route runs before the site's custom domain.
+  "name": "stoa-ota",
+  "compatibility_date": "2026-06-01",
+  "workers_dev": false,
+  "assets": {
+    "directory": "./dist"
+  },
+  "routes": [
+    {
+      "pattern": "stoa.chaxus.com/ota/*",
+      "zone_name": "chaxus.com"
+    }
+  ]
+}

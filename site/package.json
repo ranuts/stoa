@@ -6,7 +6,7 @@
   "scripts": {
     "build": "bun scripts/build.ts",
     "test": "bun test src",
-    "deploy": "bun scripts/build.ts --require-ota && bunx wrangler deploy"
+    "deploy": "bun scripts/build.ts --for-deploy && bunx wrangler@4.177.0 deploy"
   },
   "dependencies": {
     "@alixex/ranview": "^0.2.6",

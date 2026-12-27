@@ -4,6 +4,7 @@ Process notes, architecture decisions, and verification logs for `chaxus/stoa`.
 
 | Date | Entry | Summary |
 | --- | --- | --- |
+| 2026-12-27 | [publish-updates-from-github](2026-12-27-publish-updates-from-github.md) | Sign and publish app updates from a workflow, apart from the website |
 | 2026-12-27 | [work-survives](2026-12-27-work-survives.md) | Keep replies, queues and CLI memory intact |
 | 2026-12-27 | [plain-failures](2026-12-27-plain-failures.md) | Say what went wrong before anything is sent |
 | 2026-12-27 | [lighter-phone-sync](2026-12-27-lighter-phone-sync.md) | Send a phone only the threads it opens |

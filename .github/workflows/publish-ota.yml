@@ -1,0 +1,79 @@
+name: Publish app update
+
+# Setup and use: docs/publish-app-updates.md
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: publish-ota
+  cancel-in-progress: false
+
+env:
+  NSH_VERSION: v0.11.1
+  BUN_VERSION: 1.4.2
+
+jobs:
+  publish:
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    defaults:
+      run:
+        # Named, so that a failure before a pipe fails the step
+        shell: bash
+    steps:
+      - name: Check the secrets
+        env:
+          RELEASE_SECRET: ${{ secrets.STOA_OTA_RELEASE_SECRET }}
+          RELEASE_CERT: ${{ secrets.STOA_OTA_RELEASE_CERT }}
+          MANIFEST_SECRET: ${{ secrets.STOA_OTA_MANIFEST_SECRET }}
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+        run: |
+          missing=""
+          [ -n "$RELEASE_SECRET" ] || missing="$missing STOA_OTA_RELEASE_SECRET"
+          [ -n "$RELEASE_CERT" ] || missing="$missing STOA_OTA_RELEASE_CERT"
+          [ -n "$MANIFEST_SECRET" ] || missing="$missing STOA_OTA_MANIFEST_SECRET"
+          [ -n "$CLOUDFLARE_API_TOKEN" ] || missing="$missing CLOUDFLARE_API_TOKEN"
+          [ -n "$CLOUDFLARE_ACCOUNT_ID" ] || missing="$missing CLOUDFLARE_ACCOUNT_ID"
+          if [ -n "$missing" ]; then
+            echo "::error::Missing repository secrets:$missing"
+            exit 1
+          fi
+      # The credentials stay: the script fetches main again to be sure it signs the newest one.
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+      - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2.2.0
+        with:
+          bun-version: ${{ env.BUN_VERSION }}
+      - name: Install dependencies
+        run: bun install --frozen-lockfile
+      - name: Install NSH CLI
+        run: |
+          curl -fsSL -o "$RUNNER_TEMP/nsh-install.sh" "https://github.com/longbridge/nsh/releases/download/$NSH_VERSION/install.sh"
+          sh "$RUNNER_TEMP/nsh-install.sh"
+          echo "$HOME/.nsh/bin" >> "$GITHUB_PATH"
+      - name: Check, build and sign
+        env:
+          RELEASE_SECRET: ${{ secrets.STOA_OTA_RELEASE_SECRET }}
+          RELEASE_CERT: ${{ secrets.STOA_OTA_RELEASE_CERT }}
+          MANIFEST_SECRET: ${{ secrets.STOA_OTA_MANIFEST_SECRET }}
+        run: |
+          export STOA_OTA_KEY_DIR="$RUNNER_TEMP/ota-keys"
+          trap 'rm -rf "$STOA_OTA_KEY_DIR"' EXIT
+          (umask 077
+            mkdir -p "$STOA_OTA_KEY_DIR"
+            printf '%s\n' "$RELEASE_SECRET" > "$STOA_OTA_KEY_DIR/release.secret"
+            printf '%s\n' "$RELEASE_CERT" > "$STOA_OTA_KEY_DIR/release.cert"
+            printf '%s\n' "$MANIFEST_SECRET" > "$STOA_OTA_KEY_DIR/manifest.secret")
+          unset RELEASE_SECRET RELEASE_CERT MANIFEST_SECRET
+          bun scripts/publish-ota.ts --no-deploy
+      - name: Deploy the update feed and check it
+        env:
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+        run: |
+          bun scripts/publish-ota.ts --deploy | tee "$RUNNER_TEMP/deploy.txt"
+          { tail -n 1 "$RUNNER_TEMP/deploy.txt"; echo; echo "Source: $GITHUB_SHA"; } >> "$GITHUB_STEP_SUMMARY"

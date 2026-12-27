@@ -41,6 +41,7 @@ jobs:
             echo "::error::Tag v$TAG_VER does not match package.json version $PKG_VER"
             exit 1
           fi
+          bun scripts/publish-ota.ts --installer
       - name: Type-check, test, and build bytecode
         run: |
           bun scripts/verify-quality.ts

@@ -1,14 +1,16 @@
 #!/usr/bin/env bun
 /**
- * One-command OTA Hot-Update publisher for Stoa (`nsh publish` -> Cloudflare `stoa.chaxus.com/ota/`).
+ * Publishes the app's code as an update that installed apps load without a new download.
+ * Usually run by the "Publish app update" workflow; `docs/publish-app-updates.md` has the setup.
  *
  * Usage:
- *   bun scripts/publish-ota.ts               # bump build, sign .nshpkg + latest.json, deploy to Cloudflare
- *   bun scripts/publish-ota.ts --no-bump     # keep current nsh.json build number
- *   bun scripts/publish-ota.ts --no-deploy   # build & sign locally into site/public/ota/ without deploying
+ *   bun scripts/publish-ota.ts               # sign, deploy and check the live feed
+ *   bun scripts/publish-ota.ts --no-deploy   # only sign, into ota/dist/
+ *   bun scripts/publish-ota.ts --deploy      # only deploy ota/dist/ and check the live feed
+ *   bun scripts/publish-ota.ts --installer   # check that nsh.json's build can go into an installer
  *
- * Signs only a clean `main` that equals `origin/main` and passes every check. Commit and push
- * the bumped nsh.json afterwards: the next run refuses a dirty tree.
+ * Signs only a clean `main` that equals `origin/main` and passes every check. The build number
+ * follows the live feed, so nothing has to be committed afterwards.
  */
 
 import * as fs from "fs";
@@ -17,44 +19,58 @@ import * as path from "path";
 
 const root = path.resolve(import.meta.dir, "..");
 const nshJsonPath = path.join(root, "nsh.json");
-const otaDir = path.join(root, "site", "public", "ota");
+const distDir = path.join(root, "ota", "dist");
+const otaDir = path.join(distDir, "ota");
 const keyDir = process.env.STOA_OTA_KEY_DIR || path.join(os.homedir(), ".stoa-keys");
 const baseUrl = (process.env.STOA_OTA_BASE_URL || "https://stoa.chaxus.com/ota").replace(/\/+$/, "");
 
-const args = new Set(process.argv.slice(2));
-const unknownArgs = [...args].filter((a) => a !== "--no-bump" && a !== "--no-deploy");
-if (unknownArgs.length > 0) {
-  console.error(`Unknown option: ${unknownArgs.join(", ")} (expected --no-bump or --no-deploy)`);
+const mode = process.argv[2] ?? "";
+if (process.argv.length > 3 || !["", "--no-deploy", "--deploy", "--installer"].includes(mode)) {
+  console.error(`Unknown option: ${process.argv.slice(2).join(" ")} (expected --no-deploy, --deploy or --installer)`);
   process.exit(1);
 }
-const noBump = args.has("--no-bump");
-const noDeploy = args.has("--no-deploy");
 
-const releaseKey = path.join(keyDir, "release.secret");
-const releaseCert = path.join(keyDir, "release.cert");
-const manifestKey = path.join(keyDir, "manifest.secret");
+const sha256 = (data: ArrayBuffer | Uint8Array): string =>
+  new Bun.CryptoHasher("sha256").update(data).digest("hex");
 
-for (const f of [releaseKey, releaseCert, manifestKey]) {
-  if (!fs.existsSync(f)) {
-    console.error(`Missing signing file: ${f}`);
-    console.error("Generate keys first with nsh keygen & nsh certify into ~/.stoa-keys/");
+interface LiveFeed {
+  id: string;
+  package: { build: number; url: string; sha256: string };
+}
+
+/** Compares what the feed serves with what was signed. A deploy can take a moment to show. */
+async function checkLive(): Promise<void> {
+  const signed = fs.readFileSync(path.join(otaDir, "latest.json"));
+  const { package: pkg } = JSON.parse(signed.toString()) as LiveFeed;
+  const names = [
+    "latest.json",
+    ...fs.readdirSync(otaDir).filter((f) => f === "latest.json.sig" || f.startsWith(path.basename(pkg.url))),
+  ];
+  let wrong: string[] = names;
+  for (let attempt = 0; attempt < 12 && wrong.length > 0; attempt++) {
+    if (attempt > 0) await Bun.sleep(5000);
+    const matches = await Promise.all(
+      wrong.map(async (name) => {
+        const res = await fetch(`${baseUrl}/${name}`, { cache: "no-store" }).catch(() => null);
+        if (!res?.ok || res.headers.get("x-stoa-feed") !== "ota") return false;
+        return sha256(await res.arrayBuffer()) === sha256(fs.readFileSync(path.join(otaDir, name)));
+      }),
+    );
+    wrong = wrong.filter((_, i) => !matches[i]);
+  }
+  if (wrong.length > 0) {
+    console.error(`The live feed does not serve what was signed: ${wrong.join(", ")}`);
     process.exit(1);
   }
+  console.log(`✓ Live: ${baseUrl}/latest.json serves build #${pkg.build}`);
 }
 
 const env = {
   ...process.env,
-  PATH: `${os.homedir()}/.bun/bin:${os.homedir()}/.nsh/bin:/opt/homebrew/bin:/usr/local/bin:${process.env.PATH ?? ""}`,
+  PATH: `${process.env.PATH ?? ""}:${os.homedir()}/.bun/bin:${os.homedir()}/.nsh/bin:/opt/homebrew/bin:/usr/local/bin`,
 };
 
-/** nsh.json as it was before the bump, put back when a later step fails before deploying. */
-let unbumpedNshJson: string | null = null;
-
 const abort = (message: string, code = 1): never => {
-  if (unbumpedNshJson !== null) {
-    fs.writeFileSync(nshJsonPath, unbumpedNshJson);
-    console.error("Restored the previous build number in nsh.json.");
-  }
   console.error(message);
   process.exit(code);
 };
@@ -69,6 +85,68 @@ const capture = (cmd: string[]): string => {
   if (proc.exitCode !== 0) abort(`Command failed (${proc.exitCode}): ${cmd.join(" ")}`, proc.exitCode || 1);
   return proc.stdout.toString().trim();
 };
+
+const nshJson = JSON.parse(fs.readFileSync(nshJsonPath, "utf8")) as {
+  id: string;
+  version: string;
+  build: number;
+};
+
+const download = async (name: string): Promise<Uint8Array | null> => {
+  const res = await fetch(`${baseUrl}/${name}`, { cache: "no-store" });
+  if (res.status === 404) return null;
+  if (!res.ok) abort(`${baseUrl}/${name} answered ${res.status}.`);
+  return new Uint8Array(await res.arrayBuffer());
+};
+
+async function readLiveFeed(): Promise<LiveFeed> {
+  const manifest = await download("latest.json");
+  if (!manifest) return abort(`No live feed at ${baseUrl}: its build number is needed to go on from.`);
+  const live = JSON.parse(new TextDecoder().decode(manifest)) as LiveFeed;
+  if (live.id !== nshJson.id || !Number.isSafeInteger(live.package?.build)) {
+    abort(`Unexpected live feed: ${live.id} build ${live.package?.build}.`);
+  }
+  return live;
+}
+
+async function deploy(): Promise<void> {
+  const signed = JSON.parse(fs.readFileSync(path.join(otaDir, "latest.json"), "utf8")) as LiveFeed;
+  // Someone may have published since this was signed, and a build number must never be used twice
+  const { build } = (await readLiveFeed()).package;
+  if (signed.package.build <= build) {
+    abort(`Refusing to deploy build #${signed.package.build}: #${build} is live already. Run it again.`);
+  }
+  console.log("==> Deploying the update feed (Cloudflare Workers)...");
+  run(["bun", "run", "deploy:ota"]);
+  await checkLive();
+}
+
+if (mode === "--deploy") {
+  await deploy();
+  process.exit(0);
+}
+
+if (mode === "--installer") {
+  // Apps compare build numbers only: an installer behind the feed would run the feed's older code
+  const { build } = (await readLiveFeed()).package;
+  if (!(nshJson.build > build)) {
+    abort(`nsh.json has build ${nshJson.build}, but update #${build} is live. Set "build" to ${build + 1} or more.`);
+  }
+  console.log(`✓ Installer build #${nshJson.build} is newer than the live update #${build}`);
+  process.exit(0);
+}
+
+const releaseKey = path.join(keyDir, "release.secret");
+const releaseCert = path.join(keyDir, "release.cert");
+const manifestKey = path.join(keyDir, "manifest.secret");
+
+for (const f of [releaseKey, releaseCert, manifestKey]) {
+  if (!fs.existsSync(f)) {
+    console.error(`Missing signing file: ${f}`);
+    console.error("Copy the existing keys there. Installed apps refuse updates signed with new ones.");
+    process.exit(1);
+  }
+}
 
 const requirePublishedMain = () => {
   const dirty = capture(["git", "status", "--porcelain"]);
@@ -92,7 +170,8 @@ if (new Set(versions.map((v) => v.version)).size > 1) {
   abort(`Refusing to sign: versions differ (${versions.map((v) => `${v.file} ${v.version}`).join(", ")}).`);
 }
 
-// The oldest nsh that has the APIs the source uses, as in package.json `engines`.
+// The oldest nsh that has the APIs the source uses, as in package.json `engines`. Installed apps
+// with an older runtime are not offered the update.
 const minNsh = "0.11.0";
 const nshVersion = capture(["nsh", "--version"]).split(/\s+/)[1] ?? "";
 if (!/^\d+\.\d+\.\d+/.test(nshVersion) || Bun.semver.order(nshVersion, minNsh) < 0) {
@@ -106,41 +185,28 @@ run(["nsh", "test"]);
 // The checks take minutes: make sure nothing changed under them.
 requirePublishedMain();
 
-const nshJson = JSON.parse(fs.readFileSync(nshJsonPath, "utf8")) as {
-  id: string;
-  version: string;
-  build: number;
-};
+console.log("==> Reading the live feed");
+const live = await readLiveFeed();
+const liveBuild = live.package.build;
+const buildNum = Math.max(liveBuild, Number(nshJson.build) || 0) + 1;
+console.log(`==> Live is build #${liveBuild}, publishing #${buildNum} (v${nshJson.version})`);
 
-if (!noBump) {
-  unbumpedNshJson = fs.readFileSync(nshJsonPath, "utf8");
-  nshJson.build = (Number(nshJson.build) || 1) + 1;
-  fs.writeFileSync(nshJsonPath, `${JSON.stringify(nshJson, null, 2)}\n`);
-  console.log(`==> Bumped nsh.json build -> #${nshJson.build} (v${nshJson.version})`);
-}
-
-const buildNum = Number(nshJson.build) || 1;
+// A deploy replaces every file, so the last two packages come along: apps update from them with
+// a small patch, and a download that has already started can finish.
+fs.rmSync(distDir, { recursive: true, force: true });
 fs.mkdirSync(otaDir, { recursive: true });
-
-// Keep previous .nshpkg files sorted numerically for binary delta patches (prune older than last 3)
-const parsePkgBuild = (name: string): number => {
-  const m = /-(\d+)\.nshpkg$/.exec(name);
-  return m ? Number(m[1]) : 0;
-};
-const sortedPrevPkgs = fs
-  .readdirSync(otaDir)
-  .filter((f) => f.endsWith(".nshpkg") && parsePkgBuild(f) > 0 && parsePkgBuild(f) !== buildNum)
-  .sort((a, b) => parsePkgBuild(a) - parsePkgBuild(b));
-for (const stale of sortedPrevPkgs.slice(0, Math.max(0, sortedPrevPkgs.length - 3))) {
-  fs.rmSync(path.join(otaDir, stale), { force: true });
-}
-// Prune stale .nshpatch files belonging to older builds
-for (const f of fs.readdirSync(otaDir)) {
-  if (f.endsWith(".nshpatch") && !f.startsWith(`${nshJson.id}-${buildNum}.nshpkg.`)) {
-    fs.rmSync(path.join(otaDir, f), { force: true });
+fs.copyFileSync(path.join(root, "ota", "_headers"), path.join(distDir, "_headers"));
+const existingPkgs: string[] = [];
+for (const build of [liveBuild - 1, liveBuild]) {
+  const name = `${nshJson.id}-${build}.nshpkg`;
+  const data = await download(name);
+  if (build === liveBuild && (!data || sha256(data) !== live.package.sha256)) {
+    abort(`The live package ${name} is missing or differs from its manifest.`);
   }
+  if (!data) continue;
+  fs.writeFileSync(path.join(otaDir, name), data);
+  existingPkgs.push(path.join(otaDir, name));
 }
-const existingPkgs = sortedPrevPkgs.slice(-2).map((f) => path.join(otaDir, f));
 
 const outPkg = path.join(otaDir, `${nshJson.id}-${buildNum}.nshpkg`);
 
@@ -154,6 +220,8 @@ run([
   releaseCert,
   "--build",
   String(buildNum),
+  "--min-runtime",
+  minNsh,
   "--source-map",
   "none",
   "--strip-debug",
@@ -183,15 +251,5 @@ run(manifestCmd);
 const stat = fs.statSync(outPkg);
 console.log(`✓ Built ${path.basename(outPkg)} (${(stat.size / 1024).toFixed(1)} KB)`);
 
-// From here the package exists under its build number, so the bump stays.
-const bumped = unbumpedNshJson !== null;
-unbumpedNshJson = null;
-if (bumped) console.log(`==> Commit and push nsh.json (build #${buildNum}) before the next publish.`);
-
-if (!noDeploy) {
-  console.log("==> Building & deploying stoa.chaxus.com (Cloudflare Workers)...");
-  run(["bun", "run", "deploy"], path.join(root, "site"));
-  console.log(`✓ Live OTA feed: ${baseUrl}/latest.json (v${nshJson.version} #${buildNum})`);
-} else {
-  console.log(`✓ Local OTA artifacts ready in ${otaDir}`);
-}
+if (mode === "--no-deploy") console.log(`✓ Signed files ready in ${distDir}`);
+else await deploy();

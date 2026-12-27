@@ -1,0 +1,16 @@
+/ota/*
+  X-Stoa-Feed: ota
+  X-Content-Type-Options: nosniff
+  Access-Control-Allow-Origin: *
+
+/ota/latest.json
+  Cache-Control: no-cache, no-store, must-revalidate
+
+/ota/latest.json.sig
+  Cache-Control: no-cache, no-store, must-revalidate
+
+/ota/*.nshpkg
+  Cache-Control: public, max-age=31536000, immutable
+
+/ota/*.nshpatch
+  Cache-Control: public, max-age=31536000, immutable

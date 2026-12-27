@@ -20,16 +20,15 @@ const distDir = path.join(siteDir, "dist");
 const downloadDistDir = path.join(distDir, "download");
 const publicDir = path.join(siteDir, "public");
 
-// site/public/ota is gitignored: deploying without it deletes the live update channel.
-const otaPublicDir = path.join(publicDir, "ota");
-if (!fs.existsSync(path.join(otaPublicDir, "latest.json"))) {
-  const detail = "site/public/ota/latest.json not found; deploying this build would remove the live OTA update channel.";
-  if (process.argv.includes("--require-ota")) {
-    console.error(`✗ Deploy blocked: ${detail}`);
-    console.error("  Run `bun scripts/publish-ota.ts` from the repository root to rebuild the signed files and deploy.");
+// App updates live at /ota/* in a Worker of their own. Until that one runs, they are part of
+// the site that is live now, and deploying this build would remove them.
+if (process.argv.includes("--for-deploy")) {
+  const feed = await fetch(`${SITE_ORIGIN}/ota/latest.json`, { cache: "no-store" }).catch(() => null);
+  if (!feed?.ok || feed.headers.get("x-stoa-feed") !== "ota") {
+    console.error("✗ Deploy blocked: /ota/ is not served by the stoa-ota Worker, so app updates would stop.");
+    console.error("  Publish an update first: the \"Publish app update\" workflow, or `bun scripts/publish-ota.ts`.");
     process.exit(1);
   }
-  console.warn(`⚠ ${detail}`);
 }
 
 fs.rmSync(distDir, { recursive: true, force: true });
@@ -139,9 +138,6 @@ for (const asset of staticAssets) {
 fs.copyFileSync(path.join(publicDir, "screenshot-dark.png"), path.join(distDir, "screenshot-dark.png"));
 fs.copyFileSync(path.join(publicDir, "favicon.png"), path.join(distDir, "favicon.png"));
 fs.copyFileSync(path.join(publicDir, "favicon.svg"), path.join(distDir, "favicon.svg"));
-if (fs.existsSync(otaPublicDir)) {
-  fs.cpSync(otaPublicDir, path.join(distDir, "ota"), { recursive: true });
-}
 const headersFile = path.join(publicDir, "_headers");
 if (fs.existsSync(headersFile)) {
   fs.copyFileSync(headersFile, path.join(distDir, "_headers"));

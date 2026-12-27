@@ -38,7 +38,8 @@
     "test": "nsh test",
     "test:e2e": "bun scripts/test-gateway-e2e.ts",
     "build": "nsh build",
-    "dev": "nsh dev"
+    "dev": "nsh dev",
+    "deploy:ota": "bunx wrangler@4.177.0 deploy --config ota/wrangler.jsonc"
   },
   "dependencies": {
     "ranlexer": "^0.3.0"
