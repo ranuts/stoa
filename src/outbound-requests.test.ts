@@ -2,7 +2,7 @@ import { expect, test } from "nsh/test";
 import pkg from "../package.json";
 import { buildChatUrl, streamChat } from "./client";
 import { fetchProviderModels } from "./cloud-presets";
-import { MCP_CLIENT_INFO } from "./mcp";
+import { connectMcpServer, MCP_CLIENT_INFO } from "./mcp";
 import {
   applyLocalRagIfLong,
   promptCharBudget,
@@ -132,6 +132,32 @@ test("relative redirects are followed, loops end, and large bodies are cut", asy
   expect(sent).toBeLessThan(5 * 1024 * 1024);
 });
 
+test("a big page gives its main text without holding up the app", async () => {
+  const noise = "var a = '<div>not text</div>'; ".repeat(25_000);
+  const html =
+    `<html><head><title>Tide tables</title><style>${".a>.b{color:red}".repeat(20_000)}</style>` +
+    `<SCRIPT type="module">${noise}</SCRIPT></head><body><!-- <p>old</p> -->` +
+    `<img src="data:image/png;base64,${"QUJD".repeat(20_000)}">` +
+    `<h1>High water at noon</h1><p>${"The harbour floods twice a day. ".repeat(40_000)}</p></body></html>`;
+  const from = Date.now();
+  const text = await withFetch(() => new Response(html), () => fetchWebPage("https://example.com/tides"));
+  expect(Date.now() - from).toBeLessThan(1000);
+  expect(text.startsWith("Tide tables High water at noon The harbour floods")).toBe(true);
+  expect(text).toContain("[truncated]");
+  expect(text).not.toContain("not text");
+  expect(text).not.toContain("QUJD");
+});
+
+test("a page made of little but tags is read to its end in good time", async () => {
+  const html = `<p>Start &amp; stop</p>${"<div class='x>y'></div>".repeat(80_000)}<p>End</p>`;
+  const from = Date.now();
+  const text = await withFetch(() => new Response(html), () => fetchWebPage("https://example.com/tags"));
+  expect(Date.now() - from).toBeLessThan(1500);
+  expect(text).toBe("Start & stop End");
+  const open = "<p>Seen</p><!-- never closed <p>hidden</p>";
+  expect(await withFetch(() => new Response(open), () => fetchWebPage("https://example.com/open"))).toBe("Seen");
+});
+
 test("a response whose body stalls can still be stopped", async () => {
   const abort = new AbortController();
   const stalled = new ReadableStream<Uint8Array>({ start: () => undefined });
@@ -233,4 +259,26 @@ test("the online voice is off by default and never receives secrets", () => {
 
 test("MCP servers see the app's real version", () => {
   expect(MCP_CLIENT_INFO.version).toBe(pkg.version);
+});
+
+test("an MCP token follows redirects on its own server and never to another", async () => {
+  const seen: string[] = [];
+  const redirects: Record<string, string> = {
+    "https://a.test/mcp": "/mcp/",
+    "https://b.test/mcp": "https://evil.test/",
+  };
+  await withFetch(
+    (url, init) => {
+      seen.push(`${url} ${new Headers(init?.headers).get("authorization")}`);
+      const location = redirects[url];
+      if (location) return new Response("", { status: 307, headers: { location } });
+      return Response.json({ jsonrpc: "2.0", id: 1, result: { tools: [] } });
+    },
+    async () => {
+      await connectMcpServer("https://a.test/mcp", "t");
+      await expect(connectMcpServer("https://b.test/mcp", "t")).rejects.toThrow("another server");
+    },
+  );
+  expect(seen[1]).toBe("https://a.test/mcp/ Bearer t");
+  expect(seen.some((s) => s.includes("evil"))).toBe(false);
 });

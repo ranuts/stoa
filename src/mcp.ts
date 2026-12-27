@@ -20,6 +20,22 @@ export interface McpServerConnection {
 const MAX_ACTIVE_MCP_TOOLS = 4; // Combined with 4 built-in tools -> stays <= 8 total for 9B/12B reliability.
 let rpcId = 1;
 
+const MAX_REDIRECTS = 3;
+
+/** Follows redirects only within the server the token belongs to. */
+async function mcpPost(url: string, init: RequestInit): Promise<Response> {
+  let target = new URL(url);
+  for (let hop = 0; hop <= MAX_REDIRECTS; hop++) {
+    const res = await fetch(target.href, { ...init, method: "POST", redirect: "manual" });
+    const location = res.status === 307 || res.status === 308 ? res.headers.get("location") : null;
+    if (!location) return res;
+    const next = new URL(location, target);
+    if (next.origin !== target.origin) throw new Error(`MCP redirects to another server: ${next.origin}`);
+    target = next;
+  }
+  throw new Error("MCP redirects too often");
+}
+
 async function mcpRpc<T>(
   url: string,
   method: string,
@@ -39,8 +55,7 @@ async function mcpRpc<T>(
   let rawJsonText: string;
   let ct = "";
   try {
-    const res = await fetch(url, {
-      method: "POST",
+    const res = await mcpPost(url, {
       headers,
       signal: ac.signal,
       body: JSON.stringify({
@@ -113,8 +128,7 @@ export async function connectMcpServer(
   try {
     const notifHeaders: Record<string, string> = { "Content-Type": "application/json" };
     if (cleanToken) notifHeaders.Authorization = `Bearer ${cleanToken}`;
-    await fetch(url, {
-      method: "POST",
+    await mcpPost(url, {
       headers: notifHeaders,
       signal: AbortSignal.timeout(5_000),
       body: JSON.stringify({ jsonrpc: "2.0", method: "notifications/initialized" }),

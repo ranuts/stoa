@@ -482,6 +482,60 @@ function parsePublicUrl(raw: string, base?: URL): URL {
   return url;
 }
 
+const HIDDEN_BLOCKS = ["<!--", "<script", "<style", "<noscript", "<svg"];
+const TAG = /<(?:[^"'>]|"[^"]*"|'[^']*')*>/g;
+const PARSE_STEP = 16_000;
+
+/** Where to stop parsing so that no tag or word is cut in two. */
+function stepEnd(html: string, from: number): number {
+  const wanted = from + PARSE_STEP;
+  if (wanted >= html.length) return html.length;
+  const tag = html.lastIndexOf("<", wanted);
+  if (tag > from) return tag;
+  // A tag longer than a step, such as a picture written into the page
+  const close = tag === from ? html.indexOf(">", from) : from;
+  if (close < 0) return html.length;
+  if (close >= wanted) return close + 1;
+  const space = html.lastIndexOf(" ", wanted);
+  return space > close ? space : wanted;
+}
+
+/** Where the block that opens at `at` ends; one that is never closed takes the rest of the page. */
+function hiddenEnd(html: string, at: number, opener: string): number {
+  if (opener === "<!--") {
+    const close = html.indexOf("-->", at);
+    return close < 0 ? html.length : close + 3;
+  }
+  const name = html.slice(at + 1, at + opener.length);
+  const close = [name, name.toLowerCase(), name.toUpperCase()]
+    .map((n) => html.indexOf(`</${n}`, at))
+    .find((i) => i >= 0);
+  return close === undefined ? html.length : html.indexOf(">", close) + 1 || html.length;
+}
+
+/**
+ * The text of a page, read only as far as `maxChars` needs. A pattern that finds nothing in a whole
+ * page takes seconds to say so, hence the short steps.
+ */
+function pageText(html: string, maxChars: number): { text: string; complete: boolean } {
+  let text = "";
+  let pos = 0;
+  while (pos < html.length && text.length <= maxChars) {
+    let part = html.slice(pos, stepEnd(html, pos));
+    const lower = part.toLowerCase();
+    const [hidden] = HIDDEN_BLOCKS.map((opener) => ({ opener, at: lower.indexOf(opener) }))
+      .filter((h) => h.at >= 0)
+      .sort((x, y) => x.at - y.at);
+    if (hidden) part = part.slice(0, hidden.at);
+    // stripHtmlToText goes character by character, so it only gets what the native calls leave over
+    const words = stripHtmlToText(part.replace(TAG, " ").replace(/\s+/g, " "));
+    if (words) text = text ? `${text} ${words}` : words;
+    pos += part.length;
+    if (hidden) pos = hiddenEnd(html, pos, hidden.opener);
+  }
+  return { text, complete: pos >= html.length };
+}
+
 /**
  * Fetches an explicit user- or tool-specified URL and extracts readable plain text.
  * Every hop, redirects included, is checked before its request is sent.
@@ -514,9 +568,9 @@ export async function fetchWebPage(rawUrl: string, maxChars = 6000): Promise<str
     if (!res.ok) {
       throw new Error(`HTTP ${res.status} fetching ${url.href}`);
     }
-    const text = stripHtmlToText(raw);
+    const { text, complete } = pageText(raw, maxChars);
     if (text.length > maxChars) return `${text.slice(0, maxChars)}\n…[truncated]`;
-    return truncated ? `${text}\n…[truncated]` : text;
+    return truncated || !complete ? `${text}\n…[truncated]` : text;
   }
   throw new Error(`Too many redirects (more than ${MAX_REDIRECTS})`);
 }
