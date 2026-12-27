@@ -1,4 +1,4 @@
-import { formatApprovalDetail } from "./components/ApprovalModal";
+import { formatApprovalDetail } from "./approvals";
 import {
   checkReadPathSecurity,
   executeLocalTool,

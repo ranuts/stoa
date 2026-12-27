@@ -1,9 +1,13 @@
-import { cleanup, Clipboard, colorScheme, computed, effect, Image, List, Text, View, signal, type ListRef } from "nsh";
-import { Input, Tooltip } from "nsh/base";
+import { wholeRequest } from "../rag";
+import { cleanup, Clipboard, computed, effect, Image, List, screenReaderEnabled, Text, View, signal, windowSize, type ListRef } from "nsh";
+import { AlertDialog, Input, Tooltip, type AlertDialogAction } from "nsh/base";
 import { stripLeakedToolCalls } from "../agent-runner";
 import { tr, type Locale, type UiStrings } from "../i18n";
 import { parseContentBlocks, type ContentBlock } from "../markdown";
-import { isDesktopPlatform } from "../platform";
+import { hapticSelection } from "../mobile-haptics";
+import { friendlyModelName } from "../model-names";
+import { isDesktopPlatform, isMobilePlatform } from "../platform";
+import type { ProcessView } from "../storage";
 import { parseStreamingBlocksCached } from "../stream-smooth";
 import { getMonoFontFamily } from "../theme";
 import type { ArtifactItem, ChatMessage, TurnMetrics } from "../types";
@@ -27,8 +31,8 @@ export interface MessageListProps {
   streamingOverlay?: () => StreamingOverlay | null;
   isGenerating: () => boolean;
   progressDots: () => string;
-  expandedThinking: () => Record<string, boolean>;
-  onToggleThinkingCard: (msgId: string) => void;
+  /** How much of the steps shows; "auto" without it. */
+  processView?: () => ProcessView;
   onEditAndBranch: (msgId: string, editedContent?: string) => void;
   onForkFromMessage?: (msgId: string) => void;
   onQuoteReply?: (excerpt: string) => void;
@@ -40,14 +44,15 @@ export interface MessageListProps {
   onOpenWorkspaceFile?: (path: string, line?: number) => void;
   onOpenDeliverables?: () => void;
   forkOriginCount?: () => number | undefined;
-  speakingMsgId?: () => string | null;
-  onToggleSpeak?: (msgId: string, text: string) => void;
   activeSourcesMsgId?: () => string | null;
   onToggleSources?: (msgId: string, sources: NonNullable<ChatMessage["sources"]>) => void;
   onCopied: (label: string) => void;
   /** The thread lives on another device: it can be read and continued, not edited. */
   readOnly?: () => boolean;
 }
+
+/** Height of the fade where messages run under the bars around the list. */
+const EDGE_FADE = 28;
 
 const completedBlockCache = new Map<string, ContentBlock[]>();
 
@@ -180,6 +185,59 @@ export function MessageList(props: MessageListProps) {
   const currentLocale = (): Locale => props.locale?.() ?? "en";
 
   const isDesktop = isDesktopPlatform();
+  /** Actions open from a long press there; a mouse gets a row of buttons. */
+  const isPhone = isMobilePlatform();
+  const isWide = () => isDesktop || windowSize().width >= 768;
+  const iconButton = () => (isWide() ? "w-7 h-7" : "w-11 h-11");
+  const iconSize = () => (isWide() ? 13 : 15);
+
+  const processView = () => props.processView?.() ?? "auto";
+  /** What the user opened or folded, by message id; the setting decides for the others. */
+  const processToggled = signal<Record<string, boolean>>({});
+  const reasoningToggled = signal<Record<string, boolean>>({});
+
+  /** The message whose text is being selected: a long press selects words there instead. */
+  const selectingMsgId = signal<string | null>(null);
+
+  const startEditing = (msg: ChatMessage) => {
+    editingMsgId.set(msg.id);
+    const all = props.messages();
+    const reply = all[all.findIndex((m) => m.id === msg.id) + 1];
+    editingDraft.set(wholeRequest(msg.content, reply?.supplements));
+  };
+
+  const actionsOf = (msg: ChatMessage, text: string): AlertDialogAction[] => {
+    const isReply = msg.role !== "user";
+    const canChange = !props.readOnly?.();
+    const L = (key: Parameters<typeof tr>[1]) => tr(currentLocale(), key);
+    return [
+      ...(text ? [{ id: "copy", label: props.t().copy }, { id: "select", label: L("chatExtra.selectText") }] : []),
+      ...(isReply && props.onQuoteReply ? [{ id: "quote", label: L("chatExtra.quoteShort") }] : []),
+      ...(canChange && isReply ? [{ id: "regenerate", label: props.t().regenerate }] : []),
+      ...(canChange && !isReply ? [{ id: "edit", label: L("chatExtra.editMessage") }] : []),
+      ...(canChange && isReply && props.onForkFromMessage
+        ? [{ id: "fork", label: L("chatExtra.forkBranch") }]
+        : []),
+    ];
+  };
+
+  const openActions = async (msg: ChatMessage, text: string) => {
+    const actions = actionsOf(msg, text);
+    if (actions.length === 0) return;
+    hapticSelection();
+    const { action } = await AlertDialog.show({
+      description: friendlyModelName(msg.modelName ?? "") || null,
+      actions: [...actions, { id: "cancel", label: props.t().cancel, role: "cancel" }],
+      presentation: "actionSheet",
+    });
+    if (action === "copy") {
+      void Clipboard.writeText(text).then(() => props.onCopied(props.t().copied));
+    } else if (action === "select") selectingMsgId.set(msg.id);
+    else if (action === "quote") props.onQuoteReply?.(text);
+    else if (action === "regenerate") props.onRegenerate(msg.id);
+    else if (action === "edit") startEditing(msg);
+    else if (action === "fork") props.onForkFromMessage?.(msg.id);
+  };
   const monoFont = () => {
     const fam = getMonoFontFamily();
     return fam ? { fontFamily: fam } : {};
@@ -227,7 +285,8 @@ export function MessageList(props: MessageListProps) {
           {() => (
       <List
         class="flex-1"
-        contentClass={isDesktop ? "px-6 py-6" : "px-4 pt-2 pb-5"}
+        contentClass={isDesktop ? "px-6 py-6" : "px-4 pt-3 pb-5"}
+        fadingEdgeLength={EDGE_FADE}
         each={visibleMessages()}
         keyExtractor={(m) => m.id}
         initialScrollAtEnd
@@ -283,7 +342,7 @@ export function MessageList(props: MessageListProps) {
               ? parseStreamingBlocksCached(liveContent())
               : parseCompletedBlocksCached(msg().id, liveContent()),
           );
-          const showThink = computed(() => Boolean(props.expandedThinking()[msg().id]));
+          const showThink = computed(() => reasoningToggled()[msg().id] ?? processView() === "open");
           const isEditing = computed(() => editingMsgId() === msg().id);
           // Push newly sent turn cleanly into view with ample reading canvas below,
           // matching ChatGPT / Claude / DeepSeek conversation spacing.
@@ -291,9 +350,24 @@ export function MessageList(props: MessageListProps) {
             () => !isUser() && isLastMessage() && totalMessages() >= 3,
           );
 
+          const isSettled = computed(() => isUser() || (!isStreamingThis() && Boolean(liveContent())));
+          const showsButtons = () => !isPhone && (isUser() ? !props.readOnly?.() : isSettled());
+          const hasSources = () => !isUser() && (msg().sources?.length ?? 0) > 0;
+          const hasVersions = () => !isUser() && (msg().versions?.length ?? 0) > 1;
+          const isSelecting = computed(() => selectingMsgId() === msg().id);
+          const showsPhoneRow = () =>
+            isPhone &&
+            isSettled() &&
+            (hasSources() || hasVersions() || isSelecting() || screenReaderEnabled());
+          // A row of buttons under a request already sets it apart from its answer
+          const gapBelow = () => {
+            if (needsViewportSpace()) return "mb-4";
+            return isUser() && showsButtons() ? "mb-1" : "mb-8";
+          };
+
           return (
             <View
-              class={`group max-w-2xl w-full self-center ${needsViewportSpace() ? "mb-4" : "mb-8"}`}
+              class={`group max-w-2xl w-full self-center ${gapBelow()}`}
               style={needsViewportSpace() ? { minHeight: dynamicMinHeight() } : undefined}
             >
               {/* Inherited History Divider for branched sessions (dsh pattern) */}
@@ -319,7 +393,12 @@ export function MessageList(props: MessageListProps) {
                   when={isUser() && isEditing()}
                   else={
                     <View
-                      selectable
+                      selectable={!isPhone || isSelecting()}
+                      onLongPress={
+                        isPhone && isSettled() && !isSelecting()
+                          ? () => void openActions(msg(), isUser() ? msg().content : liveContent())
+                          : undefined
+                      }
                       class={
                         isUser()
                           ? isDesktop
@@ -355,12 +434,36 @@ export function MessageList(props: MessageListProps) {
                           running={isStreamingThis}
                           locale={currentLocale}
                           t={props.t}
+                          processView={processView}
+                          toggled={() => processToggled()[msg().id] ?? null}
+                          onToggle={(open) =>
+                            processToggled.update((prev) => ({ ...prev, [msg().id]: open }))
+                          }
                           reasoningExpanded={showThink}
-                          onToggleReasoning={() => props.onToggleThinkingCard(msg().id)}
+                          onToggleReasoning={() => {
+                            const next = !showThink();
+                            reasoningToggled.update((prev) => ({ ...prev, [msg().id]: next }));
+                          }}
                           onOpenArtifact={props.onOpenArtifact}
                           onCopied={props.onCopied}
                         />
                       </If>
+
+                      <Each of={msg().supplements ?? []} key={(s) => s.id}>
+                        {(added) => (
+                          <View
+                            class={
+                              isDesktop
+                                ? "mb-3 self-end max-w-xl px-4 py-2.5 rounded-2xl rounded-tr-sm bg-secondary/90 border border-border/50"
+                                : "mb-3 self-end px-4 py-2.5 rounded-3xl bg-muted"
+                            }
+                          >
+                            <Text class={isPhone ? "text-base text-foreground" : "text-sm text-foreground"}>
+                              {added().text}
+                            </Text>
+                          </View>
+                        )}
+                      </Each>
 
                       {/* Live Agent Task Plan Checklist */}
                       <If when={!isUser() && Boolean(msg().plan && msg().plan!.length > 0)}>
@@ -620,26 +723,47 @@ export function MessageList(props: MessageListProps) {
                 </If>
 
                 {/* Quiet Footer Actions: always visible on latest reply & mobile, hover-reveal on desktop history */}
-                <If when={!isEditing() && (isUser() ? !props.readOnly?.() : !isStreamingThis() && Boolean(liveContent()))}>
+                <If when={!isEditing() && (showsButtons() || showsPhoneRow())}>
                   <View
-                    class={`flex-row flex-wrap items-center mt-2 gap-x-3 gap-y-1.5 transition-opacity duration-150 ${
+                    class={`flex-row flex-wrap items-center mt-1 gap-x-3 gap-y-1.5 transition-opacity duration-150 ${
                       isUser() ? "justify-end px-1" : "justify-between"
                     } ${
                       !isDesktop ||
                       isLastMessage() ||
                       props.activeSourcesMsgId?.() === msg().id ||
-                      copiedMsgId() === msg().id ||
-                      props.speakingMsgId?.() === msg().id
+                      copiedMsgId() === msg().id
                         ? "opacity-100"
                         : "opacity-0 group-hover:opacity-100 group-focus-within:opacity-100"
                     }`}
                   >
                     <View class="flex-row flex-wrap items-center gap-1 -ml-1">
+                      <If when={isPhone && screenReaderEnabled() && !isSelecting()}>
+                        <View
+                          role="button"
+                          accessibilityLabel={tr(currentLocale(), "chatExtra.messageActions")}
+                          class="w-11 h-11 rounded-full items-center justify-center active:bg-muted"
+                          onPress={() => void openActions(msg(), isUser() ? msg().content : liveContent())}
+                        >
+                          <Text class="text-xs font-medium text-muted-foreground">···</Text>
+                        </View>
+                      </If>
+                      <If when={isSelecting()}>
+                        <View
+                          role="button"
+                          class="h-11 px-3 rounded-full items-center justify-center active:bg-muted"
+                          onPress={() => selectingMsgId.set(null)}
+                        >
+                          <Text class="text-sm font-medium text-accent">
+                            {tr(currentLocale(), "chatExtra.selectDone")}
+                          </Text>
+                        </View>
+                      </If>
+                      <If when={showsButtons()}>
                       <View
                         role="button"
                         accessibilityLabel={props.t().copy}
                         tooltip={<Tooltip>{copiedMsgId() === msg().id ? props.t().copied : props.t().copy}</Tooltip>}
-                        class={`${isDesktop ? "h-7 min-w-7" : "h-11 min-w-11"} px-1.5 rounded-md flex-row items-center justify-center gap-1 active:scale-95 transition-all duration-150 focus-visible:ring-2 focus-visible:ring-ring ${
+                        class={`${isWide() ? "h-7 min-w-7" : "h-11 min-w-11"} px-1.5 rounded-md flex-row items-center justify-center gap-1 active:scale-95 transition-all duration-150 focus-visible:ring-2 focus-visible:ring-ring ${
                           copiedMsgId() === msg().id
                             ? "opacity-100 bg-accent/10"
                             : "opacity-70 hover:opacity-100 hover:bg-muted/70"
@@ -648,7 +772,7 @@ export function MessageList(props: MessageListProps) {
                       >
                         <If
                           when={copiedMsgId() === msg().id}
-                          else={<Icon name="copy" size={isDesktop ? 13 : 15} tone="muted" />}
+                          else={<Icon name="copy" size={iconSize()} tone="muted" />}
                         >
                           <Text class="text-xs font-semibold text-accent">✓</Text>
                         </If>
@@ -661,10 +785,10 @@ export function MessageList(props: MessageListProps) {
                             role="button"
                             accessibilityLabel={props.t().regenerate}
                             tooltip={<Tooltip>{props.t().regenerate}</Tooltip>}
-                            class={`${isDesktop ? "w-7 h-7" : "w-11 h-11"} rounded-md items-center justify-center opacity-70 hover:opacity-100 hover:bg-muted/70 active:scale-95 transition-all duration-150 focus-visible:ring-2 focus-visible:ring-ring`}
+                            class={`${iconButton()} rounded-md items-center justify-center opacity-70 hover:opacity-100 hover:bg-muted/70 active:scale-95 transition-all duration-150 focus-visible:ring-2 focus-visible:ring-ring`}
                             onPress={() => props.onRegenerate(msg().id)}
                           >
-                            <Icon name="rotate-ccw" size={isDesktop ? 13 : 15} tone="muted" />
+                            <Icon name="rotate-ccw" size={iconSize()} tone="muted" />
                           </View>
                         }
                       >
@@ -672,13 +796,10 @@ export function MessageList(props: MessageListProps) {
                           role="button"
                           accessibilityLabel={props.t().editBranch}
                           tooltip={<Tooltip>{props.t().editBranch}</Tooltip>}
-                          class={`${isDesktop ? "w-7 h-7" : "w-11 h-11"} rounded-md items-center justify-center opacity-70 hover:opacity-100 hover:bg-muted/70 active:scale-95 transition-all duration-150 focus-visible:ring-2 focus-visible:ring-ring`}
-                          onPress={() => {
-                            editingMsgId.set(msg().id);
-                            editingDraft.set(msg().content);
-                          }}
+                          class={`${iconButton()} rounded-md items-center justify-center opacity-70 hover:opacity-100 hover:bg-muted/70 active:scale-95 transition-all duration-150 focus-visible:ring-2 focus-visible:ring-ring`}
+                          onPress={() => startEditing(msg())}
                         >
-                          <Icon name="pen-line" size={isDesktop ? 13 : 15} tone="muted" />
+                          <Icon name="pen-line" size={iconSize()} tone="muted" />
                         </View>
                       </If>
                       </If>
@@ -689,10 +810,10 @@ export function MessageList(props: MessageListProps) {
                           role="button"
                           accessibilityLabel={tr(currentLocale(), "chatExtra.quoteReply")}
                           tooltip={<Tooltip>{tr(currentLocale(), "chatExtra.quoteReply")}</Tooltip>}
-                          class={`${isDesktop ? "w-7 h-7" : "w-11 h-11"} rounded-md items-center justify-center opacity-70 hover:opacity-100 hover:bg-muted/70 active:scale-95 transition-all duration-150 focus-visible:ring-2 focus-visible:ring-ring`}
+                          class={`${iconButton()} rounded-md items-center justify-center opacity-70 hover:opacity-100 hover:bg-muted/70 active:scale-95 transition-all duration-150 focus-visible:ring-2 focus-visible:ring-ring`}
                           onPress={() => props.onQuoteReply?.(liveContent())}
                         >
-                          <Icon name="quote" size={isDesktop ? 13 : 15} tone="muted" />
+                          <Icon name="quote" size={iconSize()} tone="muted" />
                         </View>
                       </If>
 
@@ -702,51 +823,17 @@ export function MessageList(props: MessageListProps) {
                           role="button"
                           accessibilityLabel={tr(currentLocale(), "chatExtra.forkBranch")}
                           tooltip={<Tooltip>{tr(currentLocale(), "chatExtra.forkBranch")}</Tooltip>}
-                          class={`${isDesktop ? "w-7 h-7" : "w-11 h-11"} rounded-md items-center justify-center opacity-70 hover:opacity-100 hover:bg-muted/70 active:scale-95 transition-all duration-150 focus-visible:ring-2 focus-visible:ring-ring`}
+                          class={`${iconButton()} rounded-md items-center justify-center opacity-70 hover:opacity-100 hover:bg-muted/70 active:scale-95 transition-all duration-150 focus-visible:ring-2 focus-visible:ring-ring`}
                           onPress={() => props.onForkFromMessage?.(msg().id)}
                         >
-                          <Icon name="git-branch" size={isDesktop ? 13 : 15} tone="muted" />
+                          <Icon name="git-branch" size={iconSize()} tone="muted" />
                         </View>
                       </If>
 
-                      {/* Multilingual Read-Aloud (TTS) button for assistant replies */}
-                      <If when={!isUser() && Boolean(props.onToggleSpeak)}>
-                        <View
-                          role="button"
-                          accessibilityLabel={tr(
-                            currentLocale(),
-                            props.speakingMsgId?.() === msg().id ? "voice.stopSpeaking" : "voice.speak",
-                          )}
-                          tooltip={
-                            <Tooltip>
-                              {tr(
-                                currentLocale(),
-                                props.speakingMsgId?.() === msg().id ? "voice.stopSpeaking" : "voice.speak",
-                              )}
-                            </Tooltip>
-                          }
-                          class={`${isDesktop ? "h-7 min-w-7" : "h-11 min-w-11"} px-1.5 rounded-md flex-row items-center justify-center gap-1 active:scale-95 transition-all duration-150 focus-visible:ring-2 focus-visible:ring-ring ${
-                            props.speakingMsgId?.() === msg().id
-                              ? "opacity-100 bg-accent/10 border border-accent/25"
-                              : "opacity-70 hover:opacity-100 hover:bg-muted/70"
-                          }`}
-                          onPress={() => props.onToggleSpeak?.(msg().id, liveContent())}
-                        >
-                          <Icon
-                            name={props.speakingMsgId?.() === msg().id ? "square" : "volume-2"}
-                            size={props.speakingMsgId?.() === msg().id ? 10 : 13}
-                            tone={props.speakingMsgId?.() === msg().id ? "accent" : "muted"}
-                          />
-                          <If when={props.speakingMsgId?.() === msg().id}>
-                            <Text class="text-xs font-medium text-accent">
-                              {tr(currentLocale(), "voice.stopSpeaking")}
-                            </Text>
-                          </If>
-                        </View>
                       </If>
 
                       {/* Quiet Footer Sources Trigger (opens full-height right panel in App shell) */}
-                      <If when={!isUser() && Boolean(msg().sources && msg().sources!.length > 0)}>
+                      <If when={hasSources()}>
                         <View
                           role="button"
                           class={`px-2 py-0.5 rounded-full flex-row items-center gap-1.5 active:scale-95 transition-all duration-150 ${
@@ -776,7 +863,7 @@ export function MessageList(props: MessageListProps) {
                       </If>
 
                       {/* Inline Version Switcher (< 1 / 2 >) when regenerated */}
-                      <If when={!isUser() && (msg().versions?.length ?? 0) > 1}>
+                      <If when={hasVersions()}>
                         <View class="flex-row items-center gap-1 ml-1 px-1.5 py-0.5 rounded-md bg-secondary border border-border">
                           <View
                             role="button"
@@ -813,14 +900,14 @@ export function MessageList(props: MessageListProps) {
                       </If>
                     </View>
 
-                    <If when={Boolean(msg().metrics) || Boolean(msg().modelName)}>
+                    <If when={!isPhone && (Boolean(msg().metrics) || Boolean(msg().modelName))}>
                       <View
                         tooltip={
                           msg().routeReason || msg().metrics ? (
                             <Tooltip>
                               {[
                                 msg().failoverFrom && !msg().routeReason
-                                  ? `Failover ← ${msg().failoverFrom}`
+                                  ? `Failover ← ${friendlyModelName(msg().failoverFrom ?? "")}`
                                   : msg().routeReason
                                     ? msg().routeReason
                                     : "",
@@ -835,7 +922,7 @@ export function MessageList(props: MessageListProps) {
                       >
                         <If when={Boolean(msg().failoverFrom)}>
                           <Text class="text-xs font-medium text-amber-500">
-                            ↪ {msg().failoverFrom}
+                            ↪ {friendlyModelName(msg().failoverFrom ?? "")}
                           </Text>
                         </If>
                         <If when={!msg().failoverFrom && Boolean(msg().routeReason)}>
@@ -846,7 +933,7 @@ export function MessageList(props: MessageListProps) {
                           style={isDesktop ? monoFont() : undefined}
                         >
                           {[
-                            msg().modelName ?? "",
+                            friendlyModelName(msg().modelName ?? ""),
                             isDesktop && msg().metrics
                               ? formatMetricsCompact(msg().metrics!, currentLocale())
                               : "",
@@ -866,28 +953,6 @@ export function MessageList(props: MessageListProps) {
           )}
         </Each>
       </If>
-
-      {/* Soft Edge Fade Overlays so scrolling messages melt under TopBar & Composer */}
-      <View
-        class="absolute top-0 left-0 right-0 h-7 z-10"
-        style={{
-          pointerEvents: "none",
-          backgroundImage:
-            colorScheme() === "dark"
-              ? "linear-gradient(to bottom, #151517 0%, rgba(21, 21, 23, 0.72) 45%, rgba(21, 21, 23, 0) 100%)"
-              : "linear-gradient(to bottom, #ffffff 0%, rgba(255, 255, 255, 0.75) 45%, rgba(255, 255, 255, 0) 100%)",
-        }}
-      />
-      <View
-        class="absolute bottom-0 left-0 right-0 h-7 z-10"
-        style={{
-          pointerEvents: "none",
-          backgroundImage:
-            colorScheme() === "dark"
-              ? "linear-gradient(to top, #151517 0%, rgba(21, 21, 23, 0.72) 45%, rgba(21, 21, 23, 0) 100%)"
-              : "linear-gradient(to top, #ffffff 0%, rgba(255, 255, 255, 0.75) 45%, rgba(255, 255, 255, 0) 100%)",
-        }}
-      />
 
       {/* Floating Jump-to-Bottom Button (centered on reading axis) */}
       <If when={showJumpBottom()}>

@@ -1,7 +1,13 @@
 import type { WebSetupDecision } from "../components/WebSetupModal";
 import type { ApprovalOutcome, ApprovalRequest } from "../harness";
 import { tr } from "../i18n";
-import { pushAppNotification } from "../notifications";
+import { approvalQuestion } from "../components/task/approval-text";
+import {
+  isThreadOnScreen,
+  markNotificationRead,
+  notifyUser,
+  type AlertSettings,
+} from "../notifications";
 import type { AppStore } from "../store/useAppStore";
 
 export interface ModalQueues {
@@ -28,10 +34,26 @@ export function createModalQueues(
     | "locale"
     | "activeSessionId"
     | "generatingSessionId"
-  >,
+    | "drawerOpen"
+    | "mainView"
+  > &
+    AlertSettings,
 ): ModalQueues {
   const sessionApprovedTools = new Map<string, Set<string>>();
   const requestingSessionId = () => store.generatingSessionId() ?? store.activeSessionId();
+
+  /** Lists the request, and marks it read once `resolve` runs, so it never looks open after that. */
+  function announce<T>(
+    ask: { kind: "approval" | "question"; title: string; body: string; sessionId: string },
+    resolve: (value: T) => void,
+  ): (value: T) => void {
+    const onScreen = isThreadOnScreen(store, ask.sessionId);
+    const entry = notifyUser(store, { ...ask, onScreen });
+    return (value) => {
+      markNotificationRead(entry.id);
+      resolve(value);
+    };
+  }
 
   const approvalQueue: Array<{
     req: ApprovalRequest;
@@ -70,15 +92,14 @@ export function createModalQueues(
     ) {
       return Promise.resolve({ decision: "allow-session" });
     }
-    pushAppNotification({
-      category: "approval",
-      title: tr(store.locale(), "notifications.approvalRequired", { tool: req.toolName }),
-      body: req.summary,
-      sessionId,
-      osNotify: true,
-    });
     return new Promise<ApprovalOutcome>((resolve) => {
-      approvalQueue.push({ req, sessionId, resolve });
+      const title = approvalQuestion(req, store.locale());
+      const body = req.detail.split("\n", 1)[0];
+      approvalQueue.push({
+        req,
+        sessionId,
+        resolve: announce({ kind: "approval", title, body, sessionId }, resolve),
+      });
       pumpApprovalQueue();
     });
   }
@@ -101,15 +122,14 @@ export function createModalQueues(
   };
 
   function requestAskUser(question: string, options: string[]): Promise<string> {
-    pushAppNotification({
-      category: "approval",
-      title: tr(store.locale(), "notifications.questionWaiting"),
-      body: question,
-      sessionId: requestingSessionId(),
-      osNotify: true,
-    });
     return new Promise<string>((resolve) => {
-      askUserQueue.push({ question, options, resolve });
+      const title = tr(store.locale(), "notifications.questionWaiting");
+      const sessionId = requestingSessionId();
+      askUserQueue.push({
+        question,
+        options,
+        resolve: announce({ kind: "question", title, body: question, sessionId }, resolve),
+      });
       pumpAskUserQueue();
     });
   }

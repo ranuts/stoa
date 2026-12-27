@@ -1,6 +1,7 @@
 import { effect, keyboardFrame, safeArea, Scroll, signal, Text, View } from "nsh";
 import { tr, type I18nKey, type Locale } from "../i18n";
 import { hapticImpact, hapticSelection } from "../mobile-haptics";
+import { friendlyModelName } from "../model-names";
 import { formatDisplayRemoteHost, type RemoteDesktopConfig } from "../remote-client";
 import { PageHeader } from "./PageHeader";
 import { Icon } from "./Icon";
@@ -37,6 +38,7 @@ export interface MobileRemoteHubProps {
 /** The phone's page about its computer: connect one, see whether it answers, open its screen. */
 export function MobileRemoteHub(props: MobileRemoteHubProps) {
   const L = (k: I18nKey, p?: Record<string, string | number>) => tr(props.locale(), k, p);
+  const modelName = () => friendlyModelName(props.modelName?.() ?? "");
   const otherWaysOpen = signal(false);
   const showAddForm = signal(false);
 
@@ -243,8 +245,8 @@ export function MobileRemoteHub(props: MobileRemoteHubProps) {
                     L("mobileHub.cardModel"),
                     () =>
                       props.autoRoute?.()
-                        ? `${L("task.runsAuto")} · ${props.modelName?.() ?? ""}`
-                        : props.modelName?.() || "—",
+                        ? `${L("task.runsAuto")} · ${modelName()}`
+                        : modelName() || "—",
                     () => props.onOpenModelPicker?.(),
                   )}
                   {renderRow(L("mobileHub.cardPermission"), permLabel, () => props.onCyclePermission?.())}

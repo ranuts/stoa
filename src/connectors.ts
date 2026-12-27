@@ -1,6 +1,6 @@
 import type { IconName } from "./components/Icon";
 
-export type ConnectorId = "chrome" | "github" | "gmail" | "context7" | "gateway" | "mcp-custom";
+export type ConnectorId = "chrome" | "github" | "gmail" | "context7";
 
 export interface ConnectorCatalogEntry {
   id: ConnectorId;
@@ -23,8 +23,8 @@ export const CONNECTOR_CATALOG: ConnectorCatalogEntry[] = [
     icon: "cpu",
     name: "Google Chrome",
     badge: "MCP · Local",
-    descZh: "直连已打开的 Chrome 进行真实 Google 搜索与页面读取",
-    descEn: "Live Google search & DOM inspection via your open Chrome",
+    descZh: "用已打开的 Chrome 搜索和读取网页",
+    descEn: "Searches and reads pages in the Chrome you have open",
     desktopOnly: true,
   },
   {
@@ -32,8 +32,8 @@ export const CONNECTOR_CATALOG: ConnectorCatalogEntry[] = [
     icon: "git-branch",
     name: "GitHub",
     badge: "OAuth · MCP",
-    descZh: "读取仓库、Issue、PR 与代码搜索（自动复用本机 gh 或浏览器一键 OAuth）",
-    descEn: "Repos, Issues, PRs & code search (auto local gh CLI or browser OAuth 2.1)",
+    descZh: "读取仓库、Issue、PR，搜索代码",
+    descEn: "Reads repositories, issues and PRs, and searches code",
     defaultMcpUrl: "https://api.githubcopilot.com/mcp/",
   },
   {
@@ -41,8 +41,8 @@ export const CONNECTOR_CATALOG: ConnectorCatalogEntry[] = [
     icon: "plug",
     name: "Google Gmail",
     badge: "OAuth · Direct",
-    descZh: "一键授权 Google 账号直接检索、阅读邮件与创建草稿（零配置）",
-    descEn: "One-click Google sign-in to search, read & draft emails (zero config)",
+    descZh: "搜索、阅读邮件，写草稿",
+    descEn: "Searches and reads mail, and writes drafts",
     desktopOnly: true,
   },
   {
@@ -50,26 +50,9 @@ export const CONNECTOR_CATALOG: ConnectorCatalogEntry[] = [
     icon: "book-open",
     name: "Context7 Docs",
     badge: "MCP · HTTP",
-    descZh: "实时查询最新开源库与框架官方文档（免 Key 一键直连）",
-    descEn: "Up-to-date official docs for libraries & frameworks (zero key)",
+    descZh: "查询开源库和框架的最新官方文档",
+    descEn: "Looks up current official docs of libraries and frameworks",
     defaultMcpUrl: "https://mcp.context7.com/mcp",
-  },
-  {
-    id: "gateway",
-    icon: "terminal",
-    name: "Local AI Gateway",
-    badge: "OpenAI :11435",
-    descZh: "本地网关：把 Stoa 本地/云端路由共享给 Cursor、VS Code 与 Zed",
-    descEn: "Share Stoa local/cloud routing with Cursor, VS Code & Zed",
-    desktopOnly: true,
-  },
-  {
-    id: "mcp-custom",
-    icon: "plug",
-    name: "MCP Server",
-    badge: "Streamable HTTP",
-    descZh: "连接公司内网或任意自定义 Streamable HTTP MCP 服务",
-    descEn: "Connect internal or custom Streamable HTTP MCP servers",
   },
 ];
 

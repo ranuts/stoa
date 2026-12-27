@@ -1,6 +1,8 @@
 import { Clipboard, keymap } from "nsh";
 import type { SettingsTab } from "../components/EngineDrawer";
 import { tr } from "../i18n";
+import { isDesktopPlatform } from "../platform";
+import { groupTasks } from "../task-state";
 import { openOrCreateEmptyThread, type AppStore } from "../store/useAppStore";
 
 export interface GlobalShortcutContext {
@@ -8,6 +10,7 @@ export interface GlobalShortcutContext {
   openDrawer: (tab: SettingsTab) => void;
   chooseWorkspaceDir: () => void;
   focusComposer: () => void;
+  selectSession: (id: string) => void;
   /** Deletes at once; the notice that follows offers to undo it. */
   deleteActiveSession?: () => void;
   showNotice: (msg: string) => void;
@@ -33,6 +36,8 @@ export function dismissTopOverlayOrAbort(ctx: GlobalShortcutContext): void {
     return;
   } else if (store.compareModalPrompt() !== null) {
     store.compareModalPrompt.set(null);
+  } else if (store.shortcutsOpen()) {
+    store.shortcutsOpen.set(false);
   } else if (store.searchOpen()) {
     store.searchOpen.set(false);
     ctx.focusComposer();
@@ -58,7 +63,7 @@ export function dismissTopOverlayOrAbort(ctx: GlobalShortcutContext): void {
     if (isRunningItemShown) store.pendingApproval()?.resolve({ decision: "deny" });
   } else if (store.pendingAskUser()) {
     if (isRunningItemShown) store.pendingAskUser()?.resolve("User dismissed the prompt.");
-  } else if (store.isGenerating() && (!store.taskUi() || isRunningItemShown)) {
+  } else if (store.isGenerating() && (!isDesktopPlatform() || isRunningItemShown)) {
     ctx.abortGeneration();
   }
 }
@@ -111,12 +116,21 @@ export function registerGlobalKeymap(ctx: GlobalShortcutContext): () => void {
   );
   safeBind(
     "mod+/",
-    () => {
-      store.mainView.set("chat");
-      ctx.focusComposer();
-    },
+    () => store.shortcutsOpen.update((v) => !v),
     { when: "always", overFocused: true },
   );
+  /** Walks the conversations in the order the sidebar lists them. */
+  const step = (by: 1 | -1) => {
+    if (store.drawerOpen() || store.searchOpen() || store.shortcutsOpen()) return;
+    const g = groupTasks(store.sessions(), store.taskActivity());
+    const ids = [...g.waiting, ...g.active, ...g.failed, ...g.done].map((s) => s.id);
+    if (ids.length === 0) return;
+    const at = ids.indexOf(store.activeSessionId());
+    const next = at < 0 ? (by === 1 ? 0 : ids.length - 1) : (at + by + ids.length) % ids.length;
+    ctx.selectSession(ids[next]);
+  };
+  safeBind("ctrl+tab", () => step(1), { when: "always", overFocused: true });
+  safeBind("ctrl+shift+tab", () => step(-1), { when: "always", overFocused: true });
   safeBind("mod+\\", () => store.sidebarOpen.update((v) => !v), {
     when: "always",
     overFocused: true,

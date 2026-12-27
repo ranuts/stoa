@@ -3,13 +3,47 @@ import { describe, expect, test } from "nsh/test";
 import { isLiveFactQuery } from "./agent-runner";
 import type { WebSetupDecision } from "./components/WebSetupModal";
 import { createModalQueues } from "./controllers/modal-queues";
-import type { ApprovalOutcome, ApprovalRequest } from "./harness";
+import type { PendingApprovalState, PendingAskUserState } from "./approvals";
+import type { ApprovalRequest } from "./harness";
+import {
+  appNotifications,
+  clearAllNotifications,
+  unreadNotificationCount,
+} from "./notifications";
 import {
   getDailyUsageSummary,
   recordProviderSuccess,
   resetProviderPoolForTests,
 } from "./provider-pool";
+import type { DoneAlert } from "./storage";
 import { selectToolsForTurn } from "./tools/schema";
+
+function makeQueues() {
+  const store = {
+    pendingApproval: signal<PendingApprovalState | null>(null),
+    pendingAskUser: signal<PendingAskUserState | null>(null),
+    pendingWebSetup: signal<{
+      query: string;
+      resolve: (d: WebSetupDecision) => void;
+    } | null>(null),
+    locale: signal<"en" | "zh">("en"),
+    activeSessionId: signal("sess-1"),
+    generatingSessionId: signal<string | null>(null),
+    drawerOpen: signal(false),
+    mainView: signal<"chat" | "scheduled">("chat"),
+    notifyDone: signal<DoneAlert>("background"),
+    notifyApproval: signal(true),
+    notifyQuestion: signal(true),
+  };
+  return { store, queues: createModalQueues(store) };
+}
+
+const shellCall: ApprovalRequest = {
+  toolName: "run_shell",
+  summary: "Run shell command",
+  detail: "$ npm test\nsecond line",
+  riskLevel: "normal",
+};
 
 describe("Modal queues & local small-model optimizations", () => {
   test("local tool pruning hides open_app_or_url & run_applescript unless requested, and isLiveFactQuery detects live queries", () => {
@@ -44,33 +78,8 @@ describe("Modal queues & local small-model optimizations", () => {
   });
 
   test("createModalQueues serializes concurrent HITL requests in FIFO order and caches non-high session approvals", async () => {
-    const pendingApproval = signal<{
-      id: string;
-      req: ApprovalRequest;
-      resolve: (o: ApprovalOutcome) => void;
-    } | null>(null);
-    const pendingAskUser = signal<{
-      id: string;
-      question: string;
-      options: string[];
-      resolve: (a: string) => void;
-    } | null>(null);
-    const pendingWebSetup = signal<{
-      query: string;
-      resolve: (d: WebSetupDecision) => void;
-    } | null>(null);
-    const locale = signal<"en" | "zh">("en");
-    const activeSessionId = signal("sess-1");
-    const generatingSessionId = signal<string | null>(null);
-
-    const queues = createModalQueues({
-      pendingApproval,
-      pendingAskUser,
-      pendingWebSetup,
-      locale,
-      activeSessionId,
-      generatingSessionId,
-    });
+    const { store, queues } = makeQueues();
+    const { pendingApproval, pendingAskUser, generatingSessionId } = store;
 
     const p1 = queues.requestAskUser("Q1?", ["A"]);
     const p2 = queues.requestAskUser("Q2?", ["B"]);
@@ -125,6 +134,31 @@ describe("Modal queues & local small-model optimizations", () => {
     expect(await question).toBe("");
     expect(pendingApproval()).toBeNull();
     expect(pendingAskUser()).toBeNull();
+  });
+
+  test("a request stays unread in the list until it is answered, however it is answered", async () => {
+    clearAllNotifications();
+    const { store, queues } = makeQueues();
+    const approval = queues.requestToolApproval(shellCall);
+    const repeated = queues.requestToolApproval(shellCall);
+    const question = queues.requestAskUser("Which folder?", []);
+    expect(appNotifications().map((n) => n.title)).toEqual([
+      "Stoa has a question for you",
+      "Run this command?",
+      "Run this command?",
+    ]);
+    expect(appNotifications()[1]?.body).toBe("$ npm test");
+    expect(unreadNotificationCount()).toBe(3);
+
+    store.pendingApproval()?.resolve({ decision: "allow-once" });
+    expect((await approval).decision).toBe("allow-once");
+    expect(unreadNotificationCount()).toBe(2);
+
+    // Stopping the reply answers what is open and what still waits behind it
+    queues.cancelPendingPrompts();
+    await Promise.all([repeated, question]);
+    expect(unreadNotificationCount()).toBe(0);
+    expect(appNotifications().length).toBe(3);
   });
 
   test("getDailyUsageSummary aggregates local token savings vs cloud spend", () => {

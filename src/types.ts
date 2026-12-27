@@ -89,7 +89,14 @@ export interface PlanStep {
   status: "pending" | "in_progress" | "done";
 }
 
+/** Said while a reply was being written, and read by the model before it went on. */
+export interface Supplement {
+  id: string;
+  text: string;
+}
+
 export interface MessageVersion {
+  supplements?: Supplement[];
   content: string;
   reasoning?: string;
   toolCalls?: ToolCallRecord[];
@@ -111,6 +118,8 @@ export interface ChatMessage {
   role: Role;
   content: string;
   images?: ImageAttachment[];
+  /** Only on replies. */
+  supplements?: Supplement[];
   reasoning?: string;
   toolCalls?: ToolCallRecord[];
   deliverables?: DeliverableFile[];

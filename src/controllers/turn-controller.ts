@@ -15,8 +15,9 @@ import { callRegistryMcpTool, registryToolsToOpenAI } from "../mcp-registry";
 import type { ModelSpec } from "../models";
 import { isWebPlatform } from "../platform";
 import { sendRemoteAbort, sendRemotePrompt } from "../remote-client";
-import { nextId, type AppStore } from "../store/useAppStore";
-import type { ChatMessage, ImageAttachment, MessageVersion, Session } from "../types";
+import { wholeRequest, type AttachedDocument } from "../rag";
+import { nextId, titleOf, type AppStore, type QueuedItem } from "../store/useAppStore";
+import type { ChatMessage, ImageAttachment, MessageVersion, Session, Supplement } from "../types";
 
 export interface TurnControllerHooks {
   desktop: boolean;
@@ -41,13 +42,17 @@ export interface TurnControllerHooks {
 }
 
 /** A prompt that waits for its turn, with everything it was sent with. */
-export interface QueuedPrompt {
-  id: string;
-  sessionId: string;
-  text: string;
+export interface QueuedPrompt extends QueuedItem {
   images: ImageAttachment[];
   workspaceDir: string;
 }
+
+/** Names a request that is nothing but pictures. */
+const requestLabel = (text: string, images: ImageAttachment[]): string =>
+  text || (images.length > 0 ? `[${images.length} image${images.length > 1 ? "s" : ""}]` : "");
+
+const titleFrom = (request: string): string =>
+  request.slice(0, 32) + (request.length > 32 ? "…" : "");
 
 export function createTurnController(hooks: TurnControllerHooks) {
   const { desktop, store, updateSession, openDrawer, showNotice } = hooks;
@@ -97,12 +102,67 @@ export function createTurnController(hooks: TurnControllerHooks) {
     });
   }
 
-  const syncQueuedLabels = () => {
+  const syncQueued = () =>
+    store.queued.set(
+      queuedEntries.map(({ id, sessionId, text, images, supplement }) => ({
+        id,
+        sessionId,
+        text: requestLabel(text, images),
+        supplement,
+      })),
+    );
+
+  /** Puts something back in the composer of its thread, in front of what was typed there since. */
+  const returnToComposer = (sessionId: string, text: string, images: ImageAttachment[]) => {
     batch(() => {
-      store.queuedPrompts.set(queuedEntries.map((e) => e.text));
-      store.queuedSessionIds.set(queuedEntries.map((e) => e.sessionId));
+      store.draft.update((now) => [text, now].filter((s) => s.trim()).join("\n"), sessionId);
+      if (images.length > 0) store.pendingImages.update((now) => [...images, ...now], sessionId);
     });
   };
+
+  /** Saves what an explicit "remember …" asks for. */
+  const rememberExplicit = (text: string, workspaceDir: string) => {
+    const fact = extractExplicitMemory(text);
+    if (!fact) return;
+    const scope = workspaceScopeName(workspaceDir);
+    const merged = mergeMemories(store.memories(), [
+      { id: nextId("mem"), content: fact, enabled: true, createdAt: Date.now(), scope },
+    ]);
+    if (merged.length <= store.memories().length) return;
+    store.memories.set(merged);
+    showNotice(tr(store.locale(), "notices.memorySaved", { scope }));
+  };
+
+  /** Pictures cannot join a running reply, commands are not for the model, and nothing may overtake. */
+  const canJoinRunningReply = (sessionId: string, text: string, images: ImageAttachment[]): boolean =>
+    store.midStreamBehavior() === "supplement" &&
+    (sessionId === store.generatingSessionId() || sessionId === store.startingSessionId()) &&
+    images.length === 0 &&
+    // The running reply only knows the files that were attached when it began
+    (runningDocs === null || runningDocs === store.attachedDocs.of(sessionId)) &&
+    !resolveExactSlashCommand(text, store.customSkills()) &&
+    store.toolsEnabled() &&
+    !(store.routeTarget() === "cloud" && store.cloudConfig().baseUrl.startsWith("cli://")) &&
+    !queuedEntries.some((e) => e.sessionId === sessionId && !e.supplement);
+
+  function takeSupplements(sessionId: string, workspaceDir: string, maxChars: number): Supplement[] {
+    const taken: QueuedPrompt[] = [];
+    let room = maxChars;
+    for (const entry of queuedEntries) {
+      if (entry.sessionId !== sessionId) continue;
+      room -= entry.text.length;
+      // What stays behind keeps its place, so later ones may not pass it
+      if (!entry.supplement || room < 0) break;
+      taken.push(entry);
+    }
+    if (taken.length === 0) return [];
+    queuedEntries.splice(0, queuedEntries.length, ...queuedEntries.filter((e) => !taken.includes(e)));
+    syncQueued();
+    for (const entry of taken) rememberExplicit(entry.text, workspaceDir);
+    return taken.map(({ id, text }) => ({ id, text }));
+  }
+
+  let runningDocs: AttachedDocument[] | null = null;
 
   async function runAssistantTurn(
     sessionId: string,
@@ -110,6 +170,7 @@ export function createTurnController(hooks: TurnControllerHooks) {
     images: ImageAttachment[],
     workspaceDir: string,
     previousVersions?: MessageVersion[],
+    supplements?: Supplement[],
   ) {
     hooks.onActivity();
     const session = store.sessions().find((s) => s.id === sessionId);
@@ -117,8 +178,11 @@ export function createTurnController(hooks: TurnControllerHooks) {
 
     store.isGenerating.set(true);
     store.generatingSessionId.set(sessionId);
-    activeAbort = new AbortController();
-    activeAbort.signal.addEventListener("abort", hooks.cancelPendingPrompts, { once: true });
+    const abort = new AbortController();
+    activeAbort = abort;
+    abort.signal.addEventListener("abort", hooks.cancelPendingPrompts, { once: true });
+    const attachedDocs = store.attachedDocs.of(sessionId);
+    runningDocs = attachedDocs;
 
     try {
       await executeAssistantTurn({
@@ -126,9 +190,11 @@ export function createTurnController(hooks: TurnControllerHooks) {
         session,
         userText,
         images,
-        abortSignal: activeAbort.signal,
+        abortSignal: abort.signal,
         nextId,
         previousVersions,
+        supplements,
+        takeSupplements: (maxChars) => takeSupplements(sessionId, workspaceDir, maxChars),
         locale: store.locale(),
         modelName: store.currentModelDisplay(),
         routeTarget: store.routeTarget(),
@@ -139,7 +205,7 @@ export function createTurnController(hooks: TurnControllerHooks) {
         cloudProviderModels: store.cloudProviderModels(),
         localContextTokens: store.localContextTokens(),
         localRag: store.localRag(),
-        attachedDocs: store.attachedDocs(),
+        attachedDocs,
         webSearchEnabled: store.webSearchEnabled(),
         chromeMcpAutoConnect: store.chromeMcpAutoConnect(),
         searchApiConfig: {
@@ -213,23 +279,23 @@ export function createTurnController(hooks: TurnControllerHooks) {
         onPublishArtifact: (artifact) => {
           store.activeArtifact.set(artifact);
           store.rightDockTab.set("artifact");
-          if (desktop && !store.taskUi()) store.workspacePanelOpen.set(true);
         },
       });
     } finally {
       store.isGenerating.set(false);
       store.generatingSessionId.set(null);
       activeAbort = null;
+      runningDocs = null;
       hooks.onActivity();
       if (store.activeSessionId() !== sessionId) {
         updateSession(sessionId, (s) => ({ ...s, unread: true }));
       }
       const finished = store.sessions().find((s) => s.id === sessionId);
       const latest = finished?.messages.slice(-1)[0];
-      if (finished && latest?.role === "assistant" && (latest.content || latest.error)) {
+      if (!abort.signal.aborted && finished && latest?.role === "assistant" && (latest.content || latest.error)) {
         hooks.onNotifyIfBackground(
           tr(store.locale(), latest.error ? "notifications.failed" : "notifications.done", {
-            title: finished.title,
+            title: titleOf(finished, store.t()),
           }),
           latest.error || latest.content,
           sessionId,
@@ -245,11 +311,15 @@ export function createTurnController(hooks: TurnControllerHooks) {
     overrideWorkspaceDir?: string,
   ) {
     const fromComposer = overrideText === undefined;
+    // The person may open another thread before this one has been dealt with
+    const composerId = store.activeSessionId();
     const text = (overrideText ?? store.draft()).trim();
-    const pendingImgs = [...(overrideImages ?? store.pendingImages())];
+    // A request for another thread does not take along what is attached in the open one
+    const isForOpenThread = !targetSessionId || targetSessionId === composerId;
+    const pendingImgs = [...(overrideImages ?? (isForOpenThread ? store.pendingImages() : []))];
     const takeComposerInput = () => {
-      if (fromComposer) store.draft.set("");
-      if (!overrideImages) store.pendingImages.set([]);
+      if (fromComposer) store.draft.set("", composerId);
+      if (!overrideImages && isForOpenThread) store.pendingImages.set([], composerId);
     };
     const hasPendingImages = pendingImgs.length > 0;
     if (!text && !hasPendingImages) return;
@@ -269,7 +339,7 @@ export function createTurnController(hooks: TurnControllerHooks) {
       const sent: ChatMessage = { id: nextId("msg"), role: "user", content: text };
       // While something runs the desktop queues the request, and the queue is shown instead
       const showsNow = !store.isGenerating() || target.messages.length === 0;
-      if (fromComposer) store.draft.set("");
+      if (fromComposer) store.draft.set("", composerId);
       if (showsNow) {
         updateSession(target.id, (s) => ({
           ...s,
@@ -286,7 +356,7 @@ export function createTurnController(hooks: TurnControllerHooks) {
           return { ...s, messages, title: messages.length === 0 ? target.title : s.title };
         });
         const msg = err instanceof Error ? err.message : String(err);
-        if (fromComposer && !store.draft().trim()) store.draft.set(text);
+        if (fromComposer) returnToComposer(composerId, text, []);
         showNotice(tr(store.locale(), "notices.desktopSendFailed", { error: msg }));
       }
       return;
@@ -301,6 +371,7 @@ export function createTurnController(hooks: TurnControllerHooks) {
         text,
         images: pendingImgs,
         workspaceDir: workspaceForSession(intendedSessionId),
+        supplement: canJoinRunningReply(intendedSessionId, text, pendingImgs),
       };
       takeComposerInput();
       // Only loaded threads are saved, and a waiting request must survive the app closing
@@ -308,13 +379,13 @@ export function createTurnController(hooks: TurnControllerHooks) {
       const isRunningThread = intendedSessionId === store.generatingSessionId();
       if (store.midStreamBehavior() === "steer" && isRunningThread) {
         queuedEntries.unshift(entry);
-        syncQueuedLabels();
+        syncQueued();
         activeAbort?.abort();
         showNotice(tr(store.locale(), "notices.steeringNow"));
       } else {
         queuedEntries.push(entry);
-        syncQueuedLabels();
-        showNotice(`${store.t().queuedLabel} (${queuedEntries.length})`);
+        syncQueued();
+        if (!entry.supplement) showNotice(`${store.t().queuedLabel} (${queuedEntries.length})`);
       }
       return;
     }
@@ -329,6 +400,7 @@ export function createTurnController(hooks: TurnControllerHooks) {
             text,
             images: pendingImgs,
             workspaceDir: overrideWorkspaceDir ?? workspaceForSession(intendedSessionId),
+            supplement: false,
           };
       hooks.executeSlashCommand(slash, text.slice(slash.command.length).trim(), queued);
       // A command that starts no turn would otherwise leave the rest of the queue waiting.
@@ -336,19 +408,8 @@ export function createTurnController(hooks: TurnControllerHooks) {
       return;
     }
 
-    // Proactive capture of explicit "remember ..." statements into scoped memory
-    const explicitFact = extractExplicitMemory(text);
     const workspaceDir = overrideWorkspaceDir ?? workspaceForSession(intendedSessionId);
-    if (explicitFact) {
-      const scope = workspaceScopeName(workspaceDir);
-      const merged = mergeMemories(store.memories(), [
-        { id: nextId("mem"), content: explicitFact, enabled: true, createdAt: Date.now(), scope },
-      ]);
-      if (merged.length > store.memories().length) {
-        store.memories.set(merged);
-        showNotice(tr(store.locale(), "notices.memorySaved", { scope }));
-      }
-    }
+    rememberExplicit(text, workspaceDir);
 
     turnLock = true;
     startingEntry = {
@@ -357,28 +418,25 @@ export function createTurnController(hooks: TurnControllerHooks) {
       text,
       images: pendingImgs,
       workspaceDir,
+      supplement: false,
     };
     store.startingSessionId.set(intendedSessionId);
     takeComposerInput();
-    const returnComposerInput = () => {
-      if (fromComposer && !store.draft().trim()) store.draft.set(text);
-      if (!overrideImages && pendingImgs.length > 0) {
-        store.pendingImages.update((list) => [...pendingImgs, ...list]);
-      }
-    };
     try {
       if (!(await ensureMessagesLoaded(intendedSessionId))) {
-        returnComposerInput();
+        returnToComposer(intendedSessionId, text, pendingImgs);
         return;
       }
       const modelProblem = await ensureLocalModel();
       if (modelProblem) {
         startingEntry = null;
-        returnComposerInput();
-        if (!fromComposer) {
+        if (fromComposer) {
+          returnToComposer(composerId, text, pendingImgs);
+        } else {
           // Nobody may be watching, so the item itself has to say why nothing happened
           updateSession(intendedSessionId, (s) => ({
             ...s,
+            title: s.messages.length === 0 ? titleFrom(requestLabel(text, pendingImgs)) : s.title,
             updatedAt: Date.now(),
             messages: [
               ...s.messages,
@@ -398,10 +456,11 @@ export function createTurnController(hooks: TurnControllerHooks) {
       const imgs = pendingImgs;
       const cur = store.sessions().find((s) => s.id === intendedSessionId);
       if (!cur) {
+        // The deletion can still be undone
+        returnToComposer(intendedSessionId, text, pendingImgs);
         showNotice(tr(store.locale(), "notices.threadGone"));
         return;
       }
-      const displayText = text || (imgs.length > 0 ? `[${imgs.length} image${imgs.length > 1 ? "s" : ""}]` : "");
       const userMsg: ChatMessage = {
         id: nextId("msg"),
         role: "user",
@@ -409,9 +468,7 @@ export function createTurnController(hooks: TurnControllerHooks) {
         images: imgs.length > 0 ? imgs : undefined,
       };
       const nextTitle =
-        cur.messages.length === 0
-          ? displayText.slice(0, 32) + (displayText.length > 32 ? "…" : "")
-          : cur.title;
+        cur.messages.length === 0 ? titleFrom(requestLabel(text, imgs)) : cur.title;
 
       startingEntry = null;
       updateSession(cur.id, (s) => ({
@@ -505,6 +562,7 @@ export function createTurnController(hooks: TurnControllerHooks) {
 
       await runAssistantTurn(cur.id, text, imgs, workspaceDir);
     } catch (err) {
+      if (startingEntry) returnToComposer(intendedSessionId, text, pendingImgs);
       showNotice(err instanceof Error ? err.message : String(err));
     } finally {
       turnLock = false;
@@ -519,13 +577,13 @@ export function createTurnController(hooks: TurnControllerHooks) {
     const at = queuedEntries.findIndex((e) => e.sessionId === sessionId);
     if (at < 0 || store.generatingSessionId() !== sessionId) return;
     queuedEntries.unshift(...queuedEntries.splice(at, 1));
-    syncQueuedLabels();
+    syncQueued();
     activeAbort?.abort();
   }
 
   function drainQueuedPrompt() {
     const nextQueued = queuedEntries.shift();
-    syncQueuedLabels();
+    syncQueued();
     if (nextQueued) {
       void sendPrompt(
         nextQueued.text,
@@ -536,10 +594,20 @@ export function createTurnController(hooks: TurnControllerHooks) {
     }
   }
 
-  function clearQueue(sessionId?: string) {
-    const kept = sessionId ? queuedEntries.filter((e) => e.sessionId !== sessionId) : [];
-    queuedEntries.splice(0, queuedEntries.length, ...kept);
-    syncQueuedLabels();
+  function removeQueued(id: string): QueuedPrompt | undefined {
+    const at = queuedEntries.findIndex((e) => e.id === id);
+    if (at < 0) return undefined;
+    const [entry] = queuedEntries.splice(at, 1);
+    syncQueued();
+    return entry;
+  }
+
+  /** Takes a waiting message back into the composer of its thread. */
+  function editQueued(id: string) {
+    batch(() => {
+      const entry = removeQueued(id);
+      if (entry) returnToComposer(entry.sessionId, entry.text, entry.images);
+    });
   }
 
   /** Stops the work of deleted threads and drops what they still had queued. Returns how to queue it again. */
@@ -548,13 +616,13 @@ export function createTurnController(hooks: TurnControllerHooks) {
     const dropped = queuedEntries.filter((e) => gone.has(e.sessionId));
     const kept = queuedEntries.filter((e) => !gone.has(e.sessionId));
     queuedEntries.splice(0, queuedEntries.length, ...kept);
-    syncQueuedLabels();
+    syncQueued();
     const running = store.generatingSessionId();
     if (running && gone.has(running)) activeAbort?.abort();
     return () => {
       if (dropped.length === 0) return;
       queuedEntries.push(...dropped);
-      syncQueuedLabels();
+      syncQueued();
       if (!store.isGenerating() && !turnLock) drainQueuedPrompt();
     };
   }
@@ -616,6 +684,7 @@ export function createTurnController(hooks: TurnControllerHooks) {
         : oldAssistant.content && !oldAssistant.error
           ? [
               {
+                supplements: oldAssistant.supplements,
                 content: oldAssistant.content,
                 reasoning: oldAssistant.reasoning,
                 toolCalls: oldAssistant.toolCalls,
@@ -644,10 +713,11 @@ export function createTurnController(hooks: TurnControllerHooks) {
       updateSession(cur.id, (s) => ({ ...s, messages: s.messages.slice(0, idx) }));
       await runAssistantTurn(
         cur.id,
-        prevUser.content,
+        wholeRequest(prevUser.content, oldAssistant.supplements),
         prevUser.images ?? [],
         workspaceForSession(cur.id),
         priorVersions,
+        oldAssistant.supplements,
       );
     } finally {
       turnLock = false;
@@ -666,6 +736,7 @@ export function createTurnController(hooks: TurnControllerHooks) {
         const v = m.versions[versionIndex];
         return {
           ...m,
+          supplements: v.supplements,
           content: v.content,
           reasoning: v.reasoning,
           toolCalls: v.toolCalls,
@@ -698,7 +769,8 @@ export function createTurnController(hooks: TurnControllerHooks) {
     handleRegenerate,
     handleSwitchVersion,
     abortActiveTurn,
-    clearQueue,
+    editQueued,
+    removeQueued,
     steerNow,
     discardSessions,
     ensureMessagesLoaded,

@@ -2,6 +2,7 @@ import { cleanup, effect, keymap, safeArea, signal, Text, View } from "nsh";
 import { Input, Tooltip } from "nsh/base";
 import { tr, type Locale, type UiStrings } from "../i18n";
 import { hapticSelection } from "../mobile-haptics";
+import { friendlyModelName } from "../model-names";
 import { detectPlatform, isWebPlatform, openDownloadPage } from "../platform";
 import { Icon } from "./Icon";
 
@@ -75,6 +76,9 @@ export function TopBar(props: TopBarProps) {
   const useDesktopBar = props.desktop || isWeb;
   const needsTrafficLightPad = () => props.desktop && isMac && !props.sidebarOpen?.();
   const isScheduledView = () => props.mainView?.() === "scheduled";
+  /** The first screen has its own button for this in the middle. */
+  const showsModelPill = () =>
+    Boolean(props.isModelReady?.()) || !props.isEmptyThread() || isScheduledView();
 
   return (
     <View
@@ -110,6 +114,7 @@ export function TopBar(props: TopBarProps) {
               <If
                 when={Boolean(props.remoteDeviceName?.())}
                 else={
+              <If when={showsModelPill()}>
               <View
                 role="button"
                 accessibilityLabel={tr(props.locale?.() ?? "en", "a11y.switchModelOrDesktop")}
@@ -135,11 +140,12 @@ export function TopBar(props: TopBarProps) {
                   style={{ numberOfLines: 1 }}
                 >
                   {props.isModelReady?.()
-                    ? props.modelLabel?.() || "Stoa"
+                    ? friendlyModelName(props.modelLabel?.() ?? "") || "Stoa"
                     : tr(props.locale?.() ?? "en", "mobileOnboard.connectPill")}
                 </Text>
                 <Icon name="chevron-down" size={12} tone="muted" />
               </View>
+              </If>
                 }
               >
                 <View
@@ -238,7 +244,7 @@ export function TopBar(props: TopBarProps) {
                 }}
               >
                 <Text
-                  class="text-sm font-medium text-foreground/90"
+                  class="min-w-0 shrink text-sm font-medium text-foreground/90"
                   style={{ numberOfLines: 1 }}
                 >
                   {props.sessionTitle()}

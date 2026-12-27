@@ -1,5 +1,7 @@
 import { describe, expect, test } from "nsh/test";
 import { changedFiles, groupTasks, taskHeading, taskStateOf, toTurns } from "./task-state";
+import { exportSessionToMarkdown } from "./session-utils";
+import { makeSession } from "./store/useAppStore";
 import type { ChatMessage, Session } from "./types";
 
 const msg = (id: string, role: "user" | "assistant", extra: Partial<ChatMessage> = {}): ChatMessage => ({
@@ -85,4 +87,25 @@ describe("Items and their states", () => {
     );
     expect(files.map((f) => [f.path, f.writes.map((w) => w.id)])).toEqual([["a.ts", ["1", "3"]]]);
   });
+});
+
+test("a conversation without a title is headed by the start of its long first request", () => {
+  const long = "Compare the ferry timetables ".repeat(10);
+  const session = { ...makeSession(), messages: [{ id: "u", role: "user" as const, content: long }] };
+  expect(taskHeading(session)).toBe(long.slice(0, 32));
+});
+
+test("an export has no empty heading and shows what was added to a request", () => {
+  const session: Session = {
+    ...makeSession(),
+    messages: [
+      { id: "u", role: "user", content: "Plan a trip" },
+      { id: "a", role: "assistant", content: "Done", supplements: [{ id: "s", text: "By train" }] },
+    ],
+  };
+  const markdown = exportSessionToMarkdown(session);
+  expect(markdown.startsWith("# Plan a trip\n")).toBe(true);
+  expect(markdown.indexOf("By train")).toBeGreaterThan(markdown.indexOf("Plan a trip", 5));
+  expect(markdown.indexOf("By train")).toBeLessThan(markdown.indexOf("## Assistant"));
+  expect(exportSessionToMarkdown(makeSession()).startsWith("#")).toBe(false);
 });

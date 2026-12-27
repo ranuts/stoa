@@ -330,8 +330,8 @@ export function assessToolRisk(
  * file, or a clean new-file preview when creating one.
  */
 const DIFF_CONTEXT_LINES = 2;
-/** Lines of an approval preview; the card scrolls. */
-const APPROVAL_DIFF_LINES = 200;
+/** Lines of an approval preview; the card builds them page by page. */
+const APPROVAL_DIFF_LINES = 5000;
 /** Above this many compared pairs the changed region is shown as one replaced block. */
 const MAX_DIFF_CELLS = 1_000_000;
 

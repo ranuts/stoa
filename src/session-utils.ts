@@ -1,3 +1,4 @@
+import { wholeRequest } from "./rag";
 import type { Session } from "./types";
 
 /**
@@ -5,8 +6,10 @@ import type { Session } from "./types";
  * blocks and per-turn telemetry.
  */
 export function exportSessionToMarkdown(session: Session): string {
-  const lines: string[] = [`# ${session.title}`, ""];
+  const title = session.title || session.messages[0]?.content.slice(0, 32);
+  const lines: string[] = title ? [`# ${title}`, ""] : [];
   for (const m of session.messages) {
+    for (const s of m.supplements ?? []) lines.push("## User", "", s.text, "");
     const heading = m.role === "user" ? "## User" : "## Assistant";
     lines.push(heading, "");
     if (m.reasoning && m.reasoning.trim()) {
@@ -41,11 +44,15 @@ export function forkSessionAtMessage(
   return {
     forked: {
       id: newId,
-      title: session.title.endsWith(suffix) ? session.title : `${session.title}${suffix}`,
+      title:
+        !session.title || session.title.endsWith(suffix) ? session.title : `${session.title}${suffix}`,
       messages: prefix,
       workspaceDir: session.workspaceDir,
       forkOriginCount: prefix.length > 0 ? prefix.length : undefined,
     },
-    draftText: target.content,
+    draftText:
+      target.role === "user"
+        ? wholeRequest(target.content, session.messages[idx + 1]?.supplements)
+        : target.content,
   };
 }

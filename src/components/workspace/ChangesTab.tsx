@@ -1,99 +1,186 @@
-import { Scroll, Text, View } from "nsh";
+import { computed, Scroll, Text, untracked, View } from "nsh";
 import { revealPath } from "nsh/desktop";
 import { tr, type I18nKey, type Locale } from "../../i18n";
 import { resolveToolPath } from "../../harness";
 import { hasUndoableBackup, undoFileWrite } from "../../hitl";
-import type { DeliverableFile } from "../../types";
+import type { ChangedFile } from "../../task-state";
+import type { DeliverableFile, Session } from "../../types";
 import { Icon } from "../Icon";
+import { DiffLines } from "../task/DiffLines";
+import { SmallButton } from "./LineComment";
+import {
+  clearComments,
+  commentsMessage,
+  fileComments,
+  pathInWorkspace,
+  reviewLines,
+  reviewOf,
+  sessionWrites,
+  setFileOpen,
+  writesKey,
+} from "./review";
 
 export interface WorkspaceChangesTabProps {
   locale: () => Locale;
   rootDir: () => string;
   deliverables: () => DeliverableFile[];
+  session: () => Session | null;
   onPreviewFile: (path: string) => void;
   onNotice: (msg: string) => void;
+  onSendComments?: (text: string) => void;
+}
+
+interface FileItem {
+  sessionId: string;
+  path: string;
+  /** The write that Undo takes back; null for a file that is no longer among the changes. */
+  toolCallId: string | null;
 }
 
 export function WorkspaceChangesTab(props: WorkspaceChangesTabProps) {
   const L = (k: I18nKey, p?: Record<string, string | number>) => tr(props.locale(), k, p);
+  const sessionId = () => props.session()?.id ?? "";
+  const comments = () => reviewOf(sessionId()).comments;
+  const key = computed(() => writesKey(props.session()));
+  const writes = computed(() => {
+    key();
+    sessionId();
+    return untracked(() => sessionWrites(props.session()));
+  });
+  const files = computed((): FileItem[] => {
+    const id = sessionId();
+    const changed = props.deliverables().map((d) => ({ sessionId: id, path: d.path, toolCallId: d.toolCallId }));
+    const gone = new Set(comments().map((c) => c.path).filter((p) => !changed.some((f) => f.path === p)));
+    return [...changed, ...[...gone].map((path) => ({ sessionId: id, path, toolCallId: null }))];
+  });
+  const send = () => {
+    const text = commentsMessage(comments(), writes(), props.locale());
+    clearComments(sessionId());
+    props.onSendComments?.(text);
+  };
 
   return (
-    <Scroll class="flex-1" contentClass="p-3">
-      <View class="flex-col gap-2">
-        <If when={props.deliverables().length === 0}>
-          <View class="py-10 items-center justify-center gap-2">
-            <Icon name="pen-line" size={18} tone="muted" />
-            <Text class="text-xs text-muted-foreground text-center">
-              {L("changes.empty")}
-            </Text>
+    <View class="flex-1 min-h-0 flex-col">
+      <Scroll class="flex-1" contentClass="p-3">
+        <View class="flex-col gap-2">
+          <If when={files().length === 0}>
+            <View class="py-10 items-center justify-center gap-2">
+              <Icon name="pen-line" size={18} tone="muted" />
+              <Text class="text-xs text-muted-foreground text-center">{L("changes.empty")}</Text>
+            </View>
+          </If>
+          <Each of={files()} key={(f) => `${f.sessionId}\n${f.path}`}>
+            {(file) => (
+              <ChangedFileCard
+                {...props}
+                file={file}
+                writes={() => writes().get(file().path) ?? null}
+                isOnly={() => files().length === 1}
+              />
+            )}
+          </Each>
+        </View>
+      </Scroll>
+      <If when={Boolean(props.onSendComments) && comments().length > 0}>
+        <View class="px-3 py-2.5 border-t border-border flex-row flex-wrap items-center justify-between gap-2">
+          <Text class="text-xs text-muted-foreground shrink-0">
+            {L("changes.commentCount", { count: comments().length })}
+          </Text>
+          <View class="flex-row items-center gap-1">
+            <SmallButton label={L("changes.commentClear")} onPress={() => clearComments(sessionId())} />
+            <SmallButton label={L("changes.commentSend")} primary onPress={send} />
           </View>
-        </If>
-        <Each of={props.deliverables()} key={(d) => `${d.toolCallId}:${d.path}`}>
-          {(item) => {
-            const resolved = () => resolveToolPath(item().path, props.rootDir() || undefined);
-            const shortName = () => item().path.split("/").pop() ?? item().path;
-            const canUndo = () => hasUndoableBackup(item().toolCallId);
-            return (
-              <View class="rounded-xl bg-card border border-border p-2.5 flex-col gap-1.5">
-                <View class="flex-row items-center justify-between gap-2">
-                  <Text
-                    class="text-xs font-medium text-foreground flex-1"
-                    style={{ numberOfLines: 1 }}
-                  >
-                    {shortName()}
-                  </Text>
-                  <Text class="text-xs text-accent uppercase">{item().action}</Text>
-                </View>
-                <Text class="text-xs text-muted-foreground" style={{ numberOfLines: 1 }}>
-                  {item().path}
-                </Text>
-                <View class="flex-row items-center gap-1.5 pt-1">
-                  <View
-                    role="button"
-                    accessibilityLabel={L("changes.preview")}
-                    class="px-2 py-0.5 rounded-md bg-muted hover:bg-muted/80"
-                    onPress={() => props.onPreviewFile(item().path)}
-                  >
-                    <Text class="text-xs text-foreground">
-                      {L("changes.preview")}
-                    </Text>
-                  </View>
-                  <View
-                    role="button"
-                    accessibilityLabel={L("a11y.revealInFinder")}
-                    class="px-2 py-0.5 rounded-md bg-muted hover:bg-muted/80"
-                    onPress={() => {
-                      try {
-                        void revealPath(resolved());
-                      } catch {
-                        // ignore
-                      }
-                    }}
-                  >
-                    <Text class="text-xs text-foreground">Finder</Text>
-                  </View>
-                  <If when={canUndo()}>
-                    <View
-                      role="button"
-                      accessibilityLabel={L("changes.undo")}
-                      class="px-2 py-0.5 rounded-md bg-muted hover:bg-muted/80"
-                      onPress={() => {
-                        void undoFileWrite(item().toolCallId).then((res) =>
-                          props.onNotice(res.message),
-                        );
-                      }}
-                    >
-                      <Text class="text-xs text-destructive">
-                        {L("changes.undo")}
-                      </Text>
-                    </View>
-                  </If>
-                </View>
-              </View>
-            );
-          }}
-        </Each>
+        </View>
+      </If>
+    </View>
+  );
+}
+
+function ChangedFileCard(
+  props: WorkspaceChangesTabProps & {
+    file: () => FileItem;
+    writes: () => ChangedFile | null;
+    isOnly: () => boolean;
+  },
+) {
+  const L = (k: I18nKey) => tr(props.locale(), k);
+  const { path, sessionId } = props.file();
+  const shownPath = () => pathInWorkspace(path, props.rootDir());
+  const name = () => shownPath().split("/").pop() ?? path;
+  const folder = () => shownPath().slice(0, -name().length - 1);
+  // Compared by value, so a write to another file does not make this diff again
+  const key = computed(() =>
+    (props.writes()?.writes ?? []).map((w) => `${w.id}:${hasUndoableBackup(w.id)}`).join("\n"),
+  );
+  const lines = computed(() => {
+    key();
+    return untracked(() => {
+      const file = props.writes();
+      return file ? reviewLines(file) : [];
+    });
+  });
+  const text = computed(() => lines().map((l) => l.text).join("\n"));
+  const count = (sign: string) => lines().filter((l) => l.key !== null && l.text.startsWith(sign)).length;
+  const added = computed(() => count("+ "));
+  const removed = computed(() => count("- "));
+  const comments = fileComments(sessionId, path, lines);
+  const commented = () => comments.list().length;
+  const isOpen = () => reviewOf(sessionId).open[path] ?? props.isOnly();
+  const toolCallId = () => props.file().toolCallId ?? "";
+
+  return (
+    <View class="rounded-xl bg-card border border-border overflow-hidden flex-col">
+      <View class="p-2.5 flex-col gap-1.5">
+        <View
+          role="button"
+          accessibilityLabel={shownPath()}
+          accessibilityState={{ expanded: isOpen() }}
+          class="flex-row items-center gap-2 rounded-md focus-visible:ring-2 focus-visible:ring-ring"
+          onPress={() => setFileOpen(sessionId, path, !isOpen())}
+        >
+          <Icon name={isOpen() ? "chevron-down" : "chevron-right"} size={12} tone="muted" />
+          <View class="flex-1 min-w-0 flex-col">
+            <Text class="text-sm font-medium text-foreground" style={{ numberOfLines: 1 }}>
+              {name()}
+            </Text>
+            <If when={folder()}>
+              <Text class="text-xs text-muted-foreground" style={{ numberOfLines: 1 }}>
+                {folder()}
+              </Text>
+            </If>
+          </View>
+          <If when={commented() > 0}>
+            <View class="flex-row items-center gap-1">
+              <Icon name="quote" size={11} tone="muted" />
+              <Text class="text-xs text-muted-foreground">{String(commented())}</Text>
+            </View>
+          </If>
+          <If when={added() > 0}>
+            <Text class="text-xs text-emerald-600 dark:text-emerald-400">{`+${added()}`}</Text>
+          </If>
+          <If when={removed() > 0}>
+            <Text class="text-xs text-destructive">{`−${removed()}`}</Text>
+          </If>
+        </View>
+        <View class="flex-row items-center gap-1 pl-4">
+          <SmallButton label={L("changes.preview")} onPress={() => props.onPreviewFile(path)} />
+          <SmallButton
+            label={L("changes.reveal")}
+            onPress={() => void revealPath(resolveToolPath(path, props.rootDir() || undefined)).catch(() => undefined)}
+          />
+          <If when={hasUndoableBackup(toolCallId())}>
+            <SmallButton
+              label={L("changes.undo")}
+              onPress={() => void undoFileWrite(toolCallId()).then((res) => props.onNotice(res.message))}
+            />
+          </If>
+        </View>
       </View>
-    </Scroll>
+      <If when={isOpen() && (lines().length > 0 || commented() > 0)}>
+        <View class="border-t border-border/70 py-1.5 flex-col">
+          <DiffLines locale={props.locale} text={text} comments={props.onSendComments ? comments : undefined} />
+        </View>
+      </If>
+    </View>
   );
 }

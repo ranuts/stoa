@@ -21,12 +21,11 @@ export type Locale = keyof typeof CATALOGS;
 export interface LocaleOption {
   code: Locale;
   nativeName: string;
-  englishName: string;
 }
 
 export const SUPPORTED_LOCALES: readonly LocaleOption[] = [
-  { code: "en", nativeName: "English", englishName: "English" },
-  { code: "zh", nativeName: "简体中文", englishName: "Simplified Chinese" },
+  { code: "en", nativeName: "English" },
+  { code: "zh", nativeName: "简体中文" },
 ] as const;
 
 type DotPaths<T, Prefix extends string = ""> = T extends Record<string, unknown>
@@ -103,16 +102,10 @@ export interface UiStrings {
   cloud: string;
   searchThreads: string;
   threads: string;
-  switchLabel: string;
   themeLabel: (pref: ThemePreference) => string;
-  langPill: string;
   models: string;
   engine: string;
   exportMd: string;
-  composerPlaceholder: string;
-  docBtn: string;
-  imgBtn: string;
-  pasteBtn: string;
   thinkingOn: string;
   thinkingOff: string;
   send: string;
@@ -124,25 +117,17 @@ export interface UiStrings {
   hide: string;
   show: string;
   generatingLabel: string;
-  streamingLabel: string;
   welcomeTitle: string;
-  welcomeSub: string;
   selectModel: string;
   starterChips: Array<{ icon: IconName; label: string; prompt: string }>;
   moreModels: string;
-  generalSection: string;
   settingsLabel: string;
   notificationsLabel: string;
   quickAskTitle: string;
-  quickAskPlaceholder: string;
   quickAskPaste: string;
   quickAskPick: string;
   quickAskSend: string;
-  localModelsTitle: string;
-  engineTuningTitle: string;
   done: string;
-  modelsTab: string;
-  engineTab: string;
   budget: string;
   scanGgufs: string;
   running: string;
@@ -150,17 +135,10 @@ export interface UiStrings {
   notCached: string;
   starting: string;
   start: string;
-  inferenceRuntime: string;
-  routingRagHarness: string;
   saveKv: string;
   loadKv: string;
-  gatewayTitle: string;
-  gatewayDesc: string;
-  mcpTitle: string;
   connect: string;
-  endpointsTitle: string;
   localServerUrl: string;
-  cloudBaseUrl: string;
   cloudModel: string;
   cloudApiKey: string;
   checkUpdates: string;
@@ -183,19 +161,11 @@ export interface UiStrings {
   agentPreset: string;
   customSystemPrompt: string;
   queuedLabel: string;
-  steerNow: string;
-  allowOnce: string;
-  allowSession: string;
   deny: string;
   dropFilesHint: string;
   webSearch: string;
   autoStartLabel: string;
   autoStartDesc: string;
-  backgroundModeLabel: string;
-  backgroundModeDesc: string;
-  customSkillsTitle: string;
-  addSkill: string;
-  aiDisclaimer: string;
 }
 
 /** Builds a structured UiStrings facade backed 100% by `locales/*.json`. */
@@ -207,17 +177,11 @@ export function getStrings(locale: Locale): UiStrings {
     cloud: t("common.cloud"),
     searchThreads: t("common.searchThreads"),
     threads: t("common.threads"),
-    switchLabel: t("common.switchLabel"),
     themeLabel: (p) =>
       p === "light" ? t("common.themeLight") : p === "dark" ? t("common.themeDark") : t("common.themeAuto"),
-    langPill: t("common.langPill"),
     models: t("common.models"),
     engine: t("common.engine"),
     exportMd: t("common.exportMd"),
-    composerPlaceholder: t("composer.placeholderLocal"),
-    docBtn: t("common.docBtn"),
-    imgBtn: t("common.imgBtn"),
-    pasteBtn: t("common.pasteBtn"),
     thinkingOn: t("common.thinking"),
     thinkingOff: t("common.thinking"),
     send: t("common.send"),
@@ -229,9 +193,7 @@ export function getStrings(locale: Locale): UiStrings {
     hide: t("common.hide"),
     show: t("common.show"),
     generatingLabel: t("common.generatingLabel"),
-    streamingLabel: t("common.streamingLabel"),
     welcomeTitle: t("welcome.title"),
-    welcomeSub: t("welcome.subtitle"),
     selectModel: t("welcome.selectModel"),
     starterChips: [
       { icon: "pen-line", label: t("welcome.starterPolishLabel"), prompt: t("welcome.starterPolishPrompt") },
@@ -239,19 +201,13 @@ export function getStrings(locale: Locale): UiStrings {
       { icon: "book-open", label: t("welcome.starterExplainLabel"), prompt: t("welcome.starterExplainPrompt") },
     ],
     moreModels: t("models.moreModels"),
-    generalSection: t("settings.generalSection"),
     settingsLabel: t("settings.title"),
     notificationsLabel: t("notifications.title"),
     quickAskTitle: t("quickAsk.title"),
-    quickAskPlaceholder: t("quickAsk.placeholder"),
     quickAskPaste: t("quickAsk.paste"),
     quickAskPick: t("quickAsk.pick"),
     quickAskSend: t("quickAsk.send"),
-    localModelsTitle: t("models.localModelsTitle"),
-    engineTuningTitle: t("models.engineTuningTitle"),
     done: t("common.done"),
-    modelsTab: t("models.modelsTab"),
-    engineTab: t("models.engineTab"),
     budget: t("models.budget"),
     scanGgufs: t("models.scanGgufs"),
     running: t("common.running"),
@@ -259,17 +215,10 @@ export function getStrings(locale: Locale): UiStrings {
     notCached: t("models.notCached"),
     starting: t("common.starting"),
     start: t("common.start"),
-    inferenceRuntime: t("advanced.inferenceRuntime"),
-    routingRagHarness: t("advanced.routingRagHarness"),
     saveKv: t("advanced.saveKv"),
     loadKv: t("advanced.loadKv"),
-    gatewayTitle: t("connectors.gatewayTitle"),
-    gatewayDesc: t("connectors.gatewayDesc"),
-    mcpTitle: t("connectors.mcpTitle"),
     connect: t("common.connect"),
-    endpointsTitle: t("connectors.endpointsTitle"),
     localServerUrl: t("connectors.localServerUrl"),
-    cloudBaseUrl: t("connectors.cloudBaseUrl"),
     cloudModel: t("connectors.cloudModel"),
     cloudApiKey: t("connectors.cloudApiKey"),
     checkUpdates: t("settings.checkUpdatesFull"),
@@ -292,18 +241,10 @@ export function getStrings(locale: Locale): UiStrings {
     agentPreset: t("settings.agentPreset"),
     customSystemPrompt: t("settings.customSystemPrompt"),
     queuedLabel: t("composer.queuedLabel"),
-    steerNow: t("composer.steerNow"),
-    allowOnce: t("hitl.allowOnce"),
-    allowSession: t("hitl.allowSession"),
     deny: t("hitl.deny"),
     dropFilesHint: t("composer.dropFilesHint"),
     webSearch: t("composer.webSearch"),
     autoStartLabel: t("settings.autoStartLabel"),
     autoStartDesc: t("settings.autoStartDesc"),
-    backgroundModeLabel: t("settings.backgroundModeLabel"),
-    backgroundModeDesc: t("settings.backgroundModeDesc"),
-    customSkillsTitle: t("settings.customSkillsTitle"),
-    addSkill: t("settings.addSkill"),
-    aiDisclaimer: t("composer.aiDisclaimer"),
   };
 }

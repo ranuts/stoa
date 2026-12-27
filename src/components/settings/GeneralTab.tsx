@@ -8,6 +8,7 @@ import {
   type SettingsModalProps,
 } from "./shared";
 import { detectPlatform } from "../../platform";
+import { AlertsCard } from "./AlertsCard";
 import { ShortcutsCard } from "./ShortcutsCard";
 
 const IDLE_UNLOAD_MINS = [0, 5, 10, 30];
@@ -21,7 +22,6 @@ export function GeneralTab(props: SettingsModalProps) {
         title={L("settings.tabGeneral")}
       />
 
-      {/* Section 1: Appearance & Language */}
       <View class="flex-col gap-1.5">
         <SectionLabel id="settings.sectionAppearance" title={L("settings.sectionAppearance")} />
         <View class="rounded-2xl bg-secondary">
@@ -39,25 +39,29 @@ export function GeneralTab(props: SettingsModalProps) {
               { id: "light", label: L("common.themeLight") },
               { id: "dark", label: L("common.themeDark") },
             ]}
-            last
             onChange={props.onSetTheme}
+          />
+          <SegmentedRow
+            label={L("settings.processLabel")}
+            desc={L("settings.processDesc")}
+            value={props.processView}
+            options={[
+              { id: "auto", label: L("settings.processAuto") },
+              { id: "open", label: L("settings.processOpen") },
+              { id: "closed", label: L("settings.processClosed") },
+            ]}
+            last
+            onChange={props.onSetProcessView}
           />
         </View>
       </View>
 
-      {/* Section 2: App Lifecycle & Chat Behavior */}
       {/* The paired computer queues follow-ups itself, so a phone has no choice to make here */}
       <If when={props.desktop || !props.remoteDesktop?.()}>
       <View class="flex-col gap-1.5">
         <SectionLabel id="settings.sectionBehavior" title={L("settings.sectionBehavior")} />
         <View class="rounded-2xl bg-secondary">
           <If when={props.desktop}>
-            <SwitchRow
-              label={L("task.trialLabel")}
-              desc={L("task.trialDesc")}
-              checked={props.newWorkbench()}
-              onToggle={props.onToggleNewWorkbench}
-            />
             <SwitchRow
               label={L("settings.autoStartLabel")}
               desc={L("settings.autoStartDesc")}
@@ -94,6 +98,7 @@ export function GeneralTab(props: SettingsModalProps) {
             desc={L("settings.midStreamDesc")}
             value={props.midStreamBehavior}
             options={[
+              { id: "supplement", label: L("settings.midStreamSupplement") },
               { id: "queue", label: L("settings.midStreamQueue") },
               { id: "steer", label: L("settings.midStreamSteer") },
             ]}
@@ -104,7 +109,9 @@ export function GeneralTab(props: SettingsModalProps) {
       </View>
       </If>
 
-      {/* Section 3: Platform-Aware Keyboard Shortcuts (desktop only) */}
+      <AlertsCard {...props} />
+
+      {/* Platform-Aware Keyboard Shortcuts (desktop only) */}
       <If when={props.desktop}>
         <ShortcutsCard locale={props.locale} isMac={props.isMac} />
       </If>

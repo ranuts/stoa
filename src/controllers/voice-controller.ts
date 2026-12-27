@@ -92,6 +92,7 @@ export function createVoiceController(hooks: VoiceControllerHooks) {
     if (!h) return;
 
     voiceTranscribing.set(true);
+    const threadId = store.activeSessionId();
     let wav: string | null = null;
     try {
       wav = await h.stop();
@@ -104,7 +105,7 @@ export function createVoiceController(hooks: VoiceControllerHooks) {
         backend: backend ?? undefined,
       });
       if (text) {
-        store.draft.update((d) => (d.trim() ? `${d.trim()} ${text}` : text));
+        store.draft.update((d) => (d.trim() ? `${d.trim()} ${text}` : text), threadId);
         focusComposer();
         showNotice(tr(store.locale(), "voice.added"));
       }

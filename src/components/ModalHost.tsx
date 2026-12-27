@@ -1,12 +1,13 @@
-import { safeArea, Text, View } from "nsh";
+import { safeArea, Scroll, Text, View } from "nsh";
 import { CLOUD_PROVIDERS } from "../cloud-presets";
 import type { RemoteBridgeController } from "../controllers/remote-bridge";
 import { tr } from "../i18n";
+import { detectPlatform } from "../platform";
 import { QuickAskPanel } from "../QuickAsk";
 import { nextId, openOrCreateEmptyThread, type AppStore } from "../store/useAppStore";
 import type { ChatMessage, Session } from "../types";
-import { ApprovalModal } from "./ApprovalModal";
-import { AskUserModal } from "./AskUserModal";
+import { AskSheet } from "./AskSheet";
+import { ShortcutsCard } from "./settings/ShortcutsCard";
 import { CommandPalette } from "./CommandPalette";
 import { CompareModal, type CompareModelOption } from "./CompareModal";
 import type { SettingsTab } from "./EngineDrawer";
@@ -82,7 +83,7 @@ export function ModalHost(props: ModalHostProps) {
           sessions={store.sessions}
           activeSessionId={store.activeSessionId}
           onSelectSession={onSelectSession}
-          onHandOver={store.taskUi() ? onHandOver : undefined}
+          onHandOver={onHandOver}
           onNewThread={() => {
             openOrCreateEmptyThread(store);
             focusComposer();
@@ -100,16 +101,34 @@ export function ModalHost(props: ModalHostProps) {
       </If>
 
       <If
-        when={
-          Boolean(store.pendingApproval()) &&
-          !store.asksInPage()
-        }
+        when={!store.asksInPage() && Boolean(store.pendingApproval() ?? store.pendingAskUser())}
       >
-        <ApprovalModal t={store.t} locale={store.locale} pending={store.pendingApproval} />
+        <AskSheet
+          locale={store.locale}
+          approval={store.pendingApproval}
+          question={store.pendingAskUser}
+        />
       </If>
 
-      <If when={Boolean(store.pendingAskUser()) && !store.asksInPage()}>
-        <AskUserModal locale={store.locale} pending={store.pendingAskUser} />
+      <If when={store.shortcutsOpen()}>
+        <View
+          class="absolute inset-0 items-center justify-center p-6"
+          style={{ zIndex: 75, backgroundColor: "rgba(0, 0, 0, 0.35)" }}
+        >
+          <View
+            role="button"
+            focusable={false}
+            accessibilityLabel={tr(store.locale(), "common.close")}
+            class="absolute inset-0"
+            onPress={() => store.shortcutsOpen.set(false)}
+          />
+          <Scroll
+            class="w-full max-w-md max-h-full rounded-2xl bg-background border border-border shadow-2xl"
+            contentClass="p-4"
+          >
+            <ShortcutsCard locale={store.locale} isMac={detectPlatform() === "macos"} />
+          </Scroll>
+        </View>
       </If>
 
       <If when={Boolean(store.pendingWebSetup())}>
@@ -184,10 +203,7 @@ export function ModalHost(props: ModalHostProps) {
         desktop={desktop}
         locale={store.locale}
         onSelectSession={(id) => {
-          if (store.sessions().some((s) => s.id === id)) {
-            store.activeSessionId.set(id);
-            store.mainView.set("chat");
-          }
+          if (store.sessions().some((s) => s.id === id)) onSelectSession(id);
         }}
         onClose={() => props.setNotificationsOpen(false)}
         onNotice={showNotice}

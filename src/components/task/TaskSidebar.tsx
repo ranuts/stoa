@@ -1,8 +1,7 @@
-import { computed, Scroll, signal, Text, View } from "nsh";
+import { cleanup, computed, effect, keymap, Scroll, signal, Text, View } from "nsh";
 import { Tooltip } from "nsh/base";
 import { tr, type I18nKey, type Locale } from "../../i18n";
 import { detectPlatform } from "../../platform";
-import { formatSchedule } from "../../schedule";
 import { groupTasks, type TaskActivity } from "../../task-state";
 import type { ScheduledTask, Session } from "../../types";
 import { Icon } from "../Icon";
@@ -24,7 +23,10 @@ export interface TaskSidebarProps {
   onMenu: (s: Session, at?: { x: number; y: number }) => void;
   onOpenScheduled: () => void;
   onOpenSettings: () => void;
-  onLeave: () => void;
+  /** Conversations ticked for deletion, or null outside that mode. */
+  marked: () => string[] | null;
+  onMark: (ids: string[] | null) => void;
+  onDeleteMarked: () => void;
 }
 
 function GroupLabel(props: { label: string; count?: number; urgent?: boolean }) {
@@ -58,18 +60,46 @@ export function TaskSidebar(props: TaskSidebarProps) {
       groups().failed.length +
       groups().done.length ===
     0;
+  const enabledTasks = () => props.scheduledTasks().filter((t) => t.enabled).length;
   const mac = detectPlatform() === "macos";
+
+  const isMarked = (id: string) => props.marked()?.includes(id) ?? false;
+  const press = (id: string) => {
+    const ids = props.marked();
+    if (!ids) props.onSelect(id);
+    else props.onMark(ids.includes(id) ? ids.filter((x) => x !== id) : [...ids, id]);
+  };
+
+  // Leaves the mode only; the app's own Esc would stop the reply being written
+  effect(() => {
+    if (props.marked() === null) return;
+    cleanup(keymap.bind("escape", () => props.onMark(null), { when: "always", overFocused: true }));
+  });
 
   const row = (s: () => Session, mark: () => "waiting" | "running" | "queued" | "failed" | "unread" | null) => (
     <View
-      role="button"
+      role={props.marked() === null ? "button" : "checkbox"}
       accessibilityLabel={props.titleOf(s())}
+      accessibilityState={
+        props.marked() === null ? { selected: props.selectedId() === s().id } : { checked: isMarked(s().id) }
+      }
       class={`h-8 px-2.5 rounded-lg flex-row items-center gap-2 transition-colors focus-visible:ring-2 focus-visible:ring-ring ${
         props.selectedId() === s().id ? "bg-sidebar-accent" : "hover:bg-sidebar-accent/60"
       }`}
-      onPress={() => props.onSelect(s().id)}
+      onPress={() => press(s().id)}
       onContextMenu={(e) => props.onMenu(s(), e.pagePosition)}
     >
+      <If when={props.marked() !== null}>
+        <View
+          class={`w-4 h-4 rounded border items-center justify-center shrink-0 ${
+            isMarked(s().id) ? "bg-primary border-primary" : "border-muted-foreground/50"
+          }`}
+        >
+          <If when={isMarked(s().id)}>
+            <Text class="text-xs font-bold text-primary-foreground">✓</Text>
+          </If>
+        </View>
+      </If>
       <Text
         class={`flex-1 min-w-0 text-sm ${
           props.selectedId() === s().id || mark() === "waiting" || mark() === "unread"
@@ -80,6 +110,9 @@ export function TaskSidebar(props: TaskSidebarProps) {
       >
         {props.titleOf(s())}
       </Text>
+      <If when={Boolean(s().pinned)}>
+        <Icon name="pin" size={11} tone="muted" />
+      </If>
       <If
         when={mark() === "queued"}
         else={
@@ -179,46 +212,67 @@ export function TaskSidebar(props: TaskSidebarProps) {
             </View>
           </If>
         </If>
-        <If when={props.scheduledTasks().length > 0}>
-          <GroupLabel label={L("task.groupScheduled")} />
-          <Each of={props.scheduledTasks()} key={(t) => t.id}>
-            {(t) => (
-              <View
-                role="button"
-                class={`h-8 px-2.5 rounded-lg flex-row items-center gap-2 transition-colors focus-visible:ring-2 focus-visible:ring-ring ${
-                  props.scheduledOpen() ? "bg-sidebar-accent/60" : "hover:bg-sidebar-accent/60"
-                } ${t().enabled ? "" : "opacity-50"}`}
-                onPress={props.onOpenScheduled}
-              >
-                <Text class="flex-1 min-w-0 text-sm text-sidebar-foreground/80" style={{ numberOfLines: 1 }}>
-                  {t().title}
-                </Text>
-                <Text class="text-xs text-muted-foreground shrink-0">
-                  {t().enabled ? formatSchedule(t(), props.locale()) : L("common.off")}
-                </Text>
-              </View>
-            )}
-          </Each>
-        </If>
       </Scroll>
 
-      <View class="px-2.5 py-2 border-t border-sidebar-border flex-col">
-        <View
-          role="button"
-          class="h-8 px-2.5 rounded-lg hover:bg-sidebar-accent/60 flex-row items-center gap-2 focus-visible:ring-2 focus-visible:ring-ring"
-          onPress={props.onOpenSettings}
-        >
-          <Icon name="settings" size={14} tone="muted" />
-          <Text class="text-sm text-sidebar-foreground/80">{L("sidebar.settings")}</Text>
+      <If
+        when={props.marked() === null}
+        else={
+          <View class="px-2.5 py-2 border-t border-sidebar-border flex-row items-center gap-2">
+            <View
+              role="button"
+              class="flex-1 h-8 rounded-lg hover:bg-sidebar-accent/60 items-center justify-center focus-visible:ring-2 focus-visible:ring-ring"
+              onPress={() => props.onMark(null)}
+            >
+              <Text class="text-xs text-sidebar-foreground/80">{L("common.cancel")}</Text>
+            </View>
+            <View
+              role="button"
+              class="flex-1 h-8 rounded-lg hover:bg-sidebar-accent/60 items-center justify-center focus-visible:ring-2 focus-visible:ring-ring"
+              onPress={() => props.onMark(props.sessions().map((s) => s.id))}
+            >
+              <Text class="text-xs text-sidebar-foreground/80">{L("sidebar.selectAll")}</Text>
+            </View>
+            <View
+              role="button"
+              disabled={props.marked()?.length === 0}
+              class={`flex-1 h-8 rounded-lg bg-destructive items-center justify-center focus-visible:ring-2 focus-visible:ring-ring ${
+                props.marked()?.length === 0 ? "opacity-50" : "hover:opacity-90"
+              }`}
+              onPress={props.onDeleteMarked}
+            >
+              <Text class="text-xs font-medium text-destructive-foreground">
+                {`${L("common.delete")} ${props.marked()?.length || ""}`.trim()}
+              </Text>
+            </View>
+          </View>
+        }
+      >
+        <View class="px-2.5 py-2 border-t border-sidebar-border flex-col">
+          <View
+            role="button"
+            accessibilityLabel={L("task.openScheduled")}
+            class={`h-8 px-2.5 rounded-lg flex-row items-center gap-2 focus-visible:ring-2 focus-visible:ring-ring ${
+              props.scheduledOpen() ? "bg-sidebar-accent" : "hover:bg-sidebar-accent/60"
+            }`}
+            onPress={props.onOpenScheduled}
+          >
+            <Icon name="clock" size={14} tone="muted" />
+            <Text class="flex-1 text-sm text-sidebar-foreground/80">{L("task.openScheduled")}</Text>
+            <If when={enabledTasks() > 0}>
+              <Text class="text-xs text-muted-foreground">{String(enabledTasks())}</Text>
+            </If>
+          </View>
+          <View
+            role="button"
+            accessibilityLabel={L("sidebar.settings")}
+            class="h-8 px-2.5 rounded-lg hover:bg-sidebar-accent/60 flex-row items-center gap-2 focus-visible:ring-2 focus-visible:ring-ring"
+            onPress={props.onOpenSettings}
+          >
+            <Icon name="settings" size={14} tone="muted" />
+            <Text class="text-sm text-sidebar-foreground/80">{L("sidebar.settings")}</Text>
+          </View>
         </View>
-        <View
-          role="button"
-          class="h-7 px-2.5 rounded-lg hover:bg-sidebar-accent/60 justify-center focus-visible:ring-2 focus-visible:ring-ring"
-          onPress={props.onLeave}
-        >
-          <Text class="text-xs text-muted-foreground">{L("task.oldInterface")}</Text>
-        </View>
-      </View>
+      </If>
     </View>
   );
 }

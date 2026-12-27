@@ -72,7 +72,7 @@ export function toTurns(messages: ChatMessage[]): TaskTurn[] {
 export function taskHeading(session: Session): string {
   const first = session.messages.find((m) => m.role === "user")?.content.trim() ?? "";
   const cut = session.title.endsWith("…") ? session.title.slice(0, -1) : session.title;
-  return first && first.length <= 160 && first.startsWith(cut) ? first : session.title;
+  return first && first.length <= 160 && first.startsWith(cut) ? first : session.title || first.slice(0, 32);
 }
 
 export interface ChangedFile {

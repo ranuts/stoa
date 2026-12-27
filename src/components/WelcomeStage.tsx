@@ -13,7 +13,6 @@ export interface WelcomeStageProps {
   readinessLabel?: () => string;
   isReady?: () => boolean;
   onOpenModels?: () => void;
-  /** No longer used here: pasting a link is on the connection page. */
   onOpenNetwork?: () => void;
   onSelectStarter: (prompt: string) => void;
 }
@@ -38,7 +37,7 @@ export function WelcomeStage(props: WelcomeStageProps) {
     >
       <View class="w-full max-w-2xl items-center">
         <If when={props.desktop || isWeb || showMobileOnboarding()}>
-          <Image src={appIcon} class="w-11 h-11 rounded-2xl mb-3.5 shadow-xs" />
+          <Image src={appIcon} class="w-11 h-11 rounded-2xl mb-3.5" />
         </If>
         <If
           when={showMobileOnboarding()}
@@ -54,13 +53,6 @@ export function WelcomeStage(props: WelcomeStageProps) {
                 {props.t().welcomeTitle}
               </Text>
               <If when={!mobileKeyboardOpen()}>
-                <If when={props.desktop}>
-                  <Text class="text-sm text-muted-foreground mb-5 text-center">
-                    {props.t().welcomeSub}
-                  </Text>
-                </If>
-
-                {/* Ambient First-Run Onboarding Pill (Desktop & Web) */}
                 <If when={Boolean(props.readinessLabel?.()) && !props.isReady?.()}>
                   <View
                     role="button"
@@ -85,7 +77,7 @@ export function WelcomeStage(props: WelcomeStageProps) {
                     {(chip) => (
                       <View
                         role="button"
-                        class={`${props.desktop ? "h-8" : "h-11"} px-3.5 rounded-full bg-card border border-border shadow-xs hover:border-foreground/25 hover:bg-secondary/50 active:scale-95 flex-row items-center gap-1.5 transition-all duration-150 focus-visible:ring-2 focus-visible:ring-ring`}
+                        class={`${props.desktop ? "h-8" : "h-11"} px-3.5 rounded-full bg-card border border-border hover:border-foreground/25 hover:bg-secondary/50 active:scale-95 flex-row items-center gap-1.5 transition-all duration-150 focus-visible:ring-2 focus-visible:ring-ring`}
                         onPress={() => props.onSelectStarter(chip().prompt)}
                       >
                         <Icon name={chip().icon} size={14} tone="muted" />

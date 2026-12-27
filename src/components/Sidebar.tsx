@@ -5,6 +5,7 @@ import appIcon from "../../assets/logo-mark.png";
 import { tr, type I18nKey, type Locale, type UiStrings } from "../i18n";
 import { detectPlatform, isMobilePlatform, isWebPlatform, openDownloadPage } from "../platform";
 import { hasFailed } from "../task-state";
+import { titleOf } from "../store/useAppStore";
 import type { Session } from "../types";
 import { Icon } from "./Icon";
 
@@ -391,7 +392,7 @@ export function Sidebar(props: SidebarProps) {
                               }`}
                               style={{ numberOfLines: 1 }}
                             >
-                              {s().title}
+                              {titleOf(s(), props.t())}
                             </Text>
                             <If when={!isDesktop && Boolean(formatSessionMeta(s()))}>
                               <Text
@@ -514,7 +515,7 @@ export function Sidebar(props: SidebarProps) {
           >
             <View class="w-8 h-1 rounded-full bg-muted-foreground/30 self-center mb-1" />
             <Text class="px-2 pb-1 text-xs font-medium text-muted-foreground" style={{ numberOfLines: 1 }}>
-              {mobileActionSession()?.title ?? ""}
+              {titleOf(mobileActionSession(), props.t())}
             </Text>
             <View
               role="button"

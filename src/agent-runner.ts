@@ -40,6 +40,7 @@ import {
   buildAttachedDocsBlock,
   compactConversationHistory,
   estimateTokens,
+  wholeRequest,
   historyCharBudget,
   historyForModel,
   offloadHistoryImages,
@@ -60,6 +61,7 @@ import type {
   PlanStep,
   RouteTarget,
   Session,
+  Supplement,
   ToolCallRecord,
   WebSource,
 } from "./types";
@@ -86,6 +88,8 @@ export interface AgentTurnContext {
   abortSignal: AbortSignal;
   nextId: (prefix: string) => string;
   previousVersions?: MessageVersion[];
+  /** What was added to the request during an earlier reply; `userText` holds it already. */
+  supplements?: Supplement[];
 
   // Read current reactive state
   locale: Locale;
@@ -135,6 +139,8 @@ export interface AgentTurnContext {
   onSuggestedLocalModel?: (modelId: string, reason: string) => Promise<boolean> | void;
   onAutoExtractMemories?: (userText: string, assistantText: string) => void;
   onPublishArtifact?: (artifact: ArtifactItem) => void;
+  /** Hands over what the user added since the last step, at most `maxChars` of it. */
+  takeSupplements?: (maxChars: number) => Supplement[];
 }
 
 /**
@@ -255,6 +261,7 @@ export async function executeAssistantTurn(ctx: AgentTurnContext): Promise<strin
     role: "assistant",
     content: "",
     modelName: ctx.modelName,
+    supplements: ctx.supplements,
   };
   const previousVersions = ctx.previousVersions ?? [];
   /** The earlier replies with this one after them, so a failed redo never costs a good answer. */
@@ -264,7 +271,7 @@ export async function executeAssistantTurn(ctx: AgentTurnContext): Promise<strin
       : {};
   ctx.updateSession(sessionId, (s) => ({
     ...s,
-    messages: [...s.messages, { ...assistantMsg, ...withVersion({ content: "" }) }],
+    messages: [...s.messages, { ...assistantMsg, ...withVersion({ content: "", supplements: ctx.supplements }) }],
   }));
 
   const executedTools: ToolCallRecord[] = [];
@@ -752,6 +759,23 @@ export async function executeAssistantTurn(ctx: AgentTurnContext): Promise<strin
     }
   };
 
+  const addedTexts: Supplement[] = [];
+  /** Lets the model see what the user added; the last answer leaves it waiting, as it can do nothing more. */
+  const readSupplements = (extra: Array<Record<string, unknown>>): boolean => {
+    const read = ctx.takeSupplements?.(overflowPromptChars) ?? [];
+    if (read.length === 0) return false;
+    addedTexts.push(...read);
+    // One message: some chat templates reject two user turns in a row
+    extra.push({ role: "user", content: read.map((s) => s.text).join("\n\n") });
+    ctx.updateSession(sessionId, (s) => ({
+      ...s,
+      messages: s.messages.map((m) =>
+        m.id === assistantMsg.id ? { ...m, supplements: [...(m.supplements ?? []), ...read] } : m,
+      ),
+    }));
+    return true;
+  };
+
   let finalized = false;
   let finalizedContent = "";
   try {
@@ -811,7 +835,7 @@ export async function executeAssistantTurn(ctx: AgentTurnContext): Promise<strin
       }
     }
 
-    const guard = new RepeatCallGuard(responseLang);
+    let guard = new RepeatCallGuard(responseLang);
     const extraMessages: Array<Record<string, unknown>> = [];
     let latestPlan: PlanStep[] | undefined;
     let currentRes = res;
@@ -961,6 +985,9 @@ export async function executeAssistantTurn(ctx: AgentTurnContext): Promise<strin
             reason: hitRepeatBreaker ? "repeat-loop" : "step-limit",
           }),
         });
+      } else if (readSupplements(extraMessages)) {
+        // The user may well ask for the same step again
+        guard = new RepeatCallGuard(responseLang);
       }
       try {
         currentRes = await invokeStream(messagesForApi, extraMessages, allowMoreTools);
@@ -991,7 +1018,7 @@ export async function executeAssistantTurn(ctx: AgentTurnContext): Promise<strin
 
     const cleanFinalContent = stripLeakedToolCalls(streamedContent);
     if (cleanFinalContent && ctx.onAutoExtractMemories) {
-      ctx.onAutoExtractMemories(userText, cleanFinalContent);
+      ctx.onAutoExtractMemories(wholeRequest(userText, addedTexts), cleanFinalContent);
     }
     ctx.updateSession(sessionId, (s) => ({
       ...s,
@@ -1003,6 +1030,7 @@ export async function executeAssistantTurn(ctx: AgentTurnContext): Promise<strin
         const finalArtifacts = publishedArtifacts.length > 0 ? [...publishedArtifacts] : m.artifacts;
         const finalPlan = latestPlan ?? m.plan;
         const nextVersion: MessageVersion = {
+          supplements: m.supplements,
           content: cleanFinalContent,
           reasoning: streamedReasoning || undefined,
           toolCalls: finalTools,
@@ -1031,7 +1059,9 @@ export async function executeAssistantTurn(ctx: AgentTurnContext): Promise<strin
           artifacts: finalArtifacts,
           recalledMemories: recalledMemories.length > 0 ? recalledMemories : m.recalledMemories,
           ragExcerpts: ragExcerpts.length > 0 ? ragExcerpts : m.ragExcerpts,
-          suggestWebSearchRetry: shouldSuggestWebRetry ? userText : undefined,
+          suggestWebSearchRetry: shouldSuggestWebRetry
+            ? wholeRequest(userText, addedTexts)
+            : undefined,
           metrics: currentRes.metrics,
           plan: finalPlan,
           modelName: actualModelName,
@@ -1065,6 +1095,7 @@ export async function executeAssistantTurn(ctx: AgentTurnContext): Promise<strin
                 content: shownContent,
                 reasoning: streamedReasoning || undefined,
                 toolCalls: m.toolCalls,
+                supplements: m.supplements,
                 modelName: m.modelName,
               }),
               content: shownContent,

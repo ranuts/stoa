@@ -1,0 +1,96 @@
+import { keymap, mount, signal, Text, View } from "nsh";
+import { TaskPage } from "./components/task/TaskPage";
+import { TaskSidebar } from "./components/task/TaskSidebar";
+import { getStrings } from "./i18n";
+import type { Session } from "./types";
+
+const nothing = () => {};
+const reply = (content: string) => ({ id: "r", role: "assistant" as const, content });
+
+/** A sidebar and an open conversation, with the app's own Esc (which stops a reply) bound first. */
+function App() {
+  const stops = signal(0);
+  keymap.bind("escape", () => stops.update((n) => n + 1), { when: "always", overFocused: true });
+  const sessions = signal<Session[]>([
+    { id: "a", title: "Alpha", updatedAt: 2, pinned: true, messages: [{ id: "u", role: "user", content: "Hi" }, reply("one")] },
+    { id: "b", title: "Beta", updatedAt: 1, messages: [{ id: "u2", role: "user", content: "Yo" }] },
+  ]);
+  const marked = signal<string[] | null>(null);
+  const renaming = signal(false);
+  // The reply goes on while the title is typed; pressing anything for it would end the rename
+  const startRename = () => {
+    renaming.set(true);
+    setTimeout(() => {
+      sessions.update((l) =>
+        l.map((s, i) => (i === 0 ? { ...s, messages: [s.messages[0], reply("one two")] } : s)),
+      );
+    }, 300);
+  };
+  return (
+    <View class="flex-1 flex-row">
+      <TaskSidebar
+        locale={() => "en"}
+        sessions={sessions}
+        selectedId={() => "a"}
+        activity={() => ({ generatingSessionId: null, queuedSessionIds: [], needsUser: false })}
+        titleOf={(s) => s.title}
+        scheduledTasks={() => []}
+        scheduledOpen={() => false}
+        onSearch={nothing}
+        onNew={nothing}
+        onSelect={nothing}
+        onMenu={nothing}
+        onOpenScheduled={nothing}
+        onOpenSettings={nothing}
+        marked={marked}
+        onMark={(ids) => marked.set(ids)}
+        onDeleteMarked={nothing}
+      />
+      <TaskPage
+        t={() => getStrings("en")}
+        locale={() => "en"}
+        session={() => sessions()[0]}
+        state={() => "done"}
+        queuedTexts={() => []}
+        overlay={() => null}
+        busy={() => false}
+        pendingApproval={() => null}
+        pendingQuestion={() => null}
+        covered={() => false}
+        speakingMsgId={() => null}
+        processView={() => "auto"}
+        renaming={renaming}
+        onRename={(title) => {
+          if (!renaming()) return;
+          renaming.set(false);
+          if (title) sessions.update((l) => l.map((s, i) => (i === 0 ? { ...s, title } : s)));
+        }}
+        actions={{
+          onRegenerate: nothing,
+          onEditAndBranch: nothing,
+          onFork: nothing,
+          onQuote: nothing,
+          onSwitchVersion: nothing,
+          onToggleSpeak: nothing,
+          onContinue: nothing,
+          onEnableWebAndRetry: nothing,
+          onOpenArtifact: nothing,
+          onOpenFile: nothing,
+          onToggleSources: nothing,
+          onNotice: nothing,
+        }}
+      />
+      <View>
+        <Text>{`stops ${stops()} marked ${marked()?.length ?? "off"} title ${sessions()[0].title}`}</Text>
+        <View role="button" onPress={() => marked.set([])}>
+          <Text>mark</Text>
+        </View>
+        <View role="button" onPress={startRename}>
+          <Text>rename</Text>
+        </View>
+      </View>
+    </View>
+  );
+}
+
+mount(() => <App />);

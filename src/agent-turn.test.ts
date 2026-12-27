@@ -287,3 +287,42 @@ test("in auto mode a destructive connected tool asks, by its real name, with all
   expect((await run("mcp_github__create_label")).approvals).toEqual([]);
   expect((await run("mcp_github__list_deleted")).approvals).toEqual([]);
 });
+
+test("what the user adds is read after the running step and stays in the history", async () => {
+  await fs.writeFile(`${dir}/a.txt`, "alpha");
+  const read = { name: "read_text_file", args: { path: "a.txt" } };
+  const waiting = [{ id: "s1", text: "Answer in French" }];
+  const { sent, reply, session, toolResults } = await runTurn(
+    [{ calls: [read, { ...read, id: "second" }] }, { calls: [read] }, { text: "Voila" }],
+    { workspaceDir: dir, takeSupplements: () => waiting.splice(0) },
+  );
+  expect(sent[1].messages.slice(-4).map((m) => m.role)).toEqual(["assistant", "tool", "tool", "user"]);
+  expect(sent[1].messages.at(-1)?.content).toBe("Answer in French");
+  // The step before it may be asked for again
+  expect(toolResults.at(-1)).toBe("alpha");
+  expect(reply?.content).toBe("Voila");
+  expect(reply?.supplements).toEqual([{ id: "s1", text: "Answer in French" }]);
+
+  const next = await runTurn([{ text: "ok" }], {}, session.messages);
+  expect(next.sent[0].messages.map((m) => m.role)).toEqual(["system", "user", "assistant", "user"]);
+  expect(next.sent[0].messages[1].content).toBe("go\n\nAnswer in French");
+});
+
+test("an answer without steps, and the last one a request may have, leave what was added waiting", async () => {
+  let asked = 0;
+  const takeSupplements = () => {
+    asked++;
+    return [];
+  };
+  await runTurn([{ text: "plain" }], { takeSupplements });
+  expect(asked).toBe(0);
+
+  const same = { name: "read_text_file", args: { path: "missing.txt" } };
+  const { sent } = await runTurn([{ calls: [same] }, { calls: [same] }, { text: "end" }], {
+    workspaceDir: dir,
+    takeSupplements,
+  });
+  expect(sent.length).toBe(3);
+  // Once after the first step, not again before the closing answer
+  expect(asked).toBe(1);
+});

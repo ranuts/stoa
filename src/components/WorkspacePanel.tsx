@@ -8,7 +8,7 @@ import { resolveToolPath } from "../harness";
 import { detectPlatform } from "../platform";
 import { syntaxColor, tokenizeCode } from "../syntax";
 import { getMonoFontFamily } from "../theme";
-import type { ArtifactItem, DeliverableFile } from "../types";
+import type { ArtifactItem, DeliverableFile, Session } from "../types";
 import { Icon } from "./Icon";
 import { WorkspaceChangesTab } from "./workspace/ChangesTab";
 
@@ -21,6 +21,10 @@ export interface WorkspacePanelProps {
   onSelectTab: (tab: RightDockTab) => void;
   artifact: () => ArtifactItem | null;
   deliverables?: () => DeliverableFile[];
+  /** The conversation whose changes are listed. */
+  session?: () => Session;
+  /** Gets the comments on the changes as one message; without it lines cannot be commented. */
+  onSendComments?: (text: string) => void;
   jumpToFile?: () => { path: string; line?: number } | null;
   onChooseFolder: () => void;
   onInsertMention: (fileName: string, fullPath: string) => void;
@@ -376,6 +380,8 @@ export function WorkspacePanel(props: WorkspacePanelProps) {
           locale={props.locale}
           rootDir={props.rootDir}
           deliverables={() => props.deliverables?.() ?? []}
+          session={() => props.session?.() ?? null}
+          onSendComments={props.onSendComments}
           onPreviewFile={(path) => {
             props.onSelectTab("files");
             void previewFileAtLine(path);

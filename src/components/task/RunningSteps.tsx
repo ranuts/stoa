@@ -1,8 +1,10 @@
 import { computed, signal, Text, View } from "nsh";
 import { tr, type Locale } from "../../i18n";
+import type { ProcessView } from "../../storage";
 import type { ChatMessage } from "../../types";
+import { Icon } from "../Icon";
 import { describeToolCall } from "../ToolActivityTimeline";
-import { extractReasoningSummary } from "../TurnProcessView";
+import { extractReasoningSummary, isProcessOpen } from "../TurnProcessView";
 
 const RECENT_STEPS = 4;
 
@@ -13,11 +15,17 @@ interface Step {
   state: "done" | "current" | "pending";
 }
 
-/** What is being done right now: the plan when the model made one, else its latest actions. */
+/**
+ * What is being done right now: the plan when the model made one, else its latest actions.
+ * Folded, one line says what it is at.
+ */
 export function RunningSteps(props: {
   locale: () => Locale;
   reply: () => ChatMessage;
   reasoning: () => string;
+  processView: () => ProcessView;
+  toggled: () => boolean | null;
+  onToggle: (open: boolean) => void;
 }) {
   const showAll = signal(false);
   const steps = computed<Step[]>(() => {
@@ -37,13 +45,40 @@ export function RunningSteps(props: {
   });
   const hidden = () => {
     const isPlan = (props.reply().plan?.length ?? 0) > 0;
-    return isPlan || showAll() ? 0 : Math.max(0, steps().length - RECENT_STEPS);
+    return isPlan || showAll() || props.processView() === "open" ? 0 : Math.max(0, steps().length - RECENT_STEPS);
   };
   const thought = () => extractReasoningSummary(props.reasoning(), true);
+  const open = () => isProcessOpen(props.toggled(), props.processView(), true);
+  const current = () => steps().find((s) => s.state === "current");
+  const working = () => tr(props.locale(), "task.working");
+  const nowLine = () => {
+    const step = current();
+    return step ? [step.title, step.detail].filter(Boolean).join(" ") : thought() || working();
+  };
+  const showsNow = () => !current() && Boolean(thought());
 
   return (
-    <View class="flex-col gap-2" accessibilityLabel={tr(props.locale(), "task.working")}>
-      <If when={hidden() > 0}>
+    <View class="flex-col gap-2" accessibilityLabel={working()}>
+      <View
+        role="button"
+        accessibilityState={{ expanded: open() }}
+        class="self-start max-w-full flex-row items-center gap-2.5 rounded-md hover:opacity-80 transition-opacity focus-visible:ring-2 focus-visible:ring-ring"
+        onPress={() => props.onToggle(!open())}
+      >
+        <If when={!open() || (!current() && !showsNow())}>
+          <View class="w-4 items-center">
+            <View class="w-1.5 h-1.5 rounded-full bg-accent" />
+          </View>
+        </If>
+        <Text
+          class={`min-w-0 shrink text-sm ${open() ? "text-muted-foreground" : "text-foreground"}`}
+          style={{ numberOfLines: 1 }}
+        >
+          {open() ? working() : nowLine()}
+        </Text>
+        <Icon name={open() ? "chevron-down" : "chevron-right"} size={12} tone="muted" />
+      </View>
+      <If when={open() && hidden() > 0}>
         <View
           role="button"
           class="self-start rounded-md focus-visible:ring-2 focus-visible:ring-ring"
@@ -54,7 +89,7 @@ export function RunningSteps(props: {
           </Text>
         </View>
       </If>
-      <Each of={steps().slice(hidden())} key={(s) => s.id}>
+      <Each of={open() ? steps().slice(hidden()) : []} key={(s) => s.id}>
         {(step) => (
           <View class="flex-row items-center gap-2.5">
             <View class="w-4 items-center">
@@ -84,13 +119,13 @@ export function RunningSteps(props: {
           </View>
         )}
       </Each>
-      <If when={steps().every((s) => s.state !== "current")}>
+      <If when={open() && showsNow()}>
         <View class="flex-row items-center gap-2.5">
           <View class="w-4 items-center">
             <View class="w-1.5 h-1.5 rounded-full bg-accent" />
           </View>
           <Text class="flex-1 min-w-0 text-sm text-foreground" style={{ numberOfLines: 1 }}>
-            {thought() || tr(props.locale(), "task.working")}
+            {thought()}
           </Text>
         </View>
       </If>

@@ -2,7 +2,7 @@ import { effect, Scroll, signal, Text, View } from "nsh";
 import { Input } from "nsh/base";
 import { tr, type I18nKey, type Locale } from "../../i18n";
 import { isDesktopPlatform } from "../../platform";
-import type { PendingAskUserState } from "../AskUserModal";
+import type { PendingAskUserState } from "../../approvals";
 
 /** A question the item cannot go on without, answered where the item is shown. */
 export function QuestionCard(props: {

@@ -1,6 +1,6 @@
 import * as fs from "fs/promises";
 import { batch, Clipboard } from "nsh";
-import { FileDialog, Window } from "nsh/desktop";
+import { FileDialog } from "nsh/desktop";
 import { checkServerHealth, restoreKvSlot, saveKvSlot } from "../client";
 import {
   discoverExternalGgufs,
@@ -22,7 +22,7 @@ import {
 import { SecretReadError } from "../gateway-credentials";
 import { type I18nKey, tr } from "../i18n";
 import { loadCloudApiKeySecure, saveCloudApiKeySecure } from "../keychain";
-import { pushAppNotification } from "../notifications";
+import { isThreadOnScreen, notifyUser } from "../notifications";
 import { formatDisplayRemoteHost, saveCustomRelayUrl } from "../remote-client";
 import { connectMcpServer } from "../mcp";
 import {
@@ -32,6 +32,7 @@ import {
   saveMcpRegistryEntries,
   type McpRegistryEntry,
 } from "../mcp-registry";
+import { sha256Hex } from "../gateway-credentials";
 import { runMcpOAuthFlow, tryReadLocalGhToken } from "../mcp-oauth";
 import { connectChromeMcp, disconnectChromeMcp } from "../mcp-stdio";
 import { createCustomModelSpec, type ModelSpec } from "../models";
@@ -41,6 +42,22 @@ import { exportSessionToMarkdown, forkSessionAtMessage } from "../session-utils"
 import { withLoadedMessages } from "../storage";
 import { nextId, parsePort, type AppStore } from "../store/useAppStore";
 import type { Session } from "../types";
+
+const GITHUB_TOKEN_SLOT = "mcp-github";
+/** The name is what mcp.json keeps; the id is rebuilt from it at every start. */
+const mcpTokenSlot = async (entry: McpRegistryEntry) =>
+  `mcp-server-${(await sha256Hex(entry.name)).slice(0, 32)}`;
+
+async function saveMcpToken(entry: McpRegistryEntry, token: string): Promise<boolean> {
+  if (entry.transport !== "http") return true;
+  return saveCloudApiKeySecure(token ? `${entry.url} ${token}` : "", await mcpTokenSlot(entry));
+}
+
+/** mcp.json can be edited by hand, so a token only goes to the address it was saved for. */
+async function loadMcpToken(entry: McpRegistryEntry): Promise<string> {
+  const [url, token] = (await loadCloudApiKeySecure(await mcpTokenSlot(entry))).split(" ");
+  return url === entry.url ? (token ?? "") : "";
+}
 
 const PAIRING_RETRY_MIN_MS = 60_000;
 // Asking a locked keychain may show the system's unlock dialog, so not too often
@@ -59,20 +76,14 @@ export function createEngineActions(hooks: EngineActionHooks) {
   const { desktop, store, showNotice, onActivity, onSendPrompt } = hooks;
 
   function notifyIfBackground(title: string, body: string, sessionId?: string) {
-    let focused = true;
-    if (desktop) {
-      try {
-        focused = Window.get("main")?.state()?.focused ?? true;
-      } catch {
-        focused = true;
-      }
-    }
-    pushAppNotification({
-      category: "reply",
+    const thread = store.sessions().find((s) => s.id === sessionId);
+    notifyUser(store, {
+      kind: "done",
       title,
       body,
       sessionId,
-      osNotify: !focused,
+      failed: Boolean(thread?.messages.at(-1)?.error),
+      onScreen: sessionId !== undefined && isThreadOnScreen(store, sessionId),
     });
   }
 
@@ -509,21 +520,14 @@ export function createEngineActions(hooks: EngineActionHooks) {
     }
   }
 
-  async function handleConnectMcp(overrideUrl?: string, authToken?: string) {
-    const url = (overrideUrl ?? store.mcpUrl()).trim();
-    if (overrideUrl !== undefined) store.mcpUrl.set(url);
-    if (!url) {
-      store.mcpConn.set(null);
-      return;
-    }
-
+  async function handleConnectMcp(url: string) {
+    store.mcpUrl.set(url);
     const isGithub = url.toLowerCase().includes("github");
-    const keychainSlot = isGithub ? "mcp-github" : url.toLowerCase().includes("gmail") ? "mcp-gmail" : "mcp-custom";
-    let token = authToken?.trim() || "";
+    let token = "";
 
     try {
-      if (!token && isGithub) {
-        token = (await loadCloudApiKeySecure("mcp-github")).trim();
+      if (isGithub) {
+        token = (await loadCloudApiKeySecure(GITHUB_TOKEN_SLOT)).trim();
         if (!token) {
           const ghTok = await tryReadLocalGhToken();
           if (ghTok) {
@@ -545,7 +549,7 @@ export function createEngineActions(hooks: EngineActionHooks) {
 
         // Standard MCP OAuth 2.1 + PKCE browser sign-in
         const oauth = await runMcpOAuthFlow(url, (status) => showNotice(status));
-        await saveCloudApiKeySecure(oauth.accessToken, keychainSlot);
+        if (isGithub) await saveCloudApiKeySecure(oauth.accessToken, GITHUB_TOKEN_SLOT);
         const conn = await connectMcpServer(url, oauth.accessToken);
         store.mcpConn.set(conn);
         showNotice(tr(store.locale(), "notices.mcpConnected", { name: conn.serverName, count: conn.tools.length }));
@@ -596,6 +600,7 @@ export function createEngineActions(hooks: EngineActionHooks) {
     );
     if (!res) return;
     const forked: Session = { ...res.forked, updatedAt: Date.now() };
+    store.attachedDocs.set(store.attachedDocs(), forked.id);
     store.sessions.set([forked, ...store.sessions()]);
     store.activeSessionId.set(forked.id);
     if (editedContent !== undefined) {
@@ -607,25 +612,56 @@ export function createEngineActions(hooks: EngineActionHooks) {
     }
   }
 
+  /** Connects with the typed or saved token; `signIn` lets a refusal open the browser to get a new one. */
+  async function connectMcpEntry(entry: McpRegistryEntry, signIn: boolean, typedToken?: string) {
+    if (entry.transport !== "http" || !entry.url) return connectMcpRegistryEntry(entry);
+    const token = typedToken || (await loadMcpToken(entry));
+    const conn = await connectMcpRegistryEntry({ ...entry, authToken: token || undefined });
+    if (!signIn || conn.status === "connected" || !/\b40[13]\b/.test(conn.error ?? "")) return conn;
+    try {
+      const { accessToken } = await runMcpOAuthFlow(entry.url, showNotice);
+      await saveMcpToken(entry, accessToken);
+      return await connectMcpRegistryEntry({ ...entry, authToken: accessToken });
+    } catch (err) {
+      return { ...conn, error: err instanceof Error ? err.message : String(err) };
+    }
+  }
+
+  async function clearMcpTokens() {
+    await saveCloudApiKeySecure("", GITHUB_TOKEN_SLOT);
+    await Promise.all(store.mcpRegistryEntries().map((entry) => saveMcpToken(entry, "")));
+    // Open connections hold their token in memory
+    batch(() => {
+      store.mcpConn.set(null);
+      store.mcpRegistryConns.update((list) => list.filter((c) => c.transport !== "http"));
+    });
+  }
+
   async function handleLoadMcpRegistry() {
     const entries = await loadMcpRegistryEntries();
     store.mcpRegistryEntries.set(entries);
     const enabled = entries.filter((e) => e.enabled);
     if (enabled.length === 0) return;
-    const conns = await Promise.all(enabled.map((e) => connectMcpRegistryEntry(e)));
+    const conns = await Promise.all(enabled.map((e) => connectMcpEntry(e, false)));
     store.mcpRegistryConns.set(conns);
   }
 
-  async function handleAddMcpRegistryEntry(entry: McpRegistryEntry) {
+  async function handleAddMcpRegistryEntry({ authToken, ...entry }: McpRegistryEntry) {
+    // An empty token also clears the one left by an earlier service of this name
+    const kept = await saveMcpToken(entry, authToken ?? "");
     const next = [...store.mcpRegistryEntries().filter((e) => e.id !== entry.id), entry];
     store.mcpRegistryEntries.set(next);
     await saveMcpRegistryEntries(next);
     if (entry.enabled) {
       showNotice(tr(store.locale(), "notices.mcpConnecting", { name: entry.name }));
-      const conn = await connectMcpRegistryEntry(entry);
+      const conn = await connectMcpEntry(entry, !authToken, authToken);
       store.mcpRegistryConns.update((list) => [...list.filter((c) => c.id !== entry.id), conn]);
       if (conn.status === "connected") {
-        showNotice(tr(store.locale(), "notices.mcpConnected", { name: conn.name, count: conn.tools.length }));
+        showNotice(
+          authToken && !kept
+            ? tr(store.locale(), "notices.mcpTokenNotKept", { name: conn.name })
+            : tr(store.locale(), "notices.mcpConnected", { name: conn.name, count: conn.tools.length }),
+        );
       } else {
         showNotice(tr(store.locale(), "notices.mcpError", { name: entry.name, error: conn.error ?? "" }));
       }
@@ -644,7 +680,7 @@ export function createEngineActions(hooks: EngineActionHooks) {
       store.mcpRegistryConns.update((list) => list.filter((c) => c.id !== id));
       showNotice(tr(store.locale(), "notices.mcpDisabled", { name: updated.name }));
     } else {
-      const conn = await connectMcpRegistryEntry(updated);
+      const conn = await connectMcpEntry(updated, true);
       store.mcpRegistryConns.update((list) => [...list.filter((c) => c.id !== id), conn]);
       showNotice(
         conn.status === "connected"
@@ -656,6 +692,8 @@ export function createEngineActions(hooks: EngineActionHooks) {
 
   async function handleRemoveMcpRegistryEntry(id: string) {
     disconnectRegistryStdio(id);
+    const removed = store.mcpRegistryEntries().find((e) => e.id === id);
+    if (removed) await saveMcpToken(removed, "");
     const next = store.mcpRegistryEntries().filter((e) => e.id !== id);
     store.mcpRegistryEntries.set(next);
     store.mcpRegistryConns.update((list) => list.filter((c) => c.id !== id));
@@ -691,6 +729,7 @@ export function createEngineActions(hooks: EngineActionHooks) {
     handleResetPairingCode: () => runGatewayTask(() => rotatePairing("settings.pairingResetNotice")),
     handleSaveCustomRelayUrl,
     handleConnectMcp,
+    clearMcpTokens,
     handleLoadMcpRegistry,
     handleAddMcpRegistryEntry,
     handleToggleMcpRegistryEntry,

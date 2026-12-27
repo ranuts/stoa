@@ -93,7 +93,7 @@ Releases up to v0.1.5 have no Windows or Linux package. Until [a release](https:
 - **Max-Performance Local Inference (`llama.cpp` + Apple MLX)**
   - Defaults to `32K Q8` KV cache, Flash Attention, full GPU offload, `N-gram` speculative decoding (plus `Draft` / native `MTP`), `--cpu-moe` offload for Sparse MoE models, in-app **HuggingFace GGUF Hub** search, resumable downloads, live RSS RAM monitor, Hardware Fit Guard, and seamless menu-bar auto-unload/auto-wake.
 - **Full-Window Settings, Multi-MCP Directory & One-Click Connectors**
-  - Claude Desktop / Linear-style **Full-Window Settings View** (`⌘F` global search across `General`, `Assistant`, `Models`, `Integrations`, `Phone & API`, `Privacy & Access`, and `Engine & Storage`).
+  - Claude Desktop / Linear-style **Full-Window Settings View** (`⌘F` global search across `General`, `Assistant`, `Models`, `Integrations`, `Phone & API`, `Privacy & access`, and `Engine & storage`).
   - Searchable **Connectors & Multi-MCP Directory** (`mcp.json` HTTP + Stdio) with 1-click **Google Chrome (`chrome-devtools-mcp`)**, **Google Gmail OAuth**, **GitHub**, **Context7 Docs**, and optional Cloud Search API (Tavily / Brave).
 - **Sandboxed L3–L4 Agent Harness & Workbench Craft**
   - Bind any local folder (`⌘O`) for the **Right Workspace & Artifacts Dock** (`Files | Artifact | Changes` with 1-click Undo), parallel read-only workspace search (`glob_files` / `search_workspace`), N-step autonomous loop with `RepeatCallGuard`, `ask_user`, workspace-write shell sandbox (**Seatbelt** on macOS, **bubblewrap** on Linux when `/usr/bin/bwrap` is installed and works; elsewhere nothing confines shell commands, so each one needs your approval, even in Auto mode), component-wise symlink & sensitive-path guard (`.env`, `.ssh`, keychains), and centralized outbound Cloud secret masking.
@@ -105,7 +105,9 @@ Releases up to v0.1.5 have no Windows or Linux package. Until [a release](https:
 | Shortcut | Action |
 | --- | --- |
 | `⌘K` | Open Command & Full-Text Search Palette |
-| `⌘N` | New Thread |
+| `⌘N` | New Conversation |
+| `⌃Tab` / `⌃⇧Tab` | Next / Previous Conversation |
+| `⌘/` | Show All Shortcuts |
 | `⌘O` | Bind Local Workspace Folder |
 | `⌘\` | Toggle Sidebar |
 | `⌘⇧M` | Open Models |

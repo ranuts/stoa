@@ -4,7 +4,7 @@ import process from "process";
 import type { CustomSkill } from "./commands";
 import type { SpecMode } from "./engine";
 import type { ContextMode } from "./fit";
-import { detectDefaultLocale, getStrings, type Locale } from "./i18n";
+import type { Locale } from "./i18n";
 import type { ModelSpec } from "./models";
 import type { ThemePreference } from "./theme";
 import type { SearchApiProvider } from "./web";
@@ -18,6 +18,12 @@ import type {
   ScheduledTask,
   Session,
 } from "./types";
+
+/** What a message sent during a reply does: join the work, wait for its end, or stop it. */
+export type MidStreamBehavior = "supplement" | "queue" | "steer";
+export type DoneAlert = "never" | "background" | "always";
+/** How the steps of a reply are shown; "auto" opens them only while it works. */
+export type ProcessView = "auto" | "open" | "closed";
 
 export interface PersistedSettings {
   locale?: Locale;
@@ -41,7 +47,11 @@ export interface PersistedSettings {
   chromeMcpAutoConnect?: boolean;
   searchApiProvider?: SearchApiProvider;
   permissionMode?: "ask" | "readonly" | "auto";
-  midStreamBehavior?: "queue" | "steer";
+  midStreamBehavior?: MidStreamBehavior;
+  notifyDone?: DoneAlert;
+  notifyApproval?: boolean;
+  notifyQuestion?: boolean;
+  processView?: ProcessView;
   cloudProviderUrls?: Record<string, string>;
   cloudProviderModels?: Record<string, string[]>;
   providerFailoverOrder?: string[];
@@ -56,7 +66,6 @@ export interface PersistedSettings {
   cpuMoeOffload: boolean;
   ecoMode: boolean;
   idleUnloadMins: number;
-  newWorkbench?: boolean;
   specMode: SpecMode;
   autoRoute: boolean;
   localRag: boolean;
@@ -152,7 +161,11 @@ function normalizeSettings(raw?: Partial<PersistedSettings>): PersistedSettings 
     chromeMcpAutoConnect: raw?.chromeMcpAutoConnect ?? false,
     searchApiProvider: raw?.searchApiProvider ?? "none",
     permissionMode: raw?.permissionMode ?? "ask",
-    midStreamBehavior: raw?.midStreamBehavior ?? "queue",
+    midStreamBehavior: raw?.midStreamBehavior ?? "supplement",
+    notifyDone: raw?.notifyDone ?? "background",
+    notifyApproval: raw?.notifyApproval ?? true,
+    notifyQuestion: raw?.notifyQuestion ?? true,
+    processView: raw?.processView ?? "auto",
     cloudProviderUrls:
       raw?.cloudProviderUrls && typeof raw.cloudProviderUrls === "object"
         ? raw.cloudProviderUrls
@@ -170,7 +183,6 @@ function normalizeSettings(raw?: Partial<PersistedSettings>): PersistedSettings 
     cpuMoeOffload: raw?.cpuMoeOffload ?? true,
     ecoMode: Boolean(raw?.ecoMode),
     idleUnloadMins: raw?.idleUnloadMins ?? 10,
-    newWorkbench: raw?.newWorkbench ?? false,
     specMode: raw?.specMode ?? "ngram",
     autoRoute: raw?.autoRoute ?? true,
     localRag: raw?.localRag ?? true,
@@ -340,7 +352,7 @@ async function recoverOrphanThreads(tDir: string, knownFiles: Set<string>): Prom
       const firstUser = messages.find((m) => m.role === "user" && m.content.trim());
       out.push({
         id: name.slice(0, -".jsonl".length),
-        title: firstUser?.content.trim().slice(0, 32) || getStrings(detectDefaultLocale()).newThread,
+        title: firstUser?.content.trim().slice(0, 32) ?? "",
         updatedAt: Number(stat.mtimeMs) || Date.now(),
         messages: [],
         messagesLoaded: false,
@@ -615,13 +627,14 @@ export function savePersistedState(
 
 /** The part of a message around the first match, or undefined. `query` is lower case. */
 export function matchExcerpt(messages: ChatMessage[], query: string): string | undefined {
-  for (const m of messages) {
-    const idx = m.content.toLowerCase().indexOf(query);
+  const texts = messages.flatMap((m) => [...(m.supplements ?? []).map((s) => s.text), m.content]);
+  for (const text of texts) {
+    const idx = text.toLowerCase().indexOf(query);
     if (idx === -1) continue;
     const start = Math.max(0, idx - 36);
-    const end = Math.min(m.content.length, idx + query.length + 72);
-    const raw = m.content.slice(start, end).replace(/\s+/g, " ").trim();
-    return `${start > 0 ? "…" : ""}${raw}${end < m.content.length ? "…" : ""}`;
+    const end = Math.min(text.length, idx + query.length + 72);
+    const raw = text.slice(start, end).replace(/\s+/g, " ").trim();
+    return `${start > 0 ? "…" : ""}${raw}${end < text.length ? "…" : ""}`;
   }
   return undefined;
 }

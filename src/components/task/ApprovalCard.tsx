@@ -4,7 +4,7 @@ import type { ApprovalOutcome } from "../../harness";
 import { tr, type I18nKey, type Locale } from "../../i18n";
 import { detectPlatform, isDesktopPlatform } from "../../platform";
 import { getMonoFontFamily } from "../../theme";
-import type { PendingApprovalState } from "../ApprovalModal";
+import type { PendingApprovalState } from "../../approvals";
 import { approvalImpact, approvalQuestion } from "./approval-text";
 import { DiffLines } from "./DiffLines";
 
@@ -78,7 +78,7 @@ export function ApprovalCard(props: {
             </View>
           }
         >
-          <DiffLines text={() => req()?.detail ?? ""} />
+          <DiffLines locale={props.locale} text={() => req()?.detail ?? ""} />
         </If>
       </Scroll>
       <View class="px-4 py-3 flex-col gap-3">

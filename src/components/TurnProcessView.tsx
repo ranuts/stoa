@@ -1,5 +1,6 @@
 import { cleanup, effect, Scroll, Text, View, signal } from "nsh";
 import { tr, type Locale, type UiStrings } from "../i18n";
+import type { ProcessView } from "../storage";
 import { parseStreamingBlocksCached } from "../stream-smooth";
 import { getMonoFontFamily } from "../theme";
 import type { ArtifactItem, ToolCallRecord, TurnMetrics } from "../types";
@@ -84,6 +85,11 @@ export function formatDurationCompact(ms: number): string {
   return secs > 0 ? `${mins}m ${secs}s` : `${mins}m`;
 }
 
+/** Whether a reply's steps are open: what the user chose for this reply, else the setting. */
+export function isProcessOpen(toggled: boolean | null, view: ProcessView, running: boolean): boolean {
+  return toggled ?? (view === "auto" ? running : view === "open");
+}
+
 export interface TurnProcessViewProps {
   messageId: string;
   reasoning: () => string;
@@ -95,6 +101,10 @@ export interface TurnProcessViewProps {
   running: () => boolean;
   locale: () => Locale;
   t: () => UiStrings;
+  processView: () => ProcessView;
+  /** What the user chose for this reply, or null while they left it alone. */
+  toggled: () => boolean | null;
+  onToggle: (open: boolean) => void;
   reasoningExpanded: () => boolean;
   onToggleReasoning: () => void;
   onOpenArtifact?: (item: ArtifactItem) => void;
@@ -103,14 +113,10 @@ export interface TurnProcessViewProps {
 
 /**
  * Unified, borderless Turn Process disclosure wrapping model reasoning and
- * tool activity above the assistant answer:
- * - While streaming: open inline with a live single-line reasoning preview
- *   and active tool rows.
- * - Once settled: quietly collapses into a hairline-separated summary row
- *   ("Thought for 4.2s · 1 search ›") so the final answer owns the stage.
+ * tool activity above the assistant answer: a summary row
+ * ("Thought for 4.2s · 1 search ›") with the steps under it while open.
  */
 export function TurnProcessView(props: TurnProcessViewProps) {
-  const processOverride = signal<boolean | null>(null);
   const contextExpanded = signal(false);
   const elapsedSec = signal(0);
 
@@ -135,11 +141,10 @@ export function TurnProcessView(props: TurnProcessViewProps) {
   const hasAny = () => hasReasoning() || hasTools() || hasRecalledContext();
   const isReasoningOnly = () => hasReasoning() && !hasTools() && !hasRecalledContext();
 
-  const processOpen = () => {
-    const ov = processOverride();
-    if (ov !== null) return ov;
-    return props.running();
-  };
+  const processOpen = () => isProcessOpen(props.toggled(), props.processView(), props.running());
+  // Reasoning alone has no rows to fold once it is done: its text is the body
+  const bodyOpen = () =>
+    isReasoningOnly() ? props.reasoningExpanded() || (props.running() && processOpen()) : processOpen();
 
   const monoFont = () => {
     const fam = getMonoFontFamily();
@@ -207,15 +212,13 @@ export function TurnProcessView(props: TurnProcessViewProps) {
         {/* Unified Turn Process header: collapsible both while running and when settled */}
         <View
           role="button"
+          accessibilityState={{ expanded: bodyOpen() }}
           class="w-full pb-2 border-b border-border/55 flex-row items-center gap-2 hover:opacity-85 transition-opacity"
           onPress={() => {
-            if (isReasoningOnly()) {
-              const next = !props.reasoningExpanded();
-              processOverride.set(next);
-              props.onToggleReasoning();
-            } else {
-              processOverride.set(!processOpen());
-            }
+            const next = !bodyOpen();
+            const syncReasoning = isReasoningOnly() && props.reasoningExpanded() !== next;
+            props.onToggle(next);
+            if (syncReasoning) props.onToggleReasoning();
           }}
         >
           <If when={props.running()}>
@@ -234,14 +237,14 @@ export function TurnProcessView(props: TurnProcessViewProps) {
             </Text>
           </If>
           <Icon
-            name={(isReasoningOnly() ? props.reasoningExpanded() : processOpen()) ? "chevron-down" : "chevron-right"}
+            name={bodyOpen() ? "chevron-down" : "chevron-right"}
             size={12}
             tone="muted"
           />
         </View>
 
         {/* Expanded (or live streaming) process body */}
-        <If when={isReasoningOnly() ? props.reasoningExpanded() || (props.running() && processOverride() !== false) : processOpen()}>
+        <If when={bodyOpen()}>
           <View class="flex-col gap-2 pt-2.5 pb-1">
             {/* Borderless Reasoning Row with live 1-line summary & Markdown body */}
             <If when={hasReasoning()}>

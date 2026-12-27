@@ -19,6 +19,7 @@ import monitor from "../../assets/icons/monitor.svg";
 import panelLeft from "../../assets/icons/panel-left.svg";
 import paperclip from "../../assets/icons/paperclip.svg";
 import penLine from "../../assets/icons/pen-line.svg";
+import pin from "../../assets/icons/pin.svg";
 import plug from "../../assets/icons/plug.svg";
 import plus from "../../assets/icons/plus.svg";
 import quote from "../../assets/icons/quote.svg";
@@ -66,6 +67,7 @@ const ICON_MAP = {
   search,
   "git-branch": gitBranch,
   "pen-line": penLine,
+  pin,
   quote,
   terminal,
   "book-open": bookOpen,

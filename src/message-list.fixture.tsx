@@ -1,0 +1,47 @@
+import { mount, signal, Text, View } from "nsh";
+import { isAvailable as isPhone } from "nsh/mobile";
+import process from "process";
+import { MessageList } from "./components/MessageList";
+import { getStrings } from "./i18n";
+import type { ChatMessage } from "./types";
+
+const TABLE = "| Item | State |\n| --- | --- |\n| Scope | open |";
+const code = (lang: string, text: string) => `\`\`\`${lang}\n${text}\n\`\`\``;
+
+/** One request with its answer, and what the actions asked for so far. */
+function App() {
+  const log = signal<string[]>([]);
+  const note = (entry: string) => log.update((list) => [...list, entry]);
+  const messages = signal<ChatMessage[]>([
+    { id: "u1", role: "user", content: "What is missing?" },
+    {
+      id: "a1",
+      role: "assistant",
+      content: ["Two things.", TABLE, code("ts", "const a = 1;"), code("html", "<b>hi</b>")].join("\n\n"),
+      modelName: "claude-sonnet-4-5-20250929",
+    },
+  ]);
+  return (
+    <View class="flex-1 bg-background">
+      <MessageList
+        t={() => getStrings("en")}
+        locale={() => "en"}
+        messages={messages}
+        isGenerating={() => false}
+        progressDots={() => ""}
+        onEditAndBranch={(id, text) => note(`edit:${id}:${text}`)}
+        onForkFromMessage={(id) => note(`fork:${id}`)}
+        onQuoteReply={() => note("quote")}
+        onRegenerate={(id) => note(`regenerate:${id}`)}
+        onQuickPrompt={() => {}}
+        onOpenArtifact={(art) => note(`preview:${art.title}`)}
+        onCopied={note}
+      />
+      <Text class="text-xs text-muted-foreground">{`log ${log().join(",")}`}</Text>
+    </View>
+  );
+}
+
+// A headless run reports the machine it runs on, not the platform the test opened
+if (isPhone) Object.defineProperty(process, "platform", { value: "ios" });
+mount(() => <App />);

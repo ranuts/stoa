@@ -5,7 +5,7 @@ import process from "process";
 import en from "../locales/en.json";
 import { cliExitOutcome } from "./cli-backend";
 import { resolveExactSlashCommand } from "./commands";
-import { formatApprovalDetail } from "./components/ApprovalModal";
+import { formatApprovalDetail } from "./approvals";
 import { dispatchSlashCommand } from "./controllers/slash-actions";
 import {
   approvalScopeKey,
@@ -110,15 +110,6 @@ test("an approval shows everything, or says how much it hides", async () => {
   expect(formatApprovalDetail("run_shell", JSON.stringify({ command: huge }))).toContain("(+30002 more characters");
   const created = await buildWriteFileDiffPreview(JSON.stringify({ path: "/nowhere/a.txt", content: huge }));
   expect(created).toContain("(+30000 more characters");
-});
-
-test("the approval window asks in the user's words", async () => {
-  const app = await open("./approval-modal.fixture.tsx", { platform: "macos" });
-  const shown = app.texts().join("\n");
-  expect(shown).toContain(en.task.askShell);
-  expect(shown).toContain(en.task.riskShell);
-  expect(shown).not.toContain("run_shell");
-  expect(shown).not.toContain("Destructive or privileged");
 });
 
 describe("Compacting a thread", () => {

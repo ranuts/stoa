@@ -9,10 +9,10 @@ import type { RemoteBridgeController } from "../controllers/remote-bridge";
 import { cancelActiveDownload, type SpecMode } from "../engine";
 import type { ContextMode } from "../fit";
 import { connectGoogleGmailOneClick, disconnectGoogleGmail } from "../gmail";
-import { tr } from "../i18n";
+import { tr, type I18nKey } from "../i18n";
 import { saveCloudApiKeySecure, saveSearchApiKeySecure } from "../keychain";
 import { clearWorkspace } from "../controllers/session-actions";
-import { deletePersistedThread, withLoadedMessages } from "../storage";
+import { deletePersistedThread, withLoadedMessages, type MidStreamBehavior } from "../storage";
 import {
   exportAllThreadsBackup,
   parseThreadsBackupJson,
@@ -27,6 +27,12 @@ type EngineActions = ReturnType<typeof createEngineActions>;
 
 /** Keys arrive as they are typed; no provider issues shorter ones. */
 const MIN_KEY_LENGTH = 16;
+
+const MID_STREAM_NOTICES: Record<MidStreamBehavior, I18nKey> = {
+  supplement: "notices.midStreamSupplement",
+  queue: "notices.midStreamQueue",
+  steer: "notices.midStreamSteer",
+};
 
 function hasUsableModel(store: AppStore): boolean {
   if (store.routeTarget() === "cloud") {
@@ -138,13 +144,16 @@ export function SettingsHost(props: SettingsHostProps) {
         midStreamBehavior={store.midStreamBehavior}
         onSetMidStreamBehavior={(mode) => {
           store.midStreamBehavior.set(mode);
-          showNotice(
-            tr(
-              store.locale(),
-              mode === "queue" ? "notices.midStreamQueue" : "notices.midStreamSteer",
-            ),
-          );
+          showNotice(tr(store.locale(), MID_STREAM_NOTICES[mode]));
         }}
+        processView={store.processView}
+        onSetProcessView={(view) => store.processView.set(view)}
+        notifyDone={store.notifyDone}
+        onSetNotifyDone={(when) => store.notifyDone.set(when)}
+        notifyApproval={store.notifyApproval}
+        onToggleNotifyApproval={() => store.notifyApproval.update((v) => !v)}
+        notifyQuestion={store.notifyQuestion}
+        onToggleNotifyQuestion={() => store.notifyQuestion.update((v) => !v)}
         modelsSubTab={store.modelsSubTab}
         onSelectModelsSubTab={(sub) => store.modelsSubTab.set(sub)}
         cloudProviderKeys={store.cloudProviderKeys}
@@ -226,8 +235,6 @@ export function SettingsHost(props: SettingsHostProps) {
         ecoMode={store.ecoMode}
         onToggleEcoMode={() => store.ecoMode.update((v) => !v)}
         idleUnloadMins={store.idleUnloadMins}
-        newWorkbench={store.newWorkbench}
-        onToggleNewWorkbench={() => store.newWorkbench.update((v) => !v)}
         onSelectIdleUnload={(mins) => store.idleUnloadMins.set(mins)}
         cpuMoeOffload={store.cpuMoeOffload}
         onToggleCpuMoe={() => store.cpuMoeOffload.update((v) => !v)}
@@ -243,18 +250,17 @@ export function SettingsHost(props: SettingsHostProps) {
         onToggleCachePrompt={() => store.cachePrompt.update((v) => !v)}
         onSaveKvSlot={() => {
           void saveKvSlot(store.baseUrl(), "stoa-slot.bin").then((ok) =>
-            showNotice(ok ? "Saved KV slot to SSD" : "KV slot save failed"),
+            showNotice(tr(store.locale(), ok ? "a11y.kvSaved" : "a11y.kvSaveFailed")),
           );
         }}
         onRestoreKvSlot={() => {
           void restoreKvSlot(store.baseUrl(), "stoa-slot.bin").then((ok) =>
-            showNotice(ok ? "Restored KV slot from SSD" : "KV slot restore failed"),
+            showNotice(tr(store.locale(), ok ? "a11y.kvRestored" : "a11y.kvRestoreFailed")),
           );
         }}
         mcpUrl={store.mcpUrl}
-        onMcpUrlChange={(v) => store.mcpUrl.set(v)}
         mcpConn={store.mcpConn}
-        onConnectMcp={(url, token) => void actions.handleConnectMcp(url, token)}
+        onConnectMcp={(url) => void actions.handleConnectMcp(url)}
         mcpRegistryEntries={store.mcpRegistryEntries}
         mcpRegistryConns={store.mcpRegistryConns}
         onAddMcpRegistryEntry={(entry) => void actions.handleAddMcpRegistryEntry(entry)}
@@ -268,25 +274,15 @@ export function SettingsHost(props: SettingsHostProps) {
           if (store.gmailSession()) {
             void disconnectGoogleGmail().then(() => {
               store.gmailSession.set(null);
-              showNotice(
-                store.locale() === "zh" ? "已断开 Google Gmail" : "Disconnected Google Gmail",
-              );
+              showNotice(tr(store.locale(), "notices.gmailDisconnected"));
             });
             return;
           }
-          showNotice(
-            store.locale() === "zh"
-              ? "正在打开浏览器授权 Google Gmail…"
-              : "Opening browser for Google Gmail sign-in…",
-          );
+          showNotice(tr(store.locale(), "notices.gmailOpening"));
           void connectGoogleGmailOneClick()
             .then((sess) => {
               store.gmailSession.set(sess);
-              showNotice(
-                store.locale() === "zh"
-                  ? `已连接 Google Gmail（${sess.email}）`
-                  : `Connected Google Gmail (${sess.email})`,
-              );
+              showNotice(tr(store.locale(), "notices.gmailConnected", { email: sess.email }));
             })
             .catch((err) => {
               const msg = err instanceof Error ? err.message : String(err);
@@ -374,7 +370,7 @@ export function SettingsHost(props: SettingsHostProps) {
             }
           };
           if (desktop) {
-            void FileDialog.openFiles({ title: "Import Stoa Threads Backup (JSON)" })
+            void FileDialog.openFiles({ title: tr(store.locale(), "storage.importThreadsBtn") })
               .then(async (paths) => {
                 const first = paths?.[0];
                 if (!first) return;
@@ -408,6 +404,7 @@ export function SettingsHost(props: SettingsHostProps) {
           showNotice(tr(store.locale(), "storage.prunedThreadsNotice", { count: res.removedCount }));
         }}
         onCredentialsCleared={() => {
+          void actions.clearMcpTokens();
           batch(() => {
             store.cloudProviderKeys.set({});
             store.searchApiKey.set("");

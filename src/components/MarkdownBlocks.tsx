@@ -12,6 +12,12 @@ import { Icon } from "./Icon";
 const TAIL_OPACITIES = [0.86, 0.72, 0.56, 0.40, 0.24];
 const FOLD_LINE_THRESHOLD = 32;
 const FOLD_PREVIEW_LINES = 14;
+const EDGE_FADE = 28;
+
+/** Languages the artifact panel draws as a page or picture; other code it only repeats. */
+export function isPreviewableLang(lang: string): boolean {
+  return ["html", "htm", "svg", "mermaid"].includes(lang.toLowerCase());
+}
 
 const monoFont = () => {
   const fam = getMonoFontFamily();
@@ -289,46 +295,23 @@ export function MarkdownBlocks(props: MarkdownBlocksProps) {
             const b = block();
             if (b.type === "table") {
               return (
-                <View class="rounded-2xl bg-secondary/65 overflow-hidden">
+                <View class="relative rounded-2xl bg-secondary/65 overflow-hidden">
                   <View
-                    class="px-3 py-1.5 bg-secondary/70 border-b border-border flex-row items-center justify-between"
-                    selectable={false}
+                    role="button"
+                    accessibilityLabel={tr(props.locale?.() ?? "en", "a11y.copyTable")}
+                    class="absolute top-0 right-0 z-10 w-8 h-8 rounded-lg bg-secondary items-center justify-center opacity-80 hover:opacity-100 active:scale-95 transition-all focus-visible:ring-2 focus-visible:ring-ring"
+                    onPress={() =>
+                      triggerBlockCopy(`tbl-${blockIdx()}`, tableToMarkdown(b.headers, b.rows))
+                    }
                   >
-                    <Text class="text-xs text-muted-foreground" style={monoFont()}>
-                      {b.rows.length} × {b.headers.length}
-                    </Text>
-                    <View
-                      role="button"
-                      accessibilityLabel={tr(props.locale?.() ?? "en", "a11y.copyTable")}
-                      class={`px-1.5 py-0.5 rounded-md flex-row items-center gap-1 active:scale-95 transition-all duration-150 ${
-                        copiedBlockKey() === `tbl-${blockIdx()}`
-                          ? "bg-primary/10"
-                          : "hover:bg-muted/80"
-                      }`}
-                      onPress={() =>
-                        triggerBlockCopy(`tbl-${blockIdx()}`, tableToMarkdown(b.headers, b.rows))
-                      }
+                    <If
+                      when={copiedBlockKey() === `tbl-${blockIdx()}`}
+                      else={<Icon name="copy" size={12} tone="muted" />}
                     >
-                      <If
-                        when={copiedBlockKey() === `tbl-${blockIdx()}`}
-                        else={<Icon name="copy" size={11} tone="muted" />}
-                      >
-                        <Text class="text-xs font-semibold text-accent">✓</Text>
-                      </If>
-                      <Text
-                        class={`text-xs transition-colors ${
-                          copiedBlockKey() === `tbl-${blockIdx()}`
-                            ? "text-accent font-medium"
-                            : "text-muted-foreground"
-                        }`}
-                      >
-                        {copiedBlockKey() === `tbl-${blockIdx()}`
-                          ? props.t().copied
-                          : props.t().copy}
-                      </Text>
-                    </View>
+                      <Text class="text-xs font-semibold text-accent">✓</Text>
+                    </If>
                   </View>
-                  <Scroll horizontal>
+                  <Scroll horizontal fadingEdgeLength={EDGE_FADE}>
                     <View class="flex-col min-w-full">
                       <View class="flex-row bg-secondary border-b border-border">
                         <Each of={b.headers} key="index">
@@ -463,7 +446,7 @@ export function MarkdownBlocks(props: MarkdownBlocksProps) {
                         </Text>
                       </View>
                     </If>
-                    <If when={Boolean(props.onOpenArtifact)}>
+                    <If when={isDesktop && Boolean(props.onOpenArtifact) && isPreviewableLang(codeBlock().lang)}>
                       <View
                         role="button"
                         accessibilityLabel={tr(props.locale?.() ?? "en", "a11y.openInArtifacts")}
@@ -538,7 +521,7 @@ export function MarkdownBlocks(props: MarkdownBlocksProps) {
                     </View>
                   </View>
                 </View>
-                <Scroll horizontal>
+                <Scroll horizontal fadingEdgeLength={EDGE_FADE}>
                   <View class="p-3.5">
                       <If
                         when={isActiveTailBlock() && !isDiffLang()}

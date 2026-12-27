@@ -13,9 +13,10 @@ import {
 } from "../gateway";
 import { loadGoogleGmailSession } from "../gmail";
 import { tr } from "../i18n";
+import { approvalQuestion } from "../components/task/approval-text";
 import { isTaskDue } from "../schedule";
 import { SessionKvSlotManager } from "../kv-cache";
-import { pushAppNotification } from "../notifications";
+import { markNotificationRead, notifyUser } from "../notifications";
 import {
   buildCompliantFailoverCandidates,
   getDailyUsageSummary,
@@ -40,8 +41,8 @@ import {
   loadSearchApiKeySecure,
 } from "../keychain";
 import { connectChromeMcp, isChromeMcpConnected } from "../mcp-stdio";
-import type { PendingApprovalState } from "../components/ApprovalModal";
-import type { PendingAskUserState } from "../components/AskUserModal";
+import type { PendingApprovalState } from "../approvals";
+import type { PendingAskUserState } from "../approvals";
 import type { ModelSpec } from "../models";
 import { detectPlatform } from "../platform";
 import { loadUserDiskSkills } from "../skills-loader";
@@ -54,6 +55,7 @@ import {
 import {
   hydrateAppStore,
   makeSession,
+  titleOf,
   mirrorRemoteSessions,
   snapshotAppStore,
   type AppStore,
@@ -293,7 +295,7 @@ export function registerAppLifecycle(hooks: AppLifecycleHooks): { saveNow: () =>
   // 3. Debounced persistence, checkpointed at a fixed pace during long agent turns
   effect(() => {
     if (!store.hydrated()) return;
-    store.queuedSessionIds();
+    store.queued();
     store.startingSessionId();
     // Read here only to be told of changes; what is written is taken when the timer fires
     snapshotAppStore(store, hooks.waitingEntries());
@@ -588,10 +590,7 @@ export function registerAppLifecycle(hooks: AppLifecycleHooks): { saveNow: () =>
       pendingQuestion: question
         ? { id: question.id, question: question.question, options: question.options }
         : null,
-      queued: store.queuedPrompts().map((text, i) => ({
-        sessionId: store.queuedSessionIds()[i] ?? "",
-        text: text.slice(0, 200),
-      })),
+      queued: store.queued().map((q) => ({ ...q, text: q.text.slice(0, 200) })),
       ...(includeSessions ? { sessions: cachedRemoteSessionsSnap } : {}),
     };
   };
@@ -600,8 +599,7 @@ export function registerAppLifecycle(hooks: AppLifecycleHooks): { saveNow: () =>
     store.pendingApproval,
     store.pendingAskUser,
     store.generatingSessionId,
-    store.queuedPrompts,
-    store.queuedSessionIds,
+    store.queued,
     store.sessions,
     store.remoteThreadIds,
     store.activeSessionId,
@@ -681,6 +679,12 @@ export function registerAppLifecycle(hooks: AppLifecycleHooks): { saveNow: () =>
 
   // 10. Mobile Companion -> Desktop live sync (WebSocket Hibernation for relay, HTTP poll for LAN)
   let wasPaired = false;
+  /** The desktop's open request and its entry in the notification list. */
+  let listedAsk: { askId: string; entryId: string } | null = null;
+  const settleListedAsk = () => {
+    if (listedAsk) markNotificationRead(listedAsk.entryId);
+    listedAsk = null;
+  };
   effect(() => {
     store.remoteRetryNonce();
     const cfg = store.remoteDesktop();
@@ -693,9 +697,9 @@ export function registerAppLifecycle(hooks: AppLifecycleHooks): { saveNow: () =>
           store.streamingOverlay.set(null);
           store.pendingApproval.set(null);
           store.pendingAskUser.set(null);
-          store.queuedPrompts.set([]);
-          store.queuedSessionIds.set([]);
+          store.queued.set([]);
         });
+        settleListedAsk();
         wasPaired = false;
       }
       store.remoteConnected.set(false);
@@ -725,8 +729,7 @@ export function registerAppLifecycle(hooks: AppLifecycleHooks): { saveNow: () =>
       batch(() => {
         store.isGenerating.set(st.isGenerating);
         store.generatingSessionId.set(runningId);
-        store.queuedPrompts.set((st.queued ?? []).map((q) => q.text));
-        store.queuedSessionIds.set((st.queued ?? []).map((q) => q.sessionId));
+        store.queued.set(st.queued ?? []);
         store.streamingOverlay.set(st.streamingOverlay);
         if (st.modelName) store.remoteModelName.set(st.modelName);
         if (typeof st.autoRoute === "boolean") store.remoteAutoRoute.set(st.autoRoute);
@@ -771,6 +774,7 @@ export function registerAppLifecycle(hooks: AppLifecycleHooks): { saveNow: () =>
                     }
                   : undefined,
                 toolCalls: m.toolCalls,
+                supplements: m.supplements,
                 error: m.error,
                 interrupted: m.interrupted,
               })),
@@ -821,32 +825,35 @@ export function registerAppLifecycle(hooks: AppLifecycleHooks): { saveNow: () =>
           store.pendingAskUser.set(null);
         }
       });
-      const titleOf = (id: string) => store.sessions().find((s) => s.id === id)?.title ?? "Stoa";
-      if (finishedId && finishedId !== runningId && !hooks.isShowingThread(finishedId)) {
+      const nameOf = (id: string) => titleOf(store.sessions().find((s) => s.id === id), store.t());
+      if (finishedId && finishedId !== runningId) {
         const last = store.sessions().find((s) => s.id === finishedId)?.messages.at(-1);
         if (last?.role === "assistant" && !last.interrupted) {
-          pushAppNotification({
-            category: last.error ? "error" : "reply",
+          notifyUser(store, {
+            kind: "done",
             title: tr(store.locale(), last.error ? "notifications.failed" : "notifications.done", {
-              title: titleOf(finishedId),
+              title: nameOf(finishedId),
             }),
             body: last.error || last.content,
             sessionId: finishedId,
-            osNotify: true,
+            failed: Boolean(last.error),
+            onScreen: hooks.isShowingThread(finishedId),
           });
         }
       }
+      const ask = incoming ?? question;
+      if (ask?.id === listedAsk?.askId) return;
+      settleListedAsk();
+      if (!ask) return;
       const askedId = runningId ?? st.activeSessionId;
-      const isNewAsk = (incoming && !samePending) || isNewQuestion;
-      if (isNewAsk && !hooks.isShowingThread(askedId)) {
-        pushAppNotification({
-          category: "approval",
-          title: tr(store.locale(), "notifications.waiting", { title: titleOf(askedId) }),
-          body: incoming?.summary ?? question?.question ?? "",
-          sessionId: askedId,
-          osNotify: true,
-        });
-      }
+      const entry = notifyUser(store, {
+        kind: incoming ? "approval" : "question",
+        title: tr(store.locale(), "notifications.waiting", { title: nameOf(askedId) }),
+        body: incoming ? approvalQuestion(incoming, store.locale()) : (question?.question ?? ""),
+        sessionId: askedId,
+        onScreen: hooks.isShowingThread(askedId),
+      });
+      listedAsk = { askId: ask.id, entryId: entry.id };
     };
 
     if (isRelayRoomUrl(cfg.url) && typeof WebSocket !== "undefined") {

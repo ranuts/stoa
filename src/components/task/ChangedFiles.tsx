@@ -2,20 +2,23 @@ import { computed, signal, Text, View } from "nsh";
 import { contentBeforeWrite, buildLineDiff, hasUndoableBackup, undoFileWrite } from "../../hitl";
 import { tr, type I18nKey, type Locale } from "../../i18n";
 import { changedFiles, writeArgs, type ChangedFile } from "../../task-state";
-import type { ChatMessage } from "../../types";
+import type { ChatMessage, ToolCallRecord } from "../../types";
 import { Icon } from "../Icon";
 import { DiffLines } from "./DiffLines";
 
 const MAX_DIFF_LINES = 40;
 
+/** One write as a diff; an empty text has no lines, so it shows as neither added nor removed. */
+export function writeDiff(w: ToolCallRecord, maxLines: number): string {
+  const { before: replaced, after } = writeArgs(w);
+  const before = w.name === "edit_file" ? replaced : (contentBeforeWrite(w.id) ?? "");
+  const diff = buildLineDiff(before, after, maxLines);
+  if (before === "") return diff.replace(/^- (?:\n|$)/, "");
+  return after === "" ? diff.replace(/(?:^|\n)\+ $/, "") : diff;
+}
+
 function diffOf(file: ChangedFile): string {
-  return file.writes
-    .map((w) => {
-      const { before, after } = writeArgs(w);
-      return buildLineDiff(w.name === "edit_file" ? before : (contentBeforeWrite(w.id) ?? ""), after, MAX_DIFF_LINES);
-    })
-    .filter(Boolean)
-    .join("\n");
+  return file.writes.map((w) => writeDiff(w, MAX_DIFF_LINES)).filter(Boolean).join("\n");
 }
 
 /** Undoes one file's writes from the newest back, stopping at the first that cannot be undone. */
@@ -119,7 +122,7 @@ export function ChangedFiles(props: {
               </View>
               <If when={isOpen(file().path)}>
                 <View class="px-3 pb-3">
-                  <DiffLines text={() => diffOf(file())} />
+                  <DiffLines locale={props.locale} text={() => diffOf(file())} />
                 </View>
               </If>
             </View>

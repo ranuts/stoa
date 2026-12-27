@@ -23,7 +23,8 @@ export function forkSessionAtMessage(
     id: nextId("msg"),
   }));
   const suffix = tr(store.locale(), "chatExtra.branchSuffix");
-  const branchTitle = cur.title.endsWith(suffix) ? cur.title : `${cur.title}${suffix}`;
+  const branchTitle =
+    !cur.title || cur.title.endsWith(suffix) ? cur.title : `${cur.title}${suffix}`;
   const forked = {
     ...makeSession(branchTitle),
     messages: sliced,
@@ -31,6 +32,7 @@ export function forkSessionAtMessage(
     forkOriginCount: sliced.length,
     updatedAt: Date.now(),
   };
+  store.attachedDocs.set(store.attachedDocs(), forked.id);
   store.sessions.set([forked, ...store.sessions()]);
   store.activeSessionId.set(forked.id);
   store.mainView.set("chat");
@@ -68,8 +70,11 @@ export async function finishPendingDeletes(): Promise<void> {
   if (!pending) return;
   awaitingDelete = null;
   clearTimeout(pending.timer);
-  const alive = new Set(pending.store.sessions().map((s) => s.id));
-  await Promise.all(pending.ids.filter((id) => !alive.has(id)).map((id) => deletePersistedThread(id)));
+  const { store } = pending;
+  const alive = new Set(store.sessions().map((s) => s.id));
+  const gone = pending.ids.filter((id) => !alive.has(id));
+  for (const value of [store.draft, store.pendingImages, store.attachedDocs]) value.forget(gone);
+  await Promise.all(gone.map((id) => deletePersistedThread(id)));
 }
 
 /**
@@ -88,7 +93,7 @@ export function deleteSessionsWithUndo(store: AppStore, ids: string[]): () => vo
   const before = store.sessions();
   const activeBefore = store.activeSessionId();
   const remaining = before.filter((s) => !removeSet.has(s.id));
-  const fresh = remaining.length === 0 ? makeSession(store.t().newThread) : null;
+  const fresh = remaining.length === 0 ? makeSession() : null;
   batch(() => {
     store.sessions.set(fresh ? [fresh] : remaining);
     if (removeSet.has(activeBefore)) store.activeSessionId.set((fresh ?? remaining[0]).id);
@@ -130,6 +135,7 @@ export async function handleDroppedFileUris(opts: {
   showNotice: (msg: string) => void;
 }): Promise<void> {
   const { uris, store, onImportGguf, showNotice } = opts;
+  const threadId = store.activeSessionId();
   const mounted: AttachedDocument[] = [];
   const droppedImages: ImageAttachment[] = [];
   for (const uri of uris) {
@@ -149,11 +155,11 @@ export async function handleDroppedFileUris(opts: {
     if (doc) mounted.push(doc);
   }
   if (droppedImages.length > 0) {
-    store.pendingImages.update((list) => [...list, ...droppedImages]);
+    store.pendingImages.update((list) => [...list, ...droppedImages], threadId);
     showNotice(tr(store.locale(), "notices.droppedImages", { count: droppedImages.length }));
   }
   if (mounted.length > 0) {
-    store.attachedDocs.update((list) => [...list, ...mounted]);
+    store.attachedDocs.update((list) => [...list, ...mounted], threadId);
     showNotice(tr(store.locale(), "notices.droppedFiles", { count: mounted.length }));
   }
 }

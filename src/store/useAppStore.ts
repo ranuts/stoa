@@ -1,13 +1,14 @@
 import { batch, computed, signal, untracked } from "nsh";
 import { DEFAULT_CUSTOM_SKILLS, type CustomSkill } from "../commands";
-import type { PendingApprovalState } from "../components/ApprovalModal";
-import type { PendingAskUserState } from "../components/AskUserModal";
+import type { PendingApprovalState } from "../approvals";
+import type { PendingAskUserState } from "../approvals";
 import type { PendingWebSetupState } from "../components/WebSetupModal";
 import type { SettingsTab } from "../components/EngineDrawer";
 import type { StreamingOverlay } from "../components/MessageList";
 import type { RightDockTab } from "../components/WorkspacePanel";
 import type { DetectedCliAgent } from "../cli-backend";
 import { cleanModelDisplayName } from "../desktop-bridge";
+import { friendlyModelName } from "../model-names";
 import type { DiscoveredGguf, DownloadProgress, LocalModelPaths, SpecMode } from "../engine";
 import { buildHardwareProfile, type ContextMode, type HardwareProfile } from "../fit";
 import {
@@ -17,7 +18,9 @@ import {
 } from "../gateway";
 import type { GmailSession } from "../gmail";
 import type { RemoteDesktopConfig } from "../remote-client";
-import { detectDefaultLocale, getStrings, tr, type Locale } from "../i18n";
+import type { TaskActivity } from "../task-state";
+import type { DoneAlert, MidStreamBehavior, ProcessView } from "../storage";
+import { detectDefaultLocale, getStrings, tr, type Locale, type UiStrings } from "../i18n";
 import type { McpServerConnection } from "../mcp";
 import type { McpRegistryConnection, McpRegistryEntry } from "../mcp-registry";
 import type { StdioMcpConnection } from "../mcp-stdio";
@@ -46,7 +49,7 @@ import type {
 let seq = 1;
 export const nextId = (prefix: string) => `${prefix}-${Date.now().toString(36)}-${seq++}`;
 
-export function makeSession(title = "New Thread"): Session {
+export function makeSession(title = ""): Session {
   return { id: nextId("session"), title, messages: [], updatedAt: Date.now() };
 }
 
@@ -61,7 +64,7 @@ export function openOrCreateEmptyThread(store: AppStore): Session {
       (s) =>
         s.messagesLoaded !== false &&
         s.messages.length === 0 &&
-        !store.queuedSessionIds().includes(s.id) &&
+        !store.queued().some((q) => q.sessionId === s.id) &&
         s.id !== store.startingSessionId(),
     );
   if (existingEmpty) {
@@ -71,7 +74,7 @@ export function openOrCreateEmptyThread(store: AppStore): Session {
     });
     return existingEmpty;
   }
-  const s = makeSession(store.t().newThread);
+  const s = makeSession();
   batch(() => {
     if (store.localThreadsStash()) store.phoneThreadId.set(s.id);
     store.sessions.set([s, ...store.sessions()]);
@@ -86,9 +89,51 @@ export function parsePort(url: string): number {
   return m ? Number(m[1]) : 8080;
 }
 
+export interface QueuedItem {
+  id: string;
+  sessionId: string;
+  text: string;
+  /** The running reply reads it between two steps; everything else waits for the reply to end. */
+  supplement: boolean;
+}
+
+export interface ThreadValue<T> {
+  /** The value of the open thread. */
+  (): T;
+  of: (threadId: string) => T;
+  /** Without an id the open thread is meant; anything asynchronous has to name its thread. */
+  set: (value: T, threadId?: string) => void;
+  update: (fn: (value: T) => T, threadId?: string) => void;
+  move: (from: string, to: string) => void;
+  forget: (threadIds: string[]) => void;
+}
+
+/** What is typed or attached belongs to one thread and waits there while another is open. */
+function perThread<T>(activeId: () => string, empty: T): ThreadValue<T> {
+  const values = signal<Record<string, T>>({});
+  const of = (id: string) => values()[id] ?? empty;
+  const set = (value: T, id = activeId()) => values.update((all) => ({ ...all, [id]: value }));
+  return Object.assign(() => of(activeId()), {
+    of,
+    set,
+    update: (fn: (value: T) => T, id = activeId()) => set(fn(of(id)), id),
+    move: (from: string, to: string) => {
+      const { [from]: moved, ...rest } = values();
+      if (from !== to && moved !== undefined) values.set({ ...rest, [to]: moved });
+    },
+    forget: (ids: string[]) =>
+      values.update((all) => Object.fromEntries(Object.entries(all).filter(([id]) => !ids.includes(id)))),
+  });
+}
+
+/** A thread has no title of its own until something is said in it. */
+export function titleOf(session: Pick<Session, "title"> | null | undefined, t: UiStrings): string {
+  return session?.title || t.newThread;
+}
+
 export function createAppStore(mobile: boolean) {
   const web = isWebPlatform();
-  const firstSession = makeSession(web ? "Stoa Web" : getStrings(detectDefaultLocale()).newThread);
+  const firstSession = makeSession();
   const sessions = signal<Session[]>([firstSession]);
   const activeSessionId = signal<string>(firstSession.id);
   const searchOpen = signal<boolean>(false);
@@ -130,9 +175,7 @@ export function createAppStore(mobile: boolean) {
   const cpuMoeOffload = signal<boolean>(true);
   const ecoMode = signal<boolean>(false);
   const idleUnloadMins = signal<number>(10);
-  const newWorkbench = signal<boolean>(false);
   /** The trial interface that shows one item at a time; desktop only for now. */
-  const taskUi = computed(() => newWorkbench() && isDesktopPlatform());
   const specMode = signal<SpecMode>("ngram");
   const autoRoute = signal<boolean>(!web);
   const localRag = signal<boolean>(!web);
@@ -143,7 +186,11 @@ export function createAppStore(mobile: boolean) {
   const searchApiProvider = signal<SearchApiProvider>("none");
   const searchApiKey = signal<string>("");
   const permissionMode = signal<"ask" | "readonly" | "auto">("ask");
-  const midStreamBehavior = signal<"queue" | "steer">("queue");
+  const midStreamBehavior = signal<MidStreamBehavior>("supplement");
+  const notifyDone = signal<DoneAlert>("background");
+  const notifyApproval = signal(true);
+  const notifyQuestion = signal(true);
+  const processView = signal<ProcessView>("auto");
   const workspacePanelOpen = signal<boolean>(false);
   const autoStartModel = signal<boolean>(true);
   const gatewayAutoStart = signal<boolean>(false);
@@ -215,9 +262,9 @@ export function createAppStore(mobile: boolean) {
   /** Subscriptions whose command-line tool is installed and signed in. */
   const readyClis = signal<DetectedCliAgent[]>([]);
 
-  const draft = signal<string>("");
-  const pendingImages = signal<ImageAttachment[]>([]);
-  const attachedDocs = signal<AttachedDocument[]>([]);
+  const draft = perThread(activeSessionId, "");
+  const pendingImages = perThread<ImageAttachment[]>(activeSessionId, []);
+  const attachedDocs = perThread<AttachedDocument[]>(activeSessionId, []);
   const isGenerating = signal<boolean>(false);
   const generatingSessionId = signal<string | null>(null);
   const streamingOverlay = signal<StreamingOverlay | null>(null);
@@ -225,12 +272,10 @@ export function createAppStore(mobile: boolean) {
   const progressDots = computed(() => ".".repeat((progressStep() % 3) + 1));
   const canSend = computed(() => draft().trim().length > 0 || pendingImages().length > 0);
   const quickAskOpen = signal<boolean>(false);
-  const expandedThinking = signal<Record<string, boolean>>({});
   const hydrated = signal<boolean>(false);
   const isFileDragOver = signal<boolean>(false);
-  const queuedPrompts = signal<string[]>([]);
-  /** The thread of each queued prompt, in the same order. */
-  const queuedSessionIds = signal<string[]>([]);
+  /** What was sent while a reply was being written, in the order it will be dealt with. */
+  const queued = signal<QueuedItem[]>([]);
   /** Desktop: threads phones opened or started, newest first. */
   const remoteThreadIds = signal<string[]>([]);
   /** A thread whose request was accepted but has no message yet, e.g. while its model starts. */
@@ -243,9 +288,16 @@ export function createAppStore(mobile: boolean) {
   /** The page shows approvals and questions itself, so no dialog may cover it or answer them. */
   const asksInPage = computed(
     () =>
-      (taskUi() && generatingSessionId() !== null && !drawerOpen()) ||
+      (isDesktopPlatform() && generatingSessionId() !== null && !drawerOpen()) ||
       (isMobilePlatform() && remoteDesktop() !== null),
   );
+
+  const taskActivity = computed<TaskActivity>(() => ({
+    generatingSessionId: generatingSessionId(),
+    needsUser: Boolean(pendingApproval() ?? pendingAskUser() ?? pendingWebSetup()),
+    queuedSessionIds: [...queued().map((q) => q.sessionId), startingSessionId() ?? ""],
+  }));
+  const shortcutsOpen = signal(false);
 
   const activeSession = computed(
     () => sessions().find((s) => s.id === activeSessionId()) ?? sessions()[0],
@@ -256,7 +308,7 @@ export function createAppStore(mobile: boolean) {
   );
 
   const currentModelDisplay = computed(() => {
-    if (routeTarget() === "cloud") return cloudConfig().model;
+    if (routeTarget() === "cloud") return friendlyModelName(cloudConfig().model);
     const running = allModels().find((m) => m.id === runningModelId());
     if (running) return running.name;
     if (status().state === "online" && status().modelName) {
@@ -335,8 +387,6 @@ export function createAppStore(mobile: boolean) {
     cpuMoeOffload,
     ecoMode,
     idleUnloadMins,
-    newWorkbench,
-    taskUi,
     specMode,
     autoRoute,
     localRag,
@@ -348,6 +398,10 @@ export function createAppStore(mobile: boolean) {
     searchApiKey,
     permissionMode,
     midStreamBehavior,
+    notifyDone,
+    notifyApproval,
+    notifyQuestion,
+    processView,
     workspacePanelOpen,
     autoStartModel,
     gatewayAutoStart,
@@ -413,11 +467,9 @@ export function createAppStore(mobile: boolean) {
     progressDots,
     canSend,
     quickAskOpen,
-    expandedThinking,
     hydrated,
     isFileDragOver,
-    queuedPrompts,
-    queuedSessionIds,
+    queued,
     remoteThreadIds,
     startingSessionId,
     remoteStateStale,
@@ -425,6 +477,8 @@ export function createAppStore(mobile: boolean) {
     pendingAskUser,
     pendingWebSetup,
     asksInPage,
+    taskActivity,
+    shortcutsOpen,
     activeSession,
     isEmptyThread,
     currentModelDisplay,
@@ -519,9 +573,14 @@ export function hydrateAppStore(
       return false;
     });
     const finalSessions = cleaned.length > 0 ? cleaned : [persisted.sessions[0]];
+    const firstId = store.activeSessionId();
     store.sessions.set(finalSessions);
     const activeValid = finalSessions.some((s) => s.id === persisted.activeSessionId);
     store.activeSessionId.set(activeValid ? persisted.activeSessionId : finalSessions[0].id);
+    // Typed or attached before the saved threads were read
+    for (const value of [store.draft, store.pendingImages, store.attachedDocs]) {
+      value.move(firstId, store.activeSessionId());
+    }
   }
   const s = persisted.settings;
   if (s.locale) store.locale.set(s.locale);
@@ -531,7 +590,7 @@ export function hydrateAppStore(
   }
   store.baseUrl.set(s.baseUrl || DEFAULT_BASE_URL);
   store.routeTarget.set(isWebPlatform() ? "cloud" : s.routeTarget);
-  if (isWebPlatform()) store.modelsSubTab.set("cloud");
+  store.modelsSubTab.set(isWebPlatform() ? "cloud" : store.routeTarget());
   store.engineBackend.set(s.engineBackend);
   store.cloudConfig.set({
     baseUrl: s.cloud.baseUrl,
@@ -570,7 +629,11 @@ export function hydrateAppStore(
   if (s.chromeMcpAutoConnect !== undefined) store.chromeMcpAutoConnect.set(s.chromeMcpAutoConnect);
   if (s.searchApiProvider) store.searchApiProvider.set(s.searchApiProvider);
   if (s.permissionMode) store.permissionMode.set(s.permissionMode);
-  if (s.midStreamBehavior) store.midStreamBehavior.set(s.midStreamBehavior);
+  store.midStreamBehavior.set(s.midStreamBehavior ?? "supplement");
+  store.notifyDone.set(s.notifyDone ?? "background");
+  store.notifyApproval.set(s.notifyApproval ?? true);
+  store.notifyQuestion.set(s.notifyQuestion ?? true);
+  store.processView.set(s.processView ?? "auto");
   if (s.cloudProviderUrls) store.cloudProviderUrls.set(s.cloudProviderUrls);
   if (s.cloudProviderModels) store.cloudProviderModels.set(s.cloudProviderModels);
   if (Array.isArray(s.providerFailoverOrder)) {
@@ -586,7 +649,6 @@ export function hydrateAppStore(
   store.cpuMoeOffload.set(s.cpuMoeOffload);
   store.ecoMode.set(s.ecoMode);
   store.idleUnloadMins.set(s.idleUnloadMins);
-  store.newWorkbench.set(Boolean(s.newWorkbench));
   store.specMode.set(s.specMode);
   store.autoRoute.set(s.autoRoute);
   store.localRag.set(s.localRag);
@@ -697,6 +759,10 @@ export function snapshotAppStore(
       searchApiProvider: store.searchApiProvider(),
       permissionMode: store.permissionMode(),
       midStreamBehavior: store.midStreamBehavior(),
+      notifyDone: store.notifyDone(),
+      notifyApproval: store.notifyApproval(),
+      notifyQuestion: store.notifyQuestion(),
+      processView: store.processView(),
       cloudProviderUrls: store.cloudProviderUrls(),
       cloudProviderModels: store.cloudProviderModels(),
       providerFailoverOrder: store.providerFailoverOrder(),
@@ -711,7 +777,6 @@ export function snapshotAppStore(
       cpuMoeOffload: store.cpuMoeOffload(),
       ecoMode: store.ecoMode(),
       idleUnloadMins: store.idleUnloadMins(),
-      newWorkbench: store.newWorkbench(),
       specMode: store.specMode(),
       autoRoute: store.autoRoute(),
       localRag: store.localRag(),

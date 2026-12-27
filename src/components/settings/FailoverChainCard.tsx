@@ -1,6 +1,7 @@
 import { Text, View } from "nsh";
 import { detectCloudProvider } from "../../cloud-presets";
 import { tr, type I18nKey, type Locale } from "../../i18n";
+import { friendlyModelName } from "../../model-names";
 import {
   getProviderHealth,
   providerHealthVersion,
@@ -39,7 +40,7 @@ export function FailoverChainCard(props: FailoverChainCardProps) {
               <Text class="text-xs font-semibold text-accent">{L("models.primaryBadge")}</Text>
               <Text class="text-xs font-medium text-foreground" style={{ numberOfLines: 1 }}>
                 {detectCloudProvider(props.cloudConfig().baseUrl, props.cloudProviderUrls())?.label ?? "Cloud"}
-                {props.cloudConfig().model ? ` · ${props.cloudConfig().model}` : ""}
+                {props.cloudConfig().model ? ` · ${friendlyModelName(props.cloudConfig().model)}` : ""}
               </Text>
             </View>
           </View>
@@ -68,7 +69,7 @@ export function FailoverChainCard(props: FailoverChainCardProps) {
                       #{cIdx() + 1}
                     </Text>
                     <Text class="text-xs text-foreground flex-1" style={{ numberOfLines: 1 }}>
-                      {cand().label} · {cand().model}
+                      {cand().label} · {friendlyModelName(cand().model)}
                     </Text>
                     <If when={cooldownSec() > 0}>
                       <View

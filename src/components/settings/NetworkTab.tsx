@@ -104,7 +104,6 @@ export function NetworkTab(props: SettingsModalProps) {
         />
       </If>
 
-      {/* Card 1: Mobile Companion Connection (Plain-Language, Zero Nested Boxes) */}
       <View class="flex-col gap-1.5">
         <If when={props.desktop}>
           <SectionLabel id="settings.sectionMobileSync" title={L("settings.sectionMobileSync")} />
@@ -145,7 +144,6 @@ export function NetworkTab(props: SettingsModalProps) {
                 </View>
               </If>
 
-              {/* Flat, serene QR Pairing Area (zero Russian-doll nesting) */}
               <If when={phonesOn() && Boolean(pairingQrDataUrl())}>
                 <View class="pt-4 border-t border-border/60 flex-row items-center gap-5">
                   <View class="p-2 rounded-xl bg-white border border-border/60 shrink-0 shadow-xs">
@@ -280,7 +278,7 @@ export function NetworkTab(props: SettingsModalProps) {
                         {relayInfo().host
                           ? L("settings.relayConfiguredStatus", {
                               host: relayInfo().host,
-                              auth: relayInfo().hasSecret ? " · Keychain Auth" : "",
+                              auth: relayInfo().hasSecret ? L("settings.relayKeySaved") : "",
                             })
                           : L("settings.relayLanOnlyStatus")}
                       </Text>
@@ -495,7 +493,6 @@ export function NetworkTab(props: SettingsModalProps) {
         </View>
       </View>
 
-      {/* Card 2 (Desktop only): Progressive-Disclosure Developer Local API */}
       <If when={props.desktop}>
         <View class="flex-col gap-1.5">
           <SectionLabel id="settings.sectionDevApi" title={L("settings.sectionDevApi")} />
@@ -522,22 +519,28 @@ export function NetworkTab(props: SettingsModalProps) {
 
             <If when={devApiExpanded()}>
               <View class="border-t border-border/60 flex-col">
-                <If when={!props.gatewayRunning()}>
-                  <View class="px-4 py-3 border-b border-border/50 flex-row items-center justify-between gap-3 bg-secondary/40">
-                    <Text class="text-xs text-muted-foreground flex-1">
-                      {L("settings.devApiStartHint")}
-                    </Text>
-                    <View
-                      role="button"
-                      class="px-3 py-1.5 rounded-lg bg-primary active:scale-95 shrink-0"
-                      onPress={props.onToggleGateway}
+                <View class="px-4 py-3 border-b border-border/50 flex-row items-center justify-between gap-3">
+                  <Text class="text-xs text-muted-foreground flex-1">
+                    {L(props.gatewayRunning() ? "settings.devApiRunning" : "settings.devApiStartHint")}
+                  </Text>
+                  <View
+                    role="button"
+                    class={`px-3 py-1.5 rounded-lg active:scale-95 shrink-0 focus-visible:ring-2 focus-visible:ring-ring ${
+                      props.gatewayRunning()
+                        ? "bg-background border border-border/80 hover:bg-muted/80"
+                        : "bg-primary"
+                    }`}
+                    onPress={props.onToggleGateway}
+                  >
+                    <Text
+                      class={`text-xs font-medium ${
+                        props.gatewayRunning() ? "text-foreground" : "text-primary-foreground"
+                      }`}
                     >
-                      <Text class="text-xs font-medium text-primary-foreground">
-                        {props.t().start}
-                      </Text>
-                    </View>
+                      {L(props.gatewayRunning() ? "common.stop" : "common.start")}
+                    </Text>
                   </View>
-                </If>
+                </View>
                 <View class="px-4 py-3 border-b border-border/50 flex-row items-center justify-between gap-3">
                   <View class="flex-1 min-w-0">
                     <Text class="text-xs font-medium text-foreground">Claude Code CLI</Text>
@@ -574,7 +577,7 @@ export function NetworkTab(props: SettingsModalProps) {
 
                 <View class="px-4 py-3 border-b border-border/50 flex-row items-center justify-between gap-3">
                   <View class="flex-1 min-w-0">
-                    <Text class="text-xs font-medium text-foreground">Cursor / OpenAI SDK (Auto-Router)</Text>
+                    <Text class="text-xs font-medium text-foreground">Cursor, OpenAI SDK</Text>
                     <Text
                       class="text-xs text-muted-foreground mt-0.5"
                       style={getMonoFontFamily() ? { fontFamily: getMonoFontFamily() } : {}}
@@ -600,14 +603,14 @@ export function NetworkTab(props: SettingsModalProps) {
 
                 <View class="px-4 py-3 flex-row items-center justify-between gap-3">
                   <View class="flex-1 min-w-0">
-                    <Text class="text-xs font-medium text-foreground">API Token</Text>
+                    <Text class="text-xs font-medium text-foreground">{L("settings.devApiToken")}</Text>
                     <Text
                       class="text-xs text-muted-foreground mt-0.5"
                       style={getMonoFontFamily() ? { fontFamily: getMonoFontFamily() } : {}}
                     >
                       {getGatewayAuthToken()
                         ? `${getGatewayAuthToken()!.slice(0, 8)}••••••••`
-                        : "Auto"}
+                        : L("settings.devApiTokenLater")}
                     </Text>
                   </View>
                   <View

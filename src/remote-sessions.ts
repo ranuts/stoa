@@ -62,6 +62,7 @@ export function toRemoteSessions(
               args: clipArgs(tc),
               result: tc.result?.slice(0, MAX_RESULT_CHARS),
             })),
+            supplements: m.supplements?.map((s) => ({ id: s.id, text: clip(s.text) })),
             error: m.error,
             interrupted: m.interrupted,
           }))

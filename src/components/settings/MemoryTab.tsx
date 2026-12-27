@@ -165,7 +165,7 @@ export function MemoryTab(props: SettingsModalProps) {
                       </Text>
                       <If when={Boolean(mem().scope && mem().scope !== "global")}>
                         <Text class="text-xs text-muted-foreground">
-                          workspace: {mem().scope}
+                          {L("memory.onlyIn", { name: mem().scope ?? "" })}
                         </Text>
                       </If>
                     </View>

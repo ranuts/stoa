@@ -45,5 +45,5 @@ export function approvalImpact(req: ApprovalRequest | undefined, locale: Locale)
   const known = reason ? REASONS[reason] : undefined;
   const why = known ? tr(locale, known) : (reason ?? "");
   const effect = tr(locale, req?.riskLevel === "high" ? "task.impactHigh" : "task.impactNormal");
-  return [why, effect].filter(Boolean).join(" ");
+  return [why, effect].filter(Boolean).join(locale === "zh" ? "" : " ");
 }

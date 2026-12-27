@@ -1,6 +1,6 @@
 import { expect, open, test } from "nsh/test";
 import { DEFAULT_CUSTOM_SKILLS, matchSlashCommands, resolveExactSlashCommand } from "./src/commands";
-import { formatApprovalDetail } from "./src/components/ApprovalModal";
+import { formatApprovalDetail } from "./src/approvals";
 import { CONNECTOR_CATALOG, filterConnectorCatalog } from "./src/connectors";
 import { buildEngineArgs, buildResumableDownloadArgs, matchesModelFilename } from "./src/engine";
 import { buildHardwareProfile, evaluateModelFit, wiredLimitCommand } from "./src/fit";
@@ -274,8 +274,6 @@ test("parses prose and fenced code blocks including streaming unclosed fences", 
 
 test("renders ultra-minimal Stoa workbench and 2-column macOS Settings modal", async () => {
   const app = await open("./App.tsx", { width: 1120, height: 740 });
-  expect(app.texts()).toContain("Stoa");
-
   // Open 2-column macOS Settings sheet via Lucide Settings icon button
   await app.press("label:Settings");
 
@@ -284,14 +282,14 @@ test("renders ultra-minimal Stoa workbench and 2-column macOS Settings modal", a
     await app.press("English");
   }
 
-  expect(app.texts()).toContain("Back to Chat");
+  expect(app.texts()).toContain("Back to chat");
   expect(app.texts()).toContain("General");
   expect(app.texts()).toContain("Assistant");
   expect(app.texts()).toContain("Models");
   expect(app.texts()).toContain("Integrations");
-  expect(app.texts()).toContain("Privacy & Access");
+  expect(app.texts()).toContain("Privacy & access");
   expect(app.texts()).toContain("Phone & API");
-  expect(app.texts()).toContain("Engine & Storage");
+  expect(app.texts()).toContain("Engine & storage");
 
   // Toggle Language to Chinese and back to English
   await app.press("简体中文");
@@ -304,6 +302,15 @@ test("renders ultra-minimal Stoa workbench and 2-column macOS Settings modal", a
   await app.press("Light");
   await app.press("Dark");
 
+  // What to do with a message sent during a reply, how steps show, and when to alert
+  for (const option of ["Add", "Queue", "Interrupt", "Folded", "In background"]) {
+    expect(app.texts()).toContain(option);
+  }
+  await app.press("Queue");
+  expect(app.texts()).toContain("New messages will wait for the current reply");
+  await app.press("Add");
+  expect(app.texts()).toContain("New messages will be added to the work in progress");
+
   // Switch to Models tab
   await app.press("Models");
   expect(app.texts()).toContain("Qwen3.5-9B");
@@ -311,19 +318,22 @@ test("renders ultra-minimal Stoa workbench and 2-column macOS Settings modal", a
 
   // Switch to Integrations tab
   await app.press("Integrations");
-  expect(app.texts()).toContain("Local AI Gateway");
-  expect(app.texts()).toContain("MCP Server");
+  expect(app.texts()).toContain("Google Chrome");
+  // One place for custom services; the local API has its own section in Phone & API
+  expect(app.texts()).toContain("Your own tool services (MCP)");
+  expect(app.texts()).not.toContain("Local AI Gateway");
+  expect(app.texts()).not.toContain("MCP Server");
 
   // Switch to Privacy & Access tab
-  await app.press("Privacy & Access");
+  await app.press("Privacy & access");
   expect(app.texts()).toContain("Before changing files or running commands");
 
   // Switch to Network & Sync tab
   await app.press("Phone & API");
-  expect(app.texts()).toContain("Allow Phone Connection");
+  expect(app.texts()).toContain("Allow phone connection");
 
   // Switch to Runtime & Storage tab and verify grouped form controls
-  await app.press("Engine & Storage");
+  await app.press("Engine & storage");
   expect(app.texts()).toContain("Conversation length");
   expect(app.texts()).toContain("32K Q8");
   await app.press("32K Q8");
@@ -416,7 +426,7 @@ test("guards workspace queries from web search, caches streaming blocks, formats
   expect(filterConnectorCatalog(CONNECTOR_CATALOG, "", true).length).toBe(CONNECTOR_CATALOG.length);
   expect(filterConnectorCatalog(CONNECTOR_CATALOG, "", false).some((c) => c.id === "chrome")).toBe(false);
   expect(filterConnectorCatalog(CONNECTOR_CATALOG, "context7", true).map((c) => c.id)).toEqual(["context7"]);
-  expect(filterConnectorCatalog(CONNECTOR_CATALOG, "网关", true).map((c) => c.id)).toEqual(["gateway"]);
+  expect(filterConnectorCatalog(CONNECTOR_CATALOG, "邮件", true).map((c) => c.id)).toEqual(["gmail"]);
 
   // Post-retrieval relevance gate drops poisoned/unrelated results
   const filtered = filterRelevantResults("天府新区省妇幼怎么样", [
@@ -532,20 +542,16 @@ test("guards workspace queries from web search, caches streaming blocks, formats
   ).toBe("https://api.githubcopilot.com/.well-known/oauth-protected-resource");
 });
 
-test("the trial interface turns on in settings, hands over a schedule, and can be left", async () => {
+test("a request with a time in it becomes a scheduled task", async () => {
   const app = await open("./App.tsx", { platform: "macos", width: 1180, height: 760 });
   await app.press("label:Settings");
   if (app.texts().includes("通用")) await app.press("English");
-  await app.press(`label:${tr("en", "task.trialLabel")}`);
-  await app.press("Back to Chat");
+  await app.press("Back to chat");
   expect(app.texts()).toContain(tr("en", "task.newTitle"));
 
   await app.type(tr("en", "task.newPlaceholder"), "every day at 9am summarize yesterday's changes");
   await app.waitFor(tr("en", "task.scheduleHint"));
   await app.press(`label:${tr("en", "composer.sendMessage")}`);
+  await app.press(tr("en", "task.openScheduled"));
   await app.waitUntil(() => app.texts().some((s) => s.toLowerCase().startsWith("summarize yesterday")));
-  expect(app.texts()).toContain(tr("en", "task.newTitle"));
-
-  await app.press(tr("en", "task.oldInterface"));
-  expect(app.texts()).not.toContain(tr("en", "task.newTitle"));
 });

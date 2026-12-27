@@ -67,6 +67,15 @@ describe("Thread persistence never loses data", () => {
     expect((await hydrateSessionMessages(tid(29), dir))[0].content).toBe("hello 29");
   });
 
+  test("what is typed before the saved threads are read is still there afterwards", async () => {
+    await saveThreads(2);
+    const store = createAppStore(false);
+    store.draft.set("typed early");
+    hydrateAppStore(store, await loadPersistedState(dir), "", () => undefined);
+    expect(store.activeSessionId()).toBe(tid(0));
+    expect(store.draft()).toBe("typed early");
+  });
+
   test("New thread never reopens an old one that is not loaded yet", () => {
     const store = createAppStore(false);
     store.sessions.set([{ ...thread(1), messages: [], messagesLoaded: false }]);

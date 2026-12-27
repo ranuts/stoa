@@ -110,7 +110,7 @@ export interface RemoteDesktopSnapshot {
     riskReason?: string;
   } | null;
   pendingQuestion?: { id: string; question: string; options: string[] } | null;
-  queued?: Array<{ sessionId: string; text: string }>;
+  queued?: Array<{ id: string; sessionId: string; text: string; supplement: boolean }>;
   sessions?: Array<{
     id: string;
     title: string;
@@ -129,6 +129,7 @@ export interface RemoteDesktopSnapshot {
       metrics?: { predTps?: number; wallMs?: number };
       sources?: Array<{ title: string; url: string; snippet?: string }>;
       toolCalls?: Array<{ id: string; name: string; args: string; result?: string }>;
+      supplements?: Array<{ id: string; text: string }>;
       error?: string;
       interrupted?: boolean;
     }>;

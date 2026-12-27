@@ -50,8 +50,8 @@ export const MODELS: ModelSpec[] = [
     hfRepo: "HauhauCS/Qwen3.5-9B-Uncensored-HauhauCS-Aggressive",
     hfFileHint: "Qwen3.5-9B-Uncensored-HauhauCS-Aggressive-Q6_K.gguf",
     defaultPresetId: "fast-9b",
-    description: "Daily driver · natural Chinese · 52 tok/s N-gram",
-    descZh: "日常主力 · 中文自然流畅 · N-gram 加速",
+    description: "Daily driver · natural Chinese",
+    descZh: "日常主力 · 中文自然流畅",
   },
   {
     id: "gemma4-12b",

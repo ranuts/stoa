@@ -459,7 +459,7 @@ export function ComposerPopovers(props: ComposerPopoversProps) {
       {/* Permission Mode Selector Popover */}
       <If when={props.permMenuOpen()}>
         <View
-          class={`absolute z-30 ${anchorClass()} ${props.desktop ? "left-24 w-72" : "left-0 right-0"} rounded-2xl bg-popover border border-border shadow-xl p-1.5 flex-col gap-0.5`}
+          class={`absolute z-30 ${anchorClass()} left-0 right-0 rounded-2xl bg-popover border border-border shadow-xl p-1.5 flex-col gap-0.5`}
         >
           <Text class="px-2.5 py-1 text-xs font-medium text-muted-foreground">
             {L("composer.permMenuTitle")}

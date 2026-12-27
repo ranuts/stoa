@@ -1,7 +1,6 @@
 import { Clipboard, colorScheme, computed, signal, Text, View } from "nsh";
 import { Input } from "nsh/base";
 import { Icon } from "../Icon";
-import { CLI_AGENT_DEFINITIONS, detectInstalledCliAgents } from "../../cli-backend";
 import {
   CLOUD_PROVIDERS,
   detectCloudProvider,
@@ -11,6 +10,7 @@ import {
 } from "../../cloud-presets";
 import { evaluateModelFit, wiredLimitCommand } from "../../fit";
 import { tr, type I18nKey } from "../../i18n";
+import { friendlyModelName } from "../../model-names";
 import { MODELS, type ModelSpec } from "../../models";
 import { isWebPlatform, openDownloadPage } from "../../platform";
 import { connectOpenRouterOAuthPkce } from "../../openrouter-oauth";
@@ -134,6 +134,24 @@ export function ModelsTab(props: SettingsModalProps) {
 
   const L = (k: I18nKey, p?: Record<string, string | number>) => tr(props.locale(), k, p);
   const zh = () => props.locale() === "zh";
+
+  const localModelName = (id: string) =>
+    [...MODELS, ...props.customModels()].find((m) => m.id === id)?.name ?? id;
+
+  /** Memory only matters while the model runs on this computer. */
+  const routeSummary = () => {
+    if (props.routeTarget() === "cloud") {
+      const count = configuredProviderCount();
+      return count >= 2
+        ? `${L("models.cloudSubTab")} · ${L("models.cloudServicesReady", { count })}`
+        : L("models.cloudSubTab");
+    }
+    const { usableBudgetGb, totalRamGb } = props.hardware();
+    const budget = L("models.memoryBudget", { usable: usableBudgetGb, total: totalRamGb });
+    const rssMb = props.engineRssMb();
+    if (rssMb === null) return budget;
+    return `${L("models.memoryUsed", { gb: (rssMb / 1024).toFixed(1) })} · ${budget}`;
+  };
 
   const effectiveBaseUrl = (prov: CloudProviderPreset) =>
     props.cloudProviderUrls()[prov.id]?.trim() || prov.baseUrl;
@@ -278,21 +296,13 @@ export function ModelsTab(props: SettingsModalProps) {
             <View class="flex-1 min-w-0">
               <Text class="text-sm font-medium text-foreground" style={{ numberOfLines: 1 }}>
                 {props.routeTarget() === "cloud"
-                  ? props.cloudConfig().model || L("models.notSelected")
+                  ? friendlyModelName(props.cloudConfig().model) || L("models.notSelected")
                   : props.runningModelId()
-                    ? (props.runningModelId() ?? "")
+                    ? localModelName(props.runningModelId() ?? "")
                     : L("models.localStandby")}
               </Text>
               <Text class="text-xs text-muted-foreground mt-0.5">
-                {!cloudOnly && props.engineRssMb() !== null
-                  ? `RSS ${((props.engineRssMb() ?? 0) / 1024).toFixed(1)} GB · `
-                  : ""}
-                {!cloudOnly
-                  ? `${props.hardware().usableBudgetGb} / ${props.hardware().totalRamGb} GB RAM`
-                  : L("models.cloudSubTab")}
-                {configuredProviderCount() >= 2
-                  ? ` · Failover (${configuredProviderCount()})`
-                  : ""}
+                {routeSummary()}
               </Text>
               {(() => {
                 const u = getDailyUsageSummary();
@@ -349,7 +359,6 @@ export function ModelsTab(props: SettingsModalProps) {
       </View>
       </If>
 
-      {/* SUB-TAB 1: LOCAL MODELS */}
       <If when={!cloudOnly && props.modelsSubTab() === "local"}>
         <View class="flex-col gap-3">
           <If when={Boolean(props.downloadProgress())}>
@@ -448,7 +457,6 @@ export function ModelsTab(props: SettingsModalProps) {
         </View>
       </If>
 
-      {/* SUB-TAB 2: CLOUD PROVIDERS (Official CLI Backends, OpenRouter OAuth, Official APIs, Coding Plans & Local Gateway) */}
       <If when={cloudOnly || props.modelsSubTab() === "cloud"}>
         <View class="flex-col gap-3">
           <If when={isWeb}>
@@ -577,11 +585,7 @@ export function ModelsTab(props: SettingsModalProps) {
                         </If>
                         <If when={cooldownSec() === 0 && health().requestsToday > 0}>
                           <Text class="text-xs text-muted-foreground">
-                            {health().requestsToday} req ·{" "}
-                            {health().outputTokensToday >= 1000
-                              ? `${(health().outputTokensToday / 1000).toFixed(1)}k`
-                              : health().outputTokensToday}{" "}
-                            tok
+                            {L("models.requestsToday", { count: health().requestsToday })}
                           </Text>
                         </If>
                         <View
@@ -657,7 +661,7 @@ export function ModelsTab(props: SettingsModalProps) {
                                           {gw().name}
                                         </Text>
                                         <Text class="text-xs text-muted-foreground">
-                                          :{gw().port} · {gw().models.length} models
+                                          :{gw().port} · {L("models.cliModelCount", { count: gw().models.length })}
                                         </Text>
                                       </View>
                                       <View
@@ -676,72 +680,6 @@ export function ModelsTab(props: SettingsModalProps) {
                             </If>
                           </View>
                         </If>
-                        {/* Official CLI Session Banner (auto-sync status & models, zero manual typing) */}
-                        <If when={prov().category === "cli-agent"}>
-                          <View class="flex-row items-center justify-between gap-2 px-3 py-2 rounded-xl bg-background">
-                            <Text class="text-xs text-muted-foreground flex-1">
-                              {L("models.cliSessionHint")}
-                            </Text>
-                            <View class="flex-row items-center gap-1.5">
-                              <View
-                                role="button"
-                                class="px-2.5 py-1 rounded-lg bg-primary active:scale-95"
-                                onPress={() => {
-                                  const agentId =
-                                    prov().id === "claude-cli"
-                                      ? "claude"
-                                      : prov().id === "codex-cli"
-                                        ? "codex"
-                                        : "gemini";
-                                  void detectInstalledCliAgents().then((list) => {
-                                    const match = list.find((c) => c.id === agentId);
-                                    if (!match || !match.installed) {
-                                      props.onNotice(L("models.cliStatusNotInstalled"));
-                                      return;
-                                    }
-                                    if (match.discoveredModels.length > 0) {
-                                      props.onSetProviderModels(prov().id, match.discoveredModels);
-                                    }
-                                    props.onNotice(
-                                      match.authStatus === "ready"
-                                        ? L("models.cliSyncReady", {
-                                            account: match.accountLabel || match.version || agentId,
-                                            count: match.discoveredModels.length,
-                                          })
-                                        : L("models.cliSyncNeedsLogin", { cmd: match.loginCmd }),
-                                    );
-                                  });
-                                }}
-                              >
-                                <Text class="text-xs font-medium text-primary-foreground">
-                                  {L("models.cliSyncBtn")}
-                                </Text>
-                              </View>
-                              <View
-                                role="button"
-                                class="px-2.5 py-1 rounded-lg bg-background border border-border/80 hover:bg-muted/80 active:scale-95"
-                                onPress={() => {
-                                  const agentId =
-                                    prov().id === "claude-cli"
-                                      ? "claude"
-                                      : prov().id === "codex-cli"
-                                        ? "codex"
-                                        : "gemini";
-                                  const cmd = CLI_AGENT_DEFINITIONS[agentId].loginCmd;
-                                  void Clipboard.writeText(cmd).then(() =>
-                                    props.onNotice(L("connectors.copiedGatewayUrl", { url: cmd })),
-                                  );
-                                }}
-                              >
-                                <Text class="text-xs font-medium text-foreground">
-                                  {L("models.cliCopyLogin")}
-                                </Text>
-                              </View>
-                            </View>
-                          </View>
-                        </If>
-                        {/* API Key + Fetch (non-CLI HTTP providers) */}
-                        <If when={prov().category !== "cli-agent"}>
                         <View class="flex-col gap-1">
                           <Text class="text-xs font-medium text-muted-foreground">
                             {L("models.apiKeyLabel")}
@@ -788,7 +726,6 @@ export function ModelsTab(props: SettingsModalProps) {
                             onChange={(e) => props.onSaveProviderUrl(prov().id, e.value)}
                           />
                         </View>
-                        </If>
 
                         {/* Model Pills + Manual Model ID Input */}
                         <View class="flex-col gap-1.5">
@@ -815,6 +752,7 @@ export function ModelsTab(props: SettingsModalProps) {
                                   return (
                                     <View
                                       role="button"
+                                      tooltip={modelId()}
                                       class={`px-2.5 py-1 rounded-lg border transition-colors ${
                                         isCurrent()
                                           ? "bg-primary border-primary"
@@ -835,7 +773,7 @@ export function ModelsTab(props: SettingsModalProps) {
                                             : "text-foreground"
                                         }`}
                                       >
-                                        {modelId()}
+                                        {friendlyModelName(modelId())}
                                       </Text>
                                     </View>
                                   );
@@ -862,27 +800,24 @@ export function ModelsTab(props: SettingsModalProps) {
                             </View>
                           </If>
 
-                          {/* Manual Model ID Adder (hidden for CLI agents since models auto-sync from local CLI) */}
-                          <If when={prov().category !== "cli-agent"}>
-                            <View class="flex-row items-center gap-2 pt-0.5">
-                              <Input
-                                class="flex-1 px-2.5 py-1 rounded-lg bg-background border border-input text-xs text-foreground placeholder:text-muted-foreground"
-                                placeholder={L("models.manualModelPlaceholder")}
-                                value={customModelDraft()}
-                                onChange={(e) => customModelDraft.set(e.value)}
-                                onSubmit={() => handleAddManualModel(prov())}
-                              />
-                              <View
-                                role="button"
-                                class="px-2.5 py-1 rounded-lg bg-background border border-border/80 hover:bg-muted/80"
-                                onPress={() => handleAddManualModel(prov())}
-                              >
-                                <Text class="text-xs font-medium text-foreground">
-                                  {L("common.addPlus")}
-                                </Text>
-                              </View>
+                          <View class="flex-row items-center gap-2 pt-0.5">
+                            <Input
+                              class="flex-1 px-2.5 py-1 rounded-lg bg-background border border-input text-xs text-foreground placeholder:text-muted-foreground"
+                              placeholder={L("models.manualModelPlaceholder")}
+                              value={customModelDraft()}
+                              onChange={(e) => customModelDraft.set(e.value)}
+                              onSubmit={() => handleAddManualModel(prov())}
+                            />
+                            <View
+                              role="button"
+                              class="px-2.5 py-1 rounded-lg bg-background border border-border/80 hover:bg-muted/80"
+                              onPress={() => handleAddManualModel(prov())}
+                            >
+                              <Text class="text-xs font-medium text-foreground">
+                                {L("common.addPlus")}
+                              </Text>
                             </View>
-                          </If>
+                          </View>
                         </View>
                       </View>
                     </If>

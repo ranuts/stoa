@@ -1,8 +1,11 @@
+import { wholeRequest } from "../../rag";
 import { cleanup, Clipboard, computed, effect, Image, signal, Text, View } from "nsh";
 import { Input, Tooltip } from "nsh/base";
 import { Menu } from "nsh/desktop";
 import { stripLeakedToolCalls } from "../../agent-runner";
 import { tr, type I18nKey, type Locale, type UiStrings } from "../../i18n";
+import { friendlyModelName } from "../../model-names";
+import type { ProcessView } from "../../storage";
 import { parseStreamingBlocksCached } from "../../stream-smooth";
 import type { TaskTurn } from "../../task-state";
 import type { ArtifactItem, ChatMessage } from "../../types";
@@ -39,6 +42,7 @@ export interface TurnViewProps {
   busy: () => boolean;
   overlay: () => StreamingOverlay | null;
   speakingMsgId: () => string | null;
+  processView: () => ProcessView;
   actions: TurnActions;
 }
 
@@ -99,7 +103,9 @@ export function TurnView(props: TurnViewProps) {
     live() ? parseStreamingBlocksCached(content()) : parseCompletedBlocksCached(reply()?.id ?? "", content()),
   );
   const settled = () => !props.running() && Boolean(reply());
-  const reasoningOpen = signal(false);
+  const processToggled = signal<boolean | null>(null);
+  const reasoningToggled = signal<boolean | null>(null);
+  const reasoningOpen = () => reasoningToggled() ?? props.processView() === "open";
   const copied = signal(false);
   const editDraft = signal<string | null>(null);
 
@@ -136,7 +142,7 @@ export function TurnView(props: TurnViewProps) {
           ? {
               label: L("task.editRequest"),
               disabled: props.busy(),
-              onSelect: () => editDraft.set(u.content),
+              onSelect: () => editDraft.set(wholeRequest(u.content, r.supplements)),
             }
           : false,
       ],
@@ -190,6 +196,9 @@ export function TurnView(props: TurnViewProps) {
             locale={props.locale}
             reply={() => reply() ?? { id: "", role: "assistant", content: "" }}
             reasoning={reasoning}
+            processView={props.processView}
+            toggled={processToggled}
+            onToggle={(open) => processToggled.set(open)}
           />
         </View>
       </If>
@@ -205,12 +214,23 @@ export function TurnView(props: TurnViewProps) {
           running={() => false}
           locale={props.locale}
           t={props.t}
+          processView={props.processView}
+          toggled={processToggled}
+          onToggle={(open) => processToggled.set(open)}
           reasoningExpanded={reasoningOpen}
-          onToggleReasoning={() => reasoningOpen.update((v) => !v)}
+          onToggleReasoning={() => reasoningToggled.set(!reasoningOpen())}
           onOpenArtifact={props.actions.onOpenArtifact}
           onCopied={props.actions.onNotice}
         />
       </If>
+
+      <Each of={reply()?.supplements ?? []} key={(s) => s.id}>
+        {(added) => (
+          <View selectable class="mb-4 self-start max-w-full px-4 py-2.5 rounded-2xl bg-secondary">
+            <Text class="text-sm leading-6 text-foreground">{added().text}</Text>
+          </View>
+        )}
+      </Each>
 
       <View selectable>
         <MarkdownBlocks
@@ -290,7 +310,7 @@ export function TurnView(props: TurnViewProps) {
 
       <If when={settled() && Boolean(reply()?.routeReason)}>
         <Text class="mt-3 text-xs text-muted-foreground">
-          {[reply()?.modelName ?? "", reply()?.routeReason ?? ""].filter(Boolean).join(" · ")}
+          {[friendlyModelName(reply()?.modelName ?? ""), reply()?.routeReason ?? ""].filter(Boolean).join(" · ")}
         </Text>
       </If>
       <If when={settled() && Boolean(content())}>

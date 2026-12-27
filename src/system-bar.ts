@@ -69,7 +69,7 @@ export function syncSystemBars(s: SystemBarState): void {
       label: zh ? "文件" : "File",
       submenu: [
         {
-          label: zh ? "新建对话" : "New Thread",
+          label: zh ? "新建对话" : "New Conversation",
           shortcut: "mod+n",
           onSelect: s.onNewThread,
         },
@@ -80,7 +80,7 @@ export function syncSystemBars(s: SystemBarState): void {
         },
         { type: "separator" },
         {
-          label: zh ? "导出当前对话为 Markdown" : "Export Thread as Markdown",
+          label: zh ? "导出当前对话为 Markdown" : "Export Conversation as Markdown",
           shortcut: "mod+e",
           onSelect: s.onExportMarkdown,
         },
@@ -231,7 +231,7 @@ export function syncSystemBars(s: SystemBarState): void {
       onSelect: s.onOpenQuickAsk,
     },
     {
-      label: zh ? "新建对话" : "New Thread",
+      label: zh ? "新建对话" : "New Conversation",
       onSelect: () => {
         s.onNewThread();
         Window.get("main")?.focus();
@@ -263,7 +263,7 @@ export function syncSystemBars(s: SystemBarState): void {
 
   const dockMenu: MenuItem[] = [
     {
-      label: zh ? "新建对话" : "New Thread",
+      label: zh ? "新建对话" : "New Conversation",
       onSelect: () => {
         s.onNewThread();
         Window.get("main")?.focus();

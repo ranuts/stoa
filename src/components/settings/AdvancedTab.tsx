@@ -95,7 +95,20 @@ export function AdvancedTab(props: SettingsModalProps) {
         title={L("settings.tabRuntime")}
       />
 
-      {/* Section 0: Cross-Platform On-Demand Runtime Dependencies */}
+      <View class="flex-col gap-1.5">
+        <SectionLabel id="advanced.sectionEngine" title={L("advanced.sectionEngine")} />
+        <View class="rounded-2xl bg-secondary">
+          <SegmentedRow
+            label={L("advanced.contextKv")}
+            desc={L("advanced.contextKvDesc")}
+            value={props.contextMode}
+            options={CONTEXT_MODES.map((id) => ({ id, label: CTX_LABELS[id] }))}
+            last
+            onChange={props.onSelectContextMode}
+          />
+        </View>
+      </View>
+
       <If when={props.desktop}>
         <View class="flex-col gap-1.5">
           <View class="flex-row items-end justify-between pr-4">
@@ -168,53 +181,26 @@ export function AdvancedTab(props: SettingsModalProps) {
         </View>
       </If>
 
-      {/* Section 1: Engine & Memory */}
-      <View class="flex-col gap-1.5">
-        <SectionLabel id="advanced.sectionEngine" title={L("advanced.sectionEngine")} />
-        <View class="rounded-2xl bg-secondary">
-          <If when={props.isMac}>
-            <SegmentedRow
-              label={L("advanced.inferenceBackend")}
-              value={props.engineBackend}
-              options={[
-                { id: "llama.cpp", label: "llama.cpp" },
-                { id: "mlx", label: "Apple MLX" },
-              ]}
-              onChange={(next) => {
-                if (next !== props.engineBackend()) props.onToggleBackend();
-              }}
-            />
-          </If>
-          <SegmentedRow
-            label={L("advanced.contextKv")}
-            desc={L("advanced.contextKvDesc")}
-            value={props.contextMode}
-            options={CONTEXT_MODES.map((id) => ({ id, label: CTX_LABELS[id] }))}
-            last
-            onChange={props.onSelectContextMode}
-          />
-        </View>
-      </View>
+      <StorageCard {...props} />
 
-      {/* Progressive Disclosure: Pro / Low-Level Tuning, Eco/JSON Modes & KV Snapshots */}
       <View class="flex-col gap-1.5">
+        <SectionLabel id="advanced.proTuningTitle" title={L("advanced.proTuningTitle")} />
         <View class="rounded-2xl bg-secondary overflow-hidden">
           <View
             role="button"
             class="px-4 py-3 flex-row items-center justify-between gap-3 hover:bg-muted/40 active:opacity-80 transition-colors"
             onPress={() => proTuningOpen.update((v) => !v)}
           >
-            <View class="flex-1 min-w-0">
-              <Text class="text-sm font-medium text-foreground">
-                {L("advanced.proTuningTitle")}
-              </Text>
-              <Text class="text-xs text-muted-foreground mt-0.5">
-                {SPEC_LABELS[props.specMode()]}
-                {props.ecoMode() ? " · Eco ON" : ""}
-                {props.strictJson() ? " · JSON ON" : ""}
-                {props.cpuMoeOffload() ? " · MoE Offload" : ""}
-              </Text>
-            </View>
+            <Text class="flex-1 min-w-0 text-sm text-foreground">
+              {[
+                SPEC_LABELS[props.specMode()],
+                props.ecoMode() ? L("advanced.ecoMode") : "",
+                props.strictJson() ? L("advanced.strictJson") : "",
+                props.cpuMoeOffload() ? L("advanced.moeOffload") : "",
+              ]
+                .filter(Boolean)
+                .join(" · ")}
+            </Text>
             <View class="px-2.5 py-1 rounded-md bg-background">
               <Text class="text-xs font-medium text-foreground">
                 {proTuningOpen() ? L("common.hide") : L("common.configure")}
@@ -224,6 +210,19 @@ export function AdvancedTab(props: SettingsModalProps) {
 
           <If when={proTuningOpen()}>
             <View class="border-t border-border/60 flex-col">
+              <If when={props.isMac}>
+                <SegmentedRow
+                  label={L("advanced.inferenceBackend")}
+                  value={props.engineBackend}
+                  options={[
+                    { id: "llama.cpp", label: "llama.cpp" },
+                    { id: "mlx", label: "Apple MLX" },
+                  ]}
+                  onChange={(next) => {
+                    if (next !== props.engineBackend()) props.onToggleBackend();
+                  }}
+                />
+              </If>
               <SegmentedRow
                 label={L("advanced.specDecode")}
                 desc={L("advanced.specDecodeDesc")}
@@ -312,9 +311,6 @@ export function AdvancedTab(props: SettingsModalProps) {
           </If>
         </View>
       </View>
-
-      {/* Section 3: Local Storage, Cache Cleanup, Backups & Stored Credentials */}
-      <StorageCard {...props} />
     </View>
   );
 }

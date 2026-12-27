@@ -5,11 +5,14 @@ import {
   filterConnectorCatalog,
   type ConnectorCatalogEntry,
 } from "../../connectors";
-import { DEFAULT_MCP_SERVER_URL, getMobilePairingLink } from "../../gateway";
 import { tr, type I18nKey } from "../../i18n";
-import { loadCloudApiKeySecure, saveCloudApiKeySecure } from "../../keychain";
 import { Icon } from "../Icon";
-import { ConfirmActionButton, SettingsPageHeader, type SettingsModalProps } from "./shared";
+import {
+  ConfirmActionButton,
+  SectionLabel,
+  SettingsPageHeader,
+  type SettingsModalProps,
+} from "./shared";
 
 interface ConnectorRuntimeView {
   connected: boolean;
@@ -21,34 +24,19 @@ interface ConnectorRuntimeView {
 }
 
 export function ConnectorsTab(props: SettingsModalProps) {
-  const expandedForm = signal<"mcp" | "github" | "gmail" | null>(null);
   const connectorSearch = signal("");
   const copiedHelperId = signal<string | null>(null);
   const searchKeyDraft = signal(props.searchApiKey());
-  const mcpUrlDraft = signal(props.mcpUrl());
-  const mcpTokenDraft = signal("");
   const regNameDraft = signal("");
   const regTransport = signal<"http" | "stdio">("http");
   const regTargetDraft = signal("");
   const regArgsDraft = signal("");
+  const regTokenDraft = signal("");
   const regFormOpen = signal(false);
   const L = (k: I18nKey, p?: Record<string, string | number>) => tr(props.locale(), k, p);
   const filteredConnectors = computed(() =>
     filterConnectorCatalog(CONNECTOR_CATALOG, connectorSearch(), props.desktop),
   );
-
-  const openConnectorForm = (kind: "mcp" | "github" | "gmail", defaultUrl: string) => {
-    if (expandedForm() === kind) {
-      expandedForm.set(null);
-      return;
-    }
-    expandedForm.set(kind);
-    mcpUrlDraft.set(kind === "mcp" ? props.mcpUrl() || defaultUrl : defaultUrl);
-    mcpTokenDraft.set("");
-    void loadCloudApiKeySecure(`mcp-${kind}`).then((saved) => {
-      if (expandedForm() === kind && saved) mcpTokenDraft.set(saved);
-    });
-  };
 
   const copyHelper = (id: string, text: string) => {
     void Clipboard.writeText(text).then(() => {
@@ -102,7 +90,7 @@ export function ConnectorsTab(props: SettingsModalProps) {
           onHelper: () => {},
         };
       }
-      case "context7": {
+      default: {
         const conn = props.mcpConn();
         const isC7 = Boolean(conn) && props.mcpUrl().includes("context7.com");
         return {
@@ -116,39 +104,6 @@ export function ConnectorsTab(props: SettingsModalProps) {
           onHelper: () => {},
         };
       }
-      case "gateway": {
-        const running = props.gatewayRunning();
-        const pairLink = running ? getMobilePairingLink() : null;
-        return {
-          connected: running,
-          statusText: running ? ":11435 · API + Mobile" : "",
-          actionLabel: running ? L("common.stop") : L("common.start"),
-          onAction: () => props.onToggleGateway(),
-          helperLabel: pairLink
-            ? L("remote.copyPairLink")
-            : running
-              ? DEFAULT_MCP_SERVER_URL
-              : "",
-          onHelper: () => copyHelper("gateway", pairLink || DEFAULT_MCP_SERVER_URL),
-        };
-      }
-      case "mcp-custom": {
-        const conn = props.mcpConn();
-        const urlLower = props.mcpUrl().toLowerCase();
-        const isCustom =
-          Boolean(conn) &&
-          !urlLower.includes("context7.com") &&
-          !urlLower.includes("github") &&
-          !urlLower.includes("gmail");
-        return {
-          connected: isCustom,
-          statusText: isCustom ? (conn?.serverName ?? "") : "",
-          actionLabel: L("common.configure"),
-          onAction: () => openConnectorForm("mcp", props.mcpUrl()),
-          helperLabel: "",
-          onHelper: () => {},
-        };
-      }
     }
   };
 
@@ -156,21 +111,8 @@ export function ConnectorsTab(props: SettingsModalProps) {
     <View class="flex-col gap-4">
       <SettingsPageHeader
         title={L("settings.tabIntegrations")}
-        right={
-          <View
-            role="button"
-            class="px-2.5 py-1.5 rounded-lg bg-background border border-border/80 hover:bg-muted/80 active:scale-95 flex-row items-center gap-1 transition-all duration-150 shrink-0"
-            onPress={() => openConnectorForm("mcp", props.mcpUrl())}
-          >
-            <Icon name="plus" size={12} tone="foreground" />
-            <Text class="text-xs font-medium text-foreground">
-              {L("connectors.customMcpBtn")}
-            </Text>
-          </View>
-        }
       />
 
-      {/* Live Search Bar */}
       <View class="px-3 py-1.5 rounded-2xl bg-secondary flex-row items-center gap-2">
         <Icon name="search" size={13} tone="muted" />
         <Input
@@ -191,392 +133,333 @@ export function ConnectorsTab(props: SettingsModalProps) {
         </If>
       </View>
 
-      {/* Inline Authenticated MCP Form (GitHub / Gmail / Custom Streamable HTTP) */}
-      <If when={expandedForm() !== null}>
-        <View class="rounded-2xl bg-secondary p-4 flex-col gap-2">
-          <View class="flex-row items-center justify-between">
-            <Text class="text-sm font-medium text-foreground">
-              {expandedForm() === "github"
-                ? "GitHub Remote MCP"
-                : expandedForm() === "gmail"
-                  ? "Google Gmail MCP"
-                  : L("connectors.customMcpTitle")}
+      <View class="flex-col gap-1.5">
+        <SectionLabel id="connectors.title" title={L("connectors.title")} />
+        <View class="rounded-2xl bg-secondary">
+          <Each of={filteredConnectors()} key={(e) => e.id}>
+            {(entry, idx) => {
+              const rt = computed(() => runtimeFor(entry()));
+              return (
+                <View
+                  class={`px-4 py-3 flex-row items-center justify-between gap-3 ${
+                    idx() > 0 ? "border-t border-border/60" : ""
+                  }`}
+                >
+                  <View class="flex-row items-center gap-3 flex-1 min-w-0">
+                    <View class="w-9 h-9 rounded-xl bg-background items-center justify-center">
+                      <Icon
+                        name={entry().icon}
+                        size={16}
+                        tone={rt().connected ? "accent" : "foreground"}
+                      />
+                    </View>
+                    <View class="flex-1 min-w-0">
+                      <View class="flex-row items-center gap-1.5">
+                        <Text class="text-sm font-medium text-foreground">{entry().name}</Text>
+                        <If when={rt().connected}>
+                          <View
+                            class="w-1.5 h-1.5 rounded-full"
+                            style={{ backgroundColor: "#28a948" }}
+                          />
+                        </If>
+                      </View>
+                      <Text
+                        class="text-xs text-muted-foreground mt-0.5"
+                        style={{ numberOfLines: 1 }}
+                      >
+                        {rt().statusText
+                          ? `${rt().statusText} · ${zh() ? entry().descZh : entry().descEn}`
+                          : zh()
+                            ? entry().descZh
+                            : entry().descEn}
+                      </Text>
+                      <If when={Boolean(rt().helperLabel)}>
+                        <View
+                          role="button"
+                          class="mt-1 self-start active:scale-95 transition-all duration-150"
+                          onPress={() => rt().onHelper()}
+                        >
+                          <Text class="text-xs text-accent">
+                            {copiedHelperId() === entry().id
+                              ? `✓ ${L("common.copied")}`
+                              : `${rt().helperLabel} ↗`}
+                          </Text>
+                        </View>
+                      </If>
+                    </View>
+                  </View>
+                  <View
+                    role="button"
+                    class="px-3 py-1.5 rounded-lg border border-border/80 bg-background hover:bg-muted active:scale-95 transition-all duration-150"
+                    onPress={() => rt().onAction()}
+                  >
+                    <Text
+                      class={`text-xs font-medium ${
+                        rt().connected ? "text-muted-foreground" : "text-foreground"
+                      }`}
+                    >
+                      {rt().actionLabel}
+                    </Text>
+                  </View>
+                </View>
+              );
+            }}
+          </Each>
+        </View>
+      </View>
+
+      <View class="flex-col gap-1.5">
+        <SectionLabel id="searchApi.title" title={L("searchApi.title")} />
+        <View class="rounded-2xl bg-secondary p-4 flex-col gap-2.5">
+          <View class="flex-row items-center justify-between gap-2">
+            <Text class="flex-1 min-w-0 text-xs text-muted-foreground">
+              {L("searchApi.desc")}
             </Text>
-            <View
-              role="button"
-              accessibilityLabel={L("connectors.closeForm")}
-              class="w-6 h-6 rounded-md items-center justify-center hover:bg-muted"
-              onPress={() => expandedForm.set(null)}
-            >
-              <Text class="text-xs text-muted-foreground">×</Text>
-            </View>
-          </View>
-          <If when={expandedForm() === "gmail" && Boolean(props.chromeMcpConn())}>
-            <Text class="text-xs text-accent">
-              {L("connectors.gmailChromeReuseHint")}
-            </Text>
-          </If>
-          <View class="flex-col gap-2">
-            <Input
-              class="w-full px-3 py-1.5 rounded-lg bg-background border border-border text-xs text-foreground placeholder:text-muted-foreground"
-              placeholder={
-                expandedForm() === "gmail"
-                  ? "https://your-google-gmail-mcp-endpoint/mcp (OAuth 2.1)"
-                  : "https://api.githubcopilot.com/mcp/"
+            <If
+              when={
+                props.searchApiProvider() !== "none" &&
+                props.searchApiKey().trim().length > 0
               }
-              value={mcpUrlDraft()}
-              onChange={(e) => mcpUrlDraft.set(e.value)}
-            />
-            <View class="flex-row gap-2">
+            >
+              <View class="px-1.5 py-0.5 rounded-full bg-background flex-row items-center gap-1">
+                <View
+                  class="w-1.5 h-1.5 rounded-full"
+                  style={{ backgroundColor: "#28a948" }}
+                />
+                <Text class="text-xs font-medium text-muted-foreground">
+                  {L("searchApi.savedBadge")}
+                </Text>
+              </View>
+            </If>
+          </View>
+
+          <View class="flex-row items-center gap-1.5 p-0.5 rounded-lg bg-foreground/5 self-start">
+            {(["none", "tavily", "brave"] as const).map((prov) => {
+              const active = () => props.searchApiProvider() === prov;
+              const label = () =>
+                prov === "none"
+                  ? L("searchApi.none")
+                  : prov === "tavily"
+                    ? L("searchApi.tavily")
+                    : L("searchApi.brave");
+              return (
+                <View
+                  role="button"
+                  class={`px-2.5 py-1 rounded-md transition-all duration-150 ${
+                    active() ? "bg-background shadow-xs" : "hover:bg-background/50"
+                  }`}
+                  onPress={() => props.onSetSearchApiProvider(prov)}
+                >
+                  <Text
+                    class={`text-xs ${
+                      active() ? "font-medium text-foreground" : "text-muted-foreground"
+                    }`}
+                  >
+                    {label()}
+                  </Text>
+                </View>
+              );
+            })}
+          </View>
+
+          <If when={props.searchApiProvider() !== "none"}>
+            <View class="flex-row items-center gap-2">
               <Input
                 class="flex-1 px-3 py-1.5 rounded-lg bg-background border border-border text-xs text-foreground placeholder:text-muted-foreground"
                 masked
-                placeholder={L("connectors.oauthOrTokenPlaceholder")}
-                value={mcpTokenDraft()}
-                onChange={(e) => mcpTokenDraft.set(e.value)}
+                placeholder={L("searchApi.keyPlaceholder")}
+                value={searchKeyDraft()}
+                onChange={(e) => searchKeyDraft.set(e.value)}
               />
               <View
                 role="button"
-                class="px-3 py-1.5 rounded-lg bg-primary justify-center active:scale-95"
-                onPress={() => {
-                  const kind = expandedForm() ?? "mcp";
-                  const tok = mcpTokenDraft().trim();
-                  if (tok) void saveCloudApiKeySecure(tok, `mcp-${kind}`);
-                  props.onConnectMcp(mcpUrlDraft().trim(), tok || undefined);
-                }}
+                class="px-3 py-1.5 rounded-lg bg-primary justify-center active:scale-95 transition-all duration-150"
+                onPress={() => props.onSaveSearchApiKey(searchKeyDraft().trim())}
               >
                 <Text class="text-xs font-medium text-primary-foreground">
-                  {props.t().connect}
+                  {L("searchApi.save")}
                 </Text>
               </View>
-            </View>
-          </View>
-        </View>
-      </If>
-
-      {/* Declarative Connector Catalog */}
-      <View class="rounded-2xl bg-secondary">
-        <Each of={filteredConnectors()} key={(e) => e.id}>
-          {(entry, idx) => {
-            const rt = computed(() => runtimeFor(entry()));
-            return (
-              <View
-                class={`px-4 py-3 flex-row items-center justify-between gap-3 ${
-                  idx() > 0 ? "border-t border-border/60" : ""
-                }`}
-              >
-                <View class="flex-row items-center gap-3 flex-1 min-w-0">
-                  <View class="w-9 h-9 rounded-xl bg-background items-center justify-center">
-                    <Icon
-                      name={entry().icon}
-                      size={16}
-                      tone={rt().connected ? "accent" : "foreground"}
-                    />
-                  </View>
-                  <View class="flex-1 min-w-0">
-                    <View class="flex-row items-center gap-1.5">
-                      <Text class="text-sm font-medium text-foreground">{entry().name}</Text>
-                      <View class="px-1.5 py-0.5 rounded-md bg-background">
-                        <Text class="text-xs text-muted-foreground">{entry().badge}</Text>
-                      </View>
-                      <If when={rt().connected}>
-                        <View
-                          class="w-1.5 h-1.5 rounded-full"
-                          style={{ backgroundColor: "#28a948" }}
-                        />
-                      </If>
-                    </View>
-                    <Text
-                      class="text-xs text-muted-foreground mt-0.5"
-                      style={{ numberOfLines: 1 }}
-                    >
-                      {rt().statusText
-                        ? `${rt().statusText} · ${zh() ? entry().descZh : entry().descEn}`
-                        : zh()
-                          ? entry().descZh
-                          : entry().descEn}
-                    </Text>
-                    <If when={Boolean(rt().helperLabel)}>
-                      <View
-                        role="button"
-                        class="mt-1 self-start active:scale-95 transition-all duration-150"
-                        onPress={() => rt().onHelper()}
-                      >
-                        <Text class="text-xs text-accent">
-                          {copiedHelperId() === entry().id
-                            ? `✓ ${L("common.copied")}`
-                            : `${rt().helperLabel} ↗`}
-                        </Text>
-                      </View>
-                    </If>
-                  </View>
-                </View>
-                <View
-                  role="button"
-                  class="px-3 py-1.5 rounded-lg border border-border/80 bg-background hover:bg-muted active:scale-95 transition-all duration-150"
-                  onPress={() => rt().onAction()}
-                >
-                  <Text
-                    class={`text-xs font-medium ${
-                      rt().connected ? "text-muted-foreground" : "text-foreground"
-                    }`}
-                  >
-                    {rt().actionLabel}
-                  </Text>
-                </View>
-              </View>
-            );
-          }}
-        </Each>
-      </View>
-
-      {/* Optional Cloud Search API (Tavily / Brave) — zero macOS permission alternative */}
-      <View class="rounded-2xl bg-secondary p-4 flex-col gap-2.5 mt-1">
-        <View class="flex-row items-center justify-between gap-2">
-          <View class="flex-1 min-w-0">
-            <View class="flex-row items-center gap-2">
-              <Text class="text-sm font-medium text-foreground">
-                {L("searchApi.title")}
-              </Text>
-              <If
-                when={
-                  props.searchApiProvider() !== "none" &&
-                  props.searchApiKey().trim().length > 0
-                }
-              >
-                <View class="px-1.5 py-0.5 rounded-full bg-secondary flex-row items-center gap-1">
-                  <View
-                    class="w-1.5 h-1.5 rounded-full"
-                    style={{ backgroundColor: "#28a948" }}
-                  />
-                  <Text class="text-xs font-medium text-muted-foreground">
-                    {L("searchApi.savedBadge")}
-                  </Text>
-                </View>
+              <If when={props.searchApiKey().trim().length > 0}>
+                <ConfirmActionButton
+                  label={L("searchApi.clear")}
+                  confirmLabel={L("common.confirmDelete")}
+                  onConfirm={() => {
+                    searchKeyDraft.set("");
+                    props.onSaveSearchApiKey("");
+                  }}
+                />
               </If>
             </View>
-            <Text class="text-xs text-muted-foreground mt-0.5">
-              {L("searchApi.desc")}
-            </Text>
-          </View>
+          </If>
         </View>
-
-        <View class="flex-row items-center gap-1.5 p-0.5 rounded-lg bg-foreground/5 self-start">
-          {(["none", "tavily", "brave"] as const).map((prov) => {
-            const active = () => props.searchApiProvider() === prov;
-            const label = () =>
-              prov === "none"
-                ? L("searchApi.none")
-                : prov === "tavily"
-                  ? L("searchApi.tavily")
-                  : L("searchApi.brave");
-            return (
-              <View
-                role="button"
-                class={`px-2.5 py-1 rounded-md transition-all duration-150 ${
-                  active() ? "bg-background shadow-xs" : "hover:bg-background/50"
-                }`}
-                onPress={() => props.onSetSearchApiProvider(prov)}
-              >
-                <Text
-                  class={`text-xs ${
-                    active() ? "font-medium text-foreground" : "text-muted-foreground"
-                  }`}
-                >
-                  {label()}
-                </Text>
-              </View>
-            );
-          })}
-        </View>
-
-        <If when={props.searchApiProvider() !== "none"}>
-          <View class="flex-row items-center gap-2">
-            <Input
-              class="flex-1 px-3 py-1.5 rounded-lg bg-background border border-border text-xs text-foreground placeholder:text-muted-foreground"
-              masked
-              placeholder={L("searchApi.keyPlaceholder")}
-              value={searchKeyDraft()}
-              onChange={(e) => searchKeyDraft.set(e.value)}
-            />
-            <View
-              role="button"
-              class="px-3 py-1.5 rounded-lg bg-primary justify-center active:scale-95 transition-all duration-150"
-              onPress={() => props.onSaveSearchApiKey(searchKeyDraft().trim())}
-            >
-              <Text class="text-xs font-medium text-primary-foreground">
-                {L("searchApi.save")}
-              </Text>
-            </View>
-            <If when={props.searchApiKey().trim().length > 0}>
-              <ConfirmActionButton
-                label={L("searchApi.clear")}
-                confirmLabel={L("common.confirmDelete")}
-                onConfirm={() => {
-                  searchKeyDraft.set("");
-                  props.onSaveSearchApiKey("");
-                }}
-              />
-            </If>
-          </View>
-        </If>
       </View>
 
-      {/* Multi-MCP Server Registry (mcp.json · HTTP + stdio) */}
-      <View class="rounded-2xl bg-secondary p-4 flex-col gap-2.5">
-        <View class="flex-row items-center justify-between gap-2">
-          <View class="flex-1 min-w-0">
-            <Text class="text-sm font-medium text-foreground">
-              {L("mcpRegistry.title")}
-            </Text>
-            <Text class="text-xs text-muted-foreground mt-0.5">
+      <View class="flex-col gap-1.5">
+        <SectionLabel id="mcpRegistry.title" title={L("mcpRegistry.title")} />
+        <View class="rounded-2xl bg-secondary p-4 flex-col gap-2.5">
+          <View class="flex-row items-center justify-between gap-2">
+            <Text class="flex-1 min-w-0 text-xs text-muted-foreground">
               {L("mcpRegistry.subtitle")}
             </Text>
-          </View>
-          <View
-            role="button"
-            class="px-2.5 py-1 rounded-lg bg-background border border-border/80 hover:bg-muted"
-            onPress={() => regFormOpen.update((v) => !v)}
-          >
-            <Text class="text-xs font-medium text-foreground">
-              {regFormOpen() ? L("mcpRegistry.close") : L("mcpRegistry.addServer")}
-            </Text>
-          </View>
-        </View>
-
-        <If when={regFormOpen()}>
-          <View class="rounded-lg bg-background p-2.5 flex-col gap-2">
-            <View class="flex-row gap-1.5">
-              {(["http", "stdio"] as const).map((trMode) => (
-                <View
-                  role="button"
-                  class={`px-2.5 py-1 rounded-md border ${
-                    regTransport() === trMode
-                      ? "bg-primary border-primary"
-                      : "bg-background border-border"
-                  }`}
-                  onPress={() => regTransport.set(trMode)}
-                >
-                  <Text
-                    class={`text-xs font-medium ${
-                      regTransport() === trMode ? "text-primary-foreground" : "text-foreground"
-                    }`}
-                  >
-                    {trMode === "http" ? "Streamable HTTP" : "Stdio CLI"}
-                  </Text>
-                </View>
-              ))}
-            </View>
-            <Input
-              class="w-full px-2.5 py-1.5 rounded-lg bg-background border border-border text-xs text-foreground placeholder:text-muted-foreground"
-              placeholder={L("mcpRegistry.namePlaceholder")}
-              value={regNameDraft()}
-              onChange={(e) => regNameDraft.set(e.value)}
-            />
-            <Input
-              class="w-full px-2.5 py-1.5 rounded-lg bg-background border border-border text-xs text-foreground placeholder:text-muted-foreground"
-              placeholder={
-                regTransport() === "http"
-                  ? "https://mcp.example.com/mcp"
-                  : L("mcpRegistry.cmdPlaceholder")
-              }
-              value={regTargetDraft()}
-              onChange={(e) => regTargetDraft.set(e.value)}
-            />
-            <If when={regTransport() === "stdio"}>
-              <Input
-                class="w-full px-2.5 py-1.5 rounded-lg bg-background border border-border text-xs text-foreground placeholder:text-muted-foreground"
-                placeholder={L("mcpRegistry.argsPlaceholder")}
-                value={regArgsDraft()}
-                onChange={(e) => regArgsDraft.set(e.value)}
-              />
-            </If>
-            <View class="flex-row justify-end">
-              <View
-                role="button"
-                class="px-3 py-1 rounded-lg bg-primary"
-                onPress={() => {
-                  const name = regNameDraft().trim();
-                  const target = regTargetDraft().trim();
-                  if (!name || !target || !props.onAddMcpRegistryEntry) return;
-                  const id = name.toLowerCase().replace(/[^a-z0-9_-]+/g, "_") || "mcp";
-                  const args =
-                    regTransport() === "stdio"
-                      ? regArgsDraft()
-                          .trim()
-                          .split(/\s+/)
-                          .filter(Boolean)
-                      : undefined;
-                  props.onAddMcpRegistryEntry({
-                    id,
-                    name,
-                    transport: regTransport(),
-                    ...(regTransport() === "http" ? { url: target } : { command: target, args }),
-                    enabled: true,
-                  });
-                  regNameDraft.set("");
-                  regTargetDraft.set("");
-                  regArgsDraft.set("");
-                  regFormOpen.set(false);
-                }}
-              >
-                <Text class="text-xs font-medium text-primary-foreground">
-                  {L("mcpRegistry.saveConnect")}
-                </Text>
-              </View>
+            <View
+              role="button"
+              class="px-2.5 py-1 rounded-lg bg-background border border-border/80 hover:bg-muted"
+              onPress={() => regFormOpen.update((v) => !v)}
+            >
+              <Text class="text-xs font-medium text-foreground">
+                {regFormOpen() ? L("mcpRegistry.close") : L("mcpRegistry.addServer")}
+              </Text>
             </View>
           </View>
-        </If>
 
-        <If when={(props.mcpRegistryEntries?.() ?? []).length === 0}>
-          <Text class="text-xs text-muted-foreground">
-            {L("mcpRegistry.empty")}
-          </Text>
-        </If>
-
-        <Each of={props.mcpRegistryEntries?.() ?? []} key={(e) => e.id}>
-          {(entry) => {
-            const conn = () =>
-              (props.mcpRegistryConns?.() ?? []).find((c) => c.id === entry().id);
-            return (
-              <View class="py-1.5 border-t border-border/60 flex-row items-center justify-between gap-2">
-                <View class="flex-1 min-w-0">
-                  <Text class="text-xs font-medium text-foreground">
-                    {entry().name} · {entry().transport.toUpperCase()}
-                  </Text>
-                  <Text class="text-xs text-muted-foreground" style={{ numberOfLines: 1 }}>
-                    {conn()?.status === "connected"
-                      ? `${conn()!.tools.length} tools`
-                      : conn()?.status === "error"
-                        ? `Error: ${conn()!.error}`
-                        : entry().enabled
-                          ? L("mcpRegistry.disconnected")
-                          : L("mcpRegistry.disabled")}
-                    {" · "}
-                    {entry().url || `${entry().command ?? ""} ${(entry().args ?? []).join(" ")}`}
-                  </Text>
-                </View>
-                <View class="flex-row items-center gap-1.5">
+          <If when={regFormOpen()}>
+            <View class="rounded-lg bg-background p-2.5 flex-col gap-2">
+              <View class="flex-row gap-1.5">
+                {(["http", "stdio"] as const).map((trMode) => (
                   <View
                     role="button"
-                    class="px-2 py-1 rounded-md bg-muted"
-                    onPress={() => props.onToggleMcpRegistryEntry?.(entry().id)}
+                    class={`px-2.5 py-1 rounded-md border ${
+                      regTransport() === trMode
+                        ? "bg-primary border-primary"
+                        : "bg-background border-border"
+                    }`}
+                    onPress={() => regTransport.set(trMode)}
                   >
-                    <Text class="text-xs text-foreground">
-                      {entry().enabled ? L("mcpRegistry.disable") : L("mcpRegistry.enable")}
+                    <Text
+                      class={`text-xs font-medium ${
+                        regTransport() === trMode ? "text-primary-foreground" : "text-foreground"
+                      }`}
+                    >
+                      {L(trMode === "http" ? "mcpRegistry.byUrl" : "mcpRegistry.byCommand")}
                     </Text>
                   </View>
-                  <ConfirmActionButton
-                    label={L("mcpRegistry.remove")}
-                    confirmLabel={L("common.deleteShort")}
-                    accessibilityLabel={L("mcpRegistry.remove")}
-                    onConfirm={() => props.onRemoveMcpRegistryEntry?.(entry().id)}
-                  />
+                ))}
+              </View>
+              <Input
+                class="w-full px-2.5 py-1.5 rounded-lg bg-background border border-border text-xs text-foreground placeholder:text-muted-foreground"
+                placeholder={L("mcpRegistry.namePlaceholder")}
+                value={regNameDraft()}
+                onChange={(e) => regNameDraft.set(e.value)}
+              />
+              <Input
+                class="w-full px-2.5 py-1.5 rounded-lg bg-background border border-border text-xs text-foreground placeholder:text-muted-foreground"
+                placeholder={
+                  regTransport() === "http"
+                    ? "https://mcp.example.com/mcp"
+                    : L("mcpRegistry.cmdPlaceholder")
+                }
+                value={regTargetDraft()}
+                onChange={(e) => regTargetDraft.set(e.value)}
+              />
+              <If when={regTransport() === "http"}>
+                <Input
+                  class="w-full px-2.5 py-1.5 rounded-lg bg-background border border-border text-xs text-foreground placeholder:text-muted-foreground"
+                  masked
+                  placeholder={L("mcpRegistry.tokenPlaceholder")}
+                  value={regTokenDraft()}
+                  onChange={(e) => regTokenDraft.set(e.value)}
+                />
+              </If>
+              <If when={regTransport() === "stdio"}>
+                <Input
+                  class="w-full px-2.5 py-1.5 rounded-lg bg-background border border-border text-xs text-foreground placeholder:text-muted-foreground"
+                  placeholder={L("mcpRegistry.argsPlaceholder")}
+                  value={regArgsDraft()}
+                  onChange={(e) => regArgsDraft.set(e.value)}
+                />
+              </If>
+              <View class="flex-row justify-end">
+                <View
+                  role="button"
+                  class="px-3 py-1 rounded-lg bg-primary"
+                  onPress={() => {
+                    const name = regNameDraft().trim();
+                    const target = regTargetDraft().trim();
+                    if (!name || !target || !props.onAddMcpRegistryEntry) return;
+                    const id = name.toLowerCase().replace(/[^a-z0-9_-]+/g, "_") || "mcp";
+                    const args =
+                      regTransport() === "stdio"
+                        ? regArgsDraft()
+                            .trim()
+                            .split(/\s+/)
+                            .filter(Boolean)
+                        : undefined;
+                    props.onAddMcpRegistryEntry({
+                      id,
+                      name,
+                      transport: regTransport(),
+                      ...(regTransport() === "http"
+                        ? { url: target, authToken: regTokenDraft().trim() || undefined }
+                        : { command: target, args }),
+                      enabled: true,
+                    });
+                    regNameDraft.set("");
+                    regTargetDraft.set("");
+                    regArgsDraft.set("");
+                    regTokenDraft.set("");
+                    regFormOpen.set(false);
+                  }}
+                >
+                  <Text class="text-xs font-medium text-primary-foreground">
+                    {L("mcpRegistry.saveConnect")}
+                  </Text>
                 </View>
               </View>
-            );
-          }}
-        </Each>
+            </View>
+          </If>
+
+          <If when={(props.mcpRegistryEntries?.() ?? []).length === 0}>
+            <Text class="text-xs text-muted-foreground">
+              {L("mcpRegistry.empty")}
+            </Text>
+          </If>
+
+          <Each of={props.mcpRegistryEntries?.() ?? []} key={(e) => e.id}>
+            {(entry) => {
+              const conn = () =>
+                (props.mcpRegistryConns?.() ?? []).find((c) => c.id === entry().id);
+              return (
+                <View class="py-1.5 border-t border-border/60 flex-row items-center justify-between gap-2">
+                  <View class="flex-1 min-w-0">
+                    <Text class="text-xs font-medium text-foreground">
+                      {entry().name} ·{" "}
+                      {L(entry().transport === "http" ? "mcpRegistry.byUrl" : "mcpRegistry.byCommand")}
+                    </Text>
+                    <Text class="text-xs text-muted-foreground" style={{ numberOfLines: 1 }}>
+                      {conn()?.status === "connected"
+                        ? L("connectors.toolsCount", { count: conn()!.tools.length })
+                        : conn()?.status === "error"
+                          ? (conn()!.error ?? "")
+                          : entry().enabled
+                            ? L("mcpRegistry.disconnected")
+                            : L("mcpRegistry.disabled")}
+                      {" · "}
+                      {entry().url || `${entry().command ?? ""} ${(entry().args ?? []).join(" ")}`}
+                    </Text>
+                  </View>
+                  <View class="flex-row items-center gap-1.5">
+                    <View
+                      role="button"
+                      class="px-2 py-1 rounded-md bg-muted"
+                      onPress={() => props.onToggleMcpRegistryEntry?.(entry().id)}
+                    >
+                      <Text class="text-xs text-foreground">
+                        {entry().enabled ? L("mcpRegistry.disable") : L("mcpRegistry.enable")}
+                      </Text>
+                    </View>
+                    <ConfirmActionButton
+                      label={L("mcpRegistry.remove")}
+                      confirmLabel={L("common.deleteShort")}
+                      accessibilityLabel={L("mcpRegistry.remove")}
+                      onConfirm={() => props.onRemoveMcpRegistryEntry?.(entry().id)}
+                    />
+                  </View>
+                </View>
+              );
+            }}
+          </Each>
+        </View>
       </View>
     </View>
   );

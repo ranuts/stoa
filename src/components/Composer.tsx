@@ -3,6 +3,7 @@ import {
   effect,
   Image,
   keymap,
+  Scroll,
   signal,
   Text,
   View,
@@ -32,18 +33,26 @@ export interface AtMentionItem {
   attached: boolean;
 }
 
+export interface QueuedMessage {
+  id: string;
+  text: string;
+  /** The running reply reads it after its current step instead of leaving it for later. */
+  willRead: boolean;
+}
+
 export interface ComposerProps {
   t: () => UiStrings;
   locale: () => Locale;
   desktop: boolean;
   draft: () => string;
   onDraftChange: (v: string) => void;
-  queuedPrompts: () => string[];
-  /** Absent where stopping the current reply would stop someone else's work. */
-  canSteerNow?: () => boolean;
+  /** What waits to be sent in this conversation, in order. */
+  queued: () => QueuedMessage[];
+  canSteerNow: () => boolean;
   onSteerNow: () => void;
   /** Absent where the queue belongs to another device. */
-  onClearQueue?: () => void;
+  onEditQueued?: (id: string) => void;
+  onRemoveQueued?: (id: string) => void;
   atMentionMatches: () => AtMentionItem[];
   onInsertAtMention: (item: AtMentionItem) => void;
   slashMatches: () => SlashCommand[];
@@ -94,7 +103,6 @@ export interface ComposerProps {
   onCycleMaxTokens: () => void;
   isGenerating: () => boolean;
   canSend: () => boolean;
-  showDisclaimer?: () => boolean;
   popoverPlacement?: "up" | "down";
   focusNonce?: () => number;
   startingModelId?: () => string | null;
@@ -117,7 +125,7 @@ export interface ComposerProps {
   hideWorkspace?: () => boolean;
   /** Requests run on the paired computer. */
   isRemoteMode?: () => boolean;
-  /** Replaces the model, permission, thinking and web buttons. */
+  /** The desktop's model, permission, thinking and web controls. */
   taskControls?: () => JSX.Element;
   onSend: () => void;
   onStop: () => void;
@@ -318,13 +326,6 @@ export function Composer(props: ComposerProps) {
     props.onSend();
   };
 
-  const permissionLabel = () => {
-    const mode = props.permissionMode();
-    if (mode === "ask") return L("composer.permAsk");
-    if (mode === "readonly") return L("composer.permReadonly");
-    return L("composer.permAuto");
-  };
-
   const phone = isMobilePlatform();
 
   const inputBox = () => (
@@ -340,14 +341,7 @@ export function Composer(props: ComposerProps) {
           ? "flex-1 min-w-0 min-h-9 max-h-40 py-1.5 bg-transparent text-base text-foreground placeholder:text-muted-foreground"
           : "w-full min-h-9 max-h-56 py-1 bg-transparent text-sm text-foreground placeholder:text-muted-foreground"
       }
-      placeholder={
-        props.placeholder?.() ??
-        (!props.desktop
-          ? L("composer.placeholderMobile")
-          : props.routeTarget() === "cloud"
-            ? L("composer.placeholderCloud", { model: props.currentModelDisplay() })
-            : L("composer.placeholderLocal"))
-      }
+      placeholder={props.placeholder?.() ?? L("composer.placeholderMobile")}
       value={props.draft()}
       onFocus={() => inputFocused.set(true)}
       onBlur={() => inputFocused.set(false)}
@@ -365,12 +359,6 @@ export function Composer(props: ComposerProps) {
       }}
     />
   );
-
-  /** Automatic routing picks among local models, so elsewhere the mark would promise nothing. */
-  const routesByItself = () =>
-    Boolean(props.autoRoute?.()) &&
-    (!props.desktop ||
-      (props.routeTarget() === "local" && Object.values(props.cachedModels()).some(Boolean)));
 
   const plusButton = () => (
     <View
@@ -420,13 +408,59 @@ export function Composer(props: ComposerProps) {
         <View
           role="button"
           accessibilityLabel={L("composer.clearFolder")}
-          class={`${props.desktop ? "w-5 h-5" : "w-11 h-11 -my-3 -mr-2.5"} rounded items-center justify-center hover:bg-muted`}
+          class="w-5 h-5 rounded items-center justify-center hover:bg-muted"
           onPress={props.onClearWorkspaceDir}
         >
           <Text class="text-xs text-muted-foreground">×</Text>
         </View>
       </View>
     </If>
+  );
+
+  const queueButton = `${props.desktop ? "w-7 h-7" : "w-11 h-11"} rounded-lg hover:bg-muted active:scale-95 items-center justify-center transition-all focus-visible:ring-2 focus-visible:ring-ring`;
+
+  const queueRow = (item: () => QueuedMessage, index: () => number) => (
+    <View class="min-h-11 flex-row items-center gap-1 pl-3 pr-1.5">
+      <View class="flex-1 min-w-0 flex-col py-1">
+        <Text class="text-sm text-foreground" style={{ numberOfLines: 1 }}>
+          {item().text.replace(/\s+/g, " ")}
+        </Text>
+        <Text class="text-xs text-muted-foreground" style={{ numberOfLines: 1 }}>
+          {L(item().willRead ? "queue.willRead" : "queue.waits")}
+        </Text>
+      </View>
+      <If when={index() === 0 && props.canSteerNow()}>
+        <View
+          role="button"
+          class={`${props.desktop ? "h-7" : "h-11"} px-2.5 rounded-lg hover:bg-muted active:scale-95 justify-center transition-all focus-visible:ring-2 focus-visible:ring-ring`}
+          onPress={props.onSteerNow}
+        >
+          <Text class="text-xs font-medium text-foreground">{L("queue.sendNow")}</Text>
+        </View>
+      </If>
+      <If when={Boolean(props.onEditQueued)}>
+        <View
+          role="button"
+          accessibilityLabel={L("queue.edit")}
+          tooltip={<Tooltip>{L("queue.edit")}</Tooltip>}
+          class={queueButton}
+          onPress={() => props.onEditQueued?.(item().id)}
+        >
+          <Icon name="pen-line" size={13} tone="muted" />
+        </View>
+      </If>
+      <If when={Boolean(props.onRemoveQueued)}>
+        <View
+          role="button"
+          accessibilityLabel={L("queue.remove")}
+          tooltip={<Tooltip>{L("queue.remove")}</Tooltip>}
+          class={queueButton}
+          onPress={() => props.onRemoveQueued?.(item().id)}
+        >
+          <Text class="text-sm text-muted-foreground">×</Text>
+        </View>
+      </If>
+    </View>
   );
 
   const sendCluster = () => (
@@ -577,35 +611,16 @@ export function Composer(props: ComposerProps) {
         </View>
       </If>
 
-      {/* Queued Follow-Up Bar */}
-      <If when={props.queuedPrompts().length > 0}>
-        <View class="rounded-xl bg-secondary border border-border/80 px-3 py-2 flex-row items-center justify-between gap-2">
-          <Text class="flex-1 text-xs text-foreground" style={{ numberOfLines: 1 }}>
-            {props.t().queuedLabel} ({props.queuedPrompts().length}): {props.queuedPrompts()[0]}
-          </Text>
-          <View class="flex-row items-center gap-1.5">
-            <If when={props.canSteerNow?.() ?? true}>
-              <View
-                role="button"
-                class="px-2 py-0.5 rounded-md bg-primary"
-                onPress={props.onSteerNow}
-              >
-                <Text class="text-xs font-medium text-primary-foreground">
-                  {props.t().steerNow}
-                </Text>
-              </View>
-            </If>
-            <If when={Boolean(props.onClearQueue)}>
-              <View
-                role="button"
-                accessibilityLabel={L("a11y.clearQueuedPrompts")}
-                class={`${props.desktop ? "w-6 h-6" : "w-11 h-11 -my-2"} rounded-md items-center justify-center hover:bg-muted`}
-                onPress={props.onClearQueue}
-              >
-                <Text class="text-xs text-muted-foreground">×</Text>
-              </View>
-            </If>
-          </View>
+      <If when={props.queued().length > 0}>
+        <View
+          accessibilityLabel={L("queue.title", { count: props.queued().length })}
+          class="rounded-xl bg-secondary border border-border/80 overflow-hidden"
+        >
+          <Scroll class="max-h-44">
+            <Each of={props.queued()} key={(item) => item.id}>
+              {(item, index) => queueRow(item, index)}
+            </Each>
+          </Scroll>
         </View>
       </If>
 
@@ -640,37 +655,14 @@ export function Composer(props: ComposerProps) {
               }`
         }`}
       >
-        {/* Bound Folder / Attached Docs / Images Row (only shown when non-empty) */}
+        {/* Attached Docs / Images Row (only shown when non-empty) */}
         <If
           when={
-            (showsWorkspace() && !props.taskControls) ||
             props.attachedDocs().length > 0 ||
             props.pendingImages().length > 0
           }
         >
           <View class={`flex-row flex-wrap gap-1.5 ${phone ? "px-1.5 pt-1.5 pb-2" : "mb-2.5"}`}>
-            <If when={showsWorkspace() && !props.taskControls}>
-              <View class="px-2.5 py-1 rounded-lg bg-secondary border border-border/80 flex-row items-center gap-1.5">
-                <View
-                  role="button"
-                  class="flex-row items-center gap-1.5 hover:opacity-80"
-                  onPress={() => props.onOpenWorkspacePanel?.()}
-                >
-                  <Icon name="folder" size={12} tone="accent" />
-                  <Text class="text-xs font-medium text-foreground">
-                    {props.workspaceDir().split(/[/\\]/).pop() ?? props.workspaceDir()}
-                  </Text>
-                </View>
-                <View
-                  role="button"
-                  accessibilityLabel={L("composer.clearFolder")}
-                  class={`${props.desktop ? "w-5 h-5" : "w-11 h-11 -my-3 -mr-2.5"} rounded items-center justify-center hover:bg-muted`}
-                  onPress={props.onClearWorkspaceDir}
-                >
-                  <Text class="text-xs text-muted-foreground">×</Text>
-                </View>
-              </View>
-            </If>
             <Each of={props.attachedDocs()} key={(d) => d.id}>
               {(doc) => (
                 <View class="max-w-full px-2.5 py-1 rounded-lg bg-muted flex-row items-center gap-1.5">
@@ -729,22 +721,16 @@ export function Composer(props: ComposerProps) {
                       {plusButton()}
 
                       <If when={Boolean(props.taskControls)}>
-                    {folderButton()}
-                    {props.taskControls?.()}
-                  </If>
+                        {folderButton()}
+                        {props.taskControls?.()}
+                      </If>
 
                       {/* Phones pick the model in the header */}
-                      <If when={(props.desktop || isWebPlatform()) && !props.taskControls}>
+                      <If when={isWebPlatform()}>
                       <View
                         role="button"
                         accessibilityLabel={L("composer.switchModel")}
-                        tooltip={
-                          <Tooltip>
-                            {routesByItself()
-                              ? `${L("mobileHub.autoRouteTitle")} · ${props.currentModelDisplay()}`
-                              : props.currentModelDisplay()}
-                          </Tooltip>
-                        }
+                        tooltip={<Tooltip>{props.currentModelDisplay()}</Tooltip>}
                         class={`h-8 px-2.5 rounded-full active:scale-95 flex-row items-center gap-1.5 transition-all duration-150 focus-visible:ring-2 focus-visible:ring-ring ${
                           props.modelMenuOpen() ? "bg-muted" : "hover:bg-muted/70"
                         }`}
@@ -769,14 +755,10 @@ export function Composer(props: ComposerProps) {
                           }`}
                         />
                         <Text
-                          class={`text-xs leading-4 font-medium text-foreground ${
-                            props.desktop || isWebPlatform() ? "max-w-44" : "max-w-28"
-                          }`}
+                          class="text-xs leading-4 font-medium text-foreground max-w-44"
                           style={{ numberOfLines: 1 }}
                         >
-                          {routesByItself()
-                            ? `✨ ${props.currentModelDisplay()}`
-                            : props.currentModelDisplay()}
+                          {props.currentModelDisplay()}
                         </Text>
                         <If when={Boolean(props.startingModelId?.())}>
                           <Text class="text-xs leading-4 text-muted-foreground">
@@ -803,90 +785,34 @@ export function Composer(props: ComposerProps) {
                         </View>
                       </If>
 
-                      <If when={props.desktop && !props.taskControls}>
-                      <View
-                        role="button"
-                        accessibilityLabel={L("composer.choosePermission")}
-                        tooltip={<Tooltip>{L("composer.permMenuTitle")}</Tooltip>}
-                        class={`h-8 ${props.desktop ? "px-2.5" : "w-8 justify-center"} rounded-full active:scale-95 flex-row items-center gap-1.5 transition-all duration-150 focus-visible:ring-2 focus-visible:ring-ring ${
-                          props.permMenuOpen() ? "bg-muted" : "hover:bg-muted/70"
-                        }`}
-                        onPress={() => {
-                          props.onClosePlusMenu();
-                          props.onCloseModelMenu();
-                          props.onTogglePermMenu();
-                        }}
-                      >
-                        <Icon
-                          name={
-                            props.permissionMode() === "auto"
-                              ? "zap"
-                              : props.permissionMode() === "readonly"
-                                ? "lock"
-                                : "shield"
-                          }
-                          size={12}
-                          tone="muted"
-                        />
-                        <If when={props.desktop}>
-                          <Text class="text-xs leading-4 text-muted-foreground">
-                            {permissionLabel()}
-                          </Text>
-                          <Icon name="chevron-down" size={12} tone="muted" />
-                        </If>
-                      </View>
-                      </If>
-
-                      {/* Direct 1-click Thinking toggle: on mobile show compact labeled pill only when active */}
-                      <If when={(props.desktop || (isWebPlatform() && props.enableThinking())) && !props.taskControls}>
-                      <View
-                        role="button"
-                        accessibilityLabel={props.t().thinkingOn}
-                        tooltip={<Tooltip>{props.t().thinkingOn}</Tooltip>}
-                        class={`${props.desktop ? "h-8" : "h-8 px-2.5"} rounded-full flex-row items-center justify-center gap-1 transition-all duration-150 active:scale-95 focus-visible:ring-2 focus-visible:ring-ring ${
-                          props.enableThinking()
-                            ? "px-2.5 bg-accent/15 border border-accent/30"
-                            : "w-8 hover:bg-muted/70"
-                        }`}
-                        onPress={props.onToggleThinking}
-                      >
-                        <Icon
-                          name="sparkles"
-                          size={13}
-                          tone={props.enableThinking() ? "accent" : "muted"}
-                        />
-                        <If when={props.enableThinking()}>
+                      {/* Direct 1-click off switches, shown only while the mode is on */}
+                      <If when={isWebPlatform() && props.enableThinking()}>
+                        <View
+                          role="button"
+                          accessibilityLabel={props.t().thinkingOn}
+                          tooltip={<Tooltip>{props.t().thinkingOn}</Tooltip>}
+                          class="h-8 px-2.5 rounded-full bg-accent/15 border border-accent/30 flex-row items-center justify-center gap-1 transition-all duration-150 active:scale-95 focus-visible:ring-2 focus-visible:ring-ring"
+                          onPress={props.onToggleThinking}
+                        >
+                          <Icon name="sparkles" size={13} tone="accent" />
                           <Text class="text-xs leading-4 font-medium text-accent">
                             {L("composerBar.think")}
                           </Text>
-                        </If>
-                      </View>
+                        </View>
                       </If>
-
-                      {/* Direct 1-click Web Search toggle: on mobile show compact labeled pill only when active */}
-                      <If when={(props.desktop || (isWebPlatform() && props.webSearchEnabled())) && !props.taskControls}>
-                      <View
-                        role="button"
-                        accessibilityLabel={L("a11y.toggleWebSearch")}
-                        tooltip={<Tooltip>{L("composer.webSearchMenu")}</Tooltip>}
-                        class={`${props.desktop ? "h-8" : "h-8 px-2.5"} rounded-full flex-row items-center justify-center gap-1 transition-all duration-150 active:scale-95 focus-visible:ring-2 focus-visible:ring-ring ${
-                          props.webSearchEnabled()
-                            ? "px-2.5 bg-accent/15 border border-accent/30"
-                            : "w-8 hover:bg-muted/70"
-                        }`}
-                        onPress={props.onToggleWebSearch}
-                      >
-                        <Icon
-                          name="search"
-                          size={13}
-                          tone={props.webSearchEnabled() ? "accent" : "muted"}
-                        />
-                        <If when={props.webSearchEnabled()}>
+                      <If when={isWebPlatform() && props.webSearchEnabled()}>
+                        <View
+                          role="button"
+                          accessibilityLabel={L("a11y.toggleWebSearch")}
+                          tooltip={<Tooltip>{L("composer.webSearchMenu")}</Tooltip>}
+                          class="h-8 px-2.5 rounded-full bg-accent/15 border border-accent/30 flex-row items-center justify-center gap-1 transition-all duration-150 active:scale-95 focus-visible:ring-2 focus-visible:ring-ring"
+                          onPress={props.onToggleWebSearch}
+                        >
+                          <Icon name="search" size={13} tone="accent" />
                           <Text class="text-xs leading-4 font-medium text-accent">
                             {L("composerBar.web")}
                           </Text>
-                        </If>
-                      </View>
+                        </View>
                       </If>
                     </View>
 
@@ -916,14 +842,6 @@ export function Composer(props: ComposerProps) {
         </If>
       </View>
 
-      {/* Quiet AI Disclaimer on Desktop only (mobile stays ultra-clean in thumb zone) */}
-      <If when={props.desktop && (props.showDisclaimer ? props.showDisclaimer() : true)}>
-        <View class="h-4 justify-center">
-          <Text class="text-xs text-muted-foreground/70 text-center">
-            {props.t().aiDisclaimer}
-          </Text>
-        </View>
-      </If>
     </View>
   );
 }

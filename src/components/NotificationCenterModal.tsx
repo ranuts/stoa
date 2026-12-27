@@ -1,4 +1,4 @@
-import { cleanup, computed, effect, keymap, safeArea, Scroll, signal, Text, View } from "nsh";
+import { cleanup, computed, effect, safeArea, Scroll, signal, Text, View } from "nsh";
 import { tr, type I18nKey, type Locale } from "../i18n";
 import { hapticSelection } from "../mobile-haptics";
 import {
@@ -9,7 +9,6 @@ import {
   markAllNotificationsRead,
   markNotificationRead,
   osNotificationPermission,
-  pushAppNotification,
   requestOsNotificationPermission,
   unreadNotificationCount,
   type AppNotificationItem,
@@ -26,7 +25,12 @@ export interface NotificationCenterModalProps {
   onNotice?: (msg: string) => void;
 }
 
-type FilterMode = "all" | "unread" | "alerts";
+type FilterMode = "all" | "unread";
+
+const FILTER_TABS: ReadonlyArray<{ id: FilterMode; labelKey: I18nKey }> = [
+  { id: "all", labelKey: "notifications.filterAll" },
+  { id: "unread", labelKey: "notifications.filterUnread" },
+];
 
 function categoryMeta(cat: NotificationCategory): {
   icon: IconName;
@@ -49,31 +53,26 @@ function categoryMeta(cat: NotificationCategory): {
   return { icon: "bell", dot: "#8a8a94", bgClass: "bg-secondary", tone: "muted" };
 }
 
+function HeaderButton(p: { desktop: boolean; label: string; onPress: () => void }) {
+  return (
+    <View
+      role="button"
+      class={`${p.desktop ? "py-1" : "min-h-11 justify-center"} px-2 rounded-md hover:bg-secondary active:scale-95 transition-colors focus-visible:ring-2 focus-visible:ring-ring`}
+      onPress={p.onPress}
+    >
+      <Text class="text-xs font-medium text-muted-foreground">{p.label}</Text>
+    </View>
+  );
+}
+
 export function NotificationCenterModal(props: NotificationCenterModalProps) {
   const filter = signal<FilterMode>("all");
   const nowTick = signal(0);
   const L = (k: I18nKey, p?: Record<string, string | number>) => tr(props.locale(), k, p);
 
-  const FILTER_TABS: ReadonlyArray<{ id: FilterMode; labelKey: I18nKey }> = [
-    { id: "all", labelKey: "notifications.filterAll" },
-    { id: "unread", labelKey: "notifications.filterUnread" },
-    { id: "alerts", labelKey: "notifications.filterAlerts" },
-  ];
-
-  const alertCount = computed(
-    () =>
-      appNotifications().filter((n) => n.category === "error" || n.category === "approval").length,
+  const filteredItems = computed<AppNotificationItem[]>(() =>
+    filter() === "unread" ? appNotifications().filter((n) => !n.read) : appNotifications(),
   );
-
-  const filteredItems = computed<AppNotificationItem[]>(() => {
-    const all = appNotifications();
-    const mode = filter();
-    if (mode === "unread") return all.filter((n) => !n.read);
-    if (mode === "alerts") {
-      return all.filter((n) => n.category === "error" || n.category === "approval");
-    }
-    return all;
-  });
 
   effect(() => {
     if (!props.open()) return;
@@ -134,91 +133,63 @@ export function NotificationCenterModal(props: NotificationCenterModalProps) {
               <View class="w-9 h-1 rounded-full bg-border" />
             </View>
           </If>
-          {/* Linear / Vercel-style Header */}
           <View class="px-4 pt-3.5 pb-2.5 flex-row items-center justify-between gap-2">
-            <View class="flex-row items-center gap-2">
-              <Text class="text-sm font-semibold tracking-tight text-foreground">
-                {L("notifications.title")}
-              </Text>
-              <If when={unreadNotificationCount() > 0}>
-                <View class="px-1.5 py-0.5 rounded-full bg-accent/12">
-                  <Text class="text-xs font-semibold text-accent">
-                    {unreadNotificationCount()}
-                  </Text>
-                </View>
-              </If>
-            </View>
+            <Text class="text-sm font-semibold tracking-tight text-foreground">
+              {L("notifications.title")}
+            </Text>
             <View class="flex-row items-center gap-1">
               <If when={unreadNotificationCount() > 0}>
-                <View
-                  role="button"
-                  class="px-2 py-1 rounded-md hover:bg-secondary active:scale-95 transition-colors"
+                <HeaderButton
+                  desktop={props.desktop}
+                  label={L("notifications.markAllRead")}
                   onPress={markAllNotificationsRead}
-                >
-                  <Text class="text-xs font-medium text-muted-foreground">
-                    {L("notifications.markAllRead")}
-                  </Text>
-                </View>
+                />
               </If>
               <If when={appNotifications().length > 0}>
-                <View
-                  role="button"
-                  class="px-2 py-1 rounded-md hover:bg-secondary active:scale-95 transition-colors"
+                <HeaderButton
+                  desktop={props.desktop}
+                  label={L("notifications.clearAll")}
                   onPress={clearAllNotifications}
-                >
-                  <Text class="text-xs font-medium text-muted-foreground">
-                    {L("notifications.clearAll")}
-                  </Text>
-                </View>
+                />
               </If>
             </View>
           </View>
 
-          {/* Clean Underline Tab Bar (Linear / GitHub Inbox pattern) */}
           <View class="px-4 border-b border-border/60 flex-row items-center gap-5">
-            {FILTER_TABS.map((tab) => {
-              const badgeCount = () =>
-                tab.id === "unread"
-                  ? unreadNotificationCount()
-                  : tab.id === "alerts"
-                    ? alertCount()
-                    : 0;
-              const isActive = () => filter() === tab.id;
-              return (
-                <View
-                  role="button"
-                  class="pb-2 flex-col items-center relative"
-                  onPress={() => filter.set(tab.id)}
-                >
-                  <View class="flex-row items-center gap-1.5">
+            <Each of={FILTER_TABS} key={(tab) => tab.id}>
+              {(tab) => {
+                const isActive = () => filter() === tab().id;
+                const label = () => {
+                  const count = tab().id === "unread" ? unreadNotificationCount() : 0;
+                  return count > 0 ? `${L(tab().labelKey)} ${count}` : L(tab().labelKey);
+                };
+                return (
+                  <View
+                    role="button"
+                    accessibilityLabel={label()}
+                    class={`${props.desktop ? "" : "min-h-11 justify-end"} flex-col items-center rounded-sm focus-visible:ring-2 focus-visible:ring-ring`}
+                    onPress={() => filter.set(tab().id)}
+                  >
                     <Text
                       class={`text-xs ${
                         isActive()
                           ? "font-medium text-foreground"
-                          : "font-normal text-muted-foreground hover:text-foreground"
+                          : "text-muted-foreground hover:text-foreground"
                       }`}
                     >
-                      {L(tab.labelKey)}
+                      {label()}
                     </Text>
-                    <If when={badgeCount() > 0}>
-                      <View class="px-1.5 py-0.5 rounded-full bg-secondary">
-                        <Text class="text-xs font-medium text-muted-foreground">
-                          {badgeCount()}
-                        </Text>
-                      </View>
-                    </If>
+                    <View
+                      class={`h-0.5 w-full rounded-full mt-2 ${
+                        isActive() ? "bg-foreground" : "bg-transparent"
+                      }`}
+                    />
                   </View>
-                  <View
-                    class={`h-0.5 w-full rounded-full mt-1.5 transition-all ${
-                      isActive() ? "bg-foreground" : "bg-transparent"
-                    }`}
-                  />
-                </View>
-              );
-            })}
+                );
+              }}
+            </Each>
           </View>
 
-          {/* Subtle OS Notification Permission Banner (only when not yet granted) */}
           <If when={osNotificationPermission() === "default"}>
             <View class="px-4 py-2.5 bg-secondary/45 border-b border-border/60 flex-row items-center justify-between gap-2.5">
               <Text class="text-xs text-muted-foreground flex-1 leading-4">
@@ -226,7 +197,7 @@ export function NotificationCenterModal(props: NotificationCenterModalProps) {
               </Text>
               <View
                 role="button"
-                class="px-2.5 py-1 rounded-lg bg-foreground active:scale-95 shrink-0"
+                class={`${props.desktop ? "py-1" : "min-h-11 justify-center"} px-2.5 rounded-lg bg-foreground active:scale-95 shrink-0 focus-visible:ring-2 focus-visible:ring-ring`}
                 onPress={handleEnableOsNotifications}
               >
                 <Text class="text-xs font-medium text-background">
@@ -236,7 +207,6 @@ export function NotificationCenterModal(props: NotificationCenterModalProps) {
             </View>
           </If>
 
-          {/* Edge-to-edge Hairline-Divided Feed */}
           <Scroll class="flex-1" contentClass="flex-col">
             <If
               when={filteredItems().length > 0}
@@ -246,7 +216,7 @@ export function NotificationCenterModal(props: NotificationCenterModalProps) {
                     <Icon name="bell" size={16} tone="muted" />
                   </View>
                   <Text class="text-sm font-medium text-foreground/85">
-                    {L("notifications.empty")}
+                    {L(filter() === "unread" ? "notifications.emptyUnread" : "notifications.empty")}
                   </Text>
                   <Text class="text-xs text-muted-foreground text-center leading-4">
                     {L("notifications.emptyHint")}
@@ -261,7 +231,7 @@ export function NotificationCenterModal(props: NotificationCenterModalProps) {
                   return (
                     <View
                       role="button"
-                      class={`px-4 py-3 border-b border-border/45 flex-row gap-3 transition-colors ${
+                      class={`px-4 py-3 border-b border-border/45 flex-row gap-3 transition-colors focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring ${
                         hasBody() ? "items-start" : "items-center"
                       } ${
                         item().read
@@ -317,8 +287,8 @@ export function NotificationCenterModal(props: NotificationCenterModalProps) {
                             </Text>
                             <View
                               role="button"
-                              accessibilityLabel={L("common.close")}
-                              class={`${props.desktop ? "w-5 h-5" : "w-8 h-8"} rounded-md items-center justify-center hover:bg-muted active:scale-90`}
+                              accessibilityLabel={L("notifications.remove")}
+                              class={`${props.desktop ? "w-5 h-5" : "w-8 h-8"} rounded-md items-center justify-center hover:bg-muted active:scale-90 focus-visible:ring-2 focus-visible:ring-ring`}
                               onPress={() => dismissNotification(item().id)}
                             >
                               <Text class="text-xs text-muted-foreground/70">×</Text>

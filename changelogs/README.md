@@ -4,6 +4,9 @@ Process notes, architecture decisions, and verification logs for `chaxus/stoa`.
 
 | Date | Entry | Summary |
 | --- | --- | --- |
+| 2026-12-27 | [one-desktop-interface](2026-12-27-one-desktop-interface.md) | Keep one desktop interface and drafts with their conversation |
+| 2026-12-27 | [join-the-work](2026-12-27-join-the-work.md) | Add to running work, comment on changes and choose alerts |
+| 2026-12-27 | [plain-words-and-calm-pages](2026-12-27-plain-words-and-calm-pages.md) | Name things plainly and give pages room |
 | 2026-12-27 | [safer-pairing](2026-12-27-safer-pairing.md) | Pair without sending keys and really end an old pairing |
 | 2026-12-27 | [undo-and-full-search](2026-12-27-undo-and-full-search.md) | Undo a deletion, search every thread and start with what is there |
 | 2026-12-27 | [honest-context-and-approvals](2026-12-27-honest-context-and-approvals.md) | Keep the record, send what fits and ask before outside actions |

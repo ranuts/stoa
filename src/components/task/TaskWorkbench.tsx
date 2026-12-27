@@ -1,11 +1,11 @@
-import { batch, computed, effect, signal, Text, View, type JSX } from "nsh";
+import { batch, computed, effect, signal, Text, View, windowSize, type JSX } from "nsh";
 import { Tooltip } from "nsh/base";
 import { Menu } from "nsh/desktop";
 import { isCloudConfigReady } from "../../cloud-presets";
 import { tr, type I18nKey } from "../../i18n";
 import { detectPlatform } from "../../platform";
 import { formatSchedule, parseSchedule } from "../../schedule";
-import { nextId, type AppStore } from "../../store/useAppStore";
+import { nextId, titleOf as threadTitle, type AppStore } from "../../store/useAppStore";
 import { taskStateOf, type TaskActivity } from "../../task-state";
 import type { Session } from "../../types";
 import { Icon } from "../Icon";
@@ -14,12 +14,14 @@ import { TaskPage } from "./TaskPage";
 import { TaskSidebar } from "./TaskSidebar";
 import type { TurnActions } from "./TurnView";
 
+/** Below this width the list and the files panel leave too little room for the conversation together. */
+const BOTH_SIDES_MIN_WIDTH = 1080;
+
 /** What the shared composer is given while an item is on screen. */
 export interface TaskComposerOptions {
   placeholder: string;
   hideWorkspace: () => boolean;
   controls: () => JSX.Element;
-  queuedPrompts: () => string[];
   onSend: () => void;
 }
 
@@ -28,38 +30,41 @@ export interface TaskWorkbenchProps {
   turnActions: TurnActions;
   speakingMsgId: () => string | null;
   notificationsOpen: () => boolean;
+  unreadNotifications: () => number;
+  onToggleNotifications: () => void;
   renderComposer: (placement: "up" | "down", task: TaskComposerOptions) => JSX.Element;
   scheduledPage: () => JSX.Element;
   onNew: () => void;
   onSelect: (id: string) => void;
   onSend: () => void;
-  onDelete: (id: string) => void;
+  onDelete: (ids: string[]) => void;
   onExport: (id: string) => void;
   onUpdateSession: (id: string, fn: (s: Session) => Session) => void;
   onSetPermissionMode: (mode: "ask" | "readonly" | "auto") => void;
   onOpenModels: () => void;
+  /** A subscription found on this computer that can answer right away. */
+  subscription?: () => { name: string; use: () => void } | null;
+  onFocusComposer?: () => void;
   onOpenSettings: () => void;
   onToggleFiles: () => void;
   onNotice: (msg: string) => void;
 }
 
-/** The trial desktop interface: a list of items by state, and one item at a time. */
+/** The desktop interface: conversations by state, and one of them at a time. */
 export function TaskWorkbench(props: TaskWorkbenchProps) {
   const { store } = props;
   const L = (k: I18nKey, p?: Record<string, string | number>) => tr(store.locale(), k, p);
   const renamingId = signal<string | null>(null);
+  /** Conversations ticked for deletion, or null outside that mode. */
+  const selectedIds = signal<string[] | null>(null);
   const scheduleOff = signal(false);
   const mac = detectPlatform() === "macos";
 
-  const activity = computed<TaskActivity>(() => ({
-    generatingSessionId: store.generatingSessionId(),
-    needsUser: Boolean(store.pendingApproval() ?? store.pendingAskUser() ?? store.pendingWebSetup()),
-    queuedSessionIds: [...store.queuedSessionIds(), store.startingSessionId() ?? ""],
-  }));
+  const activity = store.taskActivity;
   const queuedTextsOf = (id: string) =>
-    store.queuedPrompts().filter((_, i) => store.queuedSessionIds()[i] === id);
+    store.queued().filter((q) => q.sessionId === id).map((q) => q.text);
   const titleOf = (s: Session) =>
-    s.messagesLoaded !== false && s.messages.length === 0 ? (queuedTextsOf(s.id)[0] ?? s.title) : s.title;
+    s.title || (queuedTextsOf(s.id)[0] ?? threadTitle(s, store.t()));
 
   const session = store.activeSession;
   const state = () => taskStateOf(session().id, activity());
@@ -69,6 +74,7 @@ export function TaskWorkbench(props: TaskWorkbenchProps) {
   const isCovered = () =>
     store.drawerOpen() ||
     store.searchOpen() ||
+    store.shortcutsOpen() ||
     store.quickAskOpen() ||
     store.compareModalPrompt() !== null ||
     props.notificationsOpen();
@@ -91,6 +97,22 @@ export function TaskWorkbench(props: TaskWorkbenchProps) {
       ? store.status().state === "online" ||
         store.allModels().some((m) => Boolean(store.cachedModels()[m.id]))
       : isCloudConfigReady(store.cloudConfig(), store.cloudProviderUrls());
+
+  const showsExamples = () =>
+    !store.draft() && store.pendingImages().length === 0 && store.attachedDocs().length === 0;
+  const subscription = () => props.subscription?.() ?? null;
+
+  // In a narrow window the side opened last stays
+  let hadFiles = store.workspacePanelOpen();
+  effect(() => {
+    const files = store.workspacePanelOpen();
+    const crowded = files && store.sidebarOpen() && windowSize().width < BOTH_SIDES_MIN_WIDTH;
+    const openedLast = files && !hadFiles ? "files" : "list";
+    hadFiles = files;
+    if (!crowded) return;
+    if (openedLast === "files") store.sidebarOpen.set(false);
+    else store.workspacePanelOpen.set(false);
+  });
 
   const send = () => {
     const plan = schedule();
@@ -134,8 +156,12 @@ export function TaskWorkbench(props: TaskWorkbenchProps) {
           onSelect: () => props.onUpdateSession(s.id, (cur) => ({ ...cur, pinned: !cur.pinned })),
         },
         { label: L("common.exportMd"), onSelect: () => props.onExport(s.id) },
+        { label: L("task.selectMany"), onSelect: () => batch(() => {
+          store.sidebarOpen.set(true);
+          selectedIds.set([s.id]);
+        }) },
         { type: "separator" },
-        { label: L("common.delete"), onSelect: () => props.onDelete(s.id) },
+        { label: L("common.delete"), onSelect: () => props.onDelete([s.id]) },
       ],
       at,
     );
@@ -162,7 +188,6 @@ export function TaskWorkbench(props: TaskWorkbenchProps) {
         onToggleThinking={() => store.enableThinking.update((v) => !v)}
       />
     ),
-    queuedPrompts: () => (state() === "queued" && store.isEmptyThread() ? [] : queuedTextsOf(session().id)),
     onSend: send,
   };
 
@@ -185,7 +210,12 @@ export function TaskWorkbench(props: TaskWorkbenchProps) {
           onMenu={openItemMenu}
           onOpenScheduled={() => store.mainView.set("scheduled")}
           onOpenSettings={props.onOpenSettings}
-          onLeave={() => store.newWorkbench.set(false)}
+          marked={selectedIds}
+          onMark={(ids) => selectedIds.set(ids)}
+          onDeleteMarked={() => {
+            props.onDelete(selectedIds() ?? []);
+            selectedIds.set(null);
+          }}
         />
       </If>
 
@@ -195,17 +225,51 @@ export function TaskWorkbench(props: TaskWorkbenchProps) {
             store.sidebarOpen() ? "pl-3" : mac ? "pl-20" : "pl-3"
           }`}
         >
-          <View
-            role="button"
-            accessibilityLabel={L("a11y.toggleSidebar")}
-            tooltip={<Tooltip>{L("a11y.toggleSidebar")}</Tooltip>}
-            class={headerButton}
-            onPress={() => store.sidebarOpen.update((v) => !v)}
-          >
-            <Icon name="panel-left" size={15} tone="muted" />
+          <View class="flex-row items-center gap-1">
+            <View
+              role="button"
+              accessibilityLabel={L("a11y.toggleSidebar")}
+              tooltip={<Tooltip>{L("a11y.toggleSidebar")}</Tooltip>}
+              class={headerButton}
+              onPress={() => store.sidebarOpen.update((v) => !v)}
+            >
+              <Icon name="panel-left" size={15} tone="muted" />
+            </View>
+            <If when={!store.sidebarOpen()}>
+              <View
+                role="button"
+                accessibilityLabel={L("task.newItem")}
+                tooltip={<Tooltip>{`${L("task.newItem")} ${mac ? "⌘N" : "Ctrl+N"}`}</Tooltip>}
+                class={headerButton}
+                onPress={props.onNew}
+              >
+                <Icon name="plus" size={15} tone="muted" />
+              </View>
+              <View
+                role="button"
+                accessibilityLabel={L("sidebar.settings")}
+                tooltip={<Tooltip>{L("sidebar.settings")}</Tooltip>}
+                class={headerButton}
+                onPress={props.onOpenSettings}
+              >
+                <Icon name="settings" size={15} tone="muted" />
+              </View>
+            </If>
           </View>
-          <If when={!isScheduledPage()}>
-            <View class="flex-row items-center gap-1">
+          <View class="flex-row items-center gap-1">
+            <View
+              role="button"
+              accessibilityLabel={L("notifications.title")}
+              tooltip={<Tooltip>{L("notifications.title")}</Tooltip>}
+              class={`relative ${headerButton}`}
+              onPress={props.onToggleNotifications}
+            >
+              <Icon name="bell" size={15} tone="muted" />
+              <If when={props.unreadNotifications() > 0}>
+                <View class="absolute top-1.5 right-1.5 w-1.5 h-1.5 rounded-full bg-accent" />
+              </If>
+            </View>
+            <If when={!isScheduledPage()}>
               <View
                 role="button"
                 accessibilityLabel={L("a11y.toggleWorkspaceDock")}
@@ -225,8 +289,8 @@ export function TaskWorkbench(props: TaskWorkbenchProps) {
                   <Text class="text-xs font-medium text-muted-foreground">···</Text>
                 </View>
               </If>
-            </View>
-          </If>
+            </If>
+          </View>
         </View>
 
         <If when={waitingElsewhere() !== null}>
@@ -289,6 +353,7 @@ export function TaskWorkbench(props: TaskWorkbenchProps) {
                           // With a draft in the box, the same keys are about the draft
                           covered={() => isCovered() || Boolean(store.draft().trim())}
                           speakingMsgId={props.speakingMsgId}
+                          processView={store.processView}
                           renaming={() => renamingId() === session().id}
                           onRename={(title) => {
                             if (renamingId() !== session().id) return;
@@ -338,10 +403,33 @@ export function TaskWorkbench(props: TaskWorkbenchProps) {
                       <View
                         role="button"
                         class="rounded focus-visible:ring-2 focus-visible:ring-ring"
-                        onPress={props.onOpenModels}
+                        onPress={() => (subscription() ?? { use: props.onOpenModels }).use()}
                       >
-                        <Text class="text-sm font-medium text-accent">{L("task.chooseModel")}</Text>
+                        <Text class="text-sm font-medium text-accent">
+                          {((s) => (s ? L("notices.useSubscription", { name: s.name }) : L("task.chooseModel")))(
+                            subscription(),
+                          )}
+                        </Text>
                       </View>
+                    </View>
+                  </If>
+                  <If when={showsExamples()}>
+                    <View class="flex-col">
+                      <Each of={store.t().starterChips} key={(c) => c.label}>
+                        {(chip) => (
+                          <View
+                            role="button"
+                            class="h-9 px-2 -mx-1 rounded-lg flex-row items-center gap-2.5 hover:bg-muted/70 transition-colors focus-visible:ring-2 focus-visible:ring-ring"
+                            onPress={() => {
+                              store.draft.set(chip().prompt);
+                              props.onFocusComposer?.();
+                            }}
+                          >
+                            <Icon name={chip().icon} size={14} tone="muted" />
+                            <Text class="text-sm text-muted-foreground">{chip().label}</Text>
+                          </View>
+                        )}
+                      </Each>
                     </View>
                   </If>
                 </View>

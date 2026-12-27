@@ -5,7 +5,9 @@ import { SectionLabel } from "./shared";
 const SHORTCUT_ROWS: ReadonlyArray<readonly [I18nKey, string]> = [
   ["shortcuts.newThread", "⌘N"],
   ["shortcuts.search", "⌘K"],
-  ["shortcuts.focusInput", "⌘L / ⌘/"],
+  ["shortcuts.nextThread", "⌃Tab"],
+  ["shortcuts.prevThread", "⌃⇧Tab"],
+  ["shortcuts.focusInput", "⌘L"],
   ["shortcuts.quickModelPicker", "⌘⇧L"],
   ["shortcuts.settings", "⌘,"],
   ["shortcuts.models", "⌘⇧M"],
@@ -16,12 +18,13 @@ const SHORTCUT_ROWS: ReadonlyArray<readonly [I18nKey, string]> = [
   ["shortcuts.deleteThread", "⌘⌫"],
   ["shortcuts.toggleThinking", "⌘T"],
   ["shortcuts.toggleWeb", "⌘⇧W"],
+  ["shortcuts.showAll", "⌘/"],
 ];
 
 export function ShortcutsCard(props: { locale: () => Locale; isMac?: boolean }) {
   const L = (k: I18nKey) => tr(props.locale(), k);
   const fmt = (combo: string) =>
-    props.isMac === false ? combo.replaceAll("⌘", "Ctrl+").replaceAll("⇧", "Shift+") : combo;
+    props.isMac === false ? combo.replaceAll("⌘", "Ctrl+").replaceAll("⌃", "Ctrl+").replaceAll("⇧", "Shift+") : combo;
 
   return (
     <View class="flex-col gap-1.5">

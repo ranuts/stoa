@@ -5,7 +5,7 @@ import { FileDialog, isAvailable as isDesktop } from "nsh/desktop";
 import { detectPlatform } from "./platform";
 import { versionedApiBase } from "./client";
 import { maskSecretsForCloud } from "./secret-mask";
-import type { ChatMessage, Session } from "./types";
+import type { ChatMessage, Session, Supplement } from "./types";
 
 export interface TextChunk {
   index: number;
@@ -961,6 +961,20 @@ export function historyCharBudget(
   return Math.floor(tokens / tokensPerChar(text));
 }
 
+/** A request with what was added to it while it was being answered. */
+export function wholeRequest(text: string, supplements: Supplement[] | undefined): string {
+  return [text, ...(supplements ?? []).map((s) => s.text)].filter(Boolean).join("\n\n");
+}
+
+/** Supplements join the request before their reply: some chat templates reject two user turns in a row. */
+function joinSupplements(messages: ChatMessage[]): ChatMessage[] {
+  if (!messages.some((m) => m.supplements?.length)) return messages;
+  return messages.map((m, i) => {
+    const added = messages[i + 1]?.supplements;
+    return m.role === "user" && added?.length ? { ...m, content: wholeRequest(m.content, added) } : m;
+  });
+}
+
 type CompactableSession = Pick<Session, "messages" | "compactedThroughId">;
 
 /**
@@ -968,7 +982,8 @@ type CompactableSession = Pick<Session, "messages" | "compactedThroughId">;
  * rest in full. A marker that no longer names an earlier message means nothing is compacted.
  */
 export function historyForModel(session: CompactableSession): ChatMessage[] {
-  const { messages, compactedThroughId } = session;
+  const { compactedThroughId } = session;
+  const messages = joinSupplements(session.messages);
   const at = compactedThroughId ? messages.findIndex((m) => m.id === compactedThroughId) : -1;
   if (at < 0 || at >= messages.length - 1) return messages;
   return [digestOf(messages.slice(0, at + 1), COMPACTED_DIGEST_CHARS), ...messages.slice(at + 1)];

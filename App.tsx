@@ -48,6 +48,7 @@ import { registerGlobalKeymap } from "./src/controllers/shortcuts";
 import { dispatchSlashCommand } from "./src/controllers/slash-actions";
 import { createTurnController, type QueuedPrompt } from "./src/controllers/turn-controller";
 import { createVoiceController } from "./src/controllers/voice-controller";
+import type { DetectedCliAgent } from "./src/cli-backend";
 import { registerDesktopBridge } from "./src/desktop-bridge";
 import { hapticImpact, hapticNotification, hapticSelection } from "./src/mobile-haptics";
 import {
@@ -73,6 +74,7 @@ import {
 import {
   hydrateNotifications,
   inferNoticeCategory,
+  markResultsRead,
   onNotificationPress,
   pushAppNotification,
   unreadNotificationCount,
@@ -87,6 +89,7 @@ import {
   makeSession,
   nextId,
   openOrCreateEmptyThread,
+  titleOf,
 } from "./src/store/useAppStore";
 import { syncSystemBars } from "./src/system-bar";
 import { applyThemePreference } from "./src/theme";
@@ -345,8 +348,22 @@ function App() {
     else openDrawer("network");
   }
 
+  function selectSession(id: string) {
+    batch(() => {
+      computerPageOpen.set(false);
+      if (mobile) store.sidebarOpen.set(false);
+      activeSourcesPanel.set(null);
+      store.activeSessionId.set(id);
+      store.mainView.set("chat");
+    });
+    markResultsRead(id);
+    if (store.sessions().find((s) => s.id === id)?.unread) {
+      updateSession(id, (s) => ({ ...s, unread: false }));
+    }
+  }
+
   function deleteSessions(ids: string[]) {
-    const title = store.sessions().find((s) => s.id === ids[0])?.title ?? "";
+    const title = titleOf(store.sessions().find((s) => s.id === ids[0]), store.t());
     const bringBack = deleteSessionsWithUndo(store, ids);
     // Aborting comes second: what the answer had so far is kept first
     const queueAgain = turns.discardSessions(ids);
@@ -382,7 +399,7 @@ function App() {
         if (sessionId) keepDeletedSession(sessionId);
         if (sessionId && !store.sessions().some((s) => s.id === sessionId)) {
           store.sessions.update((list) => [
-            { ...makeSession(store.t().newThread), id: sessionId },
+            { ...makeSession(), id: sessionId },
             ...list,
           ]);
         }
@@ -610,6 +627,7 @@ function App() {
       openDrawer: toggleDrawer,
       chooseWorkspaceDir: () => void actions.handleChooseWorkspaceDir(),
       focusComposer,
+      selectSession,
       deleteActiveSession: () => deleteSessions([store.activeSession().id]),
       showNotice,
       abortGeneration: () => abortActiveTurn(),
@@ -736,10 +754,12 @@ function App() {
   function insertAtMention(item: { label: string; fullPath?: string; attached: boolean }) {
     store.draft.set(store.draft().replace(/(^|\s)@[^\s@]*$/, `$1@${item.label} `));
     if (!item.attached && item.fullPath) {
+      const threadId = store.activeSessionId();
       void mountFileFromPath(item.fullPath).then((doc) => {
         if (doc) {
-          store.attachedDocs.update((list) =>
-            list.some((d) => d.name === doc.name) ? list : [...list, doc],
+          store.attachedDocs.update(
+            (list) => (list.some((d) => d.name === doc.name) ? list : [...list, doc]),
+            threadId,
           );
           showNotice(tr(store.locale(), "notices.mountedFile", { name: doc.name }));
         }
@@ -793,6 +813,20 @@ function App() {
       ? (store.readyClis()[0] ?? null)
       : null;
 
+  const useCli = (cli: DetectedCliAgent) => {
+    store.autoRoute.set(false);
+    activateCloudModel(cli.providerId as CloudProviderId, cli.discoveredModels[0]);
+  };
+
+  const queuedHere = computed(() => {
+    const here = store.activeSession().id;
+    const isRunning = isActiveThreadRunning() || store.startingSessionId() === here;
+    return store
+      .queued()
+      .filter((q) => q.sessionId === here)
+      .map((q) => ({ id: q.id, text: q.text, willRead: q.supplement && isRunning }));
+  });
+
   const renderComposer = (popoverPlacement: "up" | "down" = "up", task?: TaskComposerOptions) => (
     <Composer
       t={store.t}
@@ -801,23 +835,18 @@ function App() {
       popoverPlacement={popoverPlacement}
       draft={store.draft}
       onDraftChange={(v) => store.draft.set(v)}
-      queuedPrompts={() => {
-        if (task) return task.queuedPrompts();
-        const here = store.activeSession().id;
-        return paired()
-          ? store.queuedPrompts().filter((_, i) => store.queuedSessionIds()[i] === here)
-          : store.queuedPrompts();
-      }}
-      onSteerNow={() => {
-        if (task) turns.steerNow(store.activeSession().id);
-        else if (store.queuedPrompts().length > 0) abortActiveTurn();
-      }}
-      canSteerNow={() => !paired() && (!task || isActiveThreadRunning())}
-      onClearQueue={
+      queued={queuedHere}
+      canSteerNow={() => !paired() && isActiveThreadRunning()}
+      onSteerNow={() => turns.steerNow(store.activeSession().id)}
+      onEditQueued={
         paired()
           ? undefined
-          : () => turns.clearQueue(task ? store.activeSession().id : undefined)
+          : (id) => {
+              turns.editQueued(id);
+              focusComposer();
+            }
       }
+      onRemoveQueued={paired() ? undefined : (id) => void turns.removeQueued(id)}
       atMentionMatches={atMentionMatches}
       onInsertAtMention={insertAtMention}
       slashMatches={slashMatches}
@@ -873,9 +902,10 @@ function App() {
       onSetPermissionMode={setPermissionMode}
       attachedDocs={store.attachedDocs}
       onPickDocs={() => {
+        const threadId = store.activeSessionId();
         void pickLocalDocuments().then((picked) => {
           if (picked.length > 0) {
-            store.attachedDocs.update((list) => [...list, ...picked]);
+            store.attachedDocs.update((list) => [...list, ...picked], threadId);
             showNotice(tr(store.locale(), "notices.mountedFiles", { count: picked.length }));
           }
         });
@@ -885,13 +915,15 @@ function App() {
       }
       pendingImages={store.pendingImages}
       onPickImages={() => {
+        const threadId = store.activeSessionId();
         void pickLocalImages().then((picked) => {
-          if (picked.length > 0) store.pendingImages.update((list) => [...list, ...picked]);
+          if (picked.length > 0) store.pendingImages.update((list) => [...list, ...picked], threadId);
         });
       }}
       onPasteImage={() => {
+        const threadId = store.activeSessionId();
         void pasteClipboardImage().then((img) => {
-          if (img) store.pendingImages.update((list) => [...list, img]);
+          if (img) store.pendingImages.update((list) => [...list, img], threadId);
           else showNotice(tr(store.locale(), "notices.noClipboardImage"));
         });
       }}
@@ -948,7 +980,6 @@ function App() {
       }}
       isGenerating={() => (task || paired() ? isActiveThreadRunning() : store.isGenerating())}
       canSend={store.canSend}
-      showDisclaimer={() => !task && !store.isEmptyThread()}
       focusNonce={composerFocusNonce}
       startingModelId={store.busyModelId}
       contextPercent={contextPercent}
@@ -1010,7 +1041,7 @@ function App() {
               }}
             >
               <Text class="flex-1 min-w-0 text-sm text-foreground" style={{ numberOfLines: 1 }}>
-                {tr(store.locale(), "task.waitingElsewhere", { title: waitingThread()?.title ?? "" })}
+                {tr(store.locale(), "task.waitingElsewhere", { title: titleOf(waitingThread(), store.t()) })}
               </Text>
               <Icon name="chevron-right" size={14} tone="foreground" />
             </View>
@@ -1069,7 +1100,7 @@ function App() {
       onDeleteTask={(id) =>
         store.scheduledTasks.update((list) => list.filter((tk) => tk.id !== id))
       }
-      onBackToChat={store.taskUi() ? undefined : () => store.mainView.set("chat")}
+      onBackToChat={desktop ? undefined : () => store.mainView.set("chat")}
     />
   );
 
@@ -1110,18 +1141,6 @@ function App() {
     }
     store.workspacePanelOpen.set(opening);
   };
-  const selectSession = (id: string) => {
-    batch(() => {
-      computerPageOpen.set(false);
-      if (mobile) store.sidebarOpen.set(false);
-      activeSourcesPanel.set(null);
-      store.activeSessionId.set(id);
-      store.mainView.set("chat");
-    });
-    if (store.sessions().find((s) => s.id === id)?.unread) {
-      updateSession(id, (s) => ({ ...s, unread: false }));
-    }
-  };
   const startNewItem = () => {
     batch(() => {
       activeSourcesPanel.set(null);
@@ -1154,7 +1173,7 @@ function App() {
           onPress={() => store.sidebarOpen.set(false)}
         />
       </If>
-      <If when={store.taskUi()}>
+      <If when={desktop}>
         <TaskWorkbench
           store={store}
           turnActions={{
@@ -1173,22 +1192,29 @@ function App() {
           }}
           speakingMsgId={speakingMsgId}
           notificationsOpen={notificationsOpen}
+          unreadNotifications={unreadNotificationCount}
+          onToggleNotifications={() => notificationsOpen.update((v) => !v)}
           renderComposer={renderComposer}
           scheduledPage={renderScheduledPage}
           onNew={startNewItem}
           onSelect={selectSession}
           onSend={() => void sendPrompt()}
-          onDelete={(id) => deleteSessions([id])}
+          onDelete={deleteSessions}
           onExport={(id) => void actions.handleExportSession(id)}
           onUpdateSession={updateSession}
           onSetPermissionMode={setPermissionMode}
           onOpenModels={() => openDrawer("models")}
+          subscription={() => {
+            const cli = readyCli();
+            return cli && { name: cli.label.replace(/ CLI\b.*$/, ""), use: () => useCli(cli) };
+          }}
+          onFocusComposer={focusComposer}
           onOpenSettings={() => toggleDrawer("general")}
           onToggleFiles={toggleWorkspacePanel}
           onNotice={showNotice}
         />
       </If>
-      <If when={!store.taskUi()}>
+      <If when={!desktop}>
       <View
         class={`overflow-hidden flex-row transition-all duration-200 ease-out ${
           mobile
@@ -1269,13 +1295,7 @@ function App() {
       {/* Main Column */}
       <View
         class="flex-1 flex-col min-w-0 bg-background relative"
-        style={
-          !desktop
-            ? {
-                paddingBottom: Math.max(keyboardFrame().height, safeArea().bottom),
-              }
-            : undefined
-        }
+        style={{ paddingBottom: Math.max(keyboardFrame().height, safeArea().bottom) }}
         onPanEnd={
           mobile
             ? (e) => {
@@ -1299,7 +1319,7 @@ function App() {
           desktop={desktop}
           sidebarOpen={store.sidebarOpen}
           isEmptyThread={store.isEmptyThread}
-          sessionTitle={() => store.activeSession().title}
+          sessionTitle={() => titleOf(store.activeSession(), store.t())}
           isGenerating={() => (paired() ? isActiveThreadRunning() : store.isGenerating())}
           isWaiting={() => waitingThread()?.id === store.activeSession().id}
           hasNews={() =>
@@ -1342,7 +1362,7 @@ function App() {
           onOpenRemoteScreen={() => remoteBridge.remoteScreenOpen.set(true)}
           onToggleSidebar={() => store.sidebarOpen.update((v) => !v)}
           onOpenModels={() => {
-            if (!desktop) store.modelsSubTab.set("cloud");
+            store.modelsSubTab.set("cloud");
             openDrawer("models");
           }}
           onOpenNetwork={openConnectPage}
@@ -1382,10 +1402,7 @@ function App() {
                     isGenerating={() => (paired() ? isActiveThreadRunning() : store.isGenerating())}
                     readOnly={() => paired() && store.localThreadsStash() !== null}
                     progressDots={store.progressDots}
-                    expandedThinking={store.expandedThinking}
-                    onToggleThinkingCard={(id) =>
-                      store.expandedThinking.update((prev) => ({ ...prev, [id]: !prev[id] }))
-                    }
+                    processView={store.processView}
                     onEditAndBranch={actions.handleEditAndBranch}
                     onForkFromMessage={(id) => forkSessionAtMessage(store, id, showNotice)}
                     onQuoteReply={quoteReply}
@@ -1400,13 +1417,11 @@ function App() {
                       store.workspacePanelOpen.set(true);
                     }}
                     forkOriginCount={() => store.activeSession().forkOriginCount}
-                    speakingMsgId={speakingMsgId}
-                    onToggleSpeak={desktop ? handleToggleSpeak : undefined}
                     activeSourcesMsgId={() => activeSourcesPanel()?.msgId ?? null}
                     onToggleSources={toggleSources}
                     onCopied={showNotice}
                   />
-                  <View class={desktop ? "px-6 pb-5 pt-2" : "px-3 pb-3 pt-2"}>
+                  <View class="px-3 pb-3 pt-2">
                     {renderPhoneAsk()}
                     {renderComposer("up")}
                   </View>
@@ -1434,44 +1449,28 @@ function App() {
                       const modeTag = store.routeTarget() === "cloud" ? "Cloud" : "Local";
                       return `${modeTag} · ${store.currentModelDisplay()}`;
                     }
-                    const cli = readyCli();
-                    if (cli) {
-                      return tr(store.locale(), "notices.useSubscription", {
-                        name: cli.label.replace(/ CLI\b.*$/, ""),
-                      });
-                    }
                     return tr(store.locale(), web ? "web.welcomeSetupKey" : "a11y.chooseModelOrCloud");
                   }}
                   onOpenModels={() => {
-                    const cli = readyCli();
-                    if (cli) {
-                      store.autoRoute.set(false);
-                      activateCloudModel(cli.providerId as CloudProviderId, cli.discoveredModels[0]);
-                      return;
-                    }
-                    if (!desktop) store.modelsSubTab.set("cloud");
+                    store.modelsSubTab.set("cloud");
                     openDrawer("models");
                   }}
                   onOpenNetwork={openConnectPage}
                   onSelectStarter={(prompt) => {
                     if (prompt.endsWith("\n\n")) {
                       store.draft.set(prompt);
-                      if (desktop) focusComposer();
                     } else {
                       void sendPrompt(prompt);
                     }
                   }}
-                >
-                  {desktop ? renderComposer("down") : undefined}
-                </WelcomeStage>
+                />
                 <If
                   when={
-                    !desktop &&
-                    (web ||
-                      Boolean(mobile && store.remoteDesktop()) ||
-                      (store.routeTarget() === "local" && store.status().state === "online") ||
-                      (store.routeTarget() === "cloud" &&
-                        isCloudConfigReady(store.cloudConfig(), store.cloudProviderUrls())))
+                    web ||
+                    Boolean(mobile && store.remoteDesktop()) ||
+                    (store.routeTarget() === "local" && store.status().state === "online") ||
+                    (store.routeTarget() === "cloud" &&
+                      isCloudConfigReady(store.cloudConfig(), store.cloudProviderUrls()))
                   }
                 >
                   <View class="px-3 pb-3 pt-1.5">
@@ -1506,6 +1505,8 @@ function App() {
           onSelectTab={(tab) => store.rightDockTab.set(tab)}
           artifact={store.activeArtifact}
           deliverables={activeDeliverables}
+          session={store.activeSession}
+          onSendComments={(text) => void sendPrompt(text, store.activeSession().id, [])}
           jumpToFile={store.jumpToFile}
           onChooseFolder={() => void actions.handleChooseWorkspaceDir()}
           onInsertMention={(fileName, fullPath) => {
@@ -1537,7 +1538,10 @@ function App() {
           activeDevice={store.remoteDesktop}
           connected={store.remoteConnected}
           lastError={store.remoteLastError}
-          waitingTitle={() => waitingThread()?.title ?? null}
+          waitingTitle={() => {
+            const s = waitingThread();
+            return s ? titleOf(s, store.t()) : null;
+          }}
           modelName={store.remoteModelName}
           autoRoute={store.remoteAutoRoute}
           workspaceDir={store.remoteWorkspaceDir}

@@ -1,11 +1,14 @@
-import { computed, effect, List, signal, Text, View, type ListRef } from "nsh";
+import { cleanup, computed, effect, keymap, List, signal, Text, untracked, View, type ListRef } from "nsh";
 import { Input } from "nsh/base";
 import { tr, type I18nKey, type Locale, type UiStrings } from "../../i18n";
+import { friendlyModelName } from "../../model-names";
+import type { ProcessView } from "../../storage";
 import { taskHeading, toTurns, type TaskState, type TaskTurn } from "../../task-state";
 import type { Session } from "../../types";
-import type { PendingApprovalState } from "../ApprovalModal";
-import type { PendingAskUserState } from "../AskUserModal";
+import type { PendingApprovalState } from "../../approvals";
+import type { PendingAskUserState } from "../../approvals";
 import type { StreamingOverlay } from "../MessageList";
+import { Icon } from "../Icon";
 import { ApprovalCard } from "./ApprovalCard";
 import { QuestionCard } from "./QuestionCard";
 import { TurnView, type TurnActions } from "./TurnView";
@@ -33,6 +36,7 @@ export interface TaskPageProps {
   covered: () => boolean;
   speakingMsgId: () => string | null;
   renaming: () => boolean;
+  processView: () => ProcessView;
   onRename: (title: string | null) => void;
   actions: TurnActions;
 }
@@ -59,7 +63,10 @@ export function TaskPage(props: TaskPageProps) {
   ]);
 
   effect(() => {
-    if (props.renaming()) draftTitle.set(props.session().title);
+    if (!props.renaming()) return;
+    // A reply being written updates the conversation all the time; what is typed here has to stay
+    draftTitle.set(untracked(() => props.session().title));
+    cleanup(keymap.bind("escape", () => props.onRename(null), { when: "always", overFocused: true }));
   });
 
   const askId = () => props.pendingApproval()?.id ?? props.pendingQuestion()?.id;
@@ -80,7 +87,7 @@ export function TaskPage(props: TaskPageProps) {
     const last = turns()[turns().length - 1]?.reply;
     return [
       s.workspaceDir?.split(/[/\\]/).pop() ?? "",
-      last?.modelName ?? "",
+      friendlyModelName(last?.modelName ?? ""),
     ]
       .filter(Boolean)
       .join(" · ");
@@ -106,6 +113,11 @@ export function TaskPage(props: TaskPageProps) {
             const r = row();
             return r.kind === "turn" ? r.turn : { id: "", user: null, reply: null };
           };
+          const startsBranch = () => {
+            const at = props.session().forkOriginCount;
+            const first = turn().user ?? turn().reply;
+            return at !== undefined && first !== null && props.session().messages[at]?.id === first.id;
+          };
           const isLast = () => turn().id === turns()[turns().length - 1]?.id;
           return (
             <View class="w-full max-w-2xl mx-auto">
@@ -126,12 +138,10 @@ export function TaskPage(props: TaskPageProps) {
                   >
                     <Input
                       autoFocus
+                      accessibilityLabel={L("sidebar.renameThread")}
                       class="text-2xl font-semibold text-foreground bg-transparent border-0"
                       value={draftTitle()}
                       onChange={(e) => draftTitle.set(e.value)}
-                      onKeyDown={(e) => {
-                        if (e.key === "Escape") props.onRename(null);
-                      }}
                       onSubmit={() => props.onRename(draftTitle())}
                       onBlur={() => props.onRename(draftTitle())}
                     />
@@ -154,6 +164,14 @@ export function TaskPage(props: TaskPageProps) {
                   </Text>
                 </View>
               </If>
+              <If when={row().kind === "turn" && startsBranch()}>
+                <View class="mb-8 flex-row items-center gap-2.5">
+                  <View class="flex-1 h-px bg-border/80" />
+                  <Icon name="git-branch" size={11} tone="muted" />
+                  <Text class="text-xs text-muted-foreground">{L("chatExtra.inheritedHistory")}</Text>
+                  <View class="flex-1 h-px bg-border/80" />
+                </View>
+              </If>
               <If when={row().kind === "turn"}>
                 <View class={isLast() ? "" : "pb-8 mb-8 border-b border-border/60"}>
                   <TurnView
@@ -165,6 +183,7 @@ export function TaskPage(props: TaskPageProps) {
                     busy={props.busy}
                     overlay={props.overlay}
                     speakingMsgId={props.speakingMsgId}
+                    processView={props.processView}
                     actions={props.actions}
                   />
                 </View>

@@ -15,6 +15,7 @@ import type { StdioMcpConnection } from "../../mcp-stdio";
 import type { ModelSpec } from "../../models";
 import type { ThemePreference } from "../../theme";
 import type { SearchApiProvider } from "../../web";
+import type { DoneAlert, MidStreamBehavior, ProcessView } from "../../storage";
 import type { CloudConfig, EngineBackend, MemoryItem, RouteTarget } from "../../types";
 
 export type SettingsTab =
@@ -72,8 +73,16 @@ export interface SettingsModalProps {
   onToggleCloudVoice: () => void;
   permissionMode: () => "ask" | "readonly" | "auto";
   onSetPermissionMode: (mode: "ask" | "readonly" | "auto") => void;
-  midStreamBehavior: () => "queue" | "steer";
-  onSetMidStreamBehavior: (mode: "queue" | "steer") => void;
+  midStreamBehavior: () => MidStreamBehavior;
+  onSetMidStreamBehavior: (mode: MidStreamBehavior) => void;
+  processView: () => ProcessView;
+  onSetProcessView: (view: ProcessView) => void;
+  notifyDone: () => DoneAlert;
+  onSetNotifyDone: (when: DoneAlert) => void;
+  notifyApproval: () => boolean;
+  onToggleNotifyApproval: () => void;
+  notifyQuestion: () => boolean;
+  onToggleNotifyQuestion: () => void;
   modelsSubTab: () => "local" | "cloud";
   onSelectModelsSubTab: (tab: "local" | "cloud") => void;
   cloudProviderKeys: () => Record<string, string>;
@@ -99,8 +108,6 @@ export interface SettingsModalProps {
   ecoMode: () => boolean;
   onToggleEcoMode: () => void;
   idleUnloadMins: () => number;
-  newWorkbench: () => boolean;
-  onToggleNewWorkbench: () => void;
   onSelectIdleUnload: (mins: number) => void;
   cpuMoeOffload: () => boolean;
   onToggleCpuMoe: () => void;
@@ -117,9 +124,8 @@ export interface SettingsModalProps {
   onSaveKvSlot: () => void;
   onRestoreKvSlot: () => void;
   mcpUrl: () => string;
-  onMcpUrlChange: (v: string) => void;
   mcpConn: () => McpServerConnection | null;
-  onConnectMcp: (overrideUrl?: string, authToken?: string) => void;
+  onConnectMcp: (url: string) => void;
   mcpRegistryEntries?: () => McpRegistryEntry[];
   mcpRegistryConns?: () => McpRegistryConnection[];
   onAddMcpRegistryEntry?: (entry: McpRegistryEntry) => void;

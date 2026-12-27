@@ -1,14 +1,71 @@
+import { signal } from "nsh";
 import { describe, expect, test } from "nsh/test";
 import {
   appNotifications,
   clearAllNotifications,
   formatNotificationRelativeTime,
+  hydrateNotifications,
   inferNoticeCategory,
   markAllNotificationsRead,
   markNotificationRead,
+  notifyUser,
   pushAppNotification,
   unreadNotificationCount,
+  wantsOsAlert,
 } from "./notifications";
+import type { DoneAlert } from "./storage";
+
+function alertSettings(done: DoneAlert, approval = true, question = true) {
+  return {
+    notifyDone: signal<DoneAlert>(done),
+    notifyApproval: signal(approval),
+    notifyQuestion: signal(question),
+  };
+}
+
+const LOOKING = { inFront: true, onScreen: true };
+const ELSEWHERE_IN_APP = { inFront: true, onScreen: false };
+const AWAY = { inFront: false, onScreen: true };
+
+describe("When the system shows an alert", () => {
+  test("finished work follows the never / in background / always choice", () => {
+    expect(wantsOsAlert("done", alertSettings("never"), AWAY)).toBe(false);
+    expect(wantsOsAlert("done", alertSettings("background"), AWAY)).toBe(true);
+    expect(wantsOsAlert("done", alertSettings("background"), ELSEWHERE_IN_APP)).toBe(false);
+    expect(wantsOsAlert("done", alertSettings("always"), LOOKING)).toBe(true);
+  });
+
+  test("a request alerts unless its switch is off or the user already sees it", () => {
+    for (const kind of ["approval", "question"] as const) {
+      expect(wantsOsAlert(kind, alertSettings("never"), LOOKING)).toBe(false);
+      expect(wantsOsAlert(kind, alertSettings("never"), ELSEWHERE_IN_APP)).toBe(true);
+      expect(wantsOsAlert(kind, alertSettings("never"), AWAY)).toBe(true);
+    }
+    expect(wantsOsAlert("approval", alertSettings("always", false, true), AWAY)).toBe(false);
+    expect(wantsOsAlert("question", alertSettings("always", false, true), AWAY)).toBe(true);
+    expect(wantsOsAlert("question", alertSettings("always", true, false), AWAY)).toBe(false);
+  });
+
+  test("the list gets the entry even when every alert is off", () => {
+    clearAllNotifications();
+    const off = alertSettings("never", false, false);
+    notifyUser(off, { kind: "done", title: "Done", body: "x", failed: true, onScreen: false });
+    notifyUser(off, { kind: "question", title: "Q", body: "y", onScreen: false });
+    expect(appNotifications().map((n) => n.category)).toEqual(["approval", "error"]);
+    expect(unreadNotificationCount()).toBe(2);
+  });
+
+  test("after a restart an old request no longer counts as waiting", async () => {
+    clearAllNotifications();
+    notifyUser(alertSettings("never"), { kind: "approval", title: "A", body: "", onScreen: false });
+    const saved = appNotifications();
+    await new Promise((resolve) => setTimeout(resolve, 20));
+    appNotifications.set([]);
+    await hydrateNotifications();
+    expect(appNotifications().map((n) => n.id)).toEqual(saved.map((n) => n.id));
+    expect(unreadNotificationCount()).toBe(0);
+  });
+});
 
 describe("Cross-platform Notification Center", () => {
   test("pushes, deduplicates, tracks unread counts, marks read, and clears notifications", () => {
@@ -54,7 +111,8 @@ describe("Cross-platform Notification Center", () => {
   test("infers categories and formats bilingual relative timestamps", () => {
     expect(inferNoticeCategory("Failed to start engine")).toBe("error");
     expect(inferNoticeCategory("无效的配对链接")).toBe("error");
-    expect(inferNoticeCategory("需要审批")).toBe("approval");
+    // Only a real request may look like one; a passing notice about it never gets settled
+    expect(inferNoticeCategory("需要审批")).toBe("system");
     expect(inferNoticeCategory("Added scheduled task")).toBe("task");
     expect(inferNoticeCategory("Copied")).toBe("system");
 
