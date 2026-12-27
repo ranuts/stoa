@@ -1,6 +1,16 @@
 import { tr, type I18nKey, type Locale } from "./i18n";
 import type { ScheduledTask } from "./types";
 
+/** A task with what is known about its runs. */
+export interface TaskRecord extends ScheduledTask {
+  /** Every run goes into this thread. */
+  threadId?: string;
+  /** The request of the last run, which tells its replies from what the user asks in that thread. */
+  runMessageId?: string;
+  /** Belongs to the run that started at `runAt`; any later run makes it void. */
+  retry?: { runAt: number; count: number; at?: number };
+}
+
 export type ScheduleTiming = Pick<ScheduledTask, "intervalMins" | "dailyAtMin" | "weekday">;
 
 export interface ParsedSchedule extends ScheduleTiming {
@@ -129,6 +139,29 @@ export function isTaskDue(task: ScheduledTask, now: number): boolean {
     slot.setDate(slot.getDate() - ((slot.getDay() - task.weekday + 7) % 7));
   }
   return Math.max(task.lastRunAt ?? 0, task.createdAt ?? 0) < slot.getTime();
+}
+
+const RETRY_DELAYS_MS = [2, 10, 30].map((mins) => mins * 60_000);
+
+const retryOf = (task: TaskRecord) =>
+  task.retry && task.retry.runAt === task.lastRunAt ? task.retry : { runAt: task.lastRunAt ?? 0, count: 0 };
+
+/** When a run that failed is tried again; null when nothing is planned. */
+export function nextRetryAt(task: TaskRecord): number | null {
+  return task.enabled ? (retryOf(task).at ?? null) : null;
+}
+
+/** Plans another try after a failure, unless all of them are used up. */
+export function planRetry(task: TaskRecord, now: number): TaskRecord {
+  const { runAt, count } = retryOf(task);
+  const delay = RETRY_DELAYS_MS[count];
+  return delay === undefined ? task : { ...task, retry: { runAt, count, at: now + delay } };
+}
+
+/** The planned try has begun, or is not wanted any more. */
+export function withoutPlannedRetry(task: TaskRecord): TaskRecord {
+  const { runAt, count } = retryOf(task);
+  return { ...task, retry: { runAt, count: count + 1 } };
 }
 
 function formatInterval(mins: number, locale: Locale): string {

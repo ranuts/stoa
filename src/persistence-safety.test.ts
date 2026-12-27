@@ -2,6 +2,7 @@ import * as fs from "fs/promises";
 import { afterEach, beforeEach, describe, expect, test } from "nsh/test";
 import os from "os";
 import process from "process";
+import { deleteSessionsWithUndo, finishPendingDeletes } from "./controllers/session-actions";
 import {
   hydrateSessionMessages,
   loadPersistedState,
@@ -17,7 +18,7 @@ import {
   restoreLocalSessions,
   snapshotAppStore,
 } from "./store/useAppStore";
-import { removeTestDir } from "./test-fs";
+import { removeTestDir, setDataDir } from "./test-fs";
 import type { ChatMessage, Session } from "./types";
 
 const message = (id: string, content: string): ChatMessage => ({ id, role: "user", content });
@@ -76,6 +77,83 @@ describe("Thread persistence never loses data", () => {
     expect(store.draft()).toBe("typed early");
   });
 
+  const doc = { id: "d1", name: "plan.md", text: "the whole plan", chars: 14, path: "/gone/plan.md" };
+  const image = { id: "i1", name: "p.png", mimeType: "image/png", dataUrl: "data:image/png;base64,AA==" };
+  const reopen = async () => {
+    const store = createAppStore(false);
+    hydrateAppStore(store, await loadPersistedState(dir), "", () => undefined);
+    return store;
+  };
+
+  test("drafts, documents and images wait in their own threads across restarts", async () => {
+    const store = createAppStore(false);
+    const blank = { ...thread(2), messages: [] };
+    store.sessions.set([{ ...thread(0), messages: [] }, thread(1), blank]);
+    store.activeSessionId.set(tid(1));
+    store.draft.set("unsent");
+    store.attachedDocs.set([doc]);
+    store.pendingImages.set([image]);
+    store.draft.set("in a blank thread", tid(2));
+    await savePersistedState(snapshotAppStore(store), dir);
+
+    const second = await reopen();
+    expect(second.draft()).toBe("unsent");
+    expect(second.attachedDocs()).toEqual([doc]);
+    expect(second.pendingImages()).toEqual([image]);
+    expect(second.draft.of(tid(2))).toBe("in a blank thread");
+    expect(second.sessions().some((s) => s.id === tid(2))).toBe(true);
+
+    second.draft.set("");
+    second.attachedDocs.set([]);
+    second.pendingImages.set([]);
+    await savePersistedState(snapshotAppStore(second), dir);
+    const third = await reopen();
+    expect([third.draft(), third.attachedDocs().length, third.pendingImages().length]).toEqual(["", 0, 0]);
+    expect(await fs.readdir(`${dir}/composer`)).toEqual([]);
+  });
+
+  test("text typed before a saved draft is read goes after it", async () => {
+    const store = createAppStore(false);
+    store.sessions.set([thread(0)]);
+    store.activeSessionId.set(tid(0));
+    store.draft.set("saved");
+    await savePersistedState(snapshotAppStore(store), dir);
+    const next = createAppStore(false);
+    next.draft.set("typed early");
+    hydrateAppStore(next, await loadPersistedState(dir), "", () => undefined);
+    expect(next.draft()).toBe("saved\ntyped early");
+  });
+
+  test("a document that cannot be read back is named as no longer attached", async () => {
+    const store = createAppStore(false);
+    store.sessions.set([thread(0)]);
+    store.activeSessionId.set(tid(0));
+    store.attachedDocs.set([doc]);
+    await savePersistedState(snapshotAppStore(store), dir);
+    await fs.writeFile(`${dir}/composer/${tid(0)}.json`, "{ broken");
+    const next = await reopen();
+    expect(next.attachedDocs()).toEqual([]);
+    expect(next.notice()).toContain("plan.md");
+  });
+
+  test("deleting a thread deletes what was attached in it", async () => {
+    const previous = process.dataDir;
+    setDataDir(dir);
+    try {
+      const store = createAppStore(false);
+      store.sessions.set([thread(0), thread(1)]);
+      store.attachedDocs.set([doc], tid(0));
+      store.attachedDocs.set([doc], tid(1));
+      await savePersistedState(snapshotAppStore(store), dir);
+      deleteSessionsWithUndo(store, [tid(0)]);
+      await finishPendingDeletes();
+      await savePersistedState(snapshotAppStore(store), dir);
+      expect(await fs.readdir(`${dir}/composer`)).toEqual([`${tid(1)}.json`]);
+    } finally {
+      setDataDir(previous);
+    }
+  });
+
   test("New thread never reopens an old one that is not loaded yet", () => {
     const store = createAppStore(false);
     store.sessions.set([{ ...thread(1), messages: [], messagesLoaded: false }]);
@@ -130,6 +208,11 @@ describe("Thread persistence never loses data", () => {
     store.activeSessionId.set(tid(1));
     mirrorRemoteSessions(store, [thread(7)], tid(7));
     mirrorRemoteSessions(store, [thread(8)], tid(8));
+    store.draft.set("for the desktop");
+    store.draft.set("for this phone", tid(1));
+    expect(Object.entries(snapshotAppStore(store).composer).map(([id, c]) => [id, c.draft])).toEqual([
+      [tid(1), "for this phone"],
+    ]);
     expect(store.activeSessionId()).toBe(tid(8));
     expect(snapshotAppStore(store).sessions.map((s) => s.id)).toEqual([tid(1)]);
     restoreLocalSessions(store);

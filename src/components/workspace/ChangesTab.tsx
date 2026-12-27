@@ -2,7 +2,7 @@ import { computed, Scroll, Text, untracked, View } from "nsh";
 import { revealPath } from "nsh/desktop";
 import { tr, type I18nKey, type Locale } from "../../i18n";
 import { resolveToolPath } from "../../harness";
-import { hasUndoableBackup, undoFileWrite } from "../../hitl";
+import { hasUndoableBackup, isEarlierTextMissing, isTooLargeToUndo, undoFileWrite } from "../../hitl";
 import type { ChangedFile } from "../../task-state";
 import type { DeliverableFile, Session } from "../../types";
 import { Icon } from "../Icon";
@@ -168,6 +168,9 @@ function ChangedFileCard(
             label={L("changes.reveal")}
             onPress={() => void revealPath(resolveToolPath(path, props.rootDir() || undefined)).catch(() => undefined)}
           />
+          <If when={isTooLargeToUndo(toolCallId())}>
+            <Text class="text-xs text-muted-foreground">{L("tools.tooLargeToUndo")}</Text>
+          </If>
           <If when={hasUndoableBackup(toolCallId())}>
             <SmallButton
               label={L("changes.undo")}
@@ -178,6 +181,9 @@ function ChangedFileCard(
       </View>
       <If when={isOpen() && (lines().length > 0 || commented() > 0)}>
         <View class="border-t border-border/70 py-1.5 flex-col">
+          <If when={(props.writes()?.writes ?? []).some((w) => isEarlierTextMissing(w.id))}>
+            <Text class="px-3 pb-1.5 text-xs text-muted-foreground">{L("changes.earlierTextMissing")}</Text>
+          </If>
           <DiffLines locale={props.locale} text={text} comments={props.onSendComments ? comments : undefined} />
         </View>
       </If>

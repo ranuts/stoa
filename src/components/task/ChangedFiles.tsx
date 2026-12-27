@@ -1,5 +1,5 @@
 import { computed, signal, Text, View } from "nsh";
-import { contentBeforeWrite, buildLineDiff, hasUndoableBackup, undoFileWrite } from "../../hitl";
+import { contentBeforeWrite, buildLineDiff, hasUndoableBackup, isEarlierTextMissing, isTooLargeToUndo, undoFileWrite } from "../../hitl";
 import { tr, type I18nKey, type Locale } from "../../i18n";
 import { changedFiles, writeArgs, type ChangedFile } from "../../task-state";
 import type { ChatMessage, ToolCallRecord } from "../../types";
@@ -41,6 +41,7 @@ export function ChangedFiles(props: {
   const kept = signal(false);
   const busy = signal(false);
   const canUndo = (f: ChangedFile) => f.writes.some((w) => hasUndoableBackup(w.id));
+  const isTooLarge = (f: ChangedFile) => f.writes.some((w) => isTooLargeToUndo(w.id));
   const undoable = () => files().filter(canUndo);
   const isOpen = (path: string) => openPath() === path || (openPath() === null && files().length === 1);
 
@@ -103,6 +104,9 @@ export function ChangedFiles(props: {
                     {file().path}
                   </Text>
                 </View>
+                <If when={isTooLarge(file())}>
+                  <Text class="text-xs text-muted-foreground">{L("tools.tooLargeToUndo")}</Text>
+                </If>
                 <If when={files().length > 1 && canUndo(file()) && !kept()}>
                   <View
                     role="button"
@@ -121,7 +125,10 @@ export function ChangedFiles(props: {
                 </View>
               </View>
               <If when={isOpen(file().path)}>
-                <View class="px-3 pb-3">
+                <View class="px-3 pb-3 flex-col">
+                  <If when={file().writes.some((w) => isEarlierTextMissing(w.id))}>
+                    <Text class="px-1 pb-1.5 text-xs text-muted-foreground">{L("changes.earlierTextMissing")}</Text>
+                  </If>
                   <DiffLines locale={props.locale} text={() => diffOf(file())} />
                 </View>
               </If>

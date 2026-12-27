@@ -4,8 +4,8 @@ import os from "os";
 import process from "process";
 import en from "../locales/en.json";
 import { commentsMessage, reviewLines } from "./components/workspace/review";
-import { captureWriteBackup, undoFileWrite } from "./hitl";
-import { removeTestDir } from "./test-fs";
+import { captureWriteBackup, saveWriteBackup, undoFileWrite } from "./hitl";
+import { removeTestDir, setDataDir } from "./test-fs";
 
 const t = en.changes;
 const line = (text: string) => `label:${t.comment}: ${text}`;
@@ -95,7 +95,8 @@ test("a long diff is built in parts and can be read to its end", async () => {
 });
 
 test("a line number is given only while the file is known to be as it was written", async () => {
-  const dir = `${process.dataDir || os.homedir()}/.stoa-review-test-${Math.random().toString(36).slice(2)}`;
+  const previousDataDir = process.dataDir;
+  const dir = `${previousDataDir || os.homedir()}/.stoa-review-test-${Math.random().toString(36).slice(2)}`;
   await fs.mkdir(dir, { recursive: true });
   try {
     const path = `${dir}/a.txt`;
@@ -103,8 +104,10 @@ test("a line number is given only while the file is known to be as it was writte
     await fs.writeFile(path, old.join("\n"));
     const content = old.map((l) => (l === "line 9" ? "changed" : l)).join("\n");
     const write = { id: "numbered", name: "write_text_file", args: JSON.stringify({ path, content }), result: "OK" };
-    await captureWriteBackup(write.id, write.args);
+    setDataDir(`${dir}/data`);
+    const backup = await captureWriteBackup(write.args);
     await fs.writeFile(path, content);
+    await saveWriteBackup("s", write.id, backup!);
     const file = { path, writes: [write] };
     const message = () => {
       const comments = reviewLines(file)
@@ -117,6 +120,7 @@ test("a line number is given only while the file is known to be as it was writte
     await undoFileWrite(write.id);
     expect(message()).not.toContain(`${path}:9`);
   } finally {
+    setDataDir(previousDataDir);
     await removeTestDir(dir);
   }
 });

@@ -1,17 +1,16 @@
 import { Scroll, Text, View, signal } from "nsh";
 import { Input, Switch } from "nsh/base";
 import { tr, type I18nKey, type Locale } from "../i18n";
-import { formatSchedule } from "../schedule";
-import type { ScheduledTask } from "../types";
+import { formatSchedule, nextRetryAt, type TaskRecord } from "../schedule";
 import { Icon, type IconName } from "./Icon";
 import { ConfirmActionButton } from "./settings/shared";
 
 export interface ScheduledPageProps {
   locale: () => Locale;
-  tasks: () => ScheduledTask[];
+  tasks: () => TaskRecord[];
   onAddTask: (title: string, prompt: string, intervalMins: number) => void;
   onToggleTask: (id: string) => void;
-  onRunTaskNow: (task: ScheduledTask) => void;
+  onRunTaskNow: (task: TaskRecord) => void;
   onDeleteTask: (id: string) => void;
   /** Absent where a sidebar already leads back. */
 }
@@ -58,12 +57,16 @@ const STARTER_TEMPLATES: Array<{
   },
 ];
 
-function formatLastRun(ts: number | undefined, locale: Locale): string {
-  if (!ts) return tr(locale, "scheduled.neverRun");
+function clockTime(ts: number): string {
   const d = new Date(ts);
-  const hh = String(d.getHours()).padStart(2, "0");
-  const mm = String(d.getMinutes()).padStart(2, "0");
-  return tr(locale, "scheduled.lastRun", { time: `${hh}:${mm}` });
+  return `${String(d.getHours()).padStart(2, "0")}:${String(d.getMinutes()).padStart(2, "0")}`;
+}
+
+function formatLastRun(task: TaskRecord, locale: Locale): string {
+  const retryAt = nextRetryAt(task);
+  if (retryAt !== null) return tr(locale, "scheduled.retryAt", { time: clockTime(retryAt) });
+  if (!task.lastRunAt) return tr(locale, "scheduled.neverRun");
+  return tr(locale, "scheduled.lastRun", { time: clockTime(task.lastRunAt) });
 }
 
 export function ScheduledPage(props: ScheduledPageProps) {
@@ -222,7 +225,7 @@ export function ScheduledPage(props: ScheduledPageProps) {
 
                   <View class="flex-row items-center justify-between pt-2 border-t border-border">
                     <Text class="text-xs text-muted-foreground">
-                      {formatLastRun(tk().lastRunAt, props.locale())}
+                      {formatLastRun(tk(), props.locale())}
                     </Text>
                     <View class="flex-row items-center gap-2">
                       <View

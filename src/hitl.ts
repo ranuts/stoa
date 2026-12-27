@@ -1,6 +1,8 @@
 import * as fs from "fs/promises";
-import { signal } from "nsh";
+import { signal, untracked } from "nsh";
 import path from "path";
+import process from "process";
+import { sha256Hex } from "./gateway-credentials";
 import { hasDestructiveName, isExternalTool, isMutatingTool, toolDisplayName } from "./tools/schema";
 import {
   isSensitivePath,
@@ -488,83 +490,210 @@ export async function buildWriteFileDiffPreview(
   }
 }
 
-interface FileBackupEntry {
+/** The old text of a larger file is not kept, so writing to it cannot be undone. */
+export const MAX_BACKUP_BYTES = 2 * 1024 * 1024;
+const BACKUP_MAX_AGE_MS = 7 * 24 * 60 * 60_000;
+
+/** What a file was before a write. */
+export interface WriteBackup {
   fullPath: string;
   existed: boolean;
+  tooLarge?: boolean;
   previousContent?: string;
-  writtenContent?: string;
+  /** The call replaced the whole file, so only the backup can tell a diff what was there before. */
+  isRewrite: boolean;
+}
+
+interface SavedBackup extends WriteBackup {
+  /** SHA-256 of what the tool wrote, to tell whether the file was edited since. */
+  writtenHash: string;
   undone?: boolean;
 }
 
-const fileBackups = new Map<string, FileBackupEntry>();
-const backupVersion = signal(0);
+interface BackupIndex {
+  dir: string;
+  /** Backup files by tool call. */
+  files: Map<string, string>;
+  /** Those asked for so far; the old text stays in memory only where a diff needs it. */
+  entries: Map<string, SavedBackup | "loading">;
+}
 
-/** Captures a pre-write snapshot so `write_text_file` can be undone in 1 click. */
+let backupIndex: BackupIndex | null = null;
+const backupVersion = signal(0);
+const backupsChanged = () => backupVersion.update((v) => v + 1);
+
+const withoutUnusedText = (b: SavedBackup): SavedBackup =>
+  b.isRewrite ? b : { ...b, previousContent: undefined };
+
+/** Backups are files, so that undo outlives a restart. The first use lists them and removes old ones. */
+function openBackups(): BackupIndex | null {
+  if (!process.dataDir) return null;
+  const dir = `${process.dataDir}/undo`;
+  if (backupIndex?.dir === dir) return backupIndex;
+  const index: BackupIndex = { dir, files: new Map(), entries: new Map() };
+  backupIndex = index;
+  void (async () => {
+    const cutoff = Date.now() - BACKUP_MAX_AGE_MS;
+    for (const name of await fs.readdir(dir).catch(() => [] as string[])) {
+      const file = `${dir}/${name}`;
+      const stat = await fs.stat(file).catch(() => null);
+      if (stat && stat.mtimeMs < cutoff) await fs.unlink(file).catch(() => undefined);
+      else index.files.set(name.split(".")[1] ?? "", file);
+    }
+    backupsChanged();
+  })();
+  return index;
+}
+
+const threadPrefix = (sessionId: string) => `${sessionId.replace(/[^A-Za-z0-9_-]/g, "_")}.`;
+
+/** A backup of an earlier run is read when first asked for, and counts as missing until then. */
+function savedBackup(toolCallId: string): SavedBackup | null {
+  backupVersion();
+  const index = openBackups();
+  const entry = index?.entries.get(toolCallId);
+  if (entry) return entry === "loading" ? null : entry;
+  const file = index?.files.get(toolCallId);
+  if (!index || !file) return null;
+  index.entries.set(toolCallId, "loading");
+  void fs
+    .readFile(file, "utf8")
+    .then((raw) => {
+      index.entries.set(toolCallId, withoutUnusedText(JSON.parse(raw) as SavedBackup));
+      backupsChanged();
+    })
+    .catch(() => {
+      // An unreadable backup is no backup
+      index.files.delete(toolCallId);
+      index.entries.delete(toolCallId);
+    });
+  return null;
+}
+
+/** Reads what a write is about to change; null when it could not be put back faithfully. */
 export async function captureWriteBackup(
-  toolCallId: string,
   rawArgs: string,
   workspaceDir?: string,
-): Promise<void> {
+): Promise<WriteBackup | null> {
   try {
     const parsed = JSON.parse(rawArgs) as Record<string, unknown>;
     const rawPath = String(parsed.path ?? "").trim();
-    if (!rawPath) return;
-    const fullPath = resolveToolPath(rawPath, workspaceDir);
-    const realPath = await resolveSymlinkTarget(fullPath);
-    if (await fs.exists(realPath)) {
-      const prev = await fs.readFile(realPath, "utf8");
-      // Text that does not survive a UTF-8 round trip cannot be restored faithfully.
-      if (prev.includes("\uFFFD")) return;
-      fileBackups.set(toolCallId, { fullPath: realPath, existed: true, previousContent: prev });
-    } else {
-      fileBackups.set(toolCallId, { fullPath: realPath, existed: false });
-    }
-    backupVersion.update((v) => v + 1);
+    if (!rawPath) return null;
+    const fullPath = await resolveSymlinkTarget(resolveToolPath(rawPath, workspaceDir));
+    const existed = await fs.exists(fullPath);
+    const base = { fullPath, existed, isRewrite: typeof parsed.old_str !== "string" };
+    if (!existed) return base;
+    if ((await fs.stat(fullPath)).size > MAX_BACKUP_BYTES) return { ...base, tooLarge: true };
+    const previousContent = await fs.readFile(fullPath, "utf8");
+    // Text that does not survive a UTF-8 round trip cannot be restored faithfully.
+    return previousContent.includes("\uFFFD") ? null : { ...base, previousContent };
   } catch {
-    // No snapshot means no undo button; guessing "new file" here would let undo delete it.
+    // Guessing "new file" here would let undo delete it.
+    return null;
   }
 }
 
-/** Remembers what the tool wrote, so undo can tell whether the file was edited since. */
-export async function recordWrittenContent(toolCallId: string): Promise<void> {
-  const entry = fileBackups.get(toolCallId);
-  if (!entry) return;
-  entry.writtenContent = await fs.readFile(entry.fullPath, "utf8").catch(() => undefined);
+/** Keeps the backup of a write that succeeded. When that fails, no undo is offered. */
+export async function saveWriteBackup(
+  sessionId: string,
+  toolCallId: string,
+  backup: WriteBackup,
+): Promise<void> {
+  const index = openBackups();
+  if (!index) return;
+  try {
+    const writtenHash = await sha256Hex(await fs.readFile(backup.fullPath, "utf8"));
+    const saved: SavedBackup = { ...backup, writtenHash };
+    const file = `${index.dir}/${threadPrefix(sessionId)}${toolCallId}.json`;
+    await fs.mkdir(index.dir, { recursive: true });
+    await fs.writeFile(file, JSON.stringify(saved));
+    index.files.set(toolCallId, file);
+    index.entries.set(toolCallId, withoutUnusedText(saved));
+    backupsChanged();
+  } catch {
+    // The write itself worked, so the tool must not fail
+  }
+}
+
+/**
+ * Deletes the backups of a removed thread. A branch shares the tool calls it was copied with, so
+ * `ownersOf` names, for some calls, the thread that still shows them, and their backups go over to it.
+ */
+export async function deleteThreadBackups(
+  sessionId: string,
+  ownersOf: (toolCallIds: string[]) => Promise<Map<string, string>>,
+): Promise<void> {
+  const index = openBackups();
+  if (!index) return;
+  const names = (await fs.readdir(index.dir).catch(() => [] as string[])).filter((name) =>
+    name.startsWith(threadPrefix(sessionId)),
+  );
+  if (names.length === 0) return;
+  const callOf = (name: string) => name.split(".")[1] ?? "";
+  const owners = await ownersOf(names.map(callOf));
+  for (const name of names) {
+    const toolCallId = callOf(name);
+    const owner = owners.get(toolCallId);
+    if (owner) {
+      const file = `${index.dir}/${threadPrefix(owner)}${toolCallId}.json`;
+      const isMoved = await fs.rename(`${index.dir}/${name}`, file).then(() => true, () => false);
+      if (isMoved) index.files.set(toolCallId, file);
+      continue;
+    }
+    await fs.unlink(`${index.dir}/${name}`).catch(() => undefined);
+    index.files.delete(toolCallId);
+    index.entries.delete(toolCallId);
+  }
+  backupsChanged();
 }
 
 export function hasUndoableBackup(toolCallId: string): boolean {
-  backupVersion();
-  const entry = fileBackups.get(toolCallId);
-  return Boolean(entry && !entry.undone);
+  const entry = savedBackup(toolCallId);
+  return Boolean(entry && !entry.undone && !entry.tooLarge);
 }
 
-/** What the file held before a write; null when it is new or no snapshot was taken. */
+export function isTooLargeToUndo(toolCallId: string): boolean {
+  return Boolean(savedBackup(toolCallId)?.tooLarge);
+}
+
+/** The file was rewritten and what it held before was not kept, so a diff can only show the new text. */
+export function isEarlierTextMissing(toolCallId: string): boolean {
+  const entry = savedBackup(toolCallId);
+  return Boolean(entry?.tooLarge && entry.isRewrite);
+}
+
+/** What the file held before it was rewritten; null when it is new or that text was not kept. */
 export function contentBeforeWrite(toolCallId: string): string | null {
-  return fileBackups.get(toolCallId)?.previousContent ?? null;
+  return savedBackup(toolCallId)?.previousContent ?? null;
 }
 
 /** Restores the pre-write file state (or removes a newly created file). */
 export async function undoFileWrite(toolCallId: string): Promise<{ ok: boolean; message: string }> {
-  const entry = fileBackups.get(toolCallId);
-  if (!entry || entry.undone) {
+  const index = openBackups();
+  const file = index?.files.get(toolCallId);
+  if (!index || !file || !untracked(() => hasUndoableBackup(toolCallId))) {
     return { ok: false, message: "No backup available to undo" };
   }
   try {
-    const current = await fs.readFile(entry.fullPath, "utf8").catch(() => undefined);
-    if (entry.writtenContent !== undefined && current !== entry.writtenContent) {
+    const backup = JSON.parse(await fs.readFile(file, "utf8")) as SavedBackup;
+    const current = await fs.readFile(backup.fullPath, "utf8").catch(() => null);
+    if (current === null || (await sha256Hex(current)) !== backup.writtenHash) {
       return { ok: false, message: "File changed after this edit, so it was not undone" };
     }
-    if (entry.existed) {
-      await fs.writeFile(entry.fullPath, entry.previousContent ?? "");
+    if (backup.existed) {
+      await fs.writeFile(backup.fullPath, backup.previousContent ?? "");
     } else {
-      await fs.unlink(entry.fullPath);
+      await fs.unlink(backup.fullPath);
     }
-    entry.undone = true;
-    backupVersion.update((v) => v + 1);
-    const name = path.basename(entry.fullPath);
+    const undone: SavedBackup = { ...backup, undone: true };
+    index.entries.set(toolCallId, withoutUnusedText(undone));
+    backupsChanged();
+    // The diff still needs the old text. If this fails, the hash refuses a second undo after a restart
+    await fs.writeFile(file, JSON.stringify(undone)).catch(() => undefined);
+    const name = path.basename(backup.fullPath);
     return {
       ok: true,
-      message: entry.existed ? `Restored ${name}` : `Removed newly created ${name}`,
+      message: backup.existed ? `Restored ${name}` : `Removed newly created ${name}`,
     };
   } catch (err) {
     return {

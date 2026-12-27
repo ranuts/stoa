@@ -1,11 +1,15 @@
 import * as fs from "fs/promises";
 import { Storage } from "nsh";
 import process from "process";
+import { DEFAULT_CLOUD } from "./cloud-presets";
 import type { CustomSkill } from "./commands";
 import type { SpecMode } from "./engine";
 import type { ContextMode } from "./fit";
+import { deleteThreadBackups } from "./hitl";
 import type { Locale } from "./i18n";
 import type { ModelSpec } from "./models";
+import type { AttachedDocument } from "./rag";
+import type { TaskRecord } from "./schedule";
 import type { ThemePreference } from "./theme";
 import type { SearchApiProvider } from "./web";
 import { hasFailed } from "./task-state";
@@ -13,9 +17,9 @@ import type {
   ChatMessage,
   CloudConfig,
   EngineBackend,
+  ImageAttachment,
   MemoryItem,
   RouteTarget,
-  ScheduledTask,
   Session,
 } from "./types";
 
@@ -41,6 +45,7 @@ export interface PersistedSettings {
   autoStartModel?: boolean;
   gatewayAutoStart?: boolean;
   phoneAccess?: boolean;
+  phoneScreenControl?: boolean;
   backgroundMode?: boolean;
   cloudVoice?: boolean;
   webSearchEnabled?: boolean;
@@ -59,7 +64,7 @@ export interface PersistedSettings {
   maxTokens?: number;
   customSkills?: CustomSkill[];
   memories?: MemoryItem[];
-  scheduledTasks?: ScheduledTask[];
+  scheduledTasks?: TaskRecord[];
   enableThinking: boolean;
   cachePrompt: boolean;
   contextMode: ContextMode;
@@ -73,9 +78,20 @@ export interface PersistedSettings {
   toolsEnabled: boolean;
 }
 
+/** What is typed or attached in a thread. Documents stay attached after sending. */
+export interface ComposerInput {
+  draft: string;
+  docs: AttachedDocument[];
+  images: ImageAttachment[];
+}
+
 export interface PersistedState {
   sessions: Session[];
   activeSessionId: string;
+  /** By thread; those with nothing typed or attached are left out. */
+  composer: Record<string, ComposerInput>;
+  /** Names of attachments that could not be read back, by thread. */
+  lostAttachments?: Record<string, string[]>;
   settings: PersistedSettings;
 }
 
@@ -91,6 +107,9 @@ interface ThreadMeta {
   cliSessionIds?: Session["cliSessionIds"];
   cliSyncedIds?: Session["cliSyncedIds"];
   failed?: boolean;
+  draft?: string;
+  /** Names of what is in the thread's attachment file, to know when that file is lost. */
+  attached?: string[];
 }
 
 interface PersistedIndex {
@@ -119,7 +138,7 @@ function threadsDirPath(dataDir = process.dataDir): string | null {
   return dataDir ? `${dataDir}/threads` : null;
 }
 
-function safeThreadFile(id: string): string {
+function safeThreadName(id: string): string {
   let out = "";
   for (let i = 0; i < id.length; i++) {
     const c = id.charCodeAt(i);
@@ -131,7 +150,17 @@ function safeThreadFile(id: string): string {
       c === 45;
     out += ok ? id[i] : "_";
   }
-  return `${out}.jsonl`;
+  return out;
+}
+
+const safeThreadFile = (id: string) => `${safeThreadName(id)}.jsonl`;
+
+/** The documents and images attached in the composer of a thread. */
+const composerFile = (dataDir: string, id: string) => `${dataDir}/composer/${safeThreadName(id)}.json`;
+
+function attachedNames(input: ComposerInput | undefined): string[] | undefined {
+  const names = [...(input?.docs ?? []), ...(input?.images ?? [])].map((a) => a.name);
+  return names.length > 0 ? names : undefined;
 }
 
 function normalizeSettings(raw?: Partial<PersistedSettings>): PersistedSettings {
@@ -142,8 +171,8 @@ function normalizeSettings(raw?: Partial<PersistedSettings>): PersistedSettings 
     routeTarget: raw?.routeTarget ?? "local",
     engineBackend: raw?.engineBackend ?? "llama.cpp",
     cloud: {
-      baseUrl: raw?.cloud?.baseUrl ?? "https://api.openai.com",
-      model: raw?.cloud?.model ?? "gpt-4o-mini",
+      baseUrl: raw?.cloud?.baseUrl ?? DEFAULT_CLOUD.baseUrl,
+      model: raw?.cloud?.model ?? DEFAULT_CLOUD.model,
     },
     mcpUrl: raw?.mcpUrl ?? "",
     activePresetId: raw?.activePresetId ?? "fast-9b",
@@ -154,7 +183,8 @@ function normalizeSettings(raw?: Partial<PersistedSettings>): PersistedSettings 
     autoStartModel: raw?.autoStartModel ?? true,
     gatewayAutoStart: raw?.gatewayAutoStart ?? false,
     // Until this setting existed a running gateway always accepted phones, so keep paired ones connected
-    phoneAccess: raw?.phoneAccess ?? raw?.gatewayAutoStart ?? false,
+    phoneAccess: raw?.phoneAccess ?? false,
+    phoneScreenControl: raw?.phoneScreenControl ?? false,
     backgroundMode: raw?.backgroundMode ?? true,
     cloudVoice: raw?.cloudVoice ?? false,
     webSearchEnabled: raw?.webSearchEnabled ?? true,
@@ -381,7 +411,7 @@ export async function loadPersistedState(
   writesBlocked = false;
   const idxPath = indexFilePath(dataDir);
   const tDir = threadsDirPath(dataDir);
-  if (!idxPath || !tDir) {
+  if (!idxPath || !tDir || !dataDir) {
     try {
       const raw = await Storage.getItem(WEB_STATE_STORAGE_KEY);
       if (!raw) return null;
@@ -392,6 +422,7 @@ export async function loadPersistedState(
       return {
         sessions: parsed.sessions.map((s) => ({ ...s, messagesLoaded: true })),
         activeSessionId: parsed.activeSessionId ?? parsed.sessions[0].id,
+        composer: parsed.composer ?? {},
         settings: normalizeSettings(parsed.settings),
       };
     } catch {
@@ -423,8 +454,15 @@ export async function loadPersistedState(
     if (threads.length === 0 && recovered.length === 0) return null;
     const activeId = parsed.activeSessionId ?? threads[0]?.id ?? recovered[0].id;
     let unreadable = false;
+    const composer: Record<string, ComposerInput> = {};
+    const lostAttachments: Record<string, string[]> = {};
     const sessions = await Promise.all(
-      threads.map(async (meta, i): Promise<Session> => {
+      threads.map(async ({ draft = "", attached = [], ...meta }, i): Promise<Session> => {
+        const files = attached.length > 0 ? await loadAttachments(dataDir, meta.id) : NO_ATTACHMENTS;
+        if (!files) lostAttachments[meta.id] = attached;
+        if (draft || files?.docs.length || files?.images.length) {
+          composer[meta.id] = { draft, ...(files ?? NO_ATTACHMENTS) };
+        }
         const shouldEagerLoad = meta.id === activeId || i < EAGER_THREAD_LOAD_LIMIT;
         let messages: ChatMessage[] = [];
         if (shouldEagerLoad) {
@@ -447,6 +485,8 @@ export async function loadPersistedState(
     return {
       sessions: [...sessions, ...recovered],
       activeSessionId: activeId,
+      composer,
+      lostAttachments,
       settings: normalizeSettings(parsed.settings),
     };
   } catch {
@@ -456,6 +496,37 @@ export async function loadPersistedState(
   }
 }
 
+type Attachments = Pick<ComposerInput, "docs" | "images">;
+const NO_ATTACHMENTS: Attachments = { docs: [], images: [] };
+const lastSavedAttachments = new Map<string, Attachments>();
+
+/** Reads what was attached in a thread; null when that is no longer possible. */
+async function loadAttachments(dataDir: string, id: string): Promise<Attachments | null> {
+  try {
+    const raw = await fs.readFile(composerFile(dataDir, id), "utf8");
+    const { docs, images } = JSON.parse(raw) as Attachments;
+    if (!Array.isArray(docs) || !Array.isArray(images)) return null;
+    lastSavedAttachments.set(id, { docs, images });
+    return { docs, images };
+  } catch {
+    return null;
+  }
+}
+
+/** Drafts change with every key, so they live in the index and this large part only follows changes. */
+async function saveAttachments(dataDir: string, id: string, input: Attachments): Promise<void> {
+  const last = lastSavedAttachments.get(id) ?? NO_ATTACHMENTS;
+  const { docs, images } = input;
+  const file = composerFile(dataDir, id);
+  if (docs.length === 0 && images.length === 0) {
+    if (last.docs.length > 0 || last.images.length > 0) await fs.unlink(file).catch(() => undefined);
+  } else if (last.docs !== docs || last.images !== images) {
+    await fs.mkdir(`${dataDir}/composer`, { recursive: true });
+    await atomicWriteText(file, JSON.stringify({ docs, images }));
+  }
+  lastSavedAttachments.set(id, { docs, images });
+}
+
 const lastSavedMessageHash = new Map<string, string>();
 const lastSavedMessagesRef = new Map<string, ChatMessage[]>();
 const lastSavedMessagesMeta = new Map<string, { count: number; lastId: string }>();
@@ -463,8 +534,20 @@ let lastSavedIndexJson = "";
 let saveQueue: Promise<void> = Promise.resolve();
 let tmpWriteSeq = 0;
 
+/** For each tool call that a saved thread still contains, the name of that thread. */
+async function threadsShowing(tDir: string, toolCallIds: string[]): Promise<Map<string, string>> {
+  const found = new Map<string, string>();
+  for (const name of await fs.readdir(tDir).catch(() => [] as string[])) {
+    if (found.size === toolCallIds.length) break;
+    if (!name.endsWith(".jsonl")) continue;
+    const raw = await fs.readFile(`${tDir}/${name}`, "utf8").catch(() => "");
+    for (const id of toolCallIds) if (raw.includes(`"${id}"`)) found.set(id, name.slice(0, -".jsonl".length));
+  }
+  return found;
+}
+
 /**
- * Deletes the persisted JSONL file and hash cache entry for a removed session
+ * Deletes everything kept for a removed session (messages, attachments, undo backups)
  * so deleted conversations never linger on disk. Serialized on `saveQueue` to
  * prevent an in-flight save from recreating a deleted thread file.
  */
@@ -475,9 +558,12 @@ export function deletePersistedThread(id: string): Promise<void> {
       lastSavedMessageHash.delete(id);
       lastSavedMessagesRef.delete(id);
       lastSavedMessagesMeta.delete(id);
+      lastSavedAttachments.delete(id);
       const tDir = threadsDirPath();
-      if (!tDir) return;
+      if (!tDir || !process.dataDir) return;
       await fs.unlink(`${tDir}/${safeThreadFile(id)}`).catch(() => undefined);
+      await fs.unlink(composerFile(process.dataDir, id)).catch(() => undefined);
+      await deleteThreadBackups(id, (toolCallIds) => threadsShowing(tDir, toolCallIds));
     });
   return saveQueue;
 }
@@ -509,11 +595,15 @@ export function savePersistedState(
       if (writesBlocked) return;
       const idxPath = indexFilePath(dataDir);
       const tDir = threadsDirPath(dataDir);
-      if (!idxPath || !tDir) {
+      if (!idxPath || !tDir || !dataDir) {
         try {
           const compact: PersistedState = {
             activeSessionId: state.activeSessionId,
             settings: state.settings,
+            // Browser storage is too small for documents and images
+            composer: Object.fromEntries(
+              Object.entries(state.composer).map(([id, { draft }]) => [id, { draft, ...NO_ATTACHMENTS }]),
+            ),
             sessions: state.sessions.slice(0, 30).map((s) => ({
               ...s,
               messagesLoaded: true,
@@ -532,6 +622,9 @@ export function savePersistedState(
       try {
         await fs.mkdir(tDir, { recursive: true });
         const activeIds = new Set(state.sessions.map((s) => s.id));
+        for (const { id } of state.sessions) {
+          await saveAttachments(dataDir, id, state.composer[id] ?? NO_ATTACHMENTS);
+        }
         const index: PersistedIndex = {
           version: 2,
           activeSessionId: state.activeSessionId,
@@ -546,6 +639,8 @@ export function savePersistedState(
             cliSessionIds: s.cliSessionIds,
             cliSyncedIds: s.cliSyncedIds,
             failed: hasFailed(s) || undefined,
+            draft: state.composer[s.id]?.draft || undefined,
+            attached: attachedNames(state.composer[s.id]),
             searchSnippet:
               s.messagesLoaded === false
                 ? s.searchSnippet

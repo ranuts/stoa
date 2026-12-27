@@ -8,6 +8,7 @@ import type { SettingsTab } from "../components/EngineDrawer";
 import type { StreamingOverlay } from "../components/MessageList";
 import type { RightDockTab } from "../components/WorkspacePanel";
 import type { DetectedCliAgent } from "../cli-backend";
+import { DEFAULT_CLOUD } from "../cloud-presets";
 import { cleanModelDisplayName } from "../desktop-bridge";
 import { friendlyModelName } from "../model-names";
 import type { DiscoveredGguf, DownloadProgress, LocalModelPaths, SpecMode } from "../engine";
@@ -26,12 +27,13 @@ import type { McpServerConnection } from "../mcp";
 import type { McpRegistryConnection, McpRegistryEntry } from "../mcp-registry";
 import type { StdioMcpConnection } from "../mcp-stdio";
 import { MODELS, type ModelSpec } from "../models";
-import { isDesktopPlatform, isMobilePlatform, isWebPlatform } from "../platform";
+import { isDesktopPlatform, isMobilePlatform } from "../platform";
 import { DEFAULT_BASE_URL, PRESETS } from "../presets";
 import { setProviderFailoverOrder } from "../provider-pool";
 import { sessionContextTokens, type AttachedDocument } from "../rag";
-import type { PersistedState } from "../storage";
-import { deletePersistedThread } from "../storage";
+import type { ComposerInput, PersistedState } from "../storage";
+import type { TaskRecord } from "../schedule";
+import { pushAppNotification } from "../notifications";
 import { applyThemePreference, type ThemePreference } from "../theme";
 import type { SearchApiProvider } from "../web";
 import type {
@@ -42,7 +44,6 @@ import type {
   ImageAttachment,
   MemoryItem,
   RouteTarget,
-  ScheduledTask,
   ServerStatus,
   Session,
 } from "../types";
@@ -133,7 +134,6 @@ export function titleOf(session: Pick<Session, "title"> | null | undefined, t: U
 }
 
 export function createAppStore(mobile: boolean) {
-  const web = isWebPlatform();
   const firstSession = makeSession();
   const sessions = signal<Session[]>([firstSession]);
   const activeSessionId = signal<string>(firstSession.id);
@@ -141,13 +141,13 @@ export function createAppStore(mobile: boolean) {
   const plusMenuOpen = signal<boolean>(false);
   const modelMenuOpen = signal<boolean>(false);
   const permMenuOpen = signal<boolean>(false);
-  const modelsSubTab = signal<"local" | "cloud">(web ? "cloud" : "local");
+  const modelsSubTab = signal<"local" | "cloud">("local");
   const mainView = signal<"chat" | "scheduled">("chat");
   const rightDockTab = signal<RightDockTab>("files");
   const activeArtifact = signal<ArtifactItem | null>(null);
   const jumpToFile = signal<{ path: string; line?: number } | null>(null);
   const memories = signal<MemoryItem[]>([]);
-  const scheduledTasks = signal<ScheduledTask[]>([]);
+  const scheduledTasks = signal<TaskRecord[]>([]);
   const sidebarOpen = signal<boolean>(!mobile);
   const drawerOpen = signal<boolean>(false);
   const drawerTab = signal<SettingsTab>("general");
@@ -156,13 +156,9 @@ export function createAppStore(mobile: boolean) {
   const t = computed(() => getStrings(locale()));
 
   const baseUrl = signal<string>(DEFAULT_BASE_URL);
-  const routeTarget = signal<RouteTarget>(web ? "cloud" : "local");
+  const routeTarget = signal<RouteTarget>("local");
   const engineBackend = signal<EngineBackend>("llama.cpp");
-  const cloudConfig = signal<CloudConfig>({
-    baseUrl: "https://api.deepseek.com",
-    apiKey: "",
-    model: "deepseek-chat",
-  });
+  const cloudConfig = signal<CloudConfig>({ ...DEFAULT_CLOUD, apiKey: "" });
   const cloudProviderKeys = signal<Record<string, string>>({});
   const cloudProviderUrls = signal<Record<string, string>>({});
   const cloudProviderModels = signal<Record<string, string[]>>({});
@@ -178,11 +174,11 @@ export function createAppStore(mobile: boolean) {
   const idleUnloadMins = signal<number>(10);
   /** The trial interface that shows one item at a time; desktop only for now. */
   const specMode = signal<SpecMode>("ngram");
-  const autoRoute = signal<boolean>(!web);
-  const localRag = signal<boolean>(!web);
+  const autoRoute = signal<boolean>(true);
+  const localRag = signal<boolean>(true);
   const strictJson = signal<boolean>(false);
-  const toolsEnabled = signal<boolean>(!web);
-  const webSearchEnabled = signal<boolean>(!web);
+  const toolsEnabled = signal<boolean>(true);
+  const webSearchEnabled = signal<boolean>(true);
   const chromeMcpAutoConnect = signal<boolean>(false);
   const searchApiProvider = signal<SearchApiProvider>("none");
   const searchApiKey = signal<string>("");
@@ -196,6 +192,8 @@ export function createAppStore(mobile: boolean) {
   const autoStartModel = signal<boolean>(true);
   const gatewayAutoStart = signal<boolean>(false);
   const phoneAccess = signal<boolean>(false);
+  /** Whether paired phones may see this screen and click or type on it. */
+  const phoneScreenControl = signal<boolean>(false);
   /** The keychain did not give out the saved pairing, so phones stay off until it does or it is renewed. */
   const pairingUnreadable = signal(false);
   const backgroundMode = signal<boolean>(true);
@@ -222,7 +220,6 @@ export function createAppStore(mobile: boolean) {
   const phoneThreadId = signal<string | null>(null);
   const remoteConnected = signal<boolean>(false);
   const remoteLastError = signal<string>("");
-  const remoteOutdated = signal<boolean>(false);
   const remoteRetryNonce = signal<number>(0);
   const remoteAvailableModels = signal<RemoteAvailableModel[]>([]);
   const remoteAutoRoute = signal<boolean>(true);
@@ -283,6 +280,8 @@ export function createAppStore(mobile: boolean) {
   const remoteOpenWorks = signal<OpenWork[]>([]);
   /** A thread whose request was accepted but has no message yet, e.g. while its model starts. */
   const startingSessionId = signal<string | null>(null);
+  /** On a phone: what is missing of the computer's threads, by thread. */
+  const remoteCuts = signal<Record<string, RemoteCut>>({});
   /** A phone command failed, so what the phone shows may not be what the desktop has. */
   const remoteStateStale = signal(false);
   const pendingApproval = signal<PendingApprovalState | null>(null);
@@ -409,6 +408,7 @@ export function createAppStore(mobile: boolean) {
     autoStartModel,
     gatewayAutoStart,
     phoneAccess,
+    phoneScreenControl,
     pairingUnreadable,
     backgroundMode,
     cloudVoice,
@@ -427,7 +427,6 @@ export function createAppStore(mobile: boolean) {
     phoneThreadId,
     remoteConnected,
     remoteLastError,
-    remoteOutdated,
     remoteRetryNonce,
     remoteAvailableModels,
     remoteAutoRoute,
@@ -475,6 +474,7 @@ export function createAppStore(mobile: boolean) {
     queued,
     remoteThreadIds,
     remoteOpenWorks,
+    remoteCuts,
     startingSessionId,
     remoteStateStale,
     pendingApproval,
@@ -492,29 +492,46 @@ export function createAppStore(mobile: boolean) {
 
 export type AppStore = ReturnType<typeof createAppStore>;
 
+/** What the computer did not send of a thread. */
+export interface RemoteCut {
+  /** Older messages that are only on the computer. */
+  omitted: number;
+  /** The computer may send more once this thread is asked for. */
+  isPartial: boolean;
+}
+
+/** Whether a phone's copy of an unchanged thread holds more than what the computer sent now. */
+function holdsMore(before: Session, sent: Session, cut: RemoteCut | undefined): boolean {
+  if (sent.messagesLoaded === false) return true;
+  if (!cut?.isPartial) return false;
+  const more = before.messages.length - sent.messages.length;
+  return more > 0 || (more === 0 && JSON.stringify(before.messages).length > JSON.stringify(sent.messages).length);
+}
+
+/** The phone's own copy, with the work it asked for. */
+function withSentWork(before: Session, sent: Session): ChatMessage[] {
+  const works = new Map(sent.messages.flatMap((m) => (m.work ? [[m.id, m.work] as const] : [])));
+  const kept = before.messages.map((m) => (m.work || works.has(m.id) ? { ...m, work: works.get(m.id) } : m));
+  // The phone holds the newest ones, so what it lacks is older
+  const known = new Set(kept.map((m) => m.id));
+  return [...sent.messages.filter((m) => !known.has(m.id)), ...kept];
+}
+
 /**
  * Replaces the visible threads with a paired desktop's, keeping this device's own aside.
- * Earlier versions saved mirrored threads as the phone's own; those are dropped, files included,
- * but only when the desktop has every message: a restored backup gives both devices the same ids.
  */
-export function mirrorRemoteSessions(store: AppStore, sessions: Session[], activeId: string): void {
+export function mirrorRemoteSessions(
+  store: AppStore,
+  sessions: Session[],
+  activeId: string,
+  cuts: Record<string, RemoteCut> = {},
+): void {
   batch(() => {
     const wasMirroring = store.localThreadsStash() !== null;
     if (!store.localThreadsStash()) {
-      const isMirrorCopy = (s: Session) => {
-        const remote = sessions.find((r) => r.id === s.id);
-        if (!remote || s.messagesLoaded === false || s.messages.length === 0) return false;
-        const remoteIds = new Set(remote.messages.map((m) => m.id));
-        return s.messages.every((m) => remoteIds.has(m.id));
-      };
-      const own = store.sessions().filter((s) => !isMirrorCopy(s));
-      for (const s of store.sessions()) if (isMirrorCopy(s)) void deletePersistedThread(s.id);
-      const kept = own.length > 0 ? own : [makeSession()];
       store.localThreadsStash.set({
-        sessions: kept,
-        activeSessionId: kept.some((s) => s.id === store.activeSessionId())
-          ? store.activeSessionId()
-          : kept[0].id,
+        sessions: store.sessions(),
+        activeSessionId: store.activeSessionId(),
       });
     }
     const shownBefore = new Map(store.sessions().map((s) => [s.id, s]));
@@ -523,14 +540,20 @@ export function mirrorRemoteSessions(store: AppStore, sessions: Session[], activ
       (s) => s.id === started?.id && (s.messages.length > 0 || s.messagesLoaded === false),
     );
     if (isListed) store.phoneThreadId.set(null);
-    // Only the title came: what this phone already read stays, unless the thread moved on
+    // Only the title or fewer messages came: what this phone already read stays, unless the thread moved on
+    const cutsBefore = store.remoteCuts();
+    const cutsNow = { ...cuts };
     const listed = sessions.map((s) => {
       const before = shownBefore.get(s.id);
       const isCurrent = before?.messagesLoaded !== false && before?.updatedAt === s.updatedAt;
-      return wasMirroring && s.messagesLoaded === false && before && isCurrent
-        ? { ...s, messages: before.messages, messagesLoaded: true }
-        : s;
+      if (!wasMirroring || !before || !isCurrent || !holdsMore(before, s, cuts[s.id])) return s;
+      const messages = withSentWork(before, s);
+      const cut = cutsBefore[s.id] ?? { omitted: 0, isPartial: false };
+      const added = messages.length - before.messages.length;
+      cutsNow[s.id] = { ...cut, omitted: Math.max(0, cut.omitted - added) };
+      return { ...s, messages, messagesLoaded: true };
     });
+    store.remoteCuts.set(cutsNow);
     const shown =
       started && !isListed ? [started, ...listed.filter((s) => s.id !== started.id)] : listed;
     store.sessions.set(shown);
@@ -549,8 +572,13 @@ export function restoreLocalSessions(store: AppStore): void {
     store.activeSessionId.set(own.activeSessionId);
     store.localThreadsStash.set(null);
     store.phoneThreadId.set(null);
+    store.remoteCuts.set({});
   });
 }
+
+const LOST_ATTACHMENTS_NOTICE_MS = 10_000;
+
+const joined = <T,>(first: T[], then: T[]): T[] => (then.length > 0 ? [...first, ...then] : first);
 
 export function hydrateAppStore(
   store: AppStore,
@@ -566,10 +594,10 @@ export function hydrateAppStore(
   }
   batch(() => {
     if (persisted.sessions.length > 0) {
-    // Prune duplicate empty draft threads (keep at most one empty thread)
+    // Prune duplicate empty threads (keep at most one), but none that has something typed or attached
     let keptEmpty = false;
     const cleaned = persisted.sessions.filter((s) => {
-      if (s.messages.length > 0 || s.messagesLoaded === false) return true;
+      if (s.messages.length > 0 || s.messagesLoaded === false || persisted.composer[s.id]) return true;
       if (!keptEmpty) {
         keptEmpty = true;
         return true;
@@ -585,6 +613,11 @@ export function hydrateAppStore(
     for (const value of [store.draft, store.pendingImages, store.attachedDocs]) {
       value.move(firstId, store.activeSessionId());
     }
+    for (const [id, saved] of Object.entries(persisted.composer)) {
+      store.draft.update((now) => [saved.draft, now].filter(Boolean).join("\n"), id);
+      store.attachedDocs.update((now) => joined(saved.docs, now), id);
+      store.pendingImages.update((now) => joined(saved.images, now), id);
+    }
   }
   const s = persisted.settings;
   if (s.locale) store.locale.set(s.locale);
@@ -593,8 +626,8 @@ export function hydrateAppStore(
     applyThemePreference(s.themePref);
   }
   store.baseUrl.set(s.baseUrl || DEFAULT_BASE_URL);
-  store.routeTarget.set(isWebPlatform() ? "cloud" : s.routeTarget);
-  store.modelsSubTab.set(isWebPlatform() ? "cloud" : store.routeTarget());
+  store.routeTarget.set(s.routeTarget);
+  store.modelsSubTab.set(store.routeTarget());
   store.engineBackend.set(s.engineBackend);
   store.cloudConfig.set({
     baseUrl: s.cloud.baseUrl,
@@ -627,6 +660,7 @@ export function hydrateAppStore(
   if (s.autoStartModel !== undefined) store.autoStartModel.set(s.autoStartModel);
   if (s.gatewayAutoStart !== undefined) store.gatewayAutoStart.set(s.gatewayAutoStart);
   if (s.phoneAccess !== undefined) store.phoneAccess.set(s.phoneAccess);
+  store.phoneScreenControl.set(s.phoneScreenControl ?? false);
   if (s.backgroundMode !== undefined) store.backgroundMode.set(s.backgroundMode);
   if (s.cloudVoice !== undefined) store.cloudVoice.set(s.cloudVoice);
     if (s.webSearchEnabled !== undefined) store.webSearchEnabled.set(s.webSearchEnabled);
@@ -659,6 +693,15 @@ export function hydrateAppStore(
     store.strictJson.set(s.strictJson);
     store.toolsEnabled.set(s.toolsEnabled);
   });
+  for (const [sessionId, names] of Object.entries(persisted.lostAttachments ?? {})) {
+    const text = tr(store.locale(), "notices.attachmentsLost", { names: names.join(", ") });
+    store.notice.set(text);
+    setTimeout(() => {
+      if (store.notice() === text) store.notice.set("");
+    }, LOST_ATTACHMENTS_NOTICE_MS);
+    // Other notices at launch can take its place
+    pushAppNotification({ category: "system", title: text, sessionId });
+  }
 }
 
 export interface WaitingPrompt {
@@ -718,6 +761,16 @@ export function threadsForDisk(
   });
 }
 
+function composerInputs(store: AppStore, sessions: Session[]): Record<string, ComposerInput> {
+  const inputs = sessions.map(({ id }): [string, ComposerInput] => [
+    id,
+    { draft: store.draft.of(id), docs: store.attachedDocs.of(id), images: store.pendingImages.of(id) },
+  ]);
+  return Object.fromEntries(
+    inputs.filter(([, i]) => i.draft || i.docs.length > 0 || i.images.length > 0),
+  );
+}
+
 export function snapshotAppStore(
   store: AppStore,
   waiting: readonly WaitingPrompt[] = [],
@@ -737,6 +790,7 @@ export function snapshotAppStore(
   };
   return {
     ...own,
+    composer: composerInputs(store, own.sessions),
     settings: {
       locale: store.locale(),
       themePref: store.themePref(),
@@ -756,6 +810,7 @@ export function snapshotAppStore(
       autoStartModel: store.autoStartModel(),
       gatewayAutoStart: store.gatewayAutoStart(),
       phoneAccess: store.phoneAccess(),
+      phoneScreenControl: store.phoneScreenControl(),
       backgroundMode: store.backgroundMode(),
       cloudVoice: store.cloudVoice(),
       webSearchEnabled: store.webSearchEnabled(),

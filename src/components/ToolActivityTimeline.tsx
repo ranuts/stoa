@@ -1,5 +1,5 @@
 import { Clipboard, Scroll, Text, View, signal } from "nsh";
-import { hasUndoableBackup, undoFileWrite } from "../hitl";
+import { hasUndoableBackup, isTooLargeToUndo, undoFileWrite } from "../hitl";
 import { tr, type I18nKey, type Locale } from "../i18n";
 import { getMonoFontFamily } from "../theme";
 import type { ToolCallRecord } from "../types";
@@ -202,6 +202,11 @@ export function ToolActivityTimeline(props: ToolActivityTimelineProps) {
                       </If>
                     </View>
                     <View class="flex-row items-center gap-1.5">
+                      <If when={isTooLargeToUndo(tc().id)}>
+                        <Text class="text-xs text-muted-foreground">
+                          {tr(props.locale(), "tools.tooLargeToUndo")}
+                        </Text>
+                      </If>
                       <If
                         when={
                           (tc().name === "write_text_file" || tc().name === "edit_file") &&
