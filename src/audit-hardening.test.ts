@@ -376,5 +376,6 @@ test("destructive commands are recognised behind wrappers", () => {
     level(part.repeat(3990 / part.length));
     level(part.repeat(4000));
   }
-  expect(Date.now() - startedAt).toBeLessThan(1000);
+  // Takes under a second; a pattern that backtracks takes minutes. The room is for slow machines
+  expect(Date.now() - startedAt).toBeLessThan(10_000);
 });

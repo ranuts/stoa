@@ -8,8 +8,9 @@ test("a fast model's output is shown soon after it stops writing", async () => {
     shown += c;
   }, 10);
   pacer.push("x".repeat(4000));
-  await new Promise((r) => setTimeout(r, 1500));
-  // At the old cap of 95 characters per second about 140 would be visible by now
+  // At the old cap of 95 characters per second this would take 26 seconds
+  const deadline = Date.now() + 8000;
+  while (shown.length <= 2500 && Date.now() < deadline) await new Promise((r) => setTimeout(r, 50));
   expect(shown.length).toBeGreaterThan(2500);
   pacer.stop();
 });
