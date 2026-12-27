@@ -40,9 +40,10 @@ export interface MessageListProps {
   onSwitchVersion?: (msgId: string, versionIndex: number) => void;
   onQuickPrompt: (prompt: string) => void;
   onEnableWebAndRetry?: (prompt: string) => void;
-  onOpenArtifact?: (artifact: ArtifactItem) => void;
+  /** The reply's id comes with what it published; a code block has none. */
+  onOpenArtifact?: (artifact: ArtifactItem, messageId?: string) => void;
   onOpenWorkspaceFile?: (path: string, line?: number) => void;
-  onOpenDeliverables?: () => void;
+  onOpenDeliverables?: (messageId: string) => void;
   forkOriginCount?: () => number | undefined;
   activeSourcesMsgId?: () => string | null;
   onToggleSources?: (msgId: string, sources: NonNullable<ChatMessage["sources"]>) => void;
@@ -557,7 +558,7 @@ export function MessageList(props: MessageListProps) {
                               <View
                                 role="button"
                                 class="rounded-2xl bg-card border border-border/80 p-3 hover:bg-secondary/60 flex-row items-center justify-between gap-3 transition-colors"
-                                onPress={() => props.onOpenArtifact?.(art())}
+                                onPress={() => props.onOpenArtifact?.(art(), msg().id)}
                               >
                                 <View class="flex-row items-center gap-2.5 flex-1 min-w-0">
                                   <View class="w-9 h-9 rounded-lg bg-secondary border border-border/80 items-center justify-center">
@@ -585,13 +586,13 @@ export function MessageList(props: MessageListProps) {
                         </View>
                       </If>
 
-                      {/* Deliverables pill: 1-click jump to Changes tab */}
+                      {/* Deliverables pill: opens the changes */}
                       <If when={!isUser() && Boolean(msg().deliverables && msg().deliverables!.length > 0)}>
                         <View class="mt-2 flex-row flex-wrap items-center gap-1.5">
                           <View
                             role="button"
-                            class="px-2.5 py-1 rounded-lg bg-secondary border border-border/80 hover:bg-muted flex-row items-center gap-1.5"
-                            onPress={() => props.onOpenDeliverables?.()}
+                            class="min-h-9 px-3 py-1 rounded-lg bg-secondary border border-border/80 hover:bg-muted active:bg-muted flex-row items-center gap-1.5"
+                            onPress={() => props.onOpenDeliverables?.(msg().id)}
                           >
                             <Icon name="pen-line" size={11} tone="accent" />
                             <Text class="text-xs font-medium text-foreground">

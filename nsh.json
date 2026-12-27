@@ -45,6 +45,9 @@
     "picker": true,
     "notifications": true,
     "windows": true,
+    "webview": {
+      "hosts": []
+    },
     "openUrl": {
       "schemes": [
         "https",

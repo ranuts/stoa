@@ -73,6 +73,13 @@ export interface ArtifactItem {
   versions?: ArtifactVersion[];
 }
 
+/** What a reply changed and made, in full. */
+export interface MessageWork {
+  files: Array<{ path: string; diff: string; isClipped?: boolean }>;
+  /** Content is null when it is too long to send to a phone. */
+  artifacts: Array<Omit<ArtifactItem, "content" | "versions"> & { content: string | null }>;
+}
+
 export interface TurnMetrics {
   wallMs: number;
   promptMs?: number;
@@ -124,6 +131,8 @@ export interface ChatMessage {
   toolCalls?: ToolCallRecord[];
   deliverables?: DeliverableFile[];
   artifacts?: ArtifactItem[];
+  /** Only on a phone, for the replies whose work it opened; its artifacts above have no content. */
+  work?: MessageWork;
   sources?: WebSource[];
   recalledMemories?: string[];
   ragExcerpts?: Array<{ source: string; snippet: string }>;

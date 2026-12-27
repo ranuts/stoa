@@ -1,7 +1,7 @@
 import { expect, test } from "nsh/test";
 import { matchSlashCommands } from "./commands";
 import { classifyDiffLine, parseWorkspaceFileLink } from "./components/MarkdownBlocks";
-import { buildArtifactPreviewHtml } from "./components/WorkspacePanel";
+import { buildArtifactPreviewHtml } from "./components/ArtifactPreview";
 import {
   buildSeatbeltProfile,
   CURATED_TOOLS,

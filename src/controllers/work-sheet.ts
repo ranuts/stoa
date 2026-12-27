@@ -1,0 +1,132 @@
+import { cleanup, computed, effect, signal } from "nsh";
+import { messageWork } from "../message-work";
+import type { requestRemoteWork } from "../remote-client";
+import type { AppStore } from "../store/useAppStore";
+import type { ArtifactItem, MessageWork } from "../types";
+
+export type WorkSheetView =
+  | { kind: "changes"; path?: string }
+  | { kind: "artifact"; artifact: ArtifactItem };
+
+/** The changed file a link means. A link may be relative where the change is not, or the reverse. */
+function matchPath(paths: string[], link: string): string | undefined {
+  const clean = (p: string) => p.replace(/\\/g, "/").replace(/^\.\//, "");
+  const isAbsolute = (p: string) => /^(\/|[A-Za-z]:\/)/.test(p);
+  const wanted = clean(link);
+  const exact = paths.find((p) => clean(p) === wanted);
+  if (exact) return exact;
+  const ends = paths.filter((p) => {
+    const path = clean(p);
+    if (isAbsolute(path) === isAbsolute(wanted)) return false;
+    return isAbsolute(path) ? path.endsWith(`/${wanted}`) : wanted.endsWith(`/${path}`);
+  });
+  return new Set(ends).size === 1 ? ends[0] : undefined;
+}
+
+interface Opened {
+  sessionId: string;
+  /** The reply the content belongs to; null for a code block, which carries its own. */
+  messageId: string | null;
+  view: WorkSheetView;
+}
+
+export type WorkSheetStatus = "ready" | "loading" | "offline" | "failed";
+
+/** The computer answers through its next state, so silence is the only sign of a lost request. */
+const REPLY_TIMEOUT_MS = 15_000;
+
+/** What a reply changed or made, opened on a phone or the web. A paired phone asks the computer for it. */
+export function createWorkSheet(opts: {
+  store: AppStore;
+  /** The threads shown are a computer's, not this device's own. */
+  isMirroring: () => boolean;
+  requestWork: typeof requestRemoteWork;
+}) {
+  const { store, isMirroring } = opts;
+  const opened = signal<Opened | null>(null);
+  const hasFailed = signal(false);
+  /** The computer stops sending a reply's content once others are opened. */
+  const received = signal<{ messageId: string; work: MessageWork } | null>(null);
+
+  const message = computed(() => {
+    const o = opened();
+    if (!o?.messageId) return null;
+    const session = store.sessions().find((s) => s.id === o.sessionId);
+    return session?.messages.find((m) => m.id === o.messageId) ?? null;
+  });
+  const sent = computed(() => message()?.work ?? null);
+  const work = computed((): MessageWork | null => {
+    const m = message();
+    if (!isMirroring()) return m ? messageWork(m) : null;
+    const last = received();
+    return sent() ?? (last && last.messageId === opened()?.messageId ? last.work : null);
+  });
+  const isMissing = computed(() => Boolean(opened()?.messageId) && work() === null);
+  const status = (): WorkSheetStatus => {
+    if (!isMissing()) return "ready";
+    if (hasFailed() || !isMirroring() || !message()) return "failed";
+    return store.remoteConnected() ? "loading" : "offline";
+  };
+
+  effect(() => {
+    const now = sent();
+    const id = opened()?.messageId;
+    if (now && id) received.set({ messageId: id, work: now });
+  });
+  effect(() => {
+    const o = opened();
+    if (o && o.sessionId !== store.activeSessionId()) opened.set(null);
+  });
+  effect(() => {
+    const o = opened();
+    const cfg = store.remoteDesktop();
+    if (!o?.messageId || !cfg || !isMirroring() || !isMissing() || hasFailed() || !store.remoteConnected()) return;
+    let isStale = false;
+    const fail = () => {
+      if (!isStale) hasFailed.set(true);
+    };
+    const timer = setTimeout(fail, REPLY_TIMEOUT_MS);
+    cleanup(() => {
+      isStale = true;
+      clearTimeout(timer);
+    });
+    void opts.requestWork(cfg, o.sessionId, o.messageId).catch(fail);
+  });
+
+  const open = (messageId: string | null, view: WorkSheetView) => {
+    hasFailed.set(false);
+    opened.set({ sessionId: store.activeSessionId(), messageId, view });
+  };
+
+  return {
+    view: () => opened()?.view ?? null,
+    work,
+    status,
+    openChanges: (messageId: string, path?: string) => open(messageId, { kind: "changes", path }),
+    /** Without a reply's id the artifact's own content is shown. */
+    openArtifact: (artifact: ArtifactItem, messageId?: string) =>
+      open(messageId ?? null, { kind: "artifact", artifact }),
+    /** Opens the newest change of a file a reply links to; false when no reply here changed it. */
+    openFile: (path: string): boolean => {
+      const replies = [...store.activeSession().messages].reverse();
+      const found = matchPath(
+        replies.flatMap((m) => (m.deliverables ?? []).map((d) => d.path)),
+        path,
+      );
+      const reply = replies.find((m) => m.deliverables?.some((d) => d.path === found));
+      if (reply) {
+        open(reply.id, { kind: "changes", path: found });
+        return true;
+      }
+      return false;
+    },
+    retry: () => hasFailed.set(false),
+    close: (): boolean => {
+      if (!opened()) return false;
+      opened.set(null);
+      return true;
+    },
+  };
+}
+
+export type WorkSheetController = ReturnType<typeof createWorkSheet>;

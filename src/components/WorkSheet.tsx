@@ -1,0 +1,231 @@
+import { Clipboard, computed, safeArea, Scroll, signal, Text, View, type JSX } from "nsh";
+import type { WorkSheetController } from "../controllers/work-sheet";
+import { tr, type I18nKey, type Locale } from "../i18n";
+import { hapticSelection } from "../mobile-haptics";
+import { getMonoFontFamily } from "../theme";
+import type { ArtifactItem } from "../types";
+import { ArtifactPreview, isPreviewableArtifact } from "./ArtifactPreview";
+import { Icon } from "./Icon";
+import { DiffLines } from "./task/DiffLines";
+
+/** A phone's page for what a reply changed or made; reading only. */
+export function WorkSheet(props: {
+  locale: () => Locale;
+  sheet: WorkSheetController;
+  onNotice: (msg: string) => void;
+}) {
+  const L = (k: I18nKey, p?: Record<string, string | number>) => tr(props.locale(), k, p);
+  const { sheet } = props;
+  const artifactView = () => {
+    const v = sheet.view();
+    return v?.kind === "artifact" ? v.artifact : null;
+  };
+  /** Published again while open, it shows the new version. */
+  const made = () => {
+    const asked = artifactView();
+    return sheet.work()?.artifacts.find((a) => (asked?.id ? a.id === asked.id : a.title === asked?.title));
+  };
+  const artifact = computed((): ArtifactItem | null => {
+    const asked = artifactView();
+    const found = made();
+    if (found) return found.content === null ? null : { ...found, content: found.content };
+    return asked?.content ? asked : null;
+  });
+  const fileCount = () => sheet.work()?.files.length ?? 0;
+  const title = () =>
+    artifactView()?.title ?? (fileCount() === 1 ? L("task.fileChanged") : L("task.filesChanged", { count: fileCount() }));
+
+  return (
+    <If when={sheet.view()}>
+      <View class="absolute inset-0 z-50 justify-end">
+        <View
+          role="button"
+          accessibilityLabel={L("common.close")}
+          class="absolute inset-0 bg-black/35"
+          onPress={() => sheet.close()}
+        />
+        <View
+          class="w-full max-w-3xl self-center h-11/12 rounded-t-2xl bg-card border-t border-border flex-col"
+          role="dialog"
+          accessibilityLabel={title()}
+          style={{ paddingBottom: safeArea().bottom }}
+          onPress={() => {}}
+        >
+          <View
+            class="px-4 pt-2.5 pb-1 flex-col gap-1"
+            onPanEnd={(e) => {
+              if (e.cancelled || e.translation.y <= 56 || e.translation.y <= Math.abs(e.translation.x) * 1.3) return;
+              hapticSelection();
+              sheet.close();
+            }}
+          >
+            <View class="w-9 h-1 rounded-full bg-muted-foreground/30 self-center" />
+            <View class="h-11 flex-row items-center justify-between gap-3">
+              <Text class="flex-1 text-base font-medium text-foreground" style={{ numberOfLines: 1 }}>
+                {sheet.status() === "ready" || artifactView() ? title() : L("workSheet.changes")}
+              </Text>
+              <View
+                role="button"
+                accessibilityLabel={L("common.close")}
+                class="w-11 h-11 -mr-2.5 rounded-lg items-center justify-center hover:bg-muted active:bg-muted"
+                onPress={() => sheet.close()}
+              >
+                <Text class="text-lg text-muted-foreground">×</Text>
+              </View>
+            </View>
+          </View>
+          <If when={sheet.status() === "ready"} else={<Waiting L={L} sheet={sheet} />}>
+            <If when={artifactView()} else={<Changes locale={props.locale} L={L} sheet={sheet} />}>
+              <If when={artifact()} else={<Note text={L(made() ? "workSheet.tooLong" : "workSheet.failed")} />}>
+                {(art) => <Artifact L={L} artifact={art} onNotice={props.onNotice} />}
+              </If>
+            </If>
+          </If>
+        </View>
+      </View>
+    </If>
+  );
+}
+
+type Translate = (k: I18nKey, p?: Record<string, string | number>) => string;
+
+function Note(props: { text: string; children?: JSX.Element }) {
+  return (
+    <View class="flex-1 items-center justify-center px-8 pb-12 gap-3">
+      <Text class="text-sm leading-5 text-muted-foreground text-center">{props.text}</Text>
+      {props.children}
+    </View>
+  );
+}
+
+function Waiting(props: { L: Translate; sheet: WorkSheetController }) {
+  const { L, sheet } = props;
+  const text = () => {
+    if (sheet.status() === "loading") return L("workSheet.loading");
+    return sheet.status() === "offline" ? L("workSheet.offline") : L("workSheet.failed");
+  };
+  return (
+    <Note text={text()}>
+      <If when={sheet.status() === "failed"}>
+        <View
+          role="button"
+          class="h-11 px-5 rounded-xl bg-secondary border border-border items-center justify-center active:bg-muted"
+          onPress={sheet.retry}
+        >
+          <Text class="text-sm font-medium text-foreground">{L("task.retry")}</Text>
+        </View>
+      </If>
+    </Note>
+  );
+}
+
+function Changes(props: { locale: () => Locale; L: Translate; sheet: WorkSheetController }) {
+  const { L, sheet } = props;
+  const files = () => sheet.work()?.files ?? [];
+  const askedPath = () => {
+    const v = sheet.view();
+    return v?.kind === "changes" ? v.path : undefined;
+  };
+  /** Files the user opened or closed; the asked one, or an only one, starts open. */
+  const toggled = signal<Record<string, boolean>>({});
+  const isOpen = (path: string) => toggled()[path] ?? (path === askedPath() || files().length === 1);
+  return (
+    <Scroll class="flex-1" contentClass="px-3 pb-6 flex-col gap-2">
+      <Each of={files()} key={(f) => f.path}>
+        {(file) => {
+          const cut = () => file().path.replace(/\\/g, "/").lastIndexOf("/");
+          return (
+            <View class="rounded-xl border border-border overflow-hidden flex-col">
+              <View
+                role="button"
+                accessibilityLabel={file().path}
+                accessibilityState={{ expanded: isOpen(file().path) }}
+                class="min-h-12 px-3 py-2 flex-row items-center gap-2.5 hover:bg-muted/60 active:bg-muted"
+                onPress={() => toggled.update((t) => ({ ...t, [file().path]: !isOpen(file().path) }))}
+              >
+                <Icon name={isOpen(file().path) ? "chevron-down" : "chevron-right"} size={14} tone="muted" />
+                <View class="flex-1 min-w-0 flex-col">
+                  <Text class="text-sm font-medium text-foreground" style={{ numberOfLines: 1 }}>
+                    {file().path.slice(cut() + 1)}
+                  </Text>
+                  <If when={cut() > 0}>
+                    <Text class="text-xs text-muted-foreground" style={{ numberOfLines: 1 }}>
+                      {file().path.slice(0, cut())}
+                    </Text>
+                  </If>
+                </View>
+              </View>
+              <If when={isOpen(file().path)}>
+                <View class="border-t border-border px-1 py-2 flex-col">
+                  <If when={file().diff}>
+                    <DiffLines text={() => file().diff} locale={props.locale} />
+                  </If>
+                  <If when={file().isClipped || !file().diff}>
+                    <Text class="px-2 pt-1 text-xs leading-5 text-muted-foreground">
+                      {file().isClipped ? L("workSheet.clipped") : L("workSheet.noDiff")}
+                    </Text>
+                  </If>
+                </View>
+              </If>
+            </View>
+          );
+        }}
+      </Each>
+    </Scroll>
+  );
+}
+
+function Artifact(props: { L: Translate; artifact: () => ArtifactItem; onNotice: (msg: string) => void }) {
+  const { L } = props;
+  const canPreview = () => isPreviewableArtifact(props.artifact());
+  const showsCode = signal(false);
+  const copy = () =>
+    void Clipboard.writeText(props.artifact().content).then(() => props.onNotice(L("common.copied")));
+  const code = () => (
+    <Scroll class="flex-1" contentClass="px-4 pb-6">
+      <View selectable>
+        <Text
+          class="text-sm leading-5 text-foreground"
+          style={getMonoFontFamily() ? { fontFamily: getMonoFontFamily() } : {}}
+        >
+          {props.artifact().content}
+        </Text>
+      </View>
+    </Scroll>
+  );
+  const tab = (isCode: boolean, label: string) => (
+    <View
+      role="tab"
+      accessibilityState={{ selected: showsCode() === isCode }}
+      class={`h-9 px-4 rounded-md items-center justify-center ${showsCode() === isCode ? "bg-card" : ""}`}
+      onPress={() => showsCode.set(isCode)}
+    >
+      <Text class={`text-sm ${showsCode() === isCode ? "font-medium text-foreground" : "text-muted-foreground"}`}>
+        {label}
+      </Text>
+    </View>
+  );
+  return (
+    <View class="flex-1 flex-col">
+      <View class="px-4 pb-3 flex-row items-center justify-between">
+        <If when={canPreview()} else={<View />}>
+          <View role="tablist" class="p-0.5 rounded-lg bg-muted flex-row">
+            {tab(false, L("workspace.previewTab"))}
+            {tab(true, L("workspace.codeTab"))}
+          </View>
+        </If>
+        <View
+          role="button"
+          class="h-10 px-3 rounded-lg flex-row items-center gap-1.5 hover:bg-muted active:bg-muted"
+          onPress={copy}
+        >
+          <Icon name="copy" size={14} tone="muted" />
+          <Text class="text-sm text-foreground">{L("common.copy")}</Text>
+        </View>
+      </View>
+      <If when={canPreview() && !showsCode()} else={code()}>
+        <ArtifactPreview artifact={props.artifact} fallback={code} />
+      </If>
+    </View>
+  );
+}

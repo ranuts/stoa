@@ -779,6 +779,15 @@ export async function requestRemoteSession(
   await sendRemoteCommand(cfg, { type: "load_session", sessionId });
 }
 
+/** Asks for what a reply changed and made; it comes with the next state. */
+export async function requestRemoteWork(
+  cfg: RemoteDesktopConfig,
+  sessionId: string,
+  messageId: string,
+): Promise<void> {
+  await sendRemoteCommand(cfg, { type: "load_work", sessionId, messageId });
+}
+
 export async function selectRemoteDesktopModel(
   cfg: RemoteDesktopConfig,
   modelId: string,

@@ -4,6 +4,7 @@ import { signal } from "nsh";
 import { generateE2eeKey } from "./e2ee";
 import { randomHex, savedCompanionSecrets } from "./gateway-credentials";
 import { detectPlatform, isDesktopPlatform, resolveJsRuntimeBinary } from "./platform";
+import type { ArtifactItem, DeliverableFile, MessageWork } from "./types";
 
 export { loadOrCreateCompanionSecrets } from "./gateway-credentials";
 
@@ -130,6 +131,10 @@ export interface RemoteDesktopSnapshot {
       sources?: Array<{ title: string; url: string; snippet?: string }>;
       toolCalls?: Array<{ id: string; name: string; args: string; result?: string }>;
       supplements?: Array<{ id: string; text: string }>;
+      deliverables?: DeliverableFile[];
+      artifacts?: Array<Omit<ArtifactItem, "content" | "versions">>;
+      /** Sent once a phone asked with `load_work`. */
+      work?: MessageWork;
       error?: string;
       interrupted?: boolean;
     }>;
@@ -147,6 +152,7 @@ export type RemoteIncomingCommand =
   | { type: "answer"; questionId: string; text: string }
   | { type: "abort"; sessionId?: string }
   | { type: "load_session"; sessionId: string }
+  | { type: "load_work"; sessionId: string; messageId: string }
   | { type: "select_model"; modelId: string }
   | { type: "set_permission"; mode: "readonly" | "ask" }
   | { type: "set_auto_route"; enabled: boolean }
@@ -432,12 +438,14 @@ export async function startLocalGateway(opts: GatewayOptions): Promise<string> {
           | "answer"
           | "abort"
           | "load_session"
+          | "load_work"
           | "add_memory"
           | "select_model"
           | "set_permission"
           | "set_auto_route"
           | "set_turn_options";
         sessionId?: string;
+        messageId?: string;
         text?: string;
         modelId?: string;
         mode?: "readonly" | "ask";
@@ -502,6 +510,8 @@ export async function startLocalGateway(opts: GatewayOptions): Promise<string> {
         opts.onRemoteCommand?.({ type: "answer", questionId: ev.questionId, text: ev.text });
       } else if (ev.__stoa_remote === "load_session" && ev.sessionId) {
         opts.onRemoteCommand?.({ type: "load_session", sessionId: ev.sessionId });
+      } else if (ev.__stoa_remote === "load_work" && ev.sessionId && ev.messageId) {
+        opts.onRemoteCommand?.({ type: "load_work", sessionId: ev.sessionId, messageId: ev.messageId });
       } else if (ev.__stoa_remote === "select_model" && ev.modelId) {
         opts.onRemoteCommand?.({ type: "select_model", modelId: ev.modelId });
       } else if (

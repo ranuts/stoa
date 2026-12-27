@@ -306,6 +306,10 @@ function toRemoteEvent(cmd) {
   }
   if (type === "abort") return { __stoa_remote: type, sessionId };
   if (type === "load_session") return sessionId ? { __stoa_remote: type, sessionId } : null;
+  if (type === "load_work") {
+    const messageId = typeof cmd.messageId === "string" ? cmd.messageId.slice(0, 128) : "";
+    return sessionId && messageId ? { __stoa_remote: type, sessionId, messageId } : null;
+  }
   if (type === "approval") {
     const { decision, approvalId } = cmd;
     if (decision !== "allow-once" && decision !== "allow-session" && decision !== "deny") return null;

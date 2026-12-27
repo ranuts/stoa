@@ -402,6 +402,12 @@ try {
   assert(badTarget.status === 400, "A prompt for a thread id that is a path was accepted");
   const goodThread = await command(await seal({ type: "load_session", sessionId: "thread-1" }));
   assert(goodThread.status === 202, "Loading a thread refused");
+  const noReply = await command(await seal({ type: "load_work", sessionId: "thread-1" }));
+  assert(noReply.status === 400, "Opening a reply's changes without its id accepted");
+  const goodReply = await command(
+    await seal({ type: "load_work", sessionId: "thread-1", messageId: "reply-1" }),
+  );
+  assert(goodReply.status === 202, "Opening a reply's changes refused");
   const noQuestion = await command(await seal({ type: "answer", text: "yes" }));
   assert(noQuestion.status === 400, "Answer without a question id accepted");
   const answer = await command(await seal({ type: "answer", questionId: "question-1", text: "yes" }));
@@ -409,6 +415,7 @@ try {
   await Bun.sleep(100);
   assert(stdoutLog.includes('"questionId":"question-1"'), "Question id lost");
   assert(stdoutLog.includes('"sessionId":"thread-1"'), "Thread id lost");
+  assert(stdoutLog.includes('"messageId":"reply-1"'), "Reply id lost");
   assert(stdoutLog.split("hello-from-phone").length === 2, "Prompt must reach the desktop exactly once");
   assert(stdoutLog.includes('"approvalId":"approval-1"'), "Approval id lost");
 

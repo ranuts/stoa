@@ -631,7 +631,7 @@
   },
   "chatExtra": {
     "inheritedHistory": "以上为继承的历史消息",
-    "artifactPreviewHint": "点击右侧预览",
+    "artifactPreviewHint": "点击预览",
     "deliverablesChanged": "已改动 {{count}} 个文件 · 查看改动",
     "continuePrompt": "请接着刚才中断的地方继续写完",
     "forkBranch": "从这里另开一个对话",
@@ -1111,5 +1111,15 @@
     "permission": "系统还没有允许 Stoa 发提醒",
     "permissionDenied": "系统设置里关掉了 Stoa 的提醒，请到系统设置里打开。",
     "allow": "允许"
+  },
+  "workSheet": {
+    "changes": "改动",
+    "loading": "正在从电脑读取…",
+    "offline": "电脑没有连上，连上后会自动显示。",
+    "failed": "没有读到内容。",
+    "tooLong": "内容太长，请在电脑上查看。",
+    "clipped": "改动较长，后面的部分请在电脑上查看。",
+    "noDiff": "没有可显示的改动内容。",
+    "onlyChanged": "这里只能打开助手改过的文件。"
   }
 }

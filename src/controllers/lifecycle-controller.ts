@@ -61,7 +61,7 @@ import {
   type AppStore,
   type WaitingPrompt,
 } from "../store/useAppStore";
-import { toRemoteSessions, withOpenThread } from "../remote-sessions";
+import { OPEN_WORK_MS, toRemoteSessions, withOpenThread } from "../remote-sessions";
 import { cleanupOldSpillFiles } from "../tools/sandbox";
 import { remoteProblemText } from "./remote-bridge";
 import { parseStoaUrl } from "../url-handler";
@@ -464,12 +464,13 @@ export function registerAppLifecycle(hooks: AppLifecycleHooks): { saveNow: () =>
         (id): id is string => Boolean(id),
       ),
     );
-    const openKey = [...openIds].sort().join();
+    const openWorks = store.remoteOpenWorks();
+    const openKey = JSON.stringify([[...openIds].sort(), openWorks]);
     if (rawSessions !== cachedRemoteSessionsRef || openKey !== cachedRemoteOpenKey) {
       cachedRemoteOpenKey = openKey;
       cachedRemoteSessionsRef = rawSessions;
       sessionsRev += 1;
-      cachedRemoteSessionsSnap = toRemoteSessions(rawSessions, openIds);
+      cachedRemoteSessionsSnap = toRemoteSessions(rawSessions, openIds, openWorks);
     }
     // Build live list of downloaded Local GGUFs + authorized CLI / Cloud models on Desktop
     const availableModels: RemoteAvailableModel[] = [];
@@ -602,6 +603,7 @@ export function registerAppLifecycle(hooks: AppLifecycleHooks): { saveNow: () =>
     store.queued,
     store.sessions,
     store.remoteThreadIds,
+    store.remoteOpenWorks,
     store.activeSessionId,
     store.streamingOverlay,
     store.isGenerating,
@@ -625,6 +627,11 @@ export function registerAppLifecycle(hooks: AppLifecycleHooks): { saveNow: () =>
     store.engineRssMb,
     store.contextOccupancyLabel,
   ];
+  effect(() => {
+    if (store.remoteOpenWorks().length === 0) return;
+    const timer = setTimeout(() => store.remoteOpenWorks.set([]), OPEN_WORK_MS);
+    cleanup(() => clearTimeout(timer));
+  });
   // A thread that ran stays in full, so a phone can quote its result when it ends
   effect(() => {
     const id = store.generatingSessionId();
@@ -775,6 +782,9 @@ export function registerAppLifecycle(hooks: AppLifecycleHooks): { saveNow: () =>
                   : undefined,
                 toolCalls: m.toolCalls,
                 supplements: m.supplements,
+                deliverables: m.deliverables,
+                artifacts: m.artifacts?.map((a) => ({ ...a, content: "" })),
+                work: m.work,
                 error: m.error,
                 interrupted: m.interrupted,
               })),

@@ -54,3 +54,9 @@ test("a table has no size label, and only drawable code can be previewed", async
   expect(app.texts().some((text) => /\d ×/.test(text))).toBe(false);
   expect(await app.count(`text:${en.task.preview}`)).toBe(1);
 });
+
+test("on a phone a page in a code block can be previewed", async () => {
+  const app = await openPhone();
+  await app.press(`label:${en.a11y.openInArtifacts}`);
+  expect(app.texts()).toContain("log preview:html.html");
+});

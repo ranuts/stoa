@@ -20,7 +20,7 @@ import { MobileRemoteHub } from "./src/components/MobileRemoteHub";
 import { PairLinkModal } from "./src/components/PairLinkModal";
 import { ModalHost } from "./src/components/ModalHost";
 import { RemoteModelSheet } from "./src/components/RemoteModelSheet";
-import { withOpenThread } from "./src/remote-sessions";
+import { withOpenThread, withOpenWork } from "./src/remote-sessions";
 import { ScheduledPage } from "./src/components/ScheduledPage";
 import { SettingsHost } from "./src/components/SettingsHost";
 import { Sidebar } from "./src/components/Sidebar";
@@ -30,6 +30,7 @@ import { WelcomeStage } from "./src/components/WelcomeStage";
 import { ApprovalCard } from "./src/components/task/ApprovalCard";
 import { QuestionCard } from "./src/components/task/QuestionCard";
 import { TaskWorkbench, type TaskComposerOptions } from "./src/components/task/TaskWorkbench";
+import { WorkSheet } from "./src/components/WorkSheet";
 import { WorkspacePanel } from "./src/components/WorkspacePanel";
 import { createEngineActions } from "./src/controllers/engine-actions";
 import { registerAppLifecycle } from "./src/controllers/lifecycle-controller";
@@ -48,11 +49,13 @@ import { registerGlobalKeymap } from "./src/controllers/shortcuts";
 import { dispatchSlashCommand } from "./src/controllers/slash-actions";
 import { createTurnController, type QueuedPrompt } from "./src/controllers/turn-controller";
 import { createVoiceController } from "./src/controllers/voice-controller";
+import { createWorkSheet } from "./src/controllers/work-sheet";
 import type { DetectedCliAgent } from "./src/cli-backend";
 import { registerDesktopBridge } from "./src/desktop-bridge";
 import { hapticImpact, hapticNotification, hapticSelection } from "./src/mobile-haptics";
 import {
   formatDisplayRemoteHost,
+  requestRemoteWork,
   selectRemoteDesktopModel,
   setRemoteDesktopAutoRoute,
   setRemoteDesktopPermission,
@@ -146,6 +149,7 @@ function App() {
           store.drawerOpen.set(false);
           notificationsOpen.set(false);
           if (mobile) for (const overlay of phoneOverlays()) overlay.set(false);
+          workSheet.close();
           selectSession(sessionId);
         });
       }),
@@ -240,6 +244,7 @@ function App() {
         remoteBridge.remoteScreenOpen.set(false);
         return true;
       }
+      if (workSheet.close()) return true;
       if (activeSourcesPanel()) {
         activeSourcesPanel.set(null);
         return true;
@@ -418,6 +423,11 @@ function App() {
       } else if (cmd.type === "load_session") {
         store.remoteThreadIds.update((ids) => withOpenThread(ids, cmd.sessionId));
         void turns.ensureMessagesLoaded(cmd.sessionId);
+      } else if (cmd.type === "load_work") {
+        const { sessionId, messageId } = cmd;
+        store.remoteThreadIds.update((ids) => withOpenThread(ids, sessionId));
+        store.remoteOpenWorks.update((open) => withOpenWork(open, { sessionId, messageId }));
+        void turns.ensureMessagesLoaded(sessionId);
       } else if (cmd.type === "set_permission") {
         setPermissionMode(cmd.mode);
       } else if (cmd.type === "set_auto_route") {
@@ -524,6 +534,7 @@ function App() {
     isShowingThread: (id) =>
       lifecycle() === "active" &&
       !(mobile && phoneOverlays().some((overlay) => overlay())) &&
+      workSheet.view() === null &&
       !store.drawerOpen() &&
       store.activeSession().id === id,
     refreshWorkspaceFiles: (dir) => actions.refreshWorkspaceFiles(dir),
@@ -651,6 +662,7 @@ function App() {
         activeSourcesPanel.set(null);
         return true;
       },
+      dismissWorkSheet: workSheet.close,
     });
     cleanup(dispose);
   });
@@ -717,6 +729,11 @@ function App() {
   });
 
   const paired = () => mobile && store.remoteDesktop() !== null;
+  const workSheet = createWorkSheet({
+    store,
+    isMirroring: () => paired() && store.localThreadsStash() !== null,
+    requestWork: requestRemoteWork,
+  });
   const isActiveThreadRunning = () =>
     store.isGenerating() && store.generatingSessionId() === store.activeSession().id;
   const waitingThread = () =>
@@ -1382,12 +1399,11 @@ function App() {
                 onSwitchVersion={handleSwitchVersion}
                 onQuickPrompt={(p) => void sendPrompt(p)}
                 onEnableWebAndRetry={enableWebAndRetry}
-                onOpenArtifact={openArtifact}
-                onOpenWorkspaceFile={openWorkspaceFile}
-                onOpenDeliverables={() => {
-                  store.rightDockTab.set("changes");
-                  store.workspacePanelOpen.set(true);
+                onOpenArtifact={workSheet.openArtifact}
+                onOpenWorkspaceFile={(path) => {
+                  if (!workSheet.openFile(path)) showNotice(tr(store.locale(), "workSheet.onlyChanged"));
                 }}
+                onOpenDeliverables={workSheet.openChanges}
                 forkOriginCount={() => store.activeSession().forkOriginCount}
                 activeSourcesMsgId={() => activeSourcesPanel()?.msgId ?? null}
                 onToggleSources={toggleSources}
@@ -1462,6 +1478,7 @@ function App() {
         sources={() => activeSourcesPanel()?.sources ?? lastSourcesSnapshot()}
         onClose={() => activeSourcesPanel.set(null)}
       />
+      <WorkSheet locale={store.locale} sheet={workSheet} onNotice={showNotice} />
 
       {/* Right Workspace & Artifacts Dock */}
       <If when={desktop && store.workspacePanelOpen()}>

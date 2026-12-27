@@ -1,3 +1,4 @@
+import type { OpenWork } from "../remote-sessions";
 import { batch, computed, signal, untracked } from "nsh";
 import { DEFAULT_CUSTOM_SKILLS, type CustomSkill } from "../commands";
 import type { PendingApprovalState } from "../approvals";
@@ -278,6 +279,8 @@ export function createAppStore(mobile: boolean) {
   const queued = signal<QueuedItem[]>([]);
   /** Desktop: threads phones opened or started, newest first. */
   const remoteThreadIds = signal<string[]>([]);
+  /** On the computer: replies whose changes and pages phones opened. */
+  const remoteOpenWorks = signal<OpenWork[]>([]);
   /** A thread whose request was accepted but has no message yet, e.g. while its model starts. */
   const startingSessionId = signal<string | null>(null);
   /** A phone command failed, so what the phone shows may not be what the desktop has. */
@@ -471,6 +474,7 @@ export function createAppStore(mobile: boolean) {
     isFileDragOver,
     queued,
     remoteThreadIds,
+    remoteOpenWorks,
     startingSessionId,
     remoteStateStale,
     pendingApproval,

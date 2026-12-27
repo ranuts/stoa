@@ -19,6 +19,7 @@ export interface GlobalShortcutContext {
   dismissRemoteScreen?: () => boolean;
   dismissDeviceSwitcher?: () => boolean;
   dismissSourcesDrawer?: () => boolean;
+  dismissWorkSheet?: () => boolean;
 }
 
 export function dismissTopOverlayOrAbort(ctx: GlobalShortcutContext): void {
@@ -51,6 +52,8 @@ export function dismissTopOverlayOrAbort(ctx: GlobalShortcutContext): void {
     store.modelMenuOpen.set(false);
   } else if (store.permMenuOpen()) {
     store.permMenuOpen.set(false);
+  } else if (ctx.dismissWorkSheet?.()) {
+    return;
   } else if (ctx.dismissSourcesDrawer?.()) {
     return;
   } else if (store.drawerOpen()) {

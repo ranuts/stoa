@@ -446,7 +446,7 @@ export function MarkdownBlocks(props: MarkdownBlocksProps) {
                         </Text>
                       </View>
                     </If>
-                    <If when={isDesktop && Boolean(props.onOpenArtifact) && isPreviewableLang(codeBlock().lang)}>
+                    <If when={Boolean(props.onOpenArtifact) && isPreviewableLang(codeBlock().lang)}>
                       <View
                         role="button"
                         accessibilityLabel={tr(props.locale?.() ?? "en", "a11y.openInArtifacts")}

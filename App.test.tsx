@@ -38,7 +38,7 @@ import {
   extractReasoningSummary,
   formatDurationCompact,
 } from "./src/components/TurnProcessView";
-import { buildArtifactPreviewHtml } from "./src/components/WorkspacePanel";
+import { buildArtifactPreviewHtml } from "./src/components/ArtifactPreview";
 import { parseWwwAuthenticateResourceMetadata } from "./src/mcp-oauth";
 import { extractExplicitMemory, selectRelevantMemories } from "./src/memory";
 import { buildWebGroundingContext, filterRelevantResults, rewriteSearchQuery } from "./src/web";

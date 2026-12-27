@@ -1111,5 +1111,15 @@
     "permission": "The system does not let Stoa send alerts yet",
     "permissionDenied": "Alerts for Stoa are off in the system settings. Turn them on there.",
     "allow": "Allow"
+  },
+  "workSheet": {
+    "changes": "Changes",
+    "loading": "Getting it from the computer…",
+    "offline": "The computer is not connected. This opens once it is.",
+    "failed": "Could not get the content.",
+    "tooLong": "This is too long to show here. Open it on the computer.",
+    "clipped": "The rest of this change is too long to show here. Open it on the computer.",
+    "noDiff": "No changes to show.",
+    "onlyChanged": "Only files the assistant changed can be opened here."
   }
 }
