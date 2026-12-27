@@ -8,8 +8,12 @@
  *
  * - Primary: `/room/<roomId>/stoa/v1/ws?role=desktop|mobile`, credentials in `Sec-WebSocket-Protocol`
  *   (`stoa.v2, auth.<base64url token>, key.<base64url RELAY_SECRET>`) because URLs end up in logs.
+ *   The desktop adds `desk.<base64url secret>`, which no pairing link carries: once a room has seen it,
+ *   a paired phone can no longer connect as the desktop.
  *   `"ping"` -> `"pong"` is answered without waking the Durable Object.
- * - `POST …/stoa/v1/desktop/push` for desktops without WebSocket, `GET …/stoa/v1/status` for phones.
+ * - `POST …/stoa/v1/desktop/push` for desktops without WebSocket, `GET …/stoa/v1/status` for phones
+ *   (and for either side to learn why its socket was refused: every refusal carries a `code`).
+ * - `POST …/stoa/v1/room/close` from the desktop retires the room for good when pairing is renewed.
  */
 
 export interface Env {
@@ -21,6 +25,19 @@ export interface Env {
 }
 
 const WS_PROTOCOL = "stoa.v2";
+/** Rooms named `d1-<first 32 hex digits of the SHA-256 of the desktop secret>`; older rooms have random names. */
+const OWNED_ROOM_PREFIX = "d1-";
+/** Set by the Worker, never taken from the client. */
+const ROOM_HEADER = "X-Stoa-Room";
+
+type PushEvent = "approval" | "reply";
+
+const pendingPushKey = (event: PushEvent) => `pendingPush:${event}`;
+
+interface PendingPush {
+  event: PushEvent;
+  at: number;
+}
 
 interface PeerAttachment {
   clientId?: string;
@@ -50,7 +67,7 @@ function toEnvelope(value: unknown): Envelope | null {
 }
 
 /** Reads `<prefix>.<base64url>` from the offered WebSocket subprotocols. */
-function readProtocolCredential(request: Request, prefix: "auth" | "key"): string {
+function readProtocolCredential(request: Request, prefix: "auth" | "key" | "desk"): string {
   const offered = (request.headers.get("Sec-WebSocket-Protocol") ?? "").split(",").map((p) => p.trim());
   const item = offered.find((p) => p.startsWith(`${prefix}.`));
   if (!item) return "";
@@ -90,6 +107,19 @@ function json(body: unknown, status = 200): Response {
   });
 }
 
+/** `code` tells the two ends why they were refused; older ones only read the status. */
+type RefusalCode =
+  | "relay_secret"
+  | "not_configured"
+  | "credentials"
+  | "desktop_credential"
+  | "revoked"
+  | "room_closed";
+
+function refuse(status: number, code: RefusalCode, message: string): Response {
+  return json({ error: { code, message } }, status);
+}
+
 function extractToken(request: Request): string {
   const auth = request.headers.get("Authorization") ?? "";
   const token = auth.startsWith("Bearer ")
@@ -97,6 +127,10 @@ function extractToken(request: Request): string {
     : readProtocolCredential(request, "auth");
   return token.length >= 16 ? token : "";
 }
+
+// An open phone app pings every 30 seconds; a suspended one keeps its socket but falls silent
+const PHONE_SILENT_AFTER_MS = 40_000;
+const PUSH_RECHECK_MS = 35_000;
 
 // Fits the longest prompt the desktop takes (32,000 characters) in any script, encrypted and base64 encoded
 const MAX_MOBILE_PAYLOAD_BYTES = 256 * 1024;
@@ -181,11 +215,53 @@ export class StoaRoom {
     }
   }
 
+  /** When a phone last proved that its app is running: it connected, or its ping was answered. */
+  private lastPhoneSignAt(): number {
+    return this.ctx.getWebSockets("mobile").reduce((latest, sock) => {
+      let connectedAt = 0;
+      try {
+        connectedAt = (sock.deserializeAttachment() as PeerAttachment | null)?.connectedAt ?? 0;
+      } catch {
+        // no attachment
+      }
+      const pingAt = this.ctx.getWebSocketAutoResponseTimestamp(sock)?.getTime() ?? 0;
+      return Math.max(latest, connectedAt, pingAt);
+    }, 0);
+  }
+
+  /**
+   * A phone app that is running raises its own notification. One that went silent moments ago still
+   * looks alive, so the event is looked at again after the next ping is due.
+   */
+  private async notifyPhones(event: PushEvent): Promise<void> {
+    if (!(this.env.PUSH_WEBHOOK_URL ?? "").trim()) return;
+    const now = Date.now();
+    if (now - this.lastPhoneSignAt() > PHONE_SILENT_AFTER_MS) {
+      await this.sendOfflinePush(event);
+      return;
+    }
+    await this.ctx.storage.put(pendingPushKey(event), { event, at: now } satisfies PendingPush);
+    await this.ctx.storage.setAlarm(now + PUSH_RECHECK_MS);
+  }
+
+  /** The question was answered, so nobody is waiting any more. */
+  private async cancelApprovalPush(): Promise<void> {
+    await this.ctx.storage.delete(pendingPushKey("approval"));
+  }
+
+  async alarm(): Promise<void> {
+    for (const event of ["approval", "reply"] as const) {
+      const pending = await this.ctx.storage.get<PendingPush>(pendingPushKey(event));
+      if (!pending) continue;
+      await this.ctx.storage.delete(pendingPushKey(event));
+      if (this.lastPhoneSignAt() <= pending.at) await this.sendOfflinePush(event);
+    }
+  }
+
   /** The desktop names the event only; what was asked or answered stays encrypted. */
-  private async sendOfflinePush(event: "approval" | "reply"): Promise<void> {
+  private async sendOfflinePush(event: PushEvent): Promise<void> {
     const webhookUrl = (this.env.PUSH_WEBHOOK_URL ?? "").trim();
-    // A connected phone app raises its own notification
-    if (!webhookUrl || this.ctx.getWebSockets("mobile").length > 0) return;
+    if (!webhookUrl) return;
     const [title, body] =
       event === "approval"
         ? ["Stoa is waiting for you", "Open Stoa on your phone to answer."]
@@ -212,6 +288,52 @@ export class StoaRoom {
   private async setTokenHash(hash: string): Promise<void> {
     this.tokenHash = hash;
     await this.ctx.storage.put("tokenHash", hash);
+  }
+
+  /**
+   * Admits a desktop, or says why not. The first desktop to come claims the room, and the first
+   * desktop secret is kept: rooms made before that secret existed take it from their next connection,
+   * and desktops too old to send one keep working until then.
+   */
+  private async admitDesktop(
+    request: Request,
+    tokenHash: string,
+    isClaiming = true,
+  ): Promise<Response | null> {
+    const known = await this.getTokenHash();
+    if (known && !safeEqual(known, tokenHash)) {
+      return refuse(403, "credentials", "Forbidden: token mismatch");
+    }
+    const secret =
+      (request.headers.get("X-Stoa-Desktop") ?? "").trim() || readProtocolCredential(request, "desk");
+    const secretHash = secret.length >= 16 ? await sha256Hex(secret) : "";
+    const knownSecret = await this.ctx.storage.get<string>("desktopHash");
+    // A room named after its desktop's secret belongs to that desktop before it ever connected
+    const roomId = request.headers.get(ROOM_HEADER) ?? "";
+    const isOwner =
+      !roomId.startsWith(OWNED_ROOM_PREFIX) ||
+      safeEqual(roomId.slice(OWNED_ROOM_PREFIX.length), secretHash.slice(0, 32));
+    if (!isOwner || (knownSecret && !safeEqual(knownSecret, secretHash))) {
+      return refuse(403, "desktop_credential", "Forbidden: only the desktop that owns this room may do this");
+    }
+    if (!isClaiming) return null;
+    if (!known) await this.setTokenHash(tokenHash);
+    if (!knownSecret && secretHash) await this.ctx.storage.put("desktopHash", secretHash);
+    return null;
+  }
+
+  /** Nobody can use this room again: its credentials were replaced. */
+  private async retire(): Promise<void> {
+    await this.ctx.storage.put("retired", true);
+    this.latestState = null;
+    this.lastDesktopSeenAt = 0;
+    for (const sock of this.ctx.getWebSockets()) {
+      try {
+        sock.close(4001, "room closed");
+      } catch {
+        // already closed
+      }
+    }
   }
 
   private isDesktopOnline(): boolean {
@@ -247,31 +369,32 @@ export class StoaRoom {
 
     const token = extractToken(request);
     if (!token) {
-      return json({ error: { message: "Unauthorized" } }, 401);
+      return refuse(401, "credentials", "Unauthorized");
+    }
+    if (await this.ctx.storage.get<boolean>("retired")) {
+      return refuse(410, "room_closed", "This room was closed: the desktop renewed its pairing");
     }
     const incomingHash = await sha256Hex(token);
     const currentHash = await this.getTokenHash();
+    const isDesktopRole = url.searchParams.get("role") === "desktop";
 
     // WebSocket Hibernation endpoint: /stoa/v1/ws?role=desktop|mobile
     if (path === "/stoa/v1/ws") {
       if (request.headers.get("Upgrade")?.toLowerCase() !== "websocket") {
         return json({ error: { message: "Expected WebSocket upgrade" } }, 426);
       }
-      const role = url.searchParams.get("role") === "desktop" ? "desktop" : "mobile";
+      const role = isDesktopRole ? "desktop" : "mobile";
 
       if (role === "desktop") {
-        if (!currentHash) {
-          await this.setTokenHash(incomingHash);
-        } else if (!safeEqual(currentHash, incomingHash)) {
-          return json({ error: { message: "Forbidden: token mismatch" } }, 403);
-        }
+        const refusal = await this.admitDesktop(request, incomingHash);
+        if (refusal) return refusal;
       } else {
         if (!currentHash || !safeEqual(currentHash, incomingHash)) {
-          return json({ error: { message: "Unauthorized or desktop offline" } }, 401);
+          return refuse(401, "credentials", "Unauthorized or desktop offline");
         }
         const incomingClientId = (url.searchParams.get("clientId") ?? "").trim().slice(0, 64);
         if (incomingClientId && this.revokedClientIds.has(incomingClientId)) {
-          return json({ error: { message: "Device disconnected by desktop" } }, 403);
+          return refuse(403, "revoked", "Device disconnected by desktop");
         }
       }
 
@@ -334,11 +457,8 @@ export class StoaRoom {
 
     // HTTP Desktop heartbeat & state push (for desktops without WebSocket)
     if (path === "/stoa/v1/desktop/push" && request.method === "POST") {
-      if (!currentHash) {
-        await this.setTokenHash(incomingHash);
-      } else if (!safeEqual(currentHash, incomingHash)) {
-        return json({ error: { message: "Forbidden: token mismatch" } }, 403);
-      }
+      const refusal = await this.admitDesktop(request, incomingHash);
+      if (refusal) return refusal;
       const body = await readBoundedJson<{ state?: unknown }>(request, MAX_DESKTOP_PAYLOAD_BYTES);
       if (body === null) {
         return json({ error: { message: "Payload too large or invalid JSON" } }, 413);
@@ -352,9 +472,21 @@ export class StoaRoom {
       return json({ ok: true });
     }
 
+    if (path === "/stoa/v1/room/close" && request.method === "POST") {
+      const refusal = await this.admitDesktop(request, incomingHash);
+      if (refusal) return refusal;
+      await this.retire();
+      return json({ ok: true });
+    }
+
+    // Tells a desktop why its socket was refused
+    if (path === "/stoa/v1/status" && request.method === "GET" && isDesktopRole) {
+      return (await this.admitDesktop(request, incomingHash, false)) ?? json({ ok: true });
+    }
+
     // All Mobile HTTP endpoints require matching room token
     if (!currentHash || !safeEqual(currentHash, incomingHash)) {
-      return json({ error: { message: "Unauthorized or desktop offline" } }, 401);
+      return refuse(401, "credentials", "Unauthorized or desktop offline");
     }
 
     if (path === "/stoa/v1/status" && request.method === "GET") {
@@ -399,7 +531,9 @@ export class StoaRoom {
       } else if (envelope?.kind === "screen_frame" || envelope?.kind === "ack") {
         this.broadcastToMobiles(envelope);
       } else if (parsed.type === "notify" && (parsed.event === "approval" || parsed.event === "reply")) {
-        this.ctx.waitUntil(this.sendOfflinePush(parsed.event));
+        this.ctx.waitUntil(this.notifyPhones(parsed.event));
+      } else if (parsed.type === "notify_cancel") {
+        this.ctx.waitUntil(this.cancelApprovalPush());
       } else if (parsed.type === "revoke_peer" && typeof parsed.clientId === "string" && parsed.clientId) {
         const targetId = parsed.clientId.slice(0, 64);
         this.revokedClientIds.add(targetId);
@@ -484,15 +618,16 @@ export default {
 
     // Owner-only gate at the Worker edge (blocks unauthorized traffic before touching any DO)
     if (!env.RELAY_SECRET) {
-      return json(
-        { error: { message: "Relay is not configured: run `wrangler secret put RELAY_SECRET`" } },
+      return refuse(
         503,
+        "not_configured",
+        "Relay is not configured: run `wrangler secret put RELAY_SECRET`",
       );
     }
     const provided =
       (request.headers.get("X-Relay-Secret") ?? "").trim() || readProtocolCredential(request, "key");
     if (!provided || !(await safeEqualSecret(provided, env.RELAY_SECRET))) {
-      return json({ error: { message: "Forbidden: invalid relay secret" } }, 403);
+      return refuse(403, "relay_secret", "Forbidden: invalid relay secret");
     }
 
     // Route: /room/<roomId>/stoa/v1/...
@@ -516,6 +651,8 @@ export default {
     const id = env.STOA_ROOM.idFromName(roomId);
     const stub = env.STOA_ROOM.get(id);
     const forwardedUrl = new URL(subPath + url.search, url.origin);
-    return stub.fetch(new Request(forwardedUrl.toString(), request));
+    const forwarded = new Request(forwardedUrl.toString(), request);
+    forwarded.headers.set(ROOM_HEADER, roomId);
+    return stub.fetch(forwarded);
   },
 };

@@ -1,19 +1,22 @@
 import { describe, expect, test } from "nsh/test";
 import worker, { StoaRoom, type Env } from "./src/index";
 
-function createMockRoom() {
+function createMockRoom(extraEnv: Partial<Env> = {}) {
   const storageMap = new Map<string, unknown>();
   const sockets: Array<{ ws: MockWs; tags: string[] }> = [];
 
   class MockWs {
     sent: string[] = [];
     closed = false;
+    closeCode = 0;
+    pingedAt = 0;
     attachment: unknown = null;
     send(msg: string) {
       this.sent.push(msg);
     }
-    close() {
+    close(code = 1000) {
       this.closed = true;
+      this.closeCode = code;
     }
     serializeAttachment(v: unknown) {
       this.attachment = v;
@@ -34,6 +37,10 @@ function createMockRoom() {
         .map((s) => s.ws as unknown as WebSocket),
     getTags: (ws: WebSocket) =>
       sockets.find((s) => s.ws === (ws as unknown as MockWs))?.tags ?? [],
+    getWebSocketAutoResponseTimestamp: (ws: WebSocket) => {
+      const at = (ws as unknown as MockWs).pingedAt;
+      return at ? new Date(at) : null;
+    },
     waitUntil: (p: Promise<unknown>) => {
       void p.catch(() => {});
     },
@@ -42,13 +49,36 @@ function createMockRoom() {
       put: async (k: string, v: unknown) => {
         storageMap.set(k, v);
       },
+      delete: async (k: string) => storageMap.delete(k),
+      setAlarm: async (at: number) => {
+        storageMap.set("alarm", at);
+      },
     },
   } as unknown as DurableObjectState;
 
-  const env = { STOA_ROOM: {} as DurableObjectNamespace } satisfies Env;
+  const env: Env = { STOA_ROOM: {} as DurableObjectNamespace, ...extraEnv };
   const room = new StoaRoom(ctx, env);
-  return { room, MockWs, sockets };
+  return { room, MockWs, sockets, storageMap };
 }
+
+const TOKEN = "a".repeat(32);
+const DESKTOP_SECRET = "d".repeat(48);
+
+function call(room: StoaRoom, path: string, init: { method?: string; desktop?: string } = {}) {
+  return room.fetch(
+    new Request(`https://relay.example.com/stoa/v1/${path}`, {
+      method: init.method ?? "GET",
+      headers: {
+        Authorization: `Bearer ${TOKEN}`,
+        ...(init.desktop ? { "X-Stoa-Desktop": init.desktop } : {}),
+      },
+      ...(init.method === "POST" ? { body: "{}" } : {}),
+    }),
+  );
+}
+
+const codeOf = async (res: Response) =>
+  ((await res.json()) as { error?: { code?: string } }).error?.code;
 
 describe("stoa-relay Worker & StoaRoom", () => {
   test("GET /health returns service metadata without auth", async () => {
@@ -167,5 +197,134 @@ describe("stoa-relay Worker & StoaRoom", () => {
     await room.webSocketError(desktop as unknown as WebSocket);
     expect(desktop.closed).toBe(true);
     expect(mobile.sent.some((m) => m.includes('"ok":false'))).toBe(true);
+  });
+
+  test("a paired phone cannot act as the desktop, and rooms from before the desktop secret adopt it", async () => {
+    const { room } = createMockRoom();
+    // A room made by an older desktop, which has no secret yet
+    expect((await call(room, "desktop/push", { method: "POST" })).status).toBe(200);
+    expect((await call(room, "desktop/push", { method: "POST", desktop: DESKTOP_SECRET })).status).toBe(200);
+    const asDesktop = await call(room, "desktop/push", { method: "POST" });
+    expect(asDesktop.status).toBe(403);
+    expect(await codeOf(asDesktop)).toBe("desktop_credential");
+    expect((await call(room, "room/close", { method: "POST" })).status).toBe(403);
+    expect((await call(room, "status")).status).toBe(200);
+  });
+
+  test("closing a room drops its phones with 4001 and lets nobody back in", async () => {
+    const { room, MockWs, sockets } = createMockRoom();
+    await call(room, "status?role=desktop", { desktop: DESKTOP_SECRET });
+    const phone = new MockWs();
+    sockets.push({ ws: phone, tags: ["mobile"] });
+    expect((await call(room, "room/close", { method: "POST", desktop: DESKTOP_SECRET })).status).toBe(200);
+    expect(phone.closeCode).toBe(4001);
+    for (const res of [
+      await call(room, "status"),
+      await call(room, "status?role=desktop", { desktop: DESKTOP_SECRET }),
+      await call(room, "desktop/push", { method: "POST", desktop: DESKTOP_SECRET }),
+    ]) {
+      expect(res.status).toBe(410);
+      expect(await codeOf(res)).toBe("room_closed");
+    }
+  });
+
+  test("pushes to a phone that fell silent, not to one that still answers", async () => {
+    const { room, MockWs, sockets, storageMap } = createMockRoom({
+      PUSH_WEBHOOK_URL: "https://push.example.com/hook",
+    });
+    const pushed: string[] = [];
+    const realFetch = globalThis.fetch;
+    globalThis.fetch = (async (_url: unknown, init?: RequestInit) => {
+      pushed.push(String(init?.body));
+      return new Response("");
+    }) as typeof fetch;
+    try {
+      const desktop = new MockWs();
+      const phone = new MockWs();
+      sockets.push({ ws: desktop, tags: ["desktop"] }, { ws: phone, tags: ["mobile"] });
+      const notify = async () => {
+        await room.webSocketMessage(
+          desktop as unknown as WebSocket,
+          JSON.stringify({ type: "notify", event: "approval" }),
+        );
+        await new Promise((r) => setTimeout(r, 5));
+      };
+      phone.pingedAt = Date.now() - 60_000;
+      await notify();
+      expect(pushed.length).toBe(1);
+
+      // Alive a moment ago: decided only once the next ping is overdue
+      phone.pingedAt = Date.now() - 1000;
+      await notify();
+      expect(pushed.length).toBe(1);
+      expect(Number(storageMap.get("alarm")) > Date.now()).toBe(true);
+      await room.alarm();
+      expect(pushed.length).toBe(2);
+
+      await notify();
+      phone.pingedAt = Date.now() + 1000;
+      await room.alarm();
+      expect(pushed.length).toBe(2);
+
+      // An answered question takes no other news with it
+      phone.pingedAt = Date.now() - 1000;
+      for (const message of [
+        { type: "notify", event: "reply" },
+        { type: "notify", event: "approval" },
+        { type: "notify_cancel" },
+      ]) {
+        await room.webSocketMessage(desktop as unknown as WebSocket, JSON.stringify(message));
+        await new Promise((r) => setTimeout(r, 5));
+      }
+      await room.alarm();
+      expect(pushed.length).toBe(3);
+      pushed.pop();
+
+      // Answered on the desktop before the second look: nobody is waiting any more
+      phone.pingedAt = Date.now() - 1000;
+      await notify();
+      await room.webSocketMessage(
+        desktop as unknown as WebSocket,
+        JSON.stringify({ type: "notify_cancel" }),
+      );
+      await new Promise((r) => setTimeout(r, 5));
+      await room.alarm();
+      expect(pushed.length).toBe(2);
+    } finally {
+      globalThis.fetch = realFetch;
+    }
+  });
+
+  test("a room named after the desktop's secret cannot be claimed by a phone, not even first", async () => {
+    const { room, storageMap } = createMockRoom();
+    const digest = await crypto.subtle.digest("SHA-256", new TextEncoder().encode(DESKTOP_SECRET));
+    const hex = Array.from(new Uint8Array(digest), (b) => b.toString(16).padStart(2, "0")).join("");
+    const env = {
+      RELAY_SECRET: "owner-secret-value",
+      STOA_ROOM: { idFromName: (n: string) => n, get: () => room } as unknown as DurableObjectNamespace,
+    };
+    const push = (secret: string) =>
+      worker.fetch(
+        new Request(`https://relay.example.com/room/d1-${hex.slice(0, 32)}/stoa/v1/desktop/push`, {
+          method: "POST",
+          headers: {
+            Authorization: `Bearer ${TOKEN}`,
+            "X-Relay-Secret": "owner-secret-value",
+            "X-Stoa-Desktop": secret,
+            "X-Stoa-Room": "some-other-room",
+          },
+          body: "{}",
+        }),
+        env,
+      );
+    expect(await codeOf(await push("p".repeat(48)))).toBe("desktop_credential");
+    expect(storageMap.size).toBe(0);
+    expect((await push(DESKTOP_SECRET)).status).toBe(200);
+  });
+
+  test("asking for the status claims nothing", async () => {
+    const { room, storageMap } = createMockRoom();
+    expect((await call(room, "status?role=desktop", { desktop: DESKTOP_SECRET })).status).toBe(200);
+    expect(storageMap.size).toBe(0);
   });
 });
