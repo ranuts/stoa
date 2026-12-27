@@ -49,8 +49,7 @@
     "closeEsc": "Close (Esc)",
     "reply": "Reply",
     "browse": "Browse…",
-    "confirmDelete": "Confirm?",
-    "download": "Download"
+    "confirmDelete": "Confirm?"
   },
   "welcome": {
     "title": "What can I help you with?",
@@ -77,8 +76,7 @@
     "settings": "Settings",
     "multiSelect": "Select Multiple",
     "selectAll": "Select All",
-    "deleteSelected": "Delete ({{count}})",
-    "scheduled": "Scheduled"
+    "deleteSelected": "Delete ({{count}})"
   },
   "composer": {
     "placeholderLocal": "Ask anything, or type / for commands, @ for files…",
@@ -222,14 +220,7 @@
     "devApiTitle": "Use Stoa from Claude Code, Cursor and SDKs",
     "devApiStartHint": "Start Local Gateway to route Claude Code / Cursor requests through Stoa.",
     "noMatches": "No such setting",
-    "tabStorage": "Storage & backups",
-    "language": "Language",
-    "appearance": "Appearance",
-    "sectionGateway": "Local Gateway & Mobile Bridge",
-    "gatewayAnthropicDesc": "Expose OpenAI (/v1/chat/completions) and Anthropic (/v1/messages) endpoints for Claude Code, Cursor & mobile.",
-    "copyClaudeCodeCmd": "Copy Claude Code Cmd",
-    "copyOpenAiUrl": "Copy OpenAI URL",
-    "copyGatewayToken": "Copy Token"
+    "tabStorage": "Storage & backups"
   },
   "models": {
     "localSubTab": "Local Models",
@@ -301,8 +292,7 @@
     "primaryBadge": "PRIMARY",
     "downloadSize": "Download {{size}}",
     "localStandby": "Local model not started",
-    "notSelected": "No model selected",
-    "cliScanFound": "Detected {{count}} installed official CLI(s)"
+    "notSelected": "No model selected"
   },
   "memory": {
     "title": "Memory",
@@ -310,8 +300,7 @@
     "emptyHint": "No memories yet · Click a starter below",
     "deleteMemory": "Delete memory",
     "starter1": "I am a full-stack engineer; prefer concise code",
-    "starter2": "Skip filler intros and conclusions",
-    "subtitle": "Enabled memories automatically carry across conversations without repeating context."
+    "starter2": "Skip filler intros and conclusions"
   },
   "connectors": {
     "customMcpBtn": "Custom MCP",
@@ -354,8 +343,7 @@
     "routingRagHarness": "Routing, RAG & Harness",
     "sectionEngine": "Engine",
     "sectionIntelligence": "Documents",
-    "proTuningTitle": "Advanced tuning",
-    "title": "Advanced"
+    "proTuningTitle": "Advanced tuning"
   },
   "palette": {
     "placeholder": "Find something, or hand over something new…",
@@ -444,8 +432,7 @@
     "saveBtn": "Save…",
     "codeTab": "Code",
     "previewTab": "Preview",
-    "openBrowser": "Open ↗",
-    "copiedArtifact": "Copied artifact"
+    "openBrowser": "Open ↗"
   },
   "notices": {
     "pairingNotSaved": "New pairing codes are active, but could not be saved to the keychain. The old ones will work again after a restart.",
@@ -634,8 +621,7 @@
   "composerBar": {
     "think": "Think",
     "web": "Web",
-    "mic": "Mic",
-    "recording": "Rec"
+    "mic": "Mic"
   },
   "changes": {
     "tab": "Changes",
@@ -706,8 +692,7 @@
     "dictationUnavailable": "Press Fn twice for macOS Dictation, or install whisper-cpp for offline STT",
     "langAuto": "Auto",
     "speak": "Speak",
-    "stopSpeaking": "Stop",
-    "recording": "Recording… press Enter to finish or Esc to cancel"
+    "stopSpeaking": "Stop"
   },
   "runtime": {
     "sectionTitle": "Runtime & On-Demand Dependencies",
@@ -762,12 +747,7 @@
     "clearedRelay": "Cleared custom relay — using LAN Wi-Fi direct mode",
     "imagesStayHere": "Images can’t be sent to your computer yet. Remove them to send the text.",
     "viaRelay": "Relay",
-    "updateDesktop": "Update Stoa on the computer to start new chats from the phone",
-    "play": "Play",
-    "pause": "Pause",
-    "desktopAuthHeader": "Authorized CLI & Cloud Models",
-    "desktopLocalTag": "Local on Desktop",
-    "qrBtn": "QR Code"
+    "updateDesktop": "Update Stoa on the computer to start new chats from the phone"
   },
   "notifications": {
     "title": "Notifications",
@@ -786,10 +766,7 @@
     "done": "Done · {title}",
     "failed": "Not finished · {title}",
     "waiting": "Waiting for you · {title}",
-    "questionWaiting": "Stoa has a question for you",
-    "testBtn": "Test",
-    "testTitle": "Stoa Notifications Ready",
-    "testBody": "Background replies, HITL approvals, and remote alerts will arrive here."
+    "questionWaiting": "Stoa has a question for you"
   },
   "storage": {
     "sectionTitle": "Local Storage & Cache",
@@ -910,10 +887,7 @@
     "openRemoteScreenBtn": "Open Remote Screen & Control",
     "manualPairLink": "Enter pairing link manually",
     "cloudTitle": "Use Cloud API Directly",
-    "cloudSub": "Connect OpenAI, Claude, DeepSeek, or OpenRouter",
-    "step1": "1. Open Stoa on Mac/PC → Settings → Network → Enable Phone Connection",
-    "step2": "2. Scan the QR code with your phone camera, or copy the pairing link",
-    "step3": "3. Tap below to pair instantly"
+    "cloudSub": "Connect OpenAI, Claude, DeepSeek, or OpenRouter"
   },
   "mobileNav": {
     "pinIpMissing": "Enter your computer's IP address first",
@@ -965,8 +939,7 @@
     "cloudModelsHeader": "Cloud",
     "desktopOfflineBar": "Can’t reach {{name}}",
     "openRemoteScreenBtn": "View the screen",
-    "connectComputer": "Connect a computer",
-    "cloudMode": "Cloud / CLI"
+    "connectComputer": "Connect a computer"
   },
   "ota": {
     "checking": "Checking…",
@@ -1077,7 +1050,6 @@
     "notStarted": "The app closed before this started.",
     "localOffline": "The local model is not running. Trying again starts it first.",
     "cloudUnreachable": "Could not reach the service for {{model}}. Check your connection and try again.",
-    "groupFailed": "Not finished",
-    "stop": "Stop"
+    "groupFailed": "Not finished"
   }
 }

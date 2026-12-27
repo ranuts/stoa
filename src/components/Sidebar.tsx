@@ -4,6 +4,7 @@ import { Menu, isAvailable as isDesktop } from "nsh/desktop";
 import appIcon from "../../assets/logo-mark.png";
 import { tr, type I18nKey, type Locale, type UiStrings } from "../i18n";
 import { detectPlatform, isMobilePlatform, isWebPlatform, openDownloadPage } from "../platform";
+import { hasFailed } from "../task-state";
 import type { Session } from "../types";
 import { Icon } from "./Icon";
 
@@ -358,7 +359,9 @@ export function Sidebar(props: SidebarProps) {
                           <If when={!multiSelect()}>
                             <If
                               when={
-                                props.generatingSessionId?.() === s().id || Boolean(s().unread)
+                                props.generatingSessionId?.() === s().id ||
+                                Boolean(s().unread) ||
+                                hasFailed(s())
                               }
                             >
                               <View
@@ -369,7 +372,9 @@ export function Sidebar(props: SidebarProps) {
                                       ? props.pendingApproval?.()
                                         ? "#d97706"
                                         : "#28a948"
-                                      : "#3b82f6",
+                                      : hasFailed(s())
+                                        ? "#dc2626"
+                                        : "#3b82f6",
                                 }}
                               />
                             </If>

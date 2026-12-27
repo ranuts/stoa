@@ -39,7 +39,6 @@ export interface TopBarProps {
   onToggleSidebar: () => void;
   onOpenModels: () => void;
   onOpenNetwork?: () => void;
-  onOpenAdvanced: () => void;
   onToggleWorkspacePanel: () => void;
   mainView?: () => "chat" | "scheduled";
   onNewThread?: () => void;

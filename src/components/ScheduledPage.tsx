@@ -13,7 +13,8 @@ export interface ScheduledPageProps {
   onToggleTask: (id: string) => void;
   onRunTaskNow: (task: ScheduledTask) => void;
   onDeleteTask: (id: string) => void;
-  onBackToChat: () => void;
+  /** Absent where a sidebar already leads back. */
+  onBackToChat?: () => void;
 }
 
 const STARTER_TEMPLATES: Array<{
@@ -28,30 +29,30 @@ const STARTER_TEMPLATES: Array<{
 }> = [
   {
     icon: "folder",
-    titleZh: "本地工作区变更巡检",
-    titleEn: "Workspace Health Check",
-    descZh: "每 4 小时检查当前绑定目录的关键文件、Git 状态与待办事项",
-    descEn: "Inspect bound workspace files, git status, and pending TODOs every 4h",
+    titleZh: "检查项目改动",
+    titleEn: "Check project changes",
+    descZh: "每 4 小时看一遍文件夹里的改动，列出最该处理的 3 件事",
+    descEn: "Every 4 hours, looks at what changed in the folder and lists the 3 things to handle first",
     promptZh: "分析当前工作区目录下的最新改动与潜在问题，列出 3 条最优先的处理建议。",
     promptEn: "Inspect the bound workspace directory and list the top 3 actionable items.",
     intervalMins: 240,
   },
   {
     icon: "sparkles",
-    titleZh: "每日技术动态摘要",
-    titleEn: "Daily Tech Digest",
-    descZh: "每 24 小时通过已连接的 Chrome 浏览器整理核心工程与 AI 动态",
-    descEn: "Summarize key engineering and AI updates every 24h via Chrome MCP",
+    titleZh: "每天的技术新闻",
+    titleEn: "Daily tech news",
+    descZh: "每天整理 5 条 AI 和工程新闻，附原文链接。需要先连接 Chrome",
+    descEn: "Five AI and engineering stories a day, with links. Needs Chrome connected",
     promptZh: "检索今天最值得关注的 5 条 AI 与前端/系统工程技术动态，用简洁要点汇总并附上原始链接。",
     promptEn: "Fetch the top 5 engineering and AI updates today and summarize them with source links.",
     intervalMins: 1440,
   },
   {
     icon: "book-open",
-    titleZh: "工作区周报草稿整理",
-    titleEn: "Weekly Progress Draft",
-    descZh: "每天自动梳理工作区近期改动，生成结构化进展草稿",
-    descEn: "Review recent workspace changes daily and draft structured progress notes",
+    titleZh: "工作进展草稿",
+    titleEn: "Progress draft",
+    descZh: "每天根据最近的改动，写一份进展和下一步计划",
+    descEn: "Every day, drafts progress and next steps from recent changes",
     promptZh: "读取当前工作区目录的近期提交与文档更新，整理一份简洁的进展摘要与下一步计划。",
     promptEn: "Review recent commits and docs in the workspace and draft a concise progress summary.",
     intervalMins: 1440,
@@ -96,16 +97,18 @@ export function ScheduledPage(props: ScheduledPageProps) {
         {/* Editorial Page Header with Back to Chat button */}
         <View class="flex-row flex-wrap items-end justify-between gap-3">
           <View class="flex-1 min-w-48">
-            <View
-              role="button"
-              class="self-start flex-row items-center gap-1 px-2 py-1 -ml-2 mb-1 rounded-lg hover:bg-muted/70 active:scale-95 transition-all"
-              onPress={props.onBackToChat}
-            >
-              <Icon name="chevron-left" size={14} tone="muted" />
-              <Text class="text-xs font-medium text-muted-foreground">
-                {L("settings.backToChat")}
-              </Text>
-            </View>
+            <If when={props.onBackToChat !== undefined}>
+              <View
+                role="button"
+                class="self-start flex-row items-center gap-1 px-2 py-1 -ml-2 mb-1 rounded-lg hover:bg-muted/70 active:scale-95 transition-all focus-visible:ring-2 focus-visible:ring-ring"
+                onPress={() => props.onBackToChat?.()}
+              >
+                <Icon name="chevron-left" size={14} tone="muted" />
+                <Text class="text-xs font-medium text-muted-foreground">
+                  {L("settings.backToChat")}
+                </Text>
+              </View>
+            </If>
             <Text class="text-2xl font-medium text-foreground">{L("scheduled.title")}</Text>
             <Text class="text-sm text-muted-foreground mt-1">{L("scheduled.subtitle")}</Text>
           </View>
@@ -223,6 +226,7 @@ export function ScheduledPage(props: ScheduledPageProps) {
                     </View>
                     <Switch
                       checked={tk().enabled}
+                      accessibilityLabel={tk().title}
                       onChange={() => props.onToggleTask(tk().id)}
                       trackClass="w-9 h-5 rounded-full bg-muted checked:bg-primary p-0.5 transition-colors"
                       thumbClass="w-4 h-4 rounded-full bg-background shadow-sm checked:translate-x-4 transition-transform"

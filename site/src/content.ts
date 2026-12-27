@@ -137,7 +137,7 @@ export const I18N: Record<Lang, Dict> = {
       "Stoa 是基于 Longbridge NSH 构建的本地优先原生 AI 工作台（非 Electron），体积约 14 MB，启动快、内存占用低，同时统一管理本地 GGUF/MLX 模型、云端 API 与官方 CLI 子进程。",
     faqQ2: "为什么安装包只有 ~14 MB？本地推理引擎怎么装？",
     faqA2:
-      "Stoa 采用轻量壳 + 按需安装策略：如果你已安装 llama-server 或 Ollama/LM Studio 模型，Stoa 会自动复用；未安装时可在 Settings → Runtime 一键下载对应平台的 llama-server 与 Whisper 语音组件。",
+      "Stoa 采用轻量壳 + 按需安装策略：如果你已安装 llama-server 或 Ollama/LM Studio 模型，Stoa 会自动复用；未安装时可在「设置 → 引擎与存储」一键下载对应平台的 llama-server 与 Whisper 语音组件。",
     faqQ3: "Android 和 iOS 移动端如何与桌面端联动？",
     faqA3:
       "在桌面端开启 Local AI Gateway 后点击扫码配对，移动端即可通过同一局域网直连（零云端流量）或你自建的免费 Cloudflare Workers 5G 中继远程发任务、审批高危命令和查看桌面屏幕。",
@@ -197,7 +197,7 @@ export const I18N: Record<Lang, Dict> = {
       "Stoa is a local-first native AI workbench built on Longbridge NSH (not Electron). It ships as a ~14 MB slim binary with instant startup and low memory footprint, unifying local GGUF/MLX models, cloud APIs, and official CLI agents.",
     faqQ2: "Why is the installer only ~14 MB? Where is the local LLM engine?",
     faqA2:
-      "Stoa uses an on-demand runtime architecture. It automatically reuses any existing llama-server or Ollama/LM Studio GGUF weights on your machine, or installs llama-server and Whisper voice assets in one click inside Settings → Runtime.",
+      "Stoa uses an on-demand runtime architecture. It automatically reuses any existing llama-server or Ollama/LM Studio GGUF weights on your machine, or installs llama-server and Whisper voice assets in one click inside Settings → Engine & Storage.",
     faqQ3: "How do Android and iOS connect to Stoa Desktop?",
     faqA3:
       "Start the Local AI Gateway on Desktop and scan the QR code from Stoa Mobile. On the same Wi-Fi it connects directly over LAN with zero cloud traffic; over 5G it bridges through your own free-tier Cloudflare Workers Durable Objects relay.",

@@ -71,7 +71,7 @@ v0.1.5 及更早的 Release 没有 Windows 和 Linux 安装包。在 [Release](h
 - **Android**：前往 [stoa.chaxus.com/download](https://stoa.chaxus.com/download) 或 [GitHub Releases](https://github.com/chaxus/stoa/releases/latest) 下载 **`Stoa-android.apk`**（或本地执行 `nsh package --target android`）。首次安装后支持通过 `.nshpkg` 自动热更新。
 - **iOS**：在 macOS 上通过 Xcode 执行 `nsh run --target ios` 源码构建运行。
 - **手机配对**：
-  1. 在桌面端打开 **设置 → 网络与同步**，开启 **允许手机连接这台电脑**。此开关默认关闭，关闭时网关只监听本机。
+  1. 在桌面端打开 **设置 → 手机与接口**，开启 **允许手机连接这台电脑**。此开关默认关闭，关闭时网关只监听本机。
   2. 用手机扫描二维码；或在桌面端复制配对链接，再到手机端 **远程** Tab 点击 **从剪贴板一键粘贴并连接**。同一 Wi-Fi 和[自托管中继](relay/README.md)都可以这样配对。
   3. 在同一 Wi-Fi 下，也可以输入电脑的 IP 和 6 位配对码。配对码的交换过程是局域网内的明文 HTTP，在不信任的 Wi-Fi 上请用二维码或链接。
 - **配对之后**：手机指令和桌面状态都经过端到端加密。移除一台手机会更换凭证，其他手机都需要重新配对。手机不能把桌面端切换到自动模式。
@@ -93,7 +93,7 @@ v0.1.5 及更早的 Release 没有 Windows 和 Linux 安装包。在 [Release](h
 - **开箱拉满的本地推理性能（`llama.cpp` + Apple MLX）**
   - 默认 `32K Q8` KV 量化、Flash Attention、GPU 全卸载、`N-gram` 投机解码（可选 `Draft` / 原生 `MTP`）、稀疏 MoE `--cpu-moe` 分流、内置 **HuggingFace GGUF Hub** 搜索与断点续传下载、实时进程 RSS 显存监控、硬件适配守卫，以及菜单栏常驻自动休眠/唤醒。
 - **全窗口偏好设置、多 MCP 目录与一键连接器**
-  - 全窗口偏好设置视图（`⌘F` 全局检索，覆盖 `通用`、`助手`、`模型`、`连接器`、`网络与接入`、`隐私与安全`、`引擎与运行`）。
+  - 全窗口偏好设置视图（`⌘F` 全局检索，覆盖 `通用`、`助手与记忆`、`模型`、`连接与扩展`、`手机与接口`、`隐私与权限`、`引擎与存储`）。
   - 可搜索 **Connectors & Multi-MCP 目录**（`mcp.json` HTTP + Stdio），支持一键连接 **Google Chrome (`chrome-devtools-mcp`)**、**Google Gmail OAuth**、**GitHub**、**Context7 实时官方文档**，以及可选云端搜索 API（Tavily / Brave）。
 - **沙箱化 L3–L4 Agent 引擎与工程级安全**
   - 绑定本地目录（`⌘O`）展开右侧统一停靠栏（`文件 | 产物 | 变更` + 一键撤销）、并行只读代码检索（`glob_files` / `search_workspace`）、最多 8 步自主工具循环（含 `RepeatCallGuard`、`ask_user`、Diff 预览与三档权限策略）、Shell 工作区写入沙箱（macOS 用 **Seatbelt**；Linux 在装有可用的 `/usr/bin/bwrap` 时用 **bubblewrap**；其他情况下没有沙箱限制 Shell 命令，因此每条都要你批准，自动模式也不例外）、逐级符号链接与敏感路径隔离（`.env` / `.ssh` / 凭证）以及云端出站密钥自动脱敏。

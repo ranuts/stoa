@@ -68,6 +68,10 @@ export function ApprovalCard(props: {
   };
   const allow = () => finish(remember() && canRemember() ? "allow-session" : "allow-once");
 
+  /** A dangerous step is allowed by pressing its button; the keys only send a reply about it. */
+  const hasShortcut = () =>
+    props.pending() !== null && !props.covered() && (!isHighRisk() || wantsOther());
+
   effect(() => {
     props.pending()?.id;
     feedback.set("");
@@ -75,7 +79,7 @@ export function ApprovalCard(props: {
     remember.set(false);
   });
   effect(() => {
-    if (!props.pending() || props.covered()) return;
+    if (!hasShortcut()) return;
     const offs = ["cmd+enter", "ctrl+enter"].map((k) =>
       keymap.bind(k, () => (wantsOther() ? finish("deny") : allow()), {
         when: "always",
@@ -172,7 +176,7 @@ export function ApprovalCard(props: {
             >
               {wantsOther() ? L("task.otherWaySend") : L("task.allow")}
             </Text>
-            <If when={desktop && !props.covered()}>
+            <If when={desktop && hasShortcut()}>
               <Text
                 class={`text-xs opacity-60 ${
                   isHighRisk() && !wantsOther() ? "text-destructive-foreground" : "text-primary-foreground"

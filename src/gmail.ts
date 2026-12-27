@@ -332,7 +332,7 @@ function extractBodyText(payload?: GmailPayloadPart): string {
 export async function callGmailTool(name: string, rawArgs: string): Promise<string> {
   const token = await getValidGmailAccessToken();
   if (!token) {
-    return "Error: Google Gmail is not connected. Ask the user to click Connect on Google Gmail in Settings -> Connectors.";
+    return "Error: Google Gmail is not connected. Ask the user to click Connect on Google Gmail in Settings → Integrations.";
   }
 
   let args: Record<string, unknown> = {};

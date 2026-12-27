@@ -80,7 +80,8 @@ export function ApprovalModal(props: ApprovalModalProps) {
   });
 
   effect(() => {
-    if (!props.pending()) return;
+    // A dangerous step is allowed by pressing its button
+    if (!props.pending() || isHighRisk()) return;
     const offCmdEnter = keymap.bind("cmd+enter", () => finish("allow-once"), {
       when: "always",
       overFocused: true,
@@ -176,7 +177,7 @@ export function ApprovalModal(props: ApprovalModalProps) {
         <View class="flex-row flex-wrap items-center justify-between gap-2 pt-1">
           <If when={desktop}>
             <Text class="text-xs text-muted-foreground/75">
-              {isMac ? "Esc · ⌘↵" : "Esc · Ctrl+↵"}
+              {isHighRisk() ? "Esc" : isMac ? "Esc · ⌘↵" : "Esc · Ctrl+↵"}
             </Text>
           </If>
           <View class="flex-row flex-wrap justify-end gap-2 flex-1">

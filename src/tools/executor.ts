@@ -485,7 +485,7 @@ export async function executeLocalTool(
         const limit =
           typeof args.limit === "number" ? Math.min(8, Math.max(1, Math.floor(args.limit))) : 5;
         if (!isChromeMcpConnected()) {
-          return `Live web search is unavailable because Chrome MCP is not connected. Do NOT retry web_search; tell the user they can enable Chrome MCP in Settings -> Connectors, or answer using local knowledge.`;
+          return `Live web search is unavailable because Chrome MCP is not connected. Do NOT retry web_search; tell the user they can enable Chrome MCP in Settings → Integrations, or answer using local knowledge.`;
         }
         const hits = await searchInConnectedChrome(query, limit);
         if (hits.length === 0) {

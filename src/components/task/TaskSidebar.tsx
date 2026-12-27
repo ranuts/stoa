@@ -49,11 +49,18 @@ export function TaskSidebar(props: TaskSidebarProps) {
   const groups = computed(() => groupTasks(props.sessions(), props.activity()));
   const showAll = signal(false);
   const doneRows = () => (showAll() ? groups().done : groups().done.slice(0, DONE_LIMIT));
+  const showAllFailed = signal(false);
+  const failedRows = () =>
+    showAllFailed() ? groups().failed : groups().failed.slice(0, DONE_LIMIT);
   const isEmpty = () =>
-    groups().waiting.length + groups().active.length + groups().done.length === 0;
+    groups().waiting.length +
+      groups().active.length +
+      groups().failed.length +
+      groups().done.length ===
+    0;
   const mac = detectPlatform() === "macos";
 
-  const row = (s: () => Session, mark: () => "waiting" | "running" | "queued" | "unread" | null) => (
+  const row = (s: () => Session, mark: () => "waiting" | "running" | "queued" | "failed" | "unread" | null) => (
     <View
       role="button"
       accessibilityLabel={props.titleOf(s())}
@@ -79,7 +86,11 @@ export function TaskSidebar(props: TaskSidebarProps) {
           <If when={mark() !== null}>
             <View
               class={`w-1.5 h-1.5 rounded-full shrink-0 ${
-                mark() === "waiting" ? "bg-amber-500" : "bg-accent"
+                mark() === "waiting"
+                  ? "bg-amber-500"
+                  : mark() === "failed"
+                    ? "bg-destructive"
+                    : "bg-accent"
               }`}
             />
           </If>
@@ -133,6 +144,23 @@ export function TaskSidebar(props: TaskSidebarProps) {
               row(s, () => (props.activity().generatingSessionId === s().id ? "running" : "queued"))
             }
           </Each>
+        </If>
+        <If when={groups().failed.length > 0}>
+          <GroupLabel label={L("task.groupFailed")} />
+          <Each of={failedRows()} key={(s) => s.id}>
+            {(s) => row(s, () => "failed")}
+          </Each>
+          <If when={groups().failed.length > DONE_LIMIT && !showAllFailed()}>
+            <View
+              role="button"
+              class="h-8 px-2.5 rounded-lg hover:bg-sidebar-accent/60 justify-center focus-visible:ring-2 focus-visible:ring-ring"
+              onPress={() => showAllFailed.set(true)}
+            >
+              <Text class="text-xs text-muted-foreground">
+                {L("task.showAll", { count: groups().failed.length })}
+              </Text>
+            </View>
+          </If>
         </If>
         <If when={groups().done.length > 0}>
           <GroupLabel label={L("task.groupDone")} />

@@ -20,7 +20,7 @@ import {
   otaReadyInfo,
   otaState,
 } from "../ota-updater";
-import { isWebPlatform } from "../platform";
+import { detectPlatform, isWebPlatform } from "../platform";
 import { PageHeader } from "./PageHeader";
 import { Icon, type IconName } from "./Icon";
 import { AdvancedTab } from "./settings/AdvancedTab";
@@ -30,7 +30,8 @@ import { MemoryTab } from "./settings/MemoryTab";
 import { ModelsTab } from "./settings/ModelsTab";
 import { NetworkTab } from "./settings/NetworkTab";
 import { PrivacyTab } from "./settings/PrivacyTab";
-import type { SettingsModalProps, SettingsTab } from "./settings/shared";
+import { StorageCard } from "./settings/StorageCard";
+import { sectionToShow, type SettingsModalProps, type SettingsTab } from "./settings/shared";
 
 export type { SettingsModalProps, SettingsTab } from "./settings/shared";
 
@@ -68,35 +69,44 @@ const MOBILE_PREFS_NAV: NavItemDef[] = [
 interface SettingsSearchEntry {
   tab: SettingsTab;
   modelsSubTab?: "local" | "cloud";
+  section?: I18nKey;
+  /** The only system that has this setting. */
+  os?: "macos";
+  isDesktopOnly?: boolean;
+  /** Checks for updates instead of opening a page. */
+  isUpdateCheck?: boolean;
   titleEn: string;
   titleZh: string;
   keywords: string;
 }
 
 const SETTINGS_SEARCH_INDEX: SettingsSearchEntry[] = [
-  { tab: "general", titleEn: "Language & appearance", titleZh: "语言与外观", keywords: "主题 language theme dark light appearance 中文 english" },
-  { tab: "general", titleEn: "Start automatically, keep running", titleZh: "自动启动、关闭窗口后继续运行", keywords: "菜单栏 autostart wake tray menu bar background" },
-  { tab: "general", titleEn: "Free memory when idle", titleZh: "空闲时释放内存", keywords: "卸载 idle unload ram memory sleep" },
-  { tab: "general", titleEn: "Sending while it is replying", titleZh: "回复还没结束时发送", keywords: "queue steer midstream generating" },
-  { tab: "general", titleEn: "Keyboard shortcuts", titleZh: "快捷键", keywords: "shortcut hotkey keymap cmd ctrl" },
-  { tab: "memory", titleEn: "Style and instructions", titleZh: "回答风格与补充说明", keywords: "rag agent persona preset system prompt behavior" },
-  { tab: "memory", titleEn: "Memory", titleZh: "长期记忆", keywords: "记忆 memory remember context preference" },
-  { tab: "memory", titleEn: "Slash commands", titleZh: "斜杠命令", keywords: "技能 指令 slash command skill prompt template" },
-  { tab: "memory", titleEn: "Long documents", titleZh: "长文档按需查找", keywords: "检索 rag document embedding retrieval" },
+  { tab: "general", section: "settings.sectionAppearance", titleEn: "Language & appearance", titleZh: "语言与外观", keywords: "主题 language theme dark light appearance 中文 english" },
+  { tab: "general", section: "settings.sectionBehavior", titleEn: "Start automatically, keep running", titleZh: "自动启动、关闭窗口后继续运行", keywords: "菜单栏 autostart wake tray menu bar background" },
+  { tab: "general", section: "settings.sectionBehavior", titleEn: "Free memory when idle", titleZh: "空闲时释放内存", keywords: "卸载 idle unload ram memory sleep" },
+  { tab: "general", section: "settings.sectionBehavior", titleEn: "Sending while it is replying", titleZh: "回复还没结束时发送", keywords: "queue steer midstream generating" },
+  { tab: "general", section: "shortcuts.title", titleEn: "Keyboard shortcuts", titleZh: "快捷键", keywords: "shortcut hotkey keymap cmd ctrl" },
+  { tab: "general", section: "settings.sectionBehavior", os: "macos", titleEn: "Read aloud with an online voice", titleZh: "朗读使用在线语音", keywords: "声音 read aloud voice speech tts" },
+  { tab: "general", section: "settings.sectionBehavior", isDesktopOnly: true, titleEn: "Try the new interface", titleZh: "试用新界面", keywords: "旧界面 布局 new interface layout trial" },
+  { tab: "general", isUpdateCheck: true, titleEn: "Check for updates", titleZh: "检查更新", keywords: "热更新 版本 升级 update upgrade version ota" },
+  { tab: "memory", section: "settings.sectionPersona", titleEn: "Style and instructions", titleZh: "回答风格与补充说明", keywords: "rag agent persona preset system prompt behavior" },
+  { tab: "memory", section: "memory.title", titleEn: "Memory", titleZh: "长期记忆", keywords: "记忆 memory remember context preference" },
+  { tab: "memory", section: "settings.customSkills", titleEn: "Slash commands", titleZh: "斜杠命令", keywords: "技能 指令 slash command skill prompt template" },
+  { tab: "memory", section: "advanced.sectionIntelligence", titleEn: "Long documents", titleZh: "长文档按需查找", keywords: "检索 rag document embedding retrieval" },
   { tab: "models", modelsSubTab: "local", titleEn: "Automatic choice and local models", titleZh: "自动选模型、本地模型", keywords: "auto-route autoroute 智能路由 路由 local gguf download qwen llama mlx huggingface import" },
   { tab: "models", modelsSubTab: "cloud", titleEn: "Subscriptions (Claude, Codex, Gemini)", titleZh: "订阅（Claude、Codex、Gemini）", keywords: "官方 cli claude codex gemini subscription oauth subprocess" },
   { tab: "models", modelsSubTab: "cloud", titleEn: "Cloud providers and backup order", titleZh: "云端服务商与备用顺序", keywords: "容灾 降级 cloud api key openrouter oauth deepseek openai claude glm kimi grok magpie ollama lmstudio litellm failover priority" },
   { tab: "integrations", titleEn: "Chrome, Gmail, GitHub & Context7 Connectors", titleZh: "Chrome、Gmail、GitHub 与文档连接器", keywords: "chrome gmail github context7 browser mcp connector" },
   { tab: "integrations", titleEn: "Web Search API (Tavily / Brave)", titleZh: "联网搜索 API (Tavily / Brave)", keywords: "web search tavily brave grounding" },
   { tab: "integrations", titleEn: "Custom MCP Servers (mcp.json)", titleZh: "自定义 MCP 服务器 (mcp.json)", keywords: "mcp server stdio http json" },
-  { tab: "privacy", titleEn: "Before changing files or running commands", titleZh: "改文件、运行命令之前", keywords: "agent 权限 工具 permission ask readonly auto hitl sandbox seatbelt tools" },
-  { tab: "privacy", titleEn: "macOS permissions", titleZh: "macOS 权限", keywords: "系统权限 自动化 macos tcc full disk access chrome files automation privacy" },
-  { tab: "network", titleEn: "API for other apps", titleZh: "给其他程序用的接口", keywords: "网关 gateway 11435 anthropic claude code token bearer" },
-  { tab: "network", titleEn: "Connect a phone", titleZh: "连接手机", keywords: "中继 配对 手机 mobile pair qr 5g relay cloudflare remote screen desktop lan caffeinate" },
-  { tab: "advanced", titleEn: "Runtime Dependencies (llama-server / ffmpeg / whisper)", titleZh: "运行时依赖安装 (llama-server / ffmpeg / whisper)", keywords: "runtime dependency install llama-server ffmpeg whisper voice" },
-  { tab: "advanced", titleEn: "Engine and conversation length", titleZh: "引擎与对话长度", keywords: "推理 上下文 backend mlx llama context kv quant 32k 64k speculative mtp draft moe wired limit" },
-  { tab: "advanced", titleEn: "Advanced tuning", titleZh: "高级调优", keywords: "省电 eco battery strict json gbnf kv slot endpoint url" },
-  { tab: "advanced", titleEn: "Storage, cleanup and backups", titleZh: "存储、清理与备份", keywords: "缓存 storage cache cleanup disk kv slots voice spills part downloads backup import prune credentials keychain space" },
+  { tab: "privacy", section: "settings.sectionSafety", titleEn: "Before changing files or running commands", titleZh: "改文件、运行命令之前", keywords: "agent 权限 工具 permission ask readonly auto hitl sandbox seatbelt tools" },
+  { tab: "privacy", section: "permissions.title", os: "macos", titleEn: "macOS permissions", titleZh: "macOS 权限", keywords: "系统权限 自动化 macos tcc full disk access chrome files automation privacy" },
+  { tab: "network", section: "settings.sectionDevApi", titleEn: "API for other apps", titleZh: "给其他程序用的接口", keywords: "网关 gateway 11435 anthropic claude code token bearer" },
+  { tab: "network", section: "settings.sectionMobileSync", titleEn: "Connect a phone", titleZh: "连接手机", keywords: "中继 配对 手机 mobile pair qr 5g relay cloudflare remote screen desktop lan caffeinate" },
+  { tab: "advanced", section: "runtime.sectionTitle", titleEn: "Runtime Dependencies (llama-server / ffmpeg / whisper)", titleZh: "运行时依赖安装 (llama-server / ffmpeg / whisper)", keywords: "runtime dependency install llama-server ffmpeg whisper voice" },
+  { tab: "advanced", section: "advanced.sectionEngine", titleEn: "Engine and conversation length", titleZh: "引擎与对话长度", keywords: "推理 上下文 backend mlx llama context kv quant 32k 64k speculative mtp draft moe wired limit" },
+  { tab: "advanced", section: "advanced.sectionEngine", titleEn: "Advanced tuning", titleZh: "高级调优", keywords: "省电 eco battery strict json gbnf kv slot endpoint url" },
+  { tab: "advanced", section: "storage.sectionTitle", titleEn: "Storage, cleanup and backups", titleZh: "存储、清理与备份", keywords: "缓存 storage cache cleanup disk kv slots voice spills part downloads backup import prune credentials keychain space" },
 ];
 
 export function EngineDrawer(props: SettingsModalProps) {
@@ -117,12 +127,26 @@ export function EngineDrawer(props: SettingsModalProps) {
     if (!q) return [] as SettingsSearchEntry[];
     return SETTINGS_SEARCH_INDEX.filter(
       (item) =>
-        (!isWeb || WEB_ALLOWED_TABS.has(item.tab)) &&
+        (!isWeb || (WEB_ALLOWED_TABS.has(item.tab) && !item.isUpdateCheck)) &&
+        (!item.os || (props.desktop && item.os === detectPlatform())) &&
+        (!item.isDesktopOnly || props.desktop) &&
         (item.titleEn.toLowerCase().includes(q) ||
           item.titleZh.toLowerCase().includes(q) ||
           item.keywords.includes(q)),
     ).slice(0, 6);
   });
+
+  const openHit = (hit: SettingsSearchEntry) => {
+    setSearchQuery("");
+    selectedHitIdx.set(0);
+    if (hit.isUpdateCheck) {
+      props.onCheckUpdates();
+      return;
+    }
+    props.onSelectTab(hit.tab);
+    if (hit.modelsSubTab) props.onSelectModelsSubTab(hit.modelsSubTab);
+    sectionToShow.set(hit.section ?? null);
+  };
 
   const connectedConnectorsCount = computed(() => {
     let n = 0;
@@ -166,6 +190,8 @@ export function EngineDrawer(props: SettingsModalProps) {
   };
 
   const activeNavTitle = (): string => {
+    // A phone runs no engine, so that page only holds storage there
+    if (!props.desktop && props.activeTab() === "advanced") return L("settings.tabStorage");
     const found = NAV_ITEMS.find((n) => n.id === props.activeTab());
     return found ? L(found.labelKey) : props.t().settingsLabel;
   };
@@ -373,8 +399,25 @@ export function EngineDrawer(props: SettingsModalProps) {
                   </View>
                   </If>
 
-                  {/* Mobile OTA Hot-Update Card */}
+                  {/* Storage and app updates */}
                   <View class="rounded-2xl bg-secondary overflow-hidden">
+                    <View
+                      role="button"
+                      class="px-4 min-h-14 py-2.5 flex-row items-center justify-between gap-3 active:bg-muted/70 border-b border-border/50"
+                      onPress={() => {
+                        hapticSelection();
+                        props.onSelectTab("advanced");
+                        setMobileDetailOpen(true);
+                      }}
+                    >
+                      <View class="flex-row items-center gap-3 flex-1 min-w-0">
+                        <View class="w-6 items-center">
+                          <Icon name="folder" size={18} tone="foreground" />
+                        </View>
+                        <Text class="text-base text-foreground">{L("settings.tabStorage")}</Text>
+                      </View>
+                      <Icon name="chevron-right" size={14} tone="muted" />
+                    </View>
                     <View
                       role="button"
                       class="px-4 min-h-14 py-2.5 flex-row items-center justify-between gap-3 active:bg-muted/70"
@@ -426,7 +469,7 @@ export function EngineDrawer(props: SettingsModalProps) {
                   <NetworkTab {...props} />
                 </If>
                 <If when={props.activeTab() === "advanced"}>
-                  <AdvancedTab {...props} />
+                  <StorageCard {...props} />
                 </If>
               </Scroll>
             </If>
@@ -471,18 +514,14 @@ export function EngineDrawer(props: SettingsModalProps) {
                     onSubmit={() => {
                       const hits = searchHits();
                       const target = hits[selectedHitIdx()] ?? hits[0];
-                      if (target) {
-                        props.onSelectTab(target.tab);
-                        if (target.modelsSubTab) props.onSelectModelsSubTab(target.modelsSubTab);
-                        setSearchQuery("");
-                        selectedHitIdx.set(0);
-                      }
+                      if (target) openHit(target);
                     }}
                   />
                   <If when={Boolean(searchQuery().trim())}>
                     <View
                       role="button"
-                      class="px-1"
+                      accessibilityLabel={L("connectors.clearSearch")}
+                      class="px-1 rounded focus-visible:ring-2 focus-visible:ring-ring"
                       onPress={() => setSearchQuery("")}
                     >
                       <Text class="text-xs text-muted-foreground">×</Text>
@@ -534,14 +573,14 @@ export function EngineDrawer(props: SettingsModalProps) {
                                 ? "bg-sidebar-accent"
                                 : "hover:bg-sidebar-accent/80"
                             }`}
-                            onPress={() => {
-                              props.onSelectTab(hit().tab);
-                              if (hit().modelsSubTab) props.onSelectModelsSubTab(hit().modelsSubTab!);
-                              setSearchQuery("");
-                            }}
+                            onPress={() => openHit(hit())}
                           >
                             <Text class="text-sm font-medium text-foreground">
-                              {zh() ? hit().titleZh : hit().titleEn}
+                              {hit().isUpdateCheck && otaState() === "ready"
+                                ? L("ota.restartPill")
+                                : zh()
+                                  ? hit().titleZh
+                                  : hit().titleEn}
                             </Text>
                             <Text class="text-xs text-muted-foreground">
                               {L(

@@ -71,7 +71,7 @@ Releases up to v0.1.5 have no Windows or Linux package. Until [a release](https:
 - **Android**: Download **`Stoa-android.apk`** from [stoa.chaxus.com/download](https://stoa.chaxus.com/download) or [GitHub Releases](https://github.com/chaxus/stoa/releases/latest) (or build locally with `nsh package --target android`). Signed `.nshpkg` OTA hot-updates are delivered automatically after initial install.
 - **iOS**: Build from source on macOS with Xcode via `nsh run --target ios`.
 - **Pair with Desktop**:
-  1. On Desktop Stoa, open **Settings → Network & Sync** and turn on **Allow Phone Connection**. It is off by default, and the gateway then listens on this computer only.
+  1. On Desktop Stoa, open **Settings → Phone & API** and turn on **Allow Phone Connection**. It is off by default, and the gateway then listens on this computer only.
   2. Scan the QR code with your phone, or click **Copy Pair Link** and tap **Paste from Clipboard & Connect** on the **Computer** page, opened from the menu in Mobile Stoa. This works on the same Wi-Fi and through your [self-hosted relay](relay/README.md).
   3. On the same Wi-Fi you can also enter the computer's IP and the 6-digit code. That code exchange is plain HTTP on the local network, so use the QR code or link on Wi-Fi you do not trust.
 - **After pairing**: phone commands and desktop state are end-to-end encrypted. Removing a phone renews the credentials, so every other phone must pair again. A phone cannot switch the desktop to Auto mode.
@@ -93,7 +93,7 @@ Releases up to v0.1.5 have no Windows or Linux package. Until [a release](https:
 - **Max-Performance Local Inference (`llama.cpp` + Apple MLX)**
   - Defaults to `32K Q8` KV cache, Flash Attention, full GPU offload, `N-gram` speculative decoding (plus `Draft` / native `MTP`), `--cpu-moe` offload for Sparse MoE models, in-app **HuggingFace GGUF Hub** search, resumable downloads, live RSS RAM monitor, Hardware Fit Guard, and seamless menu-bar auto-unload/auto-wake.
 - **Full-Window Settings, Multi-MCP Directory & One-Click Connectors**
-  - Claude Desktop / Linear-style **Full-Window Settings View** (`⌘F` global search across `General`, `Assistant`, `Models`, `Connectors`, `Network & Access`, `Privacy & Security`, and `Runtime & Engine`).
+  - Claude Desktop / Linear-style **Full-Window Settings View** (`⌘F` global search across `General`, `Assistant`, `Models`, `Integrations`, `Phone & API`, `Privacy & Access`, and `Engine & Storage`).
   - Searchable **Connectors & Multi-MCP Directory** (`mcp.json` HTTP + Stdio) with 1-click **Google Chrome (`chrome-devtools-mcp`)**, **Google Gmail OAuth**, **GitHub**, **Context7 Docs**, and optional Cloud Search API (Tavily / Brave).
 - **Sandboxed L3–L4 Agent Harness & Workbench Craft**
   - Bind any local folder (`⌘O`) for the **Right Workspace & Artifacts Dock** (`Files | Artifact | Changes` with 1-click Undo), parallel read-only workspace search (`glob_files` / `search_workspace`), N-step autonomous loop with `RepeatCallGuard`, `ask_user`, workspace-write shell sandbox (**Seatbelt** on macOS, **bubblewrap** on Linux when `/usr/bin/bwrap` is installed and works; elsewhere nothing confines shell commands, so each one needs your approval, even in Auto mode), component-wise symlink & sensitive-path guard (`.env`, `.ssh`, keychains), and centralized outbound Cloud secret masking.

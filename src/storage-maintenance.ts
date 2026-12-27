@@ -342,7 +342,7 @@ export async function deleteLocalModelFile(
 /**
  * Removes on-demand installed runtime binaries (`llama-server`, `ffmpeg`,
  * `whisper-cli`) under `${dataDir}/runtime/` so users can free space or cleanly
- * reinstall them from `Settings → Runtime & Engine`.
+ * reinstall them from `Settings → Engine & Storage`.
  */
 export async function clearRuntimeBinaries(customDataDir?: string): Promise<CleanupOutcome> {
   const dataDir = resolveDataDir(customDataDir);

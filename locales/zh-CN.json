@@ -49,8 +49,7 @@
     "closeEsc": "关闭 (Esc)",
     "reply": "回复",
     "browse": "选择文件…",
-    "confirmDelete": "确认？",
-    "download": "下载"
+    "confirmDelete": "确认？"
   },
   "welcome": {
     "title": "今天想聊点什么？",
@@ -77,8 +76,7 @@
     "settings": "设置",
     "multiSelect": "多选",
     "selectAll": "全选",
-    "deleteSelected": "删除 ({{count}})",
-    "scheduled": "定时任务"
+    "deleteSelected": "删除 ({{count}})"
   },
   "composer": {
     "placeholderLocal": "输入问题，或键入 / 命令、@ 引用文件…",
@@ -222,14 +220,7 @@
     "devApiTitle": "让 Claude Code、Cursor 等程序使用这里的模型",
     "devApiStartHint": "启动本地网关后即可让 Claude Code / Cursor 通过 Stoa 自动路由调用模型。",
     "noMatches": "没有这项设置",
-    "tabStorage": "存储与备份",
-    "language": "界面语言",
-    "appearance": "外观主题",
-    "sectionGateway": "本地网关与手机端桥接",
-    "gatewayAnthropicDesc": "同时暴露 OpenAI (/v1/chat/completions) 与 Anthropic (/v1/messages) 协议，供 Claude Code、Cursor 与手机端复用。",
-    "copyClaudeCodeCmd": "复制 Claude Code 命令",
-    "copyOpenAiUrl": "复制 OpenAI 地址",
-    "copyGatewayToken": "复制 Token"
+    "tabStorage": "存储与备份"
   },
   "models": {
     "localSubTab": "本地模型",
@@ -301,8 +292,7 @@
     "primaryBadge": "主通道",
     "downloadSize": "下载 {{size}}",
     "localStandby": "本地模型未启动",
-    "notSelected": "还没选模型",
-    "cliScanFound": "检测到 {{count}} 个已安装的官方 CLI"
+    "notSelected": "还没选模型"
   },
   "memory": {
     "title": "长期记忆",
@@ -310,8 +300,7 @@
     "emptyHint": "还没有保存的记忆 · 点下方示例快速添加",
     "deleteMemory": "删除记忆",
     "starter1": "我是全栈工程师，优先给简洁可执行的代码",
-    "starter2": "所有回复默认使用中文，技术术语保留英文",
-    "subtitle": "已开启的记忆会自动融入每段对话，无需重复交代你的背景与偏好。"
+    "starter2": "所有回复默认使用中文，技术术语保留英文"
   },
   "connectors": {
     "customMcpBtn": "自定义 MCP",
@@ -354,8 +343,7 @@
     "routingRagHarness": "路由、RAG 与工具",
     "sectionEngine": "引擎",
     "sectionIntelligence": "文档",
-    "proTuningTitle": "高级调优",
-    "title": "高级调优"
+    "proTuningTitle": "高级调优"
   },
   "palette": {
     "placeholder": "搜索做过的事，或直接交代一件新的…",
@@ -444,8 +432,7 @@
     "saveBtn": "另存…",
     "codeTab": "代码",
     "previewTab": "预览",
-    "openBrowser": "浏览器打开 ↗",
-    "copiedArtifact": "已复制产物内容"
+    "openBrowser": "浏览器打开 ↗"
   },
   "notices": {
     "pairingNotSaved": "新的配对凭证已生效，但未能保存到钥匙串；重启后旧凭证会重新可用。",
@@ -634,8 +621,7 @@
   "composerBar": {
     "think": "思考",
     "web": "联网",
-    "mic": "语音",
-    "recording": "录音中"
+    "mic": "语音"
   },
   "changes": {
     "tab": "改动",
@@ -706,8 +692,7 @@
     "dictationUnavailable": "请连按两次 Fn 启用 macOS 系统听写，或安装 whisper-cpp 开启离线转写",
     "langAuto": "自动",
     "speak": "朗读",
-    "stopSpeaking": "停止",
-    "recording": "正在录音，按 Enter 完成或 Esc 取消"
+    "stopSpeaking": "停止"
   },
   "runtime": {
     "sectionTitle": "运行环境与按需依赖",
@@ -762,12 +747,7 @@
     "clearedRelay": "已清除自定义中继，将使用局域网直连",
     "imagesStayHere": "图片还不能发到电脑上，去掉图片后再发送文字。",
     "viaRelay": "中继",
-    "updateDesktop": "电脑上的 Stoa 版本较旧，更新后才能从手机新建对话",
-    "play": "继续",
-    "pause": "暂停",
-    "desktopAuthHeader": "已授权 CLI 与云端模型",
-    "desktopLocalTag": "电脑本地运行",
-    "qrBtn": "扫码配对"
+    "updateDesktop": "电脑上的 Stoa 版本较旧，更新后才能从手机新建对话"
   },
   "notifications": {
     "title": "通知中心",
@@ -786,10 +766,7 @@
     "done": "做完了 · {title}",
     "failed": "没有做完 · {title}",
     "waiting": "在等你 · {title}",
-    "questionWaiting": "有个问题等你回答",
-    "testBtn": "测试",
-    "testTitle": "Stoa 通知通路正常",
-    "testBody": "后台回复、高危审批与远程提醒将通过此通道实时送达。"
+    "questionWaiting": "有个问题等你回答"
   },
   "storage": {
     "sectionTitle": "本地存储与缓存管理",
@@ -910,10 +887,7 @@
     "openRemoteScreenBtn": "打开远程桌面（看屏与操控）",
     "manualPairLink": "手动输入配对链接",
     "cloudTitle": "独立配置云端 API",
-    "cloudSub": "直接填写 OpenAI、Claude、DeepSeek 或 OpenRouter",
-    "step1": "1. 在电脑端 Stoa 打开「设置 → 网络与同步」并开启手机连接",
-    "step2": "2. 用手机相机扫描桌面端二维码，或复制配对链接",
-    "step3": "3. 点击下方按钮一键完成配对"
+    "cloudSub": "直接填写 OpenAI、Claude、DeepSeek 或 OpenRouter"
   },
   "mobileNav": {
     "pinIpMissing": "请先输入电脑的 IP 地址",
@@ -965,8 +939,7 @@
     "cloudModelsHeader": "云端",
     "desktopOfflineBar": "连不上 {{name}}",
     "openRemoteScreenBtn": "查看电脑屏幕",
-    "connectComputer": "连接电脑",
-    "cloudMode": "云端 / CLI 模式"
+    "connectComputer": "连接电脑"
   },
   "ota": {
     "checking": "检查中…",
@@ -1077,7 +1050,6 @@
     "notStarted": "还没开始，应用就关闭了。",
     "localOffline": "本地模型没有启动。再试一次会先启动它。",
     "cloudUnreachable": "连不上 {{model}} 的服务。检查网络后再试。",
-    "groupFailed": "没做完",
-    "stop": "停止"
+    "groupFailed": "没做完"
   }
 }

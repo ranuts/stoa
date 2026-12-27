@@ -28,7 +28,8 @@ interface SearchHit {
 function findHits(sessions: Session[], query: string): SearchHit[] {
   const q = query.trim().toLowerCase();
   if (!q) {
-    return sessions.slice(0, 8).map((session) => ({ session }));
+    const used = sessions.filter((s) => s.messagesLoaded === false || s.messages.length > 0);
+    return used.slice(0, 8).map((session) => ({ session }));
   }
   const hits: SearchHit[] = [];
   for (const s of sessions) {

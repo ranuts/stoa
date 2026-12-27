@@ -42,7 +42,7 @@ bunx wrangler secret put PUSH_WEBHOOK_URL
 
 ## 3. Connect Stoa Desktop & Mobile
 
-1. Open **Stoa Desktop** → **Settings → Network & Sync → 5G Remote Relay (Optional)** → click **Configure**.
+1. Open **Stoa Desktop** → **Settings → Phone & API → Reach this computer away from home** → click **Configure**.
 2. Paste your private Worker URL including `?key=<your-RELAY_SECRET>`, e.g.:
    ```text
    https://stoa-relay.<your-subdomain>.workers.dev?key=<your-secret>

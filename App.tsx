@@ -292,14 +292,16 @@ function App() {
       });
       return;
     }
-    if (store.drawerOpen() && store.drawerTab() === tab) {
-      store.drawerOpen.set(false);
-    } else {
-      batch(() => {
-        store.drawerTab.set(tab);
-        store.drawerOpen.set(true);
-      });
-    }
+    batch(() => {
+      store.drawerTab.set(tab);
+      store.drawerOpen.set(true);
+    });
+  }
+
+  /** For the settings button and its shortcut: a second press closes the page again. */
+  function toggleDrawer(tab: SettingsTab) {
+    if (store.drawerOpen() && store.drawerTab() === tab) store.drawerOpen.set(false);
+    else openDrawer(tab);
   }
 
   function reportRemoteError(err: unknown) {
@@ -575,7 +577,7 @@ function App() {
   effect(() => {
     const dispose = registerGlobalKeymap({
       store,
-      openDrawer,
+      openDrawer: toggleDrawer,
       chooseWorkspaceDir: () => void actions.handleChooseWorkspaceDir(),
       focusComposer,
       deleteActiveSession: () => {
@@ -1030,7 +1032,7 @@ function App() {
           ),
         );
         const s = {
-          ...makeSession(`[Task] ${tk.title}`),
+          ...makeSession(tk.title),
           workspaceDir: tk.workspaceDir,
         };
         store.sessions.set([s, ...store.sessions()]);
@@ -1041,7 +1043,7 @@ function App() {
       onDeleteTask={(id) =>
         store.scheduledTasks.update((list) => list.filter((tk) => tk.id !== id))
       }
-      onBackToChat={() => store.mainView.set("chat")}
+      onBackToChat={store.taskUi() ? undefined : () => store.mainView.set("chat")}
     />
   );
 
@@ -1155,7 +1157,7 @@ function App() {
           onUpdateSession={updateSession}
           onSetPermissionMode={setPermissionMode}
           onOpenModels={() => openDrawer("models")}
-          onOpenSettings={() => openDrawer("general")}
+          onOpenSettings={() => toggleDrawer("general")}
           onToggleFiles={toggleWorkspacePanel}
           onNotice={showNotice}
         />
@@ -1318,16 +1320,6 @@ function App() {
             openDrawer("models");
           }}
           onOpenNetwork={() => openDrawer("network")}
-          onOpenAdvanced={() => {
-            const cur = store.activeSession();
-            if (cur.messages.length > 4) {
-              const compacted = compactConversationHistory(cur.messages, 1000, 4);
-              updateSession(cur.id, (s) => ({ ...s, messages: compacted }));
-              showNotice(tr(store.locale(), "notices.compactedHistory", { count: compacted.length }));
-            } else {
-              openDrawer("advanced");
-            }
-          }}
           onToggleWorkspacePanel={toggleWorkspacePanel}
           mainView={store.mainView}
           onNewThread={() => {
@@ -1343,7 +1335,7 @@ function App() {
               updatedAt: Date.now(),
             }))
           }
-          onOpenSettings={() => openDrawer("general")}
+          onOpenSettings={() => toggleDrawer("general")}
         />
 
         <If
