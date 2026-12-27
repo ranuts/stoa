@@ -1,4 +1,4 @@
-import { signal } from "nsh";
+import { batch, signal } from "nsh";
 import {
   checkForPackage,
   downloadPackage,
@@ -13,9 +13,36 @@ import pkg from "../package.json";
 
 export type OtaState = "idle" | "checking" | "downloading" | "ready" | "up-to-date" | "error";
 
+export interface OtaReadyInfo {
+  version: string;
+  build: number;
+  notes?: string | null;
+}
+
 export const otaState = signal<OtaState>("idle");
 export const otaProgressPct = signal<number>(0);
-export const otaReadyInfo = signal<{ version: string; build: number } | null>(null);
+export const otaReadyInfo = signal<OtaReadyInfo | null>(null);
+
+export const OTA_RESUME_MIN_INTERVAL_MS = 5 * 60 * 1000;
+export const OTA_POLL_INTERVAL_MS = 60 * 60 * 1000;
+
+let lastOtaCheckAt = 0;
+
+/** Pure throttle guard for foreground resume & periodic background OTA checks. */
+export function shouldCheckOtaOnResume(
+  nowMs: number,
+  lastCheckAt: number,
+  state: OtaState,
+  minIntervalMs = OTA_RESUME_MIN_INTERVAL_MS,
+): boolean {
+  if (state === "checking" || state === "downloading" || state === "ready") {
+    return false;
+  }
+  if (lastCheckAt > 0 && nowMs - lastCheckAt < minIntervalMs) {
+    return false;
+  }
+  return true;
+}
 
 export function getRunningBuildLabel(): string {
   try {
@@ -50,6 +77,23 @@ export async function applyDownloadedOta(
   }
 }
 
+export async function checkOtaIfStale(opts: {
+  locale: Locale;
+  desktop: boolean;
+  minIntervalMs?: number;
+  onNotice: (msg: string) => void;
+}): Promise<OtaState> {
+  if (!shouldCheckOtaOnResume(Date.now(), lastOtaCheckAt, otaState(), opts.minIntervalMs)) {
+    return otaState();
+  }
+  return checkAndDownloadOta({
+    locale: opts.locale,
+    desktop: opts.desktop,
+    quiet: true,
+    onNotice: opts.onNotice,
+  });
+}
+
 export async function checkAndDownloadOta(opts: {
   locale: Locale;
   desktop: boolean;
@@ -70,9 +114,12 @@ export async function checkAndDownloadOta(opts: {
     return "ready";
   }
 
+  lastOtaCheckAt = Date.now();
   const bcp47 = opts.locale === "zh" ? "zh-CN" : "en";
-  otaState.set("checking");
-  otaProgressPct.set(0);
+  batch(() => {
+    otaState.set("checking");
+    otaProgressPct.set(0);
+  });
   try {
     const pkgUpdate = await checkForPackage({ locale: bcp47 });
     if (pkgUpdate) {
@@ -90,9 +137,15 @@ export async function checkAndDownloadOta(opts: {
           otaProgressPct.set(Math.min(100, Math.round((prog.received / prog.total) * 100)));
         }
       });
-      otaProgressPct.set(100);
-      otaReadyInfo.set({ version: pkgUpdate.version, build: pkgUpdate.build });
-      otaState.set("ready");
+      batch(() => {
+        otaProgressPct.set(100);
+        otaReadyInfo.set({
+          version: pkgUpdate.version,
+          build: pkgUpdate.build,
+          notes: pkgUpdate.notes ?? null,
+        });
+        otaState.set("ready");
+      });
       opts.onNotice(
         tr(
           opts.locale,
@@ -110,8 +163,10 @@ export async function checkAndDownloadOta(opts: {
     }
     return "up-to-date";
   } catch (err) {
-    otaState.set("error");
-    otaReadyInfo.set(null);
+    batch(() => {
+      otaState.set("error");
+      otaReadyInfo.set(null);
+    });
     if (!opts.quiet) {
       const msg = err instanceof Error ? err.message : String(err);
       opts.onNotice(tr(opts.locale, "ota.checkFailed", { error: msg.slice(0, 100) }));

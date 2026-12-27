@@ -2,6 +2,7 @@ import { cleanup, colorScheme, computed, effect, Image, keymap, safeArea, Scroll
 import { Input } from "nsh/base";
 import appIcon from "../../assets/logo-mark.png";
 import { tr, type I18nKey, type Locale, type UiStrings } from "../i18n";
+import { otaReadyInfo, otaState } from "../ota-updater";
 import { isMobilePlatform, isWebPlatform, openDownloadPage } from "../platform";
 import { hasFailed } from "../task-state";
 import { titleOf } from "../store/useAppStore";
@@ -28,6 +29,7 @@ export interface SidebarProps {
   onTogglePinSession: (id: string) => void;
   onExportSession: (id: string) => void;
   onOpenSettings: () => void;
+  onApplyUpdate?: () => void;
   /** The threads live on another device and are changed there. */
   readOnly?: () => boolean;
 }
@@ -453,6 +455,22 @@ export function Sidebar(props: SidebarProps) {
             </View>
             <Text class="text-xs text-muted-foreground leading-4">
               {L("web.nativeCardDesc")}
+            </Text>
+          </View>
+        </If>
+        <If when={!isWeb && isMobilePlatform() && otaState() === "ready" && Boolean(otaReadyInfo())}>
+          <View
+            role="button"
+            accessibilityLabel={L("ota.readyPill")}
+            class="px-3 py-2 rounded-xl bg-accent/15 active:bg-accent/25 flex-row items-center gap-2 transition-colors"
+            onPress={() => props.onApplyUpdate?.()}
+          >
+            <Icon name="download" size={14} tone="accent" />
+            <Text class="flex-1 text-xs font-medium text-accent" style={{ numberOfLines: 1 }}>
+              {L("ota.readyPill")}
+            </Text>
+            <Text class="text-xs font-medium text-accent/80 shrink-0">
+              {`#${otaReadyInfo()?.build ?? ""}`}
             </Text>
           </View>
         </If>

@@ -8,6 +8,7 @@
  *   bun scripts/publish-ota.ts --no-deploy   # only sign, into ota/dist/
  *   bun scripts/publish-ota.ts --deploy      # only deploy ota/dist/ and check the live feed
  *   bun scripts/publish-ota.ts --installer   # check that nsh.json's build can go into an installer
+ *   bun scripts/publish-ota.ts --status      # inspect the live feed, Worker takeover, and nsh.json build
  *
  * Signs only a clean `main` that equals `origin/main` and passes every check. The build number
  * follows the live feed, so nothing has to be committed afterwards.
@@ -25,8 +26,8 @@ const keyDir = process.env.STOA_OTA_KEY_DIR || path.join(os.homedir(), ".stoa-ke
 const baseUrl = (process.env.STOA_OTA_BASE_URL || "https://stoa.chaxus.com/ota").replace(/\/+$/, "");
 
 const mode = process.argv[2] ?? "";
-if (process.argv.length > 3 || !["", "--no-deploy", "--deploy", "--installer"].includes(mode)) {
-  console.error(`Unknown option: ${process.argv.slice(2).join(" ")} (expected --no-deploy, --deploy or --installer)`);
+if (process.argv.length > 3 || !["", "--no-deploy", "--deploy", "--installer", "--status"].includes(mode)) {
+  console.error(`Unknown option: ${process.argv.slice(2).join(" ")} (expected --no-deploy, --deploy, --installer or --status)`);
   process.exit(1);
 }
 
@@ -35,7 +36,16 @@ const sha256 = (data: ArrayBuffer | Uint8Array): string =>
 
 interface LiveFeed {
   id: string;
-  package: { build: number; url: string; sha256: string };
+  version?: string;
+  package: {
+    version?: string;
+    build: number;
+    url: string;
+    sha256: string;
+    size?: number;
+    minRuntime?: string;
+    deltas?: Array<{ from: string; url: string }>;
+  };
 }
 
 /** Compares what the feed serves with what was signed. A deploy can take a moment to show. */
@@ -123,6 +133,23 @@ async function deploy(): Promise<void> {
 
 if (mode === "--deploy") {
   await deploy();
+  process.exit(0);
+}
+
+if (mode === "--status") {
+  const res = await fetch(`${baseUrl}/latest.json`, { cache: "no-store" });
+  if (!res.ok) abort(`${baseUrl}/latest.json answered ${res.status}.`);
+  const feedHeader = res.headers.get("x-stoa-feed");
+  const live = (await res.json()) as LiveFeed;
+  const liveBuild = live.package?.build ?? 0;
+  const nextBuild = Math.max(liveBuild, Number(nshJson.build) || 0) + 1;
+  const sizeKb = live.package?.size ? `${(live.package.size / 1024).toFixed(1)} KB` : "unknown";
+  const deltas = live.package?.deltas?.length ?? 0;
+  console.log(`Feed URL     : ${baseUrl}/latest.json`);
+  console.log(`Served by    : ${feedHeader === "ota" ? "stoa-ota Worker (x-stoa-feed: ota)" : "legacy static site (not yet on stoa-ota Worker)"}`);
+  console.log(`Live build   : v${live.package?.version ?? live.version ?? "?"} #${liveBuild} (${sizeKb}, ${deltas} delta patch${deltas === 1 ? "" : "es"}, minRuntime ${live.package?.minRuntime ?? "?"})`);
+  console.log(`nsh.json     : v${nshJson.version} #${nshJson.build} (${nshJson.build > liveBuild ? "ready for installer" : `behind/equal to live #${liveBuild}`})`);
+  console.log(`Next OTA     : #${nextBuild}`);
   process.exit(0);
 }
 

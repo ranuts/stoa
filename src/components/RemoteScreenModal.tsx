@@ -1,4 +1,5 @@
 import {
+  batch,
   cleanup,
   effect,
   Image,
@@ -65,50 +66,12 @@ export function RemoteScreenModal(props: RemoteScreenModalProps) {
   const tapMarker = signal<{ x: number; y: number; right?: boolean } | null>(null);
   let lastTapAt = 0;
   let lastTapPos = { x: 0, y: 0 };
-
-  const applyFrame = (next: RemoteScreenFrame) => {
-    if (next.dataUrl) {
-      imageError.set(null);
-      if (!hasDecodedOnce()) {
-        // First frame goes straight into slot 0 and becomes visible as soon as it loads
-        slotAUrl.set(next.dataUrl);
-        visibleSlot.set(0);
-      } else if (visibleSlot() === 0) {
-        if (next.dataUrl !== slotAUrl()) {
-          if (next.dataUrl === slotBUrl()) {
-            visibleSlot.set(1);
-          } else {
-            // Write into hidden back slot 1; onLoad will promote it atomically with zero black flash
-            slotBUrl.set(next.dataUrl);
-          }
-        }
-      } else if (next.dataUrl !== slotBUrl()) {
-        if (next.dataUrl === slotAUrl()) {
-          visibleSlot.set(0);
-        } else {
-          // Write into hidden back slot 0; onLoad will promote it atomically with zero black flash
-          slotAUrl.set(next.dataUrl);
-        }
-      }
-    }
-    frame.set(next);
-  };
-
-  const handleSlotLoaded = (slot: 0 | 1) => {
-    imageError.set(null);
-    hasDecodedOnce.set(true);
-    visibleSlot.set(slot);
-  };
-
-  const handleSlotError = (msg: string) => {
-    if (msg) imageError.set(msg);
-  };
-
-  const L = (k: I18nKey, p?: Record<string, string | number>) => tr(props.locale(), k, p);
+  let latestSlot: 0 | 1 = 0;
 
   let pendingClickTimer: ReturnType<typeof setTimeout> | null = null;
   let tapMarkerTimer: ReturnType<typeof setTimeout> | null = null;
   let lanRefreshTimer: ReturnType<typeof setTimeout> | null = null;
+  let wakeRetryTimer: ReturnType<typeof setTimeout> | null = null;
   let lastDeviceId = "";
 
   const clearInteractionTimers = () => {
@@ -124,34 +87,97 @@ export function RemoteScreenModal(props: RemoteScreenModalProps) {
       clearTimeout(lanRefreshTimer);
       lanRefreshTimer = null;
     }
+    if (wakeRetryTimer) {
+      clearTimeout(wakeRetryTimer);
+      wakeRetryTimer = null;
+    }
   };
 
-  effect(() => {
-    const devId = props.remoteConfig()?.id ?? "";
-    if (devId !== lastDeviceId) {
-      lastDeviceId = devId;
+  const resetScreenState = (resetModes = false) => {
+    latestSlot = 0;
+    batch(() => {
       frame.set(null);
       slotAUrl.set("");
       slotBUrl.set("");
       visibleSlot.set(0);
       hasDecodedOnce.set(false);
       imageError.set(null);
-      liveMode.set(false);
-      zoomed.set(false);
+      if (resetModes) {
+        liveMode.set(false);
+        zoomed.set(false);
+      }
+    });
+  };
+
+  const applyFrame = (next: RemoteScreenFrame) => {
+    if (wakeRetryTimer) {
+      clearTimeout(wakeRetryTimer);
+      wakeRetryTimer = null;
+    }
+    batch(() => {
+      if (next.dataUrl) {
+        imageError.set(null);
+        if (!hasDecodedOnce()) {
+          // First frame goes straight into slot 0 and becomes visible as soon as it loads
+          latestSlot = 0;
+          slotAUrl.set(next.dataUrl);
+          visibleSlot.set(0);
+        } else if (visibleSlot() === 0) {
+          if (next.dataUrl === slotAUrl()) {
+            latestSlot = 0;
+          } else if (next.dataUrl === slotBUrl()) {
+            latestSlot = 1;
+            visibleSlot.set(1);
+          } else {
+            // Write into hidden back slot 1; onLoad will promote it atomically with zero black flash
+            latestSlot = 1;
+            slotBUrl.set(next.dataUrl);
+          }
+        } else if (next.dataUrl === slotBUrl()) {
+          latestSlot = 1;
+        } else if (next.dataUrl === slotAUrl()) {
+          latestSlot = 0;
+          visibleSlot.set(0);
+        } else {
+          // Write into hidden back slot 0; onLoad will promote it atomically with zero black flash
+          latestSlot = 0;
+          slotAUrl.set(next.dataUrl);
+        }
+      }
+      frame.set(next);
+    });
+  };
+
+  const handleSlotLoaded = (slot: 0 | 1) => {
+    // Ignore stale slot loads (e.g. concurrent mount during 1x/2x zoom toggle)
+    if (slot !== latestSlot) return;
+    batch(() => {
+      imageError.set(null);
+      hasDecodedOnce.set(true);
+      visibleSlot.set(slot);
+    });
+  };
+
+  const handleSlotError = (slot: 0 | 1, msg: string) => {
+    if (slot !== latestSlot) return;
+    if (msg) imageError.set(msg);
+  };
+
+  const L = (k: I18nKey, p?: Record<string, string | number>) => tr(props.locale(), k, p);
+
+  effect(() => {
+    const devId = props.remoteConfig()?.id ?? "";
+    if (devId !== lastDeviceId) {
+      lastDeviceId = devId;
+      clearInteractionTimers();
+      resetScreenState(true);
     }
   });
 
   effect(() => {
     if (!props.open()) {
       clearInteractionTimers();
-      liveMode.set(false);
-      zoomed.set(false);
-      frame.set(null);
-      slotAUrl.set("");
-      slotBUrl.set("");
-      visibleSlot.set(0);
-      hasDecodedOnce.set(false);
-      imageError.set(null);
+      resetScreenState(true);
       return;
     }
     cleanup(() => {
@@ -317,6 +343,20 @@ export function RemoteScreenModal(props: RemoteScreenModalProps) {
     }
   };
 
+  const handleWakeAndRetry = () => {
+    hapticSelection();
+    resetScreenState(false);
+    triggerInput({ action: "wake" });
+    if (wakeRetryTimer) clearTimeout(wakeRetryTimer);
+    // Fallback snapshot only if Mac's post-wake auto-frame has not arrived yet
+    wakeRetryTimer = setTimeout(() => {
+      wakeRetryTimer = null;
+      if (props.open() && !frame()?.dataUrl) {
+        requestManualSnapshot();
+      }
+    }, 1200);
+  };
+
   const displayHost = () => {
     const cfg = props.remoteConfig();
     return cfg ? formatDisplayRemoteHost(cfg.url).host : "";
@@ -438,12 +478,7 @@ export function RemoteScreenModal(props: RemoteScreenModalProps) {
                   <View
                     role="button"
                     class="mt-1 px-4 py-2 rounded-full bg-sky-500 active:scale-95"
-                    onPress={() => {
-                      hapticSelection();
-                      imageError.set(null);
-                      triggerInput({ action: "wake" });
-                      setTimeout(() => requestManualSnapshot(), 650);
-                    }}
+                    onPress={handleWakeAndRetry}
                   >
                     <Text class="text-xs font-medium text-white">{L("remote.wakeAndRetry")}</Text>
                   </View>
@@ -490,7 +525,7 @@ export function RemoteScreenModal(props: RemoteScreenModalProps) {
                         opacity: visibleSlot() === 0 ? 1 : 0,
                       }}
                       onLoad={() => handleSlotLoaded(0)}
-                      onError={(e) => handleSlotError(e.message)}
+                      onError={(e) => handleSlotError(0, e.message)}
                     />
                   </If>
                   <If when={Boolean(slotBUrl())}>
@@ -504,7 +539,7 @@ export function RemoteScreenModal(props: RemoteScreenModalProps) {
                         opacity: visibleSlot() === 1 ? 1 : 0,
                       }}
                       onLoad={() => handleSlotLoaded(1)}
-                      onError={(e) => handleSlotError(e.message)}
+                      onError={(e) => handleSlotError(1, e.message)}
                     />
                   </If>
                   <If when={Boolean(tapMarker())}>
@@ -563,7 +598,7 @@ export function RemoteScreenModal(props: RemoteScreenModalProps) {
                         opacity: visibleSlot() === 0 ? 1 : 0,
                       }}
                       onLoad={() => handleSlotLoaded(0)}
-                      onError={(e) => handleSlotError(e.message)}
+                      onError={(e) => handleSlotError(0, e.message)}
                     />
                   </If>
                   <If when={Boolean(slotBUrl())}>
@@ -577,7 +612,7 @@ export function RemoteScreenModal(props: RemoteScreenModalProps) {
                         opacity: visibleSlot() === 1 ? 1 : 0,
                       }}
                       onLoad={() => handleSlotLoaded(1)}
-                      onError={(e) => handleSlotError(e.message)}
+                      onError={(e) => handleSlotError(1, e.message)}
                     />
                   </If>
                     <If when={Boolean(tapMarker())}>

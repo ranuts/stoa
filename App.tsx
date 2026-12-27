@@ -4,7 +4,14 @@ import {
   BackHandler,
   isAvailable as isMobileNative,
 } from "nsh/mobile";
-import { checkAndDownloadOta } from "./src/ota-updater";
+import {
+  applyDownloadedOta,
+  checkAndDownloadOta,
+  checkOtaIfStale,
+  OTA_POLL_INTERVAL_MS,
+  OTA_RESUME_MIN_INTERVAL_MS,
+  otaState,
+} from "./src/ota-updater";
 import { restoreKvSlot, saveKvSlot } from "./src/client";
 import {
   CLOUD_PROVIDERS,
@@ -608,10 +615,10 @@ function App() {
     });
   });
 
-  // Background quiet OTA .nshpkg check (Desktop + Mobile, 4s after launch)
+  // Background quiet OTA .nshpkg check (launch + hourly poll + foreground resume)
   effect(() => {
     if (web || !store.hydrated()) return;
-    const timer = setTimeout(() => {
+    const launchTimer = setTimeout(() => {
       void checkAndDownloadOta({
         locale: store.locale(),
         desktop,
@@ -619,7 +626,36 @@ function App() {
         onNotice: showNotice,
       });
     }, 4000);
-    cleanup(() => clearTimeout(timer));
+    const pollTimer = setInterval(() => {
+      void checkOtaIfStale({
+        locale: store.locale(),
+        desktop,
+        minIntervalMs: OTA_POLL_INTERVAL_MS / 2,
+        onNotice: showNotice,
+      });
+    }, OTA_POLL_INTERVAL_MS);
+    cleanup(() => {
+      clearTimeout(launchTimer);
+      clearInterval(pollTimer);
+    });
+  });
+
+  let wasAppAwayForOta = false;
+  effect(() => {
+    if (web || !store.hydrated()) return;
+    const state = lifecycle();
+    if (state !== "active") {
+      wasAppAwayForOta = true;
+      return;
+    }
+    if (!wasAppAwayForOta) return;
+    wasAppAwayForOta = false;
+    void checkOtaIfStale({
+      locale: store.locale(),
+      desktop,
+      minIntervalMs: OTA_RESUME_MIN_INTERVAL_MS,
+      onNotice: showNotice,
+    });
   });
 
   effect(() => {
@@ -1297,6 +1333,9 @@ function App() {
             if (mobile) store.sidebarOpen.set(false);
             openDrawer("general");
           }}
+          onApplyUpdate={() => {
+            void applyDownloadedOta(store.locale(), desktop, showNotice);
+          }}
         />
       </View>
 
@@ -1330,6 +1369,7 @@ function App() {
           isWaiting={() => waitingThread()?.id === store.activeSession().id}
           hasNews={() =>
             unreadNotificationCount() > 0 ||
+            otaState() === "ready" ||
             (waitingThread() !== null && waitingThread()?.id !== store.activeSession().id)
           }
           settingsActive={() => store.drawerOpen() && store.drawerTab() !== "models"}

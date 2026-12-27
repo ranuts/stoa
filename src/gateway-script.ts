@@ -6,6 +6,46 @@
 export const BLACK_FRAME_MAX_CH = 10;
 export const BLACK_FRAME_MAX_AVG = 1.5;
 
+/**
+ * Classifies a downsampled 24-bit BGR or 32-bit BGRA BMP buffer as a solid-black
+ * capture (asleep/locked macOS display or missing Screen Recording permission).
+ * Uses AND semantics so dark fullscreen terminals with sparse bright text are never blocked.
+ */
+export function isBlackBmpBytes(bmp: Uint8Array): boolean {
+  if (!bmp || bmp.byteLength < 70) return false;
+  const view = new DataView(bmp.buffer, bmp.byteOffset, bmp.byteLength);
+  const offset = view.getUint32(10, true);
+  const width = Math.abs(view.getInt32(18, true));
+  const height = Math.abs(view.getInt32(22, true));
+  const bpp = view.getUint16(28, true);
+  if (offset >= bmp.byteLength || width <= 0 || height <= 0 || (bpp !== 24 && bpp !== 32)) {
+    return false;
+  }
+  const bytesPerPixel = bpp / 8;
+  const rowStride = Math.ceil((width * bytesPerPixel) / 4) * 4;
+  let maxCh = 0;
+  let sum = 0;
+  let count = 0;
+  for (let row = 0; row < height; row++) {
+    const rowStart = offset + row * rowStride;
+    if (rowStart + width * bytesPerPixel > bmp.byteLength) break;
+    for (let col = 0; col < width; col++) {
+      const px = rowStart + col * bytesPerPixel;
+      const b = bmp[px] ?? 0;
+      const g = bmp[px + 1] ?? 0;
+      const r = bmp[px + 2] ?? 0;
+      if (b > maxCh) maxCh = b;
+      if (g > maxCh) maxCh = g;
+      if (r > maxCh) maxCh = r;
+      sum += b + g + r;
+      count += 3;
+    }
+  }
+  if (count === 0) return false;
+  const avg = sum / count;
+  return maxCh < BLACK_FRAME_MAX_CH && avg < BLACK_FRAME_MAX_AVG;
+}
+
 export const EMBEDDED_GATEWAY_SCRIPT = `import { execFile as execFileCb, spawn as spawnChild } from "node:child_process";
 import crypto from "node:crypto";
 import http from "node:http";
@@ -1135,10 +1175,22 @@ function isCompanionAuthorized(req) {
 }
 
 /** Cancels upstream work when the client disconnects. The request's own "close" fires as soon as its body is read. */
-function abortWhenClientLeaves(res) {
+function abortWhenClientLeaves(req, res) {
   const ac = new AbortController();
-  res.on("close", () => { if (!res.writableEnded) ac.abort(); });
+  const onClose = () => { if (!res.writableEnded) ac.abort(); };
+  res.on("close", onClose);
+  const sock = req?.socket || res?.socket;
+  if (sock) sock.on("close", onClose);
   return ac;
+}
+function bindReaderAbort(reader, ac) {
+  const onAbort = () => { void reader.cancel().catch(() => {}); };
+  if (ac.signal.aborted) {
+    onAbort();
+    return () => {};
+  }
+  ac.signal.addEventListener("abort", onAbort, { once: true });
+  return () => ac.signal.removeEventListener("abort", onAbort);
 }
 const isRetryableStatus = (status) => status === 429 || status === 502 || status === 503 || status === 504;
 const toChatUrl = (base) =>
@@ -1455,7 +1507,7 @@ async function handleRequest(req, res) {
       lowerModel === "auto" ||
       (lowerModel.startsWith("claude-") && !CLOUD_UPSTREAM.toLowerCase().includes("anthropic.com"));
 
-    const ac = abortWhenClientLeaves(res);
+    const ac = abortWhenClientLeaves(req, res);
     const targets = useCloud
       ? cloudTargets(isAliasModel ? CLOUD_MODEL : rawModel)
       : [{ baseUrl: LOCAL_UPSTREAM, apiKey: "", model: rawModel, route: "local" }];
@@ -1483,10 +1535,15 @@ async function handleRequest(req, res) {
         });
         if (!upstream.body) { res.end(); return; }
         const reader = upstream.body.getReader();
-        while (true) {
-          const { value, done } = await reader.read();
-          if (done) break;
-          if (value) res.write(Buffer.from(value));
+        const unbind = bindReaderAbort(reader, ac);
+        try {
+          while (true) {
+            const { value, done } = await reader.read();
+            if (done) break;
+            if (value) res.write(Buffer.from(value));
+          }
+        } finally {
+          unbind();
         }
         res.end();
         return;
@@ -1553,7 +1610,7 @@ async function handleRequest(req, res) {
       ) {
         parsed.model = CLOUD_MODEL;
       }
-      const ac = abortWhenClientLeaves(res);
+      const ac = abortWhenClientLeaves(req, res);
       try {
         const upstream = await fetch(anthUrl, {
           method: "POST",
@@ -1573,10 +1630,15 @@ async function handleRequest(req, res) {
         });
         if (!upstream.body) { res.end(); return; }
         const reader = upstream.body.getReader();
-        while (true) {
-          const { value, done } = await reader.read();
-          if (done) break;
-          if (value) res.write(Buffer.from(value));
+        const unbind = bindReaderAbort(reader, ac);
+        try {
+          while (true) {
+            const { value, done } = await reader.read();
+            if (done) break;
+            if (value) res.write(Buffer.from(value));
+          }
+        } finally {
+          unbind();
         }
         res.end();
         return;
@@ -1621,7 +1683,7 @@ async function handleRequest(req, res) {
     const targets = !useCloud
       ? [{ baseUrl: LOCAL_UPSTREAM, apiKey: "", model: "local", route: "local" }]
       : CLOUD_UPSTREAM.toLowerCase().includes("anthropic.com") ? failoverTargets() : cloudTargets(oaiPayload.model);
-    const ac = abortWhenClientLeaves(res);
+    const ac = abortWhenClientLeaves(req, res);
     let emit = null;
     try {
       let upstream = null;
@@ -1691,6 +1753,7 @@ async function handleRequest(req, res) {
       });
 
       const reader = upstream.body.getReader();
+      const unbind = bindReaderAbort(reader, ac);
       const decoder = new TextDecoder();
       let buf = "";
       let stopReason = "end_turn";
@@ -1760,6 +1823,7 @@ async function handleRequest(req, res) {
           } catch {}
         }
       }
+      unbind();
       if (upstreamError) throw new Error(upstreamError);
       if (textBlockIndex !== -1) {
         emit("content_block_stop", { type: "content_block_stop", index: textBlockIndex });

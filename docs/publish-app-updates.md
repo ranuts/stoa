@@ -5,8 +5,17 @@ workflow signs and publishes it.
 
 ## Publish
 
-1. Push the change to `main`.
-2. On GitHub, open **Actions → Publish app update → Run workflow**, on `main`.
+Three equivalent ways once your change is pushed to `main`:
+
+1. **GitHub UI**: open **Actions → Publish app update → Run workflow**, on `main`.
+2. **CLI (remote workflow)**: `bun run ota:ci` (or include `[ota]` in the commit message on `main` to publish automatically on push).
+3. **Local machine** (with keys in `~/.stoa-keys` and Cloudflare signed in): `bun run ota`.
+
+Check what is currently live at any time:
+
+```bash
+bun run ota:status
+```
 
 The workflow runs every check, takes the live build number plus one, signs, deploys and compares
 the live files with what it signed. Nothing has to be committed afterwards.

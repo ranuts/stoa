@@ -1,6 +1,7 @@
 import { cleanup, computed, effect, keymap, Scroll, signal, Text, View } from "nsh";
 import { Tooltip } from "nsh/base";
 import { tr, type I18nKey, type Locale } from "../../i18n";
+import { otaReadyInfo, otaState } from "../../ota-updater";
 import { detectPlatform } from "../../platform";
 import { groupTasks, type TaskActivity } from "../../task-state";
 import type { ScheduledTask, Session } from "../../types";
@@ -23,6 +24,7 @@ export interface TaskSidebarProps {
   onMenu: (s: Session, at?: { x: number; y: number }) => void;
   onOpenScheduled: () => void;
   onOpenSettings: () => void;
+  onApplyUpdate?: () => void;
   /** Conversations ticked for deletion, or null outside that mode. */
   marked: () => string[] | null;
   onMark: (ids: string[] | null) => void;
@@ -248,6 +250,22 @@ export function TaskSidebar(props: TaskSidebarProps) {
         }
       >
         <View class="px-2.5 py-2 border-t border-sidebar-border flex-col">
+          <If when={otaState() === "ready" && Boolean(otaReadyInfo()) && Boolean(props.onApplyUpdate)}>
+            <View
+              role="button"
+              accessibilityLabel={L("ota.restartPill")}
+              class="mb-1 h-8 px-2.5 rounded-lg bg-accent/15 hover:bg-accent/25 active:scale-95 flex-row items-center gap-2 transition-all focus-visible:ring-2 focus-visible:ring-ring"
+              onPress={() => props.onApplyUpdate?.()}
+            >
+              <Icon name="download" size={14} tone="accent" />
+              <Text class="flex-1 text-sm font-medium text-accent" style={{ numberOfLines: 1 }}>
+                {L("ota.restartPill")}
+              </Text>
+              <Text class="text-xs font-medium text-accent/80 shrink-0">
+                {`#${otaReadyInfo()?.build ?? ""}`}
+              </Text>
+            </View>
+          </If>
           <View
             role="button"
             accessibilityLabel={L("task.openScheduled")}

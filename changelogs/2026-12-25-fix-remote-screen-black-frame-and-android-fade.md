@@ -12,18 +12,18 @@
 ## Fixes
 
 - **`src/gateway-script.ts`**:
-  - Added `wakeMacDisplay(seconds)` (`/usr/bin/caffeinate -u -t <sec>`, throttled) and `isMacDisplayAsleep()` (`CGDisplayIsAsleep`). Remote Screen captures and input events now wake the Mac display automatically before capturing.
-  - Added fast 12×8 BMP luma inspection (`isMostlyBlackJpeg`) triggered only for suspiciously tiny JPEGs (`< 24 KB`, zero overhead on normal frames). When a black frame is detected, the gateway wakes the display and retries capture once automatically; if still black, it returns an explicit actionable error (locked display or Screen Recording permission needed).
-  - Added explicit `action: "wake"` handling in `executeScreenInput()`.
+  - Added `wakeMacDisplay(seconds)` (`/usr/bin/caffeinate -u -t <sec>`, 8s throttled) and `isMacDisplayAsleep()` (`CGDisplayIsAsleep`, skipped during active 8s wake windows to avoid ~80–120ms per-frame `osascript` overhead in Live mode).
+  - Added fast 12×8 BMP luma inspection (`isBlackBmpBuffer` + `isMostlyBlackJpeg`) triggered only for suspiciously tiny JPEGs (`< 24 KB`, zero overhead on normal frames), supporting both 24-bit BGR and 32-bit BGRA stride layouts and requiring both low peak and low average luminance (`maxCh < 10 && avg < 1.5`) so dark fullscreen terminals are never falsely rejected.
+  - Added explicit `action: "wake"` handling in `executeScreenInput()` (only `wake` bypasses the 8s `caffeinate` throttle; normal taps/scrolls reuse the throttle), and unified post-input Relay frame refresh to `sendScreenFrameNow(true)` across both E2EE and non-E2EE sessions.
 - **`src/components/RemoteScreenModal.tsx`, `src/remote-client.ts`, `locales/*.json`**:
   - Set `fadeDuration={0}` and `objectFit: "contain"` on both double-buffered `<Image>` slots.
-  - Switched to true `onLoad`-gated double buffering (`opacity` + `zIndex` promote the back buffer only after `onLoad` completes, keeping the front buffer fully visible with zero black flash) and wired `onError` so decode failures surface visibly.
-  - Added a 1-tap **Wake Mac & Retry** (`remote.wakeAndRetry`) button in the error state.
+  - Switched to true `onLoad`-gated double buffering (`opacity` + `zIndex` + `latestSlot` guard so stale slots cannot hijack `visibleSlot` during `1×`/`2×` zoom toggles) and wired `onError` with slot gating so decode failures surface visibly.
+  - Added a 1-tap **Wake Mac & Retry** (`remote.wakeAndRetry`) button in the error state that resets stale error/frame slots via `batch()`, wakes Mac, and tracks its fallback snapshot timer in `clearInteractionTimers()`.
 - **`src/remote-client.test.ts`**:
-  - Added regression assertions covering `wakeMacDisplay`, `isMostlyBlackJpeg`, and `action === "wake"` in `EMBEDDED_GATEWAY_SCRIPT`.
+  - Added gateway invariant assertions plus behavioral BMP tests covering 24-bit black, 32-bit BGRA black (alpha = 255), black-plus-cursor, and dark fullscreen terminal prompts.
 
 ## Verification
 
 - `bun scripts/verify-quality.ts`: passed
 - `nsh check`: 0 errors
-- `nsh test`: 77/77 passed
+- `nsh test`: 78/78 passed

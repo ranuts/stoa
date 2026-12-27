@@ -39,7 +39,10 @@
     "test:e2e": "bun scripts/test-gateway-e2e.ts",
     "build": "nsh build",
     "dev": "nsh dev",
-    "deploy:ota": "bunx wrangler@4.177.0 deploy --config ota/wrangler.jsonc"
+    "deploy:ota": "bunx wrangler@4.177.0 deploy --config ota/wrangler.jsonc",
+    "ota": "bun scripts/publish-ota.ts",
+    "ota:ci": "gh workflow run publish-ota.yml --ref main",
+    "ota:status": "bun scripts/publish-ota.ts --status"
   },
   "dependencies": {
     "ranlexer": "^0.3.0"
