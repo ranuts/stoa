@@ -235,6 +235,8 @@ export interface StreamChatResult {
   metrics: TurnMetrics;
   toolCalls: ToolCallRecord[];
   finishReason?: string;
+  /** The answer broke off: nothing said it was finished. Its tool calls may be cut, so none are passed on. */
+  incomplete?: boolean;
 }
 
 interface LlamaTimings {
@@ -500,6 +502,7 @@ async function streamAnthropicChat(params: StreamChatParams): Promise<StreamChat
   const toolAcc = new Map<number, { id: string; name: string; args: string }>();
   let outputTokens = 0;
   let finishReason: string | undefined;
+  let sawEnd = false;
 
   const processAnthropicLine = (rawLine: string) => {
     const line = rawLine.trim();
@@ -528,6 +531,7 @@ async function streamAnthropicChat(params: StreamChatParams): Promise<StreamChat
     if (ev.type === "error") {
       throw new Error(ev.error?.message || ev.error?.type || "Anthropic stream error");
     }
+    if (ev.type === "message_stop" || ev.delta?.stop_reason) sawEnd = true;
     if (ev.type === "content_block_start" && ev.content_block?.type === "tool_use") {
       const idx = ev.index ?? toolAcc.size;
       toolAcc.set(idx, {
@@ -555,6 +559,7 @@ async function streamAnthropicChat(params: StreamChatParams): Promise<StreamChat
     const idleMs = params.streamIdleTimeoutMs ?? DEFAULT_STREAM_IDLE_TIMEOUT_MS;
     await consumeSseStream(response.body, idleMs, params.signal, processAnthropicLine);
   }
+  const incomplete = Boolean(response.body) && !sawEnd;
 
   const wallMs = Date.now() - t0;
   const toolCalls: ToolCallRecord[] = Array.from(toolAcc.entries())
@@ -568,8 +573,9 @@ async function streamAnthropicChat(params: StreamChatParams): Promise<StreamChat
       predictedN: outputTokens || undefined,
       predTps: outputTokens > 0 && wallMs > 0 ? outputTokens / (wallMs / 1000) : undefined,
     },
-    toolCalls,
+    toolCalls: incomplete ? [] : toolCalls,
     finishReason,
+    incomplete: incomplete || undefined,
   };
 }
 
@@ -644,11 +650,14 @@ export async function streamChat(params: StreamChatParams): Promise<StreamChatRe
   const toolIdToIdx = new Map<string, number>();
   let nextSyntheticToolIdx = 0;
   let streamChunkError: string | null = null;
+  // Some providers send only one of the two, so either will do
+  let sawEnd = false;
 
   const processOpenAiLine = (rawLine: string): boolean | void => {
     const line = rawLine.trim();
     if (!line.startsWith("data:")) return;
     const data = line.slice(5).trim();
+    if (data === "[DONE]") sawEnd = true;
     if (!data || data === "[DONE]") return;
 
     try {
@@ -678,6 +687,7 @@ export async function streamChat(params: StreamChatParams): Promise<StreamChatRe
       }
       if (chunk.choices?.[0]?.finish_reason) {
         finishReason = chunk.choices[0].finish_reason;
+        sawEnd = true;
       }
       const delta = chunk.choices?.[0]?.delta;
       const reasoning = delta ? readReasoning(delta) : undefined;
@@ -754,6 +764,7 @@ export async function streamChat(params: StreamChatParams): Promise<StreamChatRe
   if (streamChunkError) {
     throw new Error(streamChunkError);
   }
+  const incomplete = Boolean(response.body) && !sawEnd;
 
   const toolCalls: ToolCallRecord[] = Array.from(toolAcc.entries())
     .sort(([a], [b]) => a - b)
@@ -771,7 +782,8 @@ export async function streamChat(params: StreamChatParams): Promise<StreamChatRe
       draftN: timings?.draft_n,
       draftAccepted: timings?.draft_n_accepted,
     },
-    toolCalls,
+    toolCalls: incomplete ? [] : toolCalls,
     finishReason,
+    incomplete: incomplete || undefined,
   };
 }

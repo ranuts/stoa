@@ -1,5 +1,5 @@
 import pkg from "../package.json";
-import { compactToolOutput, type OpenAIToolDef } from "./harness";
+import type { OpenAIToolDef } from "./harness";
 
 /** Identity sent in every MCP `initialize` handshake. */
 export const MCP_CLIENT_INFO = { name: "stoa", version: pkg.version };
@@ -181,7 +181,7 @@ export async function callMcpTool(
       .map((c) => c.text ?? "")
       .filter(Boolean)
       .join("\n");
-    return compactToolOutput(text || JSON.stringify(result));
+    return text || JSON.stringify(result);
   } catch (err) {
     return `MCP tool ${realName} failed: ${err instanceof Error ? err.message : String(err)}`;
   }

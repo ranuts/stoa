@@ -37,19 +37,6 @@ function isPermissionDeniedError(err: unknown): boolean {
 }
 
 /**
- * Detects whether a Chrome MCP error message indicates macOS TCC blocked
- * reading Chrome's DevToolsActivePort file.
- */
-export function isMacOsChromePermissionError(text: string): boolean {
-  const lower = text.toLowerCase();
-  return (
-    lower.includes("macos blocked reading devtoolsactiveport") ||
-    lower.includes("could not read devtoolsactiveport") ||
-    lower.includes("privacy & security > files & folders")
-  );
-}
-
-/**
  * Probes the key macOS TCC permissions Stoa relies on:
  * 1. Chrome App Data / Full Disk Access (for Chrome MCP live web search)
  * 2. Files & Folders (for bound workspace / Desktop access)

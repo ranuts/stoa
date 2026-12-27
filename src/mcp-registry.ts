@@ -1,6 +1,6 @@
 import * as fs from "fs/promises";
 import process, { type ChildProcess, spawn } from "process";
-import { compactToolOutput, type OpenAIToolDef } from "./harness";
+import type { OpenAIToolDef } from "./harness";
 import { callMcpTool, connectMcpServer, MCP_CLIENT_INFO, type McpToolInfo } from "./mcp";
 
 export type McpTransport = "http" | "stdio";
@@ -368,7 +368,7 @@ export async function callRegistryMcpTool(
       .map((c) => c.text ?? "")
       .filter(Boolean)
       .join("\n");
-    return compactToolOutput(text || JSON.stringify(result));
+    return text || JSON.stringify(result);
   } catch (err) {
     return `MCP tool ${realToolName} failed: ${err instanceof Error ? err.message : String(err)}`;
   }

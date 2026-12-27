@@ -100,6 +100,21 @@ export function compactToolOutput(raw: string, limit = MAX_TOOL_OUTPUT_CHARS): s
  * returning a compact excerpt + saved path.
  */
 let spillSeq = 0;
+const SPILL_LINE_CHARS = 1000;
+// Below what read_text_file opens (4 MB), at up to three bytes a character
+const SPILL_MAX_CHARS = 1_300_000;
+
+/** Folds long lines, such as JSON in one line: a line is the least that can be read. */
+function readableByLines(text: string): string {
+  const folded = text
+    .slice(0, SPILL_MAX_CHARS)
+    .replace(new RegExp(`[^\\n]{${SPILL_LINE_CHARS}}(?=[^\\n])`, "g"), "$&\n");
+  return text.length > SPILL_MAX_CHARS
+    ? `${folded}\n[${text.length - SPILL_MAX_CHARS} more characters were not saved]`
+    : folded;
+}
+
+const SPILL_HINT = "[Read the rest with read_text_file on that path, using startLine/endLine. Long lines are folded.]";
 
 export async function spillAndCompactToolOutput(
   toolName: string,
@@ -108,6 +123,9 @@ export async function spillAndCompactToolOutput(
 ): Promise<string> {
   if (raw.length <= limit) return raw;
   const compact = compactToolOutput(raw, limit);
+  if (toolName === "read_text_file") {
+    return `${compact}\n\n[Only part of the ${raw.length} characters is shown. Call read_text_file again with startLine/endLine for the rest.]`;
+  }
   if (!process.dataDir) return compact;
   try {
     const dir = `${process.dataDir}/spills`;
@@ -116,8 +134,8 @@ export async function spillAndCompactToolOutput(
     const suffix = `${Date.now().toString(36)}-${(++spillSeq).toString(36)}`;
     const spillPath = `${dir}/${safeName}-${suffix}.txt`;
     const sanitized = maskSecretsForCloud(raw).text;
-    await fs.writeFile(spillPath, sanitized);
-    return `${compact}\n\n[Full ${raw.length}-char output spilled to: ${spillPath}]`;
+    await fs.writeFile(spillPath, readableByLines(sanitized));
+    return `${compact}\n\n[Full ${raw.length}-char output spilled to: ${spillPath}]\n${SPILL_HINT}`;
   } catch {
     return compact;
   }
@@ -160,6 +178,8 @@ export function detectPreferredResponseLang(
   return uiLocale;
 }
 
+const callKey = (name: string, rawArgs: string) => `${name}::${rawArgs.trim()}`;
+
 /**
  * Loop-hygiene guard preventing local 9B/12B models from spinning on identical
  * repeated tool calls. Uses language-matched advisories to prevent cross-lingual
@@ -179,7 +199,7 @@ export class RepeatCallGuard {
   }
 
   check(name: string, rawArgs: string): { repeated: boolean; advisory?: string } {
-    const key = `${name}::${rawArgs.trim()}`;
+    const key = callKey(name, rawArgs);
     if (this.seen.has(key)) {
       this.repeatCount++;
       return {
@@ -192,6 +212,12 @@ export class RepeatCallGuard {
     }
     this.seen.add(key);
     return { repeated: false };
+  }
+
+  /** Something was changed, so asking the same things again can give new answers; only this call cannot. */
+  noteChange(name: string, rawArgs: string): void {
+    this.seen = new Set([callKey(name, rawArgs)]);
+    this.repeatCount = 0;
   }
 }
 
@@ -426,6 +452,14 @@ export interface ReadPathSecurityCheck {
   reason?: string;
 }
 
+/** A saved tool output: the one thing in the app's own folder that the model may read. */
+export function isSpillFile(resolvedPath: string, dataDir = process.dataDir): boolean {
+  if (!dataDir) return false;
+  const dir = `${normalizePosixPath(dataDir)}/spills/`;
+  const norm = normalizePosixPath(resolvedPath);
+  return norm.startsWith(dir) && /^[\w-]+\.txt$/.test(norm.slice(dir.length));
+}
+
 export function isSensitivePath(resolvedPath: string): boolean {
   const norm = normalizePosixPath(resolvedPath);
   const lower = norm.toLowerCase();
@@ -518,6 +552,10 @@ export function checkReadPathSecurity(
   const resolved = resolveToolPath(rawPath, workspaceDir);
   if (!resolved) {
     return { allowed: false, requiresApproval: false, isSensitive: false, resolvedPath: "" };
+  }
+
+  if (isSpillFile(resolved)) {
+    return { allowed: true, requiresApproval: false, isSensitive: false, resolvedPath: resolved };
   }
 
   if (isSensitivePath(resolved)) {

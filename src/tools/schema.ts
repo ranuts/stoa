@@ -28,7 +28,46 @@ const READ_ONLY_GMAIL_TOOLS = new Set([
   "gmail__get_profile",
 ]);
 
-const READ_ONLY_MCP_VERB_RE = /^(?:get|list|read|search|find|fetch|query|describe|inspect|show|check|status)_/i;
+// A second verb, as in `get_and_delete_item`, may do anything
+const READ_ONLY_MCP_VERB_RE =
+  /^(?:get|list|read|search|find|fetch|query|describe|inspect|show|check|status)_(?!(?:.*_)?(?:and|then|or)_)/i;
+
+/** Browser, mail and MCP tools: `chrome__x`, `gmail__x`, `mcp__x` and `mcp_<server>__x`. */
+export function isExternalTool(name: string): boolean {
+  return /^(?:chrome|gmail|mcp|mcp_.*?)__/.test(name);
+}
+
+/** The name the server gave the tool, without the prefix that routes the call. */
+export function externalToolName(name: string): string {
+  return isExternalTool(name) ? name.slice(name.indexOf("__") + 2) : name;
+}
+
+/** The tool as a person should see it, with where it comes from when that is known. */
+export function toolDisplayName(name: string): string {
+  if (!isExternalTool(name)) return name;
+  const prefix = name.slice(0, name.indexOf("__"));
+  const origin =
+    prefix === "chrome" ? "Chrome" : prefix === "gmail" ? "Gmail" : prefix.replace(/^mcp_?/, "");
+  return origin ? `${externalToolName(name)} (${origin})` : externalToolName(name);
+}
+
+const DESTRUCTIVE_VERBS = new Set(
+  (
+    "delete remove destroy drop purge erase wipe clear truncate trash uninstall revoke cancel terminate " +
+    "kill send reply forward post publish broadcast tweet merge push deploy release transfer pay " +
+    "purchase buy refund charge withdraw overwrite reset archive unsubscribe"
+  ).split(" "),
+);
+
+/** Whether a tool's name says that it deletes, sends, publishes or pays. */
+export function hasDestructiveName(name: string): boolean {
+  return externalToolName(name)
+    .replace(/([a-z\d])([A-Z])/g, "$1_$2")
+    .toLowerCase()
+    .replace(/(?!^)[_-]?merge[_-]requests?/, "")
+    .split(/[^a-z]+/)
+    .some((word) => DESTRUCTIVE_VERBS.has(word) || /^(?:delete|destroy|purge|uninstall)/.test(word));
+}
 
 export function isMutatingTool(name: string): boolean {
   if (
@@ -46,9 +85,8 @@ export function isMutatingTool(name: string): boolean {
   if (name.startsWith("gmail__")) {
     return !READ_ONLY_GMAIL_TOOLS.has(name);
   }
-  if (name.startsWith("mcp__") || (name.startsWith("mcp_") && name.includes("__"))) {
-    const bare = name.slice(name.lastIndexOf("__") + 2);
-    return !READ_ONLY_MCP_VERB_RE.test(bare);
+  if (isExternalTool(name)) {
+    return !READ_ONLY_MCP_VERB_RE.test(name.slice(name.lastIndexOf("__") + 2));
   }
   return false;
 }
@@ -201,7 +239,7 @@ export const CURATED_TOOLS: OpenAIToolDef[] = [
     function: {
       name: "read_text_file",
       description:
-        "Read a UTF-8 text file with optional 1-based startLine/endLine slicing to save context tokens.",
+        "Read a UTF-8 text file with optional 1-based startLine/endLine. Pass a line range for long files, and to read on in a saved tool output.",
       parameters: {
         type: "object",
         properties: {

@@ -1,6 +1,7 @@
 import * as fs from "fs/promises";
 import { signal } from "nsh";
 import path from "path";
+import { hasDestructiveName, isExternalTool, isMutatingTool, toolDisplayName } from "./tools/schema";
 import {
   isSensitivePath,
   normalizePosixPath,
@@ -23,7 +24,9 @@ const PLAIN_PREFIX =
 // These also take values before the command (`xargs -n 1 rm`, `timeout 5 rm`)
 const VALUE_PREFIX =
   "(?:/[^\\s]*/)?(?:env|exec|timeout|nice|ionice|stdbuf|caffeinate|xargs|watch|parallel)\\b(?:\\s+-\\S+)*(?:\\s+[^\\s;&|]+){0,6}?\\s+";
-const CMD_START = `(?:^|[;&|\\n\\r\`("'{)])[^\\S\\n\\r]*(?:${PLAIN_PREFIX})*(?:${VALUE_PREFIX}(?:${PLAIN_PREFIX})*){0,4}(?:/[^\\s]*/)?`;
+const cmdStart = (separators: string, valuePrefix: string) =>
+  `(?:^|[${separators}])[^\\S\\n\\r]*(?:${PLAIN_PREFIX})*(?:${valuePrefix}(?:${PLAIN_PREFIX})*){0,4}(?:/[^\\s]*/)?`;
+const CMD_START = cmdStart(";&|\\n\\r`(\"'{)", VALUE_PREFIX);
 const ARGS = "[^;&|\\n]*";
 
 const HIGH_RISK_COMMANDS = [
@@ -42,6 +45,8 @@ const HIGH_RISK_COMMANDS = [
   `git\\s${ARGS}\\bcheckout\\s(?:${ARGS}\\s)?(?:--|\\.|-f)(?:\\s|$)`,
   `git\\s${ARGS}\\b(?:restore|filter-branch|filter-repo)\\b`,
   `git\\s${ARGS}\\bstash\\s+(?:drop|clear)`,
+  // Code that is only known once it runs
+  `(?:ba|z|da|k|fi)?sh\\s${ARGS}-\\w*c\\s+["']?(?:\\$\\(|\`)`,
   `(?:curl|wget|base64)\\b[^\\n]*\\|\\s*(?:/[^\\s]*/)?(?:(?:ba|z|da)?sh|python3?|node|perl|ruby|bun)\\b`,
 ];
 const HIGH_RISK_SHELL_RE = new RegExp(`${CMD_START}(?:${HIGH_RISK_COMMANDS.join("|")})`, "i");
@@ -55,6 +60,116 @@ function isHighRiskCommand(cmd: string): boolean {
   return unquoted !== cmd && HIGH_RISK_SHELL_RE.test(unquoted);
 }
 
+
+// The sandbox confines the command itself, not the apps and services these start. `open` is an
+// everyday word, so only wrapper values that cannot be a word are skipped (`xargs -n 1 open`).
+const OPTION_PREFIX =
+  "(?:/[^\\s]*/)?(?:env|exec|timeout|nice|caffeinate|xargs)\\b(?:\\s+(?:-[IJLnPsu]\\s+\\S+|-(?![IJLnPsu]\\s)\\S*|\\d\\S*|[A-Za-z_]\\w*=\\S*))*\\s+";
+const UNCONFINED_COMMAND_RE = new RegExp(
+  `${cmdStart(";&|\\n\\r`({", OPTION_PREFIX)}(?:open|osascript|launchctl)(?=$|[\\s;&|<>)])`,
+  "i",
+);
+
+/** Stands for a space inside one quoted path, so that the path stays one word. */
+const KEPT_SPACE = "\u0001";
+const SHELL_QUOTED_RE = /\\([\s\S])|'([^']*)'|"((?:[^"\\]|\\[\s\S])*)"/g;
+const SHELL = "(?:ba|z|da|k|fi)?sh";
+const INTERPRETER = `(?:${SHELL}|python[\\d.]*|node|bun|deno|ruby|perl|php)`;
+const SHELL_CODE_ARG_RE = new RegExp(`\\b${SHELL}\\b[^;&|\\n]*\\s-\\w*c\\s*\\$?$|\\benv\\b[^;&|\\n]*\\s(?:-\\w*S|--split-string)[\\s=]*$`);
+const INTERPRETER_RE = new RegExp(`\\b${INTERPRETER}\\b`);
+// `… | sh`, `… | python3 -` and `sh <<< …`: the text is run, not shown
+const RUNS_ITS_INPUT_RE = new RegExp(
+  `\\|&?\\s*(?:[({]\\s*)?(?:[\\w./=-]+\\s+){0,4}?(?:[\\w./-]*/)?${INTERPRETER}(?:\\s+-(?!\\w*[cepr]\\b)\\S*)*(?:\\s+/dev/stdin)?\\s*(?=$|[;&|)<>\\n])|\\b${INTERPRETER}\\b[^;&|\\n]*<<<|(?:\\b(?:${SHELL}|source)|(?:^|[;&|\\n])\\s*\\.)(?:\\s+-\\S+)*\\s+<\\(|\\|&?\\s*[({][^)}\\n]*[\\s;&]${SHELL}\\s*[;)}]|>\\(\\s*${SHELL}\\b`,
+);
+const SCRIPT_CODE_ARG_RE = /\b(?:python[\d.]*|node|bun|deno|ruby|perl|php)\b[^;&|\n]*\s-\w*[cepr]\s*$/;
+const HEREDOC_RE = /^([^\n]*?)<<-?[ \t]*(["']?)(\w+)\2([^\n]*)\n[\s\S]*?\n[ \t]*\3[ \t]*$/gm;
+
+const SUBSTITUTION_RE = /\$\(([^()]*)\)|`([^`]*)`/g;
+
+const STARTS_PROGRAMS_RE = /system|popen|exec|spawn|subprocess|\brun\b|\bcall\b|\$`|%x/i;
+
+/** The words of a script; where it can start programs, each text in it may be a command. */
+function scriptWords(code: string): string {
+  if (!STARTS_PROGRAMS_RE.test(code)) return code.replace(/[^\w./~-]+/g, " ");
+  return code
+    .split(/(["'])((?:(?!\1)[^\\\n]|\\.)*)\1/)
+    .map((part, i) => (i % 3 === 1 ? "" : part.replace(/[^\w./~-]+/g, " ").trim()))
+    .join(";");
+}
+
+/**
+ * The command without the text it merely carries: quoted sentences and here-documents go,
+ * quoted paths and code handed to another shell stay.
+ */
+function withoutQuotedText(cmd: string): string {
+  const isRun = RUNS_ITS_INPUT_RE.test(cmd);
+  const noDocs = cmd.replace(HEREDOC_RE, (all, before: string, quote: string, _tag, after: string) => {
+    if (isRun || INTERPRETER_RE.test(before)) return all;
+    // Without quotes around the tag the shell still runs what is in `$( )`
+    const run = quote ? [] : [...all.slice(before.length).matchAll(SUBSTITUTION_RE)].map((m) => m[1] ?? m[2]);
+    return `${before}${after}${run.map((code) => `;${code};`).join("")}`;
+  });
+  return noDocs.replace(
+    SHELL_QUOTED_RE,
+    (_all, escaped: string | undefined, single: string | undefined, double: string | undefined, at: number) => {
+      if (escaped !== undefined) return /\s/.test(escaped) ? KEPT_SPACE : escaped;
+      const inner = single ?? double ?? "";
+      const before = noDocs.slice(Math.max(0, at - 200), at);
+      if (isRun) return `;${withoutQuotedText(inner)};`;
+      if (SHELL_CODE_ARG_RE.test(before)) return `;${withoutQuotedText(inner)};`;
+      if (SCRIPT_CODE_ARG_RE.test(before)) return scriptWords(double === undefined ? inner : inner.replace(/\\(["\\$`])/g, "$1"));
+      const substituted: string[] = [];
+      const text =
+        double === undefined
+          ? inner
+          : inner.replace(SUBSTITUTION_RE, (_m, a?: string, b?: string) => {
+              substituted.push(withoutQuotedText(a ?? b ?? ""));
+              return "$";
+            });
+      const isPath = !/[\s;&|()<>`]/.test(text) || /^[~$]|\//.test(text);
+      const word = isPath ? text.replace(/[\s;&|()<>`]/g, KEPT_SPACE) : "";
+      return `${word || "_"}${substituted.map((s) => `;${s};`).join("")}`;
+    },
+  );
+}
+
+const PATTERN_COMMANDS = new Set(["grep", "egrep", "fgrep", "rg", "ag", "sed", "awk", "jq"]);
+const TEMPLATE_FILE_RE = /\.(?:example|sample|template|dist)$/i;
+
+/** Whether a word of the command names a file that usually holds credentials. */
+function namesSensitiveFile(visible: string): boolean {
+  for (const segment of visible.replace(/\bhttps?:\/\/\S+/gi, "_").split(/[;&|\n\r()`]+/)) {
+    const redirected = [...segment.matchAll(/[<>]\s*([^\s<>]+)/g)].map((m) => m[1]);
+    const words = segment
+      .replace(/\d*[<>]+\s*[^\s<>]+/g, " ")
+      .replace(/\s--exclude(?:-dir)?(?:=|\s+)\S+/g, " ")
+      .split(/\s+/)
+      .filter(Boolean);
+    const start = words.findIndex((w) => !/^\w+=/.test(w));
+    const command = words[start]?.replace(/^.*\//, "") ?? "";
+    let files = words;
+    if (command === "echo" || command === "printf") {
+      files = words.slice(0, Math.max(0, start));
+    } else if (command === "git") {
+      files = words.filter(
+        (w, i) => !w.startsWith("--message=") && !/^(?:-[a-z]*m|--message)$/.test(words[i - 1] ?? ""),
+      );
+    } else if (PATTERN_COMMANDS.has(command)) {
+      // The first argument is what to look for, not a file
+      const explicit = words.findIndex((w) => /^(?:-\w*e|--regexp)$/.test(w));
+      const pattern =
+        explicit >= 0 ? explicit + 1 : words.findIndex((w, i) => i > start && !w.startsWith("-"));
+      files = words.filter((_, i) => i !== pattern);
+    }
+    const candidates = [...files, ...redirected].flatMap((w) => w.split(/[=,:@{}]+/));
+    for (const candidate of candidates) {
+      const file = candidate.replaceAll(KEPT_SPACE, " ");
+      if (!file || file.startsWith("!") || TEMPLATE_FILE_RE.test(file)) continue;
+      if (isSensitivePath(file.startsWith("/") ? file : `/${file}`)) return true;
+    }
+  }
+  return false;
+}
 
 const SHELL_METACHAR_RE = /[;&|$`()<>\n\r]/;
 
@@ -85,6 +200,11 @@ const SAFE_SESSION_SHELL_BINS = new Set([
 
 const SAFE_GIT_SUBCOMMANDS = new Set(["status", "diff", "log", "branch", "show", "rev-parse"]);
 
+/** Whether a shell call only looks, such as `ls` or `git status`. */
+export function isReadOnlyShellCall(toolName: string, rawArgs: string): boolean {
+  return toolName === "run_shell" && approvalScopeKey(toolName, rawArgs).key !== null;
+}
+
 /**
  * Computes a session approval key. For `run_shell` it covers only the exact
  * command that was shown, because harmless binaries turn unsafe through their
@@ -102,6 +222,15 @@ export function approvalScopeKey(
   }
   if (toolName === "run_applescript" || toolName === "open_app_or_url") {
     return { key: null, label: "" };
+  }
+  if (isExternalTool(toolName)) {
+    // The same tool can reach anything its arguments name, so the grant covers these arguments only
+    const args = rawArgs.trim();
+    const shown = args === "{}" ? "" : args;
+    return {
+      key: `${toolName}:${args}`,
+      label: `${toolDisplayName(toolName)} ${shown.length > 80 ? `${shown.slice(0, 80)}…` : shown}`.trim(),
+    };
   }
   try {
     const parsed = JSON.parse(rawArgs) as Record<string, unknown>;
@@ -156,12 +285,22 @@ export function assessToolRisk(
   if (toolName === "run_applescript") {
     return { level: "high", reason: "Executes unsandboxed macOS AppleScript outside Seatbelt" };
   }
+  if (isExternalTool(toolName) && isMutatingTool(toolName) && hasDestructiveName(toolName)) {
+    return { level: "high", reason: "The tool deletes, sends or publishes something" };
+  }
   try {
     const parsed = JSON.parse(rawArgs) as Record<string, unknown>;
     if (toolName === "run_shell") {
       const cmd = String(parsed.command ?? "");
       if (isHighRiskCommand(cmd)) {
         return { level: "high", reason: "Destructive or privileged shell command" };
+      }
+      const visible = withoutQuotedText(cmd);
+      if (UNCONFINED_COMMAND_RE.test(visible)) {
+        return { level: "high", reason: "Starts apps or services that the sandbox does not confine" };
+      }
+      if (namesSensitiveFile(visible)) {
+        return { level: "high", reason: "The command names a file that usually holds credentials" };
       }
     }
     if (toolName === "write_text_file" || toolName === "edit_file") {
@@ -196,7 +335,16 @@ const APPROVAL_DIFF_LINES = 200;
 /** Above this many compared pairs the changed region is shown as one replaced block. */
 const MAX_DIFF_CELLS = 1_000_000;
 
-const NEW_FILE_PREVIEW_CHARS = 8000;
+/** Enough to read in full; beyond it the view gets slow. */
+const APPROVAL_TEXT_CHARS = 20_000;
+
+/** What an approval shows of a long text: never cut without saying how much is missing. */
+export function capApprovalText(text: string): string {
+  const hidden = text.length - APPROVAL_TEXT_CHARS;
+  return hidden > 0
+    ? `${text.slice(0, APPROVAL_TEXT_CHARS)}\n… (+${hidden} more characters not shown)`
+    : text;
+}
 
 interface DiffLine {
   kind: "same" | "del" | "add";
@@ -333,7 +481,7 @@ export async function buildWriteFileDiffPreview(
       const diff = buildLineDiff(oldContent, newContent);
       return `Modify: ${rawPath} (${lines} lines, ${newContent.length} bytes)\n\n${diff}`;
     } catch {
-      return `Create: ${rawPath} (${lines} lines, ${newContent.length} bytes)\n\n${newContent.slice(0, NEW_FILE_PREVIEW_CHARS)}${newContent.length > NEW_FILE_PREVIEW_CHARS ? "\n…" : ""}`;
+      return `Create: ${rawPath} (${lines} lines, ${newContent.length} bytes)\n\n${capApprovalText(newContent)}`;
     }
   } catch {
     return null;
