@@ -50,7 +50,6 @@ export interface TopBarProps {
 export function TopBar(props: TopBarProps) {
   const editingTitle = signal(false);
   const titleDraft = signal("");
-  let lastTitleClick = 0;
 
   const commitTitle = () => {
     const next = titleDraft().trim();
@@ -234,14 +233,8 @@ export function TopBar(props: TopBarProps) {
                 class="group px-2 py-0.5 rounded-md hover:bg-muted/60 transition-colors max-w-md min-w-0 shrink flex-row items-center gap-1.5 focus-visible:ring-2 focus-visible:ring-ring"
                 onPress={() => {
                   if (!props.onRenameSession) return;
-                  const now = Date.now();
-                  if (now - lastTitleClick < 360) {
-                    lastTitleClick = 0;
-                    titleDraft.set(props.sessionTitle());
-                    editingTitle.set(true);
-                    return;
-                  }
-                  lastTitleClick = now;
+                  titleDraft.set(props.sessionTitle());
+                  editingTitle.set(true);
                 }}
               >
                 <Text

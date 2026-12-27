@@ -208,32 +208,57 @@ export function ModalHost(props: ModalHostProps) {
         onClose={() => remoteBridge.deviceSwitcherOpen.set(false)}
       />
 
-      {/* Sonner / Linear-style floating Toast (bottom-right on desktop so it never collides with Notification Center; at the top on phones, clear of the composer) */}
-      <If when={Boolean(store.notice())}>
+      {/* Notices, at the top and clear of the composer: the offer to undo stays for a while */}
+      <If when={Boolean(store.notice()) || Boolean(store.undoOffer())}>
         <View
-          role="button"
-          class={`absolute ${
-            desktop ? "bottom-5 right-5" : "left-4 right-4 items-center"
-          } active:scale-95 transition-all`}
+          class={`absolute flex-col gap-2 ${desktop ? "top-14 right-5 items-end" : "left-4 right-4 items-center"}`}
           style={{
             zIndex: 110,
-            ...(!desktop
-              ? { top: Math.max(safeArea().top, 12) + 60 }
-              : {}),
+            pointerEvents: "box-none",
+            ...(!desktop ? { top: Math.max(safeArea().top, 12) + 60 } : {}),
           }}
-          onPress={() => store.notice.set("")}
         >
-          <View class="px-3.5 py-2 rounded-xl bg-foreground shadow-lg flex-row items-center gap-2 max-w-sm">
-            <View class="w-1.5 h-1.5 rounded-full bg-accent shrink-0" />
-            <Text
-              class="flex-1 min-w-0 text-xs leading-4 font-medium text-background"
-              style={{ numberOfLines: 2 }}
+          <If when={Boolean(store.undoOffer())}>
+            <View class={NOTICE_CLASS}>
+              <NoticeText text={() => store.undoOffer()?.text ?? ""} />
+              <View
+                role="button"
+                class={`${desktop ? "py-1" : "min-h-11 -my-2 justify-center"} px-2 rounded-md hover:opacity-80 active:scale-95 focus-visible:ring-2 focus-visible:ring-ring`}
+                onPress={() => store.undoOffer()?.undo()}
+              >
+                <Text class="text-xs leading-4 font-semibold text-background underline">
+                  {tr(store.locale(), "notices.undo")}
+                </Text>
+              </View>
+            </View>
+          </If>
+          <If when={Boolean(store.notice())}>
+            <View
+              role="button"
+              class={`${NOTICE_CLASS} active:scale-95 transition-all`}
+              onPress={() => store.notice.set("")}
             >
-              {store.notice()}
-            </Text>
-          </View>
+              <NoticeText text={store.notice} />
+            </View>
+          </If>
         </View>
       </If>
+    </>
+  );
+}
+
+const NOTICE_CLASS = "px-3.5 py-2 rounded-xl bg-foreground shadow-lg flex-row items-center gap-2 max-w-sm";
+
+function NoticeText(props: { text: () => string }) {
+  return (
+    <>
+      <View class="w-1.5 h-1.5 rounded-full bg-accent shrink-0" />
+      <Text
+        class="flex-1 min-w-0 text-xs leading-4 font-medium text-background"
+        style={{ numberOfLines: 2 }}
+      >
+        {props.text()}
+      </Text>
     </>
   );
 }

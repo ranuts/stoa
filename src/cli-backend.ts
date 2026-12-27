@@ -523,10 +523,9 @@ export function buildCliConversationPrompt(
     return parts.join("\n\n");
   }
 
-  // Include recent prior turns as conversation transcript, then highlight the latest user turn.
-  const recent = cleanHistory.slice(-16);
-  const prior = recent.slice(0, -1);
-  const latest = recent[recent.length - 1];
+  // The caller has already fitted the history to the context, so all of it goes in
+  const prior = cleanHistory.slice(0, -1);
+  const latest = cleanHistory[cleanHistory.length - 1];
 
   if (prior.length > 0) {
     const transcript = prior
@@ -537,6 +536,16 @@ export function buildCliConversationPrompt(
 
   parts.push(`[Current User Message]\n${latest.content.trim()}`);
   return parts.join("\n\n");
+}
+
+/** What a CLI's exit says about its answer: text that arrived before a crash is kept, but not as a finished one. */
+export function cliExitOutcome(
+  exitCode: number,
+  content: string,
+  sawStructuredEvent: boolean,
+): "complete" | "incomplete" | "failed" {
+  if (exitCode === 0) return "complete";
+  return content.trim() && sawStructuredEvent ? "incomplete" : "failed";
 }
 
 export interface CliSpawnSpec {
@@ -1127,7 +1136,8 @@ export async function streamCliBackend(
           reject(err);
           return;
         }
-        if (exitCode !== 0 && (!streamedContent.trim() || !sawStructuredEvent)) {
+        const outcome = cliExitOutcome(exitCode, streamedContent, sawStructuredEvent);
+        if (outcome === "failed") {
           const detail =
             stderrBuf.trim().split("\n").slice(-3).join(" | ") ||
             (!sawStructuredEvent && streamedContent.trim() ? streamedContent.trim().slice(0, 240) : "") ||
@@ -1154,7 +1164,8 @@ export async function streamCliBackend(
         resolve({
           metrics,
           toolCalls: [],
-          finishReason: "stop",
+          finishReason: outcome === "complete" ? "stop" : undefined,
+          incomplete: outcome === "incomplete" || undefined,
         });
       });
 

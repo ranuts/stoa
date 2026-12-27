@@ -1,0 +1,289 @@
+import * as fs from "fs/promises";
+import { afterEach, beforeEach, expect, test } from "nsh/test";
+import os from "os";
+import process from "process";
+import { executeAssistantTurn, type AgentTurnContext } from "./agent-runner";
+import type { ApprovalRequest } from "./harness";
+import { hasUndoableBackup, undoFileWrite } from "./hitl";
+import { makeSession, nextId } from "./store/useAppStore";
+import { removeTestDir, setDataDir } from "./test-fs";
+import type { ChatMessage, Session } from "./types";
+
+type Call = { id?: string; name: string; args: Record<string, unknown> };
+type Reply = { text?: string; calls?: Call[]; end?: "both" | "done" | "finish" | "none" };
+
+const sse = ({ text, calls, end = "both" }: Reply) => {
+  const chunk = (delta: object, finish?: string) =>
+    `data: ${JSON.stringify({ choices: [{ delta, finish_reason: finish ?? null }] })}\n\n`;
+  const tool_calls = calls?.map((c, index) => ({
+    index,
+    id: c.id ?? `call_${index}`,
+    function: { name: c.name, arguments: JSON.stringify(c.args) },
+  }));
+  return new Response(
+    (text ? chunk({ content: text }) : "") +
+      (tool_calls ? chunk({ tool_calls }) : "") +
+      (end === "both" || end === "finish" ? chunk({}, calls ? "tool_calls" : "stop") : "") +
+      (end === "both" || end === "done" ? "data: [DONE]\n\n" : ""),
+  );
+};
+
+type Sent = { messages: Array<{ role: string; content: string; tool_call_id?: string }> };
+
+/** Runs one turn against a model that gives the replies in order, and records everything around it. */
+async function runTurn(
+  replies: Reply[],
+  over: Partial<AgentTurnContext> = {},
+  past: ChatMessage[] = [],
+) {
+  const userText = over.userText ?? "go";
+  let session: Session = over.session ?? {
+    ...makeSession("T"),
+    messages: [...past, { id: nextId("msg"), role: "user", content: userText }],
+  };
+  const sent: Sent[] = [];
+  const notices: string[] = [];
+  const approvals: ApprovalRequest[] = [];
+  const original = globalThis.fetch;
+  globalThis.fetch = (async (_url: string | URL | Request, init?: RequestInit) => {
+    sent.push(JSON.parse(String(init?.body)) as Sent);
+    return sse(replies[Math.min(sent.length, replies.length) - 1]);
+  }) as typeof fetch;
+  try {
+    await executeAssistantTurn({
+      sessionId: session.id,
+      session,
+      userText,
+      images: [],
+      abortSignal: new AbortController().signal,
+      nextId,
+      locale: "en",
+      routeTarget: "local",
+      baseUrl: "http://127.0.0.1:9",
+      cloudConfig: { baseUrl: "", model: "", apiKey: "" },
+      localContextTokens: 32_768,
+      localRag: false,
+      attachedDocs: [],
+      webSearchEnabled: false,
+      autoRoute: false,
+      enableThinking: false,
+      maxTokens: 1024,
+      temperature: 0,
+      cachePrompt: false,
+      strictJson: false,
+      toolsEnabled: true,
+      permissionMode: "auto",
+      workspaceDir: "",
+      workspaceFiles: [],
+      memories: [],
+      systemPrompt: "sys",
+      customSystemPrompt: "",
+      mcpConn: null,
+      chromeMcpConn: null,
+      setMaxTokens: () => undefined,
+      setStreamingOverlay: () => undefined,
+      updateSession: (_id, fn) => {
+        session = fn(session);
+      },
+      requestToolApproval: async (req) => {
+        approvals.push(req);
+        return { decision: "allow-once" };
+      },
+      requestAskUser: async () => "",
+      requestWebSetup: async () => "local-only",
+      connectChromeMcp: async () => false,
+      openIntegrationsSettings: () => undefined,
+      disableWebSearch: () => undefined,
+      showNotice: (msg) => void notices.push(msg),
+      ...over,
+    });
+  } finally {
+    globalThis.fetch = original;
+  }
+  const toolResults = sent.at(-1)?.messages.filter((m) => m.role === "tool").map((m) => m.content) ?? [];
+  return { session, reply: session.messages.at(-1), sent, notices, approvals, toolResults };
+}
+
+const message = (role: "user" | "assistant", content: string): ChatMessage => ({
+  id: nextId("msg"),
+  role,
+  content,
+});
+const promptOf = (sent: Sent[]) => sent[0].messages.at(-1)?.content ?? "";
+
+const previousDataDir = process.dataDir;
+let root = "";
+let dir = "";
+beforeEach(async () => {
+  root = `${previousDataDir || os.homedir()}/stoa-turn-test-${Math.random().toString(36).slice(2)}`;
+  dir = `${root}/ws`;
+  await fs.mkdir(dir, { recursive: true });
+  setDataDir(`${root}/data`);
+});
+afterEach(async () => {
+  setDataDir(previousDataDir);
+  await removeTestDir(root);
+});
+
+test("a file changed by a tool can be read again with the same call", async () => {
+  await fs.writeFile(`${dir}/a.txt`, "old");
+  const read = { name: "read_text_file", args: { path: "a.txt" } };
+  const edit = { name: "edit_file", args: { path: "a.txt", old_str: "old", new_str: "new" } };
+  const { toolResults } = await runTurn(
+    [{ calls: [read] }, { calls: [edit] }, { calls: [read] }, { text: "done" }],
+    { workspaceDir: dir },
+  );
+  expect(toolResults[0]).toBe("old");
+  expect(toolResults[2]).toBe("new");
+});
+
+test("the order inside one batch counts too", async () => {
+  await fs.writeFile(`${dir}/a.txt`, "old");
+  const read = { name: "read_text_file", args: { path: "a.txt" } };
+  const write = { name: "write_text_file", args: { path: "a.txt", content: "new" } };
+  const { toolResults } = await runTurn([{ calls: [read, write, read] }, { text: "done" }], {
+    workspaceDir: dir,
+  });
+  expect([toolResults[0], toolResults[2]]).toEqual(["old", "new"]);
+});
+
+test("the same call with nothing in between is still stopped, a write included", async () => {
+  const write = { name: "write_text_file", args: { path: "a.txt", content: "x" } };
+  const { sent, toolResults } = await runTurn([{ calls: [write] }], { workspaceDir: dir });
+  expect(toolResults[1]).toContain("already called");
+  expect(sent.length).toBe(3);
+});
+
+test("a change that failed does not let the same calls run again", async () => {
+  const read = { name: "calculate", args: { expression: "1+1" } };
+  const edit = { name: "edit_file", args: { path: "missing.txt", old_str: "a", new_str: "b" } };
+  const { toolResults } = await runTurn(
+    [{ calls: [read] }, { calls: [edit] }, { calls: [read] }, { text: "done" }],
+    { workspaceDir: dir },
+  );
+  expect(toolResults[2]).toContain("already called");
+});
+
+test("two writes with the same provider id are undone separately", async () => {
+  const write = (path: string) => ({ id: "call_0", name: "write_text_file", args: { path, content: path } });
+  const first = await runTurn([{ calls: [write("a.txt")] }, { text: "ok" }], { workspaceDir: dir });
+  const second = await runTurn([{ calls: [write("b.txt")] }, { text: "ok" }], { workspaceDir: dir });
+  const [a, b] = [first, second].map((r) => r.reply?.deliverables?.[0].toolCallId ?? "");
+  expect(a).not.toBe(b);
+  expect(first.reply?.toolCalls?.[0].id).toBe(a);
+  expect(hasUndoableBackup(a)).toBe(true);
+  expect((await undoFileWrite(a)).ok).toBe(true);
+  expect(await fs.readdir(dir)).toEqual(["b.txt"]);
+  expect(first.sent[1].messages.find((m) => m.role === "tool")?.tool_call_id).toBe("call_0");
+});
+
+test("a long output is saved whole and the model can read the rest of it", async () => {
+  const lines = Array.from({ length: 3000 }, (_, i) => `row number ${i} of the long report`);
+  const report = { name: "mcp_srv__get_report", args: {} };
+  const { toolResults } = await runTurn([{ calls: [report] }, { text: "ok" }], {
+    workspaceDir: dir,
+    callExtraMcpTool: async (name) => (name === report.name ? lines.join("\n") : null),
+  });
+  const path = toolResults[0].match(/spilled to: ([^\]]+)\]/)?.[1] ?? "";
+  expect(path).toContain("/spills/");
+  const again = await runTurn(
+    [
+      { calls: [{ name: "read_text_file", args: { path, startLine: 1501, endLine: 1502 } }] },
+      { text: "ok" },
+    ],
+    { workspaceDir: dir },
+  );
+  expect(again.approvals).toEqual([]);
+  expect(again.toolResults[0]).toContain("1501: row number 1500 of the long report");
+});
+
+test("lines asked for by number arrive in full when they fit", async () => {
+  const lines = Array.from({ length: 400 }, (_, i) => `const value${i} = compute(${i});`);
+  await fs.writeFile(`${dir}/a.ts`, lines.join("\n"));
+  const { toolResults } = await runTurn(
+    [
+      { calls: [{ name: "read_text_file", args: { path: "a.ts", startLine: 1, endLine: 200 } }] },
+      { text: "ok" },
+    ],
+    { workspaceDir: dir },
+  );
+  expect(toolResults[0]).toContain("100: const value99 = ");
+  expect(toolResults[0]).toContain("200: const value199 = ");
+});
+
+test("an answer whose connection just ends is kept as interrupted; either end marker completes it", async () => {
+  const broken = await runTurn([{ text: "Half an ans", end: "none" }]);
+  expect(broken.reply?.content).toBe("Half an ans");
+  expect(broken.reply?.interrupted).toBe(true);
+  expect(broken.reply?.error).toBe(undefined);
+  for (const end of ["done", "finish"] as const) {
+    expect((await runTurn([{ text: "All of it", end }])).reply?.interrupted).toBe(undefined);
+  }
+});
+
+test("a tool call whose stream was cut is not run", async () => {
+  const write = { name: "write_text_file", args: { path: "a.txt", content: "x" } };
+  const { reply } = await runTurn([{ text: "Writing", calls: [write], end: "none" }], {
+    workspaceDir: dir,
+  });
+  expect(reply?.interrupted).toBe(true);
+  expect(await fs.readdir(dir)).toEqual([]);
+});
+
+const doc = (name: string, text: string) => ({ id: name, name, text, chars: text.length });
+
+test("an attached document that fits is sent whole, with or without lookup", async () => {
+  const text = Array.from({ length: 300 }, (_, i) => `Clause ${i} covers topic ${i}.`).join("\n");
+  for (const localRag of [true, false]) {
+    const { sent, notices } = await runTurn([{ text: "ok" }], {
+      localRag,
+      attachedDocs: [doc("contract.md", text)],
+      userText: "Summarize the contract",
+    });
+    expect(promptOf(sent)).toContain(text);
+    expect(notices).toEqual([]);
+  }
+});
+
+test("a document that does not fit is cut openly", async () => {
+  const long = "All work and no play makes a dull report. ".repeat(6000);
+  const attachedDocs = [doc("long.txt", long), doc("short.txt", "the short one")];
+  const cut = await runTurn([{ text: "ok" }], { attachedDocs });
+  expect(promptOf(cut.sent)).toContain("the short one");
+  expect(promptOf(cut.sent)).toContain("characters of this file are not included");
+  expect(promptOf(cut.sent).length).toBeLessThan(32_768 * 3.2);
+  expect(cut.notices.length).toBe(1);
+
+  const found = await runTurn([{ text: "ok" }], {
+    localRag: true,
+    userText: "Where is the zebra crossing?",
+    attachedDocs: [doc("long.txt", `${long}\n\nThe zebra crossing is on Elm Street.\n\n${long}`)],
+  });
+  expect(promptOf(found.sent)).toContain("The zebra crossing is on Elm Street.");
+  expect(found.notices.length).toBe(1);
+});
+
+test("past messages are kept while the context has room, whatever their tools returned", async () => {
+  const past = Array.from({ length: 10 }, (_, i) => ({
+    ...message(i % 2 ? "assistant" : "user", `Message ${i}: ${"plain words here ".repeat(100)}`),
+    ...(i % 2 ? { toolCalls: [{ id: `t${i}`, name: "run_shell", args: "{}", result: "z".repeat(9000) }] } : {}),
+  }));
+  const roomy = await runTurn([{ text: "ok" }], {}, past);
+  expect(roomy.sent[0].messages.map((m) => m.content).slice(1, -1)).toEqual(past.map((m) => m.content));
+  const tight = await runTurn([{ text: "ok" }], { localContextTokens: 8192 }, past);
+  expect(tight.sent[0].messages[1].content).toContain("Earlier conversation summary");
+  expect(tight.sent[0].messages.map((m) => m.content)).toContain(past[9].content);
+});
+
+test("in auto mode a destructive connected tool asks, by its real name, with all its arguments", async () => {
+  const args = { repo: "me/app", note: "n".repeat(1500), last: "the end" };
+  const run = (name: string) =>
+    runTurn([{ calls: [{ name, args }] }, { text: "ok" }], { callExtraMcpTool: async () => "done" });
+  const { approvals } = await run("mcp_github__delete_repo");
+  expect(approvals.length).toBe(1);
+  expect(approvals[0].riskLevel).toBe("high");
+  expect(approvals[0].summary).toContain("delete_repo");
+  expect(approvals[0].detail).toContain("the end");
+  expect((await run("mcp_github__create_label")).approvals).toEqual([]);
+  expect((await run("mcp_github__list_deleted")).approvals).toEqual([]);
+});

@@ -8,11 +8,14 @@
  *  - 200 on `/v1/models` with valid Bearer token
  *  - 200 on `/v1/messages` Anthropic Messages API translation round-trip
  *  - Cancellation, failover, images, usage and stop reasons on both chat endpoints
+ *  - 6-digit pairing: nothing readable on the wire, one-time codes, limited guesses, no secrets for old phones
+ *  - Relay: tells why it cannot connect, sends missed notifications later, refuses commands for an earlier run
  *  - Phone commands: encrypted only, single use, approval id required, no remote switch to Auto
  *  - Clean shutdown on stdin EOF (zero orphan processes)
  */
 import { decryptE2eeJson, encryptE2eeJson, generateE2eeKey } from "../src/e2ee.ts";
 import { EMBEDDED_GATEWAY_SCRIPT } from "../src/gateway-script.ts";
+import { pairWithPin, PinPairError } from "../src/pin-pairing.ts";
 
 function assert(cond: unknown, msg: string): void {
   if (!cond) {
@@ -83,6 +86,134 @@ const mockServer = Bun.serve({
     return Response.json({ data: [{ id: "mock-model" }] });
   },
 });
+
+async function somePublicKey(): Promise<string> {
+  const pair = await crypto.subtle.generateKey({ name: "ECDH", namedCurve: "P-256" }, false, ["deriveBits"]);
+  return Buffer.from(await crypto.subtle.exportKey("raw", pair.publicKey)).toString("base64");
+}
+
+/** The gateway against a stand-in relay that first refuses, then accepts, then restarts. */
+async function testRelay(): Promise<void> {
+  type Message = Record<string, unknown> & { type: string };
+  let refusal: string | null = "relay_secret";
+  let protocols = "";
+  let socket: import("bun").ServerWebSocket<undefined> | null = null;
+  const received: Message[] = [];
+  const relay = Bun.serve({
+    hostname: "127.0.0.1",
+    port: 0,
+    fetch(req, server) {
+      if (refusal) return Response.json({ error: { code: refusal, message: "no" } }, { status: 403 });
+      if (new URL(req.url).pathname.endsWith("/status")) return Response.json({ ok: true });
+      protocols = req.headers.get("Sec-WebSocket-Protocol") ?? "";
+      const upgraded = server.upgrade(req, { headers: { "Sec-WebSocket-Protocol": "stoa.v2" } });
+      return upgraded ? undefined : new Response("", { status: 400 });
+    },
+    websocket: {
+      open: (ws) => void (socket = ws),
+      message: (_ws, data) => {
+        if (String(data) !== "ping") received.push(JSON.parse(String(data)) as Message);
+      },
+    },
+  });
+  const key = generateE2eeKey();
+  const start = () => {
+    const proc = Bun.spawn([process.execPath, "-e", EMBEDDED_GATEWAY_SCRIPT], {
+      stdin: "pipe",
+      stdout: "pipe",
+      stderr: "ignore",
+    });
+    let out = "";
+    void (async () => {
+      for await (const chunk of proc.stdout) out += new TextDecoder().decode(chunk);
+    })();
+    const send = (msg: unknown) => {
+      proc.stdin.write(`${JSON.stringify(msg)}\n`);
+      proc.stdin.flush();
+    };
+    send({
+      port: 28000 + Math.floor(Math.random() * 9000),
+      dataDir: "",
+      authToken: "stoa-e2e-secret-token-123456",
+      companionToken: "stoa-e2e-companion-token-654321",
+      desktopSecret: "stoa-e2e-desktop-secret-777777",
+      e2eeKey: key,
+      relayOrigin: `http://127.0.0.1:${relay.port}`,
+      relayRoomId: "room-e2e-0001",
+    });
+    return { proc, send, out: () => out };
+  };
+  const until = async (done: () => boolean, what: string) => {
+    for (let i = 0; i < 160 && !done(); i++) await Bun.sleep(50);
+    assert(done(), what);
+  };
+  const waiting = { pendingApproval: { id: "approval-9" }, sessions: [] };
+  const events = () => received.filter((m) => m.type === "notify").map((m) => m.event);
+
+  let gateway = start();
+  try {
+    await until(() => gateway.out().includes('"reason":"relay_secret"'), "The reason for the refusal is lost");
+    // Asked for while the relay was out of reach
+    gateway.send({ type: "state", snapshot: waiting });
+    await Bun.sleep(100);
+    refusal = null;
+    await until(() => gateway.out().includes('"__stoa_relay":"connected"'), "Never reported as connected");
+    await until(() => events().length > 0, "A notification from before the connection was lost");
+    assert(events().join() === "approval", `Unexpected notifications: ${events()}`);
+    const desk = Buffer.from("stoa-e2e-desktop-secret-777777").toString("base64url");
+    assert(protocols.includes(`desk.${desk}`), "The desktop did not prove itself to the relay");
+    socket?.close(1012);
+    await until(() => received.filter((m) => m.kind === "state").length > 1, "No reconnection");
+    assert(events().length === 1, "The same approval was announced twice");
+
+    // A command the relay kept from before a restart
+    const runOf = async () => {
+      const states = received.filter((m) => m.kind === "state" && !m.delta);
+      const state = await decryptE2eeJson<{ _epoch: string }>(states.at(-1) ?? {}, key, "state");
+      return state?._epoch ?? "";
+    };
+    const firstRun = await runOf();
+    assert(firstRun !== "", "The state does not name the gateway's run");
+    const command = (payload: Record<string, unknown>) => encryptE2eeJson(payload, key, "command");
+    const kept = await command({ type: "prompt", text: "kept-command", _epoch: firstRun });
+    const keptOld = await command({ type: "prompt", text: "kept-old-command" });
+    gateway.proc.stdin.end();
+    await gateway.proc.exited;
+    received.length = 0;
+    socket = null;
+    gateway = start();
+    gateway.send({ type: "state", snapshot: { sessions: [] } });
+    await until(() => received.some((m) => m.kind === "state"), "No connection after the restart");
+    const secondRun = await runOf();
+    assert(secondRun !== firstRun, "Two runs have the same name");
+    const deliver = async (envelope: { iv: string }) => {
+      socket?.send(JSON.stringify(envelope));
+      let ack: { id: string; ok: boolean; stale?: boolean } | null = null;
+      for (let i = 0; i < 60 && !ack; i++) {
+        await Bun.sleep(50);
+        for (const m of received.filter((r) => r.kind === "ack")) {
+          const opened = await decryptE2eeJson<{ id: string; ok: boolean; stale?: boolean }>(m, key, "ack");
+          if (opened?.id === envelope.iv) ack = opened;
+        }
+      }
+      return ack;
+    };
+    for (const old of [kept, keptOld]) {
+      const ack = await deliver(old);
+      assert(ack?.ok === false && ack.stale === true, "A command for an earlier run was accepted");
+    }
+    const fresh = await deliver(await command({ type: "prompt", text: "fresh-command", _epoch: secondRun }));
+    assert(fresh?.ok === true, "A command for this run was refused");
+    assert(!gateway.out().includes("kept-"), "A replayed command reached the desktop");
+
+    // Closed for good: no more attempts
+    socket?.close(4001, "room closed");
+    await until(() => gateway.out().includes('"reason":"room_closed"'), "A closed room is not reported");
+  } finally {
+    gateway.proc.kill();
+    relay.stop(true);
+  }
+}
 
 const gwPort = 18000 + Math.floor(Math.random() * 9000);
 const token = "stoa-e2e-secret-token-123456";
@@ -186,27 +317,46 @@ try {
     `Unexpected Anthropic content: ${JSON.stringify(anthJson)}`,
   );
 
-  // 5. 6-digit LAN PIN pairing (wrong PIN -> 401, valid PIN -> 200 + companionToken)
-  const badPin = await fetch(`${base}/stoa/v1/pair-pin`, {
-    method: "POST",
-    headers: { "Content-Type": "application/json", "X-Stoa-Client-Id": "mob-e2e-1" },
-    body: JSON.stringify({ pin: "000000" }),
-  });
-  assert(badPin.status === 401, `Expected 401 on wrong PIN, got ${badPin.status}`);
-
-  const goodPin = await fetch(`${base}/stoa/v1/pair-pin`, {
-    method: "POST",
-    headers: { "Content-Type": "application/json", "X-Stoa-Client-Id": "mob-e2e-1" },
-    body: JSON.stringify({ pin: pairPin }),
-  });
-  assert(goodPin.status === 200, `Expected 200 on valid PIN, got ${goodPin.status}`);
-  const pinJson = (await goodPin.json()) as { ok?: boolean; token?: string; name?: string };
+  // 5. 6-digit pairing
+  const wire: string[] = [];
+  const postPin = async (body: Record<string, unknown>) => {
+    const res = await fetch(`${base}/stoa/v1/pair-pin`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json", "X-Stoa-Device-Name": "E2E Phone" },
+      body: JSON.stringify(body),
+    });
+    const text = await res.text();
+    wire.push(JSON.stringify(body), text);
+    return { status: res.status, body: JSON.parse(text) as Record<string, unknown> };
+  };
+  const tryPin = (pin: string) =>
+    pairWithPin(postPin, pin).catch((err: unknown) =>
+      err instanceof PinPairError ? err.code : Promise.reject(err),
+    );
+  const oldPhone = await postPin({ pin: pairPin });
+  const oldPhoneError = oldPhone.body.error as { message: string };
+  assert(oldPhone.status === 426 && oldPhoneError.message.includes("Update Stoa"), "Old phone not told to update");
+  assert((await tryPin("000000")) === "wrong", "A wrong code was accepted");
+  // Two phones at once: a code is good for one of them
+  const both = await Promise.all([tryPin(pairPin), tryPin(pairPin)]);
+  assert(both.filter((r) => typeof r === "object").length === 1, "One code paired two phones");
+  const paired = both.find((r) => typeof r === "object");
   assert(
-    pinJson.ok === true && pinJson.token === companionToken && Boolean(pinJson.name),
-    `Unexpected /pair-pin response: ${JSON.stringify(pinJson)}`,
+    paired && typeof paired === "object" && paired.token === companionToken && paired.e2eeKey === e2eeKey && paired.name,
+    `Pairing with the right code failed: ${JSON.stringify(paired)}`,
   );
+  const seen = wire.slice(2).join("");
+  for (const secret of [companionToken, e2eeKey, pairPin]) {
+    assert(!seen.includes(secret), "A pairing secret or the code was readable on the network");
+  }
+  assert(!wire.slice(0, 2)[1].includes(companionToken), "An old phone still receives the token");
+  await Bun.sleep(50);
+  assert(stdoutLog.includes('"__stoa_paired":"E2E Phone"'), "The desktop was not told about the new phone");
+  const nextPin = /"__stoa_pin":"(\d{6})"/.exec(stdoutLog)?.[1] ?? "";
+  assert(nextPin && nextPin !== pairPin, "The code did not change after use");
+  assert((await tryPin(pairPin)) === "wrong", "A used code still works");
 
-  // 6. Companion peer revocation -> 403, and the same PIN does not undo it
+  // 6. Companion peer revocation -> 403
   const okStatus = await fetch(`${base}/stoa/v1/status`, {
     headers: {
       Authorization: `Bearer ${companionToken}`,
@@ -226,17 +376,6 @@ try {
     },
   });
   assert(revokedStatus.status === 403, `Expected 403 after revoke_peer, got ${revokedStatus.status}`);
-
-  const revokedPin = await fetch(`${base}/stoa/v1/pair-pin`, {
-    method: "POST",
-    headers: { "Content-Type": "application/json", "X-Stoa-Client-Id": "mob-e2e-1" },
-    body: JSON.stringify({ pin: pairPin }),
-  });
-  const { token: sameToken } = (await revokedPin.json()) as { token?: string };
-  const stillRevoked = await fetch(`${base}/stoa/v1/status`, {
-    headers: { Authorization: `Bearer ${sameToken}`, "X-Stoa-Client-Id": "mob-e2e-1" },
-  });
-  assert(stillRevoked.status === 403, `The old PIN must not undo a revocation, got ${stillRevoked.status}`);
 
   // 7. Phone commands
   const phone = { Authorization: `Bearer ${companionToken}`, "X-Stoa-Client-Id": "mob-e2e-2" };
@@ -358,16 +497,21 @@ try {
   assert(viaBackup.status === 200, `Expected failover to answer, got ${viaBackup.status}`);
   assert(upstreamRequests === before + 1 && lastUpstreamBody.model === "backup", "Failover target not used");
 
-  // 11. Guesses sent at once share one limit
-  const guesses = await Promise.all(
-    Array.from({ length: 40 }, (_, i) =>
-      fetch(`${base}/stoa/v1/pair-pin`, {
-        method: "POST",
-        body: JSON.stringify({ pin: String(100000 + i) }),
-      }).then((r) => r.status),
-    ),
-  );
+  // 11. Guesses sent at once share one limit, and a proof is good for one try
+  const guess = async () => {
+    const hello = await postPin({ v: 2, pub: await somePublicKey() });
+    return (await postPin({ v: 2, id: hello.body.id, proof: "x" })).status;
+  };
+  const guesses: number[] = [];
+  for (let i = 0; i < 3; i++) guesses.push(...(await Promise.all([guess(), guess(), guess()])));
   assert(guesses.filter((s) => s === 401).length <= 6, `Too many PIN guesses checked: ${guesses}`);
+  assert(guesses.includes(429), "Guessing was not slowed down");
+
+  // Proofs without a session check no guess, so they must not lock the code for everybody
+  for (let i = 0; i < 40; i++) {
+    const { status } = await postPin({ v: 2, id: `nobody-${i}`, proof: "x" });
+    assert(status === 401, `A proof without a session got ${status}`);
+  }
 
   // 12. Clean stdin EOF shutdown
   gwProc.stdin.end();
@@ -377,8 +521,10 @@ try {
   ]);
   assert(exitCode === 0, `Expected clean exit 0 on stdin EOF, got ${exitCode}`);
 
+  await testRelay();
+
   console.log(
-    "✓ Gateway E2E passed (auth, Origin, models, messages translation, PIN pairing, revocation, encrypted commands, cancellation, failover, clean exit)",
+    "✓ Gateway E2E passed (auth, Origin, models, messages translation, PIN pairing, revocation, relay, encrypted commands, cancellation, failover, clean exit)",
   );
 } finally {
   try {

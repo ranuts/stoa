@@ -13,7 +13,7 @@ export interface WelcomeStageProps {
   readinessLabel?: () => string;
   isReady?: () => boolean;
   onOpenModels?: () => void;
-  onPastePairDesktop?: () => void;
+  /** No longer used here: pasting a link is on the connection page. */
   onOpenNetwork?: () => void;
   onSelectStarter: (prompt: string) => void;
 }
@@ -85,7 +85,7 @@ export function WelcomeStage(props: WelcomeStageProps) {
                     {(chip) => (
                       <View
                         role="button"
-                        class={`${props.desktop ? "h-8" : "h-10"} px-3.5 rounded-full bg-card border border-border shadow-xs hover:border-foreground/25 hover:bg-secondary/50 active:scale-95 flex-row items-center gap-1.5 transition-all duration-150 focus-visible:ring-2 focus-visible:ring-ring`}
+                        class={`${props.desktop ? "h-8" : "h-11"} px-3.5 rounded-full bg-card border border-border shadow-xs hover:border-foreground/25 hover:bg-secondary/50 active:scale-95 flex-row items-center gap-1.5 transition-all duration-150 focus-visible:ring-2 focus-visible:ring-ring`}
                         onPress={() => props.onSelectStarter(chip().prompt)}
                       >
                         <Icon name={chip().icon} size={14} tone="muted" />
@@ -114,84 +114,27 @@ export function WelcomeStage(props: WelcomeStageProps) {
             </>
           }
         >
-          {/* Mobile Companion Flagship Zero-Scroll 2-Path Onboarding */}
           <Text class="text-xl font-semibold text-foreground mb-1.5 tracking-tight text-center">
             {L("mobileOnboard.title")}
           </Text>
-          <Text class="text-xs text-muted-foreground mb-6 text-center leading-5 px-2">
+          <Text class="text-sm text-muted-foreground mb-7 text-center leading-5 px-4">
             {L("mobileOnboard.subtitle")}
           </Text>
-
-          <View class="w-full flex-col gap-3">
-            {/* Path 1 (Recommended): Airy Desktop Companion Card */}
-            <View class="w-full rounded-3xl bg-card border border-border/70 p-4 flex-col gap-3.5 shadow-sm">
-              <View class="flex-row items-center justify-between gap-2">
-                <View class="flex-row items-center gap-3 flex-1 min-w-0">
-                  <View class="w-9 h-9 rounded-2xl bg-accent/15 items-center justify-center shrink-0">
-                    <Icon name="share" size={17} tone="accent" />
-                  </View>
-                  <View class="flex-col flex-1 min-w-0">
-                    <Text class="text-sm font-semibold text-foreground">
-                      {L("mobileOnboard.desktopTitle")}
-                    </Text>
-                    <Text class="text-xs text-muted-foreground mt-0.5" style={{ numberOfLines: 1 }}>
-                      {L("mobileOnboard.desktopSub")}
-                    </Text>
-                  </View>
-                </View>
-                <View class="px-2.5 py-0.5 rounded-full bg-accent/15 shrink-0">
-                  <Text class="text-xs font-medium text-accent">
-                    {L("mobileOnboard.recommended")}
-                  </Text>
-                </View>
-              </View>
-
-              <Text class="text-xs text-muted-foreground leading-5">
-                {L("mobileOnboard.cameraQrHint")}
-              </Text>
-
-              <View
-                role="button"
-                class="w-full h-11 rounded-full bg-accent items-center justify-center active:opacity-85 transition-all"
-                onPress={() => props.onOpenNetwork?.()}
-              >
-                <Text class="text-sm font-semibold text-white">
-                  {L("mobileOnboard.desktopTitle")}
-                </Text>
-              </View>
-
-              <View
-                role="button"
-                class="py-0.5 items-center justify-center active:opacity-70"
-                onPress={() => props.onPastePairDesktop?.()}
-              >
-                <Text class="text-xs text-muted-foreground">
-                  {L("settings.mobilePastePair")}
-                </Text>
-              </View>
-            </View>
-
-            {/* Path 2: Standalone Cloud API */}
-            <View
-              role="button"
-              class="w-full rounded-3xl bg-card border border-border/70 px-4 py-3.5 flex-row items-center justify-between gap-3 active:bg-muted/70 transition-all"
-              onPress={() => props.onOpenModels?.()}
-            >
-              <View class="flex-row items-center gap-3 flex-1 min-w-0">
-                <View class="w-9 h-9 rounded-2xl bg-secondary items-center justify-center shrink-0">
-                  <Icon name="cpu" size={17} tone="foreground" />
-                </View>
-                <View class="flex-col flex-1 min-w-0">
-                  <Text class="text-sm font-medium text-foreground">
-                    {L("mobileOnboard.cloudTitle")}
-                  </Text>
-                  <Text class="text-xs text-muted-foreground mt-0.5" style={{ numberOfLines: 1 }}>
-                    {L("mobileOnboard.cloudSub")}
-                  </Text>
-                </View>
-              </View>
-              <Icon name="chevron-right" size={15} tone="muted" />
-            </View>
+          <View
+            role="button"
+            class="w-full max-w-xs h-12 rounded-full bg-primary items-center justify-center active:opacity-85 transition-all"
+            onPress={() => props.onOpenNetwork?.()}
+          >
+            <Text class="text-base font-semibold text-primary-foreground">
+              {L("mobileOnboard.desktopTitle")}
+            </Text>
+          </View>
+          <View
+            role="button"
+            class="min-h-11 mt-2 px-4 items-center justify-center active:opacity-70"
+            onPress={() => props.onOpenModels?.()}
+          >
+            <Text class="text-sm text-muted-foreground">{L("mobileOnboard.cloudTitle")}</Text>
           </View>
         </If>
       </View>

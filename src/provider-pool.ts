@@ -159,15 +159,6 @@ export function getProviderHealth(providerId: string, now = Date.now()): Provide
   return { ...getOrCreateStats(providerId, now) };
 }
 
-export function getAllProviderHealth(now = Date.now()): Record<string, ProviderHealthStats> {
-  ensureHealthHydrated();
-  const out: Record<string, ProviderHealthStats> = {};
-  for (const [id] of healthMap) {
-    out[id] = getProviderHealth(id, now);
-  }
-  return out;
-}
-
 export function isProviderCoolingDown(providerId: string, now = Date.now()): boolean {
   ensureHealthHydrated();
   const st = healthMap.get(providerId);

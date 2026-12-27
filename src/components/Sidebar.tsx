@@ -412,7 +412,7 @@ export function Sidebar(props: SidebarProps) {
                             <View
                               role="button"
                               accessibilityLabel={L("a11y.threadActions")}
-                              class={`${isDesktop ? "w-6 h-6" : "w-8 h-8"} shrink-0 rounded-md items-center justify-center transition-opacity duration-150 ${
+                              class={`${isDesktop ? "w-6 h-6" : "w-11 h-11 -my-2 -mr-1.5"} shrink-0 rounded-md items-center justify-center transition-opacity duration-150 ${
                                 !isDesktop || active() || hoveredId() === s().id
                                   ? "opacity-75 hover:opacity-100 hover:bg-muted/80"
                                   : "opacity-0"

@@ -1,3 +1,4 @@
+import { describeSkill } from "../../commands";
 import { signal, Text, View } from "nsh";
 import { Input, Switch } from "nsh/base";
 import { tr, type I18nKey } from "../../i18n";
@@ -203,7 +204,7 @@ export function MemoryTab(props: SettingsModalProps) {
                     <View class="flex-1 min-w-0">
                       <Text class="text-sm font-medium text-foreground">{sk().command}</Text>
                       <Text class="text-xs text-muted-foreground" style={{ numberOfLines: 1 }}>
-                        {sk().prompt}
+                        {describeSkill(sk(), props.locale()).desc}
                       </Text>
                     </View>
                     <ConfirmActionButton

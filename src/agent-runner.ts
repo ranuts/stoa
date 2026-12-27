@@ -1,4 +1,5 @@
 import type { CliAgentId } from "./cli-backend";
+import { isReadOnlyShellCall } from "./hitl";
 import { streamChat } from "./client";
 import type { StreamingOverlay } from "./components/MessageList";
 import type { WebSetupDecision } from "./components/WebSetupModal";
@@ -36,9 +37,12 @@ import {
 } from "./provider-pool";
 import {
   applyLocalRagIfLong, promptCharBudget,
+  buildAttachedDocsBlock,
   compactConversationHistory,
+  estimateTokens,
+  historyCharBudget,
+  historyForModel,
   offloadHistoryImages,
-  retrieveFromDocumentsHybrid,
   type AttachedDocument,
   type EmbeddingConfig,
 } from "./rag";
@@ -313,25 +317,31 @@ export async function executeAssistantTurn(ctx: AgentTurnContext): Promise<strin
   const contextTokens = goesToCloud ? CLOUD_CONTEXT_TOKENS : ctx.localContextTokens;
 
   let promptToSend = userText;
-  if (ctx.localRag && ctx.attachedDocs.length > 0) {
-    const rag = await retrieveFromDocumentsHybrid(
-      ctx.attachedDocs,
+  if (ctx.attachedDocs.length > 0) {
+    const attached = await buildAttachedDocsBlock({
+      docs: ctx.attachedDocs,
       userText,
-      5,
-      ctx.embeddingConfig,
-      ctx.abortSignal,
-    );
-    if (rag.contextBlock) {
-      promptToSend = `${rag.contextBlock}\n\nUser request:\n${userText}`;
-      ragExcerpts = rag.excerpts;
-      executedTools.push({
-        id: nextId("tc"),
-        name: "local_rag",
-        args: JSON.stringify({ summary: `${rag.keptChunks}/${rag.totalChunks} (${rag.mode})` }),
-        result: rag.contextBlock.slice(0, 1200),
-      });
-      syncTools();
+      contextTokens,
+      lookup: ctx.localRag,
+      embeddingConfig: ctx.embeddingConfig,
+      signal: ctx.abortSignal,
+    });
+    promptToSend = `${attached.block}\n\nUser request:\n${userText}`;
+    ragExcerpts = attached.excerpts;
+    if (attached.omittedChars > 0) {
+      ctx.showNotice(
+        tr(ctx.locale, attached.mode === "excerpts" ? "notices.docsExcerpted" : "notices.docsCut", {
+          count: attached.omittedChars,
+        }),
+      );
     }
+    executedTools.push({
+      id: nextId("tc"),
+      name: "local_rag",
+      args: JSON.stringify({ summary: attached.summary }),
+      result: attached.block.slice(0, 1200),
+    });
+    syncTools();
   } else if (ctx.localRag) {
     const rag = applyLocalRagIfLong(userText, promptCharBudget(contextTokens, userText));
     if (rag.compacted) {
@@ -506,12 +516,6 @@ export async function executeAssistantTurn(ctx: AgentTurnContext): Promise<strin
   // Fits even when every character is a token
   const overflowPromptChars = Math.floor(contextTokens * 0.4);
 
-  const history = compactConversationHistory(session.messages);
-  let messagesForApi: ChatMessage[] = [
-    ...history.slice(0, -1),
-    { ...history[history.length - 1], content: finalUserPrompt, images },
-  ];
-
   const mergedMcpTools = [
     ...(ctx.mcpConn ? mcpToolsToOpenAI(ctx.mcpConn.tools) : []),
     ...(ctx.extraMcpTools ?? []),
@@ -537,6 +541,22 @@ export async function executeAssistantTurn(ctx: AgentTurnContext): Promise<strin
     now,
     responseLang,
   );
+
+  const fullHistory = historyForModel(session);
+  const otherTokens =
+    estimateTokens(finalUserPrompt) +
+    estimateTokens(effectiveSystem) +
+    estimateTokens(JSON.stringify(openAiTools)) +
+    Math.min(effectiveMaxTokens, contextTokens / 4);
+  const past = fullHistory.slice(0, -1);
+  const history = compactConversationHistory(
+    [...past, { ...fullHistory[fullHistory.length - 1], content: "" }],
+    historyCharBudget(contextTokens, otherTokens, past),
+  );
+  let messagesForApi: ChatMessage[] = [
+    ...history.slice(0, -1),
+    { ...history[history.length - 1], content: finalUserPrompt, images },
+  ];
 
   let streamedContent = "";
   let streamedReasoning = "";
@@ -600,11 +620,13 @@ export async function executeAssistantTurn(ctx: AgentTurnContext): Promise<strin
     }
   }
 
+  // Compacted while the CLI was answering, it has to start over to get the digest
   const markCliSynced = (agent: CliAgentId) =>
-    ctx.updateSession(sessionId, (s) => ({
-      ...s,
-      cliSyncedIds: { ...s.cliSyncedIds, [agent]: assistantMsg.id },
-    }));
+    ctx.updateSession(sessionId, (s) =>
+      s.compactedThroughId === session.compactedThroughId
+        ? { ...s, cliSyncedIds: { ...s.cliSyncedIds, [agent]: assistantMsg.id } }
+        : s,
+    );
 
   const forgetCliSession = (agent: CliAgentId) =>
     ctx.updateSession(sessionId, (s) => ({
@@ -670,6 +692,10 @@ export async function executeAssistantTurn(ctx: AgentTurnContext): Promise<strin
               },
             });
         pacer.flushAll();
+        if (result.incomplete) {
+          if (cliAgent && !ctx.abortSignal.aborted) forgetCliSession(cliAgent);
+          return result;
+        }
         if (cliAgent) markCliSynced(cliAgent);
         recordProviderSuccess(activeProviderId, result.metrics);
         return result;
@@ -840,6 +866,7 @@ export async function executeAssistantTurn(ctx: AgentTurnContext): Promise<strin
             mcpConn: ctx.mcpConn,
             chromeMcpConn: ctx.chromeMcpConn,
             callExtraMcpTool: ctx.callExtraMcpTool,
+            contextTokens,
             executedTools,
             publishedArtifacts,
             nextId,
@@ -851,6 +878,9 @@ export async function executeAssistantTurn(ctx: AgentTurnContext): Promise<strin
             onUpdatePlan: (steps) => {
               latestPlan = steps;
             },
+            onChanged: () => {
+              if (!isReadOnlyShellCall(tc.name, tc.args)) guard.noteChange(tc.name, tc.args);
+            },
             onRecordDeliverable: recordDeliverable,
           },
           tc,
@@ -858,7 +888,8 @@ export async function executeAssistantTurn(ctx: AgentTurnContext): Promise<strin
         );
       };
 
-      const guardChecks = currentRes.toolCalls.map((tc) => guard.check(tc.name, tc.args));
+      // Checked when a call's turn comes, because a change made before it in the batch counts
+      const guardChecks: Array<{ repeated: boolean; advisory?: string }> = [];
       const settleParallel = async (tasks: Array<{ index: number; promise: Promise<void> }>) => {
         if (tasks.length === 0) return;
         const settled = await Promise.allSettled(tasks.map((t) => t.promise));
@@ -874,8 +905,13 @@ export async function executeAssistantTurn(ctx: AgentTurnContext): Promise<strin
         for (let i = 0; i < currentRes.toolCalls.length; i++) {
           if (ctx.abortSignal.aborted) break;
           const tc = currentRes.toolCalls[i];
-          const chk = guardChecks[i];
-          if (!chk.repeated && canRunInParallel(tc)) {
+          const willRunAlone = !canRunInParallel(tc);
+          if (willRunAlone && trackedParallel.length > 0) {
+            await settleParallel(trackedParallel.splice(0, trackedParallel.length));
+          }
+          const chk = guard.check(tc.name, tc.args);
+          guardChecks.push(chk);
+          if (!chk.repeated && !willRunAlone) {
             trackedParallel.push({ index: i, promise: runSingleTool(i, tc, chk) });
           } else {
             if (trackedParallel.length > 0) {
@@ -941,7 +977,8 @@ export async function executeAssistantTurn(ctx: AgentTurnContext): Promise<strin
             const em = extraMessages[i];
             const limit = i >= extraMessages.length - 2 ? 1200 : 480;
             if (em.role === "tool" && typeof em.content === "string" && em.content.length > limit) {
-              em.content = `${em.content.slice(0, limit)}\n… [compacted tool output]`;
+              const saved = em.content.match(/\[Full \d+-char output spilled to: [^\]]+\]/)?.[0] ?? "";
+              em.content = `${em.content.slice(0, limit)}\n… [compacted tool output] ${saved}`.trimEnd();
             }
           }
           currentRes = await invokeStream(messagesForApi, extraMessages, allowMoreTools);
@@ -1001,6 +1038,7 @@ export async function executeAssistantTurn(ctx: AgentTurnContext): Promise<strin
           routeReason,
           failoverFrom,
           truncated: isTruncated || undefined,
+          interrupted: currentRes.incomplete || undefined,
           ...withVersion(nextVersion),
         };
       }),

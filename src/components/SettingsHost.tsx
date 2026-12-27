@@ -101,7 +101,11 @@ export function SettingsHost(props: SettingsHostProps) {
         runningModelId={store.runningModelId}
         busyModelId={store.busyModelId}
         engineLog={store.engineLog}
-        onStartModel={(m) => void actions.handleStartModel(m)}
+        onStartModel={(m) => {
+          // Picked by hand: the next message must not go to another model
+          store.autoRoute.set(false);
+          void actions.handleStartModel(m);
+        }}
         onStopEngine={actions.handleStopEngine}
         onEngineInstalled={actions.handleEngineInstalled}
         onDownloadModel={(m) => void actions.handleDownloadModel(m)}
@@ -183,6 +187,7 @@ export function SettingsHost(props: SettingsHostProps) {
           store.cloudProviderModels.update((prev) => ({ ...prev, [providerId]: models }));
         }}
         onActivateCloudModel={(providerId, baseUrl, model) => {
+          store.autoRoute.set(false);
           activateCloudModel(providerId as CloudProviderId, model, baseUrl);
         }}
         customSkills={store.customSkills}
@@ -315,6 +320,7 @@ export function SettingsHost(props: SettingsHostProps) {
         }}
         gatewayRunning={store.gatewayRunning}
         onToggleGateway={() => void actions.handleToggleGateway()}
+        pairingUnreadable={store.pairingUnreadable}
         phoneAccess={store.phoneAccess}
         onTogglePhoneAccess={() => void actions.handleTogglePhoneAccess()}
         connectedMobilePeers={store.connectedMobilePeers}

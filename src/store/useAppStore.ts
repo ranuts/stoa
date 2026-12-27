@@ -6,6 +6,7 @@ import type { PendingWebSetupState } from "../components/WebSetupModal";
 import type { SettingsTab } from "../components/EngineDrawer";
 import type { StreamingOverlay } from "../components/MessageList";
 import type { RightDockTab } from "../components/WorkspacePanel";
+import type { DetectedCliAgent } from "../cli-backend";
 import { cleanModelDisplayName } from "../desktop-bridge";
 import type { DiscoveredGguf, DownloadProgress, LocalModelPaths, SpecMode } from "../engine";
 import { buildHardwareProfile, type ContextMode, type HardwareProfile } from "../fit";
@@ -24,7 +25,7 @@ import { MODELS, type ModelSpec } from "../models";
 import { isDesktopPlatform, isMobilePlatform, isWebPlatform } from "../platform";
 import { DEFAULT_BASE_URL, PRESETS } from "../presets";
 import { setProviderFailoverOrder } from "../provider-pool";
-import type { AttachedDocument } from "../rag";
+import { sessionContextTokens, type AttachedDocument } from "../rag";
 import type { PersistedState } from "../storage";
 import { deletePersistedThread } from "../storage";
 import { applyThemePreference, type ThemePreference } from "../theme";
@@ -87,7 +88,7 @@ export function parsePort(url: string): number {
 
 export function createAppStore(mobile: boolean) {
   const web = isWebPlatform();
-  const firstSession = makeSession(web ? "Stoa Web" : "Local Workbench");
+  const firstSession = makeSession(web ? "Stoa Web" : getStrings(detectDefaultLocale()).newThread);
   const sessions = signal<Session[]>([firstSession]);
   const activeSessionId = signal<string>(firstSession.id);
   const searchOpen = signal<boolean>(false);
@@ -147,6 +148,8 @@ export function createAppStore(mobile: boolean) {
   const autoStartModel = signal<boolean>(true);
   const gatewayAutoStart = signal<boolean>(false);
   const phoneAccess = signal<boolean>(false);
+  /** The keychain did not give out the saved pairing, so phones stay off until it does or it is renewed. */
+  const pairingUnreadable = signal(false);
   const backgroundMode = signal<boolean>(true);
   const cloudVoice = signal<boolean>(false);
   const lastModelId = signal<string>("");
@@ -207,6 +210,10 @@ export function createAppStore(mobile: boolean) {
     detail: "",
   });
   const notice = signal<string>("");
+  /** Stands apart from the notices, so that a later one cannot take the way back away. */
+  const undoOffer = signal<{ text: string; undo: () => void } | null>(null);
+  /** Subscriptions whose command-line tool is installed and signed in. */
+  const readyClis = signal<DetectedCliAgent[]>([]);
 
   const draft = signal<string>("");
   const pendingImages = signal<ImageAttachment[]>([]);
@@ -266,13 +273,8 @@ export function createAppStore(mobile: boolean) {
   });
 
   const estimatedContextTokens = computed(() => {
-    const msgs = activeSession().messages;
-    if (msgs.length === 0) return 0;
-    const chars = msgs.reduce(
-      (sum, m) => sum + m.content.length + (m.reasoning?.length ?? 0),
-      0,
-    );
-    return Math.max(1, Math.round(chars / 3.2));
+    const session = activeSession();
+    return session.messages.length === 0 ? 0 : Math.max(1, sessionContextTokens(session));
   });
 
   const contextOccupancyLabel = computed(() => {
@@ -350,6 +352,7 @@ export function createAppStore(mobile: boolean) {
     autoStartModel,
     gatewayAutoStart,
     phoneAccess,
+    pairingUnreadable,
     backgroundMode,
     cloudVoice,
     lastModelId,
@@ -398,6 +401,8 @@ export function createAppStore(mobile: boolean) {
     engineLog,
     status,
     notice,
+    undoOffer,
+    readyClis,
     draft,
     pendingImages,
     attachedDocs,

@@ -2,7 +2,7 @@ import type { SlashCommand } from "../commands";
 import type { SettingsTab } from "../components/EngineDrawer";
 import { tr } from "../i18n";
 import { workspaceScopeName } from "../memory";
-import { compactConversationHistory } from "../rag";
+import { compactSession } from "../rag";
 import { nextId, openOrCreateEmptyThread, type AppStore } from "../store/useAppStore";
 import type { Session } from "../types";
 
@@ -59,9 +59,11 @@ export function dispatchSlashCommand(
   if (cmd.id === "compact") {
     const cur = store.sessions().find((s) => s.id === ctx.sessionId);
     if (!cur || cur.messagesLoaded === false) return;
-    const compacted = compactConversationHistory(cur.messages, 1000, 4);
-    ctx.updateSession(cur.id, (s) => ({ ...s, messages: compacted }));
-    ctx.showNotice(tr(store.locale(), "notices.compactedHistory", { count: compacted.length }));
+    const compacted = compactSession(cur);
+    if (compacted !== cur) ctx.updateSession(cur.id, (s) => compactSession(s));
+    ctx.showNotice(
+      tr(store.locale(), compacted === cur ? "notices.nothingToCompact" : "notices.contextCompacted"),
+    );
     return;
   }
   if (cmd.id === "thinking") {

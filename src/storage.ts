@@ -4,7 +4,7 @@ import process from "process";
 import type { CustomSkill } from "./commands";
 import type { SpecMode } from "./engine";
 import type { ContextMode } from "./fit";
-import type { Locale } from "./i18n";
+import { detectDefaultLocale, getStrings, type Locale } from "./i18n";
 import type { ModelSpec } from "./models";
 import type { ThemePreference } from "./theme";
 import type { SearchApiProvider } from "./web";
@@ -78,6 +78,7 @@ interface ThreadMeta {
   workspaceDir?: string;
   searchSnippet?: string;
   forkOriginCount?: number;
+  compactedThroughId?: string;
   cliSessionIds?: Session["cliSessionIds"];
   cliSyncedIds?: Session["cliSyncedIds"];
   failed?: boolean;
@@ -339,7 +340,7 @@ async function recoverOrphanThreads(tDir: string, knownFiles: Set<string>): Prom
       const firstUser = messages.find((m) => m.role === "user" && m.content.trim());
       out.push({
         id: name.slice(0, -".jsonl".length),
-        title: firstUser?.content.trim().slice(0, 32) || "Recovered Thread",
+        title: firstUser?.content.trim().slice(0, 32) || getStrings(detectDefaultLocale()).newThread,
         updatedAt: Number(stat.mtimeMs) || Date.now(),
         messages: [],
         messagesLoaded: false,
@@ -529,6 +530,7 @@ export function savePersistedState(
             pinned: s.pinned,
             workspaceDir: s.workspaceDir,
             forkOriginCount: s.forkOriginCount,
+            compactedThroughId: s.compactedThroughId,
             cliSessionIds: s.cliSessionIds,
             cliSyncedIds: s.cliSyncedIds,
             failed: hasFailed(s) || undefined,
@@ -611,15 +613,41 @@ export function savePersistedState(
   return saveQueue;
 }
 
+/** The part of a message around the first match, or undefined. `query` is lower case. */
+export function matchExcerpt(messages: ChatMessage[], query: string): string | undefined {
+  for (const m of messages) {
+    const idx = m.content.toLowerCase().indexOf(query);
+    if (idx === -1) continue;
+    const start = Math.max(0, idx - 36);
+    const end = Math.min(m.content.length, idx + query.length + 72);
+    const raw = m.content.slice(start, end).replace(/\s+/g, " ").trim();
+    return `${start > 0 ? "…" : ""}${raw}${end < m.content.length ? "…" : ""}`;
+  }
+  return undefined;
+}
+
 /**
- * Full-text search across thread titles, loaded message bodies, and lazy search snippets.
+ * Searches the files of threads that are not in memory, newest first, and reports each match.
+ * Stops when `isStale` says that the query changed.
  */
-export function searchSessionsFullText(sessions: Session[], query: string): Session[] {
+export async function searchThreadFiles(
+  sessions: Session[],
+  query: string,
+  isStale: () => boolean,
+  onMatch: (id: string, excerpt: string) => void,
+  dataDir = process.dataDir,
+): Promise<void> {
+  const tDir = threadsDirPath(dataDir);
   const q = query.trim().toLowerCase();
-  if (!q) return sessions;
-  return sessions.filter((s) => {
-    if (s.title.toLowerCase().includes(q)) return true;
-    if (s.searchSnippet && s.searchSnippet.toLowerCase().includes(q)) return true;
-    return s.messages.some((m) => m.content.toLowerCase().includes(q));
-  });
+  if (!tDir || !q) return;
+  // Files hold JSON, so most can be ruled out without parsing them
+  const escaped = JSON.stringify(q).slice(1, -1);
+  for (const s of sessions) {
+    if (s.messagesLoaded !== false) continue;
+    const raw = await fs.readFile(`${tDir}/${safeThreadFile(s.id)}`, "utf8").catch(() => "");
+    if (isStale()) return;
+    if (!raw.toLowerCase().includes(escaped)) continue;
+    const excerpt = matchExcerpt(parseThreadLines(raw).messages, q);
+    if (excerpt) onMatch(s.id, excerpt);
+  }
 }

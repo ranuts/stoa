@@ -542,14 +542,21 @@ export function createTurnController(hooks: TurnControllerHooks) {
     syncQueuedLabels();
   }
 
-  /** Stops the work of deleted threads and drops what they still had queued. */
-  function discardSessions(ids: string[]) {
+  /** Stops the work of deleted threads and drops what they still had queued. Returns how to queue it again. */
+  function discardSessions(ids: string[]): () => void {
     const gone = new Set(ids);
+    const dropped = queuedEntries.filter((e) => gone.has(e.sessionId));
     const kept = queuedEntries.filter((e) => !gone.has(e.sessionId));
     queuedEntries.splice(0, queuedEntries.length, ...kept);
     syncQueuedLabels();
     const running = store.generatingSessionId();
     if (running && gone.has(running)) activeAbort?.abort();
+    return () => {
+      if (dropped.length === 0) return;
+      queuedEntries.push(...dropped);
+      syncQueuedLabels();
+      if (!store.isGenerating() && !turnLock) drainQueuedPrompt();
+    };
   }
 
   /** Wakes a downloaded model when none answers. Resolves with what went wrong, or null. */

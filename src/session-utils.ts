@@ -1,22 +1,6 @@
 import type { Session } from "./types";
 
 /**
- * Filters conversation threads by title or any message content (case-insensitive).
- */
-export function filterSessions(sessions: Session[], query: string): Session[] {
-  const q = query.trim().toLowerCase();
-  if (!q) return sessions;
-  return sessions.filter((s) => {
-    if (s.title.toLowerCase().includes(q)) return true;
-    return s.messages.some(
-      (m) =>
-        m.content.toLowerCase().includes(q) ||
-        (m.reasoning ? m.reasoning.toLowerCase().includes(q) : false),
-    );
-  });
-}
-
-/**
  * Exports a session into clean, portable Markdown including optional reasoning
  * blocks and per-turn telemetry.
  */
@@ -48,6 +32,7 @@ export function forkSessionAtMessage(
   session: Session,
   messageId: string,
   newId: string,
+  suffix = " (branch)",
 ): { forked: Session; draftText: string } | null {
   const idx = session.messages.findIndex((m) => m.id === messageId);
   if (idx < 0) return null;
@@ -56,7 +41,7 @@ export function forkSessionAtMessage(
   return {
     forked: {
       id: newId,
-      title: `${session.title} (branch)`,
+      title: session.title.endsWith(suffix) ? session.title : `${session.title}${suffix}`,
       messages: prefix,
       workspaceDir: session.workspaceDir,
       forkOriginCount: prefix.length > 0 ? prefix.length : undefined,

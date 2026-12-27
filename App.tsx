@@ -17,6 +17,7 @@ import type { SettingsTab } from "./src/components/EngineDrawer";
 import { Icon } from "./src/components/Icon";
 import { MessageList } from "./src/components/MessageList";
 import { MobileRemoteHub } from "./src/components/MobileRemoteHub";
+import { PairLinkModal } from "./src/components/PairLinkModal";
 import { ModalHost } from "./src/components/ModalHost";
 import { RemoteModelSheet } from "./src/components/RemoteModelSheet";
 import { withOpenThread } from "./src/remote-sessions";
@@ -35,7 +36,10 @@ import { registerAppLifecycle } from "./src/controllers/lifecycle-controller";
 import { createModalQueues } from "./src/controllers/modal-queues";
 import { createRemoteBridgeController } from "./src/controllers/remote-bridge";
 import {
-  batchDeleteSessionsByIds,
+  deleteSessionsWithUndo,
+  DELETE_UNDO_MS,
+  finishPendingDeletes,
+  keepDeletedSession,
   clearWorkspace,
   forkSessionAtMessage,
   handleDroppedFileUris,
@@ -74,7 +78,7 @@ import {
   unreadNotificationCount,
 } from "./src/notifications";
 import {
-  compactConversationHistory,
+  compactSession,
   mountFileFromPath,
   pickLocalDocuments,
 } from "./src/rag";
@@ -168,9 +172,6 @@ function App() {
     handleToggleSpeak,
   } = createVoiceController({ desktop, store, focusComposer, showNotice });
 
-  // Deleting a thread by shortcut cannot be undone, so it takes a second press
-  let armedDelete: { id: string; at: number } | null = null;
-
   // Auto mode can only be turned on at the desktop itself
   const cycleRemotePermission = () => {
     const cfg = store.remoteDesktop();
@@ -212,6 +213,11 @@ function App() {
   effect(() => {
     if (!mobile || !isMobileNative) return;
     const offBack = BackHandler.on("press", () => {
+      const link = remoteBridge.pendingPairLink();
+      if (link) {
+        link.resolve(false);
+        return true;
+      }
       const pendingAppr = store.asksInPage() ? null : store.pendingApproval();
       if (pendingAppr) {
         pendingAppr.resolve({ decision: "deny" });
@@ -333,10 +339,33 @@ function App() {
     cancelPendingPrompts,
   } = createModalQueues(store);
 
+  /** Where another device is connected: its own page on a phone, the settings elsewhere. */
+  function openConnectPage() {
+    if (mobile && isMobileNative) computerPageOpen.set(true);
+    else openDrawer("network");
+  }
+
   function deleteSessions(ids: string[]) {
-    turns.discardSessions(ids);
+    const title = store.sessions().find((s) => s.id === ids[0])?.title ?? "";
+    const bringBack = deleteSessionsWithUndo(store, ids);
+    // Aborting comes second: what the answer had so far is kept first
+    const queueAgain = turns.discardSessions(ids);
     for (const id of ids) clearSessionApprovals(id);
-    batchDeleteSessionsByIds(store, ids);
+    const offer = {
+      text:
+        ids.length === 1
+          ? tr(store.locale(), "notices.deletedThread", { title })
+          : tr(store.locale(), "notices.deletedThreads", { count: ids.length }),
+      undo: () => {
+        store.undoOffer.set(null);
+        bringBack();
+        queueAgain();
+      },
+    };
+    store.undoOffer.set(offer);
+    setTimeout(() => {
+      if (store.undoOffer() === offer) store.undoOffer.set(null);
+    }, DELETE_UNDO_MS);
   }
 
   const actions = createEngineActions({
@@ -350,6 +379,7 @@ function App() {
     onRemoteCommand: (cmd) => {
       if (cmd.type === "prompt") {
         const { sessionId } = cmd;
+        if (sessionId) keepDeletedSession(sessionId);
         if (sessionId && !store.sessions().some((s) => s.id === sessionId)) {
           store.sessions.update((list) => [
             { ...makeSession(store.t().newThread), id: sessionId },
@@ -491,7 +521,7 @@ function App() {
     },
     stopEngine: () => actions.handleStopEngine(),
     sendPrompt: (text, sessionId) => void sendPrompt(text, sessionId, []),
-    onPairDeepLink: remoteBridge.pairDesktopFromLink,
+    onPairDeepLink: (raw) => void remoteBridge.pairDesktopFromDeepLink(raw),
   });
 
   // Native macOS Menu Bar, Tray, and Quit Mode
@@ -580,18 +610,7 @@ function App() {
       openDrawer: toggleDrawer,
       chooseWorkspaceDir: () => void actions.handleChooseWorkspaceDir(),
       focusComposer,
-      deleteActiveSession: () => {
-        const { id, title } = store.activeSession();
-        if (armedDelete?.id !== id || Date.now() - armedDelete.at > 4000) {
-          armedDelete = { id, at: Date.now() };
-          showNotice(tr(store.locale(), "notices.confirmDeleteThread", { title }));
-          return false;
-        }
-        armedDelete = null;
-        deleteSessions([id]);
-        showNotice(tr(store.locale(), "notices.deletedThread"));
-        return true;
-      },
+      deleteActiveSession: () => deleteSessions([store.activeSession().id]),
       showNotice,
       abortGeneration: () => abortActiveTurn(),
       dismissNotifications: () => {
@@ -635,7 +654,10 @@ function App() {
           }
         }
       },
-      onQuit: saveNow,
+      onQuit: async () => {
+        await finishPendingDeletes();
+        await saveNow();
+      },
       onToggleQuickAsk: () => store.quickAskOpen.update((v) => !v),
       onOpenQuickAsk: () => store.quickAskOpen.set(true),
       onNewThread: () => {
@@ -764,6 +786,12 @@ function App() {
     const label = store.locale() === "zh" && prov.labelZh ? prov.labelZh : prov.label;
     showNotice(`${label} · ${model}`);
   }
+
+  /** A signed-in subscription that can answer at once, while nothing on this computer can. */
+  const readyCli = () =>
+    desktop && Object.keys(store.cachedModels()).every((id) => !store.cachedModels()[id])
+      ? (store.readyClis()[0] ?? null)
+      : null;
 
   const renderComposer = (popoverPlacement: "up" | "down" = "up", task?: TaskComposerOptions) => (
     <Composer
@@ -926,11 +954,9 @@ function App() {
       contextPercent={contextPercent}
       onCompactContext={() => {
         const s = store.activeSession();
-        if (s.messages.length > 4) {
-          const compacted = compactConversationHistory(s.messages, 2400, 3);
-          updateSession(s.id, (cur) => ({ ...cur, messages: compacted, updatedAt: Date.now() }));
-          showNotice(tr(store.locale(), "notices.compactedHistory", { count: compacted.length }));
-        }
+        const shorter = compactSession(s) !== s;
+        if (shorter) updateSession(s.id, compactSession);
+        showNotice(tr(store.locale(), shorter ? "notices.contextCompacted" : "notices.nothingToCompact"));
       }}
       promptHistory={promptHistory}
       isVoiceRecording={voiceRecording}
@@ -1319,7 +1345,7 @@ function App() {
             if (!desktop) store.modelsSubTab.set("cloud");
             openDrawer("models");
           }}
-          onOpenNetwork={() => openDrawer("network")}
+          onOpenNetwork={openConnectPage}
           onToggleWorkspacePanel={toggleWorkspacePanel}
           mainView={store.mainView}
           onNewThread={() => {
@@ -1408,25 +1434,25 @@ function App() {
                       const modeTag = store.routeTarget() === "cloud" ? "Cloud" : "Local";
                       return `${modeTag} · ${store.currentModelDisplay()}`;
                     }
+                    const cli = readyCli();
+                    if (cli) {
+                      return tr(store.locale(), "notices.useSubscription", {
+                        name: cli.label.replace(/ CLI\b.*$/, ""),
+                      });
+                    }
                     return tr(store.locale(), web ? "web.welcomeSetupKey" : "a11y.chooseModelOrCloud");
                   }}
                   onOpenModels={() => {
+                    const cli = readyCli();
+                    if (cli) {
+                      store.autoRoute.set(false);
+                      activateCloudModel(cli.providerId as CloudProviderId, cli.discoveredModels[0]);
+                      return;
+                    }
                     if (!desktop) store.modelsSubTab.set("cloud");
                     openDrawer("models");
                   }}
-                  onOpenNetwork={() => {
-                    openDrawer("network");
-                  }}
-                  onPastePairDesktop={() => {
-                    void Clipboard.readText().then((raw) => {
-                      const trimmed = (raw ?? "").trim();
-                      if (!trimmed) {
-                        showNotice(tr(store.locale(), "settings.clipboardEmpty"));
-                        return;
-                      }
-                      remoteBridge.pairDesktopFromLink(trimmed);
-                    });
-                  }}
+                  onOpenNetwork={openConnectPage}
                   onSelectStarter={(prompt) => {
                     if (prompt.endsWith("\n\n")) {
                       store.draft.set(prompt);
@@ -1496,6 +1522,10 @@ function App() {
           onNotice={showNotice}
           onClose={() => store.workspacePanelOpen.set(false)}
         />
+      </If>
+
+      <If when={remoteBridge.pendingPairLink() !== null}>
+        <PairLinkModal locale={store.locale} pending={remoteBridge.pendingPairLink} />
       </If>
 
       {/* The paired computer, a page over the conversation */}

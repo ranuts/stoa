@@ -6,46 +6,6 @@
 export const BLACK_FRAME_MAX_CH = 10;
 export const BLACK_FRAME_MAX_AVG = 1.5;
 
-/**
- * Classifies a downsampled 24-bit BGR or 32-bit BGRA BMP buffer as a solid-black
- * capture (asleep/locked macOS display or missing Screen Recording permission).
- * Uses AND semantics so dark fullscreen terminals with sparse bright text are never blocked.
- */
-export function isBlackBmpBytes(bmp: Uint8Array): boolean {
-  if (!bmp || bmp.byteLength < 70) return false;
-  const view = new DataView(bmp.buffer, bmp.byteOffset, bmp.byteLength);
-  const offset = view.getUint32(10, true);
-  const width = Math.abs(view.getInt32(18, true));
-  const height = Math.abs(view.getInt32(22, true));
-  const bpp = view.getUint16(28, true);
-  if (offset >= bmp.byteLength || width <= 0 || height <= 0 || (bpp !== 24 && bpp !== 32)) {
-    return false;
-  }
-  const bytesPerPixel = bpp / 8;
-  const rowStride = Math.ceil((width * bytesPerPixel) / 4) * 4;
-  let maxCh = 0;
-  let sum = 0;
-  let count = 0;
-  for (let row = 0; row < height; row++) {
-    const rowStart = offset + row * rowStride;
-    if (rowStart + width * bytesPerPixel > bmp.byteLength) break;
-    for (let col = 0; col < width; col++) {
-      const px = rowStart + col * bytesPerPixel;
-      const b = bmp[px] ?? 0;
-      const g = bmp[px + 1] ?? 0;
-      const r = bmp[px + 2] ?? 0;
-      if (b > maxCh) maxCh = b;
-      if (g > maxCh) maxCh = g;
-      if (r > maxCh) maxCh = r;
-      sum += b + g + r;
-      count += 3;
-    }
-  }
-  if (count === 0) return false;
-  const avg = sum / count;
-  return maxCh < BLACK_FRAME_MAX_CH && avg < BLACK_FRAME_MAX_AVG;
-}
-
 export const EMBEDDED_GATEWAY_SCRIPT = `import { execFile as execFileCb, spawn as spawnChild } from "node:child_process";
 import crypto from "node:crypto";
 import http from "node:http";
@@ -60,7 +20,9 @@ const rl = readline.createInterface({ input: process.stdin, crlfDelay: Infinity 
 let cfgResolve;
 const cfgPromise = new Promise((r) => { cfgResolve = r; });
 let latestDesktopState = null;
-const stateEpoch = Date.now().toString(36);
+// Names this run: a phone repeats it in every command, so nothing recorded before a restart is accepted after it
+const stateEpoch = crypto.randomUUID().slice(0, 13);
+const startedAt = Date.now();
 let stateCount = 0;
 let latestWireSnapshot = null;
 const connectedPeers = new Map();
@@ -82,7 +44,7 @@ function emitPeers(force = false) {
       name: info.name,
       platform: info.platform,
       transport: "relay",
-      ip: info.ip || "5G",
+      ip: info.ip || "",
       lastSeenAt: info.lastSeenAt || now,
     });
   }
@@ -183,11 +145,74 @@ let FAILOVER_CANDIDATES = [];
 const AUTH_TOKEN = String(cfg.authToken || "");
 const COMPANION_TOKEN = String(cfg.companionToken || AUTH_TOKEN);
 const E2EE_KEY = String(cfg.e2eeKey || "");
-const PAIR_PIN = String(cfg.pairPin || "").replace(/\\D/g, "").slice(0, 6);
+let PAIR_PIN = String(cfg.pairPin || "").replace(/\\D/g, "").slice(0, 6);
 const pinAttemptsByIp = new Map();
 // Across all addresses, for the life of one code
 const MAX_PIN_ATTEMPTS = 30;
 let pinAttempts = 0;
+// Across all codes until phone access is turned on again: new codes alone would let somebody guess for months
+const MAX_WRONG_PINS = 300;
+let wrongPins = 0;
+const PIN_LIFETIME_MS = 10 * 60_000;
+const PIN_SESSION_MS = 60_000;
+const MAX_PIN_SESSIONS = 60;
+const MAX_PIN_SESSIONS_PER_IP = 3;
+const pinSessions = new Map();
+/** A new code after every use and every ten minutes, so one that was worked out late is worth nothing. */
+function renewPairPin() {
+  PAIR_PIN = String(crypto.randomInt(100000, 1000000));
+  pinAttempts = 0;
+  pinSessions.clear();
+  console.log(JSON.stringify({ __stoa_pin: PAIR_PIN }));
+}
+if (PAIR_PIN) setInterval(renewPairPin, PIN_LIFETIME_MS).unref?.();
+
+// Desktop side of src/pin-pairing.ts, which explains the scheme and its limits.
+const PIN_AAD = new TextEncoder().encode("stoa-pair-v2");
+/** Null when too many phones are at it. One address only ever pushes out its own sessions. */
+async function openPinSession(phonePub, ip) {
+  const { subtle } = globalThis.crypto;
+  const curve = { name: "ECDH", namedCurve: "P-256" };
+  const peer = await subtle.importKey("raw", phonePub, curve, false, []);
+  const pair = await subtle.generateKey(curve, false, ["deriveBits"]);
+  const pub = new Uint8Array(await subtle.exportKey("raw", pair.publicKey));
+  const shared = Buffer.from(await subtle.deriveBits({ name: "ECDH", public: peer }, pair.privateKey, 256));
+  const salt = crypto.createHash("sha256").update(PIN_AAD).update(phonePub).update(pub).digest();
+  const id = crypto.randomUUID();
+  const now = Date.now();
+  for (const [key, s] of pinSessions) {
+    if (now - s.at > PIN_SESSION_MS) pinSessions.delete(key);
+  }
+  const own = [...pinSessions].filter(([, s]) => s.ip === ip);
+  if (own.length >= MAX_PIN_SESSIONS_PER_IP) pinSessions.delete(own[0][0]);
+  if (pinSessions.size >= MAX_PIN_SESSIONS) return null;
+  pinSessions.set(id, { shared, salt, ip, at: now });
+  return { v: 2, id, pub: Buffer.from(pub).toString("base64") };
+}
+/** The encrypted credentials for a phone that proved it knows the code, else null. A session is good for one try. */
+async function redeemPinSession(id, proof, secrets) {
+  const session = pinSessions.get(id);
+  pinSessions.delete(id);
+  if (!session) return null;
+  const pin = PAIR_PIN;
+  const { subtle } = globalThis.crypto;
+  const pinKey = await subtle.importKey("raw", new TextEncoder().encode(pin), "PBKDF2", false, ["deriveBits"]);
+  const slowPin = await subtle.deriveBits(
+    { name: "PBKDF2", hash: "SHA-256", salt: session.salt, iterations: 600000 }, pinKey, 256);
+  const root = await subtle.importKey(
+    "raw", Buffer.concat([session.shared, Buffer.from(slowPin)]), "HKDF", false, ["deriveBits"]);
+  const expand = async (info) => Buffer.from(await subtle.deriveBits(
+    { name: "HKDF", hash: "SHA-256", salt: session.salt, info: new TextEncoder().encode(info) }, root, 256));
+  if (!safeEqualStr(proof, (await expand("proof")).toString("base64"))) return null;
+  const key = await subtle.importKey("raw", await expand("secrets"), { name: "AES-GCM" }, false, ["encrypt"]);
+  const iv = globalThis.crypto.getRandomValues(new Uint8Array(12));
+  const ct = await subtle.encrypt(
+    { name: "AES-GCM", iv, additionalData: PIN_AAD }, key, new TextEncoder().encode(JSON.stringify(secrets)));
+  // Two phones may have proved the same code at the same time: the first one gets it
+  if (PAIR_PIN !== pin) return null;
+  renewPairPin();
+  return { v: 2, iv: Buffer.from(iv).toString("base64"), ct: Buffer.from(ct).toString("base64") };
+}
 
 let e2eeCryptoKeyPromise = null;
 function b64ToU8(b64) {
@@ -218,7 +243,7 @@ async function encryptE2eeEnvelope(payload, kind, delta = false) {
   if (!key) return null;
   const iv = new Uint8Array(12);
   globalThis.crypto.getRandomValues(iv);
-  const plain = new TextEncoder().encode(JSON.stringify({ ...payload, _ts: Date.now() }));
+  const plain = new TextEncoder().encode(JSON.stringify({ ...payload, _ts: Date.now(), _epoch: stateEpoch }));
   const ct = await globalThis.crypto.subtle.encrypt(
     { name: "AES-GCM", iv, additionalData: e2eeAad(kind, delta) },
     key,
@@ -233,7 +258,9 @@ async function encryptE2eeEnvelope(payload, kind, delta = false) {
   };
 }
 const seenCommandIvs = new Map();
-/** Opens a phone command. Returns null for a wrong key, a stale timestamp or an envelope seen before. */
+// The phone resends once with the current run's name
+const STALE_RUN = { stale: true, error: "The desktop restarted. Try again." };
+/** Opens a phone command: null for a wrong key, a stale timestamp or an envelope seen before, STALE_RUN for one meant for an earlier run. */
 async function decryptCommandEnvelope(env) {
   const key = await getE2eeKeyObj();
   if (!key || typeof env?.iv !== "string" || typeof env?.ct !== "string") return null;
@@ -251,6 +278,8 @@ async function decryptCommandEnvelope(env) {
     for (const [seenIv, at] of seenCommandIvs) {
       if (now - at > E2EE_WINDOW_MS * 2) seenCommandIvs.delete(seenIv);
     }
+    // Phones from before the run's name existed are judged by their clock
+    if (typeof parsed._epoch === "string" ? parsed._epoch !== stateEpoch : parsed._ts < startedAt) return STALE_RUN;
     const ivKey = Buffer.from(iv).toString("base64");
     if (seenCommandIvs.has(ivKey)) return null;
     seenCommandIvs.set(ivKey, now);
@@ -312,6 +341,7 @@ function emitRemoteCmd(cmd) {
 const RELAY_ORIGIN = trimSlash(String(cfg.relayOrigin || ""));
 const RELAY_SECRET = String(cfg.relaySecret || "");
 const RELAY_ROOM_ID = String(cfg.relayRoomId || "");
+const DESKTOP_SECRET = String(cfg.desktopSecret || "");
 const KEEP_AWAKE = cfg.keepAwake !== false;
 const MAX_BODY_BYTES = 10 * 1024 * 1024;
 let tmpSeq = 0;
@@ -640,7 +670,39 @@ if (RELAY_ORIGIN && RELAY_ROOM_ID && COMPANION_TOKEN && E2EE_KEY) {
       "stoa.v2",
       "auth." + Buffer.from(COMPANION_TOKEN).toString("base64url"),
       ...(RELAY_SECRET ? ["key." + Buffer.from(RELAY_SECRET).toString("base64url")] : []),
+      // Never part of a pairing link: it keeps phones from connecting as this desktop
+      ...(DESKTOP_SECRET ? ["desk." + Buffer.from(DESKTOP_SECRET).toString("base64url")] : []),
     ];
+    let reportedRelay = "";
+    const reportRelay = (state, reason = "") => {
+      const line = JSON.stringify({ __stoa_relay: state, reason });
+      if (line === reportedRelay) return;
+      reportedRelay = line;
+      console.log(line);
+    };
+    /** A refused WebSocket does not say why, so the same question is asked over HTTP. */
+    const explainRelayFailure = async () => {
+      try {
+        const res = await fetch(\`\${RELAY_ORIGIN}/room/\${RELAY_ROOM_ID}/stoa/v1/status?role=desktop\`, {
+          headers: {
+            Authorization: "Bearer " + COMPANION_TOKEN,
+            ...(RELAY_SECRET ? { "X-Relay-Secret": RELAY_SECRET } : {}),
+            ...(DESKTOP_SECRET ? { "X-Stoa-Desktop": DESKTOP_SECRET } : {}),
+          },
+          signal: AbortSignal.timeout(8000),
+        });
+        const body = await res.json().catch(() => null);
+        const code = body?.error?.code;
+        if (typeof code === "string") return code;
+        if (res.status === 503) return "not_configured";
+        // A relay from before the codes: 403 can only be its own secret here, 401 an unknown token
+        if (res.status === 403) return "relay_secret";
+        if (res.status === 401) return "credentials";
+        return typeof body?.ok === "boolean" ? "interrupted" : "not_relay";
+      } catch {
+        return "unreachable";
+      }
+    };
     let ws = null;
     let backoffMs = 2000;
     let pingTimer = null;
@@ -735,14 +797,20 @@ if (RELAY_ORIGIN && RELAY_ROOM_ID && COMPANION_TOKEN && E2EE_KEY) {
       const snap = latestWireSnapshot;
       const askId = String(snap?.pendingApproval?.id || snap?.pendingQuestion?.id || "");
       const running = snap?.isGenerating ? String(snap.generatingSessionId || snap.activeSessionId || "") : "";
+      const isOpen = Boolean(ws && ws.readyState === 1);
       const event = askId && askId !== notifiedAskId
         ? "approval"
         : runningSessionId && running !== runningSessionId ? "reply" : "";
+      if (isOpen && notifiedAskId && askId !== notifiedAskId) {
+        try { ws.send(JSON.stringify({ type: "notify_cancel" })); } catch {}
+      }
+      if (event) {
+        // Kept for the next connection: marking it as told now would lose it
+        if (!isOpen) return;
+        try { ws.send(JSON.stringify({ type: "notify", event })); } catch { return; }
+      }
       notifiedAskId = askId;
       runningSessionId = running;
-      if (event && ws && ws.readyState === 1) {
-        try { ws.send(JSON.stringify({ type: "notify", event })); } catch {}
-      }
     };
     onDesktopStateChanged = () => {
       sendStateNow(false);
@@ -763,9 +831,13 @@ if (RELAY_ORIGIN && RELAY_ROOM_ID && COMPANION_TOKEN && E2EE_KEY) {
       try {
         const sock = new globalThis.WebSocket(wsUrl, wsProtocols);
         ws = sock;
+        let opened = false;
         sock.addEventListener("open", () => {
           backoffMs = 2000;
+          opened = true;
+          reportRelay("connected");
           sendStateNow(true);
+          notifyRelay();
           if (pingTimer) clearInterval(pingTimer);
           if (pongTimer) { clearTimeout(pongTimer); pongTimer = null; }
           // "ping" is answered at Cloudflare edge without waking Durable Object from hibernation
@@ -808,13 +880,17 @@ if (RELAY_ORIGIN && RELAY_ROOM_ID && COMPANION_TOKEN && E2EE_KEY) {
             if (msg && msg.type === "e2ee" && msg.iv && msg.ct) {
               void decryptCommandEnvelope(msg).then((cmd) => {
                 // The phone waits for this answer: a socket send alone does not prove that anything arrived
-                const answer = (ok, error) => {
-                  void encryptE2eeEnvelope({ id: msg.iv, ok, error }, "ack").then((enc) => {
+                const answer = (ok, error, stale) => {
+                  void encryptE2eeEnvelope({ id: msg.iv, ok, error, stale }, "ack").then((enc) => {
                     if (enc && sock.readyState === 1) sock.send(JSON.stringify(enc));
                   }).catch(() => {});
                 };
                 if (!cmd || typeof cmd !== "object") {
                   answer(false);
+                  return;
+                }
+                if (cmd === STALE_RUN) {
+                  answer(false, cmd.error, true);
                   return;
                 }
                 if (cmd.type === "screen_control") {
@@ -841,12 +917,20 @@ if (RELAY_ORIGIN && RELAY_ROOM_ID && COMPANION_TOKEN && E2EE_KEY) {
             }
           } catch {}
         });
-        const scheduleReconnect = () => {
+        const scheduleReconnect = (ev) => {
           stopScreenStream();
           if (pingTimer) { clearInterval(pingTimer); pingTimer = null; }
           if (pongTimer) { clearTimeout(pongTimer); pongTimer = null; }
           if (ws === sock) ws = null;
           if (reconnectTimer) return;
+          // The room is gone for good; only new pairing credentials help
+          if (ev?.code === 4001) { reportRelay("failed", "room_closed"); return; }
+          if (opened) reportRelay("connecting");
+          else void explainRelayFailure().then((reason) => {
+            if (ws && ws.readyState === 1) return;
+            reportRelay("failed", reason);
+            if (reason === "room_closed") clearTimeout(reconnectTimer);
+          });
           const wait = backoffMs;
           backoffMs = Math.min(backoffMs * 2, 30000);
           reconnectTimer = setTimeout(connectRelayWs, wait);
@@ -856,6 +940,7 @@ if (RELAY_ORIGIN && RELAY_ROOM_ID && COMPANION_TOKEN && E2EE_KEY) {
           try { sock.close(); } catch {}
         });
       } catch {
+        reportRelay("failed", "unreachable");
         if (!reconnectTimer) {
           const wait = backoffMs;
           backoffMs = Math.min(backoffMs * 2, 30000);
@@ -863,6 +948,7 @@ if (RELAY_ORIGIN && RELAY_ROOM_ID && COMPANION_TOKEN && E2EE_KEY) {
         }
       }
     };
+    reportRelay("connecting");
     connectRelayWs();
   } else {
     // Pushing state over HTTP would look connected while every command from the phone got lost
@@ -1155,51 +1241,73 @@ async function handleRequest(req, res) {
   }
 
   if (url === "/stoa/v1/pair-pin" && req.method === "POST") {
-    if (!ALLOW_LAN || !PAIR_PIN || !COMPANION_TOKEN) {
+    if (!ALLOW_LAN || !PAIR_PIN || !COMPANION_TOKEN || !E2EE_KEY) {
       res.writeHead(403, { "Content-Type": "application/json" });
       res.end(JSON.stringify({ error: { message: "PIN pairing is not enabled" } }));
       return;
     }
+    const sendPin = (status, body) => {
+      res.writeHead(status, { "Content-Type": "application/json", "Cache-Control": "no-store" });
+      res.end(JSON.stringify(body));
+    };
+    let body = null;
+    try { body = JSON.parse((await readBody(req)).toString("utf8") || "{}"); } catch {}
+    if (!body || typeof body !== "object") {
+      sendPin(400, { error: { message: "Invalid JSON body" } });
+      return;
+    }
+    if (body.v !== 2) {
+      // Older phones send the code, and expect the credentials, in the clear
+      sendPin(426, { error: { code: "update_required", message: "Update Stoa on this phone, or scan the QR code on the computer instead." } });
+      return;
+    }
     const rawIp = String(req.socket?.remoteAddress || "").replace(/^::ffff:/, "") || "lan";
+    if (typeof body.pub === "string") {
+      try {
+        const opened = await openPinSession(b64ToU8(body.pub), rawIp);
+        if (opened) sendPin(200, opened);
+        else sendPin(429, { error: { message: "Too many PIN attempts. Wait 1 minute." } });
+      } catch {
+        sendPin(400, { error: { message: "Invalid public key" } });
+      }
+      return;
+    }
+    const session = pinSessions.get(String(body.id || ""));
+    if (!session || Date.now() - session.at > PIN_SESSION_MS) {
+      // No guess was checked, so it does not use up the code
+      sendPin(401, { error: { message: "Invalid 6-digit pairing code" } });
+      return;
+    }
     const now = Date.now();
     const bucket = (pinAttemptsByIp.get(rawIp) || []).filter((ts) => now - ts < 60000);
+    if (wrongPins >= MAX_WRONG_PINS) {
+      sendPin(403, { error: { message: "6-digit pairing is off after too many wrong codes. Turn phone access off and on, or scan the QR code." } });
+      return;
+    }
     if (pinAttempts >= MAX_PIN_ATTEMPTS) {
-      res.writeHead(403, { "Content-Type": "application/json" });
-      res.end(JSON.stringify({ error: { message: "This pairing code is locked after too many attempts. Reset pairing on the desktop." } }));
+      sendPin(403, { error: { message: "This pairing code is locked after too many attempts. A new one appears within 10 minutes; the QR code still works." } });
       return;
     }
     if (bucket.length >= 6) {
-      res.writeHead(429, { "Content-Type": "application/json" });
-      res.end(JSON.stringify({ error: { message: "Too many PIN attempts. Wait 1 minute." } }));
+      sendPin(429, { error: { message: "Too many PIN attempts. Wait 1 minute." } });
       return;
     }
-    // Counted before the body arrives: guesses sent at the same time must not all pass the check above
+    // Counted before the slow check: guesses sent at the same time must not all pass the test above
     pinAttempts += 1;
     pinAttemptsByIp.set(rawIp, [...bucket, now]);
-    let body = {};
-    try {
-      body = JSON.parse((await readBody(req)).toString("utf8") || "{}");
-    } catch {
-      res.writeHead(400, { "Content-Type": "application/json" });
-      res.end(JSON.stringify({ error: { message: "Invalid JSON body" } }));
-      return;
-    }
-    const candidate = String(body.pin || "").replace(/\\D/g, "").slice(0, 6);
-    if (!candidate || !safeEqualStr(candidate, PAIR_PIN)) {
-      res.writeHead(401, { "Content-Type": "application/json" });
-      res.end(JSON.stringify({ error: { message: "Invalid 6-digit pairing code" } }));
-      return;
-    }
-    pinAttempts -= 1;
-    pinAttemptsByIp.delete(rawIp);
-    res.writeHead(200, { "Content-Type": "application/json", "Cache-Control": "no-store" });
-    res.end(JSON.stringify({
-      ok: true,
+    const sealed = await redeemPinSession(String(body.id || ""), String(body.proof || ""), {
       token: COMPANION_TOKEN,
+      e2eeKey: E2EE_KEY,
       name: cleanHostName || "Desktop",
-      lanIp: lanIp || null,
-      ...(E2EE_KEY ? { e2eeKey: E2EE_KEY } : {}),
-    }));
+    });
+    if (!sealed) {
+      wrongPins += 1;
+      sendPin(401, { error: { message: "Invalid 6-digit pairing code" } });
+      return;
+    }
+    pinAttemptsByIp.delete(rawIp);
+    console.log(JSON.stringify({ __stoa_paired: String(req.headers["x-stoa-device-name"] || "").trim().slice(0, 48) || "Stoa Mobile" }));
+    sendPin(200, sealed);
     return;
   }
 
@@ -1261,6 +1369,10 @@ async function handleRequest(req, res) {
       const cmd = await decryptCommandEnvelope(envelope);
       if (!cmd) {
         sendJson(400, { error: { message: "Command rejected: not encrypted for this desktop, expired, or already used" } });
+        return;
+      }
+      if (cmd === STALE_RUN) {
+        sendJson(409, await encryptE2eeEnvelope({ id: envelope.iv, ok: false, ...cmd }, "ack"));
         return;
       }
       if (cmd.type === "screen_input") {

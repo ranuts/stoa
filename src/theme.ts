@@ -19,12 +19,6 @@ export function applyThemePreference(pref: ThemePreference): void {
   }
 }
 
-export function nextThemePreference(cur: ThemePreference): ThemePreference {
-  if (cur === "system") return "light";
-  if (cur === "light") return "dark";
-  return "system";
-}
-
 export function themeLabel(pref: ThemePreference): string {
   if (pref === "light") return "Light";
   if (pref === "dark") return "Dark";

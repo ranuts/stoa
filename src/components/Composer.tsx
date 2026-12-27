@@ -366,12 +366,18 @@ export function Composer(props: ComposerProps) {
     />
   );
 
+  /** Automatic routing picks among local models, so elsewhere the mark would promise nothing. */
+  const routesByItself = () =>
+    Boolean(props.autoRoute?.()) &&
+    (!props.desktop ||
+      (props.routeTarget() === "local" && Object.values(props.cachedModels()).some(Boolean)));
+
   const plusButton = () => (
     <View
       role="button"
       accessibilityLabel={L("composer.attachOptions")}
       tooltip={props.desktop ? <Tooltip>{L("composer.attachOptions")}</Tooltip> : undefined}
-      class={`${props.desktop ? "w-8 h-8 -ml-2" : "w-9 h-9"} rounded-full items-center justify-center transition-all duration-150 active:scale-95 focus-visible:ring-2 focus-visible:ring-ring ${
+      class={`${props.desktop ? "w-8 h-8 -ml-2" : "w-11 h-11 -my-1"} rounded-full items-center justify-center transition-all duration-150 active:scale-95 focus-visible:ring-2 focus-visible:ring-ring ${
         props.plusMenuOpen() ? "bg-muted" : "hover:bg-muted/70"
       }`}
       onPress={() => {
@@ -414,7 +420,7 @@ export function Composer(props: ComposerProps) {
         <View
           role="button"
           accessibilityLabel={L("composer.clearFolder")}
-          class="w-5 h-5 rounded items-center justify-center hover:bg-muted"
+          class={`${props.desktop ? "w-5 h-5" : "w-11 h-11 -my-3 -mr-2.5"} rounded items-center justify-center hover:bg-muted`}
           onPress={props.onClearWorkspaceDir}
         >
           <Text class="text-xs text-muted-foreground">×</Text>
@@ -488,7 +494,7 @@ export function Composer(props: ComposerProps) {
           role="button"
           accessibilityLabel={L("composer.stopGeneration")}
           tooltip={<Tooltip>{L("composer.stopGeneration")}</Tooltip>}
-          class={`${props.desktop ? "w-8 h-8" : "w-9 h-9"} rounded-full bg-foreground hover:opacity-85 items-center justify-center active:scale-90 transition-all`}
+          class={`${props.desktop ? "w-8 h-8" : "w-11 h-11 -my-1"} rounded-full bg-foreground hover:opacity-85 items-center justify-center active:scale-90 transition-all`}
           onPress={() => props.onStop()}
         >
           <Icon name="square" size={11} tone="primary-foreground" />
@@ -512,7 +518,7 @@ export function Composer(props: ComposerProps) {
             </Tooltip>
           ) : undefined
         }
-        class={`${props.desktop ? "w-8 h-8" : "w-9 h-9"} rounded-full items-center justify-center transition-all duration-150 active:scale-90 focus-visible:ring-2 focus-visible:ring-ring ${
+        class={`${props.desktop ? "w-8 h-8" : "w-11 h-11 -my-1"} rounded-full items-center justify-center transition-all duration-150 active:scale-90 focus-visible:ring-2 focus-visible:ring-ring ${
           props.isGenerating() && !props.draft().trim()
             ? "bg-foreground shadow-xs hover:opacity-85"
             : props.canSend() || (props.isGenerating() && props.draft().trim().length > 0)
@@ -593,7 +599,7 @@ export function Composer(props: ComposerProps) {
               <View
                 role="button"
                 accessibilityLabel={L("a11y.clearQueuedPrompts")}
-                class="w-6 h-6 rounded-md items-center justify-center hover:bg-muted"
+                class={`${props.desktop ? "w-6 h-6" : "w-11 h-11 -my-2"} rounded-md items-center justify-center hover:bg-muted`}
                 onPress={props.onClearQueue}
               >
                 <Text class="text-xs text-muted-foreground">×</Text>
@@ -658,7 +664,7 @@ export function Composer(props: ComposerProps) {
                 <View
                   role="button"
                   accessibilityLabel={L("composer.clearFolder")}
-                  class="w-5 h-5 rounded items-center justify-center hover:bg-muted"
+                  class={`${props.desktop ? "w-5 h-5" : "w-11 h-11 -my-3 -mr-2.5"} rounded items-center justify-center hover:bg-muted`}
                   onPress={props.onClearWorkspaceDir}
                 >
                   <Text class="text-xs text-muted-foreground">×</Text>
@@ -667,15 +673,18 @@ export function Composer(props: ComposerProps) {
             </If>
             <Each of={props.attachedDocs()} key={(d) => d.id}>
               {(doc) => (
-                <View class="px-2.5 py-1 rounded-lg bg-muted flex-row items-center gap-1.5">
+                <View class="max-w-full px-2.5 py-1 rounded-lg bg-muted flex-row items-center gap-1.5">
                   <Icon name="paperclip" size={12} tone="muted" />
-                  <Text class="text-xs text-foreground">
-                    {doc().name} ({Math.ceil(doc().chars / 1000)}k)
+                  <Text class="shrink min-w-0 max-w-80 text-xs text-foreground" style={{ numberOfLines: 1 }}>
+                    {doc().name}
+                  </Text>
+                  <Text class="shrink-0 text-xs text-muted-foreground">
+                    {Math.ceil(doc().chars / 1000)}k
                   </Text>
                   <View
                     role="button"
-                    accessibilityLabel={`Remove ${doc().name}`}
-                    class="w-5 h-5 rounded items-center justify-center hover:bg-background/60"
+                    accessibilityLabel={L("composer.removeItem", { name: doc().name })}
+                    class={`${props.desktop ? "w-5 h-5" : "w-11 h-11 -my-3 -mr-2.5"} rounded items-center justify-center hover:bg-background/60`}
                     onPress={() => props.onRemoveDoc(doc().id)}
                   >
                     <Text class="text-xs text-muted-foreground">×</Text>
@@ -692,7 +701,7 @@ export function Composer(props: ComposerProps) {
                   />
                   <View
                     role="button"
-                    accessibilityLabel={`Remove ${img().name}`}
+                    accessibilityLabel={L("composer.removeItem", { name: img().name })}
                     tooltip={<Tooltip>{img().name}</Tooltip>}
                     class="absolute -top-1.5 -right-1.5 w-5 h-5 rounded-full bg-foreground/85 items-center justify-center hover:bg-foreground active:scale-90 transition-all"
                     onPress={() => props.onRemoveImage(img().id)}
@@ -731,7 +740,7 @@ export function Composer(props: ComposerProps) {
                         accessibilityLabel={L("composer.switchModel")}
                         tooltip={
                           <Tooltip>
-                            {props.autoRoute?.()
+                            {routesByItself()
                               ? `${L("mobileHub.autoRouteTitle")} · ${props.currentModelDisplay()}`
                               : props.currentModelDisplay()}
                           </Tooltip>
@@ -765,7 +774,7 @@ export function Composer(props: ComposerProps) {
                           }`}
                           style={{ numberOfLines: 1 }}
                         >
-                          {props.autoRoute?.()
+                          {routesByItself()
                             ? `✨ ${props.currentModelDisplay()}`
                             : props.currentModelDisplay()}
                         </Text>

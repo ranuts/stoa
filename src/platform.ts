@@ -40,23 +40,6 @@ export function quickAskShortcutLabel(p: StoaPlatform = detectPlatform()): strin
   return p === "macos" ? "⌘⇧K" : "Ctrl+⇧K";
 }
 
-export function platformDisplayName(p: StoaPlatform = detectPlatform()): string {
-  switch (p) {
-    case "macos":
-      return "macOS";
-    case "windows":
-      return "Windows";
-    case "linux":
-      return "Linux";
-    case "ios":
-      return "iOS";
-    case "android":
-      return "Android";
-    default:
-      return "Web";
-  }
-}
-
 /**
  * Resolves a usable JS/TS runtime binary across macOS, Linux, and Windows.
  * Prefers Bun (`~/.bun/bin/bun`, Homebrew, system PATH) for instant cold-start
@@ -147,27 +130,4 @@ async function canExecuteBinary(bin: string): Promise<boolean> {
     }
   }
   return "bun";
-}
-
-/** @deprecated Use resolveJsRuntimeBinary() */
-export const resolveNodeBinary = resolveJsRuntimeBinary;
-
-/**
- * Opens a URL or local path in the OS default handler (macOS / Windows / Linux).
- */
-export function openExternal(target: string): void {
-  const clean = target.trim();
-  if (!clean) return;
-  const plat = detectPlatform();
-  try {
-    if (plat === "macos") {
-      spawn("/usr/bin/open", [clean], { lines: true });
-    } else if (plat === "windows") {
-      spawn("cmd", ["/c", "start", "", clean], { lines: true });
-    } else if (plat === "linux") {
-      spawn("xdg-open", [clean], { lines: true });
-    }
-  } catch {
-    // non-fatal
-  }
 }

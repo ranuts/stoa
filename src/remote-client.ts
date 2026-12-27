@@ -2,6 +2,7 @@ import { Storage } from "nsh";
 import { decryptE2eeJson, type E2eeEnvelope, encryptE2eeJson } from "./e2ee";
 import type { RemoteDesktopSnapshot } from "./gateway";
 import { loadCloudApiKeySecure, saveCloudApiKeySecure } from "./keychain";
+import { PinPairError, pairWithPin } from "./pin-pairing";
 import { detectPlatform } from "./platform";
 
 const MOBILE_CLIENT_ID_STORAGE_KEY = "stoa_mobile_client_id_v1";
@@ -53,10 +54,13 @@ async function getMobileClientIdentity(): Promise<{ id: string; name: string; pl
 
 export class RemoteHttpError extends Error {
   readonly status: number;
-  constructor(status: number, message?: string) {
+  /** The relay's or desktop's own name for the refusal, when it gave one. */
+  readonly code: string;
+  constructor(status: number, message?: string, code = "") {
     super(message ?? `Desktop bridge HTTP ${status}`);
     this.name = "RemoteHttpError";
     this.status = status;
+    this.code = code;
   }
 }
 
@@ -182,25 +186,6 @@ export async function saveRemoteDevices(
   await saveCloudApiKeySecure(JSON.stringify(payload), REMOTE_KEYCHAIN_ACCOUNT);
 }
 
-export async function loadSavedRemoteDesktop(): Promise<RemoteDesktopConfig | null> {
-  const { devices, activeId } = await loadSavedRemoteDevices();
-  return devices.find((d) => d.id === activeId) ?? devices[0] ?? null;
-}
-
-export async function saveRemoteDesktopConfig(cfg: RemoteDesktopConfig | null): Promise<void> {
-  if (!cfg) {
-    await saveRemoteDevices([], null);
-    return;
-  }
-  const existing = await loadSavedRemoteDevices();
-  const idx = existing.devices.findIndex((d) => d.id === cfg.id || d.url === cfg.url);
-  const next =
-    idx >= 0
-      ? existing.devices.map((d, i) => (i === idx ? cfg : d))
-      : [cfg, ...existing.devices];
-  await saveRemoteDevices(next, cfg.id);
-}
-
 /**
  * Parses a desktop pairing link (`stoa://pair?url=...&token=...&name=MacBook-Pro`)
  * with zero regex. Only accepts http:// or https:// target URLs.
@@ -233,7 +218,7 @@ export function parsePairingLink(raw: string): RemoteDesktopConfig | null {
   return null;
 }
 
-function splitRemoteUrl(raw: string): { base: string; key: string } {
+export function splitRemoteUrl(raw: string): { base: string; key: string } {
   const trimmed = raw.trim();
   try {
     const u = new URL(trimmed);
@@ -287,12 +272,38 @@ export function subscribeRemoteScreenFrames(cb: (frame: RemoteScreenFrame) => vo
   };
 }
 
+/** Why a phone cannot reach its desktop through the relay. */
+export type RemoteProblem =
+  | "desktop_offline"
+  | "relay_secret"
+  | "not_configured"
+  | "credentials"
+  | "revoked"
+  | "room_closed"
+  | "not_relay"
+  | "unreachable";
+
+/** Reads the reason out of a failed status request, for relays with and without refusal codes. */
+export function remoteProblemOf(err: unknown): RemoteProblem {
+  if (!(err instanceof RemoteHttpError)) return "unreachable";
+  const { code, status } = err;
+  if (code === "relay_secret" || code === "not_configured" || code === "credentials") return code;
+  if (code === "revoked" || code === "room_closed") return code;
+  if (status === 401) return "credentials";
+  if (status === 403) return "relay_secret";
+  if (status === 410) return "room_closed";
+  if (status === 503) return "not_configured";
+  return status === 404 ? "not_relay" : "unreachable";
+}
+
 export function connectRemoteDesktopWs(
   cfg: RemoteDesktopConfig,
   handlers: {
     onStatus: (online: boolean, state: RemoteDesktopSnapshot | null) => void;
     onConnectionChange?: (connected: boolean) => void;
     onRevoked?: (reason: "revoked" | "unauthorized") => void;
+    /** What keeps the phone from its desktop while it goes on trying; null once that is over. */
+    onProblem?: (problem: RemoteProblem | null) => void;
   },
 ): () => void {
   let closed = false;
@@ -328,13 +339,37 @@ export function connectRemoteDesktopWs(
       });
   };
 
+  const giveUp = (reason: "revoked" | "unauthorized") => {
+    closed = true;
+    clearTimers();
+    handlers.onRevoked?.(reason);
+  };
+
+  /** A refused WebSocket does not say why, so the same question is asked over HTTP. */
+  const explainFailure = async () => {
+    let problem: RemoteProblem = "unreachable";
+    try {
+      await fetchRemoteJson(cfg, "/stoa/v1/status", { method: "GET" }, 6000);
+      // Refused a moment ago, answered now: the next attempt will tell
+      return;
+    } catch (err) {
+      problem = remoteProblemOf(err);
+    }
+    if (closed || activeMobileWsUrl === cfg.url) return;
+    if (problem === "revoked") giveUp("revoked");
+    else if (problem === "room_closed") giveUp("unauthorized");
+    else handlers.onProblem?.(problem);
+  };
+
   const openSocketReady = () => {
     if (closed) return;
     try {
       const target = toRelayWsTarget(cfg);
       const ws = new WebSocket(target.url, target.protocols);
       sock = ws;
+      let opened = false;
       ws.addEventListener("open", () => {
+        opened = true;
         if (closed) {
           ws.close();
           return;
@@ -386,16 +421,24 @@ export function connectRemoteDesktopWs(
             // One after another, so a small update cannot overtake the larger one before it
             statusQueue = statusQueue.then(async () => {
               const state = await openRemoteState(cfg, msg.state);
-              if (!closed) handlers.onStatus(online, state);
+              if (closed) return;
+              handlers.onProblem?.(online ? null : "desktop_offline");
+              handlers.onStatus(online, state);
             }).catch(() => undefined);
           } else if (msg.type === "undelivered" && msg.id) {
             pendingCommands.get(msg.id)?.undelivered();
           } else if (msg.type === "e2ee" && msg.kind === "ack" && cfg.e2eeKey) {
-            void decryptE2eeJson<{ id: string; ok: boolean; error?: string }>(msg, cfg.e2eeKey, "ack", {
+            void decryptE2eeJson<CommandAck>(msg, cfg.e2eeKey, "ack", {
               // The id ties it to one command, and a wrong clock must still produce a clear refusal
               allowStale: true,
             }).then((ack) => {
-              if (ack) pendingCommands.get(ack.id)?.answered({ ok: ack.ok === true, error: ack.error });
+              if (!ack) return;
+              rememberRun(cfg, ack);
+              pendingCommands.get(ack.id)?.answered({
+                ok: ack.ok === true,
+                error: ack.error,
+                stale: ack.stale === true,
+              });
             });
           } else if (msg.type === "e2ee" && msg.kind === "screen_frame") {
             void openRemoteFrame(cfg, msg).then((frame) => {
@@ -416,6 +459,7 @@ export function connectRemoteDesktopWs(
         if (sock === ws) sock = null;
         if (closed) return;
         handlers.onConnectionChange?.(false);
+        if (!opened) void explainFailure();
         const jitter = Math.floor(Math.random() * 400);
         const wait = backoffMs + jitter;
         backoffMs = Math.min(backoffMs * 2, 20000);
@@ -427,14 +471,12 @@ export function connectRemoteDesktopWs(
             ? Number((ev as { code?: unknown }).code)
             : 0;
         if (code === 4003 || code === 4001) {
-          closed = true;
-          clearTimers();
           if (activeMobileWs === ws) {
             activeMobileWs = null;
             activeMobileWsUrl = null;
           }
           handlers.onConnectionChange?.(false);
-          handlers.onRevoked?.(code === 4003 ? "revoked" : "unauthorized");
+          giveUp(code === 4003 ? "revoked" : "unauthorized");
           return;
         }
         onDisconnect();
@@ -482,7 +524,21 @@ async function openRemoteState(
   envelope: E2eeEnvelope | null | undefined,
 ): Promise<RemoteDesktopSnapshot | null> {
   if (!envelope || !cfg.e2eeKey) return null;
-  return decryptE2eeJson<RemoteDesktopSnapshot>(envelope, cfg.e2eeKey, "state", { allowStale: true });
+  const state = await decryptE2eeJson<RemoteDesktopSnapshot & { _epoch?: string }>(
+    envelope,
+    cfg.e2eeKey,
+    "state",
+    { allowStale: true },
+  );
+  if (state) rememberRun(cfg, state);
+  return state;
+}
+
+/** The desktop gateway's current run, by encryption key. A command names it, so none outlives a restart. */
+const desktopRuns = new Map<string, string>();
+
+function rememberRun(cfg: RemoteDesktopConfig, message: { _epoch?: string }): void {
+  if (cfg.e2eeKey && message._epoch) desktopRuns.set(cfg.e2eeKey, message._epoch);
 }
 
 async function openRemoteFrame(
@@ -504,6 +560,13 @@ async function openRemoteFrame(
 interface CommandResult {
   ok: boolean;
   error?: string;
+  /** Refused only because the desktop restarted; its answer named the new run. */
+  stale?: boolean;
+}
+
+interface CommandAck extends CommandResult {
+  id: string;
+  _epoch?: string;
 }
 
 const COMMAND_ACK_TIMEOUT_MS = 10_000;
@@ -521,16 +584,44 @@ async function sendRemoteCommand(
   if (!cfg.e2eeKey) {
     throw new Error("This pairing has no encryption key. Pair again with a new link from the desktop.");
   }
-  const envelope = await encryptE2eeJson(payload, cfg.e2eeKey, "command");
+  let result = await deliverCommand(cfg, cfg.e2eeKey, payload);
+  if (result.stale) result = await deliverCommand(cfg, cfg.e2eeKey, payload);
+  if (!result.ok) {
+    throw new Error(
+      result.error || "The desktop refused this command. Check that both devices show the right time.",
+    );
+  }
+  return { ok: true };
+}
+
+async function deliverCommand(
+  cfg: RemoteDesktopConfig,
+  e2eeKey: string,
+  payload: Record<string, unknown>,
+): Promise<CommandResult> {
+  // Without a known run the desktop refuses once and names it
+  const _epoch = desktopRuns.get(e2eeKey) ?? "";
+  const envelope = await encryptE2eeJson({ ...payload, _epoch }, e2eeKey, "command");
   const body = JSON.stringify(envelope);
   if (!isRelayRoomUrl(cfg.url)) {
-    return fetchRemoteJson(cfg, "/stoa/v1/command", { method: "POST", body }, 6000);
+    const res = await requestRemote(cfg, "/stoa/v1/command", { method: "POST", body }, 6000);
+    if (res.status === 409) {
+      const ack = await decryptE2eeJson<CommandAck>(await res.json(), e2eeKey, "ack", {
+        allowStale: true,
+      });
+      if (ack?.id === envelope.iv) {
+        rememberRun(cfg, ack);
+        return { ok: false, error: ack.error, stale: ack.stale === true };
+      }
+    }
+    if (!res.ok) throw await toRemoteHttpError(res);
+    return (await res.json()) as CommandResult;
   }
   if (!activeMobileWs || activeMobileWs.readyState !== 1 || activeMobileWsUrl !== cfg.url) {
     throw new Error("Not connected to the desktop. Try again once the connection is back.");
   }
   const ws = activeMobileWs;
-  const result = await new Promise<CommandResult>((resolve, reject) => {
+  return new Promise<CommandResult>((resolve, reject) => {
     const timer = setTimeout(() => {
       pendingCommands.delete(envelope.iv);
       reject(new Error("The desktop did not confirm. Check it before sending again."));
@@ -546,12 +637,12 @@ async function sendRemoteCommand(
     });
     ws.send(body);
   });
-  if (!result.ok) {
-    throw new Error(
-      result.error || "The desktop refused this command. Check that both devices show the right time.",
-    );
-  }
-  return { ok: true };
+}
+
+async function toRemoteHttpError(res: Response): Promise<RemoteHttpError> {
+  const body = (await res.json().catch(() => null)) as { error?: { code?: unknown } } | null;
+  const code = typeof body?.error?.code === "string" ? body.error.code : "";
+  return new RemoteHttpError(res.status, `Desktop bridge HTTP ${res.status}`, code);
 }
 
 async function fetchRemoteJson<T>(
@@ -560,91 +651,69 @@ async function fetchRemoteJson<T>(
   init?: RequestInit,
   timeoutMs = 5000,
 ): Promise<T> {
-  const { base, key } = splitRemoteUrl(cfg.url);
-  const ctrl = new AbortController();
-  const timer = setTimeout(() => ctrl.abort(), timeoutMs);
-  const ident = await getMobileClientIdentity();
-  try {
-    const res = await fetch(`${base}${path}`, {
-      ...init,
-      signal: ctrl.signal,
-      headers: {
-        Authorization: `Bearer ${cfg.token}`,
-        "X-Stoa-Client-Id": ident.id,
-        "X-Stoa-Device-Name": ident.name,
-        "X-Stoa-Platform": ident.platform,
-        ...(key ? { "X-Relay-Secret": key } : {}),
-        "Content-Type": "application/json",
-        ...(init?.headers ?? {}),
-      },
-    });
-    if (!res.ok) {
-      throw new RemoteHttpError(res.status, `Desktop bridge HTTP ${res.status}`);
-    }
-    return (await res.json()) as T;
-  } finally {
-    clearTimeout(timer);
-  }
+  const res = await requestRemote(cfg, path, init, timeoutMs);
+  if (!res.ok) throw await toRemoteHttpError(res);
+  return (await res.json()) as T;
 }
 
+async function requestRemote(
+  cfg: RemoteDesktopConfig,
+  path: string,
+  init: RequestInit | undefined,
+  timeoutMs: number,
+): Promise<Response> {
+  const { base, key } = splitRemoteUrl(cfg.url);
+  const ident = await getMobileClientIdentity();
+  return fetch(`${base}${path}`, {
+    ...init,
+    signal: AbortSignal.timeout(timeoutMs),
+    headers: {
+      Authorization: `Bearer ${cfg.token}`,
+      "X-Stoa-Client-Id": ident.id,
+      "X-Stoa-Device-Name": ident.name,
+      "X-Stoa-Platform": ident.platform,
+      ...(key ? { "X-Relay-Secret": key } : {}),
+      "Content-Type": "application/json",
+      ...(init?.headers ?? {}),
+    },
+  });
+}
+
+const PIN_REQUEST_TIMEOUT_MS = 8000;
+
+/** Pairs over the same network with the 6-digit code. Rejects with `PinPairError`. */
 export async function pairDesktopByPin(
   rawHost: string,
   rawPin: string,
 ): Promise<RemoteDesktopConfig> {
-  const cleanHost = rawHost.trim().replace(/^https?:\/\//i, "").replace(/\/.*$/, "");
-  const cleanPin = rawPin.replace(/\D/g, "").slice(0, 6);
-  if (!cleanHost) {
-    throw new Error("Please enter your computer's IP address (e.g. 192.168.1.10)");
-  }
-  if (cleanPin.length !== 6) {
-    throw new Error("Please enter the 6-digit pairing code shown on desktop");
-  }
-  const hasPort = /:\d+$/.test(cleanHost);
-  const base = `http://${hasPort ? cleanHost : `${cleanHost}:11435`}`;
-  const ident = await getMobileClientIdentity();
-  const ctrl = new AbortController();
-  const timer = setTimeout(() => ctrl.abort(), 5000);
-  try {
-    const res = await fetch(`${base}/stoa/v1/pair-pin`, {
-      method: "POST",
-      signal: ctrl.signal,
-      headers: {
-        "Content-Type": "application/json",
-        "X-Stoa-Client-Id": ident.id,
-        "X-Stoa-Device-Name": ident.name,
-        "X-Stoa-Platform": ident.platform,
-      },
-      body: JSON.stringify({ pin: cleanPin }),
-    });
-    if (!res.ok) {
-      let msg = `HTTP ${res.status}`;
-      try {
-        const errJson = (await res.json()) as { error?: { message?: string } };
-        if (errJson.error?.message) msg = errJson.error.message;
-      } catch {
-        // ignore
-      }
-      throw new RemoteHttpError(res.status, msg);
+  const host = rawHost.trim().replace(/^https?:\/\//i, "").replace(/\/.*$/, "");
+  const pin = rawPin.replace(/\D/g, "").slice(0, 6);
+  if (!host) throw new PinPairError("host");
+  if (pin.length !== 6) throw new PinPairError("code");
+  const base = `http://${/:\d+$/.test(host) ? host : `${host}:11435`}`;
+  const { name } = await getMobileClientIdentity();
+  const secrets = await pairWithPin(async (body) => {
+    let res: Response;
+    try {
+      res = await fetch(`${base}/stoa/v1/pair-pin`, {
+        method: "POST",
+        signal: AbortSignal.timeout(PIN_REQUEST_TIMEOUT_MS),
+        headers: { "Content-Type": "application/json", "X-Stoa-Device-Name": name },
+        body: JSON.stringify(body),
+      });
+    } catch {
+      throw new PinPairError("unreachable");
     }
-    const data = (await res.json()) as {
-      ok?: boolean;
-      token?: string;
-      name?: string;
-      e2eeKey?: string;
-    };
-    if (!data.ok || !data.token) {
-      throw new Error("Desktop returned an invalid pairing response");
-    }
-    return {
-      id: makeDeviceId(base),
-      name: data.name?.trim() || cleanHost,
-      url: base,
-      token: data.token,
-      ...(data.e2eeKey ? { e2eeKey: data.e2eeKey } : {}),
-    };
-  } finally {
-    clearTimeout(timer);
-  }
+    const parsed = (await res.json().catch(() => null)) as Record<string, unknown> | null;
+    return { status: res.status, body: parsed ?? {} };
+  }, pin);
+  return {
+    id: makeDeviceId(base),
+    name: secrets.name.trim() || host,
+    url: base,
+    token: secrets.token,
+    e2eeKey: secrets.e2eeKey,
+  };
 }
 
 /** With the version already shown, an unchanged desktop answers without its state. */

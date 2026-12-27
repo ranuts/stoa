@@ -639,7 +639,7 @@ export function MessageList(props: MessageListProps) {
                         role="button"
                         accessibilityLabel={props.t().copy}
                         tooltip={<Tooltip>{copiedMsgId() === msg().id ? props.t().copied : props.t().copy}</Tooltip>}
-                        class={`${isDesktop ? "h-7 min-w-7" : "h-9 min-w-9"} px-1.5 rounded-md flex-row items-center justify-center gap-1 active:scale-95 transition-all duration-150 focus-visible:ring-2 focus-visible:ring-ring ${
+                        class={`${isDesktop ? "h-7 min-w-7" : "h-11 min-w-11"} px-1.5 rounded-md flex-row items-center justify-center gap-1 active:scale-95 transition-all duration-150 focus-visible:ring-2 focus-visible:ring-ring ${
                           copiedMsgId() === msg().id
                             ? "opacity-100 bg-accent/10"
                             : "opacity-70 hover:opacity-100 hover:bg-muted/70"
@@ -661,7 +661,7 @@ export function MessageList(props: MessageListProps) {
                             role="button"
                             accessibilityLabel={props.t().regenerate}
                             tooltip={<Tooltip>{props.t().regenerate}</Tooltip>}
-                            class={`${isDesktop ? "w-7 h-7" : "w-9 h-9"} rounded-md items-center justify-center opacity-70 hover:opacity-100 hover:bg-muted/70 active:scale-95 transition-all duration-150 focus-visible:ring-2 focus-visible:ring-ring`}
+                            class={`${isDesktop ? "w-7 h-7" : "w-11 h-11"} rounded-md items-center justify-center opacity-70 hover:opacity-100 hover:bg-muted/70 active:scale-95 transition-all duration-150 focus-visible:ring-2 focus-visible:ring-ring`}
                             onPress={() => props.onRegenerate(msg().id)}
                           >
                             <Icon name="rotate-ccw" size={isDesktop ? 13 : 15} tone="muted" />
@@ -672,7 +672,7 @@ export function MessageList(props: MessageListProps) {
                           role="button"
                           accessibilityLabel={props.t().editBranch}
                           tooltip={<Tooltip>{props.t().editBranch}</Tooltip>}
-                          class={`${isDesktop ? "w-7 h-7" : "w-9 h-9"} rounded-md items-center justify-center opacity-70 hover:opacity-100 hover:bg-muted/70 active:scale-95 transition-all duration-150 focus-visible:ring-2 focus-visible:ring-ring`}
+                          class={`${isDesktop ? "w-7 h-7" : "w-11 h-11"} rounded-md items-center justify-center opacity-70 hover:opacity-100 hover:bg-muted/70 active:scale-95 transition-all duration-150 focus-visible:ring-2 focus-visible:ring-ring`}
                           onPress={() => {
                             editingMsgId.set(msg().id);
                             editingDraft.set(msg().content);
@@ -689,7 +689,7 @@ export function MessageList(props: MessageListProps) {
                           role="button"
                           accessibilityLabel={tr(currentLocale(), "chatExtra.quoteReply")}
                           tooltip={<Tooltip>{tr(currentLocale(), "chatExtra.quoteReply")}</Tooltip>}
-                          class={`${isDesktop ? "w-7 h-7" : "w-9 h-9"} rounded-md items-center justify-center opacity-70 hover:opacity-100 hover:bg-muted/70 active:scale-95 transition-all duration-150 focus-visible:ring-2 focus-visible:ring-ring`}
+                          class={`${isDesktop ? "w-7 h-7" : "w-11 h-11"} rounded-md items-center justify-center opacity-70 hover:opacity-100 hover:bg-muted/70 active:scale-95 transition-all duration-150 focus-visible:ring-2 focus-visible:ring-ring`}
                           onPress={() => props.onQuoteReply?.(liveContent())}
                         >
                           <Icon name="quote" size={isDesktop ? 13 : 15} tone="muted" />
@@ -702,7 +702,7 @@ export function MessageList(props: MessageListProps) {
                           role="button"
                           accessibilityLabel={tr(currentLocale(), "chatExtra.forkBranch")}
                           tooltip={<Tooltip>{tr(currentLocale(), "chatExtra.forkBranch")}</Tooltip>}
-                          class={`${isDesktop ? "w-7 h-7" : "w-9 h-9"} rounded-md items-center justify-center opacity-70 hover:opacity-100 hover:bg-muted/70 active:scale-95 transition-all duration-150 focus-visible:ring-2 focus-visible:ring-ring`}
+                          class={`${isDesktop ? "w-7 h-7" : "w-11 h-11"} rounded-md items-center justify-center opacity-70 hover:opacity-100 hover:bg-muted/70 active:scale-95 transition-all duration-150 focus-visible:ring-2 focus-visible:ring-ring`}
                           onPress={() => props.onForkFromMessage?.(msg().id)}
                         >
                           <Icon name="git-branch" size={isDesktop ? 13 : 15} tone="muted" />
@@ -725,7 +725,7 @@ export function MessageList(props: MessageListProps) {
                               )}
                             </Tooltip>
                           }
-                          class={`${isDesktop ? "h-7 min-w-7" : "h-9 min-w-9"} px-1.5 rounded-md flex-row items-center justify-center gap-1 active:scale-95 transition-all duration-150 focus-visible:ring-2 focus-visible:ring-ring ${
+                          class={`${isDesktop ? "h-7 min-w-7" : "h-11 min-w-11"} px-1.5 rounded-md flex-row items-center justify-center gap-1 active:scale-95 transition-all duration-150 focus-visible:ring-2 focus-visible:ring-ring ${
                             props.speakingMsgId?.() === msg().id
                               ? "opacity-100 bg-accent/10 border border-accent/25"
                               : "opacity-70 hover:opacity-100 hover:bg-muted/70"

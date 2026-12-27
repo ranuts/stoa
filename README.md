@@ -13,7 +13,7 @@
 
 Native cross-platform local LLM & Agent workbench built with [Longbridge NSH (Native Shell)](https://github.com/longbridge/nsh) and [`llama.cpp`](https://github.com/ggml-org/llama.cpp) — running natively across **macOS, Windows, Linux, iOS, Android**, plus a zero-install **Web Workbench** at **[stoa.chaxus.com](https://stoa.chaxus.com)**.
 
-Stoa combines a **native lightweight footprint** (AppKit / Win32 / GTK4 / UIKit / Android + Rust runtime, ~14 MB slim bundles with 1-click on-demand `llama-server` install, zero Electron tax), **maximum out-of-the-box local performance** (`32K Q8` KV cache, zero-VRAM `N-gram` speculative decoding, SSD KV slot persistence, seamless auto-start/auto-unload), a **Mobile Companion & Remote Desktop bridge** (run prompts, approve HITL tool calls, switch across multiple computers, and view/control your Mac screen over LAN Wi-Fi or a self-hosted 5G Cloudflare Worker relay), and an instant **Web Workbench** (`BYOK` Cloud APIs).
+Stoa combines a **native lightweight footprint** (AppKit / Win32 / GTK4 / UIKit / Android + Rust runtime, ~14 MB slim bundles with 1-click on-demand `llama-server` install, zero Electron tax), **maximum out-of-the-box local performance** (`32K Q8` KV cache, zero-VRAM `N-gram` speculative decoding, SSD KV slot persistence, seamless auto-start/auto-unload), a **Mobile Companion & Remote Desktop bridge** (run prompts, approve HITL tool calls, switch across multiple computers, and view/control your Mac screen over LAN Wi-Fi or a self-hosted Cloudflare Worker relay), and an instant **Web Workbench** (`BYOK` Cloud APIs).
 
 <p align="center">
   <picture>
@@ -85,7 +85,7 @@ Releases up to v0.1.5 have no Windows or Linux package. Until [a release](https:
 - **Mobile Companion 2.0, Multi-Desktop Switcher & Remote Screen Control**
   - **Mobile-Native UX**: 2-path first-run onboarding (Pair Desktop vs Cloud API), then a single chat page: threads, the paired computer, notifications and settings sit in the side menu, and tapping the title picks the model.
   - **Multi-Desktop Management**: Pair one phone with multiple computers (home Mac, office MacBook, Linux workstation) via hostname-tagged `stoa://pair` links; switch active machines from the **Computer** page with on-demand online status probing.
-  - **Zero-Idle-Cost 5G Relay (`relay/`)**: Self-host your own Cloudflare Workers + Durable Objects relay with **WebSocket Hibernation** (0 idle polling requests). `RELAY_SECRET` is required: without it the relay refuses all traffic, and a wrong one gets `403` before touching any Durable Object. The relay forwards ciphertext and sees metadata only (who is connected, when, message sizes and kinds). Desktop automatically holds a zero-permission macOS `caffeinate` assertion while the bridge is running so the display can sleep without dropping your connection.
+  - **Zero-Idle-Cost Relay (`relay/`)**: Self-host your own Cloudflare Workers + Durable Objects relay with **WebSocket Hibernation** (0 idle polling requests). `RELAY_SECRET` is required: without it the relay refuses all traffic, and a wrong one gets `403` before touching any Durable Object. The relay forwards ciphertext and sees metadata only (who is connected, when, message sizes and kinds). Desktop automatically holds a zero-permission macOS `caffeinate` assertion while the bridge is running so the display can sleep without dropping your connection.
   - **Interactive Remote Desktop Viewer**: Open a live on-demand view of your Mac screen right inside Mobile Stoa — tap to left-click, double-tap to double-click, long-press to right-click, scroll up/down, and send CJK/English text & shortcuts (`⏎`, `Esc`, `Tab`, `⌫`, `⌘C`, `⌘V`, `⌘Z`, arrows).
 - **Local AI Gateway (`:11435`), Official CLI Backends & Compliant Failover Pool**
   - Exposes both **OpenAI (`/v1/chat/completions`)** and **Anthropic (`/v1/messages`)** protocols with 1-click **Claude Code** launch command copy, `Bearer` / `x-api-key` auth, and strict origin/host guards.
@@ -108,7 +108,7 @@ Releases up to v0.1.5 have no Windows or Linux package. Until [a release](https:
 | `⌘N` | New Thread |
 | `⌘O` | Bind Local Workspace Folder |
 | `⌘\` | Toggle Sidebar |
-| `⌘M` | Open Models |
+| `⌘⇧M` | Open Models |
 | `⌘,` | Open Full-Window Settings (`⌘F` to search inside Settings) |
 | `⌘T` | Toggle Deep Thinking |
 | `⌘⇧W` | Toggle Live Web Search |
@@ -142,14 +142,14 @@ Built once on [Longbridge NSH](https://github.com/longbridge/nsh), Stoa targets 
 | **macOS** | AppKit / CoreText | Slim bundle (`~14 MB` DMG) + 1-click on-demand `llama-server` / MLX / local cache reuse | `bash scripts/package-macos.sh && bash scripts/package-dmg.sh` |
 | **Windows** | Win32 / DirectWrite | On-demand `llama-server.exe`, or embedded with `-Standalone` (`Stoa-windows-x64.zip`) | `pwsh scripts/package-windows.ps1` |
 | **Linux** | GTK 4 / Pango | On-demand `llama-server`, or embedded with `--standalone` (`Stoa-linux-x64.tar.gz`) | `bash scripts/package.sh linux` |
-| **Android** | Native Android Views | Mobile Companion 2.0 + Remote Screen (LAN Wi-Fi / 5G Relay) + Cloud APIs | `nsh package --target android` |
-| **iOS** | UIKit / CoreText | Mobile Companion 2.0 + Remote Screen (LAN Wi-Fi / 5G Relay) + Cloud APIs | `nsh package --target ios` |
+| **Android** | Native Android Views | Mobile Companion 2.0 + Remote Screen (LAN Wi-Fi / Relay) + Cloud APIs | `nsh package --target android` |
+| **iOS** | UIKit / CoreText | Mobile Companion 2.0 + Remote Screen (LAN Wi-Fi / Relay) + Cloud APIs | `nsh package --target ios` |
 | **Web** | Browser (`stoa.chaxus.com`) | Tailored `nsh` Web Workbench (BYOK Cloud APIs) + `/download` portal | `cd site && bun run build` |
 
 ## Documentation & Changelogs
 
 - Live Web Workbench & Download Portal: [stoa.chaxus.com](https://stoa.chaxus.com) · [stoa.chaxus.com/download](https://stoa.chaxus.com/download)
-- Self-hosted 5G WebSocket Hibernation Relay guide: [`relay/README.md`](relay/README.md)
+- Self-hosted WebSocket Hibernation Relay guide: [`relay/README.md`](relay/README.md)
 - Repository engineering & security invariants: [`AGENTS.md`](AGENTS.md)
 - Chronological architecture notes & verification logs: [`changelogs/README.md`](changelogs/README.md)
 

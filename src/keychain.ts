@@ -151,63 +151,96 @@ export async function saveCloudApiKeySecure(
   return false;
 }
 
-export async function loadCloudApiKeySecure(providerId?: string): Promise<string> {
-  const platform = detectPlatform();
+export type SecretRead =
+  | { status: "found"; value: string }
+  | { status: "missing" }
+  /** This computer has no secret store at all, so nothing can have been saved. */
+  | { status: "unavailable" }
+  /** The store exists but did not answer: a saved secret may be there. */
+  | { status: "failed"; error: string };
+
+/** What a finished lookup command means. `missingCode` is the exit status that stands for "no such entry". */
+export function classifySecretLookup(
+  out: { code?: number | null; stdout: string; stderr: string },
+  missingCode: number,
+): SecretRead {
+  const value = out.stdout.trim();
+  if (out.code === 0) return value ? { status: "found", value } : { status: "missing" };
+  // `secret-tool` uses 1 for errors as well, but explains only those
+  if (out.code === missingCode && (missingCode !== 1 || !out.stderr.trim())) return { status: "missing" };
+  return { status: "failed", error: out.stderr.trim().slice(0, 200) || `exit ${out.code ?? "signal"}` };
+}
+
+/** macOS `errSecItemNotFound`; the Windows script below uses the same number. */
+const NOT_FOUND_CODE = 44;
+
+function secretLookupCommand(
+  platform: string,
+  providerId?: string,
+): { command: string; args: string[]; timeoutMs: number; missingCode: number } | null {
   const acct = accountName(providerId);
-
   if (platform === "macos") {
-    try {
-      const out = await run(
-        "/usr/bin/security",
-        ["find-generic-password", "-s", SERVICE, "-a", acct, "-w"],
-        { timeoutMs: 2000 },
-      );
-      return out.stdout.trim();
-    } catch {
-      return "";
-    }
+    return {
+      command: "/usr/bin/security",
+      args: ["find-generic-password", "-s", SERVICE, "-a", acct, "-w"],
+      timeoutMs: 2000,
+      missingCode: NOT_FOUND_CODE,
+    };
   }
-
   if (platform === "windows") {
-    const filePath = windowsSecretPath(providerId);
-    try {
-      const script = [
-        `if (-not (Test-Path '${escapePsSingle(filePath)}')) { exit 0 }`,
-        `$e = Get-Content -Path '${escapePsSingle(filePath)}' -Raw`,
-        `$s = ConvertTo-SecureString $e`,
-        `$b = [Runtime.InteropServices.Marshal]::SecureStringToBSTR($s)`,
-        `try { [Runtime.InteropServices.Marshal]::PtrToStringAuto($b) } finally { [Runtime.InteropServices.Marshal]::ZeroFreeBSTR($b) }`,
-      ].join("; ");
-      const out = await run("powershell.exe", ["-NoProfile", "-Command", script], {
-        timeoutMs: 4000,
-      });
-      return out.stdout.trim();
-    } catch {
-      return "";
-    }
+    const filePath = escapePsSingle(windowsSecretPath(providerId));
+    const script = [
+      `$ErrorActionPreference = 'Stop'`,
+      `if (-not (Test-Path '${filePath}')) { exit ${NOT_FOUND_CODE} }`,
+      `$e = Get-Content -Path '${filePath}' -Raw`,
+      `$s = ConvertTo-SecureString $e`,
+      `$b = [Runtime.InteropServices.Marshal]::SecureStringToBSTR($s)`,
+      `try { [Runtime.InteropServices.Marshal]::PtrToStringAuto($b) } finally { [Runtime.InteropServices.Marshal]::ZeroFreeBSTR($b) }`,
+    ].join("; ");
+    return {
+      command: "powershell.exe",
+      args: ["-NoProfile", "-Command", script],
+      timeoutMs: 4000,
+      missingCode: NOT_FOUND_CODE,
+    };
   }
-
   if (platform === "linux") {
-    try {
-      const out = await run("secret-tool", ["lookup", "service", SERVICE, "account", acct], {
-        timeoutMs: 2000,
-      });
-      return out.stdout.trim();
-    } catch {
-      return "";
-    }
+    return {
+      command: "secret-tool",
+      args: ["lookup", "service", SERVICE, "account", acct],
+      timeoutMs: 2000,
+      missingCode: 1,
+    };
   }
+  return null;
+}
 
-  if (platform === "ios" || platform === "android" || platform === "web") {
-    const key = `stoa.secure.${acct}`;
-    try {
-      return (await Storage.getItem(key))?.trim() ?? "";
-    } catch {
-      return "";
+/** Reads a secret and tells "never saved" from "could not be read", which must not be treated alike. */
+export async function readSecret(providerId?: string): Promise<SecretRead> {
+  const platform = detectPlatform();
+  const lookup = secretLookupCommand(platform, providerId);
+  try {
+    if (lookup) {
+      const out = await run(lookup.command, lookup.args, { timeoutMs: lookup.timeoutMs });
+      return classifySecretLookup(out, lookup.missingCode);
     }
+    if (platform === "ios" || platform === "android" || platform === "web") {
+      const value = (await Storage.getItem(`stoa.secure.${accountName(providerId)}`))?.trim() ?? "";
+      return value ? { status: "found", value } : { status: "missing" };
+    }
+    return { status: "unavailable" };
+  } catch (err) {
+    const code = err && typeof err === "object" && "code" in err ? String(err.code) : "";
+    if (code === "ENOENT" || code === "ERR_FEATURE_UNAVAILABLE_ON_PLATFORM") {
+      return { status: "unavailable" };
+    }
+    return { status: "failed", error: err instanceof Error ? err.message : String(err) };
   }
+}
 
-  return "";
+export async function loadCloudApiKeySecure(providerId?: string): Promise<string> {
+  const read = await readSecret(providerId);
+  return read.status === "found" ? read.value : "";
 }
 
 export async function loadAllProviderApiKeys(

@@ -1,8 +1,5 @@
 import * as fs from "fs/promises";
 import process from "process";
-import artifactSkillUrl from "../skills/artifact/SKILL.md?url";
-import codeReviewSkillUrl from "../skills/code-review/SKILL.md?url";
-import explainSkillUrl from "../skills/explain/SKILL.md?url";
 import type { CustomSkill } from "./commands";
 
 export interface ParsedSkillFile {
@@ -73,31 +70,6 @@ export function parseSkillMarkdown(
     body,
     source,
   };
-}
-
-const BUILTIN_SKILL_ASSETS: Array<{ id: string; url: string }> = [
-  { id: "artifact", url: artifactSkillUrl },
-  { id: "code-review", url: codeReviewSkillUrl },
-  { id: "explain", url: explainSkillUrl },
-];
-
-/**
- * Loads bundled `skills/<name>/SKILL.md` files shipped as NSH assets.
- */
-export async function loadBuiltinSkillsFromAssets(): Promise<ParsedSkillFile[]> {
-  const out: ParsedSkillFile[] = [];
-  for (const item of BUILTIN_SKILL_ASSETS) {
-    try {
-      const res = await fetch(item.url);
-      if (!res.ok) continue;
-      const text = await res.text();
-      const parsed = parseSkillMarkdown(text, item.id, "builtin");
-      if (parsed) out.push(parsed);
-    } catch {
-      // Headless test runner without asset:/ fetch handler
-    }
-  }
-  return out;
 }
 
 /**

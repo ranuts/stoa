@@ -1,7 +1,8 @@
-import { cleanup, computed, effect, keyboardFrame, keymap, safeArea, Scroll, Text, View, signal } from "nsh";
+import { batch, cleanup, computed, effect, keyboardFrame, keymap, safeArea, Scroll, Text, untracked, View, signal } from "nsh";
 import { Input } from "nsh/base";
 import { tr, type I18nKey, type Locale, type UiStrings } from "../i18n";
 import { detectPlatform, isDesktopPlatform } from "../platform";
+import { matchExcerpt, searchThreadFiles } from "../storage";
 import type { Session } from "../types";
 import { Icon, type IconName } from "./Icon";
 
@@ -25,7 +26,7 @@ interface SearchHit {
   snippet?: string;
 }
 
-function findHits(sessions: Session[], query: string): SearchHit[] {
+function findHits(sessions: Session[], query: string, fromFiles: Record<string, string>): SearchHit[] {
   const q = query.trim().toLowerCase();
   if (!q) {
     const used = sessions.filter((s) => s.messagesLoaded === false || s.messages.length > 0);
@@ -34,17 +35,7 @@ function findHits(sessions: Session[], query: string): SearchHit[] {
   const hits: SearchHit[] = [];
   for (const s of sessions) {
     const titleHit = s.title.toLowerCase().includes(q);
-    let snippet: string | undefined;
-    for (const m of s.messages) {
-      const idx = m.content.toLowerCase().indexOf(q);
-      if (idx !== -1) {
-        const start = Math.max(0, idx - 36);
-        const end = Math.min(m.content.length, idx + q.length + 72);
-        const raw = m.content.slice(start, end).replace(/\s+/g, " ").trim();
-        snippet = `${start > 0 ? "…" : ""}${raw}${end < m.content.length ? "…" : ""}`;
-        break;
-      }
-    }
+    const snippet = matchExcerpt(s.messages, q) ?? fromFiles[s.id];
     if (titleHit || snippet) {
       hits.push({ session: s, snippet });
     }
@@ -56,7 +47,32 @@ export function CommandPalette(props: CommandPaletteProps) {
   const query = signal("");
   const selectedIdx = signal(0);
   const L = (k: I18nKey, p?: Record<string, string | number>) => tr(props.locale(), k, p);
-  const hits = computed(() => findHits(props.sessions(), query()));
+  const fileHits = signal<Record<string, string>>({});
+  const searching = signal(false);
+  const hits = computed(() => findHits(props.sessions(), query(), fileHits()));
+
+  // Older threads are only on disk
+  effect(() => {
+    const q = query().trim();
+    let stale = false;
+    cleanup(() => {
+      stale = true;
+    });
+    batch(() => {
+      fileHits.set({});
+      searching.set(Boolean(q));
+    });
+    if (!q) return;
+    const timer = setTimeout(() => {
+      const sessions = untracked(props.sessions);
+      void searchThreadFiles(sessions, q, () => stale, (id, excerpt) => {
+        fileHits.update((prev) => ({ ...prev, [id]: excerpt }));
+      }).finally(() => {
+        if (!stale) searching.set(false);
+      });
+    }, 150);
+    cleanup(() => clearTimeout(timer));
+  });
   const mod = detectPlatform() === "macos" ? "⌘" : "Ctrl+";
 
   const quickActions = (): Array<{
@@ -258,7 +274,7 @@ export function CommandPalette(props: CommandPaletteProps) {
                 <If when={filteredActions().length === 0 && !handOverText()}>
                   <View class="px-3 py-8 items-center">
                     <Text class="text-sm text-muted-foreground">
-                      {L("palette.noMatches")}
+                      {L(searching() ? "palette.searching" : "palette.noMatches")}
                     </Text>
                   </View>
                 </If>

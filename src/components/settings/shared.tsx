@@ -145,6 +145,7 @@ export interface SettingsModalProps {
   onSaveSearchApiKey: (apiKey: string) => void;
   gatewayRunning: () => boolean;
   onToggleGateway: () => void;
+  pairingUnreadable: () => boolean;
   phoneAccess: () => boolean;
   onTogglePhoneAccess: () => void;
   connectedMobilePeers?: () => ConnectedMobilePeer[];
@@ -298,7 +299,7 @@ export function ConfirmActionButton(p: {
     <View
       role="button"
       accessibilityLabel={p.accessibilityLabel ?? p.label}
-      class={`px-2.5 py-1 rounded-md transition-all duration-150 active:scale-95 focus-visible:ring-2 focus-visible:ring-ring ${
+      class={`${isMobilePlatform() ? "min-h-11 px-3 justify-center" : "px-2.5 py-1"} rounded-md transition-all duration-150 active:scale-95 focus-visible:ring-2 focus-visible:ring-ring ${
         armed() ? "bg-destructive" : "hover:bg-muted/80"
       }`}
       onPress={handlePress}

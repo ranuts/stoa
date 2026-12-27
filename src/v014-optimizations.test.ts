@@ -20,7 +20,6 @@ import {
 } from "./mcp-registry";
 import { extractImplicitMemories, mergeMemories } from "./memory";
 import { chunkDocument, cosineSimilarity, fuseRrfRankings, rankChunksBm25 } from "./rag";
-import { searchSessionsFullText } from "./storage";
 import { buildRecorderArgs } from "./voice";
 
 test("static system prompt preserves KV prefix across minutes while dynamic reminder carries volatile state", () => {
@@ -171,7 +170,7 @@ test("structure-aware RAG preserves fenced code blocks and fuses BM25 + vector v
   expect(fused[0]).toBe(2);
 });
 
-test("implicit memory extraction, deduplication, lazy session search, and voice args work", () => {
+test("implicit memory extraction, deduplication, and voice args work", () => {
   const extracted = extractImplicitMemories("以后请用 TypeScript 写示例代码。", "好的", "stoa");
   expect(extracted.length).toBe(1);
   expect(extracted[0].scope).toBe("stoa");
@@ -179,20 +178,6 @@ test("implicit memory extraction, deduplication, lazy session search, and voice 
   const mergedOnce = mergeMemories([], extracted);
   const mergedTwice = mergeMemories(mergedOnce, extracted);
   expect(mergedTwice.length).toBe(1);
-
-  const lazyHit = searchSessionsFullText(
-    [
-      {
-        id: "s-lazy",
-        title: "Old Thread",
-        messages: [],
-        messagesLoaded: false,
-        searchSnippet: "kv cache quantization benchmark results",
-      },
-    ],
-    "quantization",
-  );
-  expect(lazyHit.length).toBe(1);
 
   expect(buildRecorderArgs("/opt/homebrew/bin/rec", "/tmp/a.wav", "macos")).toContain("/tmp/a.wav");
   expect(buildRecorderArgs("/opt/homebrew/bin/ffmpeg", "/tmp/a.wav", "macos")).toContain("avfoundation");

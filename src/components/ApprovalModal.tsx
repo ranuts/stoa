@@ -4,6 +4,9 @@ import type { ApprovalOutcome, ApprovalRequest } from "../harness";
 import { tr, type I18nKey, type Locale, type UiStrings } from "../i18n";
 import { detectPlatform, isDesktopPlatform } from "../platform";
 import { getMonoFontFamily } from "../theme";
+import { capApprovalText } from "../hitl";
+import { isExternalTool } from "../tools/schema";
+import { approvalImpact, approvalQuestion } from "./task/approval-text";
 import { Icon, type IconName } from "./Icon";
 
 /**
@@ -11,38 +14,38 @@ import { Icon, type IconName } from "./Icon";
  * for the approval dialog.
  */
 export function formatApprovalDetail(name: string, raw: string): string {
+  return capApprovalText(approvalDetail(name, raw));
+}
+
+function approvalDetail(name: string, raw: string): string {
   try {
     const parsed = JSON.parse(raw) as Record<string, unknown>;
     if (name === "run_shell") return `$ ${String(parsed.command ?? "")}`;
-    if (name === "run_applescript") return String(parsed.script ?? "").slice(0, 600);
+    if (name === "run_applescript") return String(parsed.script ?? "");
     if (name === "open_app_or_url") return `open ${String(parsed.target ?? "")}`;
     if (name === "write_text_file") {
       const p = String(parsed.path ?? "");
       const c = String(parsed.content ?? "");
-      const lines = c.split(/\r?\n/).length;
-      return `File: ${p} (${lines} lines, ${c.length} bytes)\n\n${c.slice(0, 520)}${c.length > 520 ? "\n…" : ""}`;
+      return `File: ${p} (${c.split(/\r?\n/).length} lines, ${c.length} bytes)\n\n${c}`;
     }
     if (name === "edit_file") {
       const p = String(parsed.path ?? "");
-      const oldStr = String(parsed.old_str ?? "");
-      const newStr = String(parsed.new_str ?? "");
-      const oldLines = oldStr.split(/\r?\n/).map((l) => `- ${l}`).join("\n");
-      const newLines = newStr.split(/\r?\n/).map((l) => `+ ${l}`).join("\n");
-      return `Edit: ${p}\n\n${oldLines.slice(0, 320)}\n${newLines.slice(0, 320)}`;
+      const marked = (text: unknown, mark: string) =>
+        String(text ?? "").split(/\r?\n/).map((l) => `${mark} ${l}`).join("\n");
+      return `Edit: ${p}\n\n${marked(parsed.old_str, "-")}\n${marked(parsed.new_str, "+")}`;
     }
+    return JSON.stringify(parsed, null, 2);
   } catch {
-    // Fall back to raw JSON preview when arguments are malformed.
+    // Malformed arguments are shown as they came.
+    return raw;
   }
-  return raw.slice(0, 600);
 }
 
 function approvalToolIcon(toolName?: string): IconName {
   if (!toolName) return "shield";
   if (toolName === "write_text_file" || toolName === "edit_file") return "pen-line";
   if (toolName === "run_shell" || toolName === "run_applescript") return "terminal";
-  if (toolName.startsWith("chrome__") || toolName.startsWith("mcp__") || toolName.startsWith("gmail__")) {
-    return "plug";
-  }
+  if (isExternalTool(toolName)) return "plug";
   return "shield";
 }
 
@@ -138,7 +141,7 @@ export function ApprovalModal(props: ApprovalModalProps) {
               />
             </View>
             <Text class="text-base font-medium text-foreground">
-              {props.t().approvalTitle}
+              {approvalQuestion(props.pending()?.req, props.locale())}
             </Text>
           </View>
           <If when={isHighRisk()}>
@@ -150,9 +153,8 @@ export function ApprovalModal(props: ApprovalModalProps) {
           </If>
         </View>
 
-        <Text class="text-sm text-muted-foreground">
-          {props.pending()?.req.summary} ({props.pending()?.req.toolName})
-          {props.pending()?.req.riskReason ? ` · ${props.pending()?.req.riskReason}` : ""}
+        <Text class={`text-sm ${isHighRisk() ? "text-destructive" : "text-muted-foreground"}`}>
+          {approvalImpact(props.pending()?.req, props.locale())}
         </Text>
 
         <Scroll class="max-h-60 rounded-xl bg-secondary border border-border" contentClass="p-3">

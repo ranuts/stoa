@@ -76,11 +76,6 @@ export function detectDefaultLocale(): Locale {
   return normalizeLocale(process.env.LANG || process.env.LC_ALL || "");
 }
 
-export function toggleLocale(cur: Locale): Locale {
-  const idx = SUPPORTED_LOCALES.findIndex((l) => l.code === cur);
-  return SUPPORTED_LOCALES[(idx + 1) % SUPPORTED_LOCALES.length].code;
-}
-
 /**
  * Type-safe message translator with `{{param}}` interpolation and automatic
  * fallback to `locales/en.json`.
@@ -189,7 +184,6 @@ export interface UiStrings {
   customSystemPrompt: string;
   queuedLabel: string;
   steerNow: string;
-  approvalTitle: string;
   allowOnce: string;
   allowSession: string;
   deny: string;
@@ -299,7 +293,6 @@ export function getStrings(locale: Locale): UiStrings {
     customSystemPrompt: t("settings.customSystemPrompt"),
     queuedLabel: t("composer.queuedLabel"),
     steerNow: t("composer.steerNow"),
-    approvalTitle: t("hitl.approvalTitle"),
     allowOnce: t("hitl.allowOnce"),
     allowSession: t("hitl.allowSession"),
     deny: t("hitl.deny"),

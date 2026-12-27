@@ -13,11 +13,13 @@ import {
 import {
   getGatewayAuthToken,
   loadOrCreateCompanionSecrets,
+  retireRelayRoom,
   revokeGatewayPeer,
   startLocalGateway,
   stopLocalGateway,
   type RemoteIncomingCommand,
 } from "../gateway";
+import { SecretReadError } from "../gateway-credentials";
 import { type I18nKey, tr } from "../i18n";
 import { loadCloudApiKeySecure, saveCloudApiKeySecure } from "../keychain";
 import { pushAppNotification } from "../notifications";
@@ -34,11 +36,15 @@ import { runMcpOAuthFlow, tryReadLocalGhToken } from "../mcp-oauth";
 import { connectChromeMcp, disconnectChromeMcp } from "../mcp-stdio";
 import { createCustomModelSpec, type ModelSpec } from "../models";
 import { PRESETS } from "../presets";
-import { inspectRuntimeDependencies } from "../runtime-installer";
+import { inspectRuntimeDependencies, installRuntimeDependencies } from "../runtime-installer";
 import { exportSessionToMarkdown, forkSessionAtMessage } from "../session-utils";
 import { withLoadedMessages } from "../storage";
 import { nextId, parsePort, type AppStore } from "../store/useAppStore";
 import type { Session } from "../types";
+
+const PAIRING_RETRY_MIN_MS = 60_000;
+// Asking a locked keychain may show the system's unlock dialog, so not too often
+const PAIRING_RETRY_MAX_MS = 30 * 60_000;
 
 export interface EngineActionHooks {
   desktop: boolean;
@@ -187,6 +193,18 @@ export function createEngineActions(hooks: EngineActionHooks) {
     return deps.find((d) => d.id === "llama-server")?.installed ?? true;
   }
 
+  /** Installs a missing engine before gigabytes of model are downloaded for it. */
+  async function prepareEngine(): Promise<void> {
+    if (await engineInstalled()) return;
+    showNotice(tr(store.locale(), "notices.installingEngine"));
+    const { failed } = await installRuntimeDependencies(["llama-server"], (ev) =>
+      store.engineLog.set([ev.phase, ev.detail].filter(Boolean).join(" · ")),
+    );
+    if (failed.length === 0) return;
+    // The model is still useful: starting it opens the engine page again
+    showNotice(tr(store.locale(), "notices.engineInstallFailed", { error: failed[0].error }));
+  }
+
   async function startModel(model: ModelSpec): Promise<string | null> {
     modelStartCancelled = false;
     waitingForEngine = null;
@@ -251,7 +269,7 @@ export function createEngineActions(hooks: EngineActionHooks) {
     stopManagedEngine();
     store.runningModelId.set(null);
     store.engineRssMb.set(null);
-    store.engineLog.set("Engine stopped (RAM freed)");
+    store.engineLog.set("");
     void refreshHealth();
   }
 
@@ -262,6 +280,7 @@ export function createEngineActions(hooks: EngineActionHooks) {
     }
     modelDownloadInFlight = true;
     try {
+      await prepareEngine();
       await downloadModelResumable(model, (line, prog) => {
         store.engineLog.set(line);
         if (prog) store.downloadProgress.set(prog);
@@ -272,6 +291,10 @@ export function createEngineActions(hooks: EngineActionHooks) {
         "Stoa",
         tr(store.locale(), "notices.modelDownloaded", { name: `${model.name} (${model.quant})` }),
       );
+      // The first model is what the person is waiting to talk to
+      if (store.routeTarget() === "local" && !store.runningModelId() && !modelStart) {
+        void handleStartModel(model);
+      }
     } catch (err) {
       const error = err instanceof Error ? err.message : String(err);
       store.engineLog.set(error);
@@ -305,23 +328,61 @@ export function createEngineActions(hooks: EngineActionHooks) {
     else await runGatewayTask(task);
   }
 
+  let pairingRetry: ReturnType<typeof setTimeout> | null = null;
+  let pairingRetryMs = PAIRING_RETRY_MIN_MS;
+  /** The keychain may only be locked right now, with nobody at the computer to turn phone access on again. */
+  function retryPairingLater() {
+    if (pairingRetry) return;
+    pairingRetry = setTimeout(async () => {
+      pairingRetry = null;
+      const isWaiting = () => store.gatewayRunning() && store.phoneAccess() && store.pairingUnreadable();
+      if (!isWaiting()) return;
+      try {
+        await loadOrCreateCompanionSecrets();
+      } catch {
+        pairingRetryMs = Math.min(pairingRetryMs * 2, PAIRING_RETRY_MAX_MS);
+        retryPairingLater();
+        return;
+      }
+      pairingRetryMs = PAIRING_RETRY_MIN_MS;
+      await runGatewayTask(async () => {
+        if (isWaiting()) await startGatewayWithCurrentConfig(getGatewayAuthToken() ?? undefined);
+      }).catch((err) => showNotice(err instanceof Error ? err.message : String(err)));
+    }, pairingRetryMs);
+  }
+
   async function startGatewayWithCurrentConfig(
     preserveAuthToken?: string,
     forceRotateCompanion = false,
   ): Promise<string> {
     const relayOrigin = store.customRelayUrl().trim() || undefined;
-    const { companionToken, e2eeKey, relayRoomId, saved } =
-      await loadOrCreateCompanionSecrets(forceRotateCompanion);
+    let pairing: Awaited<ReturnType<typeof loadOrCreateCompanionSecrets>> | null = null;
+    if (store.phoneAccess() || forceRotateCompanion) {
+      try {
+        pairing = await loadOrCreateCompanionSecrets(forceRotateCompanion);
+        store.pairingUnreadable.set(false);
+      } catch (err) {
+        if (!(err instanceof SecretReadError)) throw err;
+        // Programs on this computer need no pairing, so they keep their gateway. The user's choice stays on
+        store.pairingUnreadable.set(true);
+        showNotice(tr(store.locale(), "notices.pairingUnreadable"));
+        retryPairingLater();
+      }
+    } else {
+      store.pairingUnreadable.set(false);
+    }
     const url = await startLocalGateway({
       localUpstream: store.baseUrl(),
       cloudUpstream: store.cloudConfig().baseUrl,
       cloudApiKey: store.cloudConfig().apiKey,
       cloudModel: store.cloudConfig().model,
       authToken: preserveAuthToken || undefined,
-      companionToken,
-      e2eeKey,
-      relayRoomId,
-      phoneAccess: store.phoneAccess(),
+      companionToken: pairing?.companionToken,
+      e2eeKey: pairing?.e2eeKey,
+      relayRoomId: pairing?.relayRoomId,
+      desktopSecret: pairing?.desktopSecret,
+      onPhonePaired: (name) => showNotice(tr(store.locale(), "notices.phonePaired", { name })),
+      phoneAccess: store.phoneAccess() && pairing !== null,
       relayOrigin,
       onRemoteCommand: hooks.onRemoteCommand,
       onPeersChange: (peers) => store.connectedMobilePeers.set(peers),
@@ -331,7 +392,7 @@ export function createEngineActions(hooks: EngineActionHooks) {
       },
     });
     store.gatewayRunning.set(true);
-    if (forceRotateCompanion && !saved) showNotice(tr(store.locale(), "notices.pairingNotSaved"));
+    if (forceRotateCompanion && !pairing?.saved) showNotice(tr(store.locale(), "notices.pairingNotSaved"));
     return url;
   }
 
@@ -347,9 +408,11 @@ export function createEngineActions(hooks: EngineActionHooks) {
   }
 
   async function rotatePairing(doneNotice: I18nKey) {
+    await retireRelayRoom(store.customRelayUrl());
     if (!store.gatewayRunning()) {
       // Stopped meanwhile: the old credentials must still not work after the next start
       const { saved } = await loadOrCreateCompanionSecrets(true);
+      store.pairingUnreadable.set(false);
       showNotice(tr(store.locale(), saved ? doneNotice : "notices.pairingNotSaved"));
       return;
     }
@@ -368,7 +431,7 @@ export function createEngineActions(hooks: EngineActionHooks) {
 
   /** Opens the gateway to phones or closes it again. API clients on this computer keep their token. */
   async function togglePhoneAccess() {
-    const next = !(store.gatewayRunning() && store.phoneAccess());
+    const next = !(store.gatewayRunning() && store.phoneAccess() && !store.pairingUnreadable());
     const existingAuthToken = getGatewayAuthToken() ?? undefined;
     store.phoneAccess.set(next);
     store.gatewayRunning.set(false);
@@ -376,7 +439,9 @@ export function createEngineActions(hooks: EngineActionHooks) {
     try {
       await startGatewayWithCurrentConfig(existingAuthToken);
       store.gatewayAutoStart.set(true);
-      showNotice(tr(store.locale(), next ? "notices.phoneAccessOn" : "notices.phoneAccessOff"));
+      if (!store.pairingUnreadable()) {
+        showNotice(tr(store.locale(), next ? "notices.phoneAccessOn" : "notices.phoneAccessOff"));
+      }
     } catch (err) {
       store.phoneAccess.set(false);
       showNotice(err instanceof Error ? err.message : String(err));
@@ -386,7 +451,7 @@ export function createEngineActions(hooks: EngineActionHooks) {
   let gatewayStopArmedAt = 0;
   async function toggleGateway() {
     if (store.gatewayRunning()) {
-      if (store.phoneAccess() && Date.now() - gatewayStopArmedAt > 4000) {
+      if (store.phoneAccess() && !store.pairingUnreadable() && Date.now() - gatewayStopArmedAt > 4000) {
         gatewayStopArmedAt = Date.now();
         showNotice(tr(store.locale(), "notices.gatewayStopCutsPhones"));
         return;
@@ -523,7 +588,12 @@ export function createEngineActions(hooks: EngineActionHooks) {
   }
 
   function handleEditAndBranch(msgId: string, editedContent?: string) {
-    const res = forkSessionAtMessage(store.activeSession(), msgId, nextId("session"));
+    const res = forkSessionAtMessage(
+      store.activeSession(),
+      msgId,
+      nextId("session"),
+      tr(store.locale(), "chatExtra.branchSuffix"),
+    );
     if (!res) return;
     const forked: Session = { ...res.forked, updatedAt: Date.now() };
     store.sessions.set([forked, ...store.sessions()]);

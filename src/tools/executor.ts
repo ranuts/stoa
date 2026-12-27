@@ -9,11 +9,11 @@ import {
 import { detectPlatform } from "../platform";
 import { fetchWebPage } from "../web";
 import {
-  compactToolOutput,
   DEFAULT_SHELL_TIMEOUT_MS,
   DEFAULT_TOOL_TIMEOUT_MS,
   isRealPathInsideWorkspace,
   isSensitivePath,
+  isSpillFile,
   resolveSymlinkTarget,
   resolveToolPath,
   safeCalculate,
@@ -163,6 +163,8 @@ async function walkWorkspaceFiles(
 }
 
 const MAX_READ_TEXT_FILE_BYTES = 4 * 1024 * 1024; // 4 MB
+/** The tool loop cuts what the model sees and saves the rest, so a page is only bounded here. */
+const MAX_PAGE_CHARS = 400_000;
 const MAX_CLIPBOARD_BYTES = 256 * 1024;
 const MAX_CHROME_TAB_BYTES = 32 * 1024;
 const SEARCH_WORKSPACE_DEADLINE_MS = 2500;
@@ -277,14 +279,12 @@ export async function executeLocalTool(
         }
         const entries = await fs.readdir(realDir);
         const limited = entries.slice(0, 40);
-        return compactToolOutput(
-          JSON.stringify({
-            path: dirPath,
-            total: entries.length,
-            entries: limited,
-            truncated: entries.length > limited.length,
-          }),
-        );
+        return JSON.stringify({
+          path: dirPath,
+          total: entries.length,
+          entries: limited,
+          truncated: entries.length > limited.length,
+        });
       }
 
       case "glob_files": {
@@ -309,15 +309,13 @@ export async function executeLocalTool(
           hasWildcard ? matchGlob(pattern, rel) : rel.toLowerCase().includes(needle),
         );
         const matches = matched.slice(0, limit);
-        return compactToolOutput(
-          JSON.stringify({
-            root: baseDir,
-            pattern,
-            totalMatched: matched.length,
-            ...(allFiles.length >= MAX_WALK_FILES ? { note: WALK_LIMIT_NOTE } : {}),
-            files: matches,
-          }),
-        );
+        return JSON.stringify({
+          root: baseDir,
+          pattern,
+          totalMatched: matched.length,
+          ...(allFiles.length >= MAX_WALK_FILES ? { note: WALK_LIMIT_NOTE } : {}),
+          files: matches,
+        });
       }
 
       case "search_workspace": {
@@ -387,19 +385,20 @@ export async function executeLocalTool(
         if (hits.length === 0) {
           return `No matches found for "${query}" in ${baseDir}.${incomplete ? ` ${incomplete}` : ""}`;
         }
-        return compactToolOutput(
-          `[Workspace Search: "${query}" · ${hits.length} match(es)]\n${hits.join("\n")}${incomplete ? `\n[${incomplete}]` : ""}`,
-        );
+        return `[Workspace Search: "${query}" · ${hits.length} match(es)]\n${hits.join("\n")}${incomplete ? `\n[${incomplete}]` : ""}`;
       }
 
       case "read_text_file": {
         const filePath = resolveToolPath(String(args.path ?? ""), workspaceDir);
         if (!filePath) return "Error: path is required";
         const realPath = await resolveSymlinkTarget(filePath);
-        if (isSensitivePath(realPath)) {
+        const isSpill = process.dataDir
+          ? isSpillFile(realPath, await resolveSymlinkTarget(process.dataDir))
+          : false;
+        if (!isSpill && isSensitivePath(realPath)) {
           return "Error: reading sensitive file via symlink is blocked";
         }
-        if (workspaceDir && realPath !== filePath && !(await isRealPathInsideWorkspace(realPath, workspaceDir))) {
+        if (!isSpill && workspaceDir && realPath !== filePath && !(await isRealPathInsideWorkspace(realPath, workspaceDir))) {
           return "Error: symlink pointing outside bound workspace is blocked";
         }
         const fileStat = await fs.stat(realPath);
@@ -419,11 +418,9 @@ export async function executeLocalTool(
             .slice(from, to)
             .map((l, idx) => `${from + idx + 1}: ${l}`)
             .join("\n");
-          return compactToolOutput(
-            `[Lines ${from + 1}-${Math.min(to, lines.length)} of ${lines.length}]\n${slice}`,
-          );
+          return `[Lines ${from + 1}-${Math.min(to, lines.length)} of ${lines.length}]\n${slice}`;
         }
-        return compactToolOutput(content);
+        return content;
       }
 
       case "read_clipboard": {
@@ -435,7 +432,7 @@ export async function executeLocalTool(
           () => {
             try { clipProc?.kill(); } catch { /* ignore */ }
           }, options?.signal);
-        return compactToolOutput(out || "(clipboard is empty)");
+        return out || "(clipboard is empty)";
       }
 
       case "read_chrome_tab": {
@@ -471,12 +468,12 @@ export async function executeLocalTool(
         }
         let pageText = "";
         try {
-          pageText = await fetchWebPage(url, 4000);
+          pageText = await fetchWebPage(url, MAX_PAGE_CHARS);
         } catch {
           pageText =
             "(could not fetch page HTML directly — connect Chrome MCP in Settings to inspect logged-in pages)";
         }
-        return compactToolOutput(`Title: ${title}\nURL: ${url}\n\n${pageText}`);
+        return `Title: ${title}\nURL: ${url}\n\n${pageText}`;
       }
 
       case "web_search": {
@@ -496,7 +493,7 @@ export async function executeLocalTool(
         const formatted = hits
           .map((h, i) => `${i + 1}. **${h.title}**\n   URL: ${h.url}\n   ${h.snippet}`)
           .join("\n\n");
-        return compactToolOutput(formatted);
+        return formatted;
       }
 
       case "fetch_url": {
@@ -505,8 +502,8 @@ export async function executeLocalTool(
         const text = await withToolTimeout(
           "fetch_url",
           options?.timeoutMs ?? DEFAULT_TOOL_TIMEOUT_MS,
-          () => fetchWebPage(url), undefined, options?.signal);
-        return compactToolOutput(text || "(empty page)");
+          () => fetchWebPage(url, MAX_PAGE_CHARS), undefined, options?.signal);
+        return text || "(empty page)";
       }
 
       case "run_applescript": {
@@ -534,7 +531,7 @@ export async function executeLocalTool(
           () => {
             try { appleProc?.kill(); } catch { /* ignore */ }
           }, options?.signal);
-        return compactToolOutput(output);
+        return output;
       }
 
       case "open_app_or_url": {
@@ -663,7 +660,7 @@ export async function executeLocalTool(
               // ignore kill failure
             }
           }, options?.signal);
-        return compactToolOutput(output);
+        return output;
       }
 
       default:

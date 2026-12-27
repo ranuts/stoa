@@ -1,15 +1,13 @@
 import * as fs from "fs/promises";
 import process, { type ChildProcess, spawn } from "process";
+import { signal } from "nsh";
 import { generateE2eeKey } from "./e2ee";
-import { loadCloudApiKeySecure, saveCloudApiKeySecure } from "./keychain";
+import { randomHex, savedCompanionSecrets } from "./gateway-credentials";
 import { detectPlatform, isDesktopPlatform, resolveJsRuntimeBinary } from "./platform";
 
-const GATEWAY_COMPANION_KEYCHAIN_ACCOUNT = "gateway-companion-token";
-const GATEWAY_E2EE_KEYCHAIN_ACCOUNT = "gateway-e2ee-key";
-const GATEWAY_ROOM_KEYCHAIN_ACCOUNT = "gateway-relay-room-id";
+export { loadOrCreateCompanionSecrets } from "./gateway-credentials";
 
 export const DEFAULT_GATEWAY_PORT = 11435;
-export const DEFAULT_GATEWAY_URL = `http://127.0.0.1:${DEFAULT_GATEWAY_PORT}/v1`;
 export const DEFAULT_MCP_SERVER_URL = `http://127.0.0.1:${DEFAULT_GATEWAY_PORT}/mcp`;
 export const DEFAULT_RELAY_ORIGIN = "";
 
@@ -17,12 +15,43 @@ let gatewayChild: ChildProcess | null = null;
 let activeGatewayToken: string | null = null;
 let activeCompanionToken: string | null = null;
 let activeE2eeKey: string | null = null;
-let activePairPin: string | null = null;
 let activeGatewayLanIp: string | null = null;
 let activeGatewayHostName: string | null = null;
 let activeRelayOrigin: string | null = null;
 let activeRelaySecret: string | null = null;
 let activeRelayRoomId: string | null = null;
+/** The gateway replaces the code while it runs, so the settings page must follow it. */
+const activePairPin = signal<string | null>(null);
+
+export type RelayFailure =
+  | "relay_secret"
+  | "not_configured"
+  | "credentials"
+  | "desktop_credential"
+  | "room_closed"
+  | "not_relay"
+  | "interrupted"
+  | "unreachable";
+
+export type RelayStatus =
+  | { state: "connecting" | "connected" }
+  | { state: "failed"; reason: RelayFailure };
+
+/** The desktop's own connection to its relay; null while no relay is in use. */
+export const gatewayRelayStatus = signal<RelayStatus | null>(null);
+
+const RELAY_FAILURES: readonly string[] = [
+  "relay_secret",
+  "not_configured",
+  "credentials",
+  "desktop_credential",
+  "room_closed",
+  "not_relay",
+  "interrupted",
+  "unreachable",
+] satisfies RelayFailure[];
+const isRelayFailure = (v: string | undefined): v is RelayFailure =>
+  v !== undefined && RELAY_FAILURES.includes(v);
 
 export interface RemoteAvailableModel {
   id: string;
@@ -128,7 +157,7 @@ export function getGatewayLanIp(): string | null {
 }
 
 export function getGatewayPairPin(): string | null {
-  return activePairPin;
+  return activePairPin();
 }
 
 function generatePairPin(): string {
@@ -140,49 +169,50 @@ function generatePairPin(): string {
   return String(100000 + Math.floor(Math.random() * 900000));
 }
 
-export async function loadOrCreateCompanionSecrets(forceRotate = false): Promise<{
-  companionToken: string;
-  e2eeKey: string;
-  relayRoomId: string;
-  /** False when new credentials could not be stored, so the next launch would load the old ones. */
-  saved: boolean;
-}> {
-  const saves: Array<Promise<boolean>> = [];
-  let companionToken = "";
-  let e2eeKey = "";
-  let relayRoomId = "";
-  if (!forceRotate) {
-    try {
-      const [t, k, r] = await Promise.all([
-        loadCloudApiKeySecure(GATEWAY_COMPANION_KEYCHAIN_ACCOUNT),
-        loadCloudApiKeySecure(GATEWAY_E2EE_KEYCHAIN_ACCOUNT),
-        loadCloudApiKeySecure(GATEWAY_ROOM_KEYCHAIN_ACCOUNT),
-      ]);
-      if (t.trim().length >= 16) companionToken = t.trim();
-      if (k.trim().length >= 32) e2eeKey = k.trim();
-      if (/^[a-zA-Z0-9_-]{8,64}$/.test(r.trim())) relayRoomId = r.trim();
-    } catch {
-      // fall through
-    }
+function parseRelayUrl(raw: string): { origin: string; secret: string } {
+  const trimmed = raw.trim();
+  let origin = trimmed;
+  let secret = "";
+  try {
+    const parsed = new URL(trimmed);
+    secret = (parsed.searchParams.get("key") ?? "").trim();
+    parsed.search = "";
+    origin = parsed.toString();
+  } catch {
+    // used as typed
   }
-  if (!companionToken) {
-    companionToken = generateGatewayToken();
-    saves.push(saveCloudApiKeySecure(companionToken, GATEWAY_COMPANION_KEYCHAIN_ACCOUNT));
+  while (origin.endsWith("/")) origin = origin.slice(0, -1);
+  return { origin, secret };
+}
+
+/**
+ * Asks the relay to close this desktop's room for good, before its credentials are replaced: every
+ * phone is dropped and nobody can join again. Never rejects. A relay that is older or out of reach
+ * keeps the room, which is then only an empty room that no desktop joins.
+ */
+export async function retireRelayRoom(
+  relayUrl: string,
+  timeoutMs = 3000,
+): Promise<"closed" | "unsupported" | "unreachable" | "none"> {
+  const { origin, secret } = parseRelayUrl(relayUrl);
+  if (!origin) return "none";
+  try {
+    const saved = await savedCompanionSecrets();
+    if (!saved) return "none";
+    const res = await fetch(`${origin}/room/${saved.relayRoomId}/stoa/v1/room/close`, {
+      method: "POST",
+      headers: {
+        Authorization: `Bearer ${saved.companionToken}`,
+        "X-Stoa-Desktop": saved.desktopSecret,
+        ...(secret ? { "X-Relay-Secret": secret } : {}),
+      },
+      signal: AbortSignal.timeout(timeoutMs),
+    });
+    // 410: closed before
+    return res.ok || res.status === 410 ? "closed" : "unsupported";
+  } catch {
+    return "unreachable";
   }
-  if (!e2eeKey) {
-    e2eeKey = generateE2eeKey();
-    saves.push(saveCloudApiKeySecure(e2eeKey, GATEWAY_E2EE_KEYCHAIN_ACCOUNT));
-  }
-  if (!relayRoomId) {
-    relayRoomId = generateGatewayToken().slice(0, 20);
-    saves.push(saveCloudApiKeySecure(relayRoomId, GATEWAY_ROOM_KEYCHAIN_ACCOUNT));
-  }
-  // A missing secret tool may never report back, and the gateway must start regardless
-  const saved = await Promise.race([
-    Promise.all(saves.map((p) => p.catch(() => false))).then((all) => all.every(Boolean)),
-    new Promise<boolean>((resolve) => setTimeout(() => resolve(false), 5000)),
-  ]);
-  return { companionToken, e2eeKey, relayRoomId, saved };
 }
 
 export function revokeGatewayPeer(clientId: string): void {
@@ -232,21 +262,10 @@ export function pushGatewayRouterConfig(cfg: {
   }
 }
 
-function generateGatewayToken(): string {
-  const bytes = new Uint8Array(24);
-  if (typeof crypto === "undefined" || typeof crypto.getRandomValues !== "function") {
-    throw new Error("Secure CSPRNG (crypto.getRandomValues) is required to generate gateway token");
-  }
-  crypto.getRandomValues(bytes);
-  return Array.from(bytes, (b) => b.toString(16).padStart(2, "0")).join("");
-}
+const generateGatewayToken = () => randomHex(24);
 
 export function getGatewayAuthToken(): string | null {
   return activeGatewayToken;
-}
-
-export function getGatewayCompanionToken(): string | null {
-  return activeCompanionToken;
 }
 
 export { EMBEDDED_GATEWAY_SCRIPT } from "./gateway-script";
@@ -268,7 +287,8 @@ export function stopLocalGateway(): void {
   activeGatewayToken = null;
   activeCompanionToken = null;
   activeE2eeKey = null;
-  activePairPin = null;
+  activePairPin.set(null);
+  gatewayRelayStatus.set(null);
   activeGatewayLanIp = null;
   activeGatewayHostName = null;
   activeRelayOrigin = null;
@@ -295,12 +315,15 @@ export interface GatewayOptions {
   companionToken?: string;
   e2eeKey?: string;
   relayRoomId?: string;
+  desktopSecret?: string;
   /** Lets paired phones connect over LAN and the relay. Off: only this computer can reach the gateway. */
   phoneAccess?: boolean;
   relayOrigin?: string;
   keepAwake?: boolean;
   onRemoteCommand?: (cmd: RemoteIncomingCommand) => void;
   onPeersChange?: (peers: ConnectedMobilePeer[]) => void;
+  /** A phone was just paired with the 6-digit code. */
+  onPhonePaired?: (deviceName: string) => void;
   onExit?: () => void;
 }
 
@@ -325,27 +348,14 @@ export async function startLocalGateway(opts: GatewayOptions): Promise<string> {
   const rawRelay = phoneAccess
     ? (opts.relayOrigin ?? process.env.STOA_RELAY_URL ?? DEFAULT_RELAY_ORIGIN).trim()
     : "";
-  let relayOrigin = "";
-  let relaySecret = "";
-  if (rawRelay) {
-    try {
-      const parsed = new URL(rawRelay);
-      relaySecret = (parsed.searchParams.get("key") ?? "").trim();
-      parsed.search = "";
-      relayOrigin = parsed.toString();
-      while (relayOrigin.endsWith("/")) relayOrigin = relayOrigin.slice(0, -1);
-    } catch {
-      relayOrigin = rawRelay;
-      while (relayOrigin.endsWith("/")) relayOrigin = relayOrigin.slice(0, -1);
-    }
-  }
+  const { origin: relayOrigin, secret: relaySecret } = parseRelayUrl(rawRelay);
   const relayRoomId = relayOrigin
     ? opts.relayRoomId?.trim() || generateGatewayToken().slice(0, 20)
     : "";
   activeGatewayToken = authToken;
   activeCompanionToken = phoneAccess ? companionToken : null;
   activeE2eeKey = e2eeKey;
-  activePairPin = pairPin || null;
+  activePairPin.set(pairPin || null);
   activeRelayOrigin = relayOrigin || null;
   activeRelaySecret = relaySecret || null;
   activeRelayRoomId = relayRoomId || null;
@@ -387,6 +397,7 @@ export async function startLocalGateway(opts: GatewayOptions): Promise<string> {
     relayOrigin,
     relaySecret,
     relayRoomId,
+    desktopSecret: opts.desktopSecret ?? "",
   });
 
   let gatewayReady = false;
@@ -410,6 +421,10 @@ export async function startLocalGateway(opts: GatewayOptions): Promise<string> {
         __stoa_lan?: string;
         __stoa_host?: string;
         __stoa_peers?: ConnectedMobilePeer[];
+        __stoa_pin?: string;
+        __stoa_paired?: string;
+        __stoa_relay?: "connecting" | "connected" | "failed";
+        reason?: string;
         __stoa_remote?:
           | "prompt"
           | "approval"
@@ -448,6 +463,23 @@ export async function startLocalGateway(opts: GatewayOptions): Promise<string> {
       if (ev.__stoa_lan || ev.__stoa_host) {
         if (ev.__stoa_lan) activeGatewayLanIp = ev.__stoa_lan;
         if (ev.__stoa_host) activeGatewayHostName = ev.__stoa_host;
+        return;
+      }
+      if (ev.__stoa_pin) {
+        if (gatewayChild === child) activePairPin.set(ev.__stoa_pin);
+        return;
+      }
+      if (ev.__stoa_paired) {
+        opts.onPhonePaired?.(ev.__stoa_paired);
+        return;
+      }
+      if (ev.__stoa_relay) {
+        if (gatewayChild !== child) return;
+        gatewayRelayStatus.set(
+          ev.__stoa_relay === "failed"
+            ? { state: "failed", reason: isRelayFailure(ev.reason) ? ev.reason : "unreachable" }
+            : { state: ev.__stoa_relay },
+        );
         return;
       }
       if (Array.isArray(ev.__stoa_peers)) {
@@ -515,7 +547,8 @@ export async function startLocalGateway(opts: GatewayOptions): Promise<string> {
       activeGatewayToken = null;
       activeCompanionToken = null;
       activeE2eeKey = null;
-      activePairPin = null;
+      activePairPin.set(null);
+      gatewayRelayStatus.set(null);
       activeGatewayLanIp = null;
       activeGatewayHostName = null;
       activeRelayOrigin = null;

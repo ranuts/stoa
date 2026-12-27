@@ -8,7 +8,7 @@ import {
   isSandboxPermissionDenied,
   withToolTimeout,
 } from "./harness";
-import { compactConversationHistory, offloadHistoryImages, pruneOldToolResults } from "./rag";
+import { compactConversationHistory, offloadHistoryImages } from "./rag";
 import { forkSessionAtMessage } from "./session-utils";
 import { resolveDepInstallPlan } from "./runtime-installer";
 import { parseSkillMarkdown } from "./skills-loader";
@@ -51,7 +51,7 @@ test("withToolTimeout resolves fast calls and aborts stalled calls with cleanup"
   expect(caught).toContain('Tool "slow_tool" timed out');
 });
 
-test("two-stage compaction prunes old bulky tool outputs first and offloads images cleanly", () => {
+test("tool outputs that are never sent do not count as history, and images are offloaded cleanly", () => {
   const bigOutput = "line of stdout ".repeat(80);
   const history = [
     {
@@ -65,14 +65,8 @@ test("two-stage compaction prunes old bulky tool outputs first and offloads imag
     { id: "m4", role: "user" as const, content: "latest" },
   ];
 
-  const pruned = pruneOldToolResults(history, 2, 200);
-  expect(pruned.prunedCount).toBe(1);
-  expect(pruned.savedChars).toBeGreaterThan(500);
-  expect(pruned.messages[0].toolCalls?.[0].result).toContain("[pruned");
-
-  const compacted = compactConversationHistory(history, 5000, 2);
-  expect(compacted.length).toBe(4);
-  expect(compacted[0].toolCalls?.[0].result).toContain("[pruned");
+  const compacted = compactConversationHistory(history, 100, 2);
+  expect(compacted).toEqual(history);
 
   const withImgs = [
     {

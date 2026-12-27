@@ -48,21 +48,3 @@ export const PRESETS: PresetProfile[] = [
       "You are a precise code and logic reviewer. Identify subtle bugs and return clean, minimal fixes.",
   },
 ];
-
-export const QUICK_PROMPTS: { label: string; prompt: string }[] = [
-  {
-    label: "Contract Edit",
-    prompt:
-      "Replace EUR with USD in this sentence while keeping every other word identical: 'Invoice #4082 for 1,250 EUR is not approved for payout.'",
-  },
-  {
-    label: "TS Race Debug",
-    prompt:
-      "Fix the out-of-order async race bug in a TypeScript search input handler where an older slow fetch() resolves after a newer fast fetch(). Keep the fix minimal.",
-  },
-  {
-    label: "Spec Decode Check",
-    prompt:
-      "Refactor `fetchWithRetry(url, retries = 3)` in TypeScript to add optional `backoffMs = 200` with exponential backoff, preserving existing behavior.",
-  },
-];

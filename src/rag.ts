@@ -5,7 +5,7 @@ import { FileDialog, isAvailable as isDesktop } from "nsh/desktop";
 import { detectPlatform } from "./platform";
 import { versionedApiBase } from "./client";
 import { maskSecretsForCloud } from "./secret-mask";
-import type { ChatMessage } from "./types";
+import type { ChatMessage, Session } from "./types";
 
 export interface TextChunk {
   index: number;
@@ -22,6 +22,8 @@ export interface AttachedDocument {
   text: string;
   chars: number;
   path?: string;
+  /** Characters of the file left out because it is too large to hold. */
+  omittedChars?: number;
 }
 
 export interface EmbeddingConfig {
@@ -352,10 +354,6 @@ export async function fetchEmbeddings(
   return allVecs.length === texts.length ? allVecs : null;
 }
 
-export function retrieveTopChunks(doc: string, query: string, topK = 5): TextChunk[] {
-  return scoreChunks(chunkDocument(doc), query, topK);
-}
-
 export interface RagExcerpt {
   source: string;
   snippet: string;
@@ -614,6 +612,8 @@ export async function extractDocumentText(filePath: string): Promise<string> {
   return raw.replace(/\u0000/g, "").trim();
 }
 
+const MAX_DOCUMENT_CHARS = 300_000;
+
 export async function mountFileFromPath(filePath: string): Promise<AttachedDocument | null> {
   try {
     let cleanPath = filePath;
@@ -629,9 +629,10 @@ export async function mountFileFromPath(filePath: string): Promise<AttachedDocum
     return {
       id: nextDocId(),
       name,
-      text: text.slice(0, 300_000),
-      chars: Math.min(text.length, 300_000),
+      text: text.slice(0, MAX_DOCUMENT_CHARS),
+      chars: Math.min(text.length, MAX_DOCUMENT_CHARS),
       path: cleanPath,
+      omittedChars: Math.max(0, text.length - MAX_DOCUMENT_CHARS) || undefined,
     };
   } catch {
     return null;
@@ -689,11 +690,10 @@ const PROMPT_CONTEXT_SHARE = 0.6;
 const LATIN_CHARS_PER_TOKEN = 3.2;
 
 /**
- * Characters one prompt may take in a model's context, leaving the rest for the
- * system prompt, history and the reply. CJK text, digits and punctuation count one
- * token per character, as in Qwen's tokenizer: tables of numbers are that dense.
+ * CJK text, digits and punctuation count one token per character, as in Qwen's
+ * tokenizer: tables of numbers are that dense.
  */
-export function promptCharBudget(contextTokens: number, prompt: string): number {
+export function tokensPerChar(prompt: string): number {
   let dense = 0;
   for (let i = 0; i < prompt.length; i++) {
     const c = prompt.charCodeAt(i);
@@ -701,8 +701,103 @@ export function promptCharBudget(contextTokens: number, prompt: string): number 
     if (c >= 0x2e80 || (c > 0x20 && c < 0x7f && !isAsciiLetter)) dense++;
   }
   const denseShare = prompt.length > 0 ? dense / prompt.length : 0;
-  const tokensPerChar = denseShare + (1 - denseShare) / LATIN_CHARS_PER_TOKEN;
-  return Math.floor((contextTokens * PROMPT_CONTEXT_SHARE) / tokensPerChar);
+  return denseShare + (1 - denseShare) / LATIN_CHARS_PER_TOKEN;
+}
+
+export const estimateTokens = (text: string): number => Math.ceil(text.length * tokensPerChar(text));
+
+/**
+ * Characters one prompt may take in a model's context, leaving the rest for the
+ * system prompt, history and the reply.
+ */
+export function promptCharBudget(contextTokens: number, prompt: string): number {
+  return Math.floor((contextTokens * PROMPT_CONTEXT_SHARE) / tokensPerChar(prompt));
+}
+
+export interface AttachedDocsBlock {
+  block: string;
+  mode: "full" | "excerpts" | "cut";
+  excerpts: RagExcerpt[];
+  /** Characters of the documents the model does not get. */
+  omittedChars: number;
+  summary: string;
+}
+
+const DOC_CHUNK_CHARS = 520;
+
+/** Shares `room` between the documents: short ones go in whole, the long ones split what is left. */
+function shareRoom(sizes: number[], room: number): number[] {
+  const shares = sizes.map(() => 0);
+  const bySize = sizes.map((size, i) => ({ size, i })).sort((a, b) => a.size - b.size);
+  let left = room;
+  bySize.forEach(({ size, i }, done) => {
+    shares[i] = Math.min(size, Math.floor(left / (bySize.length - done)));
+    left -= shares[i];
+  });
+  return shares;
+}
+
+/**
+ * The attached documents as the model gets them: whole when they fit, otherwise the
+ * passages that match the request, or the beginning of each when lookup is off.
+ */
+export async function buildAttachedDocsBlock(opts: {
+  docs: AttachedDocument[];
+  userText: string;
+  contextTokens: number;
+  lookup: boolean;
+  embeddingConfig?: EmbeddingConfig;
+  signal?: AbortSignal;
+}): Promise<AttachedDocsBlock> {
+  const { docs, userText } = opts;
+  const allText = docs.map((d) => d.text).join("\n");
+  const headings = docs.reduce((sum, d) => sum + d.name.length + 80, 0);
+  const room = Math.max(
+    2000,
+    promptCharBudget(opts.contextTokens, allText) - userText.length - headings,
+  );
+  const total = docs.reduce((sum, d) => sum + d.text.length, 0);
+  const notLoaded = docs.reduce((sum, d) => sum + (d.omittedChars ?? 0), 0);
+
+  if (total > room && opts.lookup) {
+    const topK = Math.max(5, Math.floor(room / (DOC_CHUNK_CHARS * 1.2)));
+    const rag = await retrieveFromDocumentsHybrid(
+      docs,
+      userText,
+      topK,
+      opts.embeddingConfig,
+      opts.signal,
+    );
+    if (rag.contextBlock) {
+      const sent = Math.round((total * rag.keptChunks) / Math.max(1, rag.totalChunks));
+      return {
+        block: rag.contextBlock,
+        mode: "excerpts",
+        excerpts: rag.excerpts.slice(0, 5),
+        omittedChars: notLoaded + total - sent,
+        summary: `${rag.keptChunks}/${rag.totalChunks} (${rag.mode})`,
+      };
+    }
+  }
+
+  const shares = shareRoom(docs.map((d) => d.text.length), room);
+  const parts = docs.map((d, i) => {
+    const text = d.text.slice(0, safeCut(d.text, shares[i]));
+    const missing = d.text.length - text.length + (d.omittedChars ?? 0);
+    const note = missing > 0 ? `\n[The remaining ${missing} characters of this file are not included]` : "";
+    return `[File: ${d.name}]\n${text}${note}`;
+  });
+  const omittedChars = notLoaded + total - shares.reduce((a, b) => a + b, 0);
+  return {
+    block: `Attached local files:\n\n${parts.join("\n\n")}`,
+    mode: omittedChars > 0 ? "cut" : "full",
+    excerpts: docs.map((d) => ({
+      source: d.name,
+      snippet: d.text.slice(0, 400).replace(/\s+/g, " ").trim().slice(0, 180),
+    })),
+    omittedChars,
+    summary: docs.map((d) => d.name).join(", "),
+  };
 }
 
 /** Moves a cut point off the middle of a surrogate pair. */
@@ -763,36 +858,6 @@ export function applyLocalRagIfLong(prompt: string, budgetChars = DEFAULT_PROMPT
 }
 
 /**
- * Stage-1 Compaction (inspired by dsh `compaction-tool-result-pruner`):
- * trims bulky tool call outputs from older turns before resorting to full
- * conversation summarization, preserving much higher fidelity in 16K-32K models.
- */
-export function pruneOldToolResults(
-  history: ChatMessage[],
-  keepRecent = 4,
-  maxOldResultChars = 220,
-): { messages: ChatMessage[]; prunedCount: number; savedChars: number } {
-  const cutoff = Math.max(0, history.length - keepRecent);
-  let prunedCount = 0;
-  let savedChars = 0;
-  const messages = history.map((m, idx) => {
-    if (idx >= cutoff || !m.toolCalls || m.toolCalls.length === 0) return m;
-    let changed = false;
-    const nextTools = m.toolCalls.map((tc) => {
-      if (!tc.result || tc.result.length <= maxOldResultChars) return tc;
-      changed = true;
-      prunedCount++;
-      const spillMatch = tc.result.match(/\[Full \d+-char output spilled to: [^\]]+\]/);
-      const compact = `${tc.result.slice(0, 120).replace(/\s+/g, " ")}… [pruned ${tc.result.length} chars${spillMatch ? ` · ${spillMatch[0]}` : ""}]`;
-      savedChars += Math.max(0, tc.result.length - compact.length);
-      return { ...tc, result: compact };
-    });
-    return changed ? { ...m, toolCalls: nextTools } : m;
-  });
-  return { messages, prunedCount, savedChars };
-}
-
-/**
  * Image offload (inspired by dsh `compaction-image-offload`):
  * replaces older/unaccepted multimodal image attachments with compact text
  * placeholders so retries on text-only or budget-tight endpoints succeed.
@@ -822,39 +887,110 @@ export function offloadHistoryImages(
   return { messages: out, offloadedCount };
 }
 
+const DIGEST_ID = "rolling-digest";
+const DIGEST_SNIPPET_CHARS = 140;
+const MIN_DIGEST_CHARS = 1000;
+
+/** Only the text of a message reaches the model; tool results of past turns and failed replies do not. */
+const sentChars = (m: ChatMessage) => (m.error ? 0 : m.content.length);
+
+/** One line per message; an earlier digest keeps its lines. The oldest lines go first when it gets long. */
+function digestOf(older: ChatMessage[], maxChars: number): ChatMessage {
+  const lines = older
+    .filter((m) => !m.error)
+    .flatMap((m) => {
+      if (m.id === DIGEST_ID) return m.content.split("\n").slice(1);
+      const text = m.content.replace(/\s+/g, " ");
+      return [`- ${m.role}: ${text.slice(0, DIGEST_SNIPPET_CHARS)}${text.length > DIGEST_SNIPPET_CHARS ? "…" : ""}`];
+    });
+  let room = Math.max(MIN_DIGEST_CHARS, maxChars);
+  let from = lines.length;
+  while (from > 0 && room >= lines[from - 1].length + 1) room -= lines[--from].length + 1;
+  return {
+    id: DIGEST_ID,
+    role: "user",
+    content: `[Earlier conversation summary (${lines.length} messages compacted)]:\n${lines.slice(from).join("\n")}`,
+  };
+}
+
+/** The start and the end of a text that is too long. */
+function excerptOf(text: string, maxChars: number): string {
+  const half = Math.max(200, Math.floor(maxChars / 2) - 20);
+  return text.length <= half * 2 ? text : `${text.slice(0, half)}\n\n[…]\n\n${text.slice(-half)}`;
+}
+
 export function compactConversationHistory(
   history: ChatMessage[],
   maxTotalChars = 12000,
   keepRecent = 6,
 ): ChatMessage[] {
-  // Stage 1: prune oversized tool results in older turns first
-  const pruned = pruneOldToolResults(history, Math.min(keepRecent, 4));
-  const stage1 = pruned.messages;
+  const totalChars = history.reduce((sum, m) => sum + sentChars(m), 0);
+  if (history.length <= keepRecent || totalChars <= maxTotalChars) return history;
 
-  const totalChars = stage1.reduce(
-    (sum, m) =>
-      sum +
-      m.content.length +
-      (m.toolCalls?.reduce((ts, tc) => ts + (tc.result?.length ?? 0), 0) ?? 0),
-    0,
+  // Half the room goes to the newest messages, so the next few turns fit without compacting again
+  let from = Math.max(0, history.length - keepRecent);
+  let room =
+    maxTotalChars / 2 - history.slice(from).reduce((sum, m) => sum + sentChars(m), 0);
+  while (from > 0 && room >= sentChars(history[from - 1])) room -= sentChars(history[--from]);
+  // The newest ones may be too long themselves; the digest takes a quarter. The last message is
+  // the question being asked, which the caller fits in on its own
+  const last = history.length - 1;
+  const most = maxTotalChars * 0.75;
+  let kept = history.slice(from, last).reduce((sum, m) => sum + sentChars(m), 0);
+  while (kept > most && from < last - 1) kept -= sentChars(history[from++]);
+  const recent = history.slice(from);
+  if (kept > most) recent[0] = { ...recent[0], content: excerptOf(recent[0].content, most) };
+
+  return [digestOf(history.slice(0, from), maxTotalChars / 4), ...recent];
+}
+
+const HISTORY_CONTEXT_SHARE = 0.5;
+const CONTEXT_FILL = 0.9;
+
+/** Characters of past messages that fit beside everything else one request holds. */
+export function historyCharBudget(
+  contextTokens: number,
+  otherTokens: number,
+  history: ChatMessage[],
+): number {
+  const text = history.map((m) => (m.error ? "" : m.content)).join("\n");
+  const tokens = Math.min(
+    contextTokens * HISTORY_CONTEXT_SHARE,
+    Math.max(contextTokens * 0.05, contextTokens * CONTEXT_FILL - otherTokens),
   );
-  if (stage1.length <= keepRecent || totalChars <= maxTotalChars) {
-    return stage1;
-  }
+  return Math.floor(tokens / tokensPerChar(text));
+}
 
-  // Stage 2: summarize older messages into a rolling digest
-  const older = stage1.slice(0, stage1.length - keepRecent);
-  const recent = stage1.slice(stage1.length - keepRecent);
-  const digestLines = older.map((m) => {
-    const snippet = m.content.replace(/\s+/g, " ").slice(0, 140);
-    return `- ${m.role}: ${snippet}${m.content.length > 140 ? "…" : ""}`;
-  });
+type CompactableSession = Pick<Session, "messages" | "compactedThroughId">;
 
-  const digestMessage: ChatMessage = {
-    id: "rolling-digest",
-    role: "user",
-    content: `[Earlier conversation summary (${older.length} messages compacted)]:\n${digestLines.join("\n")}`,
-  };
+/**
+ * What the model is told of a thread: everything up to `compactedThroughId` as a digest, the
+ * rest in full. A marker that no longer names an earlier message means nothing is compacted.
+ */
+export function historyForModel(session: CompactableSession): ChatMessage[] {
+  const { messages, compactedThroughId } = session;
+  const at = compactedThroughId ? messages.findIndex((m) => m.id === compactedThroughId) : -1;
+  if (at < 0 || at >= messages.length - 1) return messages;
+  return [digestOf(messages.slice(0, at + 1), COMPACTED_DIGEST_CHARS), ...messages.slice(at + 1)];
+}
 
-  return [digestMessage, ...recent];
+const COMPACTED_DIGEST_CHARS = 12_000;
+
+/**
+ * Compacts a thread for the model only: the messages stay as they are and the session remembers
+ * how far the digest reaches. Returns the same session when there is nothing more to compact.
+ */
+export function compactSession(session: Session, keepRecent = 4): Session {
+  const { messages } = session;
+  let at = messages.length - keepRecent - 1;
+  while (at >= 0 && messages[at + 1].role !== "user") at--;
+  const before = messages.findIndex((m) => m.id === session.compactedThroughId);
+  if (at < 0 || at <= before) return session;
+  // A CLI keeps its own full history, so it has to start over to get the digest
+  return { ...session, compactedThroughId: messages[at].id, cliSyncedIds: undefined };
+}
+
+/** Tokens the thread takes in the model's context, for the usage display. */
+export function sessionContextTokens(session: CompactableSession): number {
+  return historyForModel(session).reduce((sum, m) => sum + (m.error ? 0 : estimateTokens(m.content)), 0);
 }

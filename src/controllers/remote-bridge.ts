@@ -1,22 +1,60 @@
 import { batch, signal, type Signal } from "nsh";
-import { tr } from "../i18n";
+import { tr, type I18nKey, type Locale } from "../i18n";
 import { requestOsNotificationPermission } from "../notifications";
+import { PinPairError } from "../pin-pairing";
 import {
   fetchRemoteDesktopStatus,
-  isRelayRoomUrl,
+  formatDisplayRemoteHost,
   pairDesktopByPin,
   parsePairingLink,
   saveRemoteDevices,
+  splitRemoteUrl,
   type RemoteDesktopConfig,
+  type RemoteProblem,
 } from "../remote-client";
 import { restoreLocalSessions, type AppStore } from "../store/useAppStore";
 
+const MAX_OPEN_LINKS = 3;
+const NEXT_LINK_DELAY_MS = 400;
+
+/** A pairing link that something outside the app opened, waiting for the user's consent. */
+export interface PendingPairLink {
+  name: string;
+  host: string;
+  isRelay: boolean;
+  /** The saved computer whose entry it would overwrite: same address, new credentials. */
+  replaces: string | null;
+  /** A saved computer that has this name at another address, and stays. */
+  sameName: string | null;
+  resolve: (accepted: boolean) => void;
+}
+
+/** Plain words for why the phone does not reach its computer. */
+export function remoteProblemText(locale: Locale, problem: RemoteProblem): string {
+  const key: Record<RemoteProblem, I18nKey> = {
+    desktop_offline: "remoteProblem.desktopOffline",
+    relay_secret: "remoteProblem.relaySecret",
+    not_configured: "remoteProblem.notConfigured",
+    credentials: "remoteProblem.credentials",
+    revoked: "mobileNav.errorRevoked",
+    room_closed: "mobileNav.errorTokenExpired",
+    not_relay: "remoteProblem.notRelay",
+    unreachable: "remoteProblem.unreachable",
+  };
+  return tr(locale, key[problem]);
+}
+
 export interface RemoteBridgeController {
+  /** Render `PairLinkModal` while this is set. */
+  pendingPairLink: Signal<PendingPairLink | null>;
   remoteScreenOpen: Signal<boolean>;
   deviceSwitcherOpen: Signal<boolean>;
   deviceOnlineMap: Signal<Record<string, boolean>>;
   openDeviceSwitcher: () => void;
+  /** For a link the user pasted or typed. */
   pairDesktopFromLink: (raw: string) => boolean;
+  /** For a link another app opened: any web page can do that, so it asks first. */
+  pairDesktopFromDeepLink: (raw: string) => Promise<boolean>;
   pairDesktopFromPin: (hostOrIp: string, pin: string) => Promise<boolean>;
   retryRemoteConnection: () => void;
   selectRemoteDevice: (id: string) => void;
@@ -34,6 +72,7 @@ export function createRemoteBridgeController(opts: {
   const { store, showNotice } = opts;
   const remoteScreenOpen = signal(false);
   const deviceSwitcherOpen = signal(false);
+  const pendingPairLink = signal<PendingPairLink | null>(null);
   const deviceOnlineMap = signal<Record<string, boolean>>({});
 
   const openDeviceSwitcher = () => {
@@ -50,14 +89,17 @@ export function createRemoteBridgeController(opts: {
     }
   };
 
+  /** The relay key in the address may change; host and room name the computer. */
+  const findSameComputer = (dev: RemoteDesktopConfig) =>
+    store.remoteDevices().find((d) => splitRemoteUrl(d.url).base === splitRemoteUrl(dev.url).base);
+  const findSameName = (dev: RemoteDesktopConfig) =>
+    store.remoteDevices().find((d) => d.name === dev.name);
+
   const savePairedDevice = (parsed: RemoteDesktopConfig) => {
     const prev = store.remoteDevices();
-    // Match by exact URL, or replace stale 5G Relay room entry for the same desktop name
-    const existing = prev.find(
-      (d) =>
-        d.url === parsed.url ||
-        (isRelayRoomUrl(d.url) && isRelayRoomUrl(parsed.url) && d.name === parsed.name),
-    );
+    const existing = findSameComputer(parsed);
+    // Kept, because a name proves nothing; but renewed pairing leaves such an entry behind
+    const namesake = existing ? undefined : findSameName(parsed);
     const nextDev = existing ? { ...parsed, id: existing.id } : parsed;
     const nextList = existing
       ? prev.map((d) => (d.id === existing.id ? nextDev : d))
@@ -69,7 +111,11 @@ export function createRemoteBridgeController(opts: {
       store.remoteRetryNonce.update((n) => n + 1);
     });
     void saveRemoteDevices(nextList, nextDev.id);
-    showNotice(tr(store.locale(), "remote.pairedNotice", { name: nextDev.name }));
+    showNotice(
+      tr(store.locale(), namesake ? "pairing.pairedNamesake" : "remote.pairedNotice", {
+        name: nextDev.name,
+      }),
+    );
     void requestOsNotificationPermission();
   };
 
@@ -83,14 +129,73 @@ export function createRemoteBridgeController(opts: {
     return true;
   };
 
+  // Asked about one after another, so that no link takes the place of the one being read
+  const openLinks = new Set<string>();
+  const waitingLinks: Array<() => void> = [];
+
+  const pairDesktopFromDeepLink = async (raw: string): Promise<boolean> => {
+    const parsed = parsePairingLink(raw);
+    if (!parsed) {
+      showNotice(tr(store.locale(), "remote.invalidPairLink"));
+      return false;
+    }
+    if (openLinks.has(raw) || openLinks.size >= MAX_OPEN_LINKS) return false;
+    const isFirst = openLinks.size === 0;
+    openLinks.add(raw);
+    if (!isFirst) await new Promise<void>((start) => waitingLinks.push(start));
+    try {
+      return await askToPair(parsed);
+    } finally {
+      openLinks.delete(raw);
+      // A tap meant for this question must not answer the next one
+      const next = waitingLinks.shift();
+      if (next) setTimeout(next, NEXT_LINK_DELAY_MS);
+    }
+  };
+
+  const askToPair = async (parsed: RemoteDesktopConfig): Promise<boolean> => {
+    const { host, isRelay } = formatDisplayRemoteHost(parsed.url);
+    const replaced = findSameComputer(parsed);
+    const accepted = await new Promise<boolean>((resolve) => {
+      pendingPairLink.set({
+        name: parsed.name,
+        host,
+        isRelay,
+        replaces: replaced?.name ?? null,
+        sameName: replaced ? null : (findSameName(parsed)?.name ?? null),
+        resolve: (answer) => {
+          pendingPairLink.set(null);
+          resolve(answer);
+        },
+      });
+    });
+    if (accepted) savePairedDevice(parsed);
+    return accepted;
+  };
+
+  const pinErrorText = (err: unknown): string => {
+    if (!(err instanceof PinPairError)) return err instanceof Error ? err.message : String(err);
+    const key: Record<PinPairError["code"], I18nKey> = {
+      host: "mobileNav.pinIpMissing",
+      code: "pairing.pinIncomplete",
+      wrong: "pairing.pinWrong",
+      wait: "pairing.pinWait",
+      locked: "pairing.pinLocked",
+      disabled: "pairing.pinDisabled",
+      update_desktop: "pairing.pinUpdateDesktop",
+      unreachable: "pairing.pinUnreachable",
+      untrusted: "pairing.pinUntrusted",
+    };
+    return tr(store.locale(), key[err.code]);
+  };
+
   const pairDesktopFromPin = async (hostOrIp: string, pin: string): Promise<boolean> => {
     try {
       const paired = await pairDesktopByPin(hostOrIp, pin);
       savePairedDevice(paired);
       return true;
     } catch (err) {
-      const msg = err instanceof Error ? err.message : String(err);
-      showNotice(msg);
+      showNotice(pinErrorText(err));
       return false;
     }
   };
@@ -139,11 +244,13 @@ export function createRemoteBridgeController(opts: {
   };
 
   return {
+    pendingPairLink,
     remoteScreenOpen,
     deviceSwitcherOpen,
     deviceOnlineMap,
     openDeviceSwitcher,
     pairDesktopFromLink,
+    pairDesktopFromDeepLink,
     pairDesktopFromPin,
     retryRemoteConnection,
     selectRemoteDevice,

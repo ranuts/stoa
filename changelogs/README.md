@@ -4,6 +4,9 @@ Process notes, architecture decisions, and verification logs for `chaxus/stoa`.
 
 | Date | Entry | Summary |
 | --- | --- | --- |
+| 2026-12-27 | [safer-pairing](2026-12-27-safer-pairing.md) | Pair without sending keys and really end an old pairing |
+| 2026-12-27 | [undo-and-full-search](2026-12-27-undo-and-full-search.md) | Undo a deletion, search every thread and start with what is there |
+| 2026-12-27 | [honest-context-and-approvals](2026-12-27-honest-context-and-approvals.md) | Keep the record, send what fits and ask before outside actions |
 | 2026-12-27 | [publish-updates-from-github](2026-12-27-publish-updates-from-github.md) | Sign and publish app updates from a workflow, apart from the website |
 | 2026-12-27 | [work-survives](2026-12-27-work-survives.md) | Keep replies, queues and CLI memory intact |
 | 2026-12-27 | [plain-failures](2026-12-27-plain-failures.md) | Say what went wrong before anything is sent |

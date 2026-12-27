@@ -43,6 +43,7 @@ import { connectChromeMcp, isChromeMcpConnected } from "../mcp-stdio";
 import type { PendingApprovalState } from "../components/ApprovalModal";
 import type { PendingAskUserState } from "../components/AskUserModal";
 import type { ModelSpec } from "../models";
+import { detectPlatform } from "../platform";
 import { loadUserDiskSkills } from "../skills-loader";
 import {
   hydrateSessionMessages,
@@ -60,6 +61,7 @@ import {
 } from "../store/useAppStore";
 import { toRemoteSessions, withOpenThread } from "../remote-sessions";
 import { cleanupOldSpillFiles } from "../tools/sandbox";
+import { remoteProblemText } from "./remote-bridge";
 import { parseStoaUrl } from "../url-handler";
 import { cleanupOldVoiceFiles } from "../voice";
 import { setCloudVoiceEnabled } from "../voice-tts";
@@ -156,6 +158,9 @@ export function registerAppLifecycle(hooks: AppLifecycleHooks): { saveNow: () =>
           .then((m) => m.detectInstalledCliAgents())
           .then((found) => {
             if (disposed) return;
+            store.readyClis.set(
+              found.filter((c) => c.installed && c.authStatus === "ready" && c.discoveredModels.length > 0),
+            );
             for (const cli of found) {
               if (cli.installed && cli.authStatus === "ready" && cli.discoveredModels.length > 0) {
                 store.cloudProviderModels.update((prev) => ({
@@ -363,7 +368,10 @@ export function registerAppLifecycle(hooks: AppLifecycleHooks): { saveNow: () =>
         });
     };
     poll();
-    const id = setInterval(poll, 5000);
+    // Only the model settings and a phone show it, and asking starts a process
+    // (on Windows a whole PowerShell)
+    const whileOpen = detectPlatform() === "windows" ? 30_000 : 5000;
+    const id = setInterval(poll, store.drawerOpen() ? whileOpen : 60_000);
     cleanup(() => {
       disposed = true;
       clearInterval(id);
@@ -625,7 +633,7 @@ export function registerAppLifecycle(hooks: AppLifecycleHooks): { saveNow: () =>
     if (desktop && id) store.remoteThreadIds.update((ids) => withOpenThread(ids, id));
   });
   effect(() => {
-    if (!desktop || !store.gatewayRunning() || !store.phoneAccess()) {
+    if (!desktop || !store.gatewayRunning() || !store.phoneAccess() || store.pairingUnreadable()) {
       if (remotePushTimer) clearTimeout(remotePushTimer);
       remotePushTimer = null;
       lastSentSessionsRev = -1;
@@ -843,6 +851,7 @@ export function registerAppLifecycle(hooks: AppLifecycleHooks): { saveNow: () =>
 
     if (isRelayRoomUrl(cfg.url) && typeof WebSocket !== "undefined") {
       const disconnect = connectRemoteDesktopWs(cfg, {
+        onProblem: (p) => store.remoteLastError.set(p ? remoteProblemText(store.locale(), p) : ""),
         onStatus: (online, st) => {
           store.remoteConnected.set(online);
           applySnapshot(st);
@@ -937,16 +946,22 @@ export function registerAppLifecycle(hooks: AppLifecycleHooks): { saveNow: () =>
     });
   });
 
+  const earlyPairLinks: string[] = [];
+  effect(() => {
+    if (!store.hydrated()) return;
+    for (const url of earlyPairLinks.splice(0)) hooks.onPairDeepLink?.(url);
+  });
+
   // 11. Mobile `stoa://pair?...` deep-link handler (1-tap pairing from WeChat / Notes / Safari)
   effect(() => {
     if (desktop || !hooks.onPairDeepLink) return;
     let unsub: (() => void) | undefined;
     try {
       unsub = UrlScheme.on("open", (e) => {
-        const parsed = parseStoaUrl(e.url);
-        if (parsed.action === "pair") {
-          hooks.onPairDeepLink?.(e.url);
-        }
+        if (parseStoaUrl(e.url).action !== "pair") return;
+        // The link that starts the app comes before the paired computers are loaded
+        if (untracked(() => store.hydrated())) hooks.onPairDeepLink?.(e.url);
+        else earlyPairLinks.push(e.url);
       });
     } catch {
       // ignore in headless test runner

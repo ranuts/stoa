@@ -85,7 +85,7 @@ export function DeviceSwitcherSheet(props: DeviceSwitcherSheetProps) {
                         </Text>
                         <Text class="text-xs text-muted-foreground" style={{ numberOfLines: 1 }}>
                           {online() ? L("remote.online") : L("remote.offline")} ·{" "}
-                          {info().isRelay ? "5G Relay" : "LAN"} ({info().host})
+                          {info().isRelay ? "Relay" : "LAN"} ({info().host})
                         </Text>
                       </View>
                     </View>

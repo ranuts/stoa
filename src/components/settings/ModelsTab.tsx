@@ -36,7 +36,8 @@ export function ModelsTab(props: SettingsModalProps) {
   const isWeb = isWebPlatform();
   const cloudOnly = isWeb || !props.desktop;
   const visibleCloudProviders = computed(() =>
-    cloudOnly ? CLOUD_PROVIDERS.filter((p) => !p.allowEmptyKey) : CLOUD_PROVIDERS,
+    // Subscriptions have a card of their own above this list
+    CLOUD_PROVIDERS.filter((p) => p.category !== "cli-agent" && !(cloudOnly && p.allowEmptyKey)),
   );
   const showMoreModels = signal<boolean>(false);
   const expandedProviderId = signal<string | null>(null);

@@ -480,7 +480,7 @@ export async function summarizeExternalModelCaches(
 const EXTRA_CREDENTIAL_SLOTS: ReadonlyArray<{ id: string; label: string }> = [
   { id: "web-search", label: "Web Search API (Tavily / Brave)" },
   { id: "remote-desktop-pair", label: "Mobile Companion Pairing" },
-  { id: "custom-relay-url", label: "5G Remote Relay URL" },
+  { id: "custom-relay-url", label: "Relay URL" },
 ];
 
 /**

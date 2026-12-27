@@ -3,17 +3,6 @@ import type { IconName } from "./components/Icon";
 import type { Locale } from "./i18n";
 import { rankSearchItems } from "./text-search";
 
-export type SlashCommandId =
-  | "new"
-  | "clear"
-  | "compact"
-  | "thinking"
-  | "web"
-  | "remember"
-  | "models"
-  | "export"
-  | "stop";
-
 export interface CustomSkill {
   id: string;
   command: string;
@@ -52,6 +41,18 @@ export const DEFAULT_CUSTOM_SKILLS: CustomSkill[] = [
     prompt: "Review the following code for bugs, edge cases, race conditions, and performance issues. Give minimal, concrete fixes:\n\n",
   },
 ];
+
+const DEFAULT_SKILLS_ZH: Record<string, { label: string; desc: string }> = {
+  "skill-summarize": { label: "总结要点", desc: "把内容归纳成 5 条要点和待办" },
+  "skill-translate": { label: "中英互译", desc: "中英文互译，保留术语和语气" },
+  "skill-review": { label: "代码审查", desc: "找出代码里的错误、边界情况和性能问题" },
+};
+
+/** What a skill is called and does; the built-in ones have a Chinese text of their own. */
+export function describeSkill(sk: CustomSkill, locale: Locale): { label: string; desc: string } {
+  const zh = locale === "zh" ? DEFAULT_SKILLS_ZH[sk.id] : undefined;
+  return zh ?? { label: sk.label, desc: sk.prompt.replace(/\s+/g, " ").trim() };
+}
 
 export const SLASH_COMMANDS: SlashCommand[] = [
   {
@@ -171,9 +172,9 @@ function allSlashItems(customSkills: CustomSkill[] = []): SlashCommand[] {
     command: sk.command.startsWith("/") ? sk.command.toLowerCase() : `/${sk.command.toLowerCase()}`,
     icon: "pen-line",
     labelEn: sk.label,
-    labelZh: sk.label,
-    descEn: sk.prompt.replace(/\s+/g, " ").slice(0, 48),
-    descZh: sk.prompt.replace(/\s+/g, " ").slice(0, 48),
+    labelZh: describeSkill(sk, "zh").label,
+    descEn: describeSkill(sk, "en").desc.slice(0, 48),
+    descZh: describeSkill(sk, "zh").desc.slice(0, 48),
     skillPrompt: sk.prompt,
   }));
   return [...SLASH_COMMANDS, ...skillItems];

@@ -5,11 +5,15 @@ import {
   isMutatingTool,
   isReadFsTool,
   isSensitiveReadTool,
+  MAX_TOOL_OUTPUT_CHARS,
   spillAndCompactToolOutput,
   withToolTimeout,
   type ApprovalOutcome,
   type ApprovalRequest,
 } from "./harness";
+import { tokensPerChar } from "./rag";
+import { compactToolOutput } from "./tools/sandbox";
+import { isExternalTool, toolDisplayName } from "./tools/schema";
 import { isOsSandboxAvailable } from "./tools/os-sandbox";
 import {
   approvalScopeKey,
@@ -22,6 +26,27 @@ import { callMcpTool, type McpServerConnection } from "./mcp";
 import { callChromeMcpTool, type StdioMcpConnection } from "./mcp-stdio";
 import type { ArtifactItem, PlanStep, Session, ToolCallRecord } from "./types";
 
+/** One result may take this share of the context, so that several still fit in a turn. */
+const OUTPUT_CONTEXT_SHARE = 0.04;
+/** Lines the model asked for by number are worth more room than a whole file or log. */
+const RANGE_CONTEXT_SHARE = 0.16;
+/** What the thread keeps of a result for display. */
+const RECORDED_OUTPUT_CHARS = 8000;
+
+/** How many characters of a tool's output the model gets. */
+export function toolOutputLimit(
+  contextTokens: number,
+  tc: { name: string; args: string },
+  output: string,
+): number {
+  const isRange = tc.name === "read_text_file" && /"(?:startLine|endLine)"\s*:\s*\d/.test(tc.args);
+  const share = isRange ? RANGE_CONTEXT_SHARE : OUTPUT_CONTEXT_SHARE;
+  return Math.max(MAX_TOOL_OUTPUT_CHARS, Math.floor((contextTokens * share) / tokensPerChar(output)));
+}
+
+/** A result that says the tool did not do its work. */
+const FAILED_OUTPUT_RE = /^(?:Error|MCP (?:tool|server) )|\[exit (?!0\])-?\d+\](?:\n\[Sandbox [^\n]*)?$/;
+
 export interface SingleToolExecutionContext {
   sessionId: string;
   assistantMsgId: string;
@@ -30,6 +55,8 @@ export interface SingleToolExecutionContext {
   mcpConn: McpServerConnection | null;
   chromeMcpConn: StdioMcpConnection | null;
   callExtraMcpTool?: (toolName: string, rawArgs: string) => Promise<string | null>;
+  /** Context size of the model that reads the results. */
+  contextTokens: number;
   executedTools: ToolCallRecord[];
   publishedArtifacts: ArtifactItem[];
   nextId: (prefix: string) => string;
@@ -39,6 +66,8 @@ export interface SingleToolExecutionContext {
   requestAskUser: (question: string, options: string[]) => Promise<string>;
   onPublishArtifact?: (artifact: ArtifactItem) => void;
   onUpdatePlan: (steps: PlanStep[]) => void;
+  /** A tool that can change something ran to its end. */
+  onChanged?: () => void;
   onRecordDeliverable: (toolName: string, rawArgs: string, toolCallId: string) => void;
 }
 
@@ -54,7 +83,8 @@ export async function executeSingleToolCall(
   check: { repeated: boolean; advisory?: string },
 ): Promise<string> {
   const { sessionId, assistantMsgId, executedTools, publishedArtifacts, nextId } = ctx;
-  const tcId = tc.id || nextId("tc");
+  // Providers reuse ids such as `call_0` across turns, and undo looks a write up by this one
+  const tcId = nextId("tc");
   let output: string;
 
   if (check.repeated && check.advisory) {
@@ -236,7 +266,9 @@ export async function executeSingleToolCall(
                     ? "Open app or URL"
                     : tc.name === "edit_file"
                       ? "Edit local file"
-                      : "Write local file",
+                      : isExternalTool(tc.name)
+                        ? `Use ${toolDisplayName(tc.name)}`
+                        : "Write local file",
             detail: diffDetail ?? formatApprovalDetail(tc.name, tc.args),
             riskLevel: risk.level,
             riskReason: risk.reason,
@@ -320,13 +352,23 @@ export async function executeSingleToolCall(
       } catch (toolErr) {
         rawOut = `Error running ${tc.name}: ${toolErr instanceof Error ? toolErr.message : String(toolErr)}`;
       }
-      output = await spillAndCompactToolOutput(tc.name, rawOut);
-      if (!output.startsWith("Error")) {
+      output = await spillAndCompactToolOutput(
+        tc.name,
+        rawOut,
+        toolOutputLimit(ctx.contextTokens, tc, rawOut),
+      );
+      if (isMutatingTool(tc.name) && !FAILED_OUTPUT_RE.test(rawOut)) ctx.onChanged?.();
+      if (!rawOut.startsWith("Error")) {
         ctx.onRecordDeliverable(tc.name, tc.args, tcId);
         await recordWrittenContent(tcId);
       }
       if (liveIndex >= 0) {
-        executedTools[liveIndex] = { id: tcId, name: tc.name, args: tc.args, result: output };
+        executedTools[liveIndex] = {
+          id: tcId,
+          name: tc.name,
+          args: tc.args,
+          result: compactToolOutput(output, RECORDED_OUTPUT_CHARS),
+        };
       }
     }
   }
@@ -336,7 +378,7 @@ export async function executeSingleToolCall(
       id: tcId,
       name: tc.name,
       args: tc.args,
-      result: output,
+      result: compactToolOutput(output, RECORDED_OUTPUT_CHARS),
     });
   }
   ctx.updateSession(sessionId, (s) => ({

@@ -5,33 +5,8 @@ import { tr, type I18nKey, type Locale } from "../../i18n";
 import { detectPlatform, isDesktopPlatform } from "../../platform";
 import { getMonoFontFamily } from "../../theme";
 import type { PendingApprovalState } from "../ApprovalModal";
+import { approvalImpact, approvalQuestion } from "./approval-text";
 import { DiffLines } from "./DiffLines";
-
-const QUESTIONS: Record<string, I18nKey> = {
-  run_shell: "task.askShell",
-  run_applescript: "task.askScript",
-  write_text_file: "task.askWrite",
-  edit_file: "task.askWrite",
-  read_text_file: "task.askRead",
-  list_directory: "task.askRead",
-  search_workspace: "task.askRead",
-  glob_files: "task.askRead",
-  read_clipboard: "task.askClipboard",
-  open_app_or_url: "task.askOpen",
-};
-
-/** The reasons `hitl.ts`, `sandbox.ts` and `tool-loop.ts` attach to a request. */
-const REASONS: Record<string, I18nKey> = {
-  "Executes arbitrary JavaScript inside a logged-in Chrome tab": "task.riskChromeScript",
-  "Executes unsandboxed macOS AppleScript outside Seatbelt": "task.riskAppleScript",
-  "Destructive or privileged shell command": "task.riskShell",
-  "Writes to local filesystem without a bound workspace": "task.riskNoFolder",
-  "Writes outside bound workspace folder": "task.riskOutside",
-  "No OS sandbox on this machine confines the command": "task.riskNoSandbox",
-  "Sensitive credential or system container path — requires explicit approval": "task.riskSecret",
-  "No workspace folder bound — approve local filesystem read": "task.riskReadNoFolder",
-  "Path is outside the bound workspace folder": "task.riskReadOutside",
-};
 
 export function ApprovalCard(props: {
   locale: () => Locale;
@@ -50,18 +25,6 @@ export function ApprovalCard(props: {
   const desktop = isDesktopPlatform();
   const keys = detectPlatform() === "macos" ? "⌘↵" : "Ctrl+↵";
   const button = desktop ? "h-8 rounded-lg" : "h-11 flex-1 rounded-xl";
-
-  const question = () => {
-    const name = req()?.toolName ?? "";
-    const key = QUESTIONS[name];
-    return key ? L(key) : L("task.askTool", { tool: name.replace(/^(?:chrome|mcp|gmail)__/, "") });
-  };
-  const impact = () => {
-    const reason = req()?.riskReason;
-    const known = reason ? REASONS[reason] : undefined;
-    const why = known ? L(known) : (reason ?? "");
-    return [why, L(isHighRisk() ? "task.impactHigh" : "task.impactNormal")].filter(Boolean).join(" ");
-  };
 
   const finish = (decision: ApprovalOutcome["decision"]) => {
     props.pending()?.resolve({ decision, feedback: feedback().trim() || undefined });
@@ -96,9 +59,9 @@ export function ApprovalCard(props: {
       }`}
     >
       <View class="px-4 pt-3.5 pb-3 flex-col gap-1">
-        <Text class="text-sm font-semibold text-foreground">{question()}</Text>
+        <Text class="text-sm font-semibold text-foreground">{approvalQuestion(req(), props.locale())}</Text>
         <Text class={`text-xs leading-5 ${isHighRisk() ? "text-destructive" : "text-muted-foreground"}`}>
-          {impact()}
+          {approvalImpact(req(), props.locale())}
         </Text>
       </View>
       <Scroll class={`${desktop ? "max-h-60" : "max-h-44"} bg-secondary/60 border-y border-border/70`} contentClass="px-4 py-3">

@@ -1,12 +1,15 @@
 import { Clipboard, Image, signal, Text, View } from "nsh";
 import { Input, Switch } from "nsh/base";
 import { Icon } from "../Icon";
+import { PairComputerForm } from "../PairComputerForm";
 import {
   DEFAULT_GATEWAY_PORT,
+  gatewayRelayStatus,
   getGatewayAuthToken,
   getGatewayLanIp,
   getGatewayPairPin,
   getMobilePairingLink,
+  type RelayFailure,
 } from "../../gateway";
 import { tr, type I18nKey } from "../../i18n";
 import { renderQrSvgDataUrl } from "../../qr";
@@ -19,14 +22,25 @@ import {
   type SettingsModalProps,
 } from "./shared";
 
+const RELAY_FAILURE_TEXT: Record<RelayFailure, I18nKey> = {
+  relay_secret: "relayStatus.relaySecret",
+  not_configured: "relayStatus.notConfigured",
+  credentials: "relayStatus.credentials",
+  desktop_credential: "relayStatus.desktopCredential",
+  room_closed: "relayStatus.roomClosed",
+  not_relay: "relayStatus.notRelay",
+  interrupted: "relayStatus.interrupted",
+  unreachable: "relayStatus.unreachable",
+};
+
 export function NetworkTab(props: SettingsModalProps) {
   const L = (k: I18nKey, p?: Record<string, string | number>) => tr(props.locale(), k, p);
-  const pairInput = signal("");
-  const showManualPair = signal(false);
+  const otherWays = signal(false);
+  const addingComputer = signal(false);
   const relayExpanded = signal(false);
   const relayDraft = signal("");
   const devApiExpanded = signal(false);
-  const phonesOn = () => props.gatewayRunning() && props.phoneAccess();
+  const phonesOn = () => props.gatewayRunning() && props.phoneAccess() && !props.pairingUnreadable();
   const pairingQrDataUrl = () => {
     if (!phonesOn()) return "";
     const link = getMobilePairingLink(DEFAULT_GATEWAY_PORT);
@@ -60,15 +74,26 @@ export function NetworkTab(props: SettingsModalProps) {
     });
   };
 
-  const pasteAndPairFromClipboard = () => {
-    void Clipboard.readText().then((raw) => {
-      const trimmed = (raw ?? "").trim();
-      if (!trimmed) {
-        props.onNotice(L("settings.clipboardEmpty"));
-        return;
+  const connection = (): { dot: string; text: string } => {
+    const relay = gatewayRelayStatus();
+    if (relayInfo().host && relay) {
+      if (relay.state === "failed") {
+        return { dot: "bg-destructive", text: L(RELAY_FAILURE_TEXT[relay.reason]) };
       }
-      props.onPairDesktop?.(trimmed);
-    });
+      if (relay.state === "connected") {
+        return { dot: "bg-emerald-500", text: L("relayStatus.connected", { host: relayInfo().host }) };
+      }
+      return { dot: "bg-amber-500", text: L("relayStatus.connecting", { host: relayInfo().host }) };
+    }
+    const lanIp = getGatewayLanIp();
+    return lanIp
+      ? { dot: "bg-emerald-500", text: L("relayStatus.sameWifi", { host: lanIp }) }
+      : { dot: "bg-amber-500", text: L("relayStatus.noNetwork") };
+  };
+
+  const pairPin = () => {
+    const pin = getGatewayPairPin() ?? "";
+    return pin.length === 6 ? `${pin.slice(0, 3)} ${pin.slice(3)}` : pin;
   };
 
   return (
@@ -107,6 +132,19 @@ export function NetworkTab(props: SettingsModalProps) {
                 />
               </View>
 
+              <If when={props.pairingUnreadable()}>
+                <View class="flex-row items-center justify-between gap-3">
+                  <Text class="flex-1 min-w-0 text-xs text-foreground leading-5">
+                    {L("settings.pairingUnreadable")}
+                  </Text>
+                  <ConfirmActionButton
+                    label={L("settings.resetPairingBtn")}
+                    confirmLabel={L("settings.resetPairingConfirm")}
+                    onConfirm={() => props.onResetPairingCode?.()}
+                  />
+                </View>
+              </If>
+
               {/* Flat, serene QR Pairing Area (zero Russian-doll nesting) */}
               <If when={phonesOn() && Boolean(pairingQrDataUrl())}>
                 <View class="pt-4 border-t border-border/60 flex-row items-center gap-5">
@@ -121,37 +159,9 @@ export function NetworkTab(props: SettingsModalProps) {
                       {L("remote.qrDesc")}
                     </Text>
                     <View class="flex-row items-center gap-1.5 pt-0.5">
-                      <View class="w-1.5 h-1.5 rounded-full bg-emerald-500" />
-                      <Text class="text-xs text-muted-foreground">
-                        {relayInfo().host
-                          ? `E2EE · 5G/Wi-Fi · ${relayInfo().host}`
-                          : getGatewayLanIp()
-                            ? `Wi-Fi · ${getGatewayLanIp()}`
-                            : `127.0.0.1:${DEFAULT_GATEWAY_PORT}`}
-                      </Text>
+                      <View class={`w-1.5 h-1.5 rounded-full shrink-0 ${connection().dot}`} />
+                      <Text class="flex-1 min-w-0 text-xs text-muted-foreground">{connection().text}</Text>
                     </View>
-                    <If when={Boolean(getGatewayPairPin())}>
-                      <View class="mt-0.5 px-3 py-2 rounded-xl bg-background flex-col gap-0.5">
-                        <View class="flex-row items-center justify-between gap-2">
-                          <Text class="text-xs text-muted-foreground">
-                            {L("settings.pairPinLabel")}
-                            {getGatewayLanIp() ? ` · ${getGatewayLanIp()}` : ""}
-                          </Text>
-                          <Text
-                            class="text-base font-bold text-foreground tracking-widest"
-                            style={getMonoFontFamily() ? { fontFamily: getMonoFontFamily() } : {}}
-                          >
-                            {(() => {
-                              const p = getGatewayPairPin() ?? "";
-                              return p.length === 6 ? `${p.slice(0, 3)} ${p.slice(3)}` : p;
-                            })()}
-                          </Text>
-                        </View>
-                        <Text class="text-xs text-muted-foreground/85">
-                          {L("settings.pairPinHint")}
-                        </Text>
-                      </View>
-                    </If>
                     <View class="flex-row items-center gap-2 pt-1 flex-wrap">
                       <View
                         role="button"
@@ -170,6 +180,35 @@ export function NetworkTab(props: SettingsModalProps) {
                         />
                       </If>
                     </View>
+                    <If when={Boolean(getGatewayPairPin()) && Boolean(getGatewayLanIp())}>
+                      <View
+                        role="button"
+                        accessibilityState={{ expanded: otherWays() }}
+                        class="self-start flex-row items-center gap-1 py-1 active:opacity-70 focus-visible:ring-2 focus-visible:ring-ring"
+                        onPress={() => otherWays.update((v) => !v)}
+                      >
+                        <Text class="text-xs text-muted-foreground">{L("pairing.otherWays")}</Text>
+                        <Icon name={otherWays() ? "chevron-down" : "chevron-right"} size={11} tone="muted" />
+                      </View>
+                      <If when={otherWays()}>
+                        <View class="px-3 py-2 rounded-xl bg-background flex-col gap-1">
+                          <View class="flex-row items-center justify-between gap-2">
+                            <Text class="text-xs text-muted-foreground">
+                              {L("settings.pairPinLabel")} · {getGatewayLanIp()}
+                            </Text>
+                            <Text
+                              class="text-base font-bold text-foreground tracking-widest"
+                              style={getMonoFontFamily() ? { fontFamily: getMonoFontFamily() } : {}}
+                            >
+                              {pairPin()}
+                            </Text>
+                          </View>
+                          <Text class="text-xs text-muted-foreground leading-5">
+                            {L("settings.pairPinHint")}
+                          </Text>
+                        </View>
+                      </If>
+                    </If>
                   </View>
                 </View>
               </If>
@@ -209,7 +248,8 @@ export function NetworkTab(props: SettingsModalProps) {
                                   class="text-xs text-muted-foreground"
                                   style={{ numberOfLines: 1 }}
                                 >
-                                  {peer().transport === "relay" ? "5G Relay" : "Wi-Fi"} · {peer().ip}
+                                  {peer().transport === "relay" ? L("remote.viaRelay") : "Wi-Fi"}
+                                  {peer().ip ? ` · ${peer().ip}` : ""}
                                 </Text>
                               </View>
                             </View>
@@ -228,7 +268,7 @@ export function NetworkTab(props: SettingsModalProps) {
                 </View>
               </If>
 
-              {/* Progressive-Disclosure 5G Self-Hosted Relay Configuration */}
+              {/* The user's own relay */}
               <If when={Boolean(props.onSaveCustomRelayUrl)}>
                 <View class="pt-3.5 border-t border-border/60 flex-col gap-2">
                   <View class="flex-row items-center justify-between gap-2">
@@ -334,7 +374,9 @@ export function NetworkTab(props: SettingsModalProps) {
                       if (count === 0) return L("settings.mobileBridgeDesc");
                       const active = props.remoteDesktop?.();
                       const info = active ? formatDisplayRemoteHost(active.url) : null;
-                      return `${props.remoteConnected?.() ? "● Connected" : "○ Waiting"} · ${active?.name ?? "Desktop"}${info ? ` (${info.isRelay ? "5G" : "LAN"})` : ""}`;
+                      const state = props.remoteConnected?.() ? L("remote.online") : L("remote.offline");
+                      const via = info ? ` · ${info.isRelay ? L("remote.viaRelay") : "Wi-Fi"}` : "";
+                      return `${active?.name ?? "Desktop"} · ${state}${via}`;
                     })()}
                   </Text>
                 </View>
@@ -357,7 +399,7 @@ export function NetworkTab(props: SettingsModalProps) {
                         >
                           <View
                             role="button"
-                            class="flex-1 min-w-0 flex-row items-center gap-2"
+                            class="flex-1 min-w-0 min-h-11 flex-row items-center gap-2"
                             onPress={() => {
                               if (!isActive()) props.onSelectRemoteDevice?.(dev().id);
                             }}
@@ -376,7 +418,7 @@ export function NetworkTab(props: SettingsModalProps) {
                                 {dev().name}
                               </Text>
                               <Text class="text-xs text-muted-foreground" style={{ numberOfLines: 1 }}>
-                                {info().isRelay ? "5G Relay" : "LAN"} · {info().host}
+                                {info().isRelay ? L("remote.viaRelay") : "Wi-Fi"} · {info().host}
                               </Text>
                             </View>
                           </View>
@@ -386,7 +428,7 @@ export function NetworkTab(props: SettingsModalProps) {
                               else={
                                 <View
                                   role="button"
-                                  class="px-2 py-1 rounded-md bg-background border border-border/80 active:scale-95"
+                                  class="h-11 px-3 rounded-xl bg-background border border-border/80 items-center justify-center active:scale-95"
                                   onPress={() => props.onSelectRemoteDevice?.(dev().id)}
                                 >
                                   <Text class="text-xs font-medium text-foreground">
@@ -416,7 +458,7 @@ export function NetworkTab(props: SettingsModalProps) {
                 </View>
               </If>
 
-              {/* Direct UU-style Remote Screen & Control entry when connected */}
+              {/* The computer's screen */}
               <If when={Boolean(props.remoteConnected?.()) && Boolean(props.onOpenRemoteScreen)}>
                 <View
                   role="button"
@@ -429,77 +471,24 @@ export function NetworkTab(props: SettingsModalProps) {
                 </View>
               </If>
 
-              {/* Concise Plain-Language Camera QR + Clipboard Guide on Mobile */}
-              <If when={(props.remoteDevices?.().length ?? 0) === 0}>
-                <Text class="text-xs text-muted-foreground leading-5">
-                  {L("mobileOnboard.cameraQrHint")}
-                </Text>
-              </If>
-
-              {/* 1-Tap Clipboard Pair */}
-              <View
-                role="button"
-                class={`w-full h-11 px-4 rounded-full items-center justify-center active:opacity-85 transition-all ${
-                  (props.remoteDevices?.().length ?? 0) > 0
-                    ? "bg-secondary border border-border"
-                    : "bg-accent"
-                }`}
-                onPress={pasteAndPairFromClipboard}
-              >
-                <Text
-                  class={`text-sm font-semibold ${
-                    (props.remoteDevices?.().length ?? 0) > 0 ? "text-foreground" : "text-white"
-                  }`}
-                >
-                  {(props.remoteDevices?.().length ?? 0) > 0
-                    ? L("remote.addAnotherDesktop")
-                    : L("settings.mobilePastePair")}
-                </Text>
-              </View>
-
-              {/* Progressive Disclosure for Manual Pairing Link */}
               <If
-                when={showManualPair()}
+                when={(props.remoteDevices?.().length ?? 0) === 0 || addingComputer()}
                 else={
                   <View
                     role="button"
-                    class="py-1 items-center justify-center active:opacity-70"
-                    onPress={() => showManualPair.set(true)}
+                    class="w-full h-11 px-4 rounded-full bg-secondary border border-border items-center justify-center active:opacity-85"
+                    onPress={() => addingComputer.set(true)}
                   >
-                    <Text class="text-xs text-muted-foreground">
-                      {L("mobileOnboard.manualPairLink")}
-                    </Text>
+                    <Text class="text-sm font-medium text-foreground">{L("remote.addAnotherDesktop")}</Text>
                   </View>
                 }
               >
-                <View class="flex-row items-center gap-2 pt-1">
-                  <Input
-                    class="flex-1 h-10 px-3 rounded-xl bg-background border border-input text-xs text-foreground placeholder:text-muted-foreground"
-                    placeholder="stoa://pair?url=..."
-                    value={pairInput()}
-                    onChange={(e) => pairInput.set(e.value)}
-                    onSubmit={() => {
-                      const v = pairInput().trim();
-                      if (!v) return;
-                      props.onPairDesktop?.(v);
-                      pairInput.set("");
-                    }}
-                  />
-                  <View
-                    role="button"
-                    class="h-10 px-3.5 rounded-xl bg-secondary border border-border items-center justify-center active:scale-95"
-                    onPress={() => {
-                      const v = pairInput().trim();
-                      if (!v) return;
-                      props.onPairDesktop?.(v);
-                      pairInput.set("");
-                    }}
-                  >
-                    <Text class="text-xs font-medium text-foreground">
-                      {L("settings.mobilePairBtn")}
-                    </Text>
-                  </View>
-                </View>
+                <PairComputerForm
+                  locale={props.locale}
+                  onPairLink={(raw) => props.onPairDesktop?.(raw)}
+                  onNotice={props.onNotice}
+                  onDone={() => addingComputer.set(false)}
+                />
               </If>
             </View>
           </If>

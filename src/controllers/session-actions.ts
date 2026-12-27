@@ -1,8 +1,9 @@
+import { batch } from "nsh";
 import { tr } from "../i18n";
 import { isImageFilePath, loadImageFromPath } from "../images";
 import { mountFileFromPath, type AttachedDocument } from "../rag";
 import { deletePersistedThread } from "../storage";
-import { makeSession, nextId, type AppStore } from "../store/useAppStore";
+import { makeSession, nextId, type AppStore, threadsForDisk } from "../store/useAppStore";
 import type { ImageAttachment } from "../types";
 
 /**
@@ -21,7 +22,8 @@ export function forkSessionAtMessage(
     ...m,
     id: nextId("msg"),
   }));
-  const branchTitle = cur.title.endsWith(" (branch)") ? cur.title : `${cur.title} (branch)`;
+  const suffix = tr(store.locale(), "chatExtra.branchSuffix");
+  const branchTitle = cur.title.endsWith(suffix) ? cur.title : `${cur.title}${suffix}`;
   const forked = {
     ...makeSession(branchTitle),
     messages: sliced,
@@ -45,23 +47,80 @@ export function clearWorkspace(store: AppStore): void {
   );
 }
 
-/** Removes threads from the list and from disk, always leaving one to work in. */
-export function batchDeleteSessionsByIds(store: AppStore, ids: string[]): void {
-  for (const id of ids) {
-    void deletePersistedThread(id);
+export const DELETE_UNDO_MS = 8000;
+
+/** Threads taken off the list whose files are still there. */
+let awaitingDelete: {
+  store: AppStore;
+  ids: string[];
+  timer: ReturnType<typeof setTimeout>;
+  restore: (ids: string[]) => void;
+} | null = null;
+
+/** Brings a thread back that is being deleted, because something is about to write to it. */
+export function keepDeletedSession(id: string): void {
+  if (awaitingDelete?.ids.includes(id)) awaitingDelete.restore([id]);
+}
+
+/** Deletes the files of threads that can no longer be brought back. Also run when the app quits. */
+export async function finishPendingDeletes(): Promise<void> {
+  const pending = awaitingDelete;
+  if (!pending) return;
+  awaitingDelete = null;
+  clearTimeout(pending.timer);
+  const alive = new Set(pending.store.sessions().map((s) => s.id));
+  await Promise.all(pending.ids.filter((id) => !alive.has(id)).map((id) => deletePersistedThread(id)));
+}
+
+/**
+ * Takes threads off the list, always leaving one to work in. Their files stay for
+ * `DELETE_UNDO_MS`; the returned function brings the threads back until then.
+ */
+export function deleteSessionsWithUndo(store: AppStore, ids: string[]): () => void {
+  void finishPendingDeletes();
+  const running = store.generatingSessionId();
+  if (running && ids.includes(running)) {
+    // The answer ends here, and what has arrived so far is still only in the overlay
+    const overlay = store.streamingOverlay();
+    store.sessions.update((list) => threadsForDisk(list, { sessionId: running, overlay }, [], ""));
   }
   const removeSet = new Set(ids);
-  const remaining = store.sessions().filter((s) => !removeSet.has(s.id));
-  if (remaining.length === 0) {
-    const fresh = makeSession(store.t().newThread);
-    store.sessions.set([fresh]);
-    store.activeSessionId.set(fresh.id);
-    return;
-  }
-  store.sessions.set(remaining);
-  if (removeSet.has(store.activeSessionId())) {
-    store.activeSessionId.set(remaining[0].id);
-  }
+  const before = store.sessions();
+  const activeBefore = store.activeSessionId();
+  const remaining = before.filter((s) => !removeSet.has(s.id));
+  const fresh = remaining.length === 0 ? makeSession(store.t().newThread) : null;
+  batch(() => {
+    store.sessions.set(fresh ? [fresh] : remaining);
+    if (removeSet.has(activeBefore)) store.activeSessionId.set((fresh ?? remaining[0]).id);
+  });
+  const restore = (wanted: string[]) => {
+    const now = store.sessions().filter((s) => s.id !== fresh?.id || s.messages.length > 0);
+    const present = new Set(now.map((s) => s.id));
+    const restored = [...now];
+    // Each goes back below the thread it was listed under
+    before.forEach((s, i) => {
+      if (!removeSet.has(s.id) || !wanted.includes(s.id) || present.has(s.id)) return;
+      const above = before.slice(0, i).reverse().find((p) => restored.some((r) => r.id === p.id));
+      restored.splice(above ? restored.findIndex((r) => r.id === above.id) + 1 : 0, 0, s);
+    });
+    store.sessions.set(restored);
+  };
+  const entry = {
+    store,
+    ids,
+    timer: setTimeout(() => void finishPendingDeletes(), DELETE_UNDO_MS),
+    restore,
+  };
+  awaitingDelete = entry;
+  return () => {
+    if (awaitingDelete !== entry) return;
+    awaitingDelete = null;
+    clearTimeout(entry.timer);
+    batch(() => {
+      restore(ids);
+      if (removeSet.has(activeBefore)) store.activeSessionId.set(activeBefore);
+    });
+  };
 }
 
 export async function handleDroppedFileUris(opts: {
