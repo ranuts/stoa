@@ -1,10 +1,13 @@
+import {
+  parseContentBlocks,
+  parseInlineRuns,
+  type InlineRun,
+} from "@stoa/core/markdown";
 import { tokenizeCode } from "ranlexer/stream";
 
 /**
- * Fast, safe Markdown renderer for Stoa Web powered by `ranlexer` syntax highlighting.
- * Escapes all raw HTML first; renders fenced code blocks with language headers,
- * syntax token spans & 1-click Copy buttons, headings, lists, blockquotes, tables,
- * horizontal rules, inline code, links, bold/italic.
+ * Thin, XSS-safe HTML renderer for Stoa Web powered by `@stoa/core/markdown`
+ * (`ranlexer/markdown` AST with LaTeX math parity) and `ranlexer/stream` syntax highlighting.
  */
 
 export function escapeHtml(str: string): string {
@@ -55,174 +58,110 @@ function highlightCode(code: string, lang: string): string {
   return html;
 }
 
-function renderInline(raw: string): string {
-  let out = escapeHtml(raw);
-  const codePlaceholders: string[] = [];
-  out = out.replace(/`([^`\n]+)`/g, (_, code: string) => {
-    const idx = codePlaceholders.length;
-    codePlaceholders.push(`<code class="md-inline-code">${code}</code>`);
-    return `\u0000CODE${idx}\u0000`;
-  });
+function isSafeLinkUrl(raw: string): boolean {
+  const href = raw.trim();
+  return /^https?:\/\/[^\s]+$/i.test(href) || /^\/(?!\/)[^\s]*$/.test(href);
+}
 
-  out = out.replace(
-    /\[([^\]]+)\]\(((?:https?:\/\/|\/(?!\/))[^\s)]+)\)/g,
-    (_, label: string, href: string) => {
-      const external = href.startsWith("http");
-      const extra = external ? ` target="_blank" rel="noopener noreferrer"` : "";
-      return `<a class="md-link" href="${href}"${extra}>${label}</a>`;
-    },
-  );
-  out = out.replace(/\*\*([^*]+)\*\*/g, "<strong>$1</strong>");
-  out = out.replace(/(^|[^*])\*([^*\n]+)\*(?!\*)/g, "$1<em>$2</em>");
-
-  for (let i = 0; i < codePlaceholders.length; i++) {
-    out = out.replaceAll(`\u0000CODE${i}\u0000`, () => codePlaceholders[i]);
+function renderRuns(runs: InlineRun[]): string {
+  let out = "";
+  for (const r of runs) {
+    switch (r.type) {
+      case "text":
+        out += escapeHtml(r.text).replaceAll("\n", "<br />");
+        break;
+      case "bold":
+        out += `<strong>${escapeHtml(r.text)}</strong>`;
+        break;
+      case "italic":
+        out += `<em>${escapeHtml(r.text)}</em>`;
+        break;
+      case "code":
+        out += `<code class="md-inline-code">${escapeHtml(r.text)}</code>`;
+        break;
+      case "math":
+        out += `<span class="md-math-inline">${escapeHtml(r.text)}</span>`;
+        break;
+      case "link": {
+        if (isSafeLinkUrl(r.url)) {
+          const href = escapeHtml(r.url.trim());
+          const external = /^https?:\/\//i.test(r.url.trim());
+          const extra = external ? ` target="_blank" rel="noopener noreferrer"` : "";
+          out += `<a class="md-link" href="${href}"${extra}>${escapeHtml(r.text)}</a>`;
+        } else {
+          out += escapeHtml(`[${r.text}](${r.url})`);
+        }
+        break;
+      }
+    }
   }
   return out;
 }
 
-function splitTableRow(line: string): string[] {
-  return line
-    .trim()
-    .replace(/^\|/, "")
-    .replace(/\|$/, "")
-    .split("|")
-    .map((c) => c.trim());
-}
-
-function isTableStart(lines: string[], idx: number): boolean {
-  return (
-    idx + 1 < lines.length &&
-    lines[idx].includes("|") &&
-    /^\s*\|?[\s:-]+\|[\s|:-]*$/.test(lines[idx + 1])
-  );
-}
-
 export function renderMarkdown(md: string, copyLabel: string): string {
-  const lines = md.replace(/\r\n/g, "\n").split("\n");
+  const ast = parseContentBlocks(md.replace(/\r\n/g, "\n"));
   const blocks: string[] = [];
-  let i = 0;
 
-  while (i < lines.length) {
-    const line = lines[i];
-
-    // Fenced code block (including streaming unclosed fence)
-    const fenceMatch = line.match(/^```([^`]*)$/);
-    if (fenceMatch) {
-      const lang = fenceMatch[1].trim().split(/\s+/)[0].replace(/[^\w.+#-]/g, "") || "text";
-      const codeLines: string[] = [];
-      i++;
-      while (i < lines.length && !/^```\s*$/.test(lines[i])) {
-        codeLines.push(lines[i]);
-        i++;
+  for (const node of ast) {
+    switch (node.type) {
+      case "code": {
+        const lang = node.lang.trim().split(/\s+/)[0]?.replace(/[^\w.+#-]/g, "") || "text";
+        const highlighted = highlightCode(node.content, lang);
+        blocks.push(
+          `<div class="md-code-wrap"><div class="md-code-head"><span class="md-code-lang">${escapeHtml(
+            lang,
+          )}</span><button type="button" class="md-code-copy" data-copy-code>${escapeHtml(
+            copyLabel,
+          )}</button></div><pre class="md-pre"><code>${highlighted}</code></pre></div>`,
+        );
+        break;
       }
-      if (i < lines.length) i++;
-      const codeRaw = codeLines.join("\n");
-      const highlighted = highlightCode(codeRaw, lang);
-      blocks.push(
-        `<div class="md-code-wrap"><div class="md-code-head"><span class="md-code-lang">${escapeHtml(
-          lang,
-        )}</span><button type="button" class="md-code-copy" data-copy-code>${escapeHtml(
-          copyLabel,
-        )}</button></div><pre class="md-pre"><code>${highlighted}</code></pre></div>`,
-      );
-      continue;
-    }
-
-    if (!line.trim()) {
-      i++;
-      continue;
-    }
-
-    // Horizontal rule
-    if (/^(-{3,}|\*{3,}|_{3,})\s*$/.test(line.trim())) {
-      blocks.push(`<hr class="md-hr" />`);
-      i++;
-      continue;
-    }
-
-    // Markdown table
-    if (isTableStart(lines, i)) {
-      const headers = splitTableRow(line);
-      i += 2;
-      const bodyRows: string[][] = [];
-      while (i < lines.length && lines[i].includes("|") && lines[i].trim()) {
-        bodyRows.push(splitTableRow(lines[i]));
-        i++;
+      case "math":
+        blocks.push(`<div class="md-math-block">${escapeHtml(node.content)}</div>`);
+        break;
+      case "hr":
+        blocks.push(`<hr class="md-hr" />`);
+        break;
+      case "table": {
+        const thead = `<thead><tr>${node.headers
+          .map((h) => `<th>${renderRuns(parseInlineRuns(h))}</th>`)
+          .join("")}</tr></thead>`;
+        const tbody = `<tbody>${node.rows
+          .map(
+            (r) =>
+              `<tr>${r.map((c) => `<td>${renderRuns(parseInlineRuns(c))}</td>`).join("")}</tr>`,
+          )
+          .join("")}</tbody>`;
+        blocks.push(
+          `<div class="md-table-wrap"><table class="md-table">${thead}${tbody}</table></div>`,
+        );
+        break;
       }
-      const thead = `<thead><tr>${headers.map((h) => `<th>${renderInline(h)}</th>`).join("")}</tr></thead>`;
-      const tbody = `<tbody>${bodyRows
-        .map((r) => `<tr>${r.map((c) => `<td>${renderInline(c)}</td>`).join("")}</tr>`)
-        .join("")}</tbody>`;
-      blocks.push(`<div class="md-table-wrap"><table class="md-table">${thead}${tbody}</table></div>`);
-      continue;
-    }
-
-    // Headings
-    const headingMatch = line.match(/^(#{1,6})\s+(.+)$/);
-    if (headingMatch) {
-      const level = headingMatch[1].length;
-      const tagLevel = Math.min(6, level + 1);
-      blocks.push(
-        `<h${tagLevel} class="md-h md-h${Math.min(4, level)}">${renderInline(headingMatch[2])}</h${tagLevel}>`,
-      );
-      i++;
-      continue;
-    }
-
-    // Blockquote
-    if (line.startsWith(">")) {
-      const quoteLines: string[] = [];
-      while (i < lines.length && lines[i].startsWith(">")) {
-        quoteLines.push(lines[i].replace(/^>\s?/, ""));
-        i++;
+      case "heading": {
+        const tagLevel = Math.min(6, node.level + 1);
+        blocks.push(
+          `<h${tagLevel} class="md-h md-h${Math.min(4, node.level)}">${renderRuns(
+            node.runs,
+          )}</h${tagLevel}>`,
+        );
+        break;
       }
-      blocks.push(`<blockquote class="md-quote">${renderInline(quoteLines.join(" "))}</blockquote>`);
-      continue;
-    }
-
-    // Ordered list
-    if (/^\d+\.\s+/.test(line)) {
-      const items: string[] = [];
-      while (i < lines.length && /^\d+\.\s+/.test(lines[i])) {
-        items.push(`<li>${renderInline(lines[i].replace(/^\d+\.\s+/, ""))}</li>`);
-        i++;
+      case "quote":
+        blocks.push(`<blockquote class="md-quote">${renderRuns(node.runs)}</blockquote>`);
+        break;
+      case "list": {
+        const tag = node.ordered ? "ol" : "ul";
+        const cls = node.ordered ? "md-ol" : "md-ul";
+        const items = node.items.map((runs) => `<li>${renderRuns(runs)}</li>`).join("");
+        blocks.push(`<${tag} class="${cls}">${items}</${tag}>`);
+        break;
       }
-      blocks.push(`<ol class="md-ol">${items.join("")}</ol>`);
-      continue;
+      case "text":
+        blocks.push(
+          `<p class="md-p">${renderRuns(node.runs ?? parseInlineRuns(node.content))}</p>`,
+        );
+        break;
     }
-
-    // Unordered list
-    if (/^[-*]\s+/.test(line)) {
-      const items: string[] = [];
-      while (i < lines.length && /^[-*]\s+/.test(lines[i])) {
-        items.push(`<li>${renderInline(lines[i].replace(/^[-*]\s+/, ""))}</li>`);
-        i++;
-      }
-      blocks.push(`<ul class="md-ul">${items.join("")}</ul>`);
-      continue;
-    }
-
-    // Paragraph: always takes the current line, so lines no branch matched cannot stall the loop
-    const paraLines: string[] = [line];
-    i++;
-    while (
-      i < lines.length &&
-      lines[i].trim() &&
-      !/^```/.test(lines[i]) &&
-      !/^#{1,6}\s+/.test(lines[i]) &&
-      !/^>\s?/.test(lines[i]) &&
-      !/^\d+\.\s+/.test(lines[i]) &&
-      !/^[-*]\s+/.test(lines[i]) &&
-      !/^(-{3,}|\*{3,}|_{3,})\s*$/.test(lines[i].trim()) &&
-      !isTableStart(lines, i)
-    ) {
-      paraLines.push(lines[i]);
-      i++;
-    }
-    blocks.push(
-      `<p class="md-p">${renderInline(paraLines.join("\n")).replaceAll("\n", "<br />")}</p>`,
-    );
   }
 
   return blocks.join("\n");

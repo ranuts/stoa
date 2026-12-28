@@ -2,6 +2,8 @@ import { describe, expect, test } from "nsh/test";
 import {
   buildCliConversationPrompt,
   buildCliSpawnArgs,
+  parseAgyModelsOutput,
+  parseAgyStreamLine,
   parseClaudeAuthStatusOutput,
   parseClaudeStreamLine,
   parseCliBaseUrl,
@@ -305,5 +307,64 @@ describe("Official CLI subprocess backends (Route B: claude / codex / gemini)", 
     });
     expect(codexEffort.args).toContain("-c");
     expect(codexEffort.args).toContain("model_reasoning_effort=high");
+  });
+
+  test("supports Antigravity (agy) CLI driver: URL parsing, live models, spawn args, and stream-json", () => {
+    expect(parseCliBaseUrl("cli://agy")).toBe("agy");
+    const models = parseAgyModelsOutput(
+      "\r⠋ Fetching available models...\r\ngemini-4-neon-high\tGemini Neon (High)\nclaude-opus-5-5-high\tClaude Opus 5.5 (High)\n",
+    );
+    expect(models).toEqual(["gemini-4-neon-high", "claude-opus-5-5-high"]);
+
+    const spec = buildCliSpawnArgs({
+      agent: "agy",
+      binaryPath: "/Users/me/.local/bin/agy",
+      model: "gemini-4-neon-high",
+      prompt: "Summarize diff",
+      workspaceDir: "/Users/me/repo",
+      permissionMode: "readonly",
+      reasoningEffort: "xhigh",
+      resumeSessionId: "conv-123",
+    });
+    expect(spec.args).toContain("--output-format");
+    expect(spec.args).toContain("stream-json");
+    expect(spec.args).toContain("--model");
+    expect(spec.args).toContain("gemini-4-neon-high");
+    expect(spec.args).toContain("--effort");
+    expect(spec.args).toContain("xhigh");
+    expect(spec.args).toContain("--mode");
+    expect(spec.args).toContain("plan");
+    expect(spec.args).toContain("--resume");
+    expect(spec.args).toContain("conv-123");
+    expect(spec.args).toContain("--add-dir");
+    expect(spec.args).toContain("/Users/me/repo");
+    expect(spec.args).toContain("-p=Summarize diff");
+
+    const initEvt = parseAgyStreamLine(
+      JSON.stringify({ event: "init", conversation_id: "conv-123" }),
+    );
+    expect(initEvt?.sessionId).toBe("conv-123");
+
+    const deltaEvt = parseAgyStreamLine(
+      JSON.stringify({
+        event: "step_update",
+        step_update: {
+          conversation_id: "conv-123",
+          text_delta: "Hello",
+          usage: { input_tokens: 100, output_tokens: 12 },
+        },
+      }),
+    );
+    expect(deltaEvt?.contentDelta).toBe("Hello");
+    expect(deltaEvt?.promptTokens).toBe(100);
+    expect(deltaEvt?.outputTokens).toBe(12);
+
+    const errEvt = parseAgyStreamLine(
+      JSON.stringify({
+        event: "result",
+        result: { status: "ERROR", error: "quota exceeded" },
+      }),
+    );
+    expect(errEvt?.error).toBe("quota exceeded");
   });
 });

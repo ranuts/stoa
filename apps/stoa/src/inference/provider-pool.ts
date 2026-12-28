@@ -304,13 +304,11 @@ export interface DailyUsageSummary {
 // Blended flagship cloud output rate ($15 / 1M output tokens) for what local replies would have cost
 const BLENDED_CLOUD_USD_PER_1K_OUT = 0.015;
 
-const NON_PER_TOKEN_PROVIDERS = new Set([
-  "local",
-  "local-gateway",
-  "claude-cli",
-  "codex-cli",
-  "gemini-cli",
-]);
+function isNonPerTokenProvider(providerId: string): boolean {
+  if (providerId === "local") return true;
+  const preset = CLOUD_PROVIDERS.find((p) => p.id === providerId);
+  return preset ? preset.capabilities.billingModel !== "per-token" : false;
+}
 
 export function getDailyUsageSummary(now = Date.now()): DailyUsageSummary {
   ensureHealthHydrated();
@@ -321,7 +319,7 @@ export function getDailyUsageSummary(now = Date.now()): DailyUsageSummary {
   let cloudOutputTokens = 0;
   for (const st of healthMap.values()) {
     if (st.dayKey !== day) continue;
-    if (NON_PER_TOKEN_PROVIDERS.has(st.providerId)) {
+    if (isNonPerTokenProvider(st.providerId)) {
       localRequests += st.requestsToday;
       localOutputTokens += st.outputTokensToday;
     } else {

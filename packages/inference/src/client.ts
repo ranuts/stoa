@@ -2,12 +2,16 @@ import { maskSecretsForCloud } from "@stoa/core/secret-mask";
 import type {
   ChatMessage,
   OpenAIToolDef,
+  ProviderCapabilities,
+  ProviderProtocol,
   ReasoningEffort,
   RouteTarget,
   ServerStatus,
+  StructuredFinishReason,
   ToolCallRecord,
   TurnMetrics,
 } from "@stoa/core/types";
+import { resolveProviderCapabilities } from "./cloud-presets";
 import { createRepetitionGuard } from "./stream-guard";
 
 function normalizeBaseUrl(raw: string, fallback = "http://127.0.0.1:8080"): string {
@@ -127,11 +131,17 @@ export interface StreamChatParams {
   baseUrl: string;
   apiKey?: string;
   modelId?: string;
+  /** Optional explicit wire protocol override (enables custom Anthropic-compatible proxies). */
+  protocol?: ProviderProtocol;
+  /** Optional declarative provider capability overrides. */
+  capabilities?: Partial<ProviderCapabilities>;
+  /** Optional extra HTTP headers merged into outbound requests (e.g. CORS / referer headers). */
+  extraHeaders?: Record<string, string>;
   systemPrompt: string;
   history: ChatMessage[];
   extraMessages?: Array<Record<string, unknown>>;
   enableThinking: boolean;
-  /** Optional graded reasoning budget (`none` | `low` | `medium` | `high`) for engines that support it. */
+  /** Optional graded reasoning budget (`none` | `low` | `medium` | `high` | `xhigh`) for engines that support it. */
   reasoningEffort?: ReasoningEffort;
   cachePrompt: boolean;
   strictJson?: boolean;
@@ -139,7 +149,8 @@ export interface StreamChatParams {
   /** The model may not call the tools it is shown. They stay in the request because removing them empties the cache. */
   noToolCalls?: boolean;
   maxTokens: number;
-  temperature: number;
+  /** Optional sampling temperature; omitted from payload when undefined. */
+  temperature?: number;
   /** Optional anti-repetition sampling parameters for local/low-bit models (auto-dropped if a server declines them). */
   minP?: number;
   repeatPenalty?: number;
@@ -253,19 +264,41 @@ export interface StreamChatResult {
   metrics: TurnMetrics;
   toolCalls: ToolCallRecord[];
   finishReason?: string;
+  /** Normalized finish classification across OpenAI, Anthropic, DeepSeek, and local engines. */
+  structuredFinishReason?: StructuredFinishReason;
   /** The answer broke off: nothing said it was finished. Its tool calls may be cut, so none are passed on. */
   incomplete?: boolean;
   /** With tool calls: this round as a message for `extraMessages`, before the results of its tools. */
   assistantTurn?: Record<string, unknown>;
 }
 
-/** The reply reached the most text it may have. */
+/** The reply reached the most text it may have (includes DeepSeek resource/abort cutoffs). */
 export const isCutOff = (finishReason?: string): boolean =>
-  ["length", "max_tokens", "model_context_window_exceeded"].includes(finishReason ?? "");
+  [
+    "length",
+    "max_tokens",
+    "model_context_window_exceeded",
+    "insufficient_system_resource",
+    "aborted",
+  ].includes(finishReason ?? "");
 
 /** The provider or the model declined to answer. */
 export const isRefusal = (finishReason?: string): boolean =>
   ["refusal", "content_filter"].includes(finishReason ?? "");
+
+/** Normalizes vendor-specific stop reasons into a single structured classification. */
+export function classifyFinishReason(
+  finishReason?: string,
+  incomplete?: boolean,
+  hasToolCalls = false,
+): StructuredFinishReason {
+  if (finishReason === "repetition_loop") return "repetition_loop";
+  if (isRefusal(finishReason)) return "refusal";
+  if (isCutOff(finishReason)) return "length";
+  if (incomplete) return "incomplete";
+  if (hasToolCalls || finishReason === "tool_calls" || finishReason === "tool_use") return "tool_calls";
+  return "stop";
+}
 
 /**
  * A round exactly as its provider sent it. Thinking and signatures must go back unchanged for the
@@ -368,13 +401,6 @@ function joinUserTurns(history: ChatMessage[]): ChatMessage[] {
   }, []);
 }
 
-/** With tools in the request, DeepSeek wants the thinking of every earlier reply back, even an empty one. */
-const wantsPastReasoning = (baseUrl: string): boolean => /deepseek\.com/i.test(baseUrl);
-
-/** OpenRouter passes these marks on to Claude; other models there cache on their own. */
-const isClaudeOnOpenRouter = (params: StreamChatParams): boolean =>
-  /openrouter\.ai/i.test(params.baseUrl) && /^~?anthropic\//i.test(params.modelId?.trim() ?? "");
-
 const CACHED = { cache_control: { type: "ephemeral" } } as const;
 
 function withCacheMark(message: Record<string, unknown>): Record<string, unknown> {
@@ -383,8 +409,8 @@ function withCacheMark(message: Record<string, unknown>): Record<string, unknown
     : message;
 }
 
-export function isAnthropicEndpoint(baseUrl: string): boolean {
-  return baseUrl.trim().toLowerCase().includes("anthropic.com");
+export function isAnthropicEndpoint(baseUrl: string, protocol?: ProviderProtocol): boolean {
+  return resolveProviderCapabilities(baseUrl, { protocol }).protocol === "anthropic";
 }
 
 function buildAnthropicMessagesUrl(baseUrl: string): string {
@@ -534,12 +560,13 @@ function parseToolInput(args: string): Record<string, unknown> {
 export function buildAnthropicMessagesPayload(
   history: ChatMessage[],
   extraMessages: Array<Record<string, unknown>> = [],
+  cachePrompt = true,
 ): Array<Record<string, unknown>> {
   const messages: Array<Record<string, unknown>> = [];
   const sent = history.filter((msg) => !msg.error);
   for (const m of sent) {
     // Everything before the newest question is the same next time; the question itself is not
-    if (m === sent.at(-1)) markLastBlockCached(messages);
+    if (cachePrompt && m === sent.at(-1)) markLastBlockCached(messages);
     if (m.role === "user" && m.images && m.images.length > 0) {
       const blocks: Array<Record<string, unknown>> = [];
       for (const img of m.images) {
@@ -610,18 +637,28 @@ interface AnthropicUsage {
   cache_read_input_tokens?: number;
 }
 
-async function streamAnthropicChat(params: StreamChatParams): Promise<StreamChatResult> {
+async function streamAnthropicChat(
+  params: StreamChatParams,
+  caps: ProviderCapabilities,
+): Promise<StreamChatResult> {
   const endpoint = buildAnthropicMessagesUrl(params.baseUrl);
   const t0 = Date.now();
-  const messages = buildAnthropicMessagesPayload(params.history, roundsFor(params));
+  const useCache = params.cachePrompt !== false;
+  const messages = buildAnthropicMessagesPayload(params.history, roundsFor(params), useCache);
 
   const explicitEffort = params.reasoningEffort;
+  const trimmedSystem = params.systemPrompt.trim();
   // Current models refuse temperature, top_p and top_k, and decide themselves how long to think
   const payload: Record<string, unknown> = {
     model: params.modelId?.trim() || "claude-sonnet-5-6",
     max_tokens: params.maxTokens > 0 ? params.maxTokens : 16384,
-    // The mark here covers the tools too; the one for the whole request moves on with every round
-    system: [{ type: "text", text: maskSecretsForCloud(params.systemPrompt).text, ...CACHED }],
+    ...(trimmedSystem
+      ? {
+          system: useCache
+            ? [{ type: "text", text: maskSecretsForCloud(params.systemPrompt).text, ...CACHED }]
+            : maskSecretsForCloud(params.systemPrompt).text,
+        }
+      : {}),
     // Without `display` the text of the thinking stays empty, and the wait looks like a hang
     ...(explicitEffort === "none"
       ? {}
@@ -629,7 +666,7 @@ async function streamAnthropicChat(params: StreamChatParams): Promise<StreamChat
     ...(explicitEffort && explicitEffort !== "none"
       ? { output_config: { effort: explicitEffort === "xhigh" ? "max" : explicitEffort } }
       : {}),
-    ...CACHED,
+    ...(useCache ? CACHED : {}),
     stream: true,
     messages,
   };
@@ -643,14 +680,18 @@ async function streamAnthropicChat(params: StreamChatParams): Promise<StreamChat
     if (params.noToolCalls) payload.tool_choice = { type: "none" };
   }
 
+  const headers: Record<string, string> = {
+    "Content-Type": "application/json",
+    "x-api-key": (params.apiKey ?? "").trim(),
+    "anthropic-version": "2023-06-01",
+    ...caps.extraHeaders,
+    ...params.extraHeaders,
+  };
+
   const { response, errorBody } = await sendAccepted(sourceOf(params), payload, (body) =>
     fetchWithTransientRetry(endpoint, {
       method: "POST",
-      headers: {
-        "Content-Type": "application/json",
-        "x-api-key": (params.apiKey ?? "").trim(),
-        "anthropic-version": "2023-06-01",
-      },
+      headers,
       signal: params.signal,
       body,
     }),
@@ -771,6 +812,7 @@ async function streamAnthropicChat(params: StreamChatParams): Promise<StreamChat
       message: { role: "assistant", content },
     }),
     finishReason,
+    structuredFinishReason: classifyFinishReason(finishReason, incomplete, toolCalls.length > 0),
     incomplete: incomplete || undefined,
   };
 }
@@ -805,8 +847,51 @@ type DeclinedParam =
   | "repeat_penalty"
   | "presence_penalty";
 
+/** Optional host persistence hook so learned `declinedParams` survive app restarts. */
+export interface DeclinedParamStore {
+  load: () => Record<string, string[]> | null;
+  save: (snapshot: Record<string, string[]>) => void;
+}
+
 /** Settings a model turned down, so that its later requests leave them out. */
 const declinedParams = new Map<string, Set<DeclinedParam>>();
+let declinedStore: DeclinedParamStore | null = null;
+let declinedHydrated = false;
+
+export function configureDeclinedParamStore(store: DeclinedParamStore | null): void {
+  declinedStore = store;
+  declinedHydrated = false;
+}
+
+export function clearDeclinedParamsForTests(): void {
+  declinedParams.clear();
+  declinedHydrated = true;
+}
+
+function hydrateDeclinedParams(): void {
+  if (declinedHydrated) return;
+  declinedHydrated = true;
+  const loaded = declinedStore?.load();
+  if (!loaded) return;
+  for (const [src, list] of Object.entries(loaded)) {
+    if (Array.isArray(list) && list.length > 0) {
+      declinedParams.set(src, new Set(list as DeclinedParam[]));
+    }
+  }
+}
+
+function persistDeclinedParams(): void {
+  if (!declinedStore) return;
+  const out: Record<string, string[]> = {};
+  for (const [src, set] of declinedParams) {
+    if (set.size > 0) out[src] = Array.from(set);
+  }
+  try {
+    declinedStore.save(out);
+  } catch {
+    // ignore persistence failures
+  }
+}
 
 function withoutDeclined(
   {
@@ -863,11 +948,15 @@ async function sendAccepted(
   payload: Record<string, unknown>,
   send: (body: string) => Promise<Response>,
 ): Promise<{ response: Response; errorBody: string }> {
+  hydrateDeclinedParams();
   const declined = new Set(declinedParams.get(source));
   while (true) {
     const response = await send(JSON.stringify(withoutDeclined(payload, declined)));
     if (response.ok) {
-      if (declined.size > 0) declinedParams.set(source, declined);
+      if (declined.size > 0) {
+        declinedParams.set(source, declined);
+        persistDeclinedParams();
+      }
       return { response, errorBody: "" };
     }
     const errorBody = await response.text().catch(() => "");
@@ -895,14 +984,19 @@ function addReasoningDetail(all: ReasoningDetail[], next: ReasoningDetail): Reas
 }
 
 export async function streamChat(params: StreamChatParams): Promise<StreamChatResult> {
-  if (params.route === "cloud" && isAnthropicEndpoint(params.baseUrl)) {
-    return await streamAnthropicChat(params);
+  const caps = resolveProviderCapabilities(params.baseUrl, {
+    protocol: params.protocol,
+    capabilities: params.capabilities,
+  });
+  if (params.route === "cloud" && caps.protocol === "anthropic") {
+    return await streamAnthropicChat(params, caps);
   }
   const endpoint = buildChatUrl(params.baseUrl);
   const t0 = Date.now();
 
   const hasTools = Boolean(params.tools && params.tools.length > 0);
-  const withReasoning = params.route === "cloud" && hasTools && wantsPastReasoning(params.baseUrl);
+  const withReasoning =
+    params.route === "cloud" && hasTools && Boolean(caps.requiresReasoningReplay);
   const past = joinUserTurns(params.history.filter((m) => !m.error)).map((m) =>
     withReasoning && m.role === "assistant"
       ? { ...toOpenAIMessage(m), reasoning_content: m.reasoning ?? "" }
@@ -911,10 +1005,15 @@ export async function streamChat(params: StreamChatParams): Promise<StreamChatRe
   const rounds = roundsFor(params).map((m) =>
     withReasoning && m.role === "assistant" ? { reasoning_content: "", ...m } : m,
   );
-  const marksCache = params.route === "cloud" && isClaudeOnOpenRouter(params);
-  const system = { role: "system", content: params.systemPrompt };
+  const marksCache =
+    params.route === "cloud" &&
+    params.cachePrompt !== false &&
+    Boolean(caps.supportsOpenAiCacheControl) &&
+    /^~?anthropic\//i.test(params.modelId?.trim() ?? "");
+  const trimmedSystem = params.systemPrompt.trim();
+  const system = trimmedSystem ? { role: "system", content: params.systemPrompt } : null;
   const rawMessages: Array<Record<string, unknown>> = [
-    marksCache ? withCacheMark(system) : system,
+    ...(system ? [marksCache ? withCacheMark(system) : system] : []),
     // Everything before the newest question is the same next time; the question itself is not
     ...past.map((m, i) => (marksCache && i === past.length - 2 ? withCacheMark(m) : m)),
     ...rounds,
@@ -922,7 +1021,11 @@ export async function streamChat(params: StreamChatParams): Promise<StreamChatRe
   const messages =
     params.route === "cloud" ? rawMessages.map(sanitizeCloudMessage) : rawMessages;
 
-  const headers: Record<string, string> = { "Content-Type": "application/json" };
+  const headers: Record<string, string> = {
+    "Content-Type": "application/json",
+    ...caps.extraHeaders,
+    ...params.extraHeaders,
+  };
   if (params.route === "cloud" && params.apiKey?.trim()) {
     headers.Authorization = `Bearer ${params.apiKey.trim()}`;
   }
@@ -930,7 +1033,7 @@ export async function streamChat(params: StreamChatParams): Promise<StreamChatRe
   const payload: Record<string, unknown> = {
     model: params.route === "cloud" ? params.modelId?.trim() || "gpt-6.2-sol" : "local",
     stream: true,
-    temperature: params.temperature,
+    ...(typeof params.temperature === "number" ? { temperature: params.temperature } : {}),
     max_tokens: params.maxTokens > 0 ? params.maxTokens : undefined,
     ...(marksCache ? CACHED : {}),
     messages,
@@ -1029,10 +1132,6 @@ export async function streamChat(params: StreamChatParams): Promise<StreamChatRe
       if (delta) {
         takeParts(delta);
         if (repGuard && delta.content && repGuard.push(delta.content)) {
-          const note =
-            "\n\n[Stopped: repetition loop detected — try a shorter context or switch model]";
-          text += note;
-          params.onDelta({ content: note });
           finishReason = "repetition_loop";
           sawEnd = true;
           return false;
@@ -1139,6 +1238,7 @@ export async function streamChat(params: StreamChatParams): Promise<StreamChatRe
       },
     },
     finishReason,
+    structuredFinishReason: classifyFinishReason(finishReason, incomplete, toolCalls.length > 0),
     incomplete: incomplete || undefined,
   };
 }

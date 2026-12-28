@@ -62,9 +62,12 @@ export function ComposerPopovers(props: ComposerPopoversProps) {
 
   const shortProviderLabel = (prov: (typeof CLOUD_PROVIDERS)[number]): string => {
     if (prov.isCustom) return L("composer.customProviderBadge");
-    if (prov.id === "claude-cli") return "Claude CLI";
-    if (prov.id === "codex-cli") return "Codex CLI";
-    if (prov.id === "gemini-cli") return "Gemini CLI";
+    if (prov.category === "cli-agent") {
+      return prov.label
+        .replace(/\s*\(.*\)$/, "")
+        .replace(/^(?:OpenAI|Google)\s+/i, "")
+        .replace(/\s+Code\s+CLI$/i, " CLI");
+    }
     return prov.label.replace(/\s*\(.*\)$/, "");
   };
 

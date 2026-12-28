@@ -30,4 +30,11 @@ describe("web-markdown link sanitization", () => {
     expect(codeHtml).toContain('class="md-code-copy" data-copy-code>');
     expect(codeHtml).not.toContain('data-copy-code="');
   });
+
+  test("renders inline and display LaTeX math via shared @stoa/core/markdown AST", () => {
+    const html = renderMarkdown("Energy $E = mc^2$ and sum:\n\n$$\n\\sum_{i=1}^n x_i\n$$", "Copy");
+    expect(html).toContain('class="md-math-inline"');
+    expect(html).toContain('class="md-math-block"');
+    expect(html).toContain("mc²");
+  });
 });

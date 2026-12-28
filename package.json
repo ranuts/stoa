@@ -31,7 +31,10 @@
   "type": "module",
   "workspaces": [
     "packages/*",
-    "apps/stoa"
+    "apps/stoa",
+    "apps/gateway",
+    "apps/relay",
+    "apps/site"
   ],
   "engines": {
     "nsh": ">=0.11.0"

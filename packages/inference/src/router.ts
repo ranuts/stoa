@@ -38,31 +38,68 @@ function isHardLogicPrompt(prompt: string): boolean {
   return HARD_LOGIC_KEYWORDS.some((kw) => lower.includes(kw));
 }
 
+export interface LocalModelCandidate {
+  id: string;
+  supportsVision?: boolean;
+  ramGb?: number;
+  maxContextTokens?: number;
+}
+
 export interface RouterPoolHints {
-  cachedLocalModels?: Array<{ id: string; supportsVision?: boolean; ramGb?: number }>;
+  cachedLocalModels?: LocalModelCandidate[];
   hasReadyCloud?: boolean;
 }
 
+const CATALOG_SEED_MODEL: Record<"vision" | "hard" | "chat", string> = {
+  vision: "gemma4-e4b",
+  hard: "gemma4-12b",
+  chat: "qwen3.5-9b",
+};
+
+/**
+ * Capability-scored local model selector.
+ * Scores downloaded local models by modality fit, context budget, and size tier
+ * instead of locking to hardcoded model IDs; falls back to catalog seed IDs only
+ * when no local pool hints are supplied.
+ */
 function pickLocalModel(
-  fallbackId: string,
   hints: RouterPoolHints | undefined,
-  tier: "vision" | "hard" | "chat",
+  tier: "vision" | "hard" | "chat" | "long",
+  estimatedPromptTokens = 0,
 ): string {
   const cached = hints?.cachedLocalModels;
-  if (!cached || cached.length === 0) return fallbackId;
-  if (cached.some((m) => m.id === fallbackId)) return fallbackId;
-  if (tier === "vision") {
-    const vis = cached.find((m) => m.supportsVision);
-    return vis?.id ?? cached[0].id;
+  if (!cached || cached.length === 0) {
+    return tier === "long" ? CATALOG_SEED_MODEL.hard : CATALOG_SEED_MODEL[tier];
   }
-  const sorted = [...cached].sort((a, b) => (a.ramGb ?? 0) - (b.ramGb ?? 0));
-  return tier === "hard" ? sorted[sorted.length - 1].id : sorted[0].id;
+  const scored = cached.map((m) => {
+    let score = 0;
+    const ram = m.ramGb ?? 6;
+    const ctx = m.maxContextTokens ?? 32_768;
+    if (tier === "vision") {
+      if (m.supportsVision) score += 100;
+      score -= ram * 0.5;
+    } else if (tier === "hard") {
+      score += ram * 4;
+      if (ctx >= 32_768) score += 10;
+    } else if (tier === "long") {
+      if (ctx >= Math.max(32_768, estimatedPromptTokens * 2)) score += 100;
+      score += ctx / 4096;
+      score += ram;
+    } else {
+      // Fast daily chat prefers compact, lower-RAM models
+      score += Math.max(0, 32 - ram) * 2;
+      if (!m.supportsVision) score += 1;
+    }
+    return { id: m.id, score };
+  });
+  scored.sort((a, b) => b.score - a.score);
+  return scored[0].id;
 }
 
 /**
- * Zero-latency heuristic router that selects optimal Thinking budget and
- * recommends model/route switches based on prompt shape, attachments, and
- * currently downloaded local models.
+ * Zero-latency capability-aware router that selects optimal Thinking budget and
+ * recommends model/route switches based on prompt shape, attachments, cloud readiness,
+ * and currently downloaded local models.
  */
 export function recommendRoute(
   prompt: string,
@@ -70,11 +107,12 @@ export function recommendRoute(
   hints?: RouterPoolHints,
 ): RouteAdvice {
   const len = prompt.length;
+  const estTokens = Math.ceil(len / 3.5);
 
   if (hasImages) {
     return {
       suggestedRoute: "local",
-      suggestedModelId: pickLocalModel("gemma4-e4b", hints, "vision"),
+      suggestedModelId: pickLocalModel(hints, "vision", estTokens),
       enableThinking: false,
       maxTokens: 0,
       kind: "vision",
@@ -82,6 +120,16 @@ export function recommendRoute(
   }
 
   if (len > 14000) {
+    // Only route to cloud when cloud is ready (or unknown/unspecified); otherwise keep local on largest context model
+    if (hints?.hasReadyCloud === false && hints.cachedLocalModels && hints.cachedLocalModels.length > 0) {
+      return {
+        suggestedRoute: "local",
+        suggestedModelId: pickLocalModel(hints, "long", estTokens),
+        enableThinking: false,
+        maxTokens: 0,
+        kind: "long",
+      };
+    }
     return {
       suggestedRoute: "cloud",
       enableThinking: false,
@@ -93,7 +141,7 @@ export function recommendRoute(
   if (isHardLogicPrompt(prompt)) {
     return {
       suggestedRoute: "local",
-      suggestedModelId: pickLocalModel("gemma4-12b", hints, "hard"),
+      suggestedModelId: pickLocalModel(hints, "hard", estTokens),
       enableThinking: true,
       maxTokens: 0,
       kind: "hard",
@@ -102,7 +150,7 @@ export function recommendRoute(
 
   return {
     suggestedRoute: "local",
-    suggestedModelId: pickLocalModel("qwen3.5-9b", hints, "chat"),
+    suggestedModelId: pickLocalModel(hints, "chat", estTokens),
     enableThinking: false,
     maxTokens: 0,
     kind: "chat",

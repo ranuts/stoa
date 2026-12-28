@@ -2,7 +2,14 @@ import * as fs from "fs/promises";
 import os from "os";
 import process, { type ChildProcess, spawn } from "process";
 import { checkServerHealth } from "./client";
-import { BACKEND_DRIVERS, buildFermionArgs, buildMlxArgs, resolveEffectiveBackend } from "./backends";
+import {
+  BACKEND_DRIVERS,
+  buildFermionArgs,
+  buildLlamaArgs,
+  buildMlxArgs,
+  resolveEffectiveBackend,
+} from "./backends";
+import { parseGgufHeader, type GgufHeaderMetadata } from "@stoa/inference/gguf-header";
 import type { ContextMode } from "./fit";
 import { splitGgufParts } from "./hf-search";
 import { downloadHfFile, hfFileUrl, modelDownloadIo } from "./model-file-download";
@@ -573,6 +580,52 @@ async function resolveMlxServerBinary(): Promise<string> {
   return "mlx_lm.server";
 }
 
+/**
+ * Reads only the leading 64 KB of a local `.gguf` file via OS slice (`dd` on Unix,
+ * `File.OpenRead` on Windows) and parses GGUF v2/v3 KV metadata without loading
+ * multi-GB weights into memory.
+ */
+export async function readGgufHeaderFromFile(filePath: string): Promise<GgufHeaderMetadata | null> {
+  if (!isDesktopPlatform() || !filePath.trim()) return null;
+  const plat = detectPlatform();
+  try {
+    const b64 = await new Promise<string>((resolve) => {
+      let out = "";
+      const child =
+        plat === "windows"
+          ? spawn(
+              "powershell.exe",
+              [
+                "-NoProfile",
+                "-Command",
+                `$p=[Console]::In.ReadLine(); if ($p) { $s=[System.IO.File]::OpenRead($p); try { $b=New-Object byte[] 65536; $n=$s.Read($b,0,65536); [Convert]::ToBase64String($b,0,$n) } finally { $s.Dispose() } }`,
+              ],
+              { lines: true, stdin: "pipe", timeoutMs: 3000 },
+            )
+          : spawn(
+              "/bin/sh",
+              ["-c", 'dd if="$1" bs=65536 count=1 2>/dev/null | base64', "_", filePath],
+              { lines: true, timeoutMs: 3000 },
+            );
+      if (plat === "windows") {
+        child.write(`${filePath}\n`);
+        child.end();
+      }
+      child.on("stdout", (line) => {
+        out += line.trim();
+      });
+      child.on("exit", () => resolve(out));
+    });
+    if (!b64) return null;
+    const bin = atob(b64);
+    const bytes = new Uint8Array(bin.length);
+    for (let i = 0; i < bin.length; i++) bytes[i] = bin.charCodeAt(i);
+    return parseGgufHeader(bytes);
+  } catch {
+    return null;
+  }
+}
+
 export function buildEngineArgs(
   opts: Pick<
     EngineLaunchOptions,
@@ -580,86 +633,7 @@ export function buildEngineArgs(
   >,
   local: LocalModelPaths | null,
 ): string[] {
-  const args: string[] = [];
-
-  if (local) {
-    args.push("-m", local.modelPath);
-    if (local.mmprojPath) {
-      args.push("--mmproj", local.mmprojPath);
-    }
-  } else {
-    args.push("-hf", `${opts.model.hfRepo}:${opts.model.quant}`);
-  }
-
-  args.push(
-    // Reported by /v1/models, so a launch can tell its own server from another one.
-    "--alias",
-    opts.model.id,
-    "--host",
-    "127.0.0.1",
-    "--port",
-    String(opts.port),
-    "--jinja",
-    "-fa",
-    "on",
-    "-ngl",
-    "99",
-  );
-
-  if (opts.slotSavePath) {
-    args.push("--slot-save-path", opts.slotSavePath);
-  }
-
-  if (opts.contextMode === "32k-q8") {
-    args.push("-c", "32768", "-ctk", "q8_0", "-ctv", "q8_0");
-  } else if (opts.contextMode === "32k-q8q4") {
-    args.push("-c", "32768", "-ctk", "q8_0", "-ctv", "q4_0");
-  } else if (opts.contextMode === "64k-q4") {
-    args.push("-c", "65536", "-ctk", "q4_0", "-ctv", "q4_0");
-  } else {
-    args.push("-c", "16384");
-  }
-
-  if (opts.ecoMode) {
-    args.push("-b", "512", "-ub", "256");
-  }
-
-  if (opts.model.isMoe && opts.cpuMoeOffload) {
-    args.push("--cpu-moe");
-  }
-
-  if (opts.specMode === "mtp") {
-    args.push(
-      "--spec-type",
-      "draft-mtp,ngram-simple",
-      "--spec-ngram-simple-size-n",
-      "6",
-      "--spec-ngram-simple-size-m",
-      "32",
-    );
-  } else if (opts.specMode === "draft" && opts.model.draftHfRepo && opts.contextMode !== "64k-q4") {
-    args.push(
-      "--spec-type",
-      "draft-simple,ngram-simple",
-      "--spec-draft-hf",
-      opts.model.draftHfRepo,
-      "--spec-ngram-simple-size-n",
-      "6",
-      "--spec-ngram-simple-size-m",
-      "32",
-    );
-  } else {
-    args.push(
-      "--spec-type",
-      "ngram-simple",
-      "--spec-ngram-simple-size-n",
-      "6",
-      "--spec-ngram-simple-size-m",
-      "32",
-    );
-  }
-
-  return args;
+  return buildLlamaArgs(opts, local);
 }
 
 /** On Windows a downloaded engine runs under a PowerShell launcher, and killing only that leaves the server up. */

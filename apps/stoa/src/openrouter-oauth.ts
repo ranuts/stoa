@@ -1,9 +1,10 @@
 import { openUrl } from "nsh";
 import { spawn } from "process";
+import {
+  buildOpenRouterAuthUrl,
+  exchangeOpenRouterPkceCode,
+} from "@stoa/inference/openrouter-oauth";
 import { detectPlatform, isDesktopPlatform, spawnJsRuntime } from "./platform";
-
-const OPENROUTER_AUTH_URL = "https://openrouter.ai/auth";
-const OPENROUTER_EXCHANGE_URL = "https://openrouter.ai/api/v1/auth/keys";
 
 const OPENROUTER_LOOPBACK_SCRIPT = `import http from "node:http";
 import crypto from "node:crypto";
@@ -113,12 +114,9 @@ export async function connectOpenRouterOAuthPkce(
       if (msg.event === "ready" && msg.port && msg.challenge && msg.verifier && msg.state) {
         verifier = msg.verifier;
         const callbackUrl = `http://127.0.0.1:${msg.port}/callback?state=${encodeURIComponent(msg.state)}`;
-        const authUrl = new URL(OPENROUTER_AUTH_URL);
-        authUrl.searchParams.set("callback_url", callbackUrl);
-        authUrl.searchParams.set("code_challenge", msg.challenge);
-        authUrl.searchParams.set("code_challenge_method", "S256");
+        const authUrl = buildOpenRouterAuthUrl(callbackUrl, msg.challenge);
         onStatus?.("Waiting for OpenRouter authorization in browser…");
-        void openBrowserUrl(authUrl.toString());
+        void openBrowserUrl(authUrl);
         return;
       }
 
@@ -131,25 +129,8 @@ export async function connectOpenRouterOAuthPkce(
         void (async () => {
           try {
             onStatus?.("Exchanging OpenRouter PKCE code…");
-            const res = await fetch(OPENROUTER_EXCHANGE_URL, {
-              method: "POST",
-              headers: { "Content-Type": "application/json" },
-              redirect: "manual",
-              signal: AbortSignal.timeout(10_000),
-              body: JSON.stringify({
-                code: msg.code,
-                code_verifier: verifier,
-                code_challenge_method: "S256",
-              }),
-            });
-            if (!res.ok) {
-              throw new Error(`OpenRouter key exchange failed (HTTP ${res.status})`);
-            }
-            const data = (await res.json()) as { key?: string };
-            if (!data.key) {
-              throw new Error("OpenRouter did not return an API key");
-            }
-            finish(() => resolve({ apiKey: data.key! }));
+            const apiKey = await exchangeOpenRouterPkceCode(msg.code!, verifier);
+            finish(() => resolve({ apiKey }));
           } catch (err) {
             fail(err instanceof Error ? err : new Error(String(err)));
           }

@@ -1,9 +1,15 @@
+import type {
+  ModelCapabilities,
+  ProviderCapabilities,
+  ProviderProtocol,
+} from "@stoa/core/types";
 import { versionedApiBase } from "./client";
 
 export type CloudProviderId =
   | "claude-cli"
   | "codex-cli"
   | "gemini-cli"
+  | "agy-cli"
   | "openrouter"
   | "deepseek"
   | "openai"
@@ -30,18 +36,24 @@ export interface CloudProviderPreset {
   subtitleEn?: string;
   category: CloudProviderCategory;
   baseUrl: string;
+  /** Optional extra hostnames that map to this preset (e.g. `kimi.com` alongside `api.moonshot.cn`). */
+  hostAliases?: readonly string[];
   defaultModel: string;
+  /** Seed fallback models used only when live `/models` or CLI probe has not populated models yet. */
   models: string[];
   keyPlaceholder: string;
   supportsOAuth?: boolean;
   allowEmptyKey?: boolean;
   isCustom?: boolean;
+  /** Declarative wire, auth, billing, browser-CORS, and STT capability descriptor. */
+  capabilities: ProviderCapabilities;
 }
 
 /**
  * Built-in compliant Cloud LLM provider presets:
+ * - Official CLI subprocess backends (Claude Code, Codex, Gemini CLI)
  * - Official Aggregator with OAuth PKCE (OpenRouter)
- * - Official Pay-as-you-go APIs (DeepSeek, OpenAI, Anthropic, xAI)
+ * - Official Pay-as-you-go APIs (DeepSeek, OpenAI, Anthropic, Google Gemini, xAI)
  * - Official Flat-Rate Coding Plans (GLM Coding Plan, Kimi Code)
  * - Open Local Gateway bridge (Ollama, LM Studio, LiteLLM, Magpie, vLLM)
  */
@@ -58,6 +70,11 @@ export const CLOUD_PROVIDERS: CloudProviderPreset[] = [
     models: ["sonnet", "opus", "haiku"],
     keyPlaceholder: "(uses local `claude login` session)",
     allowEmptyKey: true,
+    capabilities: {
+      protocol: "cli",
+      authScheme: "cli-session",
+      billingModel: "subscription",
+    },
   },
   {
     id: "codex-cli",
@@ -71,6 +88,11 @@ export const CLOUD_PROVIDERS: CloudProviderPreset[] = [
     models: ["gpt-5.4", "gpt-5.3-codex", "o3"],
     keyPlaceholder: "(uses local `codex login` session)",
     allowEmptyKey: true,
+    capabilities: {
+      protocol: "cli",
+      authScheme: "cli-session",
+      billingModel: "subscription",
+    },
   },
   {
     id: "gemini-cli",
@@ -81,13 +103,32 @@ export const CLOUD_PROVIDERS: CloudProviderPreset[] = [
     category: "cli-agent",
     baseUrl: "cli://gemini",
     defaultModel: "auto",
-    models: [
-      "auto",
-      "gemini-2.5-pro",
-      "gemini-2.5-flash",
-    ],
+    models: ["auto", "gemini-2.5-pro", "gemini-2.5-flash"],
     keyPlaceholder: "(uses local `gemini` CLI login session)",
     allowEmptyKey: true,
+    capabilities: {
+      protocol: "cli",
+      authScheme: "cli-session",
+      billingModel: "subscription",
+    },
+  },
+  {
+    id: "agy-cli",
+    label: "Antigravity CLI (Subscription)",
+    labelZh: "Antigravity CLI（官方订阅）",
+    subtitleZh: "直接调用本机官方 agy CLI 子进程，零 Token 提取，动态拉取本机可用 Gemini / Claude 模型",
+    subtitleEn: "Spawns your local official `agy` CLI binary — dynamically discovers available Gemini & Claude models without touching tokens",
+    category: "cli-agent",
+    baseUrl: "cli://agy",
+    defaultModel: "gemini-4-neon-high",
+    models: ["gemini-4-neon-high", "gemini-4-carbon-high", "claude-sonnet-5-5-high"],
+    keyPlaceholder: "(uses local `agy login` session)",
+    allowEmptyKey: true,
+    capabilities: {
+      protocol: "cli",
+      authScheme: "cli-session",
+      billingModel: "subscription",
+    },
   },
   {
     id: "openrouter",
@@ -106,6 +147,17 @@ export const CLOUD_PROVIDERS: CloudProviderPreset[] = [
     ],
     keyPlaceholder: "sk-or-v1-...",
     supportsOAuth: true,
+    capabilities: {
+      protocol: "openai",
+      authScheme: "bearer",
+      billingModel: "per-token",
+      browserDirect: true,
+      browserCorsNoteZh: "推荐 · 原生支持浏览器 CORS 与官方 OAuth 一键登录，300+ 模型即开即用",
+      browserCorsNoteEn: "Recommended · Native browser CORS & 1-click OAuth PKCE with 300+ models",
+      supportsOAuth: true,
+      supportsPromptCache: true,
+      supportsOpenAiCacheControl: true,
+    },
   },
   {
     id: "deepseek",
@@ -115,6 +167,15 @@ export const CLOUD_PROVIDERS: CloudProviderPreset[] = [
     defaultModel: "deepseek-flash",
     models: ["deepseek-flash", "deepseek-v4-pro"],
     keyPlaceholder: "sk-...",
+    capabilities: {
+      protocol: "openai",
+      authScheme: "bearer",
+      billingModel: "per-token",
+      browserDirect: true,
+      browserCorsNoteZh: "浏览器直连 DeepSeek，并显示思考过程",
+      browserCorsNoteEn: "Direct browser connection to DeepSeek, with its reasoning shown",
+      requiresReasoningReplay: true,
+    },
   },
   {
     id: "openai",
@@ -124,6 +185,15 @@ export const CLOUD_PROVIDERS: CloudProviderPreset[] = [
     defaultModel: "gpt-6.2-sol",
     models: ["gpt-6.2-sol", "gpt-6.3-astra"],
     keyPlaceholder: "sk-proj-...",
+    capabilities: {
+      protocol: "openai",
+      authScheme: "bearer",
+      billingModel: "per-token",
+      browserDirect: true,
+      browserCorsNoteZh: "浏览器直连 OpenAI 官方接口（密钥仅存本机浏览器）",
+      browserCorsNoteEn: "Direct browser connection to OpenAI API (key stays in your browser)",
+      stt: { endpointPath: "/audio/transcriptions", model: "whisper-1" },
+    },
   },
   {
     id: "claude",
@@ -133,6 +203,16 @@ export const CLOUD_PROVIDERS: CloudProviderPreset[] = [
     defaultModel: "claude-sonnet-5-6",
     models: ["claude-sonnet-5-6", "claude-opus-5-6", "claude-haiku-5-5"],
     keyPlaceholder: "sk-ant-...",
+    capabilities: {
+      protocol: "anthropic",
+      authScheme: "anthropic-key",
+      billingModel: "per-token",
+      browserDirect: true,
+      browserCorsNoteZh: "启用 Anthropic 官方浏览器直连头，零中转直连 Claude",
+      browserCorsNoteEn: "Direct browser access to Claude via Anthropic CORS header",
+      supportsPromptCache: true,
+      extraHeaders: { "anthropic-version": "2023-06-01" },
+    },
   },
   {
     id: "gemini",
@@ -142,6 +222,14 @@ export const CLOUD_PROVIDERS: CloudProviderPreset[] = [
     defaultModel: "gemini-2.5-pro",
     models: ["gemini-2.5-pro", "gemini-2.5-flash"],
     keyPlaceholder: "AIza...",
+    capabilities: {
+      protocol: "openai",
+      authScheme: "bearer",
+      billingModel: "per-token",
+      browserDirect: true,
+      browserCorsNoteZh: "通过 Gemini OpenAI 兼容端点浏览器直连",
+      browserCorsNoteEn: "Direct browser connection via Gemini OpenAI-compatible endpoint",
+    },
   },
   {
     id: "glm",
@@ -151,9 +239,15 @@ export const CLOUD_PROVIDERS: CloudProviderPreset[] = [
     subtitleEn: "Official flat-rate Coding Plan for high-frequency agentic coding",
     category: "coding-plan",
     baseUrl: "https://open.bigmodel.cn/api/coding/paas/v4",
+    hostAliases: ["bigmodel.cn"],
     defaultModel: "glm-5.4",
     models: ["glm-5.4", "glm-5.3-flash"],
     keyPlaceholder: "your-zhipu-api-key",
+    capabilities: {
+      protocol: "openai",
+      authScheme: "bearer",
+      billingModel: "per-token",
+    },
   },
   {
     id: "kimi",
@@ -163,9 +257,15 @@ export const CLOUD_PROVIDERS: CloudProviderPreset[] = [
     subtitleEn: "Official Moonshot Kimi API for long-context coding & tool use",
     category: "coding-plan",
     baseUrl: "https://api.moonshot.cn/v1",
+    hostAliases: ["moonshot.cn", "kimi.com"],
     defaultModel: "kimi-k3.1-pro",
     models: ["kimi-k3.1-pro", "kimi-k3"],
     keyPlaceholder: "sk-...",
+    capabilities: {
+      protocol: "openai",
+      authScheme: "bearer",
+      billingModel: "per-token",
+    },
   },
   {
     id: "grok",
@@ -175,6 +275,11 @@ export const CLOUD_PROVIDERS: CloudProviderPreset[] = [
     defaultModel: "grok-4.7",
     models: ["grok-4.7"],
     keyPlaceholder: "xai-...",
+    capabilities: {
+      protocol: "openai",
+      authScheme: "bearer",
+      billingModel: "per-token",
+    },
   },
   {
     id: "local-gateway",
@@ -184,11 +289,17 @@ export const CLOUD_PROVIDERS: CloudProviderPreset[] = [
     subtitleEn: "Bridge any user-hosted local gateway (Ollama, LM Studio, LiteLLM, Magpie)",
     category: "local-gateway",
     baseUrl: "http://127.0.0.1:11434/v1",
+    hostAliases: ["127.0.0.1", "localhost"],
     defaultModel: "",
     models: [],
     keyPlaceholder: "(optional bearer token)",
     allowEmptyKey: true,
     isCustom: true,
+    capabilities: {
+      protocol: "openai",
+      authScheme: "none",
+      billingModel: "local",
+    },
   },
   {
     id: "custom",
@@ -202,11 +313,22 @@ export const CLOUD_PROVIDERS: CloudProviderPreset[] = [
     models: [],
     keyPlaceholder: "sk-...",
     isCustom: true,
+    capabilities: {
+      protocol: "openai",
+      authScheme: "bearer",
+      billingModel: "per-token",
+      browserDirect: true,
+      browserCorsNoteZh: "任意支持 CORS 的 OpenAI 兼容端点（如自建网关 / SiliconFlow / Together）",
+      browserCorsNoteEn: "Any CORS-enabled OpenAI-compatible endpoint",
+    },
   },
 ];
 
 /** The cloud model used until the user picks one. */
-export const DEFAULT_CLOUD = { baseUrl: "https://api.deepseek.com", model: "deepseek-flash" };
+export const DEFAULT_CLOUD = {
+  baseUrl: CLOUD_PROVIDERS.find((p) => p.id === "deepseek")!.baseUrl,
+  model: CLOUD_PROVIDERS.find((p) => p.id === "deepseek")!.defaultModel,
+};
 
 const MAX_QUICK_MODELS = 8;
 
@@ -215,6 +337,19 @@ export function quickModels(prov: CloudProviderPreset, fetched?: string[], curre
   const all = fetched?.length ? fetched : prov.models;
   const known = prov.models.filter((m) => all.includes(m));
   return [...new Set([...(current ? [current] : []), ...known, ...all])].slice(0, MAX_QUICK_MODELS);
+}
+
+function extractHost(url: string): string {
+  try {
+    return new URL(url).hostname.toLowerCase();
+  } catch {
+    return "";
+  }
+}
+
+function hostMatches(candidateHost: string, targetHost: string): boolean {
+  if (!candidateHost || !targetHost) return false;
+  return candidateHost === targetHost || candidateHost.endsWith(`.${targetHost}`);
 }
 
 export function detectCloudProvider(
@@ -229,20 +364,70 @@ export function detectCloudProvider(
       if (ov && (lower === ov || lower.startsWith(ov))) return p;
     }
   }
-  const byId = (id: CloudProviderId) => CLOUD_PROVIDERS.find((p) => p.id === id) ?? CLOUD_PROVIDERS[CLOUD_PROVIDERS.length - 1];
-  if (lower === "cli://claude" || lower.startsWith("cli://claude/")) return byId("claude-cli");
-  if (lower === "cli://codex" || lower.startsWith("cli://codex/")) return byId("codex-cli");
-  if (lower === "cli://gemini" || lower.startsWith("cli://gemini/")) return byId("gemini-cli");
-  if (lower.includes("openrouter.ai")) return byId("openrouter");
-  if (lower.includes("deepseek")) return byId("deepseek");
-  if (lower.includes("openai.com")) return byId("openai");
-  if (lower.includes("anthropic.com")) return byId("claude");
-  if (lower.includes("generativelanguage.googleapis.com")) return byId("gemini");
-  if (lower.includes("bigmodel.cn")) return byId("glm");
-  if (lower.includes("moonshot.cn") || lower.includes("kimi.com")) return byId("kimi");
-  if (lower.includes("x.ai")) return byId("grok");
-  if (lower.includes("127.0.0.1") || lower.includes("localhost")) return byId("local-gateway");
-  return byId("custom");
+  // 1. Match `cli://` schemes declaratively from preset `baseUrl`
+  if (lower.startsWith("cli://")) {
+    for (const p of CLOUD_PROVIDERS) {
+      const pBase = p.baseUrl.toLowerCase();
+      if (pBase.startsWith("cli://") && (lower === pBase || lower.startsWith(`${pBase}/`))) {
+        return p;
+      }
+    }
+  }
+  // 2. Match HTTP(S) hostnames declaratively from preset `baseUrl` + `hostAliases`
+  const host = extractHost(lower);
+  if (host) {
+    for (const p of CLOUD_PROVIDERS) {
+      if (p.id === "custom") continue;
+      const presetHost = extractHost(p.baseUrl);
+      if (presetHost && hostMatches(host, presetHost)) return p;
+      if (p.hostAliases?.some((alias) => hostMatches(host, alias.toLowerCase()))) return p;
+    }
+  }
+  return CLOUD_PROVIDERS.find((p) => p.id === "custom") ?? CLOUD_PROVIDERS[CLOUD_PROVIDERS.length - 1];
+}
+
+const DEFAULT_OPENAI_CAPABILITIES: ProviderCapabilities = {
+  protocol: "openai",
+  authScheme: "bearer",
+  billingModel: "per-token",
+};
+
+const DEFAULT_ANTHROPIC_CAPABILITIES: ProviderCapabilities = {
+  protocol: "anthropic",
+  authScheme: "anthropic-key",
+  billingModel: "per-token",
+  supportsPromptCache: true,
+  extraHeaders: { "anthropic-version": "2023-06-01" },
+};
+
+/**
+ * Resolves effective wire/auth/billing capabilities for any endpoint URL.
+ * Explicit `protocol` overrides always take precedence so custom Anthropic-compatible
+ * or OpenAI-compatible proxies work without relying on hostname matching.
+ */
+export function resolveProviderCapabilities(
+  baseUrl: string,
+  opts?: {
+    protocol?: ProviderProtocol;
+    capabilities?: Partial<ProviderCapabilities>;
+    customUrls?: Record<string, string>;
+  },
+): ProviderCapabilities {
+  const preset = detectCloudProvider(baseUrl, opts?.customUrls);
+  const baseCaps = preset?.capabilities ?? DEFAULT_OPENAI_CAPABILITIES;
+  const protocol = opts?.capabilities?.protocol ?? opts?.protocol ?? baseCaps.protocol;
+  const protoDefaults =
+    protocol === "anthropic"
+      ? DEFAULT_ANTHROPIC_CAPABILITIES
+      : protocol === "cli"
+        ? { protocol: "cli" as const, authScheme: "cli-session" as const, billingModel: "subscription" as const }
+        : DEFAULT_OPENAI_CAPABILITIES;
+  return {
+    ...protoDefaults,
+    ...(protocol === baseCaps.protocol ? baseCaps : {}),
+    ...opts?.capabilities,
+    protocol,
+  };
 }
 
 /**
@@ -265,27 +450,101 @@ export function isCloudConfigReady(
   return false;
 }
 
+interface RawRemoteModelEntry {
+  id?: string;
+  name?: string;
+  display_name?: string;
+  context_length?: number;
+  max_context_length?: number;
+  architecture?: {
+    modality?: string;
+    input_modalities?: string[];
+    output_modalities?: string[];
+  };
+}
+
+const NON_CHAT_MODEL_RE = /embedding|whisper|tts|dall-e|moderation/i;
+
+function parseRemoteModelCapabilities(entry: RawRemoteModelEntry): ModelCapabilities | null {
+  const id = (entry.id ?? "").trim();
+  if (!id) return null;
+  const outputMods = entry.architecture?.output_modalities;
+  if (Array.isArray(outputMods) && outputMods.length > 0 && !outputMods.includes("text")) {
+    return null;
+  }
+  if (!outputMods && NON_CHAT_MODEL_RE.test(id)) {
+    return null;
+  }
+  const modalities: Array<"text" | "vision" | "audio"> = ["text"];
+  const inputMods = entry.architecture?.input_modalities;
+  const modalityStr = entry.architecture?.modality?.toLowerCase() ?? "";
+  if (
+    (Array.isArray(inputMods) && inputMods.includes("image")) ||
+    modalityStr.includes("image")
+  ) {
+    modalities.push("vision");
+  }
+  if (
+    (Array.isArray(inputMods) && inputMods.includes("audio")) ||
+    modalityStr.includes("audio")
+  ) {
+    modalities.push("audio");
+  }
+  const maxContextTokens =
+    typeof entry.context_length === "number"
+      ? entry.context_length
+      : typeof entry.max_context_length === "number"
+        ? entry.max_context_length
+        : undefined;
+  return {
+    id,
+    name: entry.display_name || entry.name || undefined,
+    modalities,
+    maxContextTokens,
+  };
+}
+
 /**
- * Validates an API key and fetches live available model IDs via the provider's `/models` endpoint.
+ * Validates an API key and fetches live available model IDs + capability metadata
+ * via the provider's `/models` endpoint (or an injected CLI probe for `cli://` URLs).
  */
 export async function fetchProviderModels(
   baseUrl: string,
   apiKey: string,
-): Promise<{ ok: boolean; models: string[]; error?: string }> {
+  opts?: {
+    protocol?: ProviderProtocol;
+    extraHeaders?: Record<string, string>;
+    cliModelProbe?: (baseUrl: string) => Promise<string[]>;
+  },
+): Promise<{
+  ok: boolean;
+  models: string[];
+  modelCapabilities?: ModelCapabilities[];
+  error?: string;
+}> {
   const clean = baseUrl.trim().replace(/\/+$/, "");
   if (clean.toLowerCase().startsWith("cli://")) {
+    if (opts?.cliModelProbe) {
+      const live = await opts.cliModelProbe(clean).catch(() => []);
+      if (live.length > 0) return { ok: true, models: live };
+    }
     const preset = detectCloudProvider(clean);
     return { ok: true, models: preset?.models ?? [] };
   }
-  const isAnthropic = clean.toLowerCase().includes("anthropic.com");
+  const caps = resolveProviderCapabilities(clean, { protocol: opts?.protocol });
+  const isAnthropic = caps.protocol === "anthropic";
   const endpoint = `${versionedApiBase(clean)}/models${isAnthropic ? "?limit=1000" : ""}`;
   const ctrl = new AbortController();
   const timer = setTimeout(() => ctrl.abort(), 8000);
   try {
-    const headers: Record<string, string> = { Accept: "application/json" };
-    if (isAnthropic) {
+    const headers: Record<string, string> = {
+      Accept: "application/json",
+      ...caps.extraHeaders,
+      ...opts?.extraHeaders,
+    };
+    if (caps.authScheme === "anthropic-key") {
       headers["x-api-key"] = apiKey.trim();
-      headers["anthropic-version"] = "2023-06-01";
+      if (!headers["anthropic-version"]) headers["anthropic-version"] = "2023-06-01";
     } else if (apiKey.trim()) {
       headers.Authorization = `Bearer ${apiKey.trim()}`;
     }
@@ -293,11 +552,15 @@ export async function fetchProviderModels(
     if (!res.ok) {
       return { ok: false, models: [], error: `HTTP ${res.status}` };
     }
-    const data = (await res.json()) as { data?: Array<{ id?: string }> };
-    const ids = (data.data ?? [])
-      .map((m) => m.id ?? "")
-      .filter((id) => Boolean(id) && !/embedding|whisper|tts|dall-e|moderation/i.test(id));
-    return { ok: true, models: ids };
+    const data = (await res.json()) as { data?: RawRemoteModelEntry[] };
+    const parsedCaps = (data.data ?? [])
+      .map(parseRemoteModelCapabilities)
+      .filter((m): m is ModelCapabilities => m !== null);
+    return {
+      ok: true,
+      models: parsedCaps.map((m) => m.id),
+      modelCapabilities: parsedCaps,
+    };
   } catch (err) {
     return {
       ok: false,

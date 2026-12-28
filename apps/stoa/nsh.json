@@ -109,6 +109,8 @@
         "codex.cmd",
         "gemini",
         "gemini.cmd",
+        "agy",
+        "agy.cmd",
         "secret-tool",
         "/bin/ps",
         "ps",

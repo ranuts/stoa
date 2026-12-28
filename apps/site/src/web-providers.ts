@@ -1,3 +1,12 @@
+import type { ChatMessage, ImageAttachment } from "@stoa/core/types";
+import { streamChat } from "@stoa/inference/client";
+import { CLOUD_PROVIDERS, type CloudProviderId } from "@stoa/inference/cloud-presets";
+import {
+  buildOpenRouterAuthUrl,
+  createOpenRouterPkceChallenge,
+  exchangeOpenRouterPkceCode,
+} from "@stoa/inference/openrouter-oauth";
+
 export type WebProviderId =
   | "openrouter"
   | "openai"
@@ -19,81 +28,62 @@ export interface WebProviderPreset {
   supportsOAuth?: boolean;
 }
 
-export const WEB_PROVIDERS: readonly WebProviderPreset[] = [
-  {
-    id: "openrouter",
-    label: "OpenRouter",
-    baseUrl: "https://openrouter.ai/api/v1",
-    defaultModel: "anthropic/claude-sonnet-5.6",
-    models: [
-      "anthropic/claude-sonnet-5.6",
-      "openai/gpt-6.2-sol",
-      "google/gemini-4-neon",
-      "deepseek/deepseek-v4.1-flash",
-      "qwen/qwen4-max",
-    ],
-    keyPlaceholder: "sk-or-v1-...",
-    protocol: "openai",
-    corsNoteZh: "推荐 · 原生支持浏览器 CORS 与官方 OAuth 一键登录，300+ 模型即开即用",
-    corsNoteEn: "Recommended · Native browser CORS & 1-click OAuth PKCE with 300+ models",
-    supportsOAuth: true,
-  },
-  {
-    id: "openai",
-    label: "OpenAI",
-    baseUrl: "https://api.openai.com/v1",
-    defaultModel: "gpt-6.2-sol",
-    models: ["gpt-6.2-sol", "gpt-6.3-astra", "gpt-6-luna"],
-    keyPlaceholder: "sk-proj-...",
-    protocol: "openai",
-    corsNoteZh: "浏览器直连 OpenAI 官方接口（密钥仅存本机浏览器）",
-    corsNoteEn: "Direct browser connection to OpenAI API (key stays in your browser)",
-  },
-  {
-    id: "anthropic",
-    label: "Anthropic",
-    baseUrl: "https://api.anthropic.com/v1",
-    defaultModel: "claude-sonnet-5-6",
-    models: ["claude-sonnet-5-6", "claude-opus-5-6", "claude-haiku-5-5"],
-    keyPlaceholder: "sk-ant-...",
-    protocol: "anthropic",
-    corsNoteZh: "启用 Anthropic 官方浏览器直连头，零中转直连 Claude",
-    corsNoteEn: "Direct browser access to Claude via Anthropic CORS header",
-  },
-  {
-    id: "gemini",
-    label: "Google Gemini",
-    baseUrl: "https://generativelanguage.googleapis.com/v1beta/openai",
-    defaultModel: "gemini-helium",
-    models: ["gemini-helium", "gemini-4-neon", "gemini-4-carbon"],
-    keyPlaceholder: "AIza...",
-    protocol: "openai",
-    corsNoteZh: "通过 Gemini OpenAI 兼容端点浏览器直连",
-    corsNoteEn: "Direct browser connection via Gemini OpenAI-compatible endpoint",
-  },
-  {
-    id: "deepseek",
-    label: "DeepSeek",
-    baseUrl: "https://api.deepseek.com",
-    defaultModel: "deepseek-flash",
-    models: ["deepseek-flash", "deepseek-v4-pro"],
-    keyPlaceholder: "sk-...",
-    protocol: "openai",
-    corsNoteZh: "浏览器直连 DeepSeek，并显示思考过程",
-    corsNoteEn: "Direct browser connection to DeepSeek, with its reasoning shown",
-  },
-  {
-    id: "custom",
-    label: "Custom OpenAI API",
-    baseUrl: "",
-    defaultModel: "",
-    models: [],
-    keyPlaceholder: "sk-...",
-    protocol: "openai",
-    corsNoteZh: "任意支持 CORS 的 OpenAI 兼容端点（如自建网关 / SiliconFlow / Together）",
-    corsNoteEn: "Any CORS-enabled OpenAI-compatible endpoint",
-  },
+const WEB_PROVIDER_ORDER: readonly WebProviderId[] = [
+  "openrouter",
+  "openai",
+  "anthropic",
+  "gemini",
+  "deepseek",
+  "custom",
 ];
+
+function toWebProviderId(id: CloudProviderId): WebProviderId | null {
+  if (id === "claude") return "anthropic";
+  if (
+    id === "openrouter" ||
+    id === "openai" ||
+    id === "gemini" ||
+    id === "deepseek" ||
+    id === "custom"
+  ) {
+    return id;
+  }
+  return null;
+}
+
+function webLabelFor(id: WebProviderId, fallback: string): string {
+  if (id === "openrouter") return "OpenRouter";
+  if (id === "openai") return "OpenAI";
+  if (id === "anthropic") return "Anthropic";
+  if (id === "custom") return "Custom OpenAI API";
+  return fallback;
+}
+
+/**
+ * Browser-direct providers derived declaratively from `@stoa/inference/cloud-presets`
+ * (`capabilities.browserDirect === true`), keeping a single catalog source of truth.
+ */
+export const WEB_PROVIDERS: readonly WebProviderPreset[] = CLOUD_PROVIDERS.filter(
+  (p) => p.capabilities.browserDirect === true,
+)
+  .map((p): WebProviderPreset | null => {
+    const webId = toWebProviderId(p.id);
+    if (!webId) return null;
+    return {
+      id: webId,
+      label: webLabelFor(webId, p.label),
+      baseUrl: webId === "custom" ? "" : p.baseUrl,
+      defaultModel: p.defaultModel,
+      models: p.models,
+      keyPlaceholder: p.keyPlaceholder,
+      protocol: p.capabilities.protocol === "anthropic" ? "anthropic" : "openai",
+      corsNoteZh: p.capabilities.browserCorsNoteZh,
+      corsNoteEn: p.capabilities.browserCorsNoteEn,
+      supportsOAuth: p.capabilities.supportsOAuth,
+    };
+  })
+  .filter((p): p is WebProviderPreset => p !== null)
+  .sort((a, b) => WEB_PROVIDER_ORDER.indexOf(a.id) - WEB_PROVIDER_ORDER.indexOf(b.id));
 
 export interface WebSettings {
   providerId: WebProviderId;
@@ -195,20 +185,14 @@ const OAUTH_VERIFIER_KEY = "stoa.or.pkce";
 const OAUTH_STATE_KEY = "stoa.or.state";
 
 /**
- * Start OpenRouter OAuth PKCE right inside the browser.
+ * Start OpenRouter OAuth PKCE right inside the browser via shared `@stoa/inference/openrouter-oauth`.
  */
 export async function startOpenRouterOAuth(): Promise<void> {
-  const verifier = base64UrlEncode(crypto.getRandomValues(new Uint8Array(32)));
-  const state = base64UrlEncode(crypto.getRandomValues(new Uint8Array(16)));
-  const digest = await crypto.subtle.digest("SHA-256", new TextEncoder().encode(verifier));
-  const challenge = base64UrlEncode(new Uint8Array(digest));
+  const { verifier, challenge, state } = await createOpenRouterPkceChallenge();
   sessionStorage.setItem(OAUTH_VERIFIER_KEY, verifier);
   sessionStorage.setItem(OAUTH_STATE_KEY, state);
   const callbackUrl = `${window.location.origin}/?state=${state}`;
-  const authUrl = `https://openrouter.ai/auth?callback_url=${encodeURIComponent(
-    callbackUrl,
-  )}&code_challenge=${encodeURIComponent(challenge)}&code_challenge_method=S256`;
-  window.location.assign(authUrl);
+  window.location.assign(buildOpenRouterAuthUrl(callbackUrl, challenge));
 }
 
 export async function completeOpenRouterOAuthIfPresent(): Promise<string | null> {
@@ -225,27 +209,7 @@ export async function completeOpenRouterOAuthIfPresent(): Promise<string | null>
   if (!verifier || !state || params.get("state") !== state) {
     throw new Error("OpenRouter sign-in was not started in this tab. Please try again.");
   }
-
-  const res = await fetch("https://openrouter.ai/api/v1/auth/keys", {
-    method: "POST",
-    headers: { "Content-Type": "application/json" },
-    body: JSON.stringify({
-      code,
-      code_verifier: verifier,
-      code_challenge_method: "S256",
-    }),
-  });
-  if (!res.ok) {
-    throw new Error(`OpenRouter OAuth exchange failed (${res.status})`);
-  }
-  const data = (await res.json()) as { key?: string };
-  return data.key ?? null;
-}
-
-function base64UrlEncode(bytes: Uint8Array): string {
-  let str = "";
-  for (let i = 0; i < bytes.length; i++) str += String.fromCharCode(bytes[i]);
-  return btoa(str).replace(/\+/g, "-").replace(/\//g, "_").replace(/=+$/, "");
+  return await exchangeOpenRouterPkceCode(code, verifier);
 }
 
 export interface StreamCallbacks {
@@ -262,81 +226,55 @@ const CONTINUE_PROMPT =
 /** Room for the thinking and a long answer. Every offered Claude model accepts up to 128K. */
 const ANTHROPIC_MAX_TOKENS = 64_000;
 
-interface ApiMsg {
-  role: "system" | "user" | "assistant";
-  content: string | Array<{ type: string; text?: string; image_url?: { url: string } }>;
-}
-
 function textWithFiles(m: WebMessage): string {
   return (m.attachments ?? [])
     .filter((a) => a.kind === "text" && a.textContent)
-    .reduce((body, f) => `${body}\n\n--- File: ${f.name} ---\n\`\`\`\n${f.textContent}\n\`\`\``, m.content);
+    .reduce(
+      (body, f) => `${body}\n\n--- File: ${f.name} ---\n\`\`\`\n${f.textContent}\n\`\`\``,
+      m.content,
+    );
 }
 
-/** Whether the request would end with an unfinished answer, which the model is then asked to continue. */
-function endsWithAnswer(messages: ReadonlyArray<{ role: string }>): boolean {
-  return messages.at(-1)?.role === "assistant";
-}
-
-type AnthropicBlock =
-  | { type: "text"; text: string }
-  | { type: "image"; source: { type: "base64"; media_type: string; data: string } };
-
-function buildAnthropicMessages(
-  thread: WebThread,
-): Array<{ role: WebMessage["role"]; content: AnthropicBlock[] }> {
-  const out = thread.messages
-    .filter((m) => !m.isPreview)
-    .map((m) => {
-      const content: AnthropicBlock[] = [];
-      for (const a of m.role === "user" ? (m.attachments ?? []) : []) {
-        const parsed = a.kind === "image" ? a.dataUrl?.match(/^data:([^;]+);base64,(.+)$/) : null;
-        if (parsed) {
-          content.push({
-            type: "image",
-            source: { type: "base64", media_type: parsed[1], data: parsed[2] },
-          });
-        }
-      }
-      const text = textWithFiles(m);
-      if (text.trim()) content.push({ type: "text", text });
-      return { role: m.role, content };
-    })
-    .filter((m) => m.content.length > 0);
-  return endsWithAnswer(out)
-    ? [...out, { role: "user", content: [{ type: "text", text: CONTINUE_PROMPT }] }]
-    : out;
-}
-
-function buildOpenAiMessages(thread: WebThread, settings: WebSettings): ApiMsg[] {
-  const out: ApiMsg[] = [];
-  if (settings.systemPrompt.trim()) {
-    out.push({ role: "system", content: settings.systemPrompt.trim() });
-  }
+function toSharedChatHistory(thread: WebThread): ChatMessage[] {
+  const out: ChatMessage[] = [];
   for (const m of thread.messages) {
     if (m.isPreview) continue;
-    if (m.role === "assistant" && !m.content.trim()) continue;
     const textBody = textWithFiles(m);
-    const images = (m.attachments ?? []).filter((a) => a.kind === "image" && a.dataUrl);
-    if (m.role === "user" && images.length > 0) {
-      out.push({
-        role: "user",
-        content: [
-          { type: "text", text: textBody || "Describe the attached image(s)." },
-          ...images.map((img) => ({
-            type: "image_url",
-            image_url: { url: img.dataUrl ?? "" },
-          })),
-        ],
+    const images: ImageAttachment[] = (m.role === "user" ? (m.attachments ?? []) : [])
+      .filter((a): a is WebAttachment & { dataUrl: string } => a.kind === "image" && Boolean(a.dataUrl))
+      .map((a) => {
+        const mimeMatch = a.dataUrl.match(/^data:([^;]+);base64,/);
+        return {
+          id: a.id,
+          name: a.name,
+          mimeType: mimeMatch?.[1] ?? "image/png",
+          dataUrl: a.dataUrl,
+        };
       });
-    } else {
-      out.push({ role: m.role, content: textBody });
-    }
+    if (m.role === "assistant" && !textBody.trim()) continue;
+    if (m.role === "user" && !textBody.trim() && images.length === 0) continue;
+    out.push({
+      id: m.id,
+      role: m.role,
+      content: textBody,
+      images: images.length > 0 ? images : undefined,
+    });
   }
-  if (endsWithAnswer(out)) out.push({ role: "user", content: CONTINUE_PROMPT });
+  if (out.at(-1)?.role === "assistant") {
+    out.push({
+      id: "continue",
+      role: "user",
+      content: CONTINUE_PROMPT,
+    });
+  }
   return out;
 }
 
+/**
+ * Streams a browser-direct completion via the shared `@stoa/inference/client` engine,
+ * inheriting automatic outbound secret masking, SSE idle watchdogs, transient retries,
+ * and automatic `declinedParams` negotiation.
+ */
 export async function streamWebCompletion(
   thread: WebThread,
   settings: WebSettings,
@@ -345,169 +283,49 @@ export async function streamWebCompletion(
 ): Promise<Incomplete> {
   const preset = getProviderPreset(settings.providerId);
   const apiKey = (settings.keys[settings.providerId] ?? "").trim();
-
-  if (preset.protocol === "anthropic") {
-    const res = await fetch(`${preset.baseUrl}/messages`, {
-      method: "POST",
-      headers: {
-        "Content-Type": "application/json",
-        "x-api-key": apiKey,
-        "anthropic-version": "2023-06-01",
-        "anthropic-dangerous-direct-browser-access": "true",
-      },
-      body: JSON.stringify({
-        model: activeModel(settings),
-        max_tokens: ANTHROPIC_MAX_TOKENS,
-        system: settings.systemPrompt.trim() || undefined,
-        messages: buildAnthropicMessages(thread),
-        stream: true,
-      }),
-      signal,
-    });
-    if (!res.ok) {
-      const errText = await res.text().catch(() => "");
-      throw new Error(`Anthropic API ${res.status}: ${errText.slice(0, 240)}`);
-    }
-    let stopReason = "";
-    await readSseLines(res, (data) => {
-      const evt = data as {
-        type?: string;
-        error?: { type?: string; message?: string };
-        delta?: { type?: string; text?: string; thinking?: string; stop_reason?: string | null };
-      };
-      if (evt.type === "error") {
-        throw new Error(evt.error?.message || evt.error?.type || "Anthropic stream error");
-      }
-      if (evt.type === "content_block_delta") {
-        if (evt.delta?.type === "text_delta" && evt.delta.text) cb.onDelta(evt.delta.text);
-        if (evt.delta?.type === "thinking_delta" && evt.delta.thinking) {
-          cb.onReasoning?.(evt.delta.thinking);
-        }
-      }
-      if (evt.type === "message_delta" && evt.delta?.stop_reason) stopReason = evt.delta.stop_reason;
-    });
-    if (stopReason === "refusal") return "refused";
-    // No reason at all means that the connection ended before the answer did.
-    return ["", "max_tokens", "model_context_window_exceeded"].includes(stopReason) ? "cut-off" : undefined;
-  }
-
   const baseUrl =
     settings.providerId === "custom"
       ? settings.customBaseUrl.trim().replace(/\/+$/, "")
       : preset.baseUrl;
-  const endpoint = baseUrl.endsWith("/chat/completions")
-    ? baseUrl
-    : `${baseUrl}/chat/completions`;
-  const headers: Record<string, string> = { "Content-Type": "application/json" };
-  if (apiKey) headers.Authorization = `Bearer ${apiKey}`;
-  if (settings.providerId === "openrouter") {
-    headers["HTTP-Referer"] = window.location.origin;
-    headers["X-Title"] = "Stoa Web";
+  const extraHeaders: Record<string, string> = {};
+  if (preset.protocol === "anthropic") {
+    extraHeaders["anthropic-dangerous-direct-browser-access"] = "true";
+  } else if (settings.providerId === "openrouter") {
+    extraHeaders["HTTP-Referer"] =
+      typeof window !== "undefined" ? window.location.origin : "https://stoa.chaxus.com";
+    extraHeaders["X-Title"] = "Stoa Web";
   }
 
-  return streamOpenAiCompatible(
-    endpoint,
-    headers,
-    activeModel(settings),
-    buildOpenAiMessages(thread, settings),
-    settings.temperature,
+  const result = await streamChat({
+    route: "cloud",
+    baseUrl,
+    apiKey,
+    modelId: activeModel(settings),
+    protocol: preset.protocol,
+    extraHeaders,
+    systemPrompt: settings.systemPrompt.trim(),
+    history: toSharedChatHistory(thread),
+    enableThinking: false,
+    reasoningEffort: preset.protocol === "anthropic" ? "none" : undefined,
+    cachePrompt: false,
+    maxTokens: preset.protocol === "anthropic" ? ANTHROPIC_MAX_TOKENS : 0,
+    temperature: preset.protocol === "anthropic" ? undefined : (settings.temperature ?? undefined),
+    detectRepetitionLoop: false,
     signal,
-    cb,
-  );
-}
-
-async function streamOpenAiCompatible(
-  endpoint: string,
-  headers: Record<string, string>,
-  model: string,
-  messages: ApiMsg[],
-  temperature: number | null,
-  signal: AbortSignal,
-  cb: StreamCallbacks,
-): Promise<Incomplete> {
-  const send = (withTemperature: boolean) =>
-    fetch(endpoint, {
-      method: "POST",
-      headers,
-      body: JSON.stringify({ model, messages, stream: true, ...(withTemperature ? { temperature } : {}) }),
-      signal,
-    });
-  let res = await send(temperature !== null);
-  let errText = res.ok ? "" : await res.text().catch(() => "");
-  // Reasoning models refuse a temperature.
-  if (res.status === 400 && temperature !== null && /temperature/i.test(errText)) {
-    res = await send(false);
-    errText = res.ok ? "" : await res.text().catch(() => "");
-  }
-  if (!res.ok) throw new Error(`API ${res.status}: ${errText.slice(0, 240)}`);
-  let finishReason = "";
-  const sawDone = await readSseLines(res, (data) => {
-    const chunk = data as {
-      error?: { message?: string } | string;
-      choices?: Array<{
-        delta?: { content?: string; reasoning_content?: string; reasoning?: string };
-        finish_reason?: string | null;
-      }>;
-    };
-    if (chunk.error) {
-      throw new Error(
-        typeof chunk.error === "string" ? chunk.error : chunk.error.message || "Upstream stream error",
-      );
-    }
-    finishReason = chunk.choices?.[0]?.finish_reason || finishReason;
-    const delta = chunk.choices?.[0]?.delta;
-    if (!delta) return;
-    const reason = delta.reasoning_content ?? delta.reasoning;
-    if (reason) cb.onReasoning?.(reason);
-    if (delta.content) cb.onDelta(delta.content);
+    onDelta: (patch) => {
+      if (patch.reasoning) cb.onReasoning?.(patch.reasoning);
+      if (patch.content) cb.onDelta(patch.content);
+    },
   });
-  if (finishReason === "content_filter") return "refused";
-  // Some servers send no reason, only the end mark. Neither means that the connection ended early.
-  if (!finishReason) return sawDone ? undefined : "cut-off";
-  // The last two are DeepSeek's.
-  return ["length", "insufficient_system_resource", "aborted"].includes(finishReason) ? "cut-off" : undefined;
-}
 
-/**
- * Skips malformed chunks, but lets errors thrown by `onData` fail the request.
- * Resolves to whether the `[DONE]` mark came.
- */
-async function readSseLines(res: Response, onData: (event: object) => void): Promise<boolean> {
-  const reader = res.body?.getReader();
-  if (!reader) return false;
-  let sawDone = false;
-  const decoder = new TextDecoder();
-  const handleLine = (raw: string) => {
-    const line = raw.trim();
-    if (!line.startsWith("data:")) return;
-    const payload = line.slice(5).trim();
-    if (payload === "[DONE]") {
-      sawDone = true;
-      return;
-    }
-    let event: unknown;
-    try {
-      event = JSON.parse(payload);
-    } catch {
-      return;
-    }
-    if (typeof event === "object" && event !== null) onData(event);
-  };
-  let buf = "";
-  try {
-    while (true) {
-      const { done, value } = await reader.read();
-      if (done) break;
-      const lines = (buf + decoder.decode(value, { stream: true })).split("\n");
-      buf = lines.pop() ?? "";
-      lines.forEach(handleLine);
-    }
-    handleLine(buf + decoder.decode());
-  } catch (err) {
-    void reader.cancel().catch(() => undefined);
-    throw err;
+  if (result.structuredFinishReason === "refusal") return "refused";
+  if (
+    result.structuredFinishReason === "length" ||
+    result.structuredFinishReason === "incomplete"
+  ) {
+    return "cut-off";
   }
-  return sawDone;
+  return undefined;
 }
 
 export async function streamPreviewDemo(

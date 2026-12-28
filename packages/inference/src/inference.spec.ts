@@ -2,12 +2,61 @@ import { describe, expect, test } from "bun:test";
 import {
   buildHardwareProfile,
   buildModelSpecFromHfFile,
+  classifyFinishReason,
   createRepetitionGuard,
+  estimateKvCacheGbFromGguf,
+  evaluateModelFit,
+  isCutOff,
   MODELS,
+  parseGgufHeader,
   recommendLocalTuning,
   recommendRoute,
   resolveEffectiveBackend,
+  resolveProviderCapabilities,
 } from "./index";
+
+function buildSyntheticGgufV3(entries: Array<{ key: string; type: "string" | "u32"; value: string | number }>): Uint8Array {
+  const enc = new TextEncoder();
+  const chunks: Uint8Array[] = [];
+  const pushU32 = (v: number) => {
+    const b = new Uint8Array(4);
+    new DataView(b.buffer).setUint32(0, v, true);
+    chunks.push(b);
+  };
+  const pushU64 = (v: number) => {
+    const b = new Uint8Array(8);
+    new DataView(b.buffer).setUint32(0, v >>> 0, true);
+    new DataView(b.buffer).setUint32(4, Math.floor(v / 4294967296), true);
+    chunks.push(b);
+  };
+  const pushStr = (s: string) => {
+    const bytes = enc.encode(s);
+    pushU64(bytes.byteLength);
+    chunks.push(bytes);
+  };
+  chunks.push(enc.encode("GGUF"));
+  pushU32(3); // version 3
+  pushU64(120); // tensorCount
+  pushU64(entries.length); // kvCount
+  for (const e of entries) {
+    pushStr(e.key);
+    if (e.type === "string") {
+      pushU32(8);
+      pushStr(String(e.value));
+    } else {
+      pushU32(4);
+      pushU32(Number(e.value));
+    }
+  }
+  const total = chunks.reduce((s, c) => s + c.byteLength, 0);
+  const out = new Uint8Array(total);
+  let off = 0;
+  for (const c of chunks) {
+    out.set(c, off);
+    off += c.byteLength;
+  }
+  return out;
+}
 
 describe("@stoa/inference pure package (zero nsh runtime dependency)", () => {
   test("routes Neutrino-2 to fermion on macOS/Linux and falls back to llama.cpp on Windows", () => {
@@ -57,5 +106,82 @@ describe("@stoa/inference pure package (zero nsh runtime dependency)", () => {
     expect(specA.id).toBe(specB.id);
     expect(specA.id.length).toBeLessThanOrEqual(44);
     expect(specA.id).toMatch(/-[0-9a-f]{8}$/);
+  });
+
+  test("parseGgufHeader decodes GGUF v3 metadata and feeds dynamic KV math & auto-tuner", () => {
+    const buf = buildSyntheticGgufV3([
+      { key: "general.architecture", type: "string", value: "qwen3" },
+      { key: "general.name", type: "string", value: "Qwen3-30B-A3B" },
+      { key: "general.file_type", type: "u32", value: 19 }, // IQ2_XXS (~2.06 bpw)
+      { key: "qwen3.block_count", type: "u32", value: 48 },
+      { key: "qwen3.attention.head_count", type: "u32", value: 32 },
+      { key: "qwen3.attention.head_count_kv", type: "u32", value: 4 },
+      { key: "qwen3.embedding_length", type: "u32", value: 4096 },
+      { key: "qwen3.context_length", type: "u32", value: 131072 },
+      { key: "qwen3.expert_count", type: "u32", value: 128 },
+      { key: "qwen3.expert_used_count", type: "u32", value: 8 },
+    ]);
+    const meta = parseGgufHeader(buf);
+    expect(meta).not.toBeNull();
+    if (!meta) return;
+    expect(meta.version).toBe(3);
+    expect(meta.architecture).toBe("qwen3");
+    expect(meta.blockCount).toBe(48);
+    expect(meta.kvHeadCount).toBe(4);
+    expect(meta.headDim).toBe(128);
+    expect(meta.contextLength).toBe(131072);
+    expect(meta.isMoe).toBe(true);
+    expect(meta.estimatedBpw).toBeCloseTo(2.06, 2);
+
+    const kv32q8 = estimateKvCacheGbFromGguf(meta, 32768, 1, 1);
+    expect(kv32q8).toBeGreaterThan(1.0);
+    const fit = evaluateModelFit(12, "32k-q8", 24, 0, meta);
+    expect(fit.status).toBe("fits");
+
+    const customModel = {
+      ...MODELS[0],
+      quant: "Q4_K_M",
+      isMoe: false,
+      isUltraLowBit: false,
+      rssGb: 12,
+    };
+    const tuned = recommendLocalTuning(customModel, buildHardwareProfile(16, true), {
+      platform: "macos",
+      ggufMeta: meta,
+    });
+    expect(tuned.cpuMoeOffload).toBe(true);
+    expect(tuned.sampling.repeatPenalty).toBeGreaterThanOrEqual(1.08);
+  });
+
+  test("resolveProviderCapabilities supports explicit Anthropic proxies & DeepSeek cutoffs", () => {
+    const proxyCaps = resolveProviderCapabilities("https://llm-proxy.internal/v1", {
+      protocol: "anthropic",
+    });
+    expect(proxyCaps.protocol).toBe("anthropic");
+    expect(proxyCaps.authScheme).toBe("anthropic-key");
+    expect(proxyCaps.extraHeaders?.["anthropic-version"]).toBe("2023-06-01");
+
+    expect(isCutOff("insufficient_system_resource")).toBe(true);
+    expect(isCutOff("aborted")).toBe(true);
+    expect(classifyFinishReason("repetition_loop")).toBe("repetition_loop");
+    expect(classifyFinishReason("refusal")).toBe("refusal");
+    expect(classifyFinishReason(undefined, true)).toBe("incomplete");
+  });
+
+  test("capability-scored router respects hasReadyCloud and selects local models by capability", () => {
+    const localPool = [
+      { id: "small-text", ramGb: 3, maxContextTokens: 16384 },
+      { id: "vision-6b", supportsVision: true, ramGb: 5, maxContextTokens: 32768 },
+      { id: "big-128k", ramGb: 14, maxContextTokens: 131072 },
+    ];
+    expect(
+      recommendRoute("Inspect screenshot", true, { cachedLocalModels: localPool }).suggestedModelId,
+    ).toBe("vision-6b");
+    const longOffline = recommendRoute("a".repeat(16000), false, {
+      cachedLocalModels: localPool,
+      hasReadyCloud: false,
+    });
+    expect(longOffline.suggestedRoute).toBe("local");
+    expect(longOffline.suggestedModelId).toBe("big-128k");
   });
 });

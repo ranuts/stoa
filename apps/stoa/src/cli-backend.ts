@@ -3,15 +3,17 @@ import os from "os";
 import process, { spawn } from "process";
 import { signal } from "nsh";
 import type { StreamChatResult } from "./inference/client";
+import type { CloudProviderId } from "./inference/cloud-presets";
 import { detectPlatform, nvmBinDirs, userProgramPath } from "./platform";
 import { maskSecretsForCloud } from "./secret-mask";
 import type { ChatMessage, ReasoningEffort, Session, TurnMetrics } from "./types";
 
-export type CliAgentId = "claude" | "codex" | "gemini";
+export type BuiltinCliAgentId = "claude" | "codex" | "gemini" | "agy";
+export type CliAgentId = BuiltinCliAgentId | (string & {});
 
 export interface CliAgentDefinition {
   id: CliAgentId;
-  providerId: "claude-cli" | "codex-cli" | "gemini-cli";
+  providerId: CloudProviderId;
   binaryName: string;
   baseUrl: string;
   label: string;
@@ -20,17 +22,19 @@ export interface CliAgentDefinition {
   models: string[];
   installCmd: string;
   loginCmd: string;
+  /** True when the CLI accepts system prompt via a dedicated CLI flag instead of inlining into the prompt. */
+  supportsSystemPromptFlag?: boolean;
 }
 
 export type CliAuthStatus = "ready" | "needs_login" | "not_installed" | "unknown";
 
-/** Reactive map of CLI providerIds (`claude-cli`/`codex-cli`/`gemini-cli`) that are installed & logged in. */
+/** Reactive map of CLI providerIds (`claude-cli`/`codex-cli`/`gemini-cli`/`agy-cli`) that are installed & logged in. */
 export const readyCliProviderIds = signal<Record<string, boolean>>({});
 export const cliDetectionDone = signal<boolean>(false);
 
 export interface DetectedCliAgent {
   id: CliAgentId;
-  providerId: "claude-cli" | "codex-cli" | "gemini-cli";
+  providerId: CloudProviderId;
   label: string;
   labelZh: string;
   installed: boolean;
@@ -43,55 +47,71 @@ export interface DetectedCliAgent {
   loginCmd: string;
 }
 
-export const CLI_AGENT_DEFINITIONS: Record<CliAgentId, CliAgentDefinition> = {
-  claude: {
-    id: "claude",
-    providerId: "claude-cli",
-    binaryName: "claude",
-    baseUrl: "cli://claude",
-    label: "Claude Code CLI (Subscription)",
-    labelZh: "Claude Code CLI（官方订阅）",
-    defaultModel: "sonnet",
-    models: ["sonnet", "opus", "haiku"],
-    installCmd: "npm install -g @anthropic-ai/claude-code",
-    loginCmd: "claude login",
-  },
-  codex: {
-    id: "codex",
-    providerId: "codex-cli",
-    binaryName: "codex",
-    baseUrl: "cli://codex",
-    label: "OpenAI Codex CLI (Subscription)",
-    labelZh: "OpenAI Codex CLI（官方订阅）",
-    defaultModel: "gpt-5.4",
-    models: ["gpt-5.4", "gpt-5.3-codex", "o3"],
-    installCmd: "npm install -g @openai/codex",
-    loginCmd: "codex login",
-  },
-  gemini: {
-    id: "gemini",
-    providerId: "gemini-cli",
-    binaryName: "gemini",
-    baseUrl: "cli://gemini",
-    label: "Google Gemini CLI (Subscription)",
-    labelZh: "Google Gemini CLI（官方订阅）",
-    defaultModel: "auto",
-    models: [
-      "auto",
-      "gemini-2.5-pro",
-      "gemini-2.5-flash",
-    ],
-    installCmd: "npm install -g @google/gemini-cli",
-    loginCmd: "gemini",
-  },
-};
+export interface CliSpawnSpec {
+  binaryPath: string;
+  args: string[];
+  stdinText: string;
+}
 
-export function parseCliBaseUrl(baseUrl: string): CliAgentId | null {
-  const clean = (baseUrl || "").trim().toLowerCase();
-  if (clean === "cli://claude" || clean.startsWith("cli://claude/")) return "claude";
-  if (clean === "cli://codex" || clean.startsWith("cli://codex/")) return "codex";
-  if (clean === "cli://gemini" || clean.startsWith("cli://gemini/")) return "gemini";
-  return null;
+export interface CliSpawnBuildInput {
+  binaryPath: string;
+  model?: string;
+  systemPrompt?: string;
+  prompt: string;
+  workspaceDir?: string;
+  permissionMode?: "ask" | "readonly" | "auto";
+  reasoningEffort?: ReasoningEffort;
+  resumeSessionId?: string;
+  persistSession?: boolean;
+  imagePaths?: string[];
+  /** Private per-turn directory containing materialized images (never system `/tmp`). */
+  imageDir?: string;
+}
+
+export interface ParsedCliDelta {
+  contentDelta?: string;
+  reasoningDelta?: string;
+  finalContent?: string;
+  sessionId?: string;
+  outputTokens?: number;
+  promptTokens?: number;
+  error?: string;
+}
+
+export interface CliProbeContext {
+  binaryPath: string;
+  mergedPath: string;
+  home: string;
+  runProbe: (
+    binaryPath: string,
+    args: string[],
+    mergedPath: string,
+    timeoutMs?: number,
+  ) => Promise<{ code: number; stdout: string; stderr: string }>;
+}
+
+export interface CliAgentDriver {
+  definition: CliAgentDefinition;
+  probeAuthAndModels: (
+    ctx: CliProbeContext,
+  ) => Promise<{ authStatus: CliAuthStatus; accountLabel?: string; discoveredModels: string[] }>;
+  buildSpawnArgs: (input: CliSpawnBuildInput) => CliSpawnSpec;
+  parseStreamLine: (line: string) => ParsedCliDelta | null;
+}
+
+function mergeUniqueModels(discovered: string[], defaults: string[]): string[] {
+  const out: string[] = [];
+  for (const m of [...discovered, ...defaults]) {
+    const clean = m.trim();
+    if (clean && !out.includes(clean)) out.push(clean);
+  }
+  return out;
+}
+
+function formatImageAttachmentNote(validImages: string[]): string {
+  return validImages.length > 0
+    ? `[Attached image file(s) — inspect them before answering]\n${validImages.map((p) => `- ${p}`).join("\n")}\n\n`
+    : "";
 }
 
 /**
@@ -305,419 +325,22 @@ export function parseGeminiModelsOutput(raw: string): string[] {
   return Array.from(new Set(out)).slice(0, 24);
 }
 
-function mergeUniqueModels(discovered: string[], defaults: string[]): string[] {
+/**
+ * Extracts live model IDs from `agy models` output (`<model-id>\t<Display Name>`),
+ * ignoring terminal spinner lines (`\r...Fetching available models...`).
+ */
+export function parseAgyModelsOutput(raw: string): string[] {
   const out: string[] = [];
-  for (const m of [...discovered, ...defaults]) {
-    const clean = m.trim();
-    if (clean && !out.includes(clean)) out.push(clean);
-  }
-  return out;
-}
-
-async function probeCliAuthAndModels(
-  id: CliAgentId,
-  binaryPath: string,
-  mergedPath: string,
-): Promise<{ authStatus: CliAuthStatus; accountLabel?: string; discoveredModels: string[] }> {
-  const def = CLI_AGENT_DEFINITIONS[id];
-  const home = (() => {
-    try {
-      return os.homedir();
-    } catch {
-      return "";
-    }
-  })();
-
-  if (id === "claude") {
-    const res = await runCliProbe(binaryPath, ["auth", "status"], mergedPath, 3500);
-    const parsed = parseClaudeAuthStatusOutput(res.stdout || res.stderr);
-    const extraModels: string[] = [];
-    if (home) {
-      try {
-        const raw = await fs.readFile(`${home}/.claude/settings.json`, "utf8");
-        const cfg = JSON.parse(raw) as { model?: string };
-        if (typeof cfg.model === "string" && cfg.model.trim()) {
-          extraModels.push(cfg.model.trim());
-        }
-      } catch {
-        // ignore missing settings
-      }
-    }
-    return {
-      ...parsed,
-      discoveredModels: mergeUniqueModels(extraModels, def.models),
-    };
-  }
-
-  if (id === "codex") {
-    const res = await runCliProbe(binaryPath, ["login", "status"], mergedPath, 3500);
-    const parsed = parseCodexLoginStatusOutput(res.code, `${res.stdout}\n${res.stderr}`);
-    const extraModels: string[] = [];
-    const liveCacheModels: string[] = [];
-    if (home) {
-      try {
-        const toml = await fs.readFile(`${home}/.codex/config.toml`, "utf8");
-        const m = toml.match(/^\s*model\s*=\s*["']([^"']+)["']/m);
-        if (m?.[1]?.trim()) extraModels.push(m[1].trim());
-      } catch {
-        // ignore
-      }
-      try {
-        const cacheRaw = await fs.readFile(`${home}/.codex/models_cache.json`, "utf8");
-        liveCacheModels.push(...parseCodexModelsCache(cacheRaw));
-      } catch {
-        // ignore
-      }
-    }
-    return {
-      ...parsed,
-      // Prefer the CLI's live cache over hardcoded defaults when available
-      discoveredModels:
-        liveCacheModels.length > 0
-          ? mergeUniqueModels(extraModels, liveCacheModels)
-          : mergeUniqueModels(extraModels, def.models),
-    };
-  }
-
-  // Google Gemini CLI: check non-secret metadata (`google_accounts.json`, `settings.json`,
-  // and only existence/size of `oauth_creds.json` — NEVER reading any token).
-  let accountLabel: string | undefined;
-  let hasCredsFile = false;
-  let selectedType = "";
-  const extraModels: string[] = [];
-  if (home) {
-    try {
-      const acctRaw = await fs.readFile(`${home}/.gemini/google_accounts.json`, "utf8");
-      const acct = JSON.parse(acctRaw) as { active?: string };
-      if (typeof acct.active === "string" && acct.active.trim()) {
-        accountLabel = acct.active.trim();
-      }
-    } catch {
-      // ignore
-    }
-    try {
-      const setRaw = await fs.readFile(`${home}/.gemini/settings.json`, "utf8");
-      const setObj = JSON.parse(setRaw) as {
-        security?: { auth?: { selectedType?: string } };
-        model?: { name?: string } | string;
-      };
-      selectedType = String(setObj.security?.auth?.selectedType ?? "");
-      const customModel =
-        typeof setObj.model === "string" ? setObj.model : setObj.model?.name;
-      if (typeof customModel === "string" && customModel.trim()) {
-        extraModels.push(customModel.trim());
-      }
-    } catch {
-      // ignore
-    }
-    try {
-      const st = await fs.stat(`${home}/.gemini/oauth_creds.json`);
-      hasCredsFile = st.size > 10;
-    } catch {
-      hasCredsFile = false;
+  for (const segment of (raw || "").replaceAll("\r", "\n").split("\n")) {
+    const clean = segment.trim();
+    if (!clean || /^error:/i.test(clean) || /fetching\s+available\s+models/i.test(clean)) continue;
+    const tabIdx = clean.indexOf("\t");
+    const candidate = (tabIdx > 0 ? clean.slice(0, tabIdx) : clean.split(/\s+/)[0] ?? "").trim();
+    if (/^[a-z0-9][a-z0-9._-]{2,}$/i.test(candidate)) {
+      out.push(candidate);
     }
   }
-  const hasEnvKey = Boolean(process.env.GEMINI_API_KEY?.trim());
-  const authStatus: CliAuthStatus =
-    hasCredsFile || hasEnvKey || (Boolean(accountLabel) && Boolean(selectedType))
-      ? "ready"
-      : "needs_login";
-  if (!accountLabel && hasEnvKey) {
-    accountLabel = "GEMINI_API_KEY";
-  }
-  // Query live models directly from `gemini models -o json` (falling back to `--list-models`)
-  let liveModels: string[] = [];
-  if (authStatus === "ready") {
-    const jsonRes = await runCliProbe(binaryPath, ["models", "-o", "json"], mergedPath, 5000);
-    liveModels = parseGeminiModelsOutput(`${jsonRes.stdout}\n${jsonRes.stderr}`);
-    if (liveModels.length === 0) {
-      const listRes = await runCliProbe(binaryPath, ["--list-models"], mergedPath, 5000);
-      liveModels = parseGeminiModelsOutput(`${listRes.stdout}\n${listRes.stderr}`);
-    }
-  }
-  return {
-    authStatus,
-    accountLabel,
-    discoveredModels:
-      liveModels.length > 0
-        ? mergeUniqueModels(extraModels, liveModels)
-        : mergeUniqueModels(extraModels, def.models),
-  };
-}
-
-/**
- * Probes locally installed official subscription CLIs (`claude`, `codex`, `gemini`)
- * for version, login readiness, account label, and locally discovered models —
- * without ever reading or touching OAuth tokens or credential secrets.
- */
-export async function detectInstalledCliAgents(): Promise<DetectedCliAgent[]> {
-  const mergedPath = await userProgramPath();
-  const ids: CliAgentId[] = ["claude", "codex", "gemini"];
-  const results = await Promise.all(
-    ids.map(async (id): Promise<DetectedCliAgent> => {
-      const def = CLI_AGENT_DEFINITIONS[id];
-      const bin = await resolveCliBinaryPath(def.binaryName);
-      if (!bin) {
-        return {
-          id,
-          providerId: def.providerId,
-          label: def.label,
-          labelZh: def.labelZh,
-          installed: false,
-          authStatus: "not_installed",
-          discoveredModels: [...def.models],
-          binaryPath: "",
-          version: "",
-          installCmd: def.installCmd,
-          loginCmd: def.loginCmd,
-        };
-      }
-      const [version, probe] = await Promise.all([
-        readCliVersion(bin, mergedPath),
-        probeCliAuthAndModels(id, bin, mergedPath),
-      ]);
-      return {
-        id,
-        providerId: def.providerId,
-        label: def.label,
-        labelZh: def.labelZh,
-        installed: true,
-        authStatus: probe.authStatus,
-        accountLabel: probe.accountLabel,
-        discoveredModels: probe.discoveredModels,
-        binaryPath: bin,
-        version,
-        installCmd: def.installCmd,
-        loginCmd: def.loginCmd,
-      };
-    }),
-  );
-  const readyMap: Record<string, boolean> = {};
-  for (const r of results) {
-    readyMap[r.providerId] = r.installed && r.authStatus === "ready";
-  }
-  readyCliProviderIds.set(readyMap);
-  cliDetectionDone.set(true);
-  return results;
-}
-
-/**
- * Formats a multi-turn Stoa conversation into a single self-contained prompt
- * for stateless official CLI invocation (`--no-session-persistence` / `--ephemeral`).
- */
-export function buildCliConversationPrompt(
-  history: ChatMessage[],
-  systemPrompt?: string,
-): string {
-  const cleanHistory = history.filter((m) => m.content.trim().length > 0);
-  if (cleanHistory.length === 0) return "";
-
-  const parts: string[] = [];
-  const trimmedSys = (systemPrompt ?? "").trim();
-  if (trimmedSys) {
-    parts.push(`[System Instructions]\n${trimmedSys}`);
-  }
-
-  if (cleanHistory.length === 1 && cleanHistory[0].role === "user") {
-    parts.push(cleanHistory[0].content.trim());
-    return parts.join("\n\n");
-  }
-
-  // The caller has already fitted the history to the context, so all of it goes in
-  const prior = cleanHistory.slice(0, -1);
-  const latest = cleanHistory[cleanHistory.length - 1];
-
-  if (prior.length > 0) {
-    const transcript = prior
-      .map((m) => `${m.role === "user" ? "User" : "Assistant"}:\n${m.content.trim()}`)
-      .join("\n\n---\n\n");
-    parts.push(`[Conversation History]\n${transcript}`);
-  }
-
-  parts.push(`[Current User Message]\n${latest.content.trim()}`);
-  return parts.join("\n\n");
-}
-
-/** What a CLI's exit says about its answer: text that arrived before a crash is kept, but not as a finished one. */
-export function cliExitOutcome(
-  exitCode: number,
-  content: string,
-  sawStructuredEvent: boolean,
-): "complete" | "incomplete" | "failed" {
-  if (exitCode === 0) return "complete";
-  return content.trim() && sawStructuredEvent ? "incomplete" : "failed";
-}
-
-export interface CliSpawnSpec {
-  binaryPath: string;
-  args: string[];
-  stdinText: string;
-}
-
-/** The CLI session that has seen everything before the newest request, if there is one. */
-export function resumableCliSession(session: Session, agent: CliAgentId): string | undefined {
-  const covered = session.cliSyncedIds?.[agent];
-  return covered && session.messages.at(-2)?.id === covered
-    ? session.cliSessionIds?.[agent]
-    : undefined;
-}
-
-/** The folder to start a CLI in. The app may only start programs inside the home folder. */
-export function cliWorkingDir(workspaceDir: string | undefined, home: string): string | undefined {
-  const norm = (p: string) => p.trim().replace(/\\/g, "/").replace(/\/+$/, "");
-  const dir = norm(workspaceDir ?? "");
-  const root = norm(home);
-  if (!dir || !root || dir.split("/").includes("..")) return undefined;
-  const isWinDrive = /^[A-Za-z]:\//.test(dir) || /^[A-Za-z]:\//.test(root);
-  const a = isWinDrive ? dir.toLowerCase() : dir;
-  const b = isWinDrive ? root.toLowerCase() : root;
-  return a === b || a.startsWith(`${b}/`) ? workspaceDir?.trim() : undefined;
-}
-
-export function buildCliSpawnArgs(params: {
-  agent: CliAgentId;
-  binaryPath: string;
-  model?: string;
-  systemPrompt?: string;
-  prompt: string;
-  workspaceDir?: string;
-  permissionMode?: "ask" | "readonly" | "auto";
-  reasoningEffort?: ReasoningEffort;
-  resumeSessionId?: string;
-  persistSession?: boolean;
-  imagePaths?: string[];
-  /** Private per-turn directory containing materialized images (never system `/tmp`). */
-  imageDir?: string;
-}): CliSpawnSpec {
-  const {
-    agent,
-    binaryPath,
-    model,
-    systemPrompt,
-    prompt,
-    workspaceDir,
-    permissionMode,
-    resumeSessionId,
-    persistSession,
-    imagePaths,
-    imageDir,
-    reasoningEffort,
-  } = params;
-  const cleanModel = (model ?? "").trim();
-  const cleanWorkspace = (workspaceDir ?? "").trim();
-  const cleanResume = (resumeSessionId ?? "").trim();
-  const validImages = (imagePaths ?? []).filter((p) => p.trim().length > 0);
-  const imageNote =
-    validImages.length > 0
-      ? `[Attached image file(s) — inspect them before answering]\n${validImages.map((p) => `- ${p}`).join("\n")}\n\n`
-      : "";
-
-  if (agent === "claude") {
-    const args: string[] = [
-      "-p",
-      "--output-format",
-      "stream-json",
-      "--verbose",
-      "--include-partial-messages",
-    ];
-    if (cleanResume) {
-      args.push("--resume", cleanResume);
-    } else if (!persistSession) {
-      args.push("--no-session-persistence");
-    }
-    if (cleanModel) {
-      args.push("--model", cleanModel);
-    }
-    if (reasoningEffort && reasoningEffort !== "none") {
-      args.push("--effort", reasoningEffort);
-    }
-    if (systemPrompt && systemPrompt.trim()) {
-      args.push("--append-system-prompt", systemPrompt.trim());
-    }
-    if (permissionMode === "readonly") {
-      args.push("--permission-mode", "plan");
-    } else if (permissionMode === "auto") {
-      args.push("--permission-mode", "acceptEdits");
-    } else {
-      args.push("--permission-mode", "default");
-    }
-    if (cleanWorkspace) {
-      args.push("--add-dir", cleanWorkspace);
-    }
-    if (validImages.length > 0) {
-      const targetImgDir = (imageDir ?? "").trim() || validImages[0].replace(/[/\\][^/\\]+$/, "");
-      if (targetImgDir) {
-        args.push("--add-dir", targetImgDir);
-      }
-    }
-    return { binaryPath, args, stdinText: `${imageNote}${prompt}` };
-  }
-
-  if (agent === "codex") {
-    const args: string[] = cleanResume
-      ? [
-          "exec",
-          "resume",
-          cleanResume,
-          "--json",
-          "--skip-git-repo-check",
-          "-s",
-          permissionMode === "auto" ? "workspace-write" : "read-only",
-        ]
-      : [
-          "exec",
-          "--json",
-          ...(persistSession ? [] : ["--ephemeral"]),
-          "--skip-git-repo-check",
-          "-s",
-          permissionMode === "auto" ? "workspace-write" : "read-only",
-        ];
-    if (cleanModel) {
-      args.push("-m", cleanModel);
-    }
-    if (reasoningEffort && reasoningEffort !== "none") {
-      args.push("-c", `model_reasoning_effort=${reasoningEffort}`);
-    }
-    if (cleanWorkspace) {
-      args.push("-C", cleanWorkspace);
-    }
-    for (const imgPath of validImages) {
-      args.push("-i", imgPath);
-    }
-    // `-` instructs `codex exec` to read the prompt from stdin (avoids ARG_MAX limits).
-    args.push("-");
-    return { binaryPath, args, stdinText: prompt };
-  }
-
-  // Google Gemini CLI
-  const args: string[] = ["--output-format", "stream-json"];
-  if (permissionMode === "readonly") {
-    args.push("--approval-mode", "plan");
-  } else if (permissionMode === "auto") {
-    args.push("--approval-mode", "auto_edit");
-  } else if (permissionMode === "ask") {
-    args.push("--approval-mode", "default");
-  }
-  if (cleanResume) {
-    args.push("--resume", cleanResume);
-  }
-  if (cleanModel) {
-    args.push("-m", cleanModel);
-  }
-  const geminiPrompt = cleanWorkspace
-    ? `[Workspace: ${cleanWorkspace}]\n\n${imageNote}${prompt}`
-    : `${imageNote}${prompt}`;
-  return { binaryPath, args, stdinText: geminiPrompt };
-}
-
-export interface ParsedCliDelta {
-  contentDelta?: string;
-  reasoningDelta?: string;
-  finalContent?: string;
-  sessionId?: string;
-  outputTokens?: number;
-  promptTokens?: number;
-  error?: string;
+  return Array.from(new Set(out)).slice(0, 32);
 }
 
 /**
@@ -907,6 +530,637 @@ export function parseGeminiStreamLine(line: string): ParsedCliDelta | null {
   return null;
 }
 
+/**
+ * Parses a single NDJSON line from `agy --output-format stream-json -p=...`.
+ */
+export function parseAgyStreamLine(line: string): ParsedCliDelta | null {
+  const trimmed = line.trim();
+  if (!trimmed.startsWith("{")) return null;
+  let obj: Record<string, unknown>;
+  try {
+    obj = JSON.parse(trimmed) as Record<string, unknown>;
+  } catch {
+    return null;
+  }
+
+  const ev = String(obj.event ?? "");
+  const topConvId =
+    typeof obj.conversation_id === "string" && obj.conversation_id.trim()
+      ? obj.conversation_id.trim()
+      : undefined;
+
+  if (ev === "init") {
+    return topConvId ? { sessionId: topConvId } : null;
+  }
+
+  if (ev === "step_update" && obj.step_update && typeof obj.step_update === "object") {
+    const su = obj.step_update as {
+      conversation_id?: string;
+      text_delta?: string;
+      thinking_delta?: string;
+      thought_delta?: string;
+      usage?: { input_tokens?: number; output_tokens?: number };
+    };
+    const sessionId = su.conversation_id?.trim() || topConvId;
+    const contentDelta = typeof su.text_delta === "string" && su.text_delta ? su.text_delta : undefined;
+    const reasoningRaw = su.thinking_delta ?? su.thought_delta;
+    const reasoningDelta =
+      typeof reasoningRaw === "string" && reasoningRaw ? reasoningRaw : undefined;
+    const promptTokens =
+      typeof su.usage?.input_tokens === "number" ? su.usage.input_tokens : undefined;
+    const outputTokens =
+      typeof su.usage?.output_tokens === "number" ? su.usage.output_tokens : undefined;
+    if (contentDelta || reasoningDelta || promptTokens !== undefined || outputTokens !== undefined) {
+      return { contentDelta, reasoningDelta, sessionId, promptTokens, outputTokens };
+    }
+    return null;
+  }
+
+  if (ev === "result" && obj.result && typeof obj.result === "object") {
+    const res = obj.result as {
+      conversation_id?: string;
+      status?: string;
+      response?: string;
+      error?: string;
+      usage?: { input_tokens?: number; output_tokens?: number };
+    };
+    if (res.status === "ERROR") {
+      return { error: res.error || "Antigravity CLI error" };
+    }
+    return {
+      finalContent: typeof res.response === "string" ? res.response : undefined,
+      sessionId: res.conversation_id?.trim() || topConvId,
+      promptTokens: typeof res.usage?.input_tokens === "number" ? res.usage.input_tokens : undefined,
+      outputTokens: typeof res.usage?.output_tokens === "number" ? res.usage.output_tokens : undefined,
+    };
+  }
+
+  return null;
+}
+
+const claudeDriver: CliAgentDriver = {
+  definition: {
+    id: "claude",
+    providerId: "claude-cli",
+    binaryName: "claude",
+    baseUrl: "cli://claude",
+    label: "Claude Code CLI (Subscription)",
+    labelZh: "Claude Code CLI（官方订阅）",
+    defaultModel: "sonnet",
+    models: ["sonnet", "opus", "haiku"],
+    installCmd: "npm install -g @anthropic-ai/claude-code",
+    loginCmd: "claude login",
+    supportsSystemPromptFlag: true,
+  },
+  async probeAuthAndModels(ctx) {
+    const res = await ctx.runProbe(ctx.binaryPath, ["auth", "status"], ctx.mergedPath, 3500);
+    const parsed = parseClaudeAuthStatusOutput(res.stdout || res.stderr);
+    const extraModels: string[] = [];
+    if (ctx.home) {
+      try {
+        const raw = await fs.readFile(`${ctx.home}/.claude/settings.json`, "utf8");
+        const cfg = JSON.parse(raw) as { model?: string };
+        if (typeof cfg.model === "string" && cfg.model.trim()) {
+          extraModels.push(cfg.model.trim());
+        }
+      } catch {
+        // ignore missing settings
+      }
+    }
+    return {
+      ...parsed,
+      discoveredModels: mergeUniqueModels(extraModels, this.definition.models),
+    };
+  },
+  buildSpawnArgs(input) {
+    const cleanModel = (input.model ?? "").trim();
+    const cleanWorkspace = (input.workspaceDir ?? "").trim();
+    const cleanResume = (input.resumeSessionId ?? "").trim();
+    const validImages = (input.imagePaths ?? []).filter((p) => p.trim().length > 0);
+    const imageNote = formatImageAttachmentNote(validImages);
+    const args: string[] = [
+      "-p",
+      "--output-format",
+      "stream-json",
+      "--verbose",
+      "--include-partial-messages",
+    ];
+    if (cleanResume) {
+      args.push("--resume", cleanResume);
+    } else if (!input.persistSession) {
+      args.push("--no-session-persistence");
+    }
+    if (cleanModel) {
+      args.push("--model", cleanModel);
+    }
+    if (input.reasoningEffort && input.reasoningEffort !== "none") {
+      args.push("--effort", input.reasoningEffort);
+    }
+    if (input.systemPrompt && input.systemPrompt.trim()) {
+      args.push("--append-system-prompt", input.systemPrompt.trim());
+    }
+    if (input.permissionMode === "readonly") {
+      args.push("--permission-mode", "plan");
+    } else if (input.permissionMode === "auto") {
+      args.push("--permission-mode", "acceptEdits");
+    } else {
+      args.push("--permission-mode", "default");
+    }
+    if (cleanWorkspace) {
+      args.push("--add-dir", cleanWorkspace);
+    }
+    if (validImages.length > 0) {
+      const targetImgDir =
+        (input.imageDir ?? "").trim() || validImages[0].replace(/[/\\][^/\\]+$/, "");
+      if (targetImgDir) {
+        args.push("--add-dir", targetImgDir);
+      }
+    }
+    return { binaryPath: input.binaryPath, args, stdinText: `${imageNote}${input.prompt}` };
+  },
+  parseStreamLine: parseClaudeStreamLine,
+};
+
+const codexDriver: CliAgentDriver = {
+  definition: {
+    id: "codex",
+    providerId: "codex-cli",
+    binaryName: "codex",
+    baseUrl: "cli://codex",
+    label: "OpenAI Codex CLI (Subscription)",
+    labelZh: "OpenAI Codex CLI（官方订阅）",
+    defaultModel: "gpt-5.4",
+    models: ["gpt-5.4", "gpt-5.3-codex", "o3"],
+    installCmd: "npm install -g @openai/codex",
+    loginCmd: "codex login",
+  },
+  async probeAuthAndModels(ctx) {
+    const res = await ctx.runProbe(ctx.binaryPath, ["login", "status"], ctx.mergedPath, 3500);
+    const parsed = parseCodexLoginStatusOutput(res.code, `${res.stdout}\n${res.stderr}`);
+    const extraModels: string[] = [];
+    const liveCacheModels: string[] = [];
+    if (ctx.home) {
+      try {
+        const toml = await fs.readFile(`${ctx.home}/.codex/config.toml`, "utf8");
+        const m = toml.match(/^\s*model\s*=\s*["']([^"']+)["']/m);
+        if (m?.[1]?.trim()) extraModels.push(m[1].trim());
+      } catch {
+        // ignore
+      }
+      try {
+        const cacheRaw = await fs.readFile(`${ctx.home}/.codex/models_cache.json`, "utf8");
+        liveCacheModels.push(...parseCodexModelsCache(cacheRaw));
+      } catch {
+        // ignore
+      }
+    }
+    return {
+      ...parsed,
+      discoveredModels:
+        liveCacheModels.length > 0
+          ? mergeUniqueModels(extraModels, liveCacheModels)
+          : mergeUniqueModels(extraModels, this.definition.models),
+    };
+  },
+  buildSpawnArgs(input) {
+    const cleanModel = (input.model ?? "").trim();
+    const cleanWorkspace = (input.workspaceDir ?? "").trim();
+    const cleanResume = (input.resumeSessionId ?? "").trim();
+    const validImages = (input.imagePaths ?? []).filter((p) => p.trim().length > 0);
+    const args: string[] = cleanResume
+      ? [
+          "exec",
+          "resume",
+          cleanResume,
+          "--json",
+          "--skip-git-repo-check",
+          "-s",
+          input.permissionMode === "auto" ? "workspace-write" : "read-only",
+        ]
+      : [
+          "exec",
+          "--json",
+          ...(input.persistSession ? [] : ["--ephemeral"]),
+          "--skip-git-repo-check",
+          "-s",
+          input.permissionMode === "auto" ? "workspace-write" : "read-only",
+        ];
+    if (cleanModel) {
+      args.push("-m", cleanModel);
+    }
+    if (input.reasoningEffort && input.reasoningEffort !== "none") {
+      args.push("-c", `model_reasoning_effort=${input.reasoningEffort}`);
+    }
+    if (cleanWorkspace) {
+      args.push("-C", cleanWorkspace);
+    }
+    for (const imgPath of validImages) {
+      args.push("-i", imgPath);
+    }
+    args.push("-");
+    return { binaryPath: input.binaryPath, args, stdinText: input.prompt };
+  },
+  parseStreamLine: parseCodexStreamLine,
+};
+
+const geminiDriver: CliAgentDriver = {
+  definition: {
+    id: "gemini",
+    providerId: "gemini-cli",
+    binaryName: "gemini",
+    baseUrl: "cli://gemini",
+    label: "Google Gemini CLI (Subscription)",
+    labelZh: "Google Gemini CLI（官方订阅）",
+    defaultModel: "auto",
+    models: ["auto", "gemini-2.5-pro", "gemini-2.5-flash"],
+    installCmd: "npm install -g @google/gemini-cli",
+    loginCmd: "gemini",
+  },
+  async probeAuthAndModels(ctx) {
+    let accountLabel: string | undefined;
+    let hasCredsFile = false;
+    let selectedType = "";
+    const extraModels: string[] = [];
+    if (ctx.home) {
+      try {
+        const acctRaw = await fs.readFile(`${ctx.home}/.gemini/google_accounts.json`, "utf8");
+        const acct = JSON.parse(acctRaw) as { active?: string };
+        if (typeof acct.active === "string" && acct.active.trim()) {
+          accountLabel = acct.active.trim();
+        }
+      } catch {
+        // ignore
+      }
+      try {
+        const setRaw = await fs.readFile(`${ctx.home}/.gemini/settings.json`, "utf8");
+        const setObj = JSON.parse(setRaw) as {
+          security?: { auth?: { selectedType?: string } };
+          model?: { name?: string } | string;
+        };
+        selectedType = String(setObj.security?.auth?.selectedType ?? "");
+        const customModel =
+          typeof setObj.model === "string" ? setObj.model : setObj.model?.name;
+        if (typeof customModel === "string" && customModel.trim()) {
+          extraModels.push(customModel.trim());
+        }
+      } catch {
+        // ignore
+      }
+      try {
+        const st = await fs.stat(`${ctx.home}/.gemini/oauth_creds.json`);
+        hasCredsFile = st.size > 10;
+      } catch {
+        hasCredsFile = false;
+      }
+    }
+    const hasEnvKey = Boolean(process.env.GEMINI_API_KEY?.trim());
+    const authStatus: CliAuthStatus =
+      hasCredsFile || hasEnvKey || (Boolean(accountLabel) && Boolean(selectedType))
+        ? "ready"
+        : "needs_login";
+    if (!accountLabel && hasEnvKey) {
+      accountLabel = "GEMINI_API_KEY";
+    }
+    let liveModels: string[] = [];
+    if (authStatus === "ready") {
+      const jsonRes = await ctx.runProbe(ctx.binaryPath, ["models", "-o", "json"], ctx.mergedPath, 5000);
+      liveModels = parseGeminiModelsOutput(`${jsonRes.stdout}\n${jsonRes.stderr}`);
+      if (liveModels.length === 0) {
+        const listRes = await ctx.runProbe(ctx.binaryPath, ["--list-models"], ctx.mergedPath, 5000);
+        liveModels = parseGeminiModelsOutput(`${listRes.stdout}\n${listRes.stderr}`);
+      }
+    }
+    return {
+      authStatus,
+      accountLabel,
+      discoveredModels:
+        liveModels.length > 0
+          ? mergeUniqueModels(extraModels, liveModels)
+          : mergeUniqueModels(extraModels, this.definition.models),
+    };
+  },
+  buildSpawnArgs(input) {
+    const cleanModel = (input.model ?? "").trim();
+    const cleanWorkspace = (input.workspaceDir ?? "").trim();
+    const cleanResume = (input.resumeSessionId ?? "").trim();
+    const validImages = (input.imagePaths ?? []).filter((p) => p.trim().length > 0);
+    const imageNote = formatImageAttachmentNote(validImages);
+    const args: string[] = ["--output-format", "stream-json"];
+    if (input.permissionMode === "readonly") {
+      args.push("--approval-mode", "plan");
+    } else if (input.permissionMode === "auto") {
+      args.push("--approval-mode", "auto_edit");
+    } else if (input.permissionMode === "ask") {
+      args.push("--approval-mode", "default");
+    }
+    if (cleanResume) {
+      args.push("--resume", cleanResume);
+    }
+    if (cleanModel) {
+      args.push("-m", cleanModel);
+    }
+    const geminiPrompt = cleanWorkspace
+      ? `[Workspace: ${cleanWorkspace}]\n\n${imageNote}${input.prompt}`
+      : `${imageNote}${input.prompt}`;
+    return { binaryPath: input.binaryPath, args, stdinText: geminiPrompt };
+  },
+  parseStreamLine: parseGeminiStreamLine,
+};
+
+const agyDriver: CliAgentDriver = {
+  definition: {
+    id: "agy",
+    providerId: "agy-cli",
+    binaryName: "agy",
+    baseUrl: "cli://agy",
+    label: "Antigravity CLI (Subscription)",
+    labelZh: "Antigravity CLI（官方订阅）",
+    defaultModel: "gemini-4-neon-high",
+    models: ["gemini-4-neon-high", "gemini-4-carbon-high", "claude-sonnet-5-5-high"],
+    installCmd: "agy install",
+    loginCmd: "agy login",
+  },
+  async probeAuthAndModels(ctx) {
+    // Query live models directly from `agy models` (never reading credential secrets)
+    const modelsRes = await ctx.runProbe(ctx.binaryPath, ["models"], ctx.mergedPath, 8000);
+    const liveModels = parseAgyModelsOutput(`${modelsRes.stdout}\n${modelsRes.stderr}`);
+    if (liveModels.length > 0) {
+      return {
+        authStatus: "ready",
+        discoveredModels: liveModels,
+      };
+    }
+    // Transient network error or not logged in: verify non-secret local state / usage
+    const usageRes = await ctx.runProbe(ctx.binaryPath, ["usage"], ctx.mergedPath, 6000);
+    const usageOut = `${usageRes.stdout}\n${usageRes.stderr}`;
+    if (usageRes.code === 0 && /quota|remaining|limit/i.test(usageOut)) {
+      return { authStatus: "ready", discoveredModels: [...this.definition.models] };
+    }
+    if (/not\s+logged\s*in|sign\s*in|unauthenticated|login/i.test(usageOut)) {
+      return { authStatus: "needs_login", discoveredModels: [...this.definition.models] };
+    }
+    let hasStateFile = false;
+    if (ctx.home) {
+      try {
+        const st = await fs.stat(`${ctx.home}/.gemini/antigravity/antigravity_state.pbtxt`);
+        hasStateFile = st.size > 0;
+      } catch {
+        hasStateFile = false;
+      }
+    }
+    return {
+      authStatus: hasStateFile ? "ready" : "needs_login",
+      discoveredModels: [...this.definition.models],
+    };
+  },
+  buildSpawnArgs(input) {
+    const cleanModel = (input.model ?? "").trim();
+    const cleanWorkspace = (input.workspaceDir ?? "").trim();
+    const cleanResume = (input.resumeSessionId ?? "").trim();
+    const validImages = (input.imagePaths ?? []).filter((p) => p.trim().length > 0);
+    const imageNote = formatImageAttachmentNote(validImages);
+    const args: string[] = ["--output-format", "stream-json"];
+    if (cleanModel) {
+      args.push("--model", cleanModel);
+    }
+    if (input.reasoningEffort) {
+      args.push("--effort", input.reasoningEffort);
+    }
+    if (input.permissionMode === "readonly") {
+      args.push("--mode", "plan");
+    } else if (input.permissionMode === "auto") {
+      args.push("--mode", "accept-edits");
+    }
+    if (cleanResume) {
+      args.push("--resume", cleanResume);
+    }
+    if (cleanWorkspace) {
+      args.push("--add-dir", cleanWorkspace);
+    }
+    if (validImages.length > 0) {
+      const targetImgDir =
+        (input.imageDir ?? "").trim() || validImages[0].replace(/[/\\][^/\\]+$/, "");
+      if (targetImgDir) {
+        args.push("--add-dir", targetImgDir);
+      }
+    }
+    // `agy -p` takes its prompt as an argument (`-p=<text>` keeps leading dashes safe)
+    const fullPrompt = `${imageNote}${input.prompt}`;
+    args.push(`-p=${fullPrompt}`);
+    return { binaryPath: input.binaryPath, args, stdinText: "" };
+  },
+  parseStreamLine: parseAgyStreamLine,
+};
+
+const cliDrivers = new Map<string, CliAgentDriver>([
+  [claudeDriver.definition.id, claudeDriver],
+  [codexDriver.definition.id, codexDriver],
+  [geminiDriver.definition.id, geminiDriver],
+  [agyDriver.definition.id, agyDriver],
+]);
+
+export function registerCliAgentDriver(driver: CliAgentDriver): void {
+  cliDrivers.set(driver.definition.id, driver);
+  CLI_AGENT_DEFINITIONS[driver.definition.id] = driver.definition;
+}
+
+export function getCliAgentDriver(id: string): CliAgentDriver | undefined {
+  return cliDrivers.get(id);
+}
+
+export function listCliAgentDrivers(): CliAgentDriver[] {
+  return Array.from(cliDrivers.values());
+}
+
+export const CLI_AGENT_DEFINITIONS: Record<string, CliAgentDefinition> = Object.fromEntries(
+  Array.from(cliDrivers.entries()).map(([id, d]) => [id, d.definition]),
+);
+
+export function parseCliBaseUrl(baseUrl: string): CliAgentId | null {
+  const clean = (baseUrl || "").trim().toLowerCase();
+  if (!clean.startsWith("cli://")) return null;
+  for (const driver of cliDrivers.values()) {
+    const base = driver.definition.baseUrl.toLowerCase();
+    if (clean === base || clean.startsWith(`${base}/`)) {
+      return driver.definition.id;
+    }
+  }
+  return null;
+}
+
+/**
+ * Probes live available models for a `cli://...` URL via its registered `CliAgentDriver`.
+ * Passed as `cliModelProbe` to `fetchProviderModels()`.
+ */
+export async function probeCliModelsByBaseUrl(baseUrl: string): Promise<string[]> {
+  const id = parseCliBaseUrl(baseUrl);
+  if (!id) return [];
+  const driver = cliDrivers.get(id);
+  if (!driver) return [];
+  const bin = await resolveCliBinaryPath(driver.definition.binaryName);
+  if (!bin) return [...driver.definition.models];
+  const mergedPath = await userProgramPath();
+  const home = (() => {
+    try {
+      return os.homedir();
+    } catch {
+      return "";
+    }
+  })();
+  const probe = await driver.probeAuthAndModels({
+    binaryPath: bin,
+    mergedPath,
+    home,
+    runProbe: runCliProbe,
+  });
+  return probe.discoveredModels;
+}
+
+/**
+ * Probes all registered local official subscription CLIs (`claude`, `codex`, `gemini`, `agy`, ...)
+ * for version, login readiness, account label, and dynamically discovered models —
+ * without ever reading or touching OAuth tokens or credential secrets.
+ */
+export async function detectInstalledCliAgents(): Promise<DetectedCliAgent[]> {
+  const mergedPath = await userProgramPath();
+  const home = (() => {
+    try {
+      return os.homedir();
+    } catch {
+      return "";
+    }
+  })();
+  const drivers = listCliAgentDrivers();
+  const results = await Promise.all(
+    drivers.map(async (driver): Promise<DetectedCliAgent> => {
+      const def = driver.definition;
+      const bin = await resolveCliBinaryPath(def.binaryName);
+      if (!bin) {
+        return {
+          id: def.id,
+          providerId: def.providerId,
+          label: def.label,
+          labelZh: def.labelZh,
+          installed: false,
+          authStatus: "not_installed",
+          discoveredModels: [...def.models],
+          binaryPath: "",
+          version: "",
+          installCmd: def.installCmd,
+          loginCmd: def.loginCmd,
+        };
+      }
+      const [version, probe] = await Promise.all([
+        readCliVersion(bin, mergedPath),
+        driver.probeAuthAndModels({
+          binaryPath: bin,
+          mergedPath,
+          home,
+          runProbe: runCliProbe,
+        }),
+      ]);
+      return {
+        id: def.id,
+        providerId: def.providerId,
+        label: def.label,
+        labelZh: def.labelZh,
+        installed: true,
+        authStatus: probe.authStatus,
+        accountLabel: probe.accountLabel,
+        discoveredModels: probe.discoveredModels,
+        binaryPath: bin,
+        version,
+        installCmd: def.installCmd,
+        loginCmd: def.loginCmd,
+      };
+    }),
+  );
+  const readyMap: Record<string, boolean> = {};
+  for (const r of results) {
+    readyMap[r.providerId] = r.installed && r.authStatus === "ready";
+  }
+  readyCliProviderIds.set(readyMap);
+  cliDetectionDone.set(true);
+  return results;
+}
+
+/**
+ * Formats a multi-turn Stoa conversation into a single self-contained prompt
+ * for stateless official CLI invocation (`--no-session-persistence` / `--ephemeral`).
+ */
+export function buildCliConversationPrompt(
+  history: ChatMessage[],
+  systemPrompt?: string,
+): string {
+  const cleanHistory = history.filter((m) => m.content.trim().length > 0);
+  if (cleanHistory.length === 0) return "";
+
+  const parts: string[] = [];
+  const trimmedSys = (systemPrompt ?? "").trim();
+  if (trimmedSys) {
+    parts.push(`[System Instructions]\n${trimmedSys}`);
+  }
+
+  if (cleanHistory.length === 1 && cleanHistory[0].role === "user") {
+    parts.push(cleanHistory[0].content.trim());
+    return parts.join("\n\n");
+  }
+
+  // The caller has already fitted the history to the context, so all of it goes in
+  const prior = cleanHistory.slice(0, -1);
+  const latest = cleanHistory[cleanHistory.length - 1];
+
+  if (prior.length > 0) {
+    const transcript = prior
+      .map((m) => `${m.role === "user" ? "User" : "Assistant"}:\n${m.content.trim()}`)
+      .join("\n\n---\n\n");
+    parts.push(`[Conversation History]\n${transcript}`);
+  }
+
+  parts.push(`[Current User Message]\n${latest.content.trim()}`);
+  return parts.join("\n\n");
+}
+
+/** What a CLI's exit says about its answer: text that arrived before a crash is kept, but not as a finished one. */
+export function cliExitOutcome(
+  exitCode: number,
+  content: string,
+  sawStructuredEvent: boolean,
+): "complete" | "incomplete" | "failed" {
+  if (exitCode === 0) return "complete";
+  return content.trim() && sawStructuredEvent ? "incomplete" : "failed";
+}
+
+/** The CLI session that has seen everything before the newest request, if there is one. */
+export function resumableCliSession(session: Session, agent: CliAgentId): string | undefined {
+  const covered = session.cliSyncedIds?.[agent];
+  return covered && session.messages.at(-2)?.id === covered
+    ? session.cliSessionIds?.[agent]
+    : undefined;
+}
+
+/** The folder to start a CLI in. The app may only start programs inside the home folder. */
+export function cliWorkingDir(workspaceDir: string | undefined, home: string): string | undefined {
+  const norm = (p: string) => p.trim().replace(/\\/g, "/").replace(/\/+$/, "");
+  const dir = norm(workspaceDir ?? "");
+  const root = norm(home);
+  if (!dir || !root || dir.split("/").includes("..")) return undefined;
+  const isWinDrive = /^[A-Za-z]:\//.test(dir) || /^[A-Za-z]:\//.test(root);
+  const a = isWinDrive ? dir.toLowerCase() : dir;
+  const b = isWinDrive ? root.toLowerCase() : root;
+  return a === b || a.startsWith(`${b}/`) ? workspaceDir?.trim() : undefined;
+}
+
+export function buildCliSpawnArgs(
+  params: CliSpawnBuildInput & { agent: CliAgentId },
+): CliSpawnSpec {
+  const driver = cliDrivers.get(params.agent);
+  if (!driver) {
+    throw new Error(`Unknown CLI agent driver: ${params.agent}`);
+  }
+  return driver.buildSpawnArgs(params);
+}
+
 export interface StreamCliBackendParams {
   agent: CliAgentId;
   modelId?: string;
@@ -968,14 +1222,17 @@ async function materializeLatestImages(
 }
 
 /**
- * Executes a turn through the user's locally installed official CLI binary
- * (`claude`, `codex`, or `gemini`) as a child process. Supports `--resume`
- * native session continuity (Claude) and temporary image attachments.
+ * Executes a turn through any registered local CLI driver (`claude`, `codex`, `gemini`, `agy`, ...)
+ * as a child process with native session resume and temporary image attachments.
  */
 export async function streamCliBackend(
   params: StreamCliBackendParams,
 ): Promise<StreamChatResult> {
-  const def = CLI_AGENT_DEFINITIONS[params.agent];
+  const driver = cliDrivers.get(params.agent);
+  if (!driver) {
+    throw new Error(`Unknown CLI agent driver: ${params.agent}`);
+  }
+  const def = driver.definition;
   const binaryPath = await resolveCliBinaryPath(def.binaryName);
   if (!binaryPath) {
     throw new Error(
@@ -1002,13 +1259,12 @@ export async function streamCliBackend(
         ? latestTurn.content.trim() || "Please inspect the attached image(s)."
         : buildCliConversationPrompt(
             maskedHistory,
-            params.agent === "claude" ? undefined : maskedSystemPrompt,
+            def.supportsSystemPromptFlag ? undefined : maskedSystemPrompt,
           );
-    const spec = buildCliSpawnArgs({
-      agent: params.agent,
+    const spec = driver.buildSpawnArgs({
       binaryPath,
       model: params.modelId || def.defaultModel,
-      systemPrompt: params.agent === "claude" && !useResume ? maskedSystemPrompt : undefined,
+      systemPrompt: def.supportsSystemPromptFlag && !useResume ? maskedSystemPrompt : undefined,
       prompt: promptText,
       workspaceDir: params.workspaceDir,
       permissionMode: params.permissionMode,
@@ -1096,18 +1352,11 @@ export async function streamCliBackend(
         params.signal.addEventListener("abort", onAbort, { once: true });
       }
 
-      const parser =
-        params.agent === "claude"
-          ? parseClaudeStreamLine
-          : params.agent === "codex"
-            ? parseCodexStreamLine
-            : parseGeminiStreamLine;
-
       let emittedAnyDelta = false;
       child.on("stdout", (line) => {
         if (settled) return;
         resetIdleTimer();
-        const parsed = parser(line);
+        const parsed = driver.parseStreamLine(line);
         if (parsed) {
           sawStructuredEvent = true;
           if (parsed.sessionId) {
@@ -1210,7 +1459,9 @@ export async function streamCliBackend(
       });
 
       try {
-        child.write(spec.stdinText);
+        if (spec.stdinText) {
+          child.write(spec.stdinText);
+        }
         child.end();
       } catch (err) {
         clearTimers();

@@ -7,6 +7,10 @@
   "exports": {
     ".": "./src/index.ts",
     "./types": "./src/types.ts",
-    "./secret-mask": "./src/secret-mask.ts"
+    "./secret-mask": "./src/secret-mask.ts",
+    "./markdown": "./src/markdown.ts"
+  },
+  "dependencies": {
+    "ranlexer": "^0.3.0"
   }
 }

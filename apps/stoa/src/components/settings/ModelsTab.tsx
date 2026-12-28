@@ -1,5 +1,6 @@
 import { cleanup, Clipboard, colorScheme, computed, effect, signal, Text, View } from "nsh";
 import { Input } from "nsh/base";
+import { probeCliModelsByBaseUrl } from "../../cli-backend";
 import { Icon } from "../Icon";
 import {
   CLOUD_PROVIDERS,
@@ -168,13 +169,15 @@ export function ModelsTab(props: SettingsModalProps) {
     const key = (props.cloudProviderKeys()[prov.id] ?? "").trim();
     const url = effectiveBaseUrl(prov);
     const label = zh() && prov.labelZh ? prov.labelZh : prov.label;
-    if (!key && !prov.isCustom) {
+    if (!key && !prov.isCustom && !prov.allowEmptyKey) {
       props.onNotice(L("models.enterKeyFirst", { provider: label }));
       return;
     }
     fetchingProviderId.set(prov.id);
     try {
-      const res = await fetchProviderModels(url, key);
+      const res = await fetchProviderModels(url, key, {
+        cliModelProbe: probeCliModelsByBaseUrl,
+      });
       if (res.ok && res.models.length > 0) {
         props.onSetProviderModels(prov.id, res.models);
         props.onNotice(L("models.fetchSuccess", { provider: label, count: res.models.length }));

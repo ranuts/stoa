@@ -3,6 +3,52 @@ export type RouteTarget = "local" | "cloud";
 export type EngineBackend = "llama.cpp" | "mlx" | "fermion";
 export type ReasoningEffort = "none" | "low" | "medium" | "high" | "xhigh";
 
+export type ProviderProtocol = "openai" | "anthropic" | "cli";
+export type ProviderAuthScheme = "bearer" | "anthropic-key" | "cli-session" | "none";
+export type ProviderBillingModel = "per-token" | "subscription" | "local";
+export type StructuredFinishReason =
+  | "stop"
+  | "length"
+  | "refusal"
+  | "repetition_loop"
+  | "tool_calls"
+  | "incomplete";
+
+export interface ProviderSttCapabilities {
+  endpointPath: string;
+  model: string;
+}
+
+export interface ProviderCapabilities {
+  protocol: ProviderProtocol;
+  authScheme: ProviderAuthScheme;
+  billingModel: ProviderBillingModel;
+  /** Whether the provider supports direct browser CORS calls in Stoa Web. */
+  browserDirect?: boolean;
+  browserCorsNoteZh?: string;
+  browserCorsNoteEn?: string;
+  supportsOAuth?: boolean;
+  supportsPromptCache?: boolean;
+  /** Provider expects prior assistant `reasoning_content` echoed back during tool loops. */
+  requiresReasoningReplay?: boolean;
+  /** Provider accepts Anthropic-style `cache_control` markers on OpenAI-format messages (e.g. OpenRouter for Claude). */
+  supportsOpenAiCacheControl?: boolean;
+  /** Optional extra headers merged into outbound requests (e.g. direct-browser CORS header). */
+  extraHeaders?: Record<string, string>;
+  /** Optional audio transcription endpoint metadata. */
+  stt?: ProviderSttCapabilities;
+}
+
+export interface ModelCapabilities {
+  id: string;
+  name?: string;
+  modalities?: readonly ("text" | "vision" | "audio")[];
+  maxContextTokens?: number;
+  supportsReasoning?: boolean;
+  supportsTools?: boolean;
+  ramGb?: number;
+}
+
 export interface DeliverableFile {
   path: string;
   action: "created" | "edited";
@@ -190,9 +236,9 @@ export interface Session {
   /** Up to this message the model gets a digest instead of the text. Absent or unknown: all of it. */
   compactedThroughId?: string;
   forkOriginCount?: number;
-  cliSessionIds?: Partial<Record<"claude" | "codex" | "gemini", string>>;
+  cliSessionIds?: Partial<Record<string, string>>;
   /** The last message each CLI session has seen; anything after it makes the session stale. */
-  cliSyncedIds?: Partial<Record<"claude" | "codex" | "gemini", string>>;
+  cliSyncedIds?: Partial<Record<string, string>>;
 }
 
 export interface OpenAIToolDef {

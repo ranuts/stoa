@@ -11,10 +11,12 @@
     "./client": "./src/client.ts",
     "./cloud-presets": "./src/cloud-presets.ts",
     "./fit-math": "./src/fit-math.ts",
+    "./gguf-header": "./src/gguf-header.ts",
     "./hf-search": "./src/hf-search.ts",
     "./kv-cache": "./src/kv-cache.ts",
     "./model-names": "./src/model-names.ts",
     "./models": "./src/models.ts",
+    "./openrouter-oauth": "./src/openrouter-oauth.ts",
     "./presets": "./src/presets.ts",
     "./router": "./src/router.ts",
     "./stream-guard": "./src/stream-guard.ts"

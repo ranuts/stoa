@@ -60,7 +60,7 @@ export function RemoteScreenModal(props: RemoteScreenModalProps) {
   const visibleSlot = signal<0 | 1>(0);
   const hasDecodedOnce = signal(false);
   const imageError = signal<string | null>(null);
-  const liveMode = signal(false);
+  const liveMode = signal(true);
   const zoomed = signal(false);
   const textDraft = signal("");
   const canvasSize = signal<{ w: number; h: number }>({ w: 0, h: 0 });
@@ -106,7 +106,7 @@ export function RemoteScreenModal(props: RemoteScreenModalProps) {
       hasDecodedOnce.set(false);
       imageError.set(null);
       if (resetModes) {
-        liveMode.set(false);
+        liveMode.set(true);
         zoomed.set(false);
       }
     });
@@ -117,7 +117,10 @@ export function RemoteScreenModal(props: RemoteScreenModalProps) {
       clearTimeout(wakeRetryTimer);
       wakeRetryTimer = null;
     }
-    if (next.code === "screen_off") resetScreenState(true);
+    if (next.code === "screen_off") {
+      resetScreenState(false);
+      liveMode.set(false);
+    }
     batch(() => {
       if (next.dataUrl) {
         imageError.set(null);

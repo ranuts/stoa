@@ -506,7 +506,7 @@ async function sweepStaleScreenFrames() {
     await Promise.all(entries.filter((f) => f.startsWith("frame-")).map((f) => fs.unlink(path.join(screenDir, f)).catch(() => {})));
   } catch {}
 }
-var cachedScreenSize = { w: 1440, h: 900, at: 0 };
+var cachedDisplay = { idx: 1, x: 0, y: 0, w: 1440, h: 900, at: 0 };
 var lastDisplayWakeAt = 0;
 function wakeMacDisplay(seconds) {
   if (process2.platform !== "darwin")
@@ -552,26 +552,55 @@ async function isMostlyBlackJpeg(jpgPath, jpgBytes) {
     await fs.unlink(bmpPath).catch(() => {});
   }
 }
-async function getMacScreenSize() {
-  if (Date.now() - cachedScreenSize.at < 30000 && cachedScreenSize.w > 0) {
-    return { w: cachedScreenSize.w, h: cachedScreenSize.h };
+async function getActiveMacDisplay(forceRefresh = false) {
+  if (!forceRefresh && Date.now() - cachedDisplay.at < 1500 && cachedDisplay.w > 0) {
+    return cachedDisplay;
   }
   if (process2.platform !== "darwin")
-    return { w: 1440, h: 900 };
+    return cachedDisplay;
   try {
-    const { stdout } = await execFileAsync("/usr/bin/osascript", [
-      "-l",
-      "JavaScript",
-      "-e",
-      'ObjC.import("CoreGraphics"); const m = $.CGMainDisplayID(); JSON.stringify({ w: Number($.CGDisplayPixelsWide(m)), h: Number($.CGDisplayPixelsHigh(m)) });'
-    ], { timeout: 3000 });
+    const jxa = [
+      'ObjC.import("AppKit");',
+      'ObjC.import("CoreGraphics");',
+      "const screens = $.NSScreen.screens;",
+      "const count = screens.count;",
+      "const mouse = $.NSEvent.mouseLocation;",
+      "let chosen = null;",
+      "for (let i = 0; i < count; i++) {",
+      "  const s = screens.objectAtIndex(i);",
+      "  const f = s.frame;",
+      '  const num = ObjC.unwrap(s.deviceDescription.objectForKey("NSScreenNumber"));',
+      "  const b = $.CGDisplayBounds(num);",
+      "  const info = { idx: i + 1, x: Math.round(b.origin.x), y: Math.round(b.origin.y), w: Math.round(b.size.width), h: Math.round(b.size.height) };",
+      "  if (!chosen) chosen = info;",
+      "  if (mouse.x >= f.origin.x && mouse.x < f.origin.x + f.size.width && mouse.y >= f.origin.y && mouse.y < f.origin.y + f.size.height) {",
+      "    chosen = info;",
+      "    break;",
+      "  }",
+      "}",
+      "if (!chosen) {",
+      "  const m = $.CGMainDisplayID();",
+      "  chosen = { idx: 1, x: 0, y: 0, w: Number($.CGDisplayPixelsWide(m)), h: Number($.CGDisplayPixelsHigh(m)) };",
+      "}",
+      "JSON.stringify(chosen);"
+    ].join(" ");
+    const { stdout } = await execFileAsync("/usr/bin/osascript", ["-l", "JavaScript", "-e", jxa], {
+      timeout: 3000
+    });
     const parsed = JSON.parse(stdout.trim());
-    if (parsed.w > 0 && parsed.h > 0) {
-      cachedScreenSize = { w: parsed.w, h: parsed.h, at: Date.now() };
-      return parsed;
+    if (parsed.w && parsed.w > 0 && parsed.h && parsed.h > 0) {
+      cachedDisplay = {
+        idx: Math.max(1, Number(parsed.idx || 1)),
+        x: Number(parsed.x || 0),
+        y: Number(parsed.y || 0),
+        w: parsed.w,
+        h: parsed.h,
+        at: Date.now()
+      };
+      return cachedDisplay;
     }
   } catch {}
-  return { w: cachedScreenSize.w, h: cachedScreenSize.h };
+  return cachedDisplay;
 }
 var SCREEN_OFF = {
   ok: false,
@@ -603,9 +632,10 @@ async function capture(previousHash) {
     if (wasAsleep) {
       await new Promise((r) => setTimeout(r, 550));
     }
-    const { w, h } = await getMacScreenSize();
+    const display = await getActiveMacDisplay();
+    const { w, h, idx: displayIdx } = display;
     const runCapture = async () => {
-      await execFileAsync("/usr/sbin/screencapture", ["-x", "-t", "jpg", "-C", tmpFile], { timeout: 4000 });
+      await execFileAsync("/usr/sbin/screencapture", ["-x", "-t", "jpg", "-C", "-D", String(displayIdx), tmpFile], { timeout: 4000 });
       await execFileAsync("/usr/bin/sips", ["-Z", "1280", "-s", "formatOptions", "58", tmpFile, "--out", tmpFile], { timeout: 4000 });
       return fs.readFile(tmpFile);
     };
@@ -625,7 +655,7 @@ async function capture(previousHash) {
         };
       }
     }
-    const hash = crypto4.createHash("sha1").update(buf).digest("hex");
+    const hash = crypto4.createHash("sha1").update(\`d\${displayIdx}:\`).update(buf).digest("hex");
     if (previousHash && hash === previousHash) {
       return { unchanged: true, hash, dataUrl: "", width: w, height: h, ts: Date.now() };
     }
@@ -720,7 +750,7 @@ async function executeScreenInputSerial(cmd) {
     }
     wakeMacDisplay(25);
     if (action === "click" || action === "double_click" || action === "right_click") {
-      const { w, h } = await getMacScreenSize();
+      const display = await getActiveMacDisplay();
       const rawX = Number(cmd.x ?? 0.5);
       const rawY = Number(cmd.y ?? 0.5);
       if (!Number.isFinite(rawX) || !Number.isFinite(rawY)) {
@@ -728,11 +758,12 @@ async function executeScreenInputSerial(cmd) {
       }
       const nx = Math.max(0, Math.min(1, rawX));
       const ny = Math.max(0, Math.min(1, rawY));
-      const px = Math.round(nx * w);
-      const py = Math.round(ny * h);
+      const px = Math.round(display.x + nx * display.w);
+      const py = Math.round(display.y + ny * display.h);
       const jxa = \`
+ObjC.import("Foundation");
 ObjC.import("CoreGraphics");
-const env = ObjC.unwrap($.NSProcessInfo.processInfo.environment);
+const env = $.NSProcessInfo.processInfo.environment;
 const x = Number(ObjC.unwrap(env.objectForKey("STOA_X")));
 const y = Number(ObjC.unwrap(env.objectForKey("STOA_Y")));
 const act = ObjC.unwrap(env.objectForKey("STOA_ACT"));
@@ -768,8 +799,9 @@ if (act === "right_click") {
         return { ok: false, error: "Invalid scroll delta" };
       const dy = Math.max(-30, Math.min(30, Math.round(rawDy)));
       const jxa = \`
+ObjC.import("Foundation");
 ObjC.import("CoreGraphics");
-const env = ObjC.unwrap($.NSProcessInfo.processInfo.environment);
+const env = $.NSProcessInfo.processInfo.environment;
 const dy = Number(ObjC.unwrap(env.objectForKey("STOA_DY")));
 const ev = $.CGEventCreateScrollWheelEvent(null, $.kCGScrollEventUnitLine, 1, dy);
 $.CGEventPost($.kCGHIDEventTap, ev);

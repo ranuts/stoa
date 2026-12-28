@@ -1,8 +1,10 @@
 import type { EngineBackend } from "@stoa/core/types";
-import { type DesktopPlatform, resolveEffectiveBackend } from "./backends";
-export type SpecMode = "ngram" | "draft" | "mtp";
+import { BACKEND_DRIVERS, type DesktopPlatform, resolveEffectiveBackend } from "./backends";
 import { evaluateModelFit, type ContextMode, type HardwareProfile } from "./fit-math";
+import type { GgufHeaderMetadata } from "./gguf-header";
 import type { ModelSpec } from "./models";
+
+export type SpecMode = "ngram" | "draft" | "mtp";
 
 export interface LocalSamplingProfile {
   minP: number;
@@ -24,8 +26,12 @@ export interface LocalTuningRecommendation {
 
 const DRAFT_OVERHEAD_GB = 0.7;
 
-export function isUltraLowBitQuant(model: Pick<ModelSpec, "quant" | "isUltraLowBit">): boolean {
+export function isUltraLowBitQuant(
+  model: Pick<ModelSpec, "quant" | "isUltraLowBit">,
+  ggufMeta?: Pick<GgufHeaderMetadata, "estimatedBpw">,
+): boolean {
   if (model.isUltraLowBit) return true;
+  if (typeof ggufMeta?.estimatedBpw === "number" && ggufMeta.estimatedBpw <= 2.75) return true;
   return /\b(?:IQ1|IQ2|UD-IQ1|UD-IQ2|Q2_K|SUB-2BIT)/i.test(model.quant);
 }
 
@@ -36,8 +42,9 @@ export function isUltraLowBitQuant(model: Pick<ModelSpec, "quant" | "isUltraLowB
  */
 export function recommendSamplingProfile(
   model: Pick<ModelSpec, "quant" | "isUltraLowBit">,
+  ggufMeta?: Pick<GgufHeaderMetadata, "estimatedBpw">,
 ): LocalSamplingProfile {
-  if (isUltraLowBitQuant(model)) {
+  if (isUltraLowBitQuant(model, ggufMeta)) {
     return { minP: 0.05, repeatPenalty: 1.08, presencePenalty: 0.25 };
   }
   return { minP: 0.05, repeatPenalty: 1.05, presencePenalty: 0.1 };
@@ -56,10 +63,14 @@ export function recommendLocalTuning(
     requestedBackend?: EngineBackend;
     platform?: DesktopPlatform | "ios" | "android" | "web";
     desiredContext?: ContextMode;
+    ggufMeta?: GgufHeaderMetadata;
   },
 ): LocalTuningRecommendation {
   const platform = opts?.platform ?? "macos";
   const backend = resolveEffectiveBackend(model, opts?.requestedBackend ?? "llama.cpp", platform);
+  const driverCaps = BACKEND_DRIVERS[backend].capabilities;
+  const ggufMeta = opts?.ggufMeta;
+  const isMoe = Boolean(model.isMoe || ggufMeta?.isMoe);
   const reasons: string[] = [];
 
   // 1. Choose KV cache tier by actual hardware fit rather than blindly forcing 32K Q8 on 8–16 GB machines
@@ -67,8 +78,8 @@ export function recommendLocalTuning(
   if (opts?.desiredContext) {
     contextMode = opts.desiredContext;
   } else {
-    const fit32q8 = evaluateModelFit(model.rssGb, "32k-q8", hw.usableBudgetGb);
-    const fit32q8q4 = evaluateModelFit(model.rssGb, "32k-q8q4", hw.usableBudgetGb);
+    const fit32q8 = evaluateModelFit(model.rssGb, "32k-q8", hw.usableBudgetGb, 0, ggufMeta);
+    const fit32q8q4 = evaluateModelFit(model.rssGb, "32k-q8q4", hw.usableBudgetGb, 0, ggufMeta);
     if (hw.totalRamGb >= 32 && fit32q8.status === "fits") {
       contextMode = "32k-q8";
       reasons.push("32K Q8 KV fits comfortably");
@@ -81,14 +92,19 @@ export function recommendLocalTuning(
     }
   }
 
-  const baseFit = evaluateModelFit(model.rssGb, contextMode, hw.usableBudgetGb);
-  const draftFit = evaluateModelFit(model.rssGb, contextMode, hw.usableBudgetGb, DRAFT_OVERHEAD_GB);
+  const baseFit = evaluateModelFit(model.rssGb, contextMode, hw.usableBudgetGb, 0, ggufMeta);
+  const draftFit = evaluateModelFit(
+    model.rssGb,
+    contextMode,
+    hw.usableBudgetGb,
+    DRAFT_OVERHEAD_GB,
+    ggufMeta,
+  );
 
-  // 2. Speculative decoding: prefer MTP if supported, else draft if RAM fits AND context <= 32K
-  // (Beyond 32K context, draft verification overhead outweighs acceptance gains — same finding as Neutrino-2)
+  // 2. Speculative decoding: driven by backend capabilities + RAM headroom + context budget
   let specMode: SpecMode = "ngram";
-  if (backend === "llama.cpp") {
-    if (model.supportsMtp && contextMode !== "64k-q4") {
+  if (driverCaps.supportsSpeculativeDecoding) {
+    if (driverCaps.supportsMtp && model.supportsMtp && contextMode !== "64k-q4") {
       specMode = "mtp";
       reasons.push("MTP speculation enabled");
     } else if (model.draftHfRepo && contextMode !== "64k-q4" && draftFit.status === "fits") {
@@ -100,13 +116,14 @@ export function recommendLocalTuning(
     }
   }
 
-  const cpuMoeOffload = Boolean(model.isMoe && baseFit.status !== "fits");
+  const cpuMoeOffload = Boolean(driverCaps.supportsCpuMoeOffload && isMoe && baseFit.status !== "fits");
   if (cpuMoeOffload) reasons.push("CPU MoE offload enabled");
 
-  const ecoMode = baseFit.status === "swap" || (hw.totalRamGb <= 16 && model.rssGb >= 10);
+  const headroomGb = hw.usableBudgetGb - baseFit.neededGb;
+  const ecoMode = baseFit.status === "swap" || (hw.totalRamGb <= 16 && headroomGb < 1.5);
   const compactKv = hw.totalRamGb <= 16 || contextMode === "64k-q4" || baseFit.status !== "fits";
-  const sampling = recommendSamplingProfile(model);
-  if (isUltraLowBitQuant(model)) reasons.push("anti-repetition sampling for low-bit quant");
+  const sampling = recommendSamplingProfile(model, ggufMeta);
+  if (isUltraLowBitQuant(model, ggufMeta)) reasons.push("anti-repetition sampling for low-bit quant");
 
   return {
     backend,
