@@ -10,8 +10,9 @@ import type { ModelSpec } from "./models";
 import { detectPlatform, isDesktopPlatform } from "../platform";
 import { getRuntimeBinDir, toSpawnCommand } from "../runtime-installer";
 import type { EngineBackend, ServerStatus } from "../types";
+import type { SpecMode } from "@stoa/inference/auto-tuner";
 
-export type SpecMode = "ngram" | "draft" | "mtp";
+export type { SpecMode };
 
 export interface LocalModelPaths {
   modelPath: string;

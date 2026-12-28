@@ -1,0 +1,25 @@
+{
+  "name": "@stoa/inference",
+  "version": "0.1.5",
+  "private": true,
+  "type": "module",
+  "main": "./src/index.ts",
+  "exports": {
+    ".": "./src/index.ts",
+    "./auto-tuner": "./src/auto-tuner.ts",
+    "./backends": "./src/backends.ts",
+    "./client": "./src/client.ts",
+    "./cloud-presets": "./src/cloud-presets.ts",
+    "./fit-math": "./src/fit-math.ts",
+    "./hf-search": "./src/hf-search.ts",
+    "./kv-cache": "./src/kv-cache.ts",
+    "./model-names": "./src/model-names.ts",
+    "./models": "./src/models.ts",
+    "./presets": "./src/presets.ts",
+    "./router": "./src/router.ts",
+    "./stream-guard": "./src/stream-guard.ts"
+  },
+  "dependencies": {
+    "@stoa/core": "workspace:*"
+  }
+}

@@ -1,0 +1,15 @@
+{
+  "name": "@stoa/eval",
+  "version": "0.1.5",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "bench:local": "bun src/bench-local.ts",
+    "eval:harness": "bun src/eval-harness.ts",
+    "eval:traces": "bun src/inspect-traces.ts"
+  },
+  "dependencies": {
+    "@stoa/core": "workspace:*",
+    "@stoa/inference": "workspace:*"
+  }
+}

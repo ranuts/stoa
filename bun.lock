@@ -5,12 +5,39 @@
     "": {
       "name": "stoa",
       "dependencies": {
+        "@stoa/core": "workspace:*",
+        "@stoa/inference": "workspace:*",
         "ranlexer": "^0.3.0",
+      },
+    },
+    "packages/core": {
+      "name": "@stoa/core",
+      "version": "0.1.5",
+    },
+    "packages/eval": {
+      "name": "@stoa/eval",
+      "version": "0.1.5",
+      "dependencies": {
+        "@stoa/core": "workspace:*",
+        "@stoa/inference": "workspace:*",
+      },
+    },
+    "packages/inference": {
+      "name": "@stoa/inference",
+      "version": "0.1.5",
+      "dependencies": {
+        "@stoa/core": "workspace:*",
       },
     },
   },
   "packages": {
     "@jridgewell/sourcemap-codec": ["@jridgewell/sourcemap-codec@1.6.0", "", {}, "sha512-T7jf+5zgsZHwNJ4lvQ7/aezbyk0nNX+zJVWpmHA7VYsEx7a7qr5Rg5IbtJFqkgze5Y2sruq1RUY8Q837Od7iFw=="],
+
+    "@stoa/core": ["@stoa/core@workspace:packages/core"],
+
+    "@stoa/eval": ["@stoa/eval@workspace:packages/eval"],
+
+    "@stoa/inference": ["@stoa/inference@workspace:packages/inference"],
 
     "magic-string": ["magic-string@1.5.3", "", { "dependencies": { "@jridgewell/sourcemap-codec": "^1.6.0" } }, "sha512-0sEF9Kk18C0lziFk/Dkn8b3q4pCSNp19gNJeWY1FfjMFAjIgq/PgGCq9qzwoTRSVNRkR+lNG0lM7wnsncgmB1w=="],
 

@@ -82,6 +82,9 @@ const srcFiles = [
   path.join(root, "App.tsx"),
   ...scanFiles(path.join(root, "src"), (name) => /\.(ts|tsx)$/.test(name)),
   ...scanFiles(path.join(root, "gateway"), (name) => /\.ts$/.test(name)),
+  ...(fs.existsSync(path.join(root, "packages"))
+    ? scanFiles(path.join(root, "packages"), (name) => /\.ts$/.test(name))
+    : []),
 ];
 
 // 3. Validate bundled skills/*/SKILL.md frontmatter
@@ -251,6 +254,28 @@ if (boundaryViolations.length > 0) {
   );
 } else {
   pass("Inference layer boundary clean (zero imports from harness/components/controllers/store)");
+}
+
+// 12. Enforce zero nsh / src/ runtime coupling inside pure workspace packages (@stoa/core & @stoa/inference)
+const purePkgDirs = [
+  path.join(root, "packages/core/src"),
+  path.join(root, "packages/inference/src"),
+];
+const forbiddenPureImportRe = /\b(?:from|import)\s*(?:\(\s*)?["'](?:nsh(?:\/[^"']*)?|process|(?:\.\.\/)+src\/)/;
+const pureViolations: string[] = [];
+for (const dir of purePkgDirs) {
+  if (!fs.existsSync(dir)) continue;
+  for (const file of scanFiles(dir, (name) => name.endsWith(".ts") && !name.endsWith(".test.ts") && !name.endsWith(".spec.ts"))) {
+    const text = fs.readFileSync(file, "utf8");
+    if (forbiddenPureImportRe.test(text)) {
+      pureViolations.push(path.relative(root, file));
+    }
+  }
+}
+if (pureViolations.length > 0) {
+  fail(`Pure workspace package boundary violation (nsh/process/src import) in: ${pureViolations.join(", ")}`);
+} else {
+  pass("Pure workspace packages clean (@stoa/core & @stoa/inference have zero nsh/process/src coupling)");
 }
 
 if (failures > 0) {

@@ -29,6 +29,9 @@
   ],
   "private": true,
   "type": "module",
+  "workspaces": [
+    "packages/*"
+  ],
   "engines": {
     "nsh": ">=0.11.0"
   },
@@ -43,11 +46,14 @@
     "ota": "bun scripts/publish-ota.ts",
     "ota:ci": "gh workflow run publish-ota.yml --ref main",
     "ota:status": "bun scripts/publish-ota.ts --status",
-    "bench:local": "bun scripts/bench-local.ts",
-    "eval:harness": "bun scripts/eval-harness.ts",
-    "eval:traces": "bun scripts/inspect-traces.ts"
+    "bench:local": "bun packages/eval/src/bench-local.ts",
+    "eval:harness": "bun packages/eval/src/eval-harness.ts",
+    "eval:traces": "bun packages/eval/src/inspect-traces.ts",
+    "test:packages": "bun test packages/"
   },
   "dependencies": {
+    "@stoa/core": "workspace:*",
+    "@stoa/inference": "workspace:*",
     "ranlexer": "^0.3.0"
   }
 }
