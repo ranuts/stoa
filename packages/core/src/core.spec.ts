@@ -1,4 +1,9 @@
 import { describe, expect, test } from "bun:test";
+import {
+  matchAcpModeId,
+  normalizeAcpSessionUpdate,
+  selectAcpPermissionOption,
+} from "./protocol/acp";
 import { isContextOverflowError, maskSecretsForCloud, maskSecretsInPayload } from "./secret-mask";
 
 describe("@stoa/core pure package", () => {
@@ -38,5 +43,69 @@ describe("@stoa/core pure package", () => {
     expect(isContextOverflowError("request exceeds the available context size")).toBe(true);
     expect(isContextOverflowError("context_length_exceeded")).toBe(true);
     expect(isContextOverflowError("network timeout")).toBe(false);
+  });
+
+  test("ACP v1 protocol helpers normalize updates, map permission options, and match modes", () => {
+    expect(
+      normalizeAcpSessionUpdate({
+        sessionUpdate: "agent_message_chunk",
+        content: { type: "text", text: "Hello ACP" },
+      }),
+    ).toEqual({ kind: "content", text: "Hello ACP" });
+
+    expect(
+      normalizeAcpSessionUpdate({
+        sessionUpdate: "agent_thought_chunk",
+        content: { type: "text", text: "Reasoning..." },
+      }),
+    ).toEqual({ kind: "reasoning", text: "Reasoning..." });
+
+    const toolStart = normalizeAcpSessionUpdate({
+      sessionUpdate: "tool_call",
+      toolCallId: "tc-1",
+      title: "Edit App.tsx",
+      kind: "edit",
+      locations: [{ path: "/repo/App.tsx" }],
+      rawInput: { path: "/repo/App.tsx" },
+    });
+    expect(toolStart?.kind).toBe("tool");
+    if (toolStart?.kind === "tool") {
+      expect(toolStart.tool.phase).toBe("start");
+      expect(toolStart.tool.filePath).toBe("/repo/App.tsx");
+      expect(toolStart.tool.isEdit).toBe(true);
+    }
+
+    const plan = normalizeAcpSessionUpdate({
+      sessionUpdate: "plan",
+      entries: [
+        { content: "Inspect tests", status: "completed" },
+        { content: "Patch parser", status: "in_progress" },
+      ],
+    });
+    expect(plan).toEqual({
+      kind: "plan",
+      entries: [
+        { title: "Inspect tests", status: "done" },
+        { title: "Patch parser", status: "in_progress" },
+      ],
+    });
+
+    const opts = [
+      { optionId: "opt-once", name: "Allow once", kind: "allow_once" },
+      { optionId: "opt-always", name: "Allow always", kind: "allow_always" },
+      { optionId: "opt-reject", name: "Reject", kind: "reject_once" },
+    ];
+    expect(selectAcpPermissionOption(opts, "allow-once")).toBe("opt-once");
+    expect(selectAcpPermissionOption(opts, "allow-session")).toBe("opt-always");
+    expect(selectAcpPermissionOption(opts, "deny")).toBe("opt-reject");
+
+    const modes = [
+      { id: "plan", name: "Plan" },
+      { id: "default", name: "Default" },
+      { id: "accept-edits", name: "Accept Edits" },
+    ];
+    expect(matchAcpModeId("readonly", modes)).toBe("plan");
+    expect(matchAcpModeId("ask", modes)).toBe("default");
+    expect(matchAcpModeId("auto", modes)).toBe("accept-edits");
   });
 });

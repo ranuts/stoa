@@ -382,4 +382,85 @@ describe("Official CLI subprocess backends (Route B: claude / codex / gemini)", 
     );
     expect(topErrEvt?.error).toBe("auth expired");
   });
+
+  test("bridges Claude tool_use/tool_result, permission_denials, api errors, expired auth, and Codex tool events", () => {
+    const expiredAuth = parseClaudeAuthStatusOutput(
+      JSON.stringify({
+        loggedIn: true,
+        email: "dev@example.com",
+        loginExpiresAt: "2020-01-01T00:00:00.000Z",
+      }),
+    );
+    expect(expiredAuth.authStatus).toBe("needs_login");
+
+    const claudeAskSpec = buildCliSpawnArgs({
+      agent: "claude",
+      binaryPath: "/opt/homebrew/bin/claude",
+      prompt: "Check repo",
+      permissionMode: "ask",
+    });
+    expect(claudeAskSpec.args).toContain("plan");
+    expect(claudeAskSpec.args).not.toContain("default");
+
+    const claudeApiErr = parseClaudeStreamLine(
+      JSON.stringify({
+        type: "assistant",
+        is_api_error_message: true,
+        error: "account_on_hold",
+        message: { content: [{ type: "text", text: "Account restricted" }] },
+      }),
+    );
+    expect(claudeApiErr?.error).toContain("Account restricted");
+
+    const claudeToolStart = parseClaudeStreamLine(
+      JSON.stringify({
+        type: "assistant",
+        message: {
+          content: [
+            { type: "tool_use", id: "tu-1", name: "Edit", input: { file_path: "/repo/a.ts" } },
+          ],
+        },
+      }),
+    );
+    expect(claudeToolStart?.toolEvents?.[0]?.name).toBe("Edit");
+    expect(claudeToolStart?.toolEvents?.[0]?.filePath).toBe("/repo/a.ts");
+    expect(claudeToolStart?.toolEvents?.[0]?.isEdit).toBe(true);
+
+    const claudeToolDone = parseClaudeStreamLine(
+      JSON.stringify({
+        type: "user",
+        message: {
+          content: [{ type: "tool_result", tool_use_id: "tu-1", content: "Updated a.ts" }],
+        },
+      }),
+    );
+    expect(claudeToolDone?.toolEvents?.[0]?.phase).toBe("complete");
+    expect(claudeToolDone?.toolEvents?.[0]?.result).toBe("Updated a.ts");
+
+    const claudeDenied = parseClaudeStreamLine(
+      JSON.stringify({
+        type: "result",
+        is_error: false,
+        result: "Done",
+        permission_denials: [{ tool_name: "Bash" }],
+      }),
+    );
+    expect(claudeDenied?.authoritativeFinal).toBe(true);
+    expect(claudeDenied?.permissionDenials).toEqual(["Bash"]);
+
+    const codexCmd = parseCodexStreamLine(
+      JSON.stringify({
+        type: "item.completed",
+        item: {
+          id: "cmd-1",
+          type: "command_execution",
+          command: "bun test",
+          aggregated_output: "10 passed",
+          exit_code: 0,
+        },
+      }),
+    );
+    expect(codexCmd?.toolEvents?.[0]?.name).toBe("run_shell");
+    expect(codexCmd?.toolEvents?.[0]?.phase).toBe("complete");
+  });
 });

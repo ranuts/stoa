@@ -605,6 +605,7 @@ export async function executeAssistantTurn(ctx: AgentTurnContext): Promise<strin
         const cliMod = isCliUrl ? await import("../cli-backend") : null;
         const cliAgent = cliMod ? cliMod.parseCliBaseUrl(activeBaseUrl) : null;
         askedCli = cliAgent;
+        const cliUserSystem = ctx.customSystemPrompt.trim() || undefined;
         const result =
           cliAgent && cliMod
             ? await cliMod.streamCliBackend({
@@ -612,7 +613,8 @@ export async function executeAssistantTurn(ctx: AgentTurnContext): Promise<strin
               modelId: activeModelId,
               // A resumed CLI session is only sent the question
               history: withDocsInQuestion(hist),
-              systemPrompt: effectiveSystem,
+              // Never pollute external ACP/CLI agents with Stoa-internal tool instructions
+              systemPrompt: cliUserSystem,
               workspaceDir: ctx.workspaceDir,
               permissionMode: ctx.permissionMode(),
               reasoningEffort: effectiveEffort,
@@ -623,6 +625,67 @@ export async function executeAssistantTurn(ctx: AgentTurnContext): Promise<strin
                   ...s,
                   cliSessionIds: { ...s.cliSessionIds, [cliAgent]: sid },
                 }));
+              },
+              onToolEvent: (ev) => {
+                const existingIdx = executedTools.findIndex((t) => t.id === ev.id);
+                if (existingIdx >= 0) {
+                  const prev = executedTools[existingIdx];
+                  executedTools[existingIdx] = {
+                    ...prev,
+                    name: ev.name !== "tool" ? ev.name : prev.name,
+                    args: ev.args && ev.args !== "{}" ? ev.args : prev.args,
+                    result: ev.result ?? prev.result,
+                  };
+                } else {
+                  executedTools.push({
+                    id: ev.id,
+                    name: ev.name,
+                    args: ev.args || "{}",
+                    result: ev.result,
+                  });
+                }
+                if (ev.isEdit && ev.filePath) {
+                  const idx = deliverables.findIndex((d) => d.path === ev.filePath);
+                  const item: DeliverableFile = {
+                    path: ev.filePath,
+                    action: "edited",
+                    toolCallId: ev.id,
+                    timestamp: Date.now(),
+                  };
+                  if (idx >= 0) deliverables[idx] = item;
+                  else deliverables.push(item);
+                }
+                syncTools();
+              },
+              onPlanUpdate: (entries) => {
+                const nextPlan: PlanStep[] = entries.map((e, i) => ({
+                  id: `acp-plan-${i}`,
+                  title: e.title,
+                  status: e.status,
+                }));
+                ctx.updateSession(sessionId, (s) => ({
+                  ...s,
+                  messages: s.messages.map((m) =>
+                    m.id === assistantMsg.id ? { ...m, plan: nextPlan } : m,
+                  ),
+                }));
+              },
+              onPermissionRequest: async (req) => {
+                const outcome = await ctx.requestToolApproval({
+                  toolName: req.toolName,
+                  summary: req.summary,
+                  detail: req.detail,
+                  riskLevel: "normal",
+                });
+                return outcome.decision;
+              },
+              onPermissionDenied: (tools) => {
+                ctx.showNotice(
+                  tr(ctx.locale, "notices.cliPermissionDenied", {
+                    agent: cliMod.CLI_AGENT_DEFINITIONS[cliAgent]?.label ?? cliAgent,
+                    tools: tools.join(", "),
+                  }),
+                );
               },
               signal: ctx.abortSignal,
               onDelta: (delta) => {

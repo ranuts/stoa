@@ -161,6 +161,11 @@ export function CliBackendsCard(props: CliBackendsCardProps) {
                             {statusBadgeText()}
                           </Text>
                         </View>
+                        <If when={cli().transport === "acp"}>
+                          <View class="px-1.5 py-0.5 rounded bg-accent/15">
+                            <Text class="text-xs font-medium text-accent">ACP</Text>
+                          </View>
+                        </If>
                       </View>
                       <Text
                         class="text-xs text-muted-foreground mt-0.5"

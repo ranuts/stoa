@@ -1,0 +1,311 @@
+/**
+ * Agent Client Protocol (ACP v1) pure wire types & event normalization helpers.
+ * Runtime-agnostic (zero `nsh`, `node:*`, or `process` imports) so desktop,
+ * gateway, and pure-Bun tests share one exact ACP schema.
+ */
+
+export interface AcpJsonRpcRequest {
+  jsonrpc: "2.0";
+  id: number | string;
+  method: string;
+  params?: Record<string, unknown>;
+}
+
+export interface AcpJsonRpcNotification {
+  jsonrpc: "2.0";
+  method: string;
+  params?: Record<string, unknown>;
+}
+
+export interface AcpJsonRpcResponse {
+  jsonrpc: "2.0";
+  id: number | string;
+  result?: Record<string, unknown>;
+  error?: { code: number; message: string; data?: unknown };
+}
+
+export type AcpWireMessage = AcpJsonRpcRequest | AcpJsonRpcNotification | AcpJsonRpcResponse;
+
+export interface AcpAgentCapabilities {
+  loadSession?: boolean;
+  promptCapabilities?: {
+    image?: boolean;
+    audio?: boolean;
+    embeddedContext?: boolean;
+  };
+  sessionCapabilities?: {
+    resume?: Record<string, unknown>;
+    load?: Record<string, unknown>;
+    close?: Record<string, unknown>;
+    list?: Record<string, unknown>;
+    fork?: Record<string, unknown>;
+    additionalDirectories?: Record<string, unknown>;
+  };
+  mcpCapabilities?: {
+    http?: boolean;
+    sse?: boolean;
+  };
+}
+
+export interface AcpInitializeResult {
+  protocolVersion: number;
+  agentCapabilities?: AcpAgentCapabilities;
+  agentInfo?: { name?: string; version?: string; title?: string };
+  authMethods?: Array<{ id: string; name?: string; description?: string }>;
+}
+
+export interface AcpModelInfo {
+  modelId: string;
+  name?: string;
+  description?: string;
+}
+
+export interface AcpModeInfo {
+  id: string;
+  name?: string;
+  description?: string;
+}
+
+export interface AcpSessionNewResult {
+  sessionId: string;
+  models?: {
+    currentModelId?: string;
+    availableModels?: AcpModelInfo[];
+  };
+  modes?: {
+    currentModeId?: string;
+    availableModes?: AcpModeInfo[];
+  };
+}
+
+export type AcpContentBlock =
+  | { type: "text"; text: string }
+  | { type: "image"; data: string; mimeType: string }
+  | { type: "resource_link"; uri: string; name?: string; mimeType?: string };
+
+export interface AcpPlanEntry {
+  content: string;
+  status?: "pending" | "in_progress" | "completed" | (string & {});
+  priority?: "high" | "medium" | "low" | (string & {});
+}
+
+export interface AcpPermissionOption {
+  optionId: string;
+  name?: string;
+  kind?: "allow_once" | "allow_always" | "reject_once" | "reject_always" | (string & {});
+}
+
+export interface AcpPermissionRequestParams {
+  sessionId: string;
+  toolCall?: {
+    toolCallId?: string;
+    title?: string;
+    kind?: string;
+    rawInput?: unknown;
+    locations?: Array<{ path?: string; line?: number }>;
+  };
+  options: AcpPermissionOption[];
+}
+
+export interface AcpPromptResult {
+  stopReason?: string;
+  usage?: {
+    inputTokens?: number;
+    outputTokens?: number;
+    cachedReadTokens?: number;
+    thoughtTokens?: number;
+    totalTokens?: number;
+  };
+}
+
+export interface AcpNormalizedToolEvent {
+  phase: "start" | "update" | "complete" | "failed";
+  id: string;
+  name: string;
+  args: string;
+  result?: string;
+  filePath?: string;
+  isEdit?: boolean;
+}
+
+export type AcpNormalizedEvent =
+  | { kind: "content"; text: string }
+  | { kind: "reasoning"; text: string }
+  | { kind: "tool"; tool: AcpNormalizedToolEvent }
+  | { kind: "plan"; entries: Array<{ title: string; status: "pending" | "in_progress" | "done" }> }
+  | { kind: "usage"; promptTokens?: number; outputTokens?: number };
+
+export function isAcpRpcResponse(msg: unknown): msg is AcpJsonRpcResponse {
+  if (!msg || typeof msg !== "object") return false;
+  const r = msg as Record<string, unknown>;
+  return ("id" in r) && !("method" in r);
+}
+
+export function isAcpRpcRequest(msg: unknown): msg is AcpJsonRpcRequest {
+  if (!msg || typeof msg !== "object") return false;
+  const r = msg as Record<string, unknown>;
+  return "id" in r && typeof r.method === "string";
+}
+
+export function isAcpRpcNotification(msg: unknown): msg is AcpJsonRpcNotification {
+  if (!msg || typeof msg !== "object") return false;
+  const r = msg as Record<string, unknown>;
+  return !("id" in r) && typeof r.method === "string";
+}
+
+/**
+ * Selects the best matching ACP permission `optionId` for a Stoa HITL decision.
+ * Returns `null` when no matching option exists (caller should return `{ outcome: "cancelled" }`).
+ */
+export function selectAcpPermissionOption(
+  options: readonly AcpPermissionOption[],
+  decision: "allow-once" | "allow-session" | "deny",
+): string | null {
+  if (options.length === 0) return null;
+  const preferredKinds: string[] =
+    decision === "allow-session"
+      ? ["allow_always", "allow_once"]
+      : decision === "allow-once"
+        ? ["allow_once", "allow_always"]
+        : ["reject_once", "reject_always"];
+  for (const kind of preferredKinds) {
+    const hit = options.find((o) => o.kind === kind);
+    if (hit) return hit.optionId;
+  }
+  const regex =
+    decision === "deny" ? /reject|deny|cancel|no/i : /allow|approve|accept|yes/i;
+  const byName = options.find((o) => o.name && regex.test(o.name));
+  return byName?.optionId ?? null;
+}
+
+/**
+ * Maps Stoa's 3-tier permission mode (`readonly` | `ask` | `auto`) to the closest
+ * mode ID advertised by an ACP server's `session/new` response.
+ */
+export function matchAcpModeId(
+  permissionMode: "readonly" | "ask" | "auto",
+  availableModes?: readonly AcpModeInfo[],
+): string | null {
+  if (!availableModes || availableModes.length === 0) return null;
+  const patterns: RegExp[] =
+    permissionMode === "readonly"
+      ? [/^plan$/i, /read[-_ ]?only/i, /plan/i]
+      : permissionMode === "auto"
+        ? [/^accept[-_]?edits$/i, /^auto$/i, /^bypass/i, /accept/i]
+        : [/^default$/i, /^manual$/i, /^ask$/i, /review/i, /^plan$/i];
+  for (const re of patterns) {
+    const hit = availableModes.find((m) => re.test(m.id) || (m.name && re.test(m.name)));
+    if (hit) return hit.id;
+  }
+  return null;
+}
+
+function extractTextFromContentField(raw: unknown): string {
+  if (typeof raw === "string") return raw;
+  if (Array.isArray(raw)) {
+    return raw
+      .map((item) => extractTextFromContentField(item))
+      .filter(Boolean)
+      .join("\n");
+  }
+  if (raw && typeof raw === "object") {
+    const obj = raw as Record<string, unknown>;
+    if (typeof obj.text === "string") return obj.text;
+    if (obj.content) return extractTextFromContentField(obj.content);
+    if (typeof obj.output === "string") return obj.output;
+  }
+  return "";
+}
+
+function stringifyCompact(val: unknown): string {
+  if (val === undefined || val === null) return "";
+  if (typeof val === "string") return val;
+  try {
+    return JSON.stringify(val);
+  } catch {
+    return String(val);
+  }
+}
+
+/**
+ * Converts a single ACP `session/update` payload into a normalized event for Stoa UI.
+ */
+export function normalizeAcpSessionUpdate(
+  update: Record<string, unknown>,
+): AcpNormalizedEvent | null {
+  const kind = String(update.sessionUpdate ?? update.type ?? "");
+  if (kind === "agent_message_chunk") {
+    const text = extractTextFromContentField(update.content);
+    return text ? { kind: "content", text } : null;
+  }
+  if (kind === "agent_thought_chunk") {
+    const text = extractTextFromContentField(update.content);
+    return text ? { kind: "reasoning", text } : null;
+  }
+  if (kind === "tool_call" || kind === "tool_call_update") {
+    const id = String(update.toolCallId ?? update.id ?? `acp_tc_${Date.now()}`);
+    const title = String(update.title ?? update.name ?? update.kind ?? "tool");
+    const rawStatus = String(update.status ?? "").toLowerCase();
+    const phase: AcpNormalizedToolEvent["phase"] =
+      rawStatus === "completed" || rawStatus === "done" || rawStatus === "success"
+        ? "complete"
+        : rawStatus === "failed" || rawStatus === "error" || rawStatus === "cancelled"
+          ? "failed"
+          : kind === "tool_call"
+            ? "start"
+            : "update";
+    const locations = Array.isArray(update.locations)
+      ? (update.locations as Array<{ path?: string }>)
+      : [];
+    const filePath = locations.find((l) => typeof l.path === "string" && l.path.trim())?.path;
+    const rawInput = update.rawInput ?? update.input;
+    const args = stringifyCompact(rawInput) || (filePath ? JSON.stringify({ path: filePath }) : "{}");
+    const rawOutText =
+      extractTextFromContentField(update.content) ||
+      stringifyCompact(update.rawOutput ?? update.output);
+    const toolKind = String(update.kind ?? "").toLowerCase();
+    const isEdit =
+      toolKind === "edit" ||
+      toolKind === "write" ||
+      /edit|write|create|patch/i.test(title);
+    return {
+      kind: "tool",
+      tool: {
+        phase,
+        id,
+        name: title,
+        args,
+        result: rawOutText ? rawOutText.slice(0, 2000) : undefined,
+        filePath,
+        isEdit,
+      },
+    };
+  }
+  if (kind === "plan" && Array.isArray(update.entries)) {
+    const entries = (update.entries as AcpPlanEntry[])
+      .filter((e) => typeof e?.content === "string" && e.content.trim().length > 0)
+      .map((e) => ({
+        title: e.content.trim(),
+        status: (e.status === "completed"
+          ? "done"
+          : e.status === "in_progress"
+            ? "in_progress"
+            : "pending") as "pending" | "in_progress" | "done",
+      }));
+    return entries.length > 0 ? { kind: "plan", entries } : null;
+  }
+  if (kind === "usage_update") {
+    const meta = update._meta as
+      | { antigravity?: { turnUsage?: { inputTokens?: number; outputTokens?: number } } }
+      | undefined;
+    const tu = meta?.antigravity?.turnUsage;
+    if (tu && (typeof tu.inputTokens === "number" || typeof tu.outputTokens === "number")) {
+      return {
+        kind: "usage",
+        promptTokens: typeof tu.inputTokens === "number" ? tu.inputTokens : undefined,
+        outputTokens: typeof tu.outputTokens === "number" ? tu.outputTokens : undefined,
+      };
+    }
+  }
+  return null;
+}

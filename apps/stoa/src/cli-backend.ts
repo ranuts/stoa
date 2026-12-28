@@ -2,6 +2,8 @@ import * as fs from "fs/promises";
 import os from "os";
 import process, { spawn } from "process";
 import { signal } from "nsh";
+import type { AcpContentBlock, AcpNormalizedToolEvent } from "@stoa/core/protocol";
+import { getOrCreateAcpClient, probeAcpServer, type AcpServerLaunchSpec } from "./acp-client";
 import type { StreamChatResult } from "./inference/client";
 import type { CloudProviderId } from "./inference/cloud-presets";
 import { detectPlatform, nvmBinDirs, userProgramPath } from "./platform";
@@ -10,6 +12,15 @@ import type { ChatMessage, ReasoningEffort, Session, TurnMetrics } from "./types
 
 export type BuiltinCliAgentId = "claude" | "codex" | "gemini" | "agy";
 export type CliAgentId = BuiltinCliAgentId | (string & {});
+
+export interface CliAcpConfig {
+  /** Binary names probed in priority order for ACP stdio transport (e.g. `["claude-agent-acp", "claude-code-acp"]`). */
+  binaries: string[];
+  /** CLI arguments passed to launch the ACP stdio server (e.g. `["acp", "--stdio"]`). */
+  args: string[];
+  /** Optional command to install an external ACP adapter when not bundled with the CLI. */
+  adapterInstallCmd?: string;
+}
 
 export interface CliAgentDefinition {
   id: CliAgentId;
@@ -24,6 +35,8 @@ export interface CliAgentDefinition {
   loginCmd: string;
   /** True when the CLI accepts system prompt via a dedicated CLI flag instead of inlining into the prompt. */
   supportsSystemPromptFlag?: boolean;
+  /** Optional Agent Client Protocol (ACP v1) stdio transport preferred over raw stream-json piping. */
+  acp?: CliAcpConfig;
 }
 
 export type CliAuthStatus = "ready" | "needs_login" | "not_installed" | "unknown";
@@ -40,6 +53,8 @@ export interface DetectedCliAgent {
   installed: boolean;
   authStatus: CliAuthStatus;
   accountLabel?: string;
+  /** Whether the agent is running over standard ACP v1 or raw CLI stream-json fallback. */
+  transport?: "acp" | "cli";
   discoveredModels: string[];
   binaryPath: string;
   version: string;
@@ -72,9 +87,13 @@ export interface ParsedCliDelta {
   contentDelta?: string;
   reasoningDelta?: string;
   finalContent?: string;
+  /** True when `finalContent` is the terminal result summary (replaces prior partial fallbacks instead of duplicating). */
+  authoritativeFinal?: boolean;
   sessionId?: string;
   outputTokens?: number;
   promptTokens?: number;
+  toolEvents?: AcpNormalizedToolEvent[];
+  permissionDenials?: string[];
   error?: string;
 }
 
@@ -230,15 +249,23 @@ export function parseClaudeAuthStatusOutput(raw: string): {
       subscriptionType?: string;
       planTier?: string;
       authMethod?: string;
+      loginExpiresAt?: string;
     };
     if (obj.loggedIn === true) {
       const sub = obj.subscriptionType
         ? obj.subscriptionType.charAt(0).toUpperCase() + obj.subscriptionType.slice(1)
         : obj.authMethod || "";
       const parts = [sub, obj.email].filter((p): p is string => Boolean(p && p.trim()));
+      const accountLabel = parts.length > 0 ? parts.join(" · ") : undefined;
+      if (typeof obj.loginExpiresAt === "string" && obj.loginExpiresAt.trim()) {
+        const expMs = Date.parse(obj.loginExpiresAt);
+        if (Number.isFinite(expMs) && expMs < Date.now()) {
+          return { authStatus: "needs_login", accountLabel };
+        }
+      }
       return {
         authStatus: "ready",
-        accountLabel: parts.length > 0 ? parts.join(" · ") : undefined,
+        accountLabel,
       };
     }
     if (obj.loggedIn === false) {
@@ -384,13 +411,92 @@ export function parseClaudeStreamLine(line: string): ParsedCliDelta | null {
   }
 
   if (type === "assistant" && obj.message && typeof obj.message === "object") {
-    const msg = obj.message as { content?: Array<{ type?: string; text?: string; thinking?: string }> };
+    const msg = obj.message as {
+      content?: Array<{
+        type?: string;
+        id?: string;
+        name?: string;
+        input?: unknown;
+        text?: string;
+        thinking?: string;
+      }>;
+    };
     if (Array.isArray(msg.content)) {
       const text = msg.content
         .filter((b) => b.type === "text" && typeof b.text === "string")
         .map((b) => b.text ?? "")
         .join("");
-      if (text) return { finalContent: text, sessionId };
+      if (obj.is_api_error_message === true || typeof obj.error === "string") {
+        return { error: text || String(obj.error ?? "Claude CLI API error"), sessionId };
+      }
+      const toolEvents: AcpNormalizedToolEvent[] = [];
+      for (const b of msg.content) {
+        if (b.type === "tool_use" && b.name) {
+          let args = "{}";
+          let filePath: string | undefined;
+          try {
+            args = JSON.stringify(b.input ?? {});
+            if (b.input && typeof b.input === "object") {
+              const inp = b.input as Record<string, unknown>;
+              const p = inp.file_path ?? inp.path;
+              if (typeof p === "string" && p.trim()) filePath = p.trim();
+            }
+          } catch {
+            // ignore unserializable input
+          }
+          toolEvents.push({
+            phase: "start",
+            id: b.id || `claude_tc_${toolEvents.length}`,
+            name: b.name,
+            args,
+            filePath,
+            isEdit: /edit|write|notebookedit/i.test(b.name),
+          });
+        }
+      }
+      if (text || toolEvents.length > 0) {
+        return {
+          finalContent: text || undefined,
+          toolEvents: toolEvents.length > 0 ? toolEvents : undefined,
+          sessionId,
+        };
+      }
+    }
+    return null;
+  }
+
+  if (type === "user" && obj.message && typeof obj.message === "object") {
+    const msg = obj.message as {
+      content?: Array<{
+        type?: string;
+        tool_use_id?: string;
+        content?: unknown;
+        is_error?: boolean;
+      }>;
+    };
+    if (Array.isArray(msg.content)) {
+      const toolEvents: AcpNormalizedToolEvent[] = [];
+      for (const b of msg.content) {
+        if (b.type === "tool_result" && b.tool_use_id) {
+          const out =
+            typeof b.content === "string"
+              ? b.content
+              : Array.isArray(b.content)
+                ? b.content
+                    .map((c) => (typeof (c as { text?: unknown })?.text === "string" ? String((c as { text: string }).text) : ""))
+                    .filter(Boolean)
+                    .join("\n")
+                : "";
+          toolEvents.push({
+            phase: b.is_error ? "failed" : "complete",
+            id: b.tool_use_id,
+            name: "tool",
+            args: "{}",
+            result: out.slice(0, 2000),
+          });
+        }
+      }
+      if (toolEvents.length > 0) return { toolEvents, sessionId };
     }
     return null;
   }
@@ -401,11 +507,19 @@ export function parseClaudeStreamLine(line: string): ParsedCliDelta | null {
       return { error: errText };
     }
     const usage = obj.usage as { input_tokens?: number; output_tokens?: number } | undefined;
+    const rawDenials = Array.isArray(obj.permission_denials)
+      ? (obj.permission_denials as Array<{ tool_name?: string; tool?: string }>)
+      : [];
+    const permissionDenials = rawDenials
+      .map((d) => String(d?.tool_name ?? d?.tool ?? "").trim())
+      .filter(Boolean);
     return {
       finalContent: typeof obj.result === "string" ? obj.result : undefined,
+      authoritativeFinal: true,
       sessionId,
       promptTokens: typeof usage?.input_tokens === "number" ? usage.input_tokens : undefined,
       outputTokens: typeof usage?.output_tokens === "number" ? usage.output_tokens : undefined,
+      permissionDenials: permissionDenials.length > 0 ? permissionDenials : undefined,
     };
   }
 
@@ -440,11 +554,64 @@ export function parseCodexStreamLine(line: string): ParsedCliDelta | null {
     return { sessionId: obj.thread_id.trim() };
   }
   if (
-    (type === "item.completed" || type === "item.updated") &&
+    (type === "item.started" || type === "item.completed" || type === "item.updated") &&
     obj.item &&
     typeof obj.item === "object"
   ) {
-    const item = obj.item as { type?: string; text?: string; content?: Array<{ text?: string }> };
+    const item = obj.item as {
+      id?: string;
+      type?: string;
+      text?: string;
+      command?: string;
+      aggregated_output?: string;
+      exit_code?: number;
+      status?: string;
+      tool?: string;
+      changes?: Array<{ path?: string; kind?: string }>;
+      content?: Array<{ text?: string }>;
+    };
+    if (
+      item.type === "command_execution" ||
+      item.type === "file_change" ||
+      item.type === "mcp_tool_call" ||
+      item.type === "web_search"
+    ) {
+      const id = item.id || `codex_tc_${item.type}`;
+      const phase: AcpNormalizedToolEvent["phase"] =
+        type === "item.started"
+          ? "start"
+          : item.status === "failed" || (typeof item.exit_code === "number" && item.exit_code !== 0)
+            ? "failed"
+            : type === "item.completed"
+              ? "complete"
+              : "update";
+      const filePath = item.changes?.[0]?.path;
+      const name =
+        item.type === "command_execution"
+          ? "run_shell"
+          : item.type === "file_change"
+            ? "edit_file"
+            : item.tool || item.type;
+      const args =
+        item.command
+          ? JSON.stringify({ command: item.command })
+          : filePath
+            ? JSON.stringify({ path: filePath })
+            : "{}";
+      return {
+        toolEvents: [
+          {
+            phase,
+            id,
+            name,
+            args,
+            result: item.aggregated_output ? item.aggregated_output.slice(0, 2000) : undefined,
+            filePath,
+            isEdit: item.type === "file_change",
+          },
+        ],
+      };
+    }
     const text =
       typeof item.text === "string"
         ? item.text
@@ -626,6 +793,11 @@ const claudeDriver: CliAgentDriver = {
     installCmd: "npm install -g @anthropic-ai/claude-code",
     loginCmd: "claude login",
     supportsSystemPromptFlag: true,
+    acp: {
+      binaries: ["claude-agent-acp", "claude-code-acp"],
+      args: [],
+      adapterInstallCmd: "bun add -g @agentclientprotocol/claude-agent-acp",
+    },
   },
   async probeAuthAndModels(ctx) {
     const res = await ctx.runProbe(ctx.binaryPath, ["auth", "status"], ctx.mergedPath, 3500);
@@ -674,12 +846,11 @@ const claudeDriver: CliAgentDriver = {
     if (input.systemPrompt && input.systemPrompt.trim()) {
       args.push("--append-system-prompt", input.systemPrompt.trim());
     }
-    if (input.permissionMode === "readonly") {
-      args.push("--permission-mode", "plan");
-    } else if (input.permissionMode === "auto") {
+    if (input.permissionMode === "auto") {
       args.push("--permission-mode", "acceptEdits");
     } else {
-      args.push("--permission-mode", "default");
+      // Non-interactive `-p` fallback cannot answer permission prompts (and `"default"` is deprecated in Claude 2.1+)
+      args.push("--permission-mode", "plan");
     }
     if (cleanWorkspace) {
       args.push("--add-dir", cleanWorkspace);
@@ -708,6 +879,11 @@ const codexDriver: CliAgentDriver = {
     models: ["gpt-5.4", "gpt-5.3-codex", "o3"],
     installCmd: "npm install -g @openai/codex",
     loginCmd: "codex login",
+    acp: {
+      binaries: ["codex-acp"],
+      args: [],
+      adapterInstallCmd: "bun add -g @zed-industries/codex-acp",
+    },
   },
   async probeAuthAndModels(ctx) {
     const res = await ctx.runProbe(ctx.binaryPath, ["login", "status"], ctx.mergedPath, 3500);
@@ -790,6 +966,10 @@ const geminiDriver: CliAgentDriver = {
     models: ["auto", "gemini-2.5-pro", "gemini-2.5-flash"],
     installCmd: "npm install -g @google/gemini-cli",
     loginCmd: "gemini",
+    acp: {
+      binaries: ["gemini"],
+      args: ["--experimental-acp"],
+    },
   },
   async probeAuthAndModels(ctx) {
     let accountLabel: string | undefined;
@@ -894,6 +1074,10 @@ const agyDriver: CliAgentDriver = {
     models: ["gemini-4-neon-high", "gemini-4-carbon-high", "claude-sonnet-5-5-high"],
     installCmd: "agy install",
     loginCmd: "agy login",
+    acp: {
+      binaries: ["agy"],
+      args: ["acp", "--stdio"],
+    },
   },
   async probeAuthAndModels(ctx) {
     // Query live models directly from `agy models` stdout only on exit code 0 (never reading credential secrets)
@@ -1035,6 +1219,15 @@ export async function probeCliModelsByBaseUrl(baseUrl: string): Promise<string[]
  * for version, login readiness, account label, and dynamically discovered models —
  * without ever reading or touching OAuth tokens or credential secrets.
  */
+async function resolveAcpBinaryPath(acp?: CliAcpConfig): Promise<string | null> {
+  if (!acp) return null;
+  for (const name of acp.binaries) {
+    const found = await resolveCliBinaryPath(name);
+    if (found) return found;
+  }
+  return null;
+}
+
 export async function detectInstalledCliAgents(): Promise<DetectedCliAgent[]> {
   const mergedPath = await userProgramPath();
   const home = (() => {
@@ -1048,8 +1241,11 @@ export async function detectInstalledCliAgents(): Promise<DetectedCliAgent[]> {
   const results = await Promise.all(
     drivers.map(async (driver): Promise<DetectedCliAgent> => {
       const def = driver.definition;
-      const bin = await resolveCliBinaryPath(def.binaryName);
-      if (!bin) {
+      const [bin, acpBin] = await Promise.all([
+        resolveCliBinaryPath(def.binaryName),
+        resolveAcpBinaryPath(def.acp),
+      ]);
+      if (!bin && !acpBin) {
         return {
           id: def.id,
           providerId: def.providerId,
@@ -1064,14 +1260,28 @@ export async function detectInstalledCliAgents(): Promise<DetectedCliAgent[]> {
           loginCmd: def.loginCmd,
         };
       }
+      const primaryBin = bin || acpBin!;
       const [version, probe] = await Promise.all([
-        readCliVersion(bin, mergedPath),
-        driver.probeAuthAndModels({
-          binaryPath: bin,
-          mergedPath,
-          home,
-          runProbe: runCliProbe,
-        }),
+        bin ? readCliVersion(bin, mergedPath) : Promise.resolve(""),
+        bin
+          ? driver.probeAuthAndModels({
+              binaryPath: bin,
+              mergedPath,
+              home,
+              runProbe: runCliProbe,
+            })
+          : probeAcpServer({
+              key: def.id,
+              binaryPath: acpBin!,
+              args: def.acp?.args ?? [],
+            }).then((acpRes) => ({
+              authStatus: (acpRes.ok ? "ready" : "needs_login") as CliAuthStatus,
+              accountLabel: undefined,
+              discoveredModels:
+                acpRes.models.length > 0
+                  ? acpRes.models.map((m) => m.modelId)
+                  : [...def.models],
+            })),
       ]);
       return {
         id: def.id,
@@ -1081,8 +1291,9 @@ export async function detectInstalledCliAgents(): Promise<DetectedCliAgent[]> {
         installed: true,
         authStatus: probe.authStatus,
         accountLabel: probe.accountLabel,
+        transport: acpBin ? "acp" : "cli",
         discoveredModels: probe.discoveredModels,
-        binaryPath: bin,
+        binaryPath: primaryBin,
         version,
         installCmd: def.installCmd,
         loginCmd: def.loginCmd,
@@ -1187,6 +1398,15 @@ export interface StreamCliBackendParams {
   onSessionId?: (sessionId: string) => void;
   signal?: AbortSignal;
   onDelta?: (delta: { content?: string; reasoning?: string }) => void;
+  onToolEvent?: (ev: AcpNormalizedToolEvent) => void;
+  onPlanUpdate?: (entries: Array<{ title: string; status: "pending" | "in_progress" | "done" }>) => void;
+  onPermissionRequest?: (req: {
+    toolName: string;
+    summary: string;
+    detail: string;
+    options: Array<{ id: string; label: string; kind?: string }>;
+  }) => Promise<"allow-once" | "allow-session" | "deny">;
+  onPermissionDenied?: (tools: string[]) => void;
 }
 
 function getTempDir(): string {
@@ -1247,14 +1467,16 @@ export async function streamCliBackend(
     throw new Error(`Unknown CLI agent driver: ${params.agent}`);
   }
   const def = driver.definition;
-  const binaryPath = await resolveCliBinaryPath(def.binaryName);
-  if (!binaryPath) {
+  const [binaryPath, acpBinaryPath] = await Promise.all([
+    resolveCliBinaryPath(def.binaryName),
+    resolveAcpBinaryPath(def.acp),
+  ]);
+  if (!binaryPath && !acpBinaryPath) {
     throw new Error(
       `${def.label} not found on this machine. Install via \`${def.installCmd}\` and sign in with \`${def.loginCmd}\`.`,
     );
   }
 
-  const mergedPath = await userProgramPath();
   // Always mask secrets across all history turns and system prompt before invoking cloud-backed CLIs.
   const maskedHistory = params.history.map((m) => ({
     ...m,
@@ -1263,6 +1485,72 @@ export async function streamCliBackend(
   const maskedSystemPrompt = params.systemPrompt
     ? maskSecretsForCloud(params.systemPrompt).text
     : undefined;
+
+  // ACP-First: prefer persistent JSON-RPC 2.0 Agent Client Protocol (real-time tool events,
+  // plans, native images, and bidirectional HITL permission prompts) whenever an ACP binary exists.
+  if (acpBinaryPath && def.acp) {
+    const cwd = cliWorkingDir(params.workspaceDir, os.homedir());
+    const launch: AcpServerLaunchSpec = {
+      key: def.id,
+      binaryPath: acpBinaryPath,
+      args: def.acp.args,
+      cwd,
+    };
+    let acpEmittedAnyDelta = false;
+    try {
+      const client = await getOrCreateAcpClient(launch);
+      await client.initialize();
+      const latestTurn = maskedHistory[maskedHistory.length - 1];
+      const useResume = Boolean(params.resumeSessionId);
+      const promptText =
+        useResume && latestTurn
+          ? latestTurn.content.trim() || "Please inspect the attached image(s)."
+          : buildCliConversationPrompt(maskedHistory, maskedSystemPrompt);
+      const promptBlocks: AcpContentBlock[] = [];
+      const supportsInlineImage = Boolean(client.capabilities?.promptCapabilities?.image);
+      const latestUser = [...params.history].reverse().find((m) => m.role === "user");
+      if (supportsInlineImage && latestUser?.images && latestUser.images.length > 0) {
+        for (const img of latestUser.images) {
+          const m = img.dataUrl.match(/^data:([^;]+);base64,(.+)$/);
+          if (m?.[1] && m[2]) {
+            promptBlocks.push({ type: "image", mimeType: m[1], data: m[2] });
+          }
+        }
+      }
+      promptBlocks.push({ type: "text", text: promptText });
+      return await client.runPromptTurn({
+        launch,
+        promptBlocks,
+        modelId: params.modelId || def.defaultModel,
+        permissionMode: params.permissionMode ?? "ask",
+        resumeSessionId: params.resumeSessionId,
+        signal: params.signal,
+        callbacks: {
+          onDelta: (d) => {
+            acpEmittedAnyDelta = true;
+            params.onDelta?.(d);
+          },
+          onToolEvent: params.onToolEvent,
+          onPlanUpdate: params.onPlanUpdate,
+          onSessionId: params.onSessionId,
+          onPermissionRequest: params.onPermissionRequest,
+        },
+      });
+    } catch (acpErr) {
+      if (params.signal?.aborted || acpEmittedAnyDelta || !binaryPath) {
+        throw acpErr;
+      }
+      // If ACP server failed before streaming any output (e.g. older CLI without ACP flag), fall back to CLI pipe
+    }
+  }
+
+  if (!binaryPath) {
+    throw new Error(
+      `${def.label} not found on this machine. Install via \`${def.installCmd}\` and sign in with \`${def.loginCmd}\`.`,
+    );
+  }
+
+  const mergedPath = await userProgramPath();
   const { dir: tempImageDir, paths: tempImagePaths } = await materializeLatestImages(params.history);
 
   const runOnce = (resumeId?: string): Promise<StreamChatResult> => {
@@ -1367,6 +1655,9 @@ export async function streamCliBackend(
       }
 
       let emittedAnyDelta = false;
+      let sawToolSinceLastText = false;
+      let authoritativeFallback = "";
+      const deniedTools = new Set<string>();
       child.on("stdout", (line) => {
         if (settled) return;
         resetIdleTimer();
@@ -1379,18 +1670,35 @@ export async function streamCliBackend(
           if (parsed.error) {
             streamError = parsed.error;
           }
+          if (parsed.toolEvents) {
+            sawToolSinceLastText = true;
+            for (const ev of parsed.toolEvents) {
+              params.onToolEvent?.(ev);
+            }
+          }
+          if (parsed.permissionDenials) {
+            for (const t of parsed.permissionDenials) deniedTools.add(t);
+          }
           if (parsed.reasoningDelta) {
             emittedAnyDelta = true;
             streamedReasoning += parsed.reasoningDelta;
             params.onDelta?.({ reasoning: parsed.reasoningDelta });
           }
           if (parsed.contentDelta) {
+            const sep =
+              sawToolSinceLastText && streamedContent.length > 0 && !/\s$/.test(streamedContent)
+                ? "\n\n"
+                : "";
+            sawToolSinceLastText = false;
             emittedAnyDelta = true;
-            streamedContent += parsed.contentDelta;
-            params.onDelta?.({ content: parsed.contentDelta });
+            const piece = `${sep}${parsed.contentDelta}`;
+            streamedContent += piece;
+            params.onDelta?.({ content: piece });
           }
           if (parsed.finalContent) {
-            if (finalFallbackChunks[finalFallbackChunks.length - 1] !== parsed.finalContent) {
+            if (parsed.authoritativeFinal) {
+              authoritativeFallback = parsed.finalContent;
+            } else if (finalFallbackChunks[finalFallbackChunks.length - 1] !== parsed.finalContent) {
               finalFallbackChunks.push(parsed.finalContent);
             }
           }
@@ -1433,11 +1741,14 @@ export async function streamCliBackend(
           reject(err);
           return;
         }
-        const finalFallbackContent = finalFallbackChunks.join("\n\n").trim();
+        const finalFallbackContent = (authoritativeFallback || finalFallbackChunks.join("\n\n")).trim();
         if (!streamedContent && finalFallbackContent) {
           streamedContent = finalFallbackContent;
           emittedAnyDelta = true;
           params.onDelta?.({ content: finalFallbackContent });
+        }
+        if (deniedTools.size > 0) {
+          params.onPermissionDenied?.(Array.from(deniedTools));
         }
         const outcome = cliExitOutcome(exitCode, streamedContent, sawStructuredEvent);
         if (outcome === "failed") {

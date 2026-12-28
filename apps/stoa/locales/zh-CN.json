@@ -510,6 +510,7 @@
     "missingJsRuntime": "连接手机和浏览器登录需要一个免费的小程序 Bun，这台电脑上还没有。请在这一页点「安装」，装好后再试一次。",
     "modelRefused": "模型拒绝回答这个请求。可以换个说法，或换一个模型。",
     "repetitionLoopStopped": "检测到模型陷入重复输出，已自动停止生成。",
+    "cliPermissionDenied": "{{agent}} 因权限受限跳过了 {{tools}}（切换到自动执行或安装 ACP 适配器即可实时审批）。",
     "mcpCredentialsUnreadable": "读不到已保存的登录信息。请先解锁系统钥匙串，再重新连接。"
   },
   "tools": {

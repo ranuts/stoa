@@ -48,6 +48,7 @@
     "test:packages": "bun test packages/",
     "test:relay": "cd apps/relay && bun test",
     "test:e2e": "bun scripts/test-gateway-e2e.ts",
+    "smoke:live": "bun scripts/smoke-live.ts",
     "build": "cd apps/stoa && nsh build",
     "dev": "cd apps/stoa && nsh dev",
     "deploy:ota": "bunx wrangler@4.177.0 deploy --config apps/ota/wrangler.jsonc",

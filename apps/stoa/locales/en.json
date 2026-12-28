@@ -510,6 +510,7 @@
     "missingJsRuntime": "Phone access and browser sign-in need Bun, a small free program this computer does not have yet. Press Install on this page, then try again.",
     "modelRefused": "The model declined to answer. Rephrase the request or choose another model.",
     "repetitionLoopStopped": "Stopped early because the model started repeating itself.",
+    "cliPermissionDenied": "{{agent}} skipped {{tools}} because permission confirmation requires Auto mode or an ACP adapter.",
     "mcpCredentialsUnreadable": "The saved credentials could not be read. Unlock the system keychain, then connect again."
   },
   "tools": {
