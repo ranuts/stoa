@@ -65,7 +65,7 @@ function renderInline(raw: string): string {
   });
 
   out = out.replace(
-    /\[([^\]]+)\]\(((?:https?:\/\/|\/)[^\s)]+)\)/g,
+    /\[([^\]]+)\]\(((?:https?:\/\/|\/(?!\/))[^\s)]+)\)/g,
     (_, label: string, href: string) => {
       const external = href.startsWith("http");
       const extra = external ? ` target="_blank" rel="noopener noreferrer"` : "";

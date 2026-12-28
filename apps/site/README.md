@@ -6,7 +6,7 @@ Static homepage and cross-platform download portal for **[stoa.chaxus.com](https
 
 - `src/` — Bilingual (`en` / `zh-CN`) static page renderers, platform download matrix (macOS, Windows, Linux, Android, iOS), SEO/GEO metadata, and client-side enhancements.
 - `scripts/build.ts` — Static site builder outputting production assets into `apps/site/dist/`.
-- `public/` — Transparent icons, `_headers`, `_redirects`, and static assets.
+- `public/` — Transparent icons, `_headers`, and static assets.
 - `wrangler.jsonc` — Cloudflare Workers Static Assets deployment config (`stoa.chaxus.com`).
 
 ## Commands

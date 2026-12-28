@@ -181,6 +181,7 @@ export async function executeSingleToolCall(
     let approved = true;
     let denialFeedback: string | undefined;
     let blockedSensitive = false;
+    let approvedSensitiveRead = false;
 
     if (isReadFsTool(tc.name)) {
       let rawTargetPath = "";
@@ -213,6 +214,7 @@ export async function executeSingleToolCall(
             scopeLabel: readGuard.isSensitive ? undefined : readGuard.resolvedPath,
           });
           approved = outcome.decision !== "deny";
+          approvedSensitiveRead = approved && readGuard.isSensitive;
           denialFeedback = outcome.feedback;
         }
       }
@@ -305,8 +307,9 @@ export async function executeSingleToolCall(
           ),
         }));
       }
+      const EXTERNAL_TOOL_TIMEOUT_MS = 60_000;
       const stoppable = <T>(call: Promise<T>) =>
-        withToolTimeout(tc.name, 0, () => call, undefined, ctx.abortSignal);
+        withToolTimeout(tc.name, EXTERNAL_TOOL_TIMEOUT_MS, () => call, undefined, ctx.abortSignal);
       const extraOut = ctx.callExtraMcpTool
         ? await stoppable(ctx.callExtraMcpTool(tc.name, tc.args))
         : null;
@@ -348,7 +351,10 @@ export async function executeSingleToolCall(
                           }));
                         }
                       : undefined,
-                    { signal: ctx.abortSignal },
+                    {
+                      signal: ctx.abortSignal,
+                      allowSensitiveRead: approvedSensitiveRead,
+                    },
                   );
       } catch (toolErr) {
         rawOut = `Error running ${tc.name}: ${toolErr instanceof Error ? toolErr.message : String(toolErr)}`;

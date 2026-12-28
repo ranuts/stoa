@@ -1,8 +1,8 @@
 const SECRET_PATTERNS: Array<{ name: string; re: RegExp }> = [
-  { name: "PRIVATE_KEY", re: /-----BEGIN [A-Z ]*PRIVATE KEY-----[\s\S]*?-----END [A-Z ]*PRIVATE KEY-----/g },
-  { name: "OPENAI_KEY", re: /\bsk-(?:proj-|live-|test-)?[A-Za-z0-9_-]{20,}\b/g },
+  { name: "PRIVATE_KEY", re: /-----BEGIN [A-Z0-9 ]*PRIVATE KEY-----[\s\S]*?-----END [A-Z0-9 ]*PRIVATE KEY-----/g },
+  { name: "OPENAI_KEY", re: /\bsk-(?:proj-|ant-api\d{2}-|or-v1-|live-|test-)?[A-Za-z0-9_-]{20,}\b/g },
   { name: "STRIPE_KEY", re: /\b(?:rk|pk)_(?:live|test)_[A-Za-z0-9]{20,}\b/g },
-  { name: "SLACK_TOKEN", re: /\bxox[baprs]-[0-9A-Za-z-]{16,}\b/g },
+  { name: "SLACK_TOKEN", re: /\bxox[baprs]-[0-9A-Za-z-]{10,}\b/g },
   { name: "GITHUB_TOKEN", re: /\b(?:ghp|gho|ghu|ghs|ghr)_[A-Za-z0-9]{20,}\b/g },
   { name: "GITHUB_PAT", re: /\bgithub_pat_[A-Za-z0-9_]{20,}\b/g },
   { name: "GOOGLE_API_KEY", re: /\bAIza[0-9A-Za-z_-]{25,}\b/g },
@@ -35,6 +35,24 @@ export function maskSecretsForCloud(text: string): { text: string; maskedCount: 
   }
 
   return { text: out, maskedCount };
+}
+
+/**
+ * Deeply redacts recognized credentials in arbitrary JSON-like request payloads,
+ * skipping base64 image data URIs to avoid unnecessary scans or false positives.
+ */
+export function maskSecretsInPayload(val: unknown): unknown {
+  if (typeof val === "string") {
+    if (val.startsWith("data:image/")) return val;
+    return maskSecretsForCloud(val).text;
+  }
+  if (Array.isArray(val)) return val.map(maskSecretsInPayload);
+  if (val && typeof val === "object") {
+    return Object.fromEntries(
+      Object.entries(val).map(([k, v]) => [k, maskSecretsInPayload(v)]),
+    );
+  }
+  return val;
 }
 
 /**

@@ -125,10 +125,14 @@ function sendState(full: boolean): void {
   if (!openSocket() || !snap) return;
   const isDelta = !full && !snap.sessions;
   // One after another, so a small update cannot overtake the larger one before it
-  stateSends = stateSends.then(async () => {
-    const enc = await seal(snap, "state", isDelta);
-    openSocket()?.send(JSON.stringify(enc));
-  });
+  stateSends = stateSends
+    .then(async () => {
+      const enc = await seal(snap, "state", isDelta);
+      openSocket()?.send(JSON.stringify(enc));
+    })
+    .catch(() => {
+      // Recover chain so a transient socket-close race or encryption failure never stalls future pushes
+    });
 }
 
 let notifiedAskId = "";

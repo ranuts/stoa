@@ -1,7 +1,7 @@
 .nsh/
 node_modules/
 target/
-assets/bin/
+apps/stoa/assets/bin/
 .wrangler/
 apps/site/dist/
 apps/site/public/ota/

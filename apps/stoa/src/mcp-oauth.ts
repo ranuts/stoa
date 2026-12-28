@@ -80,7 +80,7 @@ function isPrivateOrBlockedHost(hostname: string): boolean {
     const second = Number(m172[1]);
     if (second >= 16 && second <= 31) return true;
   }
-  if (h.startsWith("fc") || h.startsWith("fd") || h.startsWith("fe80:") || h.startsWith("::ffff:")) {
+  if (h.includes(":") && (h.startsWith("fc") || h.startsWith("fd") || h.startsWith("fe80:") || h.startsWith("::ffff:"))) {
     return true;
   }
   return false;
@@ -293,7 +293,11 @@ async function openBrowserUrl(url: string): Promise<void> {
 async function requestToken(
   tokenEndpoint: string,
   form: Record<string, string>,
+  allowLoopback = false,
 ): Promise<{ accessToken: string; refreshToken?: string; expiresAt?: number }> {
+  if (!isSafeOAuthEndpoint(tokenEndpoint, allowLoopback)) {
+    throw new Error(`Blocked unsafe OAuth token endpoint: ${tokenEndpoint}`);
+  }
   const res = await fetch(tokenEndpoint, {
     method: "POST",
     headers: {
@@ -321,13 +325,19 @@ async function requestToken(
 
 /** Trades a refresh token for a new access token. Servers may replace the refresh token as well. */
 export function refreshMcpToken(
-  grant: Required<Pick<OAuthTokenResult, "refreshToken" | "clientId" | "tokenEndpoint">>,
+  grant: Required<Pick<OAuthTokenResult, "refreshToken" | "clientId" | "tokenEndpoint">> & {
+    allowLoopback?: boolean;
+  },
 ): Promise<{ accessToken: string; refreshToken?: string; expiresAt?: number }> {
-  return requestToken(grant.tokenEndpoint, {
-    grant_type: "refresh_token",
-    refresh_token: grant.refreshToken,
-    client_id: grant.clientId,
-  });
+  return requestToken(
+    grant.tokenEndpoint,
+    {
+      grant_type: "refresh_token",
+      refresh_token: grant.refreshToken,
+      client_id: grant.clientId,
+    },
+    Boolean(grant.allowLoopback),
+  );
 }
 
 /**
@@ -339,6 +349,12 @@ export async function runMcpOAuthFlow(
   onStatus?: (msg: string) => void,
 ): Promise<OAuthTokenResult> {
   onStatus?.("Discovering OAuth server…");
+  let allowLoopback = false;
+  try {
+    allowLoopback = isLoopbackHost(new URL(mcpUrl).hostname);
+  } catch {
+    // handled by discoverMcpOAuthMetadata
+  }
   const meta = await discoverMcpOAuthMetadata(mcpUrl);
   if (!meta.registrationEndpoint) {
     throw new Error("OAuth server does not support Dynamic Client Registration (DCR).");
@@ -383,18 +399,22 @@ export async function runMcpOAuthFlow(
         void (async () => {
           try {
             onStatus?.("Registering OAuth client…");
-            const regRes = await fetch(meta.registrationEndpoint!, {
-              method: "POST",
-              headers: { "Content-Type": "application/json" },
-              signal: AbortSignal.timeout(OAUTH_FETCH_TIMEOUT_MS),
-              body: JSON.stringify({
-                client_name: "Stoa",
-                redirect_uris: [redirectUri],
-                grant_types: ["authorization_code", "refresh_token"],
-                response_types: ["code"],
-                token_endpoint_auth_method: "none",
-              }),
-            });
+            const regRes = await fetchSafeOAuth(
+              meta.registrationEndpoint!,
+              {
+                method: "POST",
+                headers: { "Content-Type": "application/json" },
+                body: JSON.stringify({
+                  client_name: "Stoa",
+                  redirect_uris: [redirectUri],
+                  grant_types: ["authorization_code", "refresh_token"],
+                  response_types: ["code"],
+                  token_endpoint_auth_method: "none",
+                }),
+              },
+              allowLoopback,
+              0,
+            );
             if (!regRes.ok) {
               throw new Error(`OAuth client registration failed (HTTP ${regRes.status})`);
             }
@@ -435,13 +455,17 @@ export async function runMcpOAuthFlow(
         void (async () => {
           try {
             onStatus?.("Exchanging OAuth token…");
-            const token = await requestToken(meta.tokenEndpoint, {
-              grant_type: "authorization_code",
-              code,
-              redirect_uri: redirectUri,
-              client_id: clientId,
-              code_verifier: verifier,
-            });
+            const token = await requestToken(
+              meta.tokenEndpoint,
+              {
+                grant_type: "authorization_code",
+                code,
+                redirect_uri: redirectUri,
+                client_id: clientId,
+                code_verifier: verifier,
+              },
+              allowLoopback,
+            );
             settled = true;
             resolve({ ...token, clientId, tokenEndpoint: meta.tokenEndpoint });
           } catch (e) {

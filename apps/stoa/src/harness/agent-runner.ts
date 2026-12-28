@@ -2,14 +2,11 @@ import type { CliAgentId } from "../cli-backend";
 import { isReadOnlyShellCall } from "./hitl";
 import { recommendSamplingProfile } from "../inference/auto-tuner";
 import { dropSignedThinking, isCutOff, isRefusal, streamChat } from "../inference/client";
-import { MODELS } from "../inference/models";
+import { MODELS, type ModelSpec } from "../inference/models";
 import type { StreamingOverlay } from "../components/MessageList";
 import type { WebSetupDecision } from "../components/WebSetupModal";
 import { detectPreferredResponseLang } from "./tools/sandbox";
 import {
-  checkReadPathSecurity,
-  isReadFsTool,
-  isReadOnlyParallelizableTool,
   MAX_AGENT_STEPS,
   RepeatCallGuard,
   savedOutputNote,
@@ -29,6 +26,21 @@ import {
   type StdioMcpConnection,
 } from "../mcp-stdio";
 import { executeSingleToolCall } from "./tool-loop";
+import { executeToolCallBatch } from "./turn-batch";
+import {
+  buildDynamicTurnReminder,
+  buildFinalSynthesisGuardMessage,
+  buildStaticSystemPrompt,
+  isLiveFactQuery,
+  stripLeakedToolCalls,
+} from "./turn-prompts";
+export {
+  buildDynamicTurnReminder,
+  buildFinalSynthesisGuardMessage,
+  buildStaticSystemPrompt,
+  isLiveFactQuery,
+  stripLeakedToolCalls,
+};
 import { appendTurnTrace, buildTurnTrace, type TurnTraceRecord } from "./trace";
 import { CLOUD_PROVIDERS, detectCloudProvider, isCloudConfigReady } from "../inference/cloud-presets";
 import {
@@ -53,7 +65,7 @@ import {
 } from "./rag";
 import { recommendRoute, type RouteKind } from "../inference/router";
 import { isContextOverflowError, maskSecretsForCloud } from "../secret-mask";
-import { createStreamPacer } from "../stream-smooth";
+import { clearStreamingBlockCache, createStreamPacer } from "../stream-smooth";
 import type {
   ArtifactItem,
   ChatMessage,
@@ -69,7 +81,6 @@ import type {
   ToolCallRecord,
   WebSource,
 } from "../types";
-import { stripTags } from "ranlexer/stream";
 import { buildWebGroundingContext, rewriteSearchQuery, type CloudSearchConfig } from "../web";
 
 /** Cloud models differ and rarely report their size; 128K is the smallest common one. */
@@ -98,6 +109,10 @@ export interface AgentTurnContext {
   // Read current reactive state
   locale: Locale;
   modelName?: string;
+  /** Active local catalog/custom model id (used for quant-specific sampling & tuning). */
+  localModelId?: string;
+  /** Resolved local ModelSpec when running a custom/HuggingFace GGUF outside the built-in catalog. */
+  localModelSpec?: ModelSpec;
   routeTarget: RouteTarget;
   baseUrl: string;
   cloudConfig: CloudConfig;
@@ -148,112 +163,6 @@ export interface AgentTurnContext {
   onTurnTrace?: (record: TurnTraceRecord) => void;
   /** Disables JSONL trace persistence to `process.dataDir` (useful in tests/headless evals). */
   disableTrace?: boolean;
-}
-
-/**
- * Builds a 100% static system prompt per calendar day so llama-server's
- * `cache_prompt` / KV slot and cloud prompt caches never invalidate every minute.
- * Matches user language when `lang === "zh"` to prevent cross-lingual drift on
- * 7B–14B local models (Marchisio et al., 2024).
- */
-export function buildStaticSystemPrompt(
-  basePrompt: string,
-  now: Date = new Date(),
-  lang: "zh" | "en" = "en",
-): string {
-  const pad2 = (n: number) => String(n).padStart(2, "0");
-  if (lang === "zh") {
-    const weekdaysZh = ["星期日", "星期一", "星期二", "星期三", "星期四", "星期五", "星期六"];
-    const dateZh = `${now.getFullYear()}年${now.getMonth() + 1}月${now.getDate()}日（${weekdaysZh[now.getDay()]}）`;
-    return `${basePrompt.trim()}\n\n[当前日期]\n今天是 ${dateZh}。\n[回答准则]\n1. 请严格使用简体中文回答，禁止中途切换为英文。\n2. 涉及实时行情、新闻、天气或未验证事实时，若工具未返回确凿数据，必须直接如实告知未获取到，严禁凭日期、训练记忆或常识猜测编造。`;
-  }
-  const weekdays = ["Sunday", "Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday"];
-  const dateOnly = `${now.getFullYear()}-${pad2(now.getMonth() + 1)}-${pad2(now.getDate())} (${weekdays[now.getDay()]})`;
-  return `${basePrompt.trim()}\n\n[Date]\nToday is ${dateOnly}.`;
-}
-
-/**
- * Builds a volatile per-turn reminder appended to the latest user message
- * (after the cached KV prefix) containing exact time, recalled memories, and
- * bound workspace summary.
- */
-export function buildDynamicTurnReminder(opts: {
-  now?: Date;
-  memories: MemoryItem[];
-  workspaceDir?: string;
-  workspaceFiles?: string[];
-  lang?: "zh" | "en";
-}): string {
-  const now = opts.now ?? new Date();
-  const pad2 = (n: number) => String(n).padStart(2, "0");
-  const isZh = opts.lang === "zh";
-  const parts: string[] = [
-    isZh
-      ? `当前本地时间：${pad2(now.getHours())}:${pad2(now.getMinutes())}`
-      : `Local time: ${pad2(now.getHours())}:${pad2(now.getMinutes())}`,
-  ];
-  if (opts.memories.length > 0) {
-    parts.push(
-      isZh
-        ? `用户长期记忆：\n${opts.memories.map((m) => `- ${m.content}`).join("\n")}`
-        : `User memory:\n${opts.memories.map((m) => `- ${m.content}`).join("\n")}`,
-    );
-  }
-  if (opts.workspaceDir) {
-    const files = opts.workspaceFiles ?? [];
-    parts.push(
-      isZh
-        ? `已绑定工作区：${opts.workspaceDir}（共 ${files.length} 个顶层条目：${files.slice(0, 20).join(", ")}）。请使用 glob_files、search_workspace、list_directory、read_text_file 查看。`
-        : `Bound workspace: ${opts.workspaceDir} (${files.length} top-level entries: ${files.slice(0, 20).join(", ")}). Use glob_files, search_workspace, list_directory, and read_text_file to inspect it.`,
-    );
-  }
-  return `<system-reminder>\n${parts.join("\n")}\n</system-reminder>`;
-}
-
-/**
- * Builds a recency-anchored final synthesis directive (CRAG / Self-RAG abstention
- * escape hatch + Marchisio et al. recency language anchor) placed at the very end
- * of a halted tool loop so small local models neither hallucinate nor drift languages.
- */
-export function buildFinalSynthesisGuardMessage(opts: {
-  lang: "zh" | "en";
-  reason: "repeat-loop" | "step-limit";
-}): string {
-  if (opts.lang === "zh") {
-    const reasonText =
-      opts.reason === "repeat-loop"
-        ? "检测到重复调用相同工具且未获得新信息，已终止工具循环。"
-        : "工具调用步数已达上限，已停止继续调用工具。请说明哪些已经完成、哪些还没做。";
-    return `【系统指令 · 最终答复】${reasonText}请不要再输出 <tool_call> 或调用任何工具。\n1. 语言要求：请全程严格使用简体中文回答，严禁切换为英文。\n2. 事实与拒答要求：如果上方工具结果中没有包含用户询问的实时数据（如股市行情、新闻、天气）或确凿证据，请直接如实说明“当前未能获取到最新实时数据”，并建议用户开启联网搜索（点击输入框下方的搜索图标）或提供具体网页链接；严禁凭当前日期或常识猜测编造结论。`;
-  }
-  const reasonText =
-    opts.reason === "repeat-loop"
-      ? "Repeated identical tool calls produced no new information; tool execution has been halted."
-      : "Tool call limit reached; no further tool calls are allowed. Say what is done and what is still open.";
-  return `[System · Final Answer] ${reasonText} Do NOT emit <tool_call> XML or call any more tools.\n1. Language: Respond strictly in English.\n2. Grounding & Abstention: If the tool outputs above do not contain the live data or concrete evidence needed (e.g. live stock prices, news, weather), honestly state that you could not retrieve the live data and suggest enabling Web Search or providing a specific URL. Never guess or fabricate facts from the date or prior knowledge.`;
-}
-
-/**
- * Strips raw XML tool-call syntax (e.g. `<tool_call><function=...>`) outside
- * Markdown code fences using `ranlexer/stream`'s fenced-aware tag state machine.
- */
-export function stripLeakedToolCalls(text: string): string {
-  if (!text) return "";
-  // O(N) native fast path: skip ranlexer/stream state machine when no XML angle bracket exists
-  if (!text.includes("<")) return text.trim();
-  return stripTags(text, ["tool_call", "function"], {
-    respectCodeFences: true,
-    stripUnclosed: true,
-  }).trim();
-}
-
-const LIVE_FACT_QUERY_RE =
-  /\b(today|latest|current|live|breaking|news|weather|forecast|stock|stocks|market|price|prices|exchange\s+rate|score|scores|bitcoin|btc|eth|nasdaq|sp500|s&p)\b|今天|今日|最新|实时|热点|新闻|天气|股市|股票|行情|大盘|指数|股价|汇率|比分|价格/i;
-
-export function isLiveFactQuery(text: string): boolean {
-  const trimmed = text.trim();
-  if (!trimmed || trimmed.length > 260) return false;
-  return LIVE_FACT_QUERY_RE.test(trimmed);
 }
 
 /**
@@ -560,7 +469,7 @@ export async function executeAssistantTurn(ctx: AgentTurnContext): Promise<strin
 
   const targetBaseUrl = effectiveRoute === "cloud" ? ctx.cloudConfig.baseUrl : ctx.baseUrl;
   const apiKey = effectiveRoute === "cloud" ? ctx.cloudConfig.apiKey : undefined;
-  const modelId = effectiveRoute === "cloud" ? ctx.cloudConfig.model : undefined;
+  const modelId = effectiveRoute === "cloud" ? ctx.cloudConfig.model : ctx.localModelId;
 
   const effectiveSystem = buildStaticSystemPrompt(
     ctx.customSystemPrompt.trim() || ctx.systemPrompt,
@@ -710,7 +619,11 @@ export async function executeAssistantTurn(ctx: AgentTurnContext): Promise<strin
           : await (() => {
               const localSpec =
                 effectiveRoute === "local"
-                  ? MODELS.find((m) => m.id === activeModelId)
+                  ? (ctx.localModelSpec ??
+                    MODELS.find((m) => m.id === activeModelId) ??
+                    (ctx.modelName
+                      ? MODELS.find((m) => m.name.toLowerCase() === ctx.modelName!.toLowerCase())
+                      : undefined))
                   : undefined;
               const localSampling =
                 effectiveRoute === "local"
@@ -818,6 +731,7 @@ export async function executeAssistantTurn(ctx: AgentTurnContext): Promise<strin
 
   let finalized = false;
   let finalizedContent = "";
+  let executedSteps = 1;
   try {
     let res;
     try {
@@ -887,118 +801,48 @@ export async function executeAssistantTurn(ctx: AgentTurnContext): Promise<strin
 
     while (currentRes.assistantTurn && step < maxSteps && !ctx.abortSignal.aborted) {
       step++;
+      executedSteps = step + 1;
       extraMessages.push(currentRes.assistantTurn);
 
-      const canRunInParallel = (tc: { name: string; args: string }): boolean => {
-        if (!isReadOnlyParallelizableTool(tc.name)) return false;
-        if (isReadFsTool(tc.name)) {
-          let rawTargetPath = "";
-          try {
-            const parsed = JSON.parse(tc.args || "{}") as { path?: string };
-            rawTargetPath = String(parsed.path ?? ctx.workspaceDir ?? "");
-          } catch {
-            rawTargetPath = "";
-          }
-          const rg = checkReadPathSecurity(rawTargetPath, ctx.workspaceDir || undefined);
-          return rg.allowed && !rg.requiresApproval;
-        }
-        return true;
-      };
-
-      const batchResults = new Array<string>(currentRes.toolCalls.length);
-
-      const runSingleTool = async (
-        idx: number,
-        tc: { id: string; name: string; args: string },
-        check: { repeated: boolean; advisory?: string },
-      ): Promise<void> => {
-        batchResults[idx] = await executeSingleToolCall(
-          {
-            sessionId,
-            assistantMsgId: assistantMsg.id,
-            get permissionMode() {
-              return ctx.permissionMode();
+      const guardChecks = await executeToolCallBatch({
+        toolCalls: currentRes.toolCalls,
+        workspaceDir: ctx.workspaceDir,
+        abortSignal: ctx.abortSignal,
+        guard,
+        extraMessages,
+        runTool: (tc, check) =>
+          executeSingleToolCall(
+            {
+              sessionId,
+              assistantMsgId: assistantMsg.id,
+              get permissionMode() {
+                return ctx.permissionMode();
+              },
+              workspaceDir: ctx.workspaceDir,
+              mcpConn: ctx.mcpConn,
+              chromeMcpConn: ctx.chromeMcpConn,
+              callExtraMcpTool: ctx.callExtraMcpTool,
+              contextTokens,
+              executedTools,
+              publishedArtifacts,
+              nextId,
+              updateSession: ctx.updateSession,
+              abortSignal: ctx.abortSignal,
+              requestToolApproval: ctx.requestToolApproval,
+              requestAskUser: ctx.requestAskUser,
+              onPublishArtifact: ctx.onPublishArtifact,
+              onUpdatePlan: (steps) => {
+                latestPlan = steps;
+              },
+              onChanged: () => {
+                if (!isReadOnlyShellCall(tc.name, tc.args)) guard.noteChange(tc.name, tc.args);
+              },
+              onRecordDeliverable: recordDeliverable,
             },
-            workspaceDir: ctx.workspaceDir,
-            mcpConn: ctx.mcpConn,
-            chromeMcpConn: ctx.chromeMcpConn,
-            callExtraMcpTool: ctx.callExtraMcpTool,
-            contextTokens,
-            executedTools,
-            publishedArtifacts,
-            nextId,
-            updateSession: ctx.updateSession,
-            abortSignal: ctx.abortSignal,
-            requestToolApproval: ctx.requestToolApproval,
-            requestAskUser: ctx.requestAskUser,
-            onPublishArtifact: ctx.onPublishArtifact,
-            onUpdatePlan: (steps) => {
-              latestPlan = steps;
-            },
-            onChanged: () => {
-              if (!isReadOnlyShellCall(tc.name, tc.args)) guard.noteChange(tc.name, tc.args);
-            },
-            onRecordDeliverable: recordDeliverable,
-          },
-          tc,
-          check,
-        );
-      };
-
-      // Checked when a call's turn comes, because a change made before it in the batch counts
-      const guardChecks: Array<{ repeated: boolean; advisory?: string }> = [];
-      const settleParallel = async (tasks: Array<{ index: number; promise: Promise<void> }>) => {
-        if (tasks.length === 0) return;
-        const settled = await Promise.allSettled(tasks.map((t) => t.promise));
-        for (let k = 0; k < settled.length; k++) {
-          const r = settled[k];
-          if (r.status === "rejected" && batchResults[tasks[k].index] === undefined) {
-            batchResults[tasks[k].index] = `Error: ${r.reason instanceof Error ? r.reason.message : String(r.reason)}`;
-          }
-        }
-      };
-      const trackedParallel: Array<{ index: number; promise: Promise<void> }> = [];
-      try {
-        for (let i = 0; i < currentRes.toolCalls.length; i++) {
-          if (ctx.abortSignal.aborted) break;
-          const tc = currentRes.toolCalls[i];
-          const willRunAlone = !canRunInParallel(tc);
-          if (willRunAlone && trackedParallel.length > 0) {
-            await settleParallel(trackedParallel.splice(0, trackedParallel.length));
-          }
-          const chk = guard.check(tc.name, tc.args);
-          guardChecks.push(chk);
-          if (!chk.repeated && !willRunAlone) {
-            trackedParallel.push({ index: i, promise: runSingleTool(i, tc, chk) });
-          } else {
-            if (trackedParallel.length > 0) {
-              await settleParallel(trackedParallel.splice(0, trackedParallel.length));
-            }
-            if (ctx.abortSignal.aborted) break;
-            try {
-              await runSingleTool(i, tc, chk);
-            } catch (toolErr) {
-              if (batchResults[i] === undefined) {
-                batchResults[i] = `Error: ${toolErr instanceof Error ? toolErr.message : String(toolErr)}`;
-              }
-            }
-          }
-        }
-        if (trackedParallel.length > 0) {
-          await settleParallel(trackedParallel);
-        }
-      } finally {
-        // Orphan tool_call guard: ensure every emitted tool_call has a matching tool result
-        for (let i = 0; i < currentRes.toolCalls.length; i++) {
-          const tc = currentRes.toolCalls[i];
-          extraMessages.push({
-            role: "tool",
-            tool_call_id: tc.id,
-            name: tc.name,
-            content: batchResults[i] ?? "[Aborted before tool execution completed]",
-          });
-        }
-      }
+            tc,
+            check,
+          ),
+      });
 
       if (ctx.abortSignal.aborted) break;
 
@@ -1181,7 +1025,7 @@ export async function executeAssistantTurn(ctx: AgentTurnContext): Promise<strin
       imageCount: images.length,
       ragExcerptCount: ragExcerpts.length,
       recalledMemoryCount: recalledMemories.length,
-      steps: 1,
+      steps: executedSteps,
       toolCalls: executedTools,
       wallMs: Date.now() - turnStartedAt,
       interrupted: wasAborted,
@@ -1192,6 +1036,7 @@ export async function executeAssistantTurn(ctx: AgentTurnContext): Promise<strin
     if (!ctx.disableTrace) void appendTurnTrace(failTrace);
   } finally {
     pacer.flushAll();
+    clearStreamingBlockCache();
     if (!finalized) {
       const safeStreamed = stripLeakedToolCalls(streamedContent);
       finalizedContent = safeStreamed;

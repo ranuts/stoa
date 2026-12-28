@@ -202,6 +202,52 @@ const SAFE_SESSION_SHELL_BINS = new Set([
 
 const SAFE_GIT_SUBCOMMANDS = new Set(["status", "diff", "log", "branch", "show", "rev-parse"]);
 
+const GIT_BRANCH_MUTATING_FLAGS = new Set([
+  "-d",
+  "-D",
+  "-m",
+  "-M",
+  "-c",
+  "-C",
+  "-f",
+  "--delete",
+  "--move",
+  "--copy",
+  "--force",
+  "--edit-description",
+  "--set-upstream-to",
+  "--unset-upstream",
+]);
+
+function hasUnsafeShellArgs(firstToken: string, tokens: string[]): boolean {
+  const rest = tokens.slice(1);
+  if (firstToken === "rg") {
+    return rest.some((t) => t === "--pre" || t.startsWith("--pre="));
+  }
+  if (firstToken === "git") {
+    const sub = tokens[1] ?? "";
+    const subArgs = tokens.slice(2);
+    if (sub === "diff" || sub === "log" || sub === "show") {
+      return subArgs.some(
+        (t) => t === "--output" || t.startsWith("--output=") || t === "--ext-diff",
+      );
+    }
+    if (sub === "branch") {
+      for (const t of subArgs) {
+        if (GIT_BRANCH_MUTATING_FLAGS.has(t) || t.startsWith("--set-upstream-to=")) return true;
+        // Any bare positional arg on `git branch` creates a branch unless accompanied by a query flag
+        if (!t.startsWith("-")) {
+          const isQuery = subArgs.some(
+            (f) => f === "--list" || f === "-l" || f === "--contains" || f === "--no-contains" || f === "--merged" || f === "--no-merged",
+          );
+          if (!isQuery) return true;
+        }
+      }
+    }
+  }
+  return false;
+}
+
 /** Whether a shell call only looks, such as `ls` or `git status`. */
 export function isReadOnlyShellCall(toolName: string, rawArgs: string): boolean {
   return toolName === "run_shell" && approvalScopeKey(toolName, rawArgs).key !== null;
@@ -243,6 +289,9 @@ export function approvalScopeKey(
       }
       const tokens = cmd.split(/\s+/);
       const firstToken = tokens[0]?.replace(/^.*\//, "") ?? "";
+      if (hasUnsafeShellArgs(firstToken, tokens)) {
+        return { key: null, label: "" };
+      }
       if (firstToken === "git") {
         const sub = tokens[1] ?? "";
         if (SAFE_GIT_SUBCOMMANDS.has(sub)) {
@@ -547,19 +596,35 @@ function openBackups(): BackupIndex | null {
 
 const threadPrefix = (sessionId: string) => `${sessionId.replace(/[^A-Za-z0-9_-]/g, "_")}.`;
 
+const MAX_CACHED_BACKUPS = 24;
+
+function putCachedBackup(index: BackupIndex, toolCallId: string, value: SavedBackup | "loading"): void {
+  if (index.entries.has(toolCallId)) {
+    index.entries.delete(toolCallId);
+  } else if (index.entries.size >= MAX_CACHED_BACKUPS) {
+    const oldest = index.entries.keys().next().value;
+    if (oldest !== undefined) index.entries.delete(oldest);
+  }
+  index.entries.set(toolCallId, value);
+}
+
 /** A backup of an earlier run is read when first asked for, and counts as missing until then. */
 function savedBackup(toolCallId: string): SavedBackup | null {
   backupVersion();
   const index = openBackups();
   const entry = index?.entries.get(toolCallId);
-  if (entry) return entry === "loading" ? null : entry;
+  if (entry) {
+    // Refresh LRU recency
+    if (index) putCachedBackup(index, toolCallId, entry);
+    return entry === "loading" ? null : entry;
+  }
   const file = index?.files.get(toolCallId);
   if (!index || !file) return null;
-  index.entries.set(toolCallId, "loading");
+  putCachedBackup(index, toolCallId, "loading");
   void fs
     .readFile(file, "utf8")
     .then((raw) => {
-      index.entries.set(toolCallId, withoutUnusedText(JSON.parse(raw) as SavedBackup));
+      putCachedBackup(index, toolCallId, withoutUnusedText(JSON.parse(raw) as SavedBackup));
       backupsChanged();
     })
     .catch(() => {

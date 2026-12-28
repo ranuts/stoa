@@ -72,9 +72,9 @@ export async function readJsonObject<T extends object>(req: IncomingMessage): Pr
   }
 }
 
-/** Whether the request carries `token` the OpenAI or the Anthropic way. */
+/** Whether the request carries `token` the OpenAI or the Anthropic way. Fails closed when `token` is empty. */
 export function hasToken(req: IncomingMessage, token: string): boolean {
-  if (!token) return true;
+  if (!token) return false;
   return (
     safeEqualStr(String(req.headers.authorization || ""), `Bearer ${token}`) ||
     safeEqualStr(String(req.headers["x-api-key"] || ""), token)

@@ -31,7 +31,10 @@ function isInsideWorkspace(targetPath: string, workspaceDir: string): boolean {
   const t = norm(targetPath);
   const w = norm(workspaceDir);
   if (!t || !w) return false;
-  return t === w || t.startsWith(`${w}/`);
+  const isWindowsDrive = /^[A-Za-z]:\//.test(t) || /^[A-Za-z]:\//.test(w);
+  const a = isWindowsDrive ? t.toLowerCase() : t;
+  const b = isWindowsDrive ? w.toLowerCase() : w;
+  return a === b || a.startsWith(`${b}/`);
 }
 
 const SKIP_WALK_DIRS = new Set([
@@ -179,8 +182,12 @@ const MAX_CHROME_TAB_BYTES = 32 * 1024;
 const SEARCH_WORKSPACE_DEADLINE_MS = 2500;
 
 function hasNestedQuantifierRisk(pattern: string): boolean {
-  // Reject classic catastrophic-backtracking patterns like (a+)+, (a*)*, ([a-z]+){2,}, (a|aa)+
-  return /\([^()]*[+*][^()]*\)\s*[+*{]/.test(pattern);
+  // Reject classic catastrophic-backtracking patterns like (a+)+, (a*)*, ([a-z]+){2,}, (a|aa)+, ((a+))+
+  return (
+    /\([^()]*[+*][^()]*\)\s*[+*{]/.test(pattern) ||
+    /\([^()]*\|[^()]*\)\s*[+*{]/.test(pattern) ||
+    /\([^()]*\{[0-9,]+\}[^()]*\)\s*[+*{]/.test(pattern)
+  );
 }
 
 async function readClipboardCrossPlatform(
@@ -242,7 +249,13 @@ export async function executeLocalTool(
   rawArgs: string,
   workspaceDir?: string,
   onProgress?: (partial: string) => void,
-  options?: { sandboxMode?: OsSandboxMode; timeoutMs?: number; signal?: AbortSignal },
+  options?: {
+    sandboxMode?: OsSandboxMode;
+    timeoutMs?: number;
+    signal?: AbortSignal;
+    /** Set by tool-loop only after explicit user HITL approval for a direct sensitive path read. */
+    allowSensitiveRead?: boolean;
+  },
 ): Promise<string> {
   let args: Record<string, unknown> = {};
   if (rawArgs.trim()) {
@@ -280,7 +293,7 @@ export async function executeLocalTool(
         const dirPath = resolveToolPath(String(args.path ?? workspaceDir ?? ""), workspaceDir);
         if (!dirPath) return "Error: path is required";
         const realDir = await resolveSymlinkTarget(dirPath);
-        if (isSensitivePath(realDir)) {
+        if (isSensitivePath(realDir) && (!options?.allowSensitiveRead || realDir !== dirPath)) {
           return "Error: access to sensitive directory blocked";
         }
         if (
@@ -307,7 +320,7 @@ export async function executeLocalTool(
         const baseDir = resolveToolPath(String(args.path ?? workspaceDir ?? ""), workspaceDir);
         if (!baseDir) return "Error: workspace directory is required";
         const realBaseDir = await resolveSymlinkTarget(baseDir);
-        if (isSensitivePath(realBaseDir)) {
+        if (isSensitivePath(realBaseDir) && (!options?.allowSensitiveRead || realBaseDir !== baseDir)) {
           return "Error: globbing sensitive directory is blocked";
         }
         if (workspaceDir && !(await isRealPathInsideWorkspace(realBaseDir, workspaceDir))) {
@@ -338,7 +351,7 @@ export async function executeLocalTool(
         const baseDir = resolveToolPath(String(args.path ?? workspaceDir ?? ""), workspaceDir);
         if (!baseDir) return "Error: workspace directory is required";
         const realBaseDir = await resolveSymlinkTarget(baseDir);
-        if (isSensitivePath(realBaseDir)) {
+        if (isSensitivePath(realBaseDir) && (!options?.allowSensitiveRead || realBaseDir !== baseDir)) {
           return "Error: searching sensitive directory is blocked";
         }
         if (workspaceDir && !(await isRealPathInsideWorkspace(realBaseDir, workspaceDir))) {
@@ -410,7 +423,12 @@ export async function executeLocalTool(
           ? isSpillFile(realPath, await resolveSymlinkTarget(process.dataDir))
           : false;
         if (!isSpill && isSensitivePath(realPath)) {
-          return "Error: reading sensitive file via symlink is blocked";
+          if (realPath !== filePath) {
+            return "Error: reading sensitive file via symlink is blocked";
+          }
+          if (!options?.allowSensitiveRead) {
+            return "Error: reading sensitive file requires explicit approval";
+          }
         }
         if (
           !isSpill &&
@@ -504,7 +522,13 @@ export async function executeLocalTool(
         if (!isChromeMcpConnected()) {
           return `Live web search is unavailable because Chrome MCP is not connected. Do NOT retry web_search; tell the user they can enable Chrome MCP in Settings → Integrations, or answer using local knowledge.`;
         }
-        const hits = await searchInConnectedChrome(query, limit);
+        const hits = await withToolTimeout(
+          "web_search",
+          options?.timeoutMs ?? DEFAULT_TOOL_TIMEOUT_MS,
+          () => searchInConnectedChrome(query, limit),
+          undefined,
+          options?.signal,
+        );
         if (hits.length === 0) {
           const diag = getLastChromeSearchDiagnostic();
           const detail = diag ? ` (${diag})` : "";

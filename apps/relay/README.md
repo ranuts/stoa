@@ -12,21 +12,21 @@ Lightweight, zero-idle-cost Cloudflare Workers + Durable Objects relay (WebSocke
 ## 1. Deploy Your Private Relay (Cloudflare Workers Free Tier, ~1 Minute)
 
 ```bash
-cd relay
-bunx wrangler login   # one-time Cloudflare sign-in
-bunx wrangler deploy
+cd apps/relay
+bunx wrangler@4.177.0 login   # one-time Cloudflare sign-in
+bunx wrangler@4.177.0 deploy
 ```
 
 Wrangler prints your private Worker URL, e.g. `https://stoa-relay.<your-subdomain>.workers.dev`.
-*(Optional: bind a 1-level custom domain such as `stoa-relay.yourdomain.com` in `relay/wrangler.jsonc` or Cloudflare Dashboard so Universal SSL covers it automatically.)*
+*(Optional: bind a 1-level custom domain such as `stoa-relay.yourdomain.com` in `apps/relay/wrangler.jsonc` or Cloudflare Dashboard so Universal SSL covers it automatically.)*
 
 ## 2. Lock It to Yourself (Required)
 
 Set an encrypted Worker secret. Until it is set, the Relay answers every request except `/health` with `503`:
 
 ```bash
-cd relay
-bunx wrangler secret put RELAY_SECRET
+cd apps/relay
+bunx wrangler@4.177.0 secret put RELAY_SECRET
 ```
 
 Stoa sends the secret in a header (`X-Relay-Secret`, or a WebSocket subprotocol), never in the request URL. Anything else gets `403 Forbidden` before touching a Durable Object.
@@ -36,8 +36,8 @@ Stoa sends the secret in a header (`X-Relay-Secret`, or a WebSocket subprotocol)
 While Stoa Mobile is open, it receives instant local notifications over WebSocket. The Relay treats a phone that has not pinged for 40 seconds as closed; just after a phone went silent an alert can therefore come up to 35 seconds late. To also get a generic "needs your approval" or "reply ready" alert (no content: the Relay cannot read it) when your phone is locked or the app was closed, set a push webhook (e.g. **Bark**, **ntfy**, **Gotify**, or **Pushover**):
 
 ```bash
-cd relay
-bunx wrangler secret put PUSH_WEBHOOK_URL
+cd apps/relay
+bunx wrangler@4.177.0 secret put PUSH_WEBHOOK_URL
 ```
 
 ## 3. Connect Stoa Desktop & Mobile
@@ -64,7 +64,7 @@ If the desktop cannot use the relay, **Settings → Phone & API** says why (wron
 
 ## Protocol, E2EE & Free-Tier Efficiency
 
-- **Application-Layer E2EE (`src/e2ee.ts`)**: 256-bit AES-GCM with per-message random 96-bit IV; the message kind is authenticated, and the desktop accepts each command once, and only commands meant for its current run. The Relay Durable Object stores only encrypted state envelopes in RAM and never sees plaintext or decryption keys.
+- **Application-Layer E2EE (`apps/stoa/src/e2ee.ts`)**: 256-bit AES-GCM with per-message random 96-bit IV; the message kind is authenticated, and the desktop accepts each command once, and only commands meant for its current run. The Relay Durable Object stores only encrypted state envelopes in RAM and never sees plaintext or decryption keys.
 - **WebSocket Hibernation** (`GET /room/<roomId>/stoa/v1/ws?role=desktop|mobile`, credentials in `Sec-WebSocket-Protocol`; the desktop adds a secret that pairing links do not contain):
   - Idle connections hibernate at the Cloudflare edge (**0 polling requests**, **0 GB-s billed**).
   - Keepalive `"ping"` → `"pong"` is answered via `setWebSocketAutoResponse` without waking the Durable Object. A desktop silent for more than 75 seconds counts as offline.

@@ -376,12 +376,40 @@ describe("stoa-relay Worker & StoaRoom", () => {
     expect(storageMap.size).toBe(0);
   });
 
-  test("revoked mobile clientId persists in DO storage across hibernation", async () => {
+  test("revoked mobile clientId persists in DO storage across hibernation and is excluded from peers push", async () => {
     const { connect, send, storageMap } = createMockRoom();
     const desktop = connect("desktop");
+    const mobile = connect("mobile");
+    mobile.serializeAttachment({
+      clientId: "mob-revoked-1",
+      name: "iPhone",
+      platform: "ios",
+      ip: "5G",
+      connectedAt: Date.now(),
+    });
     await send(desktop, { type: "revoke_peer", clientId: "mob-revoked-1" });
     const saved = storageMap.get("revokedClientIds") as string[] | undefined;
     expect(Array.isArray(saved)).toBe(true);
     expect(saved).toContain("mob-revoked-1");
+    const lastDesktopMsg = JSON.parse(desktop.sent[desktop.sent.length - 1] ?? "{}") as {
+      type?: string;
+      peers?: Array<{ id: string }>;
+    };
+    expect(lastDesktopMsg.type).toBe("peers");
+    expect((lastDesktopMsg.peers ?? []).some((p) => p.id === "mob-revoked-1")).toBe(false);
+  });
+
+  test("rejects desktop admission when desktop secret is empty even if roomId matches empty sha256", async () => {
+    const { room } = createMockRoom();
+    const emptyShaPrefix = "e3b0c44298fc1c149afbf4c8996fb924";
+    const res = await room.fetch(
+      new Request("https://relay.internal/stoa/v1/status?role=desktop", {
+        headers: {
+          Authorization: `Bearer ${TOKEN}`,
+          "X-Stoa-Room": `d1-${emptyShaPrefix}`,
+        },
+      }),
+    );
+    expect(res.status).toBe(403);
   });
 });

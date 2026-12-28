@@ -134,9 +134,12 @@ export function buildTurnTrace(input: {
   };
 }
 
+const traceWriteQueues = new Map<string, Promise<void>>();
+
 /**
  * Appends a single privacy-safe JSONL trace line under `${dataDir}/traces/turns.jsonl`.
- * Automatically compacts the file when it grows past 2 MB; never throws into caller.
+ * Serializes concurrent writes per file so overlapping turns never clobber each other;
+ * compacts when the file grows past 2 MB; never throws into caller.
  */
 export async function appendTurnTrace(
   record: TurnTraceRecord,
@@ -144,26 +147,34 @@ export async function appendTurnTrace(
 ): Promise<boolean> {
   const file = traceFilePath(dataDir);
   if (!file || !dataDir) return false;
-  try {
-    await fs.mkdir(`${dataDir}/traces`, { recursive: true });
-    let existing = "";
-    try {
-      existing = await fs.readFile(file, "utf8");
-    } catch {
-      existing = "";
-    }
-    const line = `${JSON.stringify(record)}\n`;
-    if (existing.length + line.length > MAX_TRACE_FILE_BYTES) {
-      const kept = existing.trimEnd().split("\n").slice(-KEEP_LINES_ON_ROTATE);
-      kept.push(JSON.stringify(record));
-      await fs.writeFile(file, `${kept.join("\n")}\n`);
-    } else {
-      await fs.writeFile(file, existing + line);
-    }
-    return true;
-  } catch {
-    return false;
-  }
+  const prev = traceWriteQueues.get(file) ?? Promise.resolve();
+  let ok = false;
+  const next = prev
+    .catch(() => undefined)
+    .then(async () => {
+      try {
+        await fs.mkdir(`${dataDir}/traces`, { recursive: true });
+        let existing = "";
+        try {
+          existing = await fs.readFile(file, "utf8");
+        } catch {
+          existing = "";
+        }
+        const line = `${JSON.stringify(record)}\n`;
+        const nextBody =
+          existing.length + line.length > MAX_TRACE_FILE_BYTES
+            ? `${[...existing.trimEnd().split("\n").slice(-KEEP_LINES_ON_ROTATE), JSON.stringify(record)].join("\n")}\n`
+            : existing + line;
+        await fs.writeFile(file, nextBody);
+        ok = true;
+      } catch {
+        ok = false;
+      }
+    });
+  traceWriteQueues.set(file, next);
+  await next;
+  if (traceWriteQueues.get(file) === next) traceWriteQueues.delete(file);
+  return ok;
 }
 
 export async function readTurnTraces(opts?: {

@@ -240,6 +240,7 @@ function speakWithOsNativeFallback(
       );
       try {
         child.write(`${clean}\n`);
+        child.end();
       } catch {
         // ignore if stdin closed early
       }

@@ -61,6 +61,7 @@ import {
   titleOf,
   mirrorRemoteSessions,
   snapshotAppStore,
+  trackPersistedStoreSignals,
   type AppStore,
   type WaitingPrompt,
 } from "../store/useAppStore";
@@ -163,17 +164,19 @@ export function registerAppLifecycle(hooks: AppLifecycleHooks): { saveNow: () =>
           .then((m) => m.detectInstalledCliAgents())
           .then((found) => {
             if (disposed) return;
-            store.readyClis.set(
-              found.filter((c) => c.installed && c.authStatus === "ready" && c.discoveredModels.length > 0),
+            const ready = found.filter(
+              (c) => c.installed && c.authStatus === "ready" && c.discoveredModels.length > 0,
             );
-            for (const cli of found) {
-              if (cli.installed && cli.authStatus === "ready" && cli.discoveredModels.length > 0) {
-                store.cloudProviderModels.update((prev) => ({
-                  ...prev,
-                  [cli.providerId]: cli.discoveredModels,
-                }));
+            batch(() => {
+              store.readyClis.set(ready);
+              if (ready.length > 0) {
+                store.cloudProviderModels.update((prev) => {
+                  const next = { ...prev };
+                  for (const cli of ready) next[cli.providerId] = cli.discoveredModels;
+                  return next;
+                });
               }
-            }
+            });
           })
           .catch(() => undefined);
       }
@@ -307,8 +310,8 @@ export function registerAppLifecycle(hooks: AppLifecycleHooks): { saveNow: () =>
     if (!store.hydrated()) return;
     store.queued();
     store.startingSessionId();
-    // Read here only to be told of changes; what is written is taken when the timer fires
-    snapshotAppStore(store, hooks.waitingEntries());
+    // Subscribe to persisted signals cheaply without constructing full snapshots on every keystroke
+    trackPersistedStoreSignals(store);
     const delay = store.isGenerating()
       ? Math.max(SAVE_DEBOUNCE_MS, lastSaveAt + CHECKPOINT_INTERVAL_MS - Date.now())
       : SAVE_DEBOUNCE_MS;

@@ -92,6 +92,16 @@ export function parseHfGgufTree(repoId: string, payload: unknown): HfGgufFile[] 
 
 const MAX_MODEL_ID_LENGTH = 44;
 
+/** Runtime-agnostic deterministic 8-hex-char hash (FNV-1a 32-bit, zero Node/QuickJS crypto globals). */
+function shortDeterministicHash(input: string): string {
+  let h = 0x811c9dc5;
+  for (let i = 0; i < input.length; i++) {
+    h ^= input.charCodeAt(i);
+    h = Math.imul(h, 0x01000193);
+  }
+  return (h >>> 0).toString(16).padStart(8, "0");
+}
+
 export function buildModelSpecFromHfFile(file: HfGgufFile): ModelSpec {
   const shortRepo = file.repoId.split("/").pop() ?? file.repoId;
   const cleanName = shortRepo
@@ -102,11 +112,7 @@ export function buildModelSpecFromHfFile(file: HfGgufFile): ModelSpec {
   const id =
     slug.length <= MAX_MODEL_ID_LENGTH
       ? slug
-      : `${slug.slice(0, MAX_MODEL_ID_LENGTH - 9)}-${crypto
-          .createHash("sha256")
-          .update(`${file.repoId}/${file.fileName}`)
-          .digest("hex")
-          .slice(0, 8)}`;
+      : `${slug.slice(0, MAX_MODEL_ID_LENGTH - 9)}-${shortDeterministicHash(`${file.repoId}/${file.fileName}`)}`;
   const isMoe = /\b(moe|a\d+b)\b/i.test(file.repoId) || /\b(moe|a\d+b)\b/i.test(file.fileName);
   return {
     id,

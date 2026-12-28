@@ -27,7 +27,6 @@ import { MobileRemoteHub } from "./src/components/MobileRemoteHub";
 import { PairLinkModal } from "./src/components/PairLinkModal";
 import { ModalHost } from "./src/components/ModalHost";
 import { RemoteModelSheet } from "./src/components/RemoteModelSheet";
-import { withOpenThread, withOpenWork } from "./src/remote-sessions";
 import { ScheduledPage } from "./src/components/ScheduledPage";
 import { SettingsHost } from "./src/components/SettingsHost";
 import { Sidebar } from "./src/components/Sidebar";
@@ -43,6 +42,7 @@ import { createEngineActions } from "./src/controllers/engine-actions";
 import { registerAppLifecycle } from "./src/controllers/lifecycle-controller";
 import { createModalQueues } from "./src/controllers/modal-queues";
 import { createRemoteBridgeController } from "./src/controllers/remote-bridge";
+import { dispatchRemoteCommand } from "./src/controllers/remote-command-handler";
 import {
   deleteSessionsWithUndo,
   DELETE_UNDO_MS,
@@ -399,83 +399,17 @@ function App() {
       lastActivityAt = Date.now();
     },
     onSendPrompt: (text) => void sendPrompt(text),
-    onRemoteCommand: (cmd) => {
-      if (cmd.type === "prompt") {
-        const { sessionId } = cmd;
-        if (sessionId) keepDeletedSession(sessionId);
-        if (sessionId && !store.sessions().some((s) => s.id === sessionId)) {
-          store.sessions.update((list) => [
-            { ...makeSession(), id: sessionId },
-            ...list,
-          ]);
-        }
-        if (sessionId) store.remoteThreadIds.update((ids) => withOpenThread(ids, sessionId));
-        void sendPrompt(cmd.text, cmd.sessionId, []);
-      } else if (cmd.type === "approval") {
-        const pending = store.pendingApproval();
-        if (pending?.id === cmd.approvalId) {
-          pending.resolve({ decision: cmd.decision, feedback: cmd.feedback });
-        }
-      } else if (cmd.type === "answer") {
-        const pending = store.pendingAskUser();
-        if (pending?.id === cmd.questionId) pending.resolve(cmd.text);
-      } else if (cmd.type === "abort") {
-        if (!cmd.sessionId || cmd.sessionId === store.generatingSessionId()) abortActiveTurn();
-      } else if (cmd.type === "load_session") {
-        store.remoteThreadIds.update((ids) => withOpenThread(ids, cmd.sessionId));
-        void turns.ensureMessagesLoaded(cmd.sessionId);
-      } else if (cmd.type === "load_work") {
-        const { sessionId, messageId } = cmd;
-        store.remoteThreadIds.update((ids) => withOpenThread(ids, sessionId));
-        store.remoteOpenWorks.update((open) => withOpenWork(open, { sessionId, messageId }));
-        void turns.ensureMessagesLoaded(sessionId);
-      } else if (cmd.type === "set_permission") {
-        setPermissionMode(cmd.mode);
-      } else if (cmd.type === "set_auto_route") {
-        store.autoRoute.set(cmd.enabled);
-      } else if (cmd.type === "set_turn_options") {
-        if (typeof cmd.webSearchEnabled === "boolean") {
-          store.webSearchEnabled.set(cmd.webSearchEnabled);
-        }
-        if (typeof cmd.enableThinking === "boolean") {
-          store.enableThinking.set(cmd.enableThinking);
-        }
-      } else if (cmd.type === "select_model") {
-        store.autoRoute.set(false);
-        if (cmd.modelId.startsWith("local:")) {
-          const targetId = cmd.modelId.slice("local:".length);
-          const spec = store.allModels().find((m) => m.id === targetId);
-          if (spec) {
-            store.routeTarget.set("local");
-            void actions.handleStartModel(spec);
-          }
-        } else if (cmd.modelId.startsWith("cloud:")) {
-          const rest = cmd.modelId.slice("cloud:".length);
-          const idx = rest.indexOf(":");
-          if (idx > 0) {
-            const provId = rest.slice(0, idx) as CloudProviderId;
-            const modelName = rest.slice(idx + 1);
-            if (modelName) activateCloudModel(provId, modelName);
-          }
-        }
-      } else if (cmd.type === "add_memory") {
-        store.memories.update((list) => {
-          if (list.some((m) => m.id === cmd.id || m.content.trim().toLowerCase() === cmd.content.trim().toLowerCase())) {
-            return list;
-          }
-          return [
-            {
-              id: cmd.id,
-              content: cmd.content,
-              enabled: true,
-              createdAt: cmd.createdAt,
-              scope: cmd.scope,
-            },
-            ...list,
-          ].slice(0, 200);
-        });
-      }
-    },
+    onRemoteCommand: (cmd) =>
+      dispatchRemoteCommand(cmd, {
+        store,
+        keepDeletedSession,
+        sendPrompt: (text, sid, imgs) => void sendPrompt(text, sid, imgs),
+        abortActiveTurn,
+        ensureMessagesLoaded: (sid) => void turns.ensureMessagesLoaded(sid),
+        setPermissionMode,
+        startLocalModel: (spec) => void actions.handleStartModel(spec),
+        activateCloudModel,
+      }),
   });
 
   function executeSlashCommand(cmd: SlashCommand, trailingText = "", queued?: QueuedPrompt) {
@@ -1125,8 +1059,10 @@ function App() {
       }
       onRunTaskNow={(task) => {
         const id = runTask(store, task, (text, threadId) => void sendPrompt(text, threadId, []));
-        store.activeSessionId.set(id);
-        store.mainView.set("chat");
+        batch(() => {
+          store.activeSessionId.set(id);
+          store.mainView.set("chat");
+        });
       }}
       onDeleteTask={(id) =>
         store.scheduledTasks.update((list) => list.filter((tk) => tk.id !== id))
@@ -1135,14 +1071,18 @@ function App() {
   );
 
   const openArtifact = (art: ArtifactItem) => {
-    store.activeArtifact.set(art);
-    store.rightDockTab.set("artifact");
-    store.workspacePanelOpen.set(true);
+    batch(() => {
+      store.activeArtifact.set(art);
+      store.rightDockTab.set("artifact");
+      store.workspacePanelOpen.set(true);
+    });
   };
   const openWorkspaceFile = (filePath: string, line?: number) => {
-    store.jumpToFile.set({ path: filePath, line });
-    store.rightDockTab.set("files");
-    store.workspacePanelOpen.set(true);
+    batch(() => {
+      store.jumpToFile.set({ path: filePath, line });
+      store.rightDockTab.set("files");
+      store.workspacePanelOpen.set(true);
+    });
   };
   const quoteReply = (rawText: string) => {
     const clean = rawText.replace(/\s+/g, " ").trim().slice(0, 220);
@@ -1160,16 +1100,20 @@ function App() {
       activeSourcesPanel.set(null);
       return;
     }
-    store.workspacePanelOpen.set(false);
-    lastSourcesSnapshot.set(sources);
-    activeSourcesPanel.set({ msgId, sources });
+    batch(() => {
+      store.workspacePanelOpen.set(false);
+      lastSourcesSnapshot.set(sources);
+      activeSourcesPanel.set({ msgId, sources });
+    });
   };
   const toggleWorkspacePanel = () => {
     const opening = !store.workspacePanelOpen();
-    if (opening && activeDeliverables().length > 0 && store.rightDockTab() === "files") {
-      store.rightDockTab.set("changes");
-    }
-    store.workspacePanelOpen.set(opening);
+    batch(() => {
+      if (opening && activeDeliverables().length > 0 && store.rightDockTab() === "files") {
+        store.rightDockTab.set("changes");
+      }
+      store.workspacePanelOpen.set(opening);
+    });
   };
   const startNewItem = () => {
     batch(() => {
@@ -1592,11 +1536,15 @@ function App() {
           const cfg = store.remoteDesktop();
           if (!cfg) return;
           const before = { name: store.remoteModelName(), auto: store.remoteAutoRoute() };
-          store.remoteModelName.set(m.label);
-          store.remoteAutoRoute.set(false);
+          batch(() => {
+            store.remoteModelName.set(m.label);
+            store.remoteAutoRoute.set(false);
+          });
           void selectRemoteDesktopModel(cfg, m.id).catch((err) => {
-            store.remoteModelName.set(before.name);
-            store.remoteAutoRoute.set(before.auto);
+            batch(() => {
+              store.remoteModelName.set(before.name);
+              store.remoteAutoRoute.set(before.auto);
+            });
             reportRemoteError(err);
           });
         }}

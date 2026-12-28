@@ -122,8 +122,9 @@ async function mcpRpc<T>(
   const timer = setTimeout(() => ac.abort(), timeoutMs);
   let rawJsonText: string;
   let ct = "";
+  const reqId = rpcId++;
   try {
-    const body = JSON.stringify({ jsonrpc: "2.0", id: rpcId++, method, params });
+    const body = JSON.stringify({ jsonrpc: "2.0", id: reqId, method, params });
     let res = await sendMcp(client, body, ac.signal);
     if (res.status === 404 && client.sessionId && method !== "initialize") {
       // The server forgot this session
@@ -144,15 +145,33 @@ async function mcpRpc<T>(
     rawJsonText.startsWith("event:") ||
     rawJsonText.startsWith("data:")
   ) {
-    const dataLines = rawJsonText
-      .split("\n")
-      .map((l) => l.trim())
-      .filter((l) => l.startsWith("data:"))
-      .map((l) => l.slice(5).trim())
-      .filter(Boolean);
-    if (dataLines.length > 0) {
-      rawJsonText = dataLines[dataLines.length - 1];
+    // Parse SSE frames per spec: join multi-line `data:` lines within each frame and pick the JSON-RPC response
+    const frames = rawJsonText.replaceAll("\r\n", "\n").split(/\n\n+/);
+    let matchedPayload: string | null = null;
+    let lastResponsePayload: string | null = null;
+    for (const frame of frames) {
+      const dataLines = frame
+        .split("\n")
+        .filter((l) => l.startsWith("data:"))
+        .map((l) => l.slice(5).replace(/^ /, ""));
+      if (dataLines.length === 0) continue;
+      const payload = dataLines.join("\n").trim();
+      if (!payload || payload === "[DONE]") continue;
+      try {
+        const parsed = JSON.parse(payload) as { id?: unknown; result?: unknown; error?: unknown };
+        if (parsed.id === reqId) {
+          matchedPayload = payload;
+          break;
+        }
+        if (parsed.result !== undefined || parsed.error !== undefined) {
+          lastResponsePayload = payload;
+        }
+      } catch {
+        // ignore non-JSON SSE keepalive/comment payloads
+      }
     }
+    if (matchedPayload) rawJsonText = matchedPayload;
+    else if (lastResponsePayload) rawJsonText = lastResponsePayload;
   }
   const json = JSON.parse(rawJsonText) as {
     result?: T;

@@ -1,0 +1,108 @@
+import { stripTags } from "ranlexer/stream";
+import type { MemoryItem } from "../types";
+
+/**
+ * Builds a 100% static system prompt per calendar day so llama-server's
+ * `cache_prompt` / KV slot and cloud prompt caches never invalidate every minute.
+ * Matches user language when `lang === "zh"` to prevent cross-lingual drift on
+ * 7B–14B local models (Marchisio et al., 2024).
+ */
+export function buildStaticSystemPrompt(
+  basePrompt: string,
+  now: Date = new Date(),
+  lang: "zh" | "en" = "en",
+): string {
+  const pad2 = (n: number) => String(n).padStart(2, "0");
+  if (lang === "zh") {
+    const weekdaysZh = ["星期日", "星期一", "星期二", "星期三", "星期四", "星期五", "星期六"];
+    const dateZh = `${now.getFullYear()}年${now.getMonth() + 1}月${now.getDate()}日（${weekdaysZh[now.getDay()]}）`;
+    return `${basePrompt.trim()}\n\n[当前日期]\n今天是 ${dateZh}。\n[回答准则]\n1. 请严格使用简体中文回答，禁止中途切换为英文。\n2. 涉及实时行情、新闻、天气或未验证事实时，若工具未返回确凿数据，必须直接如实告知未获取到，严禁凭日期、训练记忆或常识猜测编造。`;
+  }
+  const weekdays = ["Sunday", "Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday"];
+  const dateOnly = `${now.getFullYear()}-${pad2(now.getMonth() + 1)}-${pad2(now.getDate())} (${weekdays[now.getDay()]})`;
+  return `${basePrompt.trim()}\n\n[Date]\nToday is ${dateOnly}.`;
+}
+
+/**
+ * Builds a volatile per-turn reminder appended to the latest user message
+ * (after the cached KV prefix) containing exact time, recalled memories, and
+ * bound workspace summary.
+ */
+export function buildDynamicTurnReminder(opts: {
+  now?: Date;
+  memories: MemoryItem[];
+  workspaceDir?: string;
+  workspaceFiles?: string[];
+  lang?: "zh" | "en";
+}): string {
+  const now = opts.now ?? new Date();
+  const pad2 = (n: number) => String(n).padStart(2, "0");
+  const isZh = opts.lang === "zh";
+  const parts: string[] = [
+    isZh
+      ? `当前本地时间：${pad2(now.getHours())}:${pad2(now.getMinutes())}`
+      : `Local time: ${pad2(now.getHours())}:${pad2(now.getMinutes())}`,
+  ];
+  if (opts.memories.length > 0) {
+    parts.push(
+      isZh
+        ? `用户长期记忆：\n${opts.memories.map((m) => `- ${m.content}`).join("\n")}`
+        : `User memory:\n${opts.memories.map((m) => `- ${m.content}`).join("\n")}`,
+    );
+  }
+  if (opts.workspaceDir) {
+    const files = opts.workspaceFiles ?? [];
+    parts.push(
+      isZh
+        ? `已绑定工作区：${opts.workspaceDir}（共 ${files.length} 个顶层条目：${files.slice(0, 20).join(", ")}）。请使用 glob_files、search_workspace、list_directory、read_text_file 查看。`
+        : `Bound workspace: ${opts.workspaceDir} (${files.length} top-level entries: ${files.slice(0, 20).join(", ")}). Use glob_files, search_workspace, list_directory, and read_text_file to inspect it.`,
+    );
+  }
+  return `<system-reminder>\n${parts.join("\n")}\n</system-reminder>`;
+}
+
+/**
+ * Builds a recency-anchored final synthesis directive (CRAG / Self-RAG abstention
+ * escape hatch + Marchisio et al. recency language anchor) placed at the very end
+ * of a halted tool loop so small local models neither hallucinate nor drift languages.
+ */
+export function buildFinalSynthesisGuardMessage(opts: {
+  lang: "zh" | "en";
+  reason: "repeat-loop" | "step-limit";
+}): string {
+  if (opts.lang === "zh") {
+    const reasonText =
+      opts.reason === "repeat-loop"
+        ? "检测到重复调用相同工具且未获得新信息，已终止工具循环。"
+        : "工具调用步数已达上限，已停止继续调用工具。请说明哪些已经完成、哪些还没做。";
+    return `【系统指令 · 最终答复】${reasonText}请不要再输出 <tool_call> 或调用任何工具。\n1. 语言要求：请全程严格使用简体中文回答，严禁切换为英文。\n2. 事实与拒答要求：如果上方工具结果中没有包含用户询问的实时数据（如股市行情、新闻、天气）或确凿证据，请直接如实说明“当前未能获取到最新实时数据”，并建议用户开启联网搜索（点击输入框下方的搜索图标）或提供具体网页链接；严禁凭当前日期或常识猜测编造结论。`;
+  }
+  const reasonText =
+    opts.reason === "repeat-loop"
+      ? "Repeated identical tool calls produced no new information; tool execution has been halted."
+      : "Tool call limit reached; no further tool calls are allowed. Say what is done and what is still open.";
+  return `[System · Final Answer] ${reasonText} Do NOT emit <tool_call> XML or call any more tools.\n1. Language: Respond strictly in English.\n2. Grounding & Abstention: If the tool outputs above do not contain the live data or concrete evidence needed (e.g. live stock prices, news, weather), honestly state that you could not retrieve the live data and suggest enabling Web Search or providing a specific URL. Never guess or fabricate facts from the date or prior knowledge.`;
+}
+
+/**
+ * Strips raw XML tool-call syntax (e.g. `<tool_call><function=...>`) outside
+ * Markdown code fences using `ranlexer/stream`'s fenced-aware tag state machine.
+ */
+export function stripLeakedToolCalls(text: string): string {
+  if (!text) return "";
+  // O(N) fast path: skip ranlexer/stream state machine unless a leaked tool-call/function tag appears
+  if (!/<\/?(?:tool_call|function)/i.test(text)) return text.trim();
+  return stripTags(text, ["tool_call", "function"], {
+    respectCodeFences: true,
+    stripUnclosed: true,
+  }).trim();
+}
+
+const LIVE_FACT_QUERY_RE =
+  /\b(today|latest|current|live|breaking|news|weather|forecast|stock|stocks|market|price|prices|exchange\s+rate|score|scores|bitcoin|btc|eth|nasdaq|sp500|s&p)\b|今天|今日|最新|实时|热点|新闻|天气|股市|股票|行情|大盘|指数|股价|汇率|比分|价格/i;
+
+export function isLiveFactQuery(text: string): boolean {
+  const trimmed = text.trim();
+  if (!trimmed || trimmed.length > 260) return false;
+  return LIVE_FACT_QUERY_RE.test(trimmed);
+}

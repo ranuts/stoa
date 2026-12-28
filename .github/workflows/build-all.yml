@@ -50,11 +50,16 @@ jobs:
       - name: Type-check, test, and build bytecode
         run: |
           bun scripts/verify-quality.ts
+          bun run typecheck:packages
           bun run test:packages
           bun run eval:harness
           bun run bench:local -- --self-test
           bun scripts/test-gateway-e2e.ts
-          bun scripts/test-gateway-e2e.ts node
+          if node -e 'process.exit(Number(process.versions.node.split(".")[0]) >= 22 ? 0 : 1)' 2>/dev/null; then
+            bun scripts/test-gateway-e2e.ts node
+          else
+            echo "::warning::Skipping Node gateway E2E (requires Node >= 22)"
+          fi
           bun run check
           bun run test
           bun run build

@@ -500,9 +500,21 @@ export function isSensitivePath(resolvedPath: string): boolean {
  */
 export async function resolveSymlinkTarget(resolvedPath: string): Promise<string> {
   const norm = normalizePosixPath(resolvedPath);
-  const isAbs = norm.startsWith("/");
-  const queue = norm.split("/").filter(Boolean);
-  let current = isAbs ? "/" : "";
+  const splitRoot = (p: string): { root: string; rest: string[] } => {
+    const drive = /^([A-Za-z]:)(?:\/|$)/.exec(p);
+    if (drive) {
+      const rest = p.slice(drive[1].length).split("/").filter(Boolean);
+      return { root: drive[1], rest };
+    }
+    if (p.startsWith("/")) {
+      return { root: "/", rest: p.split("/").filter(Boolean) };
+    }
+    return { root: "", rest: p.split("/").filter(Boolean) };
+  };
+
+  const initial = splitRoot(norm);
+  let current = initial.root;
+  const queue = [...initial.rest];
   let hops = 0;
 
   while (queue.length > 0) {
@@ -516,15 +528,17 @@ export async function resolveSymlinkTarget(resolvedPath: string): Promise<string
       const target = await fs.readlink(next).catch(() => null);
       if (target) {
         hops++;
-        const expanded = target.startsWith("/")
+        const isTargetAbs = target.startsWith("/") || /^[A-Za-z]:[\\/]/.test(target);
+        const expanded = isTargetAbs
           ? normalizePosixPath(target)
           : normalizePosixPath(`${current === "/" ? "" : current}/${target}`);
         const remaining = queue.join("/");
         const combined = remaining ? `${expanded}/${remaining}` : expanded;
         const nextNorm = normalizePosixPath(combined);
-        current = nextNorm.startsWith("/") ? "/" : "";
+        const nextSplit = splitRoot(nextNorm);
+        current = nextSplit.root;
         queue.length = 0;
-        queue.push(...nextNorm.split("/").filter(Boolean));
+        queue.push(...nextSplit.rest);
         continue;
       }
     }
@@ -592,7 +606,10 @@ export function checkReadPathSecurity(
   }
 
   const normWs = normalizePosixPath(bound);
-  const insideWorkspace = resolved === normWs || resolved.startsWith(`${normWs}/`);
+  const isWindowsDrive = /^[A-Za-z]:\//.test(normWs) || /^[A-Za-z]:\//.test(resolved);
+  const targetCmp = isWindowsDrive ? resolved.toLowerCase() : resolved;
+  const wsCmp = isWindowsDrive ? normWs.toLowerCase() : normWs;
+  const insideWorkspace = targetCmp === wsCmp || targetCmp.startsWith(`${wsCmp}/`);
   if (!insideWorkspace) {
     return {
       allowed: false,

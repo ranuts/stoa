@@ -87,18 +87,18 @@ function Hint(props: { text: string; action: string; disabled?: boolean; onPress
 
 export function TurnView(props: TurnViewProps) {
   const L = (k: I18nKey, p?: Record<string, string | number>) => tr(props.locale(), k, p);
-  const reply = () => props.turn().reply;
-  const user = () => props.turn().user;
-  const live = () => {
+  const reply = computed(() => props.turn().reply);
+  const user = computed(() => props.turn().user);
+  const live = computed(() => {
     const o = props.overlay();
     return o && o.msgId === reply()?.id ? o : null;
-  };
-  const error = () => (props.running() ? undefined : reply()?.error);
-  const content = () => {
+  });
+  const error = computed(() => (props.running() ? undefined : reply()?.error));
+  const content = computed(() => {
     const raw = live()?.content ?? stripLeakedToolCalls(reply()?.content ?? "");
     return error() && raw === `Error: ${error()}` ? "" : raw;
-  };
-  const reasoning = () => live()?.reasoning ?? reply()?.reasoning ?? "";
+  });
+  const reasoning = computed(() => live()?.reasoning ?? reply()?.reasoning ?? "");
   const blocks = computed(() =>
     live() ? parseStreamingBlocksCached(content()) : parseCompletedBlocksCached(reply()?.id ?? "", content()),
   );

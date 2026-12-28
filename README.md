@@ -1,5 +1,5 @@
 <p align="center">
-  <img src="assets/icon.png" width="84" height="84" alt="Stoa App Icon" />
+  <img src="apps/stoa/assets/icon.png" width="84" height="84" alt="Stoa App Icon" />
 </p>
 
 <h1 align="center">Stoa</h1>
@@ -57,16 +57,16 @@ The script checks the DMG against the SHA-256 published with the release, and ke
 
 Releases up to v0.1.5 have no Windows or Linux package. Until [a release](https://github.com/chaxus/stoa/releases/latest) lists one, build it from source on that system (see [Development](#development)):
 
-- **Windows**: `pwsh scripts/package-windows.ps1` writes `.nsh/out/Stoa-windows-x64.zip`. Unzip it and run **`Stoa.exe`**.
-- **Linux**: `bash scripts/package.sh linux` writes `.nsh/out/Stoa-linux-x64.tar.gz`. Extract it (`tar -xzf Stoa-linux-x64.tar.gz`) and run `./Stoa/Stoa`.
+- **Windows**: `pwsh scripts/package-windows.ps1` writes `apps/stoa/.nsh/out/Stoa-windows-x64.zip`. Unzip it and run **`Stoa.exe`**.
+- **Linux**: `bash scripts/package.sh linux` writes `apps/stoa/.nsh/out/Stoa-linux-x64.tar.gz`. Extract it (`tar -xzf Stoa-linux-x64.tar.gz`) and run `./Stoa/Stoa`.
 
 ### Android & iOS (Mobile Companion 2.0 + Remote Desktop)
 
-- **Android**: Download **`Stoa-android.apk`** from [GitHub Releases](https://github.com/chaxus/stoa/releases/latest) (or build locally with `nsh package --target android`). Signed `.nshpkg` OTA hot-updates are delivered automatically after initial install.
-- **iOS**: There is no download. Build it from source on macOS with Xcode via `nsh run --target ios`.
+- **Android**: Download **`Stoa-android.apk`** from [GitHub Releases](https://github.com/chaxus/stoa/releases/latest) (or build locally with `cd apps/stoa && nsh package --target android`). Signed `.nshpkg` OTA hot-updates are delivered automatically after initial install.
+- **iOS**: There is no download. Build it from source on macOS with Xcode via `cd apps/stoa && nsh run --target ios`.
 - **Pair with Desktop**:
   1. On Desktop Stoa, open **Settings → Phone & API** and turn on **Allow phone connection**. It is off by default, and the gateway then listens on this computer only. The gateway needs Bun or Node; if the computer has neither, Stoa can install it for you.
-  2. Scan the QR code with your phone, or click **Copy Pair Link** and tap **Paste from Clipboard & Connect** on the **Computer** page, opened from the menu in Mobile Stoa. This works on the same Wi-Fi and through your [self-hosted relay](relay/README.md).
+  2. Scan the QR code with your phone, or click **Copy Pair Link** and tap **Paste from Clipboard & Connect** on the **Computer** page, opened from the menu in Mobile Stoa. This works on the same Wi-Fi and through your [self-hosted relay](apps/relay/README.md).
   3. On the same Wi-Fi you can also enter the computer's IP and the 6-digit code. That code exchange is plain HTTP on the local network, so use the QR code or link on Wi-Fi you do not trust.
 - **After pairing**: phone commands and desktop state are end-to-end encrypted. Removing a phone renews the credentials, so every other phone must pair again. A phone cannot switch the desktop to Auto mode.
 - **Screen control**: a phone can control this computer's mouse and keyboard only after you allow it on the desktop, in **Settings → Phone & API**. It is off by default.
@@ -74,13 +74,13 @@ Releases up to v0.1.5 have no Windows or Linux package. Until [a release](https:
 
 ## Highlights
 
-- **Web Workbench (`stoa.chaxus.com`) & Monochrome Editorial Download Site (`site/`)**
-  - **Instant Browser Workbench (`/`)**: Pure Web-Native Stoa Workbench (`site/src/web-app.ts`) with browser `Storage` persistence, BYOK Cloud-API direct SSE, OpenRouter OAuth, and links to the desktop app.
+- **Web Workbench (`stoa.chaxus.com`) & Monochrome Editorial Download Site (`apps/site/`)**
+  - **Instant Browser Workbench (`/`)**: Pure Web-Native Stoa Workbench (`apps/site/src/web-app.ts`) with browser `Storage` persistence, BYOK Cloud-API direct SSE, OpenRouter OAuth, and links to the desktop app.
   - **Agent- & SEO-Ready Download Route (`/download`)**: Built with `ranui`, `@alixex/ranview`, and `ranuts` on Cloudflare Workers Static Assets — zero-JS SSR HTML, `SoftwareApplication` & `FAQPage` JSON-LD, Light/Dark screenshots, plus machine-readable `/llms.txt` and `/releases.json`.
 - **Mobile Companion 2.0, Multi-Desktop Switcher & Remote Screen Control**
   - **Mobile-Native UX**: 2-path first-run onboarding (Pair Desktop vs Cloud API), then a single chat page: threads, the paired computer, notifications and settings sit in the side menu, and tapping the title picks the model.
   - **Multi-Desktop Management**: Pair one phone with multiple computers (home Mac, office MacBook, Linux workstation) via hostname-tagged `stoa://pair` links; switch active machines from the **Computer** page with on-demand online status probing.
-  - **Zero-Idle-Cost Relay (`relay/`)**: Self-host your own Cloudflare Workers + Durable Objects relay with **WebSocket Hibernation** (0 idle polling requests). `RELAY_SECRET` is required: without it the relay refuses all traffic, and a wrong one gets `403` before touching any Durable Object. The relay forwards ciphertext and sees metadata only (who is connected, when, message sizes and kinds). Desktop automatically holds a zero-permission macOS `caffeinate` assertion while the bridge is running so the display can sleep without dropping your connection.
+  - **Zero-Idle-Cost Relay (`apps/relay/`)**: Self-host your own Cloudflare Workers + Durable Objects relay with **WebSocket Hibernation** (0 idle polling requests). `RELAY_SECRET` is required: without it the relay refuses all traffic, and a wrong one gets `403` before touching any Durable Object. The relay forwards ciphertext and sees metadata only (who is connected, when, message sizes and kinds). Desktop automatically holds a zero-permission macOS `caffeinate` assertion while the bridge is running so the display can sleep without dropping your connection.
   - **Interactive Remote Desktop Viewer**: Open a live on-demand view of your Mac screen right inside Mobile Stoa. Once the desktop allows screen control (off by default), tap to left-click, double-tap to double-click, long-press to right-click, scroll up/down, and send CJK/English text & shortcuts (`⏎`, `Esc`, `Tab`, `⌫`, `⌘C`, `⌘V`, `⌘Z`, arrows).
 - **Local AI Gateway (`:11435`), Official CLI Backends & Compliant Failover Pool**
   - Exposes both **OpenAI (`/v1/chat/completions`)** and **Anthropic (`/v1/messages`)** protocols with 1-click **Claude Code** launch command copy, `Bearer` / `x-api-key` auth, and strict origin/host guards.
@@ -157,8 +157,8 @@ Built once on [Longbridge NSH](https://github.com/longbridge/nsh), Stoa targets 
 | **macOS** | AppKit / CoreText | Slim bundle (`~14 MB` DMG) + 1-click on-demand `llama-server` / MLX / local cache reuse | `bash scripts/package-macos.sh && bash scripts/package-dmg.sh` |
 | **Windows** | Win32 / DirectWrite | On-demand `llama-server.exe`, or embedded with `-Standalone` (`Stoa-windows-x64.zip`) | `pwsh scripts/package-windows.ps1` |
 | **Linux** | GTK 4 / Pango | On-demand `llama-server`, or embedded with `--standalone` (`Stoa-linux-x64.tar.gz`) | `bash scripts/package.sh linux` |
-| **Android** | Native Android Views | Mobile Companion 2.0 + Remote Screen (LAN Wi-Fi / Relay) + Cloud APIs | `nsh package --target android` |
-| **iOS** | UIKit / CoreText | Mobile Companion 2.0 + Remote Screen (LAN Wi-Fi / Relay) + Cloud APIs | `nsh package --target ios` |
+| **Android** | Native Android Views | Mobile Companion 2.0 + Remote Screen (LAN Wi-Fi / Relay) + Cloud APIs | `cd apps/stoa && nsh package --target android` |
+| **iOS** | UIKit / CoreText | Mobile Companion 2.0 + Remote Screen (LAN Wi-Fi / Relay) + Cloud APIs | `cd apps/stoa && nsh package --target ios` |
 | **Web** | Browser (`stoa.chaxus.com`) | Separate browser app (BYOK Cloud APIs) + `/download` page, both in `apps/site/` | `cd apps/site && bun run build` |
 
 ## Documentation & Changelogs

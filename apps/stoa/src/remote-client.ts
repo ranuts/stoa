@@ -387,13 +387,17 @@ export function connectRemoteDesktopWs(
       });
   };
 
+  const failPendingCommands = (reason: string) => {
+    for (const [id, pending] of pendingCommands) {
+      pendingCommands.delete(id);
+      pending.failed(reason);
+    }
+  };
+
   const lose = (wasOpen: boolean) => {
     endAll();
     // Fail in-flight commands immediately instead of hanging for the 10s ack timeout
-    for (const [id, pending] of pendingCommands) {
-      pendingCommands.delete(id);
-      pending.failed("Connection to desktop lost");
-    }
+    failPendingCommands("Connection to desktop lost");
     handlers.onConnectionChange?.(false);
     if (!wasOpen) void explainFailure();
     const wait = backoffMs + Math.floor(Math.random() * 400);
@@ -404,6 +408,7 @@ export function connectRemoteDesktopWs(
   const giveUp = (reason: "revoked" | "unauthorized") => {
     closed = true;
     endAll();
+    failPendingCommands(reason === "revoked" ? "Device disconnected by desktop" : "Pairing expired");
     handlers.onRevoked?.(reason);
   };
 
@@ -544,8 +549,23 @@ export function connectRemoteDesktopWs(
         expectAnswer(last, PONG_TIMEOUT_MS, () => lose(last.isOpen));
       } else lose(own.isOpen);
     };
-    ws.addEventListener("close", (ev) => onEnd("code" in ev ? ev.code : 0));
-    ws.addEventListener("error", () => onEnd(0));
+    let errorFallback: ReturnType<typeof setTimeout> | undefined;
+    ws.addEventListener("close", (ev) => {
+      if (errorFallback !== undefined) {
+        clearTimeout(errorFallback);
+        errorFallback = undefined;
+      }
+      onEnd("code" in ev ? ev.code : 0);
+    });
+    ws.addEventListener("error", () => {
+      // Allow a subsequent `close` event to deliver 4001/4003 before falling back to generic error
+      if (errorFallback === undefined) {
+        errorFallback = setTimeout(() => {
+          errorFallback = undefined;
+          onEnd(0);
+        }, 25);
+      }
+    });
     return own;
   };
 
@@ -569,6 +589,7 @@ export function connectRemoteDesktopWs(
     close: () => {
       closed = true;
       endAll();
+      failPendingCommands("Connection closed");
     },
   };
 }
@@ -687,7 +708,11 @@ async function deliverCommand(
       answered: (res) => settle(() => resolve(res)),
       failed: (reason) => settle(() => reject(new Error(reason))),
     });
-    ws.send(body);
+    try {
+      ws.send(body);
+    } catch (err) {
+      settle(() => reject(err instanceof Error ? err : new Error(String(err))));
+    }
   });
 }
 

@@ -172,7 +172,7 @@ export class StoaRoom {
       // ignore
     }
   }
-  private listMobilePeers(): Array<{
+  private listMobilePeers(excludeWs?: WebSocket): Array<{
     id: string;
     name: string;
     platform: string;
@@ -190,6 +190,7 @@ export class StoaRoom {
     }> = [];
     const seen = new Set<string>();
     for (const sock of this.ctx.getWebSockets("mobile")) {
+      if (excludeWs && sock === excludeWs) continue;
       let att: PeerAttachment | null = null;
       try {
         att = sock.deserializeAttachment() as PeerAttachment | null;
@@ -197,7 +198,7 @@ export class StoaRoom {
         att = null;
       }
       const id = att?.clientId || "relay-mobile";
-      if (seen.has(id)) continue;
+      if (this.revokedClientIds.has(id) || seen.has(id)) continue;
       seen.add(id);
       out.push({
         id,
@@ -211,8 +212,8 @@ export class StoaRoom {
     return out;
   }
 
-  private pushPeersToDesktop(): void {
-    const peers = this.listMobilePeers();
+  private pushPeersToDesktop(excludeWs?: WebSocket): void {
+    const peers = this.listMobilePeers(excludeWs);
     const msg = JSON.stringify({ type: "peers", peers });
     for (const sock of this.ctx.getWebSockets("desktop")) {
       try {
@@ -354,7 +355,7 @@ export class StoaRoom {
     const secret =
       (request.headers.get("X-Stoa-Desktop") ?? "").trim() || readProtocolCredential(request, "desk");
     const roomId = request.headers.get(ROOM_HEADER) ?? "";
-    if (!safeEqual(roomId, `d1-${(await sha256Hex(secret)).slice(0, 32)}`)) {
+    if (!secret || !safeEqual(roomId, `d1-${(await sha256Hex(secret)).slice(0, 32)}`)) {
       return refuse(403, "desktop_credential", "Forbidden: only the desktop that owns this room may do this");
     }
     if (isClaiming && !known) await this.setTokenHash(tokenHash);
@@ -624,7 +625,7 @@ export class StoaRoom {
         // Lets the desktop stop its screen capture when the last viewer is gone
         this.sendToDesktop({ type: "no_viewers" });
       }
-      this.pushPeersToDesktop();
+      this.pushPeersToDesktop(ws);
     }
   }
 

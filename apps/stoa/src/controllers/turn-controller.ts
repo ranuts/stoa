@@ -175,13 +175,20 @@ export function createTurnController(hooks: TurnControllerHooks) {
     const session = store.sessions().find((s) => s.id === sessionId);
     if (!session) return;
 
-    store.isGenerating.set(true);
-    store.generatingSessionId.set(sessionId);
+    batch(() => {
+      store.isGenerating.set(true);
+      store.generatingSessionId.set(sessionId);
+    });
     const abort = new AbortController();
     activeAbort = abort;
     abort.signal.addEventListener("abort", hooks.cancelPendingPrompts, { once: true });
     const attachedDocs = store.attachedDocs.of(sessionId);
     runningDocs = attachedDocs;
+
+    const activeLocalId = store.runningModelId() || store.lastModelId() || undefined;
+    const activeLocalSpec = activeLocalId
+      ? store.allModels().find((m) => m.id === activeLocalId)
+      : undefined;
 
     try {
       await executeAssistantTurn({
@@ -196,6 +203,8 @@ export function createTurnController(hooks: TurnControllerHooks) {
         takeSupplements: (maxChars) => takeSupplements(sessionId, workspaceDir, maxChars),
         locale: store.locale(),
         modelName: store.currentModelDisplay(),
+        localModelId: activeLocalId,
+        localModelSpec: activeLocalSpec,
         routeTarget: store.routeTarget(),
         baseUrl: store.baseUrl(),
         cloudConfig: store.cloudConfig(),
@@ -275,13 +284,17 @@ export function createTurnController(hooks: TurnControllerHooks) {
           }
         },
         onPublishArtifact: (artifact) => {
-          store.activeArtifact.set(artifact);
-          store.rightDockTab.set("artifact");
+          batch(() => {
+            store.activeArtifact.set(artifact);
+            store.rightDockTab.set("artifact");
+          });
         },
       });
     } finally {
-      store.isGenerating.set(false);
-      store.generatingSessionId.set(null);
+      batch(() => {
+        store.isGenerating.set(false);
+        store.generatingSessionId.set(null);
+      });
       activeAbort = null;
       runningDocs = null;
       hooks.onActivity();

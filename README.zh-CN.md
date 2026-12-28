@@ -1,5 +1,5 @@
 <p align="center">
-  <img src="assets/icon.png" width="84" height="84" alt="Stoa App Icon" />
+  <img src="apps/stoa/assets/icon.png" width="84" height="84" alt="Stoa App Icon" />
 </p>
 
 <h1 align="center">Stoa</h1>
@@ -57,16 +57,16 @@ curl -fsSL https://raw.githubusercontent.com/chaxus/stoa/main/scripts/install.sh
 
 v0.1.5 及更早的 Release 没有 Windows 和 Linux 安装包。在 [Release](https://github.com/chaxus/stoa/releases/latest) 提供之前，请在对应系统上从源码构建（见[开发与运行](#开发与运行)）：
 
-- **Windows**：执行 `pwsh scripts/package-windows.ps1`，生成 `.nsh/out/Stoa-windows-x64.zip`，解压后运行 **`Stoa.exe`**。
-- **Linux**：执行 `bash scripts/package.sh linux`，生成 `.nsh/out/Stoa-linux-x64.tar.gz`，解压（`tar -xzf Stoa-linux-x64.tar.gz`）后运行 `./Stoa/Stoa`。
+- **Windows**：执行 `pwsh scripts/package-windows.ps1`，生成 `apps/stoa/.nsh/out/Stoa-windows-x64.zip`，解压后运行 **`Stoa.exe`**。
+- **Linux**：执行 `bash scripts/package.sh linux`，生成 `apps/stoa/.nsh/out/Stoa-linux-x64.tar.gz`，解压（`tar -xzf Stoa-linux-x64.tar.gz`）后运行 `./Stoa/Stoa`。
 
 ### Android & iOS（移动端伴侣 2.0 + 远程桌面）
 
-- **Android**：前往 [GitHub Releases](https://github.com/chaxus/stoa/releases/latest) 下载 **`Stoa-android.apk`**（或本地执行 `nsh package --target android`）。首次安装后支持通过 `.nshpkg` 自动热更新。
-- **iOS**：没有安装包，需要在 macOS 上用 Xcode 从源码构建：`nsh run --target ios`。
+- **Android**：前往 [GitHub Releases](https://github.com/chaxus/stoa/releases/latest) 下载 **`Stoa-android.apk`**（或本地执行 `cd apps/stoa && nsh package --target android`）。首次安装后支持通过 `.nshpkg` 自动热更新。
+- **iOS**：没有安装包，需要在 macOS 上用 Xcode 从源码构建：`cd apps/stoa && nsh run --target ios`。
 - **手机配对**：
   1. 在桌面端打开 **设置 → 手机与接口**，开启 **允许手机连接这台电脑**。此开关默认关闭，关闭时网关只监听本机。网关需要 Bun 或 Node；电脑上都没有时，可以在 Stoa 里直接安装。
-  2. 用手机扫描二维码；或在桌面端复制配对链接，再在手机端打开菜单里的 **电脑** 页面，点击 **从剪贴板一键粘贴并连接**。同一 Wi-Fi 和[自托管中继](relay/README.md)都可以这样配对。
+  2. 用手机扫描二维码；或在桌面端复制配对链接，再在手机端打开菜单里的 **电脑** 页面，点击 **从剪贴板一键粘贴并连接**。同一 Wi-Fi 和[自托管中继](apps/relay/README.md)都可以这样配对。
   3. 在同一 Wi-Fi 下，也可以输入电脑的 IP 和 6 位配对码。配对码的交换过程是局域网内的明文 HTTP，在不信任的 Wi-Fi 上请用二维码或链接。
 - **配对之后**：手机指令和桌面状态都经过端到端加密。移除一台手机会更换凭证，其他手机都需要重新配对。手机不能把桌面端切换到自动模式。
 - **屏幕控制**：只有在桌面端 **设置 → 手机与接口** 里允许之后，手机才能控制这台电脑的鼠标和键盘。默认关闭。
@@ -74,13 +74,13 @@ v0.1.5 及更早的 Release 没有 Windows 和 Linux 安装包。在 [Release](h
 
 ## 核心能力
 
-- **Web 工作台（`stoa.chaxus.com`）与 Monochrome Editorial 下载站（`site/`）**
-  - **即开即用 Web 首页（`/`）**：纯 Web 原生 Stoa 工作台（`site/src/web-app.ts`），支持浏览器 `Storage` 持久化、自带 API Key 直连 SSE、OpenRouter OAuth，以及桌面端应用的介绍链接。
+- **Web 工作台（`stoa.chaxus.com`）与 Monochrome Editorial 下载站（`apps/site/`）**
+  - **即开即用 Web 首页（`/`）**：纯 Web 原生 Stoa 工作台（`apps/site/src/web-app.ts`），支持浏览器 `Storage` 持久化、自带 API Key 直连 SSE、OpenRouter OAuth，以及桌面端应用的介绍链接。
   - **面向 Agent 与 SEO 友好的下载页（`/download`）**：基于 `ranui` + `@alixex/ranview` + `ranuts` 构建并部署于 Cloudflare Workers Static Assets，提供零 JS 可读 SSR、完整 `SoftwareApplication` / `FAQPage` JSON-LD、亮暗双态产品截图，以及 `/llms.txt` 与 `/releases.json`。
 - **移动端伴侣 2.0、多电脑一键切换 & 远程桌面操控**
   - **移动端原生体验升级**：首次启动可选择配对桌面端或直连云端 API，之后只有一个对话页：对话列表、已配对的电脑、通知和设置都在侧边菜单里，点按标题可切换模型。
   - **1 部手机管 N 台电脑**：桌面端配对链接自动携带机器名（`stoa://pair?name=...`），手机端可保存多台电脑（家里 Mac / 公司 MacBook / Linux 工作站）；在 **电脑** 页面可以查看在线状态并切换电脑。
-  - **零空闲成本的 5G 自托管中继（`relay/`）**：基于 Cloudflare Workers + Durable Objects **WebSocket Hibernation**（空闲 0 轮询请求、0 计费），必须设置 `RELAY_SECRET`：未设置时中继拒绝所有请求，密钥不对则直接返回 `403`。中继只转发密文，只能看到元数据（谁在连接、何时连接、消息大小和类型）；macOS 桌面端开启网关时自动通过 `caffeinate` 防止空闲休眠（允许熄屏省电，零额外系统权限）。
+  - **零空闲成本的 5G 自托管中继（`apps/relay/`）**：基于 Cloudflare Workers + Durable Objects **WebSocket Hibernation**（空闲 0 轮询请求、0 计费），必须设置 `RELAY_SECRET`：未设置时中继拒绝所有请求，密钥不对则直接返回 `403`。中继只转发密文，只能看到元数据（谁在连接、何时连接、消息大小和类型）；macOS 桌面端开启网关时自动通过 `caffeinate` 防止空闲休眠（允许熄屏省电，零额外系统权限）。
   - **内嵌远程桌面视图**：在手机端一键打开全屏 Mac 屏幕实时画面（仅打开时按需抓帧，关闭即停）。在桌面端允许屏幕控制后（默认关闭），支持**轻点左键、双击、长按右键**（带点击光圈反馈）、上下滚动，以及底部适配软键盘的中英文文本输入与常用快捷键胶囊（`⏎ / Esc / Tab / ⌫ / ⌘C / ⌘V / ⌘Z / 方向键`）。
 - **本地 AI 网关（`:11435`）、官方 CLI 后端 & 合规多渠道容灾池**
   - 同时暴露 **OpenAI (`/v1/chat/completions`)** 与 **Anthropic (`/v1/messages`)** 协议，支持一键复制 **Claude Code** 启动命令、Bearer / `x-api-key` 鉴权与严格 Origin/Host 校验。
@@ -157,8 +157,8 @@ cd apps/site && bun install && bun run build
 | **macOS** | AppKit / CoreText | 精简包（`~14 MB` DMG）+ 一键按需安装 `llama-server` / Apple MLX / 自动复用本机缓存 | `bash scripts/package-macos.sh && bash scripts/package-dmg.sh` |
 | **Windows** | Win32 / DirectWrite | 按需安装 `llama-server.exe`，或用 `-Standalone` 打入安装包（`Stoa-windows-x64.zip`） | `pwsh scripts/package-windows.ps1` |
 | **Linux** | GTK 4 / Pango | 按需安装 `llama-server`，或用 `--standalone` 打入安装包（`Stoa-linux-x64.tar.gz`） | `bash scripts/package.sh linux` |
-| **Android** | Native Android Views | 移动端伴侣 2.0 + 远程桌面（局域网 / 5G 中继）+ 云端 API | `nsh package --target android` |
-| **iOS** | UIKit / CoreText | 移动端伴侣 2.0 + 远程桌面（局域网 / 5G 中继）+ 云端 API | `nsh package --target ios` |
+| **Android** | Native Android Views | 移动端伴侣 2.0 + 远程桌面（局域网 / 5G 中继）+ 云端 API | `cd apps/stoa && nsh package --target android` |
+| **iOS** | UIKit / CoreText | 移动端伴侣 2.0 + 远程桌面（局域网 / 5G 中继）+ 云端 API | `cd apps/stoa && nsh package --target ios` |
 | **Web** | 浏览器（`stoa.chaxus.com`） | 独立的浏览器应用（BYOK 云端 API）+ `/download` 介绍页，都在 `apps/site/` | `cd apps/site && bun run build` |
 
 ## 文档与变更日志

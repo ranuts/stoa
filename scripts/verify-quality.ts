@@ -1,9 +1,9 @@
 #!/usr/bin/env bun
 // Lightweight mechanical quality gate for Stoa (runs natively on Bun + TypeScript).
 // Checks:
-//  1. Locale key parity between locales/en.json and locales/zh-CN.json
-//  2. Version parity between nsh.json and package.json
-//  3. Valid frontmatter in bundled skills/*/SKILL.md
+//  1. Locale key parity between apps/stoa/locales/en.json and apps/stoa/locales/zh-CN.json
+//  2. Version parity across apps/stoa/nsh.json, apps/stoa/package.json, root package.json, and packages/*/package.json
+//  3. Valid frontmatter in bundled apps/stoa/skills/*/SKILL.md
 //  4. Bidirectional parity between changelogs/*.md and changelogs/README.md
 //  5. Zero TypeScript type escapes (@ts-ignore, @ts-expect-error, as any)
 //  6. Zero stray .js / .mjs / .cjs files in repository source & scripts
@@ -48,23 +48,31 @@ if (missingInZh.length > 0 || missingInEn.length > 0) {
   pass(`Locale key parity (${enKeys.size} keys matched across en.json & zh-CN.json)`);
 }
 
-// 2. Version parity across apps/stoa/nsh.json, apps/stoa/package.json, and root package.json
+// 2. Version parity across apps/stoa/nsh.json, apps/stoa/package.json, root package.json, and packages/*/package.json
 const nshJson = JSON.parse(fs.readFileSync(path.join(root, "apps/stoa/nsh.json"), "utf8")) as {
   version: string;
   build?: number;
 };
-const pkgJson = JSON.parse(fs.readFileSync(path.join(root, "package.json"), "utf8")) as {
-  version: string;
-};
-const appPkgJson = JSON.parse(fs.readFileSync(path.join(root, "apps/stoa/package.json"), "utf8")) as {
-  version: string;
-};
-if (nshJson.version !== pkgJson.version || nshJson.version !== appPkgJson.version) {
+const versionedFiles = [
+  "package.json",
+  "apps/stoa/package.json",
+  "packages/core/package.json",
+  "packages/inference/package.json",
+  "packages/eval/package.json",
+].filter((rel) => fs.existsSync(path.join(root, rel)));
+const versionMismatches: string[] = [];
+for (const rel of versionedFiles) {
+  const pkg = JSON.parse(fs.readFileSync(path.join(root, rel), "utf8")) as { version?: string };
+  if (pkg.version !== nshJson.version) {
+    versionMismatches.push(`${rel}=${pkg.version ?? "missing"}`);
+  }
+}
+if (versionMismatches.length > 0) {
   fail(
-    `Version mismatch: apps/stoa/nsh.json=${nshJson.version}, apps/stoa/package.json=${appPkgJson.version}, package.json=${pkgJson.version}`,
+    `Version mismatch against apps/stoa/nsh.json=${nshJson.version}: ${versionMismatches.join(", ")}`,
   );
 } else {
-  pass(`Version parity (${nshJson.version}, build ${nshJson.build ?? 0})`);
+  pass(`Version parity (${nshJson.version}, build ${nshJson.build ?? 0}, ${versionedFiles.length + 1} manifests)`);
 }
 
 function scanFiles(dir: string, matcher: (name: string) => boolean, out: string[] = []): string[] {
@@ -87,8 +95,20 @@ const srcFiles = [
   path.join(root, "apps/stoa/App.tsx"),
   ...scanFiles(path.join(root, "apps/stoa/src"), (name) => /\.(ts|tsx)$/.test(name)),
   ...scanFiles(path.join(root, "apps/gateway"), (name) => /\.ts$/.test(name)),
+  ...(fs.existsSync(path.join(root, "apps/relay"))
+    ? scanFiles(path.join(root, "apps/relay"), (name) => /\.ts$/.test(name))
+    : []),
+  ...(fs.existsSync(path.join(root, "apps/site/src"))
+    ? scanFiles(path.join(root, "apps/site/src"), (name) => /\.(ts|tsx)$/.test(name))
+    : []),
+  ...(fs.existsSync(path.join(root, "apps/site/scripts"))
+    ? scanFiles(path.join(root, "apps/site/scripts"), (name) => /\.ts$/.test(name))
+    : []),
   ...(fs.existsSync(path.join(root, "packages"))
     ? scanFiles(path.join(root, "packages"), (name) => /\.ts$/.test(name))
+    : []),
+  ...(fs.existsSync(path.join(root, "scripts"))
+    ? scanFiles(path.join(root, "scripts"), (name) => /\.ts$/.test(name))
     : []),
 ];
 
@@ -102,12 +122,12 @@ if (fs.existsSync(skillsDir)) {
   for (const folder of skillFolders) {
     const mdPath = path.join(skillsDir, folder.name, "SKILL.md");
     if (!fs.existsSync(mdPath)) {
-      fail(`Missing SKILL.md in skills/${folder.name}`);
+      fail(`Missing SKILL.md in apps/stoa/skills/${folder.name}`);
       continue;
     }
     const content = fs.readFileSync(mdPath, "utf8").trim();
     if (!content.startsWith("---") || !content.includes("name:")) {
-      fail(`Invalid SKILL.md frontmatter in skills/${folder.name}/SKILL.md`);
+      fail(`Invalid SKILL.md frontmatter in apps/stoa/skills/${folder.name}/SKILL.md`);
       continue;
     }
     validSkills++;
@@ -146,6 +166,7 @@ if (fs.existsSync(changelogsDir) && fs.existsSync(changelogIndexPath)) {
 const escapeHits: string[] = [];
 const escapeRe = /@ts-ignore|@ts-expect-error|\bas any\b/;
 for (const file of srcFiles) {
+  if (file === path.join(root, "scripts/verify-quality.ts")) continue;
   const txt = fs.readFileSync(file, "utf8");
   if (escapeRe.test(txt)) {
     escapeHits.push(path.relative(root, file));
@@ -230,7 +251,7 @@ if (fs.existsSync(relayEntry)) {
   try {
     const relaySrc = fs.readFileSync(relayEntry, "utf8");
     if (escapeRe.test(relaySrc)) {
-      fail("TypeScript type escape found in relay/src/index.ts");
+      fail("TypeScript type escape found in apps/relay/src/index.ts");
     } else {
       const tsTranspiler = new Bun.Transpiler({ loader: "ts" });
       tsTranspiler.transformSync(relaySrc);
@@ -255,18 +276,19 @@ for (const file of srcFiles) {
 }
 if (boundaryViolations.length > 0) {
   fail(
-    `Architecture boundary violation: src/inference/ imports harness/UI/store/controllers in: ${boundaryViolations.join(", ")}`,
+    `Architecture boundary violation: apps/stoa/src/inference/ imports harness/UI/store/controllers in: ${boundaryViolations.join(", ")}`,
   );
 } else {
   pass("Inference layer boundary clean (zero imports from harness/components/controllers/store)");
 }
 
-// 12. Enforce zero nsh / src/ runtime coupling inside pure workspace packages (@stoa/core & @stoa/inference)
+// 12. Enforce zero nsh / node / apps runtime coupling inside pure workspace packages (@stoa/core & @stoa/inference)
 const purePkgDirs = [
   path.join(root, "packages/core/src"),
   path.join(root, "packages/inference/src"),
 ];
-const forbiddenPureImportRe = /\b(?:from|import)\s*(?:\(\s*)?["'](?:nsh(?:\/[^"']*)?|process|(?:\.\.\/)+(?:src|apps)\/)/;
+const forbiddenPureImportRe =
+  /\b(?:from|import)\s*(?:\(\s*)?["'](?:nsh(?:\/[^"']*)?|node:[^"']+|process|(?:\.\.\/)+(?:src|apps)\/)|\bcrypto\.createHash\b/;
 const pureViolations: string[] = [];
 for (const dir of purePkgDirs) {
   if (!fs.existsSync(dir)) continue;
@@ -278,9 +300,9 @@ for (const dir of purePkgDirs) {
   }
 }
 if (pureViolations.length > 0) {
-  fail(`Pure workspace package boundary violation (nsh/process/src import) in: ${pureViolations.join(", ")}`);
+  fail(`Pure workspace package boundary violation (nsh/node/process/apps/crypto.createHash) in: ${pureViolations.join(", ")}`);
 } else {
-  pass("Pure workspace packages clean (@stoa/core & @stoa/inference have zero nsh/process/src coupling)");
+  pass("Pure workspace packages clean (@stoa/core & @stoa/inference have zero nsh/node/process/apps coupling)");
 }
 
 if (failures > 0) {

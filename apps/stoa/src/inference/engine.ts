@@ -161,6 +161,14 @@ export async function discoverExternalGgufs(): Promise<DiscoveredGguf[]> {
     { dir: `${home}/.cache/llama.cpp`, source: "llama.cpp" },
     { dir: `${home}/.ollama/models`, source: "Ollama" },
   ];
+  const localAppData = process.env.LOCALAPPDATA?.replaceAll("\\", "/");
+  if (localAppData) {
+    roots.push(
+      { dir: `${localAppData}/Stoa/models`, source: "Stoa" },
+      { dir: `${localAppData}/llama.cpp`, source: "llama.cpp" },
+      { dir: `${localAppData}/LM Studio/models`, source: "LM Studio" },
+    );
+  }
   if (process.dataDir) {
     roots.unshift({ dir: `${process.dataDir}/models`, source: "Stoa" });
   }
@@ -518,7 +526,13 @@ async function resolveLlamaServerBinary(): Promise<string> {
 }
 
 async function resolveFermionBinary(): Promise<string> {
-  const candidates = ["/opt/homebrew/bin/fermion", "/usr/local/bin/fermion"];
+  const home = safeHomedir();
+  const candidates = [
+    ...(home ? [`${home}/.cargo/bin/fermion`, `${home}/.local/bin/fermion`] : []),
+    "/opt/homebrew/bin/fermion",
+    "/usr/local/bin/fermion",
+    "/usr/bin/fermion",
+  ];
   for (const bin of candidates) {
     try {
       if (await fs.exists(bin)) return bin;
@@ -527,6 +541,32 @@ async function resolveFermionBinary(): Promise<string> {
     }
   }
   return "fermion";
+}
+
+async function resolveMlxServerBinary(): Promise<string> {
+  const home = safeHomedir();
+  const candidates = [
+    ...(home
+      ? [
+          `${home}/.local/bin/mlx_lm.server`,
+          `${home}/.pyenv/shims/mlx_lm.server`,
+          `${home}/miniconda3/bin/mlx_lm.server`,
+          `${home}/miniforge3/bin/mlx_lm.server`,
+          `${home}/anaconda3/bin/mlx_lm.server`,
+          `${home}/.venv/bin/mlx_lm.server`,
+        ]
+      : []),
+    "/opt/homebrew/bin/mlx_lm.server",
+    "/usr/local/bin/mlx_lm.server",
+  ];
+  for (const bin of candidates) {
+    try {
+      if (await fs.exists(bin)) return bin;
+    } catch {
+      // ignore
+    }
+  }
+  return "mlx_lm.server";
 }
 
 export function buildEngineArgs(
@@ -727,6 +767,8 @@ export interface EngineReadinessOptions {
   isAlive: () => boolean;
   probe: () => Promise<ServerStatus>;
   downloadedBytes: () => Promise<number>;
+  /** Human-readable server label for error messages (default: "local inference server"). */
+  serverLabel?: string;
   timeoutMs?: number;
   now?: () => number;
   sleep?: (ms: number) => Promise<void>;
@@ -738,15 +780,16 @@ export interface EngineReadinessOptions {
  * download or load ends the wait.
  */
 export async function waitForEngineReady(opts: EngineReadinessOptions): Promise<void> {
+  const label = opts.serverLabel ?? "llama-server";
   const now = opts.now ?? Date.now;
   const sleep = opts.sleep ?? ((ms: number) => new Promise<void>((r) => setTimeout(r, ms)));
   const timeoutMs = opts.timeoutMs ?? START_TIMEOUT_MS;
   let bytes = await opts.downloadedBytes();
   let lastProgress = now();
   while (now() - lastProgress < timeoutMs) {
-    if (!opts.isAlive()) throw new Error("llama-server exited before becoming ready");
+    if (!opts.isAlive()) throw new Error(`${label} exited before becoming ready`);
     const status = await opts.probe();
-    if (!opts.isAlive()) throw new Error("llama-server exited before becoming ready");
+    if (!opts.isAlive()) throw new Error(`${label} exited before becoming ready`);
     if (status.state === "online") {
       if (opts.expectedModel === null || status.modelName === opts.expectedModel) return;
       if (status.modelName !== PLACEHOLDER_MODEL_NAME) {
@@ -762,7 +805,7 @@ export async function waitForEngineReady(opts: EngineReadinessOptions): Promise<
     }
     await sleep(1000);
   }
-  throw new Error("Timed out waiting for llama-server /health");
+  throw new Error(`Timed out waiting for ${label} /health`);
 }
 
 export async function startManagedEngine(opts: EngineLaunchOptions): Promise<void> {
@@ -787,7 +830,11 @@ export async function startManagedEngine(opts: EngineLaunchOptions): Promise<voi
     child = spawnEngine(fermionBin, fermionArgs);
   } else if (effectiveBackend === "mlx") {
     opts.onLog(`Starting Apple MLX server for ${opts.model.name}…`);
-    child = spawnEngine("mlx_lm.server", buildMlxArgs(opts.model, opts.port));
+    const mlxBin = await resolveMlxServerBinary();
+    if (myGen !== launchGen) {
+      throw new Error("Engine launch superseded by a newer request");
+    }
+    child = spawnEngine(mlxBin, buildMlxArgs(opts.model, opts.port));
   } else {
     let slotDir = opts.slotSavePath;
     if (!slotDir && process.dataDir) {
@@ -864,6 +911,12 @@ export async function startManagedEngine(opts: EngineLaunchOptions): Promise<voi
   try {
     await waitForEngineReady({
       expectedModel: driver.reportsAliasModelId ? opts.model.id : null,
+      serverLabel:
+        effectiveBackend === "fermion"
+          ? "fermion"
+          : effectiveBackend === "mlx"
+            ? "mlx_lm.server"
+            : "llama-server",
       isAlive: () => !exited && activeChild === child && myGen === launchGen,
       probe: () => checkServerHealth(baseUrl),
       downloadedBytes: () => measureDownloadedBytes(repos),

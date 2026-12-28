@@ -5,10 +5,10 @@
  *
  * Usage:
  *   bun scripts/publish-ota.ts               # sign, deploy and check the live feed
- *   bun scripts/publish-ota.ts --no-deploy   # only sign, into ota/dist/
- *   bun scripts/publish-ota.ts --deploy      # only deploy ota/dist/ and check the live feed
- *   bun scripts/publish-ota.ts --installer   # check that nsh.json's build can go into an installer
- *   bun scripts/publish-ota.ts --status      # inspect the live feed, Worker takeover, and nsh.json build
+ *   bun scripts/publish-ota.ts --no-deploy   # only sign, into apps/ota/dist/
+ *   bun scripts/publish-ota.ts --deploy      # only deploy apps/ota/dist/ and check the live feed
+ *   bun scripts/publish-ota.ts --installer   # check that apps/stoa/nsh.json's build can go into an installer
+ *   bun scripts/publish-ota.ts --status      # inspect the live feed, Worker takeover, and apps/stoa/nsh.json build
  *
  * Signs only a clean `main` that equals `origin/main` and passes every check. The build number
  * follows the live feed, so nothing has to be committed afterwards.

@@ -473,7 +473,7 @@ export function MessageList(props: MessageListProps) {
                               {(msg().plan ?? []).length}
                             </Text>
                           </View>
-                          <Each of={msg().plan ?? []} key="index">
+                          <Each of={msg().plan ?? []} key={(step) => step.title}>
                             {(step) => (
                               <View class="flex-row items-center gap-2">
                                 <Text

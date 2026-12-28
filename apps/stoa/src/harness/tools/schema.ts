@@ -82,7 +82,16 @@ export function isMutatingTool(name: string): boolean {
     return !READ_ONLY_GMAIL_TOOLS.has(name);
   }
   if (isExternalTool(name)) {
-    return !READ_ONLY_MCP_VERB_RE.test(name.slice(name.lastIndexOf("__") + 2));
+    const ext = externalToolName(name);
+    if (ext.includes("__") && hasDestructiveName(name)) return true;
+    // Registry tools use `mcp_<server>__<tool>` (tool starts after the first `__`).
+    // Bare `mcp__` tools may carry a single namespace segment (`mcp__<server>__<tool>`).
+    if (name.startsWith("mcp__")) {
+      const parts = ext.split("__");
+      const candidate = parts.length === 2 ? parts[1] : ext;
+      return !READ_ONLY_MCP_VERB_RE.test(candidate);
+    }
+    return !READ_ONLY_MCP_VERB_RE.test(ext);
   }
   return false;
 }

@@ -172,6 +172,9 @@ export async function inspectStorageUsage(
     kvSlots,
     voice,
     spills,
+    traces,
+    undo,
+    composer,
     tmpArtifacts,
     allModelsDir,
     runtimeDir,
@@ -182,6 +185,9 @@ export async function inspectStorageUsage(
     scanFlatDir(`${dataDir}/kv-slots`),
     scanFlatDir(`${dataDir}/voice`),
     scanFlatDir(`${dataDir}/spills`),
+    scanFlatDir(`${dataDir}/traces`),
+    scanFlatDir(`${dataDir}/undo`),
+    scanFlatDir(`${dataDir}/composer`),
     customTmpDir !== undefined || isDesktopPlatform()
       ? scanTempArtifactHtmls(customTmpDir)
       : Promise.resolve({ bytes: 0, count: 0, files: [] }),
@@ -230,9 +236,9 @@ export async function inspectStorageUsage(
 
   const modelsBytes = ggufModels.bytes + whisperModels.bytes;
   const modelsCount = modelFiles.length;
-  const tempCacheBytes = voice.bytes + spills.bytes + tmpArtifacts.bytes;
-  const tempCacheCount = voice.count + spills.count + tmpArtifacts.count;
-  const threadsBytes = threads.bytes + attachments.bytes + (indexStat?.isFile() ? indexStat.size : 0);
+  const tempCacheBytes = voice.bytes + spills.bytes + traces.bytes + undo.bytes + tmpArtifacts.bytes;
+  const tempCacheCount = voice.count + spills.count + traces.count + undo.count + tmpArtifacts.count;
+  const threadsBytes = threads.bytes + attachments.bytes + composer.bytes + (indexStat?.isFile() ? indexStat.size : 0);
   const reclaimableBytes = kvSlots.bytes + tempCacheBytes + partModels.bytes;
   const totalBytes = reclaimableBytes + runtimeDir.bytes + modelsBytes + threadsBytes;
 
@@ -285,10 +291,12 @@ export async function clearRuntimeCaches(
   const dataDir = resolveDataDir(customDataDir);
   if (!dataDir) return { freedBytes: 0, removedFiles: 0 };
 
-  const [kvSlots, voice, spills, tmpArtifacts] = await Promise.all([
+  const [kvSlots, voice, spills, traces, undo, tmpArtifacts] = await Promise.all([
     scanFlatDir(`${dataDir}/kv-slots`),
     scanFlatDir(`${dataDir}/voice`),
     scanFlatDir(`${dataDir}/spills`),
+    scanFlatDir(`${dataDir}/traces`),
+    scanFlatDir(`${dataDir}/undo`),
     customTmpDir !== undefined || isDesktopPlatform()
       ? scanTempArtifactHtmls(customTmpDir)
       : Promise.resolve({ bytes: 0, count: 0, files: [] }),
@@ -298,6 +306,8 @@ export async function clearRuntimeCaches(
     ...kvSlots.files,
     ...voice.files,
     ...spills.files,
+    ...traces.files,
+    ...undo.files,
     ...tmpArtifacts.files,
   ]);
 }
@@ -480,6 +490,8 @@ export async function summarizeExternalModelCaches(
 const EXTRA_CREDENTIAL_SLOTS: ReadonlyArray<{ id: string; label: string }> = [
   { id: "web-search", label: "Web Search API (Tavily / Brave)" },
   { id: "remote-desktop-pair", label: "Mobile Companion Pairing" },
+  { id: "gateway-credentials", label: "Desktop Gateway & Companion Secrets" },
+  { id: "google-gmail", label: "Google Gmail Session" },
   { id: "custom-relay-url", label: "Relay URL" },
 ];
 

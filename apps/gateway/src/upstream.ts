@@ -1,4 +1,5 @@
 import type { ServerResponse } from "node:http";
+import { maskSecretsInPayload } from "../../../packages/core/src/secret-mask.ts";
 import { LOCAL_UPSTREAM, router, trimSlash } from "./settings.ts";
 
 export interface Target {
@@ -17,7 +18,7 @@ export const localTarget = (model: string): Target => ({
 
 export function failoverTargets(): Target[] {
   return router.failoverCandidates
-    .filter((c) => c.baseUrl && !c.baseUrl.startsWith("cli://"))
+    .filter((c) => c.baseUrl && !c.baseUrl.toLowerCase().startsWith("cli://"))
     .map((c) => ({
       baseUrl: trimSlash(c.baseUrl),
       apiKey: c.apiKey || "",
@@ -71,32 +72,7 @@ export async function pipeBody(upstream: Response, res: ServerResponse): Promise
   res.end();
 }
 
-const OUTBOUND_SECRET_PATTERNS = [
-  /-----BEGIN [A-Z0-9 ]*PRIVATE KEY-----[\s\S]*?-----END [A-Z0-9 ]*PRIVATE KEY-----/g,
-  /\bsk-(?:proj-|ant-api\d{2}-|or-v1-|live-|test-)?[A-Za-z0-9_-]{20,}\b/g,
-  /\b(?:rk|pk)_(?:live|test)_[A-Za-z0-9]{20,}\b/g,
-  /\b(?:ghp|gho|ghu|ghs|ghr)_[A-Za-z0-9]{20,}\b/g,
-  /\bgithub_pat_[A-Za-z0-9_]{20,}\b/g,
-  /\bxox[baprs]-[A-Za-z0-9-]{10,}\b/g,
-  /\bAKIA[0-9A-Z]{16}\b/g,
-  /\bAIza[0-9A-Za-z_-]{25,}\b/g,
-  /\bBearer\s+[A-Za-z0-9._~+/=-]{20,}/gi,
-  /(\b(?:postgres(?:ql)?|mysql|mongodb(?:\+srv)?|redis|amqp):\/\/[^:\s/]+:)[^@\s/]+(@)/gi,
-  /\beyJ[A-Za-z0-9_-]{10,}\.eyJ[A-Za-z0-9_-]{10,}\.[A-Za-z0-9_-]{10,}\b/g,
-  /\b([A-Za-z0-9_]*(?:API_KEY|SECRET_KEY|ACCESS_TOKEN|REFRESH_TOKEN|PRIVATE_KEY|SECRET_ACCESS_KEY|PASSWORD)\s*[:=]\s*)(["']?)[^\s"',}]{12,}\2/gi,
-];
-
-function maskText(text: string): string {
-  if (text.startsWith("data:image/")) return text;
-  return OUTBOUND_SECRET_PATTERNS.reduce((out, re) => out.replace(re, "[REDACTED_SECRET]"), text);
-}
-
 /** A copy of a request body without the credentials somebody pasted into it. */
 export function maskOutboundPayload(val: unknown): unknown {
-  if (typeof val === "string") return maskText(val);
-  if (Array.isArray(val)) return val.map(maskOutboundPayload);
-  if (val && typeof val === "object") {
-    return Object.fromEntries(Object.entries(val).map(([k, v]) => [k, maskOutboundPayload(v)]));
-  }
-  return val;
+  return maskSecretsInPayload(val);
 }

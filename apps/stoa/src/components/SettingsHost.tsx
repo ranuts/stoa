@@ -174,23 +174,25 @@ export function SettingsHost(props: SettingsHostProps) {
         cloudProviderKeys={store.cloudProviderKeys}
         onSaveProviderKey={(providerId, key) => {
           resetProviderCooldown(providerId);
-          store.cloudProviderKeys.update((prev) => ({ ...prev, [providerId]: key }));
           scheduleKeychainSave(key, providerId);
           const activeProv = detectCloudProvider(
             store.cloudConfig().baseUrl,
             store.cloudProviderUrls(),
           );
-          if (store.routeTarget() === "cloud" && activeProv?.id === providerId) {
-            store.cloudConfig.set({ ...store.cloudConfig(), apiKey: key });
-            // The next start reads the key of the model in use from its own place
-            scheduleKeychainSave(key);
-            if (!key.trim() && !activeProv.isCustom) {
-              store.routeTarget.set("local");
+          batch(() => {
+            store.cloudProviderKeys.update((prev) => ({ ...prev, [providerId]: key }));
+            if (store.routeTarget() === "cloud" && activeProv?.id === providerId) {
+              store.cloudConfig.set({ ...store.cloudConfig(), apiKey: key });
+              // The next start reads the key of the model in use from its own place
+              scheduleKeychainSave(key);
+              if (!key.trim() && !activeProv.isCustom) {
+                store.routeTarget.set("local");
+              }
+            } else if (key.trim().length >= MIN_KEY_LENGTH && !hasUsableModel(store)) {
+              const preset = CLOUD_PROVIDERS.find((p) => p.id === providerId);
+              if (preset && !preset.isCustom) activateCloudModel(preset.id, preset.defaultModel);
             }
-          } else if (key.trim().length >= MIN_KEY_LENGTH && !hasUsableModel(store)) {
-            const preset = CLOUD_PROVIDERS.find((p) => p.id === providerId);
-            if (preset && !preset.isCustom) activateCloudModel(preset.id, preset.defaultModel);
-          }
+          });
         }}
         cloudProviderUrls={store.cloudProviderUrls}
         onSaveProviderUrl={(providerId, url) => {
@@ -428,6 +430,7 @@ export function SettingsHost(props: SettingsHostProps) {
             store.searchApiKey.set("");
             store.cloudConfig.set({ ...store.cloudConfig(), apiKey: "" });
             store.customRelayUrl.set("");
+            store.gmailSession.set(null);
             store.remoteDevices.set([]);
             restoreLocalSessions(store);
             store.activeRemoteDeviceId.set(null);

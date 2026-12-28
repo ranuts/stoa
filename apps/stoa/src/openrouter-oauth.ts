@@ -20,14 +20,16 @@ const server = http.createServer((req, res) => {
     return;
   }
   const gotState = u.searchParams.get("state") || "";
-  if (gotState !== state) {
-    res.writeHead(400, { "Content-Type": "text/plain; charset=utf-8" });
+  const gotBuf = Buffer.from(gotState, "utf8");
+  const expBuf = Buffer.from(state, "utf8");
+  if (gotBuf.length !== expBuf.length || !crypto.timingSafeEqual(gotBuf, expBuf)) {
+    res.writeHead(400, { "Content-Type": "text/plain; charset=utf-8", "Cache-Control": "no-store", "Referrer-Policy": "no-referrer" });
     res.end("Invalid OAuth state");
     return;
   }
   const code = u.searchParams.get("code") || "";
   const err = u.searchParams.get("error") || "";
-  res.writeHead(200, { "Content-Type": "text/html; charset=utf-8" });
+  res.writeHead(200, { "Content-Type": "text/html; charset=utf-8", "Cache-Control": "no-store", "Referrer-Policy": "no-referrer" });
   res.end(
     err || !code
       ? "<!doctype html><html><body style='font-family:-apple-system,sans-serif;padding:48px;text-align:center'><h2>OpenRouter Sign-In Cancelled</h2><p>You can close this tab and return to Stoa.</p></body></html>"
@@ -132,6 +134,8 @@ export async function connectOpenRouterOAuthPkce(
             const res = await fetch(OPENROUTER_EXCHANGE_URL, {
               method: "POST",
               headers: { "Content-Type": "application/json" },
+              redirect: "manual",
+              signal: AbortSignal.timeout(10_000),
               body: JSON.stringify({
                 code: msg.code,
                 code_verifier: verifier,

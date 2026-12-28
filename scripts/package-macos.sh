@@ -159,7 +159,13 @@ if [[ -f "$PLIST" ]]; then
   /usr/libexec/PlistBuddy -c "Delete :NSSpeechRecognitionUsageDescription" "$PLIST" 2>/dev/null || true
   /usr/libexec/PlistBuddy -c "Add :NSSpeechRecognitionUsageDescription string 'Stoa uses speech recognition for multilingual voice input.'" "$PLIST"
 fi
-codesign --force --deep --sign "$SIGN_ID" "$APP_BUNDLE" 2>/dev/null || true
+if ! codesign --force --deep --sign "$SIGN_ID" "$APP_BUNDLE"; then
+  if [[ "$SIGN_ID" != "-" ]]; then
+    echo "Error: codesign failed for signing identity '$SIGN_ID'" >&2
+    exit 1
+  fi
+  echo "Warning: ad-hoc codesign failed (continuing unsigned)" >&2
+fi
 
 if [[ "$BUNDLE_MODELS" == true && "$THIN_MODE" == false ]]; then
   mkdir -p "$APP_BUNDLE/Contents/Resources/models"

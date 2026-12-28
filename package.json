@@ -38,6 +38,8 @@
   },
   "scripts": {
     "verify": "bun scripts/verify-quality.ts",
+    "typecheck:packages": "bunx tsc -p packages/core/tsconfig.json && bunx tsc -p packages/inference/tsconfig.json",
+    "typecheck:apps": "(cd apps/gateway && bun run typecheck) && (cd apps/relay && bun run typecheck) && (cd apps/site && bun run typecheck)",
     "check": "cd apps/stoa && nsh check",
     "test": "cd apps/stoa && nsh test",
     "test:packages": "bun test packages/",

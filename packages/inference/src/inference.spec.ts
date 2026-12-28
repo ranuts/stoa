@@ -1,6 +1,7 @@
 import { describe, expect, test } from "bun:test";
 import {
   buildHardwareProfile,
+  buildModelSpecFromHfFile,
   createRepetitionGuard,
   MODELS,
   recommendLocalTuning,
@@ -41,5 +42,20 @@ describe("@stoa/inference pure package (zero nsh runtime dependency)", () => {
     const guard = createRepetitionGuard();
     const phrase = "Let us double-check the KV cache budget immediately. ";
     expect([1, 2, 3, 4].map(() => Boolean(guard.push(phrase)))).toEqual([false, false, false, true]);
+  });
+
+  test("buildModelSpecFromHfFile hashes long slugs deterministically without Node/nsh crypto globals", () => {
+    const longFile = {
+      repoId: "bartowski/Very-Long-Organization-Model-Name-Instruct-GGUF",
+      fileName: "Very-Long-Organization-Model-Name-Instruct-Q4_K_M.gguf",
+      quant: "Q4_K_M",
+      sizeBytes: 4_500_000_000,
+      sizeGb: 4.5,
+    };
+    const specA = buildModelSpecFromHfFile(longFile);
+    const specB = buildModelSpecFromHfFile(longFile);
+    expect(specA.id).toBe(specB.id);
+    expect(specA.id.length).toBeLessThanOrEqual(44);
+    expect(specA.id).toMatch(/-[0-9a-f]{8}$/);
   });
 });

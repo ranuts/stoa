@@ -371,10 +371,15 @@ export async function extractDocumentText(filePath: string): Promise<string> {
     return "";
   }
 
+  const st = await fs.stat(filePath).catch(() => null);
+  if (st && st.size > MAX_RAW_DOCUMENT_BYTES) {
+    throw new Error(`Document exceeds ${Math.round(MAX_RAW_DOCUMENT_BYTES / (1024 * 1024))} MB limit`);
+  }
   const raw = await fs.readFile(filePath, "utf8");
   return raw.replace(/\u0000/g, "").trim();
 }
 
+const MAX_RAW_DOCUMENT_BYTES = 16 * 1024 * 1024;
 const MAX_DOCUMENT_CHARS = 300_000;
 
 export async function mountFileFromPath(filePath: string): Promise<AttachedDocument | null> {
@@ -437,8 +442,9 @@ export async function pickLocalDocuments(): Promise<AttachedDocument[]> {
       docs.push({
         id: nextDocId(),
         name: item.name || item.file.name || "document.txt",
-        text,
-        chars: text.length,
+        text: text.slice(0, MAX_DOCUMENT_CHARS),
+        chars: Math.min(text.length, MAX_DOCUMENT_CHARS),
+        omittedChars: Math.max(0, text.length - MAX_DOCUMENT_CHARS) || undefined,
       });
     }
     return docs;

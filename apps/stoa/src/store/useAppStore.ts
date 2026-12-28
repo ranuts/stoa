@@ -558,7 +558,8 @@ export function mirrorRemoteSessions(
       started && !isListed ? [started, ...listed.filter((s) => s.id !== started.id)] : listed;
     store.sessions.set(shown);
     if (!shown.some((s) => s.id === store.activeSessionId())) {
-      store.activeSessionId.set(activeId || sessions[0].id);
+      const nextActive = activeId || shown[0]?.id || sessions[0]?.id;
+      if (nextActive) store.activeSessionId.set(nextActive);
     }
   });
 }
@@ -769,6 +770,66 @@ function composerInputs(store: AppStore, sessions: Session[]): Record<string, Co
   return Object.fromEntries(
     inputs.filter(([, i]) => i.draft || i.docs.length > 0 || i.images.length > 0),
   );
+}
+
+/**
+ * Subscribes a reactive `effect()` to every signal serialized by `snapshotAppStore`
+ * without allocating thread copies or composer maps on every keystroke.
+ */
+export function trackPersistedStoreSignals(store: AppStore): void {
+  store.localThreadsStash();
+  store.sessions();
+  store.generatingSessionId();
+  store.activeSessionId();
+  store.draft();
+  store.attachedDocs();
+  store.pendingImages();
+  store.locale();
+  store.themePref();
+  store.baseUrl();
+  store.routeTarget();
+  store.engineBackend();
+  store.cloudConfig();
+  store.mcpUrl();
+  store.activePresetId();
+  store.customSystemPrompt();
+  store.workspaceDir();
+  store.customModels();
+  store.lastModelId();
+  store.autoStartModel();
+  store.gatewayAutoStart();
+  store.phoneAccess();
+  store.phoneScreenControl();
+  store.backgroundMode();
+  store.cloudVoice();
+  store.webSearchEnabled();
+  store.chromeMcpAutoConnect();
+  store.searchApiProvider();
+  store.permissionMode();
+  store.midStreamBehavior();
+  store.notifyDone();
+  store.notifyApproval();
+  store.notifyQuestion();
+  store.processView();
+  store.cloudProviderUrls();
+  store.cloudProviderModels();
+  store.providerFailoverOrder();
+  store.temperature();
+  store.maxTokens();
+  store.customSkills();
+  store.memories();
+  store.scheduledTasks();
+  store.enableThinking();
+  store.cachePrompt();
+  store.contextMode();
+  store.cpuMoeOffload();
+  store.ecoMode();
+  store.idleUnloadMins();
+  store.specMode();
+  store.autoRoute();
+  store.localRag();
+  store.strictJson();
+  store.toolsEnabled();
 }
 
 export function snapshotAppStore(

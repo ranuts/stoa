@@ -5,10 +5,20 @@ import { parseContentBlocks, type ContentBlock } from "./markdown";
  * so users never see raw `**`, `` ` ``, or half-typed `[label](url` flicker
  * before snapping into formatted text.
  */
+function countOccurrences(haystack: string, needle: string): number {
+  let count = 0;
+  let pos = 0;
+  while ((pos = haystack.indexOf(needle, pos)) !== -1) {
+    count++;
+    pos += needle.length;
+  }
+  return count;
+}
+
 export function remendStreamingMarkdown(raw: string): string {
   if (!raw) return raw;
 
-  const fenceCount = (raw.match(/```/g) ?? []).length;
+  const fenceCount = countOccurrences(raw, "```");
   if (fenceCount % 2 === 1) {
     return raw;
   }
@@ -51,6 +61,12 @@ export function remendStreamingMarkdown(raw: string): string {
 const prefixBlockCache = new Map<string, ContentBlock[]>();
 let lastSplitPrefix = "";
 
+/** Releases cached streaming prefixes once a turn finishes or resets. */
+export function clearStreamingBlockCache(): void {
+  prefixBlockCache.clear();
+  lastSplitPrefix = "";
+}
+
 export function parseStreamingBlocksCached(raw: string): ContentBlock[] {
   if (!raw) return [];
   const healed = remendStreamingMarkdown(raw);
@@ -80,12 +96,22 @@ export function parseStreamingBlocksCached(raw: string): ContentBlock[] {
 
   const completedPrefix = healed.slice(0, splitIdx);
   const openTail = healed.slice(splitIdx);
+  const prevPrefix = lastSplitPrefix;
   lastSplitPrefix = completedPrefix;
 
   let prefixBlocks = prefixBlockCache.get(completedPrefix);
   if (!prefixBlocks) {
-    prefixBlocks = parseContentBlocks(completedPrefix);
-    if (prefixBlockCache.size > 40) {
+    const prevBlocks =
+      prevPrefix && completedPrefix.startsWith(prevPrefix)
+        ? prefixBlockCache.get(prevPrefix)
+        : undefined;
+    if (prevBlocks) {
+      const delta = completedPrefix.slice(prevPrefix.length);
+      prefixBlocks = delta.trim() ? [...prevBlocks, ...parseContentBlocks(delta)] : prevBlocks;
+    } else {
+      prefixBlocks = parseContentBlocks(completedPrefix);
+    }
+    if (prefixBlockCache.size >= 6) {
       const firstKey = prefixBlockCache.keys().next().value;
       if (firstKey !== undefined) prefixBlockCache.delete(firstKey);
     }

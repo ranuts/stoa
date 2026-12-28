@@ -21,7 +21,7 @@ The workflow runs every check, takes the live build number plus one, signs, depl
 the live files with what it signed. Nothing has to be committed afterwards.
 
 An update carries only the app's code and texts. It cannot give an installed app more than its
-installer did, so these need a new installer: a new capability in `nsh.json` (also a new program or
+installer did, so these need a new installer: a new capability in `apps/stoa/nsh.json` (also a new program or
 host in one), a new NSH version, the icon, name, URL schemes, permissions and the updater key.
 
 Publish from one place at a time, and do not roll `stoa-ota` back in Cloudflare: a build number would
@@ -30,7 +30,7 @@ be used twice, and apps that have it would skip the update. To go back, revert o
 ## New installers
 
 Installed apps compare only build numbers, so an installer behind the live update would run the
-update's older code. Before pushing a `v*` tag, set `build` in `nsh.json` above the live one. This
+update's older code. Before pushing a `v*` tag, set `build` in `apps/stoa/nsh.json` above the live one. This
 shows whether it is, and the tag's workflow refuses to build when it is not:
 
 ```bash
@@ -96,7 +96,7 @@ gh secret set STOA_ANDROID_KEYSTORE_PASS -R chaxus/stoa
 ## The website
 
 `/ota/*` is a Worker of its own (`stoa-ota`), so publishing an update does not touch the website.
-`cd site && bun run deploy` deploys the website, and refuses until the first update has been
+`cd apps/site && bun run deploy` deploys the website, and refuses until the first update has been
 published this way: before that, the live update files are still part of the old website.
 
 ## From a computer

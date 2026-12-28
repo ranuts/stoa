@@ -478,7 +478,7 @@ async function readJsonObject(req) {
 }
 function hasToken(req, token) {
   if (!token)
-    return true;
+    return false;
   return safeEqualStr(String(req.headers.authorization || ""), \`Bearer \${token}\`) || safeEqualStr(String(req.headers["x-api-key"] || ""), token);
 }
 
@@ -886,7 +886,7 @@ function sendState(full) {
   stateSends = stateSends.then(async () => {
     const enc = await seal(snap, "state", isDelta);
     openSocket()?.send(JSON.stringify(enc));
-  });
+  }).catch(() => {});
 }
 var notifiedAskId = "";
 var runningSessionId = "";
@@ -1055,6 +1055,52 @@ function relayRevoke(clientId) {
   openSocket()?.send(JSON.stringify({ type: "revoke_peer", clientId }));
 }
 
+// packages/core/src/secret-mask.ts
+var SECRET_PATTERNS = [
+  { name: "PRIVATE_KEY", re: /-----BEGIN [A-Z0-9 ]*PRIVATE KEY-----[\\s\\S]*?-----END [A-Z0-9 ]*PRIVATE KEY-----/g },
+  { name: "OPENAI_KEY", re: /\\bsk-(?:proj-|ant-api\\d{2}-|or-v1-|live-|test-)?[A-Za-z0-9_-]{20,}\\b/g },
+  { name: "STRIPE_KEY", re: /\\b(?:rk|pk)_(?:live|test)_[A-Za-z0-9]{20,}\\b/g },
+  { name: "SLACK_TOKEN", re: /\\bxox[baprs]-[0-9A-Za-z-]{10,}\\b/g },
+  { name: "GITHUB_TOKEN", re: /\\b(?:ghp|gho|ghu|ghs|ghr)_[A-Za-z0-9]{20,}\\b/g },
+  { name: "GITHUB_PAT", re: /\\bgithub_pat_[A-Za-z0-9_]{20,}\\b/g },
+  { name: "GOOGLE_API_KEY", re: /\\bAIza[0-9A-Za-z_-]{25,}\\b/g },
+  { name: "AWS_ACCESS_KEY", re: /\\bAKIA[0-9A-Z]{16}\\b/g },
+  { name: "BEARER_TOKEN", re: /((?:Authorization:\\s*)?Bearer\\s+)[A-Za-z0-9._~+/=-]{20,}/gi },
+  { name: "URI_CREDENTIAL", re: /(\\b(?:postgres(?:ql)?|mysql|mongodb(?:\\+srv)?|redis|amqp):\\/\\/[^:\\s/]+:)[^@\\s/]+(@)/gi },
+  { name: "JWT", re: /\\beyJ[A-Za-z0-9_-]{10,}\\.eyJ[A-Za-z0-9_-]{10,}\\.[A-Za-z0-9_-]{10,}\\b/g },
+  { name: "ENV_SECRET", re: /\\b([A-Za-z0-9_]*(?:API_KEY|SECRET_KEY|ACCESS_TOKEN|REFRESH_TOKEN|PRIVATE_KEY|SECRET_ACCESS_KEY|PASSWORD)\\s*[:=]\\s*)(["']?)[^\\s"',}]{12,}\\2/gi }
+];
+function maskSecretsForCloud(text) {
+  let out = text;
+  let maskedCount = 0;
+  for (const { name, re } of SECRET_PATTERNS) {
+    out = out.replace(re, (...args) => {
+      maskedCount++;
+      if (name === "BEARER_TOKEN" || name === "ENV_SECRET") {
+        return \`\${String(args[1] ?? "")}[REDACTED_\${name}]\`;
+      }
+      if (name === "URI_CREDENTIAL") {
+        return \`\${String(args[1] ?? "")}[REDACTED_\${name}]\${String(args[2] ?? "")}\`;
+      }
+      return \`[REDACTED_\${name}]\`;
+    });
+  }
+  return { text: out, maskedCount };
+}
+function maskSecretsInPayload(val) {
+  if (typeof val === "string") {
+    if (val.startsWith("data:image/"))
+      return val;
+    return maskSecretsForCloud(val).text;
+  }
+  if (Array.isArray(val))
+    return val.map(maskSecretsInPayload);
+  if (val && typeof val === "object") {
+    return Object.fromEntries(Object.entries(val).map(([k, v]) => [k, maskSecretsInPayload(v)]));
+  }
+  return val;
+}
+
 // apps/gateway/src/upstream.ts
 var localTarget = (model) => ({
   baseUrl: LOCAL_UPSTREAM,
@@ -1063,7 +1109,7 @@ var localTarget = (model) => ({
   route: "local"
 });
 function failoverTargets() {
-  return router.failoverCandidates.filter((c) => c.baseUrl && !c.baseUrl.startsWith("cli://")).map((c) => ({
+  return router.failoverCandidates.filter((c) => c.baseUrl && !c.baseUrl.toLowerCase().startsWith("cli://")).map((c) => ({
     baseUrl: trimSlash(c.baseUrl),
     apiKey: c.apiKey || "",
     model: c.model || router.cloudModel,
@@ -1108,34 +1154,8 @@ async function pipeBody(upstream, res) {
   }
   res.end();
 }
-var OUTBOUND_SECRET_PATTERNS = [
-  /-----BEGIN [A-Z0-9 ]*PRIVATE KEY-----[\\s\\S]*?-----END [A-Z0-9 ]*PRIVATE KEY-----/g,
-  /\\bsk-(?:proj-|ant-api\\d{2}-|or-v1-|live-|test-)?[A-Za-z0-9_-]{20,}\\b/g,
-  /\\b(?:rk|pk)_(?:live|test)_[A-Za-z0-9]{20,}\\b/g,
-  /\\b(?:ghp|gho|ghu|ghs|ghr)_[A-Za-z0-9]{20,}\\b/g,
-  /\\bgithub_pat_[A-Za-z0-9_]{20,}\\b/g,
-  /\\bxox[baprs]-[A-Za-z0-9-]{10,}\\b/g,
-  /\\bAKIA[0-9A-Z]{16}\\b/g,
-  /\\bAIza[0-9A-Za-z_-]{25,}\\b/g,
-  /\\bBearer\\s+[A-Za-z0-9._~+/=-]{20,}/gi,
-  /(\\b(?:postgres(?:ql)?|mysql|mongodb(?:\\+srv)?|redis|amqp):\\/\\/[^:\\s/]+:)[^@\\s/]+(@)/gi,
-  /\\beyJ[A-Za-z0-9_-]{10,}\\.eyJ[A-Za-z0-9_-]{10,}\\.[A-Za-z0-9_-]{10,}\\b/g,
-  /\\b([A-Za-z0-9_]*(?:API_KEY|SECRET_KEY|ACCESS_TOKEN|REFRESH_TOKEN|PRIVATE_KEY|SECRET_ACCESS_KEY|PASSWORD)\\s*[:=]\\s*)(["']?)[^\\s"',}]{12,}\\2/gi
-];
-function maskText(text) {
-  if (text.startsWith("data:image/"))
-    return text;
-  return OUTBOUND_SECRET_PATTERNS.reduce((out, re) => out.replace(re, "[REDACTED_SECRET]"), text);
-}
 function maskOutboundPayload(val) {
-  if (typeof val === "string")
-    return maskText(val);
-  if (Array.isArray(val))
-    return val.map(maskOutboundPayload);
-  if (val && typeof val === "object") {
-    return Object.fromEntries(Object.entries(val).map(([k, v]) => [k, maskOutboundPayload(v)]));
-  }
-  return val;
+  return maskSecretsInPayload(val);
 }
 
 // apps/gateway/src/anthropic-api.ts
@@ -1513,7 +1533,9 @@ async function handleModels(res) {
     ...isCloudReady() ? [{ id: "stoa-cloud", object: "model", owned_by: "stoa-cloud" }] : []
   ];
   try {
-    const upstream = await fetch(\`\${LOCAL_UPSTREAM}/v1/models\`);
+    const upstream = await fetch(\`\${LOCAL_UPSTREAM}/v1/models\`, {
+      signal: AbortSignal.timeout(3000)
+    });
     const listed = upstream.ok ? (await upstream.json())?.data : null;
     for (const m of Array.isArray(listed) ? listed : []) {
       const { id } = m;
@@ -1955,7 +1977,7 @@ async function handleRequest(req, res) {
     return handlePairPin(req, res, ip);
   if (url.startsWith("/stoa/v1/"))
     return handlePhoneRequest(req, res, url, ip);
-  if (!hasToken(req, AUTH_TOKEN)) {
+  if (AUTH_TOKEN && !hasToken(req, AUTH_TOKEN)) {
     sendJson(res, 401, { error: { message: "Unauthorized: valid Bearer token required" } });
     return;
   }

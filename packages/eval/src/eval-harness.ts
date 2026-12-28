@@ -219,23 +219,39 @@ function evalHistoryCompaction(): EvalCaseResult {
 
 function evalToolPruningAndSandbox(): EvalCaseResult {
   const readonlyTools = selectToolsForTurn({
+    toolsEnabled: true,
+    webSearchEnabled: false,
+    canWebSearch: false,
+    hasWorkspace: true,
     userText: "Read src/types.ts and explain it",
-    workspaceDir: "/workspace/stoa",
     permissionMode: "readonly",
     routeTarget: "local",
     platform: "macos",
   });
   const readonlyNames = readonlyTools.map((t) => t.function.name);
-  const noMutating = !readonlyNames.includes("write_text_file") && !readonlyNames.includes("run_shell_command");
+  const noMutating =
+    readonlyNames.length > 0 &&
+    readonlyNames.includes("read_text_file") &&
+    !readonlyNames.includes("write_text_file") &&
+    !readonlyNames.includes("edit_file") &&
+    !readonlyNames.includes("run_shell");
 
   const noWorkspaceTools = selectToolsForTurn({
+    toolsEnabled: true,
+    webSearchEnabled: false,
+    canWebSearch: false,
+    hasWorkspace: false,
     userText: "Hello",
-    workspaceDir: "",
     permissionMode: "ask",
     routeTarget: "local",
     platform: "macos",
   });
-  const noFsWithoutWorkspace = !noWorkspaceTools.some((t) => t.function.name === "read_text_file");
+  const noWorkspaceNames = noWorkspaceTools.map((t) => t.function.name);
+  const noFsWithoutWorkspace =
+    noWorkspaceNames.length > 0 &&
+    !noWorkspaceNames.includes("glob_files") &&
+    !noWorkspaceNames.includes("search_workspace") &&
+    !noWorkspaceNames.includes("edit_file");
 
   const envBlock = checkReadPathSecurity("/workspace/stoa/.env", "/workspace/stoa");
   const sshBlock = checkReadPathSecurity("/Users/demo/.ssh/id_rsa", "/workspace/stoa");
@@ -254,7 +270,7 @@ function evalToolPruningAndSandbox(): EvalCaseResult {
     suite: "safety",
     passed: passedN === checks.length,
     score: passedN / checks.length,
-    detail: `readonlySafe=${noMutating} noWsPruned=${noFsWithoutWorkspace} envBlocked=${!envBlock.allowed} sshBlocked=${!sshBlock.allowed} safeRead=${safeInside.allowed}`,
+    detail: `readonlySafe=${noMutating} (${readonlyNames.length} tools) noWsPruned=${noFsWithoutWorkspace} (${noWorkspaceNames.length} tools) envBlocked=${!envBlock.allowed} sshBlocked=${!sshBlock.allowed} safeRead=${safeInside.allowed}`,
   };
 }
 
@@ -266,11 +282,13 @@ function evalAutoTunerAndLoopGuard(): EvalCaseResult {
     return { id: "tuner-and-loop-guard", suite: "inference", passed: false, score: 0, detail: "missing catalog models" };
   }
 
-  const tNeutrino = recommendLocalTuning(neutrino, { totalRamGb: 16, availableRamGb: 11, platform: "macos" }, { platform: "macos" });
-  const tIq2 = recommendLocalTuning(qwenIq2, { totalRamGb: 16, availableRamGb: 11, platform: "macos" }, { platform: "macos" });
+  const hw16 = { totalRamGb: 16, usableBudgetGb: 11, wiredUnlockMb: 0, detected: true };
+  const hw32 = { totalRamGb: 32, usableBudgetGb: 24, wiredUnlockMb: 0, detected: true };
+  const tNeutrino = recommendLocalTuning(neutrino, hw16, { platform: "macos" });
+  const tIq2 = recommendLocalTuning(qwenIq2, hw16, { platform: "macos" });
   const t64k = recommendLocalTuning(
     gemma12b,
-    { totalRamGb: 32, availableRamGb: 24, platform: "macos" },
+    hw32,
     { platform: "macos", desiredContext: "64k-q4" },
   );
 
@@ -288,7 +306,7 @@ function evalAutoTunerAndLoopGuard(): EvalCaseResult {
   const checks = [
     tNeutrino.backend === "fermion" && tNeutrino.sampling.presencePenalty >= 0.25,
     tIq2.sampling.repeatPenalty >= 1.08 && tIq2.cpuMoeOffload,
-    t64k.specMode !== "draft",
+    t64k.contextMode === "64k-q4" && !t64k.ecoMode && t64k.specMode !== "draft",
     tableClean && trippedAt === 4,
   ];
   const okN = checks.filter(Boolean).length;
@@ -297,7 +315,7 @@ function evalAutoTunerAndLoopGuard(): EvalCaseResult {
     suite: "inference",
     passed: okN === checks.length,
     score: okN / checks.length,
-    detail: `neutrino=${tNeutrino.backend} iq2Offload=${tIq2.cpuMoeOffload} draft64k=${t64k.specMode} loopTrip=${trippedAt}`,
+    detail: `neutrino=${tNeutrino.backend} iq2Offload=${tIq2.cpuMoeOffload} ctx64k=${t64k.contextMode} eco=${t64k.ecoMode} draft64k=${t64k.specMode} loopTrip=${trippedAt}`,
   };
 }
 

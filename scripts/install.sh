@@ -157,9 +157,9 @@ install_from_source() {
     brew install llama.cpp
   fi
   git clone --depth 1 "https://github.com/${REPO}.git" "${TMP_DIR}/stoa"
-  (cd "${TMP_DIR}/stoa" && bash scripts/package-macos.sh)
+  (cd "${TMP_DIR}/stoa" && bun install --frozen-lockfile && bash scripts/package-macos.sh)
   echo "==> Installing ${APP_NAME} to ${INSTALL_DIR}..."
-  install_app "${TMP_DIR}/stoa/.nsh/out/${APP_NAME}" "${INSTALL_DIR}"
+  install_app "${TMP_DIR}/stoa/apps/stoa/.nsh/out/${APP_NAME}" "${INSTALL_DIR}"
 }
 
 main() {

@@ -67,7 +67,7 @@ export async function handleRequest(req: IncomingMessage, res: ServerResponse): 
   if (url === "/stoa/v1/pair-pin" && req.method === "POST") return handlePairPin(req, res, ip);
   if (url.startsWith("/stoa/v1/")) return handlePhoneRequest(req, res, url, ip);
 
-  if (!hasToken(req, AUTH_TOKEN)) {
+  if (AUTH_TOKEN && !hasToken(req, AUTH_TOKEN)) {
     sendJson(res, 401, { error: { message: "Unauthorized: valid Bearer token required" } });
     return;
   }

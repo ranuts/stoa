@@ -122,12 +122,14 @@ export function createEngineActions(hooks: EngineActionHooks, loadCredentials = 
     try {
       const picked = await FileDialog.openFolder({ title: store.t().workspaceFolder });
       if (!picked) return;
-      store.workspaceDir.set(picked);
       const activeId = store.activeSessionId();
-      store.sessions.update((list) =>
-        list.map((s) => (s.id === activeId ? { ...s, workspaceDir: picked } : s)),
-      );
-      store.workspacePanelOpen.set(true);
+      batch(() => {
+        store.workspaceDir.set(picked);
+        store.sessions.update((list) =>
+          list.map((s) => (s.id === activeId ? { ...s, workspaceDir: picked } : s)),
+        );
+        store.workspacePanelOpen.set(true);
+      });
       await refreshWorkspaceFiles(picked);
       showNotice(`${store.t().workspaceFolder}: ${picked.split(/[/\\]/).pop() ?? picked}`);
     } catch {
@@ -145,8 +147,10 @@ export function createEngineActions(hooks: EngineActionHooks, loadCredentials = 
       scanCachedModels(store.allModels()),
       discoverExternalGgufs(),
     ]);
-    store.cachedModels.set(cached);
-    store.externalGgufs.set(external);
+    batch(() => {
+      store.cachedModels.set(cached);
+      store.externalGgufs.set(external);
+    });
   }
 
   async function handleImportLocalGgufPath(filePath: string) {

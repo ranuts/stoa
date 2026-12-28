@@ -29,7 +29,9 @@ export async function handleModels(res: ServerResponse): Promise<void> {
     ...(isCloudReady() ? [{ id: "stoa-cloud", object: "model", owned_by: "stoa-cloud" }] : []),
   ];
   try {
-    const upstream = await fetch(`${LOCAL_UPSTREAM}/v1/models`);
+    const upstream = await fetch(`${LOCAL_UPSTREAM}/v1/models`, {
+      signal: AbortSignal.timeout(3_000),
+    });
     const listed = upstream.ok ? ((await upstream.json()) as { data?: Array<Partial<ListedModel>> } | null)?.data : null;
     for (const m of Array.isArray(listed) ? listed : []) {
       const { id } = m;

@@ -26,8 +26,11 @@ Before committing or claiming work is complete, always run and confirm passing o
 
 ```bash
 bun scripts/verify-quality.ts
+bun run typecheck:packages
+bun run typecheck:apps
 bun run test:packages
 bun run test:relay
+bun run eval:harness
 bun run check
 bun run test
 ```
