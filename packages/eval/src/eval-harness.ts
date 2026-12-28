@@ -59,8 +59,8 @@ Bun.plugin({
   },
 });
 
-const { checkReadPathSecurity } = await import("../../../src/harness/tools/sandbox");
-const { selectToolsForTurn } = await import("../../../src/harness/tools/schema");
+const { checkReadPathSecurity } = await import("../../../apps/stoa/src/harness/tools/sandbox");
+const { selectToolsForTurn } = await import("../../../apps/stoa/src/harness/tools/schema");
 const { recommendLocalTuning } = await import("@stoa/inference/auto-tuner");
 const { MODELS } = await import("@stoa/inference/models");
 const { recommendRoute } = await import("@stoa/inference/router");
@@ -69,8 +69,8 @@ const {
   applyLocalRagIfLong,
   compactConversationHistory,
   retrieveFromDocuments,
-} = await import("../../../src/harness/rag");
-type AttachedDocument = import("../../../src/harness/rag").AttachedDocument;
+} = await import("../../../apps/stoa/src/harness/rag");
+type AttachedDocument = import("../../../apps/stoa/src/harness/rag").AttachedDocument;
 
 interface EvalCaseResult {
   id: string;

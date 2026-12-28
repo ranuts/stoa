@@ -1,4 +1,4 @@
-import { version } from "../../nsh.json";
+import { version } from "../../stoa/nsh.json";
 
 export type Lang = "zh" | "en";
 export type PlatformId = "macos" | "windows" | "linux" | "android" | "ios";

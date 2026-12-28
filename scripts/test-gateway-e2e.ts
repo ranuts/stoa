@@ -23,11 +23,11 @@ import http from "node:http";
 import { mkdtemp, rm } from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
-import { GENERATED_FILE, generateGatewayScript } from "../gateway/build.ts";
-import { decryptE2eeJson, encryptE2eeJson, generateE2eeKey } from "../src/e2ee.ts";
-import type { CommandAnswer, GatewayConfig, GatewayMessage } from "../src/gateway-protocol.ts";
-import { EMBEDDED_GATEWAY_SCRIPT } from "../src/gateway-script.ts";
-import { pairWithPin, PinPairError } from "../src/pin-pairing.ts";
+import { GENERATED_FILE, generateGatewayScript } from "../apps/gateway/build.ts";
+import { decryptE2eeJson, encryptE2eeJson, generateE2eeKey } from "../apps/stoa/src/e2ee.ts";
+import type { CommandAnswer, GatewayConfig, GatewayMessage } from "../apps/stoa/src/gateway-protocol.ts";
+import { EMBEDDED_GATEWAY_SCRIPT } from "../apps/stoa/src/gateway-script.ts";
+import { pairWithPin, PinPairError } from "../apps/stoa/src/pin-pairing.ts";
 
 function assert(cond: unknown, msg: string): void {
   if (!cond) {
@@ -37,7 +37,7 @@ function assert(cond: unknown, msg: string): void {
 }
 
 const generated = await Bun.file(GENERATED_FILE).text();
-assert(generated === (await generateGatewayScript()), "src/gateway-script.ts is stale: run `bun gateway/build.ts`");
+assert(generated === (await generateGatewayScript()), "apps/stoa/src/gateway-script.ts is stale: run `bun apps/gateway/build.ts`");
 
 const runtime = process.argv[2] ?? process.execPath;
 const runtimeArgs = runtime === process.execPath ? ["-e"] : ["--input-type=module", "-e"];

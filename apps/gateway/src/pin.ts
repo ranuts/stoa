@@ -1,6 +1,6 @@
 import crypto from "node:crypto";
 import type { IncomingMessage, ServerResponse } from "node:http";
-import { base64ToBytes } from "../../src/e2ee.ts";
+import { base64ToBytes } from "../../stoa/src/e2ee.ts";
 import { config, tellHost } from "./host.ts";
 import { hostName } from "./net.ts";
 import { ALLOW_LAN, COMPANION_TOKEN, E2EE_KEY } from "./settings.ts";

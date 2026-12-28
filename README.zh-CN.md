@@ -112,6 +112,21 @@ v0.1.5 及更早的 Release 没有 Windows 和 Linux 安装包。在 [Release](h
 | `⌘⇧K` | 全局悬浮快捷提问 |
 | `Esc` | 关闭浮层 / 停止生成 |
 
+## Monorepo 架构
+
+Stoa 采用标准 **Bun Workspace Monorepo** 结构，按「独立可部署应用（`apps/*`）」与「零运行时依赖纯包（`packages/*`）」严格划分边界：
+
+| Workspace | 路径与文档 | 核心职责 |
+| --- | --- | --- |
+| **`@stoa/core`** | [`packages/core/README.md`](packages/core/README.md) | 零依赖公共领域类型、出站密钥脱敏（`maskSecretsForCloud`）与上下文溢出识别 |
+| **`@stoa/inference`** | [`packages/inference/README.md`](packages/inference/README.md) | 与运行时无关的推理控制面（模型目录、内存估算、`llama.cpp`/`MLX`/`fermion` 驱动、硬件自调优、路由、流式客户端、KV 槽位、复读熔断） |
+| **`@stoa/eval`** | [`packages/eval/README.md`](packages/eval/README.md) | 两层 `System ⇄ Eval` 评测套件（`bench:local`、`eval:harness`、`eval:traces` 看板） |
+| **`@stoa/app`** | [`apps/stoa/README.md`](apps/stoa/README.md) | 五端原生 `nsh` 客户端（macOS / Windows / Linux / iOS / Android）与沙箱化 Agent Harness |
+| **`stoa-gateway`** | [`apps/gateway/README.md`](apps/gateway/README.md) | 嵌入式本机 OpenAI / Anthropic / MCP / 移动伴侣网关 |
+| **`stoa-relay`** | [`apps/relay/README.md`](apps/relay/README.md) | 可自托管的 Cloudflare Durable Objects 5G WebSocket Hibernation 中继 |
+| **`stoa-web`** | [`apps/site/README.md`](apps/site/README.md) | 静态官网与下载门户（`stoa.chaxus.com`） |
+| **`stoa-ota`** | [`apps/ota/README.md`](apps/ota/README.md) | 独立的 Cloudflare Worker OTA 签名更新与增量补丁分发服务 |
+
 ## 开发与运行
 
 全仓库基于 **Bun + TypeScript**，需安装 [NSH CLI](https://nsh.dev/docs/installation) **0.11.0 或更新版本**（`brew install longbridge/tap/nsh`，用 `nsh --version` 查看）与可选的 `llama.cpp`（`brew install llama.cpp`）：
@@ -119,15 +134,18 @@ v0.1.5 及更早的 Release 没有 Windows 和 Linux 安装包。在 [Release](h
 ```bash
 bun install
 bun scripts/verify-quality.ts
-nsh check
-nsh test
-nsh run
+bun run test:packages
+bun run test:relay
+bun run eval:harness
+bun run check
+bun run test
+bun run dev
 ```
 
 构建或本地验证 Web 工作台与 `/download` 下载站（`stoa.chaxus.com`）：
 
 ```bash
-cd site && bun install && bun run build
+cd apps/site && bun install && bun run build
 ```
 
 ## 全平台适配与打包分发
@@ -141,12 +159,12 @@ cd site && bun install && bun run build
 | **Linux** | GTK 4 / Pango | 按需安装 `llama-server`，或用 `--standalone` 打入安装包（`Stoa-linux-x64.tar.gz`） | `bash scripts/package.sh linux` |
 | **Android** | Native Android Views | 移动端伴侣 2.0 + 远程桌面（局域网 / 5G 中继）+ 云端 API | `nsh package --target android` |
 | **iOS** | UIKit / CoreText | 移动端伴侣 2.0 + 远程桌面（局域网 / 5G 中继）+ 云端 API | `nsh package --target ios` |
-| **Web** | 浏览器（`stoa.chaxus.com`） | 独立的浏览器应用（BYOK 云端 API）+ `/download` 介绍页，都在 `site/` | `cd site && bun run build` |
+| **Web** | 浏览器（`stoa.chaxus.com`） | 独立的浏览器应用（BYOK 云端 API）+ `/download` 介绍页，都在 `apps/site/` | `cd apps/site && bun run build` |
 
 ## 文档与变更日志
 
 - 在线 Web 工作台与应用介绍页：[stoa.chaxus.com](https://stoa.chaxus.com) · [stoa.chaxus.com/download](https://stoa.chaxus.com/download)
-- 自托管 5G WebSocket Hibernation 中继部署指南：[`relay/README.md`](relay/README.md)
+- 自托管 5G WebSocket Hibernation 中继部署指南：[`apps/relay/README.md`](apps/relay/README.md)
 - 仓库工程规范与安全不变量：[`AGENTS.md`](AGENTS.md)
 - 完整架构演进与验证记录：[`changelogs/README.md`](changelogs/README.md)
 

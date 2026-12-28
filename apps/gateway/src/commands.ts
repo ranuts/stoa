@@ -1,4 +1,4 @@
-import type { CommandAnswer } from "../../src/gateway-protocol.ts";
+import type { CommandAnswer } from "../../stoa/src/gateway-protocol.ts";
 import type { PhoneCommand } from "./envelope.ts";
 import { tellHost } from "./host.ts";
 

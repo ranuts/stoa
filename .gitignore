@@ -3,6 +3,6 @@ node_modules/
 target/
 assets/bin/
 .wrangler/
-site/dist/
-site/public/ota/
-ota/dist/
+apps/site/dist/
+apps/site/public/ota/
+apps/ota/dist/

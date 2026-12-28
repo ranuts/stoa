@@ -10,14 +10,15 @@ set -euo pipefail
 #   bash scripts/package.sh android
 
 ROOT_DIR="$(cd "$(dirname "$0")/.." && pwd)"
-cd "$ROOT_DIR"
+APP_DIR="$ROOT_DIR/apps/stoa"
+cd "$APP_DIR"
 
 TARGET="${1:-macos}"
 shift || true
 
 case "$TARGET" in
   macos)
-    exec bash scripts/package-macos.sh "$@"
+    exec bash "$ROOT_DIR/scripts/package-macos.sh" "$@"
     ;;
   linux)
     echo "==> Checking and testing Stoa"

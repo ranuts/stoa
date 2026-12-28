@@ -5,8 +5,8 @@ import {
   encryptE2eeJson,
   type E2eeEnvelope,
   type E2eeKind,
-} from "../../src/e2ee.ts";
-import type { CommandAnswer } from "../../src/gateway-protocol.ts";
+} from "../../stoa/src/e2ee.ts";
+import type { CommandAnswer } from "../../stoa/src/gateway-protocol.ts";
 import { stateEpoch } from "./desktop-state.ts";
 import { E2EE_KEY } from "./settings.ts";
 

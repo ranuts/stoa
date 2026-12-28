@@ -1,5 +1,5 @@
 import { describe, expect, test } from "nsh/test";
-import { isBlackBmpBytes } from "../gateway/src/black-frame";
+import { isBlackBmpBytes } from "../../gateway/src/black-frame";
 import { decryptE2eeJson, encryptE2eeJson, generateE2eeKey } from "./e2ee";
 import {
   formatDisplayRemoteHost,

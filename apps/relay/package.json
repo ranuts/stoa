@@ -3,6 +3,7 @@
   "private": true,
   "type": "module",
   "scripts": {
+    "test": "bun test",
     "typecheck": "bun --bun tsc -p tsconfig.json --lib ES2022 --types @cloudflare/workers-types"
   },
   "devDependencies": {

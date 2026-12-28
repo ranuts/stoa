@@ -30,26 +30,28 @@
   "private": true,
   "type": "module",
   "workspaces": [
-    "packages/*"
+    "packages/*",
+    "apps/stoa"
   ],
   "engines": {
     "nsh": ">=0.11.0"
   },
   "scripts": {
     "verify": "bun scripts/verify-quality.ts",
-    "check": "nsh check",
-    "test": "nsh test",
+    "check": "cd apps/stoa && nsh check",
+    "test": "cd apps/stoa && nsh test",
+    "test:packages": "bun test packages/",
+    "test:relay": "cd apps/relay && bun test",
     "test:e2e": "bun scripts/test-gateway-e2e.ts",
-    "build": "nsh build",
-    "dev": "nsh dev",
-    "deploy:ota": "bunx wrangler@4.177.0 deploy --config ota/wrangler.jsonc",
+    "build": "cd apps/stoa && nsh build",
+    "dev": "cd apps/stoa && nsh dev",
+    "deploy:ota": "bunx wrangler@4.177.0 deploy --config apps/ota/wrangler.jsonc",
     "ota": "bun scripts/publish-ota.ts",
     "ota:ci": "gh workflow run publish-ota.yml --ref main",
     "ota:status": "bun scripts/publish-ota.ts --status",
     "bench:local": "bun packages/eval/src/bench-local.ts",
     "eval:harness": "bun packages/eval/src/eval-harness.ts",
-    "eval:traces": "bun packages/eval/src/inspect-traces.ts",
-    "test:packages": "bun test packages/"
+    "eval:traces": "bun packages/eval/src/inspect-traces.ts"
   },
   "dependencies": {
     "@stoa/core": "workspace:*",

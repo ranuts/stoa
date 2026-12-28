@@ -1,4 +1,4 @@
-import type { RouterConfig } from "../../src/gateway-protocol.ts";
+import type { RouterConfig } from "../../stoa/src/gateway-protocol.ts";
 import { config } from "./host.ts";
 
 export function trimSlash(url: string): string {

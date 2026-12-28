@@ -9,7 +9,8 @@ set -euo pipefail
 # - --bundle-models: copies cached GGUF weights into Stoa.app (standalone mode).
 
 ROOT_DIR="$(cd "$(dirname "$0")/.." && pwd)"
-cd "$ROOT_DIR"
+APP_DIR="$ROOT_DIR/apps/stoa"
+cd "$APP_DIR"
 
 THIN_MODE=true
 BUNDLE_MODELS=false

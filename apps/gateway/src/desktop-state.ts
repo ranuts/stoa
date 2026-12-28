@@ -1,5 +1,5 @@
 import crypto from "node:crypto";
-import type { RemoteDesktopSnapshot } from "../../src/gateway-protocol.ts";
+import type { RemoteDesktopSnapshot } from "../../stoa/src/gateway-protocol.ts";
 
 /** Names this run: a phone repeats it in every command, so nothing recorded before a restart is accepted after it. */
 export const stateEpoch = crypto.randomUUID().slice(0, 13);

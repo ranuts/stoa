@@ -2,7 +2,7 @@ import crypto from "node:crypto";
 import fs from "node:fs/promises";
 import type { IncomingMessage, ServerResponse } from "node:http";
 import path from "node:path";
-import type { MemoryItem } from "../../src/types.ts";
+import type { MemoryItem } from "../../stoa/src/types.ts";
 import { tellHost } from "./host.ts";
 import { DATA_DIR } from "./settings.ts";
 import { errorText, readJsonObject, sendJson } from "./util.ts";

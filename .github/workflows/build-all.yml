@@ -43,26 +43,29 @@ jobs:
           fi
           bun scripts/publish-ota.ts --installer
       - name: Type-check the gateway
-        working-directory: gateway
+        working-directory: apps/gateway
         run: |
           bun install --frozen-lockfile
           bun run typecheck
       - name: Type-check, test, and build bytecode
         run: |
           bun scripts/verify-quality.ts
+          bun run test:packages
+          bun run eval:harness
+          bun run bench:local -- --self-test
           bun scripts/test-gateway-e2e.ts
           bun scripts/test-gateway-e2e.ts node
-          nsh check
-          nsh test
-          nsh build
-      # The relay's tests (relay/index.test.ts) already ran in `nsh test` above.
-      - name: Type-check relay
-        working-directory: relay
+          bun run check
+          bun run test
+          bun run build
+      - name: Test and type-check relay
+        working-directory: apps/relay
         run: |
           bun install --frozen-lockfile
+          bun run test
           bun run typecheck
       - name: Test and build site
-        working-directory: site
+        working-directory: apps/site
         run: |
           bun install --frozen-lockfile
           bun run typecheck
@@ -130,9 +133,9 @@ jobs:
         with:
           name: stoa-${{ matrix.target }}
           path: |
-            .nsh/out/Stoa-macos.dmg
-            .nsh/out/Stoa-windows-x64.zip
-            .nsh/out/Stoa-linux-x64.tar.gz
+            apps/stoa/.nsh/out/Stoa-macos.dmg
+            apps/stoa/.nsh/out/Stoa-windows-x64.zip
+            apps/stoa/.nsh/out/Stoa-linux-x64.tar.gz
           if-no-files-found: error
           include-hidden-files: true
 
@@ -159,6 +162,7 @@ jobs:
       # signature could never be updated.
       - name: Package slim Android APK (arm64-v8a)
         id: apk
+        working-directory: apps/stoa
         env:
           STOA_ANDROID_KEYSTORE_BASE64: ${{ secrets.STOA_ANDROID_KEYSTORE_BASE64 }}
           # `nsh package` reads this itself, so the password is never in a command line.
@@ -190,7 +194,7 @@ jobs:
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         with:
           name: stoa-android
-          path: .nsh/out/Stoa-android.apk
+          path: apps/stoa/.nsh/out/Stoa-android.apk
           if-no-files-found: error
           include-hidden-files: true
 

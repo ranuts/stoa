@@ -19,8 +19,9 @@ import * as os from "os";
 import * as path from "path";
 
 const root = path.resolve(import.meta.dir, "..");
-const nshJsonPath = path.join(root, "nsh.json");
-const distDir = path.join(root, "ota", "dist");
+const appDir = path.join(root, "apps", "stoa");
+const nshJsonPath = path.join(appDir, "nsh.json");
+const distDir = path.join(root, "apps", "ota", "dist");
 const otaDir = path.join(distDir, "ota");
 const keyDir = process.env.STOA_OTA_KEY_DIR || path.join(os.homedir(), ".stoa-keys");
 const baseUrl = (process.env.STOA_OTA_BASE_URL || "https://stoa.chaxus.com/ota").replace(/\/+$/, "");
@@ -189,7 +190,7 @@ console.log("==> Checking the source to publish");
 capture(["git", "fetch", "--quiet", "origin", "+refs/heads/main:refs/remotes/origin/main"]);
 requirePublishedMain();
 
-const versions = ["package.json", "nsh.json"].map((file) => {
+const versions = ["package.json", "apps/stoa/package.json", "apps/stoa/nsh.json"].map((file) => {
   const { version } = JSON.parse(fs.readFileSync(path.join(root, file), "utf8")) as { version: string };
   return { file, version };
 });
@@ -206,9 +207,11 @@ if (!/^\d+\.\d+\.\d+/.test(nshVersion) || Bun.semver.order(nshVersion, minNsh) <
 }
 
 run(["bun", "scripts/verify-quality.ts"]);
+run(["bun", "run", "test:packages"]);
+run(["bun", "run", "test:relay"]);
 run(["bun", "run", "test:e2e"]);
-run(["nsh", "check"]);
-run(["nsh", "test"]);
+run(["nsh", "check"], appDir);
+run(["nsh", "test"], appDir);
 // The checks take minutes: make sure nothing changed under them.
 requirePublishedMain();
 
@@ -222,7 +225,7 @@ console.log(`==> Live is build #${liveBuild}, publishing #${buildNum} (v${nshJso
 // a small patch, and a download that has already started can finish.
 fs.rmSync(distDir, { recursive: true, force: true });
 fs.mkdirSync(otaDir, { recursive: true });
-fs.copyFileSync(path.join(root, "ota", "_headers"), path.join(distDir, "_headers"));
+fs.copyFileSync(path.join(root, "apps", "ota", "_headers"), path.join(distDir, "_headers"));
 const existingPkgs: string[] = [];
 for (const build of [liveBuild - 1, liveBuild]) {
   const name = `${nshJson.id}-${build}.nshpkg`;
@@ -238,23 +241,26 @@ for (const build of [liveBuild - 1, liveBuild]) {
 const outPkg = path.join(otaDir, `${nshJson.id}-${buildNum}.nshpkg`);
 
 console.log(`==> Signing OTA package: ${path.basename(outPkg)}`);
-run([
-  "nsh",
-  "publish",
-  "--key",
-  releaseKey,
-  "--cert",
-  releaseCert,
-  "--build",
-  String(buildNum),
-  "--min-runtime",
-  minNsh,
-  "--source-map",
-  "none",
-  "--strip-debug",
-  "-o",
-  outPkg,
-]);
+run(
+  [
+    "nsh",
+    "publish",
+    "--key",
+    releaseKey,
+    "--cert",
+    releaseCert,
+    "--build",
+    String(buildNum),
+    "--min-runtime",
+    minNsh,
+    "--source-map",
+    "none",
+    "--strip-debug",
+    "-o",
+    outPkg,
+  ],
+  appDir,
+);
 
 const manifestCmd = [
   "nsh",

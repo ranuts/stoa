@@ -1,6 +1,6 @@
 import type { IncomingMessage, ServerResponse } from "node:http";
-import type { E2eeEnvelope } from "../../src/e2ee.ts";
-import type { CommandAnswer } from "../../src/gateway-protocol.ts";
+import type { E2eeEnvelope } from "../../stoa/src/e2ee.ts";
+import type { CommandAnswer } from "../../stoa/src/gateway-protocol.ts";
 import { forwardCommand } from "./commands.ts";
 import { latestState, stateVersion } from "./desktop-state.ts";
 import { openCommand, seal } from "./envelope.ts";

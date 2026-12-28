@@ -36,8 +36,8 @@ function flattenKeys(obj: Record<string, unknown>, prefix = ""): string[] {
   return out;
 }
 
-const en = JSON.parse(fs.readFileSync(path.join(root, "locales/en.json"), "utf8")) as Record<string, unknown>;
-const zh = JSON.parse(fs.readFileSync(path.join(root, "locales/zh-CN.json"), "utf8")) as Record<string, unknown>;
+const en = JSON.parse(fs.readFileSync(path.join(root, "apps/stoa/locales/en.json"), "utf8")) as Record<string, unknown>;
+const zh = JSON.parse(fs.readFileSync(path.join(root, "apps/stoa/locales/zh-CN.json"), "utf8")) as Record<string, unknown>;
 const enKeys = new Set(flattenKeys(en));
 const zhKeys = new Set(flattenKeys(zh));
 const missingInZh = [...enKeys].filter((k) => !zhKeys.has(k));
@@ -48,16 +48,21 @@ if (missingInZh.length > 0 || missingInEn.length > 0) {
   pass(`Locale key parity (${enKeys.size} keys matched across en.json & zh-CN.json)`);
 }
 
-// 2. Version parity
-const nshJson = JSON.parse(fs.readFileSync(path.join(root, "nsh.json"), "utf8")) as {
+// 2. Version parity across apps/stoa/nsh.json, apps/stoa/package.json, and root package.json
+const nshJson = JSON.parse(fs.readFileSync(path.join(root, "apps/stoa/nsh.json"), "utf8")) as {
   version: string;
   build?: number;
 };
 const pkgJson = JSON.parse(fs.readFileSync(path.join(root, "package.json"), "utf8")) as {
   version: string;
 };
-if (nshJson.version !== pkgJson.version) {
-  fail(`Version mismatch: nsh.json=${nshJson.version} vs package.json=${pkgJson.version}`);
+const appPkgJson = JSON.parse(fs.readFileSync(path.join(root, "apps/stoa/package.json"), "utf8")) as {
+  version: string;
+};
+if (nshJson.version !== pkgJson.version || nshJson.version !== appPkgJson.version) {
+  fail(
+    `Version mismatch: apps/stoa/nsh.json=${nshJson.version}, apps/stoa/package.json=${appPkgJson.version}, package.json=${pkgJson.version}`,
+  );
 } else {
   pass(`Version parity (${nshJson.version}, build ${nshJson.build ?? 0})`);
 }
@@ -79,16 +84,16 @@ function scanFiles(dir: string, matcher: (name: string) => boolean, out: string[
 }
 
 const srcFiles = [
-  path.join(root, "App.tsx"),
-  ...scanFiles(path.join(root, "src"), (name) => /\.(ts|tsx)$/.test(name)),
-  ...scanFiles(path.join(root, "gateway"), (name) => /\.ts$/.test(name)),
+  path.join(root, "apps/stoa/App.tsx"),
+  ...scanFiles(path.join(root, "apps/stoa/src"), (name) => /\.(ts|tsx)$/.test(name)),
+  ...scanFiles(path.join(root, "apps/gateway"), (name) => /\.ts$/.test(name)),
   ...(fs.existsSync(path.join(root, "packages"))
     ? scanFiles(path.join(root, "packages"), (name) => /\.ts$/.test(name))
     : []),
 ];
 
-// 3. Validate bundled skills/*/SKILL.md frontmatter
-const skillsDir = path.join(root, "skills");
+// 3. Validate bundled apps/stoa/skills/*/SKILL.md frontmatter
+const skillsDir = path.join(root, "apps/stoa/skills");
 if (fs.existsSync(skillsDir)) {
   const skillFolders = fs
     .readdirSync(skillsDir, { withFileTypes: true })
@@ -204,7 +209,7 @@ if (unkeyedEachHits.length > 0) {
 // 9. Syntax-validate EMBEDDED_GATEWAY_SCRIPT with Bun.Transpiler + version parity
 try {
   const { EMBEDDED_GATEWAY_SCRIPT } = (await import(
-    path.join(root, "src/gateway-script.ts")
+    path.join(root, "apps/stoa/src/gateway-script.ts")
   )) as { EMBEDDED_GATEWAY_SCRIPT: string };
   const transpiler = new Bun.Transpiler({ loader: "js" });
   transpiler.transformSync(EMBEDDED_GATEWAY_SCRIPT);
@@ -219,8 +224,8 @@ try {
   fail(`Embedded gateway script syntax error: ${err instanceof Error ? err.message : String(err)}`);
 }
 
-// 10. Validate relay/src/index.ts TypeScript syntax & zero type escapes
-const relayEntry = path.join(root, "relay/src/index.ts");
+// 10. Validate apps/relay/src/index.ts TypeScript syntax & zero type escapes
+const relayEntry = path.join(root, "apps/relay/src/index.ts");
 if (fs.existsSync(relayEntry)) {
   try {
     const relaySrc = fs.readFileSync(relayEntry, "utf8");
@@ -236,8 +241,8 @@ if (fs.existsSync(relayEntry)) {
   }
 }
 
-// 11. Enforce unidirectional architecture boundary: src/inference/** must not import harness/UI/store/controllers
-const inferencePrefix = path.join(root, "src/inference") + path.sep;
+// 11. Enforce unidirectional architecture boundary: apps/stoa/src/inference/** must not import harness/UI/store/controllers
+const inferencePrefix = path.join(root, "apps/stoa/src/inference") + path.sep;
 const forbiddenInferenceImportRe =
   /\b(?:from|import)\s*(?:\(\s*)?["'](?:\.\.?\/)+(?:harness|components|controllers|store)(?:\/|["'])/;
 const boundaryViolations: string[] = [];
@@ -261,7 +266,7 @@ const purePkgDirs = [
   path.join(root, "packages/core/src"),
   path.join(root, "packages/inference/src"),
 ];
-const forbiddenPureImportRe = /\b(?:from|import)\s*(?:\(\s*)?["'](?:nsh(?:\/[^"']*)?|process|(?:\.\.\/)+src\/)/;
+const forbiddenPureImportRe = /\b(?:from|import)\s*(?:\(\s*)?["'](?:nsh(?:\/[^"']*)?|process|(?:\.\.\/)+(?:src|apps)\/)/;
 const pureViolations: string[] = [];
 for (const dir of purePkgDirs) {
   if (!fs.existsSync(dir)) continue;

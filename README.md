@@ -112,6 +112,21 @@ Releases up to v0.1.5 have no Windows or Linux package. Until [a release](https:
 | `⌘⇧K` | Global Floating Quick Ask |
 | `Esc` | Dismiss Overlay / Stop Generation |
 
+## Monorepo Architecture
+
+Stoa is organized as a **Bun Workspace monorepo** with clean boundaries between deployable apps (`apps/*`) and runtime-agnostic packages (`packages/*`):
+
+| Workspace | Path & Docs | Responsibility |
+| --- | --- | --- |
+| **`@stoa/core`** | [`packages/core/README.md`](packages/core/README.md) | Zero-dependency shared domain types, outbound secret masking (`maskSecretsForCloud`), and context-overflow classifier |
+| **`@stoa/inference`** | [`packages/inference/README.md`](packages/inference/README.md) | Runtime-agnostic local & cloud inference control plane (model catalog, RAM fit math, `llama.cpp`/`MLX`/`fermion` drivers, hardware auto-tuner, router, streaming client, KV slot manager, repetition loop guard) |
+| **`@stoa/eval`** | [`packages/eval/README.md`](packages/eval/README.md) | Two-layer `System ⇄ Eval` suite (`bench:local` Golden Eval v1, `eval:harness` deterministic harness checks, `eval:traces` dashboard) |
+| **`@stoa/app`** | [`apps/stoa/README.md`](apps/stoa/README.md) | Native 5-platform `nsh` client (macOS, Windows, Linux, iOS, Android) with sandboxed Agent Harness & native UI |
+| **`stoa-gateway`** | [`apps/gateway/README.md`](apps/gateway/README.md) | Embedded localhost OpenAI / Anthropic / MCP / Mobile Companion gateway |
+| **`stoa-relay`** | [`apps/relay/README.md`](apps/relay/README.md) | Self-hostable Cloudflare Durable Objects 5G WebSocket Hibernation relay |
+| **`stoa-web`** | [`apps/site/README.md`](apps/site/README.md) | Static homepage & download portal (`stoa.chaxus.com`) |
+| **`stoa-ota`** | [`apps/ota/README.md`](apps/ota/README.md) | Dedicated Cloudflare Worker serving signed `.nshpkg` OTA updates & delta patches |
+
 ## Development
 
 100% **Bun + TypeScript** with [Longbridge NSH CLI](https://nsh.dev/docs/installation) **0.11.0 or newer** (`brew install longbridge/tap/nsh`, check with `nsh --version`) and optional `llama.cpp` (`brew install llama.cpp`):
@@ -119,15 +134,18 @@ Releases up to v0.1.5 have no Windows or Linux package. Until [a release](https:
 ```bash
 bun install
 bun scripts/verify-quality.ts
-nsh check
-nsh test
-nsh run
+bun run test:packages
+bun run test:relay
+bun run eval:harness
+bun run check
+bun run test
+bun run dev
 ```
 
 To build or preview the unified Web Workbench + `/download` site (`stoa.chaxus.com`):
 
 ```bash
-cd site && bun install && bun run build
+cd apps/site && bun install && bun run build
 ```
 
 ## Multi-Platform Support & Packaging
@@ -141,12 +159,12 @@ Built once on [Longbridge NSH](https://github.com/longbridge/nsh), Stoa targets 
 | **Linux** | GTK 4 / Pango | On-demand `llama-server`, or embedded with `--standalone` (`Stoa-linux-x64.tar.gz`) | `bash scripts/package.sh linux` |
 | **Android** | Native Android Views | Mobile Companion 2.0 + Remote Screen (LAN Wi-Fi / Relay) + Cloud APIs | `nsh package --target android` |
 | **iOS** | UIKit / CoreText | Mobile Companion 2.0 + Remote Screen (LAN Wi-Fi / Relay) + Cloud APIs | `nsh package --target ios` |
-| **Web** | Browser (`stoa.chaxus.com`) | Separate browser app (BYOK Cloud APIs) + `/download` page, both in `site/` | `cd site && bun run build` |
+| **Web** | Browser (`stoa.chaxus.com`) | Separate browser app (BYOK Cloud APIs) + `/download` page, both in `apps/site/` | `cd apps/site && bun run build` |
 
 ## Documentation & Changelogs
 
 - Live Web Workbench & apps page: [stoa.chaxus.com](https://stoa.chaxus.com) · [stoa.chaxus.com/download](https://stoa.chaxus.com/download)
-- Self-hosted WebSocket Hibernation Relay guide: [`relay/README.md`](relay/README.md)
+- Self-hosted WebSocket Hibernation Relay guide: [`apps/relay/README.md`](apps/relay/README.md)
 - Repository engineering & security invariants: [`AGENTS.md`](AGENTS.md)
 - Chronological architecture notes & verification logs: [`changelogs/README.md`](changelogs/README.md)
 

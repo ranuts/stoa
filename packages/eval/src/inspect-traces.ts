@@ -10,7 +10,7 @@
  */
 import os from "os";
 import * as fs from "fs/promises";
-import { readTurnTraces, summarizeTurnTraces } from "../../../src/harness/trace";
+import { readTurnTraces, summarizeTurnTraces } from "../../../apps/stoa/src/harness/trace";
 
 function parseArgs(argv: string[]): { file?: string; limit: number } {
   let file: string | undefined;

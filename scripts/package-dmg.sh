@@ -8,7 +8,7 @@ set -euo pipefail
 #   bash scripts/package-dmg.sh [--sign "<Developer ID Application: ...>"] [--notarize "<keychain-profile>"]
 
 ROOT_DIR="$(cd "$(dirname "$0")/.." && pwd)"
-cd "$ROOT_DIR"
+cd "$ROOT_DIR/apps/stoa"
 
 SIGN_ID=""
 NOTARIZE_PROFILE=""

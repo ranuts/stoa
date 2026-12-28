@@ -1,4 +1,4 @@
-import { afterEach, describe, expect, test } from "nsh/test";
+import { afterEach, describe, expect, test } from "bun:test";
 import worker, { StoaRoom, type Env } from "./src/index";
 
 const realNow = Date.now;

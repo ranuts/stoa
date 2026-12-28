@@ -13,7 +13,7 @@ function Invoke-Nsh {
   if ($LASTEXITCODE -ne 0) { throw "nsh $args failed ($LASTEXITCODE)" }
 }
 
-Set-Location (Join-Path $PSScriptRoot "..")
+Set-Location (Join-Path $PSScriptRoot "..\apps\stoa")
 
 Write-Host "==> Checking and testing Stoa"
 Invoke-Nsh check

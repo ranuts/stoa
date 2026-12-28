@@ -5,7 +5,7 @@ import os from "node:os";
 import path from "node:path";
 import process from "node:process";
 import { promisify } from "node:util";
-import type { CommandAnswer } from "../../src/gateway-protocol.ts";
+import type { CommandAnswer } from "../../stoa/src/gateway-protocol.ts";
 import { isBlackBmpBytes } from "./black-frame.ts";
 import { mayControlScreen } from "./desktop-state.ts";
 import type { PhoneCommand } from "./envelope.ts";
