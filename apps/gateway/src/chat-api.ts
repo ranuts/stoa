@@ -94,12 +94,15 @@ export async function handleChatCompletions(req: IncomingMessage, res: ServerRes
   const ac = abortWhenClientLeaves(res);
   const openAiCloudTargets = (model: string) =>
     cloudTargets(model).filter((t) => !isAnthropicBaseUrl(t.baseUrl));
-  const targets =
+  const forcedCloudTargets =
     forceCloud && isCloudReady()
-      ? [
-          ...openAiCloudTargets(isAliasModel ? router.cloudModel : rawModel),
-          ...(router.autoRoute ? [localTarget("local")] : []),
-        ]
+      ? openAiCloudTargets(isAliasModel ? router.cloudModel : rawModel)
+      : null;
+  const targets =
+    forcedCloudTargets !== null
+      ? forcedCloudTargets.length > 0
+        ? [...forcedCloudTargets, ...(router.autoRoute ? [localTarget("local")] : [])]
+        : []
       : [
           localTarget(rawModel),
           ...(router.autoRoute && !isVirtualFast && isCloudReady()

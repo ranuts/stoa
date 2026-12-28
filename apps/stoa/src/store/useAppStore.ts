@@ -18,6 +18,7 @@ import {
   type ConnectedMobilePeer,
   type RemoteAvailableModel,
 } from "../gateway";
+import type { DesktopHostCapabilities } from "../gateway-protocol";
 import type { GmailSession } from "../gmail";
 import type { RemoteDesktopConfig } from "../remote-client";
 import type { TaskActivity } from "../task-state";
@@ -234,6 +235,7 @@ export function createAppStore(mobile: boolean) {
   const remotePermissionMode = signal<"readonly" | "ask" | "auto">("ask");
   const remoteWebSearchEnabled = signal<boolean>(false);
   const remoteEnableThinking = signal<boolean>(true);
+  const remoteHostCapabilities = signal<DesktopHostCapabilities | null>(null);
   const remoteRttMs = signal<number | null>(null);
   const customRelayUrl = signal<string>("");
   const compareModalPrompt = signal<string | null>(null);
@@ -443,6 +445,7 @@ export function createAppStore(mobile: boolean) {
     remotePermissionMode,
     remoteWebSearchEnabled,
     remoteEnableThinking,
+    remoteHostCapabilities,
     remoteRttMs,
     customRelayUrl,
     compareModalPrompt,

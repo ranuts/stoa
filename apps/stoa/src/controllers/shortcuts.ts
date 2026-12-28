@@ -33,6 +33,9 @@ export function dismissTopOverlayOrAbort(ctx: GlobalShortcutContext): void {
     store.pendingAskUser()?.resolve("User dismissed the prompt.");
   } else if (store.pendingWebSetup()) {
     store.pendingWebSetup()?.resolve("local-only");
+  } else if (isActionMenuOpen()) {
+    closeActionMenu();
+    return;
   } else if (ctx.dismissNotifications?.()) {
     return;
   } else if (store.compareModalPrompt() !== null) {
@@ -43,9 +46,6 @@ export function dismissTopOverlayOrAbort(ctx: GlobalShortcutContext): void {
     store.searchOpen.set(false);
     ctx.focusComposer();
   } else if (ctx.dismissRemoteScreen?.()) {
-    return;
-  } else if (isActionMenuOpen()) {
-    closeActionMenu();
     return;
   } else if (store.activePopover()) {
     store.closePopover();

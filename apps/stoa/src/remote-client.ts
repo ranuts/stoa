@@ -1,6 +1,6 @@
 import { Storage } from "nsh";
 import { decryptE2eeJson, type E2eeEnvelope, encryptE2eeJson } from "./e2ee";
-import type { CommandAnswer, CommandRefusal, RemoteDesktopSnapshot } from "./gateway-protocol";
+import type { CommandAnswer, CommandRefusal, DesktopHostCapabilities, RemoteDesktopSnapshot } from "./gateway-protocol";
 import { tr, type I18nKey, type Locale } from "./i18n";
 import { loadCloudApiKeySecure, saveCloudApiKeySecure } from "./keychain";
 import { PinPairError, pairWithPin } from "./pin-pairing";
@@ -820,6 +820,7 @@ export async function fetchRemoteDesktopStatus(
   ok: boolean;
   lanIp: string | null;
   version?: string;
+  capabilities?: DesktopHostCapabilities;
   state: RemoteDesktopSnapshot | null;
   rttMs?: number;
 }> {
@@ -828,6 +829,7 @@ export async function fetchRemoteDesktopStatus(
     ok: boolean;
     lanIp: string | null;
     version?: string;
+    capabilities?: DesktopHostCapabilities;
     state: E2eeEnvelope | null;
   }>(
     cfg,
@@ -836,7 +838,14 @@ export async function fetchRemoteDesktopStatus(
     4000,
   );
   const state = await openRemoteState(cfg, res.state);
-  return { ok: res.ok, lanIp: res.lanIp, version: res.version, state, rttMs: Math.max(1, Date.now() - t0) };
+  return {
+    ok: res.ok,
+    lanIp: res.lanIp,
+    version: res.version,
+    capabilities: res.capabilities,
+    state,
+    rttMs: Math.max(1, Date.now() - t0),
+  };
 }
 
 export async function sendRemotePrompt(

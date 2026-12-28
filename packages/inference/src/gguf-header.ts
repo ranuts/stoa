@@ -124,7 +124,8 @@ class SliceReader {
     return text;
   }
 
-  readValue(type: number): string | number | boolean | null | undefined {
+  readValue(type: number, depth = 0): string | number | boolean | null | undefined {
+    if (depth > 8) return undefined;
     switch (type) {
       case 0: {
         if (this.remaining() < 1) return undefined;
@@ -177,7 +178,7 @@ class SliceReader {
         }
         // Variable-length array (strings / nested arrays): skip item-by-item while within slice
         for (let i = 0; i < count; i++) {
-          const item = this.readValue(elemType);
+          const item = this.readValue(elemType, depth + 1);
           if (item === undefined) return undefined;
         }
         return null;

@@ -1,5 +1,6 @@
 import { describe, expect, test } from "bun:test";
 import {
+  buildChatUrl,
   buildHardwareProfile,
   buildModelSpecFromHfFile,
   classifyFinishReason,
@@ -13,6 +14,7 @@ import {
   recommendRoute,
   resolveEffectiveBackend,
   resolveProviderCapabilities,
+  versionedApiBase,
 } from "./index";
 
 function buildSyntheticGgufV3(entries: Array<{ key: string; type: "string" | "u32"; value: string | number }>): Uint8Array {
@@ -183,5 +185,53 @@ describe("@stoa/inference pure package (zero nsh runtime dependency)", () => {
     });
     expect(longOffline.suggestedRoute).toBe("local");
     expect(longOffline.suggestedModelId).toBe("big-128k");
+  });
+
+  test("versionedApiBase and buildChatUrl preserve Azure-style query strings", () => {
+    const azureBase = "https://my-res.openai.azure.com/openai/deployments/gpt4?api-version=2024-06-01";
+    expect(versionedApiBase(azureBase)).toBe(
+      "https://my-res.openai.azure.com/openai/deployments/gpt4/v1?api-version=2024-06-01",
+    );
+    expect(buildChatUrl(azureBase)).toBe(
+      "https://my-res.openai.azure.com/openai/deployments/gpt4/v1/chat/completions?api-version=2024-06-01",
+    );
+    const fullChat = "https://my-res.openai.azure.com/openai/deployments/gpt4/chat/completions?api-version=2024-06-01";
+    expect(buildChatUrl(fullChat)).toBe(fullChat);
+  });
+
+  test("parseGgufHeader safely bails out on deeply nested GGUF arrays without stack overflow", () => {
+    const parts: Uint8Array[] = [];
+    const pushU32 = (v: number) => {
+      const b = new Uint8Array(4);
+      new DataView(b.buffer).setUint32(0, v, true);
+      parts.push(b);
+    };
+    const pushU64 = (v: number) => {
+      const b = new Uint8Array(8);
+      new DataView(b.buffer).setUint32(0, v, true);
+      parts.push(b);
+    };
+    pushU32(0x46554747); // GGUF
+    pushU32(3); // v3
+    pushU64(0); // tensors
+    pushU64(1); // kvCount
+    const keyBytes = new TextEncoder().encode("nested.bomb");
+    pushU64(keyBytes.length);
+    parts.push(keyBytes);
+    pushU32(9); // array
+    for (let i = 0; i < 20; i++) {
+      pushU32(9); // elemType = array
+      pushU64(1); // count = 1
+    }
+    const total = parts.reduce((n, p) => n + p.length, 0);
+    const merged = new Uint8Array(total);
+    let off = 0;
+    for (const p of parts) {
+      merged.set(p, off);
+      off += p.length;
+    }
+    const parsed = parseGgufHeader(merged);
+    expect(parsed).not.toBeNull();
+    expect(parsed?.version).toBe(3);
   });
 });

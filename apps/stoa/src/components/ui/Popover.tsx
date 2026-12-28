@@ -22,11 +22,13 @@ export function Popover(props: PopoverProps) {
     <If when={props.open()}>
       <View
         accessibilityLabel={props.accessibilityLabel}
+        focusable={false}
         style={{ zIndex: Z_LAYER.POPOVER }}
         class={`absolute ${anchorClass()} ${props.widthClass ?? "left-0 right-0"} ${
           props.cardClass ??
           "rounded-2xl bg-popover border border-border shadow-xl p-1.5 overflow-hidden"
         }`}
+        onPress={() => {}}
       >
         {props.children}
       </View>

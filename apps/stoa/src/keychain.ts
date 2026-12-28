@@ -8,6 +8,8 @@ const SERVICE = "com.chaxus.stoa";
 const ACCOUNT = "cloud-api-key";
 /** `security -i` splits longer lines and runs the rest as another command. */
 const SECURITY_LINE_MAX = 4000;
+const PS_UTF8 =
+  "[Console]::InputEncoding = [Text.Encoding]::UTF8; [Console]::OutputEncoding = [Text.Encoding]::UTF8; $OutputEncoding = [Text.Encoding]::UTF8";
 
 /** PowerShell treats ASCII `'` and Unicode curly single quotes (`\u2018`–`\u201B`) as single-quote delimiters. */
 export function escapePsSingle(val: string): string {
@@ -124,6 +126,7 @@ export async function saveCloudApiKeySecure(
       const dir = filePath.replace(/[\\/][^\\/]+$/, "");
       if (dir) await fs.mkdir(dir, { recursive: true }).catch(() => undefined);
       const script = [
+        PS_UTF8,
         `$raw = [Console]::In.ReadToEnd()`,
         `$s = ConvertTo-SecureString $raw -AsPlainText -Force`,
         `$e = ConvertFrom-SecureString $s`,
@@ -210,6 +213,7 @@ function secretLookupCommand(
   if (platform === "windows") {
     const filePath = escapePsSingle(windowsSecretPath(providerId));
     const script = [
+      PS_UTF8,
       `$ErrorActionPreference = 'Stop'`,
       `if (-not (Test-Path -LiteralPath '${filePath}')) { exit ${NOT_FOUND_CODE} }`,
       `$e = Get-Content -LiteralPath '${filePath}' -Raw`,

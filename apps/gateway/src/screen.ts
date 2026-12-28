@@ -61,6 +61,7 @@ interface MacDisplayInfo {
   at: number;
 }
 let cachedDisplay: MacDisplayInfo = { idx: 1, x: 0, y: 0, w: 1440, h: 900, at: 0 };
+let lastCapturedDisplay: MacDisplayInfo | null = null;
 let lastDisplayWakeAt = 0;
 function wakeMacDisplay(seconds: number): void {
   if (process.platform !== "darwin") return;
@@ -207,13 +208,13 @@ async function capture(previousHash: string): Promise<ScreenFrame | null> {
       await new Promise((r) => setTimeout(r, 550));
     }
     const display = await getActiveMacDisplay();
-    const { w, h, idx: displayIdx } = display;
+    const { x, y, w, h, idx: displayIdx } = display;
+    const captureArgs =
+      w > 0 && h > 0
+        ? ["-x", "-t", "jpg", "-C", "-R", `${x},${y},${w},${h}`, tmpFile]
+        : ["-x", "-t", "jpg", "-C", "-D", String(displayIdx), tmpFile];
     const runCapture = async () => {
-      await execFileAsync(
-        "/usr/sbin/screencapture",
-        ["-x", "-t", "jpg", "-C", "-D", String(displayIdx), tmpFile],
-        { timeout: 4000 },
-      );
+      await execFileAsync("/usr/sbin/screencapture", captureArgs, { timeout: 4000 });
       await execFileAsync("/usr/bin/sips", ["-Z", "1280", "-s", "formatOptions", "58", tmpFile, "--out", tmpFile], { timeout: 4000 });
       return fs.readFile(tmpFile);
     };
@@ -234,7 +235,8 @@ async function capture(previousHash: string): Promise<ScreenFrame | null> {
         };
       }
     }
-    const hash = crypto.createHash("sha1").update(`d${displayIdx}:`).update(buf).digest("hex");
+    lastCapturedDisplay = { ...display, at: Date.now() };
+    const hash = crypto.createHash("sha1").update(`d${x},${y},${w},${h}:`).update(buf).digest("hex");
     if (previousHash && hash === previousHash) {
       return { unchanged: true, hash, dataUrl: "", width: w, height: h, ts: Date.now() };
     }
@@ -271,11 +273,24 @@ const MAC_KEY_CODES: Record<string, number> = {
   ArrowRight: 124,
 };
 
+/** ANSI virtual key codes for letters/digits so shortcuts work regardless of active IME/layout. */
+const MAC_ANSI_CHAR_KEY_CODES: Record<string, number> = {
+  a: 0, s: 1, d: 2, f: 3, h: 4, g: 5, z: 6, x: 7, c: 8, v: 9,
+  b: 11, q: 12, w: 13, e: 14, r: 15, y: 16, t: 17,
+  "1": 18, "2": 19, "3": 20, "4": 21, "6": 22, "5": 23, "9": 25, "7": 26, "8": 28, "0": 29,
+  o: 31, u: 32, i: 34, p: 35, l: 37, j: 38, k: 40, n: 45, m: 46,
+};
+
+const UTF8_CLIPBOARD_ENV = { ...process.env, LANG: "en_US.UTF-8", LC_CTYPE: "UTF-8" };
+
 let screenInputQueue: Promise<void> = Promise.resolve();
 
 async function runPbcopy(text: string): Promise<void> {
   await new Promise<void>((resolve, reject) => {
-    const pb = spawnChild("/usr/bin/pbcopy", [], { stdio: ["pipe", "ignore", "ignore"] });
+    const pb = spawnChild("/usr/bin/pbcopy", [], {
+      stdio: ["pipe", "ignore", "ignore"],
+      env: UTF8_CLIPBOARD_ENV,
+    });
     const timer = setTimeout(() => {
       try {
         pb.kill("SIGKILL");
@@ -299,7 +314,11 @@ async function runPbcopy(text: string): Promise<void> {
 
 async function readClipboardSafe(): Promise<string | null> {
   try {
-    const out = await execFileAsync("/usr/bin/pbpaste", [], { timeout: 2000, maxBuffer: 512 * 1024 });
+    const out = await execFileAsync("/usr/bin/pbpaste", [], {
+      timeout: 2000,
+      maxBuffer: 512 * 1024,
+      env: UTF8_CLIPBOARD_ENV,
+    });
     return typeof out.stdout === "string" ? out.stdout : null;
   } catch {
     return null;
@@ -336,7 +355,11 @@ async function executeScreenInputSerial(cmd: PhoneCommand): Promise<CommandAnswe
     }
     wakeMacDisplay(25);
     if (action === "click" || action === "double_click" || action === "right_click") {
-      const display = await getActiveMacDisplay();
+      // Click against the display the phone is actually viewing when captured recently
+      const display =
+        lastCapturedDisplay && Date.now() - lastCapturedDisplay.at < 15_000
+          ? lastCapturedDisplay
+          : await getActiveMacDisplay();
       const rawX = Number(cmd.x ?? 0.5);
       const rawY = Number(cmd.y ?? 0.5);
       if (!Number.isFinite(rawX) || !Number.isFinite(rawY)) {
@@ -344,8 +367,8 @@ async function executeScreenInputSerial(cmd: PhoneCommand): Promise<CommandAnswe
       }
       const nx = Math.max(0, Math.min(1, rawX));
       const ny = Math.max(0, Math.min(1, rawY));
-      const px = Math.round(display.x + nx * display.w);
-      const py = Math.round(display.y + ny * display.h);
+      const px = Math.min(display.x + Math.max(0, display.w - 1), Math.max(display.x, Math.round(display.x + nx * display.w)));
+      const py = Math.min(display.y + Math.max(0, display.h - 1), Math.max(display.y, Math.round(display.y + ny * display.h)));
       const jxa = `
 ObjC.import("Foundation");
 ObjC.import("CoreGraphics");
@@ -402,15 +425,16 @@ $.CGEventPost($.kCGHIDEventTap, ev);
     if (action === "type") {
       const text = String(cmd.text ?? "").slice(0, 2000);
       if (!text) return { ok: true };
-      // Save and restore user's clipboard around pbcopy + Cmd+V so remote typing does not clobber it
+      // Save and restore text clipboard around pbcopy + Cmd+V; skip restoring empty string so image/file clipboards aren't wiped
       const prevClipboard = await readClipboardSafe();
       await runPbcopy(text);
       try {
+        // Key code 9 = virtual 'V', immune to non-Latin keyboard layouts
         await execFileAsync("/usr/bin/osascript", [
-          "-e", 'tell application "System Events" to keystroke "v" using command down',
+          "-e", 'tell application "System Events" to key code 9 using command down',
         ], { timeout: 4000 });
       } finally {
-        if (prevClipboard !== null) {
+        if (prevClipboard) {
           await new Promise((r) => setTimeout(r, 150));
           await runPbcopy(prevClipboard).catch(() => undefined);
         }
@@ -435,11 +459,11 @@ $.CGEventPost($.kCGHIDEventTap, ev);
         return { ok: true };
       }
       if (key.length === 1) {
-        const ch = key.charCodeAt(0);
-        const isAlnum = (ch >= 48 && ch <= 57) || (ch >= 65 && ch <= 90) || (ch >= 97 && ch <= 122);
-        if (isAlnum) {
+        const lower = key.toLowerCase();
+        if (Object.hasOwn(MAC_ANSI_CHAR_KEY_CODES, lower)) {
+          const code = MAC_ANSI_CHAR_KEY_CODES[lower];
           await execFileAsync("/usr/bin/osascript", [
-            "-e", `tell application "System Events" to keystroke "${key.toLowerCase()}"${usingClause}`,
+            "-e", `tell application "System Events" to key code ${code}${usingClause}`,
           ], { timeout: 4000 });
           return { ok: true };
         }

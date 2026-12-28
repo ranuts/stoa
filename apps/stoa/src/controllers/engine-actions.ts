@@ -7,6 +7,7 @@ import {
   discoverExternalGgufs,
   downloadModelResumable,
   EngineMissingError,
+  readGgufHeaderFromFile,
   scanCachedModels,
   startManagedEngine,
   stopManagedEngine,
@@ -156,8 +157,28 @@ export function createEngineActions(hooks: EngineActionHooks, loadCredentials = 
 
   async function handleImportLocalGgufPath(filePath: string) {
     try {
-      const st = await fs.stat(filePath);
-      const spec = createCustomModelSpec(filePath, st.size ?? 0);
+      const [st, header] = await Promise.all([
+        fs.stat(filePath),
+        readGgufHeaderFromFile(filePath).catch(() => null),
+      ]);
+      const base = createCustomModelSpec(filePath, st.size ?? 0);
+      const spec: ModelSpec = header
+        ? {
+            ...base,
+            isMoe: header.isMoe || base.isMoe,
+            isUltraLowBit:
+              (header.estimatedBpw !== undefined && header.estimatedBpw <= 2.75) ||
+              base.isUltraLowBit,
+            description: [
+              base.description,
+              header.architecture ? header.architecture : "",
+              header.isMoe ? `MoE (${header.expertCount}E)` : "",
+              header.contextLength ? `${Math.round(header.contextLength / 1024)}K ctx` : "",
+            ]
+              .filter(Boolean)
+              .join(" · "),
+          }
+        : base;
       store.customModels.update((prev) => [spec, ...prev.filter((m) => m.id !== spec.id)]);
       await refreshModelsAndGgufs();
       showNotice(tr(store.locale(), "notices.ggufImported", { name: spec.name, size: spec.sizeLabel }));

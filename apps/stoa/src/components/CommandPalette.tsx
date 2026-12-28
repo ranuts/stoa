@@ -204,7 +204,11 @@ export function CommandPalette(props: CommandPaletteProps) {
         style={{ backgroundColor: "rgba(0, 0, 0, 0.35)" }}
         onPress={props.onClose}
       />
-      <View class="w-full max-w-xl h-96 max-h-full rounded-2xl bg-background border border-border shadow-2xl overflow-hidden flex-col">
+      <View
+        focusable={false}
+        class="w-full max-w-xl h-96 max-h-full rounded-2xl bg-background border border-border shadow-2xl overflow-hidden flex-col"
+        onPress={() => {}}
+      >
         {/* Top Spotlight-style Search Input */}
         <View class="px-4 py-3.5 border-b border-border flex-row items-center gap-2.5">
           <Icon name="search" size={16} tone="muted" />

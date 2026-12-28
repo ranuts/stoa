@@ -192,7 +192,14 @@ async function readClipboardCrossPlatform(
   const plat = detectPlatform();
   const cmd =
     plat === "windows"
-      ? { bin: "powershell.exe", args: ["-NoProfile", "-Command", "Get-Clipboard"] }
+      ? {
+          bin: "powershell.exe",
+          args: [
+            "-NoProfile",
+            "-Command",
+            "[Console]::OutputEncoding = [Text.Encoding]::UTF8; $OutputEncoding = [Text.Encoding]::UTF8; Get-Clipboard",
+          ],
+        }
       : plat === "linux"
         ? { bin: "sh", args: ["-c", "wl-paste 2>/dev/null || xclip -o -selection clipboard 2>/dev/null || xsel -ob 2>/dev/null"] }
         : { bin: "/usr/bin/pbpaste", args: [] };

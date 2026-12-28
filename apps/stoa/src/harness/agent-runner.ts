@@ -21,8 +21,6 @@ import { mcpToolsToOpenAI, type McpServerConnection } from "../mcp";
 import {
   chromeMcpToolsToOpenAI,
   getLastChromeSearchDiagnostic,
-  isChromeMcpConnected,
-  searchInConnectedChrome,
   type StdioMcpConnection,
 } from "../mcp-stdio";
 import { executeSingleToolCall } from "./tool-loop";
@@ -63,7 +61,7 @@ import {
   type AttachedDocument,
   unfinishedStepsNote,
 } from "./rag";
-import { recommendRoute, type RouteKind } from "../inference/router";
+import { recommendRoute, type LocalModelCandidate, type RouteKind } from "../inference/router";
 import { isContextOverflowError, maskSecretsForCloud } from "../secret-mask";
 import { clearStreamingBlockCache, createStreamPacer } from "../stream-smooth";
 import type {
@@ -82,8 +80,8 @@ import type {
   ToolCallRecord,
   WebSource,
 } from "../types";
-import { hasAnySearchProvider } from "../search-registry";
-import { buildWebGroundingContext, rewriteSearchQuery, type CloudSearchConfig } from "../web";
+import { buildUnifiedWebGroundingContext, hasAnySearchProvider } from "../search-registry";
+import { rewriteSearchQuery, type CloudSearchConfig } from "../web";
 
 /** Cloud models differ and rarely report their size; 128K is the smallest common one. */
 const CLOUD_CONTEXT_TOKENS = 128_000;
@@ -115,6 +113,8 @@ export interface AgentTurnContext {
   localModelId?: string;
   /** Resolved local ModelSpec when running a custom/HuggingFace GGUF outside the built-in catalog. */
   localModelSpec?: ModelSpec;
+  /** Downloaded local model pool hints used by capability-scored auto-routing. */
+  cachedLocalModels?: LocalModelCandidate[];
   routeTarget: RouteTarget;
   baseUrl: string;
   cloudConfig: CloudConfig;
@@ -222,7 +222,12 @@ export async function executeAssistantTurn(ctx: AgentTurnContext): Promise<strin
   };
 
   // Decided first: how much of the prompt fits depends on the model that receives it
-  const rec = ctx.autoRoute ? recommendRoute(userText, images.length > 0) : null;
+  const rec = ctx.autoRoute
+    ? recommendRoute(userText, images.length > 0, {
+        cachedLocalModels: ctx.cachedLocalModels,
+        hasReadyCloud: isCloudConfigReady(ctx.cloudConfig, ctx.cloudProviderUrls),
+      })
+    : null;
   let autoCloud = false;
   if (
     rec?.suggestedRoute === "cloud" &&
@@ -309,15 +314,10 @@ export async function executeAssistantTurn(ctx: AgentTurnContext): Promise<strin
       });
       if (rewritten) {
         let shouldSearch = true;
-        const hasCloudSearch = Boolean(
-          ctx.searchApiConfig &&
-            ctx.searchApiConfig.provider !== "none" &&
-            ctx.searchApiConfig.apiKey.trim().length > 0,
-        );
-        if (!isChromeMcpConnected() && !hasCloudSearch && ctx.chromeMcpAutoConnect) {
+        if (!hasAnySearchProvider(ctx.searchApiConfig) && ctx.chromeMcpAutoConnect) {
           await ctx.connectChromeMcp();
         }
-        if (!isChromeMcpConnected() && !hasCloudSearch) {
+        if (!hasAnySearchProvider(ctx.searchApiConfig)) {
           const decision = await ctx.requestWebSetup(rewritten);
           if (decision === "connect-chrome") {
             const ok = await ctx.connectChromeMcp();
@@ -342,10 +342,9 @@ export async function executeAssistantTurn(ctx: AgentTurnContext): Promise<strin
           });
           syncTools();
 
-          const grounded = await buildWebGroundingContext(
+          const grounded = await buildUnifiedWebGroundingContext(
             rewritten,
-            isChromeMcpConnected() ? searchInConnectedChrome : undefined,
-            hasCloudSearch ? ctx.searchApiConfig : undefined,
+            ctx.searchApiConfig,
             ctx.abortSignal,
           );
           if (grounded.contextBlock) {
@@ -911,6 +910,10 @@ export async function executeAssistantTurn(ctx: AgentTurnContext): Promise<strin
     }
 
     if (isRefusal(currentRes.finishReason)) throw new Error(tr(ctx.locale, "notices.modelRefused"));
+    const hitRepetitionLoop = currentRes.structuredFinishReason === "repetition_loop";
+    if (hitRepetitionLoop) {
+      ctx.showNotice(tr(ctx.locale, "notices.repetitionLoopStopped"));
+    }
 
     const cleanFinalContent = stripLeakedToolCalls(streamedContent);
     if (cleanFinalContent && ctx.onAutoExtractMemories) {
@@ -926,7 +929,7 @@ export async function executeAssistantTurn(ctx: AgentTurnContext): Promise<strin
         const finalArtifacts = publishedArtifacts.length > 0 ? [...publishedArtifacts] : m.artifacts;
         const finalPlan = latestPlan ?? m.plan;
         const ending = {
-          truncated: isCutOff(currentRes.finishReason) || hitStepLimit || undefined,
+          truncated: isCutOff(currentRes.finishReason) || hitStepLimit || hitRepetitionLoop || undefined,
           interrupted: currentRes.incomplete || ctx.abortSignal.aborted || undefined,
         };
         const nextVersion: MessageVersion = {
@@ -989,7 +992,7 @@ export async function executeAssistantTurn(ctx: AgentTurnContext): Promise<strin
       wallMs: Date.now() - turnStartedAt,
       metrics: currentRes.metrics,
       finishReason: currentRes.finishReason,
-      truncated: isCutOff(currentRes.finishReason) || hitStepLimit,
+      truncated: isCutOff(currentRes.finishReason) || hitStepLimit || hitRepetitionLoop,
       interrupted: currentRes.incomplete || ctx.abortSignal.aborted,
       isRegenerate: previousVersions.length > 0,
     });

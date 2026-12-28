@@ -1,5 +1,5 @@
 import { cleanup, Clipboard, colorScheme, computed, effect, signal, Text, View } from "nsh";
-import { Input } from "nsh/base";
+import { Input, Tooltip } from "nsh/base";
 import { probeCliModelsByBaseUrl } from "../../cli-backend";
 import { Icon } from "../Icon";
 import {
@@ -742,7 +742,7 @@ export function ModelsTab(props: SettingsModalProps) {
                                   return (
                                     <View
                                       role="button"
-                                      tooltip={modelId()}
+                                      tooltip={<Tooltip>{modelId()}</Tooltip>}
                                       class={`px-2.5 py-1 rounded-lg border transition-colors ${
                                         isCurrent()
                                           ? "bg-primary border-primary"

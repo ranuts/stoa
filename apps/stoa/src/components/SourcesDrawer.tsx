@@ -67,37 +67,43 @@ export function SourcesDrawer(props: SourcesDrawerProps) {
       <If when={props.open()}>
         <View
           role="button"
+          focusable={false}
           class="absolute inset-0 bg-black/35 justify-end"
           style={{ zIndex: Z_LAYER.SHEET }}
           onPress={props.onClose}
         >
           <View
+            focusable={false}
             class="w-full h-3/4 rounded-t-2xl bg-card border-t border-border px-3 pt-2.5 flex-col gap-2"
             style={{ paddingBottom: Math.max(safeArea().bottom, 16) }}
             onPress={() => {}}
-            onPanEnd={(e) => {
-              if (!isSwipeDownDismiss(e)) return;
-              hapticSelection();
-              props.onClose();
-            }}
           >
-            <View class="w-9 h-1 rounded-full bg-muted-foreground/30 self-center" />
-            <View class="px-2 py-1 flex-row items-center justify-between">
-              <View class="flex-row items-center gap-2">
-                <Icon name="book-open" size={14} tone="muted" />
-                <Text class="text-sm font-medium text-foreground">
-                  {tr(props.locale(), "tools.sourcesCount", {
-                    count: props.sources().length,
-                  })}
-                </Text>
-              </View>
-              <View
-                role="button"
-                accessibilityLabel={tr(props.locale(), "a11y.closeSources")}
-                class="w-9 h-9 rounded-lg items-center justify-center hover:bg-muted active:scale-95"
-                onPress={props.onClose}
-              >
-                <Text class="text-sm text-muted-foreground">×</Text>
+            <View
+              class="flex-col gap-1"
+              onPanEnd={(e) => {
+                if (!isSwipeDownDismiss(e)) return;
+                hapticSelection();
+                props.onClose();
+              }}
+            >
+              <View class="w-9 h-1 rounded-full bg-muted-foreground/30 self-center" />
+              <View class="px-2 py-1 flex-row items-center justify-between">
+                <View class="flex-row items-center gap-2">
+                  <Icon name="book-open" size={14} tone="muted" />
+                  <Text class="text-sm font-medium text-foreground">
+                    {tr(props.locale(), "tools.sourcesCount", {
+                      count: props.sources().length,
+                    })}
+                  </Text>
+                </View>
+                <View
+                  role="button"
+                  accessibilityLabel={tr(props.locale(), "a11y.closeSources")}
+                  class="w-9 h-9 rounded-lg items-center justify-center hover:bg-muted active:scale-95"
+                  onPress={props.onClose}
+                >
+                  <Text class="text-sm text-muted-foreground">×</Text>
+                </View>
               </View>
             </View>
             {renderLinks()}

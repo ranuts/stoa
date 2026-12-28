@@ -533,7 +533,17 @@ export async function fetchProviderModels(
   }
   const caps = resolveProviderCapabilities(clean, { protocol: opts?.protocol });
   const isAnthropic = caps.protocol === "anthropic";
-  const endpoint = `${versionedApiBase(clean)}/models${isAnthropic ? "?limit=1000" : ""}`;
+  const endpoint = (() => {
+    const base = versionedApiBase(clean);
+    try {
+      const u = new URL(base);
+      u.pathname = `${u.pathname.replace(/\/+$/, "")}/models`;
+      if (isAnthropic && !u.searchParams.has("limit")) u.searchParams.set("limit", "1000");
+      return u.toString();
+    } catch {
+      return `${base}/models${isAnthropic ? "?limit=1000" : ""}`;
+    }
+  })();
   const ctrl = new AbortController();
   const timer = setTimeout(() => ctrl.abort(), 8000);
   try {

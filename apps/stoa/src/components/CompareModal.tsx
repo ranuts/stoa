@@ -6,6 +6,7 @@ import { isDesktopPlatform } from "../platform";
 import { parseStreamingBlocksCached } from "../stream-smooth";
 import type { TurnMetrics } from "../types";
 import { MarkdownBlocks } from "./MarkdownBlocks";
+import { Z_LAYER } from "./ui/layers";
 
 export interface CompareModelOption {
   id: string;
@@ -206,7 +207,7 @@ export function CompareModal(props: CompareModalProps) {
       <View
         class={`absolute inset-0 items-center justify-center ${desktop ? "p-6" : "p-3"}`}
         style={{
-          zIndex: 90,
+          zIndex: Z_LAYER.MODAL,
           paddingTop: desktop ? 24 : Math.max(safeArea().top, 12),
           paddingBottom: Math.max(keyboardFrame().height, safeArea().bottom, 12),
         }}
@@ -222,7 +223,11 @@ export function CompareModal(props: CompareModalProps) {
             props.onClose();
           }}
         />
-        <View class="w-full max-w-4xl max-h-full rounded-3xl bg-background border border-border shadow-xl p-4 flex-col gap-3">
+        <View
+          focusable={false}
+          class="w-full max-w-4xl max-h-full rounded-3xl bg-background border border-border shadow-xl p-4 flex-col gap-3"
+          onPress={() => {}}
+        >
           <View class="flex-row items-center justify-between">
             <View class="flex-1 min-w-0">
               <Text class="text-sm font-medium text-foreground">

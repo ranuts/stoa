@@ -29,7 +29,11 @@ export function PairLinkModal(props: PairLinkModalProps) {
       dismissLabel={L("common.cancel")}
       onDismiss={() => answer(false)}
     >
-      <View class="w-full max-w-md rounded-3xl bg-card border border-border shadow-2xl p-5 flex-col gap-3">
+      <View
+        focusable={false}
+        class="w-full max-w-md rounded-3xl bg-card border border-border shadow-2xl p-5 flex-col gap-3"
+        onPress={() => {}}
+      >
         <Text class="text-base font-semibold text-foreground">{L("pairing.confirmTitle")}</Text>
         <View class="rounded-2xl bg-secondary px-4 py-3 flex-col gap-1">
           <Text class="text-sm font-medium text-foreground" style={{ numberOfLines: 1 }}>

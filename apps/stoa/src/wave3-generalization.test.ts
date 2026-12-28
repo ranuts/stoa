@@ -12,8 +12,10 @@ import {
   type RiskReasonCode,
 } from "./harness/tools/registry";
 import { hasDestructiveName, isMutatingTool } from "./harness/tools/schema";
+import { buildWindowsOpenCommand } from "./platform";
 import { hasAnySearchProvider, registerSearchProvider } from "./search-registry";
-import { parsedSkillToCustomSkill, parseSkillMarkdown } from "./skills-loader";
+import { loadBundledSkills, parsedSkillToCustomSkill, parseSkillMarkdown } from "./skills-loader";
+import { buildRecorderArgs } from "./voice";
 
 test("MCP ToolAnnotations readOnlyHint & destructiveHint override tool-name verb heuristics", () => {
   clearMcpToolAnnotationsForTests();
@@ -147,4 +149,16 @@ test("ConnectorRegistry resolves GitHub CLI fallback and runtime state declarati
   expect(state.connected).toBe(true);
   expect(state.statusText).toContain("me@example.com");
   expect(state.actionLabel).toBe("Disconnect");
+});
+
+test("runtime audit regressions: Windows PowerShell escaping, macOS :default recorder, and bundled SKILL.md", () => {
+  const cmd = buildWindowsOpenCommand("terminal", "C:\\Users\\O'Neil & Co\\proj");
+  expect(cmd).toBe("Start-Process powershell -WorkingDirectory 'C:\\Users\\O''Neil & Co\\proj'");
+  expect(buildRecorderArgs("ffmpeg", "/tmp/a.wav", "macos")).toContain(":default");
+
+  const bundled = loadBundledSkills();
+  const explain = bundled.find((s) => s.command === "/explain");
+  const review = bundled.find((s) => s.command === "/review");
+  expect(explain?.labelZh).toBe("深入浅出解释");
+  expect(review?.labelZh).toBe("审查代码");
 });

@@ -17,15 +17,22 @@ import type { StdioMcpConnection } from "./mcp-stdio";
  * registry interface as MCP connectors, preserving 1-click sign-in and
  * existing Keychain accounts without vendor-specific branches in UI/loops.
  */
+export interface BuiltinConnectorContext {
+  gmailSession?: GmailSession | null;
+  onRefreshGmail?: (next: GmailSession) => void;
+}
+
 export interface BuiltinConnectorProvider {
   readonly id: string;
   readonly toolPrefix: string;
   readonly toolCount: number;
+  isConnected: (ctx: BuiltinConnectorContext) => boolean;
+  getAccountLabel?: (ctx: BuiltinConnectorContext) => string;
   getTools: () => OpenAIToolDef[];
   callTool: (
     toolName: string,
     rawArgs: string,
-    ctx: { gmailSession?: GmailSession | null; onRefreshGmail?: (next: GmailSession) => void },
+    ctx: BuiltinConnectorContext,
   ) => Promise<string | null>;
 }
 
@@ -33,6 +40,8 @@ const gmailBuiltinProvider: BuiltinConnectorProvider = {
   id: "gmail",
   toolPrefix: "gmail__",
   toolCount: GMAIL_OPENAI_TOOLS.length,
+  isConnected: (ctx) => Boolean(ctx.gmailSession),
+  getAccountLabel: (ctx) => ctx.gmailSession?.email ?? "",
   getTools: () => GMAIL_OPENAI_TOOLS,
   async callTool(toolName, rawArgs, ctx) {
     if (!toolName.startsWith("gmail__") || !ctx.gmailSession) return null;
@@ -106,13 +115,15 @@ export function resolveConnectorRuntime(
 
   if (entry.kind === "builtin-oauth") {
     const builtin = getBuiltinConnector(entry.id);
-    const gm = entry.id === "gmail" ? ctx.gmailSession : null;
+    const builtinCtx: BuiltinConnectorContext = { gmailSession: ctx.gmailSession };
+    const connected = Boolean(builtin?.isConnected(builtinCtx));
+    const acct = builtin?.getAccountLabel?.(builtinCtx) || entry.name;
     return {
-      connected: Boolean(gm),
-      statusText: gm
-        ? `${gm.email || entry.name} · ${ctx.formatToolsCount(builtin?.toolCount ?? 3)}`
+      connected,
+      statusText: connected
+        ? `${acct} · ${ctx.formatToolsCount(builtin?.toolCount ?? 0)}`
         : "",
-      actionLabel: gm ? ctx.labels.disconnect : ctx.labels.connect,
+      actionLabel: connected ? ctx.labels.disconnect : ctx.labels.connect,
       onAction: () => {
         ctx.onToggleGmail?.();
       },

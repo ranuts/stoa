@@ -1,5 +1,5 @@
 import type { ChatMessage, ImageAttachment } from "@stoa/core/types";
-import { streamChat } from "@stoa/inference/client";
+import { configureDeclinedParamStore, streamChat } from "@stoa/inference/client";
 import { CLOUD_PROVIDERS, type CloudProviderId } from "@stoa/inference/cloud-presets";
 import {
   buildOpenRouterAuthUrl,
@@ -210,6 +210,31 @@ export async function completeOpenRouterOAuthIfPresent(): Promise<string | null>
     throw new Error("OpenRouter sign-in was not started in this tab. Please try again.");
   }
   return await exchangeOpenRouterPkceCode(code, verifier);
+}
+
+const DECLINED_PARAMS_KEY = "stoa.web.declined_params.v1";
+if (typeof localStorage !== "undefined") {
+  configureDeclinedParamStore({
+    load: () => {
+      try {
+        const raw = localStorage.getItem(DECLINED_PARAMS_KEY);
+        if (!raw) return null;
+        const parsed = JSON.parse(raw) as unknown;
+        return parsed && typeof parsed === "object" && !Array.isArray(parsed)
+          ? (parsed as Record<string, string[]>)
+          : null;
+      } catch {
+        return null;
+      }
+    },
+    save: (snapshot) => {
+      try {
+        localStorage.setItem(DECLINED_PARAMS_KEY, JSON.stringify(snapshot));
+      } catch {
+        // ignore quota errors
+      }
+    },
+  });
 }
 
 export interface StreamCallbacks {

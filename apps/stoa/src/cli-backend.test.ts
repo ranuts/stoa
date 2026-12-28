@@ -312,9 +312,9 @@ describe("Official CLI subprocess backends (Route B: claude / codex / gemini)", 
   test("supports Antigravity (agy) CLI driver: URL parsing, live models, spawn args, and stream-json", () => {
     expect(parseCliBaseUrl("cli://agy")).toBe("agy");
     const models = parseAgyModelsOutput(
-      "\r⠋ Fetching available models...\r\ngemini-4-neon-high\tGemini Neon (High)\nclaude-opus-5-5-high\tClaude Opus 5.5 (High)\n",
+      "\r⠋ Fetching available models...\r\nFailed to connect to server\ngemini-4-neon-high\tGemini Neon (High)\nclaude-opus-5-5-high\tClaude Opus 5.5 (High)\nsingle-slug-model\n",
     );
-    expect(models).toEqual(["gemini-4-neon-high", "claude-opus-5-5-high"]);
+    expect(models).toEqual(["gemini-4-neon-high", "claude-opus-5-5-high", "single-slug-model"]);
 
     const spec = buildCliSpawnArgs({
       agent: "agy",
@@ -322,10 +322,12 @@ describe("Official CLI subprocess backends (Route B: claude / codex / gemini)", 
       model: "gemini-4-neon-high",
       prompt: "Summarize diff",
       workspaceDir: "/Users/me/repo",
-      permissionMode: "readonly",
+      permissionMode: "ask",
       reasoningEffort: "xhigh",
       resumeSessionId: "conv-123",
     });
+    expect(spec.args).toContain("--input-format");
+    expect(spec.args).toContain("text");
     expect(spec.args).toContain("--output-format");
     expect(spec.args).toContain("stream-json");
     expect(spec.args).toContain("--model");
@@ -338,7 +340,15 @@ describe("Official CLI subprocess backends (Route B: claude / codex / gemini)", 
     expect(spec.args).toContain("conv-123");
     expect(spec.args).toContain("--add-dir");
     expect(spec.args).toContain("/Users/me/repo");
-    expect(spec.args).toContain("-p=Summarize diff");
+    expect(spec.stdinText).toBe("Summarize diff");
+
+    const autoSpec = buildCliSpawnArgs({
+      agent: "agy",
+      binaryPath: "/Users/me/.local/bin/agy",
+      prompt: "Apply patch",
+      permissionMode: "auto",
+    });
+    expect(autoSpec.args).toContain("accept-edits");
 
     const initEvt = parseAgyStreamLine(
       JSON.stringify({ event: "init", conversation_id: "conv-123" }),
@@ -362,9 +372,14 @@ describe("Official CLI subprocess backends (Route B: claude / codex / gemini)", 
     const errEvt = parseAgyStreamLine(
       JSON.stringify({
         event: "result",
-        result: { status: "ERROR", error: "quota exceeded" },
+        result: { status: "error", error: "quota exceeded" },
       }),
     );
     expect(errEvt?.error).toBe("quota exceeded");
+
+    const topErrEvt = parseAgyStreamLine(
+      JSON.stringify({ event: "error", message: "auth expired" }),
+    );
+    expect(topErrEvt?.error).toBe("auth expired");
   });
 });

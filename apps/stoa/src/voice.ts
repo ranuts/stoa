@@ -258,7 +258,7 @@ export function buildRecorderArgs(
     return ["-q", "-d", "-r", "16000", "-c", "1", "-b", "16", wavPath];
   }
   if (platform === "macos") {
-    return ["-y", "-f", "avfoundation", "-i", ":0", "-ar", "16000", "-ac", "1", wavPath];
+    return ["-y", "-f", "avfoundation", "-i", ":default", "-ar", "16000", "-ac", "1", wavPath];
   }
   if (platform === "windows") {
     return ["-y", "-f", "dshow", "-i", "audio=Microphone", "-ar", "16000", "-ac", "1", wavPath];
@@ -288,8 +288,10 @@ export async function startVoiceRecording(recorderBin?: string): Promise<VoiceRe
   await fs.mkdir(dir, { recursive: true });
   const wavPath = `${dir}/input-${Date.now().toString(36)}.wav`;
   const args = buildRecorderArgs(rec, wavPath);
+  const baseName = (rec.split(/[/\\]/).pop() ?? "").replace(/\.exe$/i, "").toLowerCase();
+  const isFfmpeg = baseName === "ffmpeg";
   const command = toSpawnCommand(rec, args);
-  const child = spawn(command.cmd, command.args, { lines: true });
+  const child = spawn(command.cmd, command.args, isFfmpeg ? { lines: true, stdin: "pipe" } : { lines: true });
   activeRecorder = child;
 
   let exited = false;
@@ -333,9 +335,15 @@ export async function startVoiceRecording(recorderBin?: string): Promise<VoiceRe
       exitResolver = done;
 
       try {
-        child.kill();
+        if (isFfmpeg && !removeFile) {
+          // Send `q` on stdin so ffmpeg finalizes the WAV RIFF header before exiting (especially on Windows)
+          child.write("q\n");
+          child.end();
+        } else {
+          child.kill();
+        }
       } catch {
-        done();
+        try { child.kill(); } catch { done(); }
       }
     });
 

@@ -12,12 +12,15 @@ export interface BottomSheetProps {
   backdropOpacity?: "light" | "medium";
   showHandle?: boolean;
   minBottomPad?: number;
+  /** Optional header rendered inside the top swipe-to-dismiss zone (separate from scrollable body). */
+  header?: JSX.Element;
   children?: JSX.Element | JSX.Element[];
 }
 
 /**
  * Unified bottom sheet shell with dimmed backdrop, safe-area inset handling,
- * grab handle, and downward swipe-to-dismiss gesture.
+ * grab handle, and downward swipe-to-dismiss gesture scoped to the handle/header
+ * so nested `<Scroll>` views never contend with dismissal.
  */
 export function BottomSheet(props: BottomSheetProps) {
   const zIndex = props.zIndex ?? Z_LAYER.SHEET;
@@ -37,6 +40,7 @@ export function BottomSheet(props: BottomSheetProps) {
         />
         <View
           role="dialog"
+          focusable={false}
           accessibilityLabel={props.titleLabel?.()}
           class={
             props.sheetClass ??
@@ -44,14 +48,21 @@ export function BottomSheet(props: BottomSheetProps) {
           }
           style={{ paddingBottom: Math.max(safeArea().bottom, minBottom) }}
           onPress={() => {}}
-          onPanEnd={(e) => {
-            if (!isSwipeDownDismiss(e)) return;
-            hapticSelection();
-            props.onClose();
-          }}
         >
-          <If when={props.showHandle !== false}>
-            <View class="w-9 h-1 rounded-full bg-muted-foreground/30 self-center" />
+          <If when={props.showHandle !== false || Boolean(props.header)}>
+            <View
+              class="flex-col gap-1.5 pb-0.5"
+              onPanEnd={(e) => {
+                if (!isSwipeDownDismiss(e)) return;
+                hapticSelection();
+                props.onClose();
+              }}
+            >
+              <If when={props.showHandle !== false}>
+                <View class="w-9 h-1 rounded-full bg-muted-foreground/30 self-center" />
+              </If>
+              {props.header}
+            </View>
           </If>
           {props.children}
         </View>

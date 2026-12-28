@@ -41,6 +41,7 @@ export function WorkSheet(props: {
       <View class="absolute inset-0 justify-end" style={{ zIndex: Z_LAYER.SHEET }}>
         <View
           role="button"
+          focusable={false}
           accessibilityLabel={L("common.close")}
           class="absolute inset-0 bg-black/35"
           onPress={() => sheet.close()}
@@ -48,6 +49,7 @@ export function WorkSheet(props: {
         <View
           class="w-full max-w-3xl self-center h-11/12 rounded-t-2xl bg-card border-t border-border flex-col"
           role="dialog"
+          focusable={false}
           accessibilityLabel={title()}
           style={{ paddingBottom: safeArea().bottom }}
           onPress={() => {}}

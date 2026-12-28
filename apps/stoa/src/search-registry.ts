@@ -7,6 +7,7 @@ import {
   filterRelevantResults,
   searchViaCloudApi,
   type CloudSearchConfig,
+  type WebGroundingOutcome,
   type WebSearchResult,
 } from "./web";
 
@@ -102,6 +103,7 @@ export async function executeUnifiedWebSearch(
         lastDiagnostic = getLastChromeSearchDiagnostic() || lastDiagnostic;
       }
     } catch (err) {
+      if (opts?.signal?.aborted) throw err;
       lastDiagnostic = err instanceof Error ? err.message : String(err);
     }
   }
@@ -111,5 +113,47 @@ export async function executeUnifiedWebSearch(
     label: "",
     results: [],
     diagnostic: lastDiagnostic,
+  };
+}
+
+/**
+ * Proactive web-grounding helper backed by the shared `executeUnifiedWebSearch`
+ * registry (Chrome MCP, Tavily, Brave, and any custom registered search provider).
+ */
+export async function buildUnifiedWebGroundingContext(
+  rewrittenQuery: string,
+  cloudSearch?: CloudSearchConfig,
+  signal?: AbortSignal,
+): Promise<WebGroundingOutcome> {
+  const effectiveQuery = rewrittenQuery.trim();
+  if (!effectiveQuery) {
+    return { query: effectiveQuery, contextBlock: "", sources: [], provider: "none" };
+  }
+  const res = await executeUnifiedWebSearch(effectiveQuery, {
+    limit: 5,
+    cloudSearch,
+    signal,
+    filterRelevance: true,
+  });
+  if (res.results.length === 0 || res.provider === "none") {
+    return { query: effectiveQuery, contextBlock: "", sources: [], provider: "none" };
+  }
+  const formatted = res.results
+    .map((h, i) => `${i + 1}. **${h.title}**\n   ${h.snippet}\n   URL: ${h.url}`)
+    .join("\n\n");
+  const provider: WebGroundingOutcome["provider"] =
+    res.provider === "chrome"
+      ? "chrome"
+      : res.provider === "brave"
+        ? "brave"
+        : "tavily";
+  return {
+    query: effectiveQuery,
+    sources: res.results,
+    provider,
+    contextBlock:
+      `[${res.label} · ${new Date().toLocaleString()} · Query: "${effectiveQuery}"]\n\n` +
+      `${formatted}\n\n` +
+      `Answer strictly grounded in these live search results and cite relevant source links.`,
   };
 }

@@ -61,20 +61,29 @@ let idleStopTimer: NodeJS.Timeout | undefined;
 let lastScreenHash = "";
 let lastScreenInputAt = 0;
 let unchangedStreak = 0;
+let pendingForcedCapture = false;
 
-async function sendScreenFrame(force: boolean): Promise<void> {
+async function sendScreenFrame(force: boolean, coalesceIfBusy = false): Promise<void> {
   if (!openSocket()) return;
   const frame = await captureScreenFrame(force ? "" : lastScreenHash);
-  if (!frame) return;
-  if (frame.unchanged) {
-    unchangedStreak++;
+  if (!frame) {
+    // Coalesce explicit snapshot / post-input captures when another capture is already in flight
+    if (coalesceIfBusy && isScreenShared()) pendingForcedCapture = true;
     return;
   }
-  unchangedStreak = 0;
-  if (frame.hash) lastScreenHash = frame.hash;
-  const { dataUrl, width, height, error, ts } = frame;
-  const enc = await seal({ type: "screen_frame", dataUrl, width, height, error, ts }, "screen_frame");
-  if (isScreenShared()) openSocket()?.send(JSON.stringify(enc));
+  if (frame.unchanged) {
+    unchangedStreak++;
+  } else {
+    unchangedStreak = 0;
+    if (frame.hash) lastScreenHash = frame.hash;
+    const { dataUrl, width, height, error, ts } = frame;
+    const enc = await seal({ type: "screen_frame", dataUrl, width, height, error, ts }, "screen_frame");
+    if (isScreenShared()) openSocket()?.send(JSON.stringify(enc));
+  }
+  if (pendingForcedCapture && isScreenShared() && openSocket()) {
+    pendingForcedCapture = false;
+    await sendScreenFrame(true, false);
+  }
 }
 
 function stopScreenStream(): void {
@@ -82,8 +91,18 @@ function stopScreenStream(): void {
   streamRun += 1;
   lastScreenHash = "";
   unchangedStreak = 0;
+  pendingForcedCapture = false;
   clearTimeout(frameTimer);
   clearTimeout(idleStopTimer);
+}
+
+function pauseScreenStreamForIdle(): void {
+  if (!isStreaming) return;
+  stopScreenStream();
+  void seal(
+    { type: "screen_frame", dataUrl: "", width: 0, height: 0, ts: Date.now(), code: "stream_paused", error: "" },
+    "screen_frame",
+  ).then((enc) => openSocket()?.send(JSON.stringify(enc)));
 }
 
 /** Phones may no longer see the screen: ends a running stream, and says so to a phone that shows a picture. */
@@ -105,7 +124,7 @@ function scheduleNextFrame(run: number): void {
 
 function keepStreaming(): void {
   clearTimeout(idleStopTimer);
-  idleStopTimer = setTimeout(stopScreenStream, SCREEN_IDLE_MS);
+  idleStopTimer = setTimeout(pauseScreenStreamForIdle, SCREEN_IDLE_MS);
 }
 
 function startScreenStream(): void {
@@ -164,7 +183,7 @@ async function runCommand(cmd: PhoneCommand): Promise<CommandAnswer> {
     if (action === "stop") stopScreenStream();
     else if (!isScreenShared()) return SCREEN_OFF;
     else if (action === "start") startScreenStream();
-    else if (action === "snapshot") void sendScreenFrame(true);
+    else if (action === "snapshot") void sendScreenFrame(true, true);
     return { ok: true };
   }
   if (type === "screen_input") {
@@ -172,7 +191,7 @@ async function runCommand(cmd: PhoneCommand): Promise<CommandAnswer> {
     unchangedStreak = 0;
     if (isStreaming) keepStreaming();
     const result = await executeScreenInput(cmd);
-    if (result.ok) setTimeout(() => void sendScreenFrame(true), 260);
+    if (result.ok) setTimeout(() => void sendScreenFrame(true, true), 260);
     return result;
   }
   return forwardCommand(cmd);

@@ -100,6 +100,7 @@ export function ActionMenuHost(props: { locale: () => Locale }) {
             />
             <View
               role="dialog"
+              focusable={false}
               accessibilityLabel={menu()?.title ?? tr(props.locale(), "chatExtra.messageActions")}
               class="w-full rounded-t-3xl bg-card border-t border-border px-3 pt-2.5 flex-col gap-1.5 shadow-2xl"
               style={{ paddingBottom: Math.max(safeArea().bottom, 16) }}
@@ -201,6 +202,7 @@ export function ActionMenuHost(props: { locale: () => Locale }) {
           />
           <View
             role="menu"
+            focusable={false}
             accessibilityLabel={menu()?.title ?? tr(props.locale(), "chatExtra.messageActions")}
             class="absolute w-56 rounded-2xl bg-popover border border-border shadow-xl p-1.5 flex-col gap-0.5"
             style={desktopPosition()}

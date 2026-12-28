@@ -189,7 +189,8 @@ async function passThrough(
       body: JSON.stringify(maskOutboundPayload(body)),
       signal,
     });
-    if (isRetryableStatus(upstream.status) && failoverTargets().length > 0) {
+    const hasOpenAiFailover = failoverTargets().some((t) => !isAnthropicBaseUrl(t.baseUrl));
+    if (isRetryableStatus(upstream.status) && hasOpenAiFailover) {
       await upstream.body?.cancel().catch(() => {});
       tellHost({
         __stoa_metric: {
@@ -231,7 +232,7 @@ async function passThrough(
       });
     }
     if (res.headersSent || signal.aborted) res.end();
-    else if (failoverTargets().length > 0) return false;
+    else if (failoverTargets().some((t) => !isAnthropicBaseUrl(t.baseUrl))) return false;
     else sendJson(res, 502, apiError(errorText(err)));
   }
   return true;

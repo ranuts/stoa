@@ -598,7 +598,7 @@ export async function readGgufHeaderFromFile(filePath: string): Promise<GgufHead
               [
                 "-NoProfile",
                 "-Command",
-                `$p=[Console]::In.ReadLine(); if ($p) { $s=[System.IO.File]::OpenRead($p); try { $b=New-Object byte[] 65536; $n=$s.Read($b,0,65536); [Convert]::ToBase64String($b,0,$n) } finally { $s.Dispose() } }`,
+                `[Console]::InputEncoding = [Text.Encoding]::UTF8; [Console]::OutputEncoding = [Text.Encoding]::UTF8; $OutputEncoding = [Text.Encoding]::UTF8; $p=[Console]::In.ReadLine(); if ($p) { $s=[System.IO.File]::OpenRead($p); try { $b=New-Object byte[] 65536; $n=$s.Read($b,0,65536); [Convert]::ToBase64String($b,0,$n) } finally { $s.Dispose() } }`,
               ],
               { lines: true, stdin: "pipe", timeoutMs: 3000 },
             )
@@ -636,12 +636,8 @@ export function buildEngineArgs(
   return buildLlamaArgs(opts, local);
 }
 
-/** On Windows a downloaded engine runs under a PowerShell launcher, and killing only that leaves the server up. */
+/** `nsh` terminates the child Job Object on Windows as well as POSIX processes directly. */
 function killEngineProcess(child: ChildProcess): void {
-  if (detectPlatform() === "windows" && child.pid) {
-    spawn("powershell.exe", ["-NoProfile", "-Command", `taskkill /PID ${child.pid} /T /F`]);
-    return;
-  }
   child.kill();
 }
 
@@ -683,8 +679,21 @@ let launchGen = 0;
 /** The engine program itself could not be found or started. */
 export class EngineMissingError extends Error {}
 
+const GRANTED_UNIX_ENGINE_PATHS = new Set([
+  "/Applications/Stoa.app/Contents/Resources/bin/llama-server",
+  "/opt/homebrew/bin/llama-server",
+  "/usr/local/bin/llama-server",
+  "/usr/bin/llama-server",
+  "/opt/homebrew/bin/fermion",
+  "/usr/local/bin/fermion",
+  "/usr/bin/env",
+]);
+
 function spawnEngine(command: string, args: string[]): ChildProcess {
   try {
+    if (detectPlatform() !== "windows" && command.startsWith("/") && !GRANTED_UNIX_ENGINE_PATHS.has(command)) {
+      return spawn("/usr/bin/env", [command, ...args], { lines: true });
+    }
     return spawn(command, args, { lines: true });
   } catch (err) {
     throw new EngineMissingError(err instanceof Error ? err.message : String(err));

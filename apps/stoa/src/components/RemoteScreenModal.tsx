@@ -12,6 +12,7 @@ import {
 } from "nsh";
 import { Input } from "nsh/base";
 import type { PressEvent } from "nsh";
+import type { DesktopHostCapabilities } from "../gateway-protocol";
 import { tr, type I18nKey, type Locale } from "../i18n";
 import { hapticImpact, hapticSelection } from "../mobile-haptics";
 import {
@@ -31,27 +32,32 @@ export interface RemoteScreenModalProps {
   open: () => boolean;
   locale: () => Locale;
   remoteConfig: () => RemoteDesktopConfig | null;
+  remoteConnected?: () => boolean;
+  hostCapabilities?: () => DesktopHostCapabilities | null;
   onClose: () => void;
   onNotice: (msg: string) => void;
 }
 
-const QUICK_KEYS: ReadonlyArray<{
+function buildQuickKeys(primaryMod: "cmd" | "ctrl"): ReadonlyArray<{
   label: string;
   key: string;
   modifiers?: string[];
-}> = [
-  { label: "⏎", key: "Enter" },
-  { label: "Esc", key: "Escape" },
-  { label: "Tab", key: "Tab" },
-  { label: "⌫", key: "Backspace" },
-  { label: "⌘C", key: "c", modifiers: ["cmd"] },
-  { label: "⌘V", key: "v", modifiers: ["cmd"] },
-  { label: "⌘Z", key: "z", modifiers: ["cmd"] },
-  { label: "↑", key: "ArrowUp" },
-  { label: "↓", key: "ArrowDown" },
-  { label: "←", key: "ArrowLeft" },
-  { label: "→", key: "ArrowRight" },
-];
+}> {
+  const modLabel = primaryMod === "ctrl" ? "Ctrl+" : "⌘";
+  return [
+    { label: "⏎", key: "Enter" },
+    { label: "Esc", key: "Escape" },
+    { label: "Tab", key: "Tab" },
+    { label: "⌫", key: "Backspace" },
+    { label: `${modLabel}C`, key: "c", modifiers: [primaryMod] },
+    { label: `${modLabel}V`, key: "v", modifiers: [primaryMod] },
+    { label: `${modLabel}Z`, key: "z", modifiers: [primaryMod] },
+    { label: "↑", key: "ArrowUp" },
+    { label: "↓", key: "ArrowDown" },
+    { label: "←", key: "ArrowLeft" },
+    { label: "→", key: "ArrowRight" },
+  ];
+}
 
 export function RemoteScreenModal(props: RemoteScreenModalProps) {
   const frame = signal<RemoteScreenFrame | null>(null);
@@ -63,11 +69,25 @@ export function RemoteScreenModal(props: RemoteScreenModalProps) {
   const liveMode = signal(true);
   const zoomed = signal(false);
   const textDraft = signal("");
+  const viewportSize = signal<{ w: number; h: number }>({ w: 0, h: 0 });
   const canvasSize = signal<{ w: number; h: number }>({ w: 0, h: 0 });
   const tapMarker = signal<{ x: number; y: number; right?: boolean } | null>(null);
   let lastTapAt = 0;
   let lastTapPos = { x: 0, y: 0 };
   let latestSlot: 0 | 1 = 0;
+  let screenControlQueue: Promise<void> = Promise.resolve();
+  const enqueueScreenControl = (
+    cfg: RemoteDesktopConfig,
+    action: "start" | "stop" | "snapshot",
+    onError?: (err: unknown) => void,
+  ) => {
+    screenControlQueue = screenControlQueue
+      .catch(() => undefined)
+      .then(() => sendRemoteScreenControl(cfg, action))
+      .catch((err) => {
+        onError?.(err);
+      });
+  };
 
   const isSharingOff = () => frame()?.code === "screen_off";
 
@@ -120,6 +140,10 @@ export function RemoteScreenModal(props: RemoteScreenModalProps) {
     if (next.code === "screen_off") {
       resetScreenState(false);
       liveMode.set(false);
+    } else if (next.code === "stream_paused") {
+      // Desktop ended idle stream; keep last decoded image visible and flip Live indicator off
+      liveMode.set(false);
+      return;
     }
     batch(() => {
       if (next.dataUrl) {
@@ -211,23 +235,34 @@ export function RemoteScreenModal(props: RemoteScreenModalProps) {
     const isOpen = props.open();
     const cfg = props.remoteConfig();
     const isLive = liveMode();
+    const isConnected = props.remoteConnected ? props.remoteConnected() : true;
     if (!isOpen || !cfg) {
       return;
     }
 
     if (isRelayRoomUrl(cfg.url)) {
+      if (!isConnected) return;
       const unsub = subscribeRemoteScreenFrames((next) => {
-        if (next.dataUrl || next.error) applyFrame(next);
+        if (next.dataUrl || next.error || next.code) applyFrame(next);
       });
+      let keepAliveTimer: ReturnType<typeof setInterval> | null = null;
       if (isLive) {
-        void sendRemoteScreenControl(cfg, "start").catch(showFrameError);
+        enqueueScreenControl(cfg, "start", showFrameError);
+        // Refresh desktop's 180s idle guard while user is actively viewing the live screen
+        keepAliveTimer = setInterval(() => {
+          enqueueScreenControl(cfg, "start");
+        }, 120_000);
       } else {
-        void sendRemoteScreenControl(cfg, "stop").catch(() => undefined);
-        void sendRemoteScreenControl(cfg, "snapshot").catch(showFrameError);
+        enqueueScreenControl(cfg, "stop");
+        enqueueScreenControl(cfg, "snapshot", showFrameError);
       }
       cleanup(() => {
+        if (keepAliveTimer) clearInterval(keepAliveTimer);
         unsub();
-        void sendRemoteScreenControl(cfg, "stop").catch(() => undefined);
+        // Avoid sending a trailing stop when transitioning straight into a new live session
+        if (!props.open() || !liveMode()) {
+          enqueueScreenControl(cfg, "stop");
+        }
       });
       return;
     }
@@ -390,6 +425,22 @@ export function RemoteScreenModal(props: RemoteScreenModalProps) {
     return `${L("remote.onDemandMode")} · ${ageSec}s`;
   };
 
+  const fitBoxStyle = () => {
+    const f = frame();
+    const ratio = f?.width && f?.height ? f.width / f.height : 16 / 10;
+    const vp = viewportSize();
+    const availW = Math.max(0, vp.w - 16);
+    const availH = Math.max(0, vp.h - (keyboardFrame().height === 0 ? 36 : 16));
+    if (availW > 0 && availH > 0) {
+      const boxW = Math.min(availW, availH * ratio);
+      const boxH = boxW / ratio;
+      return { width: Math.round(boxW), height: Math.round(boxH) };
+    }
+    return { aspectRatio: ratio };
+  };
+
+  const quickKeys = () => buildQuickKeys(props.hostCapabilities?.()?.primaryMod ?? "cmd");
+
   return (
     <If when={props.open()}>
       <View
@@ -475,7 +526,15 @@ export function RemoteScreenModal(props: RemoteScreenModalProps) {
         </View>
 
         {/* Interactive Screen Viewport (supports 1x fit & 2x scrollable zoom) */}
-        <View class="flex-1 items-center justify-center px-2 py-2 overflow-hidden">
+        <View
+          class="flex-1 items-center justify-center px-2 py-2 overflow-hidden"
+          onLayout={(e) => {
+            const { width, height } = e.bounds.size;
+            if (width > 0 && height > 0) {
+              viewportSize.set({ w: width, h: height });
+            }
+          }}
+        >
           <If
             when={Boolean(frame()?.dataUrl) && !imageError()}
             else={
@@ -506,13 +565,8 @@ export function RemoteScreenModal(props: RemoteScreenModalProps) {
                 <View
                   role="button"
                   accessibilityLabel={L("a11y.remoteDesktopScreen")}
-                  class="w-full relative rounded-lg overflow-hidden bg-black border border-zinc-800"
-                  style={{
-                    aspectRatio:
-                      frame()?.width && frame()?.height
-                        ? frame()!.width / frame()!.height
-                        : 16 / 10,
-                  }}
+                  class="relative rounded-lg overflow-hidden bg-black border border-zinc-800"
+                  style={fitBoxStyle()}
                   onLayout={(e) => {
                     if (e.bounds.size.width > 0 && e.bounds.size.height > 0) {
                       canvasSize.set({ w: e.bounds.size.width, h: e.bounds.size.height });
@@ -678,7 +732,7 @@ export function RemoteScreenModal(props: RemoteScreenModalProps) {
               >
                 <Text class="text-xs font-medium text-zinc-200">{L("remote.scrollDown")}</Text>
               </View>
-              <Each of={QUICK_KEYS} key={(k) => k.label}>
+              <Each of={quickKeys()} key={(k) => k.label}>
                 {(item) => (
                   <View
                     role="button"

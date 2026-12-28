@@ -176,6 +176,7 @@ const reqId=crypto.randomUUID().replace(/-/g,"");
 const url="wss://speech.platform.bing.com/consumer/speech/synthesize/readaloud/edge/v1?TrustedClientToken="+TOKEN+"&Sec-MS-GEC="+secMsGec()+"&Sec-MS-GEC-Version=2-143.0.3650.96&ConnectionId="+reqId;
 const ws=new WebSocket(url,{headers:{"User-Agent":"Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/143.0.0.0 Safari/537.36 Edg/143.0.0.0","Origin":"chrome-extension://jdiccldimpdaibmpdkjnbmckianbfold"}});
 const chunks=[];
+let done=false;
 const timer=setTimeout(()=>{try{ws.close();}catch{}process.exit(1);},12000);
 ws.onopen=()=>{
   ws.send('Content-Type:application/json; charset=utf-8\\r\\nPath:speech.config\\r\\n\\r\\n{"context":{"synthesis":{"audio":{"metadataoptions":{"sentenceBoundaryEnabled":"false","wordBoundaryEnabled":"false"},"outputFormat":"audio-24khz-48kbitrate-mono-mp3"}}}}');
@@ -184,6 +185,7 @@ ws.onopen=()=>{
 ws.onmessage=async(ev)=>{
   if(typeof ev.data==="string"){
     if(ev.data.includes("Path:turn.end")){
+      done=true;
       clearTimeout(timer);
       if(!chunks.length)process.exit(1);
       fs.writeFileSync(outPath,Buffer.concat(chunks));
@@ -196,7 +198,8 @@ ws.onmessage=async(ev)=>{
     if(idx!==-1)chunks.push(buf.subarray(idx+12));
   }
 };
-ws.onerror=()=>{clearTimeout(timer);process.exit(1);};
+ws.onerror=()=>{if(!done){clearTimeout(timer);process.exit(1);}};
+ws.onclose=()=>{if(!done){clearTimeout(timer);process.exit(1);}};
 `.trim();
 
 export function stopSpeaking(): void {
@@ -234,7 +237,7 @@ function speakWithOsNativeFallback(
         [
           "-NoProfile",
           "-Command",
-          "Add-Type -AssemblyName System.Speech; $t = [Console]::In.ReadToEnd(); if ($t) { $s = New-Object System.Speech.Synthesis.SpeechSynthesizer; $s.Speak($t) }",
+          "[Console]::InputEncoding = [Text.Encoding]::UTF8; [Console]::OutputEncoding = [Text.Encoding]::UTF8; $OutputEncoding = [Text.Encoding]::UTF8; Add-Type -AssemblyName System.Speech; $t = [Console]::In.ReadToEnd(); if ($t) { $s = New-Object System.Speech.Synthesis.SpeechSynthesizer; $s.Speak($t) }",
         ],
         { lines: true, stdin: "pipe" },
       );

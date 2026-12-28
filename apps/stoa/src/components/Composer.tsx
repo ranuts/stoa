@@ -23,6 +23,7 @@ import type { AttachedDocument } from "../harness/rag";
 import { getMonoFontFamily } from "../theme";
 import type { ComposerPopoverId } from "../store/useAppStore";
 import type { CloudConfig, ImageAttachment, ReasoningEffort, RouteTarget } from "../types";
+import { Z_LAYER } from "./ui/layers";
 import type { SpeechLang } from "../voice";
 import { ComposerPopovers } from "./ComposerPopovers";
 import { Icon } from "./Icon";
@@ -584,6 +585,13 @@ export function Composer(props: ComposerProps) {
         rootRef = el;
       }}
       class="max-w-2xl w-full self-center flex-col gap-2 relative"
+      style={
+        props.activePopover() !== null ||
+        props.atMentionMatches().length > 0 ||
+        props.slashMatches().length > 0
+          ? { zIndex: Z_LAYER.POPOVER }
+          : undefined
+      }
       onLayout={measureRoom}
     >
       {/* Context >= 75% Gentle One-Click Compact Banner */}
@@ -624,7 +632,13 @@ export function Composer(props: ComposerProps) {
           focusable={false}
           accessibilityLabel={L("a11y.dismissMenu")}
           class="absolute"
-          style={{ top: -2000, bottom: -2000, left: -2000, right: -2000 }}
+          style={{
+            top: -2000,
+            bottom: -2000,
+            left: -2000,
+            right: -2000,
+            zIndex: Z_LAYER.POPOVER - 1,
+          }}
           onPress={props.onClosePopover}
         />
       </If>

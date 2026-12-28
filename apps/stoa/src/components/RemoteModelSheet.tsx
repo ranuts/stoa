@@ -73,16 +73,17 @@ export function RemoteModelSheet(props: RemoteModelSheetProps) {
       zIndex={Z_LAYER.SHEET}
       backdropOpacity="medium"
       minBottomPad={20}
+      header={
+        <View class="px-3 pt-1 pb-1">
+          <Text class="text-base font-semibold text-foreground">
+            {L("remote.desktopModelsTitle")}
+          </Text>
+          <Text class="text-xs text-muted-foreground" style={{ numberOfLines: 1 }}>
+            {L("remote.desktopModelsSub", { name: props.desktopName() })}
+          </Text>
+        </View>
+      }
     >
-          <View class="px-3 pt-1 pb-1">
-            <Text class="text-base font-semibold text-foreground">
-              {L("remote.desktopModelsTitle")}
-            </Text>
-            <Text class="text-xs text-muted-foreground" style={{ numberOfLines: 1 }}>
-              {L("remote.desktopModelsSub", { name: props.desktopName() })}
-            </Text>
-          </View>
-
           <Scroll class="max-h-96">
             {renderRow({
               title: () => L("mobileHub.autoRouteTitle"),

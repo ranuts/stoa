@@ -263,7 +263,7 @@
     "showAllModels": "Show all {{count}}",
     "showFewerModels": "Show fewer",
     "cliBackendsTitle": "Use a subscription you have",
-    "cliBackendsDesc": "Uses your plan through Claude, Codex or Gemini as signed in on this computer.",
+    "cliBackendsDesc": "Uses your plan through Claude, Codex, Gemini, or Antigravity as signed in on this computer.",
     "cliScanBtn": "Check again",
     "cliScanSummary": "Found {{installed}}, {{ready}} signed in",
     "cliScanNone": "None found. Install Claude, Codex or Gemini first",
@@ -509,6 +509,7 @@
     "attachmentsLost": "Could not read these attachments, so they are no longer attached: {{names}}. Add them again if you need them.",
     "missingJsRuntime": "Phone access and browser sign-in need Bun, a small free program this computer does not have yet. Press Install on this page, then try again.",
     "modelRefused": "The model declined to answer. Rephrase the request or choose another model.",
+    "repetitionLoopStopped": "Stopped early because the model started repeating itself.",
     "mcpCredentialsUnreadable": "The saved credentials could not be read. Unlock the system keychain, then connect again."
   },
   "tools": {

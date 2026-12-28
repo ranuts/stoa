@@ -98,6 +98,7 @@ export function NotificationCenterModal(props: NotificationCenterModalProps) {
     <If when={props.open()}>
       <View
         role="button"
+        focusable={false}
         class={`absolute inset-0 ${
           props.desktop
             ? "bg-transparent items-end justify-start pt-14 pr-3.5"
@@ -107,6 +108,7 @@ export function NotificationCenterModal(props: NotificationCenterModalProps) {
         onPress={props.onClose}
       >
         <View
+          focusable={false}
           class={
             props.desktop
               ? "w-96 h-96 rounded-2xl bg-card border border-border/85 shadow-2xl flex-col overflow-hidden"
@@ -114,40 +116,43 @@ export function NotificationCenterModal(props: NotificationCenterModalProps) {
           }
           style={!props.desktop ? { paddingBottom: Math.max(safeArea().bottom, 12) } : undefined}
           onPress={() => {}}
-          onPanEnd={
-            !props.desktop
-              ? (e) => {
-                  if (!isSwipeDownDismiss(e)) return;
-                  hapticSelection();
-                  props.onClose();
-                }
-              : undefined
-          }
         >
-          <If when={!props.desktop}>
-            <View class="items-center pt-2.5 pb-1">
-              <View class="w-9 h-1 rounded-full bg-border" />
-            </View>
-          </If>
-          <View class="px-4 pt-3.5 pb-2.5 flex-row items-center justify-between gap-2">
-            <Text class="text-sm font-semibold tracking-tight text-foreground">
-              {L("notifications.title")}
-            </Text>
-            <View class="flex-row items-center gap-1">
-              <If when={unreadNotificationCount() > 0}>
-                <HeaderButton
-                  desktop={props.desktop}
-                  label={L("notifications.markAllRead")}
-                  onPress={markAllNotificationsRead}
-                />
-              </If>
-              <If when={appNotifications().length > 0}>
-                <HeaderButton
-                  desktop={props.desktop}
-                  label={L("notifications.clearAll")}
-                  onPress={clearAllNotifications}
-                />
-              </If>
+          <View
+            onPanEnd={
+              !props.desktop
+                ? (e) => {
+                    if (!isSwipeDownDismiss(e)) return;
+                    hapticSelection();
+                    props.onClose();
+                  }
+                : undefined
+            }
+          >
+            <If when={!props.desktop}>
+              <View class="items-center pt-2.5 pb-1">
+                <View class="w-9 h-1 rounded-full bg-border" />
+              </View>
+            </If>
+            <View class="px-4 pt-3.5 pb-2.5 flex-row items-center justify-between gap-2">
+              <Text class="text-sm font-semibold tracking-tight text-foreground">
+                {L("notifications.title")}
+              </Text>
+              <View class="flex-row items-center gap-1">
+                <If when={unreadNotificationCount() > 0}>
+                  <HeaderButton
+                    desktop={props.desktop}
+                    label={L("notifications.markAllRead")}
+                    onPress={markAllNotificationsRead}
+                  />
+                </If>
+                <If when={appNotifications().length > 0}>
+                  <HeaderButton
+                    desktop={props.desktop}
+                    label={L("notifications.clearAll")}
+                    onPress={clearAllNotifications}
+                  />
+                </If>
+              </View>
             </View>
           </View>
 

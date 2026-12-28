@@ -1,5 +1,6 @@
 import crypto from "node:crypto";
 import type { RemoteDesktopSnapshot } from "@stoa/core/protocol";
+import { getDesktopHostCapabilities } from "./platform/host-adapter.ts";
 
 /** Names this run: a phone repeats it in every command, so nothing recorded before a restart is accepted after it. */
 export const stateEpoch = crypto.randomUUID().slice(0, 13);
@@ -10,9 +11,13 @@ let latestWire: RemoteDesktopSnapshot | null = null;
 let latestFull: RemoteDesktopSnapshot | null = null;
 
 export function setDesktopState(snapshot: RemoteDesktopSnapshot): void {
-  latestWire = snapshot;
+  const enriched: RemoteDesktopSnapshot = {
+    ...snapshot,
+    hostCapabilities: snapshot.hostCapabilities ?? getDesktopHostCapabilities(),
+  };
+  latestWire = enriched;
   count += 1;
-  latestFull = { ...snapshot, sessions: snapshot.sessions ?? latestFull?.sessions ?? [] };
+  latestFull = { ...enriched, sessions: enriched.sessions ?? latestFull?.sessions ?? [] };
 }
 
 /** Read-only covers this computer's screen too. Until the desktop told its mode, nothing may be clicked. */

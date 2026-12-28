@@ -244,8 +244,8 @@ export async function detectRuntimeEnvironment(): Promise<RuntimeEnvironment> {
   }
 
   if (platform === "windows") {
-    const envArch = (process.env.PROCESSOR_ARCHITECTURE ?? "").toLowerCase();
-    arch = envArch.includes("arm") ? "arm64" : "x64";
+    const rawArch = (process.arch || "").toLowerCase();
+    arch = rawArch === "arm64" || rawArch === "aarch64" ? "arm64" : "x64";
     try {
       const nv = await run("nvidia-smi", ["-L"], { timeoutMs: 1500 });
       gpu = nv.code === 0 ? "cuda" : "vulkan";

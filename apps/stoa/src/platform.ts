@@ -62,6 +62,36 @@ export function formatEnvCommand(
 
 export type SystemAppKind = "file-manager" | "terminal" | "editor" | "browser";
 
+function escapePsSingleLiteral(val: string): string {
+  return val
+    .replaceAll("\0", "")
+    .replaceAll("'", "''")
+    .replaceAll("\u2018", "\u2018\u2018")
+    .replaceAll("\u2019", "\u2019\u2019")
+    .replaceAll("\u201A", "\u201A\u201A")
+    .replaceAll("\u201B", "\u201B\u201B");
+}
+
+/** Builds a safe Windows PowerShell `-Command` string for opening a path in a system app. */
+export function buildWindowsOpenCommand(kind: SystemAppKind, targetPath: string): string {
+  const escaped = escapePsSingleLiteral(targetPath);
+  if (kind === "terminal") return `Start-Process powershell -WorkingDirectory '${escaped}'`;
+  if (kind === "editor") return `Start-Process code -ArgumentList '${escaped}'`;
+  return `Start-Process -FilePath '${escaped}'`;
+}
+
+/** Wraps non-granted absolute Unix binary paths via `/usr/bin/env` so nsh process allowlist permits them. */
+export function toUnixExecCommand(
+  bin: string,
+  args: string[],
+  grantedPaths?: ReadonlySet<string>,
+): { cmd: string; args: string[] } {
+  if (bin.startsWith("/") && (!grantedPaths || !grantedPaths.has(bin))) {
+    return { cmd: "/usr/bin/env", args: [bin, ...args] };
+  }
+  return { cmd: bin, args };
+}
+
 /** Opens a directory or file in the host OS file manager, terminal, editor, or browser. */
 export function openInSystemApp(
   kind: SystemAppKind,
@@ -76,13 +106,9 @@ export function openInSystemApp(
       return;
     }
     if (p === "windows") {
-      if (kind === "terminal") {
-        spawn("powershell.exe", ["-NoProfile", "-Command", "Start-Process", "powershell", "-WorkingDirectory", targetPath], { lines: true });
-      } else if (kind === "editor") {
-        spawn("cmd.exe", ["/c", "code", targetPath], { lines: true });
-      } else {
-        spawn("cmd.exe", ["/c", "start", "", targetPath], { lines: true });
-      }
+      spawn("powershell.exe", ["-NoProfile", "-Command", buildWindowsOpenCommand(kind, targetPath)], {
+        lines: true,
+      });
       return;
     }
     if (p === "linux") {

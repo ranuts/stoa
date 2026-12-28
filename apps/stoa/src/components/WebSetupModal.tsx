@@ -26,7 +26,11 @@ export function WebSetupModal(props: WebSetupModalProps) {
       respectKeyboard
       onDismiss={() => props.pending()?.resolve("local-only")}
     >
-      <View class="w-full max-w-md rounded-3xl bg-background border border-border shadow-2xl p-5 flex-col gap-3">
+      <View
+        focusable={false}
+        class="w-full max-w-md rounded-3xl bg-background border border-border shadow-2xl p-5 flex-col gap-3"
+        onPress={() => {}}
+      >
         <View class="flex-row items-center gap-2">
           <Icon name="plug" size={16} tone="accent" />
           <Text class="text-base font-medium text-foreground">

@@ -6,14 +6,51 @@ import process4 from "node:process";
 
 // apps/gateway/src/desktop-state.ts
 import crypto2 from "node:crypto";
+
+// apps/gateway/src/platform/host-adapter.ts
+import process from "node:process";
+var macOsAdapter = {
+  capabilities: {
+    screenCapture: true,
+    inputControl: true,
+    primaryMod: "cmd",
+    platform: "darwin"
+  }
+};
+function createUnsupportedAdapter(platform) {
+  return {
+    capabilities: {
+      screenCapture: false,
+      inputControl: false,
+      primaryMod: "ctrl",
+      platform
+    }
+  };
+}
+var cachedAdapter = null;
+function getDesktopHostAdapter() {
+  if (!cachedAdapter) {
+    cachedAdapter = process.platform === "darwin" ? macOsAdapter : createUnsupportedAdapter(process.platform);
+  }
+  return cachedAdapter;
+}
+function getDesktopHostCapabilities() {
+  return getDesktopHostAdapter().capabilities;
+}
+
+// apps/gateway/src/desktop-state.ts
 var stateEpoch = crypto2.randomUUID().slice(0, 13);
 var count = 0;
 var latestWire = null;
 var latestFull = null;
 function setDesktopState(snapshot) {
-  latestWire = snapshot;
+  const enriched = {
+    ...snapshot,
+    hostCapabilities: snapshot.hostCapabilities ?? getDesktopHostCapabilities()
+  };
+  latestWire = enriched;
   count += 1;
-  latestFull = { ...snapshot, sessions: snapshot.sessions ?? latestFull?.sessions ?? [] };
+  latestFull = { ...enriched, sessions: enriched.sessions ?? latestFull?.sessions ?? [] };
 }
 var mayControlScreen = () => latestWire?.permissionMode === "ask" || latestWire?.permissionMode === "auto";
 var latestState = () => latestFull;
@@ -21,9 +58,9 @@ var latestWireState = () => latestWire;
 var stateVersion = () => \`\${stateEpoch}-\${count}\`;
 
 // apps/gateway/src/host.ts
-import process from "node:process";
+import process2 from "node:process";
 import readline from "node:readline";
-var rl = readline.createInterface({ input: process.stdin, crlfDelay: Infinity });
+var rl = readline.createInterface({ input: process2.stdin, crlfDelay: Infinity });
 var shutdownCleanup = null;
 function onShutdown(cleanup) {
   shutdownCleanup = cleanup;
@@ -32,12 +69,12 @@ var cleanExit = () => {
   try {
     shutdownCleanup?.();
   } finally {
-    process.exit(0);
+    process2.exit(0);
   }
 };
 rl.on("close", cleanExit);
-process.on("SIGTERM", cleanExit);
-process.on("SIGINT", cleanExit);
+process2.on("SIGTERM", cleanExit);
+process2.on("SIGINT", cleanExit);
 var receive = null;
 var early = [];
 function onHostMessage(handler) {
@@ -414,37 +451,6 @@ function isBlackBmpBytes(bmp) {
   return maxCh < BLACK_FRAME_MAX_CH && avg < BLACK_FRAME_MAX_AVG;
 }
 
-// apps/gateway/src/platform/host-adapter.ts
-import process2 from "node:process";
-var macOsAdapter = {
-  capabilities: {
-    screenCapture: true,
-    inputControl: true,
-    primaryMod: "cmd",
-    platform: "darwin"
-  }
-};
-function createUnsupportedAdapter(platform) {
-  return {
-    capabilities: {
-      screenCapture: false,
-      inputControl: false,
-      primaryMod: "ctrl",
-      platform
-    }
-  };
-}
-var cachedAdapter = null;
-function getDesktopHostAdapter() {
-  if (!cachedAdapter) {
-    cachedAdapter = process2.platform === "darwin" ? macOsAdapter : createUnsupportedAdapter(process2.platform);
-  }
-  return cachedAdapter;
-}
-function getDesktopHostCapabilities() {
-  return getDesktopHostAdapter().capabilities;
-}
-
 // apps/gateway/src/util.ts
 import crypto3 from "node:crypto";
 var MAX_BODY_BYTES = 10 * 1024 * 1024;
@@ -539,6 +545,7 @@ async function sweepStaleScreenFrames() {
   } catch {}
 }
 var cachedDisplay = { idx: 1, x: 0, y: 0, w: 1440, h: 900, at: 0 };
+var lastCapturedDisplay = null;
 var lastDisplayWakeAt = 0;
 function wakeMacDisplay(seconds) {
   if (process3.platform !== "darwin")
@@ -665,9 +672,10 @@ async function capture(previousHash) {
       await new Promise((r) => setTimeout(r, 550));
     }
     const display = await getActiveMacDisplay();
-    const { w, h, idx: displayIdx } = display;
+    const { x, y, w, h, idx: displayIdx } = display;
+    const captureArgs = w > 0 && h > 0 ? ["-x", "-t", "jpg", "-C", "-R", \`\${x},\${y},\${w},\${h}\`, tmpFile] : ["-x", "-t", "jpg", "-C", "-D", String(displayIdx), tmpFile];
     const runCapture = async () => {
-      await execFileAsync("/usr/sbin/screencapture", ["-x", "-t", "jpg", "-C", "-D", String(displayIdx), tmpFile], { timeout: 4000 });
+      await execFileAsync("/usr/sbin/screencapture", captureArgs, { timeout: 4000 });
       await execFileAsync("/usr/bin/sips", ["-Z", "1280", "-s", "formatOptions", "58", tmpFile, "--out", tmpFile], { timeout: 4000 });
       return fs.readFile(tmpFile);
     };
@@ -687,7 +695,8 @@ async function capture(previousHash) {
         };
       }
     }
-    const hash = crypto4.createHash("sha1").update(\`d\${displayIdx}:\`).update(buf).digest("hex");
+    lastCapturedDisplay = { ...display, at: Date.now() };
+    const hash = crypto4.createHash("sha1").update(\`d\${x},\${y},\${w},\${h}:\`).update(buf).digest("hex");
     if (previousHash && hash === previousHash) {
       return { unchanged: true, hash, dataUrl: "", width: w, height: h, ts: Date.now() };
     }
@@ -720,10 +729,52 @@ var MAC_KEY_CODES = {
   ArrowLeft: 123,
   ArrowRight: 124
 };
+var MAC_ANSI_CHAR_KEY_CODES = {
+  a: 0,
+  s: 1,
+  d: 2,
+  f: 3,
+  h: 4,
+  g: 5,
+  z: 6,
+  x: 7,
+  c: 8,
+  v: 9,
+  b: 11,
+  q: 12,
+  w: 13,
+  e: 14,
+  r: 15,
+  y: 16,
+  t: 17,
+  "1": 18,
+  "2": 19,
+  "3": 20,
+  "4": 21,
+  "6": 22,
+  "5": 23,
+  "9": 25,
+  "7": 26,
+  "8": 28,
+  "0": 29,
+  o: 31,
+  u: 32,
+  i: 34,
+  p: 35,
+  l: 37,
+  j: 38,
+  k: 40,
+  n: 45,
+  m: 46
+};
+var UTF8_CLIPBOARD_ENV = { ...process3.env, LANG: "en_US.UTF-8", LC_CTYPE: "UTF-8" };
 var screenInputQueue = Promise.resolve();
 async function runPbcopy(text) {
   await new Promise((resolve, reject) => {
-    const pb = spawnChild("/usr/bin/pbcopy", [], { stdio: ["pipe", "ignore", "ignore"] });
+    const pb = spawnChild("/usr/bin/pbcopy", [], {
+      stdio: ["pipe", "ignore", "ignore"],
+      env: UTF8_CLIPBOARD_ENV
+    });
     const timer = setTimeout(() => {
       try {
         pb.kill("SIGKILL");
@@ -746,7 +797,11 @@ async function runPbcopy(text) {
 }
 async function readClipboardSafe() {
   try {
-    const out = await execFileAsync("/usr/bin/pbpaste", [], { timeout: 2000, maxBuffer: 512 * 1024 });
+    const out = await execFileAsync("/usr/bin/pbpaste", [], {
+      timeout: 2000,
+      maxBuffer: 512 * 1024,
+      env: UTF8_CLIPBOARD_ENV
+    });
     return typeof out.stdout === "string" ? out.stdout : null;
   } catch {
     return null;
@@ -782,7 +837,7 @@ async function executeScreenInputSerial(cmd) {
     }
     wakeMacDisplay(25);
     if (action === "click" || action === "double_click" || action === "right_click") {
-      const display = await getActiveMacDisplay();
+      const display = lastCapturedDisplay && Date.now() - lastCapturedDisplay.at < 15000 ? lastCapturedDisplay : await getActiveMacDisplay();
       const rawX = Number(cmd.x ?? 0.5);
       const rawY = Number(cmd.y ?? 0.5);
       if (!Number.isFinite(rawX) || !Number.isFinite(rawY)) {
@@ -790,8 +845,8 @@ async function executeScreenInputSerial(cmd) {
       }
       const nx = Math.max(0, Math.min(1, rawX));
       const ny = Math.max(0, Math.min(1, rawY));
-      const px = Math.round(display.x + nx * display.w);
-      const py = Math.round(display.y + ny * display.h);
+      const px = Math.min(display.x + Math.max(0, display.w - 1), Math.max(display.x, Math.round(display.x + nx * display.w)));
+      const py = Math.min(display.y + Math.max(0, display.h - 1), Math.max(display.y, Math.round(display.y + ny * display.h)));
       const jxa = \`
 ObjC.import("Foundation");
 ObjC.import("CoreGraphics");
@@ -853,10 +908,10 @@ $.CGEventPost($.kCGHIDEventTap, ev);
       try {
         await execFileAsync("/usr/bin/osascript", [
           "-e",
-          'tell application "System Events" to keystroke "v" using command down'
+          'tell application "System Events" to key code 9 using command down'
         ], { timeout: 4000 });
       } finally {
-        if (prevClipboard !== null) {
+        if (prevClipboard) {
           await new Promise((r) => setTimeout(r, 150));
           await runPbcopy(prevClipboard).catch(() => {
             return;
@@ -887,12 +942,12 @@ $.CGEventPost($.kCGHIDEventTap, ev);
         return { ok: true };
       }
       if (key.length === 1) {
-        const ch = key.charCodeAt(0);
-        const isAlnum = ch >= 48 && ch <= 57 || ch >= 65 && ch <= 90 || ch >= 97 && ch <= 122;
-        if (isAlnum) {
+        const lower = key.toLowerCase();
+        if (Object.hasOwn(MAC_ANSI_CHAR_KEY_CODES, lower)) {
+          const code = MAC_ANSI_CHAR_KEY_CODES[lower];
           await execFileAsync("/usr/bin/osascript", [
             "-e",
-            \`tell application "System Events" to keystroke "\${key.toLowerCase()}"\${usingClause}\`
+            \`tell application "System Events" to key code \${code}\${usingClause}\`
           ], { timeout: 4000 });
           return { ok: true };
         }
@@ -954,31 +1009,46 @@ var idleStopTimer;
 var lastScreenHash = "";
 var lastScreenInputAt = 0;
 var unchangedStreak = 0;
-async function sendScreenFrame(force) {
+var pendingForcedCapture = false;
+async function sendScreenFrame(force, coalesceIfBusy = false) {
   if (!openSocket())
     return;
   const frame = await captureScreenFrame(force ? "" : lastScreenHash);
-  if (!frame)
-    return;
-  if (frame.unchanged) {
-    unchangedStreak++;
+  if (!frame) {
+    if (coalesceIfBusy && isScreenShared())
+      pendingForcedCapture = true;
     return;
   }
-  unchangedStreak = 0;
-  if (frame.hash)
-    lastScreenHash = frame.hash;
-  const { dataUrl, width, height, error, ts } = frame;
-  const enc = await seal({ type: "screen_frame", dataUrl, width, height, error, ts }, "screen_frame");
-  if (isScreenShared())
-    openSocket()?.send(JSON.stringify(enc));
+  if (frame.unchanged) {
+    unchangedStreak++;
+  } else {
+    unchangedStreak = 0;
+    if (frame.hash)
+      lastScreenHash = frame.hash;
+    const { dataUrl, width, height, error, ts } = frame;
+    const enc = await seal({ type: "screen_frame", dataUrl, width, height, error, ts }, "screen_frame");
+    if (isScreenShared())
+      openSocket()?.send(JSON.stringify(enc));
+  }
+  if (pendingForcedCapture && isScreenShared() && openSocket()) {
+    pendingForcedCapture = false;
+    await sendScreenFrame(true, false);
+  }
 }
 function stopScreenStream() {
   isStreaming = false;
   streamRun += 1;
   lastScreenHash = "";
   unchangedStreak = 0;
+  pendingForcedCapture = false;
   clearTimeout(frameTimer);
   clearTimeout(idleStopTimer);
+}
+function pauseScreenStreamForIdle() {
+  if (!isStreaming)
+    return;
+  stopScreenStream();
+  seal({ type: "screen_frame", dataUrl: "", width: 0, height: 0, ts: Date.now(), code: "stream_paused", error: "" }, "screen_frame").then((enc) => openSocket()?.send(JSON.stringify(enc)));
 }
 function stopSharingScreen() {
   stopScreenStream();
@@ -994,7 +1064,7 @@ function scheduleNextFrame(run) {
 }
 function keepStreaming() {
   clearTimeout(idleStopTimer);
-  idleStopTimer = setTimeout(stopScreenStream, SCREEN_IDLE_MS);
+  idleStopTimer = setTimeout(pauseScreenStreamForIdle, SCREEN_IDLE_MS);
 }
 function startScreenStream() {
   keepStreaming();
@@ -1045,7 +1115,7 @@ async function runCommand(cmd) {
     else if (action === "start")
       startScreenStream();
     else if (action === "snapshot")
-      sendScreenFrame(true);
+      sendScreenFrame(true, true);
     return { ok: true };
   }
   if (type === "screen_input") {
@@ -1055,7 +1125,7 @@ async function runCommand(cmd) {
       keepStreaming();
     const result = await executeScreenInput(cmd);
     if (result.ok)
-      setTimeout(() => void sendScreenFrame(true), 260);
+      setTimeout(() => void sendScreenFrame(true, true), 260);
     return result;
   }
   return forwardCommand(cmd);
@@ -1573,17 +1643,33 @@ function resolveProviderCapabilities(baseUrl, opts) {
 
 // packages/inference/src/client.ts
 function normalizeBaseUrl(raw, fallback = "http://127.0.0.1:8080") {
-  return raw.trim().replace(/\\/+$/, "") || fallback;
+  const trimmed = raw.trim() || fallback;
+  try {
+    const u = new URL(trimmed);
+    const cleanPath = u.pathname.replace(/\\/+$/, "");
+    return \`\${u.origin}\${cleanPath}\${u.search}\`;
+  } catch {
+    return trimmed.replace(/\\/+$/, "") || fallback;
+  }
 }
-function versionedApiBase(baseUrl) {
-  const clean = normalizeBaseUrl(baseUrl);
-  return /\\/v\\d+(?:(?:alpha|beta|preview)\\d*)?$/i.test(clean) ? clean : \`\${clean}/v1\`;
+function rewriteEndpointPath(baseUrl, transform, fallback = "http://127.0.0.1:8080") {
+  const normalized = normalizeBaseUrl(baseUrl, fallback);
+  try {
+    const u = new URL(normalized);
+    const cleanPath = u.pathname.replace(/\\/+$/, "");
+    u.pathname = transform(cleanPath);
+    return u.toString();
+  } catch {
+    return transform(normalized);
+  }
 }
 function buildChatUrl(baseUrl) {
-  const clean = normalizeBaseUrl(baseUrl);
-  if (clean.endsWith("/chat/completions"))
-    return clean;
-  return \`\${versionedApiBase(clean)}/chat/completions\`;
+  return rewriteEndpointPath(baseUrl, (cleanPath) => {
+    if (cleanPath.endsWith("/chat/completions"))
+      return cleanPath;
+    const versioned = /\\/v\\d+(?:(?:alpha|beta|preview)\\d*)?$/i.test(cleanPath) ? cleanPath : \`\${cleanPath}/v1\`;
+    return \`\${versioned}/chat/completions\`;
+  });
 }
 var TRANSIENT_HTTP_STATUSES = new Set([429, 502, 503, 504]);
 var declinedParams = new Map;
@@ -1747,7 +1833,8 @@ async function passThrough(req, res, body, signal) {
       body: JSON.stringify(maskOutboundPayload(body)),
       signal
     });
-    if (isRetryableStatus(upstream.status) && failoverTargets().length > 0) {
+    const hasOpenAiFailover = failoverTargets().some((t) => !isAnthropicBaseUrl(t.baseUrl));
+    if (isRetryableStatus(upstream.status) && hasOpenAiFailover) {
       await upstream.body?.cancel().catch(() => {});
       tellHost({
         __stoa_metric: {
@@ -1790,7 +1877,7 @@ async function passThrough(req, res, body, signal) {
     }
     if (res.headersSent || signal.aborted)
       res.end();
-    else if (failoverTargets().length > 0)
+    else if (failoverTargets().some((t) => !isAnthropicBaseUrl(t.baseUrl)))
       return false;
     else
       sendJson(res, 502, apiError(errorText(err)));
@@ -2059,10 +2146,8 @@ async function handleChatCompletions(req, res) {
   const isAliasModel = !rawModel || lowerModel.startsWith("stoa/") || lowerModel === "stoa-cloud" || lowerModel === "cloud" || lowerModel === "auto" || lowerModel.startsWith("claude-") && !isAnthropicUpstream();
   const ac = abortWhenClientLeaves(res);
   const openAiCloudTargets = (model) => cloudTargets(model).filter((t) => !isAnthropicBaseUrl(t.baseUrl));
-  const targets = forceCloud && isCloudReady() ? [
-    ...openAiCloudTargets(isAliasModel ? router.cloudModel : rawModel),
-    ...router.autoRoute ? [localTarget("local")] : []
-  ] : [
+  const forcedCloudTargets = forceCloud && isCloudReady() ? openAiCloudTargets(isAliasModel ? router.cloudModel : rawModel) : null;
+  const targets = forcedCloudTargets !== null ? forcedCloudTargets.length > 0 ? [...forcedCloudTargets, ...router.autoRoute ? [localTarget("local")] : []] : [] : [
     localTarget(rawModel),
     ...router.autoRoute && !isVirtualFast && isCloudReady() ? openAiCloudTargets(router.cloudModel) : []
   ];

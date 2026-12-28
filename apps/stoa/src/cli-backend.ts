@@ -335,7 +335,10 @@ export function parseAgyModelsOutput(raw: string): string[] {
     const clean = segment.trim();
     if (!clean || /^error:/i.test(clean) || /fetching\s+available\s+models/i.test(clean)) continue;
     const tabIdx = clean.indexOf("\t");
-    const candidate = (tabIdx > 0 ? clean.slice(0, tabIdx) : clean.split(/\s+/)[0] ?? "").trim();
+    // Accept either `<model-id>\t<Display Name>` rows or a standalone single-token model slug;
+    // reject multi-word error/status prose lines (e.g. "Failed to fetch models").
+    const candidate =
+      tabIdx > 0 ? clean.slice(0, tabIdx).trim() : !/\s/.test(clean) ? clean : "";
     if (/^[a-z0-9][a-z0-9._-]{2,}$/i.test(candidate)) {
       out.push(candidate);
     }
@@ -576,6 +579,18 @@ export function parseAgyStreamLine(line: string): ParsedCliDelta | null {
     return null;
   }
 
+  if (ev === "error") {
+    const errMsg =
+      typeof obj.error === "string"
+        ? obj.error
+        : typeof obj.message === "string"
+          ? obj.message
+          : typeof (obj.error as { message?: string } | undefined)?.message === "string"
+            ? String((obj.error as { message?: string }).message)
+            : "Antigravity CLI error";
+    return { error: errMsg };
+  }
+
   if (ev === "result" && obj.result && typeof obj.result === "object") {
     const res = obj.result as {
       conversation_id?: string;
@@ -584,7 +599,7 @@ export function parseAgyStreamLine(line: string): ParsedCliDelta | null {
       error?: string;
       usage?: { input_tokens?: number; output_tokens?: number };
     };
-    if (res.status === "ERROR") {
+    if (String(res.status ?? "").toUpperCase() === "ERROR") {
       return { error: res.error || "Antigravity CLI error" };
     }
     return {
@@ -881,9 +896,9 @@ const agyDriver: CliAgentDriver = {
     loginCmd: "agy login",
   },
   async probeAuthAndModels(ctx) {
-    // Query live models directly from `agy models` (never reading credential secrets)
+    // Query live models directly from `agy models` stdout only on exit code 0 (never reading credential secrets)
     const modelsRes = await ctx.runProbe(ctx.binaryPath, ["models"], ctx.mergedPath, 8000);
-    const liveModels = parseAgyModelsOutput(`${modelsRes.stdout}\n${modelsRes.stderr}`);
+    const liveModels = modelsRes.code === 0 ? parseAgyModelsOutput(modelsRes.stdout) : [];
     if (liveModels.length > 0) {
       return {
         authStatus: "ready",
@@ -919,17 +934,19 @@ const agyDriver: CliAgentDriver = {
     const cleanResume = (input.resumeSessionId ?? "").trim();
     const validImages = (input.imagePaths ?? []).filter((p) => p.trim().length > 0);
     const imageNote = formatImageAttachmentNote(validImages);
-    const args: string[] = ["--output-format", "stream-json"];
+    // `--input-format text` reads the full prompt from stdin (avoiding E2BIG / Windows 8KB .cmd limits)
+    const args: string[] = ["--input-format", "text", "--output-format", "stream-json"];
     if (cleanModel) {
       args.push("--model", cleanModel);
     }
     if (input.reasoningEffort) {
       args.push("--effort", input.reasoningEffort);
     }
-    if (input.permissionMode === "readonly") {
-      args.push("--mode", "plan");
-    } else if (input.permissionMode === "auto") {
+    if (input.permissionMode === "auto") {
       args.push("--mode", "accept-edits");
+    } else {
+      // Non-interactive subprocess cannot prompt for HITL approval, so keep readonly & ask non-mutating
+      args.push("--mode", "plan");
     }
     if (cleanResume) {
       args.push("--resume", cleanResume);
@@ -944,10 +961,7 @@ const agyDriver: CliAgentDriver = {
         args.push("--add-dir", targetImgDir);
       }
     }
-    // `agy -p` takes its prompt as an argument (`-p=<text>` keeps leading dashes safe)
-    const fullPrompt = `${imageNote}${input.prompt}`;
-    args.push(`-p=${fullPrompt}`);
-    return { binaryPath: input.binaryPath, args, stdinText: "" };
+    return { binaryPath: input.binaryPath, args, stdinText: `${imageNote}${input.prompt}` };
   },
   parseStreamLine: parseAgyStreamLine,
 };

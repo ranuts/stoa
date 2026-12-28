@@ -302,21 +302,20 @@ export function ComposerPopovers(props: ComposerPopoversProps) {
               placeholder={L("composer.filterModelsPlaceholder")}
               value={modelFilter()}
               onChange={(e) => modelFilter.set(e.value)}
+              onSubmit={() => {
+                const firstLocal = props.desktop ? quickLocalModels()[0] : undefined;
+                const firstCloud = configuredCloudModels()[0];
+                if (firstLocal) {
+                  props.onClosePopover();
+                  props.onSelectLocalModel(firstLocal);
+                } else if (firstCloud) {
+                  props.onClosePopover();
+                  props.onActivateCloudModel(firstCloud.providerId, firstCloud.model);
+                }
+              }}
               onKeyDown={(e) => {
                 if (e.key === "Escape") {
                   props.onClosePopover();
-                  return;
-                }
-                if (e.key === "Enter") {
-                  const firstLocal = props.desktop ? quickLocalModels()[0] : undefined;
-                  const firstCloud = configuredCloudModels()[0];
-                  if (firstLocal) {
-                    props.onClosePopover();
-                    props.onSelectLocalModel(firstLocal);
-                  } else if (firstCloud) {
-                    props.onClosePopover();
-                    props.onActivateCloudModel(firstCloud.providerId, firstCloud.model);
-                  }
                 }
               }}
             />

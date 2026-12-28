@@ -5,7 +5,7 @@ import { resolveExactSlashCommand, type SlashCommand } from "../commands";
 import type { SettingsTab } from "../components/EngineDrawer";
 import type { WebSetupDecision } from "../components/WebSetupModal";
 import type { ApprovalOutcome, ApprovalRequest } from "../harness";
-import { callGmailTool, GMAIL_OPENAI_TOOLS, isGmailTool } from "../gmail";
+import { listBuiltinConnectors } from "../connector-registry";
 import { hydrateSessionMessages } from "../storage";
 import { forkSessionAtMessage } from "./session-actions";
 import { tr } from "../i18n";
@@ -189,6 +189,20 @@ export function createTurnController(hooks: TurnControllerHooks) {
     const activeLocalSpec = activeLocalId
       ? store.allModels().find((m) => m.id === activeLocalId)
       : undefined;
+    const cachedMap = store.cachedModels();
+    const cachedLocalModels = store
+      .allModels()
+      .filter((m) => Boolean(cachedMap[m.id]))
+      .map((m) => ({
+        id: m.id,
+        supportsVision: /vision|vl|e4b|gemma4|llava|pixtral|qwen.*vl/i.test(`${m.id} ${m.name} ${m.description}`),
+        ramGb: m.rssGb,
+        maxContextTokens: store.localContextTokens(),
+      }));
+    const builtinCtx = { gmailSession: store.gmailSession() };
+    const builtinTools = listBuiltinConnectors().flatMap((p) =>
+      p.isConnected(builtinCtx) ? p.getTools() : [],
+    );
 
     try {
       await executeAssistantTurn({
@@ -205,6 +219,7 @@ export function createTurnController(hooks: TurnControllerHooks) {
         modelName: store.currentModelDisplay(),
         localModelId: activeLocalId,
         localModelSpec: activeLocalSpec,
+        cachedLocalModels,
         routeTarget: store.routeTarget(),
         baseUrl: store.baseUrl(),
         cloudConfig: store.cloudConfig(),
@@ -238,12 +253,18 @@ export function createTurnController(hooks: TurnControllerHooks) {
         chromeMcpConn: store.chromeMcpConn(),
         extraMcpTools: [
           ...registryToolsToOpenAI(store.mcpRegistryConns(), store.mcpRegistryEntries()),
-          ...(store.gmailSession() ? GMAIL_OPENAI_TOOLS : []),
+          ...builtinTools,
         ],
-        callExtraMcpTool: (toolName, rawArgs) =>
-          isGmailTool(toolName)
-            ? callGmailTool(toolName, rawArgs)
-            : callRegistryMcpTool(store.mcpRegistryConns(), toolName, rawArgs),
+        callExtraMcpTool: async (toolName, rawArgs) => {
+          const liveCtx = { gmailSession: store.gmailSession() };
+          for (const provider of listBuiltinConnectors()) {
+            if (toolName.startsWith(provider.toolPrefix) && provider.isConnected(liveCtx)) {
+              const out = await provider.callTool(toolName, rawArgs, liveCtx);
+              if (out !== null) return out;
+            }
+          }
+          return callRegistryMcpTool(store.mcpRegistryConns(), toolName, rawArgs);
+        },
         setStreamingOverlay: (v) => store.streamingOverlay.set(v),
         updateSession,
         requestToolApproval: (req) =>

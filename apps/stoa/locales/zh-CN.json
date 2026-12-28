@@ -263,7 +263,7 @@
     "showAllModels": "展开全部 {{count}} 个",
     "showFewerModels": "收起列表",
     "cliBackendsTitle": "使用已有订阅",
-    "cliBackendsDesc": "通过本机已登录的 Claude、Codex 或 Gemini 使用你的订阅额度。",
+    "cliBackendsDesc": "通过本机已登录的 Claude、Codex、Gemini 或 Antigravity 使用你的订阅额度。",
     "cliScanBtn": "重新检测",
     "cliScanSummary": "找到 {{installed}} 个，其中 {{ready}} 个已登录",
     "cliScanNone": "没有找到，可先安装 Claude、Codex 或 Gemini",
@@ -509,6 +509,7 @@
     "attachmentsLost": "读不出之前添加的附件，已移除：{{names}}。需要的话请重新添加。",
     "missingJsRuntime": "连接手机和浏览器登录需要一个免费的小程序 Bun，这台电脑上还没有。请在这一页点「安装」，装好后再试一次。",
     "modelRefused": "模型拒绝回答这个请求。可以换个说法，或换一个模型。",
+    "repetitionLoopStopped": "检测到模型陷入重复输出，已自动停止生成。",
     "mcpCredentialsUnreadable": "读不到已保存的登录信息。请先解锁系统钥匙串，再重新连接。"
   },
   "tools": {

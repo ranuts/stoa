@@ -582,7 +582,11 @@ function renderModelPopoverHtml(): string {
     const isCustomReady = Boolean(settings.customBaseUrl.trim() && settings.customModel.trim());
     if (p.id === "custom" ? !isCustomReady : !key) continue;
     hasAnyKey = true;
-    const typedModel = settings.providerId === p.id && !p.models.includes(settings.model) ? [settings.model] : [];
+    const currentModel = settings.model.trim();
+    const typedModel =
+      settings.providerId === p.id && currentModel && !p.models.includes(currentModel)
+        ? [currentModel]
+        : [];
     const modelList = p.id === "custom" ? [settings.customModel.trim()] : [...typedModel, ...p.models];
     for (const m of modelList) {
       const selected =
@@ -1160,13 +1164,19 @@ function captureSettingsFormDrafts(): void {
   }
 }
 
+function discardUnsavedSettingsIfOpen(): void {
+  if (!settingsOpen) return;
+  settingsOpen = false;
+  settings = loadWebSettings(localStorage, sessionStorage);
+}
+
 document.addEventListener("click", (e) => {
   const target = e.target as HTMLElement | null;
   if (!target) return;
 
   const overlay = target.closest("[data-close-modal]") as HTMLElement | null;
   if (overlay && target === overlay) {
-    settingsOpen = false;
+    discardUnsavedSettingsIfOpen();
     cmdOpen = false;
     render();
     return;
@@ -1184,12 +1194,15 @@ document.addEventListener("click", (e) => {
   if (copyCodeBtn) {
     const code =
       copyCodeBtn.closest(".md-code-wrap")?.querySelector("pre code")?.textContent ?? "";
-    void navigator.clipboard.writeText(code).then(() => {
-      copyCodeBtn.textContent = COPY[lang].copied;
-      setTimeout(() => {
-        copyCodeBtn.textContent = COPY[lang].copy;
-      }, 1500);
-    });
+    void navigator.clipboard
+      ?.writeText(code)
+      .then(() => {
+        copyCodeBtn.textContent = COPY[lang].copied;
+        setTimeout(() => {
+          copyCodeBtn.textContent = COPY[lang].copy;
+        }, 1500);
+      })
+      .catch(() => undefined);
     return;
   }
 
@@ -1197,7 +1210,12 @@ document.addEventListener("click", (e) => {
   if (copyMsgBtn) {
     const id = copyMsgBtn.getAttribute("data-copy-msg");
     const msg = getActiveThread().messages.find((m) => m.id === id);
-    if (msg) void navigator.clipboard.writeText(msg.content).then(() => showToast(COPY[lang].copied));
+    if (msg) {
+      void navigator.clipboard
+        ?.writeText(msg.content)
+        .then(() => showToast(COPY[lang].copied))
+        .catch(() => undefined);
+    }
     return;
   }
 
@@ -1328,7 +1346,7 @@ function runAction(act: string): void {
       render();
       break;
     case "close-modals":
-      settingsOpen = false;
+      discardUnsavedSettingsIfOpen();
       cmdOpen = false;
       render();
       break;
@@ -1433,7 +1451,7 @@ document.addEventListener("keydown", (e) => {
     cmdOpen = !cmdOpen;
     cmdQuery = "";
     cmdActiveIdx = 0;
-    settingsOpen = false;
+    discardUnsavedSettingsIfOpen();
     render();
     return;
   }
@@ -1449,7 +1467,8 @@ document.addEventListener("keydown", (e) => {
   }
   if (mod && e.key === ",") {
     e.preventDefault();
-    settingsOpen = !settingsOpen;
+    if (settingsOpen) discardUnsavedSettingsIfOpen();
+    else settingsOpen = true;
     cmdOpen = false;
     render();
     return;
@@ -1457,7 +1476,7 @@ document.addEventListener("keydown", (e) => {
   if (e.key === "Escape") {
     if (cmdOpen || settingsOpen || modelMenuOpen) {
       cmdOpen = false;
-      settingsOpen = false;
+      discardUnsavedSettingsIfOpen();
       modelMenuOpen = false;
       render();
     } else if (live) {
@@ -1500,8 +1519,12 @@ async function boot(): Promise<void> {
   try {
     const key = await completeOpenRouterOAuthIfPresent();
     if (key) {
+      const prevProvider = settings.providerId;
       settings.keys.openrouter = key;
       settings.providerId = "openrouter";
+      if (prevProvider !== "openrouter" || !settings.model.includes("/")) {
+        settings.model = getProviderPreset("openrouter").defaultModel;
+      }
       if (saveSettings()) showToast(COPY[lang].oauthSuccess);
       render();
     }

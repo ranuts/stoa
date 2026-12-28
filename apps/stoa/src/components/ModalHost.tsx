@@ -119,12 +119,15 @@ export function ModalHost(props: ModalHostProps) {
           dismissLabel={tr(store.locale(), "common.close")}
           onDismiss={() => store.shortcutsOpen.set(false)}
         >
-          <Scroll
-            class="w-full max-w-md max-h-full rounded-2xl bg-background border border-border shadow-2xl"
-            contentClass="p-4"
+          <View
+            focusable={false}
+            class="w-full max-w-md max-h-full rounded-2xl bg-background border border-border shadow-2xl overflow-hidden"
+            onPress={() => {}}
           >
-            <ShortcutsCard locale={store.locale} isMac={detectPlatform() === "macos"} />
-          </Scroll>
+            <Scroll class="w-full max-h-full" contentClass="p-4">
+              <ShortcutsCard locale={store.locale} isMac={detectPlatform() === "macos"} />
+            </Scroll>
+          </View>
         </OverlayModal>
       </If>
 
@@ -196,6 +199,8 @@ export function ModalHost(props: ModalHostProps) {
         open={remoteBridge.remoteScreenOpen}
         locale={store.locale}
         remoteConfig={store.remoteDesktop}
+        remoteConnected={store.remoteConnected}
+        hostCapabilities={store.remoteHostCapabilities}
         onClose={() => remoteBridge.remoteScreenOpen.set(false)}
         onNotice={showNotice}
       />

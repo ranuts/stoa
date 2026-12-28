@@ -15,22 +15,50 @@ import { resolveProviderCapabilities } from "./cloud-presets";
 import { createRepetitionGuard } from "./stream-guard";
 
 function normalizeBaseUrl(raw: string, fallback = "http://127.0.0.1:8080"): string {
-  return raw.trim().replace(/\/+$/, "") || fallback;
+  const trimmed = raw.trim() || fallback;
+  try {
+    const u = new URL(trimmed);
+    const cleanPath = u.pathname.replace(/\/+$/, "");
+    return `${u.origin}${cleanPath}${u.search}`;
+  } catch {
+    return trimmed.replace(/\/+$/, "") || fallback;
+  }
+}
+
+function rewriteEndpointPath(
+  baseUrl: string,
+  transform: (cleanPath: string) => string,
+  fallback = "http://127.0.0.1:8080",
+): string {
+  const normalized = normalizeBaseUrl(baseUrl, fallback);
+  try {
+    const u = new URL(normalized);
+    const cleanPath = u.pathname.replace(/\/+$/, "");
+    u.pathname = transform(cleanPath);
+    return u.toString();
+  } catch {
+    return transform(normalized);
+  }
 }
 
 /**
  * Appends `/v1` unless the base URL already ends in a version segment
- * (`/v1`, GLM's `/v4`, Gemini's `/v1beta`).
+ * (`/v1`, GLM's `/v4`, Gemini's `/v1beta`), preserving query strings (e.g. Azure `?api-version=...`).
  */
 export function versionedApiBase(baseUrl: string): string {
-  const clean = normalizeBaseUrl(baseUrl);
-  return /\/v\d+(?:(?:alpha|beta|preview)\d*)?$/i.test(clean) ? clean : `${clean}/v1`;
+  return rewriteEndpointPath(baseUrl, (cleanPath) =>
+    /\/v\d+(?:(?:alpha|beta|preview)\d*)?$/i.test(cleanPath) ? cleanPath : `${cleanPath}/v1`,
+  );
 }
 
 export function buildChatUrl(baseUrl: string): string {
-  const clean = normalizeBaseUrl(baseUrl);
-  if (clean.endsWith("/chat/completions")) return clean;
-  return `${versionedApiBase(clean)}/chat/completions`;
+  return rewriteEndpointPath(baseUrl, (cleanPath) => {
+    if (cleanPath.endsWith("/chat/completions")) return cleanPath;
+    const versioned = /\/v\d+(?:(?:alpha|beta|preview)\d*)?$/i.test(cleanPath)
+      ? cleanPath
+      : `${cleanPath}/v1`;
+    return `${versioned}/chat/completions`;
+  });
 }
 
 async function fetchWithTimeout(
@@ -414,10 +442,15 @@ export function isAnthropicEndpoint(baseUrl: string, protocol?: ProviderProtocol
 }
 
 function buildAnthropicMessagesUrl(baseUrl: string): string {
-  const clean = normalizeBaseUrl(baseUrl, "https://api.anthropic.com/v1");
-  if (clean.endsWith("/messages")) return clean;
-  if (clean.endsWith("/v1")) return `${clean}/messages`;
-  return `${clean}/v1/messages`;
+  return rewriteEndpointPath(
+    baseUrl,
+    (cleanPath) => {
+      if (cleanPath.endsWith("/messages")) return cleanPath;
+      if (cleanPath.endsWith("/v1")) return `${cleanPath}/messages`;
+      return `${cleanPath}/v1/messages`;
+    },
+    "https://api.anthropic.com/v1",
+  );
 }
 
 function parseDataUrlBase64(dataUrl: string): { mediaType: string; data: string } | null {
@@ -777,7 +810,11 @@ async function streamAnthropicChat(
   const wallMs = Date.now() - t0;
   const ordered = Array.from(blocks.entries()).sort(([a], [b]) => a - b);
   // Arguments of a reply that was cut off or refused may be half there
-  const canRunTools = !incomplete && !isCutOff(finishReason) && !isRefusal(finishReason);
+  const canRunTools =
+    !incomplete &&
+    !isCutOff(finishReason) &&
+    !isRefusal(finishReason) &&
+    finishReason !== "repetition_loop";
   const toolCalls: ToolCallRecord[] = canRunTools
     ? ordered
         .filter(([, block]) => block.type === "tool_use" && Boolean(block.name))
@@ -831,10 +868,28 @@ interface OpenAIReplyPart {
   }>;
 }
 
-/** Providers name the thinking text `reasoning_content` (DeepSeek, GLM) or `reasoning` (OpenRouter, vLLM). */
-function readReasoning(part: { reasoning_content?: string; reasoning?: unknown }): string | undefined {
+/** Providers name the thinking text `reasoning_content` (DeepSeek, GLM), `reasoning` (OpenRouter, vLLM), or `reasoning_details` array blocks. */
+function readReasoning(part: {
+  reasoning_content?: string;
+  reasoning?: unknown;
+  reasoning_details?: ReasoningDetail[];
+}): string | undefined {
   if (part.reasoning_content) return part.reasoning_content;
-  return typeof part.reasoning === "string" && part.reasoning ? part.reasoning : undefined;
+  if (typeof part.reasoning === "string" && part.reasoning) return part.reasoning;
+  if (Array.isArray(part.reasoning_details) && part.reasoning_details.length > 0) {
+    const joined = part.reasoning_details
+      .map((d) =>
+        typeof d.text === "string"
+          ? d.text
+          : typeof d.summary === "string"
+            ? d.summary
+            : "",
+      )
+      .filter(Boolean)
+      .join("");
+    if (joined) return joined;
+  }
+  return undefined;
 }
 
 type DeclinedParam =
@@ -926,7 +981,13 @@ function declinedIn(
   payload: Record<string, unknown>,
   known: Set<DeclinedParam>,
 ): DeclinedParam | undefined {
-  if (!known.has("max_tokens") && errorBody.includes("max_completion_tokens")) return "max_tokens";
+  if (
+    payload.max_tokens !== undefined &&
+    !known.has("max_tokens") &&
+    errorBody.includes("max_completion_tokens")
+  ) {
+    return "max_tokens";
+  }
   return (
     [
       "temperature",
@@ -938,8 +999,16 @@ function declinedIn(
       "presence_penalty",
     ] as const
   ).find(
-    (name) => name in payload && !known.has(name) && new RegExp(`\\b${name}\\b`).test(errorBody),
+    (name) =>
+      payload[name] !== undefined && !known.has(name) && new RegExp(`\\b${name}\\b`).test(errorBody),
   );
+}
+
+function parseAnthropicMaxTokensCeiling(errorBody: string): number | null {
+  const m = /max_tokens\s*:\s*\d+\s*>\s*(\d+)/i.exec(errorBody);
+  if (!m?.[1]) return null;
+  const limit = Number.parseInt(m[1], 10);
+  return Number.isFinite(limit) && limit >= 256 ? limit : null;
 }
 
 /** Sends a request, again without each setting the model turns down, and remembers those for the next one. */
@@ -950,8 +1019,10 @@ async function sendAccepted(
 ): Promise<{ response: Response; errorBody: string }> {
   hydrateDeclinedParams();
   const declined = new Set(declinedParams.get(source));
+  let currentPayload = payload;
+  let clampedMaxTokens = false;
   while (true) {
-    const response = await send(JSON.stringify(withoutDeclined(payload, declined)));
+    const response = await send(JSON.stringify(withoutDeclined(currentPayload, declined)));
     if (response.ok) {
       if (declined.size > 0) {
         declinedParams.set(source, declined);
@@ -960,7 +1031,16 @@ async function sendAccepted(
       return { response, errorBody: "" };
     }
     const errorBody = await response.text().catch(() => "");
-    const named = response.status === 400 ? declinedIn(errorBody, payload, declined) : undefined;
+    if (response.status === 400 && !clampedMaxTokens && typeof currentPayload.max_tokens === "number") {
+      const ceiling = parseAnthropicMaxTokensCeiling(errorBody);
+      if (ceiling !== null && currentPayload.max_tokens > ceiling) {
+        clampedMaxTokens = true;
+        currentPayload = { ...currentPayload, max_tokens: ceiling };
+        continue;
+      }
+    }
+    const named =
+      response.status === 400 ? declinedIn(errorBody, currentPayload, declined) : undefined;
     if (!named) return { response, errorBody };
     declined.add(named);
   }
@@ -1200,7 +1280,11 @@ export async function streamChat(params: StreamChatParams): Promise<StreamChatRe
   }
   const incomplete = Boolean(response.body) && !sawEnd;
 
-  const canRunTools = !incomplete && !isCutOff(finishReason) && !isRefusal(finishReason);
+  const canRunTools =
+    !incomplete &&
+    !isCutOff(finishReason) &&
+    !isRefusal(finishReason) &&
+    finishReason !== "repetition_loop";
   const calls = Array.from(toolAcc.entries())
     .sort(([a], [b]) => a - b)
     .map(([, tc]) => tc)

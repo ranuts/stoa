@@ -1,6 +1,6 @@
-import { batch, cleanup, effect, lifecycle, untracked, UrlScheme } from "nsh";
+import { batch, cleanup, effect, lifecycle, Storage, untracked, UrlScheme } from "nsh";
 import { cliDetectionDone, readyCliProviderIds } from "../cli-backend";
-import { restoreKvSlot, saveKvSlot } from "../inference/client";
+import { configureDeclinedParamStore, restoreKvSlot, saveKvSlot } from "../inference/client";
 import { CLOUD_PROVIDERS, detectCloudProvider, isCloudConfigReady, quickModels } from "../inference/cloud-presets";
 import { getEngineRssMb } from "../inference/engine";
 import { detectHardwareProfile } from "../inference/fit";
@@ -48,7 +48,7 @@ import type { PendingAskUserState } from "../harness/approvals";
 import type { ModelSpec } from "../inference/models";
 import { detectPlatform } from "../platform";
 import { runScheduler } from "./scheduler";
-import { loadUserDiskSkills } from "../skills-loader";
+import { loadBundledSkills, loadUserDiskSkills } from "../skills-loader";
 import {
   hydrateSessionMessages,
   loadPersistedState,
@@ -114,18 +114,48 @@ export function registerAppLifecycle(hooks: AppLifecycleHooks): { saveNow: () =>
       disposed = true;
     });
     void (async () => {
-      const [persisted, hw, secureKey, providerKeys, searchKey, gmailSess, savedRemotes, savedRelayUrl] =
-        await Promise.all([
-          loadPersistedState(),
-          desktop ? detectHardwareProfile() : Promise.resolve(store.hardware()),
-          loadCloudApiKeySecure(),
-          loadAllProviderApiKeys(CLOUD_PROVIDERS.map((p) => p.id)),
-          desktop ? loadSearchApiKeySecure() : Promise.resolve(""),
-          desktop ? loadGoogleGmailSession() : Promise.resolve(null),
-          !desktop ? loadSavedRemoteDevices() : Promise.resolve({ devices: [], activeId: null }),
-          desktop ? loadSavedCustomRelayUrl() : Promise.resolve(""),
-        ]);
+      const [
+        persisted,
+        hw,
+        secureKey,
+        providerKeys,
+        searchKey,
+        gmailSess,
+        savedRemotes,
+        savedRelayUrl,
+        declinedRaw,
+      ] = await Promise.all([
+        loadPersistedState(),
+        desktop ? detectHardwareProfile() : Promise.resolve(store.hardware()),
+        loadCloudApiKeySecure(),
+        loadAllProviderApiKeys(CLOUD_PROVIDERS.map((p) => p.id)),
+        desktop ? loadSearchApiKeySecure() : Promise.resolve(""),
+        desktop ? loadGoogleGmailSession() : Promise.resolve(null),
+        !desktop ? loadSavedRemoteDevices() : Promise.resolve({ devices: [], activeId: null }),
+        desktop ? loadSavedCustomRelayUrl() : Promise.resolve(""),
+        Storage.getItem("stoa_declined_params_v1").catch(() => null),
+      ]);
       if (disposed) return;
+      let declinedSnapshot: Record<string, string[]> | null = null;
+      if (declinedRaw) {
+        try {
+          const parsed = JSON.parse(declinedRaw) as unknown;
+          if (parsed && typeof parsed === "object" && !Array.isArray(parsed)) {
+            declinedSnapshot = parsed as Record<string, string[]>;
+          }
+        } catch {
+          // ignore malformed cache
+        }
+      }
+      configureDeclinedParamStore({
+        load: () => declinedSnapshot,
+        save: (snapshot) => {
+          declinedSnapshot = snapshot;
+          void Storage.setItem("stoa_declined_params_v1", JSON.stringify(snapshot)).catch(
+            () => undefined,
+          );
+        },
+      });
       batch(() => {
         store.hardware.set(hw);
         store.cloudProviderKeys.set(providerKeys);
@@ -188,11 +218,21 @@ export function registerAppLifecycle(hooks: AppLifecycleHooks): { saveNow: () =>
           loadUserDiskSkills()
             .then((diskSkills) => {
               if (disposed) return;
+              const bundledSkills = loadBundledSkills();
               store.customSkills.update((prev) => {
-                const nonDisk = prev.filter((s) => !s.id.startsWith("skill-user-"));
-                const existingCmds = new Set(nonDisk.map((s) => s.command.toLowerCase()));
-                const fresh = diskSkills.filter((s) => !existingCmds.has(s.command.toLowerCase()));
-                return [...nonDisk, ...fresh];
+                const base = prev.filter(
+                  (s) => !s.id.startsWith("skill-user-") && !s.id.startsWith("skill-builtin-"),
+                );
+                const seenCmds = new Set(base.map((s) => s.command.toLowerCase()));
+                const merged = [...base];
+                for (const sk of [...bundledSkills, ...diskSkills]) {
+                  const key = sk.command.toLowerCase();
+                  if (!seenCmds.has(key)) {
+                    seenCmds.add(key);
+                    merged.push(sk);
+                  }
+                }
+                return merged;
               });
             })
             .catch(() => undefined),
@@ -719,6 +759,7 @@ export function registerAppLifecycle(hooks: AppLifecycleHooks): { saveNow: () =>
         wasPaired = false;
       }
       store.remoteConnected.set(false);
+      store.remoteHostCapabilities.set(null);
       store.remoteLastError.set("");
       return;
     }
@@ -765,6 +806,9 @@ export function registerAppLifecycle(hooks: AppLifecycleHooks): { saveNow: () =>
         }
         if (typeof st.enableThinking === "boolean") {
           store.remoteEnableThinking.set(st.enableThinking);
+        }
+        if (st.hostCapabilities) {
+          store.remoteHostCapabilities.set(st.hostCapabilities);
         }
         if (Array.isArray(st.sessions) && st.sessions.length > 0 && st.sessionsRev !== lastAppliedSessionsRev) {
           lastAppliedSessionsRev = st.sessionsRev;
@@ -938,6 +982,7 @@ export function registerAppLifecycle(hooks: AppLifecycleHooks): { saveNow: () =>
         store.remoteConnected.set(true);
         store.remoteLastError.set("");
         if (res.rttMs) store.remoteRttMs.set(res.rttMs);
+        if (res.capabilities) store.remoteHostCapabilities.set(res.capabilities);
         applySnapshot(res.state);
         if (store.isGenerating()) nextDelay = 350;
       } catch (err) {

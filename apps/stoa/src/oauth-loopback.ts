@@ -151,7 +151,9 @@ export async function runOAuthLoopbackFlow(
         try {
           const authUrl = opts.buildAuthUrl(readyInfo);
           opts.onStatus?.(`Waiting for ${opts.providerName} authorization in browser…`);
-          void openBrowserUrl(authUrl);
+          void openBrowserUrl(authUrl).catch((err) =>
+            fail(err instanceof Error ? err : new Error(String(err))),
+          );
         } catch (err) {
           fail(err instanceof Error ? err : new Error(String(err)));
         }
