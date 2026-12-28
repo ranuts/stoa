@@ -249,6 +249,7 @@ export function buildRecorderArgs(
   recorderBin: string,
   wavPath: string,
   platform = detectPlatform(),
+  windowsAudioDevice = "Microphone",
 ): string[] {
   const base = (recorderBin.split(/[/\\]/).pop() ?? "").replace(/\.exe$/i, "").toLowerCase();
   if (base === "rec") {
@@ -261,9 +262,24 @@ export function buildRecorderArgs(
     return ["-y", "-f", "avfoundation", "-i", ":default", "-ar", "16000", "-ac", "1", wavPath];
   }
   if (platform === "windows") {
-    return ["-y", "-f", "dshow", "-i", "audio=Microphone", "-ar", "16000", "-ac", "1", wavPath];
+    return ["-y", "-f", "dshow", "-i", `audio=${windowsAudioDevice}`, "-ar", "16000", "-ac", "1", wavPath];
   }
   return ["-y", "-f", "alsa", "-i", "default", "-ar", "16000", "-ac", "1", wavPath];
+}
+
+async function probeWindowsDshowAudioDevice(recorderBin: string): Promise<string> {
+  try {
+    const command = toSpawnCommand(recorderBin, ["-list_devices", "true", "-f", "dshow", "-i", "dummy"]);
+    const res = await run(command.cmd, command.args, { timeoutMs: 2500 });
+    const text = `${res.stderr}\n${res.stdout}`;
+    for (const line of splitLines(text)) {
+      const m = /"([^"]+)"\s*\(audio\)/i.exec(line);
+      if (m?.[1]?.trim()) return m[1].trim();
+    }
+  } catch {
+    // fallback to default Microphone name
+  }
+  return "Microphone";
 }
 
 export function stopVoiceRecording(): void {
@@ -287,9 +303,13 @@ export async function startVoiceRecording(recorderBin?: string): Promise<VoiceRe
   const dir = process.dataDir ? `${process.dataDir}/voice` : "/tmp/stoa-voice";
   await fs.mkdir(dir, { recursive: true });
   const wavPath = `${dir}/input-${Date.now().toString(36)}.wav`;
-  const args = buildRecorderArgs(rec, wavPath);
   const baseName = (rec.split(/[/\\]/).pop() ?? "").replace(/\.exe$/i, "").toLowerCase();
   const isFfmpeg = baseName === "ffmpeg";
+  const winAudio =
+    detectPlatform() === "windows" && isFfmpeg
+      ? await probeWindowsDshowAudioDevice(rec)
+      : "Microphone";
+  const args = buildRecorderArgs(rec, wavPath, detectPlatform(), winAudio);
   const command = toSpawnCommand(rec, args);
   const child = spawn(command.cmd, command.args, isFfmpeg ? { lines: true, stdin: "pipe" } : { lines: true });
   activeRecorder = child;
@@ -302,10 +322,22 @@ export async function startVoiceRecording(recorderBin?: string): Promise<VoiceRe
     exitResolver?.();
   });
 
-  const stopInternal = (removeFile: boolean) =>
-    new Promise<string | null>((resolve) => {
+  let stopPromise: Promise<string | null> | null = null;
+  let shouldRemoveOnFinish = false;
+
+  const stopInternal = (removeFile: boolean): Promise<string | null> => {
+    if (removeFile) shouldRemoveOnFinish = true;
+    if (stopPromise) {
+      return removeFile
+        ? stopPromise.then(async () => {
+            await fs.unlink(wavPath).catch(() => undefined);
+            return null;
+          })
+        : stopPromise;
+    }
+    stopPromise = new Promise<string | null>((resolve) => {
       const finish = async () => {
-        if (removeFile) {
+        if (shouldRemoveOnFinish) {
           await fs.unlink(wavPath).catch(() => undefined);
           resolve(null);
           return;
@@ -335,7 +367,7 @@ export async function startVoiceRecording(recorderBin?: string): Promise<VoiceRe
       exitResolver = done;
 
       try {
-        if (isFfmpeg && !removeFile) {
+        if (isFfmpeg && !shouldRemoveOnFinish) {
           // Send `q` on stdin so ffmpeg finalizes the WAV RIFF header before exiting (especially on Windows)
           child.write("q\n");
           child.end();
@@ -346,6 +378,8 @@ export async function startVoiceRecording(recorderBin?: string): Promise<VoiceRe
         try { child.kill(); } catch { done(); }
       }
     });
+    return stopPromise;
+  };
 
   return {
     wavPath,

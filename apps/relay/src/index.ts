@@ -449,6 +449,7 @@ export class StoaRoom {
         }
         this.lastDesktopSeenAt = Date.now();
         server.serializeAttachment({ connectedAt: this.lastDesktopSeenAt } satisfies PeerAttachment);
+        await this.ensureRevokedLoaded();
         this.pushPeersToDesktop();
       } else {
         const clientId =
@@ -509,6 +510,17 @@ export class StoaRoom {
     }
 
     if (path === "/stoa/v1/status" && request.method === "GET") {
+      await this.ensureRevokedLoaded();
+      const clientId = (
+        request.headers.get("X-Stoa-Client-Id") ??
+        url.searchParams.get("clientId") ??
+        ""
+      )
+        .trim()
+        .slice(0, 64);
+      if (clientId && this.revokedClientIds.has(clientId)) {
+        return refuse(403, "revoked", "Device disconnected by desktop");
+      }
       const online = this.isDesktopOnline();
       const state = online ? this.latestState : null;
       return json({ ok: online, lanIp: null, state });

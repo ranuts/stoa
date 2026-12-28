@@ -90,6 +90,7 @@ async function mcpPost(url: string, init: RequestInit): Promise<Response> {
     const res = await fetch(target.href, { ...init, method: "POST", redirect: "manual" });
     const location = res.status === 307 || res.status === 308 ? res.headers.get("location") : null;
     if (!location) return res;
+    await res.body?.cancel().catch(() => undefined);
     const next = new URL(location, target);
     if (next.origin !== target.origin) throw new Error(`MCP redirects to another server: ${next.origin}`);
     target = next;
@@ -115,7 +116,77 @@ async function sendMcp(client: McpHttpClient, body: string, signal: AbortSignal)
   const res = await post(token);
   if (res.status !== 401 || !token) return res;
   const renewed = await client.token(token);
-  return renewed && renewed !== token ? post(renewed) : res;
+  if (!renewed || renewed === token) return res;
+  await res.body?.cancel().catch(() => undefined);
+  return post(renewed);
+}
+
+function extractSseJsonRpc(
+  framesText: string,
+  reqId: number,
+): { matched: string | null; fallback: string | null } {
+  const frames = framesText.replaceAll("\r\n", "\n").split(/\n\n+/);
+  let matched: string | null = null;
+  let fallback: string | null = null;
+  for (const frame of frames) {
+    const dataLines = frame
+      .split("\n")
+      .filter((l) => l.startsWith("data:"))
+      .map((l) => l.slice(5).replace(/^ /, ""));
+    if (dataLines.length === 0) continue;
+    const payload = dataLines.join("\n").trim();
+    if (!payload || payload === "[DONE]") continue;
+    try {
+      const parsed = JSON.parse(payload) as { id?: unknown; result?: unknown; error?: unknown };
+      if (parsed.id === reqId) {
+        matched = payload;
+        break;
+      }
+      if (parsed.result !== undefined || parsed.error !== undefined) {
+        fallback = payload;
+      }
+    } catch {
+      // ignore non-JSON SSE keepalive/comment payloads
+    }
+  }
+  return { matched, fallback };
+}
+
+async function readSseRpcPayload(res: Response, reqId: number): Promise<string> {
+  if (!res.body) {
+    const raw = await res.text();
+    const { matched, fallback } = extractSseJsonRpc(raw, reqId);
+    return matched ?? fallback ?? raw;
+  }
+  const reader = res.body.getReader();
+  const decoder = new TextDecoder();
+  let buf = "";
+  let lastFallback: string | null = null;
+  try {
+    while (true) {
+      const { value, done } = await reader.read();
+      if (value) buf += decoder.decode(value, { stream: true }).replaceAll("\r\n", "\n");
+      let sepIdx = buf.indexOf("\n\n");
+      while (sepIdx >= 0) {
+        const frame = buf.slice(0, sepIdx);
+        buf = buf.slice(sepIdx + 2);
+        const { matched, fallback } = extractSseJsonRpc(frame, reqId);
+        if (matched) {
+          await reader.cancel().catch(() => undefined);
+          return matched;
+        }
+        if (fallback) lastFallback = fallback;
+        sepIdx = buf.indexOf("\n\n");
+      }
+      if (done) {
+        buf += decoder.decode().replaceAll("\r\n", "\n");
+        const { matched, fallback } = extractSseJsonRpc(buf, reqId);
+        return matched ?? fallback ?? lastFallback ?? buf;
+      }
+    }
+  } finally {
+    reader.releaseLock();
+  }
 }
 
 async function mcpRpc<T>(
@@ -133,51 +204,30 @@ async function mcpRpc<T>(
     const body = JSON.stringify({ jsonrpc: "2.0", id: reqId, method, params });
     let res = await sendMcp(client, body, ac.signal);
     if (res.status === 404 && client.sessionId && method !== "initialize") {
+      await res.body?.cancel().catch(() => undefined);
       // The server forgot this session
       await startMcpSession(client);
       res = await sendMcp(client, body, ac.signal);
     }
     if (!res.ok) {
+      await res.body?.cancel().catch(() => undefined);
       throw new Error(`MCP HTTP ${res.status}`);
     }
     if (method === "initialize") client.sessionId = res.headers.get("mcp-session-id");
     ct = res.headers.get("content-type") ?? "";
-    rawJsonText = await res.text();
+    rawJsonText = ct.includes("text/event-stream")
+      ? await readSseRpcPayload(res, reqId)
+      : await res.text();
   } finally {
     clearTimeout(timer);
   }
   if (
-    ct.includes("text/event-stream") ||
-    rawJsonText.startsWith("event:") ||
-    rawJsonText.startsWith("data:")
+    !ct.includes("text/event-stream") &&
+    (rawJsonText.startsWith("event:") || rawJsonText.startsWith("data:"))
   ) {
-    // Parse SSE frames per spec: join multi-line `data:` lines within each frame and pick the JSON-RPC response
-    const frames = rawJsonText.replaceAll("\r\n", "\n").split(/\n\n+/);
-    let matchedPayload: string | null = null;
-    let lastResponsePayload: string | null = null;
-    for (const frame of frames) {
-      const dataLines = frame
-        .split("\n")
-        .filter((l) => l.startsWith("data:"))
-        .map((l) => l.slice(5).replace(/^ /, ""));
-      if (dataLines.length === 0) continue;
-      const payload = dataLines.join("\n").trim();
-      if (!payload || payload === "[DONE]") continue;
-      try {
-        const parsed = JSON.parse(payload) as { id?: unknown; result?: unknown; error?: unknown };
-        if (parsed.id === reqId) {
-          matchedPayload = payload;
-          break;
-        }
-        if (parsed.result !== undefined || parsed.error !== undefined) {
-          lastResponsePayload = payload;
-        }
-      } catch {
-        // ignore non-JSON SSE keepalive/comment payloads
-      }
-    }
-    if (matchedPayload) rawJsonText = matchedPayload;
-    else if (lastResponsePayload) rawJsonText = lastResponsePayload;
+    const { matched, fallback } = extractSseJsonRpc(rawJsonText, reqId);
+    if (matched) rawJsonText = matched;
+    else if (fallback) rawJsonText = fallback;
   }
   const json = JSON.parse(rawJsonText) as {
     result?: T;

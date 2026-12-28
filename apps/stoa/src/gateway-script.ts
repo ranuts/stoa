@@ -484,7 +484,7 @@ function readBody(req) {
       total += c.length;
       if (total > MAX_BODY_BYTES) {
         settled = true;
-        req.destroy();
+        req.pause();
         reject(new HttpError(413, "Request body too large"));
         return;
       }
@@ -495,6 +495,18 @@ function readBody(req) {
         return;
       settled = true;
       resolve(Buffer.concat(chunks));
+    });
+    req.on("aborted", () => {
+      if (settled)
+        return;
+      settled = true;
+      reject(new HttpError(400, "Request aborted"));
+    });
+    req.on("close", () => {
+      if (settled)
+        return;
+      settled = true;
+      reject(new HttpError(400, "Request closed"));
     });
     req.on("error", (err) => {
       if (settled)
@@ -1047,19 +1059,19 @@ function pauseScreenStreamForIdle() {
   if (!isStreaming)
     return;
   stopScreenStream();
-  seal({ type: "screen_frame", dataUrl: "", width: 0, height: 0, ts: Date.now(), code: "stream_paused", error: "" }, "screen_frame").then((enc) => openSocket()?.send(JSON.stringify(enc)));
+  seal({ type: "screen_frame", dataUrl: "", width: 0, height: 0, ts: Date.now(), code: "stream_paused", error: "" }, "screen_frame").then((enc) => openSocket()?.send(JSON.stringify(enc))).catch(() => {});
 }
 function stopSharingScreen() {
   stopScreenStream();
   const { code, error } = SCREEN_OFF;
-  seal({ dataUrl: "", width: 0, height: 0, ts: Date.now(), code, error }, "screen_frame").then((enc) => openSocket()?.send(JSON.stringify(enc)));
+  seal({ dataUrl: "", width: 0, height: 0, ts: Date.now(), code, error }, "screen_frame").then((enc) => openSocket()?.send(JSON.stringify(enc))).catch(() => {});
 }
 function scheduleNextFrame(run) {
   if (run !== streamRun || !openSocket())
     return;
   const sinceInput = Date.now() - lastScreenInputAt;
   const intervalMs = sinceInput < 3500 ? 350 : unchangedStreak >= 3 ? 2000 : 750;
-  frameTimer = setTimeout(() => void sendScreenFrame(false).then(() => scheduleNextFrame(run)), intervalMs);
+  frameTimer = setTimeout(() => void sendScreenFrame(false).catch(() => {}).finally(() => scheduleNextFrame(run)), intervalMs);
 }
 function keepStreaming() {
   clearTimeout(idleStopTimer);
@@ -1073,7 +1085,7 @@ function startScreenStream() {
   const run = ++streamRun;
   lastScreenHash = "";
   unchangedStreak = 0;
-  sendScreenFrame(true).then(() => scheduleNextFrame(run));
+  sendScreenFrame(true).catch(() => {}).finally(() => scheduleNextFrame(run));
 }
 var stateSends = Promise.resolve();
 function sendState(full) {
@@ -1114,7 +1126,7 @@ async function runCommand(cmd) {
     else if (action === "start")
       startScreenStream();
     else if (action === "snapshot")
-      sendScreenFrame(true, true);
+      sendScreenFrame(true, true).catch(() => {});
     return { ok: true };
   }
   if (type === "screen_input") {
@@ -1124,7 +1136,7 @@ async function runCommand(cmd) {
       keepStreaming();
     const result = await executeScreenInput(cmd);
     if (result.ok)
-      setTimeout(() => void sendScreenFrame(true, true), 260);
+      setTimeout(() => void sendScreenFrame(true, true).catch(() => {}), 260);
     return result;
   }
   return forwardCommand(cmd);
@@ -1722,10 +1734,26 @@ function abortWhenClientLeaves(res) {
 }
 async function pipeBody(upstream, res) {
   if (upstream.body) {
-    for await (const chunk of upstream.body)
-      res.write(chunk);
+    for await (const chunk of upstream.body) {
+      if (res.destroyed || res.writableEnded)
+        break;
+      if (!res.write(chunk)) {
+        await new Promise((resolve) => {
+          const done = () => {
+            res.off("drain", done);
+            res.off("close", done);
+            res.off("error", done);
+            resolve();
+          };
+          res.once("drain", done);
+          res.once("close", done);
+          res.once("error", done);
+        });
+      }
+    }
   }
-  res.end();
+  if (!res.destroyed && !res.writableEnded)
+    res.end();
 }
 function maskOutboundPayload(val) {
   return maskSecretsInPayload(val);
@@ -1794,6 +1822,22 @@ function toOpenAiRequest(parsed) {
   const hasTools = Array.isArray(parsed.tools) && parsed.tools.length > 0;
   const rawMaxTokens = Number(parsed.max_tokens);
   const maxTokens = Number.isFinite(rawMaxTokens) && rawMaxTokens > 0 ? Math.floor(rawMaxTokens) : 4096;
+  const openAiToolChoice = (() => {
+    const tc = parsed.tool_choice;
+    if (!tc || typeof tc !== "object")
+      return;
+    if (tc.type === "auto")
+      return "auto";
+    if (tc.type === "any")
+      return "required";
+    if (tc.type === "none")
+      return "none";
+    if (tc.type === "tool" && typeof tc.name === "string" && tc.name.trim()) {
+      return { type: "function", function: { name: tc.name.trim() } };
+    }
+    return;
+  })();
+  const stopSeqs = Array.isArray(parsed.stop_sequences) && parsed.stop_sequences.length > 0 ? parsed.stop_sequences.filter((s) => typeof s === "string" && s.length > 0) : undefined;
   return {
     messages: [
       ...system.trim() ? [{ role: "system", content: system }] : [],
@@ -1801,6 +1845,8 @@ function toOpenAiRequest(parsed) {
     ],
     max_tokens: maxTokens,
     temperature: typeof parsed.temperature === "number" ? parsed.temperature : 0.7,
+    ...typeof parsed.top_p === "number" ? { top_p: parsed.top_p } : {},
+    ...stopSeqs && stopSeqs.length > 0 ? { stop: stopSeqs } : {},
     stream: Boolean(parsed.stream),
     ...parsed.stream ? { stream_options: { include_usage: true } } : {},
     ...hasTools ? {
@@ -1811,7 +1857,8 @@ function toOpenAiRequest(parsed) {
           description: t.description || "",
           parameters: t.input_schema || { type: "object" }
         }
-      }))
+      })),
+      ...openAiToolChoice !== undefined ? { tool_choice: openAiToolChoice } : {}
     } : {}
   };
 }
@@ -1951,13 +1998,14 @@ function toAnthropicMessage(id, model, data) {
     } catch {}
     content.push({ type: "tool_use", id: tc.id || "call_0", name: tc.function?.name || "", input });
   }
+  const hasToolCalls = (choice?.message?.tool_calls?.length ?? 0) > 0;
   return {
     id,
     type: "message",
     role: "assistant",
     model,
     content: content.length > 0 ? content : [{ type: "text", text: "" }],
-    stop_reason: toStopReason(choice?.finish_reason),
+    stop_reason: hasToolCalls && choice?.finish_reason !== "length" ? "tool_use" : toStopReason(choice?.finish_reason),
     usage: toUsage(data.usage)
   };
 }
@@ -2039,7 +2087,8 @@ async function translateStream(body, id, model, emit) {
     send("content_block_stop", { index: textIndex });
   for (const index of toolIndexes.values())
     send("content_block_stop", { index });
-  send("message_delta", { delta: { stop_reason: stopReason }, usage: toUsage(usage) });
+  const finalStopReason = toolIndexes.size > 0 && stopReason !== "max_tokens" ? "tool_use" : stopReason;
+  send("message_delta", { delta: { stop_reason: finalStopReason }, usage: toUsage(usage) });
   send("message_stop", {});
 }
 async function handleAnthropicMessages(req, res) {
@@ -2063,7 +2112,7 @@ async function handleAnthropicMessages(req, res) {
   if (useCloud && isAnthropic && await passThrough(req, res, parsed, ac.signal))
     return;
   const request = toOpenAiRequest(parsed);
-  const targets = !useCloud ? [localTarget("local")] : isAnthropic ? failoverTargets().filter((t) => !isAnthropicBaseUrl(t.baseUrl)) : cloudTargets(String(parsed.model || router.cloudModel)).filter((t) => !isAnthropicBaseUrl(t.baseUrl));
+  const targets = !useCloud ? [localTarget(String(parsed.model || "local"))] : isAnthropic ? failoverTargets().filter((t) => !isAnthropicBaseUrl(t.baseUrl)) : cloudTargets(String(parsed.model || router.cloudModel)).filter((t) => !isAnthropicBaseUrl(t.baseUrl));
   if (targets.length === 0) {
     sendJson(res, 502, apiError("No OpenAI-compatible failover target available"));
     return;
@@ -2094,6 +2143,8 @@ data: \${JSON.stringify(data)}
     await translateStream(upstream.body, id, model, emit);
     res.end();
   } catch (err) {
+    if (ac.signal.aborted || res.destroyed || res.writableEnded)
+      return;
     if (!res.headersSent)
       sendJson(res, 502, apiError(errorText(err)));
     else {
@@ -2320,7 +2371,9 @@ async function handleMcp(req, res) {
       capabilities: { tools: {} },
       serverInfo: { name: "stoa-memory-mcp", version: "0.1.5" }
     });
-  } else if (rpc.method === "notifications/initialized") {
+  } else if (rpc.method === "ping") {
+    reply({});
+  } else if (typeof rpc.method === "string" && rpc.method.startsWith("notifications/")) {
     res.writeHead(204);
     res.end();
   } else if (rpc.method === "tools/list")
@@ -2335,7 +2388,7 @@ async function handleMcp(req, res) {
     });
   } else {
     const message = \`Method not found: \${rpc.method ?? ""}\`;
-    sendJson(res, 400, { jsonrpc: "2.0", id, error: { code: -32601, message } });
+    sendJson(res, 200, { jsonrpc: "2.0", id, error: { code: -32601, message } });
   }
 }
 
@@ -2343,6 +2396,10 @@ async function handleMcp(req, res) {
 var header = (req, name, max) => String(req.headers[name] || "").trim().slice(0, max);
 async function handlePhoneRequest(req, res, url, ip) {
   const send = (status, body) => sendJson(res, status, body, { "Cache-Control": "no-store" });
+  if (!ALLOW_LAN) {
+    send(403, { error: { message: "Phone access is disabled on this desktop" } });
+    return;
+  }
   if (!hasToken(req, COMPANION_TOKEN)) {
     send(401, { error: { message: "Unauthorized: valid Companion token required" } });
     return;
@@ -2570,9 +2627,25 @@ function isAllowedHost(hostHeader) {
   if (!hostHeader)
     return false;
   const h = hostHeader.toLowerCase().trim();
-  const bracketEnd = h.startsWith("[") ? h.indexOf("]") : -1;
-  const portAt = h.lastIndexOf(":");
-  const host = bracketEnd > 0 ? h.slice(0, bracketEnd + 1) : portAt > 0 ? h.slice(0, portAt) : h;
+  let host;
+  if (h.startsWith("[")) {
+    const bracketEnd = h.indexOf("]");
+    if (bracketEnd <= 0)
+      return false;
+    const rest = h.slice(bracketEnd + 1);
+    if (rest && !/^:\\d+$/.test(rest))
+      return false;
+    host = h.slice(0, bracketEnd + 1);
+  } else {
+    const portAt = h.lastIndexOf(":");
+    if (portAt > 0) {
+      if (!/^:\\d+$/.test(h.slice(portAt)))
+        return false;
+      host = h.slice(0, portAt);
+    } else {
+      host = h;
+    }
+  }
   if (host === "127.0.0.1" || host === "localhost" || host === "[::1]")
     return true;
   return ALLOW_LAN && (host.endsWith(".local") || isPrivateIpv4(host));

@@ -24,9 +24,22 @@ function isPrivateIpv4(host: string): boolean {
 function isAllowedHost(hostHeader: string | undefined): boolean {
   if (!hostHeader) return false;
   const h = hostHeader.toLowerCase().trim();
-  const bracketEnd = h.startsWith("[") ? h.indexOf("]") : -1;
-  const portAt = h.lastIndexOf(":");
-  const host = bracketEnd > 0 ? h.slice(0, bracketEnd + 1) : portAt > 0 ? h.slice(0, portAt) : h;
+  let host: string;
+  if (h.startsWith("[")) {
+    const bracketEnd = h.indexOf("]");
+    if (bracketEnd <= 0) return false;
+    const rest = h.slice(bracketEnd + 1);
+    if (rest && !/^:\d+$/.test(rest)) return false;
+    host = h.slice(0, bracketEnd + 1);
+  } else {
+    const portAt = h.lastIndexOf(":");
+    if (portAt > 0) {
+      if (!/^:\d+$/.test(h.slice(portAt))) return false;
+      host = h.slice(0, portAt);
+    } else {
+      host = h;
+    }
+  }
   if (host === "127.0.0.1" || host === "localhost" || host === "[::1]") return true;
   return ALLOW_LAN && (host.endsWith(".local") || isPrivateIpv4(host));
 }

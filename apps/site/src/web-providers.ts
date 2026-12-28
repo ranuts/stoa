@@ -153,10 +153,21 @@ export function defaultWebSettings(): WebSettings {
   };
 }
 
+export function isValidHttpUrl(raw: string): boolean {
+  const trimmed = raw.trim();
+  if (!/^https?:\/\//i.test(trimmed)) return false;
+  try {
+    const u = new URL(trimmed);
+    return (u.protocol === "https:" || u.protocol === "http:") && Boolean(u.hostname);
+  } catch {
+    return false;
+  }
+}
+
 export function isWebConfigured(settings: WebSettings): boolean {
   const key = (settings.keys[settings.providerId] ?? "").trim();
   if (settings.providerId === "custom") {
-    return Boolean(settings.customBaseUrl.trim() && settings.customModel.trim());
+    return Boolean(isValidHttpUrl(settings.customBaseUrl) && settings.customModel.trim());
   }
   return Boolean(key);
 }
@@ -312,6 +323,9 @@ export async function streamWebCompletion(
     settings.providerId === "custom"
       ? settings.customBaseUrl.trim().replace(/\/+$/, "")
       : preset.baseUrl;
+  if (!isValidHttpUrl(baseUrl)) {
+    throw new Error("Custom Base URL must be a valid http:// or https:// URL.");
+  }
   const extraHeaders: Record<string, string> = {};
   if (preset.protocol === "anthropic") {
     extraHeaders["anthropic-dangerous-direct-browser-access"] = "true";

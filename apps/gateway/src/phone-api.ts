@@ -7,7 +7,7 @@ import { lanIp } from "./net.ts";
 import { isRevoked, sawLanPeer } from "./peers.ts";
 import { getDesktopHostCapabilities } from "./platform/host-adapter.ts";
 import { captureScreenFrame, executeScreenInput, SCREEN_OFF } from "./screen.ts";
-import { COMPANION_TOKEN, isScreenShared } from "./settings.ts";
+import { ALLOW_LAN, COMPANION_TOKEN, isScreenShared } from "./settings.ts";
 import { hasToken, readJsonObject, sendJson } from "./util.ts";
 
 const header = (req: IncomingMessage, name: string, max: number) =>
@@ -21,6 +21,10 @@ export async function handlePhoneRequest(
   ip: string,
 ): Promise<void> {
   const send = (status: number, body: unknown) => sendJson(res, status, body, { "Cache-Control": "no-store" });
+  if (!ALLOW_LAN) {
+    send(403, { error: { message: "Phone access is disabled on this desktop" } });
+    return;
+  }
   if (!hasToken(req, COMPANION_TOKEN)) {
     send(401, { error: { message: "Unauthorized: valid Companion token required" } });
     return;

@@ -42,7 +42,7 @@ export function readBody(req: IncomingMessage): Promise<Buffer> {
       total += c.length;
       if (total > MAX_BODY_BYTES) {
         settled = true;
-        req.destroy();
+        req.pause();
         reject(new HttpError(413, "Request body too large"));
         return;
       }
@@ -52,6 +52,16 @@ export function readBody(req: IncomingMessage): Promise<Buffer> {
       if (settled) return;
       settled = true;
       resolve(Buffer.concat(chunks));
+    });
+    req.on("aborted", () => {
+      if (settled) return;
+      settled = true;
+      reject(new HttpError(400, "Request aborted"));
+    });
+    req.on("close", () => {
+      if (settled) return;
+      settled = true;
+      reject(new HttpError(400, "Request closed"));
     });
     req.on("error", (err) => {
       if (settled) return;

@@ -121,7 +121,9 @@ export async function handleMcp(req: IncomingMessage, res: ServerResponse): Prom
       capabilities: { tools: {} },
       serverInfo: { name: "stoa-memory-mcp", version: __STOA_APP_VERSION__ },
     });
-  } else if (rpc.method === "notifications/initialized") {
+  } else if (rpc.method === "ping") {
+    reply({});
+  } else if (typeof rpc.method === "string" && rpc.method.startsWith("notifications/")) {
     res.writeHead(204);
     res.end();
   } else if (rpc.method === "tools/list") reply({ tools: TOOLS });
@@ -138,6 +140,6 @@ export async function handleMcp(req: IncomingMessage, res: ServerResponse): Prom
     });
   } else {
     const message = `Method not found: ${rpc.method ?? ""}`;
-    sendJson(res, 400, { jsonrpc: "2.0", id, error: { code: -32601, message } });
+    sendJson(res, 200, { jsonrpc: "2.0", id, error: { code: -32601, message } });
   }
 }

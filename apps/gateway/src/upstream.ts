@@ -68,12 +68,27 @@ export function abortWhenClientLeaves(res: ServerResponse): AbortController {
   return ac;
 }
 
-/** Copies an upstream body to the client as it arrives, then ends the response. */
+/** Copies an upstream body to the client as it arrives, respecting backpressure, then ends the response. */
 export async function pipeBody(upstream: Response, res: ServerResponse): Promise<void> {
   if (upstream.body) {
-    for await (const chunk of upstream.body) res.write(chunk);
+    for await (const chunk of upstream.body) {
+      if (res.destroyed || res.writableEnded) break;
+      if (!res.write(chunk)) {
+        await new Promise<void>((resolve) => {
+          const done = () => {
+            res.off("drain", done);
+            res.off("close", done);
+            res.off("error", done);
+            resolve();
+          };
+          res.once("drain", done);
+          res.once("close", done);
+          res.once("error", done);
+        });
+      }
+    }
   }
-  res.end();
+  if (!res.destroyed && !res.writableEnded) res.end();
 }
 
 /** A copy of a request body without the credentials somebody pasted into it. */

@@ -35,10 +35,10 @@ test("every way to start Bun or Node uses a program the app may execute", () => 
   });
   // Node needs to be told that the script is a module
   expect(jsRuntimeCommand("node", SCRIPT, "linux").args).toEqual(["--input-type=module", "-e", SCRIPT]);
-  // On Windows the installed Bun runs a script file through cmd.exe
-  expect(jsRuntimeCommand("C:\\data/runtime/bin/bun.exe", "C:\\data\\a.mjs", "windows")).toEqual({
-    cmd: "cmd.exe",
-    args: ["/d", "/c", "call", "C:\\data\\runtime\\bin\\bun.exe", "C:\\data\\a.mjs"],
+  // On Windows the installed Bun runs a script file through PowerShell so paths with spaces work safely
+  expect(jsRuntimeCommand("C:\\Users\\Jane Doe/runtime/bin/bun.exe", "C:\\Users\\Jane Doe\\a.mjs", "windows")).toEqual({
+    cmd: "powershell.exe",
+    args: ["-NoProfile", "-Command", "& 'C:\\Users\\Jane Doe\\runtime\\bin\\bun.exe' 'C:\\Users\\Jane Doe\\a.mjs'"],
   });
 });
 

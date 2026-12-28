@@ -1,4 +1,4 @@
-import { computed, effect, keyboardFrame, safeArea, Scroll, signal, Text, View } from "nsh";
+import { computed, effect, keyboardFrame, safeArea, Scroll, signal, Text, untracked, View } from "nsh";
 import { Input } from "nsh/base";
 import { streamChat } from "../inference/client";
 import { getStrings, tr, type I18nKey, type Locale } from "../i18n";
@@ -53,10 +53,10 @@ export function CompareModal(props: CompareModalProps) {
       return;
     }
     abortCtrl?.abort();
-    promptDraft.set(props.initialPrompt());
+    promptDraft.set(untracked(() => props.initialPrompt()));
     paneA.set({ optionIdx: 0, content: "", running: false, error: "" });
     paneB.set({
-      optionIdx: props.options().length > 1 ? 1 : 0,
+      optionIdx: untracked(() => props.options().length) > 1 ? 1 : 0,
       content: "",
       running: false,
       error: "",

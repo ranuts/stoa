@@ -5,20 +5,24 @@ import {
   isAcpRpcRequest,
   isAcpRpcResponse,
   matchAcpModeId,
+  matchAcpThoughtLevelOption,
   normalizeAcpSessionUpdate,
   selectAcpPermissionOption,
   type AcpAgentCapabilities,
+  type AcpConfigOption,
   type AcpContentBlock,
   type AcpInitializeResult,
+  type AcpModeInfo,
   type AcpModelInfo,
   type AcpNormalizedToolEvent,
   type AcpPermissionRequestParams,
   type AcpPromptResult,
   type AcpSessionNewResult,
 } from "@stoa/core/protocol";
+import { assessToolRisk } from "./harness/hitl";
 import type { StreamChatResult } from "./inference/client";
 import { detectPlatform, userProgramPath } from "./platform";
-import type { TurnMetrics } from "./types";
+import type { ReasoningEffort, TurnMetrics } from "./types";
 
 export interface AcpServerLaunchSpec {
   /** Stable pool key (e.g. `agy`, `claude`, `codex`, `gemini`). */
@@ -37,15 +41,18 @@ export interface AcpTurnCallbacks {
     toolName: string;
     summary: string;
     detail: string;
+    riskLevel?: "normal" | "high";
     options: Array<{ id: string; label: string; kind?: string }>;
   }) => Promise<"allow-once" | "allow-session" | "deny">;
 }
 
 export interface AcpPromptTurnInput {
   launch: AcpServerLaunchSpec;
-  promptBlocks: AcpContentBlock[];
+  /** Lazily builds prompt blocks AFTER session resume status is known so fallback never drops history. */
+  buildPromptBlocks: (resumed: boolean, caps?: AcpAgentCapabilities) => Promise<AcpContentBlock[]> | AcpContentBlock[];
   modelId?: string;
-  permissionMode: "readonly" | "ask" | "auto";
+  reasoningEffort?: ReasoningEffort;
+  permissionMode: () => "readonly" | "ask" | "auto";
   resumeSessionId?: string;
   signal?: AbortSignal;
   callbacks: AcpTurnCallbacks;
@@ -60,6 +67,26 @@ interface PendingRpc {
 const POOL_IDLE_TTL_MS = 10 * 60_000;
 const RPC_DEFAULT_TIMEOUT_MS = 30_000;
 const PROMPT_IDLE_TIMEOUT_MS = 5 * 60_000;
+const CANCEL_GRACE_MS = 2500;
+
+function raceWithSignal<T>(promise: Promise<T>, signal?: AbortSignal): Promise<T> {
+  if (!signal) return promise;
+  if (signal.aborted) return Promise.reject(new Error("Request aborted"));
+  return new Promise<T>((resolve, reject) => {
+    const onAbort = () => reject(new Error("Request aborted"));
+    signal.addEventListener("abort", onAbort, { once: true });
+    promise.then(
+      (v) => {
+        signal.removeEventListener("abort", onAbort);
+        resolve(v);
+      },
+      (err) => {
+        signal.removeEventListener("abort", onAbort);
+        reject(err);
+      },
+    );
+  });
+}
 
 /**
  * Persistent JSON-RPC 2.0 over stdio client for any Agent Client Protocol (ACP v1) server
@@ -73,10 +100,14 @@ export class AcpClient {
   private stderrBuf = "";
   private activeSessionId: string | null = null;
   private activeCallbacks: AcpTurnCallbacks | null = null;
-  private activePermissionMode: "readonly" | "ask" | "auto" = "ask";
+  private activePermissionMode: () => "readonly" | "ask" | "auto" = () => "ask";
   private activeTurnTouch: (() => void) | null = null;
   private activeTurnUsage: { promptTokens?: number; outputTokens?: number } = {};
   private idleCloseTimer: ReturnType<typeof setTimeout> | null = null;
+  private initPromise: Promise<AcpInitializeResult> | null = null;
+  private turnChain: Promise<unknown> = Promise.resolve();
+  private lastKnownModes: AcpModeInfo[] | undefined;
+  private lastKnownConfigOptions: AcpConfigOption[] | undefined;
   private readonly onDispose?: () => void;
 
   public initialized: AcpInitializeResult | null = null;
@@ -200,7 +231,14 @@ export class AcpClient {
         if (this.activeSessionId && sid && sid !== this.activeSessionId) return;
         const update = parsed.params.update;
         if (!update || typeof update !== "object") return;
-        const normalized = normalizeAcpSessionUpdate(update as Record<string, unknown>);
+        const updObj = update as Record<string, unknown>;
+        if (
+          updObj.sessionUpdate === "config_option_update" &&
+          Array.isArray(updObj.configOptions)
+        ) {
+          this.lastKnownConfigOptions = updObj.configOptions as AcpConfigOption[];
+        }
+        const normalized = normalizeAcpSessionUpdate(updObj);
         if (!normalized) return;
         if (normalized.kind === "content") {
           this.activeCallbacks?.onDelta?.({ content: normalized.text });
@@ -236,28 +274,41 @@ export class AcpClient {
       this.activeTurnTouch?.();
       const req = params as unknown as AcpPermissionRequestParams;
       const options = Array.isArray(req.options) ? req.options : [];
+      const mode = this.activePermissionMode();
+      const rawToolObj = req.toolCall as
+        | { name?: string; title?: string; kind?: string; rawInput?: unknown }
+        | undefined;
+      const toolName = String(
+        rawToolObj?.name ?? rawToolObj?.title ?? rawToolObj?.kind ?? "Agent action",
+      );
+      const summary = String(rawToolObj?.title ?? toolName);
+      const detail =
+        rawToolObj?.rawInput !== undefined
+          ? (() => {
+              try {
+                return JSON.stringify(rawToolObj.rawInput, null, 2);
+              } catch {
+                return String(rawToolObj.rawInput);
+              }
+            })()
+          : summary;
+      const risk = assessToolRisk(
+        /command|bash|shell|exec/i.test(toolName) ? "run_shell" : toolName,
+        detail,
+      );
+
       let decision: "allow-once" | "allow-session" | "deny";
-      if (this.activePermissionMode === "auto") {
-        decision = "allow-once";
-      } else if (this.activePermissionMode === "readonly") {
+      if (mode === "readonly") {
         decision = "deny";
+      } else if (mode === "auto" && risk.level !== "high") {
+        decision = "allow-once";
       } else if (this.activeCallbacks?.onPermissionRequest) {
-        const title = String(req.toolCall?.title ?? req.toolCall?.kind ?? "Agent action");
-        const detail =
-          req.toolCall?.rawInput !== undefined
-            ? (() => {
-                try {
-                  return JSON.stringify(req.toolCall.rawInput, null, 2);
-                } catch {
-                  return String(req.toolCall.rawInput);
-                }
-              })()
-            : title;
         try {
           decision = await this.activeCallbacks.onPermissionRequest({
-            toolName: title,
-            summary: title,
+            toolName,
+            summary,
             detail,
+            riskLevel: risk.level,
             options: options.map((o) => ({
               id: o.optionId,
               label: o.name || o.kind || o.optionId,
@@ -287,7 +338,6 @@ export class AcpClient {
       return;
     }
 
-    // Unsupported client capability request: return standard JSON-RPC Method Not Found
     try {
       this.sendRaw({
         jsonrpc: "2.0",
@@ -315,34 +365,58 @@ export class AcpClient {
     this.onDispose?.();
   }
 
-  async initialize(): Promise<AcpInitializeResult> {
-    if (this.initialized) return this.initialized;
-    const res = await this.request<Record<string, unknown>>("initialize", {
-      protocolVersion: 1,
-      clientCapabilities: {
-        fs: { readTextFile: false, writeTextFile: false },
-        terminal: false,
-      },
-      clientInfo: { name: "stoa", version: "0.1.5" },
-    });
-    this.initialized = res as unknown as AcpInitializeResult;
-    return this.initialized;
+  initialize(): Promise<AcpInitializeResult> {
+    if (this.initialized) return Promise.resolve(this.initialized);
+    if (!this.initPromise) {
+      this.initPromise = this.request<Record<string, unknown>>("initialize", {
+        protocolVersion: 1,
+        clientCapabilities: {
+          fs: { readTextFile: false, writeTextFile: false },
+          terminal: false,
+        },
+        clientInfo: { name: "stoa", version: "0.1.5" },
+      })
+        .then((res) => {
+          this.initialized = res as unknown as AcpInitializeResult;
+          return this.initialized;
+        })
+        .catch((err) => {
+          this.initPromise = null;
+          throw err;
+        });
+    }
+    return this.initPromise;
   }
 
-  async ensureSession(cwd: string, resumeSessionId?: string): Promise<AcpSessionNewResult> {
+  async ensureSession(
+    cwd: string,
+    resumeSessionId?: string,
+  ): Promise<{ session: AcpSessionNewResult; resumed: boolean }> {
     if (resumeSessionId && this.knownSessions.has(resumeSessionId)) {
-      return this.knownSessions.get(resumeSessionId)!;
+      return { session: this.knownSessions.get(resumeSessionId)!, resumed: true };
     }
-    if (resumeSessionId && this.capabilities?.loadSession) {
+    const canLoad = Boolean(
+      this.capabilities?.loadSession || this.capabilities?.sessionCapabilities?.load,
+    );
+    if (resumeSessionId && canLoad) {
       try {
-        await this.request("session/load", {
+        const res = (await this.request("session/load", {
           sessionId: resumeSessionId,
           cwd,
           mcpServers: [],
-        });
-        const loaded: AcpSessionNewResult = { sessionId: resumeSessionId };
+        })) as unknown as Partial<AcpSessionNewResult>;
+        const modes = res.modes ?? (this.lastKnownModes ? { availableModes: this.lastKnownModes } : undefined);
+        const configOptions = res.configOptions ?? this.lastKnownConfigOptions;
+        if (modes?.availableModes) this.lastKnownModes = modes.availableModes;
+        if (configOptions) this.lastKnownConfigOptions = configOptions;
+        const loaded: AcpSessionNewResult = {
+          ...res,
+          sessionId: resumeSessionId,
+          modes,
+          configOptions,
+        };
         this.knownSessions.set(resumeSessionId, loaded);
-        return loaded;
+        return { session: loaded, resumed: true };
       } catch {
         // Session expired or belongs to another daemon — fall through to fresh session/new
       }
@@ -354,78 +428,136 @@ export class AcpClient {
     if (!created.sessionId) {
       throw new Error("ACP session/new returned no sessionId");
     }
+    if (created.modes?.availableModes) this.lastKnownModes = created.modes.availableModes;
+    if (created.configOptions) this.lastKnownConfigOptions = created.configOptions;
     this.knownSessions.set(created.sessionId, created);
-    return created;
+    return { session: created, resumed: false };
   }
 
-  async runPromptTurn(input: AcpPromptTurnInput): Promise<StreamChatResult> {
+  runPromptTurn(input: AcpPromptTurnInput): Promise<StreamChatResult> {
+    const exec = this.turnChain
+      .catch(() => undefined)
+      .then(() => this.runPromptTurnSerial(input));
+    this.turnChain = exec.catch(() => undefined);
+    return exec;
+  }
+
+  private async runPromptTurnSerial(input: AcpPromptTurnInput): Promise<StreamChatResult> {
     const startedAt = Date.now();
-    await this.initialize();
+    await raceWithSignal(this.initialize(), input.signal);
     const cwd = input.launch.cwd || os.homedir() || "/";
-    const session = await this.ensureSession(cwd, input.resumeSessionId);
-    input.callbacks.onSessionId?.(session.sessionId);
+    const { session, resumed } = await raceWithSignal(
+      this.ensureSession(cwd, input.resumeSessionId),
+      input.signal,
+    );
+
+    if (input.signal?.aborted) {
+      throw new Error("Request aborted");
+    }
 
     if (input.modelId && input.modelId.trim()) {
-      await this.request("session/set_model", {
-        sessionId: session.sessionId,
-        modelId: input.modelId.trim(),
-      }).catch(() => undefined);
+      await raceWithSignal(
+        this.request("session/set_model", {
+          sessionId: session.sessionId,
+          modelId: input.modelId.trim(),
+        }).catch(() => undefined),
+        input.signal,
+      );
     }
 
-    const mappedMode = matchAcpModeId(input.permissionMode, session.modes?.availableModes);
+    const availableModes = session.modes?.availableModes ?? this.lastKnownModes;
+    const mappedMode = matchAcpModeId(input.permissionMode(), availableModes);
     if (mappedMode) {
-      await this.request("session/set_mode", {
-        sessionId: session.sessionId,
-        modeId: mappedMode,
-      }).catch(() => undefined);
+      await raceWithSignal(
+        this.request("session/set_mode", {
+          sessionId: session.sessionId,
+          modeId: mappedMode,
+        }).catch(() => undefined),
+        input.signal,
+      );
     }
 
+    const configOptions = session.configOptions ?? this.lastKnownConfigOptions;
+    const thoughtOpt = matchAcpThoughtLevelOption(input.reasoningEffort, configOptions);
+    if (thoughtOpt) {
+      await raceWithSignal(
+        this.request("session/set_config_option", {
+          sessionId: session.sessionId,
+          configId: thoughtOpt.configId,
+          value: thoughtOpt.value,
+        }).catch(() => undefined),
+        input.signal,
+      );
+    }
+
+    const promptBlocks = await input.buildPromptBlocks(resumed, this.capabilities);
+    if (input.signal?.aborted) {
+      throw new Error("Request aborted");
+    }
+
+    input.callbacks.onSessionId?.(session.sessionId);
     this.activeSessionId = session.sessionId;
     this.activeCallbacks = input.callbacks;
     this.activePermissionMode = input.permissionMode;
     this.activeTurnUsage = {};
 
+    let cancelGraceTimer: ReturnType<typeof setTimeout> | null = null;
+    let idleWatchdog: ReturnType<typeof setTimeout> | null = null;
+    let forceReject: ((err: Error) => void) | null = null;
+
     const onAbort = () => {
       this.notify("session/cancel", { sessionId: session.sessionId });
+      if (!cancelGraceTimer) {
+        cancelGraceTimer = setTimeout(() => {
+          this.close();
+          forceReject?.(new Error("Request aborted"));
+        }, CANCEL_GRACE_MS);
+      }
     };
     if (input.signal) {
-      if (input.signal.aborted) {
-        this.activeCallbacks = null;
-        this.activeSessionId = null;
-        throw new Error("Request aborted");
-      }
       input.signal.addEventListener("abort", onAbort, { once: true });
     }
 
     try {
-      // Extend RPC watchdog whenever streaming updates or permission prompts arrive
-      let idleWatchdog: ReturnType<typeof setTimeout> | null = null;
       const promptPromise = this.request<Record<string, unknown>>(
         "session/prompt",
-        { sessionId: session.sessionId, prompt: input.promptBlocks },
+        { sessionId: session.sessionId, prompt: promptBlocks },
         PROMPT_IDLE_TIMEOUT_MS * 6,
       );
-      const result = (await new Promise<AcpPromptResult>((resolve, reject) => {
+      const result = await new Promise<AcpPromptResult>((resolve, reject) => {
+        let settled = false;
+        const finishOk = (res: AcpPromptResult) => {
+          if (settled) return;
+          settled = true;
+          if (idleWatchdog) clearTimeout(idleWatchdog);
+          if (cancelGraceTimer) clearTimeout(cancelGraceTimer);
+          resolve(res);
+        };
+        const finishErr = (err: Error) => {
+          if (settled) return;
+          settled = true;
+          if (idleWatchdog) clearTimeout(idleWatchdog);
+          if (cancelGraceTimer) clearTimeout(cancelGraceTimer);
+          reject(err);
+        };
+        forceReject = finishErr;
         const resetWatchdog = () => {
+          if (settled) return;
           if (idleWatchdog) clearTimeout(idleWatchdog);
           idleWatchdog = setTimeout(() => {
             this.notify("session/cancel", { sessionId: session.sessionId });
-            reject(new Error("ACP turn timed out (5m idle)"));
+            // Tear down wedged server so it never poisons future pooled turns
+            this.close();
+            finishErr(new Error("ACP turn timed out (5m idle)"));
           }, PROMPT_IDLE_TIMEOUT_MS);
         };
         this.activeTurnTouch = resetWatchdog;
         resetWatchdog();
         promptPromise.then(
-          (res) => {
-            if (idleWatchdog) clearTimeout(idleWatchdog);
-            resolve(res as unknown as AcpPromptResult);
-          },
-          (err) => {
-            if (idleWatchdog) clearTimeout(idleWatchdog);
-            reject(err);
-          },
+          (res) => finishOk(res as unknown as AcpPromptResult),
+          (err) => finishErr(err instanceof Error ? err : new Error(String(err))),
         );
-      })) as AcpPromptResult;
+      });
 
       if (input.signal?.aborted) {
         throw new Error("Request aborted");
@@ -449,6 +581,8 @@ export class AcpClient {
         incomplete: stopReason === "cancelled" ? true : undefined,
       };
     } finally {
+      if (idleWatchdog) clearTimeout(idleWatchdog);
+      if (cancelGraceTimer) clearTimeout(cancelGraceTimer);
       this.activeTurnTouch = null;
       this.activeCallbacks = null;
       this.activeSessionId = null;
@@ -480,6 +614,7 @@ export class AcpClient {
 }
 
 const activeClients = new Map<string, AcpClient>();
+const creatingClients = new Map<string, Promise<AcpClient>>();
 
 function poolKeyOf(spec: AcpServerLaunchSpec): string {
   return `${spec.key}::${spec.binaryPath}::${spec.cwd ?? ""}`;
@@ -491,12 +626,25 @@ export async function getOrCreateAcpClient(spec: AcpServerLaunchSpec): Promise<A
   if (existing && existing.isAlive) {
     return existing;
   }
-  const mergedPath = await userProgramPath();
-  const client = new AcpClient(spec, mergedPath, () => {
-    if (activeClients.get(key) === client) activeClients.delete(key);
-  });
-  activeClients.set(key, client);
-  return client;
+  const pending = creatingClients.get(key);
+  if (pending) return pending;
+
+  const createPromise = userProgramPath()
+    .then((mergedPath) => {
+      const again = activeClients.get(key);
+      if (again && again.isAlive) return again;
+      const client = new AcpClient(spec, mergedPath, () => {
+        if (activeClients.get(key) === client) activeClients.delete(key);
+      });
+      activeClients.set(key, client);
+      return client;
+    })
+    .finally(() => {
+      if (creatingClients.get(key) === createPromise) creatingClients.delete(key);
+    });
+
+  creatingClients.set(key, createPromise);
+  return createPromise;
 }
 
 export function shutdownAllAcpClients(): void {
@@ -504,6 +652,24 @@ export function shutdownAllAcpClients(): void {
     client.close();
   }
   activeClients.clear();
+  creatingClients.clear();
+}
+
+function withClearedTimeout<T>(promise: Promise<T>, timeoutMs: number, label: string): Promise<T> {
+  let timer: ReturnType<typeof setTimeout> | null = null;
+  return new Promise<T>((resolve, reject) => {
+    timer = setTimeout(() => reject(new Error(label)), timeoutMs);
+    promise.then(
+      (v) => {
+        if (timer) clearTimeout(timer);
+        resolve(v);
+      },
+      (err) => {
+        if (timer) clearTimeout(timer);
+        reject(err);
+      },
+    );
+  });
 }
 
 /**
@@ -522,14 +688,12 @@ export async function probeAcpServer(
   const mergedPath = await userProgramPath();
   const client = new AcpClient(spec, mergedPath);
   try {
-    const init = await Promise.race([
-      client.initialize(),
-      new Promise<never>((_, rej) => setTimeout(() => rej(new Error("ACP probe timed out")), timeoutMs)),
-    ]);
-    const session = await Promise.race([
+    const init = await withClearedTimeout(client.initialize(), timeoutMs, "ACP probe timed out");
+    const { session } = await withClearedTimeout(
       client.ensureSession(spec.cwd || os.homedir() || "/"),
-      new Promise<never>((_, rej) => setTimeout(() => rej(new Error("ACP session/new timed out")), timeoutMs)),
-    ]);
+      timeoutMs,
+      "ACP session/new timed out",
+    );
     return {
       ok: true,
       version: init.agentInfo?.version ?? "",

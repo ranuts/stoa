@@ -167,7 +167,10 @@ export function isChromeMcpConnected(): boolean {
   return activeProc !== null && activeConn !== null;
 }
 
+let chromeConnectGen = 0;
+
 export function disconnectChromeMcp(): void {
+  chromeConnectGen++;
   for (const [, p] of pending) {
     clearTimeout(p.timer);
     p.reject(new Error("Chrome MCP disconnected"));
@@ -190,6 +193,7 @@ export function disconnectChromeMcp(): void {
  */
 export async function connectChromeMcp(onExit?: () => void): Promise<StdioMcpConnection> {
   disconnectChromeMcp();
+  const gen = chromeConnectGen;
 
   // If Stoa itself can read Chrome's DevToolsActivePort, pass --wsEndpoint directly
   // so the spawned Node child process never hits macOS TCC EPERM reading Chrome's container.
@@ -214,7 +218,18 @@ export async function connectChromeMcp(onExit?: () => void): Promise<StdioMcpCon
   }
 
   const command = await resolveChromeMcpBinary();
+  if (gen !== chromeConnectGen) {
+    throw new Error("Chrome MCP connection cancelled");
+  }
   const proc = await spawnMcpServer(command, [...connectArgs, "--no-usage-statistics"]);
+  if (gen !== chromeConnectGen) {
+    try {
+      proc.kill();
+    } catch {
+      // ignore
+    }
+    throw new Error("Chrome MCP connection cancelled");
+  }
   activeProc = proc;
 
   proc.on("stdout", (line) => {
@@ -284,6 +299,14 @@ export async function connectChromeMcp(onExit?: () => void): Promise<StdioMcpCon
         inputSchema: t.inputSchema ?? { type: "object", properties: {} },
       }));
 
+    if (gen !== chromeConnectGen || activeProc !== proc) {
+      try {
+        proc.kill();
+      } catch {
+        // ignore
+      }
+      throw new Error("Chrome MCP connection cancelled");
+    }
     activeConn = {
       name: "Local Chrome (CDP)",
       command,

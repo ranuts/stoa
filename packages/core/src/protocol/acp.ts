@@ -66,6 +66,15 @@ export interface AcpModeInfo {
   description?: string;
 }
 
+export interface AcpConfigOption {
+  id: string;
+  name?: string;
+  category?: string;
+  type?: string;
+  currentValue?: string;
+  options?: Array<{ value: string; name?: string }>;
+}
+
 export interface AcpSessionNewResult {
   sessionId: string;
   models?: {
@@ -76,6 +85,7 @@ export interface AcpSessionNewResult {
     currentModeId?: string;
     availableModes?: AcpModeInfo[];
   };
+  configOptions?: AcpConfigOption[];
 }
 
 export type AcpContentBlock =
@@ -191,11 +201,42 @@ export function matchAcpModeId(
     permissionMode === "readonly"
       ? [/^plan$/i, /read[-_ ]?only/i, /plan/i]
       : permissionMode === "auto"
-        ? [/^accept[-_]?edits$/i, /^auto$/i, /^bypass/i, /accept/i]
+        ? [/^accept[-_]?edits$/i, /^auto([-_ ]?edit)?$/i, /^yolo$/i, /^bypass/i, /accept/i]
         : [/^default$/i, /^manual$/i, /^ask$/i, /review/i, /^plan$/i];
   for (const re of patterns) {
     const hit = availableModes.find((m) => re.test(m.id) || (m.name && re.test(m.name)));
     if (hit) return hit.id;
+  }
+  return null;
+}
+
+/**
+ * Matches Stoa's `reasoningEffort` to an ACP session's `thought_level` / reasoning
+ * `configOption` (if advertised by the ACP server).
+ */
+export function matchAcpThoughtLevelOption(
+  effort: string | undefined,
+  configOptions?: readonly AcpConfigOption[],
+): { configId: string; value: string } | null {
+  if (!effort || !configOptions || configOptions.length === 0) return null;
+  const opt = configOptions.find(
+    (c) =>
+      c.id === "thought_level" ||
+      c.category === "thought_level" ||
+      /thought|reasoning|effort/i.test(c.id),
+  );
+  if (!opt || !Array.isArray(opt.options) || opt.options.length === 0) return null;
+  const candidates =
+    effort === "xhigh"
+      ? ["xhigh", "max", "high"]
+      : effort === "none"
+        ? ["none", "off", "minimal", "low"]
+        : [effort];
+  for (const c of candidates) {
+    const hit = opt.options.find(
+      (o) => o.value.toLowerCase() === c.toLowerCase() || (o.name && o.name.toLowerCase() === c.toLowerCase()),
+    );
+    if (hit) return { configId: opt.id, value: hit.value };
   }
   return null;
 }
@@ -244,7 +285,9 @@ export function normalizeAcpSessionUpdate(
   }
   if (kind === "tool_call" || kind === "tool_call_update") {
     const id = String(update.toolCallId ?? update.id ?? `acp_tc_${Date.now()}`);
-    const title = String(update.title ?? update.name ?? update.kind ?? "tool");
+    const rawName = typeof update.name === "string" && update.name.trim() ? update.name.trim() : "";
+    const rawTitle = typeof update.title === "string" && update.title.trim() ? update.title.trim() : "";
+    const name = rawName || rawTitle || String(update.kind ?? "tool");
     const rawStatus = String(update.status ?? "").toLowerCase();
     const phase: AcpNormalizedToolEvent["phase"] =
       rawStatus === "completed" || rawStatus === "done" || rawStatus === "success"
@@ -258,8 +301,14 @@ export function normalizeAcpSessionUpdate(
       ? (update.locations as Array<{ path?: string }>)
       : [];
     const filePath = locations.find((l) => typeof l.path === "string" && l.path.trim())?.path;
-    const rawInput = update.rawInput ?? update.input;
-    const args = stringifyCompact(rawInput) || (filePath ? JSON.stringify({ path: filePath }) : "{}");
+    const rawInput = update.rawInput ?? update.args ?? update.input;
+    const args =
+      stringifyCompact(rawInput) ||
+      (filePath
+        ? JSON.stringify({ path: filePath })
+        : rawTitle && rawTitle !== name
+          ? JSON.stringify({ summary: rawTitle })
+          : "{}");
     const rawOutText =
       extractTextFromContentField(update.content) ||
       stringifyCompact(update.rawOutput ?? update.output);
@@ -267,13 +316,13 @@ export function normalizeAcpSessionUpdate(
     const isEdit =
       toolKind === "edit" ||
       toolKind === "write" ||
-      /edit|write|create|patch/i.test(title);
+      /edit|write|create|patch/i.test(`${name} ${rawTitle}`);
     return {
       kind: "tool",
       tool: {
         phase,
         id,
-        name: title,
+        name,
         args,
         result: rawOutText ? rawOutText.slice(0, 2000) : undefined,
         filePath,

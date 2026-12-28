@@ -515,7 +515,7 @@ export function MessageList(props: MessageListProps) {
                               {(msg().plan ?? []).length}
                             </Text>
                           </View>
-                          <Each of={msg().plan ?? []} key={(step) => step.title}>
+                          <Each of={msg().plan ?? []} key={(step) => step.id ?? step.title}>
                             {(step) => (
                               <View class="flex-row items-center gap-2">
                                 <Text
@@ -578,7 +578,7 @@ export function MessageList(props: MessageListProps) {
                       <If
                         when={
                           !isUser() &&
-                          props.isGenerating() &&
+                          isStreamingThis() &&
                           !liveContent() &&
                           !liveReasoning() &&
                           !msg().toolCalls?.length

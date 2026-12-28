@@ -2,6 +2,7 @@ import { afterEach, beforeEach, describe, expect, test } from "bun:test";
 import {
   completeOpenRouterOAuthIfPresent,
   defaultWebSettings,
+  isValidHttpUrl,
   startOpenRouterOAuth,
   streamWebCompletion,
   type WebMessage,
@@ -269,5 +270,29 @@ describe("web settings storage", () => {
 
     saveWebSettings({ ...tabA, keyStorage: "session", keys: { gemini: "g-3" } }, local, memoryStore());
     expect(followWebSettings(tabA, local, memoryStore())).toMatchObject({ keyStorage: "session", keys: { openai: "sk-1" } });
+  });
+
+  test("rejects non-http(s) custom base URLs in validation and streamWebCompletion", async () => {
+    expect(isValidHttpUrl("https://api.example.com/v1")).toBe(true);
+    expect(isValidHttpUrl("http://127.0.0.1:8080/v1")).toBe(true);
+    expect(isValidHttpUrl("javascript:alert(1)")).toBe(false);
+    expect(isValidHttpUrl("file:///etc/passwd")).toBe(false);
+    expect(isValidHttpUrl("")).toBe(false);
+
+    const badSettings: WebSettings = {
+      ...defaultWebSettings(),
+      providerId: "custom",
+      customBaseUrl: "javascript:alert(1)",
+      customModel: "my-model",
+    };
+    const ac = new AbortController();
+    await expect(
+      streamWebCompletion(
+        { id: "t1", title: "t", messages: [{ id: "m1", role: "user", content: "hi", createdAt: 0 }], createdAt: 0, updatedAt: 0 },
+        badSettings,
+        ac.signal,
+        { onDelta: () => undefined },
+      ),
+    ).rejects.toThrow(/http/i);
   });
 });

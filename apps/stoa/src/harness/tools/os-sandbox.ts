@@ -86,6 +86,11 @@ export function buildSeatbeltProfile(
     for (const dir of Array.from(new Set(allowedSubpaths))) {
       lines.push(`(allow file-write* (subpath "${escapeSeatbeltString(dir)}"))`);
     }
+    // Re-deny writes to sensitive credential dirs and Stoa dataDir AFTER workspace-write
+    // (Seatbelt is last-match-wins, so binding $HOME as workspace must never allow writing ~/.ssh etc.)
+    for (const dir of Array.from(new Set(deniedReadSubpaths))) {
+      lines.push(`(deny file-write* (subpath "${escapeSeatbeltString(dir)}"))`);
+    }
   }
 
   return lines.join("\n");

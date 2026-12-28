@@ -3,7 +3,7 @@ import { tr, type Locale, type UiStrings } from "../i18n";
 import type { ProcessView } from "../storage";
 import { parseStreamingBlocksCached } from "../stream-smooth";
 import { getMonoFontFamily } from "../theme";
-import type { ArtifactItem, ToolCallRecord, TurnMetrics } from "../types";
+import type { ArtifactItem, PlanStep, ToolCallRecord, TurnMetrics } from "../types";
 import { Icon } from "./Icon";
 import { MarkdownBlocks } from "./MarkdownBlocks";
 import { ToolActivityTimeline } from "./ToolActivityTimeline";
@@ -94,6 +94,7 @@ export interface TurnProcessViewProps {
   messageId: string;
   reasoning: () => string;
   tools: () => ToolCallRecord[];
+  plan?: () => PlanStep[];
   recalledMemories?: () => string[];
   ragExcerpts?: () => Array<{ source: string; snippet: string }>;
   metrics: () => TurnMetrics | undefined;
@@ -135,11 +136,15 @@ export function TurnProcessView(props: TurnProcessViewProps) {
 
   const hasReasoning = () => cleanReasoningText(props.reasoning()).trim().length > 0;
   const hasTools = () => props.tools().length > 0;
+  const planSteps = () => props.plan?.() ?? [];
+  const keyedPlanSteps = () =>
+    planSteps().map((step, i) => ({ ...step, _key: step.id ?? `${i}:${step.title}` }));
+  const hasPlan = () => planSteps().length > 0;
   const memories = () => props.recalledMemories?.() ?? [];
   const ragExcerpts = () => props.ragExcerpts?.() ?? [];
   const hasRecalledContext = () => memories().length > 0 || ragExcerpts().length > 0;
-  const hasAny = () => hasReasoning() || hasTools() || hasRecalledContext();
-  const isReasoningOnly = () => hasReasoning() && !hasTools() && !hasRecalledContext();
+  const hasAny = () => hasReasoning() || hasTools() || hasPlan() || hasRecalledContext();
+  const isReasoningOnly = () => hasReasoning() && !hasTools() && !hasPlan() && !hasRecalledContext();
 
   const processOpen = () => isProcessOpen(props.toggled(), props.processView(), props.running());
   // Reasoning alone has no rows to fold once it is done: its text is the body
@@ -249,7 +254,7 @@ export function TurnProcessView(props: TurnProcessViewProps) {
             {/* Borderless Reasoning Row with live 1-line summary & Markdown body */}
             <If when={hasReasoning()}>
               <View class="flex-col">
-                <If when={hasTools() || hasRecalledContext() || props.running()}>
+                <If when={hasTools() || hasPlan() || hasRecalledContext() || props.running()}>
                   <View
                     role="button"
                     class="py-1 px-1.5 -ml-1.5 rounded-lg hover:bg-muted/50 flex-row items-center gap-2 transition-colors"
@@ -290,6 +295,50 @@ export function TurnProcessView(props: TurnProcessViewProps) {
                     />
                   </Scroll>
                 </If>
+              </View>
+            </If>
+
+            {/* Settled Agent Plan Checklist */}
+            <If when={hasPlan()}>
+              <View class="ml-1.5 pl-3 border-l border-border/75 flex-col gap-1">
+                <View class="flex-row items-center justify-between gap-2 pb-0.5">
+                  <Text class="text-xs font-medium text-muted-foreground">
+                    {tr(props.locale(), "tools.taskPlan")}
+                  </Text>
+                  <Text class="text-xs text-muted-foreground/75" style={monoFont()}>
+                    {planSteps().filter((s) => s.status === "done").length} / {planSteps().length}
+                  </Text>
+                </View>
+                <Each of={keyedPlanSteps()} key={(step) => step._key}>
+                  {(step) => (
+                    <View class="flex-row items-center gap-2 py-0.5">
+                      <Text
+                        class={`text-xs ${
+                          step().status === "done"
+                            ? "text-accent font-semibold"
+                            : step().status === "in_progress"
+                              ? "text-foreground font-semibold"
+                              : "text-muted-foreground"
+                        }`}
+                      >
+                        {step().status === "done"
+                          ? "✓"
+                          : step().status === "in_progress"
+                            ? "●"
+                            : "○"}
+                      </Text>
+                      <Text
+                        class={`text-xs flex-1 ${
+                          step().status === "done"
+                            ? "text-muted-foreground"
+                            : "text-foreground"
+                        }`}
+                      >
+                        {step().title}
+                      </Text>
+                    </View>
+                  )}
+                </Each>
               </View>
             </If>
 

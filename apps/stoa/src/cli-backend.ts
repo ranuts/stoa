@@ -48,6 +48,8 @@ export const cliDetectionDone = signal<boolean>(false);
 export interface DetectedCliAgent {
   id: CliAgentId;
   providerId: CloudProviderId;
+  baseUrl: string;
+  defaultModel: string;
   label: string;
   labelZh: string;
   installed: boolean;
@@ -55,6 +57,7 @@ export interface DetectedCliAgent {
   accountLabel?: string;
   /** Whether the agent is running over standard ACP v1 or raw CLI stream-json fallback. */
   transport?: "acp" | "cli";
+  acpAdapterInstallCmd?: string;
   discoveredModels: string[];
   binaryPath: string;
   version: string;
@@ -1123,7 +1126,7 @@ const agyDriver: CliAgentDriver = {
     if (cleanModel) {
       args.push("--model", cleanModel);
     }
-    if (input.reasoningEffort) {
+    if (input.reasoningEffort && input.reasoningEffort !== "none") {
       args.push("--effort", input.reasoningEffort);
     }
     if (input.permissionMode === "auto") {
@@ -1196,7 +1199,20 @@ export async function probeCliModelsByBaseUrl(baseUrl: string): Promise<string[]
   const driver = cliDrivers.get(id);
   if (!driver) return [];
   const bin = await resolveCliBinaryPath(driver.definition.binaryName);
-  if (!bin) return [...driver.definition.models];
+  if (!bin) {
+    const acpBin = await resolveAcpBinaryPath(driver.definition.acp);
+    if (acpBin && driver.definition.acp) {
+      const acpRes = await probeAcpServer({
+        key: driver.definition.id,
+        binaryPath: acpBin,
+        args: driver.definition.acp.args,
+      });
+      if (acpRes.models.length > 0) {
+        return acpRes.models.map((m) => m.modelId);
+      }
+    }
+    return [...driver.definition.models];
+  }
   const mergedPath = await userProgramPath();
   const home = (() => {
     try {
@@ -1249,10 +1265,13 @@ export async function detectInstalledCliAgents(): Promise<DetectedCliAgent[]> {
         return {
           id: def.id,
           providerId: def.providerId,
+          baseUrl: def.baseUrl,
+          defaultModel: def.defaultModel,
           label: def.label,
           labelZh: def.labelZh,
           installed: false,
           authStatus: "not_installed",
+          acpAdapterInstallCmd: def.acp?.adapterInstallCmd,
           discoveredModels: [...def.models],
           binaryPath: "",
           version: "",
@@ -1261,15 +1280,17 @@ export async function detectInstalledCliAgents(): Promise<DetectedCliAgent[]> {
         };
       }
       const primaryBin = bin || acpBin!;
-      const [version, probe] = await Promise.all([
+      const [cliVersion, probe] = await Promise.all([
         bin ? readCliVersion(bin, mergedPath) : Promise.resolve(""),
         bin
-          ? driver.probeAuthAndModels({
-              binaryPath: bin,
-              mergedPath,
-              home,
-              runProbe: runCliProbe,
-            })
+          ? driver
+              .probeAuthAndModels({
+                binaryPath: bin,
+                mergedPath,
+                home,
+                runProbe: runCliProbe,
+              })
+              .then((res) => ({ ...res, acpVersion: "" }))
           : probeAcpServer({
               key: def.id,
               binaryPath: acpBin!,
@@ -1281,20 +1302,24 @@ export async function detectInstalledCliAgents(): Promise<DetectedCliAgent[]> {
                 acpRes.models.length > 0
                   ? acpRes.models.map((m) => m.modelId)
                   : [...def.models],
+              acpVersion: acpRes.version || "",
             })),
       ]);
       return {
         id: def.id,
         providerId: def.providerId,
+        baseUrl: def.baseUrl,
+        defaultModel: def.defaultModel,
         label: def.label,
         labelZh: def.labelZh,
         installed: true,
         authStatus: probe.authStatus,
         accountLabel: probe.accountLabel,
         transport: acpBin ? "acp" : "cli",
+        acpAdapterInstallCmd: def.acp?.adapterInstallCmd,
         discoveredModels: probe.discoveredModels,
         binaryPath: primaryBin,
-        version,
+        version: cliVersion || probe.acpVersion,
         installCmd: def.installCmd,
         loginCmd: def.loginCmd,
       };
@@ -1392,7 +1417,7 @@ export interface StreamCliBackendParams {
   history: ChatMessage[];
   systemPrompt?: string;
   workspaceDir?: string;
-  permissionMode?: "ask" | "readonly" | "auto";
+  permissionMode?: "ask" | "readonly" | "auto" | (() => "ask" | "readonly" | "auto");
   reasoningEffort?: ReasoningEffort;
   resumeSessionId?: string;
   onSessionId?: (sessionId: string) => void;
@@ -1486,6 +1511,11 @@ export async function streamCliBackend(
     ? maskSecretsForCloud(params.systemPrompt).text
     : undefined;
 
+  const resolvePermissionMode = (): "ask" | "readonly" | "auto" =>
+    typeof params.permissionMode === "function"
+      ? params.permissionMode()
+      : (params.permissionMode ?? "ask");
+
   // ACP-First: prefer persistent JSON-RPC 2.0 Agent Client Protocol (real-time tool events,
   // plans, native images, and bidirectional HITL permission prompts) whenever an ACP binary exists.
   if (acpBinaryPath && def.acp) {
@@ -1496,51 +1526,82 @@ export async function streamCliBackend(
       args: def.acp.args,
       cwd,
     };
-    let acpEmittedAnyDelta = false;
+    let acpHadSideEffect = false;
+    let acpTempImageDir: string | null = null;
+    let acpTempImagePaths: string[] = [];
+    let acpClient: Awaited<ReturnType<typeof getOrCreateAcpClient>> | null = null;
     try {
-      const client = await getOrCreateAcpClient(launch);
-      await client.initialize();
-      const latestTurn = maskedHistory[maskedHistory.length - 1];
-      const useResume = Boolean(params.resumeSessionId);
-      const promptText =
-        useResume && latestTurn
-          ? latestTurn.content.trim() || "Please inspect the attached image(s)."
-          : buildCliConversationPrompt(maskedHistory, maskedSystemPrompt);
-      const promptBlocks: AcpContentBlock[] = [];
-      const supportsInlineImage = Boolean(client.capabilities?.promptCapabilities?.image);
-      const latestUser = [...params.history].reverse().find((m) => m.role === "user");
-      if (supportsInlineImage && latestUser?.images && latestUser.images.length > 0) {
-        for (const img of latestUser.images) {
-          const m = img.dataUrl.match(/^data:([^;]+);base64,(.+)$/);
-          if (m?.[1] && m[2]) {
-            promptBlocks.push({ type: "image", mimeType: m[1], data: m[2] });
-          }
-        }
-      }
-      promptBlocks.push({ type: "text", text: promptText });
-      return await client.runPromptTurn({
+      acpClient = await getOrCreateAcpClient(launch);
+      return await acpClient.runPromptTurn({
         launch,
-        promptBlocks,
+        buildPromptBlocks: async (resumed, caps) => {
+          const latestTurn = maskedHistory[maskedHistory.length - 1];
+          const baseText =
+            resumed && latestTurn
+              ? latestTurn.content.trim() || "Please inspect the attached image(s)."
+              : buildCliConversationPrompt(maskedHistory, maskedSystemPrompt);
+          const promptBlocks: AcpContentBlock[] = [];
+          const supportsInlineImage = Boolean(caps?.promptCapabilities?.image);
+          const latestUser = [...params.history].reverse().find((m) => m.role === "user");
+          let imageNote = "";
+          if (latestUser?.images && latestUser.images.length > 0) {
+            if (supportsInlineImage) {
+              for (const img of latestUser.images) {
+                const m = img.dataUrl.match(/^data:([^;]+);base64,(.+)$/);
+                if (m?.[1] && m[2]) {
+                  promptBlocks.push({ type: "image", mimeType: m[1], data: m[2] });
+                }
+              }
+            } else {
+              const materialized = await materializeLatestImages(params.history);
+              acpTempImageDir = materialized.dir;
+              acpTempImagePaths = materialized.paths;
+              imageNote = formatImageAttachmentNote(materialized.paths);
+            }
+          }
+          promptBlocks.push({ type: "text", text: `${imageNote}${baseText}` });
+          return promptBlocks;
+        },
         modelId: params.modelId || def.defaultModel,
-        permissionMode: params.permissionMode ?? "ask",
+        permissionMode: resolvePermissionMode,
+        reasoningEffort: params.reasoningEffort,
         resumeSessionId: params.resumeSessionId,
         signal: params.signal,
         callbacks: {
           onDelta: (d) => {
-            acpEmittedAnyDelta = true;
+            acpHadSideEffect = true;
             params.onDelta?.(d);
           },
-          onToolEvent: params.onToolEvent,
-          onPlanUpdate: params.onPlanUpdate,
+          onToolEvent: (ev) => {
+            acpHadSideEffect = true;
+            params.onToolEvent?.(ev);
+          },
+          onPlanUpdate: (entries) => {
+            acpHadSideEffect = true;
+            params.onPlanUpdate?.(entries);
+          },
           onSessionId: params.onSessionId,
-          onPermissionRequest: params.onPermissionRequest,
+          onPermissionRequest: params.onPermissionRequest
+            ? (req) => {
+                acpHadSideEffect = true;
+                return params.onPermissionRequest!(req);
+              }
+            : undefined,
         },
       });
     } catch (acpErr) {
-      if (params.signal?.aborted || acpEmittedAnyDelta || !binaryPath) {
+      if (params.signal?.aborted || acpHadSideEffect || !binaryPath) {
         throw acpErr;
       }
-      // If ACP server failed before streaming any output (e.g. older CLI without ACP flag), fall back to CLI pipe
+      // Close wedged/failed client before falling back to CLI pipe so it never poisons the pool
+      acpClient?.close();
+    } finally {
+      for (const p of acpTempImagePaths) {
+        await fs.unlink(p).catch(() => undefined);
+      }
+      if (acpTempImageDir) {
+        await fs.rmdir(acpTempImageDir).catch(() => undefined);
+      }
     }
   }
 
@@ -1569,7 +1630,7 @@ export async function streamCliBackend(
       systemPrompt: def.supportsSystemPromptFlag && !useResume ? maskedSystemPrompt : undefined,
       prompt: promptText,
       workspaceDir: params.workspaceDir,
-      permissionMode: params.permissionMode,
+      permissionMode: resolvePermissionMode(),
       reasoningEffort: params.reasoningEffort,
       resumeSessionId: useResume ? resumeId : undefined,
       persistSession: Boolean(params.onSessionId),
@@ -1657,6 +1718,7 @@ export async function streamCliBackend(
       let emittedAnyDelta = false;
       let sawToolSinceLastText = false;
       let authoritativeFallback = "";
+      let plainStdoutBuf = "";
       const deniedTools = new Set<string>();
       child.on("stdout", (line) => {
         if (settled) return;
@@ -1712,11 +1774,8 @@ export async function streamCliBackend(
         }
 
         const trimmed = line.trim();
-        if (trimmed && !trimmed.startsWith("{")) {
-          emittedAnyDelta = true;
-          const chunk = `${line}\n`;
-          streamedContent += chunk;
-          params.onDelta?.({ content: chunk });
+        if (trimmed && !trimmed.startsWith("{") && plainStdoutBuf.length < 32_768) {
+          plainStdoutBuf += `${line}\n`;
         }
       });
 
@@ -1746,6 +1805,10 @@ export async function streamCliBackend(
           streamedContent = finalFallbackContent;
           emittedAnyDelta = true;
           params.onDelta?.({ content: finalFallbackContent });
+        } else if (exitCode === 0 && !sawStructuredEvent && !streamedContent && plainStdoutBuf.trim()) {
+          streamedContent = plainStdoutBuf.trim();
+          emittedAnyDelta = true;
+          params.onDelta?.({ content: streamedContent });
         }
         if (deniedTools.size > 0) {
           params.onPermissionDenied?.(Array.from(deniedTools));
@@ -1754,7 +1817,9 @@ export async function streamCliBackend(
         if (outcome === "failed") {
           const detail =
             stderrBuf.trim().split("\n").slice(-3).join(" | ") ||
-            (!sawStructuredEvent && streamedContent.trim() ? streamedContent.trim().slice(0, 240) : "") ||
+            (!sawStructuredEvent && plainStdoutBuf.trim()
+              ? plainStdoutBuf.trim().split("\n").slice(-3).join(" | ").slice(0, 240)
+              : "") ||
             `exit code ${exitCode}`;
           const loginHint =
             /auth|login|unauthorized|not logged in|api key|credential/i.test(detail)

@@ -1,6 +1,7 @@
 import * as fs from "fs/promises";
 import os from "os";
 import process from "process";
+import { detectPlatform } from "../../platform";
 import { maskSecretsForCloud } from "../../secret-mask";
 import { tokenizeTs } from "ranlexer/ts";
 import type { RiskReasonCode } from "./registry";
@@ -471,7 +472,10 @@ export function isSpillFile(resolvedPath: string, dataDir = process.dataDir): bo
   if (!dataDir) return false;
   const dir = `${normalizePosixPath(dataDir)}/spills/`;
   const norm = normalizePosixPath(resolvedPath);
-  return norm.startsWith(dir) && /^[\w-]+\.txt$/.test(norm.slice(dir.length));
+  const caseFold = detectPlatform() === "windows";
+  const prefix = caseFold ? dir.toLowerCase() : dir;
+  const target = caseFold ? norm.toLowerCase() : norm;
+  return target.startsWith(prefix) && /^[\w-]+\.txt$/i.test(norm.slice(dir.length));
 }
 
 export function isSensitivePath(resolvedPath: string): boolean {

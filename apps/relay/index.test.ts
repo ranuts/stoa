@@ -399,6 +399,42 @@ describe("stoa-relay Worker & StoaRoom", () => {
     expect((lastDesktopMsg.peers ?? []).some((p) => p.id === "mob-revoked-1")).toBe(false);
   });
 
+  test("revoked mobile clientId is rejected with 403 revoked on GET /stoa/v1/status", async () => {
+    const { room, connect, send, storageMap } = createMockRoom();
+    storageMap.set("tokenHash", await sha256Hex(TOKEN));
+    const desktop = connect("desktop");
+    await send(desktop, { type: "revoke_peer", clientId: "mob-revoked-http" });
+
+    const byHeader = await room.fetch(
+      new Request("https://relay.internal/stoa/v1/status", {
+        headers: {
+          Authorization: `Bearer ${TOKEN}`,
+          "X-Stoa-Client-Id": "mob-revoked-http",
+        },
+      }),
+    );
+    expect(byHeader.status).toBe(403);
+    expect(await codeOf(byHeader)).toBe("revoked");
+
+    const byQuery = await room.fetch(
+      new Request("https://relay.internal/stoa/v1/status?clientId=mob-revoked-http", {
+        headers: { Authorization: `Bearer ${TOKEN}` },
+      }),
+    );
+    expect(byQuery.status).toBe(403);
+    expect(await codeOf(byQuery)).toBe("revoked");
+
+    const allowed = await room.fetch(
+      new Request("https://relay.internal/stoa/v1/status", {
+        headers: {
+          Authorization: `Bearer ${TOKEN}`,
+          "X-Stoa-Client-Id": "mob-clean-1",
+        },
+      }),
+    );
+    expect(allowed.status).toBe(200);
+  });
+
   test("rejects desktop admission when desktop secret is empty even if roomId matches empty sha256", async () => {
     const { room } = createMockRoom();
     const emptyShaPrefix = "e3b0c44298fc1c149afbf4c8996fb924";

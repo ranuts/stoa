@@ -221,6 +221,7 @@ export function TurnView(props: TurnViewProps) {
           messageId={reply()?.id ?? ""}
           reasoning={reasoning}
           tools={() => reply()?.toolCalls ?? []}
+          plan={() => reply()?.plan ?? []}
           recalledMemories={() => reply()?.recalledMemories ?? []}
           ragExcerpts={() => reply()?.ragExcerpts ?? []}
           metrics={() => reply()?.metrics}

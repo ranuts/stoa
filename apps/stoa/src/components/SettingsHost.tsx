@@ -1,5 +1,5 @@
 import * as fs from "fs/promises";
-import { batch, Clipboard } from "nsh";
+import { batch, Clipboard, effect } from "nsh";
 import { FileDialog, revealPath } from "nsh/desktop";
 import { checkAndDownloadOta } from "../ota-updater";
 import { restoreKvSlot, saveKvSlot } from "../inference/client";
@@ -73,18 +73,36 @@ export function SettingsHost(props: SettingsHostProps) {
     showNotice,
   } = props;
 
-  const keySaveTimers = new Map<string, ReturnType<typeof setTimeout>>();
+  const keySaveTimers = new Map<
+    string,
+    { timer: ReturnType<typeof setTimeout>; key: string; providerId?: string }
+  >();
+  const clearKeySaveTimers = () => {
+    for (const entry of keySaveTimers.values()) clearTimeout(entry.timer);
+    keySaveTimers.clear();
+  };
+  const flushKeySaveTimers = () => {
+    for (const entry of keySaveTimers.values()) {
+      clearTimeout(entry.timer);
+      void saveCloudApiKeySecure(entry.key, entry.providerId);
+    }
+    keySaveTimers.clear();
+  };
+  effect(() => {
+    if (!store.drawerOpen()) flushKeySaveTimers();
+  });
   const scheduleKeychainSave = (key: string, providerId?: string) => {
     const slot = providerId ?? "__active__";
     const prev = keySaveTimers.get(slot);
-    if (prev) clearTimeout(prev);
-    keySaveTimers.set(
-      slot,
-      setTimeout(() => {
+    if (prev) clearTimeout(prev.timer);
+    keySaveTimers.set(slot, {
+      key,
+      providerId,
+      timer: setTimeout(() => {
         keySaveTimers.delete(slot);
         void saveCloudApiKeySecure(key, providerId);
       }, 400),
-    );
+    });
   };
 
   return (
@@ -426,6 +444,7 @@ export function SettingsHost(props: SettingsHostProps) {
           showNotice(tr(store.locale(), "storage.prunedThreadsNotice", { count: res.removedCount }));
         }}
         onCredentialsCleared={() => {
+          clearKeySaveTimers();
           void actions.clearMcpTokens();
           batch(() => {
             store.cloudProviderKeys.set({});

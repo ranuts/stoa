@@ -246,8 +246,21 @@ function attachmentsDirPath(dataDir = process.dataDir): string | null {
   return `${dataDir}/attachments`;
 }
 
-function safeAttachmentFile(id: string): string {
-  return `${id.replace(/[^a-zA-Z0-9_-]/g, "_").slice(0, 64)}.b64`;
+function shortContentHash(text: string): string {
+  let h1 = 0x811c9dc5;
+  let h2 = 0x01000193;
+  for (let i = 0; i < text.length; i++) {
+    const ch = text.charCodeAt(i);
+    h1 = Math.imul(h1 ^ ch, 0x01000193) >>> 0;
+    h2 = Math.imul(h2 ^ (ch + i), 0x85ebca6b) >>> 0;
+  }
+  return `${h1.toString(36)}-${h2.toString(36)}`;
+}
+
+function safeAttachmentFile(id: string, dataUrl?: string): string {
+  const base = id.replace(/[^a-zA-Z0-9_-]/g, "_").slice(0, 44);
+  const suffix = dataUrl ? `-${shortContentHash(dataUrl)}` : "";
+  return `${base}${suffix}.b64`;
 }
 
 async function externalizeMessageImages(
@@ -270,7 +283,7 @@ async function externalizeMessageImages(
         img.dataUrl.startsWith("data:") &&
         img.dataUrl.length > EXTERNALIZE_IMAGE_THRESHOLD
       ) {
-        const fileName = safeAttachmentFile(img.id);
+        const fileName = safeAttachmentFile(img.id, img.dataUrl);
         const fullPath = `${aDir}/${fileName}`;
         try {
           if (!dirEnsured) {
@@ -278,7 +291,14 @@ async function externalizeMessageImages(
             dirEnsured = true;
           }
           if (!(await fs.exists(fullPath).catch(() => false))) {
-            await fs.writeFile(fullPath, img.dataUrl);
+            const tmpPath = `${fullPath}.${Date.now().toString(36)}.tmp`;
+            await fs.writeFile(tmpPath, img.dataUrl);
+            await fs.rename(tmpPath, fullPath).catch(async () => {
+              await fs.unlink(tmpPath).catch(() => undefined);
+              if (!(await fs.exists(fullPath).catch(() => false))) {
+                await fs.writeFile(fullPath, img.dataUrl);
+              }
+            });
           }
           nextImgs.push({ ...img, dataUrl: `${ATTACHMENT_PREFIX}${fileName}` });
           changed = true;

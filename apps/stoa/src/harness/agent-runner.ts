@@ -243,6 +243,7 @@ export async function executeAssistantTurn(ctx: AgentTurnContext): Promise<strin
       }),
       [send, tr(ctx.locale, "notices.longTextLocal")],
     );
+    if (ctx.abortSignal.aborted) throw new Error("Request aborted");
     autoCloud = answer === send;
   }
   const goesToCloud = autoCloud || ctx.routeTarget === "cloud";
@@ -316,11 +317,14 @@ export async function executeAssistantTurn(ctx: AgentTurnContext): Promise<strin
         let shouldSearch = true;
         if (!hasAnySearchProvider(ctx.searchApiConfig) && ctx.chromeMcpAutoConnect) {
           await ctx.connectChromeMcp();
+          if (ctx.abortSignal.aborted) throw new Error("Request aborted");
         }
         if (!hasAnySearchProvider(ctx.searchApiConfig)) {
           const decision = await ctx.requestWebSetup(rewritten);
+          if (ctx.abortSignal.aborted) throw new Error("Request aborted");
           if (decision === "connect-chrome") {
             const ok = await ctx.connectChromeMcp();
+            if (ctx.abortSignal.aborted) throw new Error("Request aborted");
             if (!ok) shouldSearch = false;
           } else if (decision === "open-settings") {
             ctx.openIntegrationsSettings();
@@ -411,6 +415,7 @@ export async function executeAssistantTurn(ctx: AgentTurnContext): Promise<strin
         rec.suggestedModelId,
         tr(ctx.locale, ROUTE_REASONS[rec.kind]),
       );
+      if (ctx.abortSignal.aborted) throw new Error("Request aborted");
       if (switched) {
         actualModelName = rec.suggestedModelId;
         routeReason = tr(ctx.locale, ROUTE_REASONS[rec.kind]);
@@ -577,6 +582,9 @@ export async function executeAssistantTurn(ctx: AgentTurnContext): Promise<strin
     }
   }
 
+  const invalidatedCliSessions = new Set<CliAgentId>();
+  let latestPlan: PlanStep[] | undefined;
+
   // Compacted while the CLI was answering, it has to start over to get the digest
   const markCliSynced = (agent: CliAgentId) =>
     ctx.updateSession(sessionId, (s) =>
@@ -585,11 +593,13 @@ export async function executeAssistantTurn(ctx: AgentTurnContext): Promise<strin
         : s,
     );
 
-  const forgetCliSession = (agent: CliAgentId) =>
+  const forgetCliSession = (agent: CliAgentId) => {
+    invalidatedCliSessions.add(agent);
     ctx.updateSession(sessionId, (s) => ({
       ...s,
       cliSyncedIds: { ...s.cliSyncedIds, [agent]: undefined },
     }));
+  };
 
   const invokeStream = async (
     hist: ChatMessage[],
@@ -616,9 +626,11 @@ export async function executeAssistantTurn(ctx: AgentTurnContext): Promise<strin
               // Never pollute external ACP/CLI agents with Stoa-internal tool instructions
               systemPrompt: cliUserSystem,
               workspaceDir: ctx.workspaceDir,
-              permissionMode: ctx.permissionMode(),
+              permissionMode: ctx.permissionMode,
               reasoningEffort: effectiveEffort,
-              resumeSessionId: cliMod.resumableCliSession(session, cliAgent),
+              resumeSessionId: invalidatedCliSessions.has(cliAgent)
+                ? undefined
+                : cliMod.resumableCliSession(session, cliAgent),
               onSessionId: (sid) => {
                 resumedCli = cliAgent;
                 ctx.updateSession(sessionId, (s) => ({
@@ -627,6 +639,20 @@ export async function executeAssistantTurn(ctx: AgentTurnContext): Promise<strin
                 }));
               },
               onToolEvent: (ev) => {
+                const status: "running" | "done" | "error" =
+                  ev.phase === "failed"
+                    ? "error"
+                    : ev.phase === "complete"
+                      ? "done"
+                      : "running";
+                const fallbackResult =
+                  ev.result !== undefined
+                    ? ev.result
+                    : ev.phase === "complete"
+                      ? "(completed)"
+                      : ev.phase === "failed"
+                        ? "Error: tool failed"
+                        : undefined;
                 const existingIdx = executedTools.findIndex((t) => t.id === ev.id);
                 if (existingIdx >= 0) {
                   const prev = executedTools[existingIdx];
@@ -634,14 +660,16 @@ export async function executeAssistantTurn(ctx: AgentTurnContext): Promise<strin
                     ...prev,
                     name: ev.name !== "tool" ? ev.name : prev.name,
                     args: ev.args && ev.args !== "{}" ? ev.args : prev.args,
-                    result: ev.result ?? prev.result,
+                    result: fallbackResult ?? prev.result,
+                    status,
                   };
                 } else {
                   executedTools.push({
                     id: ev.id,
                     name: ev.name,
                     args: ev.args || "{}",
-                    result: ev.result,
+                    result: fallbackResult,
+                    status,
                   });
                 }
                 if (ev.isEdit && ev.filePath) {
@@ -663,6 +691,7 @@ export async function executeAssistantTurn(ctx: AgentTurnContext): Promise<strin
                   title: e.title,
                   status: e.status,
                 }));
+                latestPlan = nextPlan;
                 ctx.updateSession(sessionId, (s) => ({
                   ...s,
                   messages: s.messages.map((m) =>
@@ -869,7 +898,6 @@ export async function executeAssistantTurn(ctx: AgentTurnContext): Promise<strin
 
     let guard = new RepeatCallGuard(responseLang);
     let extraMessages: Array<Record<string, unknown>> = [];
-    let latestPlan: PlanStep[] | undefined;
     let currentRes = res;
     let step = 0;
     let hitStepLimit = false;

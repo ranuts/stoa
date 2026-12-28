@@ -40,11 +40,23 @@ export function describeToolCall(
   const cleanName = external
     ? toolDisplayName(tc.name).replace(/_/g, " ")
     : tc.name.replace(/_/g, " ");
-  const firstVal = Object.values(parsed).find((v) => typeof v === "string" && v.trim());
+  const preferredKeys = ["file_path", "path", "command", "CommandLine", "query", "url", "summary"];
+  let summary = "";
+  for (const k of preferredKeys) {
+    const val = str(k);
+    if (val) {
+      summary = k === "file_path" || k === "path" ? shortPath(val) : val;
+      break;
+    }
+  }
+  if (!summary) {
+    const firstVal = Object.values(parsed).find((v) => typeof v === "string" && v.trim());
+    summary = typeof firstVal === "string" ? firstVal.trim() : "";
+  }
   return {
     icon: external ? "plug" : "terminal",
     verb: cleanName,
-    summary: typeof firstVal === "string" ? firstVal.trim() : "",
+    summary,
   };
 }
 
@@ -123,6 +135,10 @@ export function ToolActivityTimeline(props: ToolActivityTimelineProps) {
               const open = () => Boolean(expandedTools()[tc().id]);
               const desc = () => describeToolCall(tc(), props.locale());
               const statusTone = () => {
+                const explicit = tc().status;
+                if (explicit === "error") return "error";
+                if (explicit === "running") return props.running() ? "running" : "done";
+                if (explicit === "done") return "done";
                 const res = tc().result ?? "";
                 if (!res && props.running()) return "running";
                 if (/^(Error:|Tool .* timed out|\[Denied|\[Aborted)/i.test(res.trim())) return "error";
@@ -164,7 +180,12 @@ export function ToolActivityTimeline(props: ToolActivityTimelineProps) {
                         }`}
                       />
                       <Icon name={desc().icon} size={12} tone="muted" />
-                      <Text class="text-xs font-medium text-foreground">{desc().verb}</Text>
+                      <Text
+                        class="text-xs font-medium text-foreground shrink min-w-0"
+                        style={{ numberOfLines: 1 }}
+                      >
+                        {desc().verb}
+                      </Text>
                       <If when={Boolean(desc().summary)}>
                         <Text
                           class="text-xs text-muted-foreground flex-1"

@@ -126,6 +126,8 @@ export function setCloudVoiceEnabled(enabled: boolean): void {
 }
 
 let activeSpeaker: ChildProcess | null = null;
+const activeSynthesizers = new Set<ChildProcess>();
+let speakingActive = false;
 let speakGeneration = 0;
 
 function escapeXml(s: string): string {
@@ -175,6 +177,7 @@ function secMsGec(){
 const reqId=crypto.randomUUID().replace(/-/g,"");
 const url="wss://speech.platform.bing.com/consumer/speech/synthesize/readaloud/edge/v1?TrustedClientToken="+TOKEN+"&Sec-MS-GEC="+secMsGec()+"&Sec-MS-GEC-Version=2-143.0.3650.96&ConnectionId="+reqId;
 const ws=new WebSocket(url,{headers:{"User-Agent":"Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/143.0.0.0 Safari/537.36 Edg/143.0.0.0","Origin":"chrome-extension://jdiccldimpdaibmpdkjnbmckianbfold"}});
+ws.binaryType="arraybuffer";
 const chunks=[];
 let done=false;
 const timer=setTimeout(()=>{try{ws.close();}catch{}process.exit(1);},12000);
@@ -183,19 +186,25 @@ ws.onopen=()=>{
   ws.send('X-RequestId:'+reqId+'\\r\\nContent-Type:application/ssml+xml\\r\\nPath:ssml\\r\\n\\r\\n<speak version="1.0" xmlns="http://www.w3.org/2001/10/synthesis" xml:lang="'+xmlLang+'"><voice name="'+voice+'">'+text+'</voice></speak>');
 };
 ws.onmessage=async(ev)=>{
-  if(typeof ev.data==="string"){
-    if(ev.data.includes("Path:turn.end")){
-      done=true;
-      clearTimeout(timer);
-      if(!chunks.length)process.exit(1);
-      fs.writeFileSync(outPath,Buffer.concat(chunks));
-      ws.close();
-      process.exit(0);
+  try{
+    if(typeof ev.data==="string"){
+      if(ev.data.includes("Path:turn.end")){
+        done=true;
+        clearTimeout(timer);
+        if(!chunks.length)process.exit(1);
+        fs.writeFileSync(outPath,Buffer.concat(chunks));
+        ws.close();
+        process.exit(0);
+      }
+    }else{
+      const d=ev.data;
+      const buf=Buffer.isBuffer(d)?d:d instanceof ArrayBuffer?Buffer.from(d):ArrayBuffer.isView(d)?Buffer.from(d.buffer,d.byteOffset,d.byteLength):Buffer.from(await d.arrayBuffer());
+      const idx=buf.indexOf(Buffer.from("Path:audio\\r\\n"));
+      if(idx!==-1)chunks.push(buf.subarray(idx+12));
     }
-  }else{
-    const buf=Buffer.from(await ev.data.arrayBuffer());
-    const idx=buf.indexOf(Buffer.from("Path:audio\\r\\n"));
-    if(idx!==-1)chunks.push(buf.subarray(idx+12));
+  }catch{
+    clearTimeout(timer);
+    process.exit(1);
   }
 };
 ws.onerror=()=>{if(!done){clearTimeout(timer);process.exit(1);}};
@@ -204,6 +213,15 @@ ws.onclose=()=>{if(!done){clearTimeout(timer);process.exit(1);}};
 
 export function stopSpeaking(): void {
   speakGeneration++;
+  speakingActive = false;
+  for (const synth of activeSynthesizers) {
+    try {
+      synth.kill();
+    } catch {
+      // ignore
+    }
+  }
+  activeSynthesizers.clear();
   if (!activeSpeaker) return;
   const proc = activeSpeaker;
   activeSpeaker = null;
@@ -215,7 +233,7 @@ export function stopSpeaking(): void {
 }
 
 export function isSpeaking(): boolean {
-  return activeSpeaker !== null;
+  return speakingActive || activeSpeaker !== null || activeSynthesizers.size > 0;
 }
 
 function speakWithOsNativeFallback(
@@ -254,11 +272,13 @@ function speakWithOsNativeFallback(
     child.on("exit", () => {
       if (activeSpeaker === child) {
         activeSpeaker = null;
+        if (gen === speakGeneration) speakingActive = false;
         onEnd?.();
       }
     });
   } catch {
     activeSpeaker = null;
+    if (gen === speakGeneration) speakingActive = false;
     onEnd?.();
   }
 }
@@ -343,10 +363,17 @@ async function synthesizeNeuralChunk(
   await fs.writeFile(textPath, escapeXml(chunkText));
   const args = JSON.stringify([meta.voice, meta.xmlLang, textPath, mp3Path]);
   const child = await spawnJsRuntime(`const ARGS=${args};\n${NEURAL_TTS_SCRIPT}`).catch(() => null);
+  if (child) activeSynthesizers.add(child);
   // The script ends itself after 12 seconds
   const code = await new Promise<number | null>((resolve) => {
-    if (child) child.on("exit", (res) => resolve(res.code ?? null));
-    else resolve(null);
+    if (child) {
+      child.on("exit", (res) => {
+        activeSynthesizers.delete(child);
+        resolve(res.code ?? null);
+      });
+    } else {
+      resolve(null);
+    }
   });
   await fs.unlink(textPath).catch(() => undefined);
   if (code !== 0 || !(await fs.exists(mp3Path).catch(() => false))) {
@@ -399,14 +426,18 @@ export function speakText(
     return false;
   }
   if (!cloudVoiceEnabled || detectPlatform() !== "macos") {
+    speakingActive = true;
     speakWithOsNativeFallback(clean, detected, gen, opts?.onEnd);
     return true;
   }
 
+  speakingActive = true;
   const chunks = prepareCloudSpeechChunks(rawMarkdown, detected);
   void (async () => {
     try {
-      if (chunks.length === 0 || !(await findJsRuntime())) {
+      const runtimeBin = await findJsRuntime();
+      // Node's global WHATWG WebSocket rejects `{ headers }` as a second argument; only Bun supports it.
+      if (chunks.length === 0 || !runtimeBin || !/(^|[\\/])bun(\.exe)?$/i.test(runtimeBin)) {
         speakWithOsNativeFallback(clean, detected, gen, opts?.onEnd);
         return;
       }
@@ -457,6 +488,7 @@ export function speakText(
       }
 
       if (gen === speakGeneration) {
+        speakingActive = false;
         opts?.onEnd?.();
       }
     } catch {

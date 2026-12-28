@@ -443,7 +443,13 @@ export function ComposerPopovers(props: ComposerPopoversProps) {
                         <View class="flex-row items-center gap-2 flex-1 min-w-0">
                           <View
                             class="w-1.5 h-1.5 rounded-full"
-                            style={{ backgroundColor: isSelected() ? "#28a948" : "#0a6cff" }}
+                            style={{
+                              backgroundColor: item().coolingDown
+                                ? "#d97706"
+                                : isSelected()
+                                  ? "#28a948"
+                                  : "#0a6cff",
+                            }}
                           />
                           <Text
                             class="text-sm font-medium text-foreground flex-1"
@@ -532,30 +538,59 @@ export function ComposerPopovers(props: ComposerPopoversProps) {
 
           <View class="h-px bg-border/80" />
 
-          {/* Thinking Effort Segmented Control */}
-          <View class="flex-col gap-1.5 px-0.5">
-            <View class="flex-row items-center justify-between px-1">
-              <Text class="text-xs font-medium text-muted-foreground">
-                {L("task.thinkingEffort")}
-              </Text>
-              <Text class="text-xs text-accent font-medium">
-                {L(effortOptions.find((e) => e.id === activeEffort())?.labelKey ?? "task.effortOff")}
-              </Text>
+          {/* Thinking Effort Segmented Control (or simple On/Off toggle in remote companion mode) */}
+          <If
+            when={!props.isRemoteMode?.()}
+            else={
+              <View
+                role="button"
+                class="px-2.5 py-2 rounded-xl hover:bg-muted/70 flex-row items-center justify-between gap-2 transition-colors"
+                onPress={props.onToggleThinking}
+              >
+                <View class="flex-row items-center gap-2">
+                  <Icon name="sparkles" size={14} tone={props.enableThinking() ? "accent" : "muted"} />
+                  <Text class="text-xs font-medium text-foreground">{L("task.thinkingEffort")}</Text>
+                </View>
+                <View
+                  class={`px-2 py-0.5 rounded-full ${
+                    props.enableThinking() ? "bg-accent/15" : "bg-secondary"
+                  }`}
+                >
+                  <Text
+                    class={`text-xs font-medium ${
+                      props.enableThinking() ? "text-accent" : "text-muted-foreground"
+                    }`}
+                  >
+                    {props.enableThinking() ? L("common.on") : L("common.off")}
+                  </Text>
+                </View>
+              </View>
+            }
+          >
+            <View class="flex-col gap-1.5 px-0.5">
+              <View class="flex-row items-center justify-between px-1">
+                <Text class="text-xs font-medium text-muted-foreground">
+                  {L("task.thinkingEffort")}
+                </Text>
+                <Text class="text-xs text-accent font-medium">
+                  {L(effortOptions.find((e) => e.id === activeEffort())?.labelKey ?? "task.effortOff")}
+                </Text>
+              </View>
+              <SegmentedControl
+                value={activeEffort}
+                options={() =>
+                  effortOptions.map((opt) => ({
+                    id: opt.id,
+                    label: L(opt.labelKey),
+                    accessibilityLabel: `${L("task.thinkingEffort")}: ${L(opt.labelKey)}`,
+                  }))
+                }
+                onChange={chooseEffort}
+                size="sm"
+                fill
+              />
             </View>
-            <SegmentedControl
-              value={activeEffort}
-              options={() =>
-                effortOptions.map((opt) => ({
-                  id: opt.id,
-                  label: L(opt.labelKey),
-                  accessibilityLabel: `${L("task.thinkingEffort")}: ${L(opt.labelKey)}`,
-                }))
-              }
-              onChange={chooseEffort}
-              size="sm"
-              fill
-            />
-          </View>
+          </If>
 
           {/* Permission Mode Segmented Control */}
           <View class="flex-col gap-1.5 px-0.5">

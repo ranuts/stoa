@@ -641,15 +641,40 @@ async function openRemoteFrame(
   envelope: { iv?: string; ct?: string },
 ): Promise<RemoteScreenFrame | null> {
   if (!cfg.e2eeKey) return null;
-  const plain = await decryptE2eeJson<Record<string, unknown>>(envelope, cfg.e2eeKey, "screen_frame");
-  if (!plain) return null;
+  const fresh = await decryptE2eeJson<Record<string, unknown>>(envelope, cfg.e2eeKey, "screen_frame");
+  if (fresh) {
+    return {
+      dataUrl: typeof fresh.dataUrl === "string" ? fresh.dataUrl : "",
+      width: typeof fresh.width === "number" ? fresh.width : 0,
+      height: typeof fresh.height === "number" ? fresh.height : 0,
+      ts: typeof fresh.ts === "number" ? fresh.ts : Date.now(),
+      error: typeof fresh.error === "string" ? fresh.error : undefined,
+      code: typeof fresh.code === "string" ? fresh.code : undefined,
+    };
+  }
+  // If strict replay window rejected it, distinguish control notifications & clock skew from forgery
+  const stale = await decryptE2eeJson<Record<string, unknown>>(envelope, cfg.e2eeKey, "screen_frame", {
+    allowStale: true,
+  });
+  if (!stale) return null;
+  const code = typeof stale.code === "string" ? stale.code : undefined;
+  if (code === "screen_off" || code === "stream_paused") {
+    return {
+      dataUrl: "",
+      width: 0,
+      height: 0,
+      ts: typeof stale.ts === "number" ? stale.ts : Date.now(),
+      error: typeof stale.error === "string" ? stale.error : undefined,
+      code,
+    };
+  }
   return {
-    dataUrl: typeof plain.dataUrl === "string" ? plain.dataUrl : "",
-    width: typeof plain.width === "number" ? plain.width : 0,
-    height: typeof plain.height === "number" ? plain.height : 0,
-    ts: typeof plain.ts === "number" ? plain.ts : Date.now(),
-    error: typeof plain.error === "string" ? plain.error : undefined,
-    code: typeof plain.code === "string" ? plain.code : undefined,
+    dataUrl: "",
+    width: 0,
+    height: 0,
+    ts: Date.now(),
+    code: "clock",
+    error: refusalText("clock"),
   };
 }
 

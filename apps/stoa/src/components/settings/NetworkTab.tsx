@@ -626,7 +626,7 @@ export function NetworkTab(props: SettingsModalProps) {
                     role="button"
                     class="px-2.5 py-1 rounded-lg bg-background border border-border/80 hover:bg-muted/80 active:scale-95 shrink-0"
                     onPress={() => {
-                      const tok = getGatewayAuthToken() ?? "";
+                      const tok = props.gatewayRunning() ? (getGatewayAuthToken() ?? "") : "";
                       if (!tok) {
                         props.onNotice(L("settings.devApiStartHint"));
                         return;
@@ -682,7 +682,7 @@ export function NetworkTab(props: SettingsModalProps) {
                       class="text-xs text-muted-foreground mt-0.5"
                       style={getMonoFontFamily() ? { fontFamily: getMonoFontFamily() } : {}}
                     >
-                      {getGatewayAuthToken()
+                      {props.gatewayRunning() && getGatewayAuthToken()
                         ? `${getGatewayAuthToken()!.slice(0, 8)}••••••••`
                         : L("settings.devApiTokenLater")}
                     </Text>
@@ -691,7 +691,7 @@ export function NetworkTab(props: SettingsModalProps) {
                     role="button"
                     class="px-2.5 py-1 rounded-lg bg-background border border-border/80 hover:bg-muted/80 active:scale-95 shrink-0"
                     onPress={() => {
-                      const tok = getGatewayAuthToken() ?? "";
+                      const tok = props.gatewayRunning() ? (getGatewayAuthToken() ?? "") : "";
                       if (!tok) {
                         props.onNotice(L("settings.devApiStartHint"));
                         return;

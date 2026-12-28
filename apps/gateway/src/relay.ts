@@ -102,16 +102,18 @@ function pauseScreenStreamForIdle(): void {
   void seal(
     { type: "screen_frame", dataUrl: "", width: 0, height: 0, ts: Date.now(), code: "stream_paused", error: "" },
     "screen_frame",
-  ).then((enc) => openSocket()?.send(JSON.stringify(enc)));
+  )
+    .then((enc) => openSocket()?.send(JSON.stringify(enc)))
+    .catch(() => {});
 }
 
 /** Phones may no longer see the screen: ends a running stream, and says so to a phone that shows a picture. */
 export function stopSharingScreen(): void {
   stopScreenStream();
   const { code, error } = SCREEN_OFF;
-  void seal({ dataUrl: "", width: 0, height: 0, ts: Date.now(), code, error }, "screen_frame").then((enc) =>
-    openSocket()?.send(JSON.stringify(enc)),
-  );
+  void seal({ dataUrl: "", width: 0, height: 0, ts: Date.now(), code, error }, "screen_frame")
+    .then((enc) => openSocket()?.send(JSON.stringify(enc)))
+    .catch(() => {});
 }
 
 function scheduleNextFrame(run: number): void {
@@ -119,7 +121,13 @@ function scheduleNextFrame(run: number): void {
   // Adaptive FPS: ~3 FPS right after user input, 0.5 FPS when screen is static, 1.3 FPS normal
   const sinceInput = Date.now() - lastScreenInputAt;
   const intervalMs = sinceInput < 3500 ? 350 : unchangedStreak >= 3 ? 2000 : 750;
-  frameTimer = setTimeout(() => void sendScreenFrame(false).then(() => scheduleNextFrame(run)), intervalMs);
+  frameTimer = setTimeout(
+    () =>
+      void sendScreenFrame(false)
+        .catch(() => {})
+        .finally(() => scheduleNextFrame(run)),
+    intervalMs,
+  );
 }
 
 function keepStreaming(): void {
@@ -134,7 +142,9 @@ function startScreenStream(): void {
   const run = ++streamRun;
   lastScreenHash = "";
   unchangedStreak = 0;
-  void sendScreenFrame(true).then(() => scheduleNextFrame(run));
+  void sendScreenFrame(true)
+    .catch(() => {})
+    .finally(() => scheduleNextFrame(run));
 }
 
 let stateSends: Promise<void> = Promise.resolve();
@@ -183,7 +193,7 @@ async function runCommand(cmd: PhoneCommand): Promise<CommandAnswer> {
     if (action === "stop") stopScreenStream();
     else if (!isScreenShared()) return SCREEN_OFF;
     else if (action === "start") startScreenStream();
-    else if (action === "snapshot") void sendScreenFrame(true, true);
+    else if (action === "snapshot") void sendScreenFrame(true, true).catch(() => {});
     return { ok: true };
   }
   if (type === "screen_input") {
@@ -191,7 +201,7 @@ async function runCommand(cmd: PhoneCommand): Promise<CommandAnswer> {
     unchangedStreak = 0;
     if (isStreaming) keepStreaming();
     const result = await executeScreenInput(cmd);
-    if (result.ok) setTimeout(() => void sendScreenFrame(true, true), 260);
+    if (result.ok) setTimeout(() => void sendScreenFrame(true, true).catch(() => {}), 260);
     return result;
   }
   return forwardCommand(cmd);

@@ -1,6 +1,7 @@
 import { disconnectAllRegistryStdio } from "./mcp-registry";
 import { Notifications, UrlScheme } from "nsh";
 import { Application, GlobalShortcut, Window } from "nsh/desktop";
+import { shutdownAllAcpClients } from "./acp-client";
 import { cancelActiveDownload, stopManagedEngine } from "./inference/engine";
 import { stopLocalGateway } from "./gateway";
 import { disconnectChromeMcp } from "./mcp-stdio";
@@ -114,6 +115,7 @@ export function registerDesktopBridge(handlers: DesktopBridgeHandlers): () => vo
       // ignore
     }
     clearSystemBars();
+    shutdownAllAcpClients();
     disconnectChromeMcp();
     disconnectAllRegistryStdio();
     stopLocalGateway();

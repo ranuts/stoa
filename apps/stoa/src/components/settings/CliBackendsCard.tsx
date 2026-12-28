@@ -63,11 +63,14 @@ export function CliBackendsCard(props: CliBackendsCardProps) {
 
   const handleConnectCliAgent = (cli: DetectedCliAgent) => {
     const def = CLI_AGENT_DEFINITIONS[cli.id];
-    const models = cli.discoveredModels.length > 0 ? cli.discoveredModels : def.models;
-    props.onSaveProviderUrl(def.providerId, def.baseUrl);
-    props.onSaveProviderKey(def.providerId, "cli-session");
-    props.onSetProviderModels(def.providerId, models);
-    props.onActivateCloudModel(def.providerId, def.baseUrl, models[0] ?? def.defaultModel);
+    const providerId = def?.providerId ?? cli.providerId;
+    const baseUrl = def?.baseUrl ?? cli.baseUrl;
+    const defaultModel = def?.defaultModel ?? cli.defaultModel;
+    const models = cli.discoveredModels.length > 0 ? cli.discoveredModels : (def?.models ?? [defaultModel]);
+    props.onSaveProviderUrl(providerId, baseUrl);
+    props.onSaveProviderKey(providerId, "cli-session");
+    props.onSetProviderModels(providerId, models);
+    props.onActivateCloudModel(providerId, baseUrl, models[0] ?? defaultModel);
     props.onNotice(L("models.cliConnected", { name: zh() ? cli.labelZh : cli.label }));
   };
 
@@ -92,9 +95,10 @@ export function CliBackendsCard(props: CliBackendsCardProps) {
         <View class="flex-col gap-1.5 pt-1 border-t border-border/60">
           <Each of={detectedClis()} key={(c) => c.id}>
             {(cli) => {
+              const cliBaseUrl = () => CLI_AGENT_DEFINITIONS[cli().id]?.baseUrl ?? cli().baseUrl;
               const isActiveCli = () =>
                 props.routeTarget() === "cloud" &&
-                props.cloudConfig().baseUrl === CLI_AGENT_DEFINITIONS[cli().id].baseUrl;
+                props.cloudConfig().baseUrl === cliBaseUrl();
               const isReady = () => cli().authStatus === "ready";
               const needsLogin = () => cli().installed && cli().authStatus === "needs_login";
               const dotClass = () =>
@@ -164,6 +168,21 @@ export function CliBackendsCard(props: CliBackendsCardProps) {
                         <If when={cli().transport === "acp"}>
                           <View class="px-1.5 py-0.5 rounded bg-accent/15">
                             <Text class="text-xs font-medium text-accent">ACP</Text>
+                          </View>
+                        </If>
+                        <If when={cli().installed && cli().transport === "cli" && Boolean(cli().acpAdapterInstallCmd)}>
+                          <View
+                            role="button"
+                            class="px-1.5 py-0.5 rounded bg-muted hover:bg-border/60 active:scale-95"
+                            onPress={() => {
+                              const cmd = cli().acpAdapterInstallCmd;
+                              if (!cmd) return;
+                              void Clipboard.writeText(cmd).then(() =>
+                                props.onNotice(L("connectors.copiedGatewayUrl", { url: cmd })),
+                              );
+                            }}
+                          >
+                            <Text class="text-xs text-muted-foreground">+ ACP</Text>
                           </View>
                         </If>
                       </View>

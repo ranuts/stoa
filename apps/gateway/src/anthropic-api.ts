@@ -34,6 +34,9 @@ interface AnthropicRequest {
   messages: Array<{ role?: string; content?: string | AnthropicBlock[] } | null>;
   max_tokens: number;
   temperature: number;
+  top_p?: number;
+  stop_sequences?: string[];
+  tool_choice?: { type?: string; name?: string };
   stream: boolean;
   tools: Array<{ name: string; description?: string; input_schema?: unknown }>;
 }
@@ -140,6 +143,21 @@ function toOpenAiRequest(parsed: Partial<AnthropicRequest>) {
   const rawMaxTokens = Number(parsed.max_tokens);
   const maxTokens =
     Number.isFinite(rawMaxTokens) && rawMaxTokens > 0 ? Math.floor(rawMaxTokens) : 4096;
+  const openAiToolChoice = (() => {
+    const tc = parsed.tool_choice;
+    if (!tc || typeof tc !== "object") return undefined;
+    if (tc.type === "auto") return "auto";
+    if (tc.type === "any") return "required";
+    if (tc.type === "none") return "none";
+    if (tc.type === "tool" && typeof tc.name === "string" && tc.name.trim()) {
+      return { type: "function", function: { name: tc.name.trim() } };
+    }
+    return undefined;
+  })();
+  const stopSeqs =
+    Array.isArray(parsed.stop_sequences) && parsed.stop_sequences.length > 0
+      ? parsed.stop_sequences.filter((s): s is string => typeof s === "string" && s.length > 0)
+      : undefined;
   return {
     messages: [
       ...(system.trim() ? [{ role: "system", content: system }] : []),
@@ -147,6 +165,8 @@ function toOpenAiRequest(parsed: Partial<AnthropicRequest>) {
     ],
     max_tokens: maxTokens,
     temperature: typeof parsed.temperature === "number" ? parsed.temperature : 0.7,
+    ...(typeof parsed.top_p === "number" ? { top_p: parsed.top_p } : {}),
+    ...(stopSeqs && stopSeqs.length > 0 ? { stop: stopSeqs } : {}),
     stream: Boolean(parsed.stream),
     ...(parsed.stream ? { stream_options: { include_usage: true } } : {}),
     ...(hasTools
@@ -159,6 +179,7 @@ function toOpenAiRequest(parsed: Partial<AnthropicRequest>) {
               parameters: t.input_schema || { type: "object" },
             },
           })),
+          ...(openAiToolChoice !== undefined ? { tool_choice: openAiToolChoice } : {}),
         }
       : {}),
   };
@@ -308,13 +329,17 @@ function toAnthropicMessage(id: string, model: string, data: OpenAiReply) {
     }
     content.push({ type: "tool_use", id: tc.id || "call_0", name: tc.function?.name || "", input });
   }
+  const hasToolCalls = (choice?.message?.tool_calls?.length ?? 0) > 0;
   return {
     id,
     type: "message",
     role: "assistant",
     model,
     content: content.length > 0 ? content : [{ type: "text", text: "" }],
-    stop_reason: toStopReason(choice?.finish_reason),
+    stop_reason:
+      hasToolCalls && choice?.finish_reason !== "length"
+        ? "tool_use"
+        : toStopReason(choice?.finish_reason),
     usage: toUsage(data.usage),
   };
 }
@@ -395,7 +420,9 @@ async function translateStream(body: ReadableStream<Uint8Array>, id: string, mod
   if (upstreamError) throw new Error(upstreamError);
   if (textIndex !== -1) send("content_block_stop", { index: textIndex });
   for (const index of toolIndexes.values()) send("content_block_stop", { index });
-  send("message_delta", { delta: { stop_reason: stopReason }, usage: toUsage(usage) });
+  const finalStopReason =
+    toolIndexes.size > 0 && stopReason !== "max_tokens" ? "tool_use" : stopReason;
+  send("message_delta", { delta: { stop_reason: finalStopReason }, usage: toUsage(usage) });
   send("message_stop", {});
 }
 
@@ -427,7 +454,7 @@ export async function handleAnthropicMessages(req: IncomingMessage, res: ServerR
 
   const request = toOpenAiRequest(parsed);
   const targets = !useCloud
-    ? [localTarget("local")]
+    ? [localTarget(String(parsed.model || "local"))]
     : isAnthropic
       ? failoverTargets().filter((t) => !isAnthropicBaseUrl(t.baseUrl))
       : cloudTargets(String(parsed.model || router.cloudModel)).filter(
@@ -460,6 +487,7 @@ export async function handleAnthropicMessages(req: IncomingMessage, res: ServerR
     await translateStream(upstream.body, id, model, emit);
     res.end();
   } catch (err) {
+    if (ac.signal.aborted || res.destroyed || res.writableEnded) return;
     if (!res.headersSent) sendJson(res, 502, apiError(errorText(err)));
     else {
       emit("error", apiError(errorText(err)));

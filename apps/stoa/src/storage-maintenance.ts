@@ -1,5 +1,6 @@
 import * as fs from "fs/promises";
 import process from "process";
+import { sha256Hex } from "./gateway-credentials";
 import { CLOUD_PROVIDERS } from "./inference/cloud-presets";
 import type { DiscoveredGguf } from "./inference/engine";
 import { loadCloudApiKeySecure, saveCloudApiKeySecure } from "./keychain";
@@ -65,8 +66,8 @@ function resolveDataDir(customDataDir?: string): string {
 }
 
 function safeTmpDir(): string {
-  const raw = process.env.TMPDIR || process.env.TEMP || process.env.TMP || "/tmp";
-  return raw.endsWith("/") && raw.length > 1 ? raw.slice(0, -1) : raw;
+  const raw = (process.env.TMPDIR || process.env.TEMP || process.env.TMP || "/tmp").replaceAll("\\", "/");
+  return raw.replace(/\/+$/, "") || "/";
 }
 
 async function scanFlatDir(
@@ -332,9 +333,13 @@ export async function deleteLocalModelFile(
 ): Promise<{ ok: boolean; freedBytes: number; error?: string }> {
   const dataDir = resolveDataDir(customDataDir);
   if (!dataDir) return { ok: false, freedBytes: 0, error: "Data directory unavailable" };
-  const modelsRoot = `${dataDir.replace(/\/+$/, "")}/models/`;
+  const modelsRoot = `${dataDir.replaceAll("\\", "/").replace(/\/+$/, "")}/models/`;
   const normalized = filePath.replaceAll("\\", "/");
-  if (!normalized.startsWith(modelsRoot)) {
+  const isWinDrive = /^[a-zA-Z]:\//.test(modelsRoot) || /^[a-zA-Z]:\//.test(normalized);
+  const matchesRoot = isWinDrive
+    ? normalized.toLowerCase().startsWith(modelsRoot.toLowerCase())
+    : normalized.startsWith(modelsRoot);
+  if (!matchesRoot) {
     return { ok: false, freedBytes: 0, error: "Refused to delete file outside Stoa models directory" };
   }
   const rel = normalized.slice(modelsRoot.length);
@@ -495,14 +500,34 @@ const EXTRA_CREDENTIAL_SLOTS: ReadonlyArray<{ id: string; label: string }> = [
   { id: "custom-relay-url", label: "Relay URL" },
 ];
 
+async function listMcpCredentialSlots(customDataDir?: string): Promise<Array<{ id: string; label: string }>> {
+  const dataDir = resolveDataDir(customDataDir);
+  if (!dataDir) return [];
+  try {
+    const raw = await fs.readFile(`${dataDir}/mcp.json`, "utf8");
+    const parsed = JSON.parse(raw) as { mcpServers?: Record<string, unknown> };
+    const names = Object.keys(parsed?.mcpServers ?? {});
+    return await Promise.all(
+      names.map(async (name) => ({
+        id: `mcp-server-${(await sha256Hex(name)).slice(0, 32)}`,
+        label: `MCP: ${name}`,
+      })),
+    );
+  } catch {
+    return [];
+  }
+}
+
 /**
  * Lists which credential slots currently hold a non-empty secret in OS Keychain
  * or mobile sandbox storage without returning any secret values.
  */
 export async function inspectStoredCredentials(): Promise<StoredCredentialEntry[]> {
+  const mcpSlots = await listMcpCredentialSlots();
   const slots: Array<{ id: string; label: string }> = [
     ...CLOUD_PROVIDERS.map((p) => ({ id: p.id, label: p.label })),
     ...EXTRA_CREDENTIAL_SLOTS,
+    ...mcpSlots,
   ];
   const checked = await Promise.all(
     slots.map(async (slot) => {
@@ -514,15 +539,19 @@ export async function inspectStoredCredentials(): Promise<StoredCredentialEntry[
 }
 
 /**
- * Clears all stored API keys, search keys, relay URLs, and pairing tokens from
+ * Clears all stored API keys, search keys, relay URLs, MCP server tokens, and pairing tokens from
  * OS Keychain / mobile secure storage.
  */
 export async function clearAllStoredCredentials(): Promise<number> {
-  const existing = await inspectStoredCredentials();
+  const [existing, mcpSlots] = await Promise.all([
+    inspectStoredCredentials(),
+    listMcpCredentialSlots(),
+  ]);
   const ids = new Set<string>([
     ...existing.map((e) => e.id),
     ...CLOUD_PROVIDERS.map((p) => p.id),
     ...EXTRA_CREDENTIAL_SLOTS.map((e) => e.id),
+    ...mcpSlots.map((m) => m.id),
   ]);
   await saveCloudApiKeySecure("");
   await Promise.all(Array.from(ids).map((id) => saveCloudApiKeySecure("", id)));

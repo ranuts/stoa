@@ -1,4 +1,4 @@
-import { safeArea, signal, Text, View, windowSize } from "nsh";
+import { safeArea, Scroll, signal, Text, View, windowSize } from "nsh";
 import { tr, type Locale } from "../../i18n";
 import { hapticSelection } from "../../mobile-haptics";
 import { isDesktopPlatform } from "../../platform";
@@ -126,56 +126,60 @@ export function ActionMenuHost(props: { locale: () => Locale }) {
                   </If>
                 </View>
               </If>
-              <Each of={keyedItems()} key={(entry) => entry.key}>
-                {(entry) => {
-                  const it = () => entry().item;
-                  return (
-                    <If
-                      when={it().type === "separator"}
-                      else={(() => {
-                        const row = () => it() as Extract<ActionMenuItem, { type?: "item" }>;
-                        return (
-                          <View
-                            role="button"
-                            accessibilityLabel={row().label}
-                            class={`min-h-11 px-3.5 py-2.5 rounded-xl flex-row items-center justify-between gap-2 transition-colors ${
-                              row().disabled
-                                ? "opacity-45 bg-secondary/50"
-                                : row().destructive
-                                  ? "bg-destructive/15 active:opacity-80"
-                                  : "bg-secondary active:bg-muted"
-                            }`}
-                            onPress={() => triggerItem(row())}
-                          >
-                            <View class="flex-row items-center gap-2.5 flex-1 min-w-0">
-                              <If when={Boolean(row().icon)}>
-                                <Icon
-                                  name={row().icon!}
-                                  size={15}
-                                  tone={row().destructive ? "destructive" : "muted"}
-                                />
-                              </If>
-                              <Text
-                                class={`text-sm font-medium ${
-                                  row().destructive ? "text-destructive" : "text-foreground"
+              <Scroll class="max-h-72">
+                <View class="flex-col gap-1.5">
+                  <Each of={keyedItems()} key={(entry) => entry.key}>
+                    {(entry) => {
+                      const it = () => entry().item;
+                      return (
+                        <If
+                          when={it().type === "separator"}
+                          else={(() => {
+                            const row = () => it() as Extract<ActionMenuItem, { type?: "item" }>;
+                            return (
+                              <View
+                                role="button"
+                                accessibilityLabel={row().label}
+                                class={`min-h-11 px-3.5 py-2.5 rounded-xl flex-row items-center justify-between gap-2 transition-colors ${
+                                  row().disabled
+                                    ? "opacity-45 bg-secondary/50"
+                                    : row().destructive
+                                      ? "bg-destructive/15 active:opacity-80"
+                                      : "bg-secondary active:bg-muted"
                                 }`}
-                                style={{ numberOfLines: 1 }}
+                                onPress={() => triggerItem(row())}
                               >
-                                {row().label}
-                              </Text>
-                            </View>
-                            <If when={Boolean(row().checked)}>
-                              <Text class="text-xs font-semibold text-accent">✓</Text>
-                            </If>
-                          </View>
-                        );
-                      })()}
-                    >
-                      <View class="h-px bg-border/70 my-0.5" />
-                    </If>
-                  );
-                }}
-              </Each>
+                                <View class="flex-row items-center gap-2.5 flex-1 min-w-0">
+                                  <If when={Boolean(row().icon)}>
+                                    <Icon
+                                      name={row().icon!}
+                                      size={15}
+                                      tone={row().destructive ? "destructive" : "muted"}
+                                    />
+                                  </If>
+                                  <Text
+                                    class={`text-sm font-medium ${
+                                      row().destructive ? "text-destructive" : "text-foreground"
+                                    }`}
+                                    style={{ numberOfLines: 1 }}
+                                  >
+                                    {row().label}
+                                  </Text>
+                                </View>
+                                <If when={Boolean(row().checked)}>
+                                  <Text class="text-xs font-semibold text-accent">✓</Text>
+                                </If>
+                              </View>
+                            );
+                          })()}
+                        >
+                          <View class="h-px bg-border/70 my-0.5" />
+                        </If>
+                      );
+                    }}
+                  </Each>
+                </View>
+              </Scroll>
               <View
                 role="button"
                 class="min-h-11 mt-1 px-3.5 py-2.5 rounded-xl bg-background border border-border items-center justify-center active:bg-muted"

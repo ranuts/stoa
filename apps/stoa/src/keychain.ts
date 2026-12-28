@@ -101,10 +101,10 @@ export async function saveCloudApiKeySecure(
   if (platform === "macos") {
     try {
       if (!trimmed) {
-        await run("/usr/bin/security", ["delete-generic-password", "-s", SERVICE, "-a", acct], {
+        const res = await run("/usr/bin/security", ["delete-generic-password", "-s", SERVICE, "-a", acct], {
           timeoutMs: 2000,
-        }).catch(() => undefined);
-        return true;
+        });
+        return res.code === 0 || res.code === NOT_FOUND_CODE;
       }
       // Pass secret via `security -i` stdin so the API key never appears in `ps` args.
       // Check UTF-8 byte length (not UTF-16 `.length`) because `security -i` uses a 4096-byte `fgets` buffer.
@@ -125,12 +125,15 @@ export async function saveCloudApiKeySecure(
       }
       const dir = filePath.replace(/[\\/][^\\/]+$/, "");
       if (dir) await fs.mkdir(dir, { recursive: true }).catch(() => undefined);
+      const tmpPath = `${filePath}.${Date.now().toString(36)}.tmp`;
       const script = [
         PS_UTF8,
+        `$ErrorActionPreference = 'Stop'`,
         `$raw = [Console]::In.ReadToEnd()`,
         `$s = ConvertTo-SecureString $raw -AsPlainText -Force`,
         `$e = ConvertFrom-SecureString $s`,
-        `Set-Content -LiteralPath '${escapePsSingle(filePath)}' -Value $e -NoNewline`,
+        `Set-Content -LiteralPath '${escapePsSingle(tmpPath)}' -Value $e -NoNewline`,
+        `Move-Item -LiteralPath '${escapePsSingle(tmpPath)}' -Destination '${escapePsSingle(filePath)}' -Force`,
       ].join("; ");
       return await runWithStdin("powershell.exe", ["-NoProfile", "-Command", script], trimmed, 4000);
     } catch {
@@ -141,10 +144,10 @@ export async function saveCloudApiKeySecure(
   if (platform === "linux") {
     try {
       if (!trimmed) {
-        await run("secret-tool", ["clear", "service", SERVICE, "account", acct], {
+        const res = await run("secret-tool", ["clear", "service", SERVICE, "account", acct], {
           timeoutMs: 2000,
-        }).catch(() => undefined);
-        return true;
+        });
+        return res.code === 0 || (res.code === 1 && !res.stderr.trim());
       }
       return await runWithStdin(
         "secret-tool",
@@ -270,12 +273,17 @@ export async function loadCloudApiKeySecure(providerId?: string): Promise<string
 export async function loadAllProviderApiKeys(
   providerIds: string[],
 ): Promise<Record<string, string>> {
-  const entries = await Promise.all(
-    providerIds.map(async (id) => [id, await loadCloudApiKeySecure(id)] as const),
-  );
   const out: Record<string, string> = {};
-  for (const [id, key] of entries) {
-    if (key) out[id] = key;
+  // Limit concurrency so Windows doesn't spawn 15+ PowerShell processes simultaneously on startup
+  const CONCURRENCY = 4;
+  for (let i = 0; i < providerIds.length; i += CONCURRENCY) {
+    const batchIds = providerIds.slice(i, i + CONCURRENCY);
+    const entries = await Promise.all(
+      batchIds.map(async (id) => [id, await loadCloudApiKeySecure(id)] as const),
+    );
+    for (const [id, key] of entries) {
+      if (key) out[id] = key;
+    }
   }
   return out;
 }

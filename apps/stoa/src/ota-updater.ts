@@ -61,6 +61,15 @@ export function getRunningBuildLabel(): string {
 
 const RESTART_CONFIRM_MS = 10_000;
 let restartAskedAt = 0;
+let beforeRestartHook: (() => Promise<void>) | null = null;
+
+/** Registers a cleanup/flush hook invoked before `restartToPackage()` terminates the process. */
+export function registerBeforeOtaRestart(hook: (() => Promise<void>) | null): () => void {
+  beforeRestartHook = hook;
+  return () => {
+    if (beforeRestartHook === hook) beforeRestartHook = null;
+  };
+}
 
 export async function applyDownloadedOta(
   locale: Locale,
@@ -79,6 +88,12 @@ export async function applyDownloadedOta(
   }
   restartAskedAt = 0;
   try {
+    if (beforeRestartHook) {
+      await Promise.race([
+        beforeRestartHook().catch(() => undefined),
+        new Promise<void>((r) => setTimeout(r, 1500)),
+      ]);
+    }
     await restartToPackage();
   } catch (err) {
     const msg = err instanceof Error ? err.message : String(err);

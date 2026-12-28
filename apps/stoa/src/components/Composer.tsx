@@ -166,7 +166,8 @@ export function Composer(props: ComposerProps) {
     cleanup(() => clearInterval(timer));
   });
 
-  // Terminal-style ↑/↓ prompt history recall when composer is focused, empty & no popup menu is active
+  // Terminal-style ↑/↓ prompt history recall ONLY when composer is focused & empty (or actively recalling),
+  // so multiline arrow-key cursor navigation works natively whenever the user is editing text.
   effect(() => {
     if (!inputFocused()) return;
     const sLen = props.slashMatches().length;
@@ -174,52 +175,57 @@ export function Composer(props: ComposerProps) {
     if (sLen > 0 || mLen > 0) return;
     if (!props.promptHistory) return;
 
-    const offUp = keymap.bind(
-      "up",
-      () => {
-        const hist = props.promptHistory?.() ?? [];
-        if (hist.length === 0) return;
-        const curDraft = props.draft();
-        const isEmptyOrRecalling =
-          curDraft.length === 0 || (historyCursor() >= 0 && curDraft === historyRecallText());
-        if (!isEmptyOrRecalling) return;
-        const nextIdx = Math.min(hist.length - 1, historyCursor() + 1);
-        const text = hist[nextIdx];
-        if (!text) return;
-        historyCursor.set(nextIdx);
-        historyRecallText.set(text);
-        props.onDraftChange(text);
-      },
-      { when: "always", overFocused: true },
-    );
-    const offDown = keymap.bind(
-      "down",
-      () => {
-        if (historyCursor() < 0) return;
-        const curDraft = props.draft();
-        if (curDraft !== historyRecallText()) {
-          historyCursor.set(-1);
-          historyRecallText.set("");
-          return;
-        }
-        const hist = props.promptHistory?.() ?? [];
-        const nextIdx = historyCursor() - 1;
-        if (nextIdx < 0) {
-          historyCursor.set(-1);
-          historyRecallText.set("");
-          props.onDraftChange("");
-        } else {
-          const text = hist[nextIdx] ?? "";
-          historyCursor.set(nextIdx);
-          historyRecallText.set(text);
-          props.onDraftChange(text);
-        }
-      },
-      { when: "always", overFocused: true },
-    );
+    const curDraft = props.draft();
+    const isRecalling = historyCursor() >= 0 && curDraft === historyRecallText();
+    const canRecallUp = curDraft.length === 0 || isRecalling;
+    const canRecallDown = isRecalling;
+    if (!canRecallUp && !canRecallDown) {
+      if (historyCursor() >= 0) {
+        historyCursor.set(-1);
+        historyRecallText.set("");
+      }
+      return;
+    }
+
+    const offUp = canRecallUp
+      ? keymap.bind(
+          "up",
+          () => {
+            const hist = props.promptHistory?.() ?? [];
+            if (hist.length === 0) return;
+            const nextIdx = Math.min(hist.length - 1, historyCursor() + 1);
+            const text = hist[nextIdx];
+            if (!text) return;
+            historyCursor.set(nextIdx);
+            historyRecallText.set(text);
+            props.onDraftChange(text);
+          },
+          { when: "always", overFocused: true },
+        )
+      : undefined;
+    const offDown = canRecallDown
+      ? keymap.bind(
+          "down",
+          () => {
+            const hist = props.promptHistory?.() ?? [];
+            const nextIdx = historyCursor() - 1;
+            if (nextIdx < 0) {
+              historyCursor.set(-1);
+              historyRecallText.set("");
+              props.onDraftChange("");
+            } else {
+              const text = hist[nextIdx] ?? "";
+              historyCursor.set(nextIdx);
+              historyRecallText.set(text);
+              props.onDraftChange(text);
+            }
+          },
+          { when: "always", overFocused: true },
+        )
+      : undefined;
     cleanup(() => {
-      offUp();
-      offDown();
+      offUp?.();
+      offDown?.();
     });
   });
 

@@ -298,7 +298,10 @@ export async function executeLocalTool(
         const dirPath = resolveToolPath(String(args.path ?? workspaceDir ?? ""), workspaceDir);
         if (!dirPath) return "Error: path is required";
         const realDir = await resolveSymlinkTarget(dirPath);
-        if (isSensitivePath(realDir) && (!options?.allowSensitiveRead || realDir !== dirPath)) {
+        if (
+          isSensitivePath(realDir) &&
+          (!options?.allowSensitiveRead || (realDir !== dirPath && !isSensitivePath(dirPath)))
+        ) {
           return "Error: access to sensitive directory blocked";
         }
         if (
@@ -325,11 +328,19 @@ export async function executeLocalTool(
         const baseDir = resolveToolPath(String(args.path ?? workspaceDir ?? ""), workspaceDir);
         if (!baseDir) return "Error: workspace directory is required";
         const realBaseDir = await resolveSymlinkTarget(baseDir);
-        if (isSensitivePath(realBaseDir) && (!options?.allowSensitiveRead || realBaseDir !== baseDir)) {
+        if (
+          isSensitivePath(realBaseDir) &&
+          (!options?.allowSensitiveRead || (realBaseDir !== baseDir && !isSensitivePath(baseDir)))
+        ) {
           return "Error: globbing sensitive directory is blocked";
         }
-        if (workspaceDir && !(await isRealPathInsideWorkspace(realBaseDir, workspaceDir))) {
-          return `Error: glob_files target "${baseDir}" resolves outside workspace "${workspaceDir}"`;
+        if (
+          workspaceDir &&
+          isInsideWorkspace(baseDir, workspaceDir) &&
+          realBaseDir !== baseDir &&
+          !(await isRealPathInsideWorkspace(realBaseDir, workspaceDir))
+        ) {
+          return `Error: symlink pointing outside bound workspace is blocked`;
         }
         const limit =
           typeof args.limit === "number" ? Math.min(100, Math.max(1, Math.floor(args.limit))) : 40;
@@ -356,11 +367,19 @@ export async function executeLocalTool(
         const baseDir = resolveToolPath(String(args.path ?? workspaceDir ?? ""), workspaceDir);
         if (!baseDir) return "Error: workspace directory is required";
         const realBaseDir = await resolveSymlinkTarget(baseDir);
-        if (isSensitivePath(realBaseDir) && (!options?.allowSensitiveRead || realBaseDir !== baseDir)) {
+        if (
+          isSensitivePath(realBaseDir) &&
+          (!options?.allowSensitiveRead || (realBaseDir !== baseDir && !isSensitivePath(baseDir)))
+        ) {
           return "Error: searching sensitive directory is blocked";
         }
-        if (workspaceDir && !(await isRealPathInsideWorkspace(realBaseDir, workspaceDir))) {
-          return `Error: search_workspace target "${baseDir}" resolves outside workspace "${workspaceDir}"`;
+        if (
+          workspaceDir &&
+          isInsideWorkspace(baseDir, workspaceDir) &&
+          realBaseDir !== baseDir &&
+          !(await isRealPathInsideWorkspace(realBaseDir, workspaceDir))
+        ) {
+          return `Error: symlink pointing outside bound workspace is blocked`;
         }
         const limit =
           typeof args.limit === "number" ? Math.min(80, Math.max(1, Math.floor(args.limit))) : 30;
@@ -428,7 +447,7 @@ export async function executeLocalTool(
           ? isSpillFile(realPath, await resolveSymlinkTarget(process.dataDir))
           : false;
         if (!isSpill && isSensitivePath(realPath)) {
-          if (realPath !== filePath) {
+          if (realPath !== filePath && !isSensitivePath(filePath)) {
             return "Error: reading sensitive file via symlink is blocked";
           }
           if (!options?.allowSensitiveRead) {
@@ -511,8 +530,15 @@ export async function executeLocalTool(
         }
         let pageText = "";
         try {
-          pageText = await fetchWebPage(url, MAX_PAGE_CHARS);
-        } catch {
+          pageText = await withToolTimeout(
+            "read_chrome_tab",
+            options?.timeoutMs ?? 15_000,
+            () => fetchWebPage(url, MAX_PAGE_CHARS),
+            undefined,
+            options?.signal,
+          );
+        } catch (err) {
+          if (options?.signal?.aborted) throw err;
           pageText =
             "(could not fetch page HTML directly — connect Chrome MCP in Settings to inspect logged-in pages)";
         }

@@ -74,6 +74,7 @@ export interface ToolCallRecord {
   name: string;
   args: string;
   result?: string;
+  status?: "running" | "done" | "error";
 }
 
 export interface WebSource {
@@ -139,6 +140,7 @@ export interface TurnMetrics {
 }
 
 export interface PlanStep {
+  id?: string;
   title: string;
   status: "pending" | "in_progress" | "done";
 }

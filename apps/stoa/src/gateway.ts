@@ -272,7 +272,7 @@ export async function startLocalGateway(opts: GatewayOptions): Promise<string> {
     cloudApiKey: opts.cloudApiKey ?? "",
     cloudModel: opts.cloudModel ?? DEFAULT_CLOUD.model,
     authToken,
-    companionToken,
+    companionToken: phoneAccess ? companionToken : "",
     e2eeKey,
     pairPin,
     allowLan: phoneAccess,

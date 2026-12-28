@@ -268,14 +268,14 @@ export function createTurnController(hooks: TurnControllerHooks) {
         setStreamingOverlay: (v) => store.streamingOverlay.set(v),
         updateSession,
         requestToolApproval: (req) =>
-          raceWithAbort(hooks.requestToolApproval(req), activeAbort!.signal, {
+          raceWithAbort(hooks.requestToolApproval(req), abort.signal, {
             decision: "deny",
             feedback: "Aborted by user",
           }),
         requestAskUser: (q, opts) =>
-          raceWithAbort(hooks.requestAskUser(q, opts), activeAbort!.signal, ""),
+          raceWithAbort(hooks.requestAskUser(q, opts), abort.signal, ""),
         requestWebSetup: (q) =>
-          raceWithAbort(hooks.requestWebSetup(q), activeAbort!.signal, "local-only"),
+          raceWithAbort(hooks.requestWebSetup(q), abort.signal, "local-only"),
         connectChromeMcp: async () => {
           await hooks.onToggleChromeMcp();
           return Boolean(store.chromeMcpConn());

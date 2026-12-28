@@ -11,8 +11,10 @@ import {
   OTA_POLL_INTERVAL_MS,
   OTA_RESUME_MIN_INTERVAL_MS,
   otaState,
+  registerBeforeOtaRestart,
 } from "./src/ota-updater";
 import { restoreKvSlot, saveKvSlot } from "./src/inference/client";
+import { shutdownAllAcpClients } from "./src/acp-client";
 import {
   CLOUD_PROVIDERS,
   isCloudConfigReady,
@@ -38,6 +40,7 @@ import { QuestionCard } from "./src/components/task/QuestionCard";
 import { TaskWorkbench, type TaskComposerOptions } from "./src/components/task/TaskWorkbench";
 import { WorkSheet } from "./src/components/WorkSheet";
 import { WorkspacePanel } from "./src/components/WorkspacePanel";
+import { closeActionMenu, isActionMenuOpen } from "./src/components/ui/ActionMenu";
 import { createEngineActions } from "./src/controllers/engine-actions";
 import { registerAppLifecycle } from "./src/controllers/lifecycle-controller";
 import { createModalQueues } from "./src/controllers/modal-queues";
@@ -221,10 +224,25 @@ function App() {
     store.sidebarOpen,
   ];
 
-  // Android native system back-button stack (Modal -> Drawer -> Detail -> Page -> Exit)
+  // Keep `store.overlayActive` in sync so AskSheet surfaces above covering drawers/modals on mobile
+  effect(() => {
+    const covered =
+      store.drawerOpen() ||
+      (mobile &&
+        (phoneOverlays().some((o) => o()) ||
+          workSheet.view() !== null ||
+          Boolean(activeSourcesPanel())));
+    store.overlayActive.set(covered);
+  });
+
+  // Android native system back-button stack (sorted strictly descending by Z_LAYER)
   effect(() => {
     if (!mobile || !isMobileNative) return;
     const offBack = BackHandler.on("press", () => {
+      if (isActionMenuOpen()) {
+        closeActionMenu();
+        return true;
+      }
       const link = remoteBridge.pendingPairLink();
       if (link) {
         link.resolve(false);
@@ -249,6 +267,18 @@ function App() {
         remoteBridge.remoteScreenOpen.set(false);
         return true;
       }
+      if (store.shortcutsOpen()) {
+        store.shortcutsOpen.set(false);
+        return true;
+      }
+      if (store.searchOpen()) {
+        store.searchOpen.set(false);
+        return true;
+      }
+      if (store.compareModalPrompt()) {
+        store.compareModalPrompt.set(null);
+        return true;
+      }
       if (workSheet.close()) return true;
       if (activeSourcesPanel()) {
         activeSourcesPanel.set(null);
@@ -262,12 +292,8 @@ function App() {
         notificationsOpen.set(false);
         return true;
       }
-      if (store.searchOpen()) {
-        store.searchOpen.set(false);
-        return true;
-      }
-      if (store.compareModalPrompt()) {
-        store.compareModalPrompt.set(null);
+      if (store.activePopover() !== null) {
+        store.activePopover.set(null);
         return true;
       }
       if (store.sidebarOpen()) {
@@ -630,6 +656,11 @@ function App() {
   // OS Event Bridge (reopen, global shortcut, stoa://, Finder files, clean shutdown)
   effect(() => {
     if (!desktop) return;
+    const unregisterOtaHook = registerBeforeOtaRestart(async () => {
+      shutdownAllAcpClients();
+      await finishPendingDeletes();
+      await saveNow();
+    });
     const dispose = registerDesktopBridge({
       onReopen: () => {
         mainWindowOpen.set(true);
@@ -645,6 +676,7 @@ function App() {
         }
       },
       onQuit: async () => {
+        shutdownAllAcpClients();
         await finishPendingDeletes();
         await saveNow();
       },
@@ -665,7 +697,10 @@ function App() {
         showNotice(tr(store.locale(), "notices.mountedFiles", { count: mounted.length }));
       },
     });
-    cleanup(dispose);
+    cleanup(() => {
+      unregisterOtaHook();
+      dispose();
+    });
   });
 
   const contextPercent = store.contextPercent;
@@ -946,10 +981,18 @@ function App() {
         if (mobile && store.remoteConnected()) {
           const cfg = store.remoteDesktop();
           if (!cfg) return;
+          const prevOn = store.remoteEnableThinking();
+          const prevEffort = store.reasoningEffort();
           const nextOn = level !== "none";
-          store.remoteEnableThinking.set(nextOn);
-          store.reasoningEffort.set(level);
+          batch(() => {
+            store.remoteEnableThinking.set(nextOn);
+            store.reasoningEffort.set(level);
+          });
           void setRemoteDesktopTurnOptions(cfg, { enableThinking: nextOn }).catch((err) => {
+            batch(() => {
+              store.remoteEnableThinking.set(prevOn);
+              store.reasoningEffort.set(prevEffort);
+            });
             reportRemoteError(err);
           });
           return;
@@ -1441,11 +1484,13 @@ function App() {
           jumpToFile={store.jumpToFile}
           onChooseFolder={() => void actions.handleChooseWorkspaceDir()}
           onInsertMention={(fileName, fullPath) => {
+            const threadId = store.activeSessionId();
             store.draft.set(store.draft() ? `${store.draft()} @${fileName} ` : `@${fileName} `);
             void mountFileFromPath(fullPath).then((doc) => {
               if (doc) {
-                store.attachedDocs.update((list) =>
-                  list.some((d) => d.name === doc.name) ? list : [...list, doc],
+                store.attachedDocs.update(
+                  (list) => (list.some((d) => d.name === doc.name) ? list : [...list, doc]),
+                  threadId,
                 );
                 showNotice(tr(store.locale(), "a11y.mountedRag", { name: doc.name }));
               }

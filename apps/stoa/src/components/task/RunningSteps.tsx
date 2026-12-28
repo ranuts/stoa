@@ -40,7 +40,15 @@ export function RunningSteps(props: {
     }
     return (props.reply().toolCalls ?? []).map((tc) => {
       const d = describeToolCall(tc, props.locale());
-      return { id: tc.id, title: d.verb, detail: d.summary, state: tc.result ? "done" : "current" };
+      const state: Step["state"] =
+        tc.status === "done" || tc.status === "error"
+          ? "done"
+          : tc.status === "running"
+            ? "current"
+            : tc.result
+              ? "done"
+              : "current";
+      return { id: tc.id, title: d.verb, detail: d.summary, state };
     });
   });
   const hidden = () => {

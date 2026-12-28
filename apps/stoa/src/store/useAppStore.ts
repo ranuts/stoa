@@ -295,11 +295,14 @@ export function createAppStore(mobile: boolean) {
   const pendingApproval = signal<PendingApprovalState | null>(null);
   const pendingAskUser = signal<PendingAskUserState | null>(null);
   const pendingWebSetup = signal<PendingWebSetupState | null>(null);
+  /** True when a fullscreen drawer/sheet/modal is covering the conversation page. */
+  const overlayActive = signal<boolean>(false);
   /** The page shows approvals and questions itself, so no dialog may cover it or answer them. */
   const asksInPage = computed(
     () =>
-      (isDesktopPlatform() && generatingSessionId() !== null && !drawerOpen()) ||
-      (isMobilePlatform() && remoteDesktop() !== null),
+      !overlayActive() &&
+      ((isDesktopPlatform() && generatingSessionId() !== null && !drawerOpen()) ||
+        (isMobilePlatform() && remoteDesktop() !== null)),
   );
 
   const taskActivity = computed<TaskActivity>(() => ({
@@ -491,6 +494,7 @@ export function createAppStore(mobile: boolean) {
     pendingApproval,
     pendingAskUser,
     pendingWebSetup,
+    overlayActive,
     asksInPage,
     taskActivity,
     shortcutsOpen,

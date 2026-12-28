@@ -15,6 +15,7 @@ import type { PressEvent } from "nsh";
 import type { DesktopHostCapabilities } from "../gateway-protocol";
 import { tr, type I18nKey, type Locale } from "../i18n";
 import { hapticImpact, hapticSelection } from "../mobile-haptics";
+import { Z_LAYER } from "./ui/layers";
 import {
   fetchRemoteScreenFrame,
   formatDisplayRemoteHost,
@@ -75,6 +76,7 @@ export function RemoteScreenModal(props: RemoteScreenModalProps) {
   let lastTapAt = 0;
   let lastTapPos = { x: 0, y: 0 };
   let latestSlot: 0 | 1 = 0;
+  let pausedByHost = false;
   let screenControlQueue: Promise<void> = Promise.resolve();
   const enqueueScreenControl = (
     cfg: RemoteDesktopConfig,
@@ -138,10 +140,12 @@ export function RemoteScreenModal(props: RemoteScreenModalProps) {
       wakeRetryTimer = null;
     }
     if (next.code === "screen_off") {
+      pausedByHost = true;
       resetScreenState(false);
       liveMode.set(false);
     } else if (next.code === "stream_paused") {
-      // Desktop ended idle stream; keep last decoded image visible and flip Live indicator off
+      // Desktop ended idle stream; keep last decoded image visible and flip Live indicator off without re-waking
+      pausedByHost = true;
       liveMode.set(false);
       return;
     }
@@ -247,11 +251,14 @@ export function RemoteScreenModal(props: RemoteScreenModalProps) {
       });
       let keepAliveTimer: ReturnType<typeof setInterval> | null = null;
       if (isLive) {
+        pausedByHost = false;
         enqueueScreenControl(cfg, "start", showFrameError);
         // Refresh desktop's 180s idle guard while user is actively viewing the live screen
         keepAliveTimer = setInterval(() => {
           enqueueScreenControl(cfg, "start");
         }, 120_000);
+      } else if (pausedByHost) {
+        pausedByHost = false;
       } else {
         enqueueScreenControl(cfg, "stop");
         enqueueScreenControl(cfg, "snapshot", showFrameError);
@@ -439,13 +446,23 @@ export function RemoteScreenModal(props: RemoteScreenModalProps) {
     return { aspectRatio: ratio };
   };
 
+  const zoomedBoxStyle = () => {
+    const f = frame();
+    const ratio = f?.width && f?.height ? f.width / f.height : 16 / 10;
+    const fit = fitBoxStyle();
+    const baseW = "width" in fit && typeof fit.width === "number" ? fit.width : 480;
+    const width = Math.max(640, Math.min(1440, Math.round(baseW * 2)));
+    return { width, height: Math.round(width / ratio) };
+  };
+
   const quickKeys = () => buildQuickKeys(props.hostCapabilities?.()?.primaryMod ?? "cmd");
 
   return (
     <If when={props.open()}>
       <View
-        class="absolute inset-0 z-50 bg-zinc-950 flex-col"
+        class="absolute inset-0 bg-zinc-950 flex-col"
         style={{
+          zIndex: Z_LAYER.MODAL,
           paddingTop: Math.max(safeArea().top, 14),
           paddingBottom: Math.max(keyboardFrame().height, safeArea().bottom),
         }}
@@ -633,13 +650,7 @@ export function RemoteScreenModal(props: RemoteScreenModalProps) {
                     role="button"
                     accessibilityLabel={L("a11y.remoteDesktopScreenZoomed")}
                     class="relative rounded-lg overflow-hidden bg-black border border-zinc-800"
-                    style={{
-                      width: 960,
-                      height:
-                        frame()?.width && frame()?.height
-                          ? Math.round(960 * (frame()!.height / frame()!.width))
-                          : 600,
-                    }}
+                    style={zoomedBoxStyle()}
                     onLayout={(e) => {
                       if (e.bounds.size.width > 0 && e.bounds.size.height > 0) {
                         canvasSize.set({ w: e.bounds.size.width, h: e.bounds.size.height });

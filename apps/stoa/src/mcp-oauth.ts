@@ -172,8 +172,10 @@ export async function discoverMcpOAuthMetadata(mcpUrl: string): Promise<OAuthSer
   }
 
   let authServerOrigin = origin;
+  const resourcePath = parsed.pathname && parsed.pathname !== "/" ? parsed.pathname.replace(/\/+$/, "") : "";
   const resourceCandidates = [
     ...(resourceMetaUrl ? [resourceMetaUrl] : []),
+    ...(resourcePath ? [`${origin}/.well-known/oauth-protected-resource${resourcePath}`] : []),
     `${origin}/.well-known/oauth-protected-resource`,
   ];
   for (const url of resourceCandidates) {
@@ -195,10 +197,25 @@ export async function discoverMcpOAuthMetadata(mcpUrl: string): Promise<OAuthSer
     }
   }
 
-  const metaCandidates = [
+  // RFC 8414 §3.1: when the issuer contains a path component, insert `.well-known/*` between host and path first.
+  const metaCandidates: string[] = [];
+  try {
+    const authUrl = new URL(authServerOrigin);
+    const authPath = authUrl.pathname && authUrl.pathname !== "/" ? authUrl.pathname.replace(/\/+$/, "") : "";
+    if (authPath) {
+      metaCandidates.push(
+        `${authUrl.origin}/.well-known/oauth-authorization-server${authPath}`,
+        `${authUrl.origin}/.well-known/openid-configuration${authPath}`,
+        `${authUrl.origin}${authPath}/.well-known/openid-configuration`,
+      );
+    }
+  } catch {
+    // ignore malformed issuer URL
+  }
+  metaCandidates.push(
     `${authServerOrigin}/.well-known/oauth-authorization-server`,
     `${authServerOrigin}/.well-known/openid-configuration`,
-  ];
+  );
   for (const url of metaCandidates) {
     if (!isSafeOAuthEndpoint(url, allowLoopback)) continue;
     try {

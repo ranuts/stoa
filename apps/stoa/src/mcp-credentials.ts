@@ -97,8 +97,22 @@ export function mcpTokenSource(
   const renew = async () => {
     const { refreshToken, clientId, tokenEndpoint } = current;
     if (!refreshToken || !clientId || !tokenEndpoint) return;
+    let allowLoopback = false;
+    if (owner.url) {
+      try {
+        const h = new URL(owner.url).hostname.toLowerCase().replace(/^\[|\]$/g, "");
+        allowLoopback = h === "127.0.0.1" || h === "localhost" || h === "::1" || h.startsWith("127.");
+      } catch {
+        allowLoopback = false;
+      }
+    }
     try {
-      const renewed = await refreshMcpToken({ refreshToken, clientId, tokenEndpoint });
+      const renewed = await refreshMcpToken({
+        refreshToken,
+        clientId,
+        tokenEndpoint,
+        allowLoopback,
+      });
       if (isClosed) return;
       current = { ...current, ...renewed };
       await save(owner, current);

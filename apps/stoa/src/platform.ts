@@ -144,15 +144,22 @@ const isBun = (bin: string) => /(^|[\\/])bun(\.exe)?$/i.test(bin);
  * Starts a program Windows does not let the app start by its own path, or one that is a `.cmd` file.
  * `cmd.exe` reads the whole line as a command, and `call` and a `.cmd` file read it again, each with
  * its own rules for escaping, so text that would mean something to them is refused.
+ * When `program` itself contains whitespace (e.g. `C:\Users\First Last\...`), delegates to PowerShell
+ * single-quoted literals (`& 'program' 'arg'...`) so `cmd.exe /c call` does not split the executable path.
  */
 export function windowsLauncher(program: string, args: string[]): { cmd: string; args: string[] } {
-  const special = [program, ...args].join(" ").match(/[&|<>^%!"\r\n]/)?.[0];
+  const special = [program, ...args].join(" ").match(/[&|<>^%!"\r\n\0]/)?.[0];
   if (special) {
     // The argument itself may be a secret
-    const shown = /[\r\n]/.test(special) ? "a line break" : special;
+    const shown = /[\r\n\0]/.test(special) ? "a line break" : special;
     throw new Error(`On Windows, a command and its arguments cannot contain ${shown}`);
   }
-  return { cmd: "cmd.exe", args: ["/d", "/c", "call", program.replaceAll("/", "\\"), ...args] };
+  const normalizedProgram = program.replaceAll("/", "\\");
+  if (/\s/.test(normalizedProgram)) {
+    const quoted = [normalizedProgram, ...args].map((a) => `'${escapePsSingleLiteral(a)}'`).join(" ");
+    return { cmd: "powershell.exe", args: ["-NoProfile", "-Command", `& ${quoted}`] };
+  }
+  return { cmd: "cmd.exe", args: ["/d", "/c", "call", normalizedProgram, ...args] };
 }
 
 /**

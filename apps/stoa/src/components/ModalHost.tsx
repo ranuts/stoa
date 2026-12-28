@@ -161,7 +161,7 @@ export function ModalHost(props: ModalHostProps) {
             const key = (keys[prov.id] ?? "").trim();
             const url = (urls[prov.id] ?? prov.baseUrl).trim();
             if (!key && !prov.isCustom) continue;
-            if (!url) continue;
+            if (!url || url.toLowerCase().startsWith("cli://")) continue;
             const provModels = models[prov.id]?.length ? models[prov.id] : prov.models;
             for (const m of provModels.slice(0, 2)) {
               list.push({

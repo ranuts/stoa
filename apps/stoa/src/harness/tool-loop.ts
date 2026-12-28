@@ -226,7 +226,9 @@ export async function executeSingleToolCall(
         }
       }
     } else if (isSensitiveReadTool(tc.name)) {
-      if (ctx.permissionMode === "ask") {
+      if (ctx.permissionMode === "readonly") {
+        approved = false;
+      } else if (ctx.permissionMode === "ask") {
         const outcome = await ctx.requestToolApproval({
           toolName: tc.name,
           summary:
@@ -322,15 +324,16 @@ export async function executeSingleToolCall(
       const EXTERNAL_TOOL_TIMEOUT_MS = 60_000;
       const stoppable = <T>(call: Promise<T>) =>
         withToolTimeout(tc.name, EXTERNAL_TOOL_TIMEOUT_MS, () => call, undefined, ctx.abortSignal);
-      const extraOut = ctx.callExtraMcpTool
-        ? await stoppable(ctx.callExtraMcpTool(tc.name, tc.args))
-        : null;
-      const isMcp = extraOut === null && tc.name.startsWith("mcp__") && ctx.mcpConn !== null;
-      const isChrome =
-        extraOut === null && tc.name.startsWith("chrome__") && ctx.chromeMcpConn !== null;
       let lastPartialSyncAt = 0;
       let rawOut: string;
       try {
+        const extraOut =
+          ctx.callExtraMcpTool && isExternalTool(tc.name)
+            ? await stoppable(ctx.callExtraMcpTool(tc.name, tc.args))
+            : null;
+        const isMcp = extraOut === null && tc.name.startsWith("mcp__") && ctx.mcpConn !== null;
+        const isChrome =
+          extraOut === null && tc.name.startsWith("chrome__") && ctx.chromeMcpConn !== null;
         rawOut =
           extraOut !== null
             ? extraOut

@@ -1,6 +1,7 @@
 import { describe, expect, test } from "bun:test";
 import {
   matchAcpModeId,
+  matchAcpThoughtLevelOption,
   normalizeAcpSessionUpdate,
   selectAcpPermissionOption,
 } from "./protocol/acp";
@@ -107,5 +108,57 @@ describe("@stoa/core pure package", () => {
     expect(matchAcpModeId("readonly", modes)).toBe("plan");
     expect(matchAcpModeId("ask", modes)).toBe("default");
     expect(matchAcpModeId("auto", modes)).toBe("accept-edits");
+    expect(matchAcpModeId("auto", [{ id: "auto", name: "Auto" }])).toBe("auto");
+
+    const cfgOpts = [
+      {
+        id: "thought_level",
+        category: "thought_level",
+        options: [
+          { value: "low", name: "Low" },
+          { value: "medium", name: "Medium" },
+          { value: "high", name: "High" },
+        ],
+      },
+    ];
+    expect(matchAcpThoughtLevelOption("high", cfgOpts)).toEqual({
+      configId: "thought_level",
+      value: "high",
+    });
+    expect(matchAcpThoughtLevelOption("xhigh", cfgOpts)).toEqual({
+      configId: "thought_level",
+      value: "high",
+    });
+    expect(matchAcpThoughtLevelOption("none", cfgOpts)).toEqual({
+      configId: "thought_level",
+      value: "low",
+    });
+    expect(
+      matchAcpThoughtLevelOption("none", [
+        {
+          id: "thought_level",
+          category: "thought_level",
+          options: [
+            { value: "off", name: "Off" },
+            { value: "high", name: "High" },
+          ],
+        },
+      ]),
+    ).toEqual({
+      configId: "thought_level",
+      value: "off",
+    });
+
+    const namedTool = normalizeAcpSessionUpdate({
+      sessionUpdate: "tool_call",
+      toolCallId: "tc-2",
+      name: "run_command",
+      title: "ls -la /very/long/command/line",
+      rawInput: { CommandLine: "ls -la" },
+    });
+    expect(namedTool?.kind).toBe("tool");
+    if (namedTool?.kind === "tool") {
+      expect(namedTool.tool.name).toBe("run_command");
+    }
   });
 });

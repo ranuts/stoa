@@ -8,6 +8,7 @@ import {
   completeOpenRouterOAuthIfPresent,
   getActiveEndpointLabel,
   getProviderPreset,
+  isValidHttpUrl,
   isWebConfigured,
   startOpenRouterOAuth,
   streamPreviewDemo,
@@ -240,6 +241,7 @@ function selectThread(id: string): void {
   }
   stopStreaming();
   activeThreadId = id;
+  attachments = [];
   mobileSidebarOpen = false;
   saveThreads();
   render();
@@ -322,11 +324,18 @@ function autoResizeTextarea(ta: HTMLTextAreaElement): void {
   ta.style.height = `${Math.min(ta.scrollHeight, 220)}px`;
 }
 
+const ALLOWED_IMAGE_MIME = new Set(["image/png", "image/jpeg", "image/webp", "image/gif"]);
+const MAX_IMAGE_BYTES = 4 * 1024 * 1024;
+
 async function handleFiles(fileList: FileList | File[]): Promise<void> {
   const files = Array.from(fileList).slice(0, 6);
   let skippedLarge = false;
   for (const file of files) {
     if (file.type.startsWith("image/")) {
+      if (!ALLOWED_IMAGE_MIME.has(file.type.toLowerCase()) || file.size > MAX_IMAGE_BYTES) {
+        skippedLarge = true;
+        continue;
+      }
       const dataUrl = await new Promise<string>((resolve) => {
         const reader = new FileReader();
         reader.onload = () => resolve(String(reader.result ?? ""));
@@ -339,7 +348,8 @@ async function handleFiles(fileList: FileList | File[]): Promise<void> {
       }
     } else if (file.size <= 300_000) {
       const textContent = await file.text().catch(() => "");
-      if (textContent) {
+      // Reject binary files containing NUL bytes
+      if (textContent && !textContent.includes("\0")) {
         attachments.push({ id: uid(), name: file.name, kind: "text", textContent: textContent.slice(0, 40_000), size: file.size });
       }
     } else {
@@ -933,11 +943,17 @@ function renderUnsavedHtml(): string {
   )}</div>`;
 }
 
+let lastRenderedThreadId = "";
+
 function render(): void {
   const app = document.getElementById("app");
   if (!app) return;
   const dict = COPY[lang];
   const thread = getActiveThread();
+  const prevScroller = document.getElementById("wb-scroll");
+  const savedScrollTop =
+    prevScroller && lastRenderedThreadId === thread.id ? prevScroller.scrollTop : null;
+  lastRenderedThreadId = thread.id;
   watchOtherWriter();
   const isWelcome = thread.messages.length === 0;
   const configured = isWebConfigured(settings);
@@ -1060,6 +1076,10 @@ function render(): void {
   `;
 
   bindDynamicElements();
+  if (savedScrollTop !== null && !isWelcome) {
+    const nextScroller = document.getElementById("wb-scroll");
+    if (nextScroller) nextScroller.scrollTop = savedScrollTop;
+  }
 }
 
 function bindDynamicElements(): void {
@@ -1112,7 +1132,6 @@ function bindDynamicElements(): void {
   const keySession = document.getElementById("set-key-session") as HTMLInputElement | null;
   keySession?.addEventListener("change", () => {
     settings.keyStorage = keySession.checked ? "session" : "local";
-    saveSettings();
   });
 
   const cmdInput = document.getElementById("cmd-input") as HTMLInputElement | null;
@@ -1231,7 +1250,11 @@ document.addEventListener("click", (e) => {
   if (starterBtn) {
     const idx = Number(starterBtn.getAttribute("data-starter-idx"));
     const starter = COPY[lang].starters[idx];
-    if (starter) void sendPrompt(starter.prompt);
+    if (starter) {
+      draft = starter.prompt;
+      render();
+      focusComposer();
+    }
     return;
   }
 
@@ -1391,6 +1414,14 @@ function runAction(act: string): void {
           showToast(COPY[lang].customIncomplete);
           break;
         }
+        if (settings.customBaseUrl && !isValidHttpUrl(settings.customBaseUrl)) {
+          showToast(
+            lang === "zh"
+              ? "自定义 Base URL 必须以 http:// 或 https:// 开头"
+              : "Custom Base URL must start with http:// or https://",
+          );
+          break;
+        }
       } else {
         const typed = (document.getElementById("set-model") as HTMLInputElement | null)?.value.trim();
         settings.model = typed || getProviderPreset(settings.providerId).defaultModel;
@@ -1494,6 +1525,7 @@ window.addEventListener("storage", (e) => {
     return;
   }
   if (e.key !== STORAGE_SETTINGS_KEY) return;
+  if (settingsOpen) return;
   const moved = settings.keyStorage;
   settings = followWebSettings(settings, localStorage, sessionStorage);
   // The keys move to where the other tab chose to keep them.
