@@ -82,6 +82,7 @@ import type {
   ToolCallRecord,
   WebSource,
 } from "../types";
+import { hasAnySearchProvider } from "../search-registry";
 import { buildWebGroundingContext, rewriteSearchQuery, type CloudSearchConfig } from "../web";
 
 /** Cloud models differ and rarely report their size; 128K is the smallest common one. */
@@ -471,7 +472,7 @@ export async function executeAssistantTurn(ctx: AgentTurnContext): Promise<strin
   const openAiTools = selectToolsForTurn({
     toolsEnabled: ctx.toolsEnabled,
     webSearchEnabled: ctx.webSearchEnabled,
-    canWebSearch: isChromeMcpConnected(),
+    canWebSearch: hasAnySearchProvider(ctx.searchApiConfig),
     hasWorkspace: Boolean(ctx.workspaceDir),
     permissionMode: ctx.permissionMode(),
     userText,
@@ -835,6 +836,7 @@ export async function executeAssistantTurn(ctx: AgentTurnContext): Promise<strin
               mcpConn: ctx.mcpConn,
               chromeMcpConn: ctx.chromeMcpConn,
               callExtraMcpTool: ctx.callExtraMcpTool,
+              cloudSearch: ctx.searchApiConfig,
               contextTokens,
               executedTools,
               publishedArtifacts,

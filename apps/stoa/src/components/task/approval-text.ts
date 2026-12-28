@@ -1,5 +1,6 @@
 import { tr, type I18nKey, type Locale } from "../../i18n";
 import type { ApprovalRequest } from "../../harness";
+import type { RiskReasonCode } from "../../harness/tools/registry";
 import { toolDisplayName } from "../../harness/tools/schema";
 
 const QUESTIONS: Record<string, I18nKey> = {
@@ -16,7 +17,23 @@ const QUESTIONS: Record<string, I18nKey> = {
   open_app_or_url: "task.askOpen",
 };
 
-/** The reasons `hitl.ts`, `sandbox.ts` and `tool-loop.ts` attach to a request. */
+/** Typed risk code -> i18n key map (primary lookup; no English prose coupling). */
+const REASON_BY_CODE: Record<RiskReasonCode, I18nKey> = {
+  chrome_script: "task.riskChromeScript",
+  applescript: "task.riskAppleScript",
+  destructive_shell: "task.riskShell",
+  unconfined_command: "task.riskUnconfined",
+  secret_file: "task.riskSecretFile",
+  destructive_external: "task.riskExternal",
+  write_no_workspace: "task.riskNoFolder",
+  write_outside_workspace: "task.riskOutside",
+  no_os_sandbox: "task.riskNoSandbox",
+  read_secret: "task.riskSecret",
+  read_no_workspace: "task.riskReadNoFolder",
+  read_outside_workspace: "task.riskReadOutside",
+};
+
+/** Legacy fallback for pre-code English reason strings (e.g. older paired desktop snapshots). */
 const REASONS: Record<string, I18nKey> = {
   "Executes arbitrary JavaScript inside a logged-in Chrome tab": "task.riskChromeScript",
   "Executes unsandboxed macOS AppleScript outside Seatbelt": "task.riskAppleScript",
@@ -41,8 +58,9 @@ export function approvalQuestion(req: ApprovalRequest | undefined, locale: Local
 
 /** Why it needs care, and what follows from allowing it. */
 export function approvalImpact(req: ApprovalRequest | undefined, locale: Locale): string {
+  const code = req?.riskCode;
   const reason = req?.riskReason;
-  const known = reason ? REASONS[reason] : undefined;
+  const known = (code ? REASON_BY_CODE[code] : undefined) ?? (reason ? REASONS[reason] : undefined);
   const why = known ? tr(locale, known) : (reason ?? "");
   const effect = tr(locale, req?.riskLevel === "high" ? "task.impactHigh" : "task.impactNormal");
   return [why, effect].filter(Boolean).join(locale === "zh" ? "" : " ");

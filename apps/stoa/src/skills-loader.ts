@@ -77,13 +77,26 @@ export function parseSkillMarkdown(
 
 const MAX_SKILL_FILE_BYTES = 64 * 1024;
 
+export function parsedSkillToCustomSkill(parsed: ParsedSkillFile): CustomSkill {
+  return {
+    id: parsed.id,
+    command: parsed.command,
+    label: parsed.label,
+    labelZh: parsed.labelZh,
+    description: parsed.description,
+    descriptionZh: parsed.descriptionZh,
+    prompt: `${parsed.body}\n\n`,
+  };
+}
+
 /**
- * Scans `${dataDir}/skills/<name>/SKILL.md` so users can drop standard
- * `SKILL.md` folders into Stoa's data directory without touching code.
+ * Scans a skills directory (`<root>/<name>/SKILL.md`) and converts each valid
+ * skill file into a `CustomSkill` preserving bilingual frontmatter metadata.
  */
-export async function loadUserDiskSkills(): Promise<CustomSkill[]> {
-  if (!process.dataDir) return [];
-  const root = `${process.dataDir}/skills`;
+export async function loadSkillsFromDirectory(
+  root: string,
+  source: "builtin" | "user",
+): Promise<CustomSkill[]> {
   let dirs: string[];
   try {
     if (!(await fs.exists(root))) return [];
@@ -100,17 +113,21 @@ export async function loadUserDiskSkills(): Promise<CustomSkill[]> {
       const st = await fs.lstat(skillPath).catch(() => null);
       if (!st || st.isSymbolicLink() || !st.isFile() || st.size > MAX_SKILL_FILE_BYTES) continue;
       const raw = await fs.readFile(skillPath, "utf8");
-      const parsed = parseSkillMarkdown(raw, name, "user");
+      const parsed = parseSkillMarkdown(raw, name, source);
       if (!parsed) continue;
-      out.push({
-        id: parsed.id,
-        command: parsed.command,
-        label: parsed.label,
-        prompt: `${parsed.body}\n\n`,
-      });
+      out.push(parsedSkillToCustomSkill(parsed));
     } catch {
       // skip unreadable skill folder
     }
   }
   return out;
+}
+
+/**
+ * Scans `${dataDir}/skills/<name>/SKILL.md` so users can drop standard
+ * `SKILL.md` folders into Stoa's data directory without touching code.
+ */
+export async function loadUserDiskSkills(): Promise<CustomSkill[]> {
+  if (!process.dataDir) return [];
+  return loadSkillsFromDirectory(`${process.dataDir}/skills`, "user");
 }

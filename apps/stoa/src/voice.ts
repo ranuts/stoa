@@ -2,6 +2,7 @@ import * as fs from "fs/promises";
 import os from "os";
 import process, { type ChildProcess, run, spawn } from "process";
 import { versionedApiBase } from "./inference/client";
+import { resolveProviderCapabilities } from "./inference/cloud-presets";
 import { detectPlatform } from "./platform";
 import {
   findWhisperModel,
@@ -518,10 +519,10 @@ export async function transcribeAudioFile(
     `file=@"${p.replaceAll("\\", "\\\\").replaceAll('"', '\\"')}"`;
 
   if (backend?.kind === "cloud-whisper" && backend.cloudUrl && backend.cloudKey) {
-    const endpoint = `${versionedApiBase(backend.cloudUrl)}/audio/transcriptions`;
-    const model = backend.cloudUrl.includes("groq.com")
-      ? "whisper-large-v3-turbo"
-      : "whisper-1";
+    const sttCaps = resolveProviderCapabilities(backend.cloudUrl).stt;
+    const sttPath = sttCaps?.endpointPath ?? "/audio/transcriptions";
+    const endpoint = `${versionedApiBase(backend.cloudUrl)}${sttPath}`;
+    const model = sttCaps?.model ?? "whisper-1";
     // Pass Authorization header via curl stdin (`-K -`) so the API key never appears in `ps` args
     const escapedKey = backend.cloudKey.replaceAll("\\", "\\\\").replaceAll('"', '\\"').replaceAll("\r", "").replaceAll("\n", "");
     const curlArgs = [

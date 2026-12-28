@@ -8,7 +8,8 @@
     ".": "./src/index.ts",
     "./types": "./src/types.ts",
     "./secret-mask": "./src/secret-mask.ts",
-    "./markdown": "./src/markdown.ts"
+    "./markdown": "./src/markdown.ts",
+    "./protocol": "./src/protocol/index.ts"
   },
   "dependencies": {
     "ranlexer": "^0.3.0"

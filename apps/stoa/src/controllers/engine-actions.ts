@@ -2,7 +2,7 @@ import * as fs from "fs/promises";
 import { batch, Clipboard } from "nsh";
 import { FileDialog } from "nsh/desktop";
 import { checkServerHealth, restoreKvSlot, saveKvSlot } from "../inference/client";
-import { CONNECTOR_CATALOG } from "../connectors";
+import { CONNECTOR_CATALOG, findConnectorByUrl } from "../connectors";
 import {
   discoverExternalGgufs,
   downloadModelResumable,
@@ -545,7 +545,7 @@ export function createEngineActions(hooks: EngineActionHooks, loadCredentials = 
 
   async function handleConnectMcp(url: string) {
     store.mcpUrl.set(url);
-    const isGithub = url.toLowerCase().includes("github");
+    const usesGhFallback = findConnectorByUrl(url)?.cliTokenFallback === "gh";
     const owner = { name: url, url };
     const connect = async (credentials: McpCredentials) => {
       const conn = await connectMcpServer(url, mcpTokenSource(owner, credentials));
@@ -555,7 +555,7 @@ export function createEngineActions(hooks: EngineActionHooks, loadCredentials = 
 
     try {
       let credentials = await readCredentials(owner);
-      if (isGithub && !credentials.accessToken) {
+      if (usesGhFallback && !credentials.accessToken) {
         const accessToken = await tryReadLocalGhToken();
         if (accessToken) {
           credentials = { accessToken };
@@ -569,7 +569,7 @@ export function createEngineActions(hooks: EngineActionHooks, loadCredentials = 
         const errText = firstErr instanceof Error ? firstErr.message : String(firstErr);
         const isRefused = /\b401\b/.test(errText);
         // A 403 with a token means it may not do this, which another sign-in does not change
-        const mayNeedSignIn = !credentials.accessToken && (/\b403\b/.test(errText) || isGithub);
+        const mayNeedSignIn = !credentials.accessToken && (/\b403\b/.test(errText) || usesGhFallback);
         if (!isRefused && !mayNeedSignIn) throw firstErr;
 
         // Standard MCP OAuth 2.1 + PKCE browser sign-in

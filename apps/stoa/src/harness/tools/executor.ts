@@ -1,13 +1,9 @@
 import * as fs from "fs/promises";
 import os from "os";
 import process, { spawn } from "process";
-import {
-  getLastChromeSearchDiagnostic,
-  isChromeMcpConnected,
-  searchInConnectedChrome,
-} from "../../mcp-stdio";
 import { detectPlatform } from "../../platform";
-import { fetchWebPage } from "../../web";
+import { executeUnifiedWebSearch, hasAnySearchProvider } from "../../search-registry";
+import { fetchWebPage, type CloudSearchConfig } from "../../web";
 import {
   DEFAULT_TOOL_TIMEOUT_MS,
   isRealPathInsideWorkspace,
@@ -255,6 +251,8 @@ export async function executeLocalTool(
     signal?: AbortSignal;
     /** Set by tool-loop only after explicit user HITL approval for a direct sensitive path read. */
     allowSensitiveRead?: boolean;
+    /** Optional Cloud Search API config (Tavily / Brave) used by `web_search` alongside Chrome MCP. */
+    cloudSearch?: CloudSearchConfig;
   },
 ): Promise<string> {
   let args: Record<string, unknown> = {};
@@ -519,22 +517,27 @@ export async function executeLocalTool(
         if (!query) return "Error: query is required";
         const limit =
           typeof args.limit === "number" ? Math.min(8, Math.max(1, Math.floor(args.limit))) : 5;
-        if (!isChromeMcpConnected()) {
-          return `Live web search is unavailable because Chrome MCP is not connected. Do NOT retry web_search; tell the user they can enable Chrome MCP in Settings → Integrations, or answer using local knowledge.`;
+        if (!hasAnySearchProvider(options?.cloudSearch)) {
+          return `Live web search is unavailable because no search provider (Chrome MCP, Tavily, or Brave) is connected. Do NOT retry web_search; tell the user they can enable Chrome MCP or configure Tavily/Brave in Settings → Integrations, or answer using local knowledge.`;
         }
-        const hits = await withToolTimeout(
+        const outcome = await withToolTimeout(
           "web_search",
           options?.timeoutMs ?? DEFAULT_TOOL_TIMEOUT_MS,
-          () => searchInConnectedChrome(query, limit),
+          () =>
+            executeUnifiedWebSearch(query, {
+              limit,
+              cloudSearch: options?.cloudSearch,
+              signal: options?.signal,
+              filterRelevance: false,
+            }),
           undefined,
           options?.signal,
         );
-        if (hits.length === 0) {
-          const diag = getLastChromeSearchDiagnostic();
-          const detail = diag ? ` (${diag})` : "";
+        if (outcome.results.length === 0) {
+          const detail = outcome.diagnostic ? ` (${outcome.diagnostic})` : "";
           return `No web results found for "${query}"${detail}. Do NOT keep retrying web_search; summarize what you know or inform the user.`;
         }
-        const formatted = hits
+        const formatted = outcome.results
           .map((h, i) => `${i + 1}. **${h.title}**\n   URL: ${h.url}\n   ${h.snippet}`)
           .join("\n\n");
         return formatted;

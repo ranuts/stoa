@@ -7,6 +7,9 @@ export interface CustomSkill {
   id: string;
   command: string;
   label: string;
+  labelZh?: string;
+  description?: string;
+  descriptionZh?: string;
   prompt: string;
 }
 
@@ -48,10 +51,23 @@ const DEFAULT_SKILLS_ZH: Record<string, { label: string; desc: string }> = {
   "skill-review": { label: "代码审查", desc: "找出代码里的错误、边界情况和性能问题" },
 };
 
-/** What a skill is called and does; the built-in ones have a Chinese text of their own. */
+/** What a skill is called and does; prefers SKILL.md frontmatter metadata, falling back to built-in Chinese defaults. */
 export function describeSkill(sk: CustomSkill, locale: Locale): { label: string; desc: string } {
-  const zh = locale === "zh" ? DEFAULT_SKILLS_ZH[sk.id] : undefined;
-  return zh ?? { label: sk.label, desc: sk.prompt.replace(/\s+/g, " ").trim() };
+  const fallbackDesc = sk.prompt.replace(/\s+/g, " ").trim();
+  if (locale === "zh") {
+    if (sk.labelZh || sk.descriptionZh) {
+      return {
+        label: sk.labelZh || sk.label,
+        desc: sk.descriptionZh || sk.description || fallbackDesc,
+      };
+    }
+    const zh = DEFAULT_SKILLS_ZH[sk.id];
+    if (zh) return zh;
+  }
+  return {
+    label: sk.label,
+    desc: sk.description || fallbackDesc,
+  };
 }
 
 export const SLASH_COMMANDS: SlashCommand[] = [

@@ -3,6 +3,7 @@ import { signal, untracked } from "nsh";
 import path from "path";
 import process from "process";
 import { sha256Hex } from "../gateway-credentials";
+import type { RiskReasonCode } from "./tools/registry";
 import { hasDestructiveName, isExternalTool, isMutatingTool, toolDisplayName } from "./tools/schema";
 import {
   isSensitivePath,
@@ -11,10 +12,12 @@ import {
   resolveToolPath,
 } from "./tools/sandbox";
 
+export type { RiskReasonCode };
 export type RiskLevel = "normal" | "high";
 
 export interface ToolRiskAssessment {
   level: RiskLevel;
+  code?: RiskReasonCode;
   reason?: string;
 }
 
@@ -331,32 +334,60 @@ export function assessToolRisk(
   workspaceDir?: string,
 ): ToolRiskAssessment {
   if (toolName === "chrome__evaluate_script") {
-    return { level: "high", reason: "Executes arbitrary JavaScript inside a logged-in Chrome tab" };
+    return {
+      level: "high",
+      code: "chrome_script",
+      reason: "Executes arbitrary JavaScript inside a logged-in Chrome tab",
+    };
   }
   if (toolName === "run_applescript") {
-    return { level: "high", reason: "Executes unsandboxed macOS AppleScript outside Seatbelt" };
+    return {
+      level: "high",
+      code: "applescript",
+      reason: "Executes unsandboxed macOS AppleScript outside Seatbelt",
+    };
   }
   if (isExternalTool(toolName) && isMutatingTool(toolName) && hasDestructiveName(toolName)) {
-    return { level: "high", reason: "The tool deletes, sends or publishes something" };
+    return {
+      level: "high",
+      code: "destructive_external",
+      reason: "The tool deletes, sends or publishes something",
+    };
   }
   try {
     const parsed = JSON.parse(rawArgs) as Record<string, unknown>;
     if (toolName === "run_shell") {
       const cmd = String(parsed.command ?? "");
       if (isHighRiskCommand(cmd)) {
-        return { level: "high", reason: "Destructive or privileged shell command" };
+        return {
+          level: "high",
+          code: "destructive_shell",
+          reason: "Destructive or privileged shell command",
+        };
       }
       const visible = withoutQuotedText(cmd);
       if (UNCONFINED_COMMAND_RE.test(visible)) {
-        return { level: "high", reason: "Starts apps or services that the sandbox does not confine" };
+        return {
+          level: "high",
+          code: "unconfined_command",
+          reason: "Starts apps or services that the sandbox does not confine",
+        };
       }
       if (namesSensitiveFile(visible)) {
-        return { level: "high", reason: "The command names a file that usually holds credentials" };
+        return {
+          level: "high",
+          code: "secret_file",
+          reason: "The command names a file that usually holds credentials",
+        };
       }
     }
     if (toolName === "write_text_file" || toolName === "edit_file") {
       if (!workspaceDir) {
-        return { level: "high", reason: "Writes to local filesystem without a bound workspace" };
+        return {
+          level: "high",
+          code: "write_no_workspace",
+          reason: "Writes to local filesystem without a bound workspace",
+        };
       }
       const target = String(parsed.path ?? "").trim();
       if (target) {
@@ -366,7 +397,11 @@ export function assessToolRisk(
         const a = isWin ? resolvedTarget.toLowerCase() : resolvedTarget;
         const b = isWin ? resolvedRoot.toLowerCase() : resolvedRoot;
         if (a !== b && !a.startsWith(`${b}/`)) {
-          return { level: "high", reason: "Writes outside bound workspace folder" };
+          return {
+            level: "high",
+            code: "write_outside_workspace",
+            reason: "Writes outside bound workspace folder",
+          };
         }
       }
     }

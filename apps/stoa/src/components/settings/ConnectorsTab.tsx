@@ -5,6 +5,7 @@ import {
   filterConnectorCatalog,
   type ConnectorCatalogEntry,
 } from "../../connectors";
+import { resolveConnectorRuntime, type ConnectorRuntimeState } from "../../connector-registry";
 import { tr, type I18nKey, type Locale } from "../../i18n";
 import { LOCAL_MODEL_MCP_TOOLS } from "../../mcp";
 import { mcpServerId } from "../../mcp-registry";
@@ -17,15 +18,6 @@ import {
   SettingsPageHeader,
   type SettingsModalProps,
 } from "./shared";
-
-interface ConnectorRuntimeView {
-  connected: boolean;
-  statusText: string;
-  actionLabel: string;
-  onAction: () => void;
-  helperLabel: string;
-  onHelper: () => void;
-}
 
 export function connectorToolsText(
   locale: Locale,
@@ -73,64 +65,24 @@ export function ConnectorsTab(props: SettingsModalProps) {
   const toolsText = (conn: { tools: unknown[]; leftOutTools?: number }) =>
     connectorToolsText(props.locale(), conn);
 
-  const runtimeFor = (entry: ConnectorCatalogEntry): ConnectorRuntimeView => {
-    switch (entry.id) {
-      case "chrome": {
-        const conn = props.chromeMcpConn();
-        return {
-          connected: Boolean(conn),
-          statusText: conn ? L("connectors.toolsCount", { count: conn.tools.length }) : "",
-          actionLabel: conn ? L("common.disconnect") : L("common.connect"),
-          onAction: () => props.onToggleChromeMcp(),
-          helperLabel: "chrome://inspect/#remote-debugging",
-          onHelper: () => copyHelper("chrome", "chrome://inspect/#remote-debugging"),
-        };
-      }
-      case "github": {
-        const conn = props.mcpConn();
-        const isGh = Boolean(conn) && props.mcpUrl().toLowerCase().includes("github");
-        return {
-          connected: isGh,
-          statusText: isGh && conn ? toolsText(conn) : "",
-          actionLabel: isGh ? L("common.connected") : L("common.connect"),
-          onAction: () => {
-            props.onConnectMcp(entry.defaultMcpUrl ?? "https://api.githubcopilot.com/mcp/");
-          },
-          helperLabel: "",
-          onHelper: () => {},
-        };
-      }
-      case "gmail": {
-        const gm = props.gmailSession?.() ?? null;
-        return {
-          connected: Boolean(gm),
-          statusText: gm
-            ? `${gm.email || "Google Gmail"} · ${L("connectors.toolsCount", { count: 3 })}`
-            : "",
-          actionLabel: gm ? L("common.disconnect") : L("common.connect"),
-          onAction: () => {
-            props.onToggleGmail?.();
-          },
-          helperLabel: "",
-          onHelper: () => {},
-        };
-      }
-      default: {
-        const conn = props.mcpConn();
-        const isC7 = Boolean(conn) && props.mcpUrl().includes("context7.com");
-        return {
-          connected: isC7,
-          statusText: isC7 && conn ? toolsText(conn) : "",
-          actionLabel: isC7 ? L("common.connected") : L("common.connect"),
-          onAction: () => {
-            props.onConnectMcp(entry.defaultMcpUrl ?? "https://mcp.context7.com/mcp");
-          },
-          helperLabel: "",
-          onHelper: () => {},
-        };
-      }
-    }
-  };
+  const runtimeFor = (entry: ConnectorCatalogEntry): ConnectorRuntimeState =>
+    resolveConnectorRuntime(entry, {
+      chromeMcpConn: props.chromeMcpConn(),
+      mcpConn: props.mcpConn(),
+      mcpUrl: props.mcpUrl(),
+      gmailSession: props.gmailSession?.() ?? null,
+      onToggleChromeMcp: props.onToggleChromeMcp,
+      onConnectMcp: props.onConnectMcp,
+      onToggleGmail: props.onToggleGmail,
+      onCopyHelper: copyHelper,
+      formatToolsCount: (count) => L("connectors.toolsCount", { count }),
+      formatMcpTools: toolsText,
+      labels: {
+        connect: L("common.connect"),
+        connected: L("common.connected"),
+        disconnect: L("common.disconnect"),
+      },
+    });
 
   return (
     <View class="flex-col gap-4">

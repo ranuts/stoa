@@ -2,7 +2,7 @@
 
 export const EMBEDDED_GATEWAY_SCRIPT = `// apps/gateway/src/main.ts
 import http from "node:http";
-import process3 from "node:process";
+import process4 from "node:process";
 
 // apps/gateway/src/desktop-state.ts
 import crypto2 from "node:crypto";
@@ -215,7 +215,7 @@ function forwardCommand(cmd) {
   return { ok: true };
 }
 
-// apps/stoa/src/e2ee.ts
+// packages/core/src/protocol/e2ee.ts
 function envelopeAad(kind, delta) {
   return new Uint8Array(new TextEncoder().encode(\`stoa-e2ee-v2|\${kind}|\${delta ? "1" : "0"}\`));
 }
@@ -288,7 +288,8 @@ async function decryptE2eeJson(envelope, keyB64Url, kind, opts) {
     return null;
   }
 }
-
+// packages/core/src/protocol/relay.ts
+var VALID_KINDS = new Set(["state", "screen_frame", "command", "ack"]);
 // apps/gateway/src/settings.ts
 function trimSlash(url) {
   let out = url;
@@ -366,7 +367,7 @@ import crypto4 from "node:crypto";
 import fs from "node:fs/promises";
 import os2 from "node:os";
 import path from "node:path";
-import process2 from "node:process";
+import process3 from "node:process";
 import { promisify } from "node:util";
 
 // apps/gateway/src/black-frame.ts
@@ -411,6 +412,37 @@ function isBlackBmpBytes(bmp) {
     return false;
   const avg = sum / count;
   return maxCh < BLACK_FRAME_MAX_CH && avg < BLACK_FRAME_MAX_AVG;
+}
+
+// apps/gateway/src/platform/host-adapter.ts
+import process2 from "node:process";
+var macOsAdapter = {
+  capabilities: {
+    screenCapture: true,
+    inputControl: true,
+    primaryMod: "cmd",
+    platform: "darwin"
+  }
+};
+function createUnsupportedAdapter(platform) {
+  return {
+    capabilities: {
+      screenCapture: false,
+      inputControl: false,
+      primaryMod: "ctrl",
+      platform
+    }
+  };
+}
+var cachedAdapter = null;
+function getDesktopHostAdapter() {
+  if (!cachedAdapter) {
+    cachedAdapter = process2.platform === "darwin" ? macOsAdapter : createUnsupportedAdapter(process2.platform);
+  }
+  return cachedAdapter;
+}
+function getDesktopHostCapabilities() {
+  return getDesktopHostAdapter().capabilities;
 }
 
 // apps/gateway/src/util.ts
@@ -487,10 +519,10 @@ var execFileAsync = promisify(execFile);
 var frameSeq = 0;
 var commandError = (err) => err instanceof Error && "stderr" in err && String(err.stderr) || errorText(err);
 function keepMacAwake() {
-  if (!config.keepAwake || process2.platform !== "darwin")
+  if (!config.keepAwake || process3.platform !== "darwin")
     return;
   try {
-    const caff = spawnChild("/usr/bin/caffeinate", ["-i", "-s", "-w", String(process2.pid)], {
+    const caff = spawnChild("/usr/bin/caffeinate", ["-i", "-s", "-w", String(process3.pid)], {
       stdio: "ignore",
       detached: false
     });
@@ -509,7 +541,7 @@ async function sweepStaleScreenFrames() {
 var cachedDisplay = { idx: 1, x: 0, y: 0, w: 1440, h: 900, at: 0 };
 var lastDisplayWakeAt = 0;
 function wakeMacDisplay(seconds) {
-  if (process2.platform !== "darwin")
+  if (process3.platform !== "darwin")
     return;
   const now = Date.now();
   if (now - lastDisplayWakeAt < 8000)
@@ -524,7 +556,7 @@ function wakeMacDisplay(seconds) {
   } catch {}
 }
 async function isMacDisplayAsleep() {
-  if (process2.platform !== "darwin")
+  if (process3.platform !== "darwin")
     return false;
   try {
     const { stdout } = await execFileAsync("/usr/bin/osascript", [
@@ -556,7 +588,7 @@ async function getActiveMacDisplay(forceRefresh = false) {
   if (!forceRefresh && Date.now() - cachedDisplay.at < 1500 && cachedDisplay.w > 0) {
     return cachedDisplay;
   }
-  if (process2.platform !== "darwin")
+  if (process3.platform !== "darwin")
     return cachedDisplay;
   try {
     const jxa = [
@@ -615,13 +647,13 @@ async function captureScreenFrame(previousHash = "") {
   return isScreenShared() ? frame : null;
 }
 async function capture(previousHash) {
-  if (process2.platform !== "darwin") {
+  if (!getDesktopHostCapabilities().screenCapture) {
     return { dataUrl: "", width: 0, height: 0, ts: Date.now(), error: "Remote Screen is currently supported on macOS desktop." };
   }
   if (captureInFlight)
     return null;
   captureInFlight = true;
-  const screenDir = DATA_DIR ? path.join(DATA_DIR, "screen-tmp") : path.join(os2.tmpdir(), \`stoa-screen-\${process2.pid}\`);
+  const screenDir = DATA_DIR ? path.join(DATA_DIR, "screen-tmp") : path.join(os2.tmpdir(), \`stoa-screen-\${process3.pid}\`);
   const randHex = crypto4.randomBytes(8).toString("hex");
   const tmpFile = path.join(screenDir, \`frame-\${++frameSeq}-\${randHex}.jpg\`);
   try {
@@ -726,7 +758,7 @@ async function executeScreenInput(cmd) {
   if (cmd.action !== "wake" && !mayControlScreen()) {
     return { ok: false, code: "read_only", error: "This desktop is in read-only mode." };
   }
-  if (process2.platform !== "darwin") {
+  if (!getDesktopHostCapabilities().inputControl) {
     return { ok: false, error: "Remote control is currently supported on macOS desktop." };
   }
   let answer = { ok: false, error: "Unsupported screen input action" };
@@ -788,7 +820,7 @@ if (act === "right_click") {
 }
 \`;
       await execFileAsync("/usr/bin/osascript", ["-l", "JavaScript", "-e", jxa], {
-        env: { ...process2.env, STOA_X: String(px), STOA_Y: String(py), STOA_ACT: action },
+        env: { ...process3.env, STOA_X: String(px), STOA_Y: String(py), STOA_ACT: action },
         timeout: 4000
       });
       return { ok: true };
@@ -807,7 +839,7 @@ const ev = $.CGEventCreateScrollWheelEvent(null, $.kCGScrollEventUnitLine, 1, dy
 $.CGEventPost($.kCGHIDEventTap, ev);
 \`;
       await execFileAsync("/usr/bin/osascript", ["-l", "JavaScript", "-e", jxa], {
-        env: { ...process2.env, STOA_DY: String(dy) },
+        env: { ...process3.env, STOA_DY: String(dy) },
         timeout: 4000
       });
       return { ok: true };
@@ -1198,6 +1230,364 @@ function maskSecretsInPayload(val) {
   return val;
 }
 
+// packages/inference/src/cloud-presets.ts
+var CLOUD_PROVIDERS = [
+  {
+    id: "claude-cli",
+    label: "Claude Code CLI (Subscription)",
+    labelZh: "Claude Code CLI（官方订阅）",
+    subtitleZh: "直接调用本机官方 claude CLI 子进程，零 Token 提取，安全使用 Claude Pro/Max 订阅",
+    subtitleEn: "Spawns your local official \`claude\` CLI binary — uses Claude Pro/Max subscription without touching OAuth tokens",
+    category: "cli-agent",
+    baseUrl: "cli://claude",
+    defaultModel: "sonnet",
+    models: ["sonnet", "opus", "haiku"],
+    keyPlaceholder: "(uses local \`claude login\` session)",
+    allowEmptyKey: true,
+    capabilities: {
+      protocol: "cli",
+      authScheme: "cli-session",
+      billingModel: "subscription"
+    }
+  },
+  {
+    id: "codex-cli",
+    label: "OpenAI Codex CLI (Subscription)",
+    labelZh: "OpenAI Codex CLI（官方订阅）",
+    subtitleZh: "直接调用本机官方 codex exec 子进程，零 Token 提取，安全使用 ChatGPT Plus/Pro 订阅",
+    subtitleEn: "Spawns your local official \`codex exec\` binary — uses ChatGPT Plus/Pro subscription without touching OAuth tokens",
+    category: "cli-agent",
+    baseUrl: "cli://codex",
+    defaultModel: "gpt-5.4",
+    models: ["gpt-5.4", "gpt-5.3-codex", "o3"],
+    keyPlaceholder: "(uses local \`codex login\` session)",
+    allowEmptyKey: true,
+    capabilities: {
+      protocol: "cli",
+      authScheme: "cli-session",
+      billingModel: "subscription"
+    }
+  },
+  {
+    id: "gemini-cli",
+    label: "Google Gemini CLI (Subscription)",
+    labelZh: "Google Gemini CLI（官方订阅）",
+    subtitleZh: "直接调用本机官方 gemini CLI 子进程，零 Token 提取，安全使用 Google 订阅额度",
+    subtitleEn: "Spawns your local official \`gemini\` CLI binary — uses your Google subscription without touching OAuth tokens",
+    category: "cli-agent",
+    baseUrl: "cli://gemini",
+    defaultModel: "auto",
+    models: ["auto", "gemini-2.5-pro", "gemini-2.5-flash"],
+    keyPlaceholder: "(uses local \`gemini\` CLI login session)",
+    allowEmptyKey: true,
+    capabilities: {
+      protocol: "cli",
+      authScheme: "cli-session",
+      billingModel: "subscription"
+    }
+  },
+  {
+    id: "agy-cli",
+    label: "Antigravity CLI (Subscription)",
+    labelZh: "Antigravity CLI（官方订阅）",
+    subtitleZh: "直接调用本机官方 agy CLI 子进程，零 Token 提取，动态拉取本机可用 Gemini / Claude 模型",
+    subtitleEn: "Spawns your local official \`agy\` CLI binary — dynamically discovers available Gemini & Claude models without touching tokens",
+    category: "cli-agent",
+    baseUrl: "cli://agy",
+    defaultModel: "gemini-4-neon-high",
+    models: ["gemini-4-neon-high", "gemini-4-carbon-high", "claude-sonnet-5-5-high"],
+    keyPlaceholder: "(uses local \`agy login\` session)",
+    allowEmptyKey: true,
+    capabilities: {
+      protocol: "cli",
+      authScheme: "cli-session",
+      billingModel: "subscription"
+    }
+  },
+  {
+    id: "openrouter",
+    label: "OpenRouter (300+ Models)",
+    labelZh: "OpenRouter（一键登录 · 全网模型）",
+    subtitleZh: "官方 OAuth PKCE 一键授权，合规直连 Claude / GPT / Gemini / DeepSeek",
+    subtitleEn: "Official OAuth PKCE sign-in — compliant access to Claude, GPT, Gemini & DeepSeek",
+    category: "aggregator",
+    baseUrl: "https://openrouter.ai/api/v1",
+    defaultModel: "anthropic/claude-sonnet-5.6",
+    models: [
+      "anthropic/claude-sonnet-5.6",
+      "openai/gpt-6.2-sol",
+      "google/gemini-4-carbon",
+      "deepseek/deepseek-v4-pro-0813"
+    ],
+    keyPlaceholder: "sk-or-v1-...",
+    supportsOAuth: true,
+    capabilities: {
+      protocol: "openai",
+      authScheme: "bearer",
+      billingModel: "per-token",
+      browserDirect: true,
+      browserCorsNoteZh: "推荐 · 原生支持浏览器 CORS 与官方 OAuth 一键登录，300+ 模型即开即用",
+      browserCorsNoteEn: "Recommended · Native browser CORS & 1-click OAuth PKCE with 300+ models",
+      supportsOAuth: true,
+      supportsPromptCache: true,
+      supportsOpenAiCacheControl: true
+    }
+  },
+  {
+    id: "deepseek",
+    label: "DeepSeek",
+    category: "official",
+    baseUrl: "https://api.deepseek.com",
+    defaultModel: "deepseek-flash",
+    models: ["deepseek-flash", "deepseek-v4-pro"],
+    keyPlaceholder: "sk-...",
+    capabilities: {
+      protocol: "openai",
+      authScheme: "bearer",
+      billingModel: "per-token",
+      browserDirect: true,
+      browserCorsNoteZh: "浏览器直连 DeepSeek，并显示思考过程",
+      browserCorsNoteEn: "Direct browser connection to DeepSeek, with its reasoning shown",
+      requiresReasoningReplay: true
+    }
+  },
+  {
+    id: "openai",
+    label: "ChatGPT (OpenAI)",
+    category: "official",
+    baseUrl: "https://api.openai.com",
+    defaultModel: "gpt-6.2-sol",
+    models: ["gpt-6.2-sol", "gpt-6.3-astra"],
+    keyPlaceholder: "sk-proj-...",
+    capabilities: {
+      protocol: "openai",
+      authScheme: "bearer",
+      billingModel: "per-token",
+      browserDirect: true,
+      browserCorsNoteZh: "浏览器直连 OpenAI 官方接口（密钥仅存本机浏览器）",
+      browserCorsNoteEn: "Direct browser connection to OpenAI API (key stays in your browser)",
+      stt: { endpointPath: "/audio/transcriptions", model: "whisper-1" }
+    }
+  },
+  {
+    id: "claude",
+    label: "Claude (Anthropic)",
+    category: "official",
+    baseUrl: "https://api.anthropic.com/v1",
+    defaultModel: "claude-sonnet-5-6",
+    models: ["claude-sonnet-5-6", "claude-opus-5-6", "claude-haiku-5-5"],
+    keyPlaceholder: "sk-ant-...",
+    capabilities: {
+      protocol: "anthropic",
+      authScheme: "anthropic-key",
+      billingModel: "per-token",
+      browserDirect: true,
+      browserCorsNoteZh: "启用 Anthropic 官方浏览器直连头，零中转直连 Claude",
+      browserCorsNoteEn: "Direct browser access to Claude via Anthropic CORS header",
+      supportsPromptCache: true,
+      extraHeaders: { "anthropic-version": "2023-06-01" }
+    }
+  },
+  {
+    id: "gemini",
+    label: "Google Gemini",
+    category: "official",
+    baseUrl: "https://generativelanguage.googleapis.com/v1beta/openai",
+    defaultModel: "gemini-2.5-pro",
+    models: ["gemini-2.5-pro", "gemini-2.5-flash"],
+    keyPlaceholder: "AIza...",
+    capabilities: {
+      protocol: "openai",
+      authScheme: "bearer",
+      billingModel: "per-token",
+      browserDirect: true,
+      browserCorsNoteZh: "通过 Gemini OpenAI 兼容端点浏览器直连",
+      browserCorsNoteEn: "Direct browser connection via Gemini OpenAI-compatible endpoint"
+    }
+  },
+  {
+    id: "glm",
+    label: "GLM Coding Plan (Zhipu)",
+    labelZh: "智谱 GLM Coding Plan",
+    subtitleZh: "官方编程包月套餐，高性价比高频 Agent 编码",
+    subtitleEn: "Official flat-rate Coding Plan for high-frequency agentic coding",
+    category: "coding-plan",
+    baseUrl: "https://open.bigmodel.cn/api/coding/paas/v4",
+    hostAliases: ["bigmodel.cn"],
+    defaultModel: "glm-5.4",
+    models: ["glm-5.4", "glm-5.3-flash"],
+    keyPlaceholder: "your-zhipu-api-key",
+    capabilities: {
+      protocol: "openai",
+      authScheme: "bearer",
+      billingModel: "per-token"
+    }
+  },
+  {
+    id: "kimi",
+    label: "Kimi Code (Moonshot)",
+    labelZh: "Kimi Code (月之暗面)",
+    subtitleZh: "官方 Kimi 编程接口，原生支持长上下文与工具调用",
+    subtitleEn: "Official Moonshot Kimi API for long-context coding & tool use",
+    category: "coding-plan",
+    baseUrl: "https://api.moonshot.cn/v1",
+    hostAliases: ["moonshot.cn", "kimi.com"],
+    defaultModel: "kimi-k3.1-pro",
+    models: ["kimi-k3.1-pro", "kimi-k3"],
+    keyPlaceholder: "sk-...",
+    capabilities: {
+      protocol: "openai",
+      authScheme: "bearer",
+      billingModel: "per-token"
+    }
+  },
+  {
+    id: "grok",
+    label: "Grok (xAI)",
+    category: "official",
+    baseUrl: "https://api.x.ai",
+    defaultModel: "grok-4.7",
+    models: ["grok-4.7"],
+    keyPlaceholder: "xai-...",
+    capabilities: {
+      protocol: "openai",
+      authScheme: "bearer",
+      billingModel: "per-token"
+    }
+  },
+  {
+    id: "local-gateway",
+    label: "Local Gateway (Ollama / LiteLLM / Magpie)",
+    labelZh: "外部本地网关（Ollama / LiteLLM / Magpie）",
+    subtitleZh: "桥接本机自建 OpenAI/Anthropic 兼容网关，API Key 可选",
+    subtitleEn: "Bridge any user-hosted local gateway (Ollama, LM Studio, LiteLLM, Magpie)",
+    category: "local-gateway",
+    baseUrl: "http://127.0.0.1:11434/v1",
+    hostAliases: ["127.0.0.1", "localhost"],
+    defaultModel: "",
+    models: [],
+    keyPlaceholder: "(optional bearer token)",
+    allowEmptyKey: true,
+    isCustom: true,
+    capabilities: {
+      protocol: "openai",
+      authScheme: "none",
+      billingModel: "local"
+    }
+  },
+  {
+    id: "custom",
+    label: "Custom (OpenAI-Compatible)",
+    labelZh: "自定义服务商 (OpenAI 兼容)",
+    subtitleZh: "硅基流动 / One-API / 阿里云百炼 / 内网网关",
+    subtitleEn: "SiliconFlow, One-API, DashScope, vLLM, or custom relay",
+    category: "official",
+    baseUrl: "https://api.siliconflow.cn/v1",
+    defaultModel: "",
+    models: [],
+    keyPlaceholder: "sk-...",
+    isCustom: true,
+    capabilities: {
+      protocol: "openai",
+      authScheme: "bearer",
+      billingModel: "per-token",
+      browserDirect: true,
+      browserCorsNoteZh: "任意支持 CORS 的 OpenAI 兼容端点（如自建网关 / SiliconFlow / Together）",
+      browserCorsNoteEn: "Any CORS-enabled OpenAI-compatible endpoint"
+    }
+  }
+];
+var DEFAULT_CLOUD = {
+  baseUrl: CLOUD_PROVIDERS.find((p) => p.id === "deepseek").baseUrl,
+  model: CLOUD_PROVIDERS.find((p) => p.id === "deepseek").defaultModel
+};
+function extractHost(url) {
+  try {
+    return new URL(url).hostname.toLowerCase();
+  } catch {
+    return "";
+  }
+}
+function hostMatches(candidateHost, targetHost) {
+  if (!candidateHost || !targetHost)
+    return false;
+  return candidateHost === targetHost || candidateHost.endsWith(\`.\${targetHost}\`);
+}
+function detectCloudProvider(baseUrl, customUrls) {
+  const lower = (baseUrl || "").trim().replace(/\\/+$/, "").toLowerCase();
+  if (!lower)
+    return null;
+  if (customUrls) {
+    for (const p of CLOUD_PROVIDERS) {
+      const ov = customUrls[p.id]?.trim().replace(/\\/+$/, "").toLowerCase();
+      if (ov && (lower === ov || lower.startsWith(ov)))
+        return p;
+    }
+  }
+  if (lower.startsWith("cli://")) {
+    for (const p of CLOUD_PROVIDERS) {
+      const pBase = p.baseUrl.toLowerCase();
+      if (pBase.startsWith("cli://") && (lower === pBase || lower.startsWith(\`\${pBase}/\`))) {
+        return p;
+      }
+    }
+  }
+  const host = extractHost(lower);
+  if (host) {
+    for (const p of CLOUD_PROVIDERS) {
+      if (p.id === "custom")
+        continue;
+      const presetHost = extractHost(p.baseUrl);
+      if (presetHost && hostMatches(host, presetHost))
+        return p;
+      if (p.hostAliases?.some((alias) => hostMatches(host, alias.toLowerCase())))
+        return p;
+    }
+  }
+  return CLOUD_PROVIDERS.find((p) => p.id === "custom") ?? CLOUD_PROVIDERS[CLOUD_PROVIDERS.length - 1];
+}
+var DEFAULT_OPENAI_CAPABILITIES = {
+  protocol: "openai",
+  authScheme: "bearer",
+  billingModel: "per-token"
+};
+var DEFAULT_ANTHROPIC_CAPABILITIES = {
+  protocol: "anthropic",
+  authScheme: "anthropic-key",
+  billingModel: "per-token",
+  supportsPromptCache: true,
+  extraHeaders: { "anthropic-version": "2023-06-01" }
+};
+function resolveProviderCapabilities(baseUrl, opts) {
+  const preset = detectCloudProvider(baseUrl, opts?.customUrls);
+  const baseCaps = preset?.capabilities ?? DEFAULT_OPENAI_CAPABILITIES;
+  const protocol = opts?.capabilities?.protocol ?? opts?.protocol ?? baseCaps.protocol;
+  const protoDefaults = protocol === "anthropic" ? DEFAULT_ANTHROPIC_CAPABILITIES : protocol === "cli" ? { protocol: "cli", authScheme: "cli-session", billingModel: "subscription" } : DEFAULT_OPENAI_CAPABILITIES;
+  return {
+    ...protoDefaults,
+    ...protocol === baseCaps.protocol ? baseCaps : {},
+    ...opts?.capabilities,
+    protocol
+  };
+}
+
+// packages/inference/src/client.ts
+function normalizeBaseUrl(raw, fallback = "http://127.0.0.1:8080") {
+  return raw.trim().replace(/\\/+$/, "") || fallback;
+}
+function versionedApiBase(baseUrl) {
+  const clean = normalizeBaseUrl(baseUrl);
+  return /\\/v\\d+(?:(?:alpha|beta|preview)\\d*)?$/i.test(clean) ? clean : \`\${clean}/v1\`;
+}
+function buildChatUrl(baseUrl) {
+  const clean = normalizeBaseUrl(baseUrl);
+  if (clean.endsWith("/chat/completions"))
+    return clean;
+  return \`\${versionedApiBase(clean)}/chat/completions\`;
+}
+var TRANSIENT_HTTP_STATUSES = new Set([429, 502, 503, 504]);
+var declinedParams = new Map;
+
 // apps/gateway/src/upstream.ts
 var localTarget = (model) => ({
   baseUrl: LOCAL_UPSTREAM,
@@ -1217,7 +1607,8 @@ var cloudTargets = (model) => [
   { baseUrl: router.cloudUpstream, apiKey: router.cloudKey, model, route: "cloud" },
   ...failoverTargets()
 ];
-var isAnthropicUpstream = () => router.cloudUpstream.toLowerCase().includes("anthropic.com");
+var isAnthropicBaseUrl = (baseUrl) => resolveProviderCapabilities(baseUrl).protocol === "anthropic";
+var isAnthropicUpstream = () => isAnthropicBaseUrl(router.cloudUpstream);
 var isRetryableStatus = (status) => [402, 429, 500, 502, 503, 504, 529].includes(status);
 function measureMessageChars(content) {
   if (typeof content === "string")
@@ -1235,7 +1626,7 @@ function measureMessageChars(content) {
   }
   return 0;
 }
-var toChatUrl = (base) => base.endsWith("/chat/completions") ? base : \`\${base}\${base.endsWith("/v1") ? "" : "/v1"}/chat/completions\`;
+var toChatUrl = (base) => buildChatUrl(base);
 function abortWhenClientLeaves(res) {
   const ac = new AbortController;
   res.on("close", () => {
@@ -1586,8 +1977,7 @@ async function handleAnthropicMessages(req, res) {
   if (useCloud && isAnthropic && await passThrough(req, res, parsed, ac.signal))
     return;
   const request = toOpenAiRequest(parsed);
-  const isAnthropicBase = (url) => url.toLowerCase().includes("anthropic.com");
-  const targets = !useCloud ? [localTarget("local")] : isAnthropic ? failoverTargets().filter((t) => !isAnthropicBase(t.baseUrl)) : cloudTargets(String(parsed.model || router.cloudModel)).filter((t) => !isAnthropicBase(t.baseUrl));
+  const targets = !useCloud ? [localTarget("local")] : isAnthropic ? failoverTargets().filter((t) => !isAnthropicBaseUrl(t.baseUrl)) : cloudTargets(String(parsed.model || router.cloudModel)).filter((t) => !isAnthropicBaseUrl(t.baseUrl));
   if (targets.length === 0) {
     sendJson(res, 502, apiError("No OpenAI-compatible failover target available"));
     return;
@@ -1668,8 +2058,7 @@ async function handleChatCompletions(req, res) {
   const forceCloud = req.headers["x-stoa-route"] === "cloud" || lowerModel === "stoa-cloud" || lowerModel === "cloud" || isVirtualCloudTier || autoWantsCloud || isCloudPrefix;
   const isAliasModel = !rawModel || lowerModel.startsWith("stoa/") || lowerModel === "stoa-cloud" || lowerModel === "cloud" || lowerModel === "auto" || lowerModel.startsWith("claude-") && !isAnthropicUpstream();
   const ac = abortWhenClientLeaves(res);
-  const isAnthropicBase = (url) => url.toLowerCase().includes("anthropic.com");
-  const openAiCloudTargets = (model) => cloudTargets(model).filter((t) => !isAnthropicBase(t.baseUrl));
+  const openAiCloudTargets = (model) => cloudTargets(model).filter((t) => !isAnthropicBaseUrl(t.baseUrl));
   const targets = forceCloud && isCloudReady() ? [
     ...openAiCloudTargets(isAliasModel ? router.cloudModel : rawModel),
     ...router.autoRoute ? [localTarget("local")] : []
@@ -1892,7 +2281,13 @@ async function handlePhoneRequest(req, res, url, ip) {
     const isKnown = req.headers["x-stoa-state"] === version;
     const latest = latestState();
     const state = latest && !isKnown ? await seal(latest, "state") : null;
-    send(200, { ok: true, lanIp: lanIp || null, version, state });
+    send(200, {
+      ok: true,
+      lanIp: lanIp || null,
+      version,
+      capabilities: getDesktopHostCapabilities(),
+      state
+    });
   } else if (url === "/stoa/v1/screen/frame" && req.method === "GET") {
     const captured = await captureScreenFrame();
     if (!isScreenShared()) {
@@ -2150,7 +2545,7 @@ async function handleRequest(req, res) {
 // apps/gateway/src/main.ts
 function fail(message) {
   tellHost({ __stoa_error: message });
-  process3.exit(1);
+  process4.exit(1);
 }
 if (isRelayConfigured && typeof globalThis.WebSocket !== "function") {
   fail("phone access through a relay needs Bun, or Node.js 22 or newer");

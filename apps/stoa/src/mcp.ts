@@ -1,5 +1,9 @@
 import pkg from "../package.json";
 import type { OpenAIToolDef } from "./harness";
+import {
+  registerMcpToolAnnotations,
+  type McpToolAnnotations,
+} from "./harness/tools/registry";
 
 /** Identity sent in every MCP `initialize` handshake. */
 export const MCP_CLIENT_INFO = { name: "stoa", version: pkg.version };
@@ -8,6 +12,7 @@ export interface McpToolInfo {
   name: string;
   description: string;
   inputSchema: Record<string, unknown>;
+  annotations?: McpToolAnnotations;
 }
 
 export interface McpServerConnection {
@@ -37,6 +42,7 @@ export function pickMcpTools(
       name: t.name,
       description: t.description ?? "MCP tool",
       inputSchema: t.inputSchema ?? { type: "object", properties: {} },
+      ...(t.annotations ? { annotations: t.annotations } : {}),
     })),
     leftOutTools: Math.max(0, wanted.length - MAX_MCP_TOOLS),
   };
@@ -251,14 +257,18 @@ export function disconnectMcpServer(): void {
 }
 
 export function mcpToolsToOpenAI(tools: McpToolInfo[]): OpenAIToolDef[] {
-  return tools.map((t) => ({
-    type: "function",
-    function: {
-      name: `mcp__${t.name}`,
-      description: t.description,
-      parameters: t.inputSchema,
-    },
-  }));
+  return tools.map((t) => {
+    const prefixed = `mcp__${t.name}`;
+    registerMcpToolAnnotations(prefixed, t.annotations);
+    return {
+      type: "function",
+      function: {
+        name: prefixed,
+        description: t.description,
+        parameters: t.inputSchema,
+      },
+    };
+  });
 }
 
 export async function callMcpTool(

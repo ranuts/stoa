@@ -17,6 +17,13 @@
  * - `POST …/stoa/v1/room/close` from the desktop retires the room for good when pairing is renewed.
  */
 
+import {
+  ROOM_ID_PATTERN,
+  toE2eeEnvelope,
+  WS_PROTOCOL,
+  type E2eeEnvelope,
+} from "@stoa/core/protocol";
+
 export interface Env {
   STOA_ROOM: DurableObjectNamespace;
   /** Required shared secret (`wrangler secret put RELAY_SECRET`): without it the relay refuses all traffic. */
@@ -25,9 +32,7 @@ export interface Env {
   PUSH_WEBHOOK_URL?: string;
 }
 
-const WS_PROTOCOL = "stoa.v2";
-/** `d1-<first 32 hex digits of the SHA-256 of the desktop secret>` */
-const ROOM_ID = /^d1-[0-9a-f]{32}$/;
+const ROOM_ID = ROOM_ID_PATTERN;
 /** Set by the Worker, never taken from the client. */
 const ROOM_HEADER = "X-Stoa-Room";
 
@@ -48,24 +53,8 @@ interface PeerAttachment {
   connectedAt?: number;
 }
 
-/** One opaque ciphertext. `kind` and `delta` are readable for routing and authenticated by the two ends. */
-interface Envelope {
-  type: "e2ee";
-  kind: "state" | "screen_frame" | "command" | "ack";
-  iv: string;
-  ct: string;
-  delta?: true;
-}
-
-function toEnvelope(value: unknown): Envelope | null {
-  if (!value || typeof value !== "object") return null;
-  const v = value as Record<string, unknown>;
-  if (v.type !== "e2ee" || typeof v.iv !== "string" || typeof v.ct !== "string") return null;
-  if (v.kind !== "state" && v.kind !== "screen_frame" && v.kind !== "command" && v.kind !== "ack") {
-    return null;
-  }
-  return { type: "e2ee", kind: v.kind, iv: v.iv, ct: v.ct, ...(v.delta === true ? { delta: true } : {}) };
-}
+type Envelope = E2eeEnvelope & { delta?: true };
+const toEnvelope = toE2eeEnvelope;
 
 /** Reads `<prefix>.<base64url>` from the offered WebSocket subprotocols. */
 function readProtocolCredential(request: Request, prefix: "auth" | "key" | "desk"): string {

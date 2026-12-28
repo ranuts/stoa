@@ -2,7 +2,9 @@ import crypto from "node:crypto";
 import fs from "node:fs/promises";
 import type { IncomingMessage, ServerResponse } from "node:http";
 import path from "node:path";
-import type { MemoryItem } from "../../stoa/src/types.ts";
+import type { MemoryItem } from "@stoa/core/types";
+
+declare const __STOA_APP_VERSION__: string;
 import { tellHost } from "./host.ts";
 import { DATA_DIR } from "./settings.ts";
 import { errorText, readJsonObject, sendJson } from "./util.ts";
@@ -117,7 +119,7 @@ export async function handleMcp(req: IncomingMessage, res: ServerResponse): Prom
     reply({
       protocolVersion: "2024-11-05",
       capabilities: { tools: {} },
-      serverInfo: { name: "stoa-memory-mcp", version: "0.1.5" },
+      serverInfo: { name: "stoa-memory-mcp", version: __STOA_APP_VERSION__ },
     });
   } else if (rpc.method === "notifications/initialized") {
     res.writeHead(204);

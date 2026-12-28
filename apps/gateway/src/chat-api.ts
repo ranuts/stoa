@@ -4,6 +4,7 @@ import { isCloudReady, LOCAL_UPSTREAM, router } from "./settings.ts";
 import {
   abortWhenClientLeaves,
   cloudTargets,
+  isAnthropicBaseUrl,
   isAnthropicUpstream,
   isRetryableStatus,
   localTarget,
@@ -91,9 +92,8 @@ export async function handleChatCompletions(req: IncomingMessage, res: ServerRes
     (lowerModel.startsWith("claude-") && !isAnthropicUpstream());
 
   const ac = abortWhenClientLeaves(res);
-  const isAnthropicBase = (url: string) => url.toLowerCase().includes("anthropic.com");
   const openAiCloudTargets = (model: string) =>
-    cloudTargets(model).filter((t) => !isAnthropicBase(t.baseUrl));
+    cloudTargets(model).filter((t) => !isAnthropicBaseUrl(t.baseUrl));
   const targets =
     forceCloud && isCloudReady()
       ? [

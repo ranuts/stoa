@@ -1,6 +1,7 @@
 import * as fs from "fs/promises";
 import process, { type ChildProcess } from "process";
 import type { OpenAIToolDef } from "./harness";
+import { registerMcpToolAnnotations } from "./harness/tools/registry";
 import {
   callMcpHttpTool,
   createMcpHttpClient,
@@ -370,10 +371,12 @@ export function registryToolsToOpenAI(
     const disabled = new Set(entry?.disabledTools ?? []);
     for (const t of conn.tools) {
       if (disabled.has(t.name)) continue;
+      const prefixed = `mcp_${conn.id}__${t.name}`;
+      registerMcpToolAnnotations(prefixed, t.annotations);
       out.push({
         type: "function",
         function: {
-          name: `mcp_${conn.id}__${t.name}`,
+          name: prefixed,
           description: `[${conn.name}] ${t.description}`,
           parameters: t.inputSchema,
         },

@@ -1,11 +1,11 @@
 import type { IncomingMessage, ServerResponse } from "node:http";
-import type { E2eeEnvelope } from "../../stoa/src/e2ee.ts";
-import type { CommandAnswer } from "../../stoa/src/gateway-protocol.ts";
+import type { CommandAnswer, E2eeEnvelope } from "@stoa/core/protocol";
 import { forwardCommand } from "./commands.ts";
 import { latestState, stateVersion } from "./desktop-state.ts";
 import { openCommand, seal } from "./envelope.ts";
 import { lanIp } from "./net.ts";
 import { isRevoked, sawLanPeer } from "./peers.ts";
+import { getDesktopHostCapabilities } from "./platform/host-adapter.ts";
 import { captureScreenFrame, executeScreenInput, SCREEN_OFF } from "./screen.ts";
 import { COMPANION_TOKEN, isScreenShared } from "./settings.ts";
 import { hasToken, readJsonObject, sendJson } from "./util.ts";
@@ -44,7 +44,13 @@ export async function handlePhoneRequest(
     const isKnown = req.headers["x-stoa-state"] === version;
     const latest = latestState();
     const state = latest && !isKnown ? await seal(latest, "state") : null;
-    send(200, { ok: true, lanIp: lanIp || null, version, state });
+    send(200, {
+      ok: true,
+      lanIp: lanIp || null,
+      version,
+      capabilities: getDesktopHostCapabilities(),
+      state,
+    });
   } else if (url === "/stoa/v1/screen/frame" && req.method === "GET") {
     const captured = await captureScreenFrame();
     if (!isScreenShared()) {

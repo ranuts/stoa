@@ -1,5 +1,7 @@
 import type { ServerResponse } from "node:http";
-import { maskSecretsInPayload } from "../../../packages/core/src/secret-mask.ts";
+import { maskSecretsInPayload } from "@stoa/core/secret-mask";
+import { buildChatUrl } from "@stoa/inference/client";
+import { resolveProviderCapabilities } from "@stoa/inference/cloud-presets";
 import { LOCAL_UPSTREAM, router, trimSlash } from "./settings.ts";
 
 export interface Target {
@@ -32,7 +34,10 @@ export const cloudTargets = (model: string): Target[] => [
   ...failoverTargets(),
 ];
 
-export const isAnthropicUpstream = () => router.cloudUpstream.toLowerCase().includes("anthropic.com");
+export const isAnthropicBaseUrl = (baseUrl: string): boolean =>
+  resolveProviderCapabilities(baseUrl).protocol === "anthropic";
+
+export const isAnthropicUpstream = () => isAnthropicBaseUrl(router.cloudUpstream);
 
 export const isRetryableStatus = (status: number) =>
   [402, 429, 500, 502, 503, 504, 529].includes(status);
@@ -52,8 +57,7 @@ export function measureMessageChars(content: unknown): number {
   return 0;
 }
 
-export const toChatUrl = (base: string) =>
-  base.endsWith("/chat/completions") ? base : `${base}${base.endsWith("/v1") ? "" : "/v1"}/chat/completions`;
+export const toChatUrl = (base: string) => buildChatUrl(base);
 
 /** Cancels upstream work when the client disconnects. The request's own "close" fires as soon as its body is read. */
 export function abortWhenClientLeaves(res: ServerResponse): AbortController {

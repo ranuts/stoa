@@ -1,9 +1,11 @@
 import type { IconName } from "./components/Icon";
 
-export type ConnectorId = "chrome" | "github" | "gmail" | "context7";
+export type ConnectorId = "chrome" | "github" | "gmail" | "context7" | (string & {});
+export type ConnectorKind = "chrome-stdio" | "mcp-http" | "builtin-oauth";
 
 export interface ConnectorCatalogEntry {
   id: ConnectorId;
+  kind: ConnectorKind;
   icon: IconName;
   name: string;
   badge: string;
@@ -11,33 +13,45 @@ export interface ConnectorCatalogEntry {
   descEn: string;
   desktopOnly?: boolean;
   defaultMcpUrl?: string;
+  /** Hostname fragments that identify this connector when connected via HTTP MCP. */
+  matchHosts?: readonly string[];
+  /** Optional local CLI credential helper (e.g. `gh auth token` for GitHub). */
+  cliTokenFallback?: "gh";
+  /** Optional copyable helper URL shown next to the connector card. */
+  helperUrl?: string;
 }
 
 /**
  * Declarative connector & MCP directory registry. Adding a new one-click
- * connector only requires appending an entry here.
+ * connector only requires appending an entry here — zero `switch (entry.id)` edits.
  */
 export const CONNECTOR_CATALOG: ConnectorCatalogEntry[] = [
   {
     id: "chrome",
+    kind: "chrome-stdio",
     icon: "cpu",
     name: "Google Chrome",
     badge: "MCP · Local",
     descZh: "用已打开的 Chrome 搜索和读取网页",
     descEn: "Searches and reads pages in the Chrome you have open",
     desktopOnly: true,
+    helperUrl: "chrome://inspect/#remote-debugging",
   },
   {
     id: "github",
+    kind: "mcp-http",
     icon: "git-branch",
     name: "GitHub",
     badge: "OAuth · MCP",
     descZh: "读取仓库、Issue、PR，搜索代码",
     descEn: "Reads repositories, issues and PRs, and searches code",
     defaultMcpUrl: "https://api.githubcopilot.com/mcp/",
+    matchHosts: ["github.com", "githubcopilot.com"],
+    cliTokenFallback: "gh",
   },
   {
     id: "gmail",
+    kind: "builtin-oauth",
     icon: "plug",
     name: "Google Gmail",
     badge: "OAuth · Direct",
@@ -47,14 +61,28 @@ export const CONNECTOR_CATALOG: ConnectorCatalogEntry[] = [
   },
   {
     id: "context7",
+    kind: "mcp-http",
     icon: "book-open",
     name: "Context7 Docs",
     badge: "MCP · HTTP",
     descZh: "查询开源库和框架的最新官方文档",
     descEn: "Looks up current official docs of libraries and frameworks",
     defaultMcpUrl: "https://mcp.context7.com/mcp",
+    matchHosts: ["context7.com"],
   },
 ];
+
+export function matchesConnectorUrl(entry: ConnectorCatalogEntry, url: string): boolean {
+  const lower = (url || "").trim().toLowerCase();
+  if (!lower) return false;
+  if (entry.defaultMcpUrl && lower === entry.defaultMcpUrl.trim().toLowerCase()) return true;
+  if (entry.matchHosts?.some((h) => lower.includes(h.toLowerCase()))) return true;
+  return false;
+}
+
+export function findConnectorByUrl(url: string): ConnectorCatalogEntry | undefined {
+  return CONNECTOR_CATALOG.find((entry) => matchesConnectorUrl(entry, url));
+}
 
 export function filterConnectorCatalog(
   entries: ConnectorCatalogEntry[],

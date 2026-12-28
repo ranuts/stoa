@@ -1,9 +1,7 @@
-import { openUrl } from "nsh";
-import { spawn } from "process";
 import type { OpenAIToolDef } from "./harness";
 import { loadCloudApiKeySecure, saveCloudApiKeySecure } from "./keychain";
 import { isSafeOAuthEndpoint } from "./mcp-oauth";
-import { detectPlatform, spawnJsRuntime } from "./platform";
+import { runOAuthLoopbackFlow } from "./oauth-loopback";
 
 export const DEFAULT_STOA_AUTH_ORIGIN = "https://auth.chaxus.com";
 const KEYCHAIN_ACCOUNT = "google-gmail";
@@ -13,65 +11,6 @@ export interface GmailSession {
   refreshToken?: string;
   expiresAt: number;
   email: string;
-}
-
-const GMAIL_LOOPBACK_SCRIPT = `import http from "node:http";
-import crypto from "node:crypto";
-
-const state = crypto.randomBytes(16).toString("hex");
-const server = http.createServer((req, res) => {
-  const u = new URL(req.url || "/", "http://127.0.0.1");
-  if (u.pathname !== "/callback") {
-    res.writeHead(404);
-    res.end("Not found");
-    return;
-  }
-  const gotState = u.searchParams.get("state") || "";
-  const accessToken = u.searchParams.get("access_token") || "";
-  const refreshToken = u.searchParams.get("refresh_token") || "";
-  const expiresIn = Number(u.searchParams.get("expires_in") || "3600");
-  const email = u.searchParams.get("email") || "";
-  const err = u.searchParams.get("error") || "";
-  const gotBuf = Buffer.from(gotState, "utf8");
-  const expBuf = Buffer.from(state, "utf8");
-  if (gotBuf.length !== expBuf.length || !crypto.timingSafeEqual(gotBuf, expBuf)) {
-    res.writeHead(400, { "Content-Type": "text/plain; charset=utf-8", "Cache-Control": "no-store", "Referrer-Policy": "no-referrer" });
-    res.end("Invalid OAuth state");
-    return;
-  }
-  res.writeHead(200, { "Content-Type": "text/html; charset=utf-8", "Cache-Control": "no-store", "Referrer-Policy": "no-referrer" });
-  res.end(
-    err
-      ? "<!doctype html><html><body style='font-family:-apple-system,sans-serif;padding:48px;text-align:center'><h2>Google Gmail Authorization Cancelled</h2><p>You can close this tab and return to Stoa.</p></body></html>"
-      : "<!doctype html><html><body style='font-family:-apple-system,sans-serif;padding:48px;text-align:center'><h2>Google Gmail Connected</h2><p>You can close this tab and return to Stoa.</p></body></html>"
-  );
-  console.log(JSON.stringify({ event: "callback", state: gotState, accessToken, refreshToken, expiresIn, email, error: err }));
-  setTimeout(() => { server.close(); process.exit(0); }, 150);
-});
-
-server.listen(0, "127.0.0.1", () => {
-  const addr = server.address();
-  const port = typeof addr === "object" && addr ? addr.port : 0;
-  console.log(JSON.stringify({ event: "ready", port, state }));
-});
-
-setTimeout(() => {
-  console.log(JSON.stringify({ event: "timeout" }));
-  server.close();
-  process.exit(1);
-}, 120000);
-`;
-
-async function openBrowserUrl(url: string): Promise<void> {
-  if (detectPlatform() === "macos") {
-    try {
-      spawn("/usr/bin/open", [url], { lines: true });
-      return;
-    } catch {
-      // fallback
-    }
-  }
-  await openUrl(url);
 }
 
 export async function loadGoogleGmailSession(): Promise<GmailSession | null> {
@@ -106,84 +45,28 @@ export async function disconnectGoogleGmail(): Promise<void> {
 export async function connectGoogleGmailOneClick(
   authOrigin = DEFAULT_STOA_AUTH_ORIGIN,
 ): Promise<GmailSession> {
-  const child = await spawnJsRuntime(GMAIL_LOOPBACK_SCRIPT);
   let cleanOrigin = authOrigin.trim();
   while (cleanOrigin.endsWith("/")) cleanOrigin = cleanOrigin.slice(0, -1);
 
-  return await new Promise<GmailSession>((resolve, reject) => {
-    let expectedState = "";
-    let callbackReceived = false;
-    let settled = false;
-    const finish = (fn: () => void, killChild = false) => {
-      if (settled) return;
-      settled = true;
-      if (killChild) {
-        try {
-          child.kill();
-        } catch {
-          // ignore
-        }
-      }
-      fn();
-    };
-
-    child.on("stdout", (line) => {
-      const trimmed = line.trim();
-      if (!trimmed.startsWith("{")) return;
-      try {
-        const ev = JSON.parse(trimmed) as {
-          event?: string;
-          port?: number;
-          state?: string;
-          accessToken?: string;
-          refreshToken?: string;
-          expiresIn?: number;
-          email?: string;
-          error?: string;
-        };
-        if (ev.event === "ready" && ev.port && ev.state) {
-          expectedState = ev.state;
-          const url = `${cleanOrigin}/desktop/start?provider=gmail&port=${ev.port}&state=${encodeURIComponent(ev.state)}`;
-          void openBrowserUrl(url);
-          return;
-        }
-        if (ev.event === "callback") {
-          callbackReceived = true;
-          if (ev.error) {
-            finish(() => reject(new Error(ev.error || "Google Gmail authorization cancelled")), true);
-            return;
-          }
-          if (!ev.state || ev.state !== expectedState || !ev.accessToken) {
-            finish(() => reject(new Error("Invalid OAuth callback state or missing token")), true);
-            return;
-          }
-          const session: GmailSession = {
-            accessToken: ev.accessToken,
-            refreshToken: ev.refreshToken || undefined,
-            expiresAt: Date.now() + Math.max(60, ev.expiresIn ?? 3600) * 1000,
-            email: ev.email || "Google Gmail",
-          };
-          void saveGoogleGmailSession(session)
-            .then(() => finish(() => resolve(session)))
-            .catch((e) => finish(() => reject(e instanceof Error ? e : new Error(String(e))), true));
-          return;
-        }
-        if (ev.event === "timeout") {
-          finish(() => reject(new Error("Google Gmail authorization timed out")), true);
-        }
-      } catch {
-        // ignore non-JSON output
-      }
-    });
-
-    child.on("exit", (res) => {
-      if (!settled && !callbackReceived) {
-        finish(() =>
-          reject(new Error(`Google Gmail OAuth helper exited unexpectedly (code ${res.code ?? -1})`)),
-        );
-      }
-    });
+  const { ready, callback } = await runOAuthLoopbackFlow({
+    providerName: "Google Gmail",
+    buildAuthUrl: ({ port, state }) =>
+      `${cleanOrigin}/desktop/start?provider=gmail&port=${port}&state=${encodeURIComponent(state)}`,
   });
+  const gotState = callback.params.state || "";
+  const accessToken = callback.params.access_token || "";
+  if (!gotState || gotState !== ready.state || !accessToken) {
+    throw new Error("Invalid OAuth callback state or missing token");
+  }
+  const expiresIn = Number(callback.params.expires_in || "3600");
+  const session: GmailSession = {
+    accessToken,
+    refreshToken: callback.params.refresh_token || undefined,
+    expiresAt: Date.now() + Math.max(60, Number.isFinite(expiresIn) ? expiresIn : 3600) * 1000,
+    email: callback.params.email || "Google Gmail",
+  };
+  await saveGoogleGmailSession(session);
+  return session;
 }
 
 let inFlightGmailRefresh: Promise<string | null> | null = null;

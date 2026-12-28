@@ -1,6 +1,6 @@
 import process from "node:process";
 import readline from "node:readline";
-import type { GatewayConfig, GatewayMessage } from "../../stoa/src/gateway-protocol.ts";
+import type { GatewayConfig, GatewayMessage } from "@stoa/core/protocol";
 
 const rl = readline.createInterface({ input: process.stdin, crlfDelay: Infinity });
 

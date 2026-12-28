@@ -1,4 +1,4 @@
-import type { ConnectedMobilePeer } from "../../stoa/src/gateway-protocol.ts";
+import type { ConnectedMobilePeer } from "@stoa/core/protocol";
 import { tellHost } from "./host.ts";
 
 const LAN_PEER_TIMEOUT_MS = 90_000;

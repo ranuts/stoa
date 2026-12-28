@@ -2,6 +2,7 @@ import { ARTIFACT_TOOL_DESCRIPTION } from "../../artifact-skill";
 import { LOCAL_MODEL_MCP_TOOLS } from "../../mcp";
 import { detectPlatform } from "../../platform";
 import type { OpenAIToolDef } from "../../types";
+import { getMcpToolAnnotations, getToolDescriptor } from "./registry";
 import { MAX_SHELL_TIMEOUT_SEC } from "./sandbox";
 
 export type { OpenAIToolDef };
@@ -55,8 +56,11 @@ const DESTRUCTIVE_VERBS = new Set(
   ).split(" "),
 );
 
-/** Whether a tool's name says that it deletes, sends, publishes or pays. */
+/** Whether a tool's annotations or name say that it deletes, sends, publishes or pays. */
 export function hasDestructiveName(name: string): boolean {
+  const ann = getMcpToolAnnotations(name);
+  if (ann?.destructiveHint === true) return true;
+  if (ann?.readOnlyHint === true) return false;
   return externalToolName(name)
     .replace(/([a-z\d])([A-Z])/g, "$1_$2")
     .toLowerCase()
@@ -66,14 +70,13 @@ export function hasDestructiveName(name: string): boolean {
 }
 
 export function isMutatingTool(name: string): boolean {
-  if (
-    name === "write_text_file" ||
-    name === "edit_file" ||
-    name === "run_shell" ||
-    name === "run_applescript" ||
-    name === "open_app_or_url"
-  ) {
-    return true;
+  const builtin = getToolDescriptor(name);
+  if (builtin) return builtin.mutating;
+  const ann = getMcpToolAnnotations(name);
+  if (ann) {
+    if (ann.destructiveHint === true) return true;
+    if (ann.readOnlyHint === true) return false;
+    if (ann.readOnlyHint === false) return true;
   }
   if (name.startsWith("chrome__")) {
     return !READ_ONLY_CHROME_MCP_TOOLS.has(name);
@@ -97,26 +100,15 @@ export function isMutatingTool(name: string): boolean {
 }
 
 export function isReadFsTool(name: string): boolean {
-  return (
-    name === "read_text_file" ||
-    name === "list_directory" ||
-    name === "search_workspace" ||
-    name === "glob_files"
-  );
+  return Boolean(getToolDescriptor(name)?.readFs);
 }
 
 export function isSensitiveReadTool(name: string): boolean {
-  return name === "read_clipboard" || name === "read_chrome_tab";
+  return Boolean(getToolDescriptor(name)?.sensitiveRead);
 }
 
 export function isReadOnlyParallelizableTool(name: string): boolean {
-  return (
-    isReadFsTool(name) ||
-    name === "get_system_info" ||
-    name === "calculate" ||
-    name === "web_search" ||
-    name === "fetch_url"
-  );
+  return Boolean(getToolDescriptor(name)?.parallelizable);
 }
 
 export const WEB_TOOLS: OpenAIToolDef[] = [

@@ -3,6 +3,7 @@ import os from "os";
 import process from "process";
 import { maskSecretsForCloud } from "../../secret-mask";
 import { tokenizeTs } from "ranlexer/ts";
+import type { RiskReasonCode } from "./registry";
 
 function sanitizeSlug(raw: string): string {
   let out = "";
@@ -87,6 +88,7 @@ export interface ApprovalRequest {
   summary: string;
   detail: string;
   riskLevel?: "normal" | "high";
+  riskCode?: RiskReasonCode;
   riskReason?: string;
   scopeKey?: string | null;
   scopeLabel?: string;

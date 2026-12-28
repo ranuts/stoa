@@ -24,6 +24,7 @@ import {
 } from "./hitl";
 import { callMcpTool, type McpServerConnection } from "../mcp";
 import { callChromeMcpTool, type StdioMcpConnection } from "../mcp-stdio";
+import type { CloudSearchConfig } from "../web";
 import type { ArtifactItem, PlanStep, Session, ToolCallRecord } from "../types";
 
 /** One result may take this share of the context, so that several still fit in a turn. */
@@ -55,6 +56,7 @@ export interface SingleToolExecutionContext {
   mcpConn: McpServerConnection | null;
   chromeMcpConn: StdioMcpConnection | null;
   callExtraMcpTool?: (toolName: string, rawArgs: string) => Promise<string | null>;
+  cloudSearch?: CloudSearchConfig;
   /** Context size of the model that reads the results. */
   contextTokens: number;
   executedTools: ToolCallRecord[];
@@ -209,6 +211,11 @@ export async function executeSingleToolCall(
                     : "List local directory",
             detail: readGuard.resolvedPath || rawTargetPath,
             riskLevel: readGuard.isSensitive ? "high" : "normal",
+            riskCode: readGuard.isSensitive
+              ? "read_secret"
+              : !ctx.workspaceDir
+                ? "read_no_workspace"
+                : "read_outside_workspace",
             riskReason: readGuard.reason,
             scopeKey: readGuard.isSensitive ? null : `read:${readGuard.resolvedPath}`,
             scopeLabel: readGuard.isSensitive ? undefined : readGuard.resolvedPath,
@@ -244,7 +251,11 @@ export async function executeSingleToolCall(
         const workspace = ctx.workspaceDir || undefined;
         const unconfinedShell = tc.name === "run_shell" && !(await isOsSandboxAvailable());
         const risk = unconfinedShell
-          ? { level: "high" as const, reason: "No OS sandbox on this machine confines the command" }
+          ? {
+              level: "high" as const,
+              code: "no_os_sandbox" as const,
+              reason: "No OS sandbox on this machine confines the command",
+            }
           : assessToolRisk(tc.name, tc.args, workspace);
         const scope =
           risk.level === "high"
@@ -273,6 +284,7 @@ export async function executeSingleToolCall(
                         : "Write local file",
             detail: diffDetail ?? formatApprovalDetail(tc.name, tc.args),
             riskLevel: risk.level,
+            riskCode: risk.code,
             riskReason: risk.reason,
             scopeKey: scope.key,
             scopeLabel: scope.label,
@@ -354,6 +366,7 @@ export async function executeSingleToolCall(
                     {
                       signal: ctx.abortSignal,
                       allowSensitiveRead: approvedSensitiveRead,
+                      cloudSearch: ctx.cloudSearch,
                     },
                   );
       } catch (toolErr) {

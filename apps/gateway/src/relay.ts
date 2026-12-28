@@ -1,5 +1,4 @@
-import type { E2eeEnvelope } from "../../stoa/src/e2ee.ts";
-import type { CommandAnswer, ConnectedMobilePeer } from "../../stoa/src/gateway-protocol.ts";
+import type { CommandAnswer, ConnectedMobilePeer, E2eeEnvelope } from "@stoa/core/protocol";
 import { forwardCommand } from "./commands.ts";
 import { latestState, latestWireState } from "./desktop-state.ts";
 import { openCommand, seal, type PhoneCommand } from "./envelope.ts";

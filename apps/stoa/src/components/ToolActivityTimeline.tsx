@@ -1,5 +1,7 @@
 import { Clipboard, Scroll, Text, View, signal } from "nsh";
 import { hasUndoableBackup, isTooLargeToUndo, undoFileWrite } from "../harness/hitl";
+import { getToolDescriptor } from "../harness/tools/registry";
+import { isExternalTool, toolDisplayName } from "../harness/tools/schema";
 import { tr, type I18nKey, type Locale } from "../i18n";
 import { getMonoFontFamily } from "../theme";
 import type { ToolCallRecord } from "../types";
@@ -24,55 +26,26 @@ export function describeToolCall(
     return parts.length > 2 ? `…/${parts.slice(-2).join("/")}` : p;
   };
 
-  switch (tc.name) {
-    case "web_search":
-      return { icon: "search", verb: L("tools.webSearch"), summary: str("query") };
-    case "fetch_url":
-      return {
-        icon: "book-open",
-        verb: L("tools.fetchUrl"),
-        summary: str("url").replace(/^https?:\/\//i, ""),
-      };
-    case "read_text_file":
-      return { icon: "book-open", verb: L("tools.readFile"), summary: shortPath(str("path")) };
-    case "write_text_file":
-      return { icon: "pen-line", verb: L("tools.writeFile"), summary: shortPath(str("path")) };
-    case "edit_file":
-      return { icon: "pen-line", verb: L("tools.editFile"), summary: shortPath(str("path")) };
-    case "list_directory":
-      return { icon: "folder", verb: L("tools.listDir"), summary: shortPath(str("path") || ".") };
-    case "run_shell":
-      return { icon: "terminal", verb: L("tools.runShell"), summary: str("command") };
-    case "calculate":
-      return { icon: "sparkles", verb: L("tools.calculate"), summary: str("expression") };
-    case "get_system_info":
-      return { icon: "cpu", verb: L("tools.systemInfo"), summary: "" };
-    case "read_clipboard":
-      return { icon: "copy", verb: L("tools.readClipboard"), summary: "" };
-    case "read_chrome_tab":
-      return { icon: "book-open", verb: L("tools.readChromeTab"), summary: "" };
-    case "open_app_or_url":
-      return { icon: "plug", verb: L("tools.openTarget"), summary: str("target") };
-    case "update_plan":
-      return { icon: "sliders", verb: L("tools.updatePlan"), summary: "" };
-    case "local_rag":
-      return { icon: "book-open", verb: L("tools.localRag"), summary: str("summary") };
-    case "search_workspace":
-      return { icon: "search", verb: L("tools.searchFiles"), summary: str("query") };
-    case "glob_files":
-      return { icon: "search", verb: L("tools.findFiles"), summary: str("pattern") };
-    case "mask_secrets":
-      return { icon: "sliders", verb: L("tools.maskSecrets"), summary: str("count") };
-    default: {
-      const cleanName = tc.name.replace(/^(?:chrome|mcp)__/, "").replace(/_/g, " ");
-      const firstVal = Object.values(parsed).find((v) => typeof v === "string" && v.trim());
-      return {
-        icon: tc.name.startsWith("chrome__") || tc.name.startsWith("mcp__") ? "plug" : "terminal",
-        verb: cleanName,
-        summary: typeof firstVal === "string" ? firstVal.trim() : "",
-      };
-    }
+  const desc = getToolDescriptor(tc.name)?.display;
+  if (desc) {
+    const rawVal = desc.argKey ? str(desc.argKey) || desc.defaultArg || "" : "";
+    const summary = desc.shortPath
+      ? shortPath(rawVal)
+      : desc.stripProtocol
+        ? rawVal.replace(/^https?:\/\//i, "")
+        : rawVal;
+    return { icon: desc.icon, verb: L(desc.verbKey), summary };
   }
+  const external = isExternalTool(tc.name);
+  const cleanName = external
+    ? toolDisplayName(tc.name).replace(/_/g, " ")
+    : tc.name.replace(/_/g, " ");
+  const firstVal = Object.values(parsed).find((v) => typeof v === "string" && v.trim());
+  return {
+    icon: external ? "plug" : "terminal",
+    verb: cleanName,
+    summary: typeof firstVal === "string" ? firstVal.trim() : "",
+  };
 }
 
 function summarizeToolGroup(tools: ToolCallRecord[], locale: Locale, running: boolean): string {

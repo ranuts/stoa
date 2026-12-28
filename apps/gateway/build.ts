@@ -2,17 +2,25 @@
  * Bundles apps/gateway/src into the script string the desktop app hands to Bun or Node.
  * Run `bun apps/gateway/build.ts` after every change here; scripts/test-gateway-e2e.ts fails when the output is stale.
  */
+import fs from "node:fs/promises";
 import path from "node:path";
 
 export const GENERATED_FILE = path.join(import.meta.dir, "../stoa/src/gateway-script.ts");
 
 /** The text of apps/stoa/src/gateway-script.ts for the current sources. */
 export async function generateGatewayScript(): Promise<string> {
+  const nshManifest = JSON.parse(
+    await fs.readFile(path.join(import.meta.dir, "../stoa/nsh.json"), "utf8"),
+  ) as { version?: string };
+  const appVersion = nshManifest.version || "0.1.5";
   const built = await Bun.build({
     entrypoints: [path.join(import.meta.dir, "src/main.ts")],
     // Node and Bun both run the result; nothing here may use Bun's own API
     target: "node",
     format: "esm",
+    define: {
+      __STOA_APP_VERSION__: JSON.stringify(appVersion),
+    },
   });
   if (!built.success) throw new AggregateError(built.logs, "Gateway build failed");
   const script = await built.outputs[0].text();

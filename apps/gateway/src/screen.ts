@@ -5,11 +5,12 @@ import os from "node:os";
 import path from "node:path";
 import process from "node:process";
 import { promisify } from "node:util";
-import type { CommandAnswer } from "../../stoa/src/gateway-protocol.ts";
+import type { CommandAnswer } from "@stoa/core/protocol";
 import { isBlackBmpBytes } from "./black-frame.ts";
 import { mayControlScreen } from "./desktop-state.ts";
 import type { PhoneCommand } from "./envelope.ts";
 import { config } from "./host.ts";
+import { getDesktopHostCapabilities } from "./platform/host-adapter.ts";
 import { DATA_DIR, isScreenShared } from "./settings.ts";
 import { errorText } from "./util.ts";
 
@@ -189,7 +190,7 @@ export async function captureScreenFrame(previousHash = ""): Promise<ScreenFrame
 }
 
 async function capture(previousHash: string): Promise<ScreenFrame | null> {
-  if (process.platform !== "darwin") {
+  if (!getDesktopHostCapabilities().screenCapture) {
     return { dataUrl: "", width: 0, height: 0, ts: Date.now(), error: "Remote Screen is currently supported on macOS desktop." };
   }
   if (captureInFlight) return null;
@@ -310,7 +311,7 @@ export async function executeScreenInput(cmd: PhoneCommand): Promise<CommandAnsw
   if (cmd.action !== "wake" && !mayControlScreen()) {
     return { ok: false, code: "read_only", error: "This desktop is in read-only mode." };
   }
-  if (process.platform !== "darwin") {
+  if (!getDesktopHostCapabilities().inputControl) {
     return { ok: false, error: "Remote control is currently supported on macOS desktop." };
   }
   let answer: CommandAnswer = { ok: false, error: "Unsupported screen input action" };

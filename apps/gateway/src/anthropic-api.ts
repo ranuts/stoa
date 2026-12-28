@@ -5,6 +5,7 @@ import {
   abortWhenClientLeaves,
   cloudTargets,
   failoverTargets,
+  isAnthropicBaseUrl,
   isAnthropicUpstream,
   isRetryableStatus,
   localTarget,
@@ -424,12 +425,13 @@ export async function handleAnthropicMessages(req: IncomingMessage, res: ServerR
   if (useCloud && isAnthropic && (await passThrough(req, res, parsed, ac.signal))) return;
 
   const request = toOpenAiRequest(parsed);
-  const isAnthropicBase = (url: string) => url.toLowerCase().includes("anthropic.com");
   const targets = !useCloud
     ? [localTarget("local")]
     : isAnthropic
-      ? failoverTargets().filter((t) => !isAnthropicBase(t.baseUrl))
-      : cloudTargets(String(parsed.model || router.cloudModel)).filter((t) => !isAnthropicBase(t.baseUrl));
+      ? failoverTargets().filter((t) => !isAnthropicBaseUrl(t.baseUrl))
+      : cloudTargets(String(parsed.model || router.cloudModel)).filter(
+          (t) => !isAnthropicBaseUrl(t.baseUrl),
+        );
   if (targets.length === 0) {
     sendJson(res, 502, apiError("No OpenAI-compatible failover target available"));
     return;
