@@ -251,7 +251,6 @@ function forwardCommand(cmd) {
   tellHost(event);
   return { ok: true };
 }
-
 // packages/core/src/protocol/e2ee.ts
 function envelopeAad(kind, delta) {
   return new Uint8Array(new TextEncoder().encode(\`stoa-e2ee-v2|\${kind}|\${delta ? "1" : "0"}\`));
