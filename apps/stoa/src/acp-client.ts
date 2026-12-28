@@ -21,7 +21,7 @@ import {
 } from "@stoa/core/protocol";
 import { assessToolRisk } from "./harness/hitl";
 import type { StreamChatResult } from "./inference/client";
-import { detectPlatform, userProgramPath } from "./platform";
+import { detectPlatform, userProgramEnv } from "./platform";
 import type { ReasoningEffort, TurnMetrics } from "./types";
 
 export interface AcpServerLaunchSpec {
@@ -115,7 +115,7 @@ export class AcpClient {
 
   constructor(
     spec: AcpServerLaunchSpec,
-    mergedPath: string,
+    programEnv: string[],
     onDispose?: () => void,
   ) {
     this.onDispose = onDispose;
@@ -125,7 +125,7 @@ export class AcpClient {
       ? spawn(spec.binaryPath, spec.args, { lines: true, stdin: "pipe", cwd })
       : spawn(
           "/usr/bin/env",
-          [`PATH=${mergedPath}`, spec.binaryPath, ...spec.args],
+          [...programEnv, spec.binaryPath, ...spec.args],
           { lines: true, stdin: "pipe", cwd },
         );
 
@@ -629,11 +629,11 @@ export async function getOrCreateAcpClient(spec: AcpServerLaunchSpec): Promise<A
   const pending = creatingClients.get(key);
   if (pending) return pending;
 
-  const createPromise = userProgramPath()
-    .then((mergedPath) => {
+  const createPromise = userProgramEnv()
+    .then((programEnv) => {
       const again = activeClients.get(key);
       if (again && again.isAlive) return again;
-      const client = new AcpClient(spec, mergedPath, () => {
+      const client = new AcpClient(spec, programEnv, () => {
         if (activeClients.get(key) === client) activeClients.delete(key);
       });
       activeClients.set(key, client);
@@ -685,8 +685,8 @@ export async function probeAcpServer(
   models: AcpModelInfo[];
   capabilities?: AcpAgentCapabilities;
 }> {
-  const mergedPath = await userProgramPath();
-  const client = new AcpClient(spec, mergedPath);
+  const programEnv = await userProgramEnv();
+  const client = new AcpClient(spec, programEnv);
   try {
     const init = await withClearedTimeout(client.initialize(), timeoutMs, "ACP probe timed out");
     const { session } = await withClearedTimeout(

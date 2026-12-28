@@ -1,6 +1,14 @@
 import { expect, test } from "nsh/test";
 import { windowsCliCommand } from "./cli-backend";
-import { findJsRuntime, jsRuntimeCommand, onJsRuntimeMissing, spawnJsRuntime, type StoaPlatform } from "./platform";
+import {
+  findJsRuntime,
+  jsRuntimeCommand,
+  onJsRuntimeMissing,
+  spawnJsRuntime,
+  type StoaPlatform,
+  userProgramEnv,
+  userProgramPath,
+} from "./platform";
 import {
   type CpuArch,
   type GpuBackend,
@@ -152,3 +160,9 @@ test("Windows commands go to PowerShell, other systems to sh", async () => {
   expect(shellCommandIn("/it's", "ls", "macos")).toBe("cd '/it'\\''s' && ls");
 });
 
+
+test("programs the user installed are told who the user is, so a CLI can read its login", async () => {
+  expect(await userProgramEnv(async () => "jane")).toEqual([`PATH=${await userProgramPath()}`, "USER=jane"]);
+  // Without a name the program still starts
+  expect(await userProgramEnv(async () => "")).toEqual([`PATH=${await userProgramPath()}`]);
+});

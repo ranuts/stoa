@@ -6,7 +6,7 @@ import type { AcpContentBlock, AcpNormalizedToolEvent } from "@stoa/core/protoco
 import { getOrCreateAcpClient, probeAcpServer, type AcpServerLaunchSpec } from "./acp-client";
 import type { StreamChatResult } from "./inference/client";
 import type { CloudProviderId } from "./inference/cloud-presets";
-import { detectPlatform, nvmBinDirs, userProgramPath } from "./platform";
+import { detectPlatform, nvmBinDirs, userProgramEnv, userProgramPath } from "./platform";
 import { maskSecretsForCloud } from "./secret-mask";
 import type { ChatMessage, ReasoningEffort, Session, TurnMetrics } from "./types";
 
@@ -102,12 +102,12 @@ export interface ParsedCliDelta {
 
 export interface CliProbeContext {
   binaryPath: string;
-  mergedPath: string;
+  programEnv: string[];
   home: string;
   runProbe: (
     binaryPath: string,
     args: string[],
-    mergedPath: string,
+    programEnv: string[],
     timeoutMs?: number,
   ) => Promise<{ code: number; stdout: string; stderr: string }>;
 }
@@ -192,7 +192,7 @@ async function resolveCliBinaryPath(binaryName: string): Promise<string | null> 
 async function runCliProbe(
   binaryPath: string,
   args: string[],
-  mergedPath: string,
+  programEnv: string[],
   timeoutMs = 3500,
 ): Promise<{ code: number; stdout: string; stderr: string }> {
   const isWin = detectPlatform() === "windows";
@@ -202,7 +202,7 @@ async function runCliProbe(
     try {
       const child = isWin
         ? spawn(binaryPath, args, { lines: true, timeoutMs })
-        : spawn("/usr/bin/env", [`PATH=${mergedPath}`, binaryPath, ...args], {
+        : spawn("/usr/bin/env", [...programEnv, binaryPath, ...args], {
             lines: true,
             timeoutMs,
           });
@@ -221,8 +221,8 @@ async function runCliProbe(
   });
 }
 
-async function readCliVersion(binaryPath: string, mergedPath: string): Promise<string> {
-  const res = await runCliProbe(binaryPath, ["--version"], mergedPath, 3000);
+async function readCliVersion(binaryPath: string, programEnv: string[]): Promise<string> {
+  const res = await runCliProbe(binaryPath, ["--version"], programEnv, 3000);
   const firstLine = (res.stdout || res.stderr).split(/\r?\n/)[0]?.trim() ?? "";
   return firstLine.slice(0, 64);
 }
@@ -803,7 +803,7 @@ const claudeDriver: CliAgentDriver = {
     },
   },
   async probeAuthAndModels(ctx) {
-    const res = await ctx.runProbe(ctx.binaryPath, ["auth", "status"], ctx.mergedPath, 3500);
+    const res = await ctx.runProbe(ctx.binaryPath, ["auth", "status"], ctx.programEnv, 3500);
     const parsed = parseClaudeAuthStatusOutput(res.stdout || res.stderr);
     const extraModels: string[] = [];
     if (ctx.home) {
@@ -889,7 +889,7 @@ const codexDriver: CliAgentDriver = {
     },
   },
   async probeAuthAndModels(ctx) {
-    const res = await ctx.runProbe(ctx.binaryPath, ["login", "status"], ctx.mergedPath, 3500);
+    const res = await ctx.runProbe(ctx.binaryPath, ["login", "status"], ctx.programEnv, 3500);
     const parsed = parseCodexLoginStatusOutput(res.code, `${res.stdout}\n${res.stderr}`);
     const extraModels: string[] = [];
     const liveCacheModels: string[] = [];
@@ -1021,10 +1021,10 @@ const geminiDriver: CliAgentDriver = {
     }
     let liveModels: string[] = [];
     if (authStatus === "ready") {
-      const jsonRes = await ctx.runProbe(ctx.binaryPath, ["models", "-o", "json"], ctx.mergedPath, 5000);
+      const jsonRes = await ctx.runProbe(ctx.binaryPath, ["models", "-o", "json"], ctx.programEnv, 5000);
       liveModels = parseGeminiModelsOutput(`${jsonRes.stdout}\n${jsonRes.stderr}`);
       if (liveModels.length === 0) {
-        const listRes = await ctx.runProbe(ctx.binaryPath, ["--list-models"], ctx.mergedPath, 5000);
+        const listRes = await ctx.runProbe(ctx.binaryPath, ["--list-models"], ctx.programEnv, 5000);
         liveModels = parseGeminiModelsOutput(`${listRes.stdout}\n${listRes.stderr}`);
       }
     }
@@ -1084,7 +1084,7 @@ const agyDriver: CliAgentDriver = {
   },
   async probeAuthAndModels(ctx) {
     // Query live models directly from `agy models` stdout only on exit code 0 (never reading credential secrets)
-    const modelsRes = await ctx.runProbe(ctx.binaryPath, ["models"], ctx.mergedPath, 8000);
+    const modelsRes = await ctx.runProbe(ctx.binaryPath, ["models"], ctx.programEnv, 8000);
     const liveModels = modelsRes.code === 0 ? parseAgyModelsOutput(modelsRes.stdout) : [];
     if (liveModels.length > 0) {
       return {
@@ -1093,7 +1093,7 @@ const agyDriver: CliAgentDriver = {
       };
     }
     // Transient network error or not logged in: verify non-secret local state / usage
-    const usageRes = await ctx.runProbe(ctx.binaryPath, ["usage"], ctx.mergedPath, 6000);
+    const usageRes = await ctx.runProbe(ctx.binaryPath, ["usage"], ctx.programEnv, 6000);
     const usageOut = `${usageRes.stdout}\n${usageRes.stderr}`;
     if (usageRes.code === 0 && /quota|remaining|limit/i.test(usageOut)) {
       return { authStatus: "ready", discoveredModels: [...this.definition.models] };
@@ -1213,7 +1213,7 @@ export async function probeCliModelsByBaseUrl(baseUrl: string): Promise<string[]
     }
     return [...driver.definition.models];
   }
-  const mergedPath = await userProgramPath();
+  const programEnv = await userProgramEnv();
   const home = (() => {
     try {
       return os.homedir();
@@ -1223,7 +1223,7 @@ export async function probeCliModelsByBaseUrl(baseUrl: string): Promise<string[]
   })();
   const probe = await driver.probeAuthAndModels({
     binaryPath: bin,
-    mergedPath,
+    programEnv,
     home,
     runProbe: runCliProbe,
   });
@@ -1245,7 +1245,7 @@ async function resolveAcpBinaryPath(acp?: CliAcpConfig): Promise<string | null> 
 }
 
 export async function detectInstalledCliAgents(): Promise<DetectedCliAgent[]> {
-  const mergedPath = await userProgramPath();
+  const programEnv = await userProgramEnv();
   const home = (() => {
     try {
       return os.homedir();
@@ -1281,12 +1281,12 @@ export async function detectInstalledCliAgents(): Promise<DetectedCliAgent[]> {
       }
       const primaryBin = bin || acpBin!;
       const [cliVersion, probe] = await Promise.all([
-        bin ? readCliVersion(bin, mergedPath) : Promise.resolve(""),
+        bin ? readCliVersion(bin, programEnv) : Promise.resolve(""),
         bin
           ? driver
               .probeAuthAndModels({
                 binaryPath: bin,
-                mergedPath,
+                programEnv,
                 home,
                 runProbe: runCliProbe,
               })
@@ -1611,7 +1611,7 @@ export async function streamCliBackend(
     );
   }
 
-  const mergedPath = await userProgramPath();
+  const programEnv = await userProgramEnv();
   const { dir: tempImageDir, paths: tempImagePaths } = await materializeLatestImages(params.history);
 
   const runOnce = (resumeId?: string): Promise<StreamChatResult> => {
@@ -1662,7 +1662,7 @@ export async function streamCliBackend(
         ? spawn(spec.binaryPath, spec.args, { lines: true, stdin: "pipe", cwd })
         : spawn(
             "/usr/bin/env",
-            [`PATH=${mergedPath}`, spec.binaryPath, ...spec.args],
+            [...programEnv, spec.binaryPath, ...spec.args],
             { lines: true, stdin: "pipe", cwd },
           );
 

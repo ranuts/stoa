@@ -216,6 +216,27 @@ export async function userProgramPath(): Promise<string> {
   ].join(":");
 }
 
+let knownUserName = "";
+
+/** The account name; NSH does not pass `USER` on, and the home folder may be named differently. */
+async function lookUpUserName(): Promise<string> {
+  if (!knownUserName) {
+    const res = await run("/usr/bin/env", ["id", "-un"], { timeoutMs: 1500 }).catch(() => null);
+    if (res?.code === 0) knownUserName = res.stdout.trim();
+  }
+  return knownUserName;
+}
+
+/**
+ * What `/usr/bin/env` sets for programs the user installed. Without `USER`, Claude Code cannot
+ * find its login in the macOS keychain and reports that nobody is signed in.
+ */
+export async function userProgramEnv(userName = lookUpUserName): Promise<string[]> {
+  if (detectPlatform() === "windows") return [];
+  const [path, user] = await Promise.all([userProgramPath(), userName()]);
+  return [`PATH=${path}`, ...(user ? [`USER=${user}`] : [])];
+}
+
 interface RuntimeHost {
   platform: StoaPlatform;
   /** Whether a program that may be started by its name answers. */
