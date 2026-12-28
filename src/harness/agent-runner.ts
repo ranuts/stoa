@@ -29,6 +29,7 @@ import {
   type StdioMcpConnection,
 } from "../mcp-stdio";
 import { executeSingleToolCall } from "./tool-loop";
+import { appendTurnTrace, buildTurnTrace, type TurnTraceRecord } from "./trace";
 import { CLOUD_PROVIDERS, detectCloudProvider, isCloudConfigReady } from "../inference/cloud-presets";
 import {
   buildCompliantFailoverCandidates,
@@ -143,6 +144,10 @@ export interface AgentTurnContext {
   onPublishArtifact?: (artifact: ArtifactItem) => void;
   /** Hands over what the user added since the last step, at most `maxChars` of it. */
   takeSupplements?: (maxChars: number) => Supplement[];
+  /** Optional telemetry sink invoked with each completed/failed TurnTraceRecord. */
+  onTurnTrace?: (record: TurnTraceRecord) => void;
+  /** Disables JSONL trace persistence to `process.dataDir` (useful in tests/headless evals). */
+  disableTrace?: boolean;
 }
 
 /**
@@ -258,6 +263,7 @@ export function isLiveFactQuery(text: string): boolean {
  */
 export async function executeAssistantTurn(ctx: AgentTurnContext): Promise<string> {
   const { sessionId, session, userText, images, nextId } = ctx;
+  const turnStartedAt = Date.now();
   const assistantMsg: ChatMessage = {
     id: nextId("msg"),
     role: "assistant",
@@ -1108,6 +1114,28 @@ export async function executeAssistantTurn(ctx: AgentTurnContext): Promise<strin
     }));
     finalizedContent = cleanFinalContent;
     finalized = true;
+    const successTrace = buildTurnTrace({
+      sessionId,
+      turnId: assistantMsg.id,
+      route: effectiveRoute,
+      model: actualModelName || (effectiveRoute === "cloud" ? ctx.cloudConfig.model : "local"),
+      routeKind: rec?.kind,
+      failoverFrom,
+      promptChars: userText.length,
+      imageCount: images.length,
+      ragExcerptCount: ragExcerpts.length,
+      recalledMemoryCount: recalledMemories.length,
+      steps: Math.max(1, step + 1),
+      toolCalls: executedTools,
+      wallMs: Date.now() - turnStartedAt,
+      metrics: currentRes.metrics,
+      finishReason: currentRes.finishReason,
+      truncated: isCutOff(currentRes.finishReason) || hitStepLimit,
+      interrupted: currentRes.incomplete || ctx.abortSignal.aborted,
+      isRegenerate: previousVersions.length > 0,
+    });
+    ctx.onTurnTrace?.(successTrace);
+    if (!ctx.disableTrace) void appendTurnTrace(successTrace);
   } catch (err) {
     const raw = err instanceof Error ? err.message : String(err);
     const msg = isUnreachableError(raw)
@@ -1142,6 +1170,26 @@ export async function executeAssistantTurn(ctx: AgentTurnContext): Promise<strin
     }));
     finalizedContent = safeStreamed;
     finalized = true;
+    const failTrace = buildTurnTrace({
+      sessionId,
+      turnId: assistantMsg.id,
+      route: effectiveRoute,
+      model: actualModelName || (effectiveRoute === "cloud" ? ctx.cloudConfig.model : "local"),
+      routeKind: rec?.kind,
+      failoverFrom,
+      promptChars: userText.length,
+      imageCount: images.length,
+      ragExcerptCount: ragExcerpts.length,
+      recalledMemoryCount: recalledMemories.length,
+      steps: 1,
+      toolCalls: executedTools,
+      wallMs: Date.now() - turnStartedAt,
+      interrupted: wasAborted,
+      isRegenerate: previousVersions.length > 0,
+      error: wasAborted ? undefined : msg,
+    });
+    ctx.onTurnTrace?.(failTrace);
+    if (!ctx.disableTrace) void appendTurnTrace(failTrace);
   } finally {
     pacer.flushAll();
     if (!finalized) {

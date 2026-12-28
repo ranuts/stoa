@@ -43,7 +43,9 @@
     "ota": "bun scripts/publish-ota.ts",
     "ota:ci": "gh workflow run publish-ota.yml --ref main",
     "ota:status": "bun scripts/publish-ota.ts --status",
-    "bench:local": "bun scripts/bench-local.ts"
+    "bench:local": "bun scripts/bench-local.ts",
+    "eval:harness": "bun scripts/eval-harness.ts",
+    "eval:traces": "bun scripts/inspect-traces.ts"
   },
   "dependencies": {
     "ranlexer": "^0.3.0"

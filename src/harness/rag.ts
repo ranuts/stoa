@@ -588,14 +588,25 @@ export function applyLocalRagIfLong(prompt: string, budgetChars = DEFAULT_PROMPT
     `complete. Below are the excerpts of the middle most relevant to the request, in their original order.]`;
   const closing = "[End of the shortened middle]";
 
-  const all = chunkDocument(middle);
-  const query = `${head.slice(0, 300)}\n${tail.slice(-300)}`;
   let room = budget - head.length - tail.length - opening.length - closing.length - 8;
+  const chunkSize = Math.max(180, Math.min(520, Math.floor(Math.max(0, room) * 0.85)));
+  const overlap = Math.min(80, Math.floor(chunkSize * 0.15));
+  const all = chunkDocument(middle, chunkSize, overlap);
+  const query = `${head.slice(0, 300)}\n${tail.slice(-300)}`;
   const kept: Array<{ order: number; text: string }> = [];
   for (const { chunk, score, order } of rankChunksBm25(all, query)) {
     if (score <= 0) break;
-    const text = `[Excerpt ${chunk.index + 1}/${all.length}]\n${chunk.text}\n\n`;
-    if (text.length > room) continue;
+    const prefix = `[Excerpt ${chunk.index + 1}/${all.length}]\n`;
+    const suffix = "\n\n";
+    let text = `${prefix}${chunk.text}${suffix}`;
+    if (text.length > room) {
+      if (kept.length === 0 && room > prefix.length + suffix.length + 60) {
+        const maxBody = room - prefix.length - suffix.length - 1;
+        text = `${prefix}${chunk.text.slice(0, maxBody)}…${suffix}`;
+      } else {
+        continue;
+      }
+    }
     room -= text.length;
     kept.push({ order, text });
   }

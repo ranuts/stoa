@@ -6,6 +6,7 @@ This layer owns **how Stoa executes agent turns safely around any model**:
 - **Sandboxed tools & schema**: `index.ts` (barrel), `tools/schema.ts`, `tools/sandbox.ts`, `tools/os-sandbox.ts`, `tools/executor.ts`.
 - **Safety & approvals**: `hitl.ts`, `approvals.ts`, `permissions.ts`.
 - **Context & memory**: `rag.ts`, `memory.ts`.
+- **Observability & eval telemetry**: `trace.ts` (privacy-safe JSONL turn traces & summary metrics).
 
 ## Dependency Direction
 

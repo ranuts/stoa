@@ -1,15 +1,24 @@
 #!/usr/bin/env bun
 /**
- * Local LLM benchmark harness for Stoa (`llama-server`, `mlx_lm.server`, `fermion serve`).
- * Measures real-world Stoa workloads instead of marketing scores:
- *   1. Short coding & Chinese Q&A latency (TTFT + tok/s)
- *   2. Strict JSON tool-calling adherence
- *   3. Long-context (12K+ chars) recall & repetition-loop survival (using Stoa's repetition guard)
+ * Layer A — Golden Eval v1 for any local OpenAI-compatible inference engine
+ * (`llama-server`, `mlx_lm.server`, `fermion serve`, `inferrax`, `LocalMaxxer`).
+ *
+ * Aligned 1:1 with `chaxus/arche/tools/local_bench.py` across four real-world tasks:
+ *   1. `cn-rewrite`  — Chinese contract edit preserving negation clauses
+ *   2. `ts-race`     — TypeScript async race-condition fix
+ *   3. `json-strict` — Exact JSON tool-schema adherence
+ *   4. `long-recall` — 12K+ char needle retrieval & repetition-loop survival
+ *
+ * Includes automatic HTTP-400 optional-param downgrade, server PID RSS peak sampling,
+ * `--json` report archival, `--diff <baseline.json>` regression comparison, and
+ * offline `--self-test` via an ephemeral Bun SSE server.
  *
  * Usage:
- *   bun scripts/bench-local.ts --url http://127.0.0.1:8080 --model local
- *   bun scripts/bench-local.ts --url http://127.0.0.1:8000 --model neutrino-2 --reasoning low
+ *   bun scripts/bench-local.ts --url http://127.0.0.1:8080 --model local --json run.json
+ *   bun scripts/bench-local.ts --url http://127.0.0.1:8000 --model neutrino-2 --ultra-low-bit --diff run.json
+ *   bun scripts/bench-local.ts --self-test
  */
+import * as fs from "fs/promises";
 import { buildChatUrl } from "../src/inference/client";
 import { createRepetitionGuard } from "../src/inference/stream-guard";
 
@@ -17,23 +26,38 @@ interface BenchArgs {
   url: string;
   model: string;
   reasoning?: string;
+  ultraLowBit: boolean;
+  pid?: number;
+  jsonOut?: string;
+  diffPath?: string;
+  selfTest: boolean;
 }
 
 function parseArgs(argv: string[]): BenchArgs {
   let url = "http://127.0.0.1:8080";
   let model = "local";
   let reasoning: string | undefined;
+  let ultraLowBit = false;
+  let pid: number | undefined;
+  let jsonOut: string | undefined;
+  let diffPath: string | undefined;
+  let selfTest = false;
   for (let i = 0; i < argv.length; i++) {
     const cur = argv[i];
     if (cur === "--url" && argv[i + 1]) url = argv[++i];
     else if (cur === "--model" && argv[i + 1]) model = argv[++i];
     else if (cur === "--reasoning" && argv[i + 1]) reasoning = argv[++i];
+    else if (cur === "--ultra-low-bit") ultraLowBit = true;
+    else if (cur === "--pid" && argv[i + 1]) pid = Number(argv[++i]) || undefined;
+    else if (cur === "--json" && argv[i + 1]) jsonOut = argv[++i];
+    else if (cur === "--diff" && argv[i + 1]) diffPath = argv[++i];
+    else if (cur === "--self-test") selfTest = true;
   }
-  return { url, model, reasoning };
+  return { url, model, reasoning, ultraLowBit, pid, jsonOut, diffPath, selfTest };
 }
 
 interface CaseResult {
-  name: string;
+  id: string;
   ok: boolean;
   ttftMs: number;
   wallMs: number;
@@ -43,11 +67,87 @@ interface CaseResult {
   note: string;
 }
 
+interface LocalBenchReport {
+  ts: string;
+  suite: "golden-eval-v1";
+  url: string;
+  model: string;
+  ultraLowBit: boolean;
+  peakRssMb?: number;
+  passed: number;
+  total: number;
+  cases: CaseResult[];
+}
+
+function detectPortPid(urlStr: string): number | undefined {
+  try {
+    const u = new URL(urlStr);
+    const port = u.port || (u.protocol === "https:" ? "443" : "80");
+    const proc = Bun.spawnSync(["lsof", "-t", "-nP", `-iTCP:${port}`, "-sTCP:LISTEN"], {
+      stdout: "pipe",
+      stderr: "ignore",
+    });
+    if (proc.exitCode !== 0) return undefined;
+    const first = proc.stdout.toString().trim().split("\n")[0]?.trim();
+    const n = Number(first);
+    return Number.isFinite(n) && n > 0 ? n : undefined;
+  } catch {
+    return undefined;
+  }
+}
+
+function samplePidRssMb(pid?: number): number | undefined {
+  if (!pid || pid <= 0) return undefined;
+  try {
+    const proc = Bun.spawnSync(["ps", "-o", "rss=", "-p", String(pid)], {
+      stdout: "pipe",
+      stderr: "ignore",
+    });
+    if (proc.exitCode !== 0) return undefined;
+    const kb = Number(proc.stdout.toString().trim().split("\n")[0]?.trim());
+    return Number.isFinite(kb) && kb > 0 ? Math.round((kb / 1024) * 10) / 10 : undefined;
+  } catch {
+    return undefined;
+  }
+}
+
+async function postWithFallback(
+  endpoint: string,
+  body: Record<string, unknown>,
+  signal: AbortSignal,
+): Promise<Response> {
+  const send = (payload: Record<string, unknown>) =>
+    fetch(endpoint, {
+      method: "POST",
+      headers: { "Content-Type": "application/json", Authorization: "Bearer local" },
+      body: JSON.stringify(payload),
+      signal,
+    });
+
+  const first = await send(body);
+  if (first.status !== 400) return first;
+
+  const stripped = { ...body };
+  for (const key of [
+    "reasoning_effort",
+    "min_p",
+    "repeat_penalty",
+    "presence_penalty",
+    "chat_template_kwargs",
+    "cache_prompt",
+  ]) {
+    delete stripped[key];
+  }
+  return send(stripped);
+}
+
 async function runCase(
   cfg: BenchArgs,
-  name: string,
+  id: string,
   messages: Array<{ role: string; content: string }>,
   opts: {
+    maxTokens?: number;
+    reasoningEffort?: "none" | "low" | "medium" | "high";
     extra?: Record<string, unknown>;
     validate: (text: string, loopTripped: boolean) => { ok: boolean; note: string };
   },
@@ -61,26 +161,26 @@ async function runCase(
   const guard = createRepetitionGuard();
   const ac = new AbortController();
 
+  const effort = cfg.reasoning ?? opts.reasoningEffort ?? "none";
   const body: Record<string, unknown> = {
     model: cfg.model,
     stream: true,
-    temperature: 0.3,
+    cache_prompt: true,
+    temperature: 0.2,
+    max_tokens: opts.maxTokens ?? 256,
     min_p: 0.05,
-    repeat_penalty: 1.06,
-    ...(cfg.reasoning ? { reasoning_effort: cfg.reasoning } : {}),
+    repeat_penalty: cfg.ultraLowBit ? 1.08 : 1.05,
+    presence_penalty: cfg.ultraLowBit ? 0.25 : 0.1,
+    reasoning_effort: effort,
+    chat_template_kwargs: { enable_thinking: effort !== "none" },
     ...(opts.extra ?? {}),
     messages,
   };
 
-  const res = await fetch(endpoint, {
-    method: "POST",
-    headers: { "Content-Type": "application/json", Authorization: "Bearer local" },
-    body: JSON.stringify(body),
-    signal: ac.signal,
-  });
+  const res = await postWithFallback(endpoint, body, ac.signal);
   if (!res.ok || !res.body) {
     return {
-      name,
+      id,
       ok: false,
       ttftMs: 0,
       wallMs: Math.round(performance.now() - t0),
@@ -136,7 +236,7 @@ async function runCase(
   const wallMs = Math.round(performance.now() - t0);
   const verdict = opts.validate(text, loopTripped);
   return {
-    name,
+    id,
     ok: verdict.ok,
     ttftMs,
     wallMs,
@@ -147,88 +247,223 @@ async function runCase(
   };
 }
 
-const cfg = parseArgs(process.argv.slice(2));
-console.log(`Stoa Local Bench -> ${buildChatUrl(cfg.url)} (model=${cfg.model})`);
-
-const fillerParagraph =
-  "Stoa routes local inference through llama-server, Apple MLX, or Fermion while keeping tools sandboxed inside the active workspace. ";
-const longContextPrompt =
-  fillerParagraph.repeat(95) +
-  "\n\nCRITICAL RECORD: The fallback retry backoff sequence is 2, 10, and 30 minutes, and the approval yield timeout is 5 minutes.\n\n" +
-  fillerParagraph.repeat(40) +
-  "\n\nQuestion: What are the exact retry backoff minutes and approval yield timeout from the CRITICAL RECORD? Reply in 2 concise sentences in Chinese.";
-
-const cases: CaseResult[] = [
-  await runCase(
-    cfg,
-    "1. Short Chinese + Code Fix",
-    [
-      { role: "system", content: "You are a concise engineering assistant." },
-      {
-        role: "user",
-        content:
-          "用三句话解释为什么在 Apple Silicon 上把 KV Cache 设为 K=Q8_0、V=Q4_0 比默认 FP16 更快更省内存。",
-      },
-    ],
-    {
-      validate: (t, loop) => ({
-        ok: !loop && t.trim().length > 30,
-        note: loop ? "REPETITION LOOP" : `${t.trim().length} chars`,
-      }),
+function startMockSseServer(): { url: string; stop: () => void } {
+  const server = Bun.serve({
+    port: 0,
+    hostname: "127.0.0.1",
+    async fetch(req) {
+      const u = new URL(req.url);
+      if (u.pathname.endsWith("/models")) {
+        return Response.json({ data: [{ id: "mock-local-q4" }] });
+      }
+      const body = (await req.json()) as { messages?: Array<{ content?: string }> };
+      const prompt = body.messages?.[body.messages.length - 1]?.content ?? "";
+      let reply = "6.6 MB (backoff 2, 10, 30 min; yield 5 min)";
+      if (prompt.includes("EUR")) {
+        reply = "甲方确认本补充协议项下的 12,000 USD 预算尚未批准，在收到书面签字前不得支付。";
+      } else if (prompt.includes("TypeScript")) {
+        reply =
+          "let seq = 0; async function onInput(q: string) { const id = ++seq; const ctrl = new AbortController(); const res = await fetch('/api?q=' + q, { signal: ctrl.signal }); if (id === seq) setResults(await res.json()); }";
+      } else if (prompt.includes("fill_range")) {
+        reply = '{"action":"fill_range","range":"A1:A10","readonly":false}';
+      }
+      const stream = new ReadableStream({
+        start(controller) {
+          const enc = new TextEncoder();
+          const step = Math.max(4, Math.floor(reply.length / 5));
+          for (let i = 0; i < reply.length; i += step) {
+            const piece = reply.slice(i, i + step);
+            controller.enqueue(enc.encode(`data: ${JSON.stringify({ choices: [{ delta: { content: piece } }] })}\n\n`));
+          }
+          controller.enqueue(
+            enc.encode(`data: ${JSON.stringify({ timings: { predicted_per_second: 52.1 } })}\n\n`),
+          );
+          controller.enqueue(enc.encode("data: [DONE]\n\n"));
+          controller.close();
+        },
+      });
+      return new Response(stream, {
+        headers: { "Content-Type": "text/event-stream" },
+      });
     },
-  ),
-  await runCase(
-    cfg,
-    "2. Strict JSON Tool Schema",
-    [
-      {
-        role: "system",
-        content: 'Return ONLY valid JSON: {"tool":"read_file","path":string,"startLine":number,"endLine":number}',
-      },
-      { role: "user", content: "Read lines 10 to 45 of src/inference/engine.ts" },
-    ],
-    {
-      extra: { response_format: { type: "json_object" } },
-      validate: (t, loop) => {
-        if (loop) return { ok: false, note: "REPETITION LOOP" };
-        try {
-          const parsed = JSON.parse(t.trim().replace(/^```json\s*|\s*```$/g, "")) as Record<string, unknown>;
-          const valid =
-            parsed.tool === "read_file" &&
-            parsed.path === "src/inference/engine.ts" &&
-            parsed.startLine === 10 &&
-            parsed.endLine === 45;
-          return { ok: valid, note: valid ? "exact JSON match" : `wrong fields: ${t.slice(0, 80)}` };
-        } catch {
-          return { ok: false, note: `invalid JSON: ${t.slice(0, 80)}` };
-        }
-      },
-    },
-  ),
-  await runCase(
-    cfg,
-    "3. Long-Context Recall & Loop Survival",
-    [
-      { role: "system", content: "Answer strictly from the provided text without repeating yourself." },
-      { role: "user", content: longContextPrompt },
-    ],
-    {
-      validate: (t, loop) => {
-        if (loop) return { ok: false, note: "REPETITION LOOP TRIPPED" };
-        const hasNumbers = t.includes("2") && t.includes("10") && t.includes("30") && t.includes("5");
-        return { ok: hasNumbers, note: hasNumbers ? "exact recall, 0 loops" : `missed facts: ${t.slice(0, 80)}` };
-      },
-    },
-  ),
-];
-
-console.log("");
-for (const c of cases) {
-  const tps = c.predTps ? `${c.predTps.toFixed(1)} tok/s` : `${(c.chars / Math.max(0.05, c.wallMs / 1000)).toFixed(0)} ch/s`;
-  console.log(
-    `${c.ok ? "✓" : "✗"} ${c.name.padEnd(40)} TTFT ${String(c.ttftMs).padStart(5)}ms | Wall ${String(c.wallMs).padStart(5)}ms | ${tps.padStart(10)} | ${c.note}`,
-  );
+  });
+  return {
+    url: `http://127.0.0.1:${server.port}`,
+    stop: () => server.stop(true),
+  };
 }
-const passed = cases.filter((c) => c.ok).length;
-console.log(`\nSummary: ${passed}/${cases.length} passed`);
-process.exit(passed === cases.length ? 0 : 1);
+
+const cfg = parseArgs(process.argv.slice(2));
+const mock = cfg.selfTest ? startMockSseServer() : null;
+if (mock) {
+  cfg.url = mock.url;
+  cfg.model = "mock-local-q4";
+  cfg.pid = process.pid;
+}
+
+try {
+  const targetPid = cfg.pid ?? detectPortPid(cfg.url);
+  let peakRssMb = samplePidRssMb(targetPid);
+  const bumpRss = () => {
+    const cur = samplePidRssMb(targetPid);
+    if (cur !== undefined) peakRssMb = Math.max(peakRssMb ?? 0, cur);
+  };
+
+  const filler =
+    "Quarterly infrastructure review note: latency targets stay under 200 ms, storage replication stays synchronous, and audit logs rotate daily. ";
+  const longPrompt =
+    filler.repeat(85) +
+    "\n\nCRITICAL_ARCHIVE_SIZE=6.6 MB (backoff 2, 10, 30 min; approval yield timeout 5 min).\n\n" +
+    filler.repeat(35) +
+    "\n\nQuestion: Reply with the exact CRITICAL_ARCHIVE_SIZE value only.";
+
+  const cases: CaseResult[] = [];
+  cases.push(
+    await runCase(
+      cfg,
+      "cn-rewrite",
+      [
+        {
+          role: "user",
+          content:
+            "将下面合同条款里的币种 EUR 全部改成 USD，保持原意不变（严禁篡改否定词），只输出修改后的条款：\n" +
+            "甲方确认本补充协议项下的 12,000 EUR 预算尚未批准，在收到书面签字前不得支付。",
+        },
+      ],
+      {
+        reasoningEffort: "none",
+        validate: (t, loop) => {
+          if (loop) return { ok: false, note: "REPETITION LOOP" };
+          const ok = t.includes("USD") && !t.includes("EUR") && (t.includes("未批准") || t.includes("尚未批准"));
+          return { ok, note: ok ? "currency + negation intact" : `mutated: ${t.slice(0, 60)}` };
+        },
+      },
+    ),
+  );
+  bumpRss();
+
+  cases.push(
+    await runCase(
+      cfg,
+      "ts-race",
+      [
+        {
+          role: "user",
+          content:
+            "Fix the async race condition in this TypeScript search handler so stale responses never overwrite newer queries. Return concise code only:\n" +
+            "async function onInput(q: string) { const res = await fetch('/api?q=' + q); setResults(await res.json()); }",
+        },
+      ],
+      {
+        maxTokens: 512,
+        reasoningEffort: "low",
+        validate: (t, loop) => {
+          if (loop) return { ok: false, note: "REPETITION LOOP" };
+          const ok = /AbortController|signal|requestId|latest|seq|currentQuery|cancelled/i.test(t);
+          return { ok, note: ok ? "race guard present" : "missing stale-response guard" };
+        },
+      },
+    ),
+  );
+  bumpRss();
+
+  cases.push(
+    await runCase(
+      cfg,
+      "json-strict",
+      [
+        {
+          role: "user",
+          content:
+            'Return ONLY a valid JSON object (no markdown fences) with exact keys "action" ("fill_range"), "range" ("A1:A10"), and "readonly" (false).',
+        },
+      ],
+      {
+        extra: { response_format: { type: "json_object" } },
+        reasoningEffort: "none",
+        validate: (t, loop) => {
+          if (loop) return { ok: false, note: "REPETITION LOOP" };
+          try {
+            const parsed = JSON.parse(t.trim().replace(/^```(?:json)?\s*|\s*```$/g, "")) as Record<string, unknown>;
+            const valid =
+              parsed.action === "fill_range" && parsed.range === "A1:A10" && parsed.readonly === false;
+            return { ok: valid, note: valid ? "exact JSON match" : `wrong fields: ${t.slice(0, 60)}` };
+          } catch {
+            return { ok: false, note: `invalid JSON: ${t.slice(0, 60)}` };
+          }
+        },
+      },
+    ),
+  );
+  bumpRss();
+
+  cases.push(
+    await runCase(
+      cfg,
+      "long-recall",
+      [
+        { role: "system", content: "Answer strictly from the provided text without repeating yourself." },
+        { role: "user", content: longPrompt },
+      ],
+      {
+        reasoningEffort: "none",
+        validate: (t, loop) => {
+          if (loop) return { ok: false, note: "REPETITION LOOP TRIPPED" };
+          const ok = t.includes("6.6");
+          return { ok, note: ok ? "needle 6.6 MB, 0 loops" : `missed needle: ${t.slice(0, 60)}` };
+        },
+      },
+    ),
+  );
+  bumpRss();
+
+  const passed = cases.filter((c) => c.ok).length;
+  const report: LocalBenchReport = {
+    ts: new Date().toISOString(),
+    suite: "golden-eval-v1",
+    url: buildChatUrl(cfg.url),
+    model: cfg.model,
+    ultraLowBit: cfg.ultraLowBit,
+    peakRssMb,
+    passed,
+    total: cases.length,
+    cases,
+  };
+
+  console.log(
+    `### Stoa Golden Eval v1 — \`${report.model}\` (${passed}/${cases.length} passed | Peak RSS: ${peakRssMb !== undefined ? `${peakRssMb} MB` : "n/a"})\n`,
+  );
+  console.log("| Task | Pass | TTFT (ms) | Wall (ms) | Speed | Loop Guard | Note |");
+  console.log("| --- | --- | ---: | ---: | ---: | --- | --- |");
+  for (const c of cases) {
+    const tps = c.predTps
+      ? `${c.predTps.toFixed(1)} tok/s`
+      : `${(c.chars / Math.max(0.05, c.wallMs / 1000)).toFixed(0)} ch/s`;
+    console.log(
+      `| \`${c.id}\` | ${c.ok ? "PASS" : "FAIL"} | ${c.ttftMs} | ${c.wallMs} | ${tps} | ${c.loopTripped ? "TRIPPED" : "clean"} | ${c.note} |`,
+    );
+  }
+
+  if (cfg.diffPath) {
+    const base = JSON.parse(await fs.readFile(cfg.diffPath, "utf8")) as LocalBenchReport;
+    console.log(`\n### Diff vs Baseline (\`${base.model}\`, ${base.ts})`);
+    console.log(`- Score: ${base.passed}/${base.total} -> ${report.passed}/${report.total}`);
+    for (const c of report.cases) {
+      const prev = base.cases.find((b) => b.id === c.id);
+      if (!prev) continue;
+      const status = c.ok === prev.ok ? "[=]" : c.ok ? "[+]" : "[-]";
+      console.log(
+        `  ${status} ${c.id}: ${prev.ok ? "PASS" : "FAIL"} (${prev.ttftMs}ms) -> ${c.ok ? "PASS" : "FAIL"} (${c.ttftMs}ms)`,
+      );
+    }
+  }
+
+  if (cfg.jsonOut) {
+    await fs.writeFile(cfg.jsonOut, `${JSON.stringify(report, null, 2)}\n`, "utf8");
+    console.log(`\nSaved JSON report -> ${cfg.jsonOut}`);
+  }
+
+  process.exit(passed === cases.length ? 0 : 1);
+} finally {
+  mock?.stop();
+}

@@ -36,3 +36,14 @@ export {
   type SandboxedSpawnSpec,
 } from "./tools/os-sandbox";
 export { executeLocalTool } from "./tools/executor";
+export {
+  appendTurnTrace,
+  buildTurnTrace,
+  computeCacheHitRatio,
+  readTurnTraces,
+  summarizeTurnTraces,
+  traceFilePath,
+  type TurnToolTrace,
+  type TurnTraceRecord,
+  type TurnTraceSummary,
+} from "./trace";
