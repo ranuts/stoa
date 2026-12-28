@@ -279,7 +279,7 @@ for (const prev of existingPkgs) {
 }
 
 console.log(`==> Signing update manifest: ${baseUrl}/latest.json`);
-run(manifestCmd);
+run(manifestCmd, appDir);
 
 const stat = fs.statSync(outPkg);
 console.log(`✓ Built ${path.basename(outPkg)} (${(stat.size / 1024).toFixed(1)} KB)`);

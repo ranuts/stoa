@@ -4,6 +4,7 @@ Process notes, architecture decisions, and verification logs for `chaxus/stoa`.
 
 | Date | Entry | Summary |
 | --- | --- | --- |
+| 2026-12-28 | [fix-ota-manifest-cwd](2026-12-28-fix-ota-manifest-cwd.md) | Run `nsh update-manifest` from `apps/stoa` in `scripts/publish-ota.ts` after Plan B monorepo migration |
 | 2026-12-28 | [plan-b-apps-packages-monorepo](2026-12-28-plan-b-apps-packages-monorepo.md) | Complete Plan B monorepo restructuring (`apps/stoa`, `apps/gateway`, `apps/relay`, `apps/site`, `apps/ota` + `packages/core`, `packages/inference`, `packages/eval`), update all CI/packaging/OTA/quality scripts, migrate relay tests to `bun:test`, and author dedicated READMEs for every app and package |
 | 2026-12-28 | [bun-workspace-monorepo-packages](2026-12-28-bun-workspace-monorepo-packages.md) | Adopt Plan A Bun Workspace monorepo extracting zero-`nsh` `@stoa/core`, `@stoa/inference`, and `@stoa/eval` under `packages/*` with pure-Bun unit tests and mechanical boundary check #12 while keeping root `nsh` app & CI/OTA zero-break |
 | 2026-12-28 | [turn-trace-telemetry-and-two-layer-eval](2026-12-28-turn-trace-telemetry-and-two-layer-eval.md) | Add privacy-safe Turn Trace JSONL telemetry (`src/harness/trace.ts` + `agent-runner.ts`), Layer B deterministic Harness Golden Eval (`eval:harness`), upgraded Layer A Golden Eval v1 (`bench:local` with RSS/HTTP-400 fallback/`--diff`/`--self-test`), and trace dashboard (`eval:traces`) |
