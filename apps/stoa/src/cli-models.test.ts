@@ -1,8 +1,10 @@
 import { afterEach, expect, open, test } from "nsh/test";
 import {
+  claudePipeModeArgs,
   cliModelInfo,
   listCliAgentDrivers,
   parseClaudeModelsOutput,
+  parseClaudeOwnMode,
   providerModelName,
   quickProviderModels,
 } from "./cli-backend";
@@ -81,4 +83,14 @@ test("a new connection and a failover keep Claude Code's default, whatever it li
     }),
   });
   expect(probe.discoveredModels).toEqual(["sonnet", "opus", "claude-opus-9"]);
+});
+
+test("without an adapter, automatic uses the mode set in Claude Code when it can work unattended", () => {
+  expect(parseClaudeOwnMode('{"response":{"current_permission_mode":"auto"}}')).toBe("auto");
+  expect(parseClaudeOwnMode("error")).toBe("");
+  expect(claudePipeModeArgs("auto", "auto")).toEqual([]);
+  expect(claudePipeModeArgs("auto", "default")).toEqual(["--permission-mode", "acceptEdits"]);
+  expect(claudePipeModeArgs("auto", "")).toEqual(["--permission-mode", "acceptEdits"]);
+  expect(claudePipeModeArgs("ask", "auto")).toEqual(["--permission-mode", "plan"]);
+  expect(claudePipeModeArgs("readonly", "bypassPermissions")).toEqual(["--permission-mode", "plan"]);
 });

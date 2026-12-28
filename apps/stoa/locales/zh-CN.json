@@ -87,7 +87,7 @@
     "permReadonlyTitle": "仅只读",
     "permReadonlyDesc": "允许读取与分析，禁止任何写入与命令执行",
     "permAutoTitle": "自动执行",
-    "permAutoDesc": "工作区内免确认，高危命令仍强制拦截",
+    "permAutoDesc": "工作区内免确认，高危命令仍会问你。Claude Code 等 CLI 按它们自己的权限设置",
     "mentionRag": "可查找",
     "mentionWorkspace": "工作区",
     "localModelsHeader": "本地模型（离线运行）",

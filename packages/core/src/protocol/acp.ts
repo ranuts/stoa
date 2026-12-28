@@ -190,13 +190,17 @@ export function selectAcpPermissionOption(
 
 /**
  * Maps Stoa's 3-tier permission mode (`readonly` | `ask` | `auto`) to the closest
- * mode ID advertised by an ACP server's `session/new` response.
+ * mode ID advertised by an ACP server's `session/new` response. `auto` leaves the choice to the
+ * agent: `ownMode`, the mode the user configured for it, wins. The other two are limits the user
+ * set in Stoa, so they hold whatever the agent is configured to do.
  */
 export function matchAcpModeId(
   permissionMode: "readonly" | "ask" | "auto",
   availableModes?: readonly AcpModeInfo[],
+  ownMode?: string,
 ): string | null {
   if (!availableModes || availableModes.length === 0) return null;
+  if (permissionMode === "auto" && availableModes.some((m) => m.id === ownMode)) return ownMode ?? null;
   const patterns: RegExp[] =
     permissionMode === "readonly"
       ? [/^plan$/i, /read[-_ ]?only/i, /plan/i]

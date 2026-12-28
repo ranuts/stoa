@@ -87,7 +87,7 @@
     "permReadonlyTitle": "Read-Only",
     "permReadonlyDesc": "Read & inspect only; block writes and shell",
     "permAutoTitle": "Auto execute",
-    "permAutoDesc": "Auto-approve in workspace; high-risk still prompts",
+    "permAutoDesc": "No prompts in the workspace, except for high-risk steps. Claude Code and other CLIs use their own permission settings",
     "mentionRag": "Searchable",
     "mentionWorkspace": "Workspace",
     "localModelsHeader": "Local Models (Offline)",

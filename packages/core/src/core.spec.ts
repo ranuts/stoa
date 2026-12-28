@@ -110,6 +110,13 @@ describe("@stoa/core pure package", () => {
     expect(matchAcpModeId("ask", modes)).toBe("default");
     expect(matchAcpModeId("auto", modes)).toBe("accept-edits");
     expect(matchAcpModeId("auto", [{ id: "auto", name: "Auto" }])).toBe("auto");
+    // Automatic follows the agent's own setting; a limit chosen in Stoa does not
+    const own = [...modes, { id: "auto", name: "Auto" }];
+    expect(matchAcpModeId("auto", own, "auto")).toBe("auto");
+    expect(matchAcpModeId("auto", own, "default")).toBe("default");
+    expect(matchAcpModeId("auto", own, "gone")).toBe("accept-edits");
+    expect(matchAcpModeId("ask", own, "auto")).toBe("default");
+    expect(matchAcpModeId("readonly", own, "auto")).toBe("plan");
 
     const cfgOpts = [
       {

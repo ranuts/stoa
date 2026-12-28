@@ -881,6 +881,22 @@ export function parseClaudeModelsOutput(raw: string): CliModelInfo[] {
   return [];
 }
 
+/** The permission mode Claude Code starts in by the user's settings; empty until it was asked. */
+let claudeOwnMode = "";
+
+/**
+ * Without the flag Claude Code uses its own settings, the folder's included. `-p` cannot answer a
+ * prompt, so a mode that asks before every change would only refuse them.
+ */
+export function claudePipeModeArgs(permissionMode: string | undefined, ownMode: string): string[] {
+  if (permissionMode !== "auto") return ["--permission-mode", "plan"];
+  return ["", "default", "manual"].includes(ownMode) ? ["--permission-mode", "acceptEdits"] : [];
+}
+
+export function parseClaudeOwnMode(raw: string): string {
+  return /"current_permission_mode":"(\w+)"/.exec(raw)?.[1] ?? "";
+}
+
 let claudeModels: { key: string; at: number; models: CliModelInfo[] } | null = null;
 
 /** The models of the signed-in account, asked again after an update, another login or an hour. */
@@ -898,6 +914,7 @@ async function readClaudeModels(ctx: CliProbeContext, accountLabel = ""): Promis
     CLAUDE_MODELS_REQUEST,
   );
   const models = parseClaudeModelsOutput(res.stdout);
+  claudeOwnMode = parseClaudeOwnMode(res.stdout) || claudeOwnMode;
   if (models.length > 0) claudeModels = { key, at: Date.now(), models };
   // No answer this time says nothing against what the same program said before
   else if (claudeModels?.key === key) return claudeModels.models;
@@ -980,12 +997,7 @@ const claudeDriver: CliAgentDriver = {
     if (input.systemPrompt && input.systemPrompt.trim()) {
       args.push("--append-system-prompt", input.systemPrompt.trim());
     }
-    if (input.permissionMode === "auto") {
-      args.push("--permission-mode", "acceptEdits");
-    } else {
-      // Non-interactive `-p` fallback cannot answer permission prompts (and `"default"` is deprecated in Claude 2.1+)
-      args.push("--permission-mode", "plan");
-    }
+    args.push(...claudePipeModeArgs(input.permissionMode, claudeOwnMode));
     if (cleanWorkspace) {
       args.push("--add-dir", cleanWorkspace);
     }
