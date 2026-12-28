@@ -228,7 +228,17 @@
     "rfbPasswordRequired": "Enter your Mac login password or VNC password first.",
     "rfbSaveFailed": "Could not save credentials to macOS Keychain.",
     "rfbSavedNotice": "Screen Sharing credentials saved — lock-screen unlock is ready.",
-    "rfbClearedNotice": "Screen Sharing credentials removed."
+    "rfbClearedNotice": "Screen Sharing credentials removed.",
+    "rfbReadyDesc": "Ready — macOS Screen Sharing is on and Keychain credentials are saved.",
+    "rfbNeedsSharingDesc": "Password saved — turn on macOS Screen Sharing below to finish setup.",
+    "rfbServiceOn": "1. macOS Screen Sharing is ON (127.0.0.1:5900)",
+    "rfbServiceOff": "1. macOS Screen Sharing is OFF",
+    "rfbEnableOneClick": "Turn on Screen Sharing (1-click)",
+    "rfbEnabling": "Enabling…",
+    "rfbEnabledNotice": "macOS Screen Sharing enabled — enter your login password below to finish.",
+    "rfbEnableFailedNotice": "Could not enable automatically — click Open Sharing Settings and toggle Screen Sharing on.",
+    "rfbAccountLabel": "2. Mac login password ({{user}}, stored in Keychain)",
+    "rfbChangeAccount": "Change user"
   },
   "models": {
     "localSubTab": "Local models",

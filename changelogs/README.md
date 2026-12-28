@@ -4,6 +4,7 @@ Process notes, architecture decisions, and verification logs for `chaxus/stoa`.
 
 | Date | Entry | Summary |
 | --- | --- | --- |
+| 2026-12-29 | [one-click-macos-screen-sharing](2026-12-29-one-click-macos-screen-sharing.md) | Add live macOS Screen Sharing status detection, 1-click Touch ID/admin enable button, and streamlined password-only default UX under Settings → Phone & API |
 | 2026-12-29 | [fix-mobile-markdown-table-and-inline-code](2026-12-29-fix-mobile-markdown-table-and-inline-code.md) | Fix mobile Markdown table column layout & nested inline code, desktop-to-phone image sync, instant optimistic queue bar & dedup rollback, mobile queued controls (send now/edit/cancel), paired computer rename, and companion audit fixes |
 | 2026-12-29 | [cli-login-user-env](2026-12-29-cli-login-user-env.md) | Pass `USER` to CLI and ACP programs so a signed-in Claude Code is no longer reported as signed out and hidden from the model menu on macOS |
 | 2026-12-28 | [macos-lockscreen-rfb-unlock](2026-12-28-macos-lockscreen-rfb-unlock.md) | Bridge macOS Screen Sharing (`127.0.0.1:5900` RFB 3.8 with Apple DH & VNC Auth) for lock-screen viewing and Secure Input password unlocking from Mobile Companion, with Keychain storage and hot credential updates |

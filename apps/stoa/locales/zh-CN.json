@@ -228,7 +228,17 @@
     "rfbPasswordRequired": "请先输入 Mac 登录密码或 VNC 密码。",
     "rfbSaveFailed": "无法将凭据保存到 macOS 钥匙串。",
     "rfbSavedNotice": "屏幕共享凭据已保存，已支持锁屏查看与解锁。",
-    "rfbClearedNotice": "已清除屏幕共享凭据。"
+    "rfbClearedNotice": "已清除屏幕共享凭据。",
+    "rfbReadyDesc": "已就绪 — macOS 屏幕共享已开启，登录密码已存钥匙串。",
+    "rfbNeedsSharingDesc": "密码已保存 — 点击下方一键开启 macOS 屏幕共享即可生效。",
+    "rfbServiceOn": "1. macOS 屏幕共享已开启（127.0.0.1:5900）",
+    "rfbServiceOff": "1. macOS 屏幕共享未开启",
+    "rfbEnableOneClick": "一键开启屏幕共享",
+    "rfbEnabling": "正在开启…",
+    "rfbEnabledNotice": "已开启 macOS 屏幕共享，现在输入 Mac 登录密码保存即可。",
+    "rfbEnableFailedNotice": "未能自动开启，可点击「打开系统共享设置」手动打开屏幕共享。",
+    "rfbAccountLabel": "2. 本机登录密码（账号：{{user}}，仅存钥匙串）",
+    "rfbChangeAccount": "切换账号"
   },
   "models": {
     "localSubTab": "本地模型",

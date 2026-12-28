@@ -48,10 +48,29 @@ export function NetworkTab(props: SettingsModalProps) {
   const isMacDesktop = props.desktop && detectPlatform() === "macos";
   const rfbExpanded = signal(false);
   const rfbConfigured = signal(false);
+  const rfbServiceOn = signal<boolean | null>(null);
+  const rfbEnabling = signal(false);
+  const rfbShowUser = signal(false);
   const rfbUserDraft = signal("");
   const rfbPassDraft = signal("");
   const rfbSaving = signal(false);
   let defaultMacUser = "";
+  const checkMacScreenSharing = async (): Promise<boolean> => {
+    if (!isMacDesktop) return false;
+    try {
+      const res = await run(
+        "/bin/sh",
+        ["-c", "launchctl print system/com.apple.screensharing >/dev/null 2>&1"],
+        { timeoutMs: 2500 },
+      );
+      const on = res.code === 0;
+      rfbServiceOn.set(on);
+      return on;
+    } catch {
+      rfbServiceOn.set(false);
+      return false;
+    }
+  };
   if (isMacDesktop) {
     try {
       defaultMacUser =
@@ -61,6 +80,7 @@ export function NetworkTab(props: SettingsModalProps) {
     } catch {
       defaultMacUser = "";
     }
+    void checkMacScreenSharing();
     void loadRfbCredentialsSecure()
       .then((creds) => {
         rfbConfigured.set(Boolean(creds.password));
@@ -69,6 +89,33 @@ export function NetworkTab(props: SettingsModalProps) {
       })
       .catch(() => undefined);
   }
+  const enableMacScreenSharingOneClick = async () => {
+    if (!isMacDesktop || rfbEnabling()) return;
+    rfbEnabling.set(true);
+    try {
+      await run(
+        "/usr/bin/osascript",
+        [
+          "-e",
+          'do shell script "launchctl enable system/com.apple.screensharing && (launchctl bootstrap system /System/Library/LaunchDaemons/com.apple.screensharing.plist || launchctl kickstart -k system/com.apple.screensharing)" with administrator privileges',
+        ],
+        { timeoutMs: 60_000 },
+      );
+      const on = await checkMacScreenSharing();
+      props.onNotice(
+        on ? L("settings.rfbEnabledNotice") : L("settings.rfbEnableFailedNotice"),
+      );
+    } catch {
+      const on = await checkMacScreenSharing();
+      if (on) {
+        props.onNotice(L("settings.rfbEnabledNotice"));
+      } else {
+        props.onNotice(L("settings.rfbEnableFailedNotice"));
+      }
+    } finally {
+      rfbEnabling.set(false);
+    }
+  };
   const saveRfbCreds = async () => {
     const user = rfbUserDraft().trim();
     const pass = rfbPassDraft();
@@ -221,44 +268,116 @@ export function NetworkTab(props: SettingsModalProps) {
                       role="button"
                       accessibilityState={{ expanded: rfbExpanded() }}
                       class="flex-row items-center justify-between gap-2 active:opacity-75"
-                      onPress={() => rfbExpanded.update((v) => !v)}
+                      onPress={() => {
+                        const next = !rfbExpanded();
+                        rfbExpanded.set(next);
+                        if (next) void checkMacScreenSharing();
+                      }}
                     >
                       <View class="flex-1 min-w-0">
                         <Text class="text-xs font-medium text-foreground">
                           {L("settings.rfbTitle")}
                         </Text>
                         <Text class="text-xs text-muted-foreground mt-0.5">
-                          {rfbConfigured() ? L("settings.rfbConfiguredDesc") : L("settings.rfbDesc")}
+                          {rfbConfigured() && rfbServiceOn()
+                            ? L("settings.rfbReadyDesc")
+                            : rfbConfigured()
+                              ? L("settings.rfbNeedsSharingDesc")
+                              : L("settings.rfbDesc")}
                         </Text>
                       </View>
                       <View class="flex-row items-center gap-1.5 shrink-0">
-                        <View class={`w-1.5 h-1.5 rounded-full ${rfbConfigured() ? "bg-emerald-500" : "bg-muted-foreground/40"}`} />
+                        <View
+                          class={`w-1.5 h-1.5 rounded-full ${
+                            rfbConfigured() && rfbServiceOn()
+                              ? "bg-emerald-500"
+                              : rfbConfigured() || rfbServiceOn()
+                                ? "bg-amber-500"
+                                : "bg-muted-foreground/40"
+                          }`}
+                        />
                         <Icon name={rfbExpanded() ? "chevron-down" : "chevron-right"} size={12} tone="muted" />
                       </View>
                     </View>
                     <If when={rfbExpanded()}>
-                      <View class="p-3 rounded-xl bg-background flex-col gap-2.5">
-                        <Text class="text-xs text-muted-foreground leading-5">
-                          {L("settings.rfbGuide")}
-                        </Text>
-                        <View class="flex-row items-center gap-2">
-                          <View
-                            role="button"
-                            class="px-2.5 py-1 rounded-lg bg-secondary hover:bg-muted/80 active:scale-95 transition-all"
-                            onPress={openMacSharingSettings}
-                          >
-                            <Text class="text-xs font-medium text-foreground">
-                              {L("settings.rfbOpenSharing")}
-                            </Text>
+                      <View class="p-3 rounded-xl bg-background flex-col gap-3">
+                        {/* Step 1: macOS Screen Sharing service status & 1-click enable */}
+                        <View class="flex-col gap-2">
+                          <View class="flex-row items-center justify-between gap-2">
+                            <View class="flex-row items-center gap-1.5 flex-1 min-w-0">
+                              <View
+                                class={`w-2 h-2 rounded-full shrink-0 ${
+                                  rfbServiceOn() ? "bg-emerald-500" : "bg-amber-500"
+                                }`}
+                              />
+                              <Text class="text-xs font-medium text-foreground">
+                                {rfbServiceOn()
+                                  ? L("settings.rfbServiceOn")
+                                  : L("settings.rfbServiceOff")}
+                              </Text>
+                            </View>
+                            <View
+                              role="button"
+                              class="px-2 py-0.5 rounded-md bg-secondary hover:bg-muted/80 active:scale-95 transition-all"
+                              onPress={() => void checkMacScreenSharing()}
+                            >
+                              <Text class="text-xs text-muted-foreground">
+                                {L("permissions.recheck")}
+                              </Text>
+                            </View>
+                          </View>
+                          <View class="flex-row items-center gap-2 flex-wrap">
+                            <If when={!rfbServiceOn()}>
+                              <View
+                                role="button"
+                                class="px-3 py-1.5 rounded-lg bg-primary active:scale-95 transition-all"
+                                onPress={() => void enableMacScreenSharingOneClick()}
+                              >
+                                <Text class="text-xs font-medium text-primary-foreground">
+                                  {rfbEnabling()
+                                    ? L("settings.rfbEnabling")
+                                    : L("settings.rfbEnableOneClick")}
+                                </Text>
+                              </View>
+                            </If>
+                            <View
+                              role="button"
+                              class="px-2.5 py-1.5 rounded-lg bg-secondary hover:bg-muted/80 active:scale-95 transition-all"
+                              onPress={openMacSharingSettings}
+                            >
+                              <Text class="text-xs font-medium text-foreground">
+                                {L("settings.rfbOpenSharing")}
+                              </Text>
+                            </View>
                           </View>
                         </View>
-                        <View class="flex-col gap-2">
-                          <Input
-                            class="w-full px-3 py-1.5 rounded-lg bg-secondary border border-input text-xs text-foreground placeholder:text-muted-foreground"
-                            placeholder={L("settings.rfbUserPlaceholder")}
-                            value={rfbUserDraft()}
-                            onChange={(e) => rfbUserDraft.set(e.value)}
-                          />
+
+                        {/* Step 2: Mac login password (auto-fills current user) */}
+                        <View class="pt-2.5 border-t border-border/50 flex-col gap-2">
+                          <View class="flex-row items-center justify-between gap-2">
+                            <Text class="text-xs text-muted-foreground">
+                              {L("settings.rfbAccountLabel", {
+                                user: rfbUserDraft().trim() || defaultMacUser || "—",
+                              })}
+                            </Text>
+                            <View
+                              role="button"
+                              class="active:opacity-70"
+                              onPress={() => rfbShowUser.update((v) => !v)}
+                            >
+                              <Text class="text-xs text-accent">
+                                {rfbShowUser() ? L("common.hide") : L("settings.rfbChangeAccount")}
+                              </Text>
+                            </View>
+                          </View>
+                          <If when={rfbShowUser()}>
+                            <Input
+                              class="w-full px-3 py-1.5 rounded-lg bg-secondary border border-input text-xs text-foreground placeholder:text-muted-foreground"
+                              placeholder={L("settings.rfbUserPlaceholder")}
+                              value={rfbUserDraft()}
+                              onChange={(e) => rfbUserDraft.set(e.value)}
+                            />
+                          </If>
                           <Input
                             class="w-full px-3 py-1.5 rounded-lg bg-secondary border border-input text-xs text-foreground placeholder:text-muted-foreground"
                             placeholder={
@@ -271,32 +390,32 @@ export function NetworkTab(props: SettingsModalProps) {
                             onChange={(e) => rfbPassDraft.set(e.value)}
                             onSubmit={() => void saveRfbCreds()}
                           />
-                        </View>
-                        <View class="flex-row items-center gap-2">
-                          <View
-                            role="button"
-                            class="px-3 py-1.5 rounded-lg bg-primary active:scale-95 transition-all"
-                            onPress={() => {
-                              if (!rfbSaving()) void saveRfbCreds();
-                            }}
-                          >
-                            <Text class="text-xs font-medium text-primary-foreground">
-                              {L("settings.relaySave")}
-                            </Text>
-                          </View>
-                          <If when={rfbConfigured()}>
+                          <View class="flex-row items-center gap-2 pt-0.5">
                             <View
                               role="button"
-                              class="px-3 py-1.5 rounded-lg bg-secondary hover:bg-muted/80 active:scale-95 transition-all"
+                              class="px-3 py-1.5 rounded-lg bg-primary active:scale-95 transition-all"
                               onPress={() => {
-                                if (!rfbSaving()) void clearRfbCreds();
+                                if (!rfbSaving()) void saveRfbCreds();
                               }}
                             >
-                              <Text class="text-xs font-medium text-destructive">
-                                {L("settings.relayClear")}
+                              <Text class="text-xs font-medium text-primary-foreground">
+                                {L("settings.relaySave")}
                               </Text>
                             </View>
-                          </If>
+                            <If when={rfbConfigured()}>
+                              <View
+                                role="button"
+                                class="px-3 py-1.5 rounded-lg bg-secondary hover:bg-muted/80 active:scale-95 transition-all"
+                                onPress={() => {
+                                  if (!rfbSaving()) void clearRfbCreds();
+                                }}
+                              >
+                                <Text class="text-xs font-medium text-destructive">
+                                  {L("settings.relayClear")}
+                                </Text>
+                              </View>
+                            </If>
+                          </View>
                         </View>
                       </View>
                     </If>
