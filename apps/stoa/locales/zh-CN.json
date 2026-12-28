@@ -1050,7 +1050,17 @@
     "riskExternal": "它会通过已连接的服务删除、发送或发布内容。",
     "selectMany": "选择多个",
     "openScheduled": "定时任务",
-    "thinkTag": "想清楚"
+    "thinkTag": "想清楚",
+    "thinkingEffort": "思考强度",
+    "effortOff": "关",
+    "effortLow": "低",
+    "effortMedium": "中",
+    "effortHigh": "高",
+    "effortXhigh": "极高",
+    "permShortAsk": "每次问",
+    "permShortAuto": "少问我",
+    "permShortReadonly": "只看",
+    "controlsTitle": "运行选项"
   },
   "pairing": {
     "scanTitle": "扫描电脑上的二维码",

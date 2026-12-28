@@ -75,6 +75,7 @@ import type {
   MemoryItem,
   MessageVersion,
   PlanStep,
+  ReasoningEffort,
   RouteTarget,
   Session,
   Supplement,
@@ -127,6 +128,7 @@ export interface AgentTurnContext {
   searchApiConfig?: CloudSearchConfig;
   autoRoute: boolean;
   enableThinking: boolean;
+  reasoningEffort?: ReasoningEffort;
   maxTokens: number;
   temperature: number;
   cachePrompt: boolean;
@@ -384,12 +386,23 @@ export async function executeAssistantTurn(ctx: AgentTurnContext): Promise<strin
 
   let effectiveRoute: RouteTarget = goesToCloud ? "cloud" : ctx.routeTarget;
   let effectiveThinking = ctx.enableThinking;
+  let effectiveEffort: ReasoningEffort =
+    ctx.reasoningEffort ?? (ctx.enableThinking ? "high" : "none");
+  if (!effectiveThinking) effectiveEffort = "none";
+  else if (effectiveEffort === "none") effectiveEffort = "medium";
   let effectiveMaxTokens = ctx.maxTokens;
   let actualModelName = ctx.modelName;
   let routeReason: string | undefined;
   let failoverFrom: string | undefined;
   if (rec) {
-    if (ctx.routeTarget === "local") effectiveThinking = rec.enableThinking;
+    if (ctx.routeTarget === "local") {
+      effectiveThinking = rec.enableThinking;
+      effectiveEffort = rec.enableThinking
+        ? ctx.reasoningEffort && ctx.reasoningEffort !== "none"
+          ? ctx.reasoningEffort
+          : "high"
+        : "none";
+    }
     if (autoCloud) {
       actualModelName = ctx.cloudConfig.model || actualModelName;
       routeReason = tr(ctx.locale, ROUTE_REASONS[rec.kind]);
@@ -602,6 +615,7 @@ export async function executeAssistantTurn(ctx: AgentTurnContext): Promise<strin
               systemPrompt: effectiveSystem,
               workspaceDir: ctx.workspaceDir,
               permissionMode: ctx.permissionMode(),
+              reasoningEffort: effectiveEffort,
               resumeSessionId: cliMod.resumableCliSession(session, cliAgent),
               onSessionId: (sid) => {
                 resumedCli = cliAgent;
@@ -638,8 +652,7 @@ export async function executeAssistantTurn(ctx: AgentTurnContext): Promise<strin
                 extraMessages: extra,
                 systemPrompt: effectiveSystem,
                 enableThinking: effectiveThinking,
-                reasoningEffort:
-                  effectiveRoute === "local" ? (effectiveThinking ? "high" : "none") : undefined,
+                reasoningEffort: effectiveEffort,
                 cachePrompt: ctx.cachePrompt,
                 strictJson: ctx.strictJson,
                 maxTokens: effectiveMaxTokens,

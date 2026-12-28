@@ -4,9 +4,11 @@ import { cliDetectionDone, readyCliProviderIds } from "../cli-backend";
 import { CLOUD_PROVIDERS, detectCloudProvider, quickModels, type CloudProviderId } from "../inference/cloud-presets";
 import { commandDesc, commandLabel } from "../commands";
 import { tr, type I18nKey } from "../i18n";
+import { friendlyModelName } from "../inference/model-names";
 import type { ModelSpec } from "../inference/models";
 import { isProviderCoolingDown, providerHealthVersion } from "../inference/provider-pool";
 import { getMonoFontFamily } from "../theme";
+import type { ReasoningEffort } from "../types";
 import type { ComposerProps } from "./Composer";
 import { Icon } from "./Icon";
 
@@ -135,12 +137,35 @@ export function ComposerPopovers(props: ComposerPopoversProps) {
   const permissionOptions: Array<{
     id: "ask" | "readonly" | "auto";
     titleKey: I18nKey;
+    shortKey: I18nKey;
     descKey: I18nKey;
   }> = [
-    { id: "ask", titleKey: "composer.permAskTitle", descKey: "composer.permAskDesc" },
-    { id: "readonly", titleKey: "composer.permReadonlyTitle", descKey: "composer.permReadonlyDesc" },
-    { id: "auto", titleKey: "composer.permAutoTitle", descKey: "composer.permAutoDesc" },
+    { id: "ask", titleKey: "composer.permAskTitle", shortKey: "task.permShortAsk", descKey: "composer.permAskDesc" },
+    { id: "auto", titleKey: "composer.permAutoTitle", shortKey: "task.permShortAuto", descKey: "composer.permAutoDesc" },
+    { id: "readonly", titleKey: "composer.permReadonlyTitle", shortKey: "task.permShortReadonly", descKey: "composer.permReadonlyDesc" },
   ];
+
+  const effortOptions: Array<{ id: ReasoningEffort; labelKey: I18nKey }> = [
+    { id: "none", labelKey: "task.effortOff" },
+    { id: "low", labelKey: "task.effortLow" },
+    { id: "medium", labelKey: "task.effortMedium" },
+    { id: "high", labelKey: "task.effortHigh" },
+    { id: "xhigh", labelKey: "task.effortXhigh" },
+  ];
+
+  const activeEffort = (): ReasoningEffort => {
+    if (!props.enableThinking()) return "none";
+    const eff = props.reasoningEffort?.();
+    return eff && eff !== "none" ? eff : "high";
+  };
+
+  const chooseEffort = (level: ReasoningEffort) => {
+    if (props.onSetReasoningEffort) {
+      props.onSetReasoningEffort(level);
+    } else if ((level !== "none") !== props.enableThinking()) {
+      props.onToggleThinking();
+    }
+  };
 
   return (
     <>
@@ -467,6 +492,174 @@ export function ComposerPopovers(props: ComposerPopoversProps) {
         </View>
       </If>
 
+      {/* Custom Desktop Run Options Popover (replaces native OS dropdown menu) */}
+      <If when={Boolean(props.controlsMenuOpen?.())}>
+        <View
+          accessibilityLabel={L("task.controlsTitle")}
+          class={`absolute z-30 ${anchorClass()} ${props.desktop ? "left-10 w-80" : "left-0 right-0"} rounded-2xl bg-popover border border-border shadow-xl p-2 flex-col gap-2 overflow-hidden`}
+        >
+          {/* Model & Auto-Routing */}
+          <View class="flex-col gap-1">
+            <If when={props.desktop && Boolean(props.onToggleAutoRoute)}>
+              <View
+                role="button"
+                class={`px-2.5 py-2 rounded-xl border flex-row items-center justify-between gap-2 transition-colors ${
+                  props.autoRoute?.()
+                    ? "bg-accent/10 border-accent/40"
+                    : "bg-background border-border/60 hover:bg-muted/70"
+                }`}
+                onPress={() => props.onToggleAutoRoute?.()}
+              >
+                <View class="flex-row items-center gap-2 flex-1 min-w-0">
+                  <Icon name="sparkles" size={14} tone={props.autoRoute?.() ? "accent" : "muted"} />
+                  <View class="flex-1 min-w-0">
+                    <Text class="text-xs font-semibold text-foreground" style={{ numberOfLines: 1 }}>
+                      {L("mobileHub.autoRouteTitle")}
+                    </Text>
+                    <Text class="text-xs text-muted-foreground" style={{ numberOfLines: 1 }}>
+                      {L("mobileHub.autoRouteDesc")}
+                    </Text>
+                  </View>
+                </View>
+                <View
+                  class={`px-2 py-0.5 rounded-full shrink-0 ${
+                    props.autoRoute?.() ? "bg-accent" : "bg-secondary"
+                  }`}
+                >
+                  <Text
+                    class={`text-xs font-semibold ${
+                      props.autoRoute?.() ? "text-primary-foreground" : "text-muted-foreground"
+                    }`}
+                  >
+                    {props.autoRoute?.() ? L("common.on") : L("common.off")}
+                  </Text>
+                </View>
+              </View>
+            </If>
+
+            <View
+              role="button"
+              class="px-2.5 py-2 rounded-xl bg-background border border-border/60 hover:bg-muted/70 flex-row items-center justify-between gap-2 transition-colors"
+              onPress={() => {
+                props.onCloseControlsMenu?.();
+                props.onOpenModelMenu?.();
+              }}
+            >
+              <View class="flex-row items-center gap-2 flex-1 min-w-0">
+                <Icon name="cpu" size={14} tone={!props.autoRoute?.() ? "accent" : "muted"} />
+                <Text class="text-xs font-medium text-foreground shrink-0">
+                  {L("task.menuPick")}
+                </Text>
+              </View>
+              <View class="flex-row items-center gap-1 min-w-0">
+                <Text class="text-xs text-muted-foreground" style={{ numberOfLines: 1 }}>
+                  {friendlyModelName(props.modelLabel?.() ?? "")}
+                </Text>
+                <Icon name="chevron-right" size={12} tone="muted" />
+              </View>
+            </View>
+          </View>
+
+          <View class="h-px bg-border/80" />
+
+          {/* Thinking Effort Segmented Control */}
+          <View class="flex-col gap-1.5 px-0.5">
+            <View class="flex-row items-center justify-between px-1">
+              <Text class="text-xs font-medium text-muted-foreground">
+                {L("task.thinkingEffort")}
+              </Text>
+              <Text class="text-xs text-accent font-medium">
+                {L(effortOptions.find((e) => e.id === activeEffort())?.labelKey ?? "task.effortOff")}
+              </Text>
+            </View>
+            <View class="p-1 rounded-xl bg-secondary flex-row gap-1">
+              <Each of={effortOptions} key={(opt) => opt.id}>
+                {(opt) => {
+                  const selected = () => activeEffort() === opt().id;
+                  return (
+                    <View
+                      role="button"
+                      accessibilityLabel={`${L("task.thinkingEffort")}: ${L(opt().labelKey)}`}
+                      class={`flex-1 py-1.5 rounded-lg items-center justify-center transition-colors ${
+                        selected() ? "bg-card shadow-xs" : "hover:bg-muted/60"
+                      }`}
+                      onPress={() => chooseEffort(opt().id)}
+                    >
+                      <Text
+                        class={`text-xs font-medium ${
+                          selected() ? "text-foreground" : "text-muted-foreground"
+                        }`}
+                      >
+                        {L(opt().labelKey)}
+                      </Text>
+                    </View>
+                  );
+                }}
+              </Each>
+            </View>
+          </View>
+
+          {/* Permission Mode Segmented Control */}
+          <View class="flex-col gap-1.5 px-0.5">
+            <Text class="px-1 text-xs font-medium text-muted-foreground">
+              {L("task.menuPerm")}
+            </Text>
+            <View class="p-1 rounded-xl bg-secondary flex-row gap-1">
+              <Each of={permissionOptions} key={(opt) => opt.id}>
+                {(opt) => {
+                  const selected = () => props.permissionMode() === opt().id;
+                  return (
+                    <View
+                      role="button"
+                      accessibilityLabel={L(opt().titleKey)}
+                      class={`flex-1 py-1.5 rounded-lg items-center justify-center transition-colors ${
+                        selected() ? "bg-card shadow-xs" : "hover:bg-muted/60"
+                      }`}
+                      onPress={() => props.onSetPermissionMode(opt().id)}
+                    >
+                      <Text
+                        class={`text-xs font-medium ${
+                          selected() ? "text-foreground" : "text-muted-foreground"
+                        }`}
+                      >
+                        {L(opt().shortKey)}
+                      </Text>
+                    </View>
+                  );
+                }}
+              </Each>
+            </View>
+          </View>
+
+          <View class="h-px bg-border/80" />
+
+          {/* Web Search Toggle */}
+          <View
+            role="button"
+            class="px-2.5 py-2 rounded-xl hover:bg-muted/70 flex-row items-center justify-between gap-2 transition-colors"
+            onPress={props.onToggleWebSearch}
+          >
+            <View class="flex-row items-center gap-2">
+              <Icon name="search" size={14} tone={props.webSearchEnabled() ? "accent" : "muted"} />
+              <Text class="text-xs font-medium text-foreground">{L("task.menuWeb")}</Text>
+            </View>
+            <View
+              class={`px-2 py-0.5 rounded-full ${
+                props.webSearchEnabled() ? "bg-accent/15" : "bg-secondary"
+              }`}
+            >
+              <Text
+                class={`text-xs font-medium ${
+                  props.webSearchEnabled() ? "text-accent" : "text-muted-foreground"
+                }`}
+              >
+                {props.webSearchEnabled() ? L("common.on") : L("common.off")}
+              </Text>
+            </View>
+          </View>
+        </View>
+      </If>
+
       {/* Permission Mode Selector Popover */}
       <If when={props.permMenuOpen()}>
         <View
@@ -537,21 +730,39 @@ export function ComposerPopovers(props: ComposerPopoversProps) {
                 </Text>
               </View>
             </View>
-            <View
-              role="button"
-              class="px-3 py-2.5 rounded-xl active:bg-muted flex-row items-center justify-between gap-2"
-              onPress={() => {
-                props.onToggleThinking();
-              }}
-            >
-              <View class="flex-row items-center gap-2.5">
-                <Icon name="sparkles" size={16} tone={props.enableThinking() ? "accent" : "muted"} />
-                <Text class="text-sm font-medium text-foreground">{props.t().thinkingOn}</Text>
-              </View>
-              <View class={`px-2 py-0.5 rounded-full ${props.enableThinking() ? "bg-accent/15" : "bg-secondary"}`}>
-                <Text class={`text-xs font-medium ${props.enableThinking() ? "text-accent" : "text-muted-foreground"}`}>
-                  {props.enableThinking() ? L("common.on") : L("common.off")}
+            <View class="px-3 py-2 flex-col gap-1.5">
+              <View class="flex-row items-center justify-between">
+                <View class="flex-row items-center gap-2">
+                  <Icon name="sparkles" size={16} tone={props.enableThinking() ? "accent" : "muted"} />
+                  <Text class="text-sm font-medium text-foreground">{L("task.thinkingEffort")}</Text>
+                </View>
+                <Text class="text-xs font-medium text-accent">
+                  {L(effortOptions.find((e) => e.id === activeEffort())?.labelKey ?? "task.effortOff")}
                 </Text>
+              </View>
+              <View class="p-1 rounded-xl bg-secondary flex-row gap-1">
+                <Each of={effortOptions} key={(opt) => opt.id}>
+                  {(opt) => {
+                    const selected = () => activeEffort() === opt().id;
+                    return (
+                      <View
+                        role="button"
+                        class={`flex-1 py-2 rounded-lg items-center justify-center ${
+                          selected() ? "bg-card shadow-xs" : ""
+                        }`}
+                        onPress={() => chooseEffort(opt().id)}
+                      >
+                        <Text
+                          class={`text-xs font-medium ${
+                            selected() ? "text-foreground" : "text-muted-foreground"
+                          }`}
+                        >
+                          {L(opt().labelKey)}
+                        </Text>
+                      </View>
+                    );
+                  }}
+                </Each>
               </View>
             </View>
             <If when={!props.isRemoteMode?.()}>

@@ -8,6 +8,7 @@ import {
   parseCodexLoginStatusOutput,
   parseCodexModelsCache,
   parseCodexStreamLine,
+  parseGeminiModelsOutput,
   parseGeminiStreamLine,
 } from "./cli-backend";
 import { detectCloudProvider } from "./inference/cloud-presets";
@@ -272,5 +273,37 @@ describe("Official CLI subprocess backends (Route B: claude / codex / gemini)", 
       }),
     );
     expect(models).toEqual(["gpt-5.4", "gpt-5.3-codex"]);
+  });
+
+  test("parses live Gemini CLI model lists (JSON and plain text) and passes reasoningEffort to Claude/Codex CLIs", () => {
+    const jsonModels = parseGeminiModelsOutput(
+      `Loaded cached credentials.\n[{"modelId":"auto"},{"id":"gemini-2.5-pro"},{"modelId":"gemini-3.5-flash"}]`,
+    );
+    expect(jsonModels).toEqual(["auto", "gemini-2.5-pro", "gemini-3.5-flash"]);
+
+    const textModels = parseGeminiModelsOutput(
+      "Loaded cached credentials.\nAvailable Gemini Models:\n\nauto (Auto)\n  Description: Auto\n\ngemini-2.5-pro (gemini-2.5-pro)\n  Context limit: 1M\n",
+    );
+    expect(textModels).toEqual(["auto", "gemini-2.5-pro"]);
+
+    const claudeEffort = buildCliSpawnArgs({
+      agent: "claude",
+      binaryPath: "/opt/homebrew/bin/claude",
+      model: "opus",
+      prompt: "Analyze",
+      reasoningEffort: "xhigh",
+    });
+    expect(claudeEffort.args).toContain("--effort");
+    expect(claudeEffort.args).toContain("xhigh");
+
+    const codexEffort = buildCliSpawnArgs({
+      agent: "codex",
+      binaryPath: "/opt/homebrew/bin/codex",
+      model: "gpt-5.4",
+      prompt: "Analyze",
+      reasoningEffort: "high",
+    });
+    expect(codexEffort.args).toContain("-c");
+    expect(codexEffort.args).toContain("model_reasoning_effort=high");
   });
 });

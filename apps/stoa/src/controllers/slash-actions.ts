@@ -67,9 +67,11 @@ export function dispatchSlashCommand(
     return;
   }
   if (cmd.id === "thinking") {
-    store.enableThinking.update((v) => !v);
+    const nextOn = !store.enableThinking();
+    store.enableThinking.set(nextOn);
+    store.reasoningEffort.set(nextOn ? "high" : "none");
     ctx.showNotice(
-      tr(store.locale(), store.enableThinking() ? "shortcuts.thinkingOn" : "shortcuts.thinkingOff"),
+      tr(store.locale(), nextOn ? "shortcuts.thinkingOn" : "shortcuts.thinkingOff"),
     );
     return;
   }

@@ -830,8 +830,27 @@ function App() {
       onExecuteSlash={executeSlashCommand}
       modelMenuOpen={store.modelMenuOpen}
       onCloseModelMenu={() => store.modelMenuOpen.set(false)}
+      onOpenModelMenu={() => {
+        batch(() => {
+          store.controlsMenuOpen.set(false);
+          store.plusMenuOpen.set(false);
+          store.permMenuOpen.set(false);
+          store.modelMenuOpen.set(true);
+        });
+      }}
+      controlsMenuOpen={store.controlsMenuOpen}
+      onCloseControlsMenu={() => store.controlsMenuOpen.set(false)}
+      modelLabel={store.currentModelDisplay}
       plusMenuOpen={store.plusMenuOpen}
-      onTogglePlusMenu={() => store.plusMenuOpen.update((v) => !v)}
+      onTogglePlusMenu={() => {
+        const next = !store.plusMenuOpen();
+        batch(() => {
+          store.controlsMenuOpen.set(false);
+          store.modelMenuOpen.set(false);
+          store.permMenuOpen.set(false);
+          store.plusMenuOpen.set(next);
+        });
+      }}
       onClosePlusMenu={() => store.plusMenuOpen.set(false)}
       permMenuOpen={store.permMenuOpen}
       onTogglePermMenu={() => store.permMenuOpen.update((v) => !v)}
@@ -938,7 +957,29 @@ function App() {
           });
           return;
         }
-        store.enableThinking.update((v) => !v);
+        const next = !store.enableThinking();
+        batch(() => {
+          store.enableThinking.set(next);
+          store.reasoningEffort.set(next ? "high" : "none");
+        });
+      }}
+      reasoningEffort={store.reasoningEffort}
+      onSetReasoningEffort={(level) => {
+        if (mobile && store.remoteConnected()) {
+          const cfg = store.remoteDesktop();
+          if (!cfg) return;
+          const nextOn = level !== "none";
+          store.remoteEnableThinking.set(nextOn);
+          store.reasoningEffort.set(level);
+          void setRemoteDesktopTurnOptions(cfg, { enableThinking: nextOn }).catch((err) => {
+            reportRemoteError(err);
+          });
+          return;
+        }
+        batch(() => {
+          store.reasoningEffort.set(level);
+          store.enableThinking.set(level !== "none");
+        });
       }}
       temperature={store.temperature}
       onCycleTemperature={() => {

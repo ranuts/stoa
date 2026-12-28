@@ -21,7 +21,7 @@ import type { ModelSpec } from "../inference/models";
 import { isMobilePlatform } from "../platform";
 import type { AttachedDocument } from "../harness/rag";
 import { getMonoFontFamily } from "../theme";
-import type { CloudConfig, ImageAttachment, RouteTarget } from "../types";
+import type { CloudConfig, ImageAttachment, ReasoningEffort, RouteTarget } from "../types";
 import type { SpeechLang } from "../voice";
 import { ComposerPopovers } from "./ComposerPopovers";
 import { Icon } from "./Icon";
@@ -59,6 +59,10 @@ export interface ComposerProps {
   onExecuteSlash: (cmd: SlashCommand) => void;
   modelMenuOpen: () => boolean;
   onCloseModelMenu: () => void;
+  onOpenModelMenu?: () => void;
+  controlsMenuOpen?: () => boolean;
+  onCloseControlsMenu?: () => void;
+  modelLabel?: () => string;
   plusMenuOpen: () => boolean;
   onTogglePlusMenu: () => void;
   onClosePlusMenu: () => void;
@@ -94,6 +98,8 @@ export interface ComposerProps {
   onToggleWebSearch: () => void;
   enableThinking: () => boolean;
   onToggleThinking: () => void;
+  reasoningEffort?: () => ReasoningEffort;
+  onSetReasoningEffort?: (effort: ReasoningEffort) => void;
   temperature: () => number;
   onCycleTemperature: () => void;
   maxTokens: () => number;
@@ -142,7 +148,14 @@ export function Composer(props: ComposerProps) {
     });
   };
   effect(() => {
-    if (props.plusMenuOpen() || props.modelMenuOpen() || props.permMenuOpen()) measureRoom();
+    if (
+      props.plusMenuOpen() ||
+      props.modelMenuOpen() ||
+      props.permMenuOpen() ||
+      props.controlsMenuOpen?.()
+    ) {
+      measureRoom();
+    }
   });
   const slashIdx = signal(0);
   const mentionIdx = signal(0);
@@ -620,7 +633,14 @@ export function Composer(props: ComposerProps) {
         </View>
       </If>
 
-      <If when={props.plusMenuOpen() || props.modelMenuOpen() || props.permMenuOpen()}>
+      <If
+        when={
+          props.plusMenuOpen() ||
+          props.modelMenuOpen() ||
+          props.permMenuOpen() ||
+          Boolean(props.controlsMenuOpen?.())
+        }
+      >
         <View
           role="button"
           focusable={false}
@@ -631,6 +651,7 @@ export function Composer(props: ComposerProps) {
             props.onClosePlusMenu();
             props.onCloseModelMenu();
             props.onClosePermMenu();
+            props.onCloseControlsMenu?.();
           }}
         />
       </If>

@@ -1,7 +1,7 @@
 import { Text, View } from "nsh";
-import { Menu } from "nsh/desktop";
 import { tr, type I18nKey, type Locale } from "../../i18n";
 import { friendlyModelName } from "../../inference/model-names";
+import type { ReasoningEffort } from "../../types";
 import { Icon } from "../Icon";
 
 type PermissionMode = "ask" | "readonly" | "auto";
@@ -13,21 +13,37 @@ export interface TaskControlsProps {
   permissionMode: () => PermissionMode;
   webSearchEnabled: () => boolean;
   enableThinking: () => boolean;
-  onRunAuto: () => void;
-  onPickModel: () => void;
-  onSetPermissionMode: (mode: PermissionMode) => void;
-  onToggleWebSearch: () => void;
-  onToggleThinking: () => void;
+  reasoningEffort?: () => ReasoningEffort;
+  menuOpen?: () => boolean;
+  onToggleMenu: () => void;
 }
 
-/** One button for where an item runs and how freely, with every choice in its menu. */
+const EFFORT_LABEL_KEY: Record<Exclude<ReasoningEffort, "none">, I18nKey> = {
+  low: "task.effortLow",
+  medium: "task.effortMedium",
+  high: "task.effortHigh",
+  xhigh: "task.effortXhigh",
+};
+
+/**
+ * Custom pill trigger for where an item runs, thinking effort, permission mode, and web search.
+ * Opens Stoa's custom popover (never a native OS dropdown menu).
+ */
 export function TaskControls(props: TaskControlsProps) {
   const L = (k: I18nKey) => tr(props.locale(), k);
   const where = () => (props.autoRoute() ? L("task.runsAuto") : friendlyModelName(props.modelLabel()));
+  const thinkingSummary = () => {
+    if (!props.enableThinking()) return "";
+    const eff = props.reasoningEffort?.();
+    if (eff && eff !== "none") {
+      return `${L("task.thinkTag")} ${L(EFFORT_LABEL_KEY[eff])}`;
+    }
+    return L("task.thinkTag");
+  };
   const extras = () =>
     [
       props.webSearchEnabled() ? L("task.webTag") : "",
-      props.enableThinking() ? L("task.thinkTag") : "",
+      thinkingSummary(),
       props.permissionMode() === "auto"
         ? L("task.autoTag")
         : props.permissionMode() === "readonly"
@@ -35,56 +51,19 @@ export function TaskControls(props: TaskControlsProps) {
           : "",
     ].filter(Boolean);
 
-  const openMenu = (at?: { x: number; y: number }) => {
-    const permission = (id: PermissionMode, label: I18nKey) => ({
-      label: L(label),
-      checked: props.permissionMode() === id,
-      onSelect: () => props.onSetPermissionMode(id),
-    });
-    void Menu.popup(
-      [
-        {
-          label: L("task.menuAuto"),
-          checked: props.autoRoute(),
-          onSelect: props.onRunAuto,
-        },
-        {
-          label: L("task.menuPick"),
-          checked: !props.autoRoute(),
-          onSelect: props.onPickModel,
-        },
-        { type: "separator" },
-        {
-          label: L("task.menuPerm"),
-          submenu: [
-            permission("ask", "task.menuPermAsk"),
-            permission("auto", "task.menuPermAuto"),
-            permission("readonly", "task.menuPermReadonly"),
-          ],
-        },
-        {
-          label: L("task.menuWeb"),
-          checked: props.webSearchEnabled(),
-          onSelect: props.onToggleWebSearch,
-        },
-        {
-          label: L("task.menuThink"),
-          checked: props.enableThinking(),
-          onSelect: props.onToggleThinking,
-        },
-      ],
-      at,
-    );
-  };
-
   return (
     <View
       role="button"
       accessibilityLabel={`${L("task.whereLabel")}: ${[where(), ...extras()].join(", ")}`}
-      class="h-8 min-w-0 shrink px-2.5 rounded-lg hover:bg-muted/70 active:scale-95 flex-row items-center gap-1.5 transition-all duration-150 focus-visible:ring-2 focus-visible:ring-ring"
-      onPress={(e) => openMenu(e.pagePosition)}
+      accessibilityState={{ expanded: Boolean(props.menuOpen?.()) }}
+      class={`h-8 min-w-0 shrink px-2.5 rounded-lg active:scale-95 flex-row items-center gap-1.5 transition-all duration-150 focus-visible:ring-2 focus-visible:ring-ring ${
+        props.menuOpen?.()
+          ? "bg-muted border border-border/80"
+          : "bg-secondary/60 border border-transparent hover:bg-muted/80"
+      }`}
+      onPress={props.onToggleMenu}
     >
-      <Text class="shrink-0 text-xs leading-4 text-foreground max-w-44" style={{ numberOfLines: 1 }}>
+      <Text class="shrink-0 text-xs font-medium leading-4 text-foreground max-w-44" style={{ numberOfLines: 1 }}>
         {where()}
       </Text>
       <If when={extras().length > 0}>
@@ -92,7 +71,7 @@ export function TaskControls(props: TaskControlsProps) {
           {`· ${extras().join(" · ")}`}
         </Text>
       </If>
-      <Icon name="chevron-down" size={12} tone="muted" />
+      <Icon name="chevron-down" size={12} tone={props.menuOpen?.() ? "foreground" : "muted"} />
     </View>
   );
 }

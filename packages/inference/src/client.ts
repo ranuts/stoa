@@ -615,6 +615,7 @@ async function streamAnthropicChat(params: StreamChatParams): Promise<StreamChat
   const t0 = Date.now();
   const messages = buildAnthropicMessagesPayload(params.history, roundsFor(params));
 
+  const explicitEffort = params.reasoningEffort;
   // Current models refuse temperature, top_p and top_k, and decide themselves how long to think
   const payload: Record<string, unknown> = {
     model: params.modelId?.trim() || "claude-sonnet-5-6",
@@ -622,7 +623,12 @@ async function streamAnthropicChat(params: StreamChatParams): Promise<StreamChat
     // The mark here covers the tools too; the one for the whole request moves on with every round
     system: [{ type: "text", text: maskSecretsForCloud(params.systemPrompt).text, ...CACHED }],
     // Without `display` the text of the thinking stays empty, and the wait looks like a hang
-    thinking: { type: "adaptive", display: "summarized" },
+    ...(explicitEffort === "none"
+      ? {}
+      : { thinking: { type: "adaptive", display: "summarized" } }),
+    ...(explicitEffort && explicitEffort !== "none"
+      ? { output_config: { effort: explicitEffort === "xhigh" ? "max" : explicitEffort } }
+      : {}),
     ...CACHED,
     stream: true,
     messages,
@@ -793,6 +799,7 @@ type DeclinedParam =
   | "temperature"
   | "max_tokens"
   | "thinking"
+  | "output_config"
   | "reasoning_effort"
   | "min_p"
   | "repeat_penalty"
@@ -806,6 +813,7 @@ function withoutDeclined(
     temperature,
     max_tokens,
     thinking,
+    output_config,
     reasoning_effort,
     min_p,
     repeat_penalty,
@@ -818,6 +826,7 @@ function withoutDeclined(
     ...rest,
     ...(declined.has("temperature") ? {} : { temperature }),
     ...(declined.has("thinking") ? {} : { thinking }),
+    ...(declined.has("output_config") ? {} : { output_config }),
     ...(declined.has("reasoning_effort") ? {} : { reasoning_effort }),
     ...(declined.has("min_p") ? {} : { min_p }),
     ...(declined.has("repeat_penalty") ? {} : { repeat_penalty }),
@@ -837,6 +846,7 @@ function declinedIn(
     [
       "temperature",
       "thinking",
+      "output_config",
       "reasoning_effort",
       "min_p",
       "repeat_penalty",
@@ -929,7 +939,10 @@ export async function streamChat(params: StreamChatParams): Promise<StreamChatRe
   if (params.route === "local") {
     payload.cache_prompt = params.cachePrompt;
     payload.chat_template_kwargs = { enable_thinking: params.enableThinking };
-    if (params.reasoningEffort) payload.reasoning_effort = params.reasoningEffort;
+    if (params.reasoningEffort) {
+      payload.reasoning_effort =
+        params.reasoningEffort === "xhigh" ? "high" : params.reasoningEffort;
+    }
     if (typeof params.minP === "number") payload.min_p = params.minP;
     if (typeof params.repeatPenalty === "number") payload.repeat_penalty = params.repeatPenalty;
     if (typeof params.presencePenalty === "number") payload.presence_penalty = params.presencePenalty;

@@ -38,6 +38,7 @@ import { applyThemePreference, type ThemePreference } from "../theme";
 import type { SearchApiProvider } from "../web";
 import type {
   ArtifactItem,
+  ReasoningEffort,
   ChatMessage,
   CloudConfig,
   EngineBackend,
@@ -141,6 +142,7 @@ export function createAppStore(mobile: boolean) {
   const plusMenuOpen = signal<boolean>(false);
   const modelMenuOpen = signal<boolean>(false);
   const permMenuOpen = signal<boolean>(false);
+  const controlsMenuOpen = signal<boolean>(false);
   const modelsSubTab = signal<"local" | "cloud">("local");
   const mainView = signal<"chat" | "scheduled">("chat");
   const rightDockTab = signal<RightDockTab>("files");
@@ -167,6 +169,7 @@ export function createAppStore(mobile: boolean) {
   const hardware = signal<HardwareProfile>(buildHardwareProfile(16, false));
   const activePresetId = signal<string>(PRESETS[0].id);
   const enableThinking = signal<boolean>(PRESETS[0].enableThinking);
+  const reasoningEffort = signal<ReasoningEffort>(PRESETS[0].enableThinking ? "high" : "none");
   const cachePrompt = signal<boolean>(PRESETS[0].cachePrompt);
   const contextMode = signal<ContextMode>("32k-q8");
   const cpuMoeOffload = signal<boolean>(true);
@@ -356,6 +359,7 @@ export function createAppStore(mobile: boolean) {
     plusMenuOpen,
     modelMenuOpen,
     permMenuOpen,
+    controlsMenuOpen,
     modelsSubTab,
     mainView,
     rightDockTab,
@@ -383,6 +387,7 @@ export function createAppStore(mobile: boolean) {
     hardware,
     activePresetId,
     enableThinking,
+    reasoningEffort,
     cachePrompt,
     contextMode,
     localContextTokens,
@@ -683,6 +688,7 @@ export function hydrateAppStore(
   if (Array.isArray(s.memories)) store.memories.set(s.memories);
   if (Array.isArray(s.scheduledTasks)) store.scheduledTasks.set(s.scheduledTasks);
   store.enableThinking.set(s.enableThinking);
+  store.reasoningEffort.set(s.reasoningEffort ?? (s.enableThinking ? "high" : "none"));
   store.cachePrompt.set(s.cachePrompt);
   store.contextMode.set(s.contextMode);
   store.cpuMoeOffload.set(s.cpuMoeOffload);
@@ -820,6 +826,7 @@ export function trackPersistedStoreSignals(store: AppStore): void {
   store.memories();
   store.scheduledTasks();
   store.enableThinking();
+  store.reasoningEffort();
   store.cachePrompt();
   store.contextMode();
   store.cpuMoeOffload();
@@ -892,6 +899,7 @@ export function snapshotAppStore(
       memories: store.memories(),
       scheduledTasks: store.scheduledTasks(),
       enableThinking: store.enableThinking(),
+      reasoningEffort: store.reasoningEffort(),
       cachePrompt: store.cachePrompt(),
       contextMode: store.contextMode(),
       cpuMoeOffload: store.cpuMoeOffload(),

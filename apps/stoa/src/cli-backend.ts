@@ -5,7 +5,7 @@ import { signal } from "nsh";
 import type { StreamChatResult } from "./inference/client";
 import { detectPlatform, nvmBinDirs, userProgramPath } from "./platform";
 import { maskSecretsForCloud } from "./secret-mask";
-import type { ChatMessage, Session, TurnMetrics } from "./types";
+import type { ChatMessage, ReasoningEffort, Session, TurnMetrics } from "./types";
 
 export type CliAgentId = "claude" | "codex" | "gemini";
 
@@ -75,13 +75,9 @@ export const CLI_AGENT_DEFINITIONS: Record<CliAgentId, CliAgentDefinition> = {
     baseUrl: "cli://gemini",
     label: "Google Gemini CLI (Subscription)",
     labelZh: "Google Gemini CLI（官方订阅）",
-    defaultModel: "auto-gemini-3",
+    defaultModel: "auto",
     models: [
-      "auto-gemini-3",
-      "gemini-3.1-pro",
-      "gemini-3.8-flash",
-      "gemini-3.5-flash",
-      "gemini-3-pro",
+      "auto",
       "gemini-2.5-pro",
       "gemini-2.5-flash",
     ],
@@ -274,6 +270,41 @@ export function parseCodexModelsCache(raw: string): string[] {
   }
 }
 
+/**
+ * Extracts live model IDs from `gemini models -o json` or plain-text `gemini --list-models`
+ * output (ignoring leading status lines such as `Loaded cached credentials.`).
+ */
+export function parseGeminiModelsOutput(raw: string): string[] {
+  const text = (raw || "").trim();
+  if (!text) return [];
+  const start = text.indexOf("[");
+  const end = text.lastIndexOf("]");
+  if (start >= 0 && end > start) {
+    try {
+      const arr = JSON.parse(text.slice(start, end + 1)) as Array<{
+        modelId?: string;
+        id?: string;
+        name?: string;
+      }>;
+      if (Array.isArray(arr)) {
+        const ids = arr
+          .map((item) => String(item?.modelId ?? item?.id ?? item?.name ?? "").trim())
+          .filter(Boolean);
+        if (ids.length > 0) return Array.from(new Set(ids)).slice(0, 24);
+      }
+    } catch {
+      // fall through to plain-text parsing
+    }
+  }
+  const out: string[] = [];
+  for (const line of text.split(/\r?\n/)) {
+    // Plain `--list-models` prints headers like `gemini-2.5-pro (gemini-2.5-pro)` or `auto (Auto)`
+    const m = /^([a-z0-9][a-z0-9._-]*)\s+\([^)]+\)\s*$/i.exec(line.trim());
+    if (m?.[1]) out.push(m[1]);
+  }
+  return Array.from(new Set(out)).slice(0, 24);
+}
+
 function mergeUniqueModels(discovered: string[], defaults: string[]): string[] {
   const out: string[] = [];
   for (const m of [...discovered, ...defaults]) {
@@ -322,6 +353,7 @@ async function probeCliAuthAndModels(
     const res = await runCliProbe(binaryPath, ["login", "status"], mergedPath, 3500);
     const parsed = parseCodexLoginStatusOutput(res.code, `${res.stdout}\n${res.stderr}`);
     const extraModels: string[] = [];
+    const liveCacheModels: string[] = [];
     if (home) {
       try {
         const toml = await fs.readFile(`${home}/.codex/config.toml`, "utf8");
@@ -332,14 +364,18 @@ async function probeCliAuthAndModels(
       }
       try {
         const cacheRaw = await fs.readFile(`${home}/.codex/models_cache.json`, "utf8");
-        extraModels.push(...parseCodexModelsCache(cacheRaw));
+        liveCacheModels.push(...parseCodexModelsCache(cacheRaw));
       } catch {
         // ignore
       }
     }
     return {
       ...parsed,
-      discoveredModels: mergeUniqueModels(extraModels, def.models),
+      // Prefer the CLI's live cache over hardcoded defaults when available
+      discoveredModels:
+        liveCacheModels.length > 0
+          ? mergeUniqueModels(extraModels, liveCacheModels)
+          : mergeUniqueModels(extraModels, def.models),
     };
   }
 
@@ -389,10 +425,23 @@ async function probeCliAuthAndModels(
   if (!accountLabel && hasEnvKey) {
     accountLabel = "GEMINI_API_KEY";
   }
+  // Query live models directly from `gemini models -o json` (falling back to `--list-models`)
+  let liveModels: string[] = [];
+  if (authStatus === "ready") {
+    const jsonRes = await runCliProbe(binaryPath, ["models", "-o", "json"], mergedPath, 5000);
+    liveModels = parseGeminiModelsOutput(`${jsonRes.stdout}\n${jsonRes.stderr}`);
+    if (liveModels.length === 0) {
+      const listRes = await runCliProbe(binaryPath, ["--list-models"], mergedPath, 5000);
+      liveModels = parseGeminiModelsOutput(`${listRes.stdout}\n${listRes.stderr}`);
+    }
+  }
   return {
     authStatus,
     accountLabel,
-    discoveredModels: mergeUniqueModels(extraModels, def.models),
+    discoveredModels:
+      liveModels.length > 0
+        ? mergeUniqueModels(extraModels, liveModels)
+        : mergeUniqueModels(extraModels, def.models),
   };
 }
 
@@ -533,6 +582,7 @@ export function buildCliSpawnArgs(params: {
   prompt: string;
   workspaceDir?: string;
   permissionMode?: "ask" | "readonly" | "auto";
+  reasoningEffort?: ReasoningEffort;
   resumeSessionId?: string;
   persistSession?: boolean;
   imagePaths?: string[];
@@ -551,6 +601,7 @@ export function buildCliSpawnArgs(params: {
     persistSession,
     imagePaths,
     imageDir,
+    reasoningEffort,
   } = params;
   const cleanModel = (model ?? "").trim();
   const cleanWorkspace = (workspaceDir ?? "").trim();
@@ -576,6 +627,9 @@ export function buildCliSpawnArgs(params: {
     }
     if (cleanModel) {
       args.push("--model", cleanModel);
+    }
+    if (reasoningEffort && reasoningEffort !== "none") {
+      args.push("--effort", reasoningEffort);
     }
     if (systemPrompt && systemPrompt.trim()) {
       args.push("--append-system-prompt", systemPrompt.trim());
@@ -620,6 +674,9 @@ export function buildCliSpawnArgs(params: {
         ];
     if (cleanModel) {
       args.push("-m", cleanModel);
+    }
+    if (reasoningEffort && reasoningEffort !== "none") {
+      args.push("-c", `model_reasoning_effort=${reasoningEffort}`);
     }
     if (cleanWorkspace) {
       args.push("-C", cleanWorkspace);
@@ -857,6 +914,7 @@ export interface StreamCliBackendParams {
   systemPrompt?: string;
   workspaceDir?: string;
   permissionMode?: "ask" | "readonly" | "auto";
+  reasoningEffort?: ReasoningEffort;
   resumeSessionId?: string;
   onSessionId?: (sessionId: string) => void;
   signal?: AbortSignal;
@@ -954,6 +1012,7 @@ export async function streamCliBackend(
       prompt: promptText,
       workspaceDir: params.workspaceDir,
       permissionMode: params.permissionMode,
+      reasoningEffort: params.reasoningEffort,
       resumeSessionId: useResume ? resumeId : undefined,
       persistSession: Boolean(params.onSessionId),
       imagePaths: tempImagePaths,

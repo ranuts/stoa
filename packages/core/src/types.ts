@@ -1,7 +1,7 @@
 export type Role = "user" | "assistant";
 export type RouteTarget = "local" | "cloud";
 export type EngineBackend = "llama.cpp" | "mlx" | "fermion";
-export type ReasoningEffort = "none" | "low" | "medium" | "high";
+export type ReasoningEffort = "none" | "low" | "medium" | "high" | "xhigh";
 
 export interface DeliverableFile {
   path: string;

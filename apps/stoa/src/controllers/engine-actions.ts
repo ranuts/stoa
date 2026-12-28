@@ -96,6 +96,7 @@ export function createEngineActions(hooks: EngineActionHooks, loadCredentials = 
     batch(() => {
       store.activePresetId.set(p.id);
       store.enableThinking.set(p.enableThinking);
+      store.reasoningEffort.set(p.enableThinking ? "high" : "none");
       store.cachePrompt.set(p.cachePrompt);
       store.maxTokens.set(p.maxTokens);
       store.temperature.set(p.temperature);

@@ -182,11 +182,17 @@ export function TaskWorkbench(props: TaskWorkbenchProps) {
         permissionMode={store.permissionMode}
         webSearchEnabled={store.webSearchEnabled}
         enableThinking={store.enableThinking}
-        onRunAuto={() => store.autoRoute.set(true)}
-        onPickModel={() => store.modelMenuOpen.set(true)}
-        onSetPermissionMode={props.onSetPermissionMode}
-        onToggleWebSearch={() => store.webSearchEnabled.update((v) => !v)}
-        onToggleThinking={() => store.enableThinking.update((v) => !v)}
+        reasoningEffort={store.reasoningEffort}
+        menuOpen={store.controlsMenuOpen}
+        onToggleMenu={() => {
+          const next = !store.controlsMenuOpen();
+          batch(() => {
+            store.plusMenuOpen.set(false);
+            store.modelMenuOpen.set(false);
+            store.permMenuOpen.set(false);
+            store.controlsMenuOpen.set(next);
+          });
+        }}
       />
     ),
     onSend: send,

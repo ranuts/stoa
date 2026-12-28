@@ -1050,7 +1050,17 @@
     "riskExternal": "It deletes, sends or publishes something through a connected service.",
     "selectMany": "Select several",
     "openScheduled": "Scheduled tasks",
-    "thinkTag": "Thinks longer"
+    "thinkTag": "Thinks longer",
+    "thinkingEffort": "Thinking effort",
+    "effortOff": "Off",
+    "effortLow": "Low",
+    "effortMedium": "Med",
+    "effortHigh": "High",
+    "effortXhigh": "Max",
+    "permShortAsk": "Ask",
+    "permShortAuto": "Auto",
+    "permShortReadonly": "Read",
+    "controlsTitle": "Run options"
   },
   "pairing": {
     "scanTitle": "Scan the code on your computer",

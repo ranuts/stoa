@@ -19,6 +19,7 @@ import type {
   EngineBackend,
   ImageAttachment,
   MemoryItem,
+  ReasoningEffort,
   RouteTarget,
   Session,
 } from "./types";
@@ -66,6 +67,7 @@ export interface PersistedSettings {
   memories?: MemoryItem[];
   scheduledTasks?: TaskRecord[];
   enableThinking: boolean;
+  reasoningEffort?: ReasoningEffort;
   cachePrompt: boolean;
   contextMode: ContextMode;
   cpuMoeOffload: boolean;
@@ -208,6 +210,16 @@ function normalizeSettings(raw?: Partial<PersistedSettings>): PersistedSettings 
     memories: Array.isArray(raw?.memories) ? raw.memories : [],
     scheduledTasks: Array.isArray(raw?.scheduledTasks) ? raw.scheduledTasks : [],
     enableThinking: Boolean(raw?.enableThinking),
+    reasoningEffort:
+      raw?.reasoningEffort === "none" ||
+      raw?.reasoningEffort === "low" ||
+      raw?.reasoningEffort === "medium" ||
+      raw?.reasoningEffort === "high" ||
+      raw?.reasoningEffort === "xhigh"
+        ? raw.reasoningEffort
+        : raw?.enableThinking
+          ? "high"
+          : "none",
     cachePrompt: raw?.cachePrompt ?? true,
     contextMode: raw?.contextMode ?? "32k-q8",
     cpuMoeOffload: raw?.cpuMoeOffload ?? true,

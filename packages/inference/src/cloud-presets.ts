@@ -8,6 +8,7 @@ export type CloudProviderId =
   | "deepseek"
   | "openai"
   | "claude"
+  | "gemini"
   | "grok"
   | "glm"
   | "kimi"
@@ -79,13 +80,9 @@ export const CLOUD_PROVIDERS: CloudProviderPreset[] = [
     subtitleEn: "Spawns your local official `gemini` CLI binary — uses your Google subscription without touching OAuth tokens",
     category: "cli-agent",
     baseUrl: "cli://gemini",
-    defaultModel: "auto-gemini-3",
+    defaultModel: "auto",
     models: [
-      "auto-gemini-3",
-      "gemini-3.1-pro",
-      "gemini-3.8-flash",
-      "gemini-3.5-flash",
-      "gemini-3-pro",
+      "auto",
       "gemini-2.5-pro",
       "gemini-2.5-flash",
     ],
@@ -136,6 +133,15 @@ export const CLOUD_PROVIDERS: CloudProviderPreset[] = [
     defaultModel: "claude-sonnet-5-6",
     models: ["claude-sonnet-5-6", "claude-opus-5-6", "claude-haiku-5-5"],
     keyPlaceholder: "sk-ant-...",
+  },
+  {
+    id: "gemini",
+    label: "Google Gemini",
+    category: "official",
+    baseUrl: "https://generativelanguage.googleapis.com/v1beta/openai",
+    defaultModel: "gemini-2.5-pro",
+    models: ["gemini-2.5-pro", "gemini-2.5-flash"],
+    keyPlaceholder: "AIza...",
   },
   {
     id: "glm",
@@ -231,6 +237,7 @@ export function detectCloudProvider(
   if (lower.includes("deepseek")) return byId("deepseek");
   if (lower.includes("openai.com")) return byId("openai");
   if (lower.includes("anthropic.com")) return byId("claude");
+  if (lower.includes("generativelanguage.googleapis.com")) return byId("gemini");
   if (lower.includes("bigmodel.cn")) return byId("glm");
   if (lower.includes("moonshot.cn") || lower.includes("kimi.com")) return byId("kimi");
   if (lower.includes("x.ai")) return byId("grok");

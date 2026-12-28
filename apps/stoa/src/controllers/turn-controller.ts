@@ -222,6 +222,7 @@ export function createTurnController(hooks: TurnControllerHooks) {
         },
         autoRoute: store.autoRoute(),
         enableThinking: store.enableThinking(),
+        reasoningEffort: store.reasoningEffort(),
         maxTokens: store.maxTokens(),
         temperature: store.temperature(),
         cachePrompt: store.cachePrompt(),

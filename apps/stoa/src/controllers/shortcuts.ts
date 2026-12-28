@@ -49,6 +49,8 @@ export function dismissTopOverlayOrAbort(ctx: GlobalShortcutContext): void {
     store.modelMenuOpen.set(false);
   } else if (store.permMenuOpen()) {
     store.permMenuOpen.set(false);
+  } else if (store.controlsMenuOpen()) {
+    store.controlsMenuOpen.set(false);
   } else if (ctx.dismissWorkSheet?.()) {
     return;
   } else if (ctx.dismissSourcesDrawer?.()) {
@@ -141,6 +143,7 @@ export function registerGlobalKeymap(ctx: GlobalShortcutContext): () => void {
     () => {
       store.plusMenuOpen.set(false);
       store.permMenuOpen.set(false);
+      store.controlsMenuOpen.set(false);
       store.modelMenuOpen.update((v) => !v);
     },
     { when: "always", overFocused: true },
@@ -154,9 +157,11 @@ export function registerGlobalKeymap(ctx: GlobalShortcutContext): () => void {
   safeBind(
     "mod+t",
     () => {
-      store.enableThinking.update((v) => !v);
+      const nextOn = !store.enableThinking();
+      store.enableThinking.set(nextOn);
+      store.reasoningEffort.set(nextOn ? "high" : "none");
       ctx.showNotice(
-        tr(store.locale(), store.enableThinking() ? "shortcuts.thinkingOn" : "shortcuts.thinkingOff"),
+        tr(store.locale(), nextOn ? "shortcuts.thinkingOn" : "shortcuts.thinkingOff"),
       );
     },
     { when: "always", overFocused: true },
