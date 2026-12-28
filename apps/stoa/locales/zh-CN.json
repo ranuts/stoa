@@ -216,7 +216,19 @@
     "devApiToken": "访问密钥",
     "devApiTokenLater": "启动后生成",
     "phoneScreenTitle": "允许手机查看和操作屏幕",
-    "phoneScreenDesc": "已连接的手机可以看到整个屏幕，并点击和输入。"
+    "phoneScreenDesc": "已连接的手机可以看到整个屏幕，并点击和输入。",
+    "rfbTitle": "锁屏查看与密码解锁（macOS 屏幕共享）",
+    "rfbDesc": "可选 — 熄屏或锁屏后，也能在手机上看到锁屏并输入密码解锁。",
+    "rfbConfiguredDesc": "已存入 macOS 钥匙串（仅连接本机 127.0.0.1:5900）。",
+    "rfbGuide": "1. 在 macOS「系统设置 → 通用 → 共享」里打开「屏幕共享」。2. 在下方填入本机 Mac 登录用户名和密码（仅保存在系统钥匙串）。",
+    "rfbOpenSharing": "打开系统共享设置",
+    "rfbUserPlaceholder": "Mac 用户名（纯 VNC 密码可留空）",
+    "rfbPassPlaceholder": "Mac 登录密码或 VNC 密码",
+    "rfbPassUpdatePlaceholder": "已保存在钥匙串 — 输入新密码可覆盖更新",
+    "rfbPasswordRequired": "请先输入 Mac 登录密码或 VNC 密码。",
+    "rfbSaveFailed": "无法将凭据保存到 macOS 钥匙串。",
+    "rfbSavedNotice": "屏幕共享凭据已保存，已支持锁屏查看与解锁。",
+    "rfbClearedNotice": "已清除屏幕共享凭据。"
   },
   "models": {
     "localSubTab": "本地模型",

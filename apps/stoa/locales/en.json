@@ -216,7 +216,19 @@
     "devApiToken": "Access token",
     "devApiTokenLater": "Created when it starts",
     "phoneScreenTitle": "Let phones see and control this screen",
-    "phoneScreenDesc": "Connected phones can see the whole screen, click and type."
+    "phoneScreenDesc": "Connected phones can see the whole screen, click and type.",
+    "rfbTitle": "Lock-screen view & unlock (macOS Screen Sharing)",
+    "rfbDesc": "Optional — see the lock screen and type your password from your phone.",
+    "rfbConfiguredDesc": "Configured in macOS Keychain (connects to 127.0.0.1:5900 only).",
+    "rfbGuide": "1. Turn on Screen Sharing in macOS System Settings → General → Sharing. 2. Enter your Mac login username and password below (stored only in macOS Keychain).",
+    "rfbOpenSharing": "Open Sharing Settings",
+    "rfbUserPlaceholder": "Mac username (leave blank for VNC-only password)",
+    "rfbPassPlaceholder": "Mac login password or VNC password",
+    "rfbPassUpdatePlaceholder": "Saved in Keychain — enter a new password to update",
+    "rfbPasswordRequired": "Enter your Mac login password or VNC password first.",
+    "rfbSaveFailed": "Could not save credentials to macOS Keychain.",
+    "rfbSavedNotice": "Screen Sharing credentials saved — lock-screen unlock is ready.",
+    "rfbClearedNotice": "Screen Sharing credentials removed."
   },
   "models": {
     "localSubTab": "Local models",

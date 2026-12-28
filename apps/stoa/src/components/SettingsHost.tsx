@@ -10,6 +10,7 @@ import { resetProviderCooldown } from "../inference/provider-pool";
 import { cancelActiveDownload, type SpecMode } from "../inference/engine";
 import type { ContextMode } from "../inference/fit";
 import { connectGoogleGmailOneClick, disconnectGoogleGmail } from "../gmail";
+import { pushRfbCredentials } from "../gateway";
 import { tr, type I18nKey } from "../i18n";
 import { saveCloudApiKeySecure, saveSearchApiKeySecure } from "../keychain";
 import { clearWorkspace } from "../controllers/session-actions";
@@ -446,6 +447,7 @@ export function SettingsHost(props: SettingsHostProps) {
         onCredentialsCleared={() => {
           clearKeySaveTimers();
           void actions.clearMcpTokens();
+          if (store.gatewayRunning()) pushRfbCredentials("", "");
           batch(() => {
             store.cloudProviderKeys.set({});
             store.searchApiKey.set("");

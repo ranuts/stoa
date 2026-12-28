@@ -4,6 +4,7 @@ Process notes, architecture decisions, and verification logs for `chaxus/stoa`.
 
 | Date | Entry | Summary |
 | --- | --- | --- |
+| 2026-12-28 | [macos-lockscreen-rfb-unlock](2026-12-28-macos-lockscreen-rfb-unlock.md) | Bridge macOS Screen Sharing (`127.0.0.1:5900` RFB 3.8 with Apple DH & VNC Auth) for lock-screen viewing and Secure Input password unlocking from Mobile Companion, with Keychain storage and hot credential updates |
 | 2026-12-28 | [mobile-companion-image-attachments](2026-12-28-mobile-companion-image-attachments.md) | Enable end-to-end Mobile Companion image attachments (UI `+` picker, E2EE `sendRemotePrompt`, Gateway validation, 2 MB Relay mobile limit, and Desktop/CLI-ACP forwarding) |
 | 2026-12-28 | [full-audit-round2-p0-p1-p2-fixes](2026-12-28-full-audit-round2-p0-p1-p2-fixes.md) | Fix all P0 (7), P1 (29), and core P2 (14) bugs across ACP v1/CLI/Harness/Seatbelt sandbox, Relay revocation, Gateway Anthropic/MCP/SSE/backpressure, Neural TTS/STT, MCP OAuth/SSE, Keychain/Windows launcher/OTA flush, Native UI/Mobile Companion overlays, and Stoa Web |
 | 2026-12-28 | [acp-first-cli-bridge-and-live-smoke](2026-12-28-acp-first-cli-bridge-and-live-smoke.md) | Implement pure-TS ACP v1 client & persistent session pool (`@stoa/core/protocol/acp`, `apps/stoa/src/acp-client.ts`), upgrade `cli-backend` to ACP-first + full Claude/Codex tool/plan/permission event bridging into `ToolActivityTimeline` & `AskSheet`, fix Claude CLI permission/expiry/prompt/concat bugs, and add real-binary/real-OS `bun run smoke:live` gate |

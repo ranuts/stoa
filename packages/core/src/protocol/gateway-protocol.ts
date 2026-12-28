@@ -32,6 +32,9 @@ export interface GatewayConfig {
   desktopSecret: string;
   /** Whether phones may see this screen and click or type on it. */
   phoneScreenControl: boolean;
+  /** Optional macOS Screen Sharing (127.0.0.1:5900 RFB) credentials for lock-screen capture & unlock. */
+  rfbUsername?: string;
+  rfbPassword?: string;
 }
 
 export interface RouterConfig {
@@ -47,6 +50,7 @@ export type GatewayMessage =
   | { type: "state"; snapshot: RemoteDesktopSnapshot }
   | ({ type: "router_config" } & RouterConfig)
   | { type: "screen_access"; enabled: boolean }
+  | { type: "rfb_credentials"; username: string; password: string }
   | { type: "revoke_peer"; clientId: string };
 
 /** Why the desktop refused a phone's command, where the phone has something to say about it. */

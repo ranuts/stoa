@@ -1,3 +1,5 @@
+import os from "os";
+import process, { run } from "process";
 import { Clipboard, computed, Image, signal, Text, View } from "nsh";
 import { Input, Switch } from "nsh/base";
 import { Icon } from "../Icon";
@@ -9,10 +11,12 @@ import {
   getGatewayLanIp,
   getGatewayPairPin,
   getMobilePairingLink,
+  pushRfbCredentials,
   type RelayFailure,
 } from "../../gateway";
 import { tr, type I18nKey } from "../../i18n";
-import { formatEnvCommand } from "../../platform";
+import { loadRfbCredentialsSecure, saveRfbCredentialsSecure } from "../../keychain";
+import { detectPlatform, formatEnvCommand } from "../../platform";
 import { renderQrSvgDataUrl } from "../../qr";
 import { formatDisplayRemoteHost } from "../../remote-client";
 import { getMonoFontFamily } from "../../theme";
@@ -41,6 +45,70 @@ export function NetworkTab(props: SettingsModalProps) {
   const relayExpanded = signal(false);
   const relayDraft = signal("");
   const devApiExpanded = signal(false);
+  const isMacDesktop = props.desktop && detectPlatform() === "macos";
+  const rfbExpanded = signal(false);
+  const rfbConfigured = signal(false);
+  const rfbUserDraft = signal("");
+  const rfbPassDraft = signal("");
+  const rfbSaving = signal(false);
+  let defaultMacUser = "";
+  if (isMacDesktop) {
+    try {
+      defaultMacUser =
+        process.env.USER?.trim() ||
+        os.homedir().split("/").filter(Boolean).pop() ||
+        "";
+    } catch {
+      defaultMacUser = "";
+    }
+    void loadRfbCredentialsSecure()
+      .then((creds) => {
+        rfbConfigured.set(Boolean(creds.password));
+        if (creds.username) rfbUserDraft.set(creds.username);
+        else if (defaultMacUser) rfbUserDraft.set(defaultMacUser);
+      })
+      .catch(() => undefined);
+  }
+  const saveRfbCreds = async () => {
+    const user = rfbUserDraft().trim();
+    const pass = rfbPassDraft();
+    if (!pass) {
+      props.onNotice(L("settings.rfbPasswordRequired"));
+      return;
+    }
+    rfbSaving.set(true);
+    try {
+      const ok = await saveRfbCredentialsSecure(user, pass);
+      if (!ok) {
+        props.onNotice(L("settings.rfbSaveFailed"));
+        return;
+      }
+      if (props.gatewayRunning()) pushRfbCredentials(user, pass);
+      rfbConfigured.set(true);
+      rfbPassDraft.set("");
+      rfbExpanded.set(false);
+      props.onNotice(L("settings.rfbSavedNotice"));
+    } finally {
+      rfbSaving.set(false);
+    }
+  };
+  const clearRfbCreds = async () => {
+    rfbSaving.set(true);
+    try {
+      await saveRfbCredentialsSecure("", "");
+      if (props.gatewayRunning()) pushRfbCredentials("", "");
+      rfbConfigured.set(false);
+      rfbPassDraft.set("");
+      props.onNotice(L("settings.rfbClearedNotice"));
+    } finally {
+      rfbSaving.set(false);
+    }
+  };
+  const openMacSharingSettings = () => {
+    void run("/usr/bin/open", ["x-apple.systempreferences:com.apple.Sharing-Settings.extension"], {
+      timeoutMs: 3000,
+    }).catch(() => undefined);
+  };
   const phonesOn = () => props.gatewayRunning() && props.phoneAccess() && !props.pairingUnreadable();
   const pairingQrDataUrl = computed(() => {
     if (!phonesOn()) return "";
@@ -146,6 +214,94 @@ export function NetworkTab(props: SettingsModalProps) {
                     thumbClass="w-4 h-4 rounded-full bg-background shadow-sm checked:translate-x-4 transition-transform"
                   />
                 </View>
+
+                <If when={isMacDesktop && props.phoneScreenControl()}>
+                  <View class="pt-3 border-t border-border/40 flex-col gap-2.5">
+                    <View
+                      role="button"
+                      accessibilityState={{ expanded: rfbExpanded() }}
+                      class="flex-row items-center justify-between gap-2 active:opacity-75"
+                      onPress={() => rfbExpanded.update((v) => !v)}
+                    >
+                      <View class="flex-1 min-w-0">
+                        <Text class="text-xs font-medium text-foreground">
+                          {L("settings.rfbTitle")}
+                        </Text>
+                        <Text class="text-xs text-muted-foreground mt-0.5">
+                          {rfbConfigured() ? L("settings.rfbConfiguredDesc") : L("settings.rfbDesc")}
+                        </Text>
+                      </View>
+                      <View class="flex-row items-center gap-1.5 shrink-0">
+                        <View class={`w-1.5 h-1.5 rounded-full ${rfbConfigured() ? "bg-emerald-500" : "bg-muted-foreground/40"}`} />
+                        <Icon name={rfbExpanded() ? "chevron-down" : "chevron-right"} size={12} tone="muted" />
+                      </View>
+                    </View>
+                    <If when={rfbExpanded()}>
+                      <View class="p-3 rounded-xl bg-background flex-col gap-2.5">
+                        <Text class="text-xs text-muted-foreground leading-5">
+                          {L("settings.rfbGuide")}
+                        </Text>
+                        <View class="flex-row items-center gap-2">
+                          <View
+                            role="button"
+                            class="px-2.5 py-1 rounded-lg bg-secondary hover:bg-muted/80 active:scale-95 transition-all"
+                            onPress={openMacSharingSettings}
+                          >
+                            <Text class="text-xs font-medium text-foreground">
+                              {L("settings.rfbOpenSharing")}
+                            </Text>
+                          </View>
+                        </View>
+                        <View class="flex-col gap-2">
+                          <Input
+                            class="w-full px-3 py-1.5 rounded-lg bg-secondary border border-input text-xs text-foreground placeholder:text-muted-foreground"
+                            placeholder={L("settings.rfbUserPlaceholder")}
+                            value={rfbUserDraft()}
+                            onChange={(e) => rfbUserDraft.set(e.value)}
+                          />
+                          <Input
+                            class="w-full px-3 py-1.5 rounded-lg bg-secondary border border-input text-xs text-foreground placeholder:text-muted-foreground"
+                            placeholder={
+                              rfbConfigured()
+                                ? L("settings.rfbPassUpdatePlaceholder")
+                                : L("settings.rfbPassPlaceholder")
+                            }
+                            masked
+                            value={rfbPassDraft()}
+                            onChange={(e) => rfbPassDraft.set(e.value)}
+                            onSubmit={() => void saveRfbCreds()}
+                          />
+                        </View>
+                        <View class="flex-row items-center gap-2">
+                          <View
+                            role="button"
+                            class="px-3 py-1.5 rounded-lg bg-primary active:scale-95 transition-all"
+                            onPress={() => {
+                              if (!rfbSaving()) void saveRfbCreds();
+                            }}
+                          >
+                            <Text class="text-xs font-medium text-primary-foreground">
+                              {L("settings.relaySave")}
+                            </Text>
+                          </View>
+                          <If when={rfbConfigured()}>
+                            <View
+                              role="button"
+                              class="px-3 py-1.5 rounded-lg bg-secondary hover:bg-muted/80 active:scale-95 transition-all"
+                              onPress={() => {
+                                if (!rfbSaving()) void clearRfbCreds();
+                              }}
+                            >
+                              <Text class="text-xs font-medium text-destructive">
+                                {L("settings.relayClear")}
+                              </Text>
+                            </View>
+                          </If>
+                        </View>
+                      </View>
+                    </If>
+                  </View>
+                </If>
               </If>
 
               <If when={props.pairingUnreadable()}>

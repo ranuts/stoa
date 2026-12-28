@@ -167,6 +167,10 @@ export function pushScreenAccess(enabled: boolean): void {
   tellGateway({ type: "screen_access", enabled });
 }
 
+export function pushRfbCredentials(username: string, password: string): void {
+  tellGateway({ type: "rfb_credentials", username, password });
+}
+
 export function pushGatewayRouterConfig(cfg: RouterConfig): void {
   tellGateway({ type: "router_config", ...cfg });
 }
@@ -221,6 +225,9 @@ export interface GatewayOptions {
   phoneAccess?: boolean;
   /** Whether paired phones may see this screen and click or type on it. */
   phoneScreenControl?: boolean;
+  /** Optional macOS Screen Sharing (127.0.0.1:5900 RFB) credentials for lock-screen unlock. */
+  rfbUsername?: string;
+  rfbPassword?: string;
   relayOrigin?: string;
   keepAwake?: boolean;
   onRemoteCommand?: (cmd: RemoteIncomingCommand) => void;
@@ -283,6 +290,7 @@ export async function startLocalGateway(opts: GatewayOptions): Promise<string> {
     relayRoomId,
     desktopSecret,
     phoneScreenControl: opts.phoneScreenControl ?? false,
+    ...(opts.rfbPassword ? { rfbUsername: opts.rfbUsername ?? "", rfbPassword: opts.rfbPassword } : {}),
   };
 
   let gatewayReady = false;

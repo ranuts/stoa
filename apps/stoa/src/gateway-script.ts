@@ -394,6 +394,16 @@ var isScreenShared = () => isScreenAllowed;
 function setScreenShared(enabled) {
   isScreenAllowed = enabled;
 }
+var rfbState = {
+  username: (config.rfbUsername ?? "").trim(),
+  password: config.rfbPassword ?? ""
+};
+var getRfbCredentials = () => ({ username: rfbState.username, password: rfbState.password });
+var hasRfbCredentials = () => Boolean(rfbState.password);
+function setRfbCredentials(username, password) {
+  rfbState.username = username.trim();
+  rfbState.password = password;
+}
 var router = {
   cloudUpstream: trimSlash(config.cloudUpstream),
   cloudKey: config.cloudApiKey,
@@ -448,7 +458,7 @@ async function openCommand(env) {
 
 // apps/gateway/src/screen.ts
 import { execFile, spawn as spawnChild } from "node:child_process";
-import crypto4 from "node:crypto";
+import crypto5 from "node:crypto";
 import fs from "node:fs/promises";
 import os2 from "node:os";
 import path from "node:path";
@@ -499,8 +509,1003 @@ function isBlackBmpBytes(bmp) {
   return maxCh < BLACK_FRAME_MAX_CH && avg < BLACK_FRAME_MAX_AVG;
 }
 
-// apps/gateway/src/util.ts
+// apps/gateway/src/rfb-client.ts
 import crypto3 from "node:crypto";
+import net from "node:net";
+import zlib from "node:zlib";
+
+class RfbError extends Error {
+  code;
+  constructor(code, message) {
+    super(message);
+    this.name = "RfbError";
+    this.code = code;
+  }
+}
+var RFB_CLIENT_VERSION = \`RFB 003.008
+\`;
+var SEC_NONE = 1;
+var SEC_VNC_AUTH = 2;
+var SEC_APPLE_DH = 30;
+var ENCODING_RAW = 0;
+var ENCODING_ZLIB = 6;
+var ENCODING_DESKTOP_SIZE = -223;
+var IDLE_DISCONNECT_MS = 60000;
+function modPow(base, exp, mod) {
+  if (mod <= 1n)
+    return 0n;
+  let result = 1n;
+  let b = (base % mod + mod) % mod;
+  let e = exp;
+  while (e > 0n) {
+    if ((e & 1n) === 1n)
+      result = result * b % mod;
+    e >>= 1n;
+    b = b * b % mod;
+  }
+  return result;
+}
+function bytesToBigIntBE(buf) {
+  let n = 0n;
+  for (let i = 0;i < buf.length; i++) {
+    n = n << 8n | BigInt(buf[i]);
+  }
+  return n;
+}
+function bigIntToBytesBE(value, length) {
+  const out = Buffer.alloc(length);
+  let v = value;
+  for (let i = length - 1;i >= 0; i--) {
+    out[i] = Number(v & 0xffn);
+    v >>= 8n;
+  }
+  return out;
+}
+function encryptAppleDhCredentials(username, password, sharedSecret) {
+  const aesKey = crypto3.createHash("md5").update(sharedSecret).digest();
+  const plain = Buffer.alloc(128, 0);
+  const userBytes = Buffer.from(username, "utf8").subarray(0, 63);
+  const passBytes = Buffer.from(password, "utf8").subarray(0, 63);
+  userBytes.copy(plain, 0);
+  passBytes.copy(plain, 64);
+  const cipher = crypto3.createCipheriv("aes-128-ecb", aesKey, null);
+  cipher.setAutoPadding(false);
+  return Buffer.concat([cipher.update(plain), cipher.final()]);
+}
+var DES_IP = [
+  58,
+  50,
+  42,
+  34,
+  26,
+  18,
+  10,
+  2,
+  60,
+  52,
+  44,
+  36,
+  28,
+  20,
+  12,
+  4,
+  62,
+  54,
+  46,
+  38,
+  30,
+  22,
+  14,
+  6,
+  64,
+  56,
+  48,
+  40,
+  32,
+  24,
+  16,
+  8,
+  57,
+  49,
+  41,
+  33,
+  25,
+  17,
+  9,
+  1,
+  59,
+  51,
+  43,
+  35,
+  27,
+  19,
+  11,
+  3,
+  61,
+  53,
+  45,
+  37,
+  29,
+  21,
+  13,
+  5,
+  63,
+  55,
+  47,
+  39,
+  31,
+  23,
+  15,
+  7
+];
+var DES_FP = [
+  40,
+  8,
+  48,
+  16,
+  56,
+  24,
+  64,
+  32,
+  39,
+  7,
+  47,
+  15,
+  55,
+  23,
+  63,
+  31,
+  38,
+  6,
+  46,
+  14,
+  54,
+  22,
+  62,
+  30,
+  37,
+  5,
+  45,
+  13,
+  53,
+  21,
+  61,
+  29,
+  36,
+  4,
+  44,
+  12,
+  52,
+  20,
+  60,
+  28,
+  35,
+  3,
+  43,
+  11,
+  51,
+  19,
+  59,
+  27,
+  34,
+  2,
+  42,
+  10,
+  50,
+  18,
+  58,
+  26,
+  33,
+  1,
+  41,
+  9,
+  49,
+  17,
+  57,
+  25
+];
+var DES_E = [
+  32,
+  1,
+  2,
+  3,
+  4,
+  5,
+  4,
+  5,
+  6,
+  7,
+  8,
+  9,
+  8,
+  9,
+  10,
+  11,
+  12,
+  13,
+  12,
+  13,
+  14,
+  15,
+  16,
+  17,
+  16,
+  17,
+  18,
+  19,
+  20,
+  21,
+  20,
+  21,
+  22,
+  23,
+  24,
+  25,
+  24,
+  25,
+  26,
+  27,
+  28,
+  29,
+  28,
+  29,
+  30,
+  31,
+  32,
+  1
+];
+var DES_P = [
+  16,
+  7,
+  20,
+  21,
+  29,
+  12,
+  28,
+  17,
+  1,
+  15,
+  23,
+  26,
+  5,
+  18,
+  31,
+  10,
+  2,
+  8,
+  24,
+  14,
+  32,
+  27,
+  3,
+  9,
+  19,
+  13,
+  30,
+  6,
+  22,
+  11,
+  4,
+  25
+];
+var DES_PC1 = [
+  57,
+  49,
+  41,
+  33,
+  25,
+  17,
+  9,
+  1,
+  58,
+  50,
+  42,
+  34,
+  26,
+  18,
+  10,
+  2,
+  59,
+  51,
+  43,
+  35,
+  27,
+  19,
+  11,
+  3,
+  60,
+  52,
+  44,
+  36,
+  63,
+  55,
+  47,
+  39,
+  31,
+  23,
+  15,
+  7,
+  62,
+  54,
+  46,
+  38,
+  30,
+  22,
+  14,
+  6,
+  61,
+  53,
+  45,
+  37,
+  29,
+  21,
+  13,
+  5,
+  28,
+  20,
+  12,
+  4
+];
+var DES_PC2 = [
+  14,
+  17,
+  11,
+  24,
+  1,
+  5,
+  3,
+  28,
+  15,
+  6,
+  21,
+  10,
+  23,
+  19,
+  12,
+  4,
+  26,
+  8,
+  16,
+  7,
+  27,
+  20,
+  13,
+  2,
+  41,
+  52,
+  31,
+  37,
+  47,
+  55,
+  30,
+  40,
+  51,
+  45,
+  33,
+  48,
+  44,
+  49,
+  39,
+  56,
+  34,
+  53,
+  46,
+  42,
+  50,
+  36,
+  29,
+  32
+];
+var DES_SHIFTS = [1, 1, 2, 2, 2, 2, 2, 2, 1, 2, 2, 2, 2, 2, 2, 1];
+var DES_S = [
+  [14, 4, 13, 1, 2, 15, 11, 8, 3, 10, 6, 12, 5, 9, 0, 7, 0, 15, 7, 4, 14, 2, 13, 1, 10, 6, 12, 11, 9, 5, 3, 8, 4, 1, 14, 8, 13, 6, 2, 11, 15, 12, 9, 7, 3, 10, 5, 0, 15, 12, 8, 2, 4, 9, 1, 7, 5, 11, 3, 14, 10, 0, 6, 13],
+  [15, 1, 8, 14, 6, 11, 3, 4, 9, 7, 2, 13, 12, 0, 5, 10, 3, 13, 4, 7, 15, 2, 8, 14, 12, 0, 1, 10, 6, 9, 11, 5, 0, 14, 7, 11, 10, 4, 13, 1, 5, 8, 12, 6, 9, 3, 2, 15, 13, 8, 10, 1, 3, 15, 4, 2, 11, 6, 7, 12, 0, 5, 14, 9],
+  [10, 0, 9, 14, 6, 3, 15, 5, 1, 13, 12, 7, 11, 4, 2, 8, 13, 7, 0, 9, 3, 4, 6, 10, 2, 8, 5, 14, 12, 11, 15, 1, 13, 6, 4, 9, 8, 15, 3, 0, 11, 1, 2, 12, 5, 10, 14, 7, 1, 10, 13, 0, 6, 9, 8, 7, 4, 15, 14, 3, 11, 5, 2, 12],
+  [7, 13, 14, 3, 0, 6, 9, 10, 1, 2, 8, 5, 11, 12, 4, 15, 13, 8, 11, 5, 6, 15, 0, 3, 4, 7, 2, 12, 1, 10, 14, 9, 10, 6, 9, 0, 12, 11, 7, 13, 15, 1, 3, 14, 5, 2, 8, 4, 3, 15, 0, 6, 10, 1, 13, 8, 9, 4, 5, 11, 12, 7, 2, 14],
+  [2, 12, 4, 1, 7, 10, 11, 6, 8, 5, 3, 15, 13, 0, 14, 9, 14, 11, 2, 12, 4, 7, 13, 1, 5, 0, 15, 10, 3, 9, 8, 6, 4, 2, 1, 11, 10, 13, 7, 8, 15, 9, 12, 5, 6, 3, 0, 14, 11, 8, 12, 7, 1, 14, 2, 13, 6, 15, 0, 9, 10, 4, 5, 3],
+  [12, 1, 10, 15, 9, 2, 6, 8, 0, 13, 3, 4, 14, 7, 5, 11, 10, 15, 4, 2, 7, 12, 9, 5, 6, 1, 13, 14, 0, 11, 3, 8, 9, 14, 15, 5, 2, 8, 12, 3, 7, 0, 4, 10, 1, 13, 11, 6, 4, 3, 2, 12, 9, 5, 15, 10, 11, 14, 1, 7, 6, 0, 8, 13],
+  [4, 11, 2, 14, 15, 0, 8, 13, 3, 12, 9, 7, 5, 10, 6, 1, 13, 0, 11, 7, 4, 9, 1, 10, 14, 3, 5, 12, 2, 15, 8, 6, 1, 4, 11, 13, 12, 3, 7, 14, 10, 15, 6, 8, 0, 5, 9, 2, 6, 11, 13, 8, 1, 4, 10, 7, 9, 5, 0, 15, 14, 2, 3, 12],
+  [13, 2, 8, 4, 6, 15, 11, 1, 10, 9, 3, 14, 5, 0, 12, 7, 1, 15, 13, 8, 10, 3, 7, 4, 12, 5, 6, 11, 0, 14, 9, 2, 7, 11, 4, 1, 9, 12, 14, 2, 0, 6, 10, 13, 15, 3, 5, 8, 2, 1, 14, 7, 4, 10, 8, 13, 15, 12, 9, 0, 3, 5, 6, 11]
+];
+function permuteBits(val, inBits, table) {
+  let out = 0n;
+  for (let i = 0;i < table.length; i++) {
+    const bit = val >> BigInt(inBits - table[i]) & 1n;
+    out = out << 1n | bit;
+  }
+  return out;
+}
+function reverseByte(b) {
+  let r = 0;
+  for (let i = 0;i < 8; i++)
+    r = r << 1 | b >> i & 1;
+  return r;
+}
+function encryptVncChallenge(password, challenge) {
+  const keyBuf = Buffer.alloc(8, 0);
+  const pw = Buffer.from(password, "utf8");
+  for (let i = 0;i < Math.min(8, pw.length); i++)
+    keyBuf[i] = reverseByte(pw[i]);
+  const key64 = bytesToBigIntBE(keyBuf);
+  const cd = permuteBits(key64, 64, DES_PC1);
+  let c = cd >> 28n & 0x0fffffffn;
+  let d = cd & 0x0fffffffn;
+  const subkeys = [];
+  for (let i = 0;i < 16; i++) {
+    const s = BigInt(DES_SHIFTS[i]);
+    c = (c << s | c >> 28n - s) & 0x0fffffffn;
+    d = (d << s | d >> 28n - s) & 0x0fffffffn;
+    subkeys.push(permuteBits(c << 28n | d, 56, DES_PC2));
+  }
+  const encBlock = (blk) => {
+    const ip = permuteBits(bytesToBigIntBE(blk), 64, DES_IP);
+    let l = ip >> 32n & 0xffffffffn;
+    let r = ip & 0xffffffffn;
+    for (let i = 0;i < 16; i++) {
+      const x = permuteBits(r, 32, DES_E) ^ subkeys[i];
+      let sOut = 0n;
+      for (let j = 0;j < 8; j++) {
+        const six = Number(x >> BigInt((7 - j) * 6) & 0x3fn);
+        const row = (six & 32) >> 4 | six & 1;
+        const col = six >> 1 & 15;
+        sOut = sOut << 4n | BigInt(DES_S[j][row * 16 + col]);
+      }
+      const nextR = l ^ permuteBits(sOut, 32, DES_P);
+      l = r;
+      r = nextR;
+    }
+    return bigIntToBytesBE(permuteBits(r << 32n | l, 64, DES_FP), 8);
+  };
+  return Buffer.concat([encBlock(challenge.subarray(0, 8)), encBlock(challenge.subarray(8, 16))]);
+}
+function bgraToBmp(width, height, bgra) {
+  const header = Buffer.alloc(54, 0);
+  header.write("BM", 0, 2, "ascii");
+  header.writeUInt32LE(54 + bgra.length, 2);
+  header.writeUInt32LE(54, 10);
+  header.writeUInt32LE(40, 14);
+  header.writeInt32LE(width, 18);
+  header.writeInt32LE(-height, 22);
+  header.writeUInt16LE(1, 26);
+  header.writeUInt16LE(32, 28);
+  header.writeUInt32LE(0, 30);
+  header.writeUInt32LE(bgra.length, 34);
+  return Buffer.concat([header, bgra]);
+}
+var RFB_SPECIAL_KEYSYMS = {
+  Return: 65293,
+  Enter: 65293,
+  Tab: 65289,
+  Space: 32,
+  Backspace: 65288,
+  Delete: 65535,
+  Escape: 65307,
+  ArrowLeft: 65361,
+  ArrowUp: 65362,
+  ArrowRight: 65363,
+  ArrowDown: 65364,
+  Home: 65360,
+  End: 65367,
+  PageUp: 65365,
+  PageDown: 65366
+};
+var RFB_MODIFIER_KEYSYMS = {
+  cmd: 65515,
+  meta: 65515,
+  ctrl: 65507,
+  alt: 65513,
+  shift: 65505
+};
+function charToKeysym(ch) {
+  const cp = ch.codePointAt(0);
+  if (cp === undefined)
+    return null;
+  if (cp === 10 || cp === 13)
+    return 65293;
+  if (cp === 9)
+    return 65289;
+  if (cp >= 32 && cp <= 126)
+    return cp;
+  if (cp >= 160 && cp <= 255)
+    return cp;
+  if (cp >= 256)
+    return 16777216 | cp;
+  return null;
+}
+function keyNameToKeysym(key) {
+  if (Object.hasOwn(RFB_SPECIAL_KEYSYMS, key))
+    return RFB_SPECIAL_KEYSYMS[key];
+  if (key.length === 1)
+    return charToKeysym(key);
+  return null;
+}
+
+class SocketReader {
+  chunks = [];
+  total = 0;
+  ended = false;
+  endError = null;
+  waiter = null;
+  constructor(socket) {
+    socket.on("data", (chunk) => {
+      this.chunks.push(chunk);
+      this.total += chunk.length;
+      this.flush();
+    });
+    socket.on("error", (err) => {
+      this.fail(err);
+    });
+    socket.on("close", () => {
+      this.fail(new RfbError("unavailable", "Screen Sharing connection closed"));
+    });
+  }
+  fail(err) {
+    if (this.ended)
+      return;
+    this.ended = true;
+    this.endError = err;
+    if (this.waiter) {
+      const w = this.waiter;
+      this.waiter = null;
+      w.reject(err);
+    }
+  }
+  flush() {
+    if (!this.waiter || this.total < this.waiter.need)
+      return;
+    const { need, resolve } = this.waiter;
+    this.waiter = null;
+    const combined = this.chunks.length === 1 ? this.chunks[0] : Buffer.concat(this.chunks, this.total);
+    const slice = combined.subarray(0, need);
+    const rest = combined.subarray(need);
+    this.chunks = rest.length > 0 ? [rest] : [];
+    this.total = rest.length;
+    resolve(slice);
+  }
+  readExact(need, timeoutMs = 5000) {
+    if (need === 0)
+      return Promise.resolve(Buffer.alloc(0));
+    if (this.total >= need) {
+      const combined = this.chunks.length === 1 ? this.chunks[0] : Buffer.concat(this.chunks, this.total);
+      const slice = combined.subarray(0, need);
+      const rest = combined.subarray(need);
+      this.chunks = rest.length > 0 ? [rest] : [];
+      this.total = rest.length;
+      return Promise.resolve(slice);
+    }
+    if (this.ended)
+      return Promise.reject(this.endError ?? new RfbError("unavailable", "RFB socket closed"));
+    return new Promise((resolve, reject) => {
+      const timer = setTimeout(() => {
+        if (this.waiter) {
+          this.waiter = null;
+          reject(new RfbError("timeout", "Screen Sharing timed out"));
+        }
+      }, timeoutMs);
+      this.waiter = {
+        need,
+        resolve: (buf) => {
+          clearTimeout(timer);
+          resolve(buf);
+        },
+        reject: (err) => {
+          clearTimeout(timer);
+          reject(err);
+        }
+      };
+    });
+  }
+}
+
+class LocalRfbClient {
+  socket = null;
+  reader = null;
+  inflater = null;
+  width = 0;
+  height = 0;
+  bgra = Buffer.alloc(0);
+  hasFullFrame = false;
+  idleTimer = null;
+  opQueue = Promise.resolve();
+  host = "127.0.0.1";
+  port;
+  constructor(port = 5900) {
+    this.port = port;
+  }
+  touchIdle() {
+    if (this.idleTimer)
+      clearTimeout(this.idleTimer);
+    this.idleTimer = setTimeout(() => this.disconnect(), IDLE_DISCONNECT_MS);
+  }
+  disconnect() {
+    if (this.idleTimer) {
+      clearTimeout(this.idleTimer);
+      this.idleTimer = null;
+    }
+    try {
+      this.inflater?.close();
+    } catch {}
+    this.inflater = null;
+    try {
+      this.socket?.destroy();
+    } catch {}
+    this.socket = null;
+    this.reader = null;
+    this.hasFullFrame = false;
+  }
+  enqueue(fn) {
+    let result;
+    const next = this.opQueue.catch(() => {
+      return;
+    }).then(async () => {
+      result = await fn();
+    });
+    this.opQueue = next;
+    return next.then(() => result);
+  }
+  async ensureConnected(creds) {
+    if (this.socket && !this.socket.destroyed && this.reader) {
+      this.touchIdle();
+      return;
+    }
+    this.disconnect();
+    const sock = await new Promise((resolve, reject) => {
+      const s = net.createConnection({ host: this.host, port: this.port });
+      const timer = setTimeout(() => {
+        s.destroy();
+        reject(new RfbError("unavailable", "Screen Sharing did not respond on 127.0.0.1:5900"));
+      }, 2500);
+      s.once("connect", () => {
+        clearTimeout(timer);
+        s.setNoDelay(true);
+        resolve(s);
+      });
+      s.once("error", (err) => {
+        clearTimeout(timer);
+        s.destroy();
+        reject(new RfbError("unavailable", err.code === "ECONNREFUSED" ? "macOS Screen Sharing is not enabled (127.0.0.1:5900 refused)" : err.message));
+      });
+    });
+    const reader = new SocketReader(sock);
+    this.socket = sock;
+    this.reader = reader;
+    try {
+      const verBuf = await reader.readExact(12, 3000);
+      const verStr = verBuf.toString("ascii");
+      if (!verStr.startsWith("RFB ")) {
+        throw new RfbError("protocol", \`Unexpected RFB banner: \${verStr.trim()}\`);
+      }
+      sock.write(RFB_CLIENT_VERSION);
+      const countBuf = await reader.readExact(1, 3000);
+      const numTypes = countBuf[0];
+      if (numTypes === 0) {
+        const lenBuf = await reader.readExact(4, 3000);
+        const reason = (await reader.readExact(lenBuf.readUInt32BE(0), 3000)).toString("utf8");
+        throw new RfbError("auth_failed", reason || "Screen Sharing refused the connection");
+      }
+      const typesBuf = await reader.readExact(numTypes, 3000);
+      const types = Array.from(typesBuf);
+      let chosen = 0;
+      if (creds.username && types.includes(SEC_APPLE_DH))
+        chosen = SEC_APPLE_DH;
+      else if (types.includes(SEC_VNC_AUTH))
+        chosen = SEC_VNC_AUTH;
+      else if (types.includes(SEC_APPLE_DH))
+        chosen = SEC_APPLE_DH;
+      else if (types.includes(SEC_NONE))
+        chosen = SEC_NONE;
+      else {
+        throw new RfbError("auth_failed", \`Unsupported Screen Sharing auth types (\${types.join(", ")})\`);
+      }
+      sock.write(Buffer.from([chosen]));
+      if (chosen === SEC_APPLE_DH) {
+        const hdr = await reader.readExact(4, 3000);
+        const gen = BigInt(hdr.readUInt16BE(0));
+        const keyLen = hdr.readUInt16BE(2);
+        if (keyLen < 16 || keyLen > 1024) {
+          throw new RfbError("protocol", \`Invalid Apple DH key length: \${keyLen}\`);
+        }
+        const primeBuf = await reader.readExact(keyLen, 3000);
+        const peerPubBuf = await reader.readExact(keyLen, 3000);
+        const prime = bytesToBigIntBE(primeBuf);
+        if (prime <= 2n) {
+          throw new RfbError("protocol", "Invalid Apple DH prime");
+        }
+        const peerPub = bytesToBigIntBE(peerPubBuf);
+        const priv = bytesToBigIntBE(crypto3.randomBytes(keyLen)) % (prime - 2n) + 1n;
+        const clientPub = bigIntToBytesBE(modPow(gen, priv, prime), keyLen);
+        const shared = bigIntToBytesBE(modPow(peerPub, priv, prime), keyLen);
+        const encCreds = encryptAppleDhCredentials(creds.username, creds.password, shared);
+        sock.write(Buffer.concat([encCreds, clientPub]));
+      } else if (chosen === SEC_VNC_AUTH) {
+        const challenge = await reader.readExact(16, 3000);
+        sock.write(encryptVncChallenge(creds.password, challenge));
+      }
+      const resBuf = await reader.readExact(4, 4000);
+      const secResult = resBuf.readUInt32BE(0);
+      if (secResult !== 0) {
+        let detail = "";
+        try {
+          const reasonLen = (await reader.readExact(4, 500)).readUInt32BE(0);
+          if (reasonLen > 0 && reasonLen < 1024) {
+            detail = (await reader.readExact(reasonLen, 500)).toString("utf8");
+          }
+        } catch {}
+        throw new RfbError("auth_failed", detail || "Screen Sharing authentication failed — check your Mac username and password");
+      }
+      sock.write(Buffer.from([1]));
+      const initHdr = await reader.readExact(24, 4000);
+      this.width = initHdr.readUInt16BE(0);
+      this.height = initHdr.readUInt16BE(2);
+      const nameLen = initHdr.readUInt32BE(20);
+      if (nameLen > 0)
+        await reader.readExact(nameLen, 3000);
+      if (this.width <= 0 || this.height <= 0 || this.width > 16384 || this.height > 16384) {
+        throw new RfbError("protocol", \`Invalid RFB framebuffer size: \${this.width}x\${this.height}\`);
+      }
+      this.bgra = Buffer.alloc(this.width * this.height * 4, 0);
+      this.hasFullFrame = false;
+      this.inflater = zlib.createInflate();
+      const spf = Buffer.alloc(20, 0);
+      spf[0] = 0;
+      spf[4] = 32;
+      spf[5] = 24;
+      spf[6] = 0;
+      spf[7] = 1;
+      spf.writeUInt16BE(255, 8);
+      spf.writeUInt16BE(255, 10);
+      spf.writeUInt16BE(255, 12);
+      spf[14] = 16;
+      spf[15] = 8;
+      spf[16] = 0;
+      sock.write(spf);
+      const encs = [ENCODING_ZLIB, ENCODING_RAW, ENCODING_DESKTOP_SIZE];
+      const setEnc = Buffer.alloc(4 + encs.length * 4, 0);
+      setEnc[0] = 2;
+      setEnc.writeUInt16BE(encs.length, 2);
+      for (let i = 0;i < encs.length; i++)
+        setEnc.writeInt32BE(encs[i], 4 + i * 4);
+      sock.write(setEnc);
+      this.touchIdle();
+    } catch (err) {
+      this.disconnect();
+      throw err;
+    }
+  }
+  inflateZlib(compressed, expectedBytes) {
+    if (expectedBytes <= 0)
+      return Promise.resolve(Buffer.alloc(0));
+    const inf = this.inflater;
+    if (!inf)
+      return Promise.reject(new RfbError("protocol", "RFB zlib stream missing"));
+    return new Promise((resolve, reject) => {
+      const parts = [];
+      let got = 0;
+      const timer = setTimeout(() => {
+        cleanup();
+        reject(new RfbError("timeout", "RFB zlib inflate timed out"));
+      }, 5000);
+      const onData = (chunk) => {
+        parts.push(chunk);
+        got += chunk.length;
+        if (got >= expectedBytes) {
+          cleanup();
+          resolve(Buffer.concat(parts, got).subarray(0, expectedBytes));
+        }
+      };
+      const onError = (err) => {
+        cleanup();
+        reject(new RfbError("protocol", \`RFB zlib inflate error: \${err.message}\`));
+      };
+      const cleanup = () => {
+        clearTimeout(timer);
+        inf.off("data", onData);
+        inf.off("error", onError);
+      };
+      inf.on("data", onData);
+      inf.on("error", onError);
+      inf.write(compressed);
+      inf.flush(zlib.constants.Z_SYNC_FLUSH);
+    });
+  }
+  copyRectToFramebuffer(x, y, w, h, pixels) {
+    const stride = this.width * 4;
+    const rowBytes = w * 4;
+    for (let row = 0;row < h; row++) {
+      const dy = y + row;
+      if (dy < 0 || dy >= this.height)
+        continue;
+      const srcOff = row * rowBytes;
+      const dstOff = dy * stride + x * 4;
+      const maxCopy = Math.min(rowBytes, (this.width - x) * 4);
+      if (maxCopy > 0 && dstOff >= 0 && srcOff + maxCopy <= pixels.length) {
+        pixels.copy(this.bgra, dstOff, srcOff, srcOff + maxCopy);
+      }
+    }
+  }
+  captureFrame(creds) {
+    return this.enqueue(async () => {
+      await this.ensureConnected(creds);
+      const sock = this.socket;
+      const reader = this.reader;
+      if (!sock || !reader)
+        throw new RfbError("unavailable", "RFB disconnected");
+      try {
+        const req = Buffer.alloc(10, 0);
+        req[0] = 3;
+        req[1] = this.hasFullFrame ? 1 : 0;
+        req.writeUInt16BE(0, 2);
+        req.writeUInt16BE(0, 4);
+        req.writeUInt16BE(this.width, 6);
+        req.writeUInt16BE(this.height, 8);
+        sock.write(req);
+        for (let guard = 0;guard < 16; guard++) {
+          const typeBuf = await reader.readExact(1, this.hasFullFrame ? 1200 : 5000).catch((err) => {
+            if (this.hasFullFrame && err instanceof RfbError && err.code === "timeout")
+              return null;
+            throw err;
+          });
+          if (!typeBuf) {
+            return { width: this.width, height: this.height, bgra: Buffer.from(this.bgra) };
+          }
+          const msgType = typeBuf[0];
+          if (msgType === 0) {
+            const hdr = await reader.readExact(3, 4000);
+            const numRects = hdr.readUInt16BE(1);
+            let resized = false;
+            for (let i = 0;i < numRects; i++) {
+              const r = await reader.readExact(12, 4000);
+              const rx = r.readUInt16BE(0);
+              const ry = r.readUInt16BE(2);
+              const rw = r.readUInt16BE(4);
+              const rh = r.readUInt16BE(6);
+              const enc = r.readInt32BE(8);
+              if (enc === ENCODING_DESKTOP_SIZE) {
+                if (rw > 0 && rh > 0 && rw <= 16384 && rh <= 16384) {
+                  this.width = rw;
+                  this.height = rh;
+                  this.bgra = Buffer.alloc(rw * rh * 4, 0);
+                  this.hasFullFrame = false;
+                  resized = true;
+                }
+              } else if (enc === ENCODING_RAW) {
+                const byteLen = rw * rh * 4;
+                if (byteLen > 128 * 1024 * 1024) {
+                  throw new RfbError("protocol", \`RFB raw rect too large: \${rw}x\${rh}\`);
+                }
+                const pixels = await reader.readExact(byteLen, 5000);
+                this.copyRectToFramebuffer(rx, ry, rw, rh, pixels);
+              } else if (enc === ENCODING_ZLIB) {
+                const byteLen = rw * rh * 4;
+                if (byteLen > 128 * 1024 * 1024) {
+                  throw new RfbError("protocol", \`RFB zlib rect too large: \${rw}x\${rh}\`);
+                }
+                const lenBuf = await reader.readExact(4, 4000);
+                const compLen = lenBuf.readUInt32BE(0);
+                if (compLen > 64 * 1024 * 1024) {
+                  throw new RfbError("protocol", \`RFB zlib payload too large: \${compLen}\`);
+                }
+                const compressed = await reader.readExact(compLen, 5000);
+                const pixels = await this.inflateZlib(compressed, byteLen);
+                this.copyRectToFramebuffer(rx, ry, rw, rh, pixels);
+              } else {
+                throw new RfbError("protocol", \`Unsupported RFB encoding: \${enc}\`);
+              }
+            }
+            if (resized) {
+              const fullReq = Buffer.alloc(10, 0);
+              fullReq[0] = 3;
+              fullReq[1] = 0;
+              fullReq.writeUInt16BE(this.width, 6);
+              fullReq.writeUInt16BE(this.height, 8);
+              sock.write(fullReq);
+              continue;
+            }
+            this.hasFullFrame = true;
+            this.touchIdle();
+            return { width: this.width, height: this.height, bgra: Buffer.from(this.bgra) };
+          } else if (msgType === 1) {
+            const hdr = await reader.readExact(5, 3000);
+            const count = hdr.readUInt16BE(3);
+            await reader.readExact(count * 6, 3000);
+          } else if (msgType === 2) {} else if (msgType === 3) {
+            const hdr = await reader.readExact(7, 3000);
+            const len = hdr.readUInt32BE(3);
+            if (len > 0)
+              await reader.readExact(len, 3000);
+          } else {
+            throw new RfbError("protocol", \`Unknown RFB server message type: \${msgType}\`);
+          }
+        }
+        return { width: this.width, height: this.height, bgra: Buffer.from(this.bgra) };
+      } catch (err) {
+        this.disconnect();
+        throw err;
+      }
+    });
+  }
+  writePointer(mask, x, y) {
+    const buf = Buffer.alloc(6);
+    buf[0] = 5;
+    buf[1] = mask;
+    buf.writeUInt16BE(Math.max(0, Math.min(Math.max(0, this.width - 1), Math.round(x))), 2);
+    buf.writeUInt16BE(Math.max(0, Math.min(Math.max(0, this.height - 1), Math.round(y))), 4);
+    this.socket?.write(buf);
+  }
+  writeKey(down, keysym) {
+    const buf = Buffer.alloc(8, 0);
+    buf[0] = 4;
+    buf[1] = down ? 1 : 0;
+    buf.writeUInt32BE(keysym >>> 0, 4);
+    this.socket?.write(buf);
+  }
+  sendPointer(creds, action, nx, ny, dy = 0) {
+    return this.enqueue(async () => {
+      await this.ensureConnected(creds);
+      const px = Math.max(0, Math.min(1, nx)) * this.width;
+      const py = Math.max(0, Math.min(1, ny)) * this.height;
+      if (action === "scroll") {
+        const steps = Math.min(10, Math.max(1, Math.round(Math.abs(dy))));
+        const mask = dy > 0 ? 1 << 3 : 1 << 4;
+        for (let i = 0;i < steps; i++) {
+          this.writePointer(mask, px, py);
+          this.writePointer(0, px, py);
+        }
+      } else if (action === "right_click") {
+        this.writePointer(0, px, py);
+        this.writePointer(1 << 2, px, py);
+        this.writePointer(0, px, py);
+      } else {
+        const clicks = action === "double_click" ? 2 : 1;
+        this.writePointer(0, px, py);
+        for (let i = 0;i < clicks; i++) {
+          this.writePointer(1, px, py);
+          this.writePointer(0, px, py);
+          if (i + 1 < clicks)
+            await new Promise((r) => setTimeout(r, 40));
+        }
+      }
+      this.touchIdle();
+    });
+  }
+  sendText(creds, text) {
+    return this.enqueue(async () => {
+      await this.ensureConnected(creds);
+      for (const ch of text) {
+        const sym = charToKeysym(ch);
+        if (sym === null)
+          continue;
+        this.writeKey(true, sym);
+        this.writeKey(false, sym);
+      }
+      this.touchIdle();
+    });
+  }
+  sendKey(creds, key, modifiers = []) {
+    return this.enqueue(async () => {
+      await this.ensureConnected(creds);
+      const sym = keyNameToKeysym(key);
+      if (sym === null)
+        return false;
+      const modSyms = [];
+      for (const m of modifiers) {
+        if (Object.hasOwn(RFB_MODIFIER_KEYSYMS, m))
+          modSyms.push(RFB_MODIFIER_KEYSYMS[m]);
+      }
+      for (const ms of modSyms)
+        this.writeKey(true, ms);
+      this.writeKey(true, sym);
+      this.writeKey(false, sym);
+      for (let i = modSyms.length - 1;i >= 0; i--)
+        this.writeKey(false, modSyms[i]);
+      this.touchIdle();
+      return true;
+    });
+  }
+}
+
+// apps/gateway/src/util.ts
+import crypto4 from "node:crypto";
 var MAX_BODY_BYTES = 10 * 1024 * 1024;
 
 class HttpError extends Error {
@@ -516,7 +1521,7 @@ function safeEqualStr(a, b) {
   const bb = Buffer.from(b, "utf8");
   if (ba.length !== bb.length)
     return false;
-  return crypto3.timingSafeEqual(ba, bb);
+  return crypto4.timingSafeEqual(ba, bb);
 }
 function sendJson(res, status, body, headers = {}) {
   res.writeHead(status, { "Content-Type": "application/json", ...headers });
@@ -582,7 +1587,11 @@ function hasToken(req, token) {
 
 // apps/gateway/src/screen.ts
 var execFileAsync = promisify(execFile);
+var rfbClient = new LocalRfbClient(5900);
 var frameSeq = 0;
+function resetRfbClient() {
+  rfbClient.disconnect();
+}
 var commandError = (err) => err instanceof Error && "stderr" in err && String(err.stderr) || errorText(err);
 function keepMacAwake() {
   if (!config.keepAwake || process3.platform !== "darwin")
@@ -721,8 +1730,10 @@ async function capture(previousHash) {
     return null;
   captureInFlight = true;
   const screenDir = DATA_DIR ? path.join(DATA_DIR, "screen-tmp") : path.join(os2.tmpdir(), \`stoa-screen-\${process3.pid}\`);
-  const randHex = crypto4.randomBytes(8).toString("hex");
+  const randHex = crypto5.randomBytes(8).toString("hex");
   const tmpFile = path.join(screenDir, \`frame-\${++frameSeq}-\${randHex}.jpg\`);
+  const bmpFile = path.join(screenDir, \`frame-\${frameSeq}-\${randHex}.bmp\`);
+  let rfbUnavailableReason = "";
   try {
     await fs.mkdir(screenDir, { recursive: true, mode: 448 });
     const needsSleepCheck = Date.now() - lastDisplayWakeAt >= 8000;
@@ -730,6 +1741,36 @@ async function capture(previousHash) {
     wakeMacDisplay(25);
     if (wasAsleep) {
       await new Promise((r) => setTimeout(r, 550));
+    }
+    if (hasRfbCredentials()) {
+      try {
+        const frame = await rfbClient.captureFrame(getRfbCredentials());
+        await fs.writeFile(bmpFile, bgraToBmp(frame.width, frame.height, frame.bgra));
+        await execFileAsync("/usr/bin/sips", ["-Z", "1280", "-s", "format", "jpeg", "-s", "formatOptions", "58", bmpFile, "--out", tmpFile], { timeout: 4000 });
+        const buf = await fs.readFile(tmpFile);
+        const hash = crypto5.createHash("sha1").update(\`rfb:\${frame.width}x\${frame.height}:\`).update(buf).digest("hex");
+        if (previousHash && hash === previousHash) {
+          return { unchanged: true, hash, dataUrl: "", width: frame.width, height: frame.height, ts: Date.now() };
+        }
+        return {
+          dataUrl: \`data:image/jpeg;base64,\${buf.toString("base64")}\`,
+          hash,
+          width: frame.width,
+          height: frame.height,
+          ts: Date.now()
+        };
+      } catch (err) {
+        if (err instanceof RfbError && err.code === "auth_failed") {
+          return {
+            dataUrl: "",
+            width: 0,
+            height: 0,
+            ts: Date.now(),
+            error: "macOS Screen Sharing login failed — check your Mac username and password in Stoa Settings → Phone & API."
+          };
+        }
+        rfbUnavailableReason = err instanceof Error ? err.message : String(err);
+      }
     }
     const display = await getActiveMacDisplay();
     const { x, y, w, h, idx: displayIdx } = display;
@@ -751,12 +1792,12 @@ async function capture(previousHash) {
           width: w,
           height: h,
           ts: Date.now(),
-          error: "Mac screen captured black — display may be locked/asleep, or re-enable Screen Recording for Stoa in macOS System Settings → Privacy & Security."
+          error: rfbUnavailableReason ? \`Mac is locked and Screen Sharing is unreachable (\${rfbUnavailableReason}). Enable Screen Sharing in macOS System Settings → General → Sharing.\` : "Mac screen captured black — display may be locked/asleep. Enable Lock-Screen Unlock (macOS Screen Sharing) in Stoa Settings → Phone & API."
         };
       }
     }
     lastCapturedDisplay = { ...display, at: Date.now() };
-    const hash = crypto4.createHash("sha1").update(\`d\${x},\${y},\${w},\${h}:\`).update(buf).digest("hex");
+    const hash = crypto5.createHash("sha1").update(\`d\${x},\${y},\${w},\${h}:\`).update(buf).digest("hex");
     if (previousHash && hash === previousHash) {
       return { unchanged: true, hash, dataUrl: "", width: w, height: h, ts: Date.now() };
     }
@@ -774,6 +1815,7 @@ async function capture(previousHash) {
   } finally {
     captureInFlight = false;
     await fs.unlink(tmpFile).catch(() => {});
+    await fs.unlink(bmpFile).catch(() => {});
   }
 }
 var MAC_KEY_CODES = {
@@ -896,6 +1938,43 @@ async function executeScreenInputSerial(cmd) {
       return { ok: true };
     }
     wakeMacDisplay(25);
+    if (hasRfbCredentials()) {
+      try {
+        const creds = getRfbCredentials();
+        if (action === "click" || action === "double_click" || action === "right_click") {
+          const rawX = Number(cmd.x ?? 0.5);
+          const rawY = Number(cmd.y ?? 0.5);
+          if (!Number.isFinite(rawX) || !Number.isFinite(rawY)) {
+            return { ok: false, error: "Invalid pointer coordinates" };
+          }
+          await rfbClient.sendPointer(creds, action, rawX, rawY);
+          return { ok: true };
+        }
+        if (action === "scroll") {
+          const rawDy = Number(cmd.dy ?? 0);
+          if (!Number.isFinite(rawDy))
+            return { ok: false, error: "Invalid scroll delta" };
+          await rfbClient.sendPointer(creds, "scroll", 0.5, 0.5, rawDy);
+          return { ok: true };
+        }
+        if (action === "type") {
+          const text = String(cmd.text ?? "").slice(0, 2000);
+          if (text)
+            await rfbClient.sendText(creds, text);
+          return { ok: true };
+        }
+        if (action === "key") {
+          const key = String(cmd.key ?? "");
+          const mods = Array.isArray(cmd.modifiers) ? cmd.modifiers.map(String) : [];
+          const sent = await rfbClient.sendKey(creds, key, mods);
+          return sent ? { ok: true } : { ok: false, error: \`Unsupported key: \${key}\` };
+        }
+      } catch (err) {
+        if (err instanceof RfbError && err.code === "auth_failed") {
+          return { ok: false, error: "macOS Screen Sharing login failed — check username and password." };
+        }
+      }
+    }
     if (action === "click" || action === "double_click" || action === "right_click") {
       const display = lastCapturedDisplay && Date.now() - lastCapturedDisplay.at < 15000 ? lastCapturedDisplay : await getActiveMacDisplay();
       const rawX = Number(cmd.x ?? 0.5);
@@ -2329,7 +3408,7 @@ async function handleChatCompletions(req, res) {
 }
 
 // apps/gateway/src/mcp.ts
-import crypto5 from "node:crypto";
+import crypto6 from "node:crypto";
 import fs2 from "node:fs/promises";
 import path2 from "node:path";
 var TOOLS = [
@@ -2380,7 +3459,7 @@ function addMemory(args) {
   if (!content)
     return { text: "Error: content is required", isError: true };
   const createdAt = Date.now();
-  const id = \`mem-\${createdAt.toString(36)}-\${crypto5.randomBytes(3).toString("hex")}\`;
+  const id = \`mem-\${createdAt.toString(36)}-\${crypto6.randomBytes(3).toString("hex")}\`;
   const scope = String(args.scope || "global").slice(0, 128);
   pendingMemories.unshift({ id, content, enabled: true, scope, createdAt });
   if (pendingMemories.length > MAX_PENDING_MEMORIES) {
@@ -2504,7 +3583,7 @@ async function handleCommand(req, send) {
 }
 
 // apps/gateway/src/pin.ts
-import crypto6 from "node:crypto";
+import crypto7 from "node:crypto";
 var pairPin = config.pairPin;
 var attemptsByIp = new Map;
 var openByIp = new Map;
@@ -2520,7 +3599,7 @@ var MAX_SESSIONS = 60;
 var MAX_SESSIONS_PER_IP = 3;
 var sessions = new Map;
 function renewPairPin() {
-  pairPin = String(crypto6.randomInt(1e5, 1e6));
+  pairPin = String(crypto7.randomInt(1e5, 1e6));
   attempts = 0;
   sessions.clear();
   tellHost({ __stoa_pin: pairPin });
@@ -2535,8 +3614,8 @@ async function openSession(phonePub, ip) {
   const pair = await subtle.generateKey(curve, false, ["deriveBits"]);
   const pub = new Uint8Array(await subtle.exportKey("raw", pair.publicKey));
   const shared = Buffer.from(await subtle.deriveBits({ name: "ECDH", public: peer }, pair.privateKey, 256));
-  const salt = new Uint8Array(crypto6.createHash("sha256").update(PIN_AAD).update(phonePub).update(pub).digest());
-  const id = crypto6.randomUUID();
+  const salt = new Uint8Array(crypto7.createHash("sha256").update(PIN_AAD).update(phonePub).update(pub).digest());
+  const id = crypto7.randomUUID();
   const now = Date.now();
   for (const [key, s] of sessions) {
     if (now - s.at > SESSION_MS)
@@ -2764,8 +3843,13 @@ onHostMessage((msg) => {
     updateRouter(msg);
   else if (msg.type === "screen_access") {
     setScreenShared(msg.enabled);
-    if (!msg.enabled)
+    if (!msg.enabled) {
       stopSharingScreen();
+      resetRfbClient();
+    }
+  } else if (msg.type === "rfb_credentials") {
+    setRfbCredentials(msg.username, msg.password);
+    resetRfbClient();
   } else if (msg.type === "revoke_peer") {
     revokePeer(msg.clientId);
     relayRevoke(msg.clientId);

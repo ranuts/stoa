@@ -22,6 +22,7 @@ import {
   type RemoteIncomingCommand,
 } from "../gateway";
 import { SecretReadError } from "../gateway-credentials";
+import { loadRfbCredentialsSecure } from "../keychain";
 import { type I18nKey, tr } from "../i18n";
 import { isThreadOnScreen, notifyUser } from "../notifications";
 import { formatDisplayRemoteHost, saveCustomRelayUrl } from "../remote-client";
@@ -417,6 +418,7 @@ export function createEngineActions(hooks: EngineActionHooks, loadCredentials = 
     } else {
       store.pairingUnreadable.set(false);
     }
+    const rfbCreds = await loadRfbCredentialsSecure().catch(() => ({ username: "", password: "" }));
     const url = await startLocalGateway({
       localUpstream: store.baseUrl(),
       cloudUpstream: store.cloudConfig().baseUrl,
@@ -430,6 +432,8 @@ export function createEngineActions(hooks: EngineActionHooks, loadCredentials = 
       onPhonePaired: (name) => showNotice(tr(store.locale(), "notices.phonePaired", { name })),
       phoneAccess: store.phoneAccess() && pairing !== null,
       phoneScreenControl: store.phoneScreenControl(),
+      rfbUsername: rfbCreds.username,
+      rfbPassword: rfbCreds.password,
       relayOrigin,
       onRemoteCommand: hooks.onRemoteCommand,
       onPeersChange: (peers) => store.connectedMobilePeers.set(peers),

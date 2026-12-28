@@ -22,6 +22,17 @@ export function setScreenShared(enabled: boolean): void {
   isScreenAllowed = enabled;
 }
 
+const rfbState = {
+  username: (config.rfbUsername ?? "").trim(),
+  password: config.rfbPassword ?? "",
+};
+export const getRfbCredentials = () => ({ username: rfbState.username, password: rfbState.password });
+export const hasRfbCredentials = () => Boolean(rfbState.password);
+export function setRfbCredentials(username: string, password: string): void {
+  rfbState.username = username.trim();
+  rfbState.password = password;
+}
+
 /** Where cloud requests go; the desktop app changes it while the gateway runs. */
 export const router = {
   cloudUpstream: trimSlash(config.cloudUpstream),

@@ -6,8 +6,8 @@ import { hostName, lanIp } from "./net.ts";
 import { revokePeer } from "./peers.ts";
 import { isRelayConfigured, relayDesktopState, relayRevoke, startRelay, stopSharingScreen } from "./relay.ts";
 import { handleRequest } from "./routes.ts";
-import { keepMacAwake, sweepStaleScreenFrames } from "./screen.ts";
-import { ALLOW_LAN, PORT, setScreenShared, updateRouter } from "./settings.ts";
+import { keepMacAwake, resetRfbClient, sweepStaleScreenFrames } from "./screen.ts";
+import { ALLOW_LAN, PORT, setRfbCredentials, setScreenShared, updateRouter } from "./settings.ts";
 import { errorText, HttpError, sendJson } from "./util.ts";
 
 function fail(message: string): never {
@@ -27,7 +27,13 @@ onHostMessage((msg) => {
   } else if (msg.type === "router_config") updateRouter(msg);
   else if (msg.type === "screen_access") {
     setScreenShared(msg.enabled);
-    if (!msg.enabled) stopSharingScreen();
+    if (!msg.enabled) {
+      stopSharingScreen();
+      resetRfbClient();
+    }
+  } else if (msg.type === "rfb_credentials") {
+    setRfbCredentials(msg.username, msg.password);
+    resetRfbClient();
   } else if (msg.type === "revoke_peer") {
     revokePeer(msg.clientId);
     relayRevoke(msg.clientId);

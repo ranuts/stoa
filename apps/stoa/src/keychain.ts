@@ -295,3 +295,35 @@ export async function saveSearchApiKeySecure(apiKey: string): Promise<boolean> {
 export async function loadSearchApiKeySecure(): Promise<string> {
   return loadCloudApiKeySecure("web-search");
 }
+
+export interface RfbCredentialsStored {
+  username: string;
+  password: string;
+}
+
+export async function saveRfbCredentialsSecure(
+  username: string,
+  password: string,
+): Promise<boolean> {
+  const cleanUser = username.trim();
+  const cleanPass = password;
+  if (!cleanPass) return saveCloudApiKeySecure("", "screen-sharing-rfb");
+  return saveCloudApiKeySecure(
+    JSON.stringify({ username: cleanUser, password: cleanPass }),
+    "screen-sharing-rfb",
+  );
+}
+
+export async function loadRfbCredentialsSecure(): Promise<RfbCredentialsStored> {
+  const raw = await loadCloudApiKeySecure("screen-sharing-rfb");
+  if (!raw) return { username: "", password: "" };
+  try {
+    const parsed = JSON.parse(raw) as Partial<RfbCredentialsStored>;
+    return {
+      username: typeof parsed.username === "string" ? parsed.username.trim() : "",
+      password: typeof parsed.password === "string" ? parsed.password : "",
+    };
+  } catch {
+    return { username: "", password: "" };
+  }
+}

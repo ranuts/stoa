@@ -11,11 +11,17 @@ import { mayControlScreen } from "./desktop-state.ts";
 import type { PhoneCommand } from "./envelope.ts";
 import { config } from "./host.ts";
 import { getDesktopHostCapabilities } from "./platform/host-adapter.ts";
-import { DATA_DIR, isScreenShared } from "./settings.ts";
+import { bgraToBmp, LocalRfbClient, RfbError } from "./rfb-client.ts";
+import { DATA_DIR, getRfbCredentials, hasRfbCredentials, isScreenShared } from "./settings.ts";
 import { errorText } from "./util.ts";
 
 const execFileAsync = promisify(execFile);
+const rfbClient = new LocalRfbClient(5900);
 let frameSeq = 0;
+
+export function resetRfbClient(): void {
+  rfbClient.disconnect();
+}
 
 /** What the failed program printed says more than the exit status. */
 const commandError = (err: unknown): string =>
@@ -199,6 +205,8 @@ async function capture(previousHash: string): Promise<ScreenFrame | null> {
   const screenDir = DATA_DIR ? path.join(DATA_DIR, "screen-tmp") : path.join(os.tmpdir(), `stoa-screen-${process.pid}`);
   const randHex = crypto.randomBytes(8).toString("hex");
   const tmpFile = path.join(screenDir, `frame-${++frameSeq}-${randHex}.jpg`);
+  const bmpFile = path.join(screenDir, `frame-${frameSeq}-${randHex}.bmp`);
+  let rfbUnavailableReason = "";
   try {
     await fs.mkdir(screenDir, { recursive: true, mode: 0o700 });
     const needsSleepCheck = Date.now() - lastDisplayWakeAt >= 8000;
@@ -207,6 +215,46 @@ async function capture(previousHash: string): Promise<ScreenFrame | null> {
     if (wasAsleep) {
       await new Promise((r) => setTimeout(r, 550));
     }
+
+    if (hasRfbCredentials()) {
+      try {
+        const frame = await rfbClient.captureFrame(getRfbCredentials());
+        await fs.writeFile(bmpFile, bgraToBmp(frame.width, frame.height, frame.bgra));
+        await execFileAsync(
+          "/usr/bin/sips",
+          ["-Z", "1280", "-s", "format", "jpeg", "-s", "formatOptions", "58", bmpFile, "--out", tmpFile],
+          { timeout: 4000 },
+        );
+        const buf = await fs.readFile(tmpFile);
+        const hash = crypto
+          .createHash("sha1")
+          .update(`rfb:${frame.width}x${frame.height}:`)
+          .update(buf)
+          .digest("hex");
+        if (previousHash && hash === previousHash) {
+          return { unchanged: true, hash, dataUrl: "", width: frame.width, height: frame.height, ts: Date.now() };
+        }
+        return {
+          dataUrl: `data:image/jpeg;base64,${buf.toString("base64")}`,
+          hash,
+          width: frame.width,
+          height: frame.height,
+          ts: Date.now(),
+        };
+      } catch (err) {
+        if (err instanceof RfbError && err.code === "auth_failed") {
+          return {
+            dataUrl: "",
+            width: 0,
+            height: 0,
+            ts: Date.now(),
+            error: "macOS Screen Sharing login failed — check your Mac username and password in Stoa Settings → Phone & API.",
+          };
+        }
+        rfbUnavailableReason = err instanceof Error ? err.message : String(err);
+      }
+    }
+
     const display = await getActiveMacDisplay();
     const { x, y, w, h, idx: displayIdx } = display;
     const captureArgs =
@@ -231,7 +279,9 @@ async function capture(previousHash: string): Promise<ScreenFrame | null> {
           width: w,
           height: h,
           ts: Date.now(),
-          error: "Mac screen captured black — display may be locked/asleep, or re-enable Screen Recording for Stoa in macOS System Settings → Privacy & Security.",
+          error: rfbUnavailableReason
+            ? `Mac is locked and Screen Sharing is unreachable (${rfbUnavailableReason}). Enable Screen Sharing in macOS System Settings → General → Sharing.`
+            : "Mac screen captured black — display may be locked/asleep. Enable Lock-Screen Unlock (macOS Screen Sharing) in Stoa Settings → Phone & API.",
         };
       }
     }
@@ -256,6 +306,7 @@ async function capture(previousHash: string): Promise<ScreenFrame | null> {
   } finally {
     captureInFlight = false;
     await fs.unlink(tmpFile).catch(() => {});
+    await fs.unlink(bmpFile).catch(() => {});
   }
 }
 
@@ -354,6 +405,42 @@ async function executeScreenInputSerial(cmd: PhoneCommand): Promise<CommandAnswe
       return { ok: true };
     }
     wakeMacDisplay(25);
+    if (hasRfbCredentials()) {
+      try {
+        const creds = getRfbCredentials();
+        if (action === "click" || action === "double_click" || action === "right_click") {
+          const rawX = Number(cmd.x ?? 0.5);
+          const rawY = Number(cmd.y ?? 0.5);
+          if (!Number.isFinite(rawX) || !Number.isFinite(rawY)) {
+            return { ok: false, error: "Invalid pointer coordinates" };
+          }
+          await rfbClient.sendPointer(creds, action, rawX, rawY);
+          return { ok: true };
+        }
+        if (action === "scroll") {
+          const rawDy = Number(cmd.dy ?? 0);
+          if (!Number.isFinite(rawDy)) return { ok: false, error: "Invalid scroll delta" };
+          await rfbClient.sendPointer(creds, "scroll", 0.5, 0.5, rawDy);
+          return { ok: true };
+        }
+        if (action === "type") {
+          const text = String(cmd.text ?? "").slice(0, 2000);
+          if (text) await rfbClient.sendText(creds, text);
+          return { ok: true };
+        }
+        if (action === "key") {
+          const key = String(cmd.key ?? "");
+          const mods = Array.isArray(cmd.modifiers) ? cmd.modifiers.map(String) : [];
+          const sent = await rfbClient.sendKey(creds, key, mods);
+          return sent ? { ok: true } : { ok: false, error: `Unsupported key: ${key}` };
+        }
+      } catch (err) {
+        if (err instanceof RfbError && err.code === "auth_failed") {
+          return { ok: false, error: "macOS Screen Sharing login failed — check username and password." };
+        }
+        // Fall through to JXA when Screen Sharing is not running on port 5900
+      }
+    }
     if (action === "click" || action === "double_click" || action === "right_click") {
       // Click against the display the phone is actually viewing when captured recently
       const display =
