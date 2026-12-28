@@ -7,10 +7,9 @@ import type { PendingWebSetupState } from "../components/WebSetupModal";
 import type { SettingsTab } from "../components/EngineDrawer";
 import type { StreamingOverlay } from "../components/MessageList";
 import type { RightDockTab } from "../components/WorkspacePanel";
-import type { DetectedCliAgent } from "../cli-backend";
-import { DEFAULT_CLOUD } from "../inference/cloud-presets";
+import { providerModelName, type DetectedCliAgent } from "../cli-backend";
+import { DEFAULT_CLOUD, detectCloudProvider } from "../inference/cloud-presets";
 import { cleanModelDisplayName } from "../desktop-bridge";
-import { friendlyModelName } from "../inference/model-names";
 import type { DiscoveredGguf, DownloadProgress, LocalModelPaths, SpecMode } from "../inference/engine";
 import { buildHardwareProfile, type ContextMode, type HardwareProfile } from "../inference/fit";
 import {
@@ -321,7 +320,10 @@ export function createAppStore(mobile: boolean) {
   );
 
   const currentModelDisplay = computed(() => {
-    if (routeTarget() === "cloud") return friendlyModelName(cloudConfig().model);
+    if (routeTarget() === "cloud") {
+      const { baseUrl, model } = cloudConfig();
+      return providerModelName(detectCloudProvider(baseUrl, cloudProviderUrls())?.id, model);
+    }
     const running = allModels().find((m) => m.id === runningModelId());
     if (running) return running.name;
     if (status().state === "online" && status().modelName) {

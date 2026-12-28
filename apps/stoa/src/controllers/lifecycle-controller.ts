@@ -1,7 +1,14 @@
 import { batch, cleanup, effect, lifecycle, Storage, untracked, UrlScheme } from "nsh";
-import { cliDetectionDone, readyCliProviderIds } from "../cli-backend";
+import {
+  cliDetectionDone,
+  cliModelInfo,
+  isOlderCliModel,
+  providerModelName,
+  quickProviderModels,
+  readyCliProviderIds,
+} from "../cli-backend";
 import { configureDeclinedParamStore, restoreKvSlot, saveKvSlot } from "../inference/client";
-import { CLOUD_PROVIDERS, detectCloudProvider, isCloudConfigReady, quickModels } from "../inference/cloud-presets";
+import { CLOUD_PROVIDERS, detectCloudProvider, isCloudConfigReady } from "../inference/cloud-presets";
 import { getEngineRssMb } from "../inference/engine";
 import { detectHardwareProfile } from "../inference/fit";
 import {
@@ -575,13 +582,18 @@ export function registerAppLifecycle(hooks: AppLifecycleHooks): { saveNow: () =>
       });
       const inUse =
         curTarget === "cloud" && curCloud.baseUrl === (urls[prov.id]?.trim() || prov.baseUrl);
-      for (const modelName of quickModels(prov, fetchedModels[prov.id], inUse ? curCloud.model : undefined)) {
+      const quick = quickProviderModels(prov, fetchedModels[prov.id], inUse ? curCloud.model : undefined);
+      const older = (fetchedModels[prov.id] ?? []).filter(
+        (m) => isOlderCliModel(prov.id, m) && !quick.includes(m),
+      );
+      for (const modelName of [...quick, ...older]) {
         availableModels.push({
           id: `cloud:${prov.id}:${modelName}`,
-          label: modelName,
+          label: providerModelName(prov.id, modelName),
           provider: prov.label,
           kind: isCli ? "cli" : "cloud",
           active: inUse && curCloud.model === modelName,
+          older: older.includes(modelName) || undefined,
         });
       }
     }
@@ -656,6 +668,7 @@ export function registerAppLifecycle(hooks: AppLifecycleHooks): { saveNow: () =>
     store.cloudProviderModels,
     readyCliProviderIds,
     cliDetectionDone,
+    cliModelInfo,
     providerHealthVersion,
     store.workspaceDir,
     store.permissionMode,

@@ -1,4 +1,4 @@
-import { computed, Scroll, Text, View } from "nsh";
+import { computed, effect, Scroll, signal, Text, View } from "nsh";
 import type { RemoteAvailableModel } from "../gateway";
 import { tr, type I18nKey, type Locale } from "../i18n";
 import { hapticSelection } from "../mobile-haptics";
@@ -25,10 +25,16 @@ const GROUPS: Array<{ kind: RemoteAvailableModel["kind"]; label: I18nKey }> = [
 /** Picks what the paired computer answers with: automatic, or one of its local, subscription or cloud models. */
 export function RemoteModelSheet(props: RemoteModelSheetProps) {
   const L = (k: I18nKey, p?: Record<string, string | number>) => tr(props.locale(), k, p);
+  const showOlder = signal(false);
+  effect(() => {
+    if (!props.open()) showOlder.set(false);
+  });
   const groups = computed(() =>
-    GROUPS.map((g) => ({ ...g, models: props.models().filter((m) => m.kind === g.kind) })).filter(
-      (g) => g.models.length > 0,
-    ),
+    GROUPS.map((g) => {
+      const all = props.models().filter((m) => m.kind === g.kind);
+      const models = showOlder() ? all : all.filter((m) => !m.older);
+      return { ...g, models, total: all.length, hasOlder: all.some((m) => m.older) };
+    }).filter((g) => g.total > 0),
   );
   const detail = (m: RemoteAvailableModel) =>
     m.kind !== "local"
@@ -107,6 +113,22 @@ export function RemoteModelSheet(props: RemoteModelSheetProps) {
                       })
                     }
                   </Each>
+                  <If when={group().hasOlder}>
+                    <View
+                      role="button"
+                      class="min-h-12 px-3 py-2 rounded-xl flex-row items-center active:bg-muted transition-colors"
+                      onPress={() => {
+                        hapticSelection();
+                        showOlder.update((v) => !v);
+                      }}
+                    >
+                      <Text class="text-sm text-muted-foreground">
+                        {showOlder()
+                          ? L("models.showFewerModels")
+                          : L("models.showAllModels", { count: group().total })}
+                      </Text>
+                    </View>
+                  </If>
                 </View>
               )}
             </Each>

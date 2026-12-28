@@ -1,6 +1,6 @@
 import { cleanup, Clipboard, colorScheme, computed, effect, signal, Text, View } from "nsh";
 import { Input, Tooltip } from "nsh/base";
-import { probeCliModelsByBaseUrl } from "../../cli-backend";
+import { isOlderCliModel, probeCliModelsByBaseUrl, providerModelName } from "../../cli-backend";
 import { Icon } from "../Icon";
 import {
   CLOUD_PROVIDERS,
@@ -11,7 +11,6 @@ import {
 } from "../../inference/cloud-presets";
 import { evaluateModelFit, wiredLimitCommand } from "../../inference/fit";
 import { tr, type I18nKey } from "../../i18n";
-import { friendlyModelName } from "../../inference/model-names";
 import { MODELS, type ModelSpec } from "../../inference/models";
 import { connectOpenRouterOAuthPkce } from "../../openrouter-oauth";
 import {
@@ -319,7 +318,7 @@ export function ModelsTab(props: SettingsModalProps) {
             <View class="flex-1 min-w-0">
               <Text class="text-sm font-medium text-foreground" style={{ numberOfLines: 1 }}>
                 {props.routeTarget() === "cloud"
-                  ? friendlyModelName(props.cloudConfig().model) || L("models.notSelected")
+                  ? providerModelName(activeCloudProviderId() ?? undefined, props.cloudConfig().model) || L("models.notSelected")
                   : props.runningModelId()
                     ? localModelName(props.runningModelId() ?? "")
                     : L("models.localStandby")}
@@ -505,6 +504,12 @@ export function ModelsTab(props: SettingsModalProps) {
                   const fetched = props.cloudProviderModels()[prov().id];
                   return fetched && fetched.length > 0 ? fetched : prov().models;
                 };
+                const shortModels = () =>
+                  availModels()
+                    .filter(
+                      (m) => !isOlderCliModel(prov().id, m) || m === props.cloudConfig().model,
+                    )
+                    .slice(0, 12);
                 const isConfigured = () =>
                   hasKey() ||
                   (Boolean(prov().allowEmptyKey) &&
@@ -728,7 +733,7 @@ export function ModelsTab(props: SettingsModalProps) {
                                 of={
                                   showAllProviderModels()[prov().id]
                                     ? availModels()
-                                    : availModels().slice(0, 12)
+                                    : shortModels()
                                 }
                                 key={(id) => id}
                               >
@@ -763,13 +768,13 @@ export function ModelsTab(props: SettingsModalProps) {
                                             : "text-foreground"
                                         }`}
                                       >
-                                        {friendlyModelName(modelId())}
+                                        {providerModelName(prov().id, modelId())}
                                       </Text>
                                     </View>
                                   );
                                 }}
                               </Each>
-                              <If when={availModels().length > 12}>
+                              <If when={availModels().length > shortModels().length}>
                                 <View
                                   role="button"
                                   class="px-2.5 py-1 rounded-lg bg-background border border-border/80 hover:bg-muted/80"

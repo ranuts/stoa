@@ -5,7 +5,8 @@ import { signal } from "nsh";
 import type { AcpContentBlock, AcpNormalizedToolEvent } from "@stoa/core/protocol";
 import { getOrCreateAcpClient, probeAcpServer, type AcpServerLaunchSpec } from "./acp-client";
 import type { StreamChatResult } from "./inference/client";
-import type { CloudProviderId } from "./inference/cloud-presets";
+import { quickModels, type CloudProviderId, type CloudProviderPreset } from "./inference/cloud-presets";
+import { friendlyModelName } from "./inference/model-names";
 import { detectPlatform, nvmBinDirs, userProgramEnv, userProgramPath } from "./platform";
 import { maskSecretsForCloud } from "./secret-mask";
 import type { ChatMessage, ReasoningEffort, Session, TurnMetrics } from "./types";
@@ -44,6 +45,39 @@ export type CliAuthStatus = "ready" | "needs_login" | "not_installed" | "unknown
 /** Reactive map of CLI providerIds (`claude-cli`/`codex-cli`/`gemini-cli`/`agy-cli`) that are installed & logged in. */
 export const readyCliProviderIds = signal<Record<string, boolean>>({});
 export const cliDetectionDone = signal<boolean>(false);
+
+/** A model as the CLI itself names it. */
+export interface CliModelInfo {
+  /** What the CLI takes as `--model`; an alias such as `opus` follows the newest version. */
+  id: string;
+  name: string;
+  /** Superseded: still works, but does not belong in a short list. */
+  isOlder: boolean;
+}
+
+/** What each CLI last said about its models. Empty for one that cannot say. */
+export const cliModelInfo = signal<Partial<Record<CloudProviderId, CliModelInfo[]>>>({});
+
+/** The name to show for a provider's model, with its version when the CLI told it. */
+export function providerModelName(providerId: string | undefined, model: string): string {
+  const known = cliModelInfo()[providerId as CloudProviderId]?.find((m) => m.id === model);
+  return known?.name ?? friendlyModelName(model);
+}
+
+export function isOlderCliModel(providerId: CloudProviderId, model: string): boolean {
+  return cliModelInfo()[providerId]?.find((m) => m.id === model)?.isOlder === true;
+}
+
+/** `quickModels`, but what the CLI itself recommends when it told which models are current. */
+export function quickProviderModels(
+  prov: CloudProviderPreset,
+  fetched?: string[],
+  current?: string,
+): string[] {
+  if (!cliModelInfo()[prov.id] || !fetched?.length) return quickModels(prov, fetched, current);
+  const currentOnes = fetched.filter((m) => !isOlderCliModel(prov.id, m));
+  return [...new Set([...(current ? [current] : []), ...currentOnes])];
+}
 
 export interface DetectedCliAgent {
   id: CliAgentId;
@@ -109,6 +143,7 @@ export interface CliProbeContext {
     args: string[],
     programEnv: string[],
     timeoutMs?: number,
+    stdinText?: string,
   ) => Promise<{ code: number; stdout: string; stderr: string }>;
 }
 
@@ -194,17 +229,20 @@ async function runCliProbe(
   args: string[],
   programEnv: string[],
   timeoutMs = 3500,
+  stdinText?: string,
 ): Promise<{ code: number; stdout: string; stderr: string }> {
   const isWin = detectPlatform() === "windows";
   return new Promise((resolve) => {
     let stdout = "";
     let stderr = "";
+    const stdin = stdinText === undefined ? {} : { stdin: "pipe" as const };
     try {
       const child = isWin
-        ? spawn(binaryPath, args, { lines: true, timeoutMs })
+        ? spawn(binaryPath, args, { lines: true, timeoutMs, ...stdin })
         : spawn("/usr/bin/env", [...programEnv, binaryPath, ...args], {
             lines: true,
             timeoutMs,
+            ...stdin,
           });
       child.on("stdout", (line) => {
         if (stdout.length < 16_384) stdout += `${line}\n`;
@@ -215,6 +253,10 @@ async function runCliProbe(
       child.on("exit", (res) => {
         resolve({ code: res.code ?? -1, stdout: stdout.trim(), stderr: stderr.trim() });
       });
+      if (stdinText !== undefined) {
+        child.write(stdinText);
+        child.end();
+      }
     } catch {
       resolve({ code: -1, stdout: "", stderr: "" });
     }
@@ -783,6 +825,85 @@ export function parseAgyStreamLine(line: string): ParsedCliDelta | null {
   return null;
 }
 
+/** Asks for the account's models without starting a turn. The user's hooks and MCP servers stay off. */
+const CLAUDE_MODELS_ARGS = [
+  "-p",
+  "--input-format",
+  "stream-json",
+  "--output-format",
+  "stream-json",
+  "--verbose",
+  "--no-session-persistence",
+  "--strict-mcp-config",
+  "--settings",
+  JSON.stringify({ disableAllHooks: true }),
+];
+const CLAUDE_MODELS_REQUEST = `${JSON.stringify({
+  type: "control_request",
+  request_id: "models",
+  request: { subtype: "initialize" },
+})}\n`;
+/** Takes about a second; a cold start on a busy computer takes longer. */
+const CLAUDE_MODELS_TIMEOUT_MS = 10_000;
+const CLAUDE_MODELS_MAX_AGE_MS = 60 * 60_000;
+
+/** Reads the models from the answer to `initialize`; empty when this version of the CLI gives none. */
+export function parseClaudeModelsOutput(raw: string): CliModelInfo[] {
+  for (const line of raw.split("\n")) {
+    if (!line.includes('"control_response"')) continue;
+    try {
+      const msg = JSON.parse(line) as {
+        response?: {
+          response?: { models?: Array<{ value?: unknown; displayName?: unknown; overflow?: unknown }> };
+        };
+      };
+      const models = msg.response?.response?.models;
+      if (!Array.isArray(models)) continue;
+      return models.flatMap((m) =>
+        // "default" is one of the others under a second name
+        typeof m.value === "string" && m.value && m.value !== "default"
+          ? [
+              {
+                id: m.value,
+                name:
+                  typeof m.displayName === "string" && m.displayName
+                    ? m.displayName
+                    : friendlyModelName(m.value),
+                isOlder: m.overflow === true,
+              },
+            ]
+          : [],
+      );
+    } catch {
+      // Not the answer; the next line may be
+    }
+  }
+  return [];
+}
+
+let claudeModels: { key: string; at: number; models: CliModelInfo[] } | null = null;
+
+/** The models of the signed-in account, asked again after an update, another login or an hour. */
+async function readClaudeModels(ctx: CliProbeContext, accountLabel = ""): Promise<CliModelInfo[]> {
+  const version = await ctx.runProbe(ctx.binaryPath, ["--version"], ctx.programEnv, 3000);
+  const key = [ctx.binaryPath, version.stdout, accountLabel].join("\n");
+  const isFresh =
+    claudeModels?.key === key && Date.now() - claudeModels.at < CLAUDE_MODELS_MAX_AGE_MS;
+  if (claudeModels && isFresh) return claudeModels.models;
+  const res = await ctx.runProbe(
+    ctx.binaryPath,
+    CLAUDE_MODELS_ARGS,
+    ctx.programEnv,
+    CLAUDE_MODELS_TIMEOUT_MS,
+    CLAUDE_MODELS_REQUEST,
+  );
+  const models = parseClaudeModelsOutput(res.stdout);
+  if (models.length > 0) claudeModels = { key, at: Date.now(), models };
+  // No answer this time says nothing against what the same program said before
+  else if (claudeModels?.key === key) return claudeModels.models;
+  return models;
+}
+
 const claudeDriver: CliAgentDriver = {
   definition: {
     id: "claude",
@@ -817,9 +938,19 @@ const claudeDriver: CliAgentDriver = {
         // ignore missing settings
       }
     }
+    const reported = parsed.authStatus === "ready" ? await readClaudeModels(ctx, parsed.accountLabel) : [];
+    const ids = reported.length > 0 ? reported.map((m) => m.id) : this.definition.models;
+    const known = reported.length > 0 ? reported : undefined;
+    cliModelInfo.update((prev) =>
+      prev["claude-cli"] === known ? prev : { ...prev, "claude-cli": known },
+    );
     return {
       ...parsed,
-      discoveredModels: mergeUniqueModels(extraModels, this.definition.models),
+      discoveredModels: mergeUniqueModels(
+        // The first is what a new connection and a failover use: the user's own choice, or the default
+        [...extraModels, ...ids.filter((id) => id === this.definition.defaultModel)],
+        ids,
+      ),
     };
   },
   buildSpawnArgs(input) {

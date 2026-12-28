@@ -1,7 +1,12 @@
 import { computed, effect, keyboardFrame, Scroll, signal, Text, View } from "nsh";
 import { Input } from "nsh/base";
-import { cliDetectionDone, readyCliProviderIds } from "../cli-backend";
-import { CLOUD_PROVIDERS, detectCloudProvider, quickModels, type CloudProviderId } from "../inference/cloud-presets";
+import {
+  cliDetectionDone,
+  providerModelName,
+  quickProviderModels,
+  readyCliProviderIds,
+} from "../cli-backend";
+import { CLOUD_PROVIDERS, detectCloudProvider, type CloudProviderId } from "../inference/cloud-presets";
 import { commandDesc, commandLabel } from "../commands";
 import { tr, type I18nKey } from "../i18n";
 import { friendlyModelName } from "../inference/model-names";
@@ -101,11 +106,12 @@ export function ComposerPopovers(props: ComposerPopoversProps) {
       const inUse = curCloudUrl === (urls[prov.id]?.trim() || prov.baseUrl);
       const list = q
         ? fetched[prov.id]?.length ? fetched[prov.id] : prov.models
-        : quickModels(prov, fetched[prov.id], inUse ? props.cloudConfig().model : undefined);
+        : quickProviderModels(prov, fetched[prov.id], inUse ? props.cloudConfig().model : undefined);
       for (const m of list) {
         if (
           q &&
           !m.toLowerCase().includes(q) &&
+          !providerModelName(prov.id, m).toLowerCase().includes(q) &&
           !prov.label.toLowerCase().includes(q) &&
           !prov.id.toLowerCase().includes(q)
         ) {
@@ -455,7 +461,7 @@ export function ComposerPopovers(props: ComposerPopoversProps) {
                             class="text-sm font-medium text-foreground flex-1"
                             style={{ numberOfLines: 1 }}
                           >
-                            {item().model}
+                            {providerModelName(item().providerId, item().model)}
                           </Text>
                         </View>
                         <View class="px-1.5 py-0.5 rounded-md bg-secondary border border-border">

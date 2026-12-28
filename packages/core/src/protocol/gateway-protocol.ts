@@ -91,6 +91,8 @@ export interface RemoteAvailableModel {
   kind: "local" | "cli" | "cloud";
   active: boolean;
   loaded?: boolean;
+  /** Superseded by a newer one: shown only on request. */
+  older?: boolean;
 }
 
 export interface RemoteProviderHealth {
