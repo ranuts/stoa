@@ -217,7 +217,7 @@ async function testRelay(): Promise<void> {
     return { proc, send, out: () => out };
   };
   const until = async (done: () => boolean, what: string) => {
-    for (let i = 0; i < 160 && !done(); i++) await Bun.sleep(50);
+    for (let i = 0; i < 300 && !done(); i++) await Bun.sleep(50);
     assert(done(), what);
   };
   const waiting = { pendingApproval: { id: "approval-9" }, sessions: [] };

@@ -46,6 +46,48 @@ export interface QueuedPrompt extends QueuedItem {
   workspaceDir: string;
 }
 
+const remoteQueuedImageCache = new Map<
+  string,
+  { images: ImageAttachment[]; imageOnly: boolean; at: number }
+>();
+
+function remoteQueuedKey(sessionId: string, text: string): string {
+  return `${sessionId}::${text}`;
+}
+
+export function cacheRemoteQueuedImages(
+  sessionId: string,
+  queuedText: string,
+  images: ImageAttachment[],
+  imageOnly: boolean,
+): void {
+  if (images.length === 0) return;
+  const now = Date.now();
+  for (const [k, v] of remoteQueuedImageCache) {
+    if (now - v.at > 30 * 60_000) remoteQueuedImageCache.delete(k);
+  }
+  if (remoteQueuedImageCache.size >= 20) {
+    const oldest = remoteQueuedImageCache.keys().next().value;
+    if (oldest) remoteQueuedImageCache.delete(oldest);
+  }
+  remoteQueuedImageCache.set(remoteQueuedKey(sessionId, queuedText), {
+    images: [...images],
+    imageOnly,
+    at: now,
+  });
+}
+
+export function takeCachedRemoteQueuedImages(
+  sessionId: string,
+  queuedText: string,
+): { images: ImageAttachment[]; imageOnly: boolean } | null {
+  const key = remoteQueuedKey(sessionId, queuedText);
+  const entry = remoteQueuedImageCache.get(key);
+  if (!entry) return null;
+  remoteQueuedImageCache.delete(key);
+  return { images: entry.images, imageOnly: entry.imageOnly };
+}
+
 /** Names a request that is nothing but pictures. */
 const requestLabel = (text: string, images: ImageAttachment[]): string =>
   text || (images.length > 0 ? `[${images.length} image${images.length > 1 ? "s" : ""}]` : "");
@@ -382,6 +424,9 @@ export function createTurnController(hooks: TurnControllerHooks) {
           messages: [...s.messages, sent],
         }));
       } else {
+        if (pendingImgs.length > 0) {
+          cacheRemoteQueuedImages(target.id, queuedText, pendingImgs, !text);
+        }
         store.queued.update((list) => [
           ...list,
           { id: optQueueId, sessionId: target.id, text: queuedText, supplement: false },

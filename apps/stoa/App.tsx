@@ -58,7 +58,11 @@ import {
 import { runTask } from "./src/controllers/scheduler";
 import { registerGlobalKeymap } from "./src/controllers/shortcuts";
 import { dispatchSlashCommand } from "./src/controllers/slash-actions";
-import { createTurnController, type QueuedPrompt } from "./src/controllers/turn-controller";
+import {
+  createTurnController,
+  takeCachedRemoteQueuedImages,
+  type QueuedPrompt,
+} from "./src/controllers/turn-controller";
 import { createVoiceController } from "./src/controllers/voice-controller";
 import { createWorkSheet } from "./src/controllers/work-sheet";
 import type { DetectedCliAgent } from "./src/cli-backend";
@@ -870,8 +874,15 @@ function App() {
           const item = store.queued().find((q) => q.id === id);
           if (!item) return;
           store.queued.update((list) => list.filter((q) => q.id !== id));
-          const curDraft = store.draft().trim();
-          store.draft.set(curDraft ? `${item.text}\n${curDraft}` : item.text, item.sessionId);
+          const cachedImgs = takeCachedRemoteQueuedImages(item.sessionId, item.text);
+          if (cachedImgs && cachedImgs.images.length > 0) {
+            const curImgs = store.pendingImages();
+            store.pendingImages.set([...cachedImgs.images, ...curImgs].slice(0, 4), item.sessionId);
+          }
+          if (!cachedImgs?.imageOnly) {
+            const curDraft = store.draft().trim();
+            store.draft.set(curDraft ? `${item.text}\n${curDraft}` : item.text, item.sessionId);
+          }
           focusComposer();
           if (!id.startsWith("opt-q-")) {
             void sendRemoteRemoveQueued(cfg, id).catch((err) => {
@@ -887,6 +898,7 @@ function App() {
         const cfg = !desktop ? store.remoteDesktop() : null;
         if (cfg) {
           const item = store.queued().find((q) => q.id === id);
+          if (item) takeCachedRemoteQueuedImages(item.sessionId, item.text);
           store.queued.update((list) => list.filter((q) => q.id !== id));
           if (!id.startsWith("opt-q-")) {
             void sendRemoteRemoveQueued(cfg, id).catch((err) => {

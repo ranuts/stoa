@@ -15,6 +15,7 @@ import type { PressEvent } from "nsh";
 import type { DesktopHostCapabilities } from "../gateway-protocol";
 import { tr, type I18nKey, type Locale } from "../i18n";
 import { hapticImpact, hapticSelection } from "../mobile-haptics";
+import { Icon } from "./Icon";
 import { Z_LAYER } from "./ui/layers";
 import {
   fetchRemoteScreenFrame,
@@ -69,6 +70,7 @@ export function RemoteScreenModal(props: RemoteScreenModalProps) {
   const imageError = signal<string | null>(null);
   const liveMode = signal(true);
   const zoomed = signal(false);
+  const passwordMode = signal(false);
   const textDraft = signal("");
   const viewportSize = signal<{ w: number; h: number }>({ w: 0, h: 0 });
   const canvasSize = signal<{ w: number; h: number }>({ w: 0, h: 0 });
@@ -130,6 +132,7 @@ export function RemoteScreenModal(props: RemoteScreenModalProps) {
       if (resetModes) {
         liveMode.set(true);
         zoomed.set(false);
+        passwordMode.set(false);
       }
     });
   };
@@ -379,8 +382,14 @@ export function RemoteScreenModal(props: RemoteScreenModalProps) {
   const sendTypedText = () => {
     const text = textDraft();
     if (!text) return;
+    const autoEnter = passwordMode();
     textDraft.set("");
     triggerInput({ action: "type", text });
+    if (autoEnter) {
+      setTimeout(() => {
+        triggerInput({ action: "key", key: "Enter" });
+      }, 120);
+    }
   };
 
   const requestManualSnapshot = () => {
@@ -765,19 +774,41 @@ export function RemoteScreenModal(props: RemoteScreenModalProps) {
           </Scroll>
 
           <View class="flex-row items-center gap-2">
+            <View
+              role="button"
+              accessibilityLabel={L("remote.passwordModeToggle")}
+              class={`w-11 h-11 rounded-lg border items-center justify-center active:scale-95 transition-all shrink-0 ${
+                passwordMode()
+                  ? "bg-amber-500/20 border-amber-500/60"
+                  : "bg-zinc-800 border-zinc-700/80"
+              }`}
+              onPress={() => {
+                hapticSelection();
+                passwordMode.update((v) => !v);
+              }}
+            >
+              <Icon name="lock" size={15} tone={passwordMode() ? "foreground" : "muted"} />
+            </View>
             <Input
               class="flex-1 h-11 px-3 rounded-lg bg-zinc-950 border border-zinc-700 text-xs text-zinc-100 placeholder:text-muted-foreground"
-              placeholder={L("remote.typePlaceholder")}
+              placeholder={
+                passwordMode() ? L("remote.passwordPlaceholder") : L("remote.typePlaceholder")
+              }
+              masked={passwordMode()}
               value={textDraft()}
               onChange={(e) => textDraft.set(e.value)}
               onSubmit={sendTypedText}
             />
             <View
               role="button"
-              class="h-11 px-4 rounded-lg bg-sky-500 items-center justify-center active:scale-95"
+              class={`h-11 px-3.5 rounded-lg items-center justify-center active:scale-95 shrink-0 ${
+                passwordMode() ? "bg-amber-500" : "bg-sky-500"
+              }`}
               onPress={sendTypedText}
             >
-              <Text class="text-xs font-medium text-white">{L("remote.send")}</Text>
+              <Text class="text-xs font-medium text-white">
+                {passwordMode() ? L("remote.unlockSend") : L("remote.send")}
+              </Text>
             </View>
           </View>
         </View>
