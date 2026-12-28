@@ -94,7 +94,8 @@ export const WEB_COPY = {
     switchLang: "切换语言",
     toggleTheme: "切换主题",
     cmdPaletteLabel: "命令面板",
-    fileTooLarge: "已跳过超过 300 KB 的非图片文件",
+    filesSkipped: "没有添加 {names}。每次最多 6 个文件：PNG、JPEG、WebP、GIF 图片（4 MB 以内）或文本（300 KB 以内）",
+    filesCut: "{names} 太长，只添加了前 40,000 个字符",
   },
   en: {
     newChat: "New chat",
@@ -190,7 +191,8 @@ export const WEB_COPY = {
     switchLang: "Switch language",
     toggleTheme: "Toggle theme",
     cmdPaletteLabel: "Command Palette",
-    fileTooLarge: "Skipped non-image file over 300 KB",
+    filesSkipped: "Not added: {names}. Up to 6 files at once: PNG, JPEG, WebP or GIF images under 4 MB, or text under 300 KB",
+    filesCut: "{names}: too long, only the first 40,000 characters were added",
   },
 } as const;
 

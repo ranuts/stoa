@@ -33,6 +33,8 @@ interface PaneState {
   running: boolean;
   error: string;
   metrics?: TurnMetrics;
+  /** The answer reached the length limit, so its end is missing. */
+  isCut?: boolean;
 }
 
 export function CompareModal(props: CompareModalProps) {
@@ -75,8 +77,8 @@ export function CompareModal(props: CompareModalProps) {
     const optA = opts[paneA().optionIdx % opts.length];
     const optB = opts[paneB().optionIdx % opts.length];
 
-    paneA.set({ ...paneA(), content: "", running: true, error: "", metrics: undefined });
-    paneB.set({ ...paneB(), content: "", running: true, error: "", metrics: undefined });
+    paneA.set({ ...paneA(), content: "", running: true, error: "", metrics: undefined, isCut: false });
+    paneB.set({ ...paneB(), content: "", running: true, error: "", metrics: undefined, isCut: false });
 
     const runOne = async (
       opt: CompareModelOption,
@@ -103,7 +105,13 @@ export function CompareModal(props: CompareModalProps) {
             }
           },
         });
-        setter.update((s) => ({ ...s, content: acc, running: false, metrics: res.metrics }));
+        setter.update((s) => ({
+          ...s,
+          content: acc,
+          running: false,
+          metrics: res.metrics,
+          isCut: res.structuredFinishReason === "length",
+        }));
       } catch (err) {
         const isAbort =
           sig.aborted || (err instanceof Error && err.name === "AbortError");
@@ -142,7 +150,14 @@ export function CompareModal(props: CompareModalProps) {
             class="px-2 py-0.5 rounded-md bg-muted hover:bg-muted/80"
             onPress={() => {
               const len = Math.max(1, opts().length);
-              setter.update((s) => ({ ...s, optionIdx: (s.optionIdx + 1) % len }));
+              if (state().running || len === 1) return;
+              // The answer shown belongs to the model it came from
+              setter.set({
+                optionIdx: (state().optionIdx + 1) % len,
+                content: "",
+                running: false,
+                error: "",
+              });
             }}
           >
             <Text class="text-xs text-foreground">{L("compare.switchModel")}</Text>
@@ -182,6 +197,11 @@ export function CompareModal(props: CompareModalProps) {
                 ? L("compare.streaming")
                 : ""}
           </Text>
+          <If when={Boolean(state().isCut)}>
+            <Text class="text-xs text-muted-foreground flex-1 px-2" style={{ numberOfLines: 1 }}>
+              {L("compare.cutOff")}
+            </Text>
+          </If>
           <If when={Boolean(state().content) && !state().running}>
             <View
               role="button"

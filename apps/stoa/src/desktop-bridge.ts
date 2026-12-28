@@ -18,6 +18,7 @@ export interface DesktopBridgeHandlers {
   onAskQuery: (query: string) => void;
   onImportGguf: (filePath: string) => Promise<void>;
   onMountFiles: (docs: AttachedDocument[]) => void;
+  onUnreadFiles: (names: string[]) => void;
 }
 
 /**
@@ -77,6 +78,7 @@ export function registerDesktopBridge(handlers: DesktopBridgeHandlers): () => vo
     unsubFiles = Application.on("openFiles", (e) => {
       void (async () => {
         const mounted: AttachedDocument[] = [];
+        const unread: string[] = [];
         for (const filePath of e.paths) {
           if (filePath.toLowerCase().endsWith(".gguf")) {
             await handlers.onImportGguf(filePath);
@@ -84,11 +86,13 @@ export function registerDesktopBridge(handlers: DesktopBridgeHandlers): () => vo
           }
           const doc = await mountFileFromPath(filePath);
           if (doc) mounted.push(doc);
+          else unread.push(filePath.split(/[/\\]/).pop() ?? filePath);
         }
         if (mounted.length > 0) {
           handlers.onMountFiles(mounted);
           Window.get("main")?.focus();
         }
+        if (unread.length > 0) handlers.onUnreadFiles(unread);
       })();
     });
   } catch {

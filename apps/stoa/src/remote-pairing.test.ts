@@ -1,4 +1,3 @@
-import { signal } from "nsh";
 import { describe, expect, test } from "nsh/test";
 import { createRemoteBridgeController } from "./controllers/remote-bridge";
 import {
@@ -10,24 +9,18 @@ import { retireRelayRoom } from "./gateway";
 import { classifySecretLookup } from "./keychain";
 import { pairWithPin, PinPairError } from "./pin-pairing";
 import { RemoteHttpError, remoteProblemOf, type RemoteDesktopConfig } from "./remote-client";
-import type { AppStore } from "./store/useAppStore";
+import { createAppStore, makeSession, mirrorRemoteSessions } from "./store/useAppStore";
 
 const link = (room: string, name: string, token = "tok_1234567890123456") =>
   `stoa://pair?url=${encodeURIComponent(`https://relay.example.com/room/${room}?key=k`)}&token=${token}&name=${name}`;
 
 function bridge() {
-  const remoteDevices = signal<RemoteDesktopConfig[]>([]);
-  // Only what pairing touches
-  const store = {
-    remoteDevices,
-    activeRemoteDeviceId: signal<string | null>(null),
-    remoteLastError: signal(""),
-    remoteRetryNonce: signal(0),
-    locale: () => "en",
-  } as unknown as AppStore;
+  const store = createAppStore(true);
+  store.locale.set("en");
+  const { remoteDevices } = store;
   const notices: string[] = [];
   const controller = createRemoteBridgeController({ store, showNotice: (m) => notices.push(m) });
-  return { controller, remoteDevices, notices };
+  return { controller, remoteDevices, notices, store };
 }
 
 describe("pairing links", () => {
@@ -229,4 +222,23 @@ test("a phone learns why it cannot join", () => {
   expect(remoteProblemOf(new RemoteHttpError(403, "", "credentials"))).toBe("credentials");
   expect(remoteProblemOf(new RemoteHttpError(404))).toBe("not_relay");
   expect(remoteProblemOf(new TypeError("Network request failed"))).toBe("unreachable");
+});
+
+test("the threads and models of one computer are not shown for the next one", () => {
+  for (const leave of ["select", "unpair"] as const) {
+    const { controller, remoteDevices, store } = bridge();
+    const own = store.sessions().map((s) => s.id);
+    controller.pairDesktopFromLink(link("room-bbbb", "Offline"));
+    controller.pairDesktopFromLink(link("room-aaaa", "Mac"));
+    const [mac, offline] = ["Mac", "Offline"].map((n) => remoteDevices().find((d) => d.name === n)!.id);
+    controller.selectRemoteDevice(mac);
+    const theirs = makeSession("private");
+    mirrorRemoteSessions(store, [theirs], theirs.id);
+    store.remoteModelName.set("Opus");
+    if (leave === "select") controller.selectRemoteDevice(offline);
+    else controller.unpairDesktop(mac);
+    expect(store.activeRemoteDeviceId()).toBe(offline);
+    expect(store.sessions().map((s) => s.id)).toEqual(own);
+    expect(store.remoteModelName()).toBe("");
+  }
 });

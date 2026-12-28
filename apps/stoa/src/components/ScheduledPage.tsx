@@ -57,16 +57,25 @@ const STARTER_TEMPLATES: Array<{
   },
 ];
 
+const twoDigits = (n: number) => String(n).padStart(2, "0");
+
 function clockTime(ts: number): string {
   const d = new Date(ts);
-  return `${String(d.getHours()).padStart(2, "0")}:${String(d.getMinutes()).padStart(2, "0")}`;
+  return `${twoDigits(d.getHours())}:${twoDigits(d.getMinutes())}`;
+}
+
+/** The time, with the date unless it is today. */
+export function whenRun(ts: number, now = Date.now()): string {
+  const d = new Date(ts);
+  if (d.toDateString() === new Date(now).toDateString()) return clockTime(ts);
+  return `${twoDigits(d.getMonth() + 1)}-${twoDigits(d.getDate())} ${clockTime(ts)}`;
 }
 
 function formatLastRun(task: TaskRecord, locale: Locale): string {
   const retryAt = nextRetryAt(task);
   if (retryAt !== null) return tr(locale, "scheduled.retryAt", { time: clockTime(retryAt) });
   if (!task.lastRunAt) return tr(locale, "scheduled.neverRun");
-  return tr(locale, "scheduled.lastRun", { time: clockTime(task.lastRunAt) });
+  return tr(locale, "scheduled.lastRun", { time: whenRun(task.lastRunAt) });
 }
 
 export function ScheduledPage(props: ScheduledPageProps) {

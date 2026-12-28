@@ -670,6 +670,7 @@ function App() {
       await saveNow();
     });
     const dispose = registerDesktopBridge({
+      onUnreadFiles: noticeUnreadFiles,
       onReopen: () => {
         mainWindowOpen.set(true);
         Window.get("main")?.focus();
@@ -771,6 +772,10 @@ function App() {
     return items.slice(0, 6);
   });
 
+  function noticeUnreadFiles(names: string[]) {
+    showNotice(tr(store.locale(), "notices.unreadFiles", { names: names.join(", ") }));
+  }
+
   function insertAtMention(item: { label: string; fullPath?: string; attached: boolean }) {
     store.draft.set(store.draft().replace(/(^|\s)@[^\s@]*$/, `$1@${item.label} `));
     if (!item.attached && item.fullPath) {
@@ -782,7 +787,7 @@ function App() {
             threadId,
           );
           showNotice(tr(store.locale(), "notices.mountedFile", { name: doc.name }));
-        }
+        } else noticeUnreadFiles([item.label]);
       });
     }
   }
@@ -964,10 +969,13 @@ function App() {
       attachedDocs={store.attachedDocs}
       onPickDocs={() => {
         const threadId = store.activeSessionId();
-        void pickLocalDocuments().then((picked) => {
-          if (picked.length > 0) {
-            store.attachedDocs.update((list) => [...list, ...picked], threadId);
-            showNotice(tr(store.locale(), "notices.mountedFiles", { count: picked.length }));
+        void pickLocalDocuments().then(({ docs, unread }) => {
+          if (docs.length > 0) {
+            store.attachedDocs.update((list) => [...list, ...docs], threadId);
+            showNotice(tr(store.locale(), "notices.mountedFiles", { count: docs.length }));
+          }
+          if (unread.length > 0) {
+            noticeUnreadFiles(unread);
           }
         });
       }}
@@ -1546,7 +1554,7 @@ function App() {
                   threadId,
                 );
                 showNotice(tr(store.locale(), "a11y.mountedRag", { name: doc.name }));
-              }
+              } else noticeUnreadFiles([fileName]);
             });
           }}
           onNotice={showNotice}

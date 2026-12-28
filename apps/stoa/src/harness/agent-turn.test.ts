@@ -96,6 +96,8 @@ async function runTurn(
       openIntegrationsSettings: () => undefined,
       disableWebSearch: () => undefined,
       showNotice: (msg) => void notices.push(msg),
+      // Written after the turn ends, it would bring a removed test folder back
+      disableTrace: true,
       ...over,
     });
   } finally {

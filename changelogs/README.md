@@ -4,6 +4,7 @@ Process notes, architecture decisions, and verification logs for `chaxus/stoa`.
 
 | Date | Entry | Summary |
 | --- | --- | --- |
+| 2026-12-29 | [live-claude-models-and-silent-failure-fixes](2026-12-29-live-claude-models-and-silent-failure-fixes.md) | List the models and versions the installed Claude Code reports instead of three fixed aliases; keep undo backups on cleanup, drop the previous computer's threads on switch, name unreadable attachments, and keep web app input |
 | 2026-12-29 | [remote-screen-password-mode-and-queue-image-edit](2026-12-29-remote-screen-password-mode-and-queue-image-edit.md) | Add masked password mode with auto-Enter in RemoteScreenModal, preserve attached images when editing queued mobile messages, and widen Gateway E2E reconnection wait window |
 | 2026-12-29 | [one-click-macos-screen-sharing](2026-12-29-one-click-macos-screen-sharing.md) | Add live macOS Screen Sharing status detection, 1-click Touch ID/admin enable button, and streamlined password-only default UX under Settings → Phone & API |
 | 2026-12-29 | [fix-mobile-markdown-table-and-inline-code](2026-12-29-fix-mobile-markdown-table-and-inline-code.md) | Fix mobile Markdown table column layout & nested inline code, desktop-to-phone image sync, instant optimistic queue bar & dedup rollback, mobile queued controls (send now/edit/cancel), paired computer rename, and companion audit fixes |

@@ -326,14 +326,19 @@ function autoResizeTextarea(ta: HTMLTextAreaElement): void {
 
 const ALLOWED_IMAGE_MIME = new Set(["image/png", "image/jpeg", "image/webp", "image/gif"]);
 const MAX_IMAGE_BYTES = 4 * 1024 * 1024;
+const MAX_TEXT_FILE_BYTES = 300_000;
+const MAX_TEXT_CHARS = 40_000;
+const MAX_FILES_AT_ONCE = 6;
 
 async function handleFiles(fileList: FileList | File[]): Promise<void> {
-  const files = Array.from(fileList).slice(0, 6);
-  let skippedLarge = false;
+  const all = Array.from(fileList);
+  const files = all.slice(0, MAX_FILES_AT_ONCE);
+  const skipped = all.slice(MAX_FILES_AT_ONCE).map((f) => f.name);
+  const cut: string[] = [];
   for (const file of files) {
     if (file.type.startsWith("image/")) {
       if (!ALLOWED_IMAGE_MIME.has(file.type.toLowerCase()) || file.size > MAX_IMAGE_BYTES) {
-        skippedLarge = true;
+        skipped.push(file.name);
         continue;
       }
       const dataUrl = await new Promise<string>((resolve) => {
@@ -345,18 +350,30 @@ async function handleFiles(fileList: FileList | File[]): Promise<void> {
       });
       if (dataUrl) {
         attachments.push({ id: uid(), name: file.name || "pasted-image.png", kind: "image", dataUrl, size: file.size });
-      }
-    } else if (file.size <= 300_000) {
+      } else skipped.push(file.name);
+    } else if (file.size <= MAX_TEXT_FILE_BYTES) {
       const textContent = await file.text().catch(() => "");
       // Reject binary files containing NUL bytes
       if (textContent && !textContent.includes("\0")) {
-        attachments.push({ id: uid(), name: file.name, kind: "text", textContent: textContent.slice(0, 40_000), size: file.size });
-      }
+        const isCut = textContent.length > MAX_TEXT_CHARS;
+        if (isCut) cut.push(file.name);
+        attachments.push({
+          id: uid(),
+          name: file.name,
+          kind: "text",
+          textContent: isCut ? `${textContent.slice(0, MAX_TEXT_CHARS)}\n[The rest of this file was left out]` : textContent,
+          size: file.size,
+        });
+      } else skipped.push(file.name);
     } else {
-      skippedLarge = true;
+      skipped.push(file.name);
     }
   }
-  if (skippedLarge) showToast(COPY[lang].fileTooLarge);
+  const notes = [
+    skipped.length > 0 ? COPY[lang].filesSkipped.replace("{names}", () => skipped.join(", ")) : "",
+    cut.length > 0 ? COPY[lang].filesCut.replace("{names}", () => cut.join(", ")) : "",
+  ].filter(Boolean);
+  if (notes.length > 0) showToast(notes.join(" · "));
   render();
 }
 
@@ -423,14 +440,18 @@ async function streamAnswer(thread: WebThread, msg: WebMessage, prompt: string):
     },
     { change: paint, save: saveAndRepaint },
   );
-  render();
+  renderKeepingInput();
   scrollToBottom();
   await answered;
   // Stopped, and maybe already answering something else.
   if (live !== own) return;
   live = null;
-  render();
-  scrollToBottom();
+  await compositionEnd();
+  // Sent meanwhile: that answer paints itself
+  if (live) return;
+  const isReadingEnd = isNearBottom();
+  renderKeepingInput();
+  if (isReadingEnd) scrollToBottom();
 }
 
 async function regenerateLast(): Promise<void> {
@@ -468,13 +489,15 @@ function updateStreamingMessageDom(msg: WebMessage): void {
   scrollToBottom(true);
 }
 
+function isNearBottom(): boolean {
+  const scroller = document.getElementById("wb-scroll");
+  return !scroller || scroller.scrollHeight - scroller.scrollTop - scroller.clientHeight <= 140;
+}
+
 function scrollToBottom(onlyIfNearBottom = false): void {
   const scroller = document.getElementById("wb-scroll");
   if (!scroller) return;
-  if (onlyIfNearBottom) {
-    const dist = scroller.scrollHeight - scroller.scrollTop - scroller.clientHeight;
-    if (dist > 140) return;
-  }
+  if (onlyIfNearBottom && !isNearBottom()) return;
   scroller.scrollTop = scroller.scrollHeight;
 }
 
@@ -943,6 +966,39 @@ function renderUnsavedHtml(): string {
   )}</div>`;
 }
 
+/** The field a word is being composed in. One that was replaced never says that it ended. */
+let composingIn: Node | null = null;
+document.addEventListener("compositionstart", (e) => {
+  composingIn = e.target as Node | null;
+});
+document.addEventListener("compositionend", () => {
+  composingIn = null;
+});
+
+/** Waits for a word being composed (Chinese, Japanese), which replacing the field would break off. */
+async function compositionEnd(): Promise<void> {
+  if (!composingIn?.isConnected) return;
+  await new Promise<void>((resolve) => {
+    // After the field's own input event, so that the draft has the finished word
+    document.addEventListener("compositionend", () => window.setTimeout(resolve), { once: true });
+  });
+}
+
+/** `render` replaces every field, so one the user is typing in gets its text, focus and cursor back. */
+function renderKeepingInput(): void {
+  if (settingsOpen) captureSettingsFormDrafts();
+  const before = document.activeElement;
+  const isField = before instanceof HTMLTextAreaElement || before instanceof HTMLInputElement;
+  const [start, end] = isField ? [before.selectionStart, before.selectionEnd] : [null, null];
+  render();
+  if (!isField || !before.id) return;
+  const after = document.getElementById(before.id);
+  if (!(after instanceof HTMLTextAreaElement || after instanceof HTMLInputElement)) return;
+  after.focus({ preventScroll: true });
+  // Null for fields such as numbers, which have no cursor to set
+  if (start !== null && end !== null) after.setSelectionRange(start, end);
+}
+
 let lastRenderedThreadId = "";
 
 function render(): void {
@@ -1167,7 +1223,7 @@ function captureSettingsFormDrafts(): void {
   if (keyEl) settings.keys[settings.providerId] = keyEl.value.trim();
   const modelEl = document.getElementById("set-model") as HTMLInputElement | null;
   if (modelEl && settings.providerId !== "custom") {
-    settings.model = modelEl.value.trim() || settings.model;
+    settings.model = modelEl.value.trim();
   }
   const customUrlEl = document.getElementById("set-custom-url") as HTMLInputElement | null;
   if (customUrlEl) settings.customBaseUrl = customUrlEl.value.trim();

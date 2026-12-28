@@ -5,7 +5,7 @@ import { checkAndDownloadOta } from "../ota-updater";
 import { restoreKvSlot, saveKvSlot } from "../inference/client";
 import { CLOUD_PROVIDERS, detectCloudProvider, isCloudConfigReady, type CloudProviderId } from "../inference/cloud-presets";
 import type { createEngineActions } from "../controllers/engine-actions";
-import type { RemoteBridgeController } from "../controllers/remote-bridge";
+import { leaveComputer, type RemoteBridgeController } from "../controllers/remote-bridge";
 import { resetProviderCooldown } from "../inference/provider-pool";
 import { cancelActiveDownload, type SpecMode } from "../inference/engine";
 import type { ContextMode } from "../inference/fit";
@@ -21,7 +21,7 @@ import {
   pruneOldUnpinnedThreads,
   saveThreadsBackupFile,
 } from "../storage-maintenance";
-import { nextId, restoreLocalSessions, type AppStore } from "../store/useAppStore";
+import { nextId, type AppStore } from "../store/useAppStore";
 import { applyThemePreference } from "../theme";
 import { EngineDrawer } from "./EngineDrawer";
 
@@ -455,9 +455,8 @@ export function SettingsHost(props: SettingsHostProps) {
             store.customRelayUrl.set("");
             store.gmailSession.set(null);
             store.remoteDevices.set([]);
-            restoreLocalSessions(store);
+            if (store.activeRemoteDeviceId() !== null) leaveComputer(store);
             store.activeRemoteDeviceId.set(null);
-            store.remoteConnected.set(false);
           });
         }}
         onCheckUpdates={() => {

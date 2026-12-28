@@ -59,6 +59,24 @@ export interface RemoteBridgeController {
   unpairDesktop: (id?: string) => void;
 }
 
+/** What the phone shows of one computer must not stay while it talks to another, or to none. */
+export function leaveComputer(store: AppStore): void {
+  store.remoteConnected.set(false);
+  store.remoteLastError.set("");
+  store.remoteAvailableModels.set([]);
+  store.remoteModelName.set("");
+  store.remoteWorkspaceDir.set("");
+  store.remoteRttMs.set(null);
+  store.isGenerating.set(false);
+  store.generatingSessionId.set(null);
+  store.queued.set([]);
+  store.streamingOverlay.set(null);
+  store.pendingApproval.set(null);
+  store.pendingAskUser.set(null);
+  // Privacy: the mirrored history leaves this device with its computer
+  restoreLocalSessions(store);
+}
+
 /**
  * Encapsulates multi-desktop remote pairing, device switching, and on-demand
  * online status probing for Stoa Mobile & Desktop companion bridge.
@@ -89,6 +107,8 @@ export function createRemoteBridgeController(opts: {
       ? prev.map((d) => (d.id === existing.id ? nextDev : d))
       : [...prev, nextDev];
     batch(() => {
+      const activeBefore = store.activeRemoteDeviceId();
+      if (activeBefore !== null && activeBefore !== nextDev.id) leaveComputer(store);
       store.remoteDevices.set(nextList);
       store.activeRemoteDeviceId.set(nextDev.id);
       store.remoteLastError.set("");
@@ -193,13 +213,8 @@ export function createRemoteBridgeController(opts: {
     const target = list.find((d) => d.id === id);
     if (!target) return;
     batch(() => {
+      if (store.activeRemoteDeviceId() !== target.id) leaveComputer(store);
       store.activeRemoteDeviceId.set(target.id);
-      store.remoteConnected.set(false);
-      store.remoteLastError.set("");
-      store.queued.set([]);
-      store.streamingOverlay.set(null);
-      store.pendingApproval.set(null);
-      store.pendingAskUser.set(null);
     });
     void saveRemoteDevices(list, target.id);
     showNotice(tr(store.locale(), "remote.switchedNotice", { name: target.name }));
@@ -221,22 +236,12 @@ export function createRemoteBridgeController(opts: {
     const prev = store.remoteDevices();
     const targetId = id ?? store.remoteDesktop()?.id ?? null;
     const nextList = targetId ? prev.filter((d) => d.id !== targetId) : [];
-    const nextActive =
-      store.activeRemoteDeviceId() === targetId
-        ? (nextList[0]?.id ?? null)
-        : store.activeRemoteDeviceId();
+    const activeBefore = store.activeRemoteDeviceId();
+    const nextActive = activeBefore === targetId ? (nextList[0]?.id ?? null) : activeBefore;
     batch(() => {
       store.remoteDevices.set(nextList);
       store.activeRemoteDeviceId.set(nextActive);
-      if (nextList.length === 0) {
-        store.remoteConnected.set(false);
-        store.remoteAvailableModels.set([]);
-        store.remoteModelName.set("");
-        store.remoteWorkspaceDir.set("");
-        store.remoteRttMs.set(null);
-        // Privacy: the mirrored desktop history leaves this device when unpaired
-        restoreLocalSessions(store);
-      }
+      if (nextActive !== activeBefore || nextList.length === 0) leaveComputer(store);
     });
     void saveRemoteDevices(nextList, nextActive);
     showNotice(tr(store.locale(), "remote.removedNotice"));

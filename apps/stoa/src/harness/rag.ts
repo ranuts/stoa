@@ -407,22 +407,39 @@ export async function mountFileFromPath(filePath: string): Promise<AttachedDocum
   }
 }
 
+export interface PickedDocuments {
+  docs: AttachedDocument[];
+  /** Names of the files that gave no text: scans, unsupported formats, or too large. */
+  unread: string[];
+}
+
+const MAX_UNDECODABLE_SHARE = 0.05;
+
+/** A PDF, Office file or other binary read as if it were text. */
+export function isBinaryText(raw: string): boolean {
+  if (raw.startsWith("%PDF") || raw.startsWith("PK\u0003\u0004")) return true;
+  const undecodable = raw.split("\uFFFD").length - 1;
+  return undecodable > raw.length * MAX_UNDECODABLE_SHARE;
+}
+
 /**
  * Opens the native file picker so the user can mount local text, code, markdown,
  * PDF, or DOCX documents directly into Stoa's zero-RAM local RAG context.
  */
-export async function pickLocalDocuments(): Promise<AttachedDocument[]> {
+export async function pickLocalDocuments(): Promise<PickedDocuments> {
   if (isDesktop) {
     try {
       const paths = await FileDialog.openFiles({
         title: "Attach local documents",
       });
       const docs: AttachedDocument[] = [];
+      const unread: string[] = [];
       for (const p of paths) {
         const doc = await mountFileFromPath(p);
         if (doc) docs.push(doc);
+        else unread.push(p.split(/[/\\]/).pop() ?? p);
       }
-      return docs;
+      return { docs, unread };
     } catch {
       // Fallback to cross-platform Picker
     }
@@ -434,22 +451,25 @@ export async function pickLocalDocuments(): Promise<AttachedDocument[]> {
       maxSize: 4 * 1024 * 1024,
     });
     const docs: AttachedDocument[] = [];
+    const unread: string[] = [];
     for (const item of picked) {
-      if (item.status !== "read" || !item.file) continue;
-      const raw = await item.file.text();
-      const text = raw.replace(/\u0000/g, "").trim();
-      if (!text) continue;
+      const raw = item.status === "read" && item.file ? await item.file.text() : "";
+      const text = isBinaryText(raw) ? "" : raw.replace(/\u0000/g, "").trim();
+      if (!text) {
+        unread.push(item.name || item.file?.name || "?");
+        continue;
+      }
       docs.push({
         id: nextDocId(),
-        name: item.name || item.file.name || "document.txt",
+        name: item.name || item.file?.name || "document.txt",
         text: text.slice(0, MAX_DOCUMENT_CHARS),
         chars: Math.min(text.length, MAX_DOCUMENT_CHARS),
         omittedChars: Math.max(0, text.length - MAX_DOCUMENT_CHARS) || undefined,
       });
     }
-    return docs;
+    return { docs, unread };
   } catch {
-    return [];
+    return { docs: [], unread: [] };
   }
 }
 

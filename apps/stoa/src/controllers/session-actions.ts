@@ -138,6 +138,8 @@ export async function handleDroppedFileUris(opts: {
   const threadId = store.activeSessionId();
   const mounted: AttachedDocument[] = [];
   const droppedImages: ImageAttachment[] = [];
+  const unread: string[] = [];
+  const nameOf = (path: string) => path.split(/[/\\]/).pop() ?? path;
   for (const uri of uris) {
     const clean = uri.startsWith("file://")
       ? decodeURIComponent(uri.replace(/^file:\/\//, ""))
@@ -149,10 +151,12 @@ export async function handleDroppedFileUris(opts: {
     if (isImageFilePath(clean)) {
       const img = await loadImageFromPath(clean);
       if (img) droppedImages.push(img);
+      else unread.push(nameOf(clean));
       continue;
     }
     const doc = await mountFileFromPath(clean);
     if (doc) mounted.push(doc);
+    else unread.push(nameOf(clean));
   }
   if (droppedImages.length > 0) {
     store.pendingImages.update((list) => [...list, ...droppedImages], threadId);
@@ -161,5 +165,8 @@ export async function handleDroppedFileUris(opts: {
   if (mounted.length > 0) {
     store.attachedDocs.update((list) => [...list, ...mounted], threadId);
     showNotice(tr(store.locale(), "notices.droppedFiles", { count: mounted.length }));
+  }
+  if (unread.length > 0) {
+    showNotice(tr(store.locale(), "notices.unreadFiles", { names: unread.join(", ") }));
   }
 }

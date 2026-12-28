@@ -37,6 +37,8 @@ describe("Local storage inspection & cache cleanup", () => {
       await fs.mkdir(`${dataDir}/kv-slots`, { recursive: true });
       await fs.mkdir(`${dataDir}/voice`, { recursive: true });
       await fs.mkdir(`${dataDir}/spills`, { recursive: true });
+      await fs.mkdir(`${dataDir}/undo`, { recursive: true });
+      await fs.writeFile(`${dataDir}/undo/a`, "before");
       await fs.mkdir(`${dataDir}/models`, { recursive: true });
       await fs.mkdir(`${dataDir}/threads`, { recursive: true });
       await fs.mkdir(tmpDir, { recursive: true });
@@ -68,6 +70,8 @@ describe("Local storage inspection & cache cleanup", () => {
       expect(cacheRes.removedFiles).toBe(4);
       expect(cacheRes.freedBytes).toBe(400 + 365);
 
+      // The only copy of a file an AI edit replaced
+      expect(await fs.exists(`${dataDir}/undo/a`)).toBe(true);
       // Unrelated temp file, GGUF model, .part file, and thread data must remain intact
       expect(await fs.exists(`${tmpDir}/unrelated.html`)).toBe(true);
       expect(await fs.exists(`${dataDir}/models/qwen.gguf`)).toBe(true);
