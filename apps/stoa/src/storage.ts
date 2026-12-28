@@ -229,17 +229,20 @@ function normalizeSettings(raw?: Partial<PersistedSettings>): PersistedSettings 
 const ATTACHMENT_PREFIX = "attachment://";
 const EXTERNALIZE_IMAGE_THRESHOLD = 8192;
 
-function attachmentsDirPath(): string | null {
-  if (!process.dataDir) return null;
-  return `${process.dataDir}/attachments`;
+function attachmentsDirPath(dataDir = process.dataDir): string | null {
+  if (!dataDir) return null;
+  return `${dataDir}/attachments`;
 }
 
 function safeAttachmentFile(id: string): string {
   return `${id.replace(/[^a-zA-Z0-9_-]/g, "_").slice(0, 64)}.b64`;
 }
 
-async function externalizeMessageImages(messages: ChatMessage[]): Promise<ChatMessage[]> {
-  const aDir = attachmentsDirPath();
+async function externalizeMessageImages(
+  messages: ChatMessage[],
+  dataDir = process.dataDir,
+): Promise<ChatMessage[]> {
+  const aDir = attachmentsDirPath(dataDir);
   if (!aDir) return messages;
   let dirEnsured = false;
   const out: ChatMessage[] = [];
@@ -279,8 +282,11 @@ async function externalizeMessageImages(messages: ChatMessage[]): Promise<ChatMe
   return out;
 }
 
-async function hydrateMessageImages(messages: ChatMessage[]): Promise<ChatMessage[]> {
-  const aDir = attachmentsDirPath();
+async function hydrateMessageImages(
+  messages: ChatMessage[],
+  dataDir = process.dataDir,
+): Promise<ChatMessage[]> {
+  const aDir = attachmentsDirPath(dataDir);
   if (!aDir) return messages;
   const out: ChatMessage[] = [];
   for (const m of messages) {
@@ -322,14 +328,18 @@ function parseThreadLines(raw: string): { messages: ChatMessage[]; corrupted: bo
 }
 
 /** Reads one thread. A missing file is an empty thread; an unreadable one throws. */
-async function loadThreadMessages(dir: string, id: string): Promise<ChatMessage[]> {
+async function loadThreadMessages(
+  dir: string,
+  id: string,
+  dataDir = process.dataDir,
+): Promise<ChatMessage[]> {
   const file = `${dir}/${safeThreadFile(id)}`;
   if (!(await fs.exists(file))) return [];
   const raw = await fs.readFile(file, "utf8");
   const { messages, corrupted } = parseThreadLines(raw);
   // The next save drops unparsable lines, so keep the original next to it.
   if (corrupted) await fs.writeFile(`${file}.corrupt-${Date.now().toString(36)}`, raw);
-  return hydrateMessageImages(messages);
+  return hydrateMessageImages(messages, dataDir);
 }
 
 const EAGER_THREAD_LOAD_LIMIT = 12;
@@ -340,7 +350,7 @@ export async function hydrateSessionMessages(
 ): Promise<ChatMessage[]> {
   const tDir = threadsDirPath(dataDir);
   if (!tDir) return [];
-  return loadThreadMessages(tDir, id);
+  return loadThreadMessages(tDir, id, dataDir);
 }
 
 /** Returns `sessions` with every lazily loaded thread read from disk. Rejects if one is unreadable. */
@@ -409,6 +419,11 @@ export async function loadPersistedState(
   dataDir = process.dataDir,
 ): Promise<PersistedState | null> {
   writesBlocked = false;
+  lastSavedIndexJson = "";
+  lastSavedMessageHash.clear();
+  lastSavedMessagesRef.clear();
+  lastSavedMessagesMeta.clear();
+  lastSavedAttachments.clear();
   const idxPath = indexFilePath(dataDir);
   const tDir = threadsDirPath(dataDir);
   if (!idxPath || !tDir || !dataDir) {
@@ -431,13 +446,16 @@ export async function loadPersistedState(
   }
   try {
     let parsed: Partial<PersistedIndex> = {};
+    let hasIndexFile = false;
     if (await fs.exists(idxPath)) {
+      hasIndexFile = true;
       const raw = await fs.readFile(idxPath, "utf8");
       try {
         const value = JSON.parse(raw) as Partial<PersistedIndex> | null;
         if (!value || typeof value !== "object") throw new Error("Invalid index");
         parsed = value;
       } catch {
+        hasIndexFile = false;
         if (!(await setAsideCorruptIndex(idxPath, raw))) {
           writesBlocked = true;
           storageProblemListener?.("read-failed");
@@ -451,7 +469,17 @@ export async function loadPersistedState(
       tDir,
       new Set(threads.map((t) => safeThreadFile(t.id))),
     );
-    if (threads.length === 0 && recovered.length === 0) return null;
+    if (threads.length === 0 && recovered.length === 0) {
+      if (hasIndexFile && parsed.settings) {
+        return {
+          sessions: [],
+          activeSessionId: "",
+          composer: {},
+          settings: normalizeSettings(parsed.settings),
+        };
+      }
+      return null;
+    }
     const activeId = parsed.activeSessionId ?? threads[0]?.id ?? recovered[0].id;
     let unreadable = false;
     const composer: Record<string, ComposerInput> = {};
@@ -467,7 +495,7 @@ export async function loadPersistedState(
         let messages: ChatMessage[] = [];
         if (shouldEagerLoad) {
           try {
-            messages = await loadThreadMessages(tDir, meta.id);
+            messages = await loadThreadMessages(tDir, meta.id, dataDir);
           } catch {
             unreadable = true;
             return { ...meta, messages: [], messagesLoaded: false, loadError: true };
@@ -677,7 +705,10 @@ export function savePersistedState(
             session.messages[prevMeta!.count - 1]?.id === prevMeta!.lastId;
 
           if (canAppendOnly) {
-            const appended = await externalizeMessageImages(session.messages.slice(prevMeta!.count));
+            const appended = await externalizeMessageImages(
+              session.messages.slice(prevMeta!.count),
+              dataDir,
+            );
             const appendChunk = `\n${appended.map((m) => JSON.stringify(m)).join("\n")}`;
             try {
               const existing = await fs.readFile(threadPath, "utf8");
@@ -698,9 +729,14 @@ export function savePersistedState(
             }
           }
 
-          const prepared = await externalizeMessageImages(session.messages);
+          const prepared = await externalizeMessageImages(session.messages, dataDir);
           const jsonl = prepared.map((m) => JSON.stringify(m)).join("\n");
-          const hash = `${session.updatedAt ?? 0}:${session.messages.length}:${jsonl.length}:${jsonl.slice(-48)}`;
+          let fnv = 0x811c9dc5;
+          for (let ci = 0; ci < jsonl.length; ci++) {
+            fnv ^= jsonl.charCodeAt(ci);
+            fnv = Math.imul(fnv, 0x01000193);
+          }
+          const hash = `${session.updatedAt ?? 0}:${session.messages.length}:${jsonl.length}:${(fnv >>> 0).toString(16)}`;
           if (lastSavedMessageHash.get(session.id) === hash) {
             lastSavedMessagesRef.set(session.id, session.messages);
             continue;

@@ -1,4 +1,4 @@
-import { Text, View } from "nsh";
+import { cleanup, effect, signal, Text, View } from "nsh";
 import { detectCloudProvider } from "../../inference/cloud-presets";
 import { tr, type I18nKey, type Locale } from "../../i18n";
 import { friendlyModelName } from "../../inference/model-names";
@@ -22,6 +22,22 @@ export interface FailoverChainCardProps {
 export function FailoverChainCard(props: FailoverChainCardProps) {
   const L = (key: I18nKey, vars?: Record<string, string | number>) =>
     tr(props.locale(), key, vars);
+  const nowTick = signal(Date.now());
+  effect(() => {
+    providerHealthVersion();
+    const anyCooling = props
+      .failoverChain()
+      .some((c) => getProviderHealth(c.providerId).cooldownUntil > Date.now());
+    if (!anyCooling) return;
+    nowTick.set(Date.now());
+    const timer = setInterval(() => nowTick.set(Date.now()), 1000);
+    cleanup(() => clearInterval(timer));
+  });
+  const primaryLabel = () => {
+    const p = detectCloudProvider(props.cloudConfig().baseUrl, props.cloudProviderUrls());
+    if (!p) return L("common.cloud");
+    return props.locale() === "zh" && p.labelZh ? p.labelZh : p.label;
+  };
 
   return (
     <If when={props.configuredProviderCount() >= 1}>
@@ -39,7 +55,7 @@ export function FailoverChainCard(props: FailoverChainCardProps) {
             <View class="flex-row items-center gap-2 flex-1 min-w-0">
               <Text class="text-xs font-semibold text-accent">{L("models.primaryBadge")}</Text>
               <Text class="text-xs font-medium text-foreground" style={{ numberOfLines: 1 }}>
-                {detectCloudProvider(props.cloudConfig().baseUrl, props.cloudProviderUrls())?.label ?? "Cloud"}
+                {primaryLabel()}
                 {props.cloudConfig().model ? ` · ${friendlyModelName(props.cloudConfig().model)}` : ""}
               </Text>
             </View>
@@ -49,8 +65,8 @@ export function FailoverChainCard(props: FailoverChainCardProps) {
               const cooldownSec = () => {
                 providerHealthVersion();
                 const st = getProviderHealth(cand().providerId);
-                return st.cooldownUntil > Date.now()
-                  ? Math.ceil((st.cooldownUntil - Date.now()) / 1000)
+                return st.cooldownUntil > nowTick()
+                  ? Math.ceil((st.cooldownUntil - nowTick()) / 1000)
                   : 0;
               };
               const lastLat = () => {

@@ -1,4 +1,4 @@
-import { Clipboard, computed, signal, Text, View } from "nsh";
+import { Clipboard, computed, effect, signal, Text, View } from "nsh";
 import { Input } from "nsh/base";
 import {
   CONNECTOR_CATALOG,
@@ -44,6 +44,9 @@ export function ConnectorsTab(props: SettingsModalProps) {
   const connectorSearch = signal("");
   const copiedHelperId = signal<string | null>(null);
   const searchKeyDraft = signal(props.searchApiKey());
+  effect(() => {
+    searchKeyDraft.set(props.searchApiKey());
+  });
   const regNameDraft = signal("");
   const regTransport = signal<"http" | "stdio">("http");
   const regTargetDraft = signal("");
@@ -343,7 +346,7 @@ export function ConnectorsTab(props: SettingsModalProps) {
           <If when={regFormOpen()}>
             <View class="rounded-lg bg-background p-2.5 flex-col gap-2">
               <View class="flex-row gap-1.5">
-                {(["http", "stdio"] as const).map((trMode) => (
+                {((props.desktop ? ["http", "stdio"] : ["http"]) as ReadonlyArray<"http" | "stdio">).map((trMode) => (
                   <View
                     role="button"
                     class={`px-2.5 py-1 rounded-md border ${

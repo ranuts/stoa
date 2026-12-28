@@ -69,6 +69,10 @@ const WHISPER_IDLE_MS = 5 * 60_000;
 const BINARY_PROBE_TTL_MS = 60_000;
 const binaryProbeCache = new Map<string, { value: string | null; expiresAt: number }>();
 
+export function invalidateVoiceProbeCache(): void {
+  binaryProbeCache.clear();
+}
+
 async function findFirstExisting(
   candidates: string[],
   probeArgs: string[] = ["--version"],
@@ -83,7 +87,7 @@ async function findFirstExisting(
       if (!(await isProbeable(c))) continue;
       const command = toSpawnCommand(c, probeArgs);
       const res = await run(command.cmd, command.args, { timeoutMs: 1500 });
-      if (res.code === 0 || (res.stdout + res.stderr).trim().length > 0) {
+      if (res.code === 0) {
         binaryProbeCache.set(cacheKey, { value: c, expiresAt: Date.now() + BINARY_PROBE_TTL_MS });
         return c;
       }
@@ -307,14 +311,13 @@ export async function startVoiceRecording(recorderBin?: string): Promise<VoiceRe
         resolve(exists ? wavPath : null);
       };
 
-      if (exited || !activeRecorder) {
-        activeRecorder = null;
+      // Always act on THIS recording's own child process so a late stop/cancel never kills a newer recording
+      if (activeRecorder === child) activeRecorder = null;
+      if (exited) {
         void finish();
         return;
       }
 
-      const proc = activeRecorder;
-      activeRecorder = null;
       let settled = false;
       const done = () => {
         if (settled) return;
@@ -323,13 +326,13 @@ export async function startVoiceRecording(recorderBin?: string): Promise<VoiceRe
         void finish();
       };
       const fallbackTimer = setTimeout(() => {
-        try { proc.kill(); } catch { /* ignore */ }
+        try { child.kill(); } catch { /* ignore */ }
         done();
       }, 2000);
       exitResolver = done;
 
       try {
-        proc.kill();
+        child.kill();
       } catch {
         done();
       }
@@ -429,6 +432,14 @@ export async function ensureWarmWhisperServer(modelPath: string): Promise<boolea
     if (!serverBin) return false;
 
     stopWarmWhisperServer(true);
+    // Refuse warm server if an unrelated local service already occupies WHISPER_SERVER_PORT
+    const portOccupied = await fetch(`http://127.0.0.1:${WHISPER_SERVER_PORT}/`, {
+      signal: AbortSignal.timeout(300),
+    }).then(
+      () => true,
+      () => false,
+    );
+    if (portOccupied) return false;
     try {
       const command = toSpawnCommand(serverBin, [
         "-m",
@@ -444,9 +455,11 @@ export async function ensureWarmWhisperServer(modelPath: string): Promise<boolea
       warmWhisperServer = child;
       warmWhisperModelPath = modelPath;
       warmWhisperReady = false;
+      let childExited = false;
       child.on("stdout", () => {});
       child.on("stderr", () => {});
       child.on("exit", () => {
+        childExited = true;
         if (warmWhisperServer === child) {
           warmWhisperServer = null;
           warmWhisperModelPath = null;
@@ -458,14 +471,14 @@ export async function ensureWarmWhisperServer(modelPath: string): Promise<boolea
       // Wait briefly until HTTP endpoint responds (usually ~400-800ms on Apple Metal)
       for (let i = 0; i < 16; i++) {
         await new Promise((r) => setTimeout(r, 120));
-        if (warmWhisperServer !== child) return false;
+        if (childExited || warmWhisperServer !== child) return false;
         try {
           const ctrl = new AbortController();
           const t = setTimeout(() => ctrl.abort(), 600);
           const res = await fetch(`http://127.0.0.1:${WHISPER_SERVER_PORT}/`, {
             signal: ctrl.signal,
           }).finally(() => clearTimeout(t));
-          if (res.status > 0) {
+          if (!childExited && warmWhisperServer === child && res.ok) {
             warmWhisperReady = true;
             return true;
           }
@@ -501,6 +514,9 @@ export async function transcribeAudioFile(
   const lang = opts?.language ?? "auto";
   const backend = opts?.backend;
 
+  const curlFileFormArg = (p: string) =>
+    `file=@"${p.replaceAll("\\", "\\\\").replaceAll('"', '\\"')}"`;
+
   if (backend?.kind === "cloud-whisper" && backend.cloudUrl && backend.cloudKey) {
     const endpoint = `${versionedApiBase(backend.cloudUrl)}/audio/transcriptions`;
     const model = backend.cloudUrl.includes("groq.com")
@@ -509,14 +525,16 @@ export async function transcribeAudioFile(
     // Pass Authorization header via curl stdin (`-K -`) so the API key never appears in `ps` args
     const escapedKey = backend.cloudKey.replaceAll("\\", "\\\\").replaceAll('"', '\\"').replaceAll("\r", "").replaceAll("\n", "");
     const curlArgs = [
-      "-sS",
+      "-fsS",
+      "--max-time",
+      "60",
       "-K",
       "-",
       "-X",
       "POST",
       endpoint,
       "-F",
-      `file=@${wavPath}`,
+      curlFileFormArg(wavPath),
       "-F",
       `model=${model}`,
       ...(lang !== "auto" ? ["-F", `language=${lang}`] : []),
@@ -550,12 +568,14 @@ export async function transcribeAudioFile(
       const res = await run(
         "curl",
         [
-          "-sS",
+          "-fsS",
+          "--max-time",
+          "25",
           "-X",
           "POST",
           `http://127.0.0.1:${WHISPER_SERVER_PORT}/inference`,
           "-F",
-          `file=@${wavPath}`,
+          curlFileFormArg(wavPath),
           "-F",
           "response_format=json",
           "-F",

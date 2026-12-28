@@ -187,11 +187,12 @@ export function registerAppLifecycle(hooks: AppLifecycleHooks): { saveNow: () =>
           hooks.loadMcpRegistry().catch(() => undefined),
           loadUserDiskSkills()
             .then((diskSkills) => {
-              if (disposed || diskSkills.length === 0) return;
+              if (disposed) return;
               store.customSkills.update((prev) => {
-                const existingCmds = new Set(prev.map((s) => s.command.toLowerCase()));
+                const nonDisk = prev.filter((s) => !s.id.startsWith("skill-user-"));
+                const existingCmds = new Set(nonDisk.map((s) => s.command.toLowerCase()));
                 const fresh = diskSkills.filter((s) => !existingCmds.has(s.command.toLowerCase()));
-                return fresh.length > 0 ? [...prev, ...fresh] : prev;
+                return [...nonDisk, ...fresh];
               });
             })
             .catch(() => undefined),

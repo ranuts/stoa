@@ -136,12 +136,15 @@ function toOpenAiRequest(parsed: Partial<AnthropicRequest>) {
           .filter(Boolean)
           .join("\n");
   const hasTools = Array.isArray(parsed.tools) && parsed.tools.length > 0;
+  const rawMaxTokens = Number(parsed.max_tokens);
+  const maxTokens =
+    Number.isFinite(rawMaxTokens) && rawMaxTokens > 0 ? Math.floor(rawMaxTokens) : 4096;
   return {
     messages: [
       ...(system.trim() ? [{ role: "system", content: system }] : []),
       ...toOpenAiMessages(parsed.messages),
     ],
-    max_tokens: Number(parsed.max_tokens || 4096),
+    max_tokens: maxTokens,
     temperature: typeof parsed.temperature === "number" ? parsed.temperature : 0.7,
     stream: Boolean(parsed.stream),
     ...(parsed.stream ? { stream_options: { include_usage: true } } : {}),
@@ -186,6 +189,7 @@ async function passThrough(
       signal,
     });
     if (isRetryableStatus(upstream.status) && failoverTargets().length > 0) {
+      await upstream.body?.cancel().catch(() => {});
       tellHost({
         __stoa_metric: {
           baseUrl: base,
@@ -248,6 +252,7 @@ async function fetchFirstWorking(targets: Target[], request: object, signal: Abo
         signal,
       });
       if (!isLast && isRetryableStatus(upstream.status)) {
+        await upstream.body?.cancel().catch(() => {});
         tellHost({
           __stoa_metric: {
             baseUrl: t.baseUrl,
@@ -404,7 +409,7 @@ export async function handleAnthropicMessages(req: IncomingMessage, res: ServerR
   }
 
   const lowerModel = String(parsed.model || "").trim().toLowerCase();
-  const isAlias = lowerModel === "stoa-cloud" || lowerModel === "cloud" || lowerModel.startsWith("stoa/");
+  const isAlias = !lowerModel || lowerModel === "stoa-cloud" || lowerModel === "cloud" || lowerModel.startsWith("stoa/");
   const forceCloud =
     req.headers["x-stoa-route"] === "cloud" ||
     ["stoa-cloud", "cloud", "stoa/auto", "stoa/code", "stoa/reasoning"].includes(lowerModel) ||
@@ -419,11 +424,16 @@ export async function handleAnthropicMessages(req: IncomingMessage, res: ServerR
   if (useCloud && isAnthropic && (await passThrough(req, res, parsed, ac.signal))) return;
 
   const request = toOpenAiRequest(parsed);
+  const isAnthropicBase = (url: string) => url.toLowerCase().includes("anthropic.com");
   const targets = !useCloud
     ? [localTarget("local")]
     : isAnthropic
-      ? failoverTargets()
-      : cloudTargets(String(parsed.model));
+      ? failoverTargets().filter((t) => !isAnthropicBase(t.baseUrl))
+      : cloudTargets(String(parsed.model || router.cloudModel)).filter((t) => !isAnthropicBase(t.baseUrl));
+  if (targets.length === 0) {
+    sendJson(res, 502, apiError("No OpenAI-compatible failover target available"));
+    return;
+  }
   const emit: Emit = (event, data) => res.write(`event: ${event}\ndata: ${JSON.stringify(data)}\n\n`);
   try {
     const { upstream, route } = await fetchFirstWorking(targets, request, ac.signal);

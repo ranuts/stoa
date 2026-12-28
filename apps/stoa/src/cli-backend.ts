@@ -519,7 +519,10 @@ export function cliWorkingDir(workspaceDir: string | undefined, home: string): s
   const dir = norm(workspaceDir ?? "");
   const root = norm(home);
   if (!dir || !root || dir.split("/").includes("..")) return undefined;
-  return dir === root || dir.startsWith(`${root}/`) ? workspaceDir?.trim() : undefined;
+  const isWinDrive = /^[A-Za-z]:\//.test(dir) || /^[A-Za-z]:\//.test(root);
+  const a = isWinDrive ? dir.toLowerCase() : dir;
+  const b = isWinDrive ? root.toLowerCase() : root;
+  return a === b || a.startsWith(`${b}/`) ? workspaceDir?.trim() : undefined;
 }
 
 export function buildCliSpawnArgs(params: {
@@ -533,6 +536,8 @@ export function buildCliSpawnArgs(params: {
   resumeSessionId?: string;
   persistSession?: boolean;
   imagePaths?: string[];
+  /** Private per-turn directory containing materialized images (never system `/tmp`). */
+  imageDir?: string;
 }): CliSpawnSpec {
   const {
     agent,
@@ -545,6 +550,7 @@ export function buildCliSpawnArgs(params: {
     resumeSessionId,
     persistSession,
     imagePaths,
+    imageDir,
   } = params;
   const cleanModel = (model ?? "").trim();
   const cleanWorkspace = (workspaceDir ?? "").trim();
@@ -585,7 +591,10 @@ export function buildCliSpawnArgs(params: {
       args.push("--add-dir", cleanWorkspace);
     }
     if (validImages.length > 0) {
-      args.push("--add-dir", getTempDir());
+      const targetImgDir = (imageDir ?? "").trim() || validImages[0].replace(/[/\\][^/\\]+$/, "");
+      if (targetImgDir) {
+        args.push("--add-dir", targetImgDir);
+      }
     }
     return { binaryPath, args, stdinText: `${imageNote}${prompt}` };
   }
@@ -625,6 +634,13 @@ export function buildCliSpawnArgs(params: {
 
   // Google Gemini CLI
   const args: string[] = ["--output-format", "stream-json"];
+  if (permissionMode === "readonly") {
+    args.push("--approval-mode", "plan");
+  } else if (permissionMode === "auto") {
+    args.push("--approval-mode", "auto_edit");
+  } else if (permissionMode === "ask") {
+    args.push("--approval-mode", "default");
+  }
   if (cleanResume) {
     args.push("--resume", cleanResume);
   }
@@ -856,17 +872,26 @@ function getTempDir(): string {
   return os.platform() === "win32" ? `${os.homedir()}\\AppData\\Local\\Temp` : "/tmp";
 }
 
-async function materializeLatestImages(history: ChatMessage[]): Promise<string[]> {
+async function materializeLatestImages(
+  history: ChatMessage[],
+): Promise<{ dir: string | null; paths: string[] }> {
   const latestUser = [...history].reverse().find((m) => m.role === "user");
   const imgs = latestUser?.images ?? [];
-  if (imgs.length === 0) return [];
+  if (imgs.length === 0) return { dir: null, paths: [] };
+  const baseRoot = process.dataDir ? `${process.dataDir}/tmp` : getTempDir();
+  const nonce = `${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 10)}`;
+  const turnDir = `${baseRoot}/stoa-cli-turn-${nonce}`;
+  try {
+    await fs.mkdir(turnDir, { recursive: true });
+  } catch {
+    return { dir: null, paths: [] };
+  }
   const written: string[] = [];
-  const tmpDir = getTempDir();
   for (let i = 0; i < imgs.length; i++) {
     const m = imgs[i].dataUrl.match(/^data:image\/([a-zA-Z0-9+.-]+);base64,(.+)$/);
     if (!m) continue;
     const ext = m[1].toLowerCase().replace("jpeg", "jpg").replace(/[^a-z0-9]/g, "") || "png";
-    const filePath = `${tmpDir}/stoa-cli-img-${Date.now().toString(36)}-${i}.${ext}`;
+    const filePath = `${turnDir}/img-${i}.${ext}`;
     try {
       const binary = atob(m[2]);
       const bytes = new Uint8Array(binary.length);
@@ -877,7 +902,11 @@ async function materializeLatestImages(history: ChatMessage[]): Promise<string[]
       // skip invalid image
     }
   }
-  return written;
+  if (written.length === 0) {
+    await fs.rmdir(turnDir).catch(() => undefined);
+    return { dir: null, paths: [] };
+  }
+  return { dir: turnDir, paths: written };
 }
 
 /**
@@ -905,7 +934,7 @@ export async function streamCliBackend(
   const maskedSystemPrompt = params.systemPrompt
     ? maskSecretsForCloud(params.systemPrompt).text
     : undefined;
-  const tempImagePaths = await materializeLatestImages(params.history);
+  const { dir: tempImageDir, paths: tempImagePaths } = await materializeLatestImages(params.history);
 
   const runOnce = (resumeId?: string): Promise<StreamChatResult> => {
     const useResume = Boolean(resumeId);
@@ -928,6 +957,7 @@ export async function streamCliBackend(
       resumeSessionId: useResume ? resumeId : undefined,
       persistSession: Boolean(params.onSessionId),
       imagePaths: tempImagePaths,
+      imageDir: tempImageDir ?? undefined,
     });
 
     const startedAt = Date.now();
@@ -1074,18 +1104,18 @@ export async function streamCliBackend(
         if (settled) return;
         settled = true;
 
-        const finalFallbackContent = finalFallbackChunks.join("\n\n").trim();
-        if (!streamedContent && finalFallbackContent) {
-          streamedContent = finalFallbackContent;
-          params.onDelta?.({ content: finalFallbackContent });
-        }
-
         const exitCode = res.code ?? -1;
         if (streamError) {
           const err = new Error(`${def.label}: ${streamError}`) as Error & { emittedAnyDelta?: boolean };
           err.emittedAnyDelta = emittedAnyDelta;
           reject(err);
           return;
+        }
+        const finalFallbackContent = finalFallbackChunks.join("\n\n").trim();
+        if (!streamedContent && finalFallbackContent) {
+          streamedContent = finalFallbackContent;
+          emittedAnyDelta = true;
+          params.onDelta?.({ content: finalFallbackContent });
         }
         const outcome = cliExitOutcome(exitCode, streamedContent, sawStructuredEvent);
         if (outcome === "failed") {
@@ -1153,6 +1183,9 @@ export async function streamCliBackend(
   } finally {
     for (const p of tempImagePaths) {
       await fs.unlink(p).catch(() => undefined);
+    }
+    if (tempImageDir) {
+      await fs.rmdir(tempImageDir).catch(() => undefined);
     }
   }
 }

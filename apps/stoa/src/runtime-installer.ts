@@ -418,6 +418,17 @@ export function resolveDepInstallPlan(
  * programs `nsh.json` lists by exact path, and it cannot list a path in the data
  * directory, so binaries there start through a listed launcher.
  */
+function quotePsSingle(val: string): string {
+  const escaped = val
+    .replaceAll("\0", "")
+    .replaceAll("'", "''")
+    .replaceAll("\u2018", "\u2018\u2018")
+    .replaceAll("\u2019", "\u2019\u2019")
+    .replaceAll("\u201A", "\u201A\u201A")
+    .replaceAll("\u201B", "\u201B\u201B");
+  return `'${escaped}'`;
+}
+
 export function toSpawnCommand(
   binary: string,
   args: string[],
@@ -426,7 +437,7 @@ export function toSpawnCommand(
 ): { cmd: string; args: string[] } {
   if (!binary.startsWith(`${runtimeBinDir}/`)) return { cmd: binary, args };
   if (platform !== "windows") return { cmd: "/usr/bin/env", args: [binary, ...args] };
-  const quoted = [binary, ...args].map((a) => `'${a.replaceAll("'", "''")}'`).join(" ");
+  const quoted = [binary, ...args].map(quotePsSingle).join(" ");
   return {
     cmd: "powershell.exe",
     args: ["-NoProfile", "-Command", `& ${quoted}; exit $LASTEXITCODE`],
@@ -467,7 +478,7 @@ async function probeBinary(candidates: string[], probeArgs: string[]): Promise<s
       if (!(await isProbeable(c))) continue;
       const command = toSpawnCommand(c, probeArgs);
       const res = await run(command.cmd, command.args, { timeoutMs: 5000 });
-      if (res.code === 0 || (res.stdout + res.stderr).trim().length > 0) {
+      if (res.code === 0) {
         return c;
       }
     } catch {
@@ -621,7 +632,7 @@ export async function sha256OfFile(
           [
             "-NoProfile",
             "-Command",
-            `(Get-FileHash -Algorithm SHA256 -LiteralPath '${path.replaceAll("'", "''")}').Hash`,
+            `(Get-FileHash -Algorithm SHA256 -LiteralPath ${quotePsSingle(path)}).Hash`,
           ],
           { timeoutMs },
         )
@@ -655,7 +666,7 @@ async function downloadVerified(
 ): Promise<void> {
   const part = `${dest}.part`;
   const reject = async (why: string): Promise<never> => {
-    await io.unlink(part);
+    await io.unlink(part).catch(() => undefined);
     throw new Error(`${asset.name} ${why}. The downloaded file was deleted and nothing was installed.`);
   };
 
@@ -696,15 +707,15 @@ async function extractArchive(
 ): Promise<void> {
   let res: Awaited<ReturnType<InstallerIo["run"]>>;
   if (platform === "windows") {
-    const q = (s: string) => `'${s.replaceAll("'", "''")}'`;
+    const q = quotePsSingle;
     // Unpack aside: the archives nest differently, and the target may hold other builds.
     const staging = `${destDir}/.unpack`;
     const script = [
       "$ErrorActionPreference = 'Stop'",
-      `if (Test-Path ${q(staging)}) { Remove-Item -Recurse -Force ${q(staging)} }`,
-      `Expand-Archive -Force ${q(archivePath)} ${q(staging)}`,
-      `Get-ChildItem -Path ${q(staging)} -Recurse -File -Include '*.exe','*.dll' | ForEach-Object { Move-Item -Force $_.FullName ${q(destDir)} }`,
-      `Remove-Item -Recurse -Force ${q(staging)}`,
+      `if (Test-Path -LiteralPath ${q(staging)}) { Remove-Item -Recurse -Force -LiteralPath ${q(staging)} }`,
+      `Expand-Archive -Force -LiteralPath ${q(archivePath)} -DestinationPath ${q(staging)}`,
+      `Get-ChildItem -LiteralPath ${q(staging)} -Recurse -File -Include '*.exe','*.dll' | ForEach-Object { Move-Item -Force -LiteralPath $_.FullName -Destination ${q(destDir)} }`,
+      `Remove-Item -Recurse -Force -LiteralPath ${q(staging)}`,
     ].join("; ");
     res = await io.run("powershell.exe", ["-NoProfile", "-Command", script], {
       timeoutMs: UNPACK_TIMEOUT_MS,

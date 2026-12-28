@@ -226,7 +226,18 @@ export function ToolActivityTimeline(props: ToolActivityTimelineProps) {
                                   [tc().id]: true,
                                 }));
                               }
-                              props.onNotice(res.message);
+                              const loc = props.locale();
+                              const msg =
+                                res.code === "restored"
+                                  ? tr(loc, "changes.undoRestored", { name: res.fileName ?? "" })
+                                  : res.code === "removed"
+                                    ? tr(loc, "changes.undoRemoved", { name: res.fileName ?? "" })
+                                    : res.code === "changed"
+                                      ? tr(loc, "changes.undoChanged")
+                                      : res.code === "failed"
+                                        ? tr(loc, "changes.undoFailed", { error: res.error ?? "" })
+                                        : tr(loc, "changes.undoNoBackup");
+                              props.onNotice(msg);
                             });
                           }}
                         >
@@ -259,7 +270,7 @@ export function ToolActivityTimeline(props: ToolActivityTimelineProps) {
                       <If when={Boolean(formattedArgs())}>
                         <View class="flex-col gap-0.5">
                           <Text class="text-xs font-medium uppercase tracking-wider text-muted-foreground/70">
-                            Input
+                            {tr(props.locale(), "tools.inputLabel")}
                           </Text>
                           <Scroll class="max-h-40">
                             <Text
@@ -274,7 +285,7 @@ export function ToolActivityTimeline(props: ToolActivityTimelineProps) {
                       <View class="flex-col gap-0.5">
                         <View class="flex-row items-center justify-between">
                           <Text class="text-xs font-medium uppercase tracking-wider text-muted-foreground/70">
-                            Output
+                            {tr(props.locale(), "tools.outputLabel")}
                           </Text>
                           <If when={Boolean(tc().result)}>
                             <View

@@ -691,10 +691,22 @@ export function Composer(props: ComposerProps) {
                     role="button"
                     accessibilityLabel={L("composer.removeItem", { name: img().name })}
                     tooltip={<Tooltip>{img().name}</Tooltip>}
-                    class="absolute -top-1.5 -right-1.5 w-5 h-5 rounded-full bg-foreground/85 items-center justify-center hover:bg-foreground active:scale-90 transition-all"
+                    class={
+                      props.desktop
+                        ? "absolute -top-1.5 -right-1.5 w-5 h-5 rounded-full bg-foreground/85 items-center justify-center hover:bg-foreground active:scale-90 transition-all"
+                        : "absolute -top-3.5 -right-3.5 w-11 h-11 items-center justify-center active:scale-90 transition-all"
+                    }
                     onPress={() => props.onRemoveImage(img().id)}
                   >
-                    <Text class="text-xs font-medium text-background">×</Text>
+                    <View
+                      class={
+                        props.desktop
+                          ? "items-center justify-center"
+                          : "w-5 h-5 rounded-full bg-foreground/85 items-center justify-center"
+                      }
+                    >
+                      <Text class="text-xs font-medium text-background">×</Text>
+                    </View>
                   </View>
                 </View>
               )}

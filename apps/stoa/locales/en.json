@@ -195,8 +195,10 @@
     "resetPairingBtn": "Renew pairing",
     "resetPairingConfirm": "Disconnect all phones?",
     "pairingResetNotice": "Pairing renewed. Old QR codes and links no longer work.",
+    "pairPinLanTitle": "Direct LAN pairing (same Wi-Fi, no cloud)",
+    "pairPinHostLabel": "Computer IP",
     "pairPinLabel": "6-Digit Pair Code",
-    "pairPinHint": "Use it only on a network you trust, such as your home Wi-Fi: someone tampering with the network could work the code out. It changes every 10 minutes and after each use.",
+    "pairPinHint": "Enter both fields on your phone on the same Wi-Fi. Use only on a trusted network: someone tampering with the network could work the code out. Changes every 10 minutes or after use.",
     "sectionDevApi": "API for other apps",
     "devApiTitle": "Use Stoa from Claude Code, Cursor and SDKs",
     "devApiStartHint": "Start it to let other programs use the models here.",
@@ -407,7 +409,10 @@
     "saveBtn": "Save…",
     "codeTab": "Code",
     "previewTab": "Preview",
-    "openBrowser": "Open ↗"
+    "openBrowser": "Open ↗",
+    "collapseDock": "Collapse dock width",
+    "expandDock": "Expand dock width",
+    "terminal": "Terminal"
   },
   "notices": {
     "pairingNotSaved": "New pairing codes are active, but could not be saved to the keychain. The old ones will work again after a restart.",
@@ -532,7 +537,9 @@
     "sourcesCount": "Sources · {{count}}",
     "searchFiles": "Search files",
     "findFiles": "Find files",
-    "tooLargeToUndo": "Too large to undo"
+    "tooLargeToUndo": "Too large to undo",
+    "inputLabel": "Input",
+    "outputLabel": "Output"
   },
   "shortcuts": {
     "title": "Keyboard shortcuts",
@@ -628,7 +635,12 @@
     "commentEdit": "Edit",
     "commentRemove": "Remove",
     "reveal": "Show in folder",
-    "earlierTextMissing": "The earlier content is not shown because the file was too large."
+    "earlierTextMissing": "The earlier content is not shown because the file was too large.",
+    "undoNoBackup": "No backup available to undo",
+    "undoChanged": "File changed after this edit, so it was not undone",
+    "undoRestored": "Restored {{name}}",
+    "undoRemoved": "Removed newly created {{name}}",
+    "undoFailed": "Undo failed: {{error}}"
   },
   "chatExtra": {
     "inheritedHistory": "Inherited history above",
@@ -665,7 +677,10 @@
     "searchBtn": "Search",
     "noRepos": "No matching models found",
     "loadingQuants": "Loading the versions to download…",
-    "addDownload": "Download"
+    "addDownload": "Download",
+    "fitFits": "Fits ({{gb}} GB)",
+    "fitTight": "Tight ({{gb}} GB)",
+    "fitSwap": "Swap risk ({{gb}} GB)"
   },
   "mcpRegistry": {
     "title": "Your own tool services (MCP)",
@@ -760,7 +775,10 @@
     "screenOff": "This computer does not show its screen to phones. Turn on “Let phones see and control this screen” there, in Settings → Phone & API.",
     "screenReadOnly": "The computer is in read-only mode, so a phone can only watch, not click or type.",
     "shortened": "(Too long, so it was shortened. See all of it on the computer.)",
-    "olderOnComputer": "Earlier messages only on the computer: {count}."
+    "olderOnComputer": "Earlier messages only on the computer: {count}.",
+    "connectingShort": "Connecting…",
+    "scrollUp": "Scroll ↑",
+    "scrollDown": "Scroll ↓"
   },
   "notifications": {
     "title": "Notifications",
@@ -870,7 +888,7 @@
   },
   "mobileOnboard": {
     "title": "Welcome to Stoa",
-    "subtitle": "Put the Stoa on your computer to work from your phone.",
+    "subtitle": "Put Stoa on your computer to work from your phone.",
     "desktopTitle": "Connect computer",
     "connectPill": "Connect computer",
     "openRemoteScreenBtn": "View computer screen",

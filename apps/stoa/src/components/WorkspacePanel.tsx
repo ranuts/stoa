@@ -296,7 +296,7 @@ export function WorkspacePanel(props: WorkspacePanelProps) {
         <View class="flex-row items-center gap-1">
           <View
             role="button"
-            accessibilityLabel={wideDock() ? "Collapse dock width" : "Expand dock width"}
+            accessibilityLabel={wideDock() ? L("workspace.collapseDock") : L("workspace.expandDock")}
             class="w-6 h-6 rounded-md items-center justify-center hover:bg-muted/80 active:scale-95 transition-all"
             onPress={() => wideDock.update((v) => !v)}
           >
@@ -375,7 +375,7 @@ export function WorkspacePanel(props: WorkspacePanelProps) {
                     class="px-2 py-0.5 rounded-md bg-muted/80 hover:bg-muted active:scale-95"
                     onPress={() => openExternalApp("Terminal", currentDir())}
                   >
-                    <Text class="text-xs text-foreground">Term</Text>
+                    <Text class="text-xs text-foreground">{L("workspace.terminal")}</Text>
                   </View>
                   <View
                     role="button"

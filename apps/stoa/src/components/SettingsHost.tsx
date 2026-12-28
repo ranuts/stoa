@@ -185,7 +185,7 @@ export function SettingsHost(props: SettingsHostProps) {
               store.cloudConfig.set({ ...store.cloudConfig(), apiKey: key });
               // The next start reads the key of the model in use from its own place
               scheduleKeychainSave(key);
-              if (!key.trim() && !activeProv.isCustom) {
+              if (desktop && !key.trim() && !activeProv.isCustom) {
                 store.routeTarget.set("local");
               }
             } else if (key.trim().length >= MIN_KEY_LENGTH && !hasUsableModel(store)) {
@@ -196,18 +196,20 @@ export function SettingsHost(props: SettingsHostProps) {
         }}
         cloudProviderUrls={store.cloudProviderUrls}
         onSaveProviderUrl={(providerId, url) => {
-          store.cloudProviderUrls.update((prev) => ({ ...prev, [providerId]: url }));
           const activeProv = detectCloudProvider(
             store.cloudConfig().baseUrl,
             store.cloudProviderUrls(),
           );
-          if (store.routeTarget() === "cloud" && activeProv?.id === providerId) {
-            const fallback = CLOUD_PROVIDERS.find((p) => p.id === providerId)?.baseUrl ?? "";
-            store.cloudConfig.set({
-              ...store.cloudConfig(),
-              baseUrl: url.trim() || fallback,
-            });
-          }
+          batch(() => {
+            store.cloudProviderUrls.update((prev) => ({ ...prev, [providerId]: url }));
+            if (store.routeTarget() === "cloud" && activeProv?.id === providerId) {
+              const fallback = CLOUD_PROVIDERS.find((p) => p.id === providerId)?.baseUrl ?? "";
+              store.cloudConfig.set({
+                ...store.cloudConfig(),
+                baseUrl: url.trim() || fallback,
+              });
+            }
+          });
         }}
         cloudProviderModels={store.cloudProviderModels}
         onSetProviderModels={(providerId, models) => {

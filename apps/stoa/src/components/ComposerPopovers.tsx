@@ -49,6 +49,9 @@ export function ComposerPopovers(props: ComposerPopoversProps) {
         : "max-h-72";
 
   const modelFilter = signal("");
+  const activeCloudProviderId = computed(
+    () => detectCloudProvider(props.cloudConfig().baseUrl, props.cloudProviderUrls())?.id ?? null,
+  );
   effect(() => {
     if (!props.modelMenuOpen()) modelFilter.set("");
   });
@@ -300,7 +303,13 @@ export function ComposerPopovers(props: ComposerPopoversProps) {
                   return (
                     <View
                       role="button"
-                      accessibilityLabel={`${m().name} (${isRun() ? "Running" : isCached() ? "Downloaded" : "Download required"})`}
+                      accessibilityLabel={`${m().name} (${
+                        isRun()
+                          ? L("common.running")
+                          : isCached()
+                            ? L("composer.downloaded")
+                            : L("composer.needDownload", { size: m().sizeLabel })
+                      })`}
                       class={`px-2.5 py-2 rounded-xl flex-row items-center justify-between gap-2 transition-colors ${
                         isRun() ? "bg-muted" : "hover:bg-muted/70"
                       }`}
@@ -386,8 +395,7 @@ export function ComposerPopovers(props: ComposerPopoversProps) {
                   {(item) => {
                     const isSelected = () =>
                       props.routeTarget() === "cloud" &&
-                      detectCloudProvider(props.cloudConfig().baseUrl, props.cloudProviderUrls())
-                        ?.id === item().providerId &&
+                      activeCloudProviderId() === item().providerId &&
                       props.cloudConfig().model === item().model;
                     return (
                       <View

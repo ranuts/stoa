@@ -732,18 +732,30 @@ export function contentBeforeWrite(toolCallId: string): string | null {
   return savedBackup(toolCallId)?.previousContent ?? null;
 }
 
+export interface UndoFileWriteResult {
+  ok: boolean;
+  code: "no_backup" | "changed" | "restored" | "removed" | "failed";
+  fileName?: string;
+  error?: string;
+  message: string;
+}
+
 /** Restores the pre-write file state (or removes a newly created file). */
-export async function undoFileWrite(toolCallId: string): Promise<{ ok: boolean; message: string }> {
+export async function undoFileWrite(toolCallId: string): Promise<UndoFileWriteResult> {
   const index = openBackups();
   const file = index?.files.get(toolCallId);
   if (!index || !file || !untracked(() => hasUndoableBackup(toolCallId))) {
-    return { ok: false, message: "No backup available to undo" };
+    return { ok: false, code: "no_backup", message: "No backup available to undo" };
   }
   try {
     const backup = JSON.parse(await fs.readFile(file, "utf8")) as SavedBackup;
     const current = await fs.readFile(backup.fullPath, "utf8").catch(() => null);
     if (current === null || (await sha256Hex(current)) !== backup.writtenHash) {
-      return { ok: false, message: "File changed after this edit, so it was not undone" };
+      return {
+        ok: false,
+        code: "changed",
+        message: "File changed after this edit, so it was not undone",
+      };
     }
     if (backup.existed) {
       await fs.writeFile(backup.fullPath, backup.previousContent ?? "");
@@ -758,12 +770,17 @@ export async function undoFileWrite(toolCallId: string): Promise<{ ok: boolean; 
     const name = path.basename(backup.fullPath);
     return {
       ok: true,
+      code: backup.existed ? "restored" : "removed",
+      fileName: name,
       message: backup.existed ? `Restored ${name}` : `Removed newly created ${name}`,
     };
   } catch (err) {
+    const errMsg = err instanceof Error ? err.message : String(err);
     return {
       ok: false,
-      message: `Undo failed: ${err instanceof Error ? err.message : String(err)}`,
+      code: "failed",
+      error: errMsg,
+      message: `Undo failed: ${errMsg}`,
     };
   }
 }

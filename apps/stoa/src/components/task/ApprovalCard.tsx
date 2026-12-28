@@ -96,6 +96,7 @@ export function ApprovalCard(props: {
           <View
             role="checkbox"
             accessibilityLabel={L("task.rememberScope", { scope: req()?.scopeLabel ?? "" })}
+            accessibilityState={{ checked: remember() }}
             class="self-start flex-row items-center gap-2 rounded-md focus-visible:ring-2 focus-visible:ring-ring"
             onPress={() => remember.update((v) => !v)}
           >

@@ -29,24 +29,22 @@ export function parseSkillMarkdown(
   const meta: Record<string, string> = {};
   let body = trimmed;
 
-  if (trimmed.startsWith("---")) {
-    const endIdx = trimmed.indexOf("\n---", 3);
-    if (endIdx > 0) {
-      const fmBlock = trimmed.slice(3, endIdx).trim();
-      body = trimmed.slice(endIdx + 4).trim();
-      for (const line of fmBlock.split(/\r?\n/)) {
-        const colon = line.indexOf(":");
-        if (colon <= 0) continue;
-        const k = line.slice(0, colon).trim();
-        let v = line.slice(colon + 1).trim();
-        if (
-          (v.startsWith('"') && v.endsWith('"')) ||
-          (v.startsWith("'") && v.endsWith("'"))
-        ) {
-          v = v.slice(1, -1);
-        }
-        if (k) meta[k] = v;
+  const fmMatch = /^---\r?\n([\s\S]*?)\r?\n---(?:\r?\n|$)/.exec(trimmed);
+  if (fmMatch) {
+    const fmBlock = fmMatch[1].trim();
+    body = trimmed.slice(fmMatch[0].length).trim();
+    for (const line of fmBlock.split(/\r?\n/)) {
+      const colon = line.indexOf(":");
+      if (colon <= 0) continue;
+      const k = line.slice(0, colon).trim();
+      let v = line.slice(colon + 1).trim();
+      if (
+        (v.startsWith('"') && v.endsWith('"')) ||
+        (v.startsWith("'") && v.endsWith("'"))
+      ) {
+        v = v.slice(1, -1);
       }
+      if (k) meta[k] = v;
     }
   }
 
@@ -56,8 +54,13 @@ export function parseSkillMarkdown(
     .toLowerCase()
     .replace(/[^a-z0-9_-]+/g, "-")
     .replace(/^-+|-+$/g, "");
-  const rawCmd = (meta.command || `/${slug || fallbackId}`).trim().toLowerCase();
-  const command = rawCmd.startsWith("/") ? rawCmd : `/${rawCmd}`;
+  const rawCmd = (meta.command || `/${slug || fallbackId}`)
+    .trim()
+    .toLowerCase()
+    .replace(/^\/+/, "")
+    .replace(/[^a-z0-9_-]+/g, "-")
+    .replace(/^-+|-+$/g, "");
+  const command = `/${rawCmd || slug || fallbackId}`;
 
   return {
     id: `skill-${source}-${slug || fallbackId}`,
@@ -71,6 +74,8 @@ export function parseSkillMarkdown(
     source,
   };
 }
+
+const MAX_SKILL_FILE_BYTES = 64 * 1024;
 
 /**
  * Scans `${dataDir}/skills/<name>/SKILL.md` so users can drop standard
@@ -92,7 +97,8 @@ export async function loadUserDiskSkills(): Promise<CustomSkill[]> {
     if (name.startsWith(".")) continue;
     const skillPath = `${root}/${name}/SKILL.md`;
     try {
-      if (!(await fs.exists(skillPath))) continue;
+      const st = await fs.lstat(skillPath).catch(() => null);
+      if (!st || st.isSymbolicLink() || !st.isFile() || st.size > MAX_SKILL_FILE_BYTES) continue;
       const raw = await fs.readFile(skillPath, "utf8");
       const parsed = parseSkillMarkdown(raw, name, "user");
       if (!parsed) continue;

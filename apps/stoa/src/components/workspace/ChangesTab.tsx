@@ -174,7 +174,22 @@ function ChangedFileCard(
           <If when={hasUndoableBackup(toolCallId())}>
             <SmallButton
               label={L("changes.undo")}
-              onPress={() => void undoFileWrite(toolCallId()).then((res) => props.onNotice(res.message))}
+              onPress={() =>
+                void undoFileWrite(toolCallId()).then((res) => {
+                  const loc = props.locale();
+                  const msg =
+                    res.code === "restored"
+                      ? tr(loc, "changes.undoRestored", { name: res.fileName ?? "" })
+                      : res.code === "removed"
+                        ? tr(loc, "changes.undoRemoved", { name: res.fileName ?? "" })
+                        : res.code === "changed"
+                          ? tr(loc, "changes.undoChanged")
+                          : res.code === "failed"
+                            ? tr(loc, "changes.undoFailed", { error: res.error ?? "" })
+                            : tr(loc, "changes.undoNoBackup");
+                  props.onNotice(msg);
+                })
+              }
             />
           </If>
         </View>

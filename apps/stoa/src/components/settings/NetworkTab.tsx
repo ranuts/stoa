@@ -1,4 +1,4 @@
-import { Clipboard, Image, signal, Text, View } from "nsh";
+import { Clipboard, computed, Image, signal, Text, View } from "nsh";
 import { Input, Switch } from "nsh/base";
 import { Icon } from "../Icon";
 import { PairComputerForm } from "../PairComputerForm";
@@ -41,7 +41,7 @@ export function NetworkTab(props: SettingsModalProps) {
   const relayDraft = signal("");
   const devApiExpanded = signal(false);
   const phonesOn = () => props.gatewayRunning() && props.phoneAccess() && !props.pairingUnreadable();
-  const pairingQrDataUrl = () => {
+  const pairingQrDataUrl = computed(() => {
     if (!phonesOn()) return "";
     const link = getMobilePairingLink(DEFAULT_GATEWAY_PORT);
     if (!link) return "";
@@ -50,7 +50,7 @@ export function NetworkTab(props: SettingsModalProps) {
     } catch {
       return "";
     }
-  };
+  });
 
   const relayInfo = () => formatDisplayRemoteHost(props.customRelayUrl?.() ?? "");
 
@@ -205,10 +205,42 @@ export function NetworkTab(props: SettingsModalProps) {
                         <Icon name={otherWays() ? "chevron-down" : "chevron-right"} size={11} tone="muted" />
                       </View>
                       <If when={otherWays()}>
-                        <View class="px-3 py-2 rounded-xl bg-background flex-col gap-1">
-                          <View class="flex-row items-center justify-between gap-2">
+                        <View class="px-3 py-2.5 rounded-xl bg-background flex-col gap-2">
+                          <Text class="text-xs font-medium text-foreground">
+                            {L("settings.pairPinLanTitle")}
+                          </Text>
+                          <View
+                            role="button"
+                            class="flex-row items-center justify-between gap-2 py-0.5 active:opacity-70"
+                            onPress={() => {
+                              const ip = getGatewayLanIp();
+                              if (!ip) return;
+                              Clipboard.writeText(ip);
+                              props.onNotice(L("common.copied"));
+                            }}
+                          >
                             <Text class="text-xs text-muted-foreground">
-                              {L("settings.pairPinLabel")} · {getGatewayLanIp()}
+                              {L("settings.pairPinHostLabel")}
+                            </Text>
+                            <Text
+                              class="text-xs font-medium text-foreground"
+                              style={getMonoFontFamily() ? { fontFamily: getMonoFontFamily() } : {}}
+                            >
+                              {getGatewayLanIp()}
+                            </Text>
+                          </View>
+                          <View
+                            role="button"
+                            class="flex-row items-center justify-between gap-2 py-0.5 active:opacity-70"
+                            onPress={() => {
+                              const raw = getGatewayPairPin();
+                              if (!raw) return;
+                              Clipboard.writeText(raw);
+                              props.onNotice(L("common.copied"));
+                            }}
+                          >
+                            <Text class="text-xs text-muted-foreground">
+                              {L("settings.pairPinLabel")}
                             </Text>
                             <Text
                               class="text-base font-bold text-foreground tracking-widest"
@@ -390,7 +422,7 @@ export function NetworkTab(props: SettingsModalProps) {
                       const info = active ? formatDisplayRemoteHost(active.url) : null;
                       const state = props.remoteConnected?.() ? L("remote.online") : L("remote.offline");
                       const via = info ? ` · ${info.isRelay ? L("remote.viaRelay") : "Wi-Fi"}` : "";
-                      return `${active?.name ?? "Desktop"} · ${state}${via}`;
+                      return `${active?.name ?? L("mobileNav.remoteTitle")} · ${state}${via}`;
                     })()}
                   </Text>
                 </View>
@@ -497,12 +529,25 @@ export function NetworkTab(props: SettingsModalProps) {
                   </View>
                 }
               >
-                <PairComputerForm
-                  locale={props.locale}
-                  onPairLink={(raw) => props.onPairDesktop?.(raw)}
-                  onNotice={props.onNotice}
-                  onDone={() => addingComputer.set(false)}
-                />
+                <View class="flex-col gap-2">
+                  <PairComputerForm
+                    locale={props.locale}
+                    onPairLink={(raw) => props.onPairDesktop?.(raw)}
+                    onNotice={props.onNotice}
+                    onDone={() => addingComputer.set(false)}
+                  />
+                  <If when={(props.remoteDevices?.().length ?? 0) > 0 && addingComputer()}>
+                    <View
+                      role="button"
+                      class="w-full h-11 rounded-full bg-secondary border border-border items-center justify-center active:opacity-80"
+                      onPress={() => addingComputer.set(false)}
+                    >
+                      <Text class="text-sm font-medium text-muted-foreground">
+                        {L("common.cancel")}
+                      </Text>
+                    </View>
+                  </If>
+                </View>
               </If>
             </View>
           </If>

@@ -153,11 +153,31 @@ function makeDeviceId(url: string): string {
   return `dev-${host}-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 6)}`;
 }
 
+export function decodeKeychainJsonPayload(raw: string): string {
+  const trimmed = raw.trim();
+  if (trimmed.startsWith("{") || trimmed.startsWith("[")) return trimmed;
+  // macOS `security find-generic-password -w` outputs hex when a stored value contains non-ASCII bytes
+  if (trimmed.length >= 4 && trimmed.length % 2 === 0 && /^[0-9a-f]+$/i.test(trimmed)) {
+    const bytes = new Uint8Array(trimmed.length / 2);
+    for (let i = 0; i < bytes.length; i++) {
+      bytes[i] = parseInt(trimmed.slice(i * 2, i * 2 + 2), 16);
+    }
+    return new TextDecoder().decode(bytes);
+  }
+  return trimmed;
+}
+
+export function toAsciiSafeJson(val: unknown): string {
+  return JSON.stringify(val).replace(/[^\x20-\x7e]/g, (ch) =>
+    `\\u${ch.charCodeAt(0).toString(16).padStart(4, "0")}`,
+  );
+}
+
 export async function loadSavedRemoteDevices(): Promise<SavedRemoteDevicesState> {
   try {
     const raw = await loadCloudApiKeySecure(REMOTE_KEYCHAIN_ACCOUNT);
     if (!raw) return { devices: [], activeId: null };
-    const parsed = JSON.parse(raw) as Partial<SavedRemoteDevicesState>;
+    const parsed = JSON.parse(decodeKeychainJsonPayload(raw)) as Partial<SavedRemoteDevicesState>;
     if (Array.isArray(parsed.devices)) {
       const devices = parsed.devices
         .filter((d): d is RemoteDesktopConfig => Boolean(d && d.url && d.token))
@@ -183,13 +203,12 @@ export async function loadSavedRemoteDevices(): Promise<SavedRemoteDevicesState>
 export async function saveRemoteDevices(
   devices: RemoteDesktopConfig[],
   activeId: string | null,
-): Promise<void> {
+): Promise<boolean> {
   if (devices.length === 0) {
-    await saveCloudApiKeySecure("", REMOTE_KEYCHAIN_ACCOUNT);
-    return;
+    return await saveCloudApiKeySecure("", REMOTE_KEYCHAIN_ACCOUNT);
   }
   const payload: SavedRemoteDevicesState = { devices, activeId };
-  await saveCloudApiKeySecure(JSON.stringify(payload), REMOTE_KEYCHAIN_ACCOUNT);
+  return await saveCloudApiKeySecure(toAsciiSafeJson(payload), REMOTE_KEYCHAIN_ACCOUNT);
 }
 
 /**

@@ -6,7 +6,7 @@ import { hostName, lanIp } from "./net.ts";
 import { revokePeer } from "./peers.ts";
 import { isRelayConfigured, relayDesktopState, relayRevoke, startRelay, stopSharingScreen } from "./relay.ts";
 import { handleRequest } from "./routes.ts";
-import { keepMacAwake } from "./screen.ts";
+import { keepMacAwake, sweepStaleScreenFrames } from "./screen.ts";
 import { ALLOW_LAN, PORT, setScreenShared, updateRouter } from "./settings.ts";
 import { errorText, HttpError, sendJson } from "./util.ts";
 
@@ -35,6 +35,7 @@ onHostMessage((msg) => {
 });
 
 keepMacAwake();
+void sweepStaleScreenFrames();
 if (isRelayConfigured) startRelay();
 if (lanIp || hostName) tellHost({ __stoa_lan: lanIp, __stoa_host: hostName });
 

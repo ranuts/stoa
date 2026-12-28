@@ -34,6 +34,22 @@ export function keepMacAwake(): void {
   }
 }
 
+/** Sweep leftover screen capture frames from previous crashed runs. */
+export async function sweepStaleScreenFrames(): Promise<void> {
+  if (!DATA_DIR) return;
+  const screenDir = path.join(DATA_DIR, "screen-tmp");
+  try {
+    const entries = await fs.readdir(screenDir);
+    await Promise.all(
+      entries
+        .filter((f) => f.startsWith("frame-"))
+        .map((f) => fs.unlink(path.join(screenDir, f)).catch(() => {})),
+    );
+  } catch {
+    // directory does not exist yet
+  }
+}
+
 // Remote Desktop screen capture & input synthesis (macOS native, zero external deps)
 let cachedScreenSize = { w: 1440, h: 900, at: 0 };
 let lastDisplayWakeAt = 0;
@@ -205,6 +221,41 @@ const MAC_KEY_CODES: Record<string, number> = {
   ArrowRight: 124,
 };
 
+let screenInputQueue: Promise<void> = Promise.resolve();
+
+async function runPbcopy(text: string): Promise<void> {
+  await new Promise<void>((resolve, reject) => {
+    const pb = spawnChild("/usr/bin/pbcopy", [], { stdio: ["pipe", "ignore", "ignore"] });
+    const timer = setTimeout(() => {
+      try {
+        pb.kill("SIGKILL");
+      } catch {
+        // ignore
+      }
+      reject(new Error("pbcopy timed out"));
+    }, 4000);
+    pb.on("error", (err) => {
+      clearTimeout(timer);
+      reject(err);
+    });
+    pb.on("close", (code) => {
+      clearTimeout(timer);
+      if (code === 0) resolve();
+      else reject(new Error("pbcopy failed"));
+    });
+    pb.stdin.end(text, "utf8");
+  });
+}
+
+async function readClipboardSafe(): Promise<string | null> {
+  try {
+    const out = await execFileAsync("/usr/bin/pbpaste", [], { timeout: 2000, maxBuffer: 512 * 1024 });
+    return typeof out.stdout === "string" ? out.stdout : null;
+  } catch {
+    return null;
+  }
+}
+
 export async function executeScreenInput(cmd: PhoneCommand): Promise<CommandAnswer> {
   if (!isScreenShared()) return SCREEN_OFF;
   if (cmd.action !== "wake" && !mayControlScreen()) {
@@ -213,6 +264,18 @@ export async function executeScreenInput(cmd: PhoneCommand): Promise<CommandAnsw
   if (process.platform !== "darwin") {
     return { ok: false, error: "Remote control is currently supported on macOS desktop." };
   }
+  let answer: CommandAnswer = { ok: false, error: "Unsupported screen input action" };
+  const run = screenInputQueue
+    .catch(() => undefined)
+    .then(async () => {
+      answer = await executeScreenInputSerial(cmd);
+    });
+  screenInputQueue = run;
+  await run;
+  return answer;
+}
+
+async function executeScreenInputSerial(cmd: PhoneCommand): Promise<CommandAnswer> {
   try {
     const action = String(cmd.action || "");
     if (action === "wake") {
@@ -224,8 +287,13 @@ export async function executeScreenInput(cmd: PhoneCommand): Promise<CommandAnsw
     wakeMacDisplay(25);
     if (action === "click" || action === "double_click" || action === "right_click") {
       const { w, h } = await getMacScreenSize();
-      const nx = Math.max(0, Math.min(1, Number(cmd.x ?? 0.5)));
-      const ny = Math.max(0, Math.min(1, Number(cmd.y ?? 0.5)));
+      const rawX = Number(cmd.x ?? 0.5);
+      const rawY = Number(cmd.y ?? 0.5);
+      if (!Number.isFinite(rawX) || !Number.isFinite(rawY)) {
+        return { ok: false, error: "Invalid pointer coordinates" };
+      }
+      const nx = Math.max(0, Math.min(1, rawX));
+      const ny = Math.max(0, Math.min(1, rawY));
       const px = Math.round(nx * w);
       const py = Math.round(ny * h);
       const jxa = `
@@ -262,7 +330,9 @@ if (act === "right_click") {
     }
 
     if (action === "scroll") {
-      const dy = Math.max(-30, Math.min(30, Math.round(Number(cmd.dy ?? 0))));
+      const rawDy = Number(cmd.dy ?? 0);
+      if (!Number.isFinite(rawDy)) return { ok: false, error: "Invalid scroll delta" };
+      const dy = Math.max(-30, Math.min(30, Math.round(rawDy)));
       const jxa = `
 ObjC.import("CoreGraphics");
 const env = ObjC.unwrap($.NSProcessInfo.processInfo.environment);
@@ -280,16 +350,19 @@ $.CGEventPost($.kCGHIDEventTap, ev);
     if (action === "type") {
       const text = String(cmd.text ?? "").slice(0, 2000);
       if (!text) return { ok: true };
-      // Use pbcopy + Cmd+V so CJK, Emoji, and multi-line text input work reliably everywhere on macOS
-      await new Promise<void>((resolve, reject) => {
-        const pb = spawnChild("/usr/bin/pbcopy", [], { stdio: ["pipe", "ignore", "ignore"] });
-        pb.on("error", reject);
-        pb.on("close", (code) => (code === 0 ? resolve() : reject(new Error("pbcopy failed"))));
-        pb.stdin.end(text, "utf8");
-      });
-      await execFileAsync("/usr/bin/osascript", [
-        "-e", 'tell application "System Events" to keystroke "v" using command down',
-      ], { timeout: 4000 });
+      // Save and restore user's clipboard around pbcopy + Cmd+V so remote typing does not clobber it
+      const prevClipboard = await readClipboardSafe();
+      await runPbcopy(text);
+      try {
+        await execFileAsync("/usr/bin/osascript", [
+          "-e", 'tell application "System Events" to keystroke "v" using command down',
+        ], { timeout: 4000 });
+      } finally {
+        if (prevClipboard !== null) {
+          await new Promise((r) => setTimeout(r, 150));
+          await runPbcopy(prevClipboard).catch(() => undefined);
+        }
+      }
       return { ok: true };
     }
 

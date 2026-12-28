@@ -163,10 +163,15 @@ export async function checkAndDownloadOta(opts: {
       return "ready";
     }
 
-    otaState.set("up-to-date");
     if (!opts.quiet) {
-      await promptForUpdate({ locale: bcp47, quiet: false }).catch(() => undefined);
-      opts.onNotice(tr(opts.locale, "ota.upToDate"));
+      let promptFailed = false;
+      await promptForUpdate({ locale: bcp47, quiet: false }).catch(() => {
+        promptFailed = true;
+      });
+      otaState.set("up-to-date");
+      if (!promptFailed) opts.onNotice(tr(opts.locale, "ota.upToDate"));
+    } else {
+      otaState.set("up-to-date");
     }
     return "up-to-date";
   } catch (err) {

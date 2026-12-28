@@ -31,12 +31,13 @@ export function StorageCard(props: SettingsModalProps) {
   const externalCaches = signal<ExternalCacheGroup[]>([]);
   const storedCreds = signal<StoredCredentialEntry[]>([]);
   const modelsListOpen = signal(false);
-  const storageBusy = signal(false);
+  const storageRefreshing = signal(false);
+  const storageCleaning = signal(false);
 
   const monoStyle = () => (getMonoFontFamily() ? { fontFamily: getMonoFontFamily() } : {});
 
   const refreshStorageUsage = () => {
-    storageBusy.set(true);
+    storageRefreshing.set(true);
     const jobs: [
       Promise<StorageUsageReport | null>,
       Promise<ExternalCacheGroup[]>,
@@ -53,7 +54,7 @@ export function StorageCard(props: SettingsModalProps) {
         storedCreds.set(creds);
       })
       .finally(() => {
-        storageBusy.set(false);
+        storageRefreshing.set(false);
       });
   };
 
@@ -62,8 +63,8 @@ export function StorageCard(props: SettingsModalProps) {
   });
 
   const handleClearRuntimeCaches = () => {
-    if (storageBusy()) return;
-    storageBusy.set(true);
+    if (storageCleaning()) return;
+    storageCleaning.set(true);
     void clearRuntimeCaches()
       .then((res) => {
         props.onNotice(
@@ -76,14 +77,14 @@ export function StorageCard(props: SettingsModalProps) {
         );
       })
       .finally(() => {
-        storageBusy.set(false);
+        storageCleaning.set(false);
         refreshStorageUsage();
       });
   };
 
   const handleClearPartialDownloads = () => {
-    if (storageBusy()) return;
-    storageBusy.set(true);
+    if (storageCleaning()) return;
+    storageCleaning.set(true);
     void clearPartialDownloads()
       .then((res) => {
         props.onNotice(
@@ -96,7 +97,7 @@ export function StorageCard(props: SettingsModalProps) {
         );
       })
       .finally(() => {
-        storageBusy.set(false);
+        storageCleaning.set(false);
         refreshStorageUsage();
       });
   };
@@ -112,8 +113,8 @@ export function StorageCard(props: SettingsModalProps) {
   };
 
   const handleDeleteLocalModel = (filePath: string, name: string, kind: string) => {
-    if (storageBusy()) return;
-    storageBusy.set(true);
+    if (storageCleaning()) return;
+    storageCleaning.set(true);
     void (kind === "whisper" ? Promise.resolve(false) : isRunningModelFile(filePath))
       .then((running) => {
         if (running) props.onStopEngine();
@@ -130,15 +131,15 @@ export function StorageCard(props: SettingsModalProps) {
         }
       })
       .finally(() => {
-        storageBusy.set(false);
+        storageCleaning.set(false);
         refreshStorageUsage();
       });
   };
 
   const handleClearRuntimeBinaries = () => {
-    if (storageBusy()) return;
+    if (storageCleaning()) return;
     if (props.runningModelId()) props.onStopEngine();
-    storageBusy.set(true);
+    storageCleaning.set(true);
     void clearRuntimeBinaries()
       .then((res) => {
         props.onNotice(
@@ -151,21 +152,21 @@ export function StorageCard(props: SettingsModalProps) {
         );
       })
       .finally(() => {
-        storageBusy.set(false);
+        storageCleaning.set(false);
         refreshStorageUsage();
       });
   };
 
   const handleClearAllCredentials = () => {
-    if (storageBusy()) return;
-    storageBusy.set(true);
+    if (storageCleaning()) return;
+    storageCleaning.set(true);
     void clearAllStoredCredentials()
       .then((count) => {
         props.onCredentialsCleared?.();
         props.onNotice(L("storage.clearedCredsNotice", { count }));
       })
       .finally(() => {
-        storageBusy.set(false);
+        storageCleaning.set(false);
         refreshStorageUsage();
       });
   };
@@ -278,7 +279,7 @@ export function StorageCard(props: SettingsModalProps) {
                 onPress={handleClearRuntimeCaches}
               >
                 <Text class="text-xs font-medium text-primary-foreground">
-                  {storageBusy() ? L("storage.working") : L("storage.clearCachesBtn")}
+                  {storageCleaning() ? L("storage.working") : L("storage.clearCachesBtn")}
                 </Text>
               </View>
               <If when={(storageUsage()?.partialDownloadsCount ?? 0) > 0}>
@@ -380,7 +381,7 @@ export function StorageCard(props: SettingsModalProps) {
                 </Text>
               </View>
               <ConfirmActionButton
-                label={L("storage.clearCachesBtn")}
+                label={L("notifications.clearAll")}
                 confirmLabel={L("common.deleteShort")}
                 onConfirm={() => {
                   clearAllNotifications();

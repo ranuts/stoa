@@ -4,6 +4,8 @@ Process notes, architecture decisions, and verification logs for `chaxus/stoa`.
 
 | Date | Entry | Summary |
 | --- | --- | --- |
+| 2026-12-28 | [second-pass-audit-p1-p2-p3-fixes](2026-12-28-second-pass-audit-p1-p2-p3-fixes.md) | Resolve all second-pass P1/P2/P3 audit findings across Keychain/PowerShell, CLI backends, storage/downloads, voice/URLs/skills/OTA/PIN, Gateway MCP/PIN/screen/proxy protocol, native UI reactivity/tap-targets/i18n, and Web Workbench IME/markdown/a11y/SEO |
+| 2026-12-28 | [clarify-lan-pin-pairing-ui](2026-12-28-clarify-lan-pin-pairing-ui.md) | Clarify Desktop 6-digit pairing card as Direct LAN (same Wi-Fi, no cloud) with separate click-to-copy Computer IP and 6-Digit Pair Code rows |
 | 2026-12-28 | [audit-p0-p1-p2-hardening-and-perf](2026-12-28-audit-p0-p1-p2-hardening-and-perf.md) | Fix all P0/P1/P2 audit findings: MCP/OAuth/sandbox security boundaries, local sampling profile activation, pure `@stoa/inference` hash, centralized `ED25519`/`PKCS8` secret masking, real `eval:harness` assertions, Gateway/Relay/Remote hardening, TurnView/persistence/streaming hot-path perf, `packages/*` `tsconfig` gates, stale Plan-B docs/paths, and regression tests |
 | 2026-12-28 | [fix-ota-manifest-cwd](2026-12-28-fix-ota-manifest-cwd.md) | Run `nsh update-manifest` from `apps/stoa` in `scripts/publish-ota.ts` after Plan B monorepo migration |
 | 2026-12-28 | [plan-b-apps-packages-monorepo](2026-12-28-plan-b-apps-packages-monorepo.md) | Complete Plan B monorepo restructuring (`apps/stoa`, `apps/gateway`, `apps/relay`, `apps/site`, `apps/ota` + `packages/core`, `packages/inference`, `packages/eval`), update all CI/packaging/OTA/quality scripts, migrate relay tests to `bun:test`, and author dedicated READMEs for every app and package |

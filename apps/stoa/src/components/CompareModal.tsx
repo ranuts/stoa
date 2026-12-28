@@ -40,7 +40,7 @@ export function CompareModal(props: CompareModalProps) {
   const paneB = signal<PaneState>({ optionIdx: 1, content: "", running: false, error: "" });
   let abortCtrl: AbortController | null = null;
 
-  const L = (k: I18nKey) => tr(props.locale(), k);
+  const L = (k: I18nKey, p?: Record<string, string | number>) => tr(props.locale(), k, p);
   const desktop = isDesktopPlatform();
   const activeMobilePane = signal<"A" | "B">("A");
 
@@ -131,7 +131,7 @@ export function CompareModal(props: CompareModalProps) {
             <If when={Boolean(currentOpt())}>
               <View class="px-1.5 py-0.5 rounded bg-muted">
                 <Text class="text-xs text-muted-foreground">
-                  {currentOpt()?.route === "cloud" ? "Cloud" : "Local"}
+                  {currentOpt()?.route === "cloud" ? L("common.cloud") : L("common.local")}
                 </Text>
               </View>
             </If>
@@ -174,7 +174,7 @@ export function CompareModal(props: CompareModalProps) {
             {state().metrics
               ? `${(state().metrics!.wallMs / 1000).toFixed(1)}s${
                   typeof state().metrics?.predTps === "number"
-                    ? ` · ${state().metrics!.predTps!.toFixed(1)} tok/s`
+                    ? ` · ${L("metrics.tokPerSec", { rate: state().metrics!.predTps!.toFixed(1) })}`
                     : ""
                 }`
               : state().running

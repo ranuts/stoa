@@ -76,8 +76,9 @@ const faqJsonLd = {
   })),
 };
 
+const workbenchJsonLdBlock = `<script type="application/ld+json">${JSON.stringify(softwareJsonLd)}</script>`;
 const jsonLdBlock = [
-  `<script type="application/ld+json">${JSON.stringify(softwareJsonLd)}</script>`,
+  workbenchJsonLdBlock,
   `<script type="application/ld+json">${JSON.stringify(faqJsonLd)}</script>`,
 ].join("\n  ");
 
@@ -99,12 +100,12 @@ if (!webAppBuild.success) {
 
 const ssrWorkbenchHtml = `<div class="wb-main" style="width:100%">
   <header class="wb-topbar">
-    <div class="tb-left"><a class="sb-brand" href="/"><img src="/download/logo.png" alt="Stoa" width="22" height="22" /><span>Stoa</span></a></div>
+    <div class="tb-left"><a class="sb-brand" href="/"><img src="/favicon.svg" alt="Stoa" width="22" height="22" /><span>Stoa</span></a></div>
     <div class="tb-right"><a class="c-download-link" href="/download"><span>Desktop app</span></a></div>
   </header>
   <main class="wb-scroll is-welcome">
     <div class="welcome-wrap">
-      <img class="welcome-mark" src="/download/logo.png" alt="Stoa" width="44" height="44" />
+      <img class="welcome-mark" src="/favicon.svg" alt="Stoa" width="44" height="44" />
       <h1 class="welcome-h1">Stoa — <em>Local-First AI Workbench</em></h1>
       <p class="welcome-sub">${esc(en.heroSub)}</p>
       <div class="preview-cta-row"><a class="btn-ink-sm" href="/download">Native apps (${DEFAULT_TAG})</a><a class="btn-quiet-sm" href="/llms.txt">llms.txt</a></div>
@@ -189,7 +190,7 @@ const wbTemplate = fs.readFileSync(path.join(publicDir, "workbench.html"), "utf8
 fs.writeFileSync(
   path.join(distDir, "index.html"),
   wbTemplate
-    .replace("<!--__JSONLD__-->", jsonLdBlock)
+    .replace("<!--__JSONLD__-->", workbenchJsonLdBlock)
     .replace("<!--__SSR_WORKBENCH__-->", ssrWorkbenchHtml)
     .replace("<!--__FONT_PRELOAD__-->", fontPreload)
     .replace('href="/web-app.css"', `href="/web-app.css?v=${webCssVer}"`)
@@ -383,11 +384,15 @@ for (const file of requiredDownload) {
   }
 }
 const rootHtml = fs.readFileSync(path.join(distDir, "index.html"), "utf8");
-for (const ref of ["/web-app.js", "/web-app.css", 'href="/download"', "SoftwareApplication", "FAQPage"]) {
+for (const ref of ["/web-app.js", "/web-app.css", 'href="/download"', "SoftwareApplication"]) {
   if (!rootHtml.includes(ref)) {
     console.error(`✗ /index.html missing expected marker: ${ref}`);
     process.exit(1);
   }
+}
+if (rootHtml.includes('"FAQPage"')) {
+  console.error("✗ /index.html should not emit FAQPage JSON-LD (kept on /download)");
+  process.exit(1);
 }
 const dlHtml = fs.readFileSync(path.join(downloadDistDir, "index.html"), "utf8");
 for (const ref of ["/download/main.js", "/download/main.css", "SoftwareApplication", "FAQPage", DOWNLOADS_PUBLIC ? "/latest/download/Stoa-macos.dmg" : zh.notPublicShort]) {

@@ -19,10 +19,27 @@ export interface ModelDownloadIo {
   size: (path: string) => Promise<number | null>;
   rename: (from: string, to: string) => Promise<void>;
   unlink: (path: string) => Promise<void>;
+  /** Optional content sanity check for unchecked downloads (e.g. GGUF magic header). */
+  validateUnchecked?: (path: string) => Promise<void>;
 }
 
 const HEADERS_RETRY_MS = 1000;
 const HASH_TIMEOUT_MS = 30 * 60_000;
+
+function isTrustedHfRedirectHost(urlStr: string): boolean {
+  try {
+    const host = new URL(urlStr).hostname.toLowerCase();
+    return (
+      host === "huggingface.co" ||
+      host.endsWith(".huggingface.co") ||
+      host === "hf.co" ||
+      host.endsWith(".hf.co") ||
+      host.endsWith(".cloudfront.net")
+    );
+  } catch {
+    return false;
+  }
+}
 
 export const modelDownloadIo: Omit<ModelDownloadIo, "fetchTo"> = {
   headers: async (url) => {
@@ -36,6 +53,32 @@ export const modelDownloadIo: Omit<ModelDownloadIo, "fetchTo"> = {
   size: async (path) => (await fs.stat(path).catch(() => null))?.size ?? null,
   rename: fs.rename,
   unlink: fs.unlink,
+  validateUnchecked: async (filePath) => {
+    const baseName = filePath.toLowerCase().replace(/\.part$/, "");
+    if (!baseName.endsWith(".gguf")) return;
+    const st = await fs.stat(filePath).catch(() => null);
+    if (!st || st.size < 4) {
+      throw new Error("Downloaded GGUF file is empty or truncated.");
+    }
+    const plat = detectPlatform();
+    const res =
+      plat === "windows"
+        ? await run(
+            "powershell.exe",
+            [
+              "-NoProfile",
+              "-Command",
+              `$fs=[System.IO.File]::OpenRead('${filePath.replaceAll("'", "''")}'); try { $b=New-Object byte[] 4; [void]$fs.Read($b,0,4); [System.Text.Encoding]::ASCII.GetString($b) } finally { $fs.Dispose() }`,
+            ],
+            { timeoutMs: 5000 },
+          )
+        : await run("sh", ["-c", 'dd if="$1" bs=4 count=1 2>/dev/null', "sh", filePath], {
+            timeoutMs: 5000,
+          });
+    if (res.code === 0 && res.stdout.slice(0, 4) !== "GGUF") {
+      throw new Error("Downloaded file is not a valid GGUF binary (missing GGUF magic header).");
+    }
+  },
 };
 
 export function hfFileUrl(repo: string, path: string, revision = "main"): string {
@@ -77,18 +120,33 @@ export async function downloadHfFile(
     return raw;
   };
   // Without an answer nothing could be checked, so that is an error, not a reason to go on unchecked
-  const info = parseHfFileHeaders(
-    await describe().catch(async () => {
-      await new Promise((r) => setTimeout(r, HEADERS_RETRY_MS));
-      return describe();
-    }),
-  );
+  const rawHeaders = await describe().catch(async () => {
+    await new Promise((r) => setTimeout(r, HEADERS_RETRY_MS));
+    return describe();
+  });
+  const info = parseHfFileHeaders(rawHeaders);
 
   if (!info) {
+    const contentType = /^content-type:\s*([^\r\n]+)/im.exec(rawHeaders)?.[1].trim().toLowerCase() ?? "";
+    if (contentType.startsWith("text/html")) {
+      throw new Error("Unexpected HTML response instead of model binary (check network/proxy).");
+    }
+    const location = /^location:\s*([^\r\n]+)/im.exec(rawHeaders)?.[1].trim() ?? "";
+    if (location && /^https?:\/\//i.test(location) && !isTrustedHfRedirectHost(location)) {
+      throw new Error(`Blocked unexpected redirect outside Hugging Face: ${location}`);
+    }
     if (hasDest) return file.revision;
     // What is there may come from another upload, and nothing would tell
     await io.unlink(`${destPath}.part`).catch(() => undefined);
     await io.fetchTo(hfFileUrl(repo, path, file.revision), `${destPath}.part`);
+    if (io.validateUnchecked) {
+      try {
+        await io.validateUnchecked(`${destPath}.part`);
+      } catch (err) {
+        await io.unlink(`${destPath}.part`).catch(() => undefined);
+        throw err;
+      }
+    }
     await io.rename(`${destPath}.part`, destPath);
     return file.revision;
   }

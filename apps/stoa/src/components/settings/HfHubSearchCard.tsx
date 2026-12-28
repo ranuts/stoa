@@ -56,15 +56,18 @@ export function HfHubSearchCard(props: HfHubSearchCardProps) {
       return;
     }
     hfExpandedRepo.set(repoId);
+    hfFiles.set([]);
     hfLoadingFiles.set(true);
     try {
       const files = await listRepoGgufFiles(repoId);
+      if (hfExpandedRepo() !== repoId) return;
       hfFiles.set(files.slice(0, 10));
     } catch (err) {
+      if (hfExpandedRepo() !== repoId) return;
       props.onNotice(`HF: ${err instanceof Error ? err.message : String(err)}`);
       hfFiles.set([]);
     } finally {
-      hfLoadingFiles.set(false);
+      if (hfExpandedRepo() === repoId) hfLoadingFiles.set(false);
     }
   };
 
@@ -124,11 +127,21 @@ export function HfHubSearchCard(props: HfHubSearchCardProps) {
                               props.contextMode(),
                               props.hardware().usableBudgetGb,
                             );
+                          const fitLabel = () => {
+                            const f = fit();
+                            const key =
+                              f.status === "fits"
+                                ? "hf.fitFits"
+                                : f.status === "tight"
+                                  ? "hf.fitTight"
+                                  : "hf.fitSwap";
+                            return L(key, { gb: f.neededGb });
+                          };
                           return (
                             <View class="flex-row items-center justify-between gap-2 py-1">
                               <View class="flex-1 min-w-0">
                                 <Text class="text-xs text-foreground" style={{ numberOfLines: 1 }}>
-                                  {file().quant} · {file().sizeGb} GB ({fit().label})
+                                  {file().quant} · {file().sizeGb} GB ({fitLabel()})
                                 </Text>
                                 <Text
                                   class="text-xs text-muted-foreground"

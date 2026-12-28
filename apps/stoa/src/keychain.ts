@@ -9,12 +9,28 @@ const ACCOUNT = "cloud-api-key";
 /** `security -i` splits longer lines and runs the rest as another command. */
 const SECURITY_LINE_MAX = 4000;
 
-function escapePsSingle(val: string): string {
-  return val.replaceAll("'", "''");
+/** PowerShell treats ASCII `'` and Unicode curly single quotes (`\u2018`–`\u201B`) as single-quote delimiters. */
+export function escapePsSingle(val: string): string {
+  return val
+    .replaceAll("\0", "")
+    .replaceAll("'", "''")
+    .replaceAll("\u2018", "\u2018\u2018")
+    .replaceAll("\u2019", "\u2019\u2019")
+    .replaceAll("\u201A", "\u201A\u201A")
+    .replaceAll("\u201B", "\u201B\u201B");
 }
 
 function escapeSecurityArg(val: string): string {
-  return val.replaceAll("\\", "\\\\").replaceAll('"', '\\"').replaceAll("\r", "").replaceAll("\n", "");
+  return val
+    .replaceAll("\0", "")
+    .replaceAll("\\", "\\\\")
+    .replaceAll('"', '\\"')
+    .replaceAll("\r", "")
+    .replaceAll("\n", "");
+}
+
+function utf8ByteLength(str: string): number {
+  return new TextEncoder().encode(str).byteLength;
 }
 
 function runWithStdin(
@@ -88,9 +104,10 @@ export async function saveCloudApiKeySecure(
         }).catch(() => undefined);
         return true;
       }
-      // Pass secret via `security -i` stdin so the API key never appears in `ps` args
+      // Pass secret via `security -i` stdin so the API key never appears in `ps` args.
+      // Check UTF-8 byte length (not UTF-16 `.length`) because `security -i` uses a 4096-byte `fgets` buffer.
       const line = `add-generic-password -U -s "${escapeSecurityArg(SERVICE)}" -a "${escapeSecurityArg(acct)}" -w "${escapeSecurityArg(trimmed)}"\n`;
-      if (line.length > SECURITY_LINE_MAX) return false;
+      if (utf8ByteLength(line) > SECURITY_LINE_MAX) return false;
       return await runWithStdin("/usr/bin/security", ["-i"], line, 2500, true);
     } catch {
       return false;
@@ -110,7 +127,7 @@ export async function saveCloudApiKeySecure(
         `$raw = [Console]::In.ReadToEnd()`,
         `$s = ConvertTo-SecureString $raw -AsPlainText -Force`,
         `$e = ConvertFrom-SecureString $s`,
-        `Set-Content -Path '${escapePsSingle(filePath)}' -Value $e -NoNewline`,
+        `Set-Content -LiteralPath '${escapePsSingle(filePath)}' -Value $e -NoNewline`,
       ].join("; ");
       return await runWithStdin("powershell.exe", ["-NoProfile", "-Command", script], trimmed, 4000);
     } catch {
@@ -194,8 +211,8 @@ function secretLookupCommand(
     const filePath = escapePsSingle(windowsSecretPath(providerId));
     const script = [
       `$ErrorActionPreference = 'Stop'`,
-      `if (-not (Test-Path '${filePath}')) { exit ${NOT_FOUND_CODE} }`,
-      `$e = Get-Content -Path '${filePath}' -Raw`,
+      `if (-not (Test-Path -LiteralPath '${filePath}')) { exit ${NOT_FOUND_CODE} }`,
+      `$e = Get-Content -LiteralPath '${filePath}' -Raw`,
       `$s = ConvertTo-SecureString $e`,
       `$b = [Runtime.InteropServices.Marshal]::SecureStringToBSTR($s)`,
       `try { [Runtime.InteropServices.Marshal]::PtrToStringAuto($b) } finally { [Runtime.InteropServices.Marshal]::ZeroFreeBSTR($b) }`,

@@ -42,6 +42,10 @@ interface CmdEntry {
 
 const STORAGE_ACTIVE_KEY = "stoa.web.activeThread.v1";
 const STORAGE_LANG_KEY = "stoa-lang";
+const IS_APPLE_PLATFORM =
+  typeof navigator !== "undefined" &&
+  /(Mac|iPhone|iPad|iPod)/i.test(navigator.platform || navigator.userAgent);
+const MOD_KEY = IS_APPLE_PLATFORM ? "⌘" : "Ctrl+";
 
 let lang: Lang = loadLang();
 let settings: WebSettings = loadWebSettings(localStorage, sessionStorage);
@@ -111,6 +115,10 @@ function repaintThreads(before: WebThread): void {
   const active = getActiveThread();
   if (active.id !== before.id) {
     stopStreaming();
+    render();
+    return;
+  }
+  if ((before.messages.length === 0) !== (active.messages.length === 0)) {
     render();
     return;
   }
@@ -316,21 +324,29 @@ function autoResizeTextarea(ta: HTMLTextAreaElement): void {
 
 async function handleFiles(fileList: FileList | File[]): Promise<void> {
   const files = Array.from(fileList).slice(0, 6);
+  let skippedLarge = false;
   for (const file of files) {
     if (file.type.startsWith("image/")) {
       const dataUrl = await new Promise<string>((resolve) => {
         const reader = new FileReader();
         reader.onload = () => resolve(String(reader.result ?? ""));
+        reader.onerror = () => resolve("");
+        reader.onabort = () => resolve("");
         reader.readAsDataURL(file);
       });
-      attachments.push({ id: uid(), name: file.name || "pasted-image.png", kind: "image", dataUrl, size: file.size });
+      if (dataUrl) {
+        attachments.push({ id: uid(), name: file.name || "pasted-image.png", kind: "image", dataUrl, size: file.size });
+      }
     } else if (file.size <= 300_000) {
       const textContent = await file.text().catch(() => "");
       if (textContent) {
         attachments.push({ id: uid(), name: file.name, kind: "text", textContent: textContent.slice(0, 40_000), size: file.size });
       }
+    } else {
+      skippedLarge = true;
     }
   }
+  if (skippedLarge) showToast(COPY[lang].fileTooLarge);
   render();
 }
 
@@ -479,8 +495,8 @@ function getCmdEntries(): CmdEntry[] {
   const q = cmdQuery.trim().toLowerCase();
   const entries: CmdEntry[] = [];
   const actionList: CmdEntry[] = [
-    { kind: "action", id: "new-chat", label: dict.cmdNewChat, meta: "⌘N" },
-    { kind: "action", id: "open-settings-cloud", label: dict.cmdOpenSettings, meta: "⌘," },
+    { kind: "action", id: "new-chat", label: dict.cmdNewChat, meta: `${MOD_KEY}N` },
+    { kind: "action", id: "open-settings-cloud", label: dict.cmdOpenSettings, meta: `${MOD_KEY},` },
     { kind: "action", id: "toggle-theme", label: dict.cmdToggleTheme, meta: "" },
     { kind: "action", id: "toggle-lang", label: dict.cmdToggleLang, meta: "" },
     { kind: "link", id: "download", label: dict.cmdDownload, meta: "/download", href: "/download" },
@@ -611,7 +627,7 @@ function renderComposerHtml(): string {
             (a) =>
               `<span class="composer-chip">${
                 a.kind === "image" && a.dataUrl ? `<img src="${escapeHtml(a.dataUrl)}" alt="" />` : ""
-              }<span>${escapeHtml(a.name)}</span><button type="button" data-remove-att="${a.id}" aria-label="Remove">×</button></span>`,
+              }<span>${escapeHtml(a.name)}</span><button type="button" data-remove-att="${a.id}" aria-label="${escapeHtml(dict.remove)}">×</button></span>`,
           )
           .join("")}</div>`
       : "";
@@ -638,9 +654,9 @@ function renderComposerHtml(): string {
       </div>
       <button type="button" class="composer-send${
         live ? " streaming" : canSend ? " ready" : ""
-      }" data-action="${live ? "stop" : "send"}" aria-label="${
-        live ? "Stop" : "Send"
-      }">${live ? ICONS.stop : ICONS.arrowUp}</button>
+      }" data-action="${live ? "stop" : "send"}" aria-label="${escapeHtml(
+        live ? dict.stop : dict.send,
+      )}">${live ? ICONS.stop : ICONS.arrowUp}</button>
     </div>
   </div>`;
 }
@@ -663,13 +679,13 @@ function renderSettingsModalHtml(): string {
     const modelSelector =
       settings.providerId === "custom"
         ? `<div>
-            <label class="field-label">${escapeHtml(dict.customBaseLabel)}</label>
+            <label class="field-label" for="set-custom-url">${escapeHtml(dict.customBaseLabel)}</label>
             <input id="set-custom-url" class="field-input field-mono" type="url" placeholder="https://api.example.com/v1" value="${escapeHtml(
               settings.customBaseUrl,
             )}" />
           </div>
           <div>
-            <label class="field-label">${escapeHtml(dict.customModelLabel)}</label>
+            <label class="field-label" for="set-custom-model">${escapeHtml(dict.customModelLabel)}</label>
             <input id="set-custom-model" class="field-input field-mono" type="text" value="${escapeHtml(
               settings.customModel,
             )}" />
@@ -710,7 +726,7 @@ function renderSettingsModalHtml(): string {
           : ""
       }
       <div>
-        <label class="field-label">${escapeHtml(dict.apiKeyLabel)}</label>
+        <label class="field-label" for="set-api-key">${escapeHtml(dict.apiKeyLabel)}</label>
         <input id="set-api-key" class="field-input field-mono" type="password" autocomplete="off" placeholder="${escapeHtml(
           preset.keyPlaceholder,
         )}" value="${escapeHtml(currentKey)}" />
@@ -729,7 +745,7 @@ function renderSettingsModalHtml(): string {
   } else {
     tabBody = `
       <div>
-        <label class="field-label">${escapeHtml(dict.sysPromptLabel)}</label>
+        <label class="field-label" for="set-sys-prompt">${escapeHtml(dict.sysPromptLabel)}</label>
         <textarea id="set-sys-prompt" class="field-textarea" rows="3" placeholder="You are a concise, precise assistant...">${escapeHtml(
           settings.systemPrompt,
         )}</textarea>
@@ -758,7 +774,7 @@ function renderSettingsModalHtml(): string {
     <div class="modal-card" role="dialog" aria-modal="true" aria-label="${escapeHtml(dict.settingsTitle)}">
       <div class="modal-head">
         <h2 class="modal-title">${escapeHtml(dict.settingsTitle)}</h2>
-        <button type="button" class="tb-icon-btn" data-action="close-modals" aria-label="Close">${ICONS.close}</button>
+        <button type="button" class="tb-icon-btn" data-action="close-modals" aria-label="${escapeHtml(dict.close)}">${ICONS.close}</button>
       </div>
       <div class="modal-tabs">
         <button type="button" class="modal-tab${settingsTab === "cloud" ? " active" : ""}" data-settings-tab="cloud">${escapeHtml(dict.tabCloud)}</button>
@@ -769,15 +785,14 @@ function renderSettingsModalHtml(): string {
   </div>`;
 }
 
-function renderCmdModalHtml(): string {
-  if (!cmdOpen) return "";
+function renderCmdRowsHtml(): string {
   const dict = COPY[lang];
   const entries = getCmdEntries();
   if (cmdActiveIdx >= entries.length) cmdActiveIdx = 0;
 
   let hasActionHeader = false;
   let hasThreadHeader = false;
-  const rowsHtml = entries
+  return entries
     .map((entry, idx) => {
       let header = "";
       if (entry.kind !== "thread" && !hasActionHeader) {
@@ -798,9 +813,20 @@ function renderCmdModalHtml(): string {
       )}</span>${entry.meta ? `<span class="sb-kbd">${escapeHtml(entry.meta)}</span>` : ""}</button>`;
     })
     .join("");
+}
+
+function updateCmdListDom(): void {
+  const listEl = document.querySelector(".cmd-list");
+  if (listEl) listEl.innerHTML = renderCmdRowsHtml();
+}
+
+function renderCmdModalHtml(): string {
+  if (!cmdOpen) return "";
+  const dict = COPY[lang];
+  const rowsHtml = renderCmdRowsHtml();
 
   return `<div class="modal-overlay open" data-close-modal="cmd">
-    <div class="modal-card" role="dialog" aria-modal="true" aria-label="Command Palette">
+    <div class="modal-card" role="dialog" aria-modal="true" aria-label="${escapeHtml(dict.cmdPaletteLabel)}">
       <input id="cmd-input" class="cmd-input" type="text" placeholder="${escapeHtml(
         dict.cmdPlaceholder,
       )}" value="${escapeHtml(cmdQuery)}" autocomplete="off" />
@@ -828,13 +854,15 @@ function renderThreadListHtml(): string {
                   (t) =>
                     `<div class="sb-thread-row${
                       t.id === activeThreadId ? " active" : ""
-                    }" data-select-thread="${escapeHtml(t.id)}">
+                    }" role="button" tabindex="0" data-select-thread="${escapeHtml(t.id)}">
                       <span class="sb-thread-title">${escapeHtml(t.title)}</span>
                       <span class="sb-thread-tools">
                         <button type="button" class="sb-mini-btn" data-export-thread="${escapeHtml(t.id)}" title="${escapeHtml(
                           dict.exportMd,
-                        )}">${ICONS.download}</button>
-                        <button type="button" class="sb-mini-btn" data-delete-thread="${escapeHtml(t.id)}" title="Delete">${
+                        )}" aria-label="${escapeHtml(dict.exportMd)}">${ICONS.download}</button>
+                        <button type="button" class="sb-mini-btn" data-delete-thread="${escapeHtml(t.id)}" title="${escapeHtml(
+                          dict.delete,
+                        )}" aria-label="${escapeHtml(dict.delete)}">${
                           ICONS.trash
                         }</button>
                       </span>
@@ -939,25 +967,27 @@ function render(): void {
 
   app.innerHTML = `
     <div class="wb-backdrop" data-action="close-mobile-sidebar"></div>
-    <aside class="wb-sidebar" aria-label="Sidebar">
+    <aside class="wb-sidebar" aria-label="${escapeHtml(dict.sidebar)}">
       <div class="sb-head">
         <a class="sb-brand" href="/">
           <img src="/favicon.svg" alt="Stoa" width="21" height="21" />
           <span>Stoa</span>
         </a>
-        <button type="button" class="tb-icon-btn" data-action="toggle-sidebar" title="Toggle sidebar (⌘\\)" aria-label="Toggle sidebar">${ICONS.sidebar}</button>
+        <button type="button" class="tb-icon-btn" data-action="toggle-sidebar" title="${escapeHtml(
+          dict.toggleSidebar,
+        )} (${MOD_KEY}\\)" aria-label="${escapeHtml(dict.toggleSidebar)}">${ICONS.sidebar}</button>
       </div>
       <div class="sb-actions">
         <button type="button" class="sb-action-btn" data-action="new-chat">
           <span class="sb-action-left">${ICONS.newChat}<span>${escapeHtml(dict.newChat)}</span></span>
-          <span class="sb-kbd">⌘N</span>
+          <span class="sb-kbd">${MOD_KEY}N</span>
         </button>
         <button type="button" class="sb-action-btn" data-action="open-cmd">
           <span class="sb-action-left">${ICONS.search}<span>${escapeHtml(dict.search)}</span></span>
-          <span class="sb-kbd">⌘K</span>
+          <span class="sb-kbd">${MOD_KEY}K</span>
         </button>
       </div>
-      <nav class="sb-threads" aria-label="Conversations">${renderThreadListHtml()}</nav>
+      <nav class="sb-threads" aria-label="${escapeHtml(dict.conversations)}">${renderThreadListHtml()}</nav>
       <div class="sb-foot">
         <button type="button" class="sb-status-card" data-action="open-settings-cloud">
           <span class="sb-status-left">
@@ -975,10 +1005,12 @@ function render(): void {
     <div class="wb-main">
       <header class="wb-topbar">
         <div class="tb-left">
-          <button type="button" class="tb-icon-btn tb-collapsed-only" data-action="toggle-sidebar" title="Show sidebar (⌘\\)" aria-label="Show sidebar">${ICONS.sidebar}</button>
+          <button type="button" class="tb-icon-btn tb-collapsed-only" data-action="toggle-sidebar" title="${escapeHtml(
+            dict.showSidebar,
+          )} (${MOD_KEY}\\)" aria-label="${escapeHtml(dict.showSidebar)}">${ICONS.sidebar}</button>
           <button type="button" class="tb-icon-btn tb-collapsed-only" data-action="new-chat" title="${escapeHtml(
             dict.newChat,
-          )} (⌘N)" aria-label="${escapeHtml(dict.newChat)}">${ICONS.newChat}</button>
+          )} (${MOD_KEY}N)" aria-label="${escapeHtml(dict.newChat)}">${ICONS.newChat}</button>
           ${
             !isWelcome
               ? `<button type="button" class="tb-title-btn" data-rename-thread="${thread.id}" title="${escapeHtml(
@@ -993,10 +1025,14 @@ function render(): void {
             <span>${escapeHtml(dict.getApp)}</span>
           </a>
           <span class="c-util-sep" aria-hidden="true"></span>
-          <button type="button" class="c-lang-btn" data-action="toggle-lang" aria-label="Switch language">${
+          <button type="button" class="c-lang-btn" data-action="toggle-lang" aria-label="${escapeHtml(
+            dict.switchLang,
+          )}">${
             lang === "zh" ? "EN" : "中"
           }</button>
-          <button type="button" class="tb-icon-btn" data-action="toggle-theme" aria-label="Toggle theme">${
+          <button type="button" class="tb-icon-btn" data-action="toggle-theme" aria-label="${escapeHtml(
+            dict.toggleTheme,
+          )}">${
             dark ? ICONS.sun : ICONS.moon
           }</button>
         </div>
@@ -1082,24 +1118,45 @@ function bindDynamicElements(): void {
     cmdInput.addEventListener("input", () => {
       cmdQuery = cmdInput.value;
       cmdActiveIdx = 0;
-      render();
+      updateCmdListDom();
     });
     cmdInput.addEventListener("keydown", (e) => {
       const entries = getCmdEntries();
       if (e.key === "ArrowDown" && entries.length > 0) {
         e.preventDefault();
         cmdActiveIdx = (cmdActiveIdx + 1) % entries.length;
-        render();
+        updateCmdListDom();
       } else if (e.key === "ArrowUp" && entries.length > 0) {
         e.preventDefault();
         cmdActiveIdx = (cmdActiveIdx - 1 + entries.length) % entries.length;
-        render();
+        updateCmdListDom();
       } else if (e.key === "Enter" && entries.length > 0 && !e.isComposing) {
         e.preventDefault();
         const chosen = entries[cmdActiveIdx] ?? entries[0];
         if (chosen) executeCmdEntry(chosen);
       }
     });
+  }
+}
+
+function captureSettingsFormDrafts(): void {
+  const keyEl = document.getElementById("set-api-key") as HTMLInputElement | null;
+  if (keyEl) settings.keys[settings.providerId] = keyEl.value.trim();
+  const modelEl = document.getElementById("set-model") as HTMLInputElement | null;
+  if (modelEl && settings.providerId !== "custom") {
+    settings.model = modelEl.value.trim() || settings.model;
+  }
+  const customUrlEl = document.getElementById("set-custom-url") as HTMLInputElement | null;
+  if (customUrlEl) settings.customBaseUrl = customUrlEl.value.trim();
+  const customModelEl = document.getElementById("set-custom-model") as HTMLInputElement | null;
+  if (customModelEl) settings.customModel = customModelEl.value.trim();
+  const sysPromptEl = document.getElementById("set-sys-prompt") as HTMLTextAreaElement | null;
+  if (sysPromptEl) settings.systemPrompt = sysPromptEl.value;
+  const tempEl = document.getElementById("set-temp") as HTMLInputElement | null;
+  if (tempEl) {
+    const raw = tempEl.value.trim();
+    const parsed = raw === "" ? NaN : Number(raw);
+    settings.temperature = Number.isFinite(parsed) ? Math.min(2, Math.max(0, parsed)) : null;
   }
 }
 
@@ -1117,12 +1174,16 @@ document.addEventListener("click", (e) => {
 
   if (modelMenuOpen && !target.closest("#model-popover") && !target.closest('[data-action="toggle-model-menu"]')) {
     modelMenuOpen = false;
-    render();
+    document.getElementById("model-popover")?.classList.remove("open");
+    const pill = document.querySelector('[data-action="toggle-model-menu"]');
+    pill?.classList.remove("open");
+    pill?.setAttribute("aria-expanded", "false");
   }
 
   const copyCodeBtn = target.closest("[data-copy-code]") as HTMLElement | null;
   if (copyCodeBtn) {
-    const code = copyCodeBtn.getAttribute("data-copy-code") ?? "";
+    const code =
+      copyCodeBtn.closest(".md-code-wrap")?.querySelector("pre code")?.textContent ?? "";
     void navigator.clipboard.writeText(code).then(() => {
       copyCodeBtn.textContent = COPY[lang].copied;
       setTimeout(() => {
@@ -1208,8 +1269,7 @@ document.addEventListener("click", (e) => {
   const settingsProvBtn = target.closest("[data-settings-provider]") as HTMLElement | null;
   if (settingsProvBtn) {
     const prov = settingsProvBtn.getAttribute("data-settings-provider") as WebProviderId;
-    const curKeyEl = document.getElementById("set-api-key") as HTMLInputElement | null;
-    if (curKeyEl) settings.keys[settings.providerId] = curKeyEl.value.trim();
+    captureSettingsFormDrafts();
     if (prov !== settings.providerId && prov !== "custom") {
       settings.model = getProviderPreset(prov).defaultModel;
     }
@@ -1220,6 +1280,7 @@ document.addEventListener("click", (e) => {
 
   const settingsTabBtn = target.closest("[data-settings-tab]") as HTMLElement | null;
   if (settingsTabBtn) {
+    captureSettingsFormDrafts();
     settingsTab = settingsTabBtn.getAttribute("data-settings-tab") as SettingsTab;
     render();
     return;
@@ -1355,6 +1416,17 @@ function runAction(act: string): void {
 }
 
 document.addEventListener("keydown", (e) => {
+  const activeEl = e.target as HTMLElement | null;
+  if (
+    activeEl &&
+    activeEl.matches(".sb-thread-row[data-select-thread]") &&
+    (e.key === "Enter" || e.key === " ")
+  ) {
+    e.preventDefault();
+    const id = activeEl.getAttribute("data-select-thread");
+    if (id) selectThread(id);
+    return;
+  }
   const mod = e.metaKey || e.ctrlKey;
   if (mod && e.key.toLowerCase() === "k") {
     e.preventDefault();

@@ -89,13 +89,16 @@ export async function pairWithPin(
   if (hello.status === 403) throw new PinPairError("disabled");
   if (hello.status === 429) throw new PinPairError("wait");
   // Whatever answers there is not a Stoa desktop
-  if (typeof hello.body.pub !== "string") throw new PinPairError("unreachable");
-  const { proof, secretsKey } = await deriveKeys(
-    pair.privateKey,
-    phonePub,
-    fromBase64(hello.body.pub),
-    pin,
-  );
+  if (typeof hello.body.pub !== "string" || typeof hello.body.id !== "string" || !hello.body.id) {
+    throw new PinPairError("unreachable");
+  }
+  let derived: { proof: string; secretsKey: Bytes };
+  try {
+    derived = await deriveKeys(pair.privateKey, phonePub, fromBase64(hello.body.pub), pin);
+  } catch {
+    throw new PinPairError("unreachable");
+  }
+  const { proof, secretsKey } = derived;
 
   const answer = await post({ id: hello.body.id, proof });
   if (answer.status === 401) throw new PinPairError("wrong");

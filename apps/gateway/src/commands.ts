@@ -9,8 +9,11 @@ const clippedId = (v: unknown, max: number) => (typeof v === "string" ? v.slice(
 function toRemoteEvent(cmd: PhoneCommand): Record<string, unknown> | null {
   const { type } = cmd;
   // The desktop names a thread's file after its id
-  const sessionId = /^[A-Za-z0-9_-]{1,128}$/.test(String(cmd.sessionId ?? "")) ? cmd.sessionId : undefined;
-  if (cmd.sessionId && !sessionId) return null;
+  const sessionId =
+    typeof cmd.sessionId === "string" && /^[A-Za-z0-9_-]{1,128}$/.test(cmd.sessionId)
+      ? cmd.sessionId
+      : undefined;
+  if (cmd.sessionId !== undefined && !sessionId) return null;
   if (type === "prompt") {
     const text = clippedText(cmd.text, 32000);
     return text ? { __stoa_remote: type, sessionId, text } : null;

@@ -380,7 +380,7 @@ export function RemoteScreenModal(props: RemoteScreenModalProps) {
 
   const frameStatusText = () => {
     const f = frame();
-    if (!f?.dataUrl) return props.locale() === "zh" ? "连接中…" : "Connecting…";
+    if (!f?.dataUrl) return L("remote.connectingShort");
     if (liveMode()) return L("remote.liveMode");
     const ageSec = Math.max(0, Math.floor((nowTick() - f.ts) / 1000));
     if (ageSec <= 4) return L("remote.onDemandMode");
@@ -422,7 +422,7 @@ export function RemoteScreenModal(props: RemoteScreenModalProps) {
           <View class="flex-row items-center gap-1.5 shrink-0">
             <View
               role="button"
-              class={`h-9 px-2.5 rounded-lg items-center justify-center active:scale-95 ${
+              class={`h-11 px-3 rounded-lg items-center justify-center active:scale-95 ${
                 zoomed() ? "bg-sky-500/80" : "bg-zinc-800"
               }`}
               onPress={() => {
@@ -436,7 +436,7 @@ export function RemoteScreenModal(props: RemoteScreenModalProps) {
             </View>
             <View
               role="button"
-              class="h-9 px-2.5 rounded-lg bg-zinc-800 items-center justify-center active:scale-95"
+              class="h-11 px-3 rounded-lg bg-zinc-800 items-center justify-center active:scale-95"
               onPress={() => {
                 hapticSelection();
                 requestManualSnapshot();
@@ -446,7 +446,7 @@ export function RemoteScreenModal(props: RemoteScreenModalProps) {
             </View>
             <View
               role="button"
-              class={`h-9 px-2.5 rounded-lg items-center justify-center active:scale-95 ${
+              class={`h-11 px-3 rounded-lg items-center justify-center active:scale-95 ${
                 liveMode() ? "bg-emerald-600/90" : "bg-zinc-800"
               }`}
               onPress={() => {
@@ -460,7 +460,7 @@ export function RemoteScreenModal(props: RemoteScreenModalProps) {
             </View>
             <View
               role="button"
-              class="h-9 px-3 rounded-lg bg-zinc-700 items-center justify-center active:scale-95"
+              class="h-11 px-3.5 rounded-lg bg-zinc-700 items-center justify-center active:scale-95"
               onPress={() => {
                 hapticSelection();
                 props.onClose();
@@ -657,29 +657,29 @@ export function RemoteScreenModal(props: RemoteScreenModalProps) {
             <View class="flex-row items-center gap-1.5">
               <View
                 role="button"
-                class="px-3 py-1.5 rounded-lg bg-zinc-800 border border-zinc-700/80 active:scale-95"
+                class="h-11 px-3 rounded-lg bg-zinc-800 border border-zinc-700/80 items-center justify-center active:scale-95"
                 onPress={() => {
                   hapticImpact("light");
                   triggerInput({ action: "scroll", dy: 5 });
                 }}
               >
-                <Text class="text-xs font-medium text-zinc-200">Scroll ↑</Text>
+                <Text class="text-xs font-medium text-zinc-200">{L("remote.scrollUp")}</Text>
               </View>
               <View
                 role="button"
-                class="px-3 py-1.5 rounded-lg bg-zinc-800 border border-zinc-700/80 active:scale-95"
+                class="h-11 px-3 rounded-lg bg-zinc-800 border border-zinc-700/80 items-center justify-center active:scale-95"
                 onPress={() => {
                   hapticImpact("light");
                   triggerInput({ action: "scroll", dy: -5 });
                 }}
               >
-                <Text class="text-xs font-medium text-zinc-200">Scroll ↓</Text>
+                <Text class="text-xs font-medium text-zinc-200">{L("remote.scrollDown")}</Text>
               </View>
               <Each of={QUICK_KEYS} key={(k) => k.label}>
                 {(item) => (
                   <View
                     role="button"
-                    class="px-3 py-1.5 rounded-lg bg-zinc-800 border border-zinc-700/80 active:scale-95"
+                    class="h-11 px-3 rounded-lg bg-zinc-800 border border-zinc-700/80 items-center justify-center active:scale-95"
                     onPress={() => {
                       hapticImpact("light");
                       triggerInput({
@@ -698,7 +698,7 @@ export function RemoteScreenModal(props: RemoteScreenModalProps) {
 
           <View class="flex-row items-center gap-2">
             <Input
-              class="flex-1 px-3 py-1.5 rounded-lg bg-zinc-950 border border-zinc-700 text-xs text-zinc-100 placeholder:text-muted-foreground"
+              class="flex-1 h-11 px-3 rounded-lg bg-zinc-950 border border-zinc-700 text-xs text-zinc-100 placeholder:text-muted-foreground"
               placeholder={L("remote.typePlaceholder")}
               value={textDraft()}
               onChange={(e) => textDraft.set(e.value)}
@@ -706,7 +706,7 @@ export function RemoteScreenModal(props: RemoteScreenModalProps) {
             />
             <View
               role="button"
-              class="px-3.5 py-1.5 rounded-lg bg-sky-500 active:scale-95"
+              class="h-11 px-4 rounded-lg bg-sky-500 items-center justify-center active:scale-95"
               onPress={sendTypedText}
             >
               <Text class="text-xs font-medium text-white">{L("remote.send")}</Text>

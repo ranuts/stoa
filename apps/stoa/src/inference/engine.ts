@@ -192,9 +192,13 @@ export async function discoverExternalGgufs(): Promise<DiscoveredGguf[]> {
   return out;
 }
 
-/** The file name of a repo path such as `Q4_K_M/model-00001-of-00002.gguf`. */
-function repoFileName(path: string): string {
-  return path.split("/").pop() ?? path;
+/** The sanitized file basename of a repo path such as `Q4_K_M/model-00001-of-00002.gguf`. */
+function repoFileName(rawPath: string): string {
+  const base = rawPath.split(/[/\\]/).filter(Boolean).pop() ?? "";
+  if (!base || base === "." || base === ".." || base.includes("..")) {
+    throw new Error(`Invalid model filename in repo path: ${rawPath}`);
+  }
+  return base;
 }
 
 export function buildResumableDownloadArgs(

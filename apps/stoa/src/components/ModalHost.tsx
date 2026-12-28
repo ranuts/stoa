@@ -140,14 +140,19 @@ export function ModalHost(props: ModalHostProps) {
         initialPrompt={() => store.compareModalPrompt() ?? ""}
         systemPrompt={() => store.customSystemPrompt().trim() || store.systemPrompt()}
         options={() => {
-          const list: CompareModelOption[] = [
-            {
+          const list: CompareModelOption[] = [];
+          if (desktop) {
+            const activeLocalId = store.runningModelId() || store.lastModelId();
+            const localName =
+              store.allModels().find((m) => m.id === activeLocalId)?.name ??
+              tr(store.locale(), "common.local");
+            list.push({
               id: "local-active",
-              label: `Local · ${store.currentModelDisplay()}`,
+              label: `${tr(store.locale(), "common.local")} · ${localName}`,
               route: "local",
               baseUrl: store.baseUrl(),
-            },
-          ];
+            });
+          }
           const keys = store.cloudProviderKeys();
           const urls = store.cloudProviderUrls();
           const models = store.cloudProviderModels();

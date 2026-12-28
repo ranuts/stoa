@@ -178,7 +178,9 @@ export function TaskPage(props: TaskPageProps) {
                     t={props.t}
                     locale={props.locale}
                     turn={turn}
-                    requestInHeading={() => turn().user?.content.trim() === heading()}
+                    requestInHeading={() =>
+                      turn().id === turns()[0]?.id && turn().user?.content.trim() === heading()
+                    }
                     running={() => isLast() && (props.state() === "running" || props.state() === "waiting")}
                     busy={props.busy}
                     overlay={props.overlay}

@@ -195,8 +195,10 @@
     "resetPairingBtn": "更换配对",
     "resetPairingConfirm": "断开所有手机？",
     "pairingResetNotice": "已更换配对，旧的二维码和链接不能再用。",
+    "pairPinLanTitle": "局域网直连（同一 Wi-Fi，不经云端）",
+    "pairPinHostLabel": "电脑地址（IP）",
     "pairPinLabel": "6 位配对码",
-    "pairPinHint": "只在家里等可信的网络上使用：能篡改网络的人有可能推算出配对码。它每 10 分钟更换一次，用过也会更换。",
+    "pairPinHint": "在手机端同一 Wi-Fi 下依次输入上方两项即可直连。仅限家里等可信网络使用（能篡改网络的人有可能推算出配对码），每 10 分钟或用过后自动更换。",
     "sectionDevApi": "给其他程序用的接口",
     "devApiTitle": "让 Claude Code、Cursor 等程序使用这里的模型",
     "devApiStartHint": "启动后，其他程序就能使用这里的模型。",
@@ -407,7 +409,10 @@
     "saveBtn": "另存…",
     "codeTab": "代码",
     "previewTab": "预览",
-    "openBrowser": "浏览器打开 ↗"
+    "openBrowser": "浏览器打开 ↗",
+    "collapseDock": "收窄侧栏",
+    "expandDock": "加宽侧栏",
+    "terminal": "终端"
   },
   "notices": {
     "pairingNotSaved": "新的配对凭证已生效，但未能保存到钥匙串；重启后旧凭证会重新可用。",
@@ -532,7 +537,9 @@
     "sourcesCount": "参考来源 · {{count}}",
     "searchFiles": "搜索文件内容",
     "findFiles": "查找文件",
-    "tooLargeToUndo": "文件太大，无法撤销"
+    "tooLargeToUndo": "文件太大，无法撤销",
+    "inputLabel": "输入",
+    "outputLabel": "输出"
   },
   "shortcuts": {
     "title": "快捷键",
@@ -628,7 +635,12 @@
     "commentEdit": "修改",
     "commentRemove": "去掉",
     "reveal": "在文件夹中显示",
-    "earlierTextMissing": "原文件太大，这里不显示原来的内容"
+    "earlierTextMissing": "原文件太大，这里不显示原来的内容",
+    "undoNoBackup": "没有可撤销的备份",
+    "undoChanged": "文件在这之后又被修改过，因此未撤销",
+    "undoRestored": "已恢复 {{name}}",
+    "undoRemoved": "已删除新建的 {{name}}",
+    "undoFailed": "撤销失败：{{error}}"
   },
   "chatExtra": {
     "inheritedHistory": "以上为继承的历史消息",
@@ -665,7 +677,10 @@
     "searchBtn": "搜索",
     "noRepos": "没有找到可用的模型",
     "loadingQuants": "正在读取可下载的版本…",
-    "addDownload": "下载"
+    "addDownload": "下载",
+    "fitFits": "适合 ({{gb}} GB)",
+    "fitTight": "偏紧 ({{gb}} GB)",
+    "fitSwap": "内存吃紧 ({{gb}} GB)"
   },
   "mcpRegistry": {
     "title": "自己的工具服务（MCP）",
@@ -760,7 +775,10 @@
     "screenOff": "这台电脑没有开启查看屏幕。请在电脑的「设置 → 手机与接口」里开启「允许手机查看和操作屏幕」。",
     "screenReadOnly": "电脑处于只读模式，手机只能查看屏幕，不能点击或输入。",
     "shortened": "（内容太长，已缩短。完整内容请在电脑上查看。）",
-    "olderOnComputer": "更早的 {count} 条消息只在电脑上。"
+    "olderOnComputer": "更早的 {count} 条消息只在电脑上。",
+    "connectingShort": "连接中…",
+    "scrollUp": "向上滚",
+    "scrollDown": "向下滚"
   },
   "notifications": {
     "title": "通知中心",

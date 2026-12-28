@@ -1,4 +1,4 @@
-import { effect, keyboardFrame, safeArea, Scroll, signal, Text, View } from "nsh";
+import { computed, effect, keyboardFrame, safeArea, Scroll, signal, Text, View } from "nsh";
 import { tr, type I18nKey, type Locale } from "../i18n";
 import { hapticImpact, hapticSelection } from "../mobile-haptics";
 import { friendlyModelName } from "../inference/model-names";
@@ -55,10 +55,10 @@ export function MobileRemoteHub(props: MobileRemoteHubProps) {
     return dev ? formatDisplayRemoteHost(dev.url) : null;
   };
 
-  const otherDevices = () => {
+  const otherDevices = computed(() => {
     const activeId = props.activeDevice()?.id;
     return props.devices().filter((d) => d.id !== activeId);
-  };
+  });
 
   const workspaceBase = () => {
     const raw = (props.workspaceDir?.() ?? "").trim().replace(/[\\/]+$/, "");
@@ -176,7 +176,7 @@ export function MobileRemoteHub(props: MobileRemoteHubProps) {
                 </View>
                 <View class="flex-1 min-w-0">
                   <Text class="text-base font-semibold text-foreground" style={{ numberOfLines: 1 }}>
-                    {props.activeDevice()?.name ?? "Desktop"}
+                    {props.activeDevice()?.name ?? L("mobileNav.remoteTitle")}
                   </Text>
                   <View class="flex-row items-center gap-1.5 mt-0.5">
                     <View
@@ -245,7 +245,9 @@ export function MobileRemoteHub(props: MobileRemoteHubProps) {
                     L("mobileHub.cardModel"),
                     () =>
                       props.autoRoute?.()
-                        ? `${L("task.runsAuto")} · ${modelName()}`
+                        ? modelName()
+                          ? `${L("task.runsAuto")} · ${modelName()}`
+                          : L("task.runsAuto")
                         : modelName() || "—",
                     () => props.onOpenModelPicker?.(),
                   )}

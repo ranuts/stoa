@@ -90,6 +90,14 @@ function splitTableRow(line: string): string[] {
     .map((c) => c.trim());
 }
 
+function isTableStart(lines: string[], idx: number): boolean {
+  return (
+    idx + 1 < lines.length &&
+    lines[idx].includes("|") &&
+    /^\s*\|?[\s:-]+\|[\s|:-]*$/.test(lines[idx + 1])
+  );
+}
+
 export function renderMarkdown(md: string, copyLabel: string): string {
   const lines = md.replace(/\r\n/g, "\n").split("\n");
   const blocks: string[] = [];
@@ -114,9 +122,9 @@ export function renderMarkdown(md: string, copyLabel: string): string {
       blocks.push(
         `<div class="md-code-wrap"><div class="md-code-head"><span class="md-code-lang">${escapeHtml(
           lang,
-        )}</span><button type="button" class="md-code-copy" data-copy-code="${escapeHtml(
-          codeRaw,
-        )}">${escapeHtml(copyLabel)}</button></div><pre class="md-pre"><code>${highlighted}</code></pre></div>`,
+        )}</span><button type="button" class="md-code-copy" data-copy-code>${escapeHtml(
+          copyLabel,
+        )}</button></div><pre class="md-pre"><code>${highlighted}</code></pre></div>`,
       );
       continue;
     }
@@ -134,11 +142,7 @@ export function renderMarkdown(md: string, copyLabel: string): string {
     }
 
     // Markdown table
-    if (
-      line.includes("|") &&
-      i + 1 < lines.length &&
-      /^\s*\|?[\s:-]+\|[\s|:-]*$/.test(lines[i + 1])
-    ) {
+    if (isTableStart(lines, i)) {
       const headers = splitTableRow(line);
       i += 2;
       const bodyRows: string[][] = [];
@@ -155,11 +159,12 @@ export function renderMarkdown(md: string, copyLabel: string): string {
     }
 
     // Headings
-    const headingMatch = line.match(/^(#{1,4})\s+(.+)$/);
+    const headingMatch = line.match(/^(#{1,6})\s+(.+)$/);
     if (headingMatch) {
       const level = headingMatch[1].length;
+      const tagLevel = Math.min(6, level + 1);
       blocks.push(
-        `<h${level + 1} class="md-h md-h${level}">${renderInline(headingMatch[2])}</h${level + 1}>`,
+        `<h${tagLevel} class="md-h md-h${Math.min(4, level)}">${renderInline(headingMatch[2])}</h${tagLevel}>`,
       );
       i++;
       continue;
@@ -205,11 +210,12 @@ export function renderMarkdown(md: string, copyLabel: string): string {
       i < lines.length &&
       lines[i].trim() &&
       !/^```/.test(lines[i]) &&
-      !/^#{1,4}\s+/.test(lines[i]) &&
+      !/^#{1,6}\s+/.test(lines[i]) &&
       !/^>\s?/.test(lines[i]) &&
       !/^\d+\.\s+/.test(lines[i]) &&
       !/^[-*]\s+/.test(lines[i]) &&
-      !/^(-{3,}|\*{3,}|_{3,})\s*$/.test(lines[i].trim())
+      !/^(-{3,}|\*{3,}|_{3,})\s*$/.test(lines[i].trim()) &&
+      !isTableStart(lines, i)
     ) {
       paraLines.push(lines[i]);
       i++;

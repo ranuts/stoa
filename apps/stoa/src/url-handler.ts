@@ -20,7 +20,10 @@ export function parseStoaUrl(rawUrl: string): ParsedStoaUrl {
   try {
     const clean = rawUrl.trim();
     if (!clean.toLowerCase().startsWith("stoa://")) return { action: "unknown" };
-    const withoutScheme = clean.slice("stoa://".length);
+    // Strip any `#fragment` and tolerate triple-slash `stoa:///pair?...`
+    const noHash = clean.split("#", 1)[0];
+    let withoutScheme = noHash.slice("stoa://".length);
+    while (withoutScheme.startsWith("/")) withoutScheme = withoutScheme.slice(1);
     const qIdx = withoutScheme.indexOf("?");
     let hostPart = qIdx >= 0 ? withoutScheme.slice(0, qIdx) : withoutScheme;
     const queryPart = qIdx >= 0 ? withoutScheme.slice(qIdx + 1) : "";
@@ -36,7 +39,12 @@ export function parseStoaUrl(rawUrl: string): ParsedStoaUrl {
         const eqIdx = pair.indexOf("=");
         if (eqIdx < 0) continue;
         const k = pair.slice(0, eqIdx);
-        const v = decodeURIComponent(pair.slice(eqIdx + 1).replaceAll("+", " "));
+        let v: string;
+        try {
+          v = decodeURIComponent(pair.slice(eqIdx + 1).replaceAll("+", " "));
+        } catch {
+          continue;
+        }
         if (k === "q" || k === "prompt") {
           query = v.slice(0, MAX_DEEP_LINK_QUERY_LEN);
         } else if (k === "url") {

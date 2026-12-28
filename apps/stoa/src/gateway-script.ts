@@ -158,8 +158,8 @@ var clippedText = (v, max) => String(v || "").trim().slice(0, max);
 var clippedId = (v, max) => typeof v === "string" ? v.slice(0, max) : "";
 function toRemoteEvent(cmd) {
   const { type } = cmd;
-  const sessionId = /^[A-Za-z0-9_-]{1,128}$/.test(String(cmd.sessionId ?? "")) ? cmd.sessionId : undefined;
-  if (cmd.sessionId && !sessionId)
+  const sessionId = typeof cmd.sessionId === "string" && /^[A-Za-z0-9_-]{1,128}$/.test(cmd.sessionId) ? cmd.sessionId : undefined;
+  if (cmd.sessionId !== undefined && !sessionId)
     return null;
   if (type === "prompt") {
     const text = clippedText(cmd.text, 32000);
@@ -497,6 +497,15 @@ function keepMacAwake() {
     caff.on("error", () => {});
   } catch {}
 }
+async function sweepStaleScreenFrames() {
+  if (!DATA_DIR)
+    return;
+  const screenDir = path.join(DATA_DIR, "screen-tmp");
+  try {
+    const entries = await fs.readdir(screenDir);
+    await Promise.all(entries.filter((f) => f.startsWith("frame-")).map((f) => fs.unlink(path.join(screenDir, f)).catch(() => {})));
+  } catch {}
+}
 var cachedScreenSize = { w: 1440, h: 900, at: 0 };
 var lastDisplayWakeAt = 0;
 function wakeMacDisplay(seconds) {
@@ -649,6 +658,38 @@ var MAC_KEY_CODES = {
   ArrowLeft: 123,
   ArrowRight: 124
 };
+var screenInputQueue = Promise.resolve();
+async function runPbcopy(text) {
+  await new Promise((resolve, reject) => {
+    const pb = spawnChild("/usr/bin/pbcopy", [], { stdio: ["pipe", "ignore", "ignore"] });
+    const timer = setTimeout(() => {
+      try {
+        pb.kill("SIGKILL");
+      } catch {}
+      reject(new Error("pbcopy timed out"));
+    }, 4000);
+    pb.on("error", (err) => {
+      clearTimeout(timer);
+      reject(err);
+    });
+    pb.on("close", (code) => {
+      clearTimeout(timer);
+      if (code === 0)
+        resolve();
+      else
+        reject(new Error("pbcopy failed"));
+    });
+    pb.stdin.end(text, "utf8");
+  });
+}
+async function readClipboardSafe() {
+  try {
+    const out = await execFileAsync("/usr/bin/pbpaste", [], { timeout: 2000, maxBuffer: 512 * 1024 });
+    return typeof out.stdout === "string" ? out.stdout : null;
+  } catch {
+    return null;
+  }
+}
 async function executeScreenInput(cmd) {
   if (!isScreenShared())
     return SCREEN_OFF;
@@ -658,6 +699,17 @@ async function executeScreenInput(cmd) {
   if (process2.platform !== "darwin") {
     return { ok: false, error: "Remote control is currently supported on macOS desktop." };
   }
+  let answer = { ok: false, error: "Unsupported screen input action" };
+  const run = screenInputQueue.catch(() => {
+    return;
+  }).then(async () => {
+    answer = await executeScreenInputSerial(cmd);
+  });
+  screenInputQueue = run;
+  await run;
+  return answer;
+}
+async function executeScreenInputSerial(cmd) {
   try {
     const action = String(cmd.action || "");
     if (action === "wake") {
@@ -669,8 +721,13 @@ async function executeScreenInput(cmd) {
     wakeMacDisplay(25);
     if (action === "click" || action === "double_click" || action === "right_click") {
       const { w, h } = await getMacScreenSize();
-      const nx = Math.max(0, Math.min(1, Number(cmd.x ?? 0.5)));
-      const ny = Math.max(0, Math.min(1, Number(cmd.y ?? 0.5)));
+      const rawX = Number(cmd.x ?? 0.5);
+      const rawY = Number(cmd.y ?? 0.5);
+      if (!Number.isFinite(rawX) || !Number.isFinite(rawY)) {
+        return { ok: false, error: "Invalid pointer coordinates" };
+      }
+      const nx = Math.max(0, Math.min(1, rawX));
+      const ny = Math.max(0, Math.min(1, rawY));
       const px = Math.round(nx * w);
       const py = Math.round(ny * h);
       const jxa = \`
@@ -706,7 +763,10 @@ if (act === "right_click") {
       return { ok: true };
     }
     if (action === "scroll") {
-      const dy = Math.max(-30, Math.min(30, Math.round(Number(cmd.dy ?? 0))));
+      const rawDy = Number(cmd.dy ?? 0);
+      if (!Number.isFinite(rawDy))
+        return { ok: false, error: "Invalid scroll delta" };
+      const dy = Math.max(-30, Math.min(30, Math.round(rawDy)));
       const jxa = \`
 ObjC.import("CoreGraphics");
 const env = ObjC.unwrap($.NSProcessInfo.processInfo.environment);
@@ -724,16 +784,21 @@ $.CGEventPost($.kCGHIDEventTap, ev);
       const text = String(cmd.text ?? "").slice(0, 2000);
       if (!text)
         return { ok: true };
-      await new Promise((resolve, reject) => {
-        const pb = spawnChild("/usr/bin/pbcopy", [], { stdio: ["pipe", "ignore", "ignore"] });
-        pb.on("error", reject);
-        pb.on("close", (code) => code === 0 ? resolve() : reject(new Error("pbcopy failed")));
-        pb.stdin.end(text, "utf8");
-      });
-      await execFileAsync("/usr/bin/osascript", [
-        "-e",
-        'tell application "System Events" to keystroke "v" using command down'
-      ], { timeout: 4000 });
+      const prevClipboard = await readClipboardSafe();
+      await runPbcopy(text);
+      try {
+        await execFileAsync("/usr/bin/osascript", [
+          "-e",
+          'tell application "System Events" to keystroke "v" using command down'
+        ], { timeout: 4000 });
+      } finally {
+        if (prevClipboard !== null) {
+          await new Promise((r) => setTimeout(r, 150));
+          await runPbcopy(prevClipboard).catch(() => {
+            return;
+          });
+        }
+      }
       return { ok: true };
     }
     if (action === "key") {
@@ -1219,12 +1284,14 @@ function toOpenAiRequest(parsed) {
   const system = typeof parsed.system === "string" ? parsed.system : blocksOf(parsed.system).map((b) => typeof b.text === "string" ? b.text : "").filter(Boolean).join(\`
 \`);
   const hasTools = Array.isArray(parsed.tools) && parsed.tools.length > 0;
+  const rawMaxTokens = Number(parsed.max_tokens);
+  const maxTokens = Number.isFinite(rawMaxTokens) && rawMaxTokens > 0 ? Math.floor(rawMaxTokens) : 4096;
   return {
     messages: [
       ...system.trim() ? [{ role: "system", content: system }] : [],
       ...toOpenAiMessages(parsed.messages)
     ],
-    max_tokens: Number(parsed.max_tokens || 4096),
+    max_tokens: maxTokens,
     temperature: typeof parsed.temperature === "number" ? parsed.temperature : 0.7,
     stream: Boolean(parsed.stream),
     ...parsed.stream ? { stream_options: { include_usage: true } } : {},
@@ -1258,6 +1325,7 @@ async function passThrough(req, res, body, signal) {
       signal
     });
     if (isRetryableStatus(upstream.status) && failoverTargets().length > 0) {
+      await upstream.body?.cancel().catch(() => {});
       tellHost({
         __stoa_metric: {
           baseUrl: base,
@@ -1322,6 +1390,7 @@ async function fetchFirstWorking(targets, request, signal) {
         signal
       });
       if (!isLast && isRetryableStatus(upstream.status)) {
+        await upstream.body?.cancel().catch(() => {});
         tellHost({
           __stoa_metric: {
             baseUrl: t.baseUrl,
@@ -1474,7 +1543,7 @@ async function handleAnthropicMessages(req, res) {
     return;
   }
   const lowerModel = String(parsed.model || "").trim().toLowerCase();
-  const isAlias = lowerModel === "stoa-cloud" || lowerModel === "cloud" || lowerModel.startsWith("stoa/");
+  const isAlias = !lowerModel || lowerModel === "stoa-cloud" || lowerModel === "cloud" || lowerModel.startsWith("stoa/");
   const forceCloud = req.headers["x-stoa-route"] === "cloud" || ["stoa-cloud", "cloud", "stoa/auto", "stoa/code", "stoa/reasoning"].includes(lowerModel) || lowerModel.startsWith("claude-");
   const useCloud = forceCloud && isCloudReady();
   const isAnthropic = isAnthropicUpstream();
@@ -1485,7 +1554,12 @@ async function handleAnthropicMessages(req, res) {
   if (useCloud && isAnthropic && await passThrough(req, res, parsed, ac.signal))
     return;
   const request = toOpenAiRequest(parsed);
-  const targets = !useCloud ? [localTarget("local")] : isAnthropic ? failoverTargets() : cloudTargets(String(parsed.model));
+  const isAnthropicBase = (url) => url.toLowerCase().includes("anthropic.com");
+  const targets = !useCloud ? [localTarget("local")] : isAnthropic ? failoverTargets().filter((t) => !isAnthropicBase(t.baseUrl)) : cloudTargets(String(parsed.model || router.cloudModel)).filter((t) => !isAnthropicBase(t.baseUrl));
+  if (targets.length === 0) {
+    sendJson(res, 502, apiError("No OpenAI-compatible failover target available"));
+    return;
+  }
   const emit = (event, data) => res.write(\`event: \${event}
 data: \${JSON.stringify(data)}
 
@@ -1562,13 +1636,23 @@ async function handleChatCompletions(req, res) {
   const forceCloud = req.headers["x-stoa-route"] === "cloud" || lowerModel === "stoa-cloud" || lowerModel === "cloud" || isVirtualCloudTier || autoWantsCloud || isCloudPrefix;
   const isAliasModel = !rawModel || lowerModel.startsWith("stoa/") || lowerModel === "stoa-cloud" || lowerModel === "cloud" || lowerModel === "auto" || lowerModel.startsWith("claude-") && !isAnthropicUpstream();
   const ac = abortWhenClientLeaves(res);
+  const isAnthropicBase = (url) => url.toLowerCase().includes("anthropic.com");
+  const openAiCloudTargets = (model) => cloudTargets(model).filter((t) => !isAnthropicBase(t.baseUrl));
   const targets = forceCloud && isCloudReady() ? [
-    ...cloudTargets(isAliasModel ? router.cloudModel : rawModel),
+    ...openAiCloudTargets(isAliasModel ? router.cloudModel : rawModel),
     ...router.autoRoute ? [localTarget("local")] : []
   ] : [
     localTarget(rawModel),
-    ...router.autoRoute && !isVirtualFast && isCloudReady() ? cloudTargets(router.cloudModel) : []
+    ...router.autoRoute && !isVirtualFast && isCloudReady() ? openAiCloudTargets(router.cloudModel) : []
   ];
+  if (targets.length === 0) {
+    sendJson(res, 400, {
+      error: {
+        message: "Active cloud provider is Anthropic (/v1/messages). Use Stoa's /v1/messages endpoint or configure an OpenAI-compatible failover provider."
+      }
+    });
+    return;
+  }
   let lastErr = null;
   for (const [i, t] of targets.entries()) {
     const isLocal = t.route === "local";
@@ -1585,6 +1669,7 @@ async function handleChatCompletions(req, res) {
         signal: ac.signal
       });
       if (i < targets.length - 1 && isRetryableStatus(upstream.status)) {
+        await upstream.body?.cancel().catch(() => {});
         tellHost({
           __stoa_metric: {
             baseUrl: t.baseUrl,
@@ -1607,10 +1692,11 @@ async function handleChatCompletions(req, res) {
           ...upstream.ok ? {} : { error: \`HTTP \${upstream.status}\` }
         }
       });
+      const safeHeaderModel = (t.model || "local").replace(/[\\r\\n]+/g, " ").slice(0, 128);
       res.writeHead(upstream.status, {
         "Content-Type": upstream.headers.get("content-type") || "application/json",
         "X-Stoa-Route": t.route,
-        "X-Stoa-Model": t.model || "local"
+        "X-Stoa-Model": safeHeaderModel
       });
       await pipeBody(upstream, res);
       return;
@@ -1641,7 +1727,6 @@ async function handleChatCompletions(req, res) {
 import crypto5 from "node:crypto";
 import fs2 from "node:fs/promises";
 import path2 from "node:path";
-var MAX_MEMORIES = 200;
 var TOOLS = [
   {
     name: "stoa_list_memories",
@@ -1664,9 +1749,18 @@ var TOOLS = [
   }
 ];
 var queryOf = (args) => String(args.query || "").trim().toLowerCase();
+var MAX_PENDING_MEMORIES = 50;
+var pendingMemories = [];
 function listMemories(index, args) {
   const q = queryOf(args);
-  const lines = (index.settings?.memories ?? []).filter((m) => m.enabled && (!q || m.content.toLowerCase().includes(q))).map((m) => \`- [\${m.scope || "global"}] \${m.content}\`);
+  const disk = index.settings?.memories ?? [];
+  const diskIds = new Set(disk.map((m) => m.id));
+  for (let i = pendingMemories.length - 1;i >= 0; i--) {
+    if (diskIds.has(pendingMemories[i].id))
+      pendingMemories.splice(i, 1);
+  }
+  const merged = [...pendingMemories, ...disk];
+  const lines = merged.filter((m) => m.enabled && (!q || m.content.toLowerCase().includes(q))).map((m) => \`- [\${m.scope || "global"}] \${m.content}\`);
   return lines.join(\`
 \`) || "(no matching memories)";
 }
@@ -1676,45 +1770,35 @@ function searchThreads(index, args) {
   return lines.join(\`
 \`) || "(no matching threads)";
 }
-async function atomicWriteFile(filePath, content) {
-  const tmpPath = \`\${filePath}.gw-\${crypto5.randomUUID()}\`;
-  try {
-    await fs2.writeFile(tmpPath, content, "utf8");
-    await fs2.rename(tmpPath, filePath);
-  } catch (err) {
-    await fs2.unlink(tmpPath).catch(() => {});
-    throw err;
-  }
-}
-async function addMemory(indexPath, index, args) {
+function addMemory(args) {
   const content = String(args.content || "").trim().slice(0, 500);
   if (!content)
-    return "Error: content is required";
+    return { text: "Error: content is required", isError: true };
   const createdAt = Date.now();
-  const id = \`mem-\${createdAt.toString(36)}\`;
+  const id = \`mem-\${createdAt.toString(36)}-\${crypto5.randomBytes(3).toString("hex")}\`;
   const scope = String(args.scope || "global").slice(0, 128);
-  const added = { id, content, enabled: true, createdAt, scope };
-  const memories = [added, ...index.settings?.memories ?? []].slice(0, MAX_MEMORIES);
-  const updated = { ...index, settings: { ...index.settings, memories } };
-  await atomicWriteFile(indexPath, JSON.stringify(updated, null, 2));
+  pendingMemories.unshift({ id, content, enabled: true, scope, createdAt });
+  if (pendingMemories.length > MAX_PENDING_MEMORIES) {
+    pendingMemories.length = MAX_PENDING_MEMORIES;
+  }
   tellHost({ __stoa_remote: "add_memory", id, content, scope, createdAt });
-  return \`Saved memory: \${content}\`;
+  return { text: \`Saved memory: \${content}\` };
 }
 async function callTool(name, args) {
+  if (name === "stoa_add_memory")
+    return addMemory(args);
   if (!DATA_DIR)
-    return "Stoa data directory not configured.";
+    return { text: "Stoa data directory not configured.", isError: true };
   const indexPath = path2.join(DATA_DIR, "index.json");
   try {
     const index = JSON.parse(await fs2.readFile(indexPath, "utf8"));
     if (name === "stoa_list_memories")
-      return listMemories(index, args);
-    if (name === "stoa_add_memory")
-      return await addMemory(indexPath, index, args);
+      return { text: listMemories(index, args) };
     if (name === "stoa_search_threads")
-      return searchThreads(index, args);
-    return \`Unknown Stoa MCP tool: \${name}\`;
+      return { text: searchThreads(index, args) };
+    return { text: \`Unknown Stoa MCP tool: \${name}\`, isError: true };
   } catch (err) {
-    return \`Error: \${errorText(err)}\`;
+    return { text: \`Error: \${errorText(err)}\`, isError: true };
   }
 }
 async function handleMcp(req, res) {
@@ -1737,8 +1821,13 @@ async function handleMcp(req, res) {
   } else if (rpc.method === "tools/list")
     reply({ tools: TOOLS });
   else if (rpc.method === "tools/call") {
-    const text = await callTool(rpc.params?.name ?? "", rpc.params?.arguments ?? {});
-    reply({ content: [{ type: "text", text }] });
+    const rawArgs = rpc.params?.arguments;
+    const args = rawArgs && typeof rawArgs === "object" && !Array.isArray(rawArgs) ? rawArgs : {};
+    const outcome = await callTool(String(rpc.params?.name ?? ""), args);
+    reply({
+      content: [{ type: "text", text: outcome.text }],
+      ...outcome.isError ? { isError: true } : {}
+    });
   } else {
     const message = \`Method not found: \${rpc.method ?? ""}\`;
     sendJson(res, 400, { jsonrpc: "2.0", id, error: { code: -32601, message } });
@@ -1801,6 +1890,9 @@ async function handleCommand(req, send) {
 import crypto6 from "node:crypto";
 var pairPin = config.pairPin;
 var attemptsByIp = new Map;
+var openByIp = new Map;
+var MAX_PUB_B64_LEN = 256;
+var MAX_OPENS_PER_MIN = 15;
 var MAX_ATTEMPTS = 30;
 var attempts = 0;
 var MAX_WRONG_PINS = 300;
@@ -1862,6 +1954,17 @@ async function redeemSession(id, proof, secrets) {
   renewPairPin();
   return { iv: Buffer.from(iv).toString("base64"), ct: Buffer.from(ct).toString("base64") };
 }
+function sweepStaleRateLimits(map, now) {
+  if (map.size <= 32)
+    return;
+  for (const [key, list] of map) {
+    const kept = list.filter((ts) => now - ts < 60000);
+    if (kept.length === 0)
+      map.delete(key);
+    else
+      map.set(key, kept);
+  }
+}
 async function handlePairPin(req, res, ip) {
   const send = (status, body) => sendJson(res, status, body, { "Cache-Control": "no-store" });
   if (!ALLOW_LAN || !pairPin || !COMPANION_TOKEN || !E2EE_KEY) {
@@ -1873,7 +1976,28 @@ async function handlePairPin(req, res, ip) {
     send(400, { error: { message: "Invalid JSON body" } });
     return;
   }
+  const now = Date.now();
+  sweepStaleRateLimits(attemptsByIp, now);
+  sweepStaleRateLimits(openByIp, now);
   if (typeof body.pub === "string") {
+    if (wrongPins >= MAX_WRONG_PINS) {
+      send(403, { error: { message: "6-digit pairing is off after too many wrong codes. Turn phone access off and on, or scan the QR code." } });
+      return;
+    }
+    if (attempts >= MAX_ATTEMPTS) {
+      send(403, { error: { message: "This pairing code is locked after too many attempts. A new one appears within 10 minutes; the QR code still works." } });
+      return;
+    }
+    const recentOpens = (openByIp.get(ip) ?? []).filter((ts) => now - ts < 60000);
+    if (recentOpens.length >= MAX_OPENS_PER_MIN) {
+      send(429, { error: { message: "Too many PIN attempts. Wait 1 minute." } });
+      return;
+    }
+    openByIp.set(ip, [...recentOpens, now]);
+    if (body.pub.length === 0 || body.pub.length > MAX_PUB_B64_LEN) {
+      send(400, { error: { message: "Invalid public key" } });
+      return;
+    }
     let opened;
     try {
       opened = await openSession(new Uint8Array(base64ToBytes(body.pub)), ip);
@@ -1889,11 +2013,10 @@ async function handlePairPin(req, res, ip) {
   }
   const id = String(body.id || "");
   const session = sessions.get(id);
-  if (!session || Date.now() - session.at > SESSION_MS) {
+  if (!session || session.ip !== ip || now - session.at > SESSION_MS) {
     send(401, { error: { message: "Invalid 6-digit pairing code" } });
     return;
   }
-  const now = Date.now();
   const recent = (attemptsByIp.get(ip) ?? []).filter((ts) => now - ts < 60000);
   if (wrongPins >= MAX_WRONG_PINS) {
     send(403, { error: { message: "6-digit pairing is off after too many wrong codes. Turn phone access off and on, or scan the QR code." } });
@@ -2016,6 +2139,7 @@ onHostMessage((msg) => {
   }
 });
 keepMacAwake();
+sweepStaleScreenFrames();
 if (isRelayConfigured)
   startRelay();
 if (lanIp || hostName)

@@ -91,18 +91,30 @@ export async function handleChatCompletions(req: IncomingMessage, res: ServerRes
     (lowerModel.startsWith("claude-") && !isAnthropicUpstream());
 
   const ac = abortWhenClientLeaves(res);
+  const isAnthropicBase = (url: string) => url.toLowerCase().includes("anthropic.com");
+  const openAiCloudTargets = (model: string) =>
+    cloudTargets(model).filter((t) => !isAnthropicBase(t.baseUrl));
   const targets =
     forceCloud && isCloudReady()
       ? [
-          ...cloudTargets(isAliasModel ? router.cloudModel : rawModel),
+          ...openAiCloudTargets(isAliasModel ? router.cloudModel : rawModel),
           ...(router.autoRoute ? [localTarget("local")] : []),
         ]
       : [
           localTarget(rawModel),
           ...(router.autoRoute && !isVirtualFast && isCloudReady()
-            ? cloudTargets(router.cloudModel)
+            ? openAiCloudTargets(router.cloudModel)
             : []),
         ];
+  if (targets.length === 0) {
+    sendJson(res, 400, {
+      error: {
+        message:
+          "Active cloud provider is Anthropic (/v1/messages). Use Stoa's /v1/messages endpoint or configure an OpenAI-compatible failover provider.",
+      },
+    });
+    return;
+  }
 
   let lastErr: unknown = null;
   for (const [i, t] of targets.entries()) {
@@ -120,6 +132,7 @@ export async function handleChatCompletions(req: IncomingMessage, res: ServerRes
         signal: ac.signal,
       });
       if (i < targets.length - 1 && isRetryableStatus(upstream.status)) {
+        await upstream.body?.cancel().catch(() => {});
         tellHost({
           __stoa_metric: {
             baseUrl: t.baseUrl,
@@ -142,10 +155,11 @@ export async function handleChatCompletions(req: IncomingMessage, res: ServerRes
           ...(upstream.ok ? {} : { error: `HTTP ${upstream.status}` }),
         },
       });
+      const safeHeaderModel = (t.model || "local").replace(/[\r\n]+/g, " ").slice(0, 128);
       res.writeHead(upstream.status, {
         "Content-Type": upstream.headers.get("content-type") || "application/json",
         "X-Stoa-Route": t.route,
-        "X-Stoa-Model": t.model || "local",
+        "X-Stoa-Model": safeHeaderModel,
       });
       await pipeBody(upstream, res);
       return;

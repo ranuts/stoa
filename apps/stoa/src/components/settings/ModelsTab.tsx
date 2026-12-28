@@ -1,4 +1,4 @@
-import { Clipboard, colorScheme, computed, signal, Text, View } from "nsh";
+import { cleanup, Clipboard, colorScheme, computed, effect, signal, Text, View } from "nsh";
 import { Input } from "nsh/base";
 import { Icon } from "../Icon";
 import {
@@ -47,6 +47,17 @@ export function ModelsTab(props: SettingsModalProps) {
   const detectedGateways = signal<DetectedLocalGateway[]>([]);
   const failoverOrderNonce = signal<number>(0);
   const customModelDraft = signal<string>("");
+  const nowTick = signal<number>(Date.now());
+  effect(() => {
+    providerHealthVersion();
+    const anyCooling = visibleCloudProviders().some(
+      (p) => getProviderHealth(p.id).cooldownUntil > Date.now(),
+    );
+    if (!anyCooling) return;
+    nowTick.set(Date.now());
+    const timer = setInterval(() => nowTick.set(Date.now()), 1000);
+    cleanup(() => clearInterval(timer));
+  });
 
   const handleOpenRouterOAuth = async (prov: CloudProviderPreset) => {
     if (oauthConnecting()) return;
@@ -360,7 +371,7 @@ export function ModelsTab(props: SettingsModalProps) {
             <View class="rounded-2xl bg-secondary p-3 flex-col gap-2">
               <View class="flex-row items-center justify-between">
                 <Text class="text-xs font-medium text-foreground">
-                  {props.downloadProgress()?.modelId} · {props.downloadProgress()?.percent ?? 0}%
+                  {localModelName(props.downloadProgress()?.modelId ?? "")} · {props.downloadProgress()?.percent ?? 0}%
                 </Text>
                 <View
                   role="button"
@@ -498,9 +509,12 @@ export function ModelsTab(props: SettingsModalProps) {
                   (Boolean(prov().isCustom) &&
                     Boolean(props.cloudProviderUrls()[prov().id]?.trim()) &&
                     availModels().length > 0);
-                const health = () => getProviderHealth(prov().id);
+                const health = () => {
+                  providerHealthVersion();
+                  return getProviderHealth(prov().id);
+                };
                 const cooldownSec = () =>
-                  Math.max(0, Math.ceil((health().cooldownUntil - Date.now()) / 1000));
+                  Math.max(0, Math.ceil((health().cooldownUntil - nowTick()) / 1000));
                 const isExpanded = () => expandedProviderId() === prov().id;
                 const isFetching = () => fetchingProviderId() === prov().id;
                 const displayName = () =>

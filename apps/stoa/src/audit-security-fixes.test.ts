@@ -8,6 +8,14 @@ import { executeLocalTool } from "./harness/tools/executor";
 import { isReadOnlyShellCall } from "./harness/hitl";
 import { stripLeakedToolCalls } from "./harness/agent-runner";
 import { isSafeOAuthEndpoint, refreshMcpToken } from "./mcp-oauth";
+import { escapePsSingle } from "./keychain";
+import { decodeKeychainJsonPayload, toAsciiSafeJson } from "./remote-client";
+import { parseStoaUrl } from "./url-handler";
+import { parseSkillMarkdown } from "./skills-loader";
+import { PinPairError, pairWithPin } from "./pin-pairing";
+import { loadPersistedState, savePersistedState } from "./storage";
+import { createAppStore, snapshotAppStore } from "./store/useAppStore";
+import { removeTestDir } from "./test-fs";
 
 test("isMutatingTool blocks double-underscore MCP tool names from bypassing mutating detection", () => {
   expect(isMutatingTool("mcp_github__delete_repo__get_status")).toBe(true);
@@ -101,4 +109,106 @@ test("stripLeakedToolCalls fast-paths HTML and generics while stripping leaked t
     "Use `Array<string>` and <div>ok</div>",
   );
   expect(stripLeakedToolCalls("Answer.<tool_call><function=run_shell></tool_call>")).toBe("Answer.");
+});
+
+test("escapePsSingle escapes ASCII and all Unicode PowerShell single-quote variants and strips NUL", () => {
+  const payload = "a'b\u2018c\u2019d\u201Ae\u201Bf\0g";
+  expect(escapePsSingle(payload)).toBe("a''b\u2018\u2018c\u2019\u2019d\u201A\u201Ae\u201B\u201Bfg");
+});
+
+test("remote keychain JSON encoding round-trips non-ASCII hostnames and decodes macOS hex output", () => {
+  const obj = { devices: [{ id: "d1", name: "小明的 MacBook Pro", url: "http://192.168.1.5:11435", token: "tok" }], activeId: "d1" };
+  const ascii = toAsciiSafeJson(obj);
+  expect(/^[\x20-\x7e]+$/.test(ascii)).toBe(true);
+  expect(JSON.parse(decodeKeychainJsonPayload(ascii))).toEqual(obj);
+
+  const utf8Hex = Array.from(new TextEncoder().encode(JSON.stringify(obj)))
+    .map((b) => b.toString(16).padStart(2, "0"))
+    .join("");
+  expect(JSON.parse(decodeKeychainJsonPayload(utf8Hex))).toEqual(obj);
+});
+
+test("parseStoaUrl strips fragments, tolerates triple-slash pair links, and survives bad percent encoding", () => {
+  const triple = parseStoaUrl("stoa:///pair?url=https%3A%2F%2Frelay.example%2Fr&token=abc#frag");
+  expect(triple.action).toBe("pair");
+  expect(triple.pairUrl).toBe("https://relay.example/r");
+  expect(triple.pairToken).toBe("abc");
+
+  const malformed = parseStoaUrl("stoa://ask?q=hello%20world&bad=%E0%A4%A#section");
+  expect(malformed.action).toBe("ask");
+  expect(malformed.query).toBe("hello world");
+});
+
+test("parseSkillMarkdown anchors frontmatter to start of file and sanitizes command slugs", () => {
+  const withBodyRule = "---\nname: My Skill\ncommand: /bad cmd!!\n---\nStep 1\n---\nStep 2";
+  const parsed = parseSkillMarkdown(withBodyRule, "fallback", "user");
+  expect(parsed).not.toBeNull();
+  expect(parsed!.command).toBe("/bad-cmd");
+  expect(parsed!.body).toContain("Step 1");
+  expect(parsed!.body).toContain("Step 2");
+
+  const noFrontmatter = "Intro\n---\nMiddle\n---\nEnd";
+  const plain = parseSkillMarkdown(noFrontmatter, "plain-skill", "user");
+  expect(plain).not.toBeNull();
+  expect(plain!.body).toBe(noFrontmatter);
+});
+
+test("pairWithPin turns malformed LAN pubkey payloads into PinPairError(unreachable)", async () => {
+  let caught: unknown = null;
+  try {
+    await pairWithPin(async () => ({ status: 200, body: { id: "s1", pub: "%%%not-base64%%%" } }), "123456");
+  } catch (err) {
+    caught = err;
+  }
+  expect(caught instanceof PinPairError).toBe(true);
+  expect((caught as PinPairError).code).toBe("unreachable");
+});
+
+test("storage preserves settings when threads are empty and detects same-length mid-message edits", async () => {
+  const dir = `${process.dataDir || os.homedir()}/.stoa-pass2-storage-${Date.now().toString(36)}`;
+  await fs.mkdir(dir, { recursive: true });
+  try {
+    const store = createAppStore(false);
+    store.locale.set("zh");
+    store.themePref.set("dark");
+    await savePersistedState(
+      { ...snapshotAppStore(store), sessions: [], activeSessionId: "" },
+      dir,
+    );
+
+    const loadedEmpty = await loadPersistedState(dir);
+    expect(loadedEmpty).not.toBeNull();
+    expect(loadedEmpty!.settings.locale).toBe("zh");
+    expect(loadedEmpty!.settings.themePref).toBe("dark");
+
+    // Verify FNV-1a full-string hash detects same-length edit earlier than the last 48 chars
+    const tail = "x".repeat(80);
+    store.sessions.set([
+      {
+        id: "t-fnv",
+        title: "FNV Test",
+        updatedAt: 1000,
+        messages: [{ id: "m1", role: "user", content: `ALPHA-${tail}` }],
+        messagesLoaded: true,
+      },
+    ]);
+    store.activeSessionId.set("t-fnv");
+    await savePersistedState(snapshotAppStore(store), dir);
+
+    store.sessions.set([
+      {
+        id: "t-fnv",
+        title: "FNV Test",
+        updatedAt: 1000,
+        messages: [{ id: "m1", role: "user", content: `OMEGA-${tail}` }],
+        messagesLoaded: true,
+      },
+    ]);
+    await savePersistedState(snapshotAppStore(store), dir);
+
+    const reloaded = await loadPersistedState(dir);
+    expect(reloaded?.sessions[0]?.messages[0]?.content).toBe(`OMEGA-${tail}`);
+  } finally {
+    await removeTestDir(dir);
+  }
 });

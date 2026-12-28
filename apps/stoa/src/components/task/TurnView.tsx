@@ -297,6 +297,7 @@ export function TurnView(props: TurnViewProps) {
         <Hint
           text={L("process.truncatedHint")}
           action={L("process.continueReply")}
+          disabled={props.busy()}
           onPress={props.actions.onContinue}
         />
       </If>
@@ -304,6 +305,7 @@ export function TurnView(props: TurnViewProps) {
         <Hint
           text={L("process.enableWebRetryHint")}
           action={L("process.enableWebAndRetry")}
+          disabled={props.busy()}
           onPress={() => props.actions.onEnableWebAndRetry(reply()?.suggestWebSearchRetry ?? "")}
         />
       </If>

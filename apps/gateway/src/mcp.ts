@@ -7,8 +7,6 @@ import { tellHost } from "./host.ts";
 import { DATA_DIR } from "./settings.ts";
 import { errorText, readJsonObject, sendJson } from "./util.ts";
 
-const MAX_MEMORIES = 200;
-
 const TOOLS = [
   {
     name: "stoa_list_memories",
@@ -40,9 +38,23 @@ interface AppIndex {
 type ToolArgs = Record<string, unknown>;
 const queryOf = (args: ToolArgs) => String(args.query || "").trim().toLowerCase();
 
+/**
+ * In-memory read-your-own-writes buffer for memories delegated to the desktop host
+ * (single writer for index.json) so immediate `stoa_list_memories` calls see them
+ * even before the host's debounced disk flush completes.
+ */
+const MAX_PENDING_MEMORIES = 50;
+const pendingMemories: MemoryItem[] = [];
+
 function listMemories(index: AppIndex, args: ToolArgs): string {
   const q = queryOf(args);
-  const lines = (index.settings?.memories ?? [])
+  const disk = index.settings?.memories ?? [];
+  const diskIds = new Set(disk.map((m) => m.id));
+  for (let i = pendingMemories.length - 1; i >= 0; i--) {
+    if (diskIds.has(pendingMemories[i].id)) pendingMemories.splice(i, 1);
+  }
+  const merged = [...pendingMemories, ...disk];
+  const lines = merged
     .filter((m) => m.enabled && (!q || m.content.toLowerCase().includes(q)))
     .map((m) => `- [${m.scope || "global"}] ${m.content}`);
   return lines.join("\n") || "(no matching memories)";
@@ -57,50 +69,39 @@ function searchThreads(index: AppIndex, args: ToolArgs): string {
   return lines.join("\n") || "(no matching threads)";
 }
 
-async function atomicWriteFile(filePath: string, content: string): Promise<void> {
-  const tmpPath = `${filePath}.gw-${crypto.randomUUID()}`;
-  try {
-    await fs.writeFile(tmpPath, content, "utf8");
-    await fs.rename(tmpPath, filePath);
-  } catch (err) {
-    await fs.unlink(tmpPath).catch(() => {});
-    throw err;
-  }
-}
-
-async function addMemory(indexPath: string, index: AppIndex, args: ToolArgs): Promise<string> {
+function addMemory(args: ToolArgs): { text: string; isError?: boolean } {
   const content = String(args.content || "").trim().slice(0, 500);
-  if (!content) return "Error: content is required";
+  if (!content) return { text: "Error: content is required", isError: true };
   const createdAt = Date.now();
-  const id = `mem-${createdAt.toString(36)}`;
+  const id = `mem-${createdAt.toString(36)}-${crypto.randomBytes(3).toString("hex")}`;
   const scope = String(args.scope || "global").slice(0, 128);
-  const added = { id, content, enabled: true, createdAt, scope };
-  const memories = [added, ...(index.settings?.memories ?? [])].slice(0, MAX_MEMORIES);
-  const updated = { ...index, settings: { ...index.settings, memories } };
-  await atomicWriteFile(indexPath, JSON.stringify(updated, null, 2));
-  // The app keeps its own copy, and its next save would otherwise lose this memory
+  pendingMemories.unshift({ id, content, enabled: true, scope, createdAt });
+  if (pendingMemories.length > MAX_PENDING_MEMORIES) {
+    pendingMemories.length = MAX_PENDING_MEMORIES;
+  }
+  // Delegate persistence to the desktop app (single writer for index.json) to prevent dual-writer clobbering
   tellHost({ __stoa_remote: "add_memory", id, content, scope, createdAt });
-  return `Saved memory: ${content}`;
+  return { text: `Saved memory: ${content}` };
 }
 
-async function callTool(name: string, args: ToolArgs): Promise<string> {
-  if (!DATA_DIR) return "Stoa data directory not configured.";
+async function callTool(name: string, args: ToolArgs): Promise<{ text: string; isError?: boolean }> {
+  if (name === "stoa_add_memory") return addMemory(args);
+  if (!DATA_DIR) return { text: "Stoa data directory not configured.", isError: true };
   const indexPath = path.join(DATA_DIR, "index.json");
   try {
     const index = JSON.parse(await fs.readFile(indexPath, "utf8")) as AppIndex;
-    if (name === "stoa_list_memories") return listMemories(index, args);
-    if (name === "stoa_add_memory") return await addMemory(indexPath, index, args);
-    if (name === "stoa_search_threads") return searchThreads(index, args);
-    return `Unknown Stoa MCP tool: ${name}`;
+    if (name === "stoa_list_memories") return { text: listMemories(index, args) };
+    if (name === "stoa_search_threads") return { text: searchThreads(index, args) };
+    return { text: `Unknown Stoa MCP tool: ${name}`, isError: true };
   } catch (err) {
-    return `Error: ${errorText(err)}`;
+    return { text: `Error: ${errorText(err)}`, isError: true };
   }
 }
 
 interface RpcRequest {
   id: string | number | null;
   method: string;
-  params: { name?: string; arguments?: ToolArgs };
+  params: { name?: string; arguments?: unknown };
 }
 
 /** /mcp: Stoa's memories and threads for other AI apps on this computer. */
@@ -123,8 +124,16 @@ export async function handleMcp(req: IncomingMessage, res: ServerResponse): Prom
     res.end();
   } else if (rpc.method === "tools/list") reply({ tools: TOOLS });
   else if (rpc.method === "tools/call") {
-    const text = await callTool(rpc.params?.name ?? "", rpc.params?.arguments ?? {});
-    reply({ content: [{ type: "text", text }] });
+    const rawArgs = rpc.params?.arguments;
+    const args: ToolArgs =
+      rawArgs && typeof rawArgs === "object" && !Array.isArray(rawArgs)
+        ? (rawArgs as ToolArgs)
+        : {};
+    const outcome = await callTool(String(rpc.params?.name ?? ""), args);
+    reply({
+      content: [{ type: "text", text: outcome.text }],
+      ...(outcome.isError ? { isError: true } : {}),
+    });
   } else {
     const message = `Method not found: ${rpc.method ?? ""}`;
     sendJson(res, 400, { jsonrpc: "2.0", id, error: { code: -32601, message } });
