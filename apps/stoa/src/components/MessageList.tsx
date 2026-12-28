@@ -432,7 +432,7 @@ export function MessageList(props: MessageListProps) {
                   <View class="flex-1 h-px bg-border/80" />
                 </View>
               </If>
-              <View class={isUser() ? "self-end max-w-xl flex-col items-end" : "self-start w-full py-1"}>
+              <View class={isUser() ? (isPhone ? "self-end max-w-full flex-col items-end" : "self-end max-w-xl flex-col items-end") : "self-start w-full py-1"}>
                 <If
                   when={isUser() && isEditing()}
                   else={
@@ -445,7 +445,7 @@ export function MessageList(props: MessageListProps) {
                       }
                       class={
                         isUser()
-                          ? "px-4 py-2.5 rounded-3xl bg-muted"
+                          ? "max-w-full px-4 py-2.5 rounded-3xl bg-muted overflow-hidden"
                           : "w-full"
                       }
                     >
@@ -494,7 +494,7 @@ export function MessageList(props: MessageListProps) {
                       <Each of={msg().supplements ?? []} key={(s) => s.id}>
                         {(added) => (
                           <View
-                            class="mb-3 self-end px-4 py-2.5 rounded-3xl bg-muted"
+                            class="mb-3 self-end max-w-full px-4 py-2.5 rounded-3xl bg-muted overflow-hidden"
                           >
                             <Text class={isPhone ? "text-base text-foreground" : "text-sm text-foreground"}>
                               {added().text}

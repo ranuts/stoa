@@ -12,3 +12,5 @@
   - Added bounded in-memory caching (`cacheRemoteQueuedImages` / `takeCachedRemoteQueuedImages`) so editing a mobile queued prompt restores both its text and its original image attachments without increasing Relay snapshot size.
 - **`scripts/test-gateway-e2e.ts`**:
   - Extended `until()` wait window from 8s to 15s to eliminate transient reconnection timing flakes under load.
+- **`apps/stoa/src/components/MessageList.tsx`**:
+  - Constrained mobile user and supplement message bubbles to `max-w-full` (instead of fixed `max-w-xl` / 576px) with `overflow-hidden` so long unbroken lines such as stack traces wrap cleanly inside the viewport instead of overflowing off the left edge.
