@@ -1,7 +1,6 @@
 import { wholeRequest } from "../../harness/rag";
 import { cleanup, Clipboard, computed, effect, Image, signal, Text, View } from "nsh";
 import { Input, Tooltip } from "nsh/base";
-import { Menu } from "nsh/desktop";
 import { stripLeakedToolCalls } from "../../harness/agent-runner";
 import { tr, type I18nKey, type Locale, type UiStrings } from "../../i18n";
 import { friendlyModelName } from "../../inference/model-names";
@@ -10,6 +9,7 @@ import { parseStreamingBlocksCached } from "../../stream-smooth";
 import type { TaskTurn } from "../../task-state";
 import type { ArtifactItem, ChatMessage } from "../../types";
 import { Icon, type IconName } from "../Icon";
+import { openActionMenu, type ActionMenuItem } from "../ui/ActionMenu";
 import { MarkdownBlocks } from "../MarkdownBlocks";
 import { parseCompletedBlocksCached, type StreamingOverlay } from "../MessageList";
 import { TurnProcessView } from "../TurnProcessView";
@@ -129,25 +129,39 @@ export function TurnView(props: TurnViewProps) {
     const r = reply();
     if (!r) return;
     const u = user();
-    void Menu.popup(
-      [
-        {
-          label: L(props.speakingMsgId() === r.id ? "voice.stopSpeaking" : "voice.speak"),
-          onSelect: () => props.actions.onToggleSpeak(r.id, content()),
-        },
-        { label: L("chatExtra.quoteReply"), onSelect: () => props.actions.onQuote(content()) },
-        { type: "separator" },
-        { label: L("task.branch"), onSelect: () => props.actions.onFork(r.id) },
-        u
-          ? {
+    const items: ActionMenuItem[] = [
+      {
+        id: "speak",
+        icon: "volume-2",
+        label: L(props.speakingMsgId() === r.id ? "voice.stopSpeaking" : "voice.speak"),
+        onSelect: () => props.actions.onToggleSpeak(r.id, content()),
+      },
+      {
+        id: "quote",
+        icon: "quote",
+        label: L("chatExtra.quoteReply"),
+        onSelect: () => props.actions.onQuote(content()),
+      },
+      { type: "separator", id: "sep-branch" },
+      {
+        id: "branch",
+        icon: "git-branch",
+        label: L("task.branch"),
+        onSelect: () => props.actions.onFork(r.id),
+      },
+      ...(u
+        ? [
+            {
+              id: "edit",
+              icon: "pen-line" as IconName,
               label: L("task.editRequest"),
               disabled: props.busy(),
               onSelect: () => editDraft.set(wholeRequest(u.content, r.supplements)),
-            }
-          : false,
-      ],
-      at,
-    );
+            },
+          ]
+        : []),
+    ];
+    openActionMenu({ items, anchor: at });
   };
 
   return (

@@ -5,6 +5,7 @@ import { detectPlatform, isDesktopPlatform } from "../platform";
 import { matchExcerpt, searchThreadFiles } from "../storage";
 import type { Session } from "../types";
 import { Icon, type IconName } from "./Icon";
+import { Z_LAYER } from "./ui/layers";
 
 export interface CommandPaletteProps {
   t: () => UiStrings;
@@ -190,7 +191,7 @@ export function CommandPalette(props: CommandPaletteProps) {
     <View
       class={`absolute inset-0 items-center ${desktop ? "justify-center p-6" : "justify-start px-3"}`}
       style={{
-        zIndex: 70,
+        zIndex: Z_LAYER.PALETTE,
         paddingTop: desktop ? 24 : Math.max(safeArea().top + 12, 24),
         paddingBottom: Math.max(keyboardFrame().height, safeArea().bottom, 16),
       }}

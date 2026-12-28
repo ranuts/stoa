@@ -4,6 +4,7 @@ import type { Locale } from "../i18n";
 import { isDesktopPlatform } from "../platform";
 import { ApprovalCard } from "./task/ApprovalCard";
 import { QuestionCard } from "./task/QuestionCard";
+import { Z_LAYER } from "./ui/layers";
 
 /** The same cards the conversation shows, laid over whatever page hides it. */
 export function AskSheet(props: {
@@ -16,7 +17,7 @@ export function AskSheet(props: {
     <View
       class={`absolute inset-0 items-center ${desktop ? "justify-center p-6" : "justify-end px-3"}`}
       style={{
-        zIndex: 105,
+        zIndex: Z_LAYER.ASK,
         backgroundColor: "rgba(0, 0, 0, 0.35)",
         paddingBottom: desktop ? 24 : Math.max(keyboardFrame().height, safeArea().bottom) + 12,
       }}

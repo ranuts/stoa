@@ -7,6 +7,7 @@ import { hasFailed } from "../task-state";
 import { titleOf } from "../store/useAppStore";
 import type { Session } from "../types";
 import { Icon } from "./Icon";
+import { openActionMenu, type ActionMenuItem } from "./ui/ActionMenu";
 
 export interface SidebarProps {
   t: () => UiStrings;
@@ -114,8 +115,6 @@ export function Sidebar(props: SidebarProps) {
     }),
   );
 
-  const mobileActionSession = signal<Session | null>(null);
-
   const formatSessionMeta = (s: Session): string => {
     const parts: string[] = [];
     if (props.generatingSessionId?.() === s.id) {
@@ -144,7 +143,41 @@ export function Sidebar(props: SidebarProps) {
 
   const openThreadMenu = (s: Session) => {
     if (props.readOnly?.()) return;
-    mobileActionSession.set(s);
+    const items: ActionMenuItem[] = [
+      {
+        id: "rename",
+        icon: "pen-line",
+        label: props.t().renameThread,
+        onSelect: () => {
+          renamingId.set(s.id);
+          renameDraft.set(s.title);
+        },
+      },
+      {
+        id: "pin",
+        icon: "pin",
+        label: s.pinned ? props.t().unpinThread : props.t().pinThread,
+        onSelect: () => props.onTogglePinSession(s.id),
+      },
+      {
+        id: "export",
+        icon: "download",
+        label: props.t().exportMd,
+        onSelect: () => props.onExportSession(s.id),
+      },
+      ...(props.sessions().length > 1
+        ? [
+            { type: "separator" as const, id: "sep-del" },
+            {
+              id: "delete",
+              label: props.t().deleteThread,
+              destructive: true,
+              onSelect: () => props.onDeleteSession(s.id),
+            },
+          ]
+        : []),
+    ];
+    openActionMenu({ title: titleOf(s, props.t()), items });
   };
 
   return (
@@ -358,77 +391,6 @@ export function Sidebar(props: SidebarProps) {
           }}
         />
       </View>
-
-      {/* Mobile Thread Action Sheet */}
-      <If when={Boolean(mobileActionSession())}>
-        <View
-          class="absolute inset-0 z-40 bg-black/40 justify-end"
-          role="button"
-          onPress={() => mobileActionSession.set(null)}
-        >
-          <View
-            class="bg-card border-t border-border rounded-t-2xl p-3 flex-col gap-1.5"
-            style={{ paddingBottom: Math.max(safeArea().bottom, 16) }}
-            onPress={() => {}}
-          >
-            <View class="w-8 h-1 rounded-full bg-muted-foreground/30 self-center mb-1" />
-            <Text class="px-2 pb-1 text-xs font-medium text-muted-foreground" style={{ numberOfLines: 1 }}>
-              {titleOf(mobileActionSession(), props.t())}
-            </Text>
-            <View
-              role="button"
-              class="px-3 py-2.5 rounded-xl bg-secondary active:scale-95"
-              onPress={() => {
-                const s = mobileActionSession();
-                mobileActionSession.set(null);
-                if (s) {
-                  renamingId.set(s.id);
-                  renameDraft.set(s.title);
-                }
-              }}
-            >
-              <Text class="text-sm text-foreground">{props.t().renameThread}</Text>
-            </View>
-            <View
-              role="button"
-              class="px-3 py-2.5 rounded-xl bg-secondary active:scale-95"
-              onPress={() => {
-                const s = mobileActionSession();
-                mobileActionSession.set(null);
-                if (s) props.onTogglePinSession(s.id);
-              }}
-            >
-              <Text class="text-sm text-foreground">
-                {mobileActionSession()?.pinned ? props.t().unpinThread : props.t().pinThread}
-              </Text>
-            </View>
-            <View
-              role="button"
-              class="px-3 py-2.5 rounded-xl bg-secondary active:scale-95"
-              onPress={() => {
-                const s = mobileActionSession();
-                mobileActionSession.set(null);
-                if (s) props.onExportSession(s.id);
-              }}
-            >
-              <Text class="text-sm text-foreground">{props.t().exportMd}</Text>
-            </View>
-            <If when={props.sessions().length > 1}>
-              <View
-                role="button"
-                class="px-3 py-2.5 rounded-xl bg-destructive/15 active:scale-95"
-                onPress={() => {
-                  const s = mobileActionSession();
-                  mobileActionSession.set(null);
-                  if (s) props.onDeleteSession(s.id);
-                }}
-              >
-                <Text class="text-sm font-medium text-destructive">{props.t().deleteThread}</Text>
-              </View>
-            </If>
-          </View>
-        </View>
-      </If>
 
       {/* Paired computer, notifications and settings */}
       <View

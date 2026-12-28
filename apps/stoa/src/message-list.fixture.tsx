@@ -2,6 +2,7 @@ import { mount, signal, Text, View } from "nsh";
 import { isAvailable as isPhone } from "nsh/mobile";
 import process from "process";
 import { MessageList } from "./components/MessageList";
+import { ActionMenuHost } from "./components/ui/ActionMenu";
 import { getStrings } from "./i18n";
 import type { ChatMessage } from "./types";
 
@@ -38,6 +39,7 @@ function App() {
         onCopied={note}
       />
       <Text class="text-xs text-muted-foreground">{`log ${log().join(",")}`}</Text>
+      <ActionMenuHost locale={() => "en"} />
     </View>
   );
 }

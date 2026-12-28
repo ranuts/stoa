@@ -134,15 +134,18 @@ export function titleOf(session: Pick<Session, "title"> | null | undefined, t: U
   return session?.title || t.newThread;
 }
 
+export type ComposerPopoverId = "plus" | "model" | "perm" | "controls";
+
 export function createAppStore(mobile: boolean) {
   const firstSession = makeSession();
   const sessions = signal<Session[]>([firstSession]);
   const activeSessionId = signal<string>(firstSession.id);
   const searchOpen = signal<boolean>(false);
-  const plusMenuOpen = signal<boolean>(false);
-  const modelMenuOpen = signal<boolean>(false);
-  const permMenuOpen = signal<boolean>(false);
-  const controlsMenuOpen = signal<boolean>(false);
+  const activePopover = signal<ComposerPopoverId | null>(null);
+  const openPopover = (id: ComposerPopoverId) => activePopover.set(id);
+  const togglePopover = (id: ComposerPopoverId) =>
+    activePopover.update((cur) => (cur === id ? null : id));
+  const closePopover = () => activePopover.set(null);
   const modelsSubTab = signal<"local" | "cloud">("local");
   const mainView = signal<"chat" | "scheduled">("chat");
   const rightDockTab = signal<RightDockTab>("files");
@@ -356,10 +359,10 @@ export function createAppStore(mobile: boolean) {
     sessions,
     activeSessionId,
     searchOpen,
-    plusMenuOpen,
-    modelMenuOpen,
-    permMenuOpen,
-    controlsMenuOpen,
+    activePopover,
+    openPopover,
+    togglePopover,
+    closePopover,
     modelsSubTab,
     mainView,
     rightDockTab,

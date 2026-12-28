@@ -828,33 +828,11 @@ function App() {
       onInsertAtMention={insertAtMention}
       slashMatches={slashMatches}
       onExecuteSlash={executeSlashCommand}
-      modelMenuOpen={store.modelMenuOpen}
-      onCloseModelMenu={() => store.modelMenuOpen.set(false)}
-      onOpenModelMenu={() => {
-        batch(() => {
-          store.controlsMenuOpen.set(false);
-          store.plusMenuOpen.set(false);
-          store.permMenuOpen.set(false);
-          store.modelMenuOpen.set(true);
-        });
-      }}
-      controlsMenuOpen={store.controlsMenuOpen}
-      onCloseControlsMenu={() => store.controlsMenuOpen.set(false)}
+      activePopover={store.activePopover}
+      onOpenPopover={store.openPopover}
+      onTogglePopover={store.togglePopover}
+      onClosePopover={store.closePopover}
       modelLabel={store.currentModelDisplay}
-      plusMenuOpen={store.plusMenuOpen}
-      onTogglePlusMenu={() => {
-        const next = !store.plusMenuOpen();
-        batch(() => {
-          store.controlsMenuOpen.set(false);
-          store.modelMenuOpen.set(false);
-          store.permMenuOpen.set(false);
-          store.plusMenuOpen.set(next);
-        });
-      }}
-      onClosePlusMenu={() => store.plusMenuOpen.set(false)}
-      permMenuOpen={store.permMenuOpen}
-      onTogglePermMenu={() => store.permMenuOpen.update((v) => !v)}
-      onClosePermMenu={() => store.permMenuOpen.set(false)}
       allModels={store.allModels}
       routeTarget={store.routeTarget}
       runningModelId={store.runningModelId}

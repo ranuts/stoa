@@ -1,10 +1,10 @@
 import * as fs from "fs/promises";
-import { spawn } from "process";
+import os from "os";
 import { Clipboard, Scroll, Text, View, cleanup, colorScheme, computed, effect, signal } from "nsh";
 import { FileDialog, revealPath } from "nsh/desktop";
 import { tr, type I18nKey, type Locale } from "../i18n";
 import { resolveToolPath } from "../harness";
-import { detectPlatform } from "../platform";
+import { detectPlatform, isDesktopPlatform, openInSystemApp } from "../platform";
 import { syntaxColor, tokenizeCode } from "../syntax";
 import { getMonoFontFamily } from "../theme";
 import type { ArtifactItem, DeliverableFile, Session } from "../types";
@@ -36,14 +36,6 @@ interface DirEntry {
   name: string;
   fullPath: string;
   isDir: boolean;
-}
-
-function openExternalApp(appName: string, targetDir: string) {
-  try {
-    spawn("/usr/bin/open", ["-a", appName, targetDir], { lines: true });
-  } catch {
-    // ignore if app not installed
-  }
 }
 
 export function WorkspacePanel(props: WorkspacePanelProps) {
@@ -82,15 +74,16 @@ export function WorkspacePanel(props: WorkspacePanelProps) {
 
   const openArtifactInBrowser = async () => {
     const art = props.artifact();
-    if (!art || detectPlatform() !== "macos") return;
+    if (!art || !isDesktopPlatform()) return;
     try {
       const html = buildArtifactPreviewHtml(
         { ...art, content: activeArtifactContent() },
         colorScheme() === "dark",
       );
-      const tmpPath = `/tmp/stoa-artifact-${Date.now().toString(36)}.html`;
+      const tmpBase = detectPlatform() === "windows" ? `${os.homedir()}\\AppData\\Local\\Temp` : "/tmp";
+      const tmpPath = `${tmpBase}/stoa-artifact-${Date.now().toString(36)}.html`;
       await fs.writeFile(tmpPath, html);
-      spawn("/usr/bin/open", [tmpPath], { lines: true });
+      openInSystemApp("browser", tmpPath);
     } catch {
       // ignore
     }
@@ -361,26 +354,28 @@ export function WorkspacePanel(props: WorkspacePanelProps) {
               <Text class="text-xs font-medium text-foreground flex-1" style={{ numberOfLines: 1 }}>
                 {currentDir().split(/[/\\]/).pop()}
               </Text>
-              <If when={detectPlatform() === "macos"}>
+              <If when={isDesktopPlatform()}>
                 <View class="flex-row items-center gap-1">
                   <View
                     role="button"
                     class="px-2 py-0.5 rounded-md bg-muted/80 hover:bg-muted active:scale-95"
-                    onPress={() => void revealPath(currentDir()).catch(() => undefined)}
+                    onPress={() => void revealPath(currentDir()).catch(() => openInSystemApp("file-manager", currentDir()))}
                   >
-                    <Text class="text-xs text-foreground">Finder</Text>
+                    <Text class="text-xs text-foreground">
+                      {detectPlatform() === "macos" ? "Finder" : detectPlatform() === "windows" ? "Explorer" : "Files"}
+                    </Text>
                   </View>
                   <View
                     role="button"
                     class="px-2 py-0.5 rounded-md bg-muted/80 hover:bg-muted active:scale-95"
-                    onPress={() => openExternalApp("Terminal", currentDir())}
+                    onPress={() => openInSystemApp("terminal", currentDir())}
                   >
                     <Text class="text-xs text-foreground">{L("workspace.terminal")}</Text>
                   </View>
                   <View
                     role="button"
                     class="px-2 py-0.5 rounded-md bg-muted/80 hover:bg-muted active:scale-95"
-                    onPress={() => openExternalApp("Visual Studio Code", currentDir())}
+                    onPress={() => openInSystemApp("editor", currentDir())}
                   >
                     <Text class="text-xs text-foreground">Code</Text>
                   </View>

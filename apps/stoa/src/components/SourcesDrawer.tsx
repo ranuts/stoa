@@ -4,6 +4,7 @@ import { tr, type Locale } from "../i18n";
 import { hapticSelection } from "../mobile-haptics";
 import { isDesktopPlatform } from "../platform";
 import { Icon } from "./Icon";
+import { isSwipeDownDismiss, Z_LAYER } from "./ui/layers";
 
 export interface SourceLinkItem {
   title: string;
@@ -66,7 +67,8 @@ export function SourcesDrawer(props: SourcesDrawerProps) {
       <If when={props.open()}>
         <View
           role="button"
-          class="absolute inset-0 z-50 bg-black/35 justify-end"
+          class="absolute inset-0 bg-black/35 justify-end"
+          style={{ zIndex: Z_LAYER.SHEET }}
           onPress={props.onClose}
         >
           <View
@@ -74,14 +76,9 @@ export function SourcesDrawer(props: SourcesDrawerProps) {
             style={{ paddingBottom: Math.max(safeArea().bottom, 16) }}
             onPress={() => {}}
             onPanEnd={(e) => {
-              if (
-                !e.cancelled &&
-                e.translation.y > 56 &&
-                Math.abs(e.translation.y) > Math.abs(e.translation.x) * 1.3
-              ) {
-                hapticSelection();
-                props.onClose();
-              }
+              if (!isSwipeDownDismiss(e)) return;
+              hapticSelection();
+              props.onClose();
             }}
           >
             <View class="w-9 h-1 rounded-full bg-muted-foreground/30 self-center" />

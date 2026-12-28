@@ -1,6 +1,8 @@
-import { keyboardFrame, safeArea, Text, View } from "nsh";
+import { Text, View } from "nsh";
 import { tr, type I18nKey, type Locale } from "../i18n";
 import { Icon } from "./Icon";
+import { Z_LAYER } from "./ui/layers";
+import { OverlayModal } from "./ui/OverlayModal";
 
 export type WebSetupDecision = "connect-chrome" | "open-settings" | "local-only";
 
@@ -18,22 +20,12 @@ export function WebSetupModal(props: WebSetupModalProps) {
   const L = (k: I18nKey, p?: Record<string, string | number>) => tr(props.locale(), k, p);
 
   return (
-    <View
-      class="absolute inset-0 items-center justify-center p-4"
-      style={{
-        zIndex: 100,
-        paddingTop: Math.max(safeArea().top, 16),
-        paddingBottom: Math.max(keyboardFrame().height, safeArea().bottom, 16),
-      }}
+    <OverlayModal
+      zIndex={Z_LAYER.WEB_SETUP}
+      dismissLabel={L("a11y.dismissWebSearchSetup")}
+      respectKeyboard
+      onDismiss={() => props.pending()?.resolve("local-only")}
     >
-      <View
-        role="button"
-        focusable={false}
-        accessibilityLabel={L("a11y.dismissWebSearchSetup")}
-        class="absolute inset-0"
-        style={{ backgroundColor: "rgba(0, 0, 0, 0.35)" }}
-        onPress={() => props.pending()?.resolve("local-only")}
-      />
       <View class="w-full max-w-md rounded-3xl bg-background border border-border shadow-2xl p-5 flex-col gap-3">
         <View class="flex-row items-center gap-2">
           <Icon name="plug" size={16} tone="accent" />
@@ -80,6 +72,6 @@ export function WebSetupModal(props: WebSetupModalProps) {
           </View>
         </View>
       </View>
-    </View>
+    </OverlayModal>
   );
 }

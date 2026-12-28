@@ -15,6 +15,9 @@ import { Icon } from "./Icon";
 import { NotificationCenterModal } from "./NotificationCenterModal";
 import { RemoteScreenModal } from "./RemoteScreenModal";
 import { WebSetupModal } from "./WebSetupModal";
+import { ActionMenuHost } from "./ui/ActionMenu";
+import { Z_LAYER } from "./ui/layers";
+import { OverlayModal } from "./ui/OverlayModal";
 
 export interface ModalHostProps {
   desktop: boolean;
@@ -110,24 +113,19 @@ export function ModalHost(props: ModalHostProps) {
       </If>
 
       <If when={store.shortcutsOpen()}>
-        <View
-          class="absolute inset-0 items-center justify-center p-6"
-          style={{ zIndex: 75, backgroundColor: "rgba(0, 0, 0, 0.35)" }}
+        <OverlayModal
+          zIndex={Z_LAYER.MODAL}
+          containerClass="p-6"
+          dismissLabel={tr(store.locale(), "common.close")}
+          onDismiss={() => store.shortcutsOpen.set(false)}
         >
-          <View
-            role="button"
-            focusable={false}
-            accessibilityLabel={tr(store.locale(), "common.close")}
-            class="absolute inset-0"
-            onPress={() => store.shortcutsOpen.set(false)}
-          />
           <Scroll
             class="w-full max-w-md max-h-full rounded-2xl bg-background border border-border shadow-2xl"
             contentClass="p-4"
           >
             <ShortcutsCard locale={store.locale} isMac={detectPlatform() === "macos"} />
           </Scroll>
-        </View>
+        </OverlayModal>
       </If>
 
       <If when={Boolean(store.pendingWebSetup())}>
@@ -213,12 +211,14 @@ export function ModalHost(props: ModalHostProps) {
         onNotice={showNotice}
       />
 
+      <ActionMenuHost locale={store.locale} />
+
       {/* Notices, at the top and clear of the composer: the offer to undo stays for a while */}
       <If when={Boolean(store.notice()) || Boolean(store.undoOffer())}>
         <View
           class={`absolute flex-col gap-2 ${desktop ? "top-14 right-5 items-end" : "left-4 right-4 items-center"}`}
           style={{
-            zIndex: 110,
+            zIndex: Z_LAYER.TOAST,
             pointerEvents: "box-none",
             ...(!desktop ? { top: Math.max(safeArea().top, 12) + 60 } : {}),
           }}

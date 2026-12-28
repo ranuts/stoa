@@ -1,4 +1,5 @@
 import { Clipboard, keymap } from "nsh";
+import { closeActionMenu, isActionMenuOpen } from "../components/ui/ActionMenu";
 import type { SettingsTab } from "../components/EngineDrawer";
 import { tr } from "../i18n";
 import { isDesktopPlatform } from "../platform";
@@ -43,14 +44,11 @@ export function dismissTopOverlayOrAbort(ctx: GlobalShortcutContext): void {
     ctx.focusComposer();
   } else if (ctx.dismissRemoteScreen?.()) {
     return;
-  } else if (store.plusMenuOpen()) {
-    store.plusMenuOpen.set(false);
-  } else if (store.modelMenuOpen()) {
-    store.modelMenuOpen.set(false);
-  } else if (store.permMenuOpen()) {
-    store.permMenuOpen.set(false);
-  } else if (store.controlsMenuOpen()) {
-    store.controlsMenuOpen.set(false);
+  } else if (isActionMenuOpen()) {
+    closeActionMenu();
+    return;
+  } else if (store.activePopover()) {
+    store.closePopover();
   } else if (ctx.dismissWorkSheet?.()) {
     return;
   } else if (ctx.dismissSourcesDrawer?.()) {
@@ -141,10 +139,7 @@ export function registerGlobalKeymap(ctx: GlobalShortcutContext): () => void {
   safeBind(
     "mod+shift+l",
     () => {
-      store.plusMenuOpen.set(false);
-      store.permMenuOpen.set(false);
-      store.controlsMenuOpen.set(false);
-      store.modelMenuOpen.update((v) => !v);
+      store.togglePopover("model");
     },
     { when: "always", overFocused: true },
   );

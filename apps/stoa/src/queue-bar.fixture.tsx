@@ -36,14 +36,10 @@ function App() {
         onInsertAtMention={nothing}
         slashMatches={() => []}
         onExecuteSlash={nothing}
-        modelMenuOpen={store.modelMenuOpen}
-        onCloseModelMenu={nothing}
-        plusMenuOpen={store.plusMenuOpen}
-        onTogglePlusMenu={nothing}
-        onClosePlusMenu={nothing}
-        permMenuOpen={store.permMenuOpen}
-        onTogglePermMenu={nothing}
-        onClosePermMenu={nothing}
+        activePopover={store.activePopover}
+        onOpenPopover={nothing}
+        onTogglePopover={nothing}
+        onClosePopover={nothing}
         allModels={store.allModels}
         routeTarget={store.routeTarget}
         runningModelId={store.runningModelId}

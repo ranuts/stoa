@@ -1,6 +1,5 @@
 import { batch, computed, effect, signal, Text, View, windowSize, type JSX } from "nsh";
 import { Tooltip } from "nsh/base";
-import { Menu } from "nsh/desktop";
 import { isCloudConfigReady } from "../../inference/cloud-presets";
 import { tr, type I18nKey } from "../../i18n";
 import { applyDownloadedOta, otaReadyInfo, otaState } from "../../ota-updater";
@@ -10,6 +9,7 @@ import { nextId, titleOf as threadTitle, type AppStore } from "../../store/useAp
 import { taskStateOf, type TaskActivity } from "../../task-state";
 import type { Session } from "../../types";
 import { Icon } from "../Icon";
+import { openActionMenu } from "../ui/ActionMenu";
 import { TaskControls } from "./TaskControls";
 import { TaskPage } from "./TaskPage";
 import { TaskSidebar } from "./TaskSidebar";
@@ -143,9 +143,12 @@ export function TaskWorkbench(props: TaskWorkbenchProps) {
   };
 
   const openItemMenu = (s: Session, at?: { x: number; y: number }) => {
-    void Menu.popup(
-      [
+    openActionMenu({
+      anchor: at,
+      items: [
         {
+          id: "rename",
+          icon: "pen-line",
           label: L("sidebar.renameThread"),
           onSelect: () => {
             props.onSelect(s.id);
@@ -153,19 +156,36 @@ export function TaskWorkbench(props: TaskWorkbenchProps) {
           },
         },
         {
+          id: "pin",
+          icon: "pin",
           label: L(s.pinned ? "sidebar.unpinThread" : "sidebar.pinThread"),
           onSelect: () => props.onUpdateSession(s.id, (cur) => ({ ...cur, pinned: !cur.pinned })),
         },
-        { label: L("common.exportMd"), onSelect: () => props.onExport(s.id) },
-        { label: L("task.selectMany"), onSelect: () => batch(() => {
-          store.sidebarOpen.set(true);
-          selectedIds.set([s.id]);
-        }) },
-        { type: "separator" },
-        { label: L("common.delete"), onSelect: () => props.onDelete([s.id]) },
+        {
+          id: "export",
+          icon: "download",
+          label: L("common.exportMd"),
+          onSelect: () => props.onExport(s.id),
+        },
+        {
+          id: "select-many",
+          icon: "sliders",
+          label: L("task.selectMany"),
+          onSelect: () =>
+            batch(() => {
+              store.sidebarOpen.set(true);
+              selectedIds.set([s.id]);
+            }),
+        },
+        { type: "separator", id: "sep-del" },
+        {
+          id: "delete",
+          label: L("common.delete"),
+          destructive: true,
+          onSelect: () => props.onDelete([s.id]),
+        },
       ],
-      at,
-    );
+    });
   };
 
   const composerOptions: TaskComposerOptions = {
@@ -183,16 +203,8 @@ export function TaskWorkbench(props: TaskWorkbenchProps) {
         webSearchEnabled={store.webSearchEnabled}
         enableThinking={store.enableThinking}
         reasoningEffort={store.reasoningEffort}
-        menuOpen={store.controlsMenuOpen}
-        onToggleMenu={() => {
-          const next = !store.controlsMenuOpen();
-          batch(() => {
-            store.plusMenuOpen.set(false);
-            store.modelMenuOpen.set(false);
-            store.permMenuOpen.set(false);
-            store.controlsMenuOpen.set(next);
-          });
-        }}
+        menuOpen={() => store.activePopover() === "controls"}
+        onToggleMenu={() => store.togglePopover("controls")}
       />
     ),
     onSend: send,

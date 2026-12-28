@@ -7,6 +7,7 @@ import type { ArtifactItem } from "../types";
 import { ArtifactPreview, isPreviewableArtifact } from "./ArtifactPreview";
 import { Icon } from "./Icon";
 import { DiffLines } from "./task/DiffLines";
+import { isSwipeDownDismiss, Z_LAYER } from "./ui/layers";
 
 /** A phone's page for what a reply changed or made; reading only. */
 export function WorkSheet(props: {
@@ -37,7 +38,7 @@ export function WorkSheet(props: {
 
   return (
     <If when={sheet.view()}>
-      <View class="absolute inset-0 z-50 justify-end">
+      <View class="absolute inset-0 justify-end" style={{ zIndex: Z_LAYER.SHEET }}>
         <View
           role="button"
           accessibilityLabel={L("common.close")}
@@ -54,7 +55,7 @@ export function WorkSheet(props: {
           <View
             class="px-4 pt-2.5 pb-1 flex-col gap-1"
             onPanEnd={(e) => {
-              if (e.cancelled || e.translation.y <= 56 || e.translation.y <= Math.abs(e.translation.x) * 1.3) return;
+              if (!isSwipeDownDismiss(e)) return;
               hapticSelection();
               sheet.close();
             }}

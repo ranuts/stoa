@@ -1,6 +1,6 @@
 import { wholeRequest } from "../harness/rag";
 import { cleanup, Clipboard, computed, effect, Image, List, screenReaderEnabled, Text, View, signal, windowSize, type ListRef } from "nsh";
-import { AlertDialog, Input, Tooltip, type AlertDialogAction } from "nsh/base";
+import { Input, Tooltip } from "nsh/base";
 import { stripLeakedToolCalls } from "../harness/agent-runner";
 import { tr, type Locale, type UiStrings } from "../i18n";
 import { parseContentBlocks, type ContentBlock } from "../markdown";
@@ -12,6 +12,7 @@ import { parseStreamingBlocksCached } from "../stream-smooth";
 import { getMonoFontFamily } from "../theme";
 import type { ArtifactItem, ChatMessage, TurnMetrics } from "../types";
 import { Icon } from "./Icon";
+import { openActionMenu, type ActionMenuItem } from "./ui/ActionMenu";
 import { MarkdownBlocks } from "./MarkdownBlocks";
 import { TurnProcessView } from "./TurnProcessView";
 
@@ -201,37 +202,78 @@ export function MessageList(props: MessageListProps) {
     editingDraft.set(wholeRequest(msg.content, reply?.supplements));
   };
 
-  const actionsOf = (msg: ChatMessage, text: string): AlertDialogAction[] => {
+  const actionsOf = (msg: ChatMessage, text: string): ActionMenuItem[] => {
     const isReply = msg.role !== "user";
     const canChange = !props.readOnly?.();
     const L = (key: Parameters<typeof tr>[1]) => tr(currentLocale(), key);
     return [
-      ...(text ? [{ id: "copy", label: props.t().copy }, { id: "select", label: L("chatExtra.selectText") }] : []),
-      ...(isReply && props.onQuoteReply ? [{ id: "quote", label: L("chatExtra.quoteShort") }] : []),
-      ...(canChange && isReply ? [{ id: "regenerate", label: props.t().regenerate }] : []),
-      ...(canChange && !isReply ? [{ id: "edit", label: L("chatExtra.editMessage") }] : []),
+      ...(text
+        ? [
+            {
+              id: "copy",
+              icon: "copy" as const,
+              label: props.t().copy,
+              onSelect: () =>
+                void Clipboard.writeText(text).then(() => props.onCopied(props.t().copied)),
+            },
+            {
+              id: "select",
+              label: L("chatExtra.selectText"),
+              onSelect: () => selectingMsgId.set(msg.id),
+            },
+          ]
+        : []),
+      ...(isReply && props.onQuoteReply
+        ? [
+            {
+              id: "quote",
+              icon: "quote" as const,
+              label: L("chatExtra.quoteShort"),
+              onSelect: () => props.onQuoteReply?.(text),
+            },
+          ]
+        : []),
+      ...(canChange && isReply
+        ? [
+            {
+              id: "regenerate",
+              icon: "rotate-ccw" as const,
+              label: props.t().regenerate,
+              onSelect: () => props.onRegenerate(msg.id),
+            },
+          ]
+        : []),
+      ...(canChange && !isReply
+        ? [
+            {
+              id: "edit",
+              icon: "pen-line" as const,
+              label: L("chatExtra.editMessage"),
+              onSelect: () => startEditing(msg),
+            },
+          ]
+        : []),
       ...(canChange && isReply && props.onForkFromMessage
-        ? [{ id: "fork", label: L("chatExtra.forkBranch") }]
+        ? [
+            {
+              id: "fork",
+              icon: "git-branch" as const,
+              label: L("chatExtra.forkBranch"),
+              onSelect: () => props.onForkFromMessage?.(msg.id),
+            },
+          ]
         : []),
     ];
   };
 
-  const openActions = async (msg: ChatMessage, text: string) => {
-    const actions = actionsOf(msg, text);
-    if (actions.length === 0) return;
+  const openActions = (msg: ChatMessage, text: string) => {
+    const items = actionsOf(msg, text);
+    if (items.length === 0) return;
     hapticSelection();
-    const { action } = await AlertDialog.show({
-      description: friendlyModelName(msg.modelName ?? "") || null,
-      actions: [...actions, { id: "cancel", label: props.t().cancel, role: "cancel" }],
-      presentation: "actionSheet",
+    openActionMenu({
+      subtitle: friendlyModelName(msg.modelName ?? "") || undefined,
+      items,
     });
-    if (action === "copy") {
-      void Clipboard.writeText(text).then(() => props.onCopied(props.t().copied));
-    } else if (action === "select") selectingMsgId.set(msg.id);
-    else if (action === "quote") props.onQuoteReply?.(text);
-    else if (action === "regenerate") props.onRegenerate(msg.id);
-    else if (action === "edit") startEditing(msg);
-    else if (action === "fork") props.onForkFromMessage?.(msg.id);
   };
   const monoFont = () => {
     const fam = getMonoFontFamily();

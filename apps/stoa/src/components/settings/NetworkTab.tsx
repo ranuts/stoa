@@ -12,6 +12,7 @@ import {
   type RelayFailure,
 } from "../../gateway";
 import { tr, type I18nKey } from "../../i18n";
+import { formatEnvCommand } from "../../platform";
 import { renderQrSvgDataUrl } from "../../qr";
 import { formatDisplayRemoteHost } from "../../remote-client";
 import { getMonoFontFamily } from "../../theme";
@@ -612,7 +613,13 @@ export function NetworkTab(props: SettingsModalProps) {
                         numberOfLines: 1,
                       }}
                     >
-                      ANTHROPIC_BASE_URL=http://127.0.0.1:{DEFAULT_GATEWAY_PORT} ANTHROPIC_AUTH_TOKEN=••• claude
+                      {formatEnvCommand(
+                        {
+                          ANTHROPIC_BASE_URL: `http://127.0.0.1:${DEFAULT_GATEWAY_PORT}`,
+                          ANTHROPIC_AUTH_TOKEN: "•••",
+                        },
+                        "claude",
+                      )}
                     </Text>
                   </View>
                   <View
@@ -624,7 +631,13 @@ export function NetworkTab(props: SettingsModalProps) {
                         props.onNotice(L("settings.devApiStartHint"));
                         return;
                       }
-                      const cmd = `ANTHROPIC_BASE_URL=http://127.0.0.1:${DEFAULT_GATEWAY_PORT} ANTHROPIC_AUTH_TOKEN=${tok} claude`;
+                      const cmd = formatEnvCommand(
+                        {
+                          ANTHROPIC_BASE_URL: `http://127.0.0.1:${DEFAULT_GATEWAY_PORT}`,
+                          ANTHROPIC_AUTH_TOKEN: tok,
+                        },
+                        "claude",
+                      );
                       void Clipboard.writeText(cmd).then(() => {
                         props.onNotice(L("settings.copiedClaudeCodeCmd"));
                       });

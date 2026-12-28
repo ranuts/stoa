@@ -24,7 +24,75 @@ export function isMobilePlatform(p: StoaPlatform = detectPlatform()): boolean {
 }
 
 export function quickAskShortcutLabel(p: StoaPlatform = detectPlatform()): string {
-  return p === "macos" ? "⌘⇧K" : "Ctrl+⇧K";
+  return formatShortcut("⌘⇧K", p);
+}
+
+/**
+ * Formats a macOS-canonical shortcut string (using `⌘`, `⌃`, `⇧`, `⌫`) for the
+ * target OS (`Ctrl+`, `Shift+`, `Backspace` on Windows/Linux).
+ */
+export function formatShortcut(combo: string, p: StoaPlatform = detectPlatform()): string {
+  if (p === "macos") return combo;
+  return combo
+    .replaceAll("⌘", "Ctrl+")
+    .replaceAll("⌃", "Ctrl+")
+    .replaceAll("⇧", "Shift+")
+    .replaceAll("⌫", "Backspace");
+}
+
+/**
+ * Formats an inline environment-prefixed CLI command for the host shell
+ * (POSIX `K=V cmd` on macOS/Linux, PowerShell `$env:K='V'; cmd` on Windows).
+ */
+export function formatEnvCommand(
+  env: Record<string, string>,
+  command: string,
+  p: StoaPlatform = detectPlatform(),
+): string {
+  const entries = Object.entries(env);
+  if (p === "windows") {
+    const assigns = entries
+      .map(([k, v]) => `$env:${k}='${v.replaceAll("'", "''")}'`)
+      .join("; ");
+    return assigns ? `${assigns}; ${command}` : command;
+  }
+  const assigns = entries.map(([k, v]) => `${k}=${v}`).join(" ");
+  return assigns ? `${assigns} ${command}` : command;
+}
+
+export type SystemAppKind = "file-manager" | "terminal" | "editor" | "browser";
+
+/** Opens a directory or file in the host OS file manager, terminal, editor, or browser. */
+export function openInSystemApp(
+  kind: SystemAppKind,
+  targetPath: string,
+  p: StoaPlatform = detectPlatform(),
+): void {
+  try {
+    if (p === "macos") {
+      if (kind === "terminal") spawn("/usr/bin/open", ["-a", "Terminal", targetPath], { lines: true });
+      else if (kind === "editor") spawn("/usr/bin/open", ["-a", "Visual Studio Code", targetPath], { lines: true });
+      else spawn("/usr/bin/open", [targetPath], { lines: true });
+      return;
+    }
+    if (p === "windows") {
+      if (kind === "terminal") {
+        spawn("powershell.exe", ["-NoProfile", "-Command", "Start-Process", "powershell", "-WorkingDirectory", targetPath], { lines: true });
+      } else if (kind === "editor") {
+        spawn("cmd.exe", ["/c", "code", targetPath], { lines: true });
+      } else {
+        spawn("cmd.exe", ["/c", "start", "", targetPath], { lines: true });
+      }
+      return;
+    }
+    if (p === "linux") {
+      if (kind === "editor") spawn("code", [targetPath], { lines: true });
+      else if (kind === "terminal") spawn("x-terminal-emulator", ["--working-directory", targetPath], { lines: true });
+      else spawn("xdg-open", [targetPath], { lines: true });
+    }
+  } catch {
+    // ignore if helper app is not installed
+  }
 }
 
 /** The runtimes nsh.json lets the app start by this exact name; any other path goes through `env`. */

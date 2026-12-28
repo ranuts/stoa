@@ -15,6 +15,7 @@ import {
   type NotificationCategory,
 } from "../notifications";
 import { Icon, type IconName } from "./Icon";
+import { isSwipeDownDismiss, Z_LAYER } from "./ui/layers";
 
 export interface NotificationCenterModalProps {
   open: () => boolean;
@@ -102,7 +103,7 @@ export function NotificationCenterModal(props: NotificationCenterModalProps) {
             ? "bg-transparent items-end justify-start pt-14 pr-3.5"
             : "bg-black/35 justify-end"
         }`}
-        style={{ zIndex: 90 }}
+        style={{ zIndex: Z_LAYER.NOTIFICATIONS }}
         onPress={props.onClose}
       >
         <View
@@ -116,14 +117,9 @@ export function NotificationCenterModal(props: NotificationCenterModalProps) {
           onPanEnd={
             !props.desktop
               ? (e) => {
-                  if (
-                    !e.cancelled &&
-                    e.translation.y > 56 &&
-                    Math.abs(e.translation.y) > Math.abs(e.translation.x) * 1.3
-                  ) {
-                    hapticSelection();
-                    props.onClose();
-                  }
+                  if (!isSwipeDownDismiss(e)) return;
+                  hapticSelection();
+                  props.onClose();
                 }
               : undefined
           }

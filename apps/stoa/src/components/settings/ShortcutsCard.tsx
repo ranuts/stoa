@@ -1,5 +1,6 @@
 import { Text, View } from "nsh";
 import { tr, type I18nKey, type Locale } from "../../i18n";
+import { formatShortcut } from "../../platform";
 import { SectionLabel } from "./shared";
 
 const SHORTCUT_ROWS: ReadonlyArray<readonly [I18nKey, string]> = [
@@ -24,7 +25,7 @@ const SHORTCUT_ROWS: ReadonlyArray<readonly [I18nKey, string]> = [
 export function ShortcutsCard(props: { locale: () => Locale; isMac?: boolean }) {
   const L = (k: I18nKey) => tr(props.locale(), k);
   const fmt = (combo: string) =>
-    props.isMac === false ? combo.replaceAll("⌘", "Ctrl+").replaceAll("⌃", "Ctrl+").replaceAll("⇧", "Shift+") : combo;
+    formatShortcut(combo, props.isMac === false ? "windows" : "macos");
 
   return (
     <View class="flex-col gap-1.5">

@@ -1,0 +1,35 @@
+import { View, type JSX } from "nsh";
+import { Z_LAYER } from "./layers";
+
+export interface PopoverProps {
+  open: () => boolean;
+  placement: () => "up" | "down";
+  widthClass?: string;
+  cardClass?: string;
+  accessibilityLabel?: string;
+  children?: JSX.Element | JSX.Element[];
+}
+
+/**
+ * Reusable floating popover surface anchored relative to its parent container.
+ * Uses Stoa's standard popover tokens (`rounded-2xl bg-popover border border-border shadow-xl`).
+ */
+export function Popover(props: PopoverProps) {
+  const anchorClass = () =>
+    props.placement() === "down" ? "top-full mt-2" : "bottom-full mb-2";
+
+  return (
+    <If when={props.open()}>
+      <View
+        accessibilityLabel={props.accessibilityLabel}
+        style={{ zIndex: Z_LAYER.POPOVER }}
+        class={`absolute ${anchorClass()} ${props.widthClass ?? "left-0 right-0"} ${
+          props.cardClass ??
+          "rounded-2xl bg-popover border border-border shadow-xl p-1.5 overflow-hidden"
+        }`}
+      >
+        {props.children}
+      </View>
+    </If>
+  );
+}

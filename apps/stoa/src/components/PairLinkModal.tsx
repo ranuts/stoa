@@ -1,6 +1,8 @@
-import { safeArea, Text, View } from "nsh";
+import { Text, View } from "nsh";
 import type { PendingPairLink } from "../controllers/remote-bridge";
 import { tr, type I18nKey, type Locale } from "../i18n";
+import { Z_LAYER } from "./ui/layers";
+import { OverlayModal } from "./ui/OverlayModal";
 
 export interface PairLinkModalProps {
   locale: () => Locale;
@@ -20,22 +22,13 @@ export function PairLinkModal(props: PairLinkModalProps) {
   };
 
   return (
-    <View
-      class="absolute inset-0 items-center justify-center px-5"
-      style={{
-        zIndex: 110,
-        paddingTop: Math.max(safeArea().top, 16),
-        paddingBottom: Math.max(safeArea().bottom, 16),
-      }}
+    <OverlayModal
+      zIndex={Z_LAYER.PAIR_MODAL}
+      containerClass="px-5"
+      backdropAlpha={0.45}
+      dismissLabel={L("common.cancel")}
+      onDismiss={() => answer(false)}
     >
-      <View
-        role="button"
-        focusable={false}
-        accessibilityLabel={L("common.cancel")}
-        class="absolute inset-0"
-        style={{ backgroundColor: "rgba(0, 0, 0, 0.45)" }}
-        onPress={() => answer(false)}
-      />
       <View class="w-full max-w-md rounded-3xl bg-card border border-border shadow-2xl p-5 flex-col gap-3">
         <Text class="text-base font-semibold text-foreground">{L("pairing.confirmTitle")}</Text>
         <View class="rounded-2xl bg-secondary px-4 py-3 flex-col gap-1">
@@ -71,6 +64,6 @@ export function PairLinkModal(props: PairLinkModalProps) {
           </View>
         </View>
       </View>
-    </View>
+    </OverlayModal>
   );
 }

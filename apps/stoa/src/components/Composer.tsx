@@ -21,6 +21,7 @@ import type { ModelSpec } from "../inference/models";
 import { isMobilePlatform } from "../platform";
 import type { AttachedDocument } from "../harness/rag";
 import { getMonoFontFamily } from "../theme";
+import type { ComposerPopoverId } from "../store/useAppStore";
 import type { CloudConfig, ImageAttachment, ReasoningEffort, RouteTarget } from "../types";
 import type { SpeechLang } from "../voice";
 import { ComposerPopovers } from "./ComposerPopovers";
@@ -57,18 +58,11 @@ export interface ComposerProps {
   onInsertAtMention: (item: AtMentionItem) => void;
   slashMatches: () => SlashCommand[];
   onExecuteSlash: (cmd: SlashCommand) => void;
-  modelMenuOpen: () => boolean;
-  onCloseModelMenu: () => void;
-  onOpenModelMenu?: () => void;
-  controlsMenuOpen?: () => boolean;
-  onCloseControlsMenu?: () => void;
+  activePopover: () => ComposerPopoverId | null;
+  onOpenPopover: (id: ComposerPopoverId) => void;
+  onTogglePopover: (id: ComposerPopoverId) => void;
+  onClosePopover: () => void;
   modelLabel?: () => string;
-  plusMenuOpen: () => boolean;
-  onTogglePlusMenu: () => void;
-  onClosePlusMenu: () => void;
-  permMenuOpen: () => boolean;
-  onTogglePermMenu: () => void;
-  onClosePermMenu: () => void;
   allModels: () => ModelSpec[];
   routeTarget: () => RouteTarget;
   runningModelId: () => string | null;
@@ -148,12 +142,7 @@ export function Composer(props: ComposerProps) {
     });
   };
   effect(() => {
-    if (
-      props.plusMenuOpen() ||
-      props.modelMenuOpen() ||
-      props.permMenuOpen() ||
-      props.controlsMenuOpen?.()
-    ) {
+    if (props.activePopover() !== null) {
       measureRoom();
     }
   });
@@ -375,13 +364,9 @@ export function Composer(props: ComposerProps) {
       accessibilityLabel={L("composer.attachOptions")}
       tooltip={props.desktop ? <Tooltip>{L("composer.attachOptions")}</Tooltip> : undefined}
       class={`${props.desktop ? "w-8 h-8 -ml-2" : "w-11 h-11 -my-1"} rounded-full items-center justify-center transition-all duration-150 active:scale-95 focus-visible:ring-2 focus-visible:ring-ring ${
-        props.plusMenuOpen() ? "bg-muted" : "hover:bg-muted/70"
+        props.activePopover() === "plus" ? "bg-muted" : "hover:bg-muted/70"
       }`}
-      onPress={() => {
-        props.onCloseModelMenu();
-        props.onClosePermMenu();
-        props.onTogglePlusMenu();
-      }}
+      onPress={() => props.onTogglePopover("plus")}
     >
       <Icon name="plus" size={props.desktop ? 16 : 20} tone="foreground" />
     </View>
@@ -633,26 +618,14 @@ export function Composer(props: ComposerProps) {
         </View>
       </If>
 
-      <If
-        when={
-          props.plusMenuOpen() ||
-          props.modelMenuOpen() ||
-          props.permMenuOpen() ||
-          Boolean(props.controlsMenuOpen?.())
-        }
-      >
+      <If when={props.activePopover() !== null}>
         <View
           role="button"
           focusable={false}
           accessibilityLabel={L("a11y.dismissMenu")}
           class="absolute"
           style={{ top: -2000, bottom: -2000, left: -2000, right: -2000 }}
-          onPress={() => {
-            props.onClosePlusMenu();
-            props.onCloseModelMenu();
-            props.onClosePermMenu();
-            props.onCloseControlsMenu?.();
-          }}
+          onPress={props.onClosePopover}
         />
       </If>
 

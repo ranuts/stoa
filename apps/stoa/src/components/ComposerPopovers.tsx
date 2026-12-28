@@ -11,6 +11,8 @@ import { getMonoFontFamily } from "../theme";
 import type { ReasoningEffort } from "../types";
 import type { ComposerProps } from "./Composer";
 import { Icon } from "./Icon";
+import { Popover } from "./ui/Popover";
+import { SegmentedControl } from "./ui/SegmentedControl";
 
 export interface ComposerPopoversProps extends ComposerProps {
   slashSelectedIdx?: () => number;
@@ -29,10 +31,10 @@ const MENU_CHROME_HEIGHT = 76;
  */
 export function ComposerPopovers(props: ComposerPopoversProps) {
   const L = (k: I18nKey, p?: Record<string, string | number>) => tr(props.locale(), k, p);
-  const effectivePlacement = () => {
+  const effectivePlacement = (): "up" | "down" => {
     if (!props.desktop && keyboardFrame().height > 0) return "up";
     const room = props.room?.();
-    if (props.popoverPlacement !== "down" || !room) return props.popoverPlacement;
+    if (props.popoverPlacement !== "down" || !room) return props.popoverPlacement ?? "up";
     return room.below < MENU_FULL_HEIGHT && room.above > room.below ? "up" : "down";
   };
   const scrollMaxStyle = () => {
@@ -55,7 +57,7 @@ export function ComposerPopovers(props: ComposerPopoversProps) {
     () => detectCloudProvider(props.cloudConfig().baseUrl, props.cloudProviderUrls())?.id ?? null,
   );
   effect(() => {
-    if (!props.modelMenuOpen()) modelFilter.set("");
+    if (props.activePopover() !== "model") modelFilter.set("");
   });
 
   const shortProviderLabel = (prov: (typeof CLOUD_PROVIDERS)[number]): string => {
@@ -167,6 +169,45 @@ export function ComposerPopovers(props: ComposerPopoversProps) {
     }
   };
 
+  const renderAutoRouteCard = () => (
+    <If when={props.desktop && Boolean(props.onToggleAutoRoute)}>
+      <View
+        role="button"
+        class={`px-2.5 py-2 rounded-xl border flex-row items-center justify-between gap-2 transition-colors ${
+          props.autoRoute?.()
+            ? "bg-accent/10 border-accent/40"
+            : "bg-background border-border/60 hover:bg-muted/70"
+        }`}
+        onPress={() => props.onToggleAutoRoute?.()}
+      >
+        <View class="flex-row items-center gap-2 flex-1 min-w-0">
+          <Icon name="sparkles" size={14} tone={props.autoRoute?.() ? "accent" : "muted"} />
+          <View class="flex-1 min-w-0">
+            <Text class="text-xs font-semibold text-foreground" style={{ numberOfLines: 1 }}>
+              {L("mobileHub.autoRouteTitle")}
+            </Text>
+            <Text class="text-xs text-muted-foreground" style={{ numberOfLines: 1 }}>
+              {L("mobileHub.autoRouteDesc")}
+            </Text>
+          </View>
+        </View>
+        <View
+          class={`px-2 py-0.5 rounded-full shrink-0 ${
+            props.autoRoute?.() ? "bg-accent" : "bg-secondary"
+          }`}
+        >
+          <Text
+            class={`text-xs font-semibold ${
+              props.autoRoute?.() ? "text-primary-foreground" : "text-muted-foreground"
+            }`}
+          >
+            {props.autoRoute?.() ? L("common.on") : L("common.off")}
+          </Text>
+        </View>
+      </View>
+    </If>
+  );
+
   return (
     <>
       {/* Inline `@file` Reference Picker */}
@@ -246,10 +287,11 @@ export function ComposerPopovers(props: ComposerPopoversProps) {
       </If>
 
       {/* Inline Quick Model Switcher with Auto-Router toggle, search & health dots */}
-      <If when={props.modelMenuOpen()}>
-        <View
-          class={`absolute z-30 ${anchorClass()} ${props.desktop ? "left-10 w-80" : "left-0 right-0"} rounded-2xl bg-popover border border-border shadow-xl p-1.5 overflow-hidden`}
-        >
+      <Popover
+        open={() => props.activePopover() === "model"}
+        placement={effectivePlacement}
+        widthClass={props.desktop ? "left-10 w-80" : "left-0 right-0"}
+      >
           <View class="px-1 pt-0.5 pb-1.5 flex-col gap-1.5">
             <Input
               autoFocus
@@ -259,60 +301,23 @@ export function ComposerPopovers(props: ComposerPopoversProps) {
               onChange={(e) => modelFilter.set(e.value)}
               onKeyDown={(e) => {
                 if (e.key === "Escape") {
-                  props.onCloseModelMenu();
+                  props.onClosePopover();
                   return;
                 }
                 if (e.key === "Enter") {
                   const firstLocal = props.desktop ? quickLocalModels()[0] : undefined;
                   const firstCloud = configuredCloudModels()[0];
                   if (firstLocal) {
-                    props.onCloseModelMenu();
+                    props.onClosePopover();
                     props.onSelectLocalModel(firstLocal);
                   } else if (firstCloud) {
-                    props.onCloseModelMenu();
+                    props.onClosePopover();
                     props.onActivateCloudModel(firstCloud.providerId, firstCloud.model);
                   }
                 }
               }}
             />
-            <If when={props.desktop && Boolean(props.onToggleAutoRoute)}>
-              <View
-                role="button"
-                class={`px-2.5 py-2 rounded-xl border flex-row items-center justify-between gap-2 transition-colors ${
-                  props.autoRoute?.()
-                    ? "bg-accent/10 border-accent/40"
-                    : "bg-background border-border/60 hover:bg-muted/70"
-                }`}
-                onPress={() => {
-                  props.onToggleAutoRoute?.();
-                }}
-              >
-                <View class="flex-row items-center gap-2 flex-1 min-w-0">
-                  <Icon name="sparkles" size={14} tone={props.autoRoute?.() ? "accent" : "muted"} />
-                  <View class="flex-1 min-w-0">
-                    <Text class="text-xs font-semibold text-foreground" style={{ numberOfLines: 1 }}>
-                      {L("mobileHub.autoRouteTitle")}
-                    </Text>
-                    <Text class="text-xs text-muted-foreground" style={{ numberOfLines: 1 }}>
-                      {L("mobileHub.autoRouteDesc")}
-                    </Text>
-                  </View>
-                </View>
-                <View
-                  class={`px-2 py-0.5 rounded-full shrink-0 ${
-                    props.autoRoute?.() ? "bg-accent" : "bg-secondary"
-                  }`}
-                >
-                  <Text
-                    class={`text-xs font-semibold ${
-                      props.autoRoute?.() ? "text-primary-foreground" : "text-muted-foreground"
-                    }`}
-                  >
-                    {props.autoRoute?.() ? L("common.on") : L("common.off")}
-                  </Text>
-                </View>
-              </View>
-            </If>
+            {renderAutoRouteCard()}
           </View>
           <Scroll class={scrollMaxClass()} style={scrollMaxStyle()}>
             <View class="flex-col gap-0.5">
@@ -339,7 +344,7 @@ export function ComposerPopovers(props: ComposerPopoversProps) {
                         isRun() ? "bg-muted" : "hover:bg-muted/70"
                       }`}
                       onPress={() => {
-                        props.onCloseModelMenu();
+                        props.onClosePopover();
                         props.onSelectLocalModel(m());
                       }}
                     >
@@ -403,7 +408,7 @@ export function ComposerPopovers(props: ComposerPopoversProps) {
                     role="button"
                     class="px-2.5 py-2 rounded-xl hover:bg-muted/70 flex-row items-center justify-between gap-2 transition-colors"
                     onPress={() => {
-                      props.onCloseModelMenu();
+                      props.onClosePopover();
                       props.onOpenCloudSetup();
                     }}
                   >
@@ -429,7 +434,7 @@ export function ComposerPopovers(props: ComposerPopoversProps) {
                           isSelected() ? "bg-muted" : "hover:bg-muted/70"
                         }`}
                         onPress={() => {
-                          props.onCloseModelMenu();
+                          props.onClosePopover();
                           props.onActivateCloudModel(item().providerId, item().model);
                         }}
                       >
@@ -458,7 +463,7 @@ export function ComposerPopovers(props: ComposerPopoversProps) {
                   role="button"
                   class="px-2.5 py-1.5 rounded-xl hover:bg-muted/70 flex-row items-center justify-between"
                   onPress={() => {
-                    props.onCloseModelMenu();
+                    props.onClosePopover();
                     props.onOpenCloudSetup();
                   }}
                 >
@@ -476,7 +481,7 @@ export function ComposerPopovers(props: ComposerPopoversProps) {
                 role="button"
                 class="px-2.5 py-1.5 rounded-xl hover:bg-muted/70 flex-row items-center justify-between"
                 onPress={() => {
-                  props.onCloseModelMenu();
+                  props.onClosePopover();
                   props.onOpenModels();
                 }}
               >
@@ -489,61 +494,24 @@ export function ComposerPopovers(props: ComposerPopoversProps) {
               </View>
             </View>
           </Scroll>
-        </View>
-      </If>
+      </Popover>
 
       {/* Custom Desktop Run Options Popover (replaces native OS dropdown menu) */}
-      <If when={Boolean(props.controlsMenuOpen?.())}>
-        <View
-          accessibilityLabel={L("task.controlsTitle")}
-          class={`absolute z-30 ${anchorClass()} ${props.desktop ? "left-10 w-80" : "left-0 right-0"} rounded-2xl bg-popover border border-border shadow-xl p-2 flex-col gap-2 overflow-hidden`}
-        >
+      <Popover
+        open={() => props.activePopover() === "controls"}
+        placement={effectivePlacement}
+        widthClass={props.desktop ? "left-10 w-80" : "left-0 right-0"}
+        cardClass="rounded-2xl bg-popover border border-border shadow-xl p-2 flex-col gap-2 overflow-hidden"
+        accessibilityLabel={L("task.controlsTitle")}
+      >
           {/* Model & Auto-Routing */}
           <View class="flex-col gap-1">
-            <If when={props.desktop && Boolean(props.onToggleAutoRoute)}>
-              <View
-                role="button"
-                class={`px-2.5 py-2 rounded-xl border flex-row items-center justify-between gap-2 transition-colors ${
-                  props.autoRoute?.()
-                    ? "bg-accent/10 border-accent/40"
-                    : "bg-background border-border/60 hover:bg-muted/70"
-                }`}
-                onPress={() => props.onToggleAutoRoute?.()}
-              >
-                <View class="flex-row items-center gap-2 flex-1 min-w-0">
-                  <Icon name="sparkles" size={14} tone={props.autoRoute?.() ? "accent" : "muted"} />
-                  <View class="flex-1 min-w-0">
-                    <Text class="text-xs font-semibold text-foreground" style={{ numberOfLines: 1 }}>
-                      {L("mobileHub.autoRouteTitle")}
-                    </Text>
-                    <Text class="text-xs text-muted-foreground" style={{ numberOfLines: 1 }}>
-                      {L("mobileHub.autoRouteDesc")}
-                    </Text>
-                  </View>
-                </View>
-                <View
-                  class={`px-2 py-0.5 rounded-full shrink-0 ${
-                    props.autoRoute?.() ? "bg-accent" : "bg-secondary"
-                  }`}
-                >
-                  <Text
-                    class={`text-xs font-semibold ${
-                      props.autoRoute?.() ? "text-primary-foreground" : "text-muted-foreground"
-                    }`}
-                  >
-                    {props.autoRoute?.() ? L("common.on") : L("common.off")}
-                  </Text>
-                </View>
-              </View>
-            </If>
+            {renderAutoRouteCard()}
 
             <View
               role="button"
               class="px-2.5 py-2 rounded-xl bg-background border border-border/60 hover:bg-muted/70 flex-row items-center justify-between gap-2 transition-colors"
-              onPress={() => {
-                props.onCloseControlsMenu?.();
-                props.onOpenModelMenu?.();
-              }}
+              onPress={() => props.onOpenPopover("model")}
             >
               <View class="flex-row items-center gap-2 flex-1 min-w-0">
                 <Icon name="cpu" size={14} tone={!props.autoRoute?.() ? "accent" : "muted"} />
@@ -572,31 +540,19 @@ export function ComposerPopovers(props: ComposerPopoversProps) {
                 {L(effortOptions.find((e) => e.id === activeEffort())?.labelKey ?? "task.effortOff")}
               </Text>
             </View>
-            <View class="p-1 rounded-xl bg-secondary flex-row gap-1">
-              <Each of={effortOptions} key={(opt) => opt.id}>
-                {(opt) => {
-                  const selected = () => activeEffort() === opt().id;
-                  return (
-                    <View
-                      role="button"
-                      accessibilityLabel={`${L("task.thinkingEffort")}: ${L(opt().labelKey)}`}
-                      class={`flex-1 py-1.5 rounded-lg items-center justify-center transition-colors ${
-                        selected() ? "bg-card shadow-xs" : "hover:bg-muted/60"
-                      }`}
-                      onPress={() => chooseEffort(opt().id)}
-                    >
-                      <Text
-                        class={`text-xs font-medium ${
-                          selected() ? "text-foreground" : "text-muted-foreground"
-                        }`}
-                      >
-                        {L(opt().labelKey)}
-                      </Text>
-                    </View>
-                  );
-                }}
-              </Each>
-            </View>
+            <SegmentedControl
+              value={activeEffort}
+              options={() =>
+                effortOptions.map((opt) => ({
+                  id: opt.id,
+                  label: L(opt.labelKey),
+                  accessibilityLabel: `${L("task.thinkingEffort")}: ${L(opt.labelKey)}`,
+                }))
+              }
+              onChange={chooseEffort}
+              size="sm"
+              fill
+            />
           </View>
 
           {/* Permission Mode Segmented Control */}
@@ -604,31 +560,19 @@ export function ComposerPopovers(props: ComposerPopoversProps) {
             <Text class="px-1 text-xs font-medium text-muted-foreground">
               {L("task.menuPerm")}
             </Text>
-            <View class="p-1 rounded-xl bg-secondary flex-row gap-1">
-              <Each of={permissionOptions} key={(opt) => opt.id}>
-                {(opt) => {
-                  const selected = () => props.permissionMode() === opt().id;
-                  return (
-                    <View
-                      role="button"
-                      accessibilityLabel={L(opt().titleKey)}
-                      class={`flex-1 py-1.5 rounded-lg items-center justify-center transition-colors ${
-                        selected() ? "bg-card shadow-xs" : "hover:bg-muted/60"
-                      }`}
-                      onPress={() => props.onSetPermissionMode(opt().id)}
-                    >
-                      <Text
-                        class={`text-xs font-medium ${
-                          selected() ? "text-foreground" : "text-muted-foreground"
-                        }`}
-                      >
-                        {L(opt().shortKey)}
-                      </Text>
-                    </View>
-                  );
-                }}
-              </Each>
-            </View>
+            <SegmentedControl
+              value={props.permissionMode}
+              options={() =>
+                permissionOptions.map((opt) => ({
+                  id: opt.id,
+                  label: L(opt.shortKey),
+                  accessibilityLabel: L(opt.titleKey),
+                }))
+              }
+              onChange={props.onSetPermissionMode}
+              size="sm"
+              fill
+            />
           </View>
 
           <View class="h-px bg-border/80" />
@@ -657,14 +601,15 @@ export function ComposerPopovers(props: ComposerPopoversProps) {
               </Text>
             </View>
           </View>
-        </View>
-      </If>
+      </Popover>
 
       {/* Permission Mode Selector Popover */}
-      <If when={props.permMenuOpen()}>
-        <View
-          class={`absolute z-30 ${anchorClass()} left-0 right-0 rounded-2xl bg-popover border border-border shadow-xl p-1.5 flex-col gap-0.5`}
-        >
+      <Popover
+        open={() => props.activePopover() === "perm"}
+        placement={effectivePlacement}
+        widthClass="left-0 right-0"
+        cardClass="rounded-2xl bg-popover border border-border shadow-xl p-1.5 flex-col gap-0.5"
+      >
           <Text class="px-2.5 py-1 text-xs font-medium text-muted-foreground">
             {L("composer.permMenuTitle")}
           </Text>
@@ -680,7 +625,7 @@ export function ComposerPopovers(props: ComposerPopoversProps) {
                   }`}
                   onPress={() => {
                     props.onSetPermissionMode(opt().id);
-                    props.onClosePermMenu();
+                    props.onClosePopover();
                   }}
                 >
                   <View class="flex-row items-center justify-between">
@@ -696,14 +641,15 @@ export function ComposerPopovers(props: ComposerPopoversProps) {
               );
             }}
           </Each>
-        </View>
-      </If>
+      </Popover>
 
       {/* Compact `+` Attachments & Modes Popover (Desktop) / Rich Native Sheet (Mobile) */}
-      <If when={props.plusMenuOpen()}>
-        <View
-          class={`absolute z-30 ${anchorClass()} ${props.desktop ? "left-0 w-60" : "left-0 right-0"} rounded-2xl bg-popover border border-border shadow-xl p-2 overflow-hidden`}
-        >
+      <Popover
+        open={() => props.activePopover() === "plus"}
+        placement={effectivePlacement}
+        widthClass={props.desktop ? "left-0 w-60" : "left-0 right-0"}
+        cardClass="rounded-2xl bg-popover border border-border shadow-xl p-2 overflow-hidden"
+      >
           <If when={!props.desktop}>
             <View class="items-center pb-2">
               <View class="w-9 h-1 rounded-full bg-muted-foreground/30" />
@@ -740,39 +686,25 @@ export function ComposerPopovers(props: ComposerPopoversProps) {
                   {L(effortOptions.find((e) => e.id === activeEffort())?.labelKey ?? "task.effortOff")}
                 </Text>
               </View>
-              <View class="p-1 rounded-xl bg-secondary flex-row gap-1">
-                <Each of={effortOptions} key={(opt) => opt.id}>
-                  {(opt) => {
-                    const selected = () => activeEffort() === opt().id;
-                    return (
-                      <View
-                        role="button"
-                        class={`flex-1 py-2 rounded-lg items-center justify-center ${
-                          selected() ? "bg-card shadow-xs" : ""
-                        }`}
-                        onPress={() => chooseEffort(opt().id)}
-                      >
-                        <Text
-                          class={`text-xs font-medium ${
-                            selected() ? "text-foreground" : "text-muted-foreground"
-                          }`}
-                        >
-                          {L(opt().labelKey)}
-                        </Text>
-                      </View>
-                    );
-                  }}
-                </Each>
-              </View>
+              <SegmentedControl
+                value={activeEffort}
+                options={() =>
+                  effortOptions.map((opt) => ({
+                    id: opt.id,
+                    label: L(opt.labelKey),
+                    accessibilityLabel: `${L("task.thinkingEffort")}: ${L(opt.labelKey)}`,
+                  }))
+                }
+                onChange={chooseEffort}
+                size="sm"
+                fill
+              />
             </View>
             <If when={!props.isRemoteMode?.()}>
             <View
               role="button"
               class="px-3 py-2.5 rounded-xl active:bg-muted flex-row items-center justify-between gap-2"
-              onPress={() => {
-                props.onClosePlusMenu();
-                props.onTogglePermMenu();
-              }}
+              onPress={() => props.onOpenPopover("perm")}
             >
               <View class="flex-row items-center gap-2.5">
                 <Icon name="shield" size={16} tone="muted" />
@@ -789,7 +721,7 @@ export function ComposerPopovers(props: ComposerPopoversProps) {
               role="button"
               class="px-3 py-2 rounded-xl hover:bg-muted/80 flex-row items-center justify-between gap-2 transition-colors"
               onPress={() => {
-                props.onClosePlusMenu();
+                props.onClosePopover();
                 props.onChooseWorkspaceDir();
               }}
             >
@@ -810,7 +742,7 @@ export function ComposerPopovers(props: ComposerPopoversProps) {
             role="button"
             class="px-3 py-2 rounded-xl hover:bg-muted/80 flex-row items-center gap-2.5 transition-colors"
             onPress={() => {
-              props.onClosePlusMenu();
+              props.onClosePopover();
               props.onPickDocs();
             }}
           >
@@ -821,7 +753,7 @@ export function ComposerPopovers(props: ComposerPopoversProps) {
             role="button"
             class="px-3 py-2 rounded-xl hover:bg-muted/80 flex-row items-center gap-2.5 transition-colors"
             onPress={() => {
-              props.onClosePlusMenu();
+              props.onClosePopover();
               props.onPickImages();
             }}
           >
@@ -832,7 +764,7 @@ export function ComposerPopovers(props: ComposerPopoversProps) {
             role="button"
             class="px-3 py-2 rounded-xl hover:bg-muted/80 flex-row items-center gap-2.5 transition-colors"
             onPress={() => {
-              props.onClosePlusMenu();
+              props.onClosePopover();
               props.onPasteImage();
             }}
           >
@@ -863,8 +795,7 @@ export function ComposerPopovers(props: ComposerPopoversProps) {
           </If>
             </View>
           </Scroll>
-        </View>
-      </If>
+      </Popover>
     </>
   );
 }

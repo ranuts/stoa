@@ -4,6 +4,7 @@ Process notes, architecture decisions, and verification logs for `chaxus/stoa`.
 
 | Date | Entry | Summary |
 | --- | --- | --- |
+| 2026-12-28 | [wave1-generic-ui-primitives-and-custom-menus](2026-12-28-wave1-generic-ui-primitives-and-custom-menus.md) | Unify UI overlays (`Popover`, `SegmentedControl`, `BottomSheet`, `OverlayModal`, `ActionMenu`, `Z_LAYER`), replace all native OS popup menus, collapse composer popovers into a single `activePopover` signal, and add cross-platform shortcut/shell/app helpers |
 | 2026-12-28 | [cli-live-models-thinking-effort-and-custom-popover](2026-12-28-cli-live-models-thinking-effort-and-custom-popover.md) | Query live Gemini CLI models (`gemini models -o json`) instead of hardcoded lists, add end-to-end Thinking Effort (`none`/`low`/`medium`/`high`/`xhigh`) across APIs/CLIs/local engines, and replace native OS `Menu.popup` Composer select with a custom Stoa popover |
 | 2026-12-28 | [second-pass-audit-p1-p2-p3-fixes](2026-12-28-second-pass-audit-p1-p2-p3-fixes.md) | Resolve all second-pass P1/P2/P3 audit findings across Keychain/PowerShell, CLI backends, storage/downloads, voice/URLs/skills/OTA/PIN, Gateway MCP/PIN/screen/proxy protocol, native UI reactivity/tap-targets/i18n, and Web Workbench IME/markdown/a11y/SEO |
 | 2026-12-28 | [clarify-lan-pin-pairing-ui](2026-12-28-clarify-lan-pin-pairing-ui.md) | Clarify Desktop 6-digit pairing card as Direct LAN (same Wi-Fi, no cloud) with separate click-to-copy Computer IP and 6-Digit Pair Code rows |

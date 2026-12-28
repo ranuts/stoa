@@ -1,7 +1,9 @@
-import { computed, safeArea, Scroll, Text, View } from "nsh";
+import { computed, Scroll, Text, View } from "nsh";
 import type { RemoteAvailableModel } from "../gateway";
 import { tr, type I18nKey, type Locale } from "../i18n";
 import { hapticSelection } from "../mobile-haptics";
+import { BottomSheet } from "./ui/BottomSheet";
+import { Z_LAYER } from "./ui/layers";
 
 export interface RemoteModelSheetProps {
   open: () => boolean;
@@ -63,28 +65,15 @@ export function RemoteModelSheet(props: RemoteModelSheetProps) {
   );
 
   return (
-    <If when={props.open()}>
-      <View
-        role="button"
-        class="absolute inset-0 z-50 bg-black/45 justify-end"
-        onPress={props.onClose}
-      >
-        <View
-          class="w-full rounded-t-3xl bg-card border-t border-border px-3 pt-2.5 flex-col gap-2"
-          style={{ paddingBottom: Math.max(safeArea().bottom, 20) }}
-          onPress={() => {}}
-          onPanEnd={(e) => {
-            if (
-              !e.cancelled &&
-              e.translation.y > 56 &&
-              Math.abs(e.translation.y) > Math.abs(e.translation.x) * 1.3
-            ) {
-              hapticSelection();
-              props.onClose();
-            }
-          }}
-        >
-          <View class="w-9 h-1 rounded-full bg-muted-foreground/30 self-center" />
+    <BottomSheet
+      open={props.open}
+      onClose={props.onClose}
+      closeLabel={L("common.close")}
+      titleLabel={() => L("remote.desktopModelsTitle")}
+      zIndex={Z_LAYER.SHEET}
+      backdropOpacity="medium"
+      minBottomPad={20}
+    >
           <View class="px-3 pt-1 pb-1">
             <Text class="text-base font-semibold text-foreground">
               {L("remote.desktopModelsTitle")}
@@ -126,8 +115,6 @@ export function RemoteModelSheet(props: RemoteModelSheetProps) {
               </Text>
             </If>
           </Scroll>
-        </View>
-      </View>
-    </If>
+    </BottomSheet>
   );
 }

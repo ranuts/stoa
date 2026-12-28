@@ -17,6 +17,7 @@ import type { ThemePreference } from "../../theme";
 import type { SearchApiProvider } from "../../web";
 import type { DoneAlert, MidStreamBehavior, ProcessView } from "../../storage";
 import type { CloudConfig, EngineBackend, MemoryItem, RouteTarget } from "../../types";
+import { SegmentedControl } from "../ui/SegmentedControl";
 
 export type SettingsTab =
   | "general"
@@ -248,30 +249,12 @@ export function SegmentedRow<T extends string>(p: {
           <Text class="text-xs text-muted-foreground mt-0.5">{p.desc ?? ""}</Text>
         </If>
       </View>
-      <View class="p-0.5 rounded-lg bg-foreground/5 flex-row gap-0.5">
-        <Each of={p.options} key={(opt) => opt.id}>
-          {(opt) => {
-            const active = () => p.value() === opt().id;
-            return (
-              <View
-                role="button"
-                class={`${isMobilePlatform() ? "h-9 px-3" : "px-2.5 py-1"} rounded-md items-center justify-center transition-all duration-150 active:scale-95 focus-visible:ring-2 focus-visible:ring-ring ${
-                  active() ? "bg-background shadow-xs" : "hover:bg-background/50"
-                }`}
-                onPress={() => p.onChange(opt().id)}
-              >
-                <Text
-                  class={`text-xs ${
-                    active() ? "font-medium text-foreground" : "text-muted-foreground"
-                  }`}
-                >
-                  {opt().label}
-                </Text>
-              </View>
-            );
-          }}
-        </Each>
-      </View>
+      <SegmentedControl
+        value={p.value}
+        options={() => p.options}
+        onChange={p.onChange}
+        size="md"
+      />
     </View>
   );
 }
