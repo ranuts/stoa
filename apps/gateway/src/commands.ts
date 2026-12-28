@@ -65,6 +65,11 @@ function toRemoteEvent(cmd: PhoneCommand): Record<string, unknown> | null {
     return text && questionId ? { __stoa_remote: type, questionId, text } : null;
   }
   if (type === "abort") return { __stoa_remote: type, sessionId };
+  if (type === "steer_queued") return sessionId ? { __stoa_remote: type, sessionId } : null;
+  if (type === "remove_queued") {
+    const id = clippedId(cmd.id, 128);
+    return id ? { __stoa_remote: type, id } : null;
+  }
   if (type === "load_session") return sessionId ? { __stoa_remote: type, sessionId } : null;
   if (type === "load_work") {
     const messageId = clippedId(cmd.messageId, 128);

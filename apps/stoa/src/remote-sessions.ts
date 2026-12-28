@@ -15,6 +15,7 @@ const MAX_OPEN_WORKS = 2;
 const MAX_WORK_CHARS = 80_000;
 /** What one message may take of a state, in bytes, and its text once it takes more. */
 const MAX_MESSAGE_BYTES = 300_000;
+const MAX_IMAGE_MESSAGE_BYTES = 480_000;
 const MAX_TEXT_BYTES = 200_000;
 const MAX_SHORT_TOOLS = 100;
 /** The parts of a state's bytes that the threads get, and that the thread read last gets of those while others are open. */
@@ -84,11 +85,34 @@ function sentWork(m: ChatMessage): MessageWork {
   return work;
 }
 
+function wireImages(
+  images: ChatMessage["images"],
+  maxTotalChars: number,
+): ChatMessage["images"] {
+  if (!images || images.length === 0) return undefined;
+  const out: NonNullable<ChatMessage["images"]> = [];
+  let used = 0;
+  for (const img of images.slice(0, 4)) {
+    const len = img.dataUrl.length;
+    if (len <= 0 || used + len > maxTotalChars) continue;
+    used += len;
+    out.push({
+      id: img.id,
+      dataUrl: img.dataUrl,
+      mimeType: img.mimeType,
+      name: img.name || "image",
+    });
+  }
+  return out.length > 0 ? out : undefined;
+}
+
 function toWire(m: ChatMessage): WireMessage {
+  const images = wireImages(m.images, 420_000);
   return {
     id: m.id,
     role: m.role,
     content: m.content,
+    ...(images ? { images } : {}),
     reasoning: m.reasoning ? clip(m.reasoning) : m.reasoning,
     modelName: m.modelName,
     metrics: m.metrics ? { predTps: m.metrics.predTps, wallMs: m.metrics.wallMs } : undefined,
@@ -110,13 +134,16 @@ function toWire(m: ChatMessage): WireMessage {
 /** The start of the text and as much of every step as names it. */
 function toShortWire(m: ChatMessage): WireMessage {
   const content = clipToBytes(m.content, MAX_TEXT_BYTES);
+  const images = wireImages(m.images, 240_000);
   const isMissing =
     content.length < m.content.length ||
+    (m.images?.length ?? 0) > (images?.length ?? 0) ||
     (m.toolCalls?.length ?? 0) > MAX_SHORT_TOOLS ||
     (m.deliverables?.length ?? 0) > MAX_SHORT_TOOLS;
   return {
     ...toWire(m),
     content,
+    images,
     reasoning: undefined,
     sources: undefined,
     supplements: m.supplements?.slice(-10).map((s) => ({ id: s.id, text: clip(s.text, 200) })),
@@ -147,7 +174,8 @@ function sentMessage(m: ChatMessage): Sized<WireMessage> {
   const known = wireMessages.get(m);
   if (known) return known;
   const whole = sized(toWire(m));
-  const sent = whole.bytes <= MAX_MESSAGE_BYTES ? whole : sized(toShortWire(m));
+  const maxBytes = m.images?.length ? MAX_IMAGE_MESSAGE_BYTES : MAX_MESSAGE_BYTES;
+  const sent = whole.bytes <= maxBytes ? whole : sized(toShortWire(m));
   wireMessages.set(m, sent);
   return sent;
 }

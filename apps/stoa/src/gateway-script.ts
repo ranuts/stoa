@@ -258,6 +258,12 @@ function toRemoteEvent(cmd) {
   }
   if (type === "abort")
     return { __stoa_remote: type, sessionId };
+  if (type === "steer_queued")
+    return sessionId ? { __stoa_remote: type, sessionId } : null;
+  if (type === "remove_queued") {
+    const id = clippedId(cmd.id, 128);
+    return id ? { __stoa_remote: type, id } : null;
+  }
   if (type === "load_session")
     return sessionId ? { __stoa_remote: type, sessionId } : null;
   if (type === "load_work") {

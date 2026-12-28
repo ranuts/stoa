@@ -11,6 +11,8 @@ export interface RemoteCommandContext {
   keepDeletedSession: (id: string) => void;
   sendPrompt: (text: string, sessionId?: string, images?: ImageAttachment[]) => void;
   abortActiveTurn: () => void;
+  steerQueued?: (sessionId: string) => void;
+  removeQueued?: (id: string) => void;
   ensureMessagesLoaded: (sessionId: string) => void;
   setPermissionMode: (mode: "ask" | "readonly" | "auto") => void;
   startLocalModel: (spec: ModelSpec) => void;
@@ -54,6 +56,14 @@ export function dispatchRemoteCommand(cmd: RemoteIncomingCommand, ctx: RemoteCom
       if (!cmd.sessionId || cmd.sessionId === store.generatingSessionId()) {
         ctx.abortActiveTurn();
       }
+      return;
+    }
+    case "steer_queued": {
+      ctx.steerQueued?.(cmd.sessionId);
+      return;
+    }
+    case "remove_queued": {
+      ctx.removeQueued?.(cmd.id);
       return;
     }
     case "load_session": {

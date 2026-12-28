@@ -327,3 +327,29 @@ test("an older reply that was asked for joins the longer copy a phone already ha
   expect(shown.map((m) => m.id)).toEqual(["a-5", ...long.messages.slice(20).map((m) => m.id)]);
   expect(store.remoteCuts().a?.omitted).toBe(19);
 });
+
+test("attached images on user messages survive desktop-to-phone snapshot sync within budget", () => {
+  const img = {
+    id: "img-1",
+    dataUrl: "data:image/jpeg;base64,AAAA",
+    mimeType: "image/jpeg",
+    name: "screenshot.jpg",
+  };
+  const oversized = {
+    id: "img-huge",
+    dataUrl: `data:image/jpeg;base64,${"A".repeat(500_000)}`,
+    mimeType: "image/jpeg",
+    name: "huge.jpg",
+  };
+  const s: Session = {
+    ...makeSession("a"),
+    id: "a",
+    updatedAt: 1,
+    messages: [
+      { id: "u1", role: "user", content: "fix this", images: [img, oversized] },
+      { id: "a1", role: "assistant", content: "done" },
+    ],
+  };
+  const [sent] = toRemoteSessions([s], ["a"]);
+  expect(sent.messages[0]?.images).toEqual([img]);
+});

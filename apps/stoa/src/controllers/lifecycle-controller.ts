@@ -626,7 +626,7 @@ export function registerAppLifecycle(hooks: AppLifecycleHooks): { saveNow: () =>
       pendingQuestion: question
         ? { id: question.id, question: question.question, options: question.options }
         : null,
-      queued: store.queued().map((q) => ({ ...q, text: q.text.slice(0, 200) })),
+      queued: store.queued().map((q) => ({ ...q, text: q.text.slice(0, 4000) })),
       ...(includeSessions ? { sessions: cachedRemoteSessionsSnap } : {}),
     };
     return fitSnapshot(snapshot, messageLimit);
@@ -786,7 +786,15 @@ export function registerAppLifecycle(hooks: AppLifecycleHooks): { saveNow: () =>
       batch(() => {
         store.isGenerating.set(st.isGenerating);
         store.generatingSessionId.set(runningId);
-        store.queued.set(st.queued ?? []);
+        const incomingQueued = st.queued ?? [];
+        const pendingLocalQueued = store
+          .queued()
+          .filter(
+            (q) =>
+              q.id.startsWith("opt-q-") &&
+              !incomingQueued.some((dq) => dq.sessionId === q.sessionId && dq.text === q.text),
+          );
+        store.queued.set([...incomingQueued, ...pendingLocalQueued]);
         store.streamingOverlay.set(st.streamingOverlay);
         if (st.modelName) store.remoteModelName.set(st.modelName);
         if (typeof st.autoRoute === "boolean") store.remoteAutoRoute.set(st.autoRoute);
@@ -822,6 +830,7 @@ export function registerAppLifecycle(hooks: AppLifecycleHooks): { saveNow: () =>
                 id: m.id,
                 role: m.role,
                 content: m.shortened ? withShortenedNote(m.content) : m.content,
+                images: m.images,
                 reasoning: m.reasoning,
                 modelName: m.modelName,
                 sources: m.sources,

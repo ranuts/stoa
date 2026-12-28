@@ -332,6 +332,8 @@ export async function startLocalGateway(opts: GatewayOptions): Promise<string> {
           | "approval"
           | "answer"
           | "abort"
+          | "steer_queued"
+          | "remove_queued"
           | "load_session"
           | "load_work"
           | "add_memory"
@@ -427,6 +429,10 @@ export async function startLocalGateway(opts: GatewayOptions): Promise<string> {
         });
       } else if (ev.__stoa_remote === "abort") {
         opts.onRemoteCommand?.({ type: "abort", sessionId: ev.sessionId });
+      } else if (ev.__stoa_remote === "steer_queued" && ev.sessionId) {
+        opts.onRemoteCommand?.({ type: "steer_queued", sessionId: ev.sessionId });
+      } else if (ev.__stoa_remote === "remove_queued" && ev.id) {
+        opts.onRemoteCommand?.({ type: "remove_queued", id: ev.id });
       } else if (ev.__stoa_remote === "answer" && ev.questionId && ev.text) {
         opts.onRemoteCommand?.({ type: "answer", questionId: ev.questionId, text: ev.text });
       } else if (ev.__stoa_remote === "load_session" && ev.sessionId) {

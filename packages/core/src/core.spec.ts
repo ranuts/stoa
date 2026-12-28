@@ -1,4 +1,5 @@
 import { describe, expect, test } from "bun:test";
+import { parseInlineRuns } from "./markdown";
 import {
   matchAcpModeId,
   matchAcpThoughtLevelOption,
@@ -160,5 +161,18 @@ describe("@stoa/core pure package", () => {
     if (namedTool?.kind === "tool") {
       expect(namedTool.tool.name).toBe("run_command");
     }
+  });
+
+  test("parseInlineRuns unwraps inline code and links nested inside bold/italic spans", () => {
+    expect(parseInlineRuns("**`@stoa/app`**")).toEqual([{ type: "code", text: "@stoa/app" }]);
+    expect(parseInlineRuns("**[apps/stoa](file:///x)**")).toEqual([
+      { type: "link", text: "apps/stoa", url: "file:///x" },
+    ]);
+    expect(parseInlineRuns("**hello `world`!**")).toEqual([
+      { type: "bold", text: "hello " },
+      { type: "code", text: "world" },
+      { type: "bold", text: "!" },
+    ]);
+    expect(parseInlineRuns("**plain bold**")).toEqual([{ type: "bold", text: "plain bold" }]);
   });
 });

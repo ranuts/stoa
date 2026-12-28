@@ -523,8 +523,8 @@ export function Composer(props: ComposerProps) {
         </If>
       </If>
 
-      {/* Secondary Stop button when user types a queued follow-up while generating */}
-      <If when={props.isGenerating() && props.draft().trim().length > 0}>
+      {/* Secondary Stop button when user types or attaches images for a queued follow-up while generating */}
+      <If when={props.isGenerating() && (props.draft().trim().length > 0 || props.pendingImages().length > 0)}>
         <View
           role="button"
           accessibilityLabel={L("composer.stopGeneration")}
@@ -540,40 +540,38 @@ export function Composer(props: ComposerProps) {
       <View
         role="button"
         accessibilityLabel={
-          props.isGenerating() && !props.draft().trim()
+          props.isGenerating() && !props.draft().trim() && props.pendingImages().length === 0
             ? L("composer.stopGeneration")
             : L("composer.sendMessage")
         }
         tooltip={
           props.desktop ? (
             <Tooltip>
-              {props.isGenerating() && !props.draft().trim()
+              {props.isGenerating() && !props.draft().trim() && props.pendingImages().length === 0
                 ? L("composer.stopGeneration")
                 : L("composer.sendMessage")}
             </Tooltip>
           ) : undefined
         }
         class={`${props.desktop ? "w-8 h-8" : "w-11 h-11 -my-1"} rounded-full items-center justify-center transition-all duration-150 active:scale-90 focus-visible:ring-2 focus-visible:ring-ring ${
-          props.isGenerating() && !props.draft().trim()
+          props.isGenerating() && !props.draft().trim() && props.pendingImages().length === 0
             ? "bg-foreground shadow-xs hover:opacity-85"
-            : props.canSend() || (props.isGenerating() && props.draft().trim().length > 0)
+            : props.canSend() || (props.isGenerating() && (props.draft().trim().length > 0 || props.pendingImages().length > 0))
               ? "bg-primary shadow-xs hover:opacity-90"
               : "bg-muted"
         }`}
         onPress={() => {
-          if (props.isGenerating() && !props.draft().trim()) {
+          const hasInput = props.draft().trim().length > 0 || props.pendingImages().length > 0;
+          if (props.isGenerating() && !hasInput) {
             props.onStop();
-          } else if (
-            props.canSend() ||
-            (props.isGenerating() && props.draft().trim().length > 0)
-          ) {
+          } else if (props.canSend() || (props.isGenerating() && hasInput)) {
             props.onSend();
           }
         }}
       >
         <Icon
-          name={props.isGenerating() && !props.draft().trim() ? "square" : "arrow-up"}
-          size={props.isGenerating() && !props.draft().trim() ? 11 : props.desktop ? 14 : 16}
+          name={props.isGenerating() && !props.draft().trim() && props.pendingImages().length === 0 ? "square" : "arrow-up"}
+          size={props.isGenerating() && !props.draft().trim() && props.pendingImages().length === 0 ? 11 : props.desktop ? 14 : 16}
           tone={
             props.isGenerating() || props.canSend()
               ? "primary-foreground"

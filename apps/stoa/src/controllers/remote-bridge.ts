@@ -55,6 +55,7 @@ export interface RemoteBridgeController {
   pairDesktopFromPin: (hostOrIp: string, pin: string) => Promise<boolean>;
   retryRemoteConnection: () => void;
   selectRemoteDevice: (id: string) => void;
+  renameRemoteDevice: (id: string, name: string) => void;
   unpairDesktop: (id?: string) => void;
 }
 
@@ -81,7 +82,9 @@ export function createRemoteBridgeController(opts: {
     const existing = findSameComputer(parsed);
     // Kept, because a name proves nothing; but renewed pairing leaves such an entry behind
     const namesake = existing ? undefined : findSameName(parsed);
-    const nextDev = existing ? { ...parsed, id: existing.id } : parsed;
+    const nextDev = existing
+      ? { ...parsed, id: existing.id, name: existing.name || parsed.name }
+      : parsed;
     const nextList = existing
       ? prev.map((d) => (d.id === existing.id ? nextDev : d))
       : [...prev, nextDev];
@@ -192,9 +195,26 @@ export function createRemoteBridgeController(opts: {
     batch(() => {
       store.activeRemoteDeviceId.set(target.id);
       store.remoteConnected.set(false);
+      store.remoteLastError.set("");
+      store.queued.set([]);
+      store.streamingOverlay.set(null);
+      store.pendingApproval.set(null);
+      store.pendingAskUser.set(null);
     });
     void saveRemoteDevices(list, target.id);
     showNotice(tr(store.locale(), "remote.switchedNotice", { name: target.name }));
+  };
+
+  const renameRemoteDevice = (id: string, name: string) => {
+    const clean = name.trim().slice(0, 48);
+    if (!clean) return;
+    const list = store.remoteDevices();
+    const target = list.find((d) => d.id === id);
+    if (!target || target.name === clean) return;
+    const nextList = list.map((d) => (d.id === id ? { ...d, name: clean } : d));
+    store.remoteDevices.set(nextList);
+    void saveRemoteDevices(nextList, store.activeRemoteDeviceId());
+    showNotice(tr(store.locale(), "remote.renamedNotice", { name: clean }));
   };
 
   const unpairDesktop = (id?: string) => {
@@ -230,6 +250,7 @@ export function createRemoteBridgeController(opts: {
     pairDesktopFromPin,
     retryRemoteConnection,
     selectRemoteDevice,
+    renameRemoteDevice,
     unpairDesktop,
   };
 }

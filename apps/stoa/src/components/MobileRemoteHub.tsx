@@ -1,4 +1,5 @@
 import { computed, effect, keyboardFrame, safeArea, Scroll, signal, Text, View } from "nsh";
+import { Input } from "nsh/base";
 import { tr, type I18nKey, type Locale } from "../i18n";
 import { hapticImpact, hapticSelection } from "../mobile-haptics";
 import { friendlyModelName } from "../inference/model-names";
@@ -26,6 +27,7 @@ export interface MobileRemoteHubProps {
   onPairByPin?: (hostOrIp: string, pin: string) => Promise<boolean>;
   onRetryConnection?: () => void;
   onSelectDevice: (id: string) => void;
+  onRenameDevice?: (id: string, name: string) => void;
   onUnpairDevice: (id?: string) => void;
   onOpenRemoteScreen: () => void;
   onShowWaiting: () => void;
@@ -41,6 +43,47 @@ export function MobileRemoteHub(props: MobileRemoteHubProps) {
   const modelName = () => friendlyModelName(props.modelName?.() ?? "");
   const otherWaysOpen = signal(false);
   const showAddForm = signal(false);
+  const editingDeviceId = signal<string | null>(null);
+  const nameDraft = signal("");
+
+  const startRename = (id: string, currentName: string) => {
+    hapticSelection();
+    editingDeviceId.set(id);
+    nameDraft.set(currentName);
+  };
+
+  const commitRename = (id: string) => {
+    const next = nameDraft().trim();
+    editingDeviceId.set(null);
+    if (next) props.onRenameDevice?.(id, next);
+  };
+
+  const renderRenameRow = (id: string) => (
+    <View class="flex-row items-center gap-2 pt-2">
+      <Input
+        autoFocus
+        class="flex-1 min-w-0 h-11 px-3 rounded-xl bg-secondary border border-input text-sm text-foreground placeholder:text-muted-foreground"
+        placeholder={L("remote.renamePlaceholder")}
+        value={nameDraft()}
+        onChange={(e) => nameDraft.set(e.value)}
+        onSubmit={() => commitRename(id)}
+      />
+      <View
+        role="button"
+        class="h-11 px-3.5 rounded-xl bg-primary items-center justify-center active:opacity-85"
+        onPress={() => commitRename(id)}
+      >
+        <Text class="text-xs font-medium text-primary-foreground">{L("settings.relaySave")}</Text>
+      </View>
+      <View
+        role="button"
+        class="h-11 px-3 rounded-xl bg-secondary items-center justify-center active:opacity-85"
+        onPress={() => editingDeviceId.set(null)}
+      >
+        <Text class="text-xs font-medium text-muted-foreground">{L("common.cancel")}</Text>
+      </View>
+    </View>
+  );
 
   effect(() => {
     if (props.autoExpandManual?.()) {
@@ -193,12 +236,30 @@ export function MobileRemoteHub(props: MobileRemoteHubProps) {
                   </View>
                 </View>
               </View>
-              <ConfirmActionButton
-                label={L("common.delete")}
-                confirmLabel={L("common.deleteShort")}
-                onConfirm={() => props.onUnpairDevice(props.activeDevice()?.id)}
-              />
+              <View class="flex-row items-center gap-1 shrink-0">
+                <If when={Boolean(props.onRenameDevice) && Boolean(props.activeDevice())}>
+                  <View
+                    role="button"
+                    accessibilityLabel={L("remote.renameDevice")}
+                    class="w-11 h-11 rounded-xl items-center justify-center active:bg-muted transition-colors"
+                    onPress={() => {
+                      const d = props.activeDevice();
+                      if (d) startRename(d.id, d.name);
+                    }}
+                  >
+                    <Icon name="pen-line" size={15} tone="muted" />
+                  </View>
+                </If>
+                <ConfirmActionButton
+                  label={L("common.delete")}
+                  confirmLabel={L("common.deleteShort")}
+                  onConfirm={() => props.onUnpairDevice(props.activeDevice()?.id)}
+                />
+              </View>
             </View>
+            <If when={Boolean(props.activeDevice()) && editingDeviceId() === props.activeDevice()?.id}>
+              {renderRenameRow(props.activeDevice()!.id)}
+            </If>
 
             {/* Why it does not answer, or what it is set to */}
             <If
@@ -291,33 +352,50 @@ export function MobileRemoteHub(props: MobileRemoteHubProps) {
                     const info = () => formatDisplayRemoteHost(dev().url);
                     return (
                       <View
-                        class={`px-4 min-h-14 py-2.5 flex-row items-center justify-between gap-2 ${
+                        class={`px-4 py-2.5 flex-col ${
                           idx() < otherDevices().length - 1 ? "border-b border-border/50" : ""
                         }`}
                       >
-                        <View
-                          role="button"
-                          class="flex-1 min-w-0 min-h-11 flex-row items-center gap-2.5"
-                          onPress={() => {
-                            hapticSelection();
-                            props.onSelectDevice(dev().id);
-                          }}
-                        >
-                          <View class="w-2 h-2 rounded-full bg-muted-foreground/40 shrink-0" />
-                          <View class="flex-1 min-w-0">
-                            <Text class="text-sm font-medium text-foreground" style={{ numberOfLines: 1 }}>
-                              {dev().name}
-                            </Text>
-                            <Text class="text-xs text-muted-foreground" style={{ numberOfLines: 1 }}>
-                              {info().isRelay ? L("remote.viaRelay") : `Wi-Fi · ${info().host}`}
-                            </Text>
+                        <View class="min-h-11 flex-row items-center justify-between gap-2">
+                          <View
+                            role="button"
+                            class="flex-1 min-w-0 min-h-11 flex-row items-center gap-2.5"
+                            onPress={() => {
+                              hapticSelection();
+                              props.onSelectDevice(dev().id);
+                            }}
+                          >
+                            <View class="w-2 h-2 rounded-full bg-muted-foreground/40 shrink-0" />
+                            <View class="flex-1 min-w-0">
+                              <Text class="text-sm font-medium text-foreground" style={{ numberOfLines: 1 }}>
+                                {dev().name}
+                              </Text>
+                              <Text class="text-xs text-muted-foreground" style={{ numberOfLines: 1 }}>
+                                {info().isRelay ? L("remote.viaRelay") : `Wi-Fi · ${info().host}`}
+                              </Text>
+                            </View>
+                          </View>
+                          <View class="flex-row items-center gap-1 shrink-0">
+                            <If when={Boolean(props.onRenameDevice)}>
+                              <View
+                                role="button"
+                                accessibilityLabel={L("remote.renameDevice")}
+                                class="w-11 h-11 rounded-xl items-center justify-center active:bg-muted transition-colors"
+                                onPress={() => startRename(dev().id, dev().name)}
+                              >
+                                <Icon name="pen-line" size={14} tone="muted" />
+                              </View>
+                            </If>
+                            <ConfirmActionButton
+                              label={L("common.delete")}
+                              confirmLabel={L("common.deleteShort")}
+                              onConfirm={() => props.onUnpairDevice(dev().id)}
+                            />
                           </View>
                         </View>
-                        <ConfirmActionButton
-                          label={L("common.delete")}
-                          confirmLabel={L("common.deleteShort")}
-                          onConfirm={() => props.onUnpairDevice(dev().id)}
-                        />
+                        <If when={editingDeviceId() === dev().id}>
+                          {renderRenameRow(dev().id)}
+                        </If>
                       </View>
                     );
                   }}

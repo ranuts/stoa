@@ -23,11 +23,26 @@ export type ContentBlock =
   | { type: "hr" }
   | { type: "code"; lang: string; content: string };
 
-function mapInlines(nodes: MarkdownInline[]): InlineRun[] {
-  return nodes.map((n): InlineRun => {
-    if (n.type === "strong") return { type: "bold", text: n.text };
-    return n;
-  });
+function mapInlines(nodes: MarkdownInline[], depth = 0): InlineRun[] {
+  const out: InlineRun[] = [];
+  for (const n of nodes) {
+    if ((n.type === "strong" || n.type === "italic") && depth < 1 && (n.text.includes("`") || n.text.includes("["))) {
+      const inner = parseInlineMarkdown(n.text);
+      const hasStructured = inner.some((c) => c.type === "code" || c.type === "link" || c.type === "math");
+      if (hasStructured) {
+        const fallbackType = n.type === "strong" ? "bold" : "italic";
+        for (const c of inner) {
+          if (c.type === "text") out.push({ type: fallbackType, text: c.text });
+          else if (c.type === "strong") out.push({ type: "bold", text: c.text });
+          else out.push(c);
+        }
+        continue;
+      }
+    }
+    if (n.type === "strong") out.push({ type: "bold", text: n.text });
+    else out.push(n);
+  }
+  return out;
 }
 
 /** Converts common LaTeX expressions into clean Unicode math via ranlexer/markdown. */

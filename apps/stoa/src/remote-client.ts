@@ -598,8 +598,14 @@ export function connectRemoteDesktopWs(
         // One from before the app was left may have died as well
         end(spare);
         spare = null;
-        expectAnswer(link, RETURN_PONG_TIMEOUT_MS, openSpare);
-        if (link.isOpen) ping(link);
+        backoffMs = MIN_BACKOFF_MS;
+        if (link.isOpen) {
+          expectAnswer(link, RETURN_PONG_TIMEOUT_MS, openSpare);
+          ping(link);
+        } else {
+          // Half-open handshake frozen by OS backgrounding — open a fresh socket right away
+          openSpare();
+        }
       } else if (retryTimer !== undefined) {
         clearTimeout(retryTimer);
         backoffMs = MIN_BACKOFF_MS;
@@ -739,11 +745,12 @@ async function deliverCommand(
     throw new Error("Not connected to the desktop. Try again once the connection is back.");
   }
   const ws = activeMobileWs;
+  const ackTimeoutMs = body.length > 64 * 1024 ? 20_000 : COMMAND_ACK_TIMEOUT_MS;
   return new Promise<CommandAnswer>((resolve, reject) => {
     const timer = setTimeout(() => {
       pendingCommands.delete(envelope.iv);
       reject(new Error("The desktop did not confirm. Check it before sending again."));
-    }, COMMAND_ACK_TIMEOUT_MS);
+    }, ackTimeoutMs);
     const settle = (finish: () => void) => {
       clearTimeout(timer);
       pendingCommands.delete(envelope.iv);
@@ -908,6 +915,20 @@ export async function sendRemoteAnswer(
 
 export async function sendRemoteAbort(cfg: RemoteDesktopConfig, sessionId: string): Promise<void> {
   await sendRemoteCommand(cfg, { type: "abort", sessionId });
+}
+
+export async function sendRemoteSteerQueued(
+  cfg: RemoteDesktopConfig,
+  sessionId: string,
+): Promise<void> {
+  await sendRemoteCommand(cfg, { type: "steer_queued", sessionId });
+}
+
+export async function sendRemoteRemoveQueued(
+  cfg: RemoteDesktopConfig,
+  id: string,
+): Promise<void> {
+  await sendRemoteCommand(cfg, { type: "remove_queued", id });
 }
 
 export async function requestRemoteSession(

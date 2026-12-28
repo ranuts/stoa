@@ -370,19 +370,46 @@ export function createTurnController(hooks: TurnControllerHooks) {
       };
       // While something runs the desktop queues the request, and the queue is shown instead
       const showsNow = !store.isGenerating() || target.messages.length === 0;
+      const label = requestLabel(text, pendingImgs);
+      const queuedText = label.slice(0, 200);
+      const optQueueId = !showsNow ? nextId("opt-q") : "";
       takeComposerInput();
       if (showsNow) {
-        const label = requestLabel(text, pendingImgs);
         updateSession(target.id, (s) => ({
           ...s,
           title: s.messages.length === 0 ? label.slice(0, 32) : s.title,
           updatedAt: Date.now(),
           messages: [...s.messages, sent],
         }));
+      } else {
+        store.queued.update((list) => [
+          ...list,
+          { id: optQueueId, sessionId: target.id, text: queuedText, supplement: false },
+        ]);
       }
       try {
         await sendRemotePrompt(remoteCfg, text, target.id, pendingImgs);
+        if (optQueueId) {
+          // Drop optimistic placeholder once desktop has had time to push either st.queued or st.sessions
+          setTimeout(() => {
+            store.queued.update((list) => list.filter((q) => q.id !== optQueueId));
+          }, 1500);
+        }
       } catch (err) {
+        const alreadyConfirmed =
+          Boolean(optQueueId) &&
+          store
+            .queued()
+            .some(
+              (q) =>
+                !q.id.startsWith("opt-q-") &&
+                q.sessionId === target.id &&
+                q.text === queuedText,
+            );
+        if (optQueueId) {
+          store.queued.update((list) => list.filter((q) => q.id !== optQueueId));
+        }
+        if (alreadyConfirmed) return;
         updateSession(target.id, (s) => {
           const messages = s.messages.filter((m) => m.id !== sent.id);
           return { ...s, messages, title: messages.length === 0 ? target.title : s.title };

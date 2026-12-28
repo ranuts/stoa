@@ -451,7 +451,7 @@ export function MessageList(props: MessageListProps) {
                     >
                       {/* Attached Images */}
                       <If when={Boolean(msg().images && msg().images!.length > 0)}>
-                        <View class="flex-row flex-wrap gap-2 mb-2.5">
+                        <View class={`flex-row flex-wrap gap-2 ${msg().content ? "mb-2.5" : ""}`}>
                           <Each of={msg().images ?? []} key={(img) => img.id}>
                             {(img) => (
                               <Image

@@ -163,6 +163,7 @@ export interface RemoteDesktopSnapshot {
       id: string;
       role: "user" | "assistant";
       content: string;
+      images?: ImageAttachment[];
       reasoning?: string;
       modelName?: string;
       metrics?: { predTps?: number; wallMs?: number };
@@ -191,6 +192,8 @@ export type RemoteIncomingCommand =
     }
   | { type: "answer"; questionId: string; text: string }
   | { type: "abort"; sessionId?: string }
+  | { type: "steer_queued"; sessionId: string }
+  | { type: "remove_queued"; id: string }
   | { type: "load_session"; sessionId: string }
   | { type: "load_work"; sessionId: string; messageId: string }
   | { type: "select_model"; modelId: string }

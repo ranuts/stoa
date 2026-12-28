@@ -12,6 +12,8 @@ test("dispatchRemoteCommand handles prompt, approval, answer, abort, turn option
   const permissions: string[] = [];
   const startedLocal: string[] = [];
   const startedCloud: Array<{ provider: string; model: string }> = [];
+  const steered: string[] = [];
+  const removedQueued: string[] = [];
   let aborted = 0;
 
   const ctx = {
@@ -22,6 +24,8 @@ test("dispatchRemoteCommand handles prompt, approval, answer, abort, turn option
     abortActiveTurn: () => {
       aborted++;
     },
+    steerQueued: (sid: string) => steered.push(sid),
+    removeQueued: (id: string) => removedQueued.push(id),
     ensureMessagesLoaded: (sid: string) => loaded.push(sid),
     setPermissionMode: (m: "ask" | "readonly" | "auto") => permissions.push(m),
     startLocalModel: (spec: { id: string }) => startedLocal.push(spec.id),
@@ -70,12 +74,16 @@ test("dispatchRemoteCommand handles prompt, approval, answer, abort, turn option
   );
   expect(resolvedApproval).toEqual({ decision: "deny", feedback: "not now" });
 
-  // 3. Abort respects generatingSessionId
+  // 3. Abort respects generatingSessionId; steer & remove queued forward cleanly
   store.generatingSessionId.set("remote-s1");
   dispatchRemoteCommand({ type: "abort", sessionId: "other-session" }, ctx);
   expect(aborted).toBe(0);
   dispatchRemoteCommand({ type: "abort", sessionId: "remote-s1" }, ctx);
   expect(aborted).toBe(1);
+  dispatchRemoteCommand({ type: "steer_queued", sessionId: "remote-s1" }, ctx);
+  dispatchRemoteCommand({ type: "remove_queued", id: "q-42" }, ctx);
+  expect(steered).toEqual(["remote-s1"]);
+  expect(removedQueued).toEqual(["q-42"]);
 
   // 4. Turn options & permissions
   dispatchRemoteCommand({ type: "set_permission", mode: "readonly" }, ctx);

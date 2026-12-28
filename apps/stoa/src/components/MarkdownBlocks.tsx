@@ -31,6 +31,38 @@ function tableToMarkdown(headers: string[], rows: string[][]): string {
   return body ? `${head}\n${sep}\n${body}` : `${head}\n${sep}`;
 }
 
+/** Estimates rendered single-line width units (CJK ~1.8x, ASCII 1x) of a table cell's plain text. */
+function estimateCellDisplayUnits(cell: string): number {
+  const plain = parseInlineRuns(cell)
+    .map((r) => r.text)
+    .join("");
+  let units = 0;
+  for (const ch of plain) {
+    const cp = ch.codePointAt(0) ?? 0;
+    units += cp > 0x2e7f ? 1.8 : 1;
+  }
+  return units;
+}
+
+/**
+ * Computes deterministic column widths so tables inside horizontal `<Scroll>` align cleanly
+ * across iOS, Android, and desktop without Yoga `flex-1` stretching columns to viewport width.
+ */
+export function computeTableColumnWidths(headers: string[], rows: string[][]): number[] {
+  const colCount = Math.max(headers.length, ...rows.map((r) => r.length), 0);
+  const widths: number[] = [];
+  for (let c = 0; c < colCount; c++) {
+    let maxUnits = estimateCellDisplayUnits(headers[c] ?? "");
+    for (const row of rows) {
+      const u = estimateCellDisplayUnits(row[c] ?? "");
+      if (u > maxUnits) maxUnits = u;
+    }
+    const px = Math.round(Math.min(240, Math.max(88, maxUnits * 8.2 + 28)));
+    widths.push(px);
+  }
+  return widths;
+}
+
 function renderFadedText(text: string, fadeTail: boolean) {
   if (!fadeTail || text.length === 0) return <Text>{text}</Text>;
   const chars = Array.from(text);
@@ -294,6 +326,9 @@ export function MarkdownBlocks(props: MarkdownBlocksProps) {
           const renderNonCode = () => {
             const b = block();
             if (b.type === "table") {
+              const colWidths = computeTableColumnWidths(b.headers, b.rows);
+              const totalWidth = colWidths.reduce((sum, w) => sum + w, 0);
+              const colCount = colWidths.length;
               return (
                 <View class="relative rounded-2xl bg-secondary/65 overflow-hidden">
                   <View
@@ -312,14 +347,19 @@ export function MarkdownBlocks(props: MarkdownBlocksProps) {
                     </If>
                   </View>
                   <Scroll horizontal fadingEdgeLength={EDGE_FADE}>
-                    <View class="flex-col min-w-full">
+                    <View class="flex-col" style={{ width: totalWidth }}>
                       <View class="flex-row bg-secondary border-b border-border">
                         <Each of={b.headers} key="index">
-                          {(hdr) => (
-                            <View class="flex-1 min-w-28 px-3 py-2">
+                          {(hdr, colIdx) => (
+                            <View
+                              class={`shrink-0 px-3 py-2 ${colIdx() === colCount - 1 ? "pr-9" : ""}`}
+                              style={{ width: colWidths[colIdx()] ?? 112 }}
+                            >
                               {renderInlineRuns(
                                 parseInlineRuns(hdr()),
                                 "text-xs font-semibold text-foreground",
+                                false,
+                                props.onOpenWorkspaceFile,
                               )}
                             </View>
                           )}
@@ -333,11 +373,16 @@ export function MarkdownBlocks(props: MarkdownBlocksProps) {
                             } ${rowIdx() < b.rows.length - 1 ? "border-b border-border" : ""}`}
                           >
                             <Each of={row()} key="index">
-                              {(cell) => (
-                                <View class="flex-1 min-w-28 px-3 py-2">
+                              {(cell, colIdx) => (
+                                <View
+                                  class="shrink-0 px-3 py-2"
+                                  style={{ width: colWidths[colIdx()] ?? 112 }}
+                                >
                                   {renderInlineRuns(
                                     parseInlineRuns(cell()),
                                     "text-sm leading-5 text-foreground",
+                                    false,
+                                    props.onOpenWorkspaceFile,
                                   )}
                                 </View>
                               )}

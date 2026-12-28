@@ -68,6 +68,8 @@ import {
   formatDisplayRemoteHost,
   requestRemoteWork,
   selectRemoteDesktopModel,
+  sendRemoteRemoveQueued,
+  sendRemoteSteerQueued,
   setRemoteDesktopAutoRoute,
   setRemoteDesktopPermission,
   setRemoteDesktopTurnOptions,
@@ -431,6 +433,8 @@ function App() {
         keepDeletedSession,
         sendPrompt: (text, sid, imgs) => void sendPrompt(text, sid, imgs),
         abortActiveTurn,
+        steerQueued: (sid) => turns.steerNow(sid),
+        removeQueued: (id) => void turns.removeQueued(id),
         ensureMessagesLoaded: (sid) => void turns.ensureMessagesLoaded(sid),
         setPermissionMode,
         startLocalModel: (spec) => void actions.handleStartModel(spec),
@@ -848,17 +852,54 @@ function App() {
       draft={store.draft}
       onDraftChange={(v) => store.draft.set(v)}
       queued={queuedHere}
-      canSteerNow={() => !paired() && isActiveThreadRunning()}
-      onSteerNow={() => turns.steerNow(store.activeSession().id)}
-      onEditQueued={
-        paired()
-          ? undefined
-          : (id) => {
-              turns.editQueued(id);
-              focusComposer();
-            }
-      }
-      onRemoveQueued={paired() ? undefined : (id) => void turns.removeQueued(id)}
+      canSteerNow={() => isActiveThreadRunning()}
+      onSteerNow={() => {
+        const cfg = !desktop ? store.remoteDesktop() : null;
+        const sid = store.activeSession().id;
+        if (cfg) {
+          void sendRemoteSteerQueued(cfg, sid).catch((err) => {
+            showNotice(err instanceof Error ? err.message : String(err));
+          });
+          return;
+        }
+        turns.steerNow(sid);
+      }}
+      onEditQueued={(id) => {
+        const cfg = !desktop ? store.remoteDesktop() : null;
+        if (cfg) {
+          const item = store.queued().find((q) => q.id === id);
+          if (!item) return;
+          store.queued.update((list) => list.filter((q) => q.id !== id));
+          const curDraft = store.draft().trim();
+          store.draft.set(curDraft ? `${item.text}\n${curDraft}` : item.text, item.sessionId);
+          focusComposer();
+          if (!id.startsWith("opt-q-")) {
+            void sendRemoteRemoveQueued(cfg, id).catch((err) => {
+              showNotice(err instanceof Error ? err.message : String(err));
+            });
+          }
+          return;
+        }
+        turns.editQueued(id);
+        focusComposer();
+      }}
+      onRemoveQueued={(id) => {
+        const cfg = !desktop ? store.remoteDesktop() : null;
+        if (cfg) {
+          const item = store.queued().find((q) => q.id === id);
+          store.queued.update((list) => list.filter((q) => q.id !== id));
+          if (!id.startsWith("opt-q-")) {
+            void sendRemoteRemoveQueued(cfg, id).catch((err) => {
+              if (item) {
+                store.queued.update((list) => (list.some((q) => q.id === id) ? list : [...list, item]));
+              }
+              showNotice(err instanceof Error ? err.message : String(err));
+            });
+          }
+          return;
+        }
+        void turns.removeQueued(id);
+      }}
       atMentionMatches={atMentionMatches}
       onInsertAtMention={insertAtMention}
       slashMatches={slashMatches}
@@ -1538,6 +1579,7 @@ function App() {
           }}
           onRetryConnection={remoteBridge.retryRemoteConnection}
           onSelectDevice={remoteBridge.selectRemoteDevice}
+          onRenameDevice={remoteBridge.renameRemoteDevice}
           onUnpairDevice={remoteBridge.unpairDesktop}
           onOpenRemoteScreen={() => remoteBridge.remoteScreenOpen.set(true)}
           onShowWaiting={() => {
