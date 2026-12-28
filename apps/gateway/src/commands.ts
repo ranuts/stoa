@@ -1,9 +1,42 @@
+import type { ImageAttachment } from "@stoa/core";
 import type { CommandAnswer } from "@stoa/core/protocol";
 import type { PhoneCommand } from "./envelope.ts";
 import { tellHost } from "./host.ts";
 
 const clippedText = (v: unknown, max: number) => String(v || "").trim().slice(0, max);
 const clippedId = (v: unknown, max: number) => (typeof v === "string" ? v.slice(0, max) : "");
+
+const MAX_REMOTE_IMAGES = 4;
+const MAX_SINGLE_IMAGE_CHARS = 2 * 1024 * 1024;
+const MAX_TOTAL_IMAGE_CHARS = 6 * 1024 * 1024;
+const ALLOWED_IMAGE_MIMES = new Set(["image/png", "image/jpeg", "image/webp", "image/gif"]);
+
+function sanitizeRemoteImages(raw: unknown): ImageAttachment[] | null {
+  if (raw === undefined || raw === null) return [];
+  if (!Array.isArray(raw)) return null;
+  if (raw.length === 0) return [];
+  const out: ImageAttachment[] = [];
+  let totalChars = 0;
+  for (let i = 0; i < Math.min(raw.length, MAX_REMOTE_IMAGES); i++) {
+    const item = raw[i];
+    if (!item || typeof item !== "object") continue;
+    const rec = item as Record<string, unknown>;
+    const mimeType = typeof rec.mimeType === "string" ? rec.mimeType.trim().toLowerCase() : "";
+    if (!ALLOWED_IMAGE_MIMES.has(mimeType)) continue;
+    const dataUrl = typeof rec.dataUrl === "string" ? rec.dataUrl.trim() : "";
+    const prefix = `data:${mimeType};base64,`;
+    if (!dataUrl.startsWith(prefix)) continue;
+    const payload = dataUrl.slice(prefix.length);
+    if (!payload || dataUrl.length > MAX_SINGLE_IMAGE_CHARS) continue;
+    if (!/^[A-Za-z0-9+/=]+$/.test(payload)) continue;
+    if (totalChars + dataUrl.length > MAX_TOTAL_IMAGE_CHARS) break;
+    totalChars += dataUrl.length;
+    const id = clippedId(rec.id, 64) || `rimg-${Date.now().toString(36)}-${i + 1}`;
+    const name = clippedText(rec.name, 120) || "image.jpg";
+    out.push({ id, name, mimeType, dataUrl });
+  }
+  return out.length > 0 ? out : null;
+}
 
 /** Turns a decrypted phone command into the event the desktop app reads, or null when it is not allowed. */
 function toRemoteEvent(cmd: PhoneCommand): Record<string, unknown> | null {
@@ -16,7 +49,15 @@ function toRemoteEvent(cmd: PhoneCommand): Record<string, unknown> | null {
   if (cmd.sessionId !== undefined && !sessionId) return null;
   if (type === "prompt") {
     const text = clippedText(cmd.text, 32000);
-    return text ? { __stoa_remote: type, sessionId, text } : null;
+    const images = sanitizeRemoteImages(cmd.images);
+    if (images === null) return null;
+    if (!text && images.length === 0) return null;
+    return {
+      __stoa_remote: type,
+      sessionId,
+      text,
+      ...(images.length > 0 ? { images } : {}),
+    };
   }
   if (type === "answer") {
     const text = clippedText(cmd.text, 8000);

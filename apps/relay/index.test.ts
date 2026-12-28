@@ -171,8 +171,8 @@ describe("stoa-relay Worker & StoaRoom", () => {
 
     await send(desktop, { ...envelope, ct: "x".repeat(2 * 1024 * 1024) });
     expect(desktop.last()).toEqual({ type: "too_large", limit: 2 * 1024 * 1024 });
-    await send(mobile, { ...envelope, kind: "command", ct: "x".repeat(256 * 1024) });
-    expect(mobile.last()).toEqual({ type: "too_large", limit: 256 * 1024 });
+    await send(mobile, { ...envelope, kind: "command", ct: "x".repeat(2 * 1024 * 1024) });
+    expect(mobile.last()).toEqual({ type: "too_large", limit: 2 * 1024 * 1024 });
     expect(await readState()).toEqual(envelope);
   });
 

@@ -193,6 +193,45 @@ function setRelayPeers(peers) {
 // apps/gateway/src/commands.ts
 var clippedText = (v, max) => String(v || "").trim().slice(0, max);
 var clippedId = (v, max) => typeof v === "string" ? v.slice(0, max) : "";
+var MAX_REMOTE_IMAGES = 4;
+var MAX_SINGLE_IMAGE_CHARS = 2 * 1024 * 1024;
+var MAX_TOTAL_IMAGE_CHARS = 6 * 1024 * 1024;
+var ALLOWED_IMAGE_MIMES = new Set(["image/png", "image/jpeg", "image/webp", "image/gif"]);
+function sanitizeRemoteImages(raw) {
+  if (raw === undefined || raw === null)
+    return [];
+  if (!Array.isArray(raw))
+    return null;
+  if (raw.length === 0)
+    return [];
+  const out = [];
+  let totalChars = 0;
+  for (let i = 0;i < Math.min(raw.length, MAX_REMOTE_IMAGES); i++) {
+    const item = raw[i];
+    if (!item || typeof item !== "object")
+      continue;
+    const rec = item;
+    const mimeType = typeof rec.mimeType === "string" ? rec.mimeType.trim().toLowerCase() : "";
+    if (!ALLOWED_IMAGE_MIMES.has(mimeType))
+      continue;
+    const dataUrl = typeof rec.dataUrl === "string" ? rec.dataUrl.trim() : "";
+    const prefix = \`data:\${mimeType};base64,\`;
+    if (!dataUrl.startsWith(prefix))
+      continue;
+    const payload = dataUrl.slice(prefix.length);
+    if (!payload || dataUrl.length > MAX_SINGLE_IMAGE_CHARS)
+      continue;
+    if (!/^[A-Za-z0-9+/=]+$/.test(payload))
+      continue;
+    if (totalChars + dataUrl.length > MAX_TOTAL_IMAGE_CHARS)
+      break;
+    totalChars += dataUrl.length;
+    const id = clippedId(rec.id, 64) || \`rimg-\${Date.now().toString(36)}-\${i + 1}\`;
+    const name = clippedText(rec.name, 120) || "image.jpg";
+    out.push({ id, name, mimeType, dataUrl });
+  }
+  return out.length > 0 ? out : null;
+}
 function toRemoteEvent(cmd) {
   const { type } = cmd;
   const sessionId = typeof cmd.sessionId === "string" && /^[A-Za-z0-9_-]{1,128}$/.test(cmd.sessionId) ? cmd.sessionId : undefined;
@@ -200,7 +239,17 @@ function toRemoteEvent(cmd) {
     return null;
   if (type === "prompt") {
     const text = clippedText(cmd.text, 32000);
-    return text ? { __stoa_remote: type, sessionId, text } : null;
+    const images = sanitizeRemoteImages(cmd.images);
+    if (images === null)
+      return null;
+    if (!text && images.length === 0)
+      return null;
+    return {
+      __stoa_remote: type,
+      sessionId,
+      text,
+      ...images.length > 0 ? { images } : {}
+    };
   }
   if (type === "answer") {
     const text = clippedText(cmd.text, 8000);

@@ -5,6 +5,7 @@ import { tr, type I18nKey, type Locale } from "./i18n";
 import { loadCloudApiKeySecure, saveCloudApiKeySecure } from "./keychain";
 import { PinPairError, pairWithPin } from "./pin-pairing";
 import { detectPlatform } from "./platform";
+import type { ImageAttachment } from "./types";
 
 const MOBILE_CLIENT_ID_STORAGE_KEY = "stoa_mobile_client_id_v1";
 let cachedMobileClientId: string | null = null;
@@ -720,7 +721,8 @@ async function deliverCommand(
   const envelope = await encryptE2eeJson({ ...payload, _epoch }, e2eeKey, "command");
   const body = JSON.stringify(envelope);
   if (!isRelayRoomUrl(cfg.url)) {
-    const res = await requestRemote(cfg, "/stoa/v1/command", { method: "POST", body }, 6000);
+    const timeoutMs = body.length > 64 * 1024 ? 15_000 : 6000;
+    const res = await requestRemote(cfg, "/stoa/v1/command", { method: "POST", body }, timeoutMs);
     if (res.status === 409) {
       const ack = await decryptE2eeJson<CommandAck>(await res.json(), e2eeKey, "ack", {
         allowStale: true,
@@ -877,8 +879,14 @@ export async function sendRemotePrompt(
   cfg: RemoteDesktopConfig,
   text: string,
   sessionId?: string,
+  images?: ImageAttachment[],
 ): Promise<void> {
-  await sendRemoteCommand(cfg, { type: "prompt", text, sessionId });
+  await sendRemoteCommand(cfg, {
+    type: "prompt",
+    text,
+    sessionId,
+    ...(images && images.length > 0 ? { images } : {}),
+  });
 }
 
 export async function sendRemoteApproval(

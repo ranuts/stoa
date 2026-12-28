@@ -35,7 +35,7 @@ export function dispatchRemoteCommand(cmd: RemoteIncomingCommand, ctx: RemoteCom
           store.remoteThreadIds.update((ids) => withOpenThread(ids, sessionId));
         }
       });
-      ctx.sendPrompt(cmd.text, cmd.sessionId, []);
+      ctx.sendPrompt(cmd.text, cmd.sessionId, cmd.images ?? []);
       return;
     }
     case "approval": {

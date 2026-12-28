@@ -361,32 +361,34 @@ export function createTurnController(hooks: TurnControllerHooks) {
     // Mobile Companion Mode: forward prompt directly to paired Desktop Stoa for execution
     const remoteCfg = !desktop ? store.remoteDesktop() : null;
     if (remoteCfg) {
-      if (hasPendingImages) {
-        showNotice(tr(store.locale(), "remote.imagesStayHere"));
-        return;
-      }
       const target = store.sessions().find((s) => s.id === targetSessionId) ?? store.activeSession();
-      const sent: ChatMessage = { id: nextId("msg"), role: "user", content: text };
+      const sent: ChatMessage = {
+        id: nextId("msg"),
+        role: "user",
+        content: text,
+        images: pendingImgs.length > 0 ? pendingImgs : undefined,
+      };
       // While something runs the desktop queues the request, and the queue is shown instead
       const showsNow = !store.isGenerating() || target.messages.length === 0;
-      if (fromComposer) store.draft.set("", composerId);
+      takeComposerInput();
       if (showsNow) {
+        const label = requestLabel(text, pendingImgs);
         updateSession(target.id, (s) => ({
           ...s,
-          title: s.messages.length === 0 ? text.slice(0, 32) : s.title,
+          title: s.messages.length === 0 ? label.slice(0, 32) : s.title,
           updatedAt: Date.now(),
           messages: [...s.messages, sent],
         }));
       }
       try {
-        await sendRemotePrompt(remoteCfg, text, target.id);
+        await sendRemotePrompt(remoteCfg, text, target.id, pendingImgs);
       } catch (err) {
         updateSession(target.id, (s) => {
           const messages = s.messages.filter((m) => m.id !== sent.id);
           return { ...s, messages, title: messages.length === 0 ? target.title : s.title };
         });
         const msg = err instanceof Error ? err.message : String(err);
-        if (fromComposer) returnToComposer(composerId, text, []);
+        if (fromComposer) returnToComposer(composerId, text, pendingImgs);
         showNotice(tr(store.locale(), "notices.desktopSendFailed", { error: msg }));
       }
       return;

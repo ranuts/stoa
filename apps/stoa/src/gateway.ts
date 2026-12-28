@@ -6,6 +6,7 @@ import { generateE2eeKey } from "./e2ee";
 import { randomHex, savedCompanionSecrets } from "./gateway-credentials";
 import { isDesktopPlatform, spawnJsRuntime } from "./platform";
 import { recordProviderFailure, recordProviderSuccess } from "./inference/provider-pool";
+import type { ImageAttachment } from "./types";
 import type {
   ConnectedMobilePeer,
   GatewayConfig,
@@ -333,6 +334,7 @@ export async function startLocalGateway(opts: GatewayOptions): Promise<string> {
         sessionId?: string;
         messageId?: string;
         text?: string;
+        images?: ImageAttachment[];
         modelId?: string;
         mode?: "readonly" | "ask";
         enabled?: boolean;
@@ -400,8 +402,14 @@ export async function startLocalGateway(opts: GatewayOptions): Promise<string> {
         }
         return;
       }
-      if (ev.__stoa_remote === "prompt" && ev.text) {
-        opts.onRemoteCommand?.({ type: "prompt", sessionId: ev.sessionId, text: ev.text });
+      const promptImages = Array.isArray(ev.images) && ev.images.length > 0 ? ev.images : undefined;
+      if (ev.__stoa_remote === "prompt" && (ev.text || promptImages)) {
+        opts.onRemoteCommand?.({
+          type: "prompt",
+          sessionId: ev.sessionId,
+          text: ev.text ?? "",
+          ...(promptImages ? { images: promptImages } : {}),
+        });
       } else if (ev.__stoa_remote === "approval" && ev.decision && ev.approvalId) {
         opts.onRemoteCommand?.({
           type: "approval",

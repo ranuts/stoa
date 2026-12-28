@@ -2,10 +2,11 @@ import { expect, test } from "nsh/test";
 import { createAppStore } from "../store/useAppStore";
 import { dispatchRemoteCommand } from "./remote-command-handler";
 import type { ApprovalOutcome } from "../harness";
+import type { ImageAttachment } from "../types";
 
 test("dispatchRemoteCommand handles prompt, approval, answer, abort, turn options, model selection, and memory dedup", () => {
   const store = createAppStore(false);
-  const prompts: Array<{ text: string; sid?: string }> = [];
+  const prompts: Array<{ text: string; sid?: string; images?: ImageAttachment[] }> = [];
   const kept: string[] = [];
   const loaded: string[] = [];
   const permissions: string[] = [];
@@ -16,7 +17,8 @@ test("dispatchRemoteCommand handles prompt, approval, answer, abort, turn option
   const ctx = {
     store,
     keepDeletedSession: (id: string) => kept.push(id),
-    sendPrompt: (text: string, sid?: string) => prompts.push({ text, sid }),
+    sendPrompt: (text: string, sid?: string, images?: ImageAttachment[]) =>
+      prompts.push({ text, sid, images }),
     abortActiveTurn: () => {
       aborted++;
     },
@@ -31,7 +33,20 @@ test("dispatchRemoteCommand handles prompt, approval, answer, abort, turn option
   expect(kept).toEqual(["remote-s1"]);
   expect(store.sessions().some((s) => s.id === "remote-s1")).toBe(true);
   expect(store.remoteThreadIds().includes("remote-s1")).toBe(true);
-  expect(prompts).toEqual([{ text: "Hello from phone", sid: "remote-s1" }]);
+  expect(prompts).toEqual([{ text: "Hello from phone", sid: "remote-s1", images: [] }]);
+
+  // 1b. Image-only and text+image prompts forward attachments intact
+  const sampleImg: ImageAttachment = {
+    id: "img-1",
+    name: "screen.png",
+    mimeType: "image/png",
+    dataUrl: "data:image/png;base64,iVBORw0KGgo=",
+  };
+  dispatchRemoteCommand(
+    { type: "prompt", sessionId: "remote-s1", text: "", images: [sampleImg] },
+    ctx,
+  );
+  expect(prompts.at(-1)).toEqual({ text: "", sid: "remote-s1", images: [sampleImg] });
 
   // 2. Approval only resolves matching approvalId
   let resolvedApproval: ApprovalOutcome | null = null;

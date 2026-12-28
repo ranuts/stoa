@@ -228,6 +228,33 @@ test("a command for an earlier run is sent again once, for the run the desktop n
   expect(runs.length).toBe(2);
 });
 
+test("sendRemotePrompt encrypts and forwards image attachments to the paired desktop", async () => {
+  type PromptPayload = {
+    type?: string;
+    text?: string;
+    sessionId?: string;
+    images?: Array<{ id: string; mimeType: string; dataUrl: string }>;
+  };
+  const received: PromptPayload[] = [];
+  globalThis.fetch = (async (_url: unknown, init?: RequestInit) => {
+    const envelope = JSON.parse(String(init?.body)) as { iv: string; ct: string };
+    const decoded = await decryptE2eeJson<PromptPayload>(envelope, e2eeKey, "command");
+    if (decoded) received.push(decoded);
+    return Response.json({ ok: true }, { status: 202 });
+  }) as typeof fetch;
+  const img = {
+    id: "img-remote-1",
+    name: "photo.jpg",
+    mimeType: "image/jpeg",
+    dataUrl: "data:image/jpeg;base64,/9j/4AAQ",
+  };
+  await sendRemotePrompt(onWifi, "describe this", "sess-img", [img]);
+  expect(received[0]?.type).toBe("prompt");
+  expect(received[0]?.text).toBe("describe this");
+  expect(received[0]?.sessionId).toBe("sess-img");
+  expect(received[0]?.images).toEqual([img]);
+});
+
 test("a refused second connection does not end the first, which was only slow", async () => {
   const { connection, changes } = connect();
   await wait(100);

@@ -124,8 +124,8 @@ const PUSH_RECHECK_MS = 35_000;
 // The desktop pings every 30 seconds, so two missed pings and some delay mean that it sleeps or lost its network
 const DESKTOP_SILENT_AFTER_MS = 75_000;
 
-// Fits the longest prompt the desktop takes (32,000 characters) in any script, encrypted and base64 encoded
-const MAX_MOBILE_PAYLOAD_BYTES = 256 * 1024;
+// Fits prompts with compressed image attachments, encrypted and base64 encoded
+const MAX_MOBILE_PAYLOAD_BYTES = 2 * 1024 * 1024; // 2 MB
 const MAX_DESKTOP_PAYLOAD_BYTES = 2 * 1024 * 1024; // 2 MB
 
 export class StoaRoom {

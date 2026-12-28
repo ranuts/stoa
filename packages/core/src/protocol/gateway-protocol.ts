@@ -1,4 +1,4 @@
-import type { ArtifactItem, DeliverableFile, MessageWork } from "../types";
+import type { ArtifactItem, DeliverableFile, ImageAttachment, MessageWork } from "../types";
 
 /**
  * Shared protocol contract between Stoa Desktop, Local Gateway (`apps/gateway`),
@@ -178,7 +178,7 @@ export interface RemoteDesktopSnapshot {
 }
 
 export type RemoteIncomingCommand =
-  | { type: "prompt"; sessionId?: string; text: string }
+  | { type: "prompt"; sessionId?: string; text: string; images?: ImageAttachment[] }
   | {
       type: "approval";
       approvalId: string;

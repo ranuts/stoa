@@ -749,8 +749,8 @@ export function ComposerPopovers(props: ComposerPopoversProps) {
               </View>
               <Icon name="chevron-right" size={14} tone="muted" />
             </View>
-            <View class="h-px bg-border my-1" />
             </If>
+            <View class="h-px bg-border my-1" />
           </If>
           <If when={props.desktop || !props.isRemoteMode?.()}>
           <If when={props.desktop}>
@@ -786,6 +786,7 @@ export function ComposerPopovers(props: ComposerPopoversProps) {
             <Icon name="paperclip" size={14} tone="muted" />
             <Text class="text-sm text-foreground">{L("composer.attachFiles")}</Text>
           </View>
+          </If>
           <View
             role="button"
             class="px-3 py-2 rounded-xl hover:bg-muted/80 flex-row items-center gap-2.5 transition-colors"
@@ -808,6 +809,7 @@ export function ComposerPopovers(props: ComposerPopoversProps) {
             <Icon name="copy" size={14} tone="muted" />
             <Text class="text-sm text-foreground">{L("composer.pasteScreenshot")}</Text>
           </View>
+          <If when={props.desktop || !props.isRemoteMode?.()}>
           <View class="h-px bg-border my-1" />
           <View
             role="button"
