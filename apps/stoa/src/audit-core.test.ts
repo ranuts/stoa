@@ -78,9 +78,9 @@ describe("Shell commands that need a look even in auto mode", () => {
   });
 
   test("hostile input is judged quickly", () => {
-    const pieces = ["xargs -n 1 ", "env A=1 ", 'sh -c "', "<<E\n", "a=1 ", "\\\"", "$(", "`", "xargs 1=1 "];
+    const pieces = ["xargs -n 1 ", "env A=1 ", 'sh -c "', "<<E\n", "a=1 ", "\\\"", "$(", "`", "xargs 1=1 ", "{", "{a,", "{a,b}", "{a,b} ", "$'\\x2e", "\"\"", "{1..2}", "*?", "# '"];
     const started = Date.now();
-    for (const piece of pieces) levelOf(piece.repeat(4000 / piece.length));
+    for (const piece of pieces) levelOf(`cat .${piece.repeat(3900 / piece.length)}Q`);
     expect(Date.now() - started).toBeLessThan(2000);
   });
 });

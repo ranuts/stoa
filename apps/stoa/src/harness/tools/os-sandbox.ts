@@ -9,7 +9,10 @@ export type OsSandboxMode = "readonly" | "workspace-write" | "unrestricted";
 /** What the user allowed a command that was shown to need it; everything else stays blocked. */
 export interface SandboxExceptions {
   allowAppLaunch?: boolean;
+  /** All saved logins, for a program such as `git push` that looks for them itself. */
   allowCredentials?: boolean;
+  /** Credential files that the command names, to read only these. */
+  readableCredentials?: string[];
 }
 
 export interface SandboxedSpawnSpec {
@@ -72,7 +75,7 @@ export function buildSeatbeltProfile(
   workspaceDir?: string,
   extraWritableDirs: string[] = [],
   canonicalOverrides?: { homeDir?: string; dataDir?: string },
-  { allowAppLaunch = false, allowCredentials = false }: SandboxExceptions = {},
+  { allowAppLaunch = false, allowCredentials = false, readableCredentials = [] }: SandboxExceptions = {},
 ): string {
   if (mode === "unrestricted") return "(version 1)(allow default)";
 
@@ -114,14 +117,16 @@ export function buildSeatbeltProfile(
     }
   }
   const dataDir = canonicalOverrides?.dataDir ?? process.dataDir ?? "";
-  const deniedReadSubpaths = [
-    ...(homeDir ? SENSITIVE_HOME_REL_PATHS.map((rel) => `${homeDir}/${rel}`) : []),
-    ...expandMacPrivateAlias(dataDir),
-  ];
-  const unreadable = allowCredentials ? expandMacPrivateAlias(dataDir) : deniedReadSubpaths;
-  for (const dir of Array.from(new Set(unreadable))) {
-    lines.push(`(deny file-read* (subpath "${escapeSeatbeltString(dir)}"))`);
+  const credentialPaths = homeDir ? SENSITIVE_HOME_REL_PATHS.map((rel) => `${homeDir}/${rel}`) : [];
+  const deniedReadSubpaths = [...credentialPaths, ...expandMacPrivateAlias(dataDir)];
+  const readRule = (action: string, dir: string) =>
+    lines.push(`(${action} file-read* (subpath "${escapeSeatbeltString(dir)}"))`);
+  if (!allowCredentials) {
+    for (const dir of credentialPaths) readRule("deny", dir);
+    for (const file of readableCredentials) readRule("allow", file);
   }
+  // Last, so that nothing above opens it
+  for (const dir of new Set(expandMacPrivateAlias(dataDir))) readRule("deny", dir);
 
   for (const dir of ["/tmp", "/private/tmp", "/var/folders", "/private/var/folders"]) {
     lines.push(`(allow file-write* (subpath "${dir}"))`);
@@ -239,6 +244,7 @@ export function buildBwrapArgs(
   mode: Exclude<OsSandboxMode, "unrestricted">,
   workspaceDir: string | undefined,
   hidden: Array<{ path: string; isDirectory: boolean }>,
+  readable: string[] = [],
 ): string[] {
   const args = ["--die-with-parent", "--ro-bind", "/", "/", "--dev", "/dev"];
   args.push("--bind", "/tmp", "/tmp");
@@ -249,6 +255,7 @@ export function buildBwrapArgs(
     if (entry.isDirectory) args.push("--tmpfs", entry.path);
     else args.push("--ro-bind", "/dev/null", entry.path);
   }
+  for (const file of readable) args.push("--ro-bind-try", file, file);
   if (workspaceDir?.trim()) args.push("--chdir", workspaceDir.trim());
   return [...args, ...CONFINED_SHELL, fullCmd];
 }
@@ -267,6 +274,11 @@ async function existingCredentialPaths(
     if (st) found.push({ path: candidate, isDirectory: st.isDirectory() });
   }
   return found;
+}
+
+/** Only the home folder's own links are followed: a link further down is not what the user was shown. */
+function underRealHome(files: string[] = [], rawHome: string, realHome = rawHome): string[] {
+  return files.map((file) => (file.startsWith(`${rawHome}/`) ? `${realHome}${file.slice(rawHome.length)}` : file));
 }
 
 /** `command` run inside `dir`, written for the platform's shell. */
@@ -321,7 +333,7 @@ export async function wrapCommandWithOsSandbox(
         realWorkspace ?? workspaceDir,
         extraWritable,
         { homeDir: realHome, dataDir: realDataDir },
-        exceptions,
+        { ...exceptions, readableCredentials: underRealHome(exceptions.readableCredentials, rawHome, realHome) },
       );
       return {
         bin: SEATBELT_BIN,
@@ -351,9 +363,14 @@ export async function wrapCommandWithOsSandbox(
     if (!exceptions.allowAppLaunch && (await canHideRuntimeDir())) {
       hidden.push({ path: USER_RUNTIME_DIR, isDirectory: true });
     }
+    // Binding follows links, which would open what the user was not shown
+    const readable: string[] = [];
+    for (const file of underRealHome(exceptions.readableCredentials, rawHome, realHome)) {
+      if ((await canonicalizePath(file)) === file) readable.push(file);
+    }
     return {
       bin: BWRAP_BIN,
-      args: buildBwrapArgs(fullCmd, mode, realWorkspace, hidden),
+      args: buildBwrapArgs(fullCmd, mode, realWorkspace, hidden, readable),
       sandboxed: true,
       backend: "bwrap",
     };

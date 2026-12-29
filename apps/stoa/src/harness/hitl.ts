@@ -1,5 +1,6 @@
 import * as fs from "fs/promises";
 import { signal, untracked } from "nsh";
+import os from "os";
 import path from "path";
 import process from "process";
 import { sha256Hex } from "../gateway-credentials";
@@ -8,6 +9,7 @@ import type { RiskReasonCode } from "./tools/registry";
 import { hasDestructiveName, isExternalTool, isMutatingTool, toolDisplayName } from "./tools/schema";
 import {
   globMatchesSensitiveName,
+  hiddenCredentialPath,
   isSensitivePath,
   normalizePosixPath,
   resolveSymlinkTarget,
@@ -68,7 +70,6 @@ function isHighRiskCommand(cmd: string): boolean {
   return unquoted !== cmd && HIGH_RISK_SHELL_RE.test(unquoted);
 }
 
-
 // The sandbox confines the command itself, not the apps and services these start. `open` is an
 // everyday word, so only wrapper values that cannot be a word are skipped (`xargs -n 1 open`).
 const OPTION_PREFIX =
@@ -80,7 +81,7 @@ const UNCONFINED_COMMAND_RE = new RegExp(
 
 // These sign in with keys and tokens that the sandbox hides, or read them
 const USES_LOGINS_RE = new RegExp(
-  `${CMD_START}(?:git(?:\\s+(?:-[Cc]\\s+\\S+|-\\S+))*\\s+(?:push|pull|fetch|clone|ls-remote)(?=$|[\\s;&|<>)])|gh\\s+(?!--)|(?:ssh|scp|sftp|security)\\s|rsync\\s${ARGS}\\s[\\w.@-]+::?\\S)`,
+  `${CMD_START}(?:git(?:\\s+(?:-[Cc]\\s+\\S+|-\\S+))*\\s+(?:push|pull|fetch|clone|ls-remote)(?=$|[\\s;&|<>)])|gh\\s+(?!--)|ssh-add(?=$|[\\s;&|<>)])|(?:ssh|scp|sftp|security)\\s|rsync\\s${ARGS}\\s[\\w.@-]+::?\\S)`,
 );
 
 // Its settings and logins are in a folder that the sandbox hides
@@ -88,30 +89,29 @@ const USES_DOCKER_RE = /\b(?:docker|podman|nerdctl)\b/;
 
 export interface ShellAccess {
   sandboxMode?: "unrestricted";
-  sandboxExceptions: { allowAppLaunch: boolean; allowCredentials: boolean };
+  sandboxExceptions: { allowAppLaunch: boolean; allowCredentials: boolean; readableCredentials: string[] };
 }
 
 /**
  * What a shell call openly needs beyond the sandbox. Each of these makes the call high risk, so
  * the user has seen and approved it; what a script does out of sight stays blocked.
  */
-export function shellAccess(rawArgs: string): ShellAccess {
+export function shellAccess(rawArgs: string, workspaceDir?: string): ShellAccess {
   try {
     const { command, outsideSandbox } = JSON.parse(rawArgs) as { command?: unknown; outsideSandbox?: unknown };
-    const visible = withoutQuotedText(String(command ?? ""));
+    const visible = asShellReads(String(command ?? "")) ?? "";
     const allowAppLaunch = UNCONFINED_COMMAND_RE.test(visible);
     return {
       ...(outsideSandbox === true ? { sandboxMode: "unrestricted" as const } : {}),
       sandboxExceptions: {
         allowAppLaunch,
         allowCredentials:
-          USES_LOGINS_RE.test(visible) ||
-          namesSensitiveFile(visible) ||
-          (allowAppLaunch && USES_DOCKER_RE.test(visible)),
+          USES_LOGINS_RE.test(visible) || (allowAppLaunch && USES_DOCKER_RE.test(visible)),
+        readableCredentials: hiddenFilesNamed(visible, workspaceDir),
       },
     };
   } catch {
-    return { sandboxExceptions: { allowAppLaunch: false, allowCredentials: false } };
+    return { sandboxExceptions: { allowAppLaunch: false, allowCredentials: false, readableCredentials: [] } };
   }
 }
 
@@ -142,7 +142,10 @@ function sendsFiles(visible: string): boolean {
 
 /** Stands for a space inside one quoted path, so that the path stays one word. */
 const KEPT_SPACE = "\u0001";
-const SHELL_QUOTED_RE = /\\([\s\S])|'([^']*)'|"((?:[^"\\]|\\[\s\S])*)"/g;
+/** Stands for a quoted `{`, which the shell does not expand. */
+const KEPT_BRACE = "\u0002";
+// `${line%% #*}` is no comment; a comment comes before the quotes, as an apostrophe in it opens none
+const SHELL_QUOTED_RE = /\$\{[^{}'"\\\n]*\}|(?<![^\s;&|()]|\\[\s;&|()])#[^\n]*|\\([\s\S])|\$'((?:[^'\\]|\\[\s\S])*)'|'([^']*)'|\$?"((?:[^"\\]|\\[\s\S])*)"/g;
 const SHELL = "(?:ba|z|da|k|fi)?sh";
 const INTERPRETER = `(?:${SHELL}|python[\\d.]*|node|bun|deno|ruby|perl|php)`;
 const SHELL_CODE_ARG_RE = new RegExp(`\\b${SHELL}\\b[^;&|\\n]*\\s-\\w*c\\s*\\$?$|\\benv\\b[^;&|\\n]*\\s(?:-\\w*S|--split-string)[\\s=]*$`);
@@ -167,6 +170,24 @@ function scriptWords(code: string): string {
     .join(";");
 }
 
+/** The text of `$'…'`, where a character can be written as its number. */
+function ansiCText(text: string): string {
+  return text.replace(
+    /\\(?:x([\da-fA-F]{1,2})|u([\da-fA-F]{1,4})|U([\da-fA-F]{1,8})|([0-7]{1,3})|([\s\S]))/g,
+    (_all, hex?: string, short?: string, long?: string, octal?: string, other?: string) => {
+      const digits = hex ?? short ?? long;
+      if (digits) return String.fromCodePoint(Number.parseInt(digits, 16));
+      if (other === "n") return "\n";
+      if (octal) return String.fromCharCode(Number.parseInt(octal, 8));
+      return other && /[abefrtv]/.test(other) ? " " : (other ?? "");
+    },
+  );
+}
+
+/** `server key.pem`, unlike a query that ends in a field called `.key`. */
+const isSpacedFileName = (text: string) =>
+  /^[\w. -]+$/.test(text) && !/\.key$/i.test(text) && isSensitivePath(`/${text}`);
+
 /**
  * The command without the text it merely carries: quoted sentences and here-documents go,
  * quoted paths and code handed to another shell stay.
@@ -181,13 +202,30 @@ function withoutQuotedText(cmd: string): string {
   });
   return noDocs.replace(
     SHELL_QUOTED_RE,
-    (_all, escaped: string | undefined, single: string | undefined, double: string | undefined, at: number) => {
-      if (escaped !== undefined) return /\s/.test(escaped) ? KEPT_SPACE : escaped;
-      const inner = single ?? double ?? "";
+    (
+      all: string,
+      escaped: string | undefined,
+      ansiC: string | undefined,
+      single: string | undefined,
+      double: string | undefined,
+      at: number,
+    ) => {
+      if (all.startsWith("${")) return all;
+      // Its words stay: inside backticks a comment ends at the closing one, and what follows runs
+      if (all.startsWith("#")) return all.replace(/["'\\]/g, "");
+      if (escaped !== undefined) {
+        if (escaped === "\n") return "";
+        return /\s/.test(escaped) ? KEPT_SPACE : escaped.replace("{", KEPT_BRACE);
+      }
+      const inner = ansiC === undefined ? (single ?? double ?? "") : ansiCText(ansiC);
+      // `.e""nv` is one word
+      const around = `${noDocs[at - 1] ?? ""}${noDocs[at + all.length] ?? ""}`;
+      if (!inner && /[^\s;&|<>()]/.test(around)) return "";
+      const code = double === undefined ? inner : inner.replace(/\\(["\\$`])/g, "$1");
       const before = noDocs.slice(Math.max(0, at - 200), at);
-      if (isRun) return `;${withoutQuotedText(inner)};`;
-      if (SHELL_CODE_ARG_RE.test(before)) return `;${withoutQuotedText(inner)};`;
-      if (SCRIPT_CODE_ARG_RE.test(before)) return scriptWords(double === undefined ? inner : inner.replace(/\\(["\\$`])/g, "$1"));
+      if (isRun) return `;${withoutQuotedText(code)};`;
+      if (SHELL_CODE_ARG_RE.test(before)) return `;${withoutQuotedText(code)};`;
+      if (SCRIPT_CODE_ARG_RE.test(before)) return scriptWords(code);
       const substituted: string[] = [];
       const text =
         double === undefined
@@ -196,18 +234,74 @@ function withoutQuotedText(cmd: string): string {
               substituted.push(withoutQuotedText(a ?? b ?? ""));
               return "$";
             });
-      const isPath = !/[\s;&|()<>`]/.test(text) || /^[~$]|\//.test(text);
-      const word = isPath ? text.replace(/[\s;&|()<>`]/g, KEPT_SPACE) : "";
+      const isPath =
+        !/[\s;&|()<>`]/.test(text) || /^[~$]|\//.test(text) || around.includes("/") || isSpacedFileName(text);
+      const word = isPath ? text.replace(/[\s;&|()<>`]/g, KEPT_SPACE).replace(/(?<!\$)\{/g, KEPT_BRACE) : "";
       return `${word || (substituted.length > 0 ? "$" : "_")}${substituted.map((s) => `;${s};`).join("")}`;
     },
   );
 }
 
-const PATTERN_COMMANDS = new Set(["grep", "egrep", "fgrep", "rg", "ag", "sed", "awk", "jq"]);
-const TEMPLATE_FILE_RE = /\.(?:example|sample|template|dist)$/i;
+/** Characters looked at while expanding braces; nothing written by hand comes near it. */
+const MAX_BRACE_WORK = 100_000;
+const BRACE_RANGE_RE = /(?<!\$)\{-?\w+\.\.-?\w+(?:\.\.-?\w+)?\}/g;
 
-/** Whether a word of the command names a file that usually holds credentials. */
-function namesSensitiveFile(visible: string): boolean {
+/** The words that the shell makes of `a{b,c}`. */
+function expandWord(word: string, budget: { left: number }): string[] {
+  for (let open = word.indexOf("{"); open >= 0; open = word.indexOf("{", open + 1)) {
+    if (word[open - 1] === "$") continue;
+    const parts: string[] = [];
+    let depth = 0;
+    let from = open + 1;
+    for (let i = open; i < word.length; i++) {
+      if (--budget.left < 0) throw new Error("too many braces");
+      const char = word[i];
+      if (char === "{") depth++;
+      else if (char === "}") depth--;
+      if ((char === "," && depth === 1) || depth === 0) {
+        parts.push(word.slice(from, i));
+        from = i + 1;
+      }
+      if (depth > 0) continue;
+      if (parts.length < 2) break;
+      const before = word.slice(0, open);
+      const ends = expandWord(word.slice(from), budget);
+      return parts
+        .flatMap((part) => expandWord(part, budget))
+        .flatMap((part) =>
+          ends.map((end) => {
+            budget.left -= before.length + part.length + end.length + 1;
+            if (budget.left < 0) throw new Error("too many braces");
+            return `${before}${part}${end}`;
+          }),
+        );
+    }
+  }
+  return [word];
+}
+
+/**
+ * The command as the shell reads it: quotes joined, braces expanded, carried text left out. Null
+ * when the braces make too many words to look at.
+ */
+function asShellReads(cmd: string): string | null {
+  const budget = { left: MAX_BRACE_WORK };
+  try {
+    const read = withoutQuotedText(cmd)
+      .replace(BRACE_RANGE_RE, "*")
+      .replace(/[^\s;&|<>()`]*\{[^\s;&|<>()`]*/g, (word) => expandWord(word, budget).join(" "));
+    return read.length > Math.max(cmd.length, 2 * MAX_CHECKED_COMMAND_CHARS) ? null : read;
+  } catch {
+    return null;
+  }
+}
+
+const PATTERN_COMMANDS = new Set(["grep", "egrep", "fgrep", "rg", "ag", "sed", "awk", "jq"]);
+const TEMPLATE_FILE_RE = /\.(?:example|sample|template|dist)(?:\.bak)?$/i;
+
+/** The words of the command that name a file that usually holds credentials. */
+function sensitiveFilesNamed(visible: string): string[] {
+  const found: string[] = [];
   for (const segment of visible.replace(/\bhttps?:\/\/\S+/gi, "_").split(/[;&|\n\r()`]+/)) {
     const redirected = [...segment.matchAll(/[<>]\s*([^\s<>]+)/g)].map((m) => m[1]);
     const words = segment
@@ -226,20 +320,31 @@ function namesSensitiveFile(visible: string): boolean {
       );
     } else if (PATTERN_COMMANDS.has(command)) {
       // The first argument is what to look for, not a file
-      const explicit = words.findIndex((w) => /^(?:-\w*e|--regexp)$/.test(w));
-      const pattern =
-        explicit >= 0 ? explicit + 1 : words.findIndex((w, i) => i > start && !w.startsWith("-"));
+      const explicit = words.findIndex((w) => /^(?:-\w*e|--regexp|--expression)$/.test(w));
+      const isGiven = words.some((w) => /^(?:-\w*f$|--(?:regexp|expression)=|--file(?:=|$))/.test(w));
+      const first = isGiven ? -1 : words.findIndex((w, i) => i > start && !w.startsWith("-"));
+      const pattern = explicit >= 0 ? explicit + 1 : first;
       files = words.filter((_, i) => i !== pattern);
     }
-    const candidates = [...files, ...redirected].flatMap((w) => w.split(/[=,:@{}]+/));
+    const candidates = [...files, ...redirected].flatMap((w) => w.split(/[=,:@{}\u0002]+/));
     for (const candidate of candidates) {
       const file = candidate.replaceAll(KEPT_SPACE, " ");
       if (!file || file.startsWith("!") || TEMPLATE_FILE_RE.test(file)) continue;
-      if (isSensitivePath(file.startsWith("/") ? file : `/${file}`)) return true;
-      if (globMatchesSensitiveName(file)) return true;
+      if (isSensitivePath(file.startsWith("/") ? file : `/${file}`) || globMatchesSensitiveName(file)) found.push(file);
     }
   }
-  return false;
+  return found;
+}
+
+/** The files among them that the sandbox hides; a pattern stands for the folder it looks in. */
+function hiddenFilesNamed(visible: string, workspaceDir?: string): string[] {
+  const files = sensitiveFilesNamed(visible.replace(/\$HOME\b|\$\{HOME\}/g, "~")).flatMap((file) => {
+    const pattern = file.search(/[*?[$]/);
+    const literal = pattern < 0 ? file : file.slice(0, file.lastIndexOf("/", pattern) + 1);
+    const hidden = literal && hiddenCredentialPath(resolveToolPath(literal, workspaceDir ?? os.homedir()));
+    return hidden ? [hidden] : [];
+  });
+  return [...new Set(files)];
 }
 
 const SHELL_METACHAR_RE = /[;&|$`()<>\n\r]/;
@@ -431,14 +536,14 @@ export function assessToolRisk(
         };
       }
       const cmd = String(parsed.command ?? "");
-      if (isHighRiskCommand(cmd)) {
+      const visible = asShellReads(cmd);
+      if (visible === null || isHighRiskCommand(cmd) || HIGH_RISK_SHELL_RE.test(visible)) {
         return {
           level: "high",
           code: "destructive_shell",
           reason: "Destructive or privileged shell command",
         };
       }
-      const visible = withoutQuotedText(cmd);
       if (UNCONFINED_COMMAND_RE.test(visible)) {
         return {
           level: "high",
@@ -446,7 +551,7 @@ export function assessToolRisk(
           reason: "Starts apps or services that the sandbox does not confine",
         };
       }
-      if (namesSensitiveFile(visible)) {
+      if (sensitiveFilesNamed(visible).length > 0) {
         return {
           level: "high",
           code: "secret_file",

@@ -192,12 +192,12 @@ describe("Tool execution safety", () => {
   });
 
   test("the sandbox makes room only for what the approved command openly needs", () => {
-    const needs = (command: string) => shellAccess(shell(command)).sandboxExceptions;
-    expect(needs("cd x && open .")).toEqual({ allowAppLaunch: true, allowCredentials: false });
-    expect(needs("git push origin main")).toEqual({ allowAppLaunch: false, allowCredentials: true });
-    expect(needs("cat ~/.npmrc")).toEqual({ allowAppLaunch: false, allowCredentials: true });
+    const needs = (command: string) => shellAccess(shell(command), "/w").sandboxExceptions;
+    const none = { allowAppLaunch: false, allowCredentials: false, readableCredentials: [] as string[] };
+    expect(needs("cd x && open .")).toEqual({ ...none, allowAppLaunch: true });
+    expect(needs("git push origin main")).toEqual({ ...none, allowCredentials: true });
     for (const command of ["sh run.sh", "npm test", "git status", "git commit -m 'push it'", "echo 'open .'"]) {
-      expect({ command, ...needs(command) }).toEqual({ command, allowAppLaunch: false, allowCredentials: false });
+      expect({ command, ...needs(command) }).toEqual({ command, ...none });
     }
     // Whatever makes room has to be asked about first
     for (const command of ["open .", "git push", "git pull", "gh pr list", "ssh host ls", "cat ~/.npmrc"]) {
@@ -209,6 +209,110 @@ describe("Tool execution safety", () => {
     expect(profile).toContain('(deny file-read* (subpath "/Users/u/data"))');
     expect(profile).toContain('(deny file-write* (subpath "/Users/u/.ssh"))');
     expect(profile).toContain("(deny lsopen)");
+  });
+
+  test("naming a credential file opens that file, not all saved logins", () => {
+    const home = os.homedir();
+    const access = (command: string, workspace = "/w") => shellAccess(shell(command), workspace).sandboxExceptions;
+    const opened: Array<[string, string[]]> = [
+      ["cat .env && npm install", []],
+      ["cat .npmrc && npm install", []],
+      ["cat ~/.npmrc && npm install", [".npmrc"]],
+      ['cat "$HOME/.ssh/config"', [".ssh/config"]],
+      ["cat ${HOME}/.ssh/config ~/.aws/credentials", [".ssh/config", ".aws/credentials"]],
+      ["cat ~/.ssh/*.pub", [".ssh"]],
+      ['bash -c "cat \\"$HOME/.ssh/id_rsa\\""', [".ssh/id_rsa"]],
+      ["cat ~/.ssh/../.netrc", [".netrc"]],
+      [`cat ${home}/.SSH/config`, [".ssh/config"]],
+      ["ls ~/Library/Application\\ Support/Firefox", ["Library/Application Support/Firefox"]],
+    ];
+    for (const [command, files] of opened) {
+      expect({ command, ...access(command) }).toEqual({
+        command,
+        allowAppLaunch: false,
+        allowCredentials: false,
+        readableCredentials: files.map((file) => `${home}/${file}`),
+      });
+      expect({ command, level: assessToolRisk("run_shell", shell(command)).level }).toEqual({ command, level: "high" });
+    }
+    expect(access("cat .npmrc", home).readableCredentials).toEqual([`${home}/.npmrc`]);
+
+    const paths = { homeDir: "/Users/u", dataDir: "/Users/u/data" };
+    const profile = buildSeatbeltProfile("workspace-write", "/w", [], paths, {
+      readableCredentials: ["/Users/u/.ssh/config", "/Users/u/data"],
+    });
+    const at = (rule: string) => profile.lastIndexOf(rule);
+    expect(at('(allow file-read* (subpath "/Users/u/.ssh/config"))')).toBeGreaterThan(at('(deny file-read* (subpath "/Users/u/.ssh"))'));
+    expect(at('(deny file-read* (subpath "/Users/u/data"))')).toBeGreaterThan(at('(allow file-read* (subpath "/Users/u/data"))'));
+    for (const rule of ['(deny file-write* (subpath "/Users/u/.ssh"))', "com.apple.SecurityServer", "remote unix-socket", "commondir$"]) {
+      expect(profile).toContain(rule);
+    }
+    expect(buildBwrapArgs("ls", "readonly", "/w", [{ path: "/h/.ssh", isDirectory: true }], ["/h/.ssh/config"]).join(" ")).toContain(
+      "--tmpfs /h/.ssh --ro-bind-try /h/.ssh/config /h/.ssh/config",
+    );
+  });
+
+  test("a command is judged by what the shell makes of it, not by its spelling", () => {
+    const code = (command: string) => assessToolRisk("run_shell", shell(command), "/w").code;
+    for (const command of [
+      'cat .e""nv',
+      "cat .e''nv",
+      'cat """.env"',
+      "cat .e\\\nnv",
+      "cat $'.env'",
+      "cat $'\\x2eenv'",
+      "cat .{env,x}",
+      "cat .e{nv,}",
+      "cat .{x,{y,env}}",
+      "cat .en{u..w}",
+      "cat {README.md,.e''nv}",
+      "cat $'\\U0000002eenv'",
+      'bash -c "cat \\".env\\""',
+      "bash -c $'echo hi\\ncat .env'",
+      "# don't leak\ncat .env\n# it's fine",
+      "cat a\\ #b; cat .env",
+      "line=${line%% #*}; cat .env",
+      "line=${line%% #*}; cat \".e\"nv",
+      'a=${b%% #*} c="x\ny"\ncat .env\necho "z"',
+      "echo `ls # x`; cat .env",
+      "echo a\r# x; cat .env",
+      'cat "server key.pem"',
+      'cat ~/Library/"Application Support"/Firefox/profiles.ini',
+      "grep --regexp=KEY .env",
+      "sed --expression=p .env",
+      "grep -f .env x",
+      `cat .${"{1..2}?".repeat(20)}Q .env`,
+    ]) {
+      expect({ command, code: code(command) }).toEqual({ command, code: "secret_file" });
+    }
+    for (const command of ["r''m -rf dist", 'r""m -rf dist', "{rm,-rf,dist}", "r\\\nm -rf dist", "$'rm' -rf dist", "rm -{r,f} dist", 'bash -c "\\"rm\\" -rf dist"', "bash -c $'cd x\\nrm -rf dist'", `cat ${"{a,b}".repeat(40)}`]) {
+      expect({ command, code: code(command) }).toEqual({ command, code: "destructive_shell" });
+    }
+    expect(code("{open,-a,Calculator}")).toBe("unconfined_command");
+    expect(code('g""it push')).toBe("uses_logins");
+    expect(code("ssh-add")).toBe("uses_logins");
+    expect(code('line=${line%% #*}; bash -c "open ."')).toBe("unconfined_command");
+    for (const command of [
+      "mkdir -p src/{a,b/{c,d}}",
+      "ls *.{ts,tsx} file{1..3}.txt",
+      "git show HEAD@{1}",
+      "echo ${HOME} ${X:-a,b}",
+      `curl -s -d '{"a":1,"b":{"c":2,"d":3}}' http://localhost:3000`,
+      `curl -s -d "{\"a\":1,\"b\":2}" http://localhost:3000`,
+      "awk '{print $1,$2}' a.txt",
+      'git commit -m ""',
+      'grep -r "" src',
+      "grep -rn .env src",
+      "npm test # don't run rm\nls # it's done",
+      "cp .env.example{,.bak}",
+      'git commit -m "remove server key.pem"',
+      'echo "${#a} $#"',
+      "jq --arg k v 'to_entries[] | .key' a.json",
+      'psql -c "select a.key"',
+      `python3 - <<'E'\nprint({"a":{"b":1,"c":[2,3]}})\nE`,
+    ]) {
+      expect({ command, code: code(command) }).toEqual({ command, code: undefined });
+    }
   });
 
   test("the folders above credentials can be used but not moved away", () => {
@@ -249,9 +353,9 @@ describe("Tool execution safety", () => {
     await call({ command: "brew install jq", outsideSandbox: true }, "allow-once");
     await call({ command: "brew install jq", outsideSandbox: true }, "deny");
     expect(access).toEqual([
-      [undefined, { allowAppLaunch: true, allowCredentials: false }],
-      [undefined, { allowAppLaunch: false, allowCredentials: true }],
-      ["unrestricted", { allowAppLaunch: false, allowCredentials: false }],
+      [undefined, { allowAppLaunch: true, allowCredentials: false, readableCredentials: [] }],
+      [undefined, { allowAppLaunch: false, allowCredentials: true, readableCredentials: [] }],
+      ["unrestricted", { allowAppLaunch: false, allowCredentials: false, readableCredentials: [] }],
     ]);
   });
 

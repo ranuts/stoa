@@ -372,7 +372,7 @@ export async function executeSingleToolCall(
                       signal: ctx.abortSignal,
                       allowSensitiveRead: approvedSensitiveRead,
                       // Such a command is high risk, so it only gets here once the user approved it
-                      ...(tc.name === "run_shell" ? shellAccess(tc.args) : {}),
+                      ...(tc.name === "run_shell" ? shellAccess(tc.args, ctx.workspaceDir) : {}),
                       cloudSearch: ctx.cloudSearch,
                     },
                   );

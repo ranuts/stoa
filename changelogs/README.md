@@ -4,6 +4,7 @@ Process notes, architecture decisions, and verification logs for `chaxus/stoa`.
 
 | Date | Entry | Summary |
 | --- | --- | --- |
+| 2026-12-29 | [narrow-credential-access](2026-12-29-narrow-credential-access.md) | Open only the credential file a command names, and judge shell commands by what the shell makes of quotes and braces. |
 | 2026-12-29 | [fix-running-command-overflow](2026-12-29-fix-running-command-overflow.md) | Keep long and multi-line running commands on one line inside the window. |
 | 2026-12-29 | [follow-cli-permission-mode](2026-12-29-follow-cli-permission-mode.md) | Auto keeps the permission mode configured in Claude Code and other CLIs instead of switching them to accept-edits, which asked about high-risk shell commands |
 | 2026-12-29 | [live-claude-models-and-silent-failure-fixes](2026-12-29-live-claude-models-and-silent-failure-fixes.md) | List the models and versions the installed Claude Code reports instead of three fixed aliases; keep undo backups on cleanup, drop the previous computer's threads on switch, name unreadable attachments, and keep web app input |

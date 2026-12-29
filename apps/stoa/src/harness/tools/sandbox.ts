@@ -421,6 +421,21 @@ export const SENSITIVE_HOME_REL_PATHS = [
   "Library/Messages",
 ] as const;
 
+/** The path as the sandbox writes it if it hides it from commands, else null. */
+export function hiddenCredentialPath(filePath: string, home = os.homedir()): string | null {
+  const homeDir = normalizePosixPath(home);
+  const segments = normalizePosixPath(filePath).split("/");
+  const names = segments.map(foldPath);
+  for (const rel of SENSITIVE_HOME_REL_PATHS) {
+    const root = `${homeDir}/${rel}`;
+    const rootNames = root.split("/").map(foldPath);
+    if (rootNames.every((name, i) => name === names[i])) {
+      return [root, ...segments.slice(rootNames.length)].join("/");
+    }
+  }
+  return null;
+}
+
 /** Read when a shell or git starts or the user logs in, so a change there would run outside the sandbox later. */
 export const HOME_STARTUP_PATHS = [
   ".zshrc",
@@ -548,6 +563,21 @@ export function isSensitivePath(resolvedPath: string): boolean {
   );
 }
 
+/** Compared step by step: a pattern of many `*` would keep a regular expression busy for minutes. */
+function globMatches(pattern: string[], name: string): boolean {
+  let ends = new Set([0]);
+  for (const part of pattern) {
+    const next = new Set<number>();
+    for (const at of ends) {
+      if (part === "*") for (let i = at; i <= name.length; i++) next.add(i);
+      else if (at < name.length && (part === "?" || part.startsWith("[") || part === name[at])) next.add(at + 1);
+    }
+    if (next.size === 0) return false;
+    ends = next;
+  }
+  return ends.has(name.length);
+}
+
 /** Whether a shell pattern such as `.env*` can stand for a file that usually holds credentials. */
 export function globMatchesSensitiveName(word: string): boolean {
   const name = foldPath(word).split("/").pop() ?? "";
@@ -555,14 +585,8 @@ export function globMatchesSensitiveName(word: string): boolean {
   // `*` and `*.json` match nearly everything, so they say nothing about credentials
   if (literal === name || /^\*\.\w+$/.test(name)) return false;
   if (!name.startsWith(".") && literal.length < 3) return false;
-  const source = name
-    .split(/(\[[^\]]*\]|[*?])/)
-    .map((part) =>
-      part === "*" ? ".*" : part === "?" || part.startsWith("[") ? "." : part.replace(/[.+^${}()|\\\]]/g, "\\$&"),
-    )
-    .join("");
-  const re = new RegExp(`^${source}$`);
-  return [...SENSITIVE_FILENAMES, ...SENSITIVE_DIR_SEGMENTS].some((known) => re.test(known));
+  const pattern = name.match(/\[[^\]]+\]|[\s\S]/g) ?? [];
+  return [...SENSITIVE_FILENAMES, ...SENSITIVE_DIR_SEGMENTS].some((known) => globMatches(pattern, known));
 }
 
 /**
