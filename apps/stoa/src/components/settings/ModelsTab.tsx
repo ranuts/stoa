@@ -488,7 +488,7 @@ export function ModelsTab(props: SettingsModalProps) {
         <View class="flex-col gap-3">
           <Text class="text-xs text-muted-foreground">{L("models.cloudIntro")}</Text>
 
-          {/* Official Subscription CLI Backends (Route B: spawns native `claude` / `codex` / `gemini` binaries) */}
+          {/* Official Subscription CLI Backends (Route B: spawns native `claude` / `codex` / `agy` binaries) */}
           <If when={props.desktop}>
             <CliBackendsCard
               desktop={props.desktop}

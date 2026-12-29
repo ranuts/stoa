@@ -1,4 +1,3 @@
-import type { CliPermission } from "@stoa/core/protocol";
 import { cleanup, effect, signal, Text, View, type ViewRef } from "nsh";
 import { Switch } from "nsh/base";
 import { isMobilePlatform } from "../../platform";
@@ -8,9 +7,8 @@ import type { DiscoveredGguf, DownloadProgress, LocalModelPaths, SpecMode } from
 import type { ContextMode, HardwareProfile } from "../../inference/fit";
 import type { ConnectedMobilePeer } from "../../gateway";
 import type { GmailSession } from "../../gmail";
-import type { I18nKey, Locale, UiStrings } from "../../i18n";
+import { type I18nKey, type Locale, tr, type UiStrings } from "../../i18n";
 import type { RemoteDesktopConfig } from "../../remote-client";
-import type { McpServerConnection } from "../../mcp";
 import type { McpRegistryConnection, McpRegistryEntry } from "../../mcp-registry";
 import type { StdioMcpConnection } from "../../mcp-stdio";
 import type { ModelSpec } from "../../inference/models";
@@ -74,9 +72,7 @@ export interface SettingsModalProps {
   cloudVoice: () => boolean;
   onToggleCloudVoice: () => void;
   permissionMode: () => "ask" | "readonly" | "auto";
-  onSetPermissionMode: (mode: CliPermission) => void;
-  cliFollowsOwn: () => boolean;
-  onSetCliFollowsOwn: (follows: boolean) => void;
+  onSetPermissionMode: (mode: "ask" | "readonly" | "auto") => void;
   midStreamBehavior: () => MidStreamBehavior;
   onSetMidStreamBehavior: (mode: MidStreamBehavior) => void;
   processView: () => ProcessView;
@@ -125,11 +121,9 @@ export interface SettingsModalProps {
   onToggleStrictJson: () => void;
   cachePrompt: () => boolean;
   onToggleCachePrompt: () => void;
-  onSaveKvSlot: () => void;
-  onRestoreKvSlot: () => void;
-  mcpUrl: () => string;
-  mcpConn: () => McpServerConnection | null;
-  onConnectMcp: (url: string) => void;
+  /** The CLI that answers, for the settings it ignores. */
+  cliName: () => string | null;
+  onConnectApp: (appId: string) => void;
   mcpRegistryEntries?: () => McpRegistryEntry[];
   mcpRegistryConns?: () => McpRegistryConnection[];
   onAddMcpRegistryEntry?: (entry: McpRegistryEntry) => void;
@@ -212,6 +206,17 @@ export function SettingsPageHeader(p: { title: string; right?: JSX.Element }) {
 
 /** The section a search result leads to; its label scrolls into view and clears it. */
 export const sectionToShow = signal<I18nKey | null>(null);
+
+/** Says that the settings next to it do nothing while a CLI answers. */
+export function CliIgnoresNote(props: { locale: () => Locale; cliName: () => string | null }) {
+  return (
+    <If when={props.cliName() !== null}>
+      <Text class="text-xs text-muted-foreground">
+        {tr(props.locale(), "settings.cliIgnores", { name: props.cliName() ?? "" })}
+      </Text>
+    </If>
+  );
+}
 
 export function SectionLabel(p: { title: string; id?: I18nKey }) {
   let ref: ViewRef | null = null;

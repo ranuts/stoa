@@ -23,7 +23,6 @@ import {
   shellAccess,
   saveWriteBackup,
 } from "./hitl";
-import { callMcpTool, type McpServerConnection } from "../mcp";
 import { callChromeMcpTool, type StdioMcpConnection } from "../mcp-stdio";
 import type { CloudSearchConfig } from "../web";
 import type { ArtifactItem, PlanStep, Session, ToolCallRecord } from "../types";
@@ -54,7 +53,6 @@ export interface SingleToolExecutionContext {
   assistantMsgId: string;
   permissionMode: "ask" | "readonly" | "auto";
   workspaceDir: string;
-  mcpConn: McpServerConnection | null;
   chromeMcpConn: StdioMcpConnection | null;
   callExtraMcpTool?: (toolName: string, rawArgs: string) => Promise<string | null>;
   cloudSearch?: CloudSearchConfig;
@@ -333,15 +331,12 @@ export async function executeSingleToolCall(
           ctx.callExtraMcpTool && isExternalTool(tc.name)
             ? await stoppable(ctx.callExtraMcpTool(tc.name, tc.args))
             : null;
-        const isMcp = extraOut === null && tc.name.startsWith("mcp__") && ctx.mcpConn !== null;
         const isChrome =
           extraOut === null && tc.name.startsWith("chrome__") && ctx.chromeMcpConn !== null;
         rawOut =
           extraOut !== null
             ? extraOut
-            : isMcp
-              ? await stoppable(callMcpTool(ctx.mcpConn!.url, tc.name, tc.args))
-              : isChrome
+            : isChrome
                 ? await stoppable(callChromeMcpTool(tc.name, tc.args))
                 : await runLocalTool(
                     tc.name,

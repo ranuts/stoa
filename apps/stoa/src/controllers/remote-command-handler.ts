@@ -1,10 +1,13 @@
 import { batch } from "nsh";
+import { createPromptMemory } from "@stoa/core/protocol";
+import { parseCliBaseUrl } from "../cli-backend";
 import type { RemoteIncomingCommand } from "../gateway";
 import { CLOUD_PROVIDERS, type CloudProviderId } from "../inference/cloud-presets";
 import type { ModelSpec } from "../inference/models";
 import { phoneCommandProblem } from "../remote-client";
 import { withOpenThread, withOpenWork } from "../remote-sessions";
 import { makeSession, nextId, type AppStore } from "../store/useAppStore";
+import { isReadonlyLocked, mayPhoneChoose } from "./phone-limits";
 import type { ImageAttachment } from "../types";
 
 export interface RemoteCommandContext {
@@ -20,6 +23,8 @@ export interface RemoteCommandContext {
   startLocalModel: (spec: ModelSpec) => void;
   activateCloudModel: (providerId: CloudProviderId, modelName: string) => void;
 }
+
+const takenPrompts = createPromptMemory();
 
 /** Shows a phone's prompt in its thread with the reason why it did not run: the thread is what the phone sees. */
 async function refusePrompt(
@@ -56,7 +61,11 @@ export function dispatchRemoteCommand(cmd: RemoteIncomingCommand, ctx: RemoteCom
   const { store } = ctx;
   switch (cmd.type) {
     case "prompt": {
-      const { sessionId } = cmd;
+      const { sessionId, requestId } = cmd;
+      if (requestId) {
+        if (takenPrompts.has(requestId)) return;
+        takenPrompts.add(requestId);
+      }
       if (sessionId) ctx.keepDeletedSession(sessionId);
       batch(() => {
         if (sessionId && !store.sessions().some((s) => s.id === sessionId)) {
@@ -115,7 +124,10 @@ export function dispatchRemoteCommand(cmd: RemoteIncomingCommand, ctx: RemoteCom
       return;
     }
     case "set_permission": {
+      if (cmd.mode === "ask" && isReadonlyLocked(store)) return;
+      if (cmd.mode === store.permissionMode()) return;
       ctx.setPermissionMode(cmd.mode);
+      store.isReadonlyFromPhone.set(cmd.mode === "readonly");
       return;
     }
     case "set_auto_route": {
@@ -137,7 +149,7 @@ export function dispatchRemoteCommand(cmd: RemoteIncomingCommand, ctx: RemoteCom
       if (cmd.modelId.startsWith("local:")) {
         const targetId = cmd.modelId.slice("local:".length);
         const spec = store.allModels().find((m) => m.id === targetId);
-        if (!spec) return;
+        if (!spec || !mayPhoneChoose(store, null)) return;
         batch(() => {
           store.autoRoute.set(false);
           store.routeTarget.set("local");
@@ -149,7 +161,9 @@ export function dispatchRemoteCommand(cmd: RemoteIncomingCommand, ctx: RemoteCom
         if (idx > 0) {
           const provId = rest.slice(0, idx) as CloudProviderId;
           const modelName = rest.slice(idx + 1);
-          if (!modelName || !CLOUD_PROVIDERS.some((p) => p.id === provId)) return;
+          const provider = CLOUD_PROVIDERS.find((p) => p.id === provId);
+          if (!modelName || !provider) return;
+          if (!mayPhoneChoose(store, parseCliBaseUrl(provider.baseUrl))) return;
           store.autoRoute.set(false);
           ctx.activateCloudModel(provId, modelName);
         }

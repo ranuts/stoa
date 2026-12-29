@@ -38,7 +38,6 @@ async function call(name: string, args: Record<string, string>, sessionId = "thr
     assistantMsgId: "m",
     permissionMode: "auto",
     workspaceDir: `${root}/ws`,
-    mcpConn: null,
     chromeMcpConn: null,
     contextTokens: 32_000,
     executedTools,

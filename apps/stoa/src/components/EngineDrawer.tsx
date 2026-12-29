@@ -92,7 +92,7 @@ const SETTINGS_SEARCH_INDEX: SettingsSearchEntry[] = [
   { tab: "memory", section: "settings.customSkills", titleEn: "Slash commands", titleZh: "斜杠命令", keywords: "技能 指令 slash command skill prompt template" },
   { tab: "memory", section: "advanced.sectionIntelligence", titleEn: "Long documents", titleZh: "长文档按需查找", keywords: "检索 rag document embedding retrieval" },
   { tab: "models", modelsSubTab: "local", titleEn: "Automatic choice and local models", titleZh: "自动选模型、本地模型", keywords: "auto-route autoroute 智能路由 路由 local gguf download qwen llama mlx huggingface import" },
-  { tab: "models", modelsSubTab: "cloud", titleEn: "Subscriptions (Claude, Codex, Gemini)", titleZh: "订阅（Claude、Codex、Gemini）", keywords: "官方 cli claude codex gemini subscription oauth subprocess" },
+  { tab: "models", modelsSubTab: "cloud", titleEn: "Subscriptions (Claude, Codex, Antigravity)", titleZh: "订阅（Claude、Codex、Antigravity）", keywords: "官方 cli claude codex antigravity agy subscription oauth subprocess" },
   { tab: "models", modelsSubTab: "cloud", titleEn: "Cloud providers and backup order", titleZh: "云端服务商与备用顺序", keywords: "容灾 降级 cloud api key openrouter oauth deepseek openai claude glm kimi grok magpie ollama lmstudio litellm failover priority" },
   { tab: "integrations", section: "connectors.title", titleEn: "Chrome, Gmail, GitHub and Context7", titleZh: "Chrome、Gmail、GitHub 和 Context7", keywords: "连接 chrome gmail github context7 browser mcp connector" },
   { tab: "integrations", section: "searchApi.title", titleEn: "Web search service (Tavily / Brave)", titleZh: "联网搜索服务（Tavily / Brave）", keywords: "api key 密钥 web search tavily brave grounding" },
@@ -148,7 +148,6 @@ export function EngineDrawer(props: SettingsModalProps) {
     let n = 0;
     if (props.chromeMcpConn()) n++;
     if (props.gmailSession?.()) n++;
-    if (props.mcpConn()) n++;
     const regConns = props.mcpRegistryConns?.() ?? [];
     n += regConns.filter((c) => c.status === "connected").length;
     return n;

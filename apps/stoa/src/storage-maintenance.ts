@@ -1,11 +1,13 @@
 import * as fs from "fs/promises";
 import process from "process";
+import { attachmentOfFile, referencedAttachments } from "./attachment-files";
 import { sha256Hex } from "./gateway-credentials";
 import { CLOUD_PROVIDERS } from "./inference/cloud-presets";
 import type { DiscoveredGguf } from "./inference/engine";
 import { SESSION_SLOT_PREFIX } from "./inference/kv-cache";
 import { loadCloudApiKeySecure, saveCloudApiKeySecure } from "./keychain";
 import { isDesktopPlatform } from "./platform";
+import { betweenSaves } from "./storage";
 import type { Session } from "./types";
 
 export interface LocalModelFileEntry {
@@ -561,11 +563,9 @@ export async function clearAllStoredCredentials(): Promise<number> {
   return existing.length;
 }
 
-const ATTACHMENT_REF_RE = /attachment:\/\/([a-zA-Z0-9_-]+\.b64)/g;
-
 /**
- * Garbage-collects orphaned externalized image attachments (`${dataDir}/attachments/*.b64`)
- * that are no longer referenced by any persisted thread JSONL file and are older than `graceMs`.
+ * Deletes pictures in `${dataDir}/attachments` that no thread and no composer shows any more and
+ * that are older than `graceMs`.
  */
 export async function cleanupOrphanAttachments(
   customDataDir?: string,
@@ -574,29 +574,18 @@ export async function cleanupOrphanAttachments(
   const dataDir = resolveDataDir(customDataDir);
   if (!dataDir) return { freedBytes: 0, removedFiles: 0 };
 
-  const attachments = await scanFlatDir(`${dataDir}/attachments`, (name) => name.endsWith(".b64"));
+  const attachments = await scanFlatDir(`${dataDir}/attachments`, (name) => attachmentOfFile(name) !== null);
   if (attachments.files.length === 0) return { freedBytes: 0, removedFiles: 0 };
 
-  const threads = await scanFlatDir(`${dataDir}/threads`, (name) => name.endsWith(".jsonl"));
-  const referenced = new Set<string>();
-  for (const tf of threads.files) {
-    try {
-      const content = await fs.readFile(tf.path, "utf8");
-      if (!content.includes("attachment://")) continue;
-      for (const m of content.matchAll(ATTACHMENT_REF_RE)) {
-        if (m[1]) referenced.add(m[1]);
-      }
-    } catch {
-      // If any thread file cannot be read, bail out safely to avoid deleting live attachments
-      return { freedBytes: 0, removedFiles: 0 };
-    }
-  }
+  // Without knowing what is in use nothing may go
+  const referenced = await referencedAttachments(dataDir).catch(() => null);
+  if (!referenced) return { freedBytes: 0, removedFiles: 0 };
 
   const now = opts?.now ?? Date.now();
   const graceMs = opts?.graceMs ?? 24 * 60 * 60_000;
   const cutoff = now - graceMs;
   const orphans = attachments.files.filter(
-    (f) => !referenced.has(f.name) && f.mtimeMs < cutoff,
+    (f) => !referenced.has(attachmentOfFile(f.name) ?? "") && f.mtimeMs < cutoff,
   );
   return unlinkScannedFiles(orphans);
 }
@@ -625,7 +614,8 @@ export async function runStartupStorageMaintenance(
     customTmpDir !== undefined || isDesktopPlatform()
       ? scanTempArtifactHtmls(customTmpDir)
       : Promise.resolve({ bytes: 0, count: 0, files: [] }),
-    cleanupOrphanAttachments(dataDir, { graceMs: opts?.attachmentGraceMs, now }),
+    // A save in between could move a picture from the composer to its thread
+    betweenSaves(() => cleanupOrphanAttachments(dataDir, { graceMs: opts?.attachmentGraceMs, now })),
   ]);
 
   const newestSessionSlots = new Set(

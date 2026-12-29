@@ -6,7 +6,6 @@ export type RouteKind = "vision" | "long" | "hard" | "chat";
 export interface RouteAdvice {
   suggestedRoute: RouteTarget;
   suggestedModelId?: string;
-  enableThinking: boolean;
   maxTokens: number;
   kind: RouteKind;
 }
@@ -97,8 +96,7 @@ function pickLocalModel(
 }
 
 /**
- * Zero-latency capability-aware router that selects optimal Thinking budget and
- * recommends model/route switches based on prompt shape, attachments, cloud readiness,
+ * Zero-latency capability-aware router that recommends model/route switches based on prompt shape, attachments, cloud readiness,
  * and currently downloaded local models.
  */
 export function recommendRoute(
@@ -113,7 +111,6 @@ export function recommendRoute(
     return {
       suggestedRoute: "local",
       suggestedModelId: pickLocalModel(hints, "vision", estTokens),
-      enableThinking: false,
       maxTokens: 0,
       kind: "vision",
     };
@@ -125,14 +122,12 @@ export function recommendRoute(
       return {
         suggestedRoute: "local",
         suggestedModelId: pickLocalModel(hints, "long", estTokens),
-        enableThinking: false,
         maxTokens: 0,
         kind: "long",
       };
     }
     return {
       suggestedRoute: "cloud",
-      enableThinking: false,
       maxTokens: 0,
       kind: "long",
     };
@@ -142,7 +137,6 @@ export function recommendRoute(
     return {
       suggestedRoute: "local",
       suggestedModelId: pickLocalModel(hints, "hard", estTokens),
-      enableThinking: true,
       maxTokens: 0,
       kind: "hard",
     };
@@ -151,7 +145,6 @@ export function recommendRoute(
   return {
     suggestedRoute: "local",
     suggestedModelId: pickLocalModel(hints, "chat", estTokens),
-    enableThinking: false,
     maxTokens: 0,
     kind: "chat",
   };

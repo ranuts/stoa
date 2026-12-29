@@ -2,6 +2,7 @@ import { lastReply } from "../task-state";
 import { expect, test } from "nsh/test";
 import en from "../../locales/en.json";
 import { SLASH_COMMANDS } from "../commands";
+import { CLOUD_PROVIDERS } from "../inference/cloud-presets";
 import { createAppStore } from "../store/useAppStore";
 import { dispatchRemoteCommand } from "./remote-command-handler";
 import type { ApprovalOutcome } from "../harness";
@@ -57,6 +58,13 @@ test("dispatchRemoteCommand handles prompt, approval, answer, abort, turn option
     ctx,
   );
   expect(prompts.at(-1)).toEqual({ text: "", sid: "remote-s1", images: [sampleImg] });
+
+  // 1c. One that comes again under its id, after the gateway forgot it, runs once
+  const before = prompts.length;
+  for (const requestId of ["again-1", "again-1", "again-2"]) {
+    dispatchRemoteCommand({ type: "prompt", sessionId: "remote-s1", text: "Once", requestId }, ctx);
+  }
+  expect(prompts.length - before).toBe(2);
 
   // 2. Approval only resolves matching approvalId
   let resolvedApproval: ApprovalOutcome | null = null;
@@ -189,4 +197,59 @@ test("a command refused below a running reply does not stand for that reply", as
   ]);
   expect((await send("/clear")).length).toBe(4);
   expect(lastReply(store.sessions()[0])?.id).toBe("a");
+});
+
+/** A computer where phones choose models and permissions, as the app wires it up. */
+function limitedDesktop() {
+  const { store, ctx } = desktop();
+  store.routeTarget.set("cloud");
+  const use = (baseUrl: string) => store.cloudConfig.set({ baseUrl, model: "m", apiKey: "" });
+  const phone = {
+    ...ctx,
+    setPermissionMode: (mode: "ask" | "readonly" | "auto") => store.permissionMode.set(mode),
+    activateCloudModel: (id: string) => use(CLOUD_PROVIDERS.find((p) => p.id === id)?.baseUrl ?? ""),
+  };
+  const choose = (provider: string) => {
+    dispatchRemoteCommand({ type: "select_model", modelId: `cloud:${provider}:m` }, phone);
+    return CLOUD_PROVIDERS.find((p) => p.baseUrl === store.cloudConfig().baseUrl)?.id;
+  };
+  const allow = (mode: "ask" | "readonly") => {
+    dispatchRemoteCommand({ type: "set_permission", mode }, phone);
+    return store.permissionMode();
+  };
+  choose("openai");
+  return { store, choose, allow };
+}
+
+test("read-only set at the computer cannot be left from a phone, whatever it chooses", () => {
+  const { store, choose, allow } = limitedDesktop();
+  store.permissionMode.set("readonly");
+  expect([choose("claude-cli"), allow("ask"), choose("claude-cli")]).toEqual(["openai", "readonly", "openai"]);
+  // Asking for what is set already does not make it the phone's own
+  expect([allow("readonly"), allow("ask")]).toEqual(["readonly", "readonly"]);
+  store.pickCliMode("claude", "plan");
+  expect(choose("claude-cli")).toBe("claude-cli");
+});
+
+test("a CLI that may only look is not swapped from a phone for a model that may act", () => {
+  const { store, choose } = limitedDesktop();
+  store.pickCliMode("claude", "plan");
+  expect(choose("claude-cli")).toBe("claude-cli");
+  expect([choose("agy-cli"), choose("openai")]).toEqual(["claude-cli", "claude-cli"]);
+  store.pickCliMode("agy", "plan");
+  expect(choose("agy-cli")).toBe("agy-cli");
+  store.pickCliMode("agy", null);
+  expect(choose("openai")).toBe("openai");
+});
+
+test("a phone may lift the read-only it set itself, and choose a CLI while nothing is limited", () => {
+  const { choose, allow } = limitedDesktop();
+  expect([allow("readonly"), allow("ask"), choose("claude-cli")]).toEqual(["readonly", "ask", "claude-cli"]);
+});
+
+test("a phone does not get past a CLI that may only look by setting read-only itself for a while", () => {
+  const { store, choose, allow } = limitedDesktop();
+  store.pickCliMode("claude", "plan");
+  expect(choose("claude-cli")).toBe("claude-cli");
+  expect([allow("readonly"), choose("openai")]).toEqual(["readonly", "claude-cli"]);
 });

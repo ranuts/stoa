@@ -5,6 +5,7 @@ import { scopeLabel } from "../../harness/memory";
 import { tr, type I18nKey } from "../../i18n";
 import { PRESETS } from "../../inference/presets";
 import {
+  CliIgnoresNote,
   ConfirmActionButton,
   SectionLabel,
   SettingsPageHeader,
@@ -62,6 +63,7 @@ export function MemoryTab(props: SettingsModalProps) {
         <View class="rounded-2xl bg-secondary">
           <View class="px-4 py-3 border-b border-border/60 flex-col gap-2">
             <Text class="text-sm font-medium text-foreground">{props.t().agentPreset}</Text>
+            <CliIgnoresNote locale={props.locale} cliName={props.cliName} />
             <View class="flex-row flex-wrap gap-1.5">
               <Each of={PRESETS} key={(p) => p.id}>
                 {(p) => {

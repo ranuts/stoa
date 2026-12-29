@@ -106,6 +106,64 @@ describe("Checkpoints write what changed and nothing else", () => {
     expect((await onDisk("t"))[0]).toEqual(look);
   });
 
+  // More than the runtime writes at once
+  const large = (fill: string, id = "img-big"): ImageAttachment => ({
+    ...picture(fill, id),
+    dataUrl: `data:image/png;base64,${fill.repeat(9 * 1024 * 1024)}`,
+  });
+
+  test("a very large picture is kept, in a message and in the composer", async () => {
+    const sent = [message("a", "look", [large("A")])];
+    const waiting = [large("B", "img-1"), picture("C", "img-2")];
+    await save([thread("t", sent)], { composer: { t: { draft: "", docs: [], images: waiting } } });
+    expect(problems).toEqual([]);
+    const state = await loadPersistedState(dir);
+    expect(state?.sessions[0].messages).toEqual(sent);
+    expect(state?.composer.t.images).toEqual(waiting);
+    expect(state?.lostAttachments).toEqual({});
+  });
+
+  test("a conversation that is too large says so and keeps no other one from being saved", async () => {
+    const problemsWithTitles: Array<[StorageProblem, string?]> = [];
+    onStorageProblem((...problem) => problemsWithTitles.push(problem));
+    const huge = message("a", "x".repeat(9 * 1024 * 1024));
+    await save([thread("huge", [huge]), thread("after", [message("b", "two")])]);
+    expect(problemsWithTitles).toEqual([["thread-too-large", "Title of huge"]]);
+    expect(await onDisk("after")).toEqual([message("b", "two")]);
+    const index = await fs.readFile(`${dir}/index.json`, "utf8");
+    expect(index).toContain("Title of huge");
+  });
+
+  const pictures = async () => (await fs.readdir(`${dir}/attachments`)).length;
+
+  test("deleting a conversation deletes its pictures, except those another one shows", async () => {
+    const store = createAppStore(false);
+    const shared = message("a", "look", [picture("A", "shared")]);
+    store.sessions.set([
+      thread("gone", [shared, message("b", "and", [large("B", "own")])]),
+      thread("fork", [shared]),
+      thread("draft", []),
+    ]);
+    store.activeSessionId.set("draft");
+    store.pendingImages.set([picture("C", "waiting")]);
+    await savePersistedState(snapshotAppStore(store), dir);
+    expect(await pictures()).toBe(4);
+    deleteSessionsWithUndo(store, ["gone"]);
+    await finishPendingDeletes();
+    expect(await pictures()).toBe(2);
+    expect(await onDisk("fork")).toEqual([shared]);
+    expect((await loadPersistedState(dir))?.composer.draft.images).toEqual([picture("C", "waiting")]);
+  });
+
+  test("a picture taken out of the composer is deleted, one that was sent stays", async () => {
+    const [sent, dropped] = [picture("A", "sent"), picture("B", "dropped")];
+    await save([thread("t", [])], { composer: { t: { draft: "", docs: [], images: [sent, dropped] } } });
+    expect(await pictures()).toBe(2);
+    await save([thread("t", [message("a", "look", [sent])])]);
+    expect(await pictures()).toBe(1);
+    expect((await onDisk("t"))[0].images).toEqual([sent]);
+  });
+
   test("the first save after launch leaves threads alone that did not change", async () => {
     await save([thread("same", [message("a", "one")]), thread("edited", [message("b", "two")])]);
     const store = await reopen();
@@ -224,7 +282,7 @@ describe("Checkpoints write what changed and nothing else", () => {
     await save([thread("t", [message("a", "my secret")])], {
       composer: { t: { draft: "sk-not-sent", docs: [], images: [] } },
     });
-    expect(await fs.readFile(`${dir}/index.json`, "utf8")).toContain("sk-not-sent");
+    expect(await fs.readFile(`${dir}/drafts.json`, "utf8")).toContain("sk-not-sent");
     expect(await backup()).not.toContain("sk-not-sent");
     expect(await backup()).not.toContain("my secret");
   });

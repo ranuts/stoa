@@ -1,3 +1,4 @@
+import { CliFolderError, CliModeError } from "../acp-client";
 import type { CliAgentId } from "../cli-backend";
 import { isReadOnlyShellCall } from "./hitl";
 import { recommendSamplingProfile } from "../inference/auto-tuner";
@@ -17,7 +18,6 @@ import {
 } from "./";
 import { tr, type I18nKey, type Locale } from "../i18n";
 import { selectRelevantMemories } from "./memory";
-import { mcpToolsToOpenAI, type McpServerConnection } from "../mcp";
 import {
   chromeMcpToolsToOpenAI,
   getLastChromeSearchDiagnostic,
@@ -51,7 +51,6 @@ import {
   recordProviderSuccess,
   type FailoverCandidate,
 } from "../inference/provider-pool";
-import type { CliPermission } from "@stoa/core/protocol";
 import {
   applyLocalRagIfLong, promptCharBudget,
   buildAttachedDocsBlock,
@@ -140,16 +139,15 @@ export interface AgentTurnContext {
   toolsEnabled: boolean;
   /** Read at every tool call, because the user may change it while the reply runs. */
   permissionMode: () => "ask" | "readonly" | "auto";
-  /** The same for a CLI model, which may follow the program's own setting. */
   /** Nobody may be there to answer: a scheduled task runs. */
   isUnattended?: () => boolean;
-  cliPermission: () => CliPermission;
+  /** The mode picked for a CLI; undefined leaves it to the program's own setting. */
+  cliMode: (agent: CliAgentId) => string | undefined;
   workspaceDir: string;
   workspaceFiles: string[];
   memories: MemoryItem[];
   systemPrompt: string;
   customSystemPrompt: string;
-  mcpConn: McpServerConnection | null;
   chromeMcpConn: StdioMcpConnection | null;
   extraMcpTools?: OpenAIToolDef[];
   callExtraMcpTool?: (toolName: string, rawArgs: string) => Promise<string | null>;
@@ -232,6 +230,14 @@ async function runAssistantTurn(ctx: AgentTurnContext, assistantId: string): Pro
   const deliverables: DeliverableFile[] = [];
   const publishedArtifacts: ArtifactItem[] = [];
   let ragExcerpts: Array<{ source: string; snippet: string }> = [];
+  /** Shown as they come, so that a reply that is stopped or fails still lists what it changed. */
+  const syncDeliverables = () => {
+    const snap = [...deliverables];
+    ctx.updateSession(sessionId, (s) => ({
+      ...s,
+      messages: s.messages.map((m) => (m.id === assistantMsg.id ? { ...m, deliverables: snap } : m)),
+    }));
+  };
   const recordDeliverable = (toolName: string, rawArgs: string, toolCallId: string) => {
     if (toolName !== "write_text_file" && toolName !== "edit_file") return;
     try {
@@ -243,6 +249,7 @@ async function runAssistantTurn(ctx: AgentTurnContext, assistantId: string): Pro
       const item: DeliverableFile = { path: p, action, toolCallId, timestamp: Date.now() };
       if (existingIdx >= 0) deliverables[existingIdx] = item;
       else deliverables.push(item);
+      syncDeliverables();
     } catch {
       // ignore malformed args
     }
@@ -256,17 +263,21 @@ async function runAssistantTurn(ctx: AgentTurnContext, assistantId: string): Pro
   };
 
   // Decided first: how much of the prompt fits depends on the model that receives it
+  // Read-only is Stoa's promise, which a CLI does not know of
+  const mayUseCloud =
+    isCloudConfigReady(ctx.cloudConfig, ctx.cloudProviderUrls) &&
+    !(ctx.permissionMode() === "readonly" && ctx.cloudConfig.baseUrl.startsWith("cli://"));
   const rec = ctx.autoRoute
     ? recommendRoute(userText, images.length > 0, {
         cachedLocalModels: ctx.cachedLocalModels,
-        hasReadyCloud: isCloudConfigReady(ctx.cloudConfig, ctx.cloudProviderUrls),
+        hasReadyCloud: mayUseCloud,
       })
     : null;
   let autoCloud = false;
   if (
     rec?.suggestedRoute === "cloud" &&
     ctx.routeTarget === "local" &&
-    isCloudConfigReady(ctx.cloudConfig, ctx.cloudProviderUrls)
+    mayUseCloud
   ) {
     // The user runs a local model, so text leaves this computer only when they say so
     const send = tr(ctx.locale, "notices.longTextCloud");
@@ -423,7 +434,7 @@ async function runAssistantTurn(ctx: AgentTurnContext, assistantId: string): Pro
   }
 
   let effectiveRoute: RouteTarget = goesToCloud ? "cloud" : ctx.routeTarget;
-  let effectiveThinking = ctx.enableThinking;
+  const effectiveThinking = ctx.enableThinking;
   let effectiveEffort: ReasoningEffort =
     ctx.reasoningEffort ?? (ctx.enableThinking ? "high" : "none");
   if (!effectiveThinking) effectiveEffort = "none";
@@ -433,14 +444,6 @@ async function runAssistantTurn(ctx: AgentTurnContext, assistantId: string): Pro
   let routeReason: string | undefined;
   let failoverFrom: string | undefined;
   if (rec) {
-    if (ctx.routeTarget === "local") {
-      effectiveThinking = rec.enableThinking;
-      effectiveEffort = rec.enableThinking
-        ? ctx.reasoningEffort && ctx.reasoningEffort !== "none"
-          ? ctx.reasoningEffort
-          : "high"
-        : "none";
-    }
     if (autoCloud) {
       actualModelName = ctx.cloudConfig.model || actualModelName;
       routeReason = tr(ctx.locale, ROUTE_REASONS[rec.kind]);
@@ -503,10 +506,6 @@ async function runAssistantTurn(ctx: AgentTurnContext, assistantId: string): Pro
   // Fits even when every character is a token
   const overflowPromptChars = Math.floor(contextTokens * 0.4);
 
-  const mergedMcpTools = [
-    ...(ctx.mcpConn ? mcpToolsToOpenAI(ctx.mcpConn.tools) : []),
-    ...(ctx.extraMcpTools ?? []),
-  ];
   const openAiTools = selectToolsForTurn({
     toolsEnabled: ctx.toolsEnabled,
     webSearchEnabled: ctx.webSearchEnabled,
@@ -515,7 +514,7 @@ async function runAssistantTurn(ctx: AgentTurnContext, assistantId: string): Pro
     permissionMode: ctx.permissionMode(),
     userText,
     routeTarget: effectiveRoute,
-    mcpTools: mergedMcpTools,
+    mcpTools: ctx.extraMcpTools ?? [],
     chromeMcpTools: ctx.chromeMcpConn ? chromeMcpToolsToOpenAI(ctx.chromeMcpConn.tools) : [],
   });
 
@@ -583,7 +582,16 @@ async function runAssistantTurn(ctx: AgentTurnContext, assistantId: string): Pro
 
   let hasRefusedCosts = false;
   /** A subscription costs nothing more; going from it to a price per token is the user's decision. */
-  const pickFallback = async (list: FailoverCandidate[]): Promise<FailoverCandidate | undefined> => {
+  const pickFallback = async (all: FailoverCandidate[]): Promise<FailoverCandidate | undefined> => {
+    if (activeBaseUrl.startsWith("cli://")) {
+      const { cliOnlyLooks, parseCliBaseUrl } = await import("../cli-backend");
+      const cli = parseCliBaseUrl(activeBaseUrl);
+      // Whoever takes over from a CLI that may only look could change files
+      if (cli && cliOnlyLooks(cli, ctx.cliMode(cli))) return undefined;
+    }
+    // Read-only is Stoa's promise; a CLI goes by its own permissions and might change files
+    const mayUseCli = ctx.permissionMode() !== "readonly" || activeBaseUrl.startsWith("cli://");
+    const list = mayUseCli ? all : all.filter((c) => !c.baseUrl.startsWith("cli://"));
     const next = list[0];
     if (!next || !isNonPerTokenProvider(activeProviderId)) return next;
     const free = list.find((c) => isNonPerTokenProvider(c.providerId));
@@ -684,7 +692,7 @@ async function runAssistantTurn(ctx: AgentTurnContext, assistantId: string): Pro
               // Never pollute external ACP/CLI agents with Stoa-internal tool instructions
               systemPrompt: cliUserSystem,
               workspaceDir: ctx.workspaceDir,
-              permissionMode: ctx.cliPermission,
+              mode: () => ctx.cliMode(cliAgent),
               reasoningEffort: effectiveEffort,
               resumeSessionId: invalidatedCliSessions.has(cliAgent)
                 ? undefined
@@ -747,6 +755,7 @@ async function runAssistantTurn(ctx: AgentTurnContext, assistantId: string): Pro
                   };
                   if (idx >= 0) deliverables[idx] = item;
                   else deliverables.push(item);
+                  syncDeliverables();
                 }
                 syncTools();
               },
@@ -844,7 +853,9 @@ async function runAssistantTurn(ctx: AgentTurnContext, assistantId: string): Pro
         // It may already have done part of the work, so asking again must not resume it
         if (askedCli && !ctx.abortSignal.aborted) forgetCliSession(askedCli);
         const errMsg = err instanceof Error ? err.message : String(err);
-        const canFailOver = !ctx.abortSignal.aborted && isFailoverEligibleError(errMsg);
+        // Another program would work with other permissions than the picked ones, or not in this folder either
+        const isFinal = err instanceof CliModeError || err instanceof CliFolderError;
+        const canFailOver = !ctx.abortSignal.aborted && !isFinal && isFailoverEligibleError(errMsg);
         if (canFailOver) recordProviderFailure(activeProviderId, errMsg);
         if (effectiveRoute === "cloud" && !emittedAnyDelta && !hasCliActed && canFailOver && ctx.cloudProviderKeys) {
           const fallbacks = buildCompliantFailoverCandidates({
@@ -990,7 +1001,6 @@ async function runAssistantTurn(ctx: AgentTurnContext, assistantId: string): Pro
                 return ctx.permissionMode();
               },
               workspaceDir: ctx.workspaceDir,
-              mcpConn: ctx.mcpConn,
               chromeMcpConn: ctx.chromeMcpConn,
               callExtraMcpTool: ctx.callExtraMcpTool,
               cloudSearch: ctx.searchApiConfig,
@@ -1162,7 +1172,9 @@ async function runAssistantTurn(ctx: AgentTurnContext, assistantId: string): Pro
       ? tr(ctx.locale, goesToCloud ? "task.cloudUnreachable" : "task.localOffline", {
           model: goesToCloud ? ctx.cloudConfig.model : "",
         })
-      : raw;
+      : err instanceof CliFolderError
+        ? tr(ctx.locale, "notices.folderOutsideHome", { folder: ctx.workspaceDir ?? "" })
+        : raw;
     const wasAborted = ctx.abortSignal.aborted;
     const safeStreamed = stripLeakedToolCalls(streamedContent);
     const shownContent = wasAborted ? safeStreamed : safeStreamed || `Error: ${msg}`;
@@ -1176,6 +1188,8 @@ async function runAssistantTurn(ctx: AgentTurnContext, assistantId: string): Pro
                 content: shownContent,
                 reasoning: streamedReasoning || undefined,
                 toolCalls: m.toolCalls,
+                deliverables: m.deliverables,
+                artifacts: m.artifacts,
                 supplements: m.supplements,
                 modelName: m.modelName,
                 interrupted: wasAborted || undefined,

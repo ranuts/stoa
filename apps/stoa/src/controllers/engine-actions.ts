@@ -1,8 +1,10 @@
 import * as fs from "fs/promises";
 import { batch, Clipboard } from "nsh";
+import os from "os";
 import { FileDialog } from "nsh/desktop";
+import { isInsideHome } from "../cli-backend";
 import { checkServerHealth, restoreKvSlot, saveKvSlot } from "../inference/client";
-import { CONNECTOR_CATALOG, findConnectorByUrl } from "../connectors";
+import { appServiceOf, CONNECTOR_CATALOG, type ConnectorCatalogEntry } from "../connectors";
 import {
   discoverExternalGgufs,
   downloadModelResumable,
@@ -13,6 +15,7 @@ import {
   stopManagedEngine,
 } from "../inference/engine";
 import {
+  generateGatewayToken,
   getGatewayAuthToken,
   loadOrCreateCompanionSecrets,
   retireRelayRoom,
@@ -21,17 +24,19 @@ import {
   stopLocalGateway,
   type RemoteIncomingCommand,
 } from "../gateway";
+import { createGatewayRestarter } from "./gateway-restart";
 import { SecretReadError } from "../gateway-credentials";
 import { loadRfbCredentialsSecure } from "../keychain";
 import { type I18nKey, tr } from "../i18n";
 import { isThreadOnScreen, notifyUser } from "../notifications";
 import { formatDisplayRemoteHost, saveCustomRelayUrl } from "../remote-client";
 import { lastReply } from "../task-state";
-import { connectMcpServer, disconnectMcpServer, McpClosedError } from "../mcp";
+import { McpClosedError } from "../mcp";
 import {
   connectMcpRegistryEntry,
   disconnectRegistryServer,
   loadMcpRegistryEntries,
+  mcpServerId,
   saveMcpRegistryEntries,
   type McpRegistryConnection,
   type McpRegistryEntry,
@@ -126,6 +131,10 @@ export function createEngineActions(hooks: EngineActionHooks, loadCredentials = 
     try {
       const picked = await FileDialog.openFolder({ title: store.t().workspaceFolder });
       if (!picked) return;
+      if (!isInsideHome(picked, os.homedir())) {
+        showNotice(tr(store.locale(), "notices.folderOutsideHome", { folder: picked }));
+        return;
+      }
       const activeId = store.activeSessionId();
       batch(() => {
         store.workspaceDir.set(picked);
@@ -394,10 +403,30 @@ export function createEngineActions(hooks: EngineActionHooks, loadCredentials = 
       }
       pairingRetryMs = PAIRING_RETRY_MIN_MS;
       await runGatewayTask(async () => {
-        if (isWaiting()) await startGatewayWithCurrentConfig(getGatewayAuthToken() ?? undefined);
+        if (!isWaiting()) return;
+        const authToken = getGatewayAuthToken() ?? undefined;
+        store.gatewayRunning.set(false);
+        try {
+          await startGatewayWithCurrentConfig(authToken);
+        } catch (err) {
+          gatewayRestarter.ended(authToken);
+          throw err;
+        }
       }).catch((err) => showNotice(err instanceof Error ? err.message : String(err)));
     }, pairingRetryMs);
   }
+
+  const gatewayRestarter = createGatewayRestarter({
+    start: (authToken) =>
+      runGatewayTask(async () => {
+        if (!store.gatewayRunning()) await startGatewayWithCurrentConfig(authToken);
+      }),
+    onGiveUp: () => {
+      const text = tr(store.locale(), "notices.gatewayLost");
+      showNotice(text);
+      notifyIfBackground("Stoa", text);
+    },
+  });
 
   async function startGatewayWithCurrentConfig(
     preserveAuthToken?: string,
@@ -420,12 +449,14 @@ export function createEngineActions(hooks: EngineActionHooks, loadCredentials = 
       store.pairingUnreadable.set(false);
     }
     const rfbCreds = await loadRfbCredentialsSecure().catch(() => ({ username: "", password: "" }));
+    // The clients of this start keep working after a restart only with the same token
+    const authToken = preserveAuthToken || generateGatewayToken();
     const url = await startLocalGateway({
       localUpstream: store.baseUrl(),
       cloudUpstream: store.cloudConfig().baseUrl,
       cloudApiKey: store.cloudConfig().apiKey,
       cloudModel: store.cloudConfig().model,
-      authToken: preserveAuthToken || undefined,
+      authToken,
       companionToken: pairing?.companionToken,
       e2eeKey: pairing?.e2eeKey,
       relayRoomId: pairing?.relayRoomId,
@@ -439,10 +470,13 @@ export function createEngineActions(hooks: EngineActionHooks, loadCredentials = 
       onRemoteCommand: hooks.onRemoteCommand,
       onPeersChange: (peers) => store.connectedMobilePeers.set(peers),
       onExit: () => {
+        const wasRunning = store.gatewayRunning();
         store.gatewayRunning.set(false);
         store.connectedMobilePeers.set([]);
+        if (wasRunning) gatewayRestarter.ended(authToken);
       },
     });
+    gatewayRestarter.started();
     store.gatewayRunning.set(true);
     if (forceRotateCompanion && !pairing?.saved) showNotice(tr(store.locale(), "notices.pairingNotSaved"));
     return url;
@@ -483,8 +517,9 @@ export function createEngineActions(hooks: EngineActionHooks, loadCredentials = 
 
   /** Opens the gateway to phones or closes it again. API clients on this computer keep their token. */
   async function togglePhoneAccess() {
+    const plannedAuthToken = gatewayRestarter.cancel();
     const next = !(store.gatewayRunning() && store.phoneAccess() && !store.pairingUnreadable());
-    const existingAuthToken = getGatewayAuthToken() ?? undefined;
+    const existingAuthToken = getGatewayAuthToken() ?? plannedAuthToken;
     store.phoneAccess.set(next);
     store.gatewayRunning.set(false);
     store.connectedMobilePeers.set([]);
@@ -502,6 +537,7 @@ export function createEngineActions(hooks: EngineActionHooks, loadCredentials = 
 
   let gatewayStopArmedAt = 0;
   async function toggleGateway() {
+    const plannedAuthToken = gatewayRestarter.cancel();
     if (store.gatewayRunning()) {
       if (store.phoneAccess() && !store.pairingUnreadable() && Date.now() - gatewayStopArmedAt > 4000) {
         gatewayStopArmedAt = Date.now();
@@ -518,7 +554,7 @@ export function createEngineActions(hooks: EngineActionHooks, loadCredentials = 
       return;
     }
     try {
-      const url = await startGatewayWithCurrentConfig();
+      const url = await startGatewayWithCurrentConfig(plannedAuthToken);
       store.gatewayAutoStart.set(true);
       showNotice(tr(store.locale(), "notices.gatewayOnline", { url }));
     } catch (err) {
@@ -549,6 +585,7 @@ export function createEngineActions(hooks: EngineActionHooks, loadCredentials = 
               : tr(store.locale(), "remote.switchedLan"),
           );
         } catch (err) {
+          gatewayRestarter.ended(existingAuthToken);
           showNotice(err instanceof Error ? err.message : String(err));
         }
       });
@@ -569,44 +606,65 @@ export function createEngineActions(hooks: EngineActionHooks, loadCredentials = 
     return clears === credentialClears ? saved : {};
   }
 
-  async function handleConnectMcp(url: string) {
-    store.mcpUrl.set(url);
-    const usesGhFallback = findConnectorByUrl(url)?.cliTokenFallback === "gh";
-    const owner = { name: url, url };
-    const connect = async (credentials: McpCredentials) => {
-      const conn = await connectMcpServer(url, mcpTokenSource(owner, credentials));
-      store.mcpConn.set(conn);
-      return conn;
-    };
-
+  /** Listed apps are services like the user's own, so they connect side by side and again at every start. */
+  async function handleConnectApp(appId: string) {
+    const app = CONNECTOR_CATALOG.find((c) => c.id === appId);
+    // A second click would open a second sign-in and drop the first
+    if (!app?.defaultMcpUrl || connectingApps.has(appId)) return;
+    connectingApps.add(appId);
     try {
-      let credentials = await readCredentials(owner);
-      if (usesGhFallback && !credentials.accessToken) {
-        const accessToken = await tryReadLocalGhToken();
-        if (accessToken) {
-          credentials = { accessToken };
-          showNotice(tr(store.locale(), "connectors.githubGhReused"));
-        }
-      }
-      try {
-        showConnected(await connect(credentials));
-      } catch (firstErr) {
-        if (firstErr instanceof McpClosedError) return;
-        const errText = firstErr instanceof Error ? firstErr.message : String(firstErr);
-        const isRefused = /\b401\b/.test(errText);
-        // A 403 with a token means it may not do this, which another sign-in does not change
-        const mayNeedSignIn = !credentials.accessToken && (/\b403\b/.test(errText) || usesGhFallback);
-        if (!isRefused && !mayNeedSignIn) throw firstErr;
-
-        // Standard MCP OAuth 2.1 + PKCE browser sign-in
-        const oauth = await runMcpOAuthFlow(url, showNotice);
-        const kept = await saveMcpCredentials(owner, oauth);
-        showConnected(await connect(oauth), kept);
-      }
-    } catch (err) {
-      showNotice(tr(store.locale(), "notices.mcpError", { name: "MCP", error: describeMcpError(err) }));
+      await connectApp(app);
+    } finally {
+      connectingApps.delete(appId);
     }
   }
+
+  const connectingApps = new Set<string>();
+  async function connectApp(app: ConnectorCatalogEntry) {
+    const services = store.mcpRegistryEntries();
+    const existing = appServiceOf(app, services);
+    const name = services.some((e) => e.name === app.name) ? `${app.name} (${app.id})` : app.name;
+    const entry: McpRegistryEntry = existing
+      ? { ...existing, enabled: true }
+      : { id: mcpServerId(name), name, transport: "http", url: app.defaultMcpUrl, enabled: true };
+    batch(() => {
+      store.mcpRegistryEntries.set([...services.filter((e) => e !== existing), entry]);
+      // Without a connection the app shows as being connected
+      store.mcpRegistryConns.update((list) => list.filter((c) => c.id !== entry.id));
+    });
+    const { conn, kept } = await connectMcpEntry(entry, true);
+    if (!isInUse(entry)) return;
+    showEntryConnection(entry, conn, kept);
+    // One that never worked is not tried again at every start
+    if (!existing && conn.status === "error") {
+      disconnectRegistryServer(entry.id);
+      store.mcpRegistryEntries.update((list) => list.filter((e) => e !== entry));
+      store.mcpRegistryConns.update((list) => list.filter((c) => c.id !== entry.id));
+      // The sign-in may have worked, and nothing would list its token any more
+      await saveMcpCredentials(entry, {});
+      return;
+    }
+    await saveMcpRegistryEntries(store.mcpRegistryEntries());
+  }
+
+  /** What an app was signed in with; earlier versions saved that under its address. */
+  async function readAppCredentials(entry: McpRegistryEntry, signIn: boolean): Promise<McpCredentials> {
+    const clears = credentialClears;
+    const own = await readCredentials(entry);
+    const app = CONNECTOR_CATALOG.find((c) => c.defaultMcpUrl !== undefined && c.defaultMcpUrl === entry.url);
+    if (!app || own.accessToken || hasOwnSignIn(entry) || clears !== credentialClears) return own;
+    const earlier = await readCredentials(earlierOwner(entry));
+    if (earlier.accessToken || app.cliTokenFallback !== "gh") return earlier;
+    const accessToken = await tryReadLocalGhToken();
+    if (accessToken && signIn) showNotice(tr(store.locale(), "connectors.githubGhReused"));
+    return accessToken ? { accessToken } : own;
+  }
+
+  /** Whoever wrote the service into mcp.json gave it an account, which no other may take the place of. */
+  const hasOwnSignIn = ({ headers = {} }: McpRegistryEntry) =>
+    Object.keys(headers).some((name) => name.toLowerCase() === "authorization");
+
+  const earlierOwner = ({ url = "" }: { url?: string }) => ({ name: url, url });
 
   function describeMcpError(err: unknown): string {
     if (err instanceof McpCredentialsUnreadableError) {
@@ -699,7 +757,7 @@ export function createEngineActions(hooks: EngineActionHooks, loadCredentials = 
         mcpTokenSource(entry, value),
       );
     try {
-      const credentials = given ?? (await readCredentials(entry));
+      const credentials = given ?? (await readAppCredentials(entry, signIn));
       // Connecting now would take the place of a newer service with this id
       if (!isInUse(entry)) return { conn: failed(new McpClosedError()), kept: true };
       const conn = await connect(credentials);
@@ -737,21 +795,30 @@ export function createEngineActions(hooks: EngineActionHooks, loadCredentials = 
 
   async function clearMcpTokens() {
     credentialClears++;
-    const appUrls = [store.mcpUrl(), ...CONNECTOR_CATALOG.map((c) => c.defaultMcpUrl ?? "")];
+    const apps = CONNECTOR_CATALOG.filter((c) => c.defaultMcpUrl);
     const owners = [
-      ...Array.from(new Set(appUrls.filter(Boolean)), (url) => ({ name: url, url })),
+      ...apps.map((c) => earlierOwner({ url: c.defaultMcpUrl })),
       ...store.mcpRegistryEntries(),
     ];
     // Connections, also those being opened, hold their token in memory and could save a renewed one
-    disconnectMcpServer();
     for (const entry of store.mcpRegistryEntries()) {
       if (entry.transport === "http") disconnectRegistryServer(entry.id);
     }
     batch(() => {
-      store.mcpConn.set(null);
       store.mcpRegistryConns.update((list) => list.filter((c) => c.transport !== "http"));
+      // Left on, an app could sign itself in again at the next start, with what the GitHub CLI has
+      const signedIn = new Set(apps.map((app) => appServiceOf(app, store.mcpRegistryEntries())));
+      store.mcpRegistryEntries.update((list) =>
+        list.map((e) => (signedIn.has(e) && !hasOwnSignIn(e) ? { ...e, enabled: false } : e)),
+      );
     });
     await Promise.all(owners.map((owner) => saveMcpCredentials(owner, {})));
+    await saveMcpRegistryEntries(store.mcpRegistryEntries());
+    // An account written into mcp.json was not cleared, so its service goes on
+    for (const entry of store.mcpRegistryEntries()) {
+      if (entry.transport !== "http" || !entry.enabled || !hasOwnSignIn(entry)) continue;
+      void connectMcpEntry(entry, false).then(({ conn }) => takeEntryConnection(entry, conn));
+    }
   }
 
   async function handleLoadMcpRegistry() {
@@ -806,6 +873,7 @@ export function createEngineActions(hooks: EngineActionHooks, loadCredentials = 
     store.mcpRegistryEntries.update((list) => list.filter((e) => e.id !== id));
     store.mcpRegistryConns.update((list) => list.filter((c) => c.id !== id));
     if (removed) await saveMcpCredentials(removed, {});
+    if (removed?.url) await saveMcpCredentials(earlierOwner(removed), {});
     await saveMcpRegistryEntries(store.mcpRegistryEntries());
     showNotice(tr(store.locale(), "notices.mcpRemoved"));
   }
@@ -837,7 +905,7 @@ export function createEngineActions(hooks: EngineActionHooks, loadCredentials = 
     handleRevokeMobilePeer,
     handleResetPairingCode: () => runGatewayTask(() => rotatePairing("settings.pairingResetNotice")),
     handleSaveCustomRelayUrl,
-    handleConnectMcp,
+    handleConnectApp,
     clearMcpTokens,
     handleLoadMcpRegistry,
     handleAddMcpRegistryEntry,

@@ -29,3 +29,21 @@ test("a title being typed survives a reply being written, and Esc only gives up 
   await app.keyboard.press("enter");
   expect(status()).toBe("stops 0 marked off title Alpha two");
 });
+
+test("away from the end of a conversation, one press goes back to it", async () => {
+  const app = await openApp();
+  const button = `label:${en.a11y.scrollToLatestMessage}`;
+  await app.press("add long reply");
+  await app.waitUntil(() => app.texts().includes("line 59"));
+  expect(app.count(button)).toBe(0);
+  await app.scroll("line 59", -900);
+  await app.waitUntil(() => app.count(button) === 1);
+  await app.press(button);
+  await app.waitUntil(() => app.count(button) === 0 && app.texts().includes("line 59"));
+});
+
+test("a long conversation that shows its start offers the way to its end before anyone scrolls", async () => {
+  const app = await openApp();
+  await app.press("lengthen reply");
+  await app.waitUntil(() => app.count(`label:${en.a11y.scrollToLatestMessage}`) === 1);
+});

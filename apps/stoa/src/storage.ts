@@ -1,7 +1,19 @@
 import * as fs from "fs/promises";
+import {
+  atomicWriteText,
+  attachmentFileOf,
+  attachmentNamesIn,
+  belongsInFile,
+  deleteUnusedAttachments,
+  externalizeImages,
+  externalizeMessageImages,
+  hydrateImages,
+  hydrateMessageImages,
+  isLeftInFile,
+} from "./attachment-files";
 import { Storage } from "nsh";
 import process from "process";
-import { DEFAULT_CLOUD } from "./inference/cloud-presets";
+import { CLOUD_PROVIDERS, DEFAULT_CLOUD } from "./inference/cloud-presets";
 import type { CustomSkill } from "./commands";
 import type { SpecMode } from "./inference/engine";
 import type { ContextMode } from "./inference/fit";
@@ -37,7 +49,6 @@ export interface PersistedSettings {
   routeTarget: RouteTarget;
   engineBackend: EngineBackend;
   cloud: Omit<CloudConfig, "apiKey">;
-  mcpUrl: string;
   activePresetId: string;
   customSystemPrompt?: string;
   workspaceDir?: string;
@@ -52,8 +63,12 @@ export interface PersistedSettings {
   webSearchEnabled?: boolean;
   chromeMcpAutoConnect?: boolean;
   searchApiProvider?: SearchApiProvider;
+  isReadonlyFromPhone?: boolean;
   permissionMode?: "ask" | "readonly" | "auto";
-  cliFollowsOwn?: boolean;
+  /** The mode picked for each CLI. */
+  cliModes?: Record<string, string>;
+  /** The mode each CLI last said that its user configured. */
+  cliOwnModes?: Partial<Record<string, string>>;
   midStreamBehavior?: MidStreamBehavior;
   notifyDone?: DoneAlert;
   notifyApproval?: boolean;
@@ -104,12 +119,12 @@ interface ThreadMeta {
   updatedAt?: number;
   pinned?: boolean;
   workspaceDir?: string;
-  searchSnippet?: string;
   forkOriginCount?: number;
   compactedThroughId?: string;
   cliSessionIds?: Session["cliSessionIds"];
   cliSyncedIds?: Session["cliSyncedIds"];
   failed?: boolean;
+  /** Only from versions that had no file for drafts. */
   draft?: string;
   /** Names of what is in the thread's attachment file, to know when that file is lost. */
   attached?: string[];
@@ -124,14 +139,21 @@ interface PersistedIndex {
   settings: PersistedSettings;
 }
 
-export type StorageProblem = "save-failed" | "read-failed" | "index-recovered" | "index-restored";
+export type StorageProblem =
+  | "save-failed"
+  | "thread-too-large"
+  | "read-failed"
+  | "index-recovered"
+  | "index-restored";
+/** `titles` names the threads that a problem is about, if it is only about some. */
+type StorageProblemListener = (problem: StorageProblem, titles?: string) => void;
 
-let storageProblemListener: ((problem: StorageProblem) => void) | null = null;
+let storageProblemListener: StorageProblemListener | null = null;
 // Set when existing data could not be read: saving would replace it with defaults.
 let writesBlocked = false;
 
 /** Registers the UI callback told about storage failures that would otherwise be silent. */
-export function onStorageProblem(listener: ((problem: StorageProblem) => void) | null): void {
+export function onStorageProblem(listener: StorageProblemListener | null): void {
   storageProblemListener = listener;
 }
 
@@ -193,7 +215,37 @@ function attachedNames(input: ComposerInput | undefined): string[] | undefined {
   return names.length > 0 ? names : undefined;
 }
 
-function normalizeSettings(raw?: Partial<PersistedSettings>): PersistedSettings {
+/** Up to 0.1.5 Stoa's own permission also limited CLIs; who had set such a limit keeps it. */
+const onlyTexts = (saved: object): Record<string, string> =>
+  Object.fromEntries(Object.entries(saved).filter(([, value]) => typeof value === "string"));
+
+function savedCliModes(saved?: Partial<PersistedSettings> & { cliFollowsOwn?: boolean }): Record<string, string> {
+  if (saved?.cliModes && typeof saved.cliModes === "object") return onlyTexts(saved.cliModes);
+  if (saved?.permissionMode === "readonly") return { claude: "plan", agy: "plan", codex: "read-only" };
+  const isAskChosen = saved?.permissionMode === "ask" && saved.cliFollowsOwn === false;
+  return isAskChosen ? { claude: "default", agy: "default", codex: "read-only" } : {};
+}
+
+/** Google replaced Gemini CLI by Antigravity CLI, which has other model names. */
+function withoutGeminiCli(saved?: Partial<PersistedSettings>): Partial<PersistedSettings> | undefined {
+  if (!saved) return saved;
+  const agy = CLOUD_PROVIDERS.find((p) => p.id === "agy-cli");
+  const order = saved.providerFailoverOrder;
+  const { "gemini-cli": oldUrl, ...urls } = saved.cloudProviderUrls ?? {};
+  return {
+    ...saved,
+    ...(agy && saved.cloud?.baseUrl === "cli://gemini"
+      ? { cloud: { baseUrl: agy.baseUrl, model: agy.defaultModel } }
+      : {}),
+    ...(agy && oldUrl ? { cloudProviderUrls: { "agy-cli": agy.baseUrl, ...urls } } : {}),
+    ...(Array.isArray(order)
+      ? { providerFailoverOrder: [...new Set(order.map((id) => (id === "gemini-cli" ? "agy-cli" : id)))] }
+      : {}),
+  };
+}
+
+function normalizeSettings(saved?: Partial<PersistedSettings>): PersistedSettings {
+  const raw = withoutGeminiCli(saved);
   return {
     locale: raw?.locale,
     themePref: raw?.themePref,
@@ -204,7 +256,6 @@ function normalizeSettings(raw?: Partial<PersistedSettings>): PersistedSettings 
       baseUrl: raw?.cloud?.baseUrl ?? DEFAULT_CLOUD.baseUrl,
       model: raw?.cloud?.model ?? DEFAULT_CLOUD.model,
     },
-    mcpUrl: raw?.mcpUrl ?? "",
     activePresetId: raw?.activePresetId ?? "fast-9b",
     customSystemPrompt: raw?.customSystemPrompt ?? "",
     workspaceDir: raw?.workspaceDir ?? "",
@@ -221,7 +272,9 @@ function normalizeSettings(raw?: Partial<PersistedSettings>): PersistedSettings 
     chromeMcpAutoConnect: raw?.chromeMcpAutoConnect ?? false,
     searchApiProvider: raw?.searchApiProvider ?? "none",
     permissionMode: raw?.permissionMode ?? "ask",
-    cliFollowsOwn: raw?.cliFollowsOwn !== false,
+    isReadonlyFromPhone: Boolean(raw?.isReadonlyFromPhone),
+    cliModes: savedCliModes(raw),
+    cliOwnModes: raw?.cliOwnModes && typeof raw.cliOwnModes === "object" ? onlyTexts(raw.cliOwnModes) : {},
     midStreamBehavior: raw?.midStreamBehavior ?? "supplement",
     notifyDone: raw?.notifyDone ?? "background",
     notifyApproval: raw?.notifyApproval ?? true,
@@ -267,126 +320,6 @@ function normalizeSettings(raw?: Partial<PersistedSettings>): PersistedSettings 
   };
 }
 
-const ATTACHMENT_PREFIX = "attachment://";
-const EXTERNALIZE_IMAGE_THRESHOLD = 8192;
-
-function attachmentsDirPath(dataDir = process.dataDir): string | null {
-  if (!dataDir) return null;
-  return `${dataDir}/attachments`;
-}
-
-function shortContentHash(text: string): string {
-  let h1 = 0x811c9dc5;
-  let h2 = 0x01000193;
-  for (let i = 0; i < text.length; i++) {
-    const ch = text.charCodeAt(i);
-    h1 = Math.imul(h1 ^ ch, 0x01000193) >>> 0;
-    h2 = Math.imul(h2 ^ (ch + i), 0x85ebca6b) >>> 0;
-  }
-  return `${h1.toString(36)}-${h2.toString(36)}`;
-}
-
-function safeAttachmentFile(id: string, dataUrl?: string): string {
-  const base = id.replace(/[^a-zA-Z0-9_-]/g, "_").slice(0, 44);
-  const suffix = dataUrl ? `-${shortContentHash(dataUrl)}` : "";
-  return `${base}${suffix}.b64`;
-}
-
-/** Names of attachment files already worked out, because hashing the picture again takes long. */
-const attachmentFiles = new WeakMap<ImageAttachment, { dataUrl: string; fileName: string }>();
-
-function attachmentFileOf(img: ImageAttachment): string {
-  const known = attachmentFiles.get(img);
-  if (known?.dataUrl === img.dataUrl) return known.fileName;
-  const fileName = safeAttachmentFile(img.id, img.dataUrl);
-  attachmentFiles.set(img, { dataUrl: img.dataUrl, fileName });
-  return fileName;
-}
-
-const belongsInFile = (img: ImageAttachment): boolean =>
-  img.dataUrl.startsWith("data:") && img.dataUrl.length > EXTERNALIZE_IMAGE_THRESHOLD;
-
-async function externalizeMessageImages(
-  messages: ChatMessage[],
-  dataDir = process.dataDir,
-): Promise<ChatMessage[]> {
-  const aDir = attachmentsDirPath(dataDir);
-  if (!aDir) return messages;
-  let dirEnsured = false;
-  const out: ChatMessage[] = [];
-  for (const m of messages) {
-    if (!m.images || m.images.length === 0) {
-      out.push(m);
-      continue;
-    }
-    let changed = false;
-    const nextImgs = [];
-    for (const img of m.images) {
-      if (belongsInFile(img)) {
-        const fileName = attachmentFileOf(img);
-        const fullPath = `${aDir}/${fileName}`;
-        try {
-          if (!dirEnsured) {
-            await fs.mkdir(aDir, { recursive: true });
-            dirEnsured = true;
-          }
-          if (!(await fs.exists(fullPath).catch(() => false))) {
-            const tmpPath = `${fullPath}.${Date.now().toString(36)}.tmp`;
-            await fs.writeFile(tmpPath, img.dataUrl);
-            await fs.rename(tmpPath, fullPath).catch(async () => {
-              await fs.unlink(tmpPath).catch(() => undefined);
-              if (!(await fs.exists(fullPath).catch(() => false))) {
-                await fs.writeFile(fullPath, img.dataUrl);
-              }
-            });
-          }
-          nextImgs.push({ ...img, dataUrl: `${ATTACHMENT_PREFIX}${fileName}` });
-          changed = true;
-          continue;
-        } catch {
-          // fallback to inline dataUrl
-        }
-      }
-      nextImgs.push(img);
-    }
-    out.push(changed ? { ...m, images: nextImgs } : m);
-  }
-  return out;
-}
-
-async function hydrateMessageImages(
-  messages: ChatMessage[],
-  dataDir = process.dataDir,
-): Promise<ChatMessage[]> {
-  const aDir = attachmentsDirPath(dataDir);
-  if (!aDir) return messages;
-  const out: ChatMessage[] = [];
-  for (const m of messages) {
-    if (!m.images || !m.images.some((i) => i.dataUrl.startsWith(ATTACHMENT_PREFIX))) {
-      out.push(m);
-      continue;
-    }
-    const nextImgs = await Promise.all(
-      m.images.map(async (img) => {
-        if (!img.dataUrl.startsWith(ATTACHMENT_PREFIX)) return img;
-        const fileName = img.dataUrl.slice(ATTACHMENT_PREFIX.length);
-        if (!fileName || fileName.includes("/") || fileName.includes("..")) return img;
-        try {
-          const restored = await fs.readFile(`${aDir}/${fileName}`, "utf8");
-          if (!restored) return img;
-          const shown = { ...img, dataUrl: restored };
-          attachmentFiles.set(shown, { dataUrl: restored, fileName });
-          return shown;
-        } catch {
-          return img;
-        }
-      }),
-    );
-    out.push({ ...m, images: nextImgs });
-  }
-  return out;
-}
-
 function parseThreadLines(raw: string): { messages: ChatMessage[]; corrupted: boolean } {
   const messages: ChatMessage[] = [];
   let corrupted = false;
@@ -429,7 +362,25 @@ const savedThreads = new Map<string, { messages: ChatMessage[]; lines?: string[]
 // Counts what makes a read that is still under way say nothing about the files any more
 let filesChanged = 0;
 
-const EAGER_THREAD_LOAD_LIMIT = 12;
+/** Threads kept in memory besides those in use. */
+export const LOADED_THREAD_LIMIT = 12;
+
+/** Whether the file holds exactly these messages, so that they can be read again. */
+export const isThreadSaved = (id: string, messages: ChatMessage[]): boolean =>
+  savedThreads.get(id)?.messages === messages;
+
+/** Drops what is only kept to compare a loaded thread with its file. */
+export const forgetSavedThread = (id: string): void => void savedThreads.delete(id);
+
+/** Runs a task while nothing is being saved. */
+export function betweenSaves<T>(task: () => Promise<T>): Promise<T> {
+  const run = saveQueue.catch(() => undefined).then(task);
+  saveQueue = run.then(
+    () => undefined,
+    () => undefined,
+  );
+  return run;
+}
 
 /** Reads a thread that is about to be opened. */
 export async function hydrateSessionMessages(
@@ -460,16 +411,6 @@ export async function withLoadedMessages(sessions: Session[]): Promise<Session[]
   return out;
 }
 
-function buildSearchSnippet(messages: ChatMessage[]): string {
-  if (messages.length === 0) return "";
-  return messages
-    .slice(-8)
-    .map((m) => m.content.slice(0, 140))
-    .join(" ")
-    .replace(/\s+/g, " ")
-    .slice(0, 600);
-}
-
 const WEB_STATE_STORAGE_KEY = "stoa.web.state.v2";
 
 async function readThreadFile(file: string): Promise<{ messages: ChatMessage[]; updatedAt: number }> {
@@ -494,7 +435,6 @@ async function recoverOrphanThreads(tDir: string, knownFiles: Set<string>): Prom
         updatedAt,
         messages: [],
         messagesLoaded: false,
-        searchSnippet: buildSearchSnippet(messages),
       });
     } catch {
       // Unreadable orphan: leave the file untouched for a later attempt.
@@ -518,14 +458,14 @@ let lastBackupJson = "";
 
 /**
  * What the backup of the index holds: everything that cannot be read from the thread files again.
- * It leaves out what changes with every key or message, so it is seldom written and has no text of
- * a conversation in it.
+ * It leaves out what changes with every message, so it is seldom written and has no text of a
+ * conversation in it.
  */
 function backupJsonOf(index: Partial<PersistedIndex>): string {
   const { activeSessionId: _active, threads = [], ...rest } = index;
   return JSON.stringify({
     ...rest,
-    threads: threads.map(({ draft: _draft, searchSnippet: _snippet, updatedAt: _updated, ...kept }) => kept),
+    threads: threads.map(({ draft: _draft, updatedAt: _updated, ...kept }) => kept),
   });
 }
 
@@ -554,10 +494,8 @@ async function readIndexBackup(idxPath: string, tDir: string): Promise<Partial<P
   for (const meta of index.threads) {
     const file = `${tDir}/${safeThreadFile(meta.id)}`;
     if (!(await fs.exists(file).catch(() => false))) continue;
-    const read = await readThreadFile(file).catch(() => null);
-    threads.push(
-      read ? { ...meta, updatedAt: read.updatedAt, searchSnippet: buildSearchSnippet(read.messages) } : meta,
-    );
+    const updatedAt = await fs.stat(file).then((s) => Number(s.mtimeMs) || undefined).catch(() => undefined);
+    threads.push({ ...meta, updatedAt });
   }
   return { ...index, threads };
 }
@@ -568,6 +506,7 @@ export async function loadPersistedState(
   writesBlocked = false;
   lastSavedIndexJson = "";
   lastBackupJson = "";
+  lastDraftsJson = "";
   deletedThreads.clear();
   savedThreads.clear();
   filesChanged++;
@@ -647,16 +586,19 @@ export async function loadPersistedState(
     }
     const activeId = parsed.activeSessionId ?? threads[0]?.id ?? recovered[0].id;
     let unreadable = false;
+    const drafts = await loadDrafts(dataDir);
     const composer: Record<string, ComposerInput> = {};
     const lostAttachments: Record<string, string[]> = {};
     const sessions = await Promise.all(
-      threads.map(async ({ draft = "", attached = [], ...meta }, i): Promise<Session> => {
-        const files = attached.length > 0 ? await loadAttachments(dataDir, meta.id) : NO_ATTACHMENTS;
-        if (!files) lostAttachments[meta.id] = attached;
+      threads.map(async ({ draft: earlierDraft = "", attached = [], ...meta }, i): Promise<Session> => {
+        const draft = drafts ? (drafts[meta.id] ?? "") : earlierDraft;
+        const files = attached.length > 0 ? await loadAttachments(dataDir, meta.id) : null;
+        const lost = files ? files.lost : attached;
+        if (lost.length > 0) lostAttachments[meta.id] = lost;
         if (draft || files?.docs.length || files?.images.length) {
-          composer[meta.id] = { draft, ...(files ?? NO_ATTACHMENTS) };
+          composer[meta.id] = { draft, docs: files?.docs ?? [], images: files?.images ?? [] };
         }
-        const shouldEagerLoad = meta.id === activeId || i < EAGER_THREAD_LOAD_LIMIT;
+        const shouldEagerLoad = meta.id === activeId || i < LOADED_THREAD_LIMIT;
         let messages: ChatMessage[] = [];
         if (shouldEagerLoad) {
           try {
@@ -670,7 +612,6 @@ export async function loadPersistedState(
           ...meta,
           messages,
           messagesLoaded: shouldEagerLoad,
-          searchSnippet: meta.searchSnippet ?? (shouldEagerLoad ? buildSearchSnippet(messages) : ""),
         };
       }),
     );
@@ -691,23 +632,58 @@ export async function loadPersistedState(
 
 type Attachments = Pick<ComposerInput, "docs" | "images">;
 const NO_ATTACHMENTS: Attachments = { docs: [], images: [] };
+interface LoadedAttachments extends Attachments {
+  /** Names of pictures whose file has gone. */
+  lost: string[];
+}
 const lastSavedAttachments = new Map<string, Attachments>();
 
 /** Reads what was attached in a thread; null when that is no longer possible. */
-async function loadAttachments(dataDir: string, id: string): Promise<Attachments | null> {
+async function loadAttachments(dataDir: string, id: string): Promise<LoadedAttachments | null> {
   try {
     const raw = await fs.readFile(composerFile(dataDir, id), "utf8");
     const { docs, images } = JSON.parse(raw) as Attachments;
     if (!Array.isArray(docs) || !Array.isArray(images)) return null;
-    lastSavedAttachments.set(id, { docs, images });
-    return { docs, images };
+    const read = await hydrateImages(images, dataDir);
+    const shown = read.filter((img) => !isLeftInFile(img));
+    // A picture still in the file itself is moved out with the next save
+    if (!images.some(belongsInFile)) lastSavedAttachments.set(id, { docs, images: shown });
+    return { docs, images: shown, lost: read.filter(isLeftInFile).map((img) => img.name) };
   } catch {
     return null;
   }
 }
 
-/** Drafts change with every key, so they live in the index and this large part only follows changes. */
-async function saveAttachments(dataDir: string, id: string, input: Attachments): Promise<void> {
+const draftsFile = (dataDir: string) => `${dataDir}/drafts.json`;
+let lastDraftsJson = "";
+
+/** Drafts change with every key, so they have a small file of their own. */
+async function saveDrafts(dataDir: string, composer: PersistedState["composer"]): Promise<void> {
+  const typed = Object.entries(composer).flatMap(([id, { draft }]) => (draft ? [[id, draft]] : []));
+  const json = JSON.stringify(Object.fromEntries(typed));
+  if (json === lastDraftsJson) return;
+  await atomicWriteText(draftsFile(dataDir), json);
+  lastDraftsJson = json;
+}
+
+/** Null without a readable file, as after an update from a version that had none. */
+async function loadDrafts(dataDir: string): Promise<Record<string, string> | null> {
+  try {
+    const raw = await fs.readFile(draftsFile(dataDir), "utf8");
+    const drafts = JSON.parse(raw) as Record<string, string> | null;
+    if (!drafts || typeof drafts !== "object") return null;
+    lastDraftsJson = raw;
+    return drafts;
+  } catch {
+    return null;
+  }
+}
+
+/**
+ * Attachments can be large, so their file is only written when they change.
+ * Resolves with the pictures that are no longer attached.
+ */
+async function saveAttachments(dataDir: string, id: string, input: Attachments): Promise<string[]> {
   const last = lastSavedAttachments.get(id) ?? NO_ATTACHMENTS;
   const { docs, images } = input;
   const file = composerFile(dataDir, id);
@@ -715,14 +691,15 @@ async function saveAttachments(dataDir: string, id: string, input: Attachments):
     if (last.docs.length > 0 || last.images.length > 0) await fs.unlink(file).catch(() => undefined);
   } else if (last.docs !== docs || last.images !== images) {
     await fs.mkdir(`${dataDir}/composer`, { recursive: true });
-    await atomicWriteText(file, JSON.stringify({ docs, images }));
+    await atomicWriteText(file, JSON.stringify({ docs, images: await externalizeImages(images, dataDir) }));
   }
   lastSavedAttachments.set(id, { docs, images });
+  if (last.images === images) return [];
+  return last.images.filter((img) => belongsInFile(img) && !images.includes(img)).map(attachmentFileOf);
 }
 
 let lastSavedIndexJson = "";
 let saveQueue: Promise<void> = Promise.resolve();
-let tmpWriteSeq = 0;
 
 /** For each tool call that a saved thread still contains, the name of that thread. */
 async function threadsShowing(tDir: string, toolCallIds: string[]): Promise<Map<string, string>> {
@@ -752,29 +729,17 @@ export function deletePersistedThread(id: string): Promise<void> {
       if (!tDir || !process.dataDir) return;
       threadDeletedListener?.(id);
       const file = `${tDir}/${safeThreadFile(id)}`;
-      await fs.unlink(file).catch(() => undefined);
+      const composer = composerFile(process.dataDir, id);
+      const pictures: string[] = [];
+      for (const path of [file, composer]) {
+        pictures.push(...attachmentNamesIn(await fs.readFile(path, "utf8").catch(() => "")));
+        await fs.unlink(path).catch(() => undefined);
+      }
       if (!(await fs.exists(file).catch(() => true))) deletedThreads.delete(id);
-      await fs.unlink(composerFile(process.dataDir, id)).catch(() => undefined);
+      await deleteUnusedAttachments(process.dataDir, pictures);
       await deleteThreadBackups(id, (toolCallIds) => threadsShowing(tDir, toolCallIds));
     });
   return saveQueue;
-}
-
-async function atomicWriteText(targetPath: string, content: string): Promise<void> {
-  const tmpPath = `${targetPath}.tmp-${Date.now().toString(36)}-${(++tmpWriteSeq).toString(36)}`;
-  try {
-    await fs.writeFile(tmpPath, content);
-    try {
-      await fs.rename(tmpPath, targetPath);
-    } catch {
-      // Windows AV/FS lock fallback: direct overwrite then clean tmp
-      await fs.writeFile(targetPath, content);
-      await fs.unlink(tmpPath).catch(() => undefined);
-    }
-  } catch (err) {
-    await fs.unlink(tmpPath).catch(() => undefined);
-    throw err;
-  }
 }
 
 // Messages are replaced, never changed in place, so the line of one stays right
@@ -822,12 +787,28 @@ export function savePersistedState(
         }
         return;
       }
+      const unsaved = new Set<string>();
+      let hasOtherFailure = false;
+      // One thread that cannot be saved must not keep the others from it
+      const saveThreadPart = async (title: string, save: () => Promise<void>) => {
+        try {
+          await save();
+        } catch (err) {
+          if ((err as { code?: string }).code === "ERR_OUT_OF_RANGE") unsaved.add(title);
+          else hasOtherFailure = true;
+        }
+      };
       try {
         await fs.mkdir(tDir, { recursive: true });
         const activeIds = new Set(state.sessions.map((s) => s.id));
-        for (const { id } of state.sessions) {
-          await saveAttachments(dataDir, id, state.composer[id] ?? NO_ATTACHMENTS);
+        const detached: string[] = [];
+        for (const { id, title } of state.sessions) {
+          await saveThreadPart(title, async () => {
+            detached.push(...(await saveAttachments(dataDir, id, state.composer[id] ?? NO_ATTACHMENTS)));
+          });
         }
+        // Before the index, which had them in earlier versions
+        await saveDrafts(dataDir, state.composer);
         const index: PersistedIndex = {
           version: 2,
           activeSessionId: state.activeSessionId,
@@ -842,12 +823,7 @@ export function savePersistedState(
             cliSessionIds: s.cliSessionIds,
             cliSyncedIds: s.cliSyncedIds,
             failed: hasFailed(s) || undefined,
-            draft: state.composer[s.id]?.draft || undefined,
             attached: attachedNames(state.composer[s.id]),
-            searchSnippet:
-              s.messagesLoaded === false
-                ? s.searchSnippet
-                : buildSearchSnippet(s.messages) || s.searchSnippet,
           })),
           ...(deletedThreads.size > 0 ? { deleted: [...deletedThreads] } : {}),
           settings: state.settings,
@@ -864,19 +840,27 @@ export function savePersistedState(
           if (!activeIds.has(cachedId)) savedThreads.delete(cachedId);
         }
 
-        for (const { id, messages, messagesLoaded } of state.sessions) {
+        for (const { id, title, messages, messagesLoaded } of state.sessions) {
           if (messagesLoaded === false) continue;
           const saved = savedThreads.get(id);
           if (saved?.messages === messages) continue;
-          const lines = (await externalizeMessageImages(messages, dataDir)).map(lineOf);
-          const isSame =
-            saved?.lines?.length === lines.length && lines.every((line, i) => line === saved.lines?.[i]);
-          if (!isSame) await atomicWriteText(`${tDir}/${safeThreadFile(id)}`, lines.join("\n"));
-          savedThreads.set(id, { messages, lines });
+          await saveThreadPart(title, async () => {
+            const lines = (await externalizeMessageImages(messages, dataDir)).map(lineOf);
+            const isSame =
+              saved?.lines?.length === lines.length && lines.every((line, i) => line === saved.lines?.[i]);
+            if (!isSame) await atomicWriteText(`${tDir}/${safeThreadFile(id)}`, lines.join("\n"));
+            savedThreads.set(id, { messages, lines });
+          });
         }
+        // Most pictures leave the composer because they were sent; only look for the others on disk
+        const isSent = (name: string) =>
+          [...savedThreads.values()].some(({ lines }) => lines?.some((line) => line.includes(name)));
+        await deleteUnusedAttachments(dataDir, detached.filter((name) => !isSent(name)));
       } catch {
-        storageProblemListener?.("save-failed");
+        hasOtherFailure = true;
       }
+      if (hasOtherFailure) storageProblemListener?.("save-failed");
+      else if (unsaved.size > 0) storageProblemListener?.("thread-too-large", [...unsaved].join(", "));
     });
   return saveQueue;
 }

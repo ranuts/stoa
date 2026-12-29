@@ -1,11 +1,12 @@
 import { describe, expect, test } from "bun:test";
 import { parseInlineRuns } from "./markdown";
 import {
-  matchAcpModeId,
   matchAcpThoughtLevelOption,
   normalizeAcpSessionUpdate,
   selectAcpPermissionOption,
 } from "./protocol/acp";
+import { createPromptMemory } from "./protocol/prompt-repeats";
+import { continuesText, heldOf, joinText, type StreamedText, textSince } from "./protocol/streamed-text";
 import { isContextOverflowError, maskSecretsForCloud, maskSecretsInPayload } from "./secret-mask";
 
 describe("@stoa/core pure package", () => {
@@ -145,26 +146,6 @@ describe("@stoa/core pure package", () => {
     expect(selectAcpPermissionOption(opts, "allow-session")).toBe("opt-always");
     expect(selectAcpPermissionOption(opts, "deny")).toBe("opt-reject");
 
-    const modes = [
-      { id: "plan", name: "Plan" },
-      { id: "default", name: "Default" },
-      { id: "accept-edits", name: "Accept Edits" },
-    ];
-    expect(matchAcpModeId("readonly", modes)).toBe("plan");
-    expect(matchAcpModeId("ask", modes)).toBe("default");
-    expect(matchAcpModeId("auto", modes)).toBe("accept-edits");
-    expect(matchAcpModeId("auto", [{ id: "auto", name: "Auto" }])).toBe("auto");
-    // Automatic follows the agent's own setting; a limit chosen in Stoa does not
-    const own = [...modes, { id: "auto", name: "Auto" }];
-    expect(matchAcpModeId("auto", own, "auto")).toBe("auto");
-    expect(matchAcpModeId("auto", own, "default")).toBe("default");
-    expect(matchAcpModeId("auto", own, "gone")).toBe("accept-edits");
-    expect(matchAcpModeId("ask", own, "auto")).toBe("default");
-    expect(matchAcpModeId("readonly", own, "auto")).toBe("plan");
-    // "own" is the user's setting itself; unknown, it falls back to asking
-    expect(matchAcpModeId("own", own, "auto")).toBe("auto");
-    expect(matchAcpModeId("own", own, undefined)).toBe("default");
-
     const cfgOpts = [
       {
         id: "thought_level",
@@ -230,5 +211,31 @@ describe("@stoa/core pure package", () => {
       { type: "bold", text: "!" },
     ]);
     expect(parseInlineRuns("**plain bold**")).toEqual([{ type: "bold", text: "plain bold" }]);
+  });
+
+  test("a prompt sent again is known for half an hour, and old ones make room", () => {
+    let now = 0;
+    const memory = createPromptMemory(() => now);
+    memory.add("first");
+    now = 29 * 60_000;
+    expect([memory.has("first"), memory.has("other")]).toEqual([true, false]);
+    now = 31 * 60_000;
+    expect(memory.has("first")).toBe(false);
+    for (let i = 0; i < 250; i++) memory.add(`p${i}`);
+    expect([memory.has("p0"), memory.has("p249")]).toEqual([false, true]);
+  });
+
+  test("a growing text arrives in parts, and a part with a gap before it is not shown", () => {
+    const text = (content: string, reasoning = "", run = "r1"): StreamedText => ({ msgId: "m", content, reasoning, run });
+    const part = textSince(text("Hello world", "why not"), heldOf(text("Hello", "why")));
+    expect([part.content, part.reasoning]).toEqual([" world", " not"]);
+    expect(joinText(text("Hello", "why"), part)).toEqual(text("Hello world", "why not"));
+    // Held a little more than the sender knew
+    expect(joinText(text("Hello wo", "why"), part)?.content).toBe("Hello world");
+    for (const held of [null, text("Hel", "why"), text("Hello", "why", "r0")]) expect(joinText(held, part)).toBe(null);
+    // Another run, or a phone that has more than there is, gets the whole text
+    expect(textSince(text("Hello"), { run: "r0", content: 2, reasoning: 0 })).toEqual(text("Hello"));
+    expect(textSince(text("Hello"), { run: "r1", content: 9, reasoning: 0 })).toEqual(text("Hello"));
+    expect([continuesText(text("a"), text("ab")), continuesText(text("ab"), text("b"))]).toEqual([true, false]);
   });
 });

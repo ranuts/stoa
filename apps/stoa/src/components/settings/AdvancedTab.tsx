@@ -29,6 +29,10 @@ const SPEC_MODES: SpecMode[] = ["ngram", "draft", "mtp"];
 
 export function AdvancedTab(props: SettingsModalProps) {
   const L = (k: I18nKey, p?: Record<string, string | number>) => tr(props.locale(), k, p);
+  const cliIgnores = () => {
+    const name = props.cliName();
+    return name === null ? "" : L("settings.cliIgnores", { name });
+  };
   const runtimeEnv = signal<RuntimeEnvironment | null>(null);
   const runtimeDeps = signal<RuntimeDepStatus[]>([]);
   const installingDep = signal<string | null>(null);
@@ -256,30 +260,13 @@ export function AdvancedTab(props: SettingsModalProps) {
               />
               <SwitchRow
                 label={L("advanced.strictJson")}
-                desc={L("advanced.strictJsonDesc")}
+                desc={cliIgnores() || L("advanced.strictJsonDesc")}
                 checked={props.strictJson()}
                 last
                 onToggle={props.onToggleStrictJson}
               />
 
               <View class="px-4 py-3 border-t border-border/60 flex-col gap-2.5 bg-secondary/25">
-                <View class="flex-row gap-2">
-                  <View
-                    role="button"
-                    class="flex-1 py-2 rounded-lg bg-background border border-border/80 hover:bg-muted/70 active:scale-95 items-center transition-all duration-150"
-                    onPress={props.onSaveKvSlot}
-                  >
-                    <Text class="text-xs font-medium text-foreground">{props.t().saveKv}</Text>
-                  </View>
-                  <View
-                    role="button"
-                    class="flex-1 py-2 rounded-lg bg-background border border-border/80 hover:bg-muted/70 active:scale-95 items-center transition-all duration-150"
-                    onPress={props.onRestoreKvSlot}
-                  >
-                    <Text class="text-xs font-medium text-foreground">{props.t().loadKv}</Text>
-                  </View>
-                </View>
-
                 <View>
                   <Text class="text-xs text-muted-foreground mb-1">{props.t().localServerUrl}</Text>
                   <Input

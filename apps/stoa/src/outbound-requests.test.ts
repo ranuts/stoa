@@ -2,7 +2,8 @@ import { expect, test } from "nsh/test";
 import pkg from "../package.json";
 import { buildChatUrl, streamChat } from "./inference/client";
 import { fetchProviderModels } from "./inference/cloud-presets";
-import { connectMcpServer, MCP_CLIENT_INFO } from "./mcp";
+import { MCP_CLIENT_INFO } from "./mcp";
+import { connectMcpRegistryEntry } from "./mcp-registry";
 import {
   applyLocalRagIfLong,
   promptCharBudget,
@@ -215,8 +216,17 @@ test("an MCP token follows redirects on its own server and never to another", as
       return Response.json({ jsonrpc: "2.0", id: 1, result: { tools: [] } });
     },
     async () => {
-      await connectMcpServer("https://a.test/mcp", "t");
-      await expect(connectMcpServer("https://b.test/mcp", "t")).rejects.toThrow("another server");
+      const connect = (id: string) =>
+        connectMcpRegistryEntry({
+          id,
+          name: id,
+          transport: "http",
+          url: `https://${id}.test/mcp`,
+          authToken: "t",
+          enabled: true,
+        });
+      expect((await connect("a")).status).toBe("connected");
+      expect((await connect("b")).error).toContain("another server");
     },
   );
   expect(seen[1]).toBe("https://a.test/mcp/ Bearer t");

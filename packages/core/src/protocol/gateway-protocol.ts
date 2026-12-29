@@ -1,4 +1,5 @@
 import type { ArtifactItem, DeliverableFile, ImageAttachment, MessageWork } from "../types";
+import type { StreamedText } from "./streamed-text";
 
 /**
  * Shared protocol contract between Stoa Desktop, Local Gateway (`apps/gateway`),
@@ -64,7 +65,8 @@ export type CommandRefusal =
   | "too_many_images"
   | "images_too_large"
   | "image_type"
-  | "model_gone";
+  | "model_gone"
+  | "permission_locked";
 
 /** The desktop's answer to a phone's command, the same through the relay and on Wi-Fi. */
 export interface CommandAnswer {
@@ -135,7 +137,12 @@ export interface RemoteDesktopSnapshot {
   dailyUsage?: RemoteDailyUsage;
   hostCapabilities?: DesktopHostCapabilities;
   workspaceDir: string;
+  /** Stoa's own, for API and local models. */
   permissionMode?: "readonly" | "ask" | "auto";
+  /** Read-only was set at the computer, so a phone cannot lift it. */
+  permissionLocked?: boolean;
+  /** Set while a CLI answers: its name and the mode it runs in, empty when it has not told. */
+  cliPermission?: { name: string; mode: string };
   webSearchEnabled?: boolean;
   enableThinking?: boolean;
   engineRssMb?: number | null;
@@ -144,7 +151,7 @@ export interface RemoteDesktopSnapshot {
   /** The thread that is running, which need not be the one open on the desktop. */
   generatingSessionId?: string | null;
   activeSessionId: string;
-  streamingOverlay: { msgId: string; content: string; reasoning: string } | null;
+  streamingOverlay: StreamedText | null;
   pendingApproval: {
     /** Names one request: a decision that arrives late must never answer the next one. */
     id: string;
@@ -195,7 +202,7 @@ export interface RemoteDesktopSnapshot {
 }
 
 export type RemoteIncomingCommand =
-  | { type: "prompt"; sessionId?: string; text: string; images?: ImageAttachment[] }
+  | { type: "prompt"; sessionId?: string; text: string; images?: ImageAttachment[]; requestId?: string }
   | {
       type: "approval";
       approvalId: string;

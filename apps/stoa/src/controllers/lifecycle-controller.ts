@@ -1,6 +1,6 @@
 import * as fs from "fs/promises";
-import { batch, cleanup, effect, lifecycle, Storage, untracked, UrlScheme } from "nsh";
-import { cliDetectionDone, cliModelInfo, isOlderCliModel, providerModelName, quickProviderModels, readyCliProviderIds } from "../cli-backend";
+import { batch, cleanup, computed, effect, lifecycle, Storage, untracked, UrlScheme } from "nsh";
+import { cliDetectionDone, cliSessionForNext, cliModelInfo, cliOwnModes, isOlderCliModel, parseCliBaseUrl, prepareCli, providerModelName, quickProviderModels, readyCliProviderIds } from "../cli-backend";
 import { registerCliStatus } from "../store/cli-status";
 import { createCloudKeys } from "../store/cloud-keys";
 import { configureDeclinedParamStore, restoreKvSlot, saveKvSlot } from "../inference/client";
@@ -17,7 +17,7 @@ import {
   type RemoteProviderHealth,
 } from "../gateway";
 import { loadGoogleGmailSession } from "../gmail";
-import { tr } from "../i18n";
+import { type I18nKey, tr } from "../i18n";
 import { approvalQuestion } from "../components/task/approval-text";
 import { SessionKvSlotManager } from "../inference/kv-cache";
 import { markNotificationRead, notifyUser } from "../notifications";
@@ -31,6 +31,7 @@ import {
   confirmShownPrompts,
   connectRemoteDesktopWs,
   fetchRemoteDesktopStatus,
+  type HeldRemoteState,
   formatDisplayRemoteHost,
   isRelayRoomUrl,
   loadSavedCustomRelayUrl,
@@ -48,6 +49,7 @@ import type { PendingApprovalState } from "../harness/approvals";
 import type { PendingAskUserState } from "../harness/approvals";
 import type { ModelSpec } from "../inference/models";
 import { detectPlatform } from "../platform";
+import { isReadonlyLocked, mayPhoneChoose } from "./phone-limits";
 import { runScheduler } from "./scheduler";
 import { lastReply } from "../task-state";
 import { loadBundledSkills, loadUserDiskSkills } from "../skills-loader";
@@ -58,6 +60,8 @@ import {
   onThreadDeleted,
   onThreadsRestored,
   savePersistedState,
+  type StorageProblem,
+  LOADED_THREAD_LIMIT,
 } from "../storage";
 import {
   hydrateAppStore,
@@ -68,6 +72,7 @@ import {
   trackPersistedStoreSignals,
   type AppStore,
   type WaitingPrompt,
+  releaseIdleThreads,
 } from "../store/useAppStore";
 import { fitSnapshot, OPEN_WORK_MS, toRemoteSessions, withOpenThread } from "../remote-sessions";
 import { cleanupOldSpillFiles } from "../harness/tools/sandbox";
@@ -75,6 +80,14 @@ import { remoteProblemText } from "./remote-bridge";
 import { parseStoaUrl } from "../url-handler";
 import { cleanupOldVoiceFiles } from "../voice";
 import { setCloudVoiceEnabled } from "../voice-tts";
+
+const STORAGE_NOTICES: Record<StorageProblem, I18nKey> = {
+  "save-failed": "notices.saveFailed",
+  "thread-too-large": "notices.threadTooLarge",
+  "read-failed": "notices.threadReadFailed",
+  "index-restored": "notices.indexRestored",
+  "index-recovered": "notices.indexRecovered",
+};
 
 export interface AppLifecycleHooks {
   desktop: boolean;
@@ -182,10 +195,11 @@ export function registerAppLifecycle(hooks: AppLifecycleHooks): { saveNow: () =>
           .catch(() => undefined);
       }
       if (desktop) {
+        // A service that is offline or still downloads takes up to a minute; nothing below needs one
+        void hooks.loadMcpRegistry().catch(() => undefined);
         await Promise.all([
           hooks.refreshHealth(),
           hooks.refreshModelsAndGgufs(),
-          hooks.loadMcpRegistry().catch(() => undefined),
           loadUserDiskSkills()
             .then((diskSkills) => {
               if (disposed) return;
@@ -307,22 +321,12 @@ export function registerAppLifecycle(hooks: AppLifecycleHooks): { saveNow: () =>
       });
   });
 
-  onStorageProblem((problem) => {
+  onStorageProblem((problem, title = "") => {
     const now = Date.now();
-    if (problem === "save-failed" && now - lastSaveFailureNoticeAt < SAVE_FAILURE_NOTICE_MS) return;
-    if (problem === "save-failed") lastSaveFailureNoticeAt = now;
-    showNotice(
-      tr(
-        store.locale(),
-        problem === "save-failed"
-          ? "notices.saveFailed"
-          : problem === "read-failed"
-            ? "notices.threadReadFailed"
-            : problem === "index-restored"
-              ? "notices.indexRestored"
-              : "notices.indexRecovered",
-      ),
-    );
+    const isUnsaved = problem === "save-failed" || problem === "thread-too-large";
+    if (isUnsaved && now - lastSaveFailureNoticeAt < SAVE_FAILURE_NOTICE_MS) return;
+    if (isUnsaved) lastSaveFailureNoticeAt = now;
+    showNotice(tr(store.locale(), STORAGE_NOTICES[problem], { title }));
   });
 
   // 3. Debounced persistence, checkpointed at a fixed pace during long agent turns
@@ -343,7 +347,33 @@ export function registerAppLifecycle(hooks: AppLifecycleHooks): { saveNow: () =>
     if (!untracked(() => store.hydrated())) return;
     lastSaveAt = Date.now();
     await savePersistedState(untracked(() => snapshotAppStore(store, hooks.waitingEntries())));
+    untracked(() => {
+      const waitingIds = hooks.waitingEntries().map((w) => w.sessionId);
+      releaseIdleThreads(store, recentIds, waitingIds);
+    });
   };
+
+  let recentIds: string[] = [];
+  effect(() => {
+    const id = store.activeSessionId();
+    recentIds = [id, ...recentIds.filter((r) => r !== id)].slice(0, LOADED_THREAD_LIMIT);
+  });
+
+  // 3c. While a question is being typed, its CLI starts and opens the session
+  const isTypingQuestion = computed(() => {
+    const text = store.draft().trim();
+    return text !== "" && !text.startsWith("/");
+  });
+  effect(() => {
+    if (!desktop || !store.hydrated() || !store.isCliSelected() || store.isGenerating()) return;
+    const session = store.activeSession();
+    if (session.messagesLoaded === false || !isTypingQuestion()) return;
+    const agent = parseCliBaseUrl(store.cloudConfig().baseUrl);
+    if (!agent) return;
+    const folder = session.workspaceDir ?? store.workspaceDir();
+    // If this fails, the turn tries itself and says why
+    void prepareCli(agent, folder, cliSessionForNext(session, agent)).catch(() => undefined);
+  });
 
   onThreadsRestored(() => void Promise.resolve().then(saveNow));
   cleanup(() => onThreadsRestored(null));
@@ -498,7 +528,7 @@ export function registerAppLifecycle(hooks: AppLifecycleHooks): { saveNow: () =>
     const curRunId = store.runningModelId();
     const cached = store.cachedModels();
     for (const m of store.allModels()) {
-      if (!cached[m.id] && curRunId !== m.id) continue;
+      if ((!cached[m.id] && curRunId !== m.id) || !mayPhoneChoose(store, null)) continue;
       availableModels.push({
         id: `local:${m.id}`,
         label: m.name,
@@ -512,6 +542,7 @@ export function registerAppLifecycle(hooks: AppLifecycleHooks): { saveNow: () =>
     const urls = store.cloudProviderUrls();
     const fetchedModels = store.cloudProviderModels();
     const curCloud = store.cloudConfig();
+    const cli = store.cliPermission();
     const nowMs = Date.now();
     const providerHealth: RemoteProviderHealth[] = [];
     const localStats = getProviderHealth("local", nowMs);
@@ -534,6 +565,8 @@ export function registerAppLifecycle(hooks: AppLifecycleHooks): { saveNow: () =>
     const cliChecked = cliDetectionDone();
     for (const prov of CLOUD_PROVIDERS) {
       const isCli = prov.baseUrl.startsWith("cli://");
+      // The phone could not choose it either, see `select_model`
+      if (!mayPhoneChoose(store, parseCliBaseUrl(prov.baseUrl))) continue;
       if (isCli) {
         const isReady = readyClis[prov.id] === true;
         const isCurrentFallback = !cliChecked && curCloud.baseUrl === prov.baseUrl;
@@ -591,8 +624,9 @@ export function registerAppLifecycle(hooks: AppLifecycleHooks): { saveNow: () =>
         estimatedLocalSavedUsd: usage.estimatedLocalSavedUsd,
       },
       workspaceDir: store.workspaceDir(),
-      // Phones know no "own": what the program does not decide itself it asks about
-      permissionMode: store.permissionChoice() === "own" ? "auto" : store.permissionMode(),
+      permissionMode: store.permissionMode(),
+      permissionLocked: isReadonlyLocked(store) || undefined,
+      cliPermission: cli ? { name: cli.name, mode: cli.picked ?? cli.own } : undefined,
       webSearchEnabled: store.webSearchEnabled(),
       enableThinking: store.enableThinking(),
       engineRssMb: store.engineRssMb(),
@@ -647,7 +681,11 @@ export function registerAppLifecycle(hooks: AppLifecycleHooks): { saveNow: () =>
     cliModelInfo,
     providerHealthVersion,
     store.workspaceDir,
-    store.permissionChoice,
+    store.permissionMode,
+    store.isReadonlyFromPhone,
+    store.cliPermission,
+    store.cliModes,
+    cliOwnModes,
     store.webSearchEnabled,
     store.enableThinking,
     store.engineRssMb,
@@ -798,6 +836,7 @@ export function registerAppLifecycle(hooks: AppLifecycleHooks): { saveNow: () =>
         ) {
           store.remotePermissionMode.set(st.permissionMode);
         }
+        store.remoteCliPermission.set(st.cliPermission ?? null);
         if (typeof st.webSearchEnabled === "boolean") {
           store.remoteWebSearchEnabled.set(st.webSearchEnabled);
         }
@@ -967,6 +1006,7 @@ export function registerAppLifecycle(hooks: AppLifecycleHooks): { saveNow: () =>
 
     let cancelled = false;
     let stateVersion = "";
+    let held: HeldRemoteState = {};
     let timer: ReturnType<typeof setTimeout> | null = null;
     const poll = async () => {
       if (cancelled) return;
@@ -980,9 +1020,10 @@ export function registerAppLifecycle(hooks: AppLifecycleHooks): { saveNow: () =>
       try {
         if (untracked(() => store.remoteStateStale())) {
           stateVersion = "";
+          held = {};
           store.remoteStateStale.set(false);
         }
-        const res = await fetchRemoteDesktopStatus(cfg, stateVersion);
+        const res = await fetchRemoteDesktopStatus(cfg, stateVersion, held);
         if (cancelled) return;
         if (res.state) stateVersion = res.version ?? "";
         store.remoteConnected.set(true);

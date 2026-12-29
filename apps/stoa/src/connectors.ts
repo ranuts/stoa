@@ -13,8 +13,6 @@ export interface ConnectorCatalogEntry {
   descEn: string;
   desktopOnly?: boolean;
   defaultMcpUrl?: string;
-  /** Hostname fragments that identify this connector when connected via HTTP MCP. */
-  matchHosts?: readonly string[];
   /** Optional local CLI credential helper (e.g. `gh auth token` for GitHub). */
   cliTokenFallback?: "gh";
   /** Optional copyable helper URL shown next to the connector card. */
@@ -46,7 +44,6 @@ export const CONNECTOR_CATALOG: ConnectorCatalogEntry[] = [
     descZh: "读取仓库、Issue、PR，搜索代码",
     descEn: "Reads repositories, issues and PRs, and searches code",
     defaultMcpUrl: "https://api.githubcopilot.com/mcp/",
-    matchHosts: ["github.com", "githubcopilot.com"],
     cliTokenFallback: "gh",
   },
   {
@@ -68,20 +65,15 @@ export const CONNECTOR_CATALOG: ConnectorCatalogEntry[] = [
     descZh: "查询开源库和框架的最新官方文档",
     descEn: "Looks up current official docs of libraries and frameworks",
     defaultMcpUrl: "https://mcp.context7.com/mcp",
-    matchHosts: ["context7.com"],
   },
 ];
 
-export function matchesConnectorUrl(entry: ConnectorCatalogEntry, url: string): boolean {
-  const lower = (url || "").trim().toLowerCase();
-  if (!lower) return false;
-  if (entry.defaultMcpUrl && lower === entry.defaultMcpUrl.trim().toLowerCase()) return true;
-  if (entry.matchHosts?.some((h) => lower.includes(h.toLowerCase()))) return true;
-  return false;
-}
-
-export function findConnectorByUrl(url: string): ConnectorCatalogEntry | undefined {
-  return CONNECTOR_CATALOG.find((entry) => matchesConnectorUrl(entry, url));
+/** The first of the user's services at a listed app's address is that app's connection. */
+export function appServiceOf<T extends { url?: string }>(
+  app: ConnectorCatalogEntry,
+  services: readonly T[],
+): T | undefined {
+  return services.find((s) => s.url !== undefined && s.url === app.defaultMcpUrl);
 }
 
 export function filterConnectorCatalog(

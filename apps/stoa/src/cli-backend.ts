@@ -2,8 +2,8 @@ import * as fs from "fs/promises";
 import os from "os";
 import process, { spawn } from "process";
 import { computed, signal, untracked } from "nsh";
-import type { AcpContentBlock, AcpNormalizedToolEvent, CliPermission } from "@stoa/core/protocol";
-import { getOrCreateAcpClient, probeAcpServer, type AcpServerLaunchSpec } from "./acp-client";
+import type { AcpContentBlock, AcpModeInfo, AcpNormalizedToolEvent } from "@stoa/core/protocol";
+import { CliFolderError, CliModeError, getOrCreateAcpClient, probeAcpServer, type AcpServerLaunchSpec } from "./acp-client";
 import type { StreamChatResult } from "./inference/client";
 import { quickModels, type CloudProviderId, type CloudProviderPreset } from "./inference/cloud-presets";
 import { friendlyModelName } from "./inference/model-names";
@@ -11,7 +11,7 @@ import { detectPlatform, nvmBinDirs, userProgramEnv, userProgramPath } from "./p
 import { maskSecretsForCloud } from "./secret-mask";
 import type { ChatMessage, ReasoningEffort, Session, TurnMetrics } from "./types";
 
-export type BuiltinCliAgentId = "claude" | "codex" | "gemini" | "agy";
+export type BuiltinCliAgentId = "claude" | "codex" | "agy";
 export type CliAgentId = BuiltinCliAgentId | (string & {});
 
 export interface CliAcpConfig {
@@ -32,6 +32,8 @@ export interface CliAgentDefinition {
   labelZh: string;
   defaultModel: string;
   models: string[];
+  /** Its permission modes, until it tells them itself. */
+  modes: string[];
   installCmd: string;
   loginCmd: string;
   /** True when the CLI accepts system prompt via a dedicated CLI flag instead of inlining into the prompt. */
@@ -44,7 +46,7 @@ export type CliAuthStatus = "ready" | "needs_login" | "not_installed" | "unknown
 
 /** What the last scan found; null before the first one ends. Written by `store/cli-status.ts` only. */
 export const detectedCliAgents = signal<DetectedCliAgent[] | null>(null);
-/** Reactive map of CLI providerIds (`claude-cli`/`codex-cli`/`gemini-cli`/`agy-cli`) that are installed & logged in. */
+/** Reactive map of CLI providerIds (`claude-cli`/`codex-cli`/`agy-cli`) that are installed & logged in. */
 export const readyCliProviderIds = computed<Record<string, boolean>>(() =>
   Object.fromEntries(
     (detectedCliAgents() ?? []).map((c) => [c.providerId, c.installed && c.authStatus === "ready"]),
@@ -52,6 +54,42 @@ export const readyCliProviderIds = computed<Record<string, boolean>>(() =>
 );
 /** The permission mode each program is configured with, by agent, as far as it told. */
 export const cliOwnModes = signal<Partial<Record<CliAgentId, string>>>({});
+
+/** The modes each program said it has. */
+export const cliOfferedModes = signal<Partial<Record<CliAgentId, readonly AcpModeInfo[]>>>({});
+
+/** How a CLI's permissions stand: `picked` is null while its own setting decides. */
+export interface CliPermissionState {
+  id: CliAgentId;
+  name: string;
+  picked: string | null;
+  own: string;
+  modes: string[];
+  /** Without its adapter it cannot ask here. */
+  canAsk: boolean;
+}
+
+export function cliPermissionState(id: CliAgentId, picked: string | undefined): CliPermissionState | null {
+  const def = CLI_AGENT_DEFINITIONS[id];
+  if (!def) return null;
+  const found = (detectedCliAgents() ?? []).find((c) => c.id === id);
+  return {
+    id,
+    name: def.label.replace(/ CLI\b.*$/, ""),
+    picked: picked ?? null,
+    own: cliOwnModes()[id] ?? "",
+    modes: cliOfferedModes()[id]?.map((m) => m.id) ?? def.modes,
+    canAsk: found?.transport !== "cli",
+  };
+}
+
+/** What each CLI calls the mode in which it changes nothing. */
+const LOOK_ONLY_MODES = new Set(["plan", "read-only"]);
+
+export function cliOnlyLooks(id: CliAgentId, picked: string | undefined): boolean {
+  const state = cliPermissionState(id, picked);
+  return LOOK_ONLY_MODES.has(state?.picked ?? state?.own ?? "");
+}
 
 function noteOwnMode(agent: CliAgentId, mode: string): void {
   if (mode) cliOwnModes.update((prev) => (prev[agent] === mode ? prev : { ...prev, [agent]: mode }));
@@ -134,7 +172,8 @@ export interface CliSpawnBuildInput {
   systemPrompt?: string;
   prompt: string;
   workspaceDir?: string;
-  permissionMode?: CliPermission;
+  /** Undefined runs it as its user configured it. */
+  mode?: string;
   reasoningEffort?: ReasoningEffort;
   resumeSessionId?: string;
   persistSession?: boolean;
@@ -397,41 +436,6 @@ export function parseCodexModelsCache(raw: string): string[] {
   } catch {
     return [];
   }
-}
-
-/**
- * Extracts live model IDs from `gemini models -o json` or plain-text `gemini --list-models`
- * output (ignoring leading status lines such as `Loaded cached credentials.`).
- */
-export function parseGeminiModelsOutput(raw: string): string[] {
-  const text = (raw || "").trim();
-  if (!text) return [];
-  const start = text.indexOf("[");
-  const end = text.lastIndexOf("]");
-  if (start >= 0 && end > start) {
-    try {
-      const arr = JSON.parse(text.slice(start, end + 1)) as Array<{
-        modelId?: string;
-        id?: string;
-        name?: string;
-      }>;
-      if (Array.isArray(arr)) {
-        const ids = arr
-          .map((item) => String(item?.modelId ?? item?.id ?? item?.name ?? "").trim())
-          .filter(Boolean);
-        if (ids.length > 0) return Array.from(new Set(ids)).slice(0, 24);
-      }
-    } catch {
-      // fall through to plain-text parsing
-    }
-  }
-  const out: string[] = [];
-  for (const line of text.split(/\r?\n/)) {
-    // Plain `--list-models` prints headers like `gemini-2.5-pro (gemini-2.5-pro)` or `auto (Auto)`
-    const m = /^([a-z0-9][a-z0-9._-]*)\s+\([^)]+\)\s*$/i.exec(line.trim());
-    if (m?.[1]) out.push(m[1]);
-  }
-  return Array.from(new Set(out)).slice(0, 24);
 }
 
 /**
@@ -739,50 +743,6 @@ export function parseCodexStreamLine(line: string): ParsedCliDelta | null {
 }
 
 /**
- * Parses a single NDJSON line from `gemini --output-format stream-json`.
- */
-export function parseGeminiStreamLine(line: string): ParsedCliDelta | null {
-  const trimmed = line.trim();
-  if (!trimmed.startsWith("{")) return null;
-  let obj: Record<string, unknown>;
-  try {
-    obj = JSON.parse(trimmed) as Record<string, unknown>;
-  } catch {
-    return null;
-  }
-
-  const type = String(obj.type ?? "");
-  const sessionId =
-    typeof obj.session_id === "string" && obj.session_id.trim() ? obj.session_id.trim() : undefined;
-  if (type === "init" && sessionId) {
-    return { sessionId };
-  }
-  if (type === "message" && obj.role === "assistant" && typeof obj.content === "string") {
-    return obj.delta === true
-      ? { contentDelta: obj.content, sessionId }
-      : { finalContent: obj.content, sessionId };
-  }
-  if (type === "result") {
-    if (obj.status === "error") {
-      return { error: typeof obj.error === "string" ? obj.error : "Gemini CLI error" };
-    }
-    const stats = obj.stats as { input_tokens?: number; output_tokens?: number } | undefined;
-    return {
-      finalContent: typeof obj.response === "string" ? obj.response : undefined,
-      sessionId,
-      promptTokens: typeof stats?.input_tokens === "number" ? stats.input_tokens : undefined,
-      outputTokens: typeof stats?.output_tokens === "number" ? stats.output_tokens : undefined,
-    };
-  }
-  if (type === "error") {
-    return {
-      error: typeof obj.message === "string" ? obj.message : "Gemini CLI error",
-    };
-  }
-  return null;
-}
-
-/**
  * Parses a single NDJSON line from `agy --output-format stream-json -p=...`.
  */
 export function parseAgyStreamLine(line: string): ParsedCliDelta | null {
@@ -847,13 +807,18 @@ export function parseAgyStreamLine(line: string): ParsedCliDelta | null {
       response?: string;
       error?: string;
       usage?: { input_tokens?: number; output_tokens?: number };
+      denied_actions?: Array<{ action?: string; display_name?: string }>;
     };
     if (String(res.status ?? "").toUpperCase() === "ERROR") {
       return { error: res.error || "Antigravity CLI error" };
     }
+    const denied = (Array.isArray(res.denied_actions) ? res.denied_actions : [])
+      .map((d) => d.display_name || d.action || "")
+      .filter(Boolean);
     return {
       finalContent: typeof res.response === "string" ? res.response : undefined,
       sessionId: res.conversation_id?.trim() || topConvId,
+      permissionDenials: denied.length > 0 ? denied : undefined,
       promptTokens: typeof res.usage?.input_tokens === "number" ? res.usage.input_tokens : undefined,
       outputTokens: typeof res.usage?.output_tokens === "number" ? res.usage.output_tokens : undefined,
     };
@@ -918,16 +883,6 @@ export function parseClaudeModelsOutput(raw: string): CliModelInfo[] {
   return [];
 }
 
-/**
- * Without the flag Claude Code uses its own settings, the folder's included. `-p` cannot answer a
- * prompt, so a mode that asks before every change would only refuse them.
- */
-export function claudePipeModeArgs(permissionMode: string | undefined, ownMode: string): string[] {
-  if (permissionMode === "own") return [];
-  if (permissionMode !== "auto") return ["--permission-mode", "plan"];
-  return ["", "default", "manual"].includes(ownMode) ? ["--permission-mode", "acceptEdits"] : [];
-}
-
 export function parseClaudeOwnMode(raw: string): string {
   return /"current_permission_mode":"(\w+)"/.exec(raw)?.[1] ?? "";
 }
@@ -966,6 +921,7 @@ const claudeDriver: CliAgentDriver = {
     labelZh: "Claude Code CLI（官方订阅）",
     defaultModel: "sonnet",
     models: ["sonnet", "opus", "haiku"],
+    modes: ["default", "acceptEdits", "plan", "auto", "bypassPermissions"],
     installCmd: "npm install -g @anthropic-ai/claude-code",
     loginCmd: "claude login",
     supportsSystemPromptFlag: true,
@@ -1033,7 +989,7 @@ const claudeDriver: CliAgentDriver = {
     if (input.systemPrompt && input.systemPrompt.trim()) {
       args.push("--append-system-prompt", input.systemPrompt.trim());
     }
-    args.push(...claudePipeModeArgs(input.permissionMode, untracked(cliOwnModes).claude ?? ""));
+    if (input.mode) args.push("--permission-mode", input.mode);
     if (cleanWorkspace) {
       args.push("--add-dir", cleanWorkspace);
     }
@@ -1049,11 +1005,15 @@ const claudeDriver: CliAgentDriver = {
   parseStreamLine: parseClaudeStreamLine,
 };
 
+/** `codex exec` takes a sandbox where the adapter takes a mode; one it does not know stays the tightest. */
+const CODEX_SANDBOXES: Record<string, string> = {
+  auto: "workspace-write",
+  "full-access": "danger-full-access",
+};
+
 /** Without the flag Codex uses the sandbox the user configured. */
-function codexSandboxArgs(permission: CliPermission | undefined): string[] {
-  if (permission === "own") return [];
-  return ["-s", permission === "auto" ? "workspace-write" : "read-only"];
-}
+const codexSandboxArgs = (mode: string | undefined): string[] =>
+  mode ? ["-s", CODEX_SANDBOXES[mode] ?? "read-only"] : [];
 
 const codexDriver: CliAgentDriver = {
   definition: {
@@ -1065,6 +1025,7 @@ const codexDriver: CliAgentDriver = {
     labelZh: "OpenAI Codex CLI（官方订阅）",
     defaultModel: "gpt-5.4",
     models: ["gpt-5.4", "gpt-5.3-codex", "o3"],
+    modes: ["read-only", "auto", "full-access"],
     installCmd: "npm install -g @openai/codex",
     loginCmd: "codex login",
     acp: {
@@ -1113,14 +1074,14 @@ const codexDriver: CliAgentDriver = {
           cleanResume,
           "--json",
           "--skip-git-repo-check",
-          ...codexSandboxArgs(input.permissionMode),
+          ...codexSandboxArgs(input.mode),
         ]
       : [
           "exec",
           "--json",
           ...(input.persistSession ? [] : ["--ephemeral"]),
           "--skip-git-repo-check",
-          ...codexSandboxArgs(input.permissionMode),
+          ...codexSandboxArgs(input.mode),
         ];
     if (cleanModel) {
       args.push("-m", cleanModel);
@@ -1140,114 +1101,6 @@ const codexDriver: CliAgentDriver = {
   parseStreamLine: parseCodexStreamLine,
 };
 
-const geminiDriver: CliAgentDriver = {
-  definition: {
-    id: "gemini",
-    providerId: "gemini-cli",
-    binaryName: "gemini",
-    baseUrl: "cli://gemini",
-    label: "Google Gemini CLI (Subscription)",
-    labelZh: "Google Gemini CLI（官方订阅）",
-    defaultModel: "auto",
-    models: ["auto", "gemini-2.5-pro", "gemini-2.5-flash"],
-    installCmd: "npm install -g @google/gemini-cli",
-    loginCmd: "gemini",
-    acp: {
-      binaries: ["gemini"],
-      args: ["--experimental-acp"],
-    },
-  },
-  async probeAuthAndModels(ctx) {
-    let accountLabel: string | undefined;
-    let hasCredsFile = false;
-    let selectedType = "";
-    const extraModels: string[] = [];
-    if (ctx.home) {
-      try {
-        const acctRaw = await fs.readFile(`${ctx.home}/.gemini/google_accounts.json`, "utf8");
-        const acct = JSON.parse(acctRaw) as { active?: string };
-        if (typeof acct.active === "string" && acct.active.trim()) {
-          accountLabel = acct.active.trim();
-        }
-      } catch {
-        // ignore
-      }
-      try {
-        const setRaw = await fs.readFile(`${ctx.home}/.gemini/settings.json`, "utf8");
-        const setObj = JSON.parse(setRaw) as {
-          security?: { auth?: { selectedType?: string } };
-          model?: { name?: string } | string;
-        };
-        selectedType = String(setObj.security?.auth?.selectedType ?? "");
-        const customModel =
-          typeof setObj.model === "string" ? setObj.model : setObj.model?.name;
-        if (typeof customModel === "string" && customModel.trim()) {
-          extraModels.push(customModel.trim());
-        }
-      } catch {
-        // ignore
-      }
-      try {
-        const st = await fs.stat(`${ctx.home}/.gemini/oauth_creds.json`);
-        hasCredsFile = st.size > 10;
-      } catch {
-        hasCredsFile = false;
-      }
-    }
-    const hasEnvKey = Boolean(process.env.GEMINI_API_KEY?.trim());
-    const authStatus: CliAuthStatus =
-      hasCredsFile || hasEnvKey || (Boolean(accountLabel) && Boolean(selectedType))
-        ? "ready"
-        : "needs_login";
-    if (!accountLabel && hasEnvKey) {
-      accountLabel = "GEMINI_API_KEY";
-    }
-    let liveModels: string[] = [];
-    if (authStatus === "ready") {
-      const jsonRes = await ctx.runProbe(ctx.binaryPath, ["models", "-o", "json"], ctx.programEnv, 5000);
-      liveModels = parseGeminiModelsOutput(`${jsonRes.stdout}\n${jsonRes.stderr}`);
-      if (liveModels.length === 0) {
-        const listRes = await ctx.runProbe(ctx.binaryPath, ["--list-models"], ctx.programEnv, 5000);
-        liveModels = parseGeminiModelsOutput(`${listRes.stdout}\n${listRes.stderr}`);
-      }
-    }
-    return {
-      authStatus,
-      accountLabel,
-      discoveredModels:
-        liveModels.length > 0
-          ? mergeUniqueModels(extraModels, liveModels)
-          : mergeUniqueModels(extraModels, this.definition.models),
-    };
-  },
-  buildSpawnArgs(input) {
-    const cleanModel = (input.model ?? "").trim();
-    const cleanWorkspace = (input.workspaceDir ?? "").trim();
-    const cleanResume = (input.resumeSessionId ?? "").trim();
-    const validImages = (input.imagePaths ?? []).filter((p) => p.trim().length > 0);
-    const imageNote = formatImageAttachmentNote(validImages);
-    const args: string[] = ["--output-format", "stream-json"];
-    if (input.permissionMode === "readonly") {
-      args.push("--approval-mode", "plan");
-    } else if (input.permissionMode === "auto") {
-      args.push("--approval-mode", "auto_edit");
-    } else if (input.permissionMode === "ask") {
-      args.push("--approval-mode", "default");
-    }
-    if (cleanResume) {
-      args.push("--resume", cleanResume);
-    }
-    if (cleanModel) {
-      args.push("-m", cleanModel);
-    }
-    const geminiPrompt = cleanWorkspace
-      ? `[Workspace: ${cleanWorkspace}]\n\n${imageNote}${input.prompt}`
-      : `${imageNote}${input.prompt}`;
-    return { binaryPath: input.binaryPath, args, stdinText: geminiPrompt };
-  },
-  parseStreamLine: parseGeminiStreamLine,
-};
-
 const agyDriver: CliAgentDriver = {
   definition: {
     id: "agy",
@@ -1258,7 +1111,8 @@ const agyDriver: CliAgentDriver = {
     labelZh: "Antigravity CLI（官方订阅）",
     defaultModel: "gemini-4-neon-high",
     models: ["gemini-4-neon-high", "gemini-4-carbon-high", "claude-sonnet-5-5-high"],
-    installCmd: "agy install",
+    modes: ["default", "accept-edits", "auto", "plan"],
+    installCmd: "curl -fsSL https://antigravity.google/cli/install.sh | bash",
     loginCmd: "agy login",
     acp: {
       binaries: ["agy"],
@@ -1313,12 +1167,9 @@ const agyDriver: CliAgentDriver = {
     if (input.reasoningEffort && input.reasoningEffort !== "none") {
       args.push("--effort", input.reasoningEffort);
     }
-    if (input.permissionMode === "auto") {
-      args.push("--mode", "accept-edits");
-    } else if (input.permissionMode !== "own") {
-      // Non-interactive subprocess cannot prompt for HITL approval, so keep readonly & ask non-mutating
-      args.push("--mode", "plan");
-    }
+    // It takes no other mode here, only warns, and then runs in Auto. Nobody can be asked anyway.
+    const takesMode = input.mode === "accept-edits" || input.mode === "auto";
+    if (input.mode) args.push("--mode", takesMode ? input.mode : "plan");
     if (cleanResume) {
       args.push("--resume", cleanResume);
     }
@@ -1340,7 +1191,6 @@ const agyDriver: CliAgentDriver = {
 const cliDrivers = new Map<string, CliAgentDriver>([
   [claudeDriver.definition.id, claudeDriver],
   [codexDriver.definition.id, codexDriver],
-  [geminiDriver.definition.id, geminiDriver],
   [agyDriver.definition.id, agyDriver],
 ]);
 
@@ -1415,7 +1265,7 @@ export async function probeCliModelsByBaseUrl(baseUrl: string): Promise<string[]
 }
 
 /**
- * Probes all registered local official subscription CLIs (`claude`, `codex`, `gemini`, `agy`, ...)
+ * Probes all registered local official subscription CLIs (`claude`, `codex`, `agy`, ...)
  * for version, login readiness, account label, and dynamically discovered models —
  * without ever reading or touching OAuth tokens or credential secrets.
  */
@@ -1575,22 +1425,36 @@ export function cliExitOutcome(
 
 /** The CLI session that has seen everything before the newest request, if there is one. */
 export function resumableCliSession(session: Session, agent: CliAgentId): string | undefined {
-  const covered = session.cliSyncedIds?.[agent];
-  return covered && session.messages.at(-2)?.id === covered
-    ? session.cliSessionIds?.[agent]
-    : undefined;
+  return cliSessionAfter(session, agent, session.messages.at(-2)?.id);
 }
 
-/** The folder to start a CLI in. The app may only start programs inside the home folder. */
-export function cliWorkingDir(workspaceDir: string | undefined, home: string): string | undefined {
+/** As `resumableCliSession`, before the question is in the thread. */
+export function cliSessionForNext(session: Session, agent: CliAgentId): string | undefined {
+  return cliSessionAfter(session, agent, session.messages.at(-1)?.id);
+}
+
+function cliSessionAfter(session: Session, agent: CliAgentId, lastId: string | undefined): string | undefined {
+  const covered = session.cliSyncedIds?.[agent];
+  return covered && lastId === covered ? session.cliSessionIds?.[agent] : undefined;
+}
+
+/** The app may only read files and start programs inside the home folder. */
+export function isInsideHome(folder: string, home: string): boolean {
   const norm = (p: string) => p.trim().replace(/\\/g, "/").replace(/\/+$/, "");
-  const dir = norm(workspaceDir ?? "");
+  const dir = norm(folder);
   const root = norm(home);
-  if (!dir || !root || dir.split("/").includes("..")) return undefined;
+  if (!dir || !root || dir.split("/").includes("..")) return false;
   const isWinDrive = /^[A-Za-z]:\//.test(dir) || /^[A-Za-z]:\//.test(root);
   const a = isWinDrive ? dir.toLowerCase() : dir;
   const b = isWinDrive ? root.toLowerCase() : root;
-  return a === b || a.startsWith(`${b}/`) ? workspaceDir?.trim() : undefined;
+  return a === b || a.startsWith(`${b}/`);
+}
+
+/** The folder to start a CLI in; without a project it is up to the CLI. */
+export function cliWorkingDir(workspaceDir: string | undefined, home: string): string | undefined {
+  const dir = workspaceDir?.trim();
+  if (dir && !isInsideHome(dir, home)) throw new CliFolderError(`${dir} is outside the home folder`);
+  return dir || undefined;
 }
 
 export function buildCliSpawnArgs(
@@ -1603,13 +1467,24 @@ export function buildCliSpawnArgs(
   return driver.buildSpawnArgs(params);
 }
 
+/** Starts a CLI and opens the session of the next question while that is still being typed. */
+export async function prepareCli(agent: CliAgentId, workspaceDir?: string, resumeSessionId?: string): Promise<void> {
+  const acp = cliDrivers.get(agent)?.definition.acp;
+  const binaryPath = await resolveAcpBinaryPath(acp);
+  if (!acp || !binaryPath) return;
+  const cwd = cliWorkingDir(workspaceDir, os.homedir());
+  const client = await getOrCreateAcpClient({ key: agent, binaryPath, args: acp.args, cwd });
+  await client.prepareSession(cwd || os.homedir() || "/", resumeSessionId);
+}
+
 export interface StreamCliBackendParams {
   agent: CliAgentId;
   modelId?: string;
   history: ChatMessage[];
   systemPrompt?: string;
   workspaceDir?: string;
-  permissionMode?: CliPermission | (() => CliPermission);
+  /** The mode picked for the program; undefined runs it as its user configured it. */
+  mode?: () => string | undefined;
   reasoningEffort?: ReasoningEffort;
   resumeSessionId?: string;
   onSessionId?: (sessionId: string) => void;
@@ -1675,7 +1550,7 @@ async function materializeLatestImages(
 }
 
 /**
- * Executes a turn through any registered local CLI driver (`claude`, `codex`, `gemini`, `agy`, ...)
+ * Executes a turn through any registered local CLI driver (`claude`, `codex`, `agy`, ...)
  * as a child process with native session resume and temporary image attachments.
  */
 export async function streamCliBackend(
@@ -1704,11 +1579,6 @@ export async function streamCliBackend(
   const maskedSystemPrompt = params.systemPrompt
     ? maskSecretsForCloud(params.systemPrompt).text
     : undefined;
-
-  const resolvePermissionMode = (): CliPermission =>
-    typeof params.permissionMode === "function"
-      ? params.permissionMode()
-      : (params.permissionMode ?? "ask");
 
   // ACP-First: prefer persistent JSON-RPC 2.0 Agent Client Protocol (real-time tool events,
   // plans, native images, and bidirectional HITL permission prompts) whenever an ACP binary exists.
@@ -1757,7 +1627,7 @@ export async function streamCliBackend(
           return promptBlocks;
         },
         modelId: params.modelId || def.defaultModel,
-        permissionMode: resolvePermissionMode,
+        mode: () => params.mode?.(),
         reasoningEffort: params.reasoningEffort,
         resumeSessionId: params.resumeSessionId,
         signal: params.signal,
@@ -1775,7 +1645,10 @@ export async function streamCliBackend(
             params.onPlanUpdate?.(entries);
           },
           onSessionId: params.onSessionId,
-          onOwnMode: (mode) => noteOwnMode(def.id, mode),
+          onModes: (offered, own) => {
+            noteOwnMode(def.id, own ?? "");
+            if (offered.length > 0) cliOfferedModes.update((prev) => ({ ...prev, [def.id]: offered }));
+          },
           onModel: (wanted, used) => {
             noteModel(def.providerId, wanted, used);
             if (used !== null) params.onModelRefused?.(wanted, used);
@@ -1789,7 +1662,7 @@ export async function streamCliBackend(
         },
       });
     } catch (acpErr) {
-      if (params.signal?.aborted || acpHadSideEffect || !binaryPath) {
+      if (params.signal?.aborted || acpHadSideEffect || acpErr instanceof CliModeError || !binaryPath) {
         throw acpErr;
       }
       // Close wedged/failed client before falling back to CLI pipe so it never poisons the pool
@@ -1829,7 +1702,7 @@ export async function streamCliBackend(
       systemPrompt: def.supportsSystemPromptFlag && !useResume ? maskedSystemPrompt : undefined,
       prompt: promptText,
       workspaceDir: params.workspaceDir,
-      permissionMode: resolvePermissionMode(),
+      mode: params.mode?.(),
       reasoningEffort: params.reasoningEffort,
       resumeSessionId: useResume ? resumeId : undefined,
       persistSession: Boolean(params.onSessionId),

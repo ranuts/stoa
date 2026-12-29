@@ -4,11 +4,8 @@ import {
   GMAIL_OPENAI_TOOLS,
   type GmailSession,
 } from "./gmail";
-import {
-  matchesConnectorUrl,
-  type ConnectorCatalogEntry,
-} from "./connectors";
-import type { McpServerConnection } from "./mcp";
+import { appServiceOf, type ConnectorCatalogEntry } from "./connectors";
+import type { McpRegistryConnection, McpRegistryEntry } from "./mcp-registry";
 import type { StdioMcpConnection } from "./mcp-stdio";
 
 /**
@@ -67,16 +64,17 @@ export function listBuiltinConnectors(): BuiltinConnectorProvider[] {
 
 export interface ConnectorRuntimeInput {
   chromeMcpConn: StdioMcpConnection | null;
-  mcpConn: McpServerConnection | null;
-  mcpUrl: string;
+  services: readonly McpRegistryEntry[];
+  connections: readonly McpRegistryConnection[];
   gmailSession: GmailSession | null;
   onToggleChromeMcp: () => void;
-  onConnectMcp: (url: string) => void;
+  onConnectApp: (appId: string) => void;
+  onDisconnectApp: (serviceId: string) => void;
   onToggleGmail?: () => void;
   onCopyHelper: (id: string, text: string) => void;
   formatToolsCount: (count: number) => string;
   formatMcpTools: (conn: { tools: unknown[]; leftOutTools?: number }) => string;
-  labels: { connect: string; connected: string; disconnect: string };
+  labels: { connect: string; disconnect: string; connecting: string };
 }
 
 export interface ConnectorRuntimeState {
@@ -133,14 +131,23 @@ export function resolveConnectorRuntime(
   }
 
   // `mcp-http` connector
-  const conn = ctx.mcpConn;
-  const isMatched = Boolean(conn) && matchesConnectorUrl(entry, ctx.mcpUrl);
+  const service = appServiceOf(entry, ctx.services);
+  const conn = service?.enabled ? ctx.connections.find((c) => c.id === service.id) : undefined;
+  const connected = conn?.status === "connected";
+  const isConnecting = Boolean(service?.enabled) && !conn;
   return {
-    connected: isMatched,
-    statusText: isMatched && conn ? ctx.formatMcpTools(conn) : "",
-    actionLabel: isMatched ? ctx.labels.connected : ctx.labels.connect,
+    connected,
+    statusText: connected ? ctx.formatMcpTools(conn) : (conn?.error ?? ""),
+    actionLabel: isConnecting
+      ? ctx.labels.connecting
+      : service?.enabled
+        ? ctx.labels.disconnect
+        : ctx.labels.connect,
     onAction: () => {
-      if (entry.defaultMcpUrl) ctx.onConnectMcp(entry.defaultMcpUrl);
+      if (isConnecting) return;
+      // One that fails is tried at every start, so it can be taken out too
+      if (service?.enabled) ctx.onDisconnectApp(service.id);
+      else ctx.onConnectApp(entry.id);
     },
     helperLabel,
     onHelper,

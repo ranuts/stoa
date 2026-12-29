@@ -2,6 +2,8 @@ import * as fs from "fs/promises";
 import { afterEach, beforeEach, describe, expect, test } from "nsh/test";
 import os from "os";
 import process from "process";
+import { cliOnlyLooks, cliOwnModes } from "./cli-backend";
+import type { TaskRecord } from "./schedule";
 import { deleteSessionsWithUndo, finishPendingDeletes } from "./controllers/session-actions";
 import {
   hydrateSessionMessages,
@@ -15,6 +17,7 @@ import {
   hydrateAppStore,
   mirrorRemoteSessions,
   openOrCreateEmptyThread,
+  releaseIdleThreads,
   restoreLocalSessions,
   snapshotAppStore,
 } from "./store/useAppStore";
@@ -68,6 +71,39 @@ describe("Thread persistence never loses data", () => {
     expect((await hydrateSessionMessages(tid(29), dir))[0].content).toBe("hello 29");
   });
 
+  test("a saved Gemini CLI choice moves to Antigravity CLI, and a picked CLI mode is kept", async () => {
+    const store = createAppStore(false);
+    store.routeTarget.set("cloud");
+    store.cloudConfig.set({ baseUrl: "cli://gemini", apiKey: "", model: "gemini-2.5-pro" });
+    store.providerFailoverOrder.set(["gemini-cli", "claude-cli", "agy-cli"]);
+    store.cloudProviderUrls.set({ "gemini-cli": "cli://gemini" });
+    store.permissionMode.set("readonly");
+    store.pickCliMode("claude", "acceptEdits");
+    await savePersistedState(snapshotAppStore(store), dir);
+    const reopened = createAppStore(false);
+    hydrateAppStore(reopened, await loadPersistedState(dir), () => undefined);
+    expect(reopened.cloudConfig()).toEqual({ baseUrl: "cli://agy", apiKey: "", model: "gemini-4-neon-high" });
+    expect(reopened.providerFailoverOrder()).toEqual(["agy-cli", "claude-cli"]);
+    expect(reopened.cloudProviderUrls()).toEqual({ "agy-cli": "cli://agy" });
+    expect([reopened.cliModes(), reopened.permissionMode()]).toEqual([{ claude: "acceptEdits" }, "readonly"]);
+  });
+
+  test("a limit an older version put on CLIs stays, and following their own setting does too", async () => {
+    const openedFrom = async (old: Record<string, unknown>) => {
+      await savePersistedState(snapshotAppStore(createAppStore(false)), dir);
+      const file = `${dir}/index.json`;
+      const index = JSON.parse(await fs.readFile(file, "utf8")) as { settings: Record<string, unknown> };
+      await fs.writeFile(file, JSON.stringify({ ...index, settings: { ...index.settings, cliModes: undefined, ...old } }));
+      const store = createAppStore(false);
+      hydrateAppStore(store, await loadPersistedState(dir), () => undefined);
+      return store.cliModes().claude;
+    };
+    expect(await openedFrom({ permissionMode: "readonly" })).toBe("plan");
+    expect(await openedFrom({ permissionMode: "ask", cliFollowsOwn: false })).toBe("default");
+    expect(await openedFrom({ permissionMode: "ask" })).toBe(undefined);
+    expect(await openedFrom({ permissionMode: "auto" })).toBe(undefined);
+  });
+
   test("what is typed before the saved threads are read is still there afterwards", async () => {
     await saveThreads(2);
     const store = createAppStore(false);
@@ -110,6 +146,62 @@ describe("Thread persistence never loses data", () => {
     const third = await reopen();
     expect([third.draft(), third.attachedDocs().length, third.pendingImages().length]).toEqual(["", 0, 0]);
     expect(await fs.readdir(`${dir}/composer`)).toEqual([]);
+  });
+
+  test("typing writes the drafts alone, and drafts of an earlier version are taken over", async () => {
+    await saveThreads(2);
+    const index = () => fs.readFile(`${dir}/index.json`, "utf8");
+    const store = createAppStore(false);
+    hydrateAppStore(store, await loadPersistedState(dir), () => undefined);
+    store.draft.set("typed");
+    await savePersistedState(snapshotAppStore(store), dir);
+    expect(await index()).not.toContain("typed");
+    expect(JSON.parse(await fs.readFile(`${dir}/drafts.json`, "utf8"))).toEqual({ [tid(0)]: "typed" });
+
+    const old = JSON.parse(await index()) as { threads: Array<{ id: string; draft?: string }> };
+    old.threads = old.threads.map((t) => ({ ...t, draft: `old ${t.id}` }));
+    await fs.writeFile(`${dir}/index.json`, JSON.stringify(old));
+    expect((await loadPersistedState(dir))?.composer[tid(0)]?.draft).toBe("typed");
+    await fs.unlink(`${dir}/drafts.json`);
+    expect((await loadPersistedState(dir))?.composer[tid(0)]?.draft).toBe(`old ${tid(0)}`);
+  });
+
+  test("only saved threads that nobody uses leave the memory, and they come back whole", async () => {
+    const store = createAppStore(false);
+    store.sessions.set(Array.from({ length: 20 }, (_, i) => thread(i)));
+    store.activeSessionId.set(tid(19));
+    await savePersistedState(snapshotAppStore(store), dir);
+    const changed = [...thread(17).messages, message("new", "not saved yet")];
+    store.sessions.update((l) => l.map((s) => (s.id === tid(17) ? { ...s, messages: changed } : s)));
+    const task = { id: "job", title: "Job", prompt: "p", intervalMins: 60, enabled: true, threadId: tid(15) };
+    store.scheduledTasks.set([task as unknown as TaskRecord]);
+    releaseIdleThreads(store, [tid(19), tid(18)], [tid(16)]);
+    const released = store.sessions().filter((s) => s.messagesLoaded === false);
+    // 19 is open, 18 was open lately, 16 waits, 15 belongs to a task, 17 has something new, and 0 to 10 are the newest others
+    expect(released.map((s) => s.id)).toEqual([11, 12, 13, 14].map(tid));
+    expect(released.every((s) => s.messages.length === 0)).toBe(true);
+    await savePersistedState(snapshotAppStore(store), dir);
+    expect((await hydrateSessionMessages(tid(14), dir))[0].content).toBe("hello 14");
+    expect((await hydrateSessionMessages(tid(17), dir)).length).toBe(2);
+  });
+
+  test("read-only that a phone set is still the phone's after a restart", async () => {
+    const store = createAppStore(false);
+    store.permissionMode.set("readonly");
+    store.isReadonlyFromPhone.set(true);
+    await savePersistedState(snapshotAppStore(store), dir);
+    const next = createAppStore(false);
+    hydrateAppStore(next, await loadPersistedState(dir), () => undefined);
+    expect([next.permissionMode(), next.isReadonlyFromPhone()]).toEqual(["readonly", true]);
+  });
+
+  test("what a CLI said of its own mode is known after a restart, until it says something else", async () => {
+    cliOwnModes.set({ codex: "read-only", claude: "plan" });
+    await savePersistedState(snapshotAppStore(createAppStore(false)), dir);
+    cliOwnModes.set({ claude: "auto" });
+    hydrateAppStore(createAppStore(false), await loadPersistedState(dir), () => undefined);
+    expect([cliOnlyLooks("codex", undefined), cliOnlyLooks("claude", undefined)]).toEqual([true, false]);
+    cliOwnModes.set({});
   });
 
   test("text typed before a saved draft is read goes after it", async () => {

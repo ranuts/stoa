@@ -124,7 +124,7 @@
     "autoStartLabel": "Start the model automatically",
     "autoStartDesc": "Starts the last model when Stoa opens.",
     "defaultPermLabel": "Before changing files or running commands",
-    "defaultPermDesc": "Ask: check with you first. Auto: works inside the folder on its own and asks about risky steps. Read: never changes anything.",
+    "defaultPermDesc": "Ask: check with you first. Auto: works inside the folder on its own and asks about risky steps. Read: never changes anything. For API and local models; Claude Code and other CLIs have their own modes, which you pick in the chat.",
     "midStreamLabel": "When I send a message while it is still working",
     "midStreamDesc": "Add: it keeps going and reads the message after the current step. Queue: sent after this reply. Interrupt: stops the reply and sends now.",
     "midStreamQueue": "Queue",
@@ -158,6 +158,7 @@
     "customSysPrompt": "Instructions",
     "customSysPromptPlaceholder": "Anything it should always follow. Blank uses the style above.",
     "customSkills": "Slash commands ({{count}})",
+    "cliIgnores": "{{name}} works with its own settings, so this has no effect while it answers.",
     "localToolsDesc": "Read and edit files, run commands and use connected tools, within the rule above.",
     "localRagDesc": "Finds the relevant passages instead of reading the whole file each time.",
     "autoRouteDesc": "With local models, picks one to suit the question and any images. Asks before sending very long text to the cloud.",
@@ -282,10 +283,10 @@
     "showAllModels": "Show all {{count}}",
     "showFewerModels": "Show fewer",
     "cliBackendsTitle": "Use a subscription you have",
-    "cliBackendsDesc": "Uses your plan through Claude, Codex, Gemini, or Antigravity as signed in on this computer.",
+    "cliBackendsDesc": "Uses your plan through Claude, Codex, or Antigravity as signed in on this computer.",
     "cliScanBtn": "Check again",
     "cliScanSummary": "Found {{installed}}, {{ready}} signed in",
-    "cliScanNone": "None found. Install Claude, Codex or Gemini first",
+    "cliScanNone": "None found. Install Claude, Codex or Antigravity first",
     "cliConnected": "Activated {{name}}",
     "cliCopyLogin": "Copy sign-in command",
     "cliCopyInstall": "Install cmd",
@@ -356,8 +357,6 @@
     "ecoModeDesc": "Cooler and quieter, but slower to read long text.",
     "strictJson": "Reply in JSON only",
     "strictJsonDesc": "Every reply is JSON. Keep it off for normal chats.",
-    "saveKv": "Save model state",
-    "loadKv": "Restore model state",
     "sectionEngine": "Engine",
     "sectionIntelligence": "Documents",
     "proTuningTitle": "Rarely used engine options"
@@ -475,6 +474,8 @@
     "phoneAccessOn": "Phones can now connect to this computer",
     "threadGone": "That conversation was deleted, so its message was not sent.",
     "saveFailed": "Could not save your conversations. Check free disk space and folder permissions.",
+    "folderOutsideHome": "Stoa can only work inside your home folder. Move {{folder}} there, or choose another folder.",
+    "threadTooLarge": "The latest changes to {{title}} could not be saved, because it has become too large. Continue in a new conversation.",
     "threadReadFailed": "Could not read saved conversations. The files were left untouched.",
     "indexRecovered": "The conversation index was damaged. It was rebuilt from the files and the old index was kept.",
     "indexRestored": "The conversation index was damaged. It was restored from its backup.",
@@ -505,6 +506,7 @@
     "searchApiSaved": "Saved the {{provider}} key",
     "searchApiCleared": "Cleared the web search key",
     "desktopOnlyEngine": "Local engine launching is desktop-only.",
+    "gatewayLost": "The connection for phones and other programs keeps stopping. Turn it on again in Settings.",
     "gatewayStopped": "The API has stopped",
     "remoteRevoked": "Disconnected by {name}. Scan the QR code again to reconnect.",
     "remoteUnauthorized": "{name} reset its pairing code. Scan the new QR code to reconnect.",
@@ -555,7 +557,7 @@
     "paidFallbackUse": "Continue with {{to}}",
     "paidFallbackStop": "Do not use it",
     "cliModelRefused": "The model {{wanted}} could not be selected. {{used}} answers instead.",
-    "cliPermissionDenied": "{{agent}} skipped {{tools}} because permission confirmation requires Auto mode or an ACP adapter.",
+    "cliPermissionDenied": "{{agent}} could not ask here and skipped {{tools}}. Pick another mode for it or install its ACP adapter.",
     "mcpCredentialsUnreadable": "The saved credentials could not be read. Unlock the system keychain, then connect again."
   },
   "tools": {
@@ -614,22 +616,21 @@
     "showAll": "Show all shortcuts"
   },
   "perm": {
-    "ownShort": "CLI",
     "ownTag": "CLI's own permissions",
     "ownTagMode": "{{name}}: {{mode}}",
-    "cliLabel": "Permissions of Claude Code and other CLIs",
-    "cliDesc": "Its own: the mode set in the program on this computer decides. Same: the choice above limits it. Read-only always holds.",
-    "cliOwn": "Its own",
-    "cliSame": "Same as above",
-    "modeDefault": "asks each time",
+    "cliOwn": "Its own setting",
+    "modeDefault": "default",
     "modeAcceptEdits": "accepts edits",
     "modeAuto": "auto",
     "modePlan": "plans only",
     "modeBypass": "never asks",
     "noteOwn": "{{name}} follows its own permission setting on this computer.",
     "noteOwnMode": "{{name}} follows its own permission setting on this computer, now: {{mode}}.",
-    "noteAskNoAdapter": "{{name}} cannot ask here without its adapter, so it only plans. Install the adapter in Settings.",
-    "noteAutoCli": "{{name}} follows its own setting, and Stoa allows its harmless steps for you."
+    "modeAsk": "asks each time",
+    "modeReadOnly": "read only",
+    "notePicked": "{{name}} runs in its mode “{{mode}}”.",
+    "noteNextMessage": "This counts from your next message.",
+    "noteNoAdapter": "Without its adapter it cannot ask here and skips what needs your approval."
   },
   "permissions": {
     "title": "macOS permissions",
@@ -817,7 +818,7 @@
     "desktopModelsTitle": "Choose a model",
     "desktopModelsSub": "Runs on {{name}}",
     "desktopLocalHeader": "On the computer",
-    "desktopModelsEmpty": "No models ready on desktop yet. Download a local model or authorize a CLI/Cloud provider on desktop.",
+    "desktopModelsEmpty": "No models ready on desktop yet. Download a local model or authorize a CLI/Cloud provider on desktop. While the computer is set to “Look only”, models that could change something are not listed.",
     "done": "Done",
     "captureUnavailable": "Screen capture unavailable",
     "wakeAndRetry": "Wake Mac & retry",
@@ -960,11 +961,7 @@
     "closePreview": "Close file preview",
     "mountedRag": "Added @{name}. Answers will look things up in it.",
     "moreLines": "… ({count} more lines)",
-    "switchSpeechLang": "Switch speech language",
-    "kvSaved": "Model state saved",
-    "kvSaveFailed": "Could not save the model state",
-    "kvRestored": "Model state restored",
-    "kvRestoreFailed": "Could not restore the model state"
+    "switchSpeechLang": "Switch speech language"
   },
   "mobileOnboard": {
     "title": "Welcome to Stoa",
@@ -1016,7 +1013,8 @@
     "cloudModelsHeader": "Cloud",
     "desktopOfflineBar": "Can’t reach {{name}}",
     "openRemoteScreenBtn": "View the screen",
-    "connectComputer": "Connect a computer"
+    "connectComputer": "Connect a computer",
+    "permissionAtComputer": "{{name}} goes by its own mode. Change it on the computer."
   },
   "ota": {
     "checking": "Checking…",
@@ -1197,7 +1195,8 @@
     "tooManyImages": "Only 4 images can be sent to the computer at once.",
     "imagesTooLarge": "These images are too large to send to the computer. Remove some or use smaller ones.",
     "imageType": "The computer takes only PNG, JPEG, WebP and GIF images. Remove the others and try again.",
-    "modelGone": "This model is no longer on the computer. Choose another one."
+    "modelGone": "This model is no longer on the computer. Choose another one.",
+    "permissionLocked": "“Look only” was set at the computer. Change it there."
   },
   "queue": {
     "title": "Waiting to be sent: {{count}}",

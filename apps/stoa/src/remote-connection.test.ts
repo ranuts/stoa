@@ -3,6 +3,7 @@ import en from "../locales/en.json";
 import { decryptE2eeJson, encryptE2eeJson, generateE2eeKey } from "./e2ee";
 import {
   connectRemoteDesktopWs,
+  fetchRemoteDesktopStatus,
   fetchRemoteScreenFrame,
   type RemoteConnection,
   type RemoteDesktopConfig,
@@ -207,6 +208,7 @@ test("a refusal says what to do: the clock, read-only mode, a message that is to
     ["too_many_images", en.remoteProblem.tooManyImages],
     ["image_type", en.remoteProblem.imageType],
     ["model_gone", en.remoteProblem.modelGone],
+    ["permission_locked", en.remoteProblem.permissionLocked],
     ["locked", en.remote.screenLocked],
   ]) {
     answerCommands({ ok: false, code, error: "raw" });
@@ -335,4 +337,58 @@ test("a command that works only on the computer is refused on the phone, before 
     en.remote.commandOnComputer.replace("{{command}}", "/clear"),
   );
   expect(requests).toEqual([]);
+});
+
+const shownState = (over: object) => ({
+  sessionsRev: "v1",
+  modelName: "m",
+  workspaceDir: "",
+  isGenerating: true,
+  activeSessionId: "t",
+  pendingApproval: null,
+  ...over,
+});
+
+test("on Wi-Fi the phone says what it has, and puts the rest behind it", async () => {
+  const asked: string[] = [];
+  const answers = [
+    shownState({ sessions: [{ id: "t" }], streamingOverlay: { msgId: "a", content: "Hello", reasoning: "", run: "r" } }),
+    shownState({
+      streamingOverlay: { msgId: "a", content: " world", reasoning: "", run: "r", after: { content: 5, reasoning: 0 } },
+    }),
+    // A part of a text that this phone does not have
+    shownState({
+      streamingOverlay: { msgId: "a", content: "!", reasoning: "", run: "r2", after: { content: 40, reasoning: 0 } },
+    }),
+  ];
+  globalThis.fetch = (async (_url: unknown, init?: RequestInit) => {
+    asked.push(new Headers(init?.headers).get("x-stoa-has") ?? "none");
+    return Response.json({ ok: true, lanIp: null, state: await encryptE2eeJson(answers[asked.length - 1], e2eeKey, "state") });
+  }) as typeof fetch;
+  const held = {};
+  const shown: unknown[] = [];
+  for (const _ of answers) shown.push((await fetchRemoteDesktopStatus(onWifi, "", held)).state?.streamingOverlay);
+  expect(asked.map((a) => a.trim())).toEqual(["", "v1 r 5 0", "v1 r 11 0"]);
+  expect(shown).toEqual(["Hello", "Hello world", "Hello world"].map((content) => ({ msgId: "a", content, reasoning: "" })));
+});
+
+test("through the relay the phone says once that it can put parts together, and shows the whole text", async () => {
+  const texts: Array<string | undefined> = [];
+  connection = connectRemoteDesktopWs(viaRelay, {
+    onStatus: (_online, state) => void (state && texts.push(state.streamingOverlay?.content)),
+  });
+  await wait(60);
+  const [sock] = FakeSocket.all;
+  const send = async (streamingOverlay: object, sessions?: object[]) => {
+    const isDelta = !sessions;
+    const state = shownState({ _epoch: "run-parts", streamingOverlay, sessions });
+    sock.say(JSON.stringify({ type: "status", ok: true, state: await encryptE2eeJson(state, e2eeKey, "state", isDelta) }));
+    await wait(60);
+  };
+  await send({ msgId: "a", content: "one", reasoning: "", run: "r" }, []);
+  await send({ msgId: "a", content: " two", reasoning: "", run: "r", after: { content: 3, reasoning: 0 } });
+  expect(texts).toEqual(["one", "one two"]);
+  const commands = sock.sent.filter((m) => m !== "ping").map((m) => JSON.parse(m) as { iv: string; ct: string });
+  const types = await Promise.all(commands.map((c) => decryptE2eeJson<{ type: string }>(c, e2eeKey, "command")));
+  expect(types.map((c) => c?.type)).toEqual(["reads_parts"]);
 });

@@ -176,7 +176,7 @@ export function pushGatewayRouterConfig(cfg: RouterConfig): void {
   tellGateway({ type: "router_config", ...cfg });
 }
 
-const generateGatewayToken = () => randomHex(24);
+export const generateGatewayToken = () => randomHex(24);
 
 export function getGatewayAuthToken(): string | null {
   return activeGatewayToken;
@@ -328,6 +328,7 @@ export async function startLocalGateway(opts: GatewayOptions): Promise<string> {
         __stoa_too_large?: number;
         __stoa_relay?: "connecting" | "connected" | "failed";
         reason?: string;
+        requestId?: string;
         __stoa_remote?:
           | "prompt"
           | "approval"
@@ -422,6 +423,7 @@ export async function startLocalGateway(opts: GatewayOptions): Promise<string> {
           sessionId: ev.sessionId,
           text: ev.text ?? "",
           ...(promptImages ? { images: promptImages } : {}),
+          ...(ev.requestId ? { requestId: ev.requestId } : {}),
         });
       } else if (ev.__stoa_remote === "approval" && ev.decision && ev.approvalId) {
         opts.onRemoteCommand?.({

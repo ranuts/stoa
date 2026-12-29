@@ -1,7 +1,7 @@
 import { expect, test } from "nsh/test";
 import { describeSkill } from "./commands";
-import { CONNECTOR_CATALOG, findConnectorByUrl } from "./connectors";
-import { resolveConnectorRuntime } from "./connector-registry";
+import { CONNECTOR_CATALOG } from "./connectors";
+import { resolveConnectorRuntime, type ConnectorRuntimeInput } from "./connector-registry";
 import { describeToolCall } from "./components/ToolActivityTimeline";
 import { approvalImpact } from "./components/task/approval-text";
 import { assessToolRisk } from "./harness/hitl";
@@ -131,28 +131,50 @@ test("SKILL.md parser & describeSkill preserve bilingual frontmatter metadata", 
   });
 });
 
-test("ConnectorRegistry resolves GitHub CLI fallback and runtime state declaratively without switch(id)", () => {
-  const gh = findConnectorByUrl("https://api.githubcopilot.com/mcp/");
-  expect(gh?.id).toBe("github");
-  expect(gh?.cliTokenFallback).toBe("gh");
-
+test("an app shows its account or why it failed, and can be disconnected either way", () => {
   const gmailEntry = CONNECTOR_CATALOG.find((c) => c.id === "gmail")!;
-  const state = resolveConnectorRuntime(gmailEntry, {
+  const calls: string[] = [];
+  const github = { id: "gh", name: "GitHub", transport: "http", enabled: true } as const;
+  const url = CONNECTOR_CATALOG.find((c) => c.id === "github")!.defaultMcpUrl;
+  const input: ConnectorRuntimeInput = {
     chromeMcpConn: null,
-    mcpConn: null,
-    mcpUrl: "",
+    services: [{ ...github, url }],
+    connections: [{ ...github, url, tools: [], leftOutTools: 0, status: "connected" }],
     gmailSession: { accessToken: "t", expiresAt: Date.now() + 3600_000, email: "me@example.com" },
     onToggleChromeMcp: () => {},
-    onConnectMcp: () => {},
+    onConnectApp: (id) => calls.push(`connect ${id}`),
+    onDisconnectApp: (id) => calls.push(`disconnect ${id}`),
     onToggleGmail: () => {},
     onCopyHelper: () => {},
     formatToolsCount: (n) => `${n} tools`,
     formatMcpTools: () => "",
-    labels: { connect: "Connect", connected: "Connected", disconnect: "Disconnect" },
-  });
+    labels: { connect: "Connect", disconnect: "Disconnect", connecting: "Connecting" },
+  };
+  const state = resolveConnectorRuntime(gmailEntry, input);
   expect(state.connected).toBe(true);
   expect(state.statusText).toContain("me@example.com");
   expect(state.actionLabel).toBe("Disconnect");
+
+  const githubEntry = CONNECTOR_CATALOG.find((c) => c.id === "github")!;
+  const connected = resolveConnectorRuntime(githubEntry, input);
+  connected.onAction();
+  const failed = resolveConnectorRuntime(githubEntry, {
+    ...input,
+    connections: [{ ...input.connections[0], status: "error", error: "HTTP 401" }],
+  });
+  failed.onAction();
+  const opening = resolveConnectorRuntime(githubEntry, { ...input, connections: [] });
+  opening.onAction();
+  const off = resolveConnectorRuntime(githubEntry, { ...input, services: [{ ...github, url, enabled: false }], connections: [] });
+  off.onAction();
+  expect([connected, failed, opening, off].map((s) => s.actionLabel)).toEqual([
+    "Disconnect",
+    "Disconnect",
+    "Connecting",
+    "Connect",
+  ]);
+  expect(failed.statusText).toBe("HTTP 401");
+  expect(calls).toEqual(["disconnect gh", "disconnect gh", "connect github"]);
 });
 
 test("runtime audit regressions: Windows PowerShell escaping, macOS :default recorder, and bundled SKILL.md", () => {

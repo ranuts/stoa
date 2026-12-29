@@ -1,6 +1,6 @@
 import { afterEach, expect, open, test } from "nsh/test";
 import {
-  claudePipeModeArgs,
+  buildCliSpawnArgs,
   cliModelInfo,
   listCliAgentDrivers,
   parseClaudeModelsOutput,
@@ -85,15 +85,16 @@ test("a new connection and a failover keep Claude Code's default, whatever it li
   expect(probe.discoveredModels).toEqual(["sonnet", "opus", "claude-opus-9"]);
 });
 
-test("without an adapter, automatic uses the mode set in Claude Code when it can work unattended", () => {
+test("without an adapter a CLI gets the picked mode, or none so that its own setting decides", () => {
   expect(parseClaudeOwnMode('{"response":{"current_permission_mode":"auto"}}')).toBe("auto");
   expect(parseClaudeOwnMode("error")).toBe("");
-  expect(claudePipeModeArgs("auto", "auto")).toEqual([]);
-  expect(claudePipeModeArgs("auto", "default")).toEqual(["--permission-mode", "acceptEdits"]);
-  expect(claudePipeModeArgs("auto", "")).toEqual(["--permission-mode", "acceptEdits"]);
-  expect(claudePipeModeArgs("ask", "auto")).toEqual(["--permission-mode", "plan"]);
-  expect(claudePipeModeArgs("own", "default")).toEqual([]);
-  expect(claudePipeModeArgs("readonly", "bypassPermissions")).toEqual(["--permission-mode", "plan"]);
+  const args = (agent: string, mode?: string) =>
+    buildCliSpawnArgs({ agent, binaryPath: agent, prompt: "Go", mode }).args.join(" ");
+  expect(args("claude")).not.toContain("--permission-mode");
+  expect(args("claude", "acceptEdits")).toContain("--permission-mode acceptEdits");
+  expect(args("codex")).not.toContain("-s ");
+  expect(args("codex", "full-access")).toContain("-s danger-full-access");
+  expect(args("codex", "unknown")).toContain("-s read-only");
 });
 
 test("a login check that gets no answer keeps the models known before", async () => {

@@ -11,6 +11,10 @@ import {
 
 export function PrivacyTab(props: SettingsModalProps) {
   const L = (k: I18nKey, p?: Record<string, string | number>) => tr(props.locale(), k, p);
+  const cliIgnores = () => {
+    const name = props.cliName();
+    return name === null ? "" : L("settings.cliIgnores", { name });
+  };
 
   return (
     <View class="flex-col gap-6">
@@ -33,19 +37,9 @@ export function PrivacyTab(props: SettingsModalProps) {
             ]}
             onChange={props.onSetPermissionMode}
           />
-          <SegmentedRow
-            label={L("perm.cliLabel")}
-            desc={L("perm.cliDesc")}
-            value={() => (props.cliFollowsOwn() ? "own" : "same")}
-            options={[
-              { id: "own", label: L("perm.cliOwn") },
-              { id: "same", label: L("perm.cliSame") },
-            ]}
-            onChange={(next) => props.onSetCliFollowsOwn(next === "own")}
-          />
           <SwitchRow
             label={L("advanced.localTools")}
-            desc={L("settings.localToolsDesc")}
+            desc={cliIgnores() || L("settings.localToolsDesc")}
             checked={props.toolsEnabled()}
             last
             onToggle={props.onToggleTools}

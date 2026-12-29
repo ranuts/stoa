@@ -15,6 +15,17 @@ function App() {
     { id: "a", title: "Alpha", updatedAt: 2, pinned: true, messages: [{ id: "u", role: "user", content: "Hi" }, reply("one")] },
     { id: "b", title: "Beta", updatedAt: 1, messages: [{ id: "u2", role: "user", content: "Yo" }] },
   ]);
+  const addLongReply = () =>
+    sessions.update((l) =>
+      l.map((s, i) => {
+        const long = Array.from({ length: 60 }, (_, n) => `line ${n}`).join("\n\n");
+        return i === 0 ? { ...s, messages: [...s.messages, { ...reply(long), id: "long" }] } : s;
+      }),
+    );
+  const lengthenReply = () => {
+    const long = Array.from({ length: 60 }, (_, n) => `line ${n}`).join("\n\n");
+    sessions.update((l) => l.map((s, i) => (i === 0 ? { ...s, messages: [s.messages[0], reply(long)] } : s)));
+  };
   const marked = signal<string[] | null>(null);
   const renaming = signal(false);
   // The reply goes on while the title is typed; pressing anything for it would end the rename
@@ -84,6 +95,12 @@ function App() {
         <Text>{`stops ${stops()} marked ${marked()?.length ?? "off"} title ${sessions()[0].title}`}</Text>
         <View role="button" onPress={() => marked.set([])}>
           <Text>mark</Text>
+        </View>
+        <View role="button" onPress={addLongReply}>
+          <Text>add long reply</Text>
+        </View>
+        <View role="button" onPress={lengthenReply}>
+          <Text>lengthen reply</Text>
         </View>
         <View role="button" onPress={startRename}>
           <Text>rename</Text>

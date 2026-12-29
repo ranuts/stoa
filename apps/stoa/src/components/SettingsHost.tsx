@@ -1,9 +1,7 @@
-import type { CliPermission } from "@stoa/core/protocol";
 import * as fs from "fs/promises";
 import { batch, Clipboard, effect } from "nsh";
 import { FileDialog, revealPath } from "nsh/desktop";
 import { checkAndDownloadOta } from "../ota-updater";
-import { restoreKvSlot, saveKvSlot } from "../inference/client";
 import { replaceKeyInUse } from "../store/cloud-keys";
 import { CLOUD_PROVIDERS, detectCloudProvider, isCloudConfigReady, type CloudProviderId } from "../inference/cloud-presets";
 import type { createEngineActions } from "../controllers/engine-actions";
@@ -52,7 +50,7 @@ export interface SettingsHostProps {
   store: AppStore;
   actions: EngineActions;
   remoteBridge: RemoteBridgeController;
-  setPermissionMode: (mode: CliPermission) => void;
+  setPermissionMode: (mode: "ask" | "readonly" | "auto") => void;
   activateCloudModel: (providerId: CloudProviderId, model: string, baseUrl?: string) => void;
   showNotice: (msg: string) => void;
   mobileDetailOpen?: () => boolean;
@@ -177,8 +175,6 @@ export function SettingsHost(props: SettingsHostProps) {
         onToggleCloudVoice={() => store.cloudVoice.update((v) => !v)}
         permissionMode={store.permissionMode}
         onSetPermissionMode={setPermissionMode}
-        cliFollowsOwn={store.cliFollowsOwn}
-        onSetCliFollowsOwn={(follows) => store.cliFollowsOwn.set(follows)}
         midStreamBehavior={store.midStreamBehavior}
         onSetMidStreamBehavior={(mode) => {
           store.midStreamBehavior.set(mode);
@@ -291,19 +287,8 @@ export function SettingsHost(props: SettingsHostProps) {
         onToggleStrictJson={() => store.strictJson.update((v) => !v)}
         cachePrompt={store.cachePrompt}
         onToggleCachePrompt={() => store.cachePrompt.update((v) => !v)}
-        onSaveKvSlot={() => {
-          void saveKvSlot(store.baseUrl(), "stoa-slot.bin").then((ok) =>
-            showNotice(tr(store.locale(), ok ? "a11y.kvSaved" : "a11y.kvSaveFailed")),
-          );
-        }}
-        onRestoreKvSlot={() => {
-          void restoreKvSlot(store.baseUrl(), "stoa-slot.bin").then((ok) =>
-            showNotice(tr(store.locale(), ok ? "a11y.kvRestored" : "a11y.kvRestoreFailed")),
-          );
-        }}
-        mcpUrl={store.mcpUrl}
-        mcpConn={store.mcpConn}
-        onConnectMcp={(url) => void actions.handleConnectMcp(url)}
+        cliName={() => store.cliPermission()?.name ?? null}
+        onConnectApp={(appId) => void actions.handleConnectApp(appId)}
         mcpRegistryEntries={store.mcpRegistryEntries}
         mcpRegistryConns={store.mcpRegistryConns}
         onAddMcpRegistryEntry={(entry) => void actions.handleAddMcpRegistryEntry(entry)}

@@ -14,6 +14,8 @@ import { QuestionCard } from "./QuestionCard";
 import { TurnView, type TurnActions } from "./TurnView";
 
 const EARLIER_PAGE = 10;
+/** How far above the end the reader has to be before the way back is offered. */
+const FAR_FROM_END = 140;
 
 type Row =
   | { id: "heading"; kind: "heading" }
@@ -47,6 +49,13 @@ export function TaskPage(props: TaskPageProps) {
   let list: ListRef | undefined;
   const earlierShown = signal(0);
   const draftTitle = signal("");
+  const isFarFromEnd = signal(false);
+  const view = { offset: 0, height: 0, content: 0 };
+  const noteView = (now: Partial<typeof view>) => {
+    Object.assign(view, now);
+    const isFar = view.height > 0 && view.content - view.offset - view.height > FAR_FROM_END;
+    if (isFar !== untracked(isFarFromEnd)) isFarFromEnd.set(isFar);
+  };
   const turns = computed(() => toTurns(props.session().messages));
   const earlierCount = () => Math.max(0, turns().length - 1);
   const hidden = () => Math.max(0, earlierCount() - earlierShown());
@@ -95,6 +104,7 @@ export function TaskPage(props: TaskPageProps) {
 
   return (
     <View class="flex-1">
+      <View class="flex-1">
       <List
         class="flex-1"
         contentClass="px-8 pt-2 pb-10"
@@ -106,6 +116,11 @@ export function TaskPage(props: TaskPageProps) {
         }
         ref={(r) => {
           list = r;
+        }}
+        onLayout={(e) => noteView({ height: e.bounds.size.height })}
+        onContentSizeChange={(e) => noteView({ content: e.size.height })}
+        onScroll={(e) => {
+          noteView({ offset: e.offset?.y ?? 0, height: e.size?.height ?? 0, content: e.contentSize?.height ?? 0 });
         }}
       >
         {(row) => {
@@ -197,6 +212,19 @@ export function TaskPage(props: TaskPageProps) {
           );
         }}
       </List>
+      <If when={isFarFromEnd()}>
+        <View class="absolute bottom-4 left-0 right-0 items-center" style={{ pointerEvents: "box-none" }}>
+          <View
+            role="button"
+            accessibilityLabel={L("a11y.scrollToLatestMessage")}
+            class="w-9 h-9 rounded-full bg-card border border-border shadow-md items-center justify-center hover:bg-muted focus-visible:ring-2 focus-visible:ring-ring"
+            onPress={() => list?.scrollToEnd({ animated: true })}
+          >
+            <Icon name="chevron-down" size={16} tone="foreground" />
+          </View>
+        </View>
+      </If>
+      </View>
       <If when={props.pendingApproval() !== null || props.pendingQuestion() !== null}>
         <View class="px-8 pt-2">
           <View class="w-full max-w-2xl mx-auto">

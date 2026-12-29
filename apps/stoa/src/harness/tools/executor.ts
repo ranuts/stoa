@@ -134,26 +134,32 @@ const MAX_WALK_FILES = 5000;
 const MAX_WALK_DEPTH = 12;
 const WALK_LIMIT_NOTE = `Only the first ${MAX_WALK_FILES} files were scanned. Pass a narrower path to cover the rest.`;
 
+/** `skipped` collects the folders that were left out. */
 async function walkWorkspaceFiles(
   rootDir: string,
   relPrefix: string,
   out: string[],
   maxFiles: number,
   maxDepth: number,
+  skipped?: string[],
 ): Promise<void> {
   if (out.length >= maxFiles || maxDepth < 0) return;
   let entries: string[];
   try {
     entries = await fs.readdir(rootDir);
   } catch {
+    skipped?.push(relPrefix || ".");
     return;
   }
   for (const name of entries) {
     if (out.length >= maxFiles) break;
-    if (SKIP_WALK_DIRS.has(name)) continue;
+    const rel = relPrefix ? `${relPrefix}/${name}` : name;
+    if (SKIP_WALK_DIRS.has(name)) {
+      skipped?.push(rel);
+      continue;
+    }
     const full = `${rootDir}/${name}`;
     if (isSensitivePath(full)) continue;
-    const rel = relPrefix ? `${relPrefix}/${name}` : name;
     let isDir = false;
     try {
       const st = await fs.lstat(full);
@@ -164,7 +170,9 @@ async function walkWorkspaceFiles(
     }
     if (isDir) {
       if (maxDepth > 0) {
-        await walkWorkspaceFiles(full, rel, out, maxFiles, maxDepth - 1);
+        await walkWorkspaceFiles(full, rel, out, maxFiles, maxDepth - 1, skipped);
+      } else {
+        skipped?.push(rel);
       }
     } else {
       out.push(rel);
@@ -178,6 +186,12 @@ const MAX_PAGE_CHARS = 400_000;
 const MAX_CLIPBOARD_BYTES = 256 * 1024;
 const MAX_CHROME_TAB_BYTES = 32 * 1024;
 const SEARCH_WORKSPACE_DEADLINE_MS = 2500;
+const MAX_SEARCH_FILE_BYTES = 512 * 1024;
+
+function someNames(names: string[]): string {
+  const shown = names.slice(0, 5).join(", ");
+  return names.length > 5 ? `${shown} and ${names.length - 5} more` : shown;
+}
 
 function hasNestedQuantifierRisk(pattern: string): boolean {
   // Reject classic catastrophic-backtracking patterns like (a+)+, (a*)*, ([a-z]+){2,}, (a|aa)+, ((a+))+
@@ -404,15 +418,18 @@ export async function executeLocalTool(
         }
         const needle = query.toLowerCase();
         const allFiles: string[] = [];
-        await walkWorkspaceFiles(realBaseDir, "", allFiles, MAX_WALK_FILES, MAX_WALK_DEPTH);
+        const skippedDirs: string[] = [];
+        await walkWorkspaceFiles(realBaseDir, "", allFiles, MAX_WALK_FILES, MAX_WALK_DEPTH, skippedDirs);
 
         const hits: string[] = [];
+        const tooLarge: string[] = [];
+        const unreadable: string[] = [];
         const searchDeadline = Date.now() + SEARCH_WORKSPACE_DEADLINE_MS;
-        let incomplete = allFiles.length >= MAX_WALK_FILES ? WALK_LIMIT_NOTE : "";
+        const incomplete = allFiles.length >= MAX_WALK_FILES ? [WALK_LIMIT_NOTE] : [];
         for (const rel of allFiles) {
           if (hits.length >= limit) break;
           if (Date.now() > searchDeadline) {
-            incomplete = "The search ran out of time before every file was read. Pass a narrower path.";
+            incomplete.push("The search ran out of time before every file was read. Pass a narrower path.");
             break;
           }
           const dotIdx = rel.lastIndexOf(".");
@@ -422,9 +439,13 @@ export async function executeLocalTool(
           let text: string;
           try {
             const st = await fs.stat(full);
-            if (st.size > 512 * 1024) continue;
+            if (st.size > MAX_SEARCH_FILE_BYTES) {
+              tooLarge.push(rel);
+              continue;
+            }
             text = await fs.readFile(full, "utf8");
           } catch {
+            unreadable.push(rel);
             continue;
           }
           const lines = text.replaceAll("\r\n", "\n").replaceAll("\r", "\n").split("\n");
@@ -437,10 +458,15 @@ export async function executeLocalTool(
             }
           }
         }
+        const maxKb = MAX_SEARCH_FILE_BYTES / 1024;
+        if (tooLarge.length > 0) incomplete.push(`Not searched, over ${maxKb} KB: ${someNames(tooLarge)}.`);
+        if (unreadable.length > 0) incomplete.push(`Not searched, unreadable: ${someNames(unreadable)}.`);
         if (hits.length === 0) {
-          return `No matches found for "${query}" in ${baseDir}.${incomplete ? ` ${incomplete}` : ""}`;
+          if (skippedDirs.length > 0) incomplete.push(`Folders not searched: ${someNames(skippedDirs)}.`);
+          return [`No matches found for "${query}" in ${baseDir}.`, ...incomplete].join(" ");
         }
-        return `[Workspace Search: "${query}" · ${hits.length} match(es)]\n${hits.join("\n")}${incomplete ? `\n[${incomplete}]` : ""}`;
+        const note = incomplete.length > 0 ? `\n[${incomplete.join(" ")}]` : "";
+        return `[Workspace Search: "${query}" · ${hits.length} match(es)]\n${hits.join("\n")}${note}`;
       }
 
       case "read_text_file": {

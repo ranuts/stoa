@@ -7,6 +7,16 @@ const lanPeers = new Map<string, ConnectedMobilePeer>();
 const relayPeers = new Map<string, ConnectedMobilePeer>();
 const revokedClientIds = new Set<string>();
 let lastEmitAt = 0;
+/** Phones that can put parts of a reply together; older apps would show the last part alone. */
+const partReaders = new Set<string>();
+/** Who listens at the relay is unknown from the moment a phone joins until the relay lists them. */
+let isRelayListCurrent = false;
+
+export const addPartReader = (clientId: string) => void partReaders.add(clientId);
+export const relayPhoneJoins = () => {
+  isRelayListCurrent = false;
+};
+export const canSendParts = () => isRelayListCurrent && [...relayPeers.keys()].every((id) => partReaders.has(id));
 
 export function emitPeers(force = false): void {
   const now = Date.now();
@@ -49,6 +59,7 @@ export function sawLanPeer(peer: ConnectedMobilePeer): void {
 
 export function setRelayPeers(peers: ConnectedMobilePeer[]): void {
   relayPeers.clear();
+  isRelayListCurrent = true;
   for (const p of peers) {
     if (typeof p?.id === "string" && !revokedClientIds.has(p.id)) relayPeers.set(p.id, p);
   }

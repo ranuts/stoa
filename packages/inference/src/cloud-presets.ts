@@ -8,7 +8,6 @@ import { versionedApiBase } from "./client";
 export type CloudProviderId =
   | "claude-cli"
   | "codex-cli"
-  | "gemini-cli"
   | "agy-cli"
   | "openrouter"
   | "deepseek"
@@ -51,7 +50,7 @@ export interface CloudProviderPreset {
 
 /**
  * Built-in compliant Cloud LLM provider presets:
- * - Official CLI subprocess backends (Claude Code, Codex, Gemini CLI)
+ * - Official CLI subprocess backends (Claude Code, Codex, Antigravity CLI)
  * - Official Aggregator with OAuth PKCE (OpenRouter)
  * - Official Pay-as-you-go APIs (DeepSeek, OpenAI, Anthropic, Google Gemini, xAI)
  * - Official Flat-Rate Coding Plans (GLM Coding Plan, Kimi Code)
@@ -87,24 +86,6 @@ export const CLOUD_PROVIDERS: CloudProviderPreset[] = [
     defaultModel: "gpt-5.4",
     models: ["gpt-5.4", "gpt-5.3-codex", "o3"],
     keyPlaceholder: "(uses local `codex login` session)",
-    allowEmptyKey: true,
-    capabilities: {
-      protocol: "cli",
-      authScheme: "cli-session",
-      billingModel: "subscription",
-    },
-  },
-  {
-    id: "gemini-cli",
-    label: "Google Gemini CLI (Subscription)",
-    labelZh: "Google Gemini CLI（官方订阅）",
-    subtitleZh: "直接调用本机官方 gemini CLI 子进程，零 Token 提取，安全使用 Google 订阅额度",
-    subtitleEn: "Spawns your local official `gemini` CLI binary — uses your Google subscription without touching OAuth tokens",
-    category: "cli-agent",
-    baseUrl: "cli://gemini",
-    defaultModel: "auto",
-    models: ["auto", "gemini-2.5-pro", "gemini-2.5-flash"],
-    keyPlaceholder: "(uses local `gemini` CLI login session)",
     allowEmptyKey: true,
     capabilities: {
       protocol: "cli",

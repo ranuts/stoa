@@ -1,7 +1,7 @@
 import { checkTasks } from "./controllers/scheduler";
 import { nextRetryAt } from "./schedule";
 import { expect, test } from "nsh/test";
-import { cliWorkingDir, resumableCliSession } from "./cli-backend";
+import { cliSessionForNext, cliWorkingDir, resumableCliSession } from "./cli-backend";
 import { createTurnController, type TurnControllerHooks } from "./controllers/turn-controller";
 import { isSameModelFile } from "./inference/engine";
 import { buildLineDiff } from "./harness/hitl";
@@ -115,16 +115,19 @@ test("a CLI session is resumed only when it has seen everything before the new r
     cliSyncedIds: { claude: "a1" },
   };
   expect(resumableCliSession(base, "claude")).toBe("sid");
+  // Before the question is sent, the last answer is the last message
+  const typing = { ...base, messages: base.messages.slice(0, -1) };
+  expect([cliSessionForNext(typing, "claude"), cliSessionForNext(base, "claude")]).toEqual(["sid", undefined]);
   const viaOther = { ...base, messages: [...base.messages, reply("other"), user("u3")] };
   expect(resumableCliSession(viaOther, "claude")).toBe(undefined);
   const redone = { ...base, messages: base.messages.slice(0, 1) };
   expect(resumableCliSession(redone, "claude")).toBe(undefined);
 });
 
-test("a CLI starts in the chosen folder when the app may start programs there", () => {
+test("a CLI starts in the chosen folder and nowhere else", () => {
   expect(cliWorkingDir("/Users/me/app", "/Users/me")).toBe("/Users/me/app");
-  expect(cliWorkingDir("/Users/me2/app", "/Users/me")).toBe(undefined);
-  expect(cliWorkingDir("/Users/me/../x", "/Users/me")).toBe(undefined);
+  expect(() => cliWorkingDir("/Users/me2/app", "/Users/me")).toThrow("outside the home folder");
+  expect(() => cliWorkingDir("/Users/me/../x", "/Users/me")).toThrow("outside the home folder");
   expect(cliWorkingDir("C:\\Users\\me\\app", "C:\\Users\\me")).toBe("C:\\Users\\me\\app");
   expect(cliWorkingDir("", "/Users/me")).toBe(undefined);
 });

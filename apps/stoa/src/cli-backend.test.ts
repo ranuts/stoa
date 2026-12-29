@@ -10,8 +10,6 @@ import {
   parseCodexLoginStatusOutput,
   parseCodexModelsCache,
   parseCodexStreamLine,
-  parseGeminiModelsOutput,
-  parseGeminiStreamLine,
 } from "./cli-backend";
 import { detectCloudProvider } from "./inference/cloud-presets";
 import {
@@ -20,17 +18,16 @@ import {
   resetProviderPoolForTests,
 } from "./inference/provider-pool";
 
-describe("Official CLI subprocess backends (Route B: claude / codex / gemini)", () => {
+describe("Official CLI subprocess backends (Route B: claude / codex / agy)", () => {
   test("parses cli:// URLs and maps them to built-in cli-agent presets", () => {
     expect(parseCliBaseUrl("cli://claude")).toBe("claude");
     expect(parseCliBaseUrl("cli://codex")).toBe("codex");
-    expect(parseCliBaseUrl("cli://gemini")).toBe("gemini");
     expect(parseCliBaseUrl("https://api.openai.com")).toBeNull();
     expect(parseCliBaseUrl("http://127.0.0.1:11434/v1")).toBeNull();
 
     expect(detectCloudProvider("cli://claude")?.id).toBe("claude-cli");
     expect(detectCloudProvider("cli://codex")?.id).toBe("codex-cli");
-    expect(detectCloudProvider("cli://gemini")?.id).toBe("gemini-cli");
+    expect(detectCloudProvider("cli://agy")?.id).toBe("agy-cli");
   });
 
   test("formats multi-turn Stoa history into a self-contained stateless CLI prompt", () => {
@@ -49,7 +46,7 @@ describe("Official CLI subprocess backends (Route B: claude / codex / gemini)", 
     expect(prompt).toContain("[Current User Message]\nMultiply by 3");
   });
 
-  test("builds safe argv arrays for claude, codex, and gemini respecting permissionMode and workspaceDir", () => {
+  test("builds safe argv arrays for claude and codex respecting the mode and workspaceDir", () => {
     const claudeSpec = buildCliSpawnArgs({
       agent: "claude",
       binaryPath: "/opt/homebrew/bin/claude",
@@ -57,7 +54,7 @@ describe("Official CLI subprocess backends (Route B: claude / codex / gemini)", 
       systemPrompt: "Use TS",
       prompt: "Hello",
       workspaceDir: "/tmp/repo",
-      permissionMode: "readonly",
+      mode: "plan",
     });
     expect(claudeSpec.args).toContain("-p");
     expect(claudeSpec.args).toContain("--no-session-persistence");
@@ -73,7 +70,7 @@ describe("Official CLI subprocess backends (Route B: claude / codex / gemini)", 
       model: "gpt-5.4",
       prompt: "Fix tests",
       workspaceDir: "/tmp/repo",
-      permissionMode: "auto",
+      mode: "auto",
     });
     expect(codexSpec.args[0]).toBe("exec");
     expect(codexSpec.args).toContain("--json");
@@ -81,19 +78,9 @@ describe("Official CLI subprocess backends (Route B: claude / codex / gemini)", 
     expect(codexSpec.args).toContain("workspace-write");
     expect(codexSpec.args).toContain("-C");
     expect(codexSpec.args[codexSpec.args.length - 1]).toBe("-");
-
-    const geminiSpec = buildCliSpawnArgs({
-      agent: "gemini",
-      binaryPath: "/usr/local/bin/gemini",
-      model: "gemini-2.5-pro",
-      prompt: "Summarize",
-    });
-    expect(geminiSpec.args).toContain("--output-format");
-    expect(geminiSpec.args).toContain("stream-json");
-    expect(geminiSpec.args).toContain("gemini-2.5-pro");
   });
 
-  test("parses Claude, Codex, and Gemini stream-json events including deltas, reasoning, usage, and errors", () => {
+  test("parses Claude and Codex stream-json events including deltas, reasoning, usage, and errors", () => {
     const claudeDelta = parseClaudeStreamLine(
       JSON.stringify({
         type: "stream_event",
@@ -148,16 +135,6 @@ describe("Official CLI subprocess backends (Route B: claude / codex / gemini)", 
       }),
     );
     expect(codexUsage?.outputTokens).toBe(80);
-
-    const geminiDelta = parseGeminiStreamLine(
-      JSON.stringify({
-        type: "message",
-        role: "assistant",
-        delta: true,
-        content: "Hi from Gemini",
-      }),
-    );
-    expect(geminiDelta?.contentDelta).toBe("Hi from Gemini");
   });
 
   test("subscription usage limits trigger compliant failover between CLI and API backups", () => {
@@ -229,21 +206,6 @@ describe("Official CLI subprocess backends (Route B: claude / codex / gemini)", 
       JSON.stringify({ type: "thread.started", thread_id: "thr_codex_99" }),
     );
     expect(codexThreadEvt?.sessionId).toBe("thr_codex_99");
-
-    const geminiResumeSpec = buildCliSpawnArgs({
-      agent: "gemini",
-      binaryPath: "/usr/local/bin/gemini",
-      model: "gemini-2.5-pro",
-      prompt: "Continue",
-      resumeSessionId: "gem_sess_42",
-    });
-    expect(geminiResumeSpec.args).toContain("--resume");
-    expect(geminiResumeSpec.args).toContain("gem_sess_42");
-
-    const geminiInitEvt = parseGeminiStreamLine(
-      JSON.stringify({ type: "init", session_id: "gem_sess_42" }),
-    );
-    expect(geminiInitEvt?.sessionId).toBe("gem_sess_42");
   });
 
   test("parses official CLI auth status outputs and local Codex models_cache.json without reading secrets", () => {
@@ -277,17 +239,7 @@ describe("Official CLI subprocess backends (Route B: claude / codex / gemini)", 
     expect(models).toEqual(["gpt-5.4", "gpt-5.3-codex"]);
   });
 
-  test("parses live Gemini CLI model lists (JSON and plain text) and passes reasoningEffort to Claude/Codex CLIs", () => {
-    const jsonModels = parseGeminiModelsOutput(
-      `Loaded cached credentials.\n[{"modelId":"auto"},{"id":"gemini-2.5-pro"},{"modelId":"gemini-3.5-flash"}]`,
-    );
-    expect(jsonModels).toEqual(["auto", "gemini-2.5-pro", "gemini-3.5-flash"]);
-
-    const textModels = parseGeminiModelsOutput(
-      "Loaded cached credentials.\nAvailable Gemini Models:\n\nauto (Auto)\n  Description: Auto\n\ngemini-2.5-pro (gemini-2.5-pro)\n  Context limit: 1M\n",
-    );
-    expect(textModels).toEqual(["auto", "gemini-2.5-pro"]);
-
+  test("passes reasoningEffort to Claude/Codex CLIs", () => {
     const claudeEffort = buildCliSpawnArgs({
       agent: "claude",
       binaryPath: "/opt/homebrew/bin/claude",
@@ -322,7 +274,7 @@ describe("Official CLI subprocess backends (Route B: claude / codex / gemini)", 
       model: "gemini-4-neon-high",
       prompt: "Summarize diff",
       workspaceDir: "/Users/me/repo",
-      permissionMode: "ask",
+      mode: "plan",
       reasoningEffort: "xhigh",
       resumeSessionId: "conv-123",
     });
@@ -342,11 +294,26 @@ describe("Official CLI subprocess backends (Route B: claude / codex / gemini)", 
     expect(spec.args).toContain("/Users/me/repo");
     expect(spec.stdinText).toBe("Summarize diff");
 
+    // Without the flag agy runs in the user's own mode, by default Auto, and it only warns about others
+    const modeArg = (mode?: string) => {
+      const { args } = buildCliSpawnArgs({ agent: "agy", binaryPath: "agy", prompt: "Go", mode });
+      return args.includes("--mode") ? args[args.indexOf("--mode") + 1] : undefined;
+    };
+    expect([undefined, "default", "gone", "accept-edits"].map(modeArg)).toEqual([undefined, "plan", "plan", "accept-edits"]);
+
+    const deniedEvt = parseAgyStreamLine(
+      JSON.stringify({
+        event: "result",
+        result: { status: "SUCCESS", response: "", denied_actions: [{ action: "command", display_name: "Bash" }] },
+      }),
+    );
+    expect(deniedEvt?.permissionDenials).toEqual(["Bash"]);
+
     const autoSpec = buildCliSpawnArgs({
       agent: "agy",
       binaryPath: "/Users/me/.local/bin/agy",
       prompt: "Apply patch",
-      permissionMode: "auto",
+      mode: "accept-edits",
     });
     expect(autoSpec.args).toContain("accept-edits");
 
@@ -397,7 +364,7 @@ describe("Official CLI subprocess backends (Route B: claude / codex / gemini)", 
       agent: "claude",
       binaryPath: "/opt/homebrew/bin/claude",
       prompt: "Check repo",
-      permissionMode: "ask",
+      mode: "plan",
     });
     expect(claudeAskSpec.args).toContain("plan");
     expect(claudeAskSpec.args).not.toContain("default");

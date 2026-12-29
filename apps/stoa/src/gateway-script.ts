@@ -6,7 +6,115 @@ import process4 from "node:process";
 
 // apps/gateway/src/desktop-state.ts
 import crypto2 from "node:crypto";
-
+// packages/core/src/protocol/e2ee.ts
+function envelopeAad(kind, delta) {
+  return new Uint8Array(new TextEncoder().encode(\`stoa-e2ee-v2|\${kind}|\${delta ? "1" : "0"}\`));
+}
+var keyCache = new Map;
+function bytesToBase64(bytes) {
+  const CHUNK = 8192;
+  const parts = [];
+  for (let i = 0;i < bytes.length; i += CHUNK) {
+    parts.push(String.fromCharCode(...bytes.subarray(i, Math.min(i + CHUNK, bytes.length))));
+  }
+  return btoa(parts.join(""));
+}
+function base64ToBytes(b64) {
+  const norm = b64.replace(/-/g, "+").replace(/_/g, "/");
+  const pad = norm.length % 4 === 0 ? "" : "=".repeat(4 - norm.length % 4);
+  const binary = atob(norm + pad);
+  const out = new Uint8Array(binary.length);
+  for (let i = 0;i < binary.length; i++) {
+    out[i] = binary.charCodeAt(i);
+  }
+  return out;
+}
+async function importAesKey(keyB64Url) {
+  const cached = keyCache.get(keyB64Url);
+  if (cached)
+    return cached;
+  const raw = base64ToBytes(keyB64Url);
+  if (raw.byteLength !== 32) {
+    throw new Error("Invalid E2EE key length (expected 32 bytes)");
+  }
+  const key = await crypto.subtle.importKey("raw", raw.buffer.slice(raw.byteOffset, raw.byteOffset + raw.byteLength), { name: "AES-GCM", length: 256 }, false, ["encrypt", "decrypt"]);
+  if (keyCache.size > 32)
+    keyCache.clear();
+  keyCache.set(keyB64Url, key);
+  return key;
+}
+async function encryptE2eeJson(payload, keyB64Url, kind, delta = false) {
+  const key = await importAesKey(keyB64Url);
+  const iv = new Uint8Array(12);
+  crypto.getRandomValues(iv);
+  const plain = new TextEncoder().encode(JSON.stringify({ ...payload, _ts: Date.now() }));
+  const cipherBuf = await crypto.subtle.encrypt({ name: "AES-GCM", iv, additionalData: envelopeAad(kind, delta) }, key, plain);
+  return {
+    type: "e2ee",
+    iv: bytesToBase64(iv),
+    ct: bytesToBase64(new Uint8Array(cipherBuf)),
+    kind,
+    ...delta ? { delta: true } : {}
+  };
+}
+async function decryptE2eeJson(envelope, keyB64Url, kind, opts) {
+  if (!envelope?.iv || !envelope?.ct || !keyB64Url)
+    return null;
+  try {
+    const key = await importAesKey(keyB64Url);
+    const iv = base64ToBytes(envelope.iv);
+    const ct = base64ToBytes(envelope.ct);
+    const plainBuf = await crypto.subtle.decrypt({
+      name: "AES-GCM",
+      iv: iv.buffer.slice(iv.byteOffset, iv.byteOffset + iv.byteLength),
+      additionalData: envelopeAad(kind, envelope.delta === true)
+    }, key, ct.buffer.slice(ct.byteOffset, ct.byteOffset + ct.byteLength));
+    const text = new TextDecoder().decode(plainBuf);
+    const parsed = JSON.parse(text);
+    if (!opts?.allowStale && (typeof parsed?._ts !== "number" || Math.abs(Date.now() - parsed._ts) > 180000)) {
+      return null;
+    }
+    return parsed;
+  } catch {
+    return null;
+  }
+}
+// packages/core/src/protocol/prompt-repeats.ts
+var REPEAT_WINDOW_MS = 30 * 60000;
+var MAX_REMEMBERED_PROMPTS = 200;
+function createPromptMemory(now = Date.now) {
+  const seen = new Map;
+  return {
+    has(requestId) {
+      const oldest = now() - REPEAT_WINDOW_MS;
+      for (const [id, at] of seen) {
+        if (at < oldest || seen.size > MAX_REMEMBERED_PROMPTS)
+          seen.delete(id);
+      }
+      return seen.has(requestId);
+    },
+    add(requestId) {
+      seen.set(requestId, now());
+    }
+  };
+}
+// packages/core/src/protocol/relay.ts
+var VALID_KINDS = new Set(["state", "screen_frame", "command", "ack"]);
+// packages/core/src/protocol/streamed-text.ts
+var continuesText = (before, now) => before?.msgId === now.msgId && now.content.startsWith(before.content) && now.reasoning.startsWith(before.reasoning);
+var heldOf = (text) => text?.run ? { run: text.run, content: text.content.length, reasoning: text.reasoning.length } : null;
+function textSince(text, held) {
+  if (!held || held.run !== text.run)
+    return text;
+  if (held.content > text.content.length || held.reasoning > text.reasoning.length)
+    return text;
+  return {
+    ...text,
+    content: text.content.slice(held.content),
+    reasoning: text.reasoning.slice(held.reasoning),
+    after: { content: held.content, reasoning: held.reasoning }
+  };
+}
 // apps/gateway/src/platform/host-adapter.ts
 import process from "node:process";
 var macOsAdapter = {
@@ -43,10 +151,16 @@ var stateEpoch = crypto2.randomUUID().slice(0, 13);
 var count = 0;
 var latestWire = null;
 var latestFull = null;
+var textRuns = 0;
+function withRun(text) {
+  const before = latestFull?.streamingOverlay;
+  return { ...text, run: before?.run && continuesText(before, text) ? before.run : \`\${stateEpoch}-\${++textRuns}\` };
+}
 function setDesktopState(snapshot) {
   const enriched = {
     ...snapshot,
-    hostCapabilities: snapshot.hostCapabilities ?? getDesktopHostCapabilities()
+    hostCapabilities: snapshot.hostCapabilities ?? getDesktopHostCapabilities(),
+    streamingOverlay: snapshot.streamingOverlay ? withRun(snapshot.streamingOverlay) : null
   };
   latestWire = enriched;
   count += 1;
@@ -54,6 +168,18 @@ function setDesktopState(snapshot) {
 }
 var mayControlScreen = () => latestWire?.permissionMode === "ask" || latestWire?.permissionMode === "auto";
 var latestState = () => latestFull;
+function stateFor(known) {
+  if (!latestFull || !known)
+    return latestFull;
+  const [sessionsRev, run = "", content = "", reasoning = ""] = known.split(" ");
+  const { sessions, ...rest } = latestFull;
+  const text = latestFull.streamingOverlay;
+  return {
+    ...rest,
+    ...sessionsRev && sessionsRev === latestFull.sessionsRev ? {} : { sessions },
+    streamingOverlay: text && textSince(text, { run, content: Number(content), reasoning: Number(reasoning) })
+  };
+}
 var latestWireState = () => latestWire;
 var stateVersion = () => \`\${stateEpoch}-\${count}\`;
 
@@ -155,6 +281,13 @@ var lanPeers = new Map;
 var relayPeers = new Map;
 var revokedClientIds = new Set;
 var lastEmitAt = 0;
+var partReaders = new Set;
+var isRelayListCurrent = false;
+var addPartReader = (clientId) => void partReaders.add(clientId);
+var relayPhoneJoins = () => {
+  isRelayListCurrent = false;
+};
+var canSendParts = () => isRelayListCurrent && [...relayPeers.keys()].every((id) => partReaders.has(id));
 function emitPeers(force = false) {
   const now = Date.now();
   if (!force && now - lastEmitAt < 4000)
@@ -196,6 +329,7 @@ function sawLanPeer(peer) {
 }
 function setRelayPeers(peers) {
   relayPeers.clear();
+  isRelayListCurrent = true;
   for (const p of peers) {
     if (typeof p?.id === "string" && !revokedClientIds.has(p.id))
       relayPeers.set(p.id, p);
@@ -217,7 +351,8 @@ var REFUSAL_ERRORS = {
   too_many_images: \`At most \${MAX_REMOTE_IMAGES} images can be sent at once.\`,
   images_too_large: "The images are too large.",
   image_type: "Only PNG, JPEG, WebP and GIF images can be sent.",
-  model_gone: "This model is no longer on the desktop."
+  model_gone: "This model is no longer on the desktop.",
+  permission_locked: "This was set at the computer and can only be changed there."
 };
 function readImages(raw) {
   if (raw === undefined || raw === null)
@@ -310,6 +445,8 @@ function toRemoteEvent(cmd) {
     return modelId ? { __stoa_remote: type, modelId } : null;
   }
   if (type === "set_permission") {
+    if (cmd.mode === "ask" && latestState()?.permissionLocked)
+      return "permission_locked";
     return cmd.mode === "readonly" || cmd.mode === "ask" ? { __stoa_remote: type, mode: cmd.mode } : null;
   }
   if (type === "set_auto_route") {
@@ -324,106 +461,22 @@ function toRemoteEvent(cmd) {
   }
   return null;
 }
-var REPEAT_WINDOW_MS = 30 * 60000;
-var MAX_REMEMBERED_PROMPTS = 200;
-var passedPrompts = new Map;
-function isRepeat(requestId) {
-  const oldest = Date.now() - REPEAT_WINDOW_MS;
-  for (const [id, at] of passedPrompts) {
-    if (at < oldest || passedPrompts.size > MAX_REMEMBERED_PROMPTS)
-      passedPrompts.delete(id);
-  }
-  return passedPrompts.has(requestId);
-}
+var passedPrompts = createPromptMemory();
 function forwardCommand(cmd) {
   const requestId = cmd.type === "prompt" ? clippedId(cmd.requestId, 64) : "";
-  if (requestId && isRepeat(requestId))
+  if (requestId && passedPrompts.has(requestId))
     return { ok: true };
   const event = toRemoteEvent(cmd);
   if (!event)
     return { ok: false, error: "Command not allowed" };
   if (typeof event === "string")
     return { ok: false, code: event, error: REFUSAL_ERRORS[event] };
-  tellHost(event);
+  tellHost(requestId ? { ...event, requestId } : event);
   if (requestId)
-    passedPrompts.set(requestId, Date.now());
+    passedPrompts.add(requestId);
   return { ok: true };
 }
-// packages/core/src/protocol/e2ee.ts
-function envelopeAad(kind, delta) {
-  return new Uint8Array(new TextEncoder().encode(\`stoa-e2ee-v2|\${kind}|\${delta ? "1" : "0"}\`));
-}
-var keyCache = new Map;
-function bytesToBase64(bytes) {
-  const CHUNK = 8192;
-  const parts = [];
-  for (let i = 0;i < bytes.length; i += CHUNK) {
-    parts.push(String.fromCharCode(...bytes.subarray(i, Math.min(i + CHUNK, bytes.length))));
-  }
-  return btoa(parts.join(""));
-}
-function base64ToBytes(b64) {
-  const norm = b64.replace(/-/g, "+").replace(/_/g, "/");
-  const pad = norm.length % 4 === 0 ? "" : "=".repeat(4 - norm.length % 4);
-  const binary = atob(norm + pad);
-  const out = new Uint8Array(binary.length);
-  for (let i = 0;i < binary.length; i++) {
-    out[i] = binary.charCodeAt(i);
-  }
-  return out;
-}
-async function importAesKey(keyB64Url) {
-  const cached = keyCache.get(keyB64Url);
-  if (cached)
-    return cached;
-  const raw = base64ToBytes(keyB64Url);
-  if (raw.byteLength !== 32) {
-    throw new Error("Invalid E2EE key length (expected 32 bytes)");
-  }
-  const key = await crypto.subtle.importKey("raw", raw.buffer.slice(raw.byteOffset, raw.byteOffset + raw.byteLength), { name: "AES-GCM", length: 256 }, false, ["encrypt", "decrypt"]);
-  if (keyCache.size > 32)
-    keyCache.clear();
-  keyCache.set(keyB64Url, key);
-  return key;
-}
-async function encryptE2eeJson(payload, keyB64Url, kind, delta = false) {
-  const key = await importAesKey(keyB64Url);
-  const iv = new Uint8Array(12);
-  crypto.getRandomValues(iv);
-  const plain = new TextEncoder().encode(JSON.stringify({ ...payload, _ts: Date.now() }));
-  const cipherBuf = await crypto.subtle.encrypt({ name: "AES-GCM", iv, additionalData: envelopeAad(kind, delta) }, key, plain);
-  return {
-    type: "e2ee",
-    iv: bytesToBase64(iv),
-    ct: bytesToBase64(new Uint8Array(cipherBuf)),
-    kind,
-    ...delta ? { delta: true } : {}
-  };
-}
-async function decryptE2eeJson(envelope, keyB64Url, kind, opts) {
-  if (!envelope?.iv || !envelope?.ct || !keyB64Url)
-    return null;
-  try {
-    const key = await importAesKey(keyB64Url);
-    const iv = base64ToBytes(envelope.iv);
-    const ct = base64ToBytes(envelope.ct);
-    const plainBuf = await crypto.subtle.decrypt({
-      name: "AES-GCM",
-      iv: iv.buffer.slice(iv.byteOffset, iv.byteOffset + iv.byteLength),
-      additionalData: envelopeAad(kind, envelope.delta === true)
-    }, key, ct.buffer.slice(ct.byteOffset, ct.byteOffset + ct.byteLength));
-    const text = new TextDecoder().decode(plainBuf);
-    const parsed = JSON.parse(text);
-    if (!opts?.allowStale && (typeof parsed?._ts !== "number" || Math.abs(Date.now() - parsed._ts) > 180000)) {
-      return null;
-    }
-    return parsed;
-  } catch {
-    return null;
-  }
-}
-// packages/core/src/protocol/relay.ts
-var VALID_KINDS = new Set(["state", "screen_frame", "command", "ack"]);
+
 // apps/gateway/src/settings.ts
 function trimSlash(url) {
   let out = url;
@@ -2370,6 +2423,25 @@ function startScreenStream(viewer) {
   unchangedStreak = 0;
   sendScreenFrame(true).catch(() => {}).finally(() => scheduleNextFrame(run));
 }
+var WHOLE_TEXT_EVERY_MS = 1e4;
+var sentText = null;
+var sentModels = "";
+var wholeSentAt = 0;
+function withoutSent(snap, isDelta) {
+  const text = snap.streamingOverlay;
+  const models = JSON.stringify(snap.availableModels);
+  const isPart = isDelta && canSendParts() && Date.now() - wholeSentAt < WHOLE_TEXT_EVERY_MS;
+  const out = isPart ? {
+    ...snap,
+    streamingOverlay: text && textSince(text, sentText),
+    availableModels: models === sentModels ? undefined : snap.availableModels
+  } : snap;
+  if (!isPart)
+    wholeSentAt = Date.now();
+  sentText = heldOf(text);
+  sentModels = models;
+  return out;
+}
 var stateSends = Promise.resolve();
 function sendState(full) {
   const snap = full ? latestState() : latestWireState();
@@ -2377,7 +2449,7 @@ function sendState(full) {
     return;
   const isDelta = !full && !snap.sessions;
   stateSends = stateSends.then(async () => {
-    const enc = await seal(snap, "state", isDelta);
+    const enc = await seal(withoutSent(snap, isDelta), "state", isDelta);
     openSocket()?.send(JSON.stringify(enc));
   }).catch(() => {});
 }
@@ -2401,6 +2473,10 @@ function notifyRelay() {
 }
 async function runCommand(cmd) {
   const { type, action } = cmd;
+  if (type === "reads_parts") {
+    addPartReader(viewerOf(cmd));
+    return { ok: true };
+  }
   if (type === "screen_control") {
     if (action === "stop")
       leaveScreenStream(viewerOf(cmd));
@@ -2434,9 +2510,10 @@ function receive2(sock, raw) {
   } catch {
     return;
   }
-  if (msg?.type === "request_state")
+  if (msg?.type === "request_state") {
+    relayPhoneJoins();
     sendState(true);
-  else if (msg?.type === "too_large")
+  } else if (msg?.type === "too_large")
     tellHost({ __stoa_too_large: msg.limit });
   else if (msg?.type === "no_viewers")
     stopScreenStream();
@@ -2500,6 +2577,7 @@ function connect() {
     clearTimeout(pongTimer);
     if (ws === sock)
       ws = null;
+    relayPhoneJoins();
     if (ev.code === 4001) {
       reportRelay("failed", "room_closed");
       return;
@@ -2661,24 +2739,6 @@ var CLOUD_PROVIDERS = [
     defaultModel: "gpt-5.4",
     models: ["gpt-5.4", "gpt-5.3-codex", "o3"],
     keyPlaceholder: "(uses local \`codex login\` session)",
-    allowEmptyKey: true,
-    capabilities: {
-      protocol: "cli",
-      authScheme: "cli-session",
-      billingModel: "subscription"
-    }
-  },
-  {
-    id: "gemini-cli",
-    label: "Google Gemini CLI (Subscription)",
-    labelZh: "Google Gemini CLI（官方订阅）",
-    subtitleZh: "直接调用本机官方 gemini CLI 子进程，零 Token 提取，安全使用 Google 订阅额度",
-    subtitleEn: "Spawns your local official \`gemini\` CLI binary — uses your Google subscription without touching OAuth tokens",
-    category: "cli-agent",
-    baseUrl: "cli://gemini",
-    defaultModel: "auto",
-    models: ["auto", "gemini-2.5-pro", "gemini-2.5-flash"],
-    keyPlaceholder: "(uses local \`gemini\` CLI login session)",
     allowEmptyKey: true,
     capabilities: {
       protocol: "cli",
@@ -4064,8 +4124,8 @@ async function handlePhoneRequest(req, res, url, ip) {
   if (url === "/stoa/v1/status" && req.method === "GET") {
     const version = stateVersion();
     const isKnown = req.headers["x-stoa-state"] === version;
-    const latest = latestState();
-    const state = latest && !isKnown ? await seal(latest, "state") : null;
+    const latest = isKnown ? null : stateFor(header(req, "x-stoa-has", 200));
+    const state = latest ? await seal(latest, "state") : null;
     send(200, {
       ok: true,
       lanIp: getLanIp() || null,

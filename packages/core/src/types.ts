@@ -234,7 +234,6 @@ export interface Session {
   failed?: boolean;
   /** The thread file exists but could not be read; it must never be overwritten. */
   loadError?: boolean;
-  searchSnippet?: string;
   /** Up to this message the model gets a digest instead of the text. Absent or unknown: all of it. */
   compactedThroughId?: string;
   forkOriginCount?: number;

@@ -37,7 +37,7 @@ const reply: ChatMessage = {
 };
 
 const cli = (
-  id: "claude" | "codex" | "gemini",
+  id: "claude" | "codex" | "agy",
   authStatus: DetectedCliAgent["authStatus"],
 ): DetectedCliAgent => ({
   id,
@@ -61,7 +61,7 @@ function App() {
   const page = signal<(typeof PAGES)[number]>("scheduled");
   // A scan that never ends keeps the real one, which would start programs, from running
   void refreshCliStatus({ detect: () => new Promise(nothing) });
-  detectedCliAgents.set([cli("claude", "ready"), cli("codex", "needs_login"), cli("gemini", "unknown")]);
+  detectedCliAgents.set([cli("claude", "ready"), cli("codex", "needs_login"), cli("agy", "unknown")]);
   store.customModels.set([{ ...createCustomModelSpec("/m/a.gguf", 4e9), name: LONG.word }]);
   store.cloudProviderKeys.set({ deepseek: "sk-saved" });
   store.cloudProviderUrls.set({ deepseek: `https://${LONG.word}.example.com/v1` });

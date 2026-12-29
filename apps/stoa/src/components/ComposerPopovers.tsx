@@ -1,4 +1,3 @@
-import type { CliPermission } from "@stoa/core/protocol";
 import { computed, effect, keyboardFrame, Scroll, signal, Text, View } from "nsh";
 import { Input } from "nsh/base";
 import {
@@ -6,6 +5,7 @@ import {
   providerModelName,
   quickProviderModels,
   readyCliProviderIds,
+  type CliPermissionState,
 } from "../cli-backend";
 import { CLOUD_PROVIDERS, detectCloudProvider, type CloudProviderId } from "../inference/cloud-presets";
 import { commandDesc, commandLabel } from "../commands";
@@ -17,7 +17,8 @@ import { formatShortcut } from "../platform";
 import { getMonoFontFamily } from "../theme";
 import type { ReasoningEffort } from "../types";
 import type { ComposerProps } from "./Composer";
-import { permissionNote } from "./permission-text";
+import { cliPermissionNote } from "./permission-text";
+import { CliModePicker } from "./CliModePicker";
 import { Icon } from "./Icon";
 import { Popover } from "./ui/Popover";
 import { SegmentedControl } from "./ui/SegmentedControl";
@@ -31,6 +32,8 @@ export interface ComposerPopoversProps extends ComposerProps {
 
 const MENU_FULL_HEIGHT = 340;
 const MENU_CHROME_HEIGHT = 76;
+/** Stands in while the menu closes after another model was picked. */
+const NO_CLI: CliPermissionState = { id: "", name: "", picked: null, own: "", modes: [], canAsk: true };
 
 /**
  * Floating overlays anchored above the Composer (`@file` mention picker,
@@ -148,18 +151,23 @@ export function ComposerPopovers(props: ComposerPopoversProps) {
     return q ? list : list.slice(0, 10);
   });
 
-  type PermissionOption = { id: CliPermission; titleKey: I18nKey; shortKey: I18nKey };
-  const permissionOptions: PermissionOption[] = [
-    { id: "ask", titleKey: "composer.permAskTitle", shortKey: "task.permShortAsk" },
-    { id: "auto", titleKey: "composer.permAutoTitle", shortKey: "task.permShortAuto" },
-    { id: "readonly", titleKey: "composer.permReadonlyTitle", shortKey: "task.permShortReadonly" },
-  ];
-
-  const ownPermission: PermissionOption = { id: "own", titleKey: "perm.cliOwn", shortKey: "perm.ownShort" };
-  const permissionChoices = () =>
-    props.activeCli?.() || props.permissionMode?.() === "own" ? [ownPermission, ...permissionOptions] : permissionOptions;
-  const noteFor = (choice: CliPermission) =>
-    permissionNote(props.locale(), choice, props.activeCli?.() ?? null, props.activeCliMode?.());
+  const permissionOptions = [
+    { id: "ask", titleKey: "composer.permAskTitle", shortKey: "task.permShortAsk", descKey: "composer.permAskDesc" },
+    { id: "auto", titleKey: "composer.permAutoTitle", shortKey: "task.permShortAuto", descKey: "composer.permAutoDesc" },
+    {
+      id: "readonly",
+      titleKey: "composer.permReadonlyTitle",
+      shortKey: "task.permShortReadonly",
+      descKey: "composer.permReadonlyDesc",
+    },
+  ] as const;
+  const selectedCli = () => props.cliPermission?.() ?? null;
+  const permissionNote = () => {
+    const cli = selectedCli();
+    if (cli) return cliPermissionNote(props.locale(), cli);
+    const option = permissionOptions.find((o) => o.id === props.permissionMode());
+    return option ? L(option.descKey) : "";
+  };
 
   const effortOptions: Array<{ id: ReasoningEffort; labelKey: I18nKey }> = [
     { id: "none", labelKey: "task.effortOff" },
@@ -608,21 +616,32 @@ export function ComposerPopovers(props: ComposerPopoversProps) {
             <Text class="px-1 text-xs font-medium text-muted-foreground">
               {L("task.menuPerm")}
             </Text>
-            <SegmentedControl
-              value={props.permissionMode}
-              options={() =>
-                permissionChoices().map((opt) => ({
-                  id: opt.id,
-                  label: L(opt.shortKey),
-                  accessibilityLabel: L(opt.titleKey),
-                }))
+            <If
+              when={Boolean(selectedCli())}
+              else={
+                <SegmentedControl
+                  value={props.permissionMode}
+                  options={() =>
+                    permissionOptions.map((opt) => ({
+                      id: opt.id,
+                      label: L(opt.shortKey),
+                      accessibilityLabel: L(opt.titleKey),
+                    }))
+                  }
+                  onChange={props.onSetPermissionMode}
+                  size="sm"
+                  fill
+                />
               }
-              onChange={props.onSetPermissionMode}
-              size="sm"
-              fill
-            />
+            >
+              <CliModePicker
+                locale={props.locale}
+                cli={() => selectedCli() ?? NO_CLI}
+                onPick={(mode) => props.onPickCliMode?.(selectedCli()?.id ?? "", mode)}
+              />
+            </If>
             <Text class="px-1 text-xs text-muted-foreground">
-              {noteFor(props.permissionMode())}
+              {permissionNote()}
             </Text>
           </View>
 
@@ -664,7 +683,7 @@ export function ComposerPopovers(props: ComposerPopoversProps) {
           <Text class="px-2.5 py-1 text-xs font-medium text-muted-foreground">
             {L("composer.permMenuTitle")}
           </Text>
-          <Each of={permissionChoices()} key={(opt) => opt.id}>
+          <Each of={permissionOptions} key={(opt) => opt.id}>
             {(opt) => {
               const active = () => props.permissionMode() === opt().id;
               return (
@@ -687,7 +706,7 @@ export function ComposerPopovers(props: ComposerPopoversProps) {
                       <Text class="text-xs font-semibold text-accent">✓</Text>
                     </If>
                   </View>
-                  <Text class="text-xs text-muted-foreground">{noteFor(opt().id)}</Text>
+                  <Text class="text-xs text-muted-foreground">{L(opt().descKey)}</Text>
                 </View>
               );
             }}
@@ -845,7 +864,7 @@ export function ComposerPopovers(props: ComposerPopoversProps) {
             <Icon name="copy" size={14} tone="muted" />
             <Text class="text-sm text-foreground">{L("composer.pasteScreenshot")}</Text>
           </View>
-          <If when={props.desktop || !props.isRemoteMode?.()}>
+          <If when={(props.desktop || !props.isRemoteMode?.()) && !selectedCli()}>
           <View class="h-px bg-border my-1" />
           <View
             role="button"

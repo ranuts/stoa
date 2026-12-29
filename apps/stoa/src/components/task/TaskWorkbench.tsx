@@ -1,4 +1,3 @@
-import type { CliPermission } from "@stoa/core/protocol";
 import { batch, computed, effect, signal, Text, View, windowSize, type JSX } from "nsh";
 import { Tooltip } from "nsh/base";
 import { isCloudConfigReady } from "../../inference/cloud-presets";
@@ -42,7 +41,7 @@ export interface TaskWorkbenchProps {
   onDelete: (ids: string[]) => void;
   onExport: (id: string) => void;
   onUpdateSession: (id: string, fn: (s: Session) => Session) => void;
-  onSetPermissionMode: (mode: CliPermission) => void;
+  onSetPermissionMode: (mode: "ask" | "readonly" | "auto") => void;
   onOpenModels: () => void;
   /** A subscription found on this computer that can answer right away. */
   subscription?: () => { name: string; use: () => void } | null;
@@ -200,9 +199,8 @@ export function TaskWorkbench(props: TaskWorkbenchProps) {
         locale={store.locale}
         autoRoute={store.autoRoute}
         modelLabel={store.currentModelDisplay}
-        permissionMode={store.permissionChoice}
-        cli={store.activeCli}
-        ownMode={store.activeCliMode}
+        permissionMode={store.permissionMode}
+        cliPermission={store.cliPermission}
         webSearchEnabled={store.webSearchEnabled}
         enableThinking={store.enableThinking}
         reasoningEffort={store.reasoningEffort}

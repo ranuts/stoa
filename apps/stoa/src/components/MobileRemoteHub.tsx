@@ -4,6 +4,7 @@ import { tr, type I18nKey, type Locale } from "../i18n";
 import { hapticImpact, hapticSelection } from "../mobile-haptics";
 import { friendlyModelName } from "../inference/model-names";
 import { formatDisplayRemoteHost, type RemoteDesktopConfig } from "../remote-client";
+import { cliModeName } from "./permission-text";
 import { PageHeader } from "./PageHeader";
 import { Icon } from "./Icon";
 import { PairComputerForm } from "./PairComputerForm";
@@ -21,6 +22,7 @@ export interface MobileRemoteHubProps {
   autoRoute?: () => boolean;
   workspaceDir?: () => string;
   permissionMode?: () => "readonly" | "ask" | "auto";
+  cliPermission?: () => { name: string; mode: string } | null;
   onOpenModelPicker?: () => void;
   onCyclePermission?: () => void;
   onPairDesktop: (rawLink: string) => void;
@@ -111,6 +113,8 @@ export function MobileRemoteHub(props: MobileRemoteHubProps) {
   };
 
   const permLabel = () => {
+    const cli = props.cliPermission?.();
+    if (cli) return cli.mode ? `${cli.name} · ${cliModeName(props.locale(), cli.mode)}` : cli.name;
     const m = props.permissionMode?.() ?? "ask";
     if (m === "readonly") return L("mobileHub.permReadonly");
     if (m === "auto") return L("mobileHub.permAuto");

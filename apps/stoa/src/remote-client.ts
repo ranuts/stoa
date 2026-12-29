@@ -11,6 +11,7 @@ import {
   toAsciiSafeJson,
 } from "./keychain";
 import { PinPairError, pairWithPin } from "./pin-pairing";
+import { heldOf, joinText, type StreamedText } from "@stoa/core/protocol";
 import { detectPlatform } from "./platform";
 import type { ImageAttachment } from "./types";
 
@@ -89,6 +90,7 @@ const REFUSAL_TEXT: Record<CommandRefusal, I18nKey> = {
   images_too_large: "remoteProblem.imagesTooLarge",
   image_type: "remoteProblem.imageType",
   model_gone: "remoteProblem.modelGone",
+  permission_locked: "remoteProblem.permissionLocked",
 };
 const refusalText = (code: string | undefined): string | undefined =>
   code && Object.hasOwn(REFUSAL_TEXT, code) ? tr(locale, REFUSAL_TEXT[code as CommandRefusal]) : undefined;
@@ -354,6 +356,16 @@ export function connectRemoteDesktopWs(
   let retryTimer: ReturnType<typeof setTimeout> | undefined;
   let backoffMs = MIN_BACKOFF_MS;
   let statusQueue: Promise<void> = Promise.resolve();
+  const held: HeldRemoteState = {};
+  /** The run of the desktop that was told that this app can put parts of a reply together. */
+  let toldRun = "";
+  const tellPartsWork = async () => {
+    const run = desktopRuns.get(cfg.e2eeKey ?? "") ?? "";
+    if (!run || run === toldRun) return;
+    toldRun = run;
+    // An older desktop refuses, and goes on sending everything
+    await sendRemoteCommand(cfg, { type: "reads_parts", ...(await viewer()) }).catch(() => undefined);
+  };
 
   /** Ends a socket without waiting for its close event, which a dead network delays for minutes. */
   const end = (old: RelayLink | null) => {
@@ -409,6 +421,7 @@ export function connectRemoteDesktopWs(
 
   const lose = (wasOpen: boolean) => {
     endAll();
+    toldRun = "";
     // Fail in-flight commands immediately instead of hanging for the 10s ack timeout
     failPendingCommands("Connection to desktop lost");
     handlers.onConnectionChange?.(false);
@@ -482,8 +495,9 @@ export function connectRemoteDesktopWs(
       // One after another, so a small update cannot overtake the larger one before it
       statusQueue = statusQueue
         .then(async () => {
-          const state = await openRemoteState(cfg, msg.state);
+          const state = await openRemoteState(cfg, msg.state, held);
           if (closed) return;
+          if (state) void tellPartsWork();
           handlers.onProblem?.(online ? null : "desktop_offline");
           handlers.onStatus(online, state);
         })
@@ -613,10 +627,22 @@ export function connectRemoteDesktopWs(
   };
 }
 
+/** What this phone already has of the desktop's state, so that it need not be sent again. */
+export interface HeldRemoteState {
+  sessionsRev?: string;
+  text?: StreamedText | null;
+}
+
+const describeHeld = ({ sessionsRev = "", text }: HeldRemoteState): string => {
+  const held = heldOf(text);
+  return [sessionsRev, ...(held ? [held.run, held.content, held.reasoning] : [])].join(" ");
+};
+
 /** State the desktop did not encrypt for this phone is dropped, never shown. */
 async function openRemoteState(
   cfg: RemoteDesktopConfig,
   envelope: E2eeEnvelope | null | undefined,
+  held: HeldRemoteState,
 ): Promise<RemoteDesktopSnapshot | null> {
   if (!envelope || !cfg.e2eeKey) return null;
   const state = await decryptE2eeJson<RemoteDesktopSnapshot & { _epoch?: string }>(
@@ -625,8 +651,21 @@ async function openRemoteState(
     "state",
     { allowStale: true },
   );
-  if (state) rememberRun(cfg, state);
-  return state;
+  if (!state) return null;
+  rememberRun(cfg, state);
+  if (Array.isArray(state.sessions)) held.sessionsRev = state.sessionsRev;
+  const sent = state.streamingOverlay;
+  const text = sent && joinText(held.text ?? null, sent);
+  // With a part missing, what is shown stays until the whole text comes
+  if (text || !sent) held.text = text;
+  const shown = held.text;
+  return {
+    ...state,
+    streamingOverlay:
+      sent && shown?.msgId === sent.msgId
+        ? { msgId: shown.msgId, content: shown.content, reasoning: shown.reasoning }
+        : null,
+  };
 }
 
 /** The desktop gateway's current run, by encryption key. A command names it, so none outlives a restart. */
@@ -846,6 +885,7 @@ export async function pairDesktopByPin(
 export async function fetchRemoteDesktopStatus(
   cfg: RemoteDesktopConfig,
   knownVersion = "",
+  held: HeldRemoteState = {},
 ): Promise<{
   ok: boolean;
   lanIp: string | null;
@@ -864,10 +904,13 @@ export async function fetchRemoteDesktopStatus(
   }>(
     cfg,
     "/stoa/v1/status",
-    { method: "GET", headers: knownVersion ? { "X-Stoa-State": knownVersion } : {} },
+    {
+      method: "GET",
+      headers: { ...(knownVersion ? { "X-Stoa-State": knownVersion } : {}), "X-Stoa-Has": describeHeld(held) },
+    },
     4000,
   );
-  const state = await openRemoteState(cfg, res.state);
+  const state = await openRemoteState(cfg, res.state, held);
   return {
     ok: res.ok,
     lanIp: res.lanIp,

@@ -6,6 +6,8 @@ import os from "node:os";
 import path from "node:path";
 import {
   type CommandAnswer,
+  type E2eeEnvelope,
+  type RemoteDesktopSnapshot,
   decryptE2eeJson,
   encryptE2eeJson,
   type GatewayConfig,
@@ -621,6 +623,8 @@ describe("prompts from a phone", () => {
     await command({ ...prompt, requestId: "r2" });
     for (let i = 0; i < 2; i++) await command({ type: "prompt", text: "old phone" });
     expect((await prompts()).map((p) => p.text)).toEqual(["hi", "hi", "old phone", "old phone"]);
+    // The desktop app checks it too, for when this gateway was restarted in between
+    expect((await prompts()).map((p) => p.requestId)).toEqual(["r1", "r2", undefined, undefined]);
   });
 
   test("a refused one is not remembered as one that ran", async () => {
@@ -648,6 +652,19 @@ describe("prompts from a phone", () => {
     expect((await send([png(), null])).ok).toBe(false);
     expect((await send(Array(4).fill(png()))).ok).toBe(true);
     expect((await prompts()).map((p) => (p.images as unknown[]).length)).toEqual([4]);
+  });
+
+  test("read-only that was set at the computer is not lifted by a phone", async () => {
+    const { command, prompts, send } = await pair();
+    const setTo = (mode: string) => command({ type: "set_permission", mode });
+    send({ type: "state", snapshot: { sessions: [], permissionLocked: true } } as unknown as GatewayMessage);
+    await Bun.sleep(50);
+    expect((await setTo("ask")).code).toBe("permission_locked");
+    expect((await setTo("readonly")).ok).toBe(true);
+    send({ type: "state", snapshot: { sessions: [] } } as unknown as GatewayMessage);
+    await Bun.sleep(50);
+    expect((await setTo("ask")).ok).toBe(true);
+    expect((await prompts()).map((p) => p.mode)).toEqual(["readonly", "ask"]);
   });
 
   test("a local model that is gone is refused", async () => {
@@ -958,4 +975,94 @@ const execFile = (program, args, _options, done) => {
     expect(await inputsMade()).toBe(0);
     expect(logins).toBe(0);
   });
+});
+
+test("a phone on the same Wi-Fi gets only what it does not have yet", async () => {
+  const { base, send } = await startGateway({ allowLan: true });
+  let rev = 0;
+  let shown = "";
+  const show = async (content: string, title = "T") => {
+    if (title !== shown) rev++;
+    shown = title;
+    const snapshot = { sessionsRev: `v${rev}`, sessions: [{ id: "a", title }], streamingOverlay: { msgId: "m", content, reasoning: "" } };
+    send({ type: "state", snapshot } as unknown as GatewayMessage);
+    await Bun.sleep(50);
+  };
+  const read = async (has?: string) => {
+    const headers = { ...PHONE, ...(has === undefined ? {} : { "X-Stoa-Has": has }) };
+    const { state } = (await (await fetch(`${base}/stoa/v1/status`, { headers })).json()) as { state: E2eeEnvelope };
+    return (await decryptE2eeJson(state, E2EE, "state")) as unknown as RemoteDesktopSnapshot;
+  };
+  await show("Hello");
+  const first = await read("");
+  const { run } = first.streamingOverlay ?? {};
+  await show("Hello world");
+  const next = await read(`${first.sessionsRev} ${run} 5 0`);
+  expect(next.sessions).toBeUndefined();
+  expect(next.streamingOverlay).toEqual({ msgId: "m", content: " world", reasoning: "", run, after: { content: 5, reasoning: 0 } });
+  // Older phones do not say what they have
+  const old = await read();
+  expect([old.sessions?.length, old.streamingOverlay?.content]).toEqual([1, "Hello world"]);
+  await show("Another", "Renamed");
+  const other = await read(`${first.sessionsRev} ${run} 11 0`);
+  expect([other.sessions?.length, other.streamingOverlay?.content]).toEqual([1, "Another"]);
+});
+
+test("through the relay, parts of a reply go out only while every phone can read them", async () => {
+  let desktop: Bun.ServerWebSocket<undefined> | undefined;
+  const received: E2eeEnvelope[] = [];
+  const relay = Bun.serve({
+    hostname: "127.0.0.1",
+    port: 0,
+    fetch: (req, server) => {
+      const headers = { "Sec-WebSocket-Protocol": "stoa.v2" };
+      return server.upgrade(req, { headers, data: undefined }) ? undefined : new Response("", { status: 400 });
+    },
+    websocket: {
+      open: (ws) => void (desktop = ws),
+      message: (_ws, raw) => {
+        const msg = JSON.parse(String(raw)) as E2eeEnvelope;
+        if (msg.type === "e2ee") received.push(msg);
+      },
+    },
+  });
+  try {
+    const origin = `http://127.0.0.1:${relay.port}`;
+    const { send } = await startGateway({ relayOrigin: origin, relayRoomId: "room", desktopSecret: "desk" });
+    const say = (msg: object) => desktop?.send(JSON.stringify(msg));
+    const peers = async (...ids: string[]) => {
+      say({ type: "peers", peers: ids.map((id) => ({ id, name: id, platform: "ios", via: "relay" })) });
+      // The state takes another way to the gateway
+      await Bun.sleep(30);
+    };
+    const lastState = async () => {
+      await Bun.sleep(60);
+      return (await decryptE2eeJson(received.at(-1) ?? {}, E2EE, "state")) as unknown as RemoteDesktopSnapshot & {
+        _epoch: string;
+      };
+    };
+    const write = async (content: string, sessions?: unknown[]) => {
+      const snapshot = { sessionsRev: "v1", sessions, streamingOverlay: { msgId: "m", content, reasoning: "" } };
+      send({ type: "state", snapshot } as unknown as GatewayMessage);
+      return lastState();
+    };
+    const { _epoch } = await write("one", []);
+    const tell = async (viewerId: string) =>
+      say(await encryptE2eeJson({ _epoch, type: "reads_parts", viewerId }, E2EE, "command"));
+
+    await peers("new");
+    expect((await write("one two")).streamingOverlay?.content).toBe("one two");
+    await tell("new");
+    await Bun.sleep(60);
+    expect((await write("one two three")).streamingOverlay).toMatchObject({ content: " three", after: { content: 7 } });
+    // A phone that joins has nothing yet, and an older one cannot use a part
+    say({ type: "request_state" });
+    expect((await lastState()).streamingOverlay?.content).toBe("one two three");
+    await peers("new", "old");
+    expect((await write("one two three four")).streamingOverlay?.content).toBe("one two three four");
+    await peers("new");
+    expect((await write("one two three four five")).streamingOverlay?.content).toBe(" five");
+  } finally {
+    void relay.stop(true);
+  }
 });

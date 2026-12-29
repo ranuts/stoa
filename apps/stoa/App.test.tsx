@@ -10,7 +10,6 @@ import { bytesToBase64, makeDataUrl } from "./src/images";
 import { stripLeakedToolCalls } from "./src/harness/agent-runner";
 import { parseChromeSearchEvalOutput } from "./src/mcp-stdio";
 import { beautifyLatex, parseContentBlocks } from "./src/markdown";
-import { mcpToolsToOpenAI } from "./src/mcp";
 import { createCustomModelSpec, MODELS } from "./src/inference/models";
 import { checkReadPathSecurity, isMutatingTool, WEB_TOOLS } from "./src/harness";
 import {
@@ -47,9 +46,9 @@ import { buildWebGroundingContext, filterRelevantResults, rewriteSearchQuery } f
 
 test("auto-router selects vision, hard logic, cloud, and fast daily tiers", () => {
   expect(recommendRoute("read this screenshot", true).suggestedModelId).toBe("gemma4-e4b");
-  expect(recommendRoute("fix async race condition bug", false).enableThinking).toBe(true);
+  expect(recommendRoute("fix async race condition bug", false).kind).toBe("hard");
   expect(recommendRoute("x".repeat(15000), false).suggestedRoute).toBe("cloud");
-  expect(recommendRoute("rewrite EUR to USD", false).enableThinking).toBe(false);
+  expect(recommendRoute("rewrite EUR to USD", false).kind).toBe("chat");
 });
 
 test("local RAG compacts massive prompts, queries mounted files, and trims old turns", () => {
@@ -168,11 +167,6 @@ test("builds llama-server CLI args, resumable download args, and Anthropic detec
   expect(argsMtp).toContain("draft-mtp,ngram-simple");
   expect(argsMtp).toContain("-b");
   expect(argsMtp).toContain("512");
-
-  const mcpOpenAi = mcpToolsToOpenAI([
-    { name: "query_db", description: "Run read-only SQL", inputSchema: { type: "object" } },
-  ]);
-  expect(mcpOpenAi[0].function.name).toBe("mcp__query_db");
 
   const moe35b = MODELS[MODELS.length - 1];
   const argsMoe = buildEngineArgs(

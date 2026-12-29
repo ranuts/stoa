@@ -124,7 +124,7 @@
     "autoStartLabel": "自动启动模型",
     "autoStartDesc": "打开 Stoa 时启动上次用的模型。",
     "defaultPermLabel": "改文件、运行命令之前",
-    "defaultPermDesc": "每次问：先问你。少问我：在所选文件夹内直接动手，有风险才问。只看：什么都不改。",
+    "defaultPermDesc": "每次问：先问你。少问我：在所选文件夹内直接动手，有风险才问。只看：什么都不改。只管 API 和本地模型；Claude Code 等 CLI 用它们自己的模式，在聊天里选。",
     "midStreamLabel": "回复还没结束时，我又发了消息",
     "midStreamDesc": "补充：不停下，做完手上这一步就读到。排队：等这条回复结束再发。打断：停下来，马上发。",
     "midStreamQueue": "排队",
@@ -158,6 +158,7 @@
     "customSysPrompt": "补充说明",
     "customSysPromptPlaceholder": "希望它一直遵守的要求。留空则按上面的风格回答。",
     "customSkills": "斜杠命令（{{count}}）",
+    "cliIgnores": "{{name}} 用的是它自己的设置，由它回答时这里不生效。",
     "localToolsDesc": "读写文件、运行命令、使用已连接的工具，按上面的规则执行。",
     "localRagDesc": "只取相关段落，不必每次读完整个文件。",
     "autoRouteDesc": "用本地模型时，按问题难度和图片换合适的模型。内容太长时，先问你要不要发到云端。",
@@ -282,10 +283,10 @@
     "showAllModels": "展开全部 {{count}} 个",
     "showFewerModels": "收起列表",
     "cliBackendsTitle": "使用已有订阅",
-    "cliBackendsDesc": "通过本机已登录的 Claude、Codex、Gemini 或 Antigravity 使用你的订阅额度。",
+    "cliBackendsDesc": "通过本机已登录的 Claude、Codex 或 Antigravity 使用你的订阅额度。",
     "cliScanBtn": "重新检测",
     "cliScanSummary": "找到 {{installed}} 个，其中 {{ready}} 个已登录",
-    "cliScanNone": "没有找到，可先安装 Claude、Codex 或 Gemini",
+    "cliScanNone": "没有找到，可先安装 Claude、Codex 或 Antigravity",
     "cliConnected": "已启用 {{name}}",
     "cliCopyLogin": "复制登录命令",
     "cliCopyInstall": "安装命令",
@@ -356,8 +357,6 @@
     "ecoModeDesc": "更省电、更安静，读长内容时会慢一些。",
     "strictJson": "只输出 JSON",
     "strictJsonDesc": "每条回复都是 JSON 格式，平时聊天请关闭。",
-    "saveKv": "保存模型状态",
-    "loadKv": "恢复模型状态",
     "sectionEngine": "引擎",
     "sectionIntelligence": "文档",
     "proTuningTitle": "不常用的引擎选项"
@@ -475,6 +474,8 @@
     "phoneAccessOn": "手机现在可以连接这台电脑",
     "threadGone": "这个对话已删除，消息没有发送。",
     "saveFailed": "对话保存失败，请检查磁盘空间和文件夹权限。",
+    "folderOutsideHome": "Stoa 只能在你的主目录里干活。请把 {{folder}} 移进去，或换一个文件夹。",
+    "threadTooLarge": "「{{title}}」内容太多，最新的改动没有保存。请新建一个对话继续。",
     "threadReadFailed": "读不出已保存的对话，原文件没有被改动。",
     "indexRecovered": "对话目录损坏，已从对话文件重建，旧目录保留着。",
     "indexRestored": "对话目录损坏，已从备份恢复。",
@@ -505,6 +506,7 @@
     "searchApiSaved": "已保存 {{provider}} 的密钥",
     "searchApiCleared": "已清除联网搜索的密钥",
     "desktopOnlyEngine": "本地推理引擎启动仅支持桌面端",
+    "gatewayLost": "给手机和其他程序用的连接反复中断，请到设置里重新打开。",
     "gatewayStopped": "接口已停止",
     "remoteRevoked": "已被 {name} 断开连接，如需继续使用请重新扫码配对。",
     "remoteUnauthorized": "{name} 已重置配对码，请扫描新二维码重新连接。",
@@ -555,7 +557,7 @@
     "paidFallbackUse": "用 {{to}} 继续",
     "paidFallbackStop": "不用",
     "cliModelRefused": "没能切换到 {{wanted}}，这次由 {{used}} 回答。",
-    "cliPermissionDenied": "{{agent}} 因权限受限跳过了 {{tools}}（切换到自动执行或安装 ACP 适配器即可实时审批）。",
+    "cliPermissionDenied": "{{agent}} 在这里没法问你，跳过了 {{tools}}。可以给它换个模式，或安装 ACP 适配器。",
     "mcpCredentialsUnreadable": "读不到已保存的登录信息。请先解锁系统钥匙串，再重新连接。"
   },
   "tools": {
@@ -614,22 +616,21 @@
     "showAll": "查看所有快捷键"
   },
   "perm": {
-    "ownShort": "跟随",
     "ownTag": "按 CLI 自己的权限",
     "ownTagMode": "{{name}}：{{mode}}",
-    "cliLabel": "Claude Code 等 CLI 的权限",
-    "cliDesc": "跟随 CLI：按这台电脑上程序自己的设置。同上：由上面的选择限制它。选「只看」时始终不能改东西。",
-    "cliOwn": "跟随 CLI",
-    "cliSame": "同上",
-    "modeDefault": "每次都问",
+    "cliOwn": "按它自己的设置",
+    "modeDefault": "默认",
     "modeAcceptEdits": "改文件不问",
     "modeAuto": "auto",
     "modePlan": "只做计划",
     "modeBypass": "从不询问",
     "noteOwn": "{{name}} 按它在这台电脑上的权限设置来。",
     "noteOwnMode": "{{name}} 按它在这台电脑上的权限设置来，现在是「{{mode}}」。",
-    "noteAskNoAdapter": "{{name}} 没装适配器，没法在这里问你，所以只做计划。可以到设置里安装适配器。",
-    "noteAutoCli": "{{name}} 按自己的设置来，没有风险的步骤由 Stoa 替你同意。"
+    "modeAsk": "每次都问",
+    "modeReadOnly": "只读",
+    "notePicked": "{{name}} 现在用它的「{{mode}}」模式。",
+    "noteNextMessage": "从下一条消息开始生效。",
+    "noteNoAdapter": "没装适配器，它没法在这里问你，需要你同意的步骤会跳过。"
   },
   "permissions": {
     "title": "macOS 权限",
@@ -817,7 +818,7 @@
     "desktopModelsTitle": "选模型",
     "desktopModelsSub": "在 {{name}} 上运行",
     "desktopLocalHeader": "本地",
-    "desktopModelsEmpty": "电脑端暂无可用模型，请先在桌面端下载本地模型或登录授权 CLI / 云端模型。",
+    "desktopModelsEmpty": "电脑端暂无可用模型，请先在桌面端下载本地模型或登录授权 CLI / 云端模型。电脑设为「只看不改」时，这里不列出会动手改东西的模型。",
     "done": "关闭",
     "captureUnavailable": "无法获取桌面画面",
     "wakeAndRetry": "唤醒 Mac 并重试",
@@ -960,11 +961,7 @@
     "closePreview": "关闭文件预览",
     "mountedRag": "已添加 @{name}，回答时会查找它",
     "moreLines": "…（还有 {count} 行）",
-    "switchSpeechLang": "切换语音识别语言",
-    "kvSaved": "已保存模型状态",
-    "kvSaveFailed": "没能保存模型状态",
-    "kvRestored": "已恢复模型状态",
-    "kvRestoreFailed": "没能恢复模型状态"
+    "switchSpeechLang": "切换语音识别语言"
   },
   "mobileOnboard": {
     "title": "欢迎使用 Stoa",
@@ -1016,7 +1013,8 @@
     "cloudModelsHeader": "云端",
     "desktopOfflineBar": "连不上 {{name}}",
     "openRemoteScreenBtn": "查看电脑屏幕",
-    "connectComputer": "连接电脑"
+    "connectComputer": "连接电脑",
+    "permissionAtComputer": "{{name}} 用的是它自己的模式，请在电脑上改。"
   },
   "ota": {
     "checking": "检查中…",
@@ -1197,7 +1195,8 @@
     "tooManyImages": "一次最多给电脑发 4 张图片。",
     "imagesTooLarge": "图片太大，发不到电脑上。请减少几张或换小一点的图。",
     "imageType": "电脑只接收 PNG、JPEG、WebP 和 GIF 图片。请移除其他图片后再试。",
-    "modelGone": "电脑上已经没有这个模型了，请换一个。"
+    "modelGone": "电脑上已经没有这个模型了，请换一个。",
+    "permissionLocked": "「只看不改」是在电脑上设的，请到电脑上改。"
   },
   "queue": {
     "title": "等着发出的消息：{{count}} 条",

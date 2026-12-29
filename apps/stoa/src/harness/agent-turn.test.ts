@@ -76,13 +76,12 @@ async function runTurn(
       strictJson: false,
       toolsEnabled: true,
       permissionMode: () => "auto",
-      cliPermission: () => "auto",
+      cliMode: () => undefined,
       workspaceDir: "",
       workspaceFiles: [],
       memories: [],
       systemPrompt: "sys",
       customSystemPrompt: "",
-      mcpConn: null,
       chromeMcpConn: null,
       setStreamingOverlay: () => undefined,
       updateSession: (_id, fn) => {
@@ -181,6 +180,45 @@ test("two writes with the same provider id are undone separately", async () => {
   expect((await undoFileWrite(a)).ok).toBe(true);
   expect(await fs.readdir(dir)).toEqual(["b.txt"]);
   expect(first.sent[1].messages.find((m) => m.role === "tool")?.tool_call_id).toBe("call_0");
+});
+
+test("a reply that is stopped or fails still lists the files it changed", async () => {
+  const write = { calls: [{ name: "write_text_file", args: { path: "a.txt", content: "x" } }] };
+  const failed = await runTurn([write, { status: 400, text: "refused" }], { workspaceDir: dir });
+  expect(failed.reply?.error).toContain("refused");
+  const stop = new AbortController();
+  const stopped = await runTurn([write, { calls: [{ name: "mcp_srv__wait", args: {} }] }], {
+    workspaceDir: dir,
+    abortSignal: stop.signal,
+    callExtraMcpTool: async (name) => {
+      if (name !== "mcp_srv__wait") return null;
+      stop.abort();
+      return new Promise(() => undefined);
+    },
+  });
+  expect(stopped.reply?.interrupted).toBe(true);
+  for (const { reply } of [failed, stopped]) {
+    expect(reply?.deliverables?.map((d) => d.path)).toEqual(["a.txt"]);
+  }
+});
+
+test("a CLI is not started when the project is outside the home folder", async () => {
+  const { reply } = await runTurn([{ text: "never asked" }], {
+    workspaceDir: "/Volumes/work/app",
+    routeTarget: "cloud",
+    cloudConfig: { baseUrl: "cli://claude", model: "opus", apiKey: "" },
+  });
+  expect(reply?.error).toContain("only work inside your home folder. Move /Volumes/work/app there");
+});
+
+test("choosing the model automatically leaves the chosen thinking alone", async () => {
+  for (const enableThinking of [true, false]) {
+    for (const userText of ["fix async race condition bug", "hello"]) {
+      const { sent } = await runTurn([{ text: "ok" }], { autoRoute: true, enableThinking, userText });
+      const body = sent[0] as unknown as { chat_template_kwargs?: { enable_thinking: boolean } };
+      expect(body.chat_template_kwargs?.enable_thinking).toBe(enableThinking);
+    }
+  }
 });
 
 test("a long output is saved whole and the model can read the rest of it", async () => {
@@ -465,6 +503,43 @@ test("leaving a subscription for a service that bills per use asks first", async
   recordProviderSuccess("claude-cli");
 });
 
+test("read-only does not hand the work to a CLI, which goes by its own permissions", async () => {
+  resetProviderPoolForTests();
+  const askedModes: string[] = [];
+  const run = (mode: "ask" | "readonly") =>
+    runTurn([{ status: 402, text: "pay first" }], {
+      ...cloud,
+      cloudProviderKeys: { deepseek: "a", "claude-cli": "cli-session" },
+      cloudProviderUrls: { "claude-cli": "cli://no-such-program" },
+      permissionMode: () => mode,
+      cliMode: () => undefined,
+      showNotice: (text) => void (text.includes("Claude") && askedModes.push(mode)),
+    });
+  await run("readonly");
+  resetProviderPoolForTests();
+  await run("ask");
+  expect(askedModes).toEqual(["ask"]);
+  resetProviderPoolForTests();
+});
+
+test("in read-only a long text for a local model is not offered to a CLI", async () => {
+  const run = async (mode: "ask" | "readonly") => {
+    let asked = 0;
+    await runTurn([{ text: "ok" }], {
+      autoRoute: true,
+      userText: "word ".repeat(20_000),
+      cloudConfig: { baseUrl: "cli://claude", model: "opus", apiKey: "cli-session" },
+      permissionMode: () => mode,
+      requestAskUser: async (_question, options) => {
+        asked++;
+        return options[1];
+      },
+    });
+    return asked;
+  };
+  expect([await run("readonly"), await run("ask")]).toEqual([0, 1]);
+});
+
 test("switching to read-only counts for the next tool of a running reply", async () => {
   let mode: "auto" | "readonly" = "auto";
   const write = (path: string) => ({ name: "write_text_file", args: { path, content: "x" } });
@@ -484,4 +559,26 @@ test("switching to read-only counts for the next tool of a running reply", async
 test("a model that declines gives a plain reason", async () => {
   const { reply } = await runTurn([{ text: "", finish: "content_filter" }], cloud);
   expect(reply?.error).toContain("declined");
+});
+
+test("a CLI that may only look does not hand the work to a model that may act", async () => {
+  const run = async (mode: string | undefined, isCoolingDown: boolean) => {
+    resetProviderPoolForTests();
+    if (isCoolingDown) recordProviderFailure("claude-cli", "429 rate limit");
+    let asked = 0;
+    const { sent } = await runTurn([{ text: "done elsewhere" }], {
+      routeTarget: "cloud",
+      cloudConfig: { baseUrl: "cli://claude", model: "opus", apiKey: "cli-session" },
+      cloudProviderKeys: { deepseek: "k" },
+      cliMode: () => mode,
+      requestAskUser: async (_question, options) => {
+        asked++;
+        return options[0];
+      },
+    });
+    return [asked, sent.length];
+  };
+  expect([await run("plan", true), await run("plan", false)]).toEqual([[0, 0], [0, 0]]);
+  expect(await run(undefined, true)).toEqual([1, 1]);
+  resetProviderPoolForTests();
 });

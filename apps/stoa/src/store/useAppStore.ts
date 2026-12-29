@@ -1,6 +1,5 @@
 import type { OpenWork } from "../remote-sessions";
 import { batch, computed, signal, untracked } from "nsh";
-import type { CliPermission } from "@stoa/core/protocol";
 import { DEFAULT_CUSTOM_SKILLS, type CustomSkill } from "../commands";
 import type { PendingApprovalState } from "../harness/approvals";
 import type { PendingAskUserState } from "../harness/approvals";
@@ -8,7 +7,7 @@ import type { PendingWebSetupState } from "../components/WebSetupModal";
 import type { SettingsTab } from "../components/EngineDrawer";
 import type { StreamingOverlay } from "../components/MessageList";
 import type { RightDockTab } from "../components/WorkspacePanel";
-import { cliOwnModes, cliRefusedModels, detectedCliAgents, providerModelName } from "../cli-backend";
+import { cliOwnModes, cliPermissionState, cliRefusedModels, detectedCliAgents, parseCliBaseUrl, providerModelName } from "../cli-backend";
 import { DEFAULT_CLOUD, detectCloudProvider } from "../inference/cloud-presets";
 import { cleanModelDisplayName } from "../desktop-bridge";
 import type { DiscoveredGguf, DownloadProgress, LocalModelPaths, SpecMode } from "../inference/engine";
@@ -21,10 +20,16 @@ import {
 import type { DesktopHostCapabilities } from "../gateway-protocol";
 import type { GmailSession } from "../gmail";
 import type { RemoteDesktopConfig } from "../remote-client";
-import type { TaskActivity } from "../task-state";
-import type { DoneAlert, MidStreamBehavior, ProcessView } from "../storage";
+import { hasFailed, type TaskActivity } from "../task-state";
+import {
+  type DoneAlert,
+  forgetSavedThread,
+  isThreadSaved,
+  LOADED_THREAD_LIMIT,
+  type MidStreamBehavior,
+  type ProcessView,
+} from "../storage";
 import { detectDefaultLocale, getStrings, tr, type Locale, type UiStrings } from "../i18n";
-import type { McpServerConnection } from "../mcp";
 import type { McpRegistryConnection, McpRegistryEntry } from "../mcp-registry";
 import type { StdioMcpConnection } from "../mcp-stdio";
 import { MODELS, type ModelSpec } from "../inference/models";
@@ -190,11 +195,10 @@ export function createAppStore(mobile: boolean) {
   const searchApiProvider = signal<SearchApiProvider>("none");
   const searchApiKey = signal<string>("");
   const permissionMode = signal<"ask" | "readonly" | "auto">("ask");
-  /** "Ask" is where everyone starts, so it limits a CLI only when it was chosen for one. */
-  const cliFollowsOwn = signal(true);
-  const cliPermission = computed<CliPermission>(() =>
-    permissionMode() === "ask" && cliFollowsOwn() ? "own" : permissionMode(),
-  );
+  /** A phone may lift the read-only it set itself, but not the one of the computer. */
+  const isReadonlyFromPhone = signal(false);
+  /** The mode picked for each CLI; one that is missing goes by its own setting. */
+  const cliModes = signal<Record<string, string>>({});
   const midStreamBehavior = signal<MidStreamBehavior>("supplement");
   const notifyDone = signal<DoneAlert>("background");
   const notifyApproval = signal(true);
@@ -212,8 +216,6 @@ export function createAppStore(mobile: boolean) {
   const cloudVoice = signal<boolean>(false);
   const lastModelId = signal<string>("");
   const customSkills = signal<CustomSkill[]>(DEFAULT_CUSTOM_SKILLS);
-  const mcpUrl = signal<string>("");
-  const mcpConn = signal<McpServerConnection | null>(null);
   const mcpRegistryEntries = signal<McpRegistryEntry[]>([]);
   const mcpRegistryConns = signal<McpRegistryConnection[]>([]);
   const chromeMcpConn = signal<StdioMcpConnection | null>(null);
@@ -238,6 +240,7 @@ export function createAppStore(mobile: boolean) {
   const remoteModelName = signal<string>("");
   const remoteWorkspaceDir = signal<string>("");
   const remotePermissionMode = signal<"readonly" | "ask" | "auto">("ask");
+  const remoteCliPermission = signal<{ name: string; mode: string } | null>(null);
   const remoteWebSearchEnabled = signal<boolean>(false);
   const remoteEnableThinking = signal<boolean>(true);
   const remoteHostCapabilities = signal<DesktopHostCapabilities | null>(null);
@@ -271,21 +274,13 @@ export function createAppStore(mobile: boolean) {
   /** Stands apart from the notices, so that a later one cannot take the way back away. */
   const undoOffer = signal<{ text: string; undo: () => void } | null>(null);
   const isCliSelected = computed(() => routeTarget() === "cloud" && cloudConfig().baseUrl.startsWith("cli://"));
-  /** The program that answers when a CLI model is selected; null until it has been looked for. */
-  const activeCli = computed(() => {
-    if (!isCliSelected()) return null;
-    return (detectedCliAgents() ?? []).find((c) => c.baseUrl === cloudConfig().baseUrl) ?? null;
+  /** The permissions of the CLI that is selected; null for other models, which go by `permissionMode`. */
+  const cliPermission = computed(() => {
+    const id = isCliSelected() ? parseCliBaseUrl(cloudConfig().baseUrl) : null;
+    return id ? cliPermissionState(id, cliModes()[id]) : null;
   });
-  const activeCliMode = computed(() => cliOwnModes()[activeCli()?.id ?? ""]);
-  /** What the permission controls show for the model in use. */
-  const permissionChoice = computed<CliPermission>(() => (isCliSelected() ? cliPermission() : permissionMode()));
-  const choosePermission = (next: CliPermission) =>
-    batch(() => {
-      permissionMode.set(next === "own" ? "ask" : next);
-      if (next === "own") cliFollowsOwn.set(true);
-      // Chosen for a CLI model, on the phone too, "ask" has to hold for it
-      else if (next === "ask" && isCliSelected()) cliFollowsOwn.set(false);
-    });
+  const pickCliMode = (id: string, mode: string | null) =>
+    cliModes.update(({ [id]: _, ...others }) => (mode ? { ...others, [id]: mode } : others));
   /** Subscriptions whose command-line tool is installed and signed in. */
   const readyClis = computed(() =>
     (detectedCliAgents() ?? []).filter(
@@ -443,7 +438,9 @@ export function createAppStore(mobile: boolean) {
     searchApiProvider,
     searchApiKey,
     permissionMode,
-    cliFollowsOwn,
+    isReadonlyFromPhone,
+    cliModes,
+    isCliSelected,
     cliPermission,
     midStreamBehavior,
     notifyDone,
@@ -460,8 +457,6 @@ export function createAppStore(mobile: boolean) {
     cloudVoice,
     lastModelId,
     customSkills,
-    mcpUrl,
-    mcpConn,
     mcpRegistryEntries,
     mcpRegistryConns,
     chromeMcpConn,
@@ -479,6 +474,7 @@ export function createAppStore(mobile: boolean) {
     remoteModelName,
     remoteWorkspaceDir,
     remotePermissionMode,
+    remoteCliPermission,
     remoteWebSearchEnabled,
     remoteEnableThinking,
     remoteHostCapabilities,
@@ -505,10 +501,7 @@ export function createAppStore(mobile: boolean) {
     status,
     notice,
     undoOffer,
-    activeCli,
-    activeCliMode,
-    permissionChoice,
-    choosePermission,
+    pickCliMode,
     readyClis,
     draft,
     pendingImages,
@@ -681,7 +674,6 @@ export function hydrateAppStore(
     model: s.cloud.model,
     apiKey: "",
   });
-  store.mcpUrl.set(s.mcpUrl);
   store.activePresetId.set(s.activePresetId);
   const preset = PRESETS.find((p) => p.id === s.activePresetId);
   if (preset) {
@@ -714,7 +706,10 @@ export function hydrateAppStore(
   if (s.chromeMcpAutoConnect !== undefined) store.chromeMcpAutoConnect.set(s.chromeMcpAutoConnect);
   if (s.searchApiProvider) store.searchApiProvider.set(s.searchApiProvider);
   if (s.permissionMode) store.permissionMode.set(s.permissionMode);
-  store.cliFollowsOwn.set(s.cliFollowsOwn !== false);
+  store.isReadonlyFromPhone.set(s.isReadonlyFromPhone ?? false);
+  store.cliModes.set(s.cliModes ?? {});
+  // What the programs said last, until they say it again; what they said since the start is newer
+  cliOwnModes.update((now) => ({ ...s.cliOwnModes, ...now }));
   store.midStreamBehavior.set(s.midStreamBehavior ?? "supplement");
   store.notifyDone.set(s.notifyDone ?? "background");
   store.notifyApproval.set(s.notifyApproval ?? true);
@@ -821,6 +816,40 @@ function composerInputs(store: AppStore, sessions: Session[]): Record<string, Co
 }
 
 /**
+ * Takes the messages of threads that were not used lately out of memory. They are read again when
+ * needed, so only those go whose file holds the same. `recentIds` starts with the newest.
+ */
+export function releaseIdleThreads(store: AppStore, recentIds: readonly string[], waitingIds: readonly string[]): void {
+  if (store.localThreadsStash()) return;
+  const inUse = new Set([
+    store.activeSessionId(),
+    store.generatingSessionId(),
+    store.startingSessionId(),
+    ...store.queued().map((q) => q.sessionId),
+    ...store.remoteThreadIds(),
+    // The scheduler looks in there whether the last run failed
+    ...store.scheduledTasks().flatMap((task) => (task.enabled && task.threadId ? [task.threadId] : [])),
+    ...waitingIds,
+  ]);
+  const idle = store
+    .sessions()
+    .filter((s) => s.messagesLoaded !== false && s.messages.length > 0 && !inUse.has(s.id));
+  const rank = (id: string) => (recentIds.includes(id) ? recentIds.indexOf(id) : recentIds.length);
+  const released = idle
+    .sort((a, b) => rank(a.id) - rank(b.id) || (b.updatedAt ?? 0) - (a.updatedAt ?? 0))
+    .slice(LOADED_THREAD_LIMIT)
+    .filter((s) => isThreadSaved(s.id, s.messages));
+  if (released.length === 0) return;
+  const gone = new Set(released);
+  store.sessions.update((list) =>
+    list.map((s) =>
+      gone.has(s) ? { ...s, messages: [], messagesLoaded: false, failed: hasFailed(s) || undefined } : s,
+    ),
+  );
+  for (const { id } of released) forgetSavedThread(id);
+}
+
+/**
  * Subscribes a reactive `effect()` to every signal serialized by `snapshotAppStore`
  * without allocating thread copies or composer maps on every keystroke.
  */
@@ -838,7 +867,6 @@ export function trackPersistedStoreSignals(store: AppStore): void {
   store.routeTarget();
   store.engineBackend();
   store.cloudConfig();
-  store.mcpUrl();
   store.activePresetId();
   store.customSystemPrompt();
   store.workspaceDir();
@@ -854,7 +882,9 @@ export function trackPersistedStoreSignals(store: AppStore): void {
   store.chromeMcpAutoConnect();
   store.searchApiProvider();
   store.permissionMode();
-  store.cliFollowsOwn();
+  store.isReadonlyFromPhone();
+  store.cliModes();
+  cliOwnModes();
   store.midStreamBehavior();
   store.notifyDone();
   store.notifyApproval();
@@ -912,7 +942,6 @@ export function snapshotAppStore(
         baseUrl: store.cloudConfig().baseUrl,
         model: store.cloudConfig().model,
       },
-      mcpUrl: store.mcpUrl(),
       activePresetId: store.activePresetId(),
       customSystemPrompt: store.customSystemPrompt(),
       workspaceDir: store.workspaceDir(),
@@ -928,7 +957,9 @@ export function snapshotAppStore(
       chromeMcpAutoConnect: store.chromeMcpAutoConnect(),
       searchApiProvider: store.searchApiProvider(),
       permissionMode: store.permissionMode(),
-      cliFollowsOwn: store.cliFollowsOwn(),
+      isReadonlyFromPhone: store.isReadonlyFromPhone(),
+      cliModes: store.cliModes(),
+      cliOwnModes: cliOwnModes(),
       midStreamBehavior: store.midStreamBehavior(),
       notifyDone: store.notifyDone(),
       notifyApproval: store.notifyApproval(),

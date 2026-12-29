@@ -339,7 +339,7 @@ describe("Tool execution safety", () => {
         sessionId: "s", assistantMsgId: "m", permissionMode: "auto", workspaceDir: dir, contextTokens: 8000,
         executedTools: [], publishedArtifacts: [], nextId: (p: string) => p, updateSession: () => undefined,
         requestToolApproval: async () => { asked++; return { decision }; },
-        onRecordDeliverable: () => undefined, mcpConn: null, chromeMcpConn: null,
+        onRecordDeliverable: () => undefined, chromeMcpConn: null,
       } as unknown as Parameters<typeof executeSingleToolCall>[0];
       await executeSingleToolCall(ctx, { id: "c", name: "run_shell", args: JSON.stringify(args) }, { repeated: false },
         async (_name, _args, _dir, _progress, options) => {

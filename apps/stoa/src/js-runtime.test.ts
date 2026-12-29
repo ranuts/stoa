@@ -140,7 +140,7 @@ test("Windows starts the subscription programs by the names it may use", () => {
   expect(windowsCliCommand("claude", ["C:\\npm\\claude", "C:\\npm\\claude.cmd"])).toBe("claude.cmd");
   expect(windowsCliCommand("claude", ["C:\\Users\\u\\.local\\bin\\claude.exe"])).toBe("claude");
   expect(windowsCliCommand("codex", ["C:\\npm\\codex"])).toBe(null);
-  for (const name of ["claude", "codex", "gemini"]) {
+  for (const name of ["claude", "codex", "agy"]) {
     expect(granted.has(name) && granted.has(`${name}.cmd`)).toBe(true);
   }
 });

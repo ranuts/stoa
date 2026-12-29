@@ -1,21 +1,18 @@
-import type { CliPermission } from "@stoa/core/protocol";
 import { Text, View } from "nsh";
 import { tr, type I18nKey, type Locale } from "../../i18n";
 import { friendlyModelName } from "../../inference/model-names";
 import type { ReasoningEffort } from "../../types";
-import type { DetectedCliAgent } from "../../cli-backend";
-import { cliModeName, shortCliName } from "../permission-text";
+import type { CliPermissionState } from "../../cli-backend";
+import { cliModeName } from "../permission-text";
 import { Icon } from "../Icon";
 
 export interface TaskControlsProps {
   locale: () => Locale;
   autoRoute: () => boolean;
   modelLabel: () => string;
-  permissionMode: () => CliPermission;
-  /** The program that answers when a CLI model is selected. */
-  cli?: () => DetectedCliAgent | null;
-  /** The mode that program is configured with. */
-  ownMode?: () => string | undefined;
+  permissionMode: () => "ask" | "readonly" | "auto";
+  /** The permissions of the CLI that answers; null for other models. */
+  cliPermission?: () => CliPermissionState | null;
   webSearchEnabled: () => boolean;
   enableThinking: () => boolean;
   reasoningEffort?: () => ReasoningEffort;
@@ -46,14 +43,12 @@ export function TaskControls(props: TaskControlsProps) {
     return L("task.thinkTag");
   };
   const permissionTag = () => {
-    const choice = props.permissionMode();
-    if (choice === "own") {
-      const mode = cliModeName(props.locale(), props.ownMode?.());
-      const cli = props.cli?.();
-      return mode && cli
-        ? tr(props.locale(), "perm.ownTagMode", { name: shortCliName(cli), mode })
-        : L("perm.ownTag");
+    const cli = props.cliPermission?.();
+    if (cli) {
+      const mode = cliModeName(props.locale(), cli.picked ?? cli.own);
+      return mode ? tr(props.locale(), "perm.ownTagMode", { name: cli.name, mode }) : L("perm.ownTag");
     }
+    const choice = props.permissionMode();
     if (choice === "auto") return L("task.autoTag");
     return choice === "readonly" ? L("task.readonlyTag") : "";
   };

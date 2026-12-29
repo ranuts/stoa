@@ -4,6 +4,9 @@ Process notes, architecture decisions, and verification logs for `chaxus/stoa`.
 
 | Date | Entry | Summary |
 | --- | --- | --- |
+| 2026-12-30 | [faster-replies-and-lighter-memory](2026-12-30-faster-replies-and-lighter-memory.md) | Open CLI sessions while the question is typed, send phones only the new part of a reply, release unused conversations from memory, keep drafts in a file of their own, add a button back to the newest message, and close gaps in phone limits, app sign-ins and gateway restarts |
+| 2026-12-30 | [dependable-saving-and-simpler-settings](2026-12-30-dependable-saving-and-simpler-settings.md) | Keep saving when a picture is large, restart the gateway by itself, keep limits set at the computer from being lifted by a phone, say what was skipped, connect GitHub and Context7 side by side, and drop settings and menu items without effect |
+| 2026-12-30 | [cli-own-permissions](2026-12-30-cli-own-permissions.md) | CLIs go by their own permission modes, picked per CLI in the chat, instead of a translation of Stoa's; replace Gemini CLI by Antigravity CLI and do not run a resent prompt twice after a gateway restart |
 | 2026-12-29 | [overall-audit-fixes](2026-12-29-overall-audit-fixes.md) | Follow the CLI's own permission mode and really apply its model, never run a task twice or move to a paid provider unasked, close gaps in remote access, make checkpoints fast and settings recoverable, check API keys, and test layouts with long names |
 | 2026-12-29 | [narrow-credential-access](2026-12-29-narrow-credential-access.md) | Open only the credential file a command names, and judge shell commands by what the shell makes of quotes and braces. |
 | 2026-12-29 | [fix-running-command-overflow](2026-12-29-fix-running-command-overflow.md) | Keep long and multi-line running commands on one line inside the window. |

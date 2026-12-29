@@ -66,9 +66,6 @@ export interface AcpModeInfo {
   description?: string;
 }
 
-/** `own`: as the program itself is configured, with nothing added by Stoa. */
-export type CliPermission = "readonly" | "ask" | "auto" | "own";
-
 export interface AcpConfigValue {
   value: string;
   name?: string;
@@ -194,33 +191,6 @@ export function selectAcpPermissionOption(
     decision === "deny" ? /reject|deny|cancel|no/i : /allow|approve|accept|yes/i;
   const byName = options.find((o) => o.name && regex.test(o.name));
   return byName?.optionId ?? null;
-}
-
-/**
- * Maps Stoa's 3-tier permission mode (`readonly` | `ask` | `auto`) to the closest
- * mode ID advertised by an ACP server's `session/new` response. `auto` leaves the choice to the
- * agent: `ownMode`, the mode the user configured for it, wins. The other two are limits the user
- * set in Stoa, so they hold whatever the agent is configured to do.
- */
-export function matchAcpModeId(
-  permissionMode: CliPermission,
-  availableModes?: readonly AcpModeInfo[],
-  ownMode?: string,
-): string | null {
-  if (!availableModes || availableModes.length === 0) return null;
-  const usesOwnMode = permissionMode === "auto" || permissionMode === "own";
-  if (usesOwnMode && availableModes.some((m) => m.id === ownMode)) return ownMode ?? null;
-  const patterns: RegExp[] =
-    permissionMode === "readonly"
-      ? [/^plan$/i, /read[-_ ]?only/i, /plan/i]
-      : permissionMode === "auto"
-        ? [/^accept[-_]?edits$/i, /^auto([-_ ]?edit)?$/i, /^yolo$/i, /^bypass/i, /accept/i]
-        : [/^default$/i, /^manual$/i, /^ask$/i, /review/i, /^plan$/i];
-  for (const re of patterns) {
-    const hit = availableModes.find((m) => re.test(m.id) || (m.name && re.test(m.name)));
-    if (hit) return hit.id;
-  }
-  return null;
 }
 
 /** What an option can be set to, whether or not the agent sorted it into groups. */

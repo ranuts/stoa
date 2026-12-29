@@ -76,6 +76,24 @@ test("search_workspace rejects overlapping alternation ReDoS patterns", async ()
   }
 });
 
+test("search_workspace names what it did not read", async () => {
+  const base = `${process.dataDir || os.homedir()}/.stoa-audit-test-${Date.now().toString(36)}`;
+  await fs.mkdir(`${base}/node_modules`, { recursive: true });
+  try {
+    await fs.writeFile(`${base}/big.json`, `needle ${"x".repeat(600 * 1024)}`);
+    await fs.writeFile(`${base}/small.txt`, "hay");
+    const search = (query: string) =>
+      executeLocalTool("search_workspace", JSON.stringify({ query, path: base }), base);
+    const missed = await search("needle");
+    expect(missed).toContain("No matches found");
+    expect(missed).toContain("over 512 KB: big.json.");
+    expect(missed).toContain("Folders not searched: node_modules.");
+    expect(await search("hay")).toContain("small.txt:1: hay\n[Not searched, over 512 KB: big.json.]");
+  } finally {
+    await removeTestDir(base);
+  }
+});
+
 test("read_text_file honors explicit allowSensitiveRead for direct files while always blocking symlinks to sensitive files", async () => {
   const base = `${process.dataDir || os.homedir()}/.stoa-sens-test-${Date.now().toString(36)}`;
   await fs.mkdir(base, { recursive: true });

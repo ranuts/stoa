@@ -7,7 +7,6 @@ import {
   isAcpRpcNotification,
   isAcpRpcRequest,
   isAcpRpcResponse,
-  matchAcpModeId,
   matchAcpThoughtLevelOption,
   normalizeAcpSessionUpdate,
   selectAcpPermissionOption,
@@ -21,7 +20,6 @@ import {
   type AcpPermissionRequestParams,
   type AcpPromptResult,
   type AcpSessionNewResult,
-  type CliPermission,
 } from "@stoa/core/protocol";
 import { assessToolRisk } from "./harness/hitl";
 import type { StreamChatResult } from "./inference/client";
@@ -29,7 +27,7 @@ import { detectPlatform, userProgramEnv } from "./platform";
 import type { ReasoningEffort, TurnMetrics } from "./types";
 
 export interface AcpServerLaunchSpec {
-  /** Stable pool key (e.g. `agy`, `claude`, `codex`, `gemini`). */
+  /** Stable pool key (e.g. `agy`, `claude`, `codex`). */
   key: string;
   binaryPath: string;
   args: string[];
@@ -41,8 +39,8 @@ export interface AcpTurnCallbacks {
   onToolEvent?: (ev: AcpNormalizedToolEvent) => void;
   onPlanUpdate?: (entries: Array<{ title: string; status: "pending" | "in_progress" | "done" }>) => void;
   onSessionId?: (sessionId: string) => void;
-  /** The mode the user configured in the program itself. */
-  onOwnMode?: (mode: string) => void;
+  /** What the program offers, and the mode its user configured. */
+  onModes?: (offered: readonly AcpModeInfo[], own: string | undefined) => void;
   /** `used` is null when the wanted model answers, else the one that does; empty when the agent does not say. */
   onModel?: (wanted: string, used: string | null) => void;
   onPermissionRequest?: (req: {
@@ -60,7 +58,8 @@ export interface AcpPromptTurnInput {
   buildPromptBlocks: (resumed: boolean, caps?: AcpAgentCapabilities) => Promise<AcpContentBlock[]> | AcpContentBlock[];
   modelId?: string;
   reasoningEffort?: ReasoningEffort;
-  permissionMode: () => CliPermission;
+  /** The mode picked for this program; undefined leaves it in the one its user configured. */
+  mode: () => string | undefined;
   resumeSessionId?: string;
   signal?: AbortSignal;
   callbacks: AcpTurnCallbacks;
@@ -78,9 +77,13 @@ const PROMPT_IDLE_TIMEOUT_MS = 5 * 60_000;
 const PROMPT_TIMEOUT_MS = PROMPT_IDLE_TIMEOUT_MS * 6;
 const CANCEL_GRACE_MS = 2500;
 const OWN_MODE_TTL_MS = 60_000;
+/** A session opened ahead has the settings of that moment, so an old one is not used. */
+const SPARE_SESSION_TTL_MS = 5 * 60_000;
 const OWN_MODE_TIMEOUT_MS = 10_000;
-/** Going without one of these only makes the agent ask more. */
-const FREE_MODE_RE = /^(auto|accept|bypass|yolo)/i;
+interface OpenedSession {
+  session: AcpSessionNewResult;
+  resumed: boolean;
+}
 
 /** What the client uses of a process. */
 export type AgentProcess = Pick<ChildProcess, "on" | "write" | "end" | "kill">;
@@ -133,9 +136,15 @@ function shellCommandOf(call: AskedToolCall | undefined): string | null {
   return isShell ? (call?.title ?? "") : null;
 }
 
+/** The program would run with other permissions than the user sees, so it must not run at all. */
+export class CliModeError extends Error {}
+
+/** A CLI cannot be started in the project folder of the thread. */
+export class CliFolderError extends Error {}
+
 /**
  * Persistent JSON-RPC 2.0 over stdio client for any Agent Client Protocol (ACP v1) server
- * (`agy acp`, `claude-agent-acp`, `codex-acp`, `gemini --experimental-acp`, `opencode acp`, etc.).
+ * (`agy acp`, `claude-agent-acp`, `codex-acp`, `opencode acp`, etc.).
  */
 export class AcpClient {
   private readonly child: AgentProcess;
@@ -145,7 +154,6 @@ export class AcpClient {
   private stderrBuf = "";
   private activeSessionId: string | null = null;
   private activeCallbacks: AcpTurnCallbacks | null = null;
-  private activePermissionMode: () => CliPermission = () => "ask";
   private activeTurnTouch: (() => void) | null = null;
   private activeTurnUsage: { promptTokens?: number; outputTokens?: number } = {};
   private idleCloseTimer: ReturnType<typeof setTimeout> | null = null;
@@ -161,7 +169,9 @@ export class AcpClient {
   private modeChange: Promise<void> = Promise.resolve();
   private lastKnownConfigOptions: AcpConfigOption[] | undefined;
   private readonly onDispose?: () => void;
-  private readonly agentKey: string;
+
+  /** Sessions being opened ahead of a turn, by the id they resume; "" is a new one. */
+  private readonly sessionsAhead = new Map<string, { at: number; opening: Promise<OpenedSession> }>();
 
   public initialized: AcpInitializeResult | null = null;
   public readonly knownSessions = new Map<string, AcpSessionNewResult>();
@@ -173,7 +183,6 @@ export class AcpClient {
     child: AgentProcess = startAgent(spec, programEnv),
   ) {
     this.onDispose = onDispose;
-    this.agentKey = spec.key;
     this.child = child;
 
     this.child.on("stdout", (line) => this.handleStdoutLine(line));
@@ -327,7 +336,6 @@ export class AcpClient {
       this.activeTurnTouch?.();
       const req = params as unknown as AcpPermissionRequestParams;
       const options = Array.isArray(req.options) ? req.options : [];
-      const mode = this.activePermissionMode();
       const rawToolObj = req.toolCall as AskedToolCall | undefined;
       const toolName = String(
         rawToolObj?.name ?? rawToolObj?.title ?? rawToolObj?.kind ?? "Agent action",
@@ -352,11 +360,7 @@ export class AcpClient {
           : assessToolRisk("run_shell", JSON.stringify({ command }));
 
       let decision: "allow-once" | "allow-session" | "deny";
-      if (mode === "readonly") {
-        decision = "deny";
-      } else if (mode === "auto" && risk.level !== "high" && !this.agentDecides()) {
-        decision = "allow-once";
-      } else if (this.activeCallbacks?.onPermissionRequest) {
+      if (this.activeCallbacks?.onPermissionRequest) {
         this.pendingAsks++;
         try {
           decision = await this.activeCallbacks.onPermissionRequest({
@@ -446,10 +450,49 @@ export class AcpClient {
     return this.initPromise;
   }
 
-  async ensureSession(
-    cwd: string,
-    resumeSessionId?: string,
-  ): Promise<{ session: AcpSessionNewResult; resumed: boolean }> {
+  /** Opens the session of a turn that is likely to come, so that the turn does not wait for it. */
+  async prepareSession(cwd: string, resumeSessionId = ""): Promise<void> {
+    await this.initialize();
+    this.armIdleClose();
+    if (this.knownSessions.has(resumeSessionId)) return;
+    const ahead = this.sessionsAhead.get(resumeSessionId);
+    if (ahead && Date.now() - ahead.at < SPARE_SESSION_TTL_MS) return;
+    if (ahead) this.discardSpare(ahead.opening);
+    const opening = this.openSession(cwd, resumeSessionId || undefined);
+    this.sessionsAhead.set(resumeSessionId, { at: Date.now(), opening });
+    try {
+      await opening;
+    } catch {
+      // The turn opens its own and says what went wrong
+      if (this.sessionsAhead.get(resumeSessionId)?.opening === opening) this.sessionsAhead.delete(resumeSessionId);
+    }
+  }
+
+  async ensureSession(cwd: string, resumeSessionId?: string): Promise<OpenedSession> {
+    const key = resumeSessionId ?? "";
+    const ahead = this.sessionsAhead.get(key);
+    // Each is for one conversation
+    this.sessionsAhead.delete(key);
+    if (ahead && Date.now() - ahead.at < SPARE_SESSION_TTL_MS) {
+      const opened = await ahead.opening.catch(() => null);
+      if (opened) return opened;
+    } else if (ahead) this.discardSpare(ahead.opening);
+    return this.openSession(cwd, resumeSessionId);
+  }
+
+  /** Closes a new session that nobody used; a resumed one belongs to its conversation. */
+  private discardSpare(opening: Promise<OpenedSession>): void {
+    if (!this.capabilities?.sessionCapabilities?.close) return;
+    void opening
+      .then(async ({ session, resumed }) => {
+        if (resumed) return;
+        this.knownSessions.delete(session.sessionId);
+        await this.request("session/close", { sessionId: session.sessionId });
+      })
+      .catch(() => undefined);
+  }
+
+  private async openSession(cwd: string, resumeSessionId?: string): Promise<OpenedSession> {
     if (resumeSessionId && this.knownSessions.has(resumeSessionId)) {
       return { session: this.knownSessions.get(resumeSessionId)!, resumed: true };
     }
@@ -513,14 +556,19 @@ export class AcpClient {
     if (created?.sessionId && canClose) {
       void this.request("session/close", { sessionId: created.sessionId }).catch(() => undefined);
     }
+    if (!created) {
+      // It could not be asked: what it said before still holds
+      this.ownMode = { id: this.ownMode?.id, at: Date.now() };
+      return this.ownMode.id;
+    }
     this.noteOwnSettings(created);
-    return created?.modes?.currentModeId;
+    return created.modes?.currentModeId;
   }
 
   /** A new session starts with what the user configured. */
-  private noteOwnSettings(created: AcpSessionNewResult | null): void {
-    this.ownMode = { id: created?.modes?.currentModeId, at: Date.now() };
-    const level = findThoughtLevelOption(created?.configOptions)?.currentValue;
+  private noteOwnSettings(created: AcpSessionNewResult): void {
+    this.ownMode = { id: created.modes?.currentModeId, at: Date.now() };
+    const level = findThoughtLevelOption(created.configOptions)?.currentValue;
     if (level) this.ownThoughtLevel = level;
   }
 
@@ -563,25 +611,27 @@ export class AcpClient {
     }
   }
 
-  /** Claude Code in its `auto` mode asks only about what it would not decide itself. */
-  private agentDecides(): boolean {
-    return this.agentKey === "claude" && this.sessionModes.get(this.activeSessionId ?? "") === "auto";
-  }
-
-  /** Rejects when a limit could not be set: the agent might then act without asking. */
-  private async applyPermissionMode(
+  /** Rejects when the program does not take the mode: it would then run with other permissions than shown. */
+  private async applyMode(
     cwd: string,
     session: AcpSessionNewResult,
-    permission: CliPermission,
-    isWanted: () => boolean = () => true,
+    picked: string | undefined,
+    isWanted?: () => boolean,
   ): Promise<void> {
     const { sessionId } = session;
-    const availableModes = session.modes?.availableModes ?? this.lastKnownModes;
-    if (!availableModes?.length) return;
-    const usesOwnMode = permission === "auto" || permission === "own";
-    const ownMode = usesOwnMode ? await this.readOwnMode(cwd) : undefined;
-    const modeId = matchAcpModeId(permission, availableModes, ownMode);
-    if (!modeId || !isWanted()) return;
+    const offered = session.modes?.availableModes ?? this.lastKnownModes ?? [];
+    const offers = (id: string | undefined) => offered.some((m) => m.id === id);
+    let modeId = picked;
+    if (!modeId) {
+      const own = await this.readOwnMode(cwd);
+      modeId = [own, "default"].find(offers);
+    }
+    if (isWanted && !isWanted()) return;
+    if (!modeId) {
+      if (offered.length === 0) return;
+      throw new CliModeError("Could not read the program's own permission mode. Try again, or pick a mode.");
+    }
+    if (!offers(modeId)) throw new CliModeError(`The program has no mode "${modeId}"`);
     const before = this.sessionModes.get(sessionId) ?? session.modes?.currentModeId;
     // Set first: the agent's correction can arrive before its answer
     this.sessionModes.set(sessionId, modeId);
@@ -590,8 +640,16 @@ export class AcpClient {
     } catch (err) {
       if (before) this.sessionModes.set(sessionId, before);
       else this.sessionModes.delete(sessionId);
-      const isLimit = permission !== "auto" && !(permission === "own" && FREE_MODE_RE.test(modeId));
-      if (isLimit && before !== modeId) throw err;
+      // Its own mode may be one it no longer takes; its default one asks more
+      if (!picked && modeId !== "default" && offers("default")) {
+        return this.applyMode(cwd, session, "default", isWanted);
+      }
+      if (before !== modeId) throw new CliModeError(err instanceof Error ? err.message : String(err));
+    }
+    const used = this.sessionModes.get(sessionId);
+    // During a turn the report of an earlier change may still arrive
+    if (picked && !isWanted && used !== picked) {
+      throw new CliModeError(`The program runs in "${used}" instead of "${picked}". Pick another mode.`);
     }
   }
 
@@ -623,8 +681,8 @@ export class AcpClient {
       input.callbacks.onModel?.(wanted, used);
     }
 
-    let appliedPermission = input.permissionMode();
-    await raceWithSignal(this.applyPermissionMode(cwd, session, appliedPermission), input.signal);
+    let appliedMode = input.mode();
+    await raceWithSignal(this.applyMode(cwd, session, appliedMode), input.signal);
 
     const configOptions = session.configOptions ?? this.lastKnownConfigOptions;
     if (input.reasoningEffort === "none" && !this.ownThoughtLevel && findThoughtLevelOption(configOptions)) {
@@ -649,10 +707,9 @@ export class AcpClient {
     }
 
     input.callbacks.onSessionId?.(session.sessionId);
-    if (this.ownMode?.id) input.callbacks.onOwnMode?.(this.ownMode.id);
+    input.callbacks.onModes?.(session.modes?.availableModes ?? this.lastKnownModes ?? [], this.ownMode?.id);
     this.activeSessionId = session.sessionId;
     this.activeCallbacks = input.callbacks;
-    this.activePermissionMode = input.permissionMode;
     this.activeTurnUsage = {};
 
     let cancelGraceTimer: ReturnType<typeof setTimeout> | null = null;
@@ -681,8 +738,10 @@ export class AcpClient {
       );
       const result = await new Promise<AcpPromptResult>((resolve, reject) => {
         let settled = false;
+        let refusedMode: CliModeError | null = null;
         const finishOk = (res: AcpPromptResult) => {
           if (settled) return;
+          if (refusedMode) return finishErr(refusedMode);
           settled = true;
           if (idleWatchdog) clearTimeout(idleWatchdog);
           if (cancelGraceTimer) clearTimeout(cancelGraceTimer);
@@ -708,21 +767,23 @@ export class AcpClient {
             finishErr(new Error("ACP turn timed out (5m idle)"));
           }, PROMPT_IDLE_TIMEOUT_MS);
         };
-        // An agent that never asks would not notice a limit set during the turn
-        const followPermission = () => {
-          const permission = input.permissionMode();
-          if (settled || permission === appliedPermission) return;
-          appliedPermission = permission;
-          const isWanted = () => !settled && input.permissionMode() === permission;
+        // An agent that never asks would not notice a mode picked during the turn
+        const followMode = () => {
+          const picked = input.mode();
+          if (settled || picked === appliedMode) return;
+          appliedMode = picked;
+          const isWanted = () => !settled && input.mode() === picked;
           this.modeChange = this.modeChange
-            .then(() => this.applyPermissionMode(cwd, session, permission, isWanted))
-            .catch(() => {
-              if (!settled) this.notify("session/cancel", { sessionId: session.sessionId });
+            .then(() => this.applyMode(cwd, session, picked, isWanted))
+            .catch((err: unknown) => {
+              if (settled) return;
+              refusedMode = err instanceof CliModeError ? err : new CliModeError(String(err));
+              this.notify("session/cancel", { sessionId: session.sessionId });
             });
         };
         this.activeTurnTouch = () => {
           resetWatchdog();
-          followPermission();
+          followMode();
         };
         resetWatchdog();
         promptPromise.then(

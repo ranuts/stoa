@@ -1,9 +1,17 @@
-import type { CommandAnswer, ConnectedMobilePeer, E2eeEnvelope } from "@stoa/core/protocol";
+import {
+  type CommandAnswer,
+  type ConnectedMobilePeer,
+  type E2eeEnvelope,
+  heldOf,
+  type HeldText,
+  type RemoteDesktopSnapshot,
+  textSince,
+} from "@stoa/core/protocol";
 import { forwardCommand } from "./commands.ts";
 import { latestState, latestWireState } from "./desktop-state.ts";
 import { openCommand, seal, type PhoneCommand } from "./envelope.ts";
 import { config, onShutdown, tellHost } from "./host.ts";
-import { setRelayPeers } from "./peers.ts";
+import { addPartReader, canSendParts, relayPhoneJoins, setRelayPeers } from "./peers.ts";
 import { captureScreenFrame, executeScreenInput, SCREEN_OFF } from "./screen.ts";
 import { COMPANION_TOKEN, E2EE_KEY, isScreenShared, trimSlash } from "./settings.ts";
 import { errorText } from "./util.ts";
@@ -172,6 +180,30 @@ function startScreenStream(viewer: string): void {
     .finally(() => scheduleNextFrame(run));
 }
 
+/** So that a phone that missed a part is not left without the text for long. */
+const WHOLE_TEXT_EVERY_MS = 10_000;
+let sentText: HeldText | null = null;
+let sentModels = "";
+let wholeSentAt = 0;
+
+/** Leaves out what every phone already has. */
+function withoutSent(snap: RemoteDesktopSnapshot, isDelta: boolean): RemoteDesktopSnapshot {
+  const text = snap.streamingOverlay;
+  const models = JSON.stringify(snap.availableModels);
+  const isPart = isDelta && canSendParts() && Date.now() - wholeSentAt < WHOLE_TEXT_EVERY_MS;
+  const out = isPart
+    ? {
+        ...snap,
+        streamingOverlay: text && textSince(text, sentText),
+        availableModels: models === sentModels ? undefined : snap.availableModels,
+      }
+    : snap;
+  if (!isPart) wholeSentAt = Date.now();
+  sentText = heldOf(text);
+  sentModels = models;
+  return out;
+}
+
 let stateSends: Promise<void> = Promise.resolve();
 function sendState(full: boolean): void {
   const snap = full ? latestState() : latestWireState();
@@ -180,7 +212,7 @@ function sendState(full: boolean): void {
   // One after another, so a small update cannot overtake the larger one before it
   stateSends = stateSends
     .then(async () => {
-      const enc = await seal(snap, "state", isDelta);
+      const enc = await seal(withoutSent(snap, isDelta), "state", isDelta);
       openSocket()?.send(JSON.stringify(enc));
     })
     .catch(() => {
@@ -214,6 +246,10 @@ function notifyRelay(): void {
 
 async function runCommand(cmd: PhoneCommand): Promise<CommandAnswer> {
   const { type, action } = cmd;
+  if (type === "reads_parts") {
+    addPartReader(viewerOf(cmd));
+    return { ok: true };
+  }
   if (type === "screen_control") {
     if (action === "stop") leaveScreenStream(viewerOf(cmd));
     else if (!isScreenShared()) return SCREEN_OFF;
@@ -251,7 +287,10 @@ function receive(sock: WebSocket, raw: string): void {
   } catch {
     return;
   }
-  if (msg?.type === "request_state") sendState(true);
+  if (msg?.type === "request_state") {
+    relayPhoneJoins();
+    sendState(true);
+  }
   else if (msg?.type === "too_large") tellHost({ __stoa_too_large: msg.limit });
   else if (msg?.type === "no_viewers") stopScreenStream();
   else if (msg?.type === "peers") {
@@ -319,6 +358,8 @@ function connect(): void {
     clearInterval(pingTimer);
     clearTimeout(pongTimer);
     if (ws === sock) ws = null;
+    // Phones may come and go until the next connection
+    relayPhoneJoins();
     // The room is gone for good; only new pairing credentials help
     if (ev.code === 4001) {
       reportRelay("failed", "room_closed");

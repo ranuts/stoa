@@ -15,14 +15,6 @@ export interface McpToolInfo {
   annotations?: McpToolAnnotations;
 }
 
-export interface McpServerConnection {
-  url: string;
-  serverName: string;
-  tools: McpToolInfo[];
-  /** Tools the server offers beyond `MAX_MCP_TOOLS`. */
-  leftOutTools: number;
-}
-
 /** Per server. What one request carries is limited again by `selectToolsForTurn`, more tightly for local models. */
 export const MAX_MCP_TOOLS = 24;
 
@@ -266,68 +258,6 @@ export async function openMcpServer(
     serverName: init.serverInfo?.name ?? "MCP Server",
     ...pickMcpTools(listed.tools ?? [], disabledTools),
   };
-}
-
-/** The one server connected from the list of apps. */
-let appClient: McpHttpClient | null = null;
-/** The one that may take its place. */
-let openingClient: McpHttpClient | null = null;
-
-export async function connectMcpServer(
-  rawUrl: string,
-  auth?: string | McpTokenSource,
-): Promise<McpServerConnection> {
-  const url = rawUrl.trim();
-  if (!url) throw new Error("MCP URL is required");
-  const token: McpTokenSource =
-    typeof auth === "function" ? auth : async () => auth?.trim() || undefined;
-  const client = createMcpHttpClient(url, token);
-  openingClient?.token.close?.();
-  openingClient = client;
-  try {
-    const opened = await openMcpServer(client).finally(() => {
-      if (openingClient !== client) throw new McpClosedError();
-    });
-    appClient?.token.close?.();
-    appClient = client;
-    return { url, ...opened };
-  } catch (err) {
-    token.close?.();
-    throw err;
-  } finally {
-    if (openingClient === client) openingClient = null;
-  }
-}
-
-/** Drops the connection, also one being opened, together with the token it holds. */
-export function disconnectMcpServer(): void {
-  for (const client of [appClient, openingClient]) client?.token.close?.();
-  appClient = null;
-  openingClient = null;
-}
-
-export function mcpToolsToOpenAI(tools: McpToolInfo[]): OpenAIToolDef[] {
-  return tools.map((t) => {
-    const prefixed = `mcp__${t.name}`;
-    registerMcpToolAnnotations(prefixed, t.annotations);
-    return {
-      type: "function",
-      function: {
-        name: prefixed,
-        description: t.description,
-        parameters: t.inputSchema,
-      },
-    };
-  });
-}
-
-export async function callMcpTool(
-  url: string,
-  prefixedName: string,
-  rawArgs: string,
-): Promise<string> {
-  if (appClient?.url !== url) return "Error: this MCP server is not connected any more.";
-  return callMcpHttpTool(appClient, prefixedName.replace(/^mcp__/, ""), rawArgs);
 }
 
 export async function callMcpHttpTool(

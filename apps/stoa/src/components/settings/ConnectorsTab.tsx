@@ -1,6 +1,7 @@
 import { Clipboard, computed, effect, signal, Text, View } from "nsh";
 import { Input } from "nsh/base";
 import {
+  appServiceOf,
   CONNECTOR_CATALOG,
   filterConnectorCatalog,
   type ConnectorCatalogEntry,
@@ -13,6 +14,7 @@ import { parseEnvLines } from "../../mcp-stdio";
 import { detectPlatform } from "../../platform";
 import { Icon } from "../Icon";
 import {
+  CliIgnoresNote,
   ConfirmActionButton,
   SectionLabel,
   SettingsPageHeader,
@@ -61,6 +63,12 @@ export function ConnectorsTab(props: SettingsModalProps) {
       }, 1600);
     });
   };
+  /** The listed apps have their own rows above, where those that are off can only be connected. */
+  const ownServices = computed(() => {
+    const services = props.mcpRegistryEntries?.() ?? [];
+    const apps = new Set(CONNECTOR_CATALOG.map((app) => appServiceOf(app, services)));
+    return services.filter((s) => !s.enabled || !apps.has(s));
+  });
   const zh = () => props.locale() === "zh";
   const toolsText = (conn: { tools: unknown[]; leftOutTools?: number }) =>
     connectorToolsText(props.locale(), conn);
@@ -68,19 +76,25 @@ export function ConnectorsTab(props: SettingsModalProps) {
   const runtimeFor = (entry: ConnectorCatalogEntry): ConnectorRuntimeState =>
     resolveConnectorRuntime(entry, {
       chromeMcpConn: props.chromeMcpConn(),
-      mcpConn: props.mcpConn(),
-      mcpUrl: props.mcpUrl(),
+      services: props.mcpRegistryEntries?.() ?? [],
+      connections: props.mcpRegistryConns?.() ?? [],
       gmailSession: props.gmailSession?.() ?? null,
       onToggleChromeMcp: props.onToggleChromeMcp,
-      onConnectMcp: props.onConnectMcp,
+      onConnectApp: props.onConnectApp,
+      onDisconnectApp: (id) => {
+        const service = props.mcpRegistryEntries?.().find((s) => s.id === id);
+        // What the user wrote into mcp.json is only turned off
+        if (service?.headers || service?.disabledTools?.length) props.onToggleMcpRegistryEntry?.(id);
+        else props.onRemoveMcpRegistryEntry?.(id);
+      },
       onToggleGmail: props.onToggleGmail,
       onCopyHelper: copyHelper,
       formatToolsCount: (count) => L("connectors.toolsCount", { count }),
       formatMcpTools: toolsText,
       labels: {
         connect: L("common.connect"),
-        connected: L("common.connected"),
         disconnect: L("common.disconnect"),
+        connecting: L("remote.connectingShort"),
       },
     });
 
@@ -89,6 +103,7 @@ export function ConnectorsTab(props: SettingsModalProps) {
       <SettingsPageHeader
         title={L("settings.tabIntegrations")}
       />
+      <CliIgnoresNote locale={props.locale} cliName={props.cliName} />
 
       <View class="px-3 py-1.5 rounded-2xl bg-secondary flex-row items-center gap-2">
         <Icon name="search" size={13} tone="muted" />
@@ -406,13 +421,13 @@ export function ConnectorsTab(props: SettingsModalProps) {
             </View>
           </If>
 
-          <If when={(props.mcpRegistryEntries?.() ?? []).length === 0}>
+          <If when={ownServices().length === 0}>
             <Text class="text-xs text-muted-foreground">
               {L("mcpRegistry.empty")}
             </Text>
           </If>
 
-          <Each of={props.mcpRegistryEntries?.() ?? []} key={(e) => e.id}>
+          <Each of={ownServices()} key={(e) => e.id}>
             {(entry) => {
               const conn = () =>
                 (props.mcpRegistryConns?.() ?? []).find((c) => c.id === entry().id);

@@ -1,7 +1,10 @@
 import { expect, test } from "nsh/test";
 import { connectorToolsText } from "./components/settings/ConnectorsTab";
+import { CONNECTOR_CATALOG } from "./connectors";
 import { createEngineActions } from "./controllers/engine-actions";
-import { callMcpTool, connectMcpServer, disconnectMcpServer, MAX_MCP_TOOLS, pickMcpTools } from "./mcp";
+import * as fs from "fs/promises";
+import os from "os";
+import { MAX_MCP_TOOLS, type McpTokenSource, pickMcpTools } from "./mcp";
 import {
   decodeMcpCredentials,
   encodeMcpCredentials,
@@ -23,6 +26,7 @@ import {
 } from "./mcp-registry";
 import { mcpEnvironmentInput, mcpServerCommand, parseEnvLines } from "./mcp-stdio";
 import { createAppStore } from "./store/useAppStore";
+import { removeTestDir, setDataDir } from "./test-fs";
 import en from "../locales/en.json";
 import nshConfig from "../nsh.json";
 
@@ -81,10 +85,25 @@ async function withServer<T>(
   }
 }
 
+const service = (name: string, url = URL_A) => ({
+  id: mcpServerId(name),
+  name,
+  transport: "http" as const,
+  url,
+  enabled: true,
+});
+
+/** Connects service "a", or throws why not. */
+async function connectA(token?: McpTokenSource) {
+  const conn = await connectMcpRegistryEntry(service("a"), token);
+  if (conn.status === "error") throw new Error(conn.error);
+  return conn;
+}
+
 test("every request after the first carries the server's session", async () => {
   await withServer({}, async (seen) => {
-    await connectMcpServer(URL_A);
-    expect(await callMcpTool(URL_A, "mcp__t0", "{}")).toBe("done");
+    const conn = await connectA();
+    expect(await callRegistryMcpTool([conn], "mcp_a__t0", "{}")).toBe("done");
     expect(seen.map((s) => [s.method, s.session])).toEqual([
       ["initialize", null],
       ["notifications/initialized", "s1"],
@@ -98,21 +117,21 @@ test("a session the server forgot is started again, once", async () => {
   await withServer(
     { refuse: (s) => (s.method === "tools/call" && s.session === "s1" ? 404 : undefined) },
     async (seen) => {
-      await connectMcpServer(URL_A);
-      expect(await callMcpTool(URL_A, "mcp__t0", "{}")).toBe("done");
+      const conn = await connectA();
+      expect(await callRegistryMcpTool([conn], "mcp_a__t0", "{}")).toBe("done");
       expect(seen.at(-1)?.session).toBe("s2");
     },
   );
   await withServer({ refuse: (s) => (s.method === "tools/call" ? 404 : undefined) }, async (seen) => {
-    await connectMcpServer(URL_A);
-    expect(await callMcpTool(URL_A, "mcp__t0", "{}")).toContain("404");
+    const conn = await connectA();
+    expect(await callRegistryMcpTool([conn], "mcp_a__t0", "{}")).toContain("404");
     expect(seen.filter((s) => s.method === "tools/call").length).toBe(2);
   });
 });
 
-test("both kinds of servers keep the same number of tools and say how many were left out", async () => {
+test("a server keeps a limited number of tools and says how many were left out", async () => {
   await withServer({ tools: MAX_MCP_TOOLS + 6 }, async () => {
-    const conn = await connectMcpServer(URL_A);
+    const conn = await connectA();
     expect([conn.tools.length, conn.leftOutTools]).toEqual([MAX_MCP_TOOLS, 6]);
     // Turning tools off makes room for others
     const entry = {
@@ -206,7 +225,7 @@ for (const [when, expiresAt, refuse] of [
           saved.push(value);
           return true;
         });
-        await connectMcpServer(URL_A, source);
+        await connectA(source);
         expect(seen.at(-1)?.token).toBe("Bearer new");
       },
     );
@@ -222,7 +241,7 @@ test("a token that cannot be renewed ends in the server's refusal", async () => 
     { refuse: () => 401, onTokenRequest: () => new Response("", { status: 400 }) },
     async (seen) => {
       const source = mcpTokenSource(owner, signedIn(), async () => true);
-      await expect(connectMcpServer(URL_A, source)).rejects.toThrow("401");
+      await expect(connectA(source)).rejects.toThrow("401");
       expect(seen.length).toBe(1);
     },
   );
@@ -245,14 +264,6 @@ function actionsWith(loadCredentials?: typeof loadMcpCredentials) {
   );
   return { store, notices, actions };
 }
-
-const service = (name: string, url = URL_A) => ({
-  id: mcpServerId(name),
-  name,
-  transport: "http" as const,
-  url,
-  enabled: true,
-});
 
 test("different names get different ids that fit into a tool name", () => {
   const long = "a-service-with-a-very-long-name";
@@ -325,8 +336,6 @@ async function savedAfterClosing(
 }
 
 test("a token renewed while its service is disconnected is not saved", async () => {
-  const app = await savedAfterClosing((source) => connectMcpServer(URL_A, source), disconnectMcpServer);
-  expect(app).toEqual([]);
   const own = await savedAfterClosing(
     (source) => connectMcpRegistryEntry(service("a"), source),
     () => disconnectRegistryServer(mcpServerId("a")),
@@ -359,7 +368,7 @@ test("a locked secret store is not taken for a service without credentials", asy
     });
     store.mcpRegistryEntries.set([{ ...service("a"), enabled: false }]);
     await actions.handleToggleMcpRegistryEntry(mcpServerId("a"));
-    await actions.handleConnectMcp(URL_A);
+    await actions.handleConnectApp("context7");
     // Neither a connection without the token nor a sign-in that would replace it
     expect(seen).toEqual([]);
     expect(notices.length).toBe(2);
@@ -424,11 +433,121 @@ test("clearing all sign-ins also applies to one that was just being read", async
     const { store, actions, release, reading } = slowActions();
     store.mcpRegistryEntries.set([{ ...service("svc"), enabled: false }]);
     const turningOn = actions.handleToggleMcpRegistryEntry(mcpServerId("svc"));
-    const connecting = actions.handleConnectMcp("https://app.test/mcp");
+    const connecting = actions.handleConnectApp("context7");
     await reading(2);
     await actions.clearMcpTokens();
     release({ accessToken: "secret" });
     await Promise.all([turningOn, connecting]);
     expect(seen.filter((s) => s.token !== null)).toEqual([]);
+  });
+});
+
+/** Runs `body` with a data folder of its own. */
+async function withDataDir(body: () => Promise<void>) {
+  const dir = `${os.homedir()}/.stoa-mcp-test-${Date.now().toString(36)}`;
+  await fs.mkdir(dir, { recursive: true });
+  setDataDir(dir);
+  try {
+    await body();
+  } finally {
+    setDataDir(null);
+    await removeTestDir(dir);
+  }
+}
+
+const connectedNames = (store: ReturnType<typeof createAppStore>) =>
+  store
+    .mcpRegistryConns()
+    .filter((c) => c.status === "connected")
+    .map((c) => c.name)
+    .sort();
+
+test("listed apps are connected side by side, again after a restart, and until they are disconnected", async () => {
+  await withDataDir(() =>
+    withServer({}, async () => {
+      const { store, actions } = actionsWith();
+      await actions.handleConnectApp("github");
+      await actions.handleConnectApp("context7");
+      expect(connectedNames(store)).toEqual(["Context7 Docs", "GitHub"]);
+
+      const next = actionsWith();
+      await next.actions.handleLoadMcpRegistry();
+      expect(connectedNames(next.store)).toEqual(["Context7 Docs", "GitHub"]);
+      const github = next.store.mcpRegistryEntries().find((e) => e.name === "GitHub");
+      await next.actions.handleRemoveMcpRegistryEntry(github?.id ?? "");
+      expect(connectedNames(next.store)).toEqual(["Context7 Docs"]);
+
+      const last = actionsWith();
+      await last.actions.handleLoadMcpRegistry();
+      expect(connectedNames(last.store)).toEqual(["Context7 Docs"]);
+    }),
+  );
+});
+
+test("an app that cannot be connected says why and is not kept", async () => {
+  await withServer({ refuse: () => 500 }, async () => {
+    const { store, notices, actions } = actionsWith();
+    await actions.handleConnectApp("context7");
+    expect(notices.at(-1)).toContain("500");
+    expect([store.mcpRegistryEntries(), store.mcpRegistryConns()]).toEqual([[], []]);
+  });
+});
+
+test("an app takes over the sign-in of earlier versions, and leaves the user's service of its name alone", async () => {
+  const url = CONNECTOR_CATALOG.find((c) => c.id === "github")?.defaultMcpUrl ?? "";
+  await withServer({}, async (seen) => {
+    const { store, actions } = actionsWith(async (o) => (o.name === url ? { accessToken: "earlier" } : {}));
+    store.mcpRegistryEntries.set([service("GitHub", "https://own.test/mcp")]);
+    await actions.handleConnectApp("github");
+    expect(store.mcpRegistryEntries().map((e) => e.url)).toEqual(["https://own.test/mcp", url]);
+    expect(new Set(store.mcpRegistryEntries().map((e) => e.id)).size).toBe(2);
+    expect([seen.at(-1)?.url, seen.at(-1)?.token]).toEqual([url, "Bearer earlier"]);
+  });
+});
+
+test("an account that the user wrote into the service is not replaced by another", async () => {
+  const github = CONNECTOR_CATALOG.find((c) => c.id === "github")!;
+  await withServer({}, async (seen) => {
+    const { store, actions } = actionsWith(async (o) => (o.name === github.defaultMcpUrl ? { accessToken: "other" } : {}));
+    const own = { ...service("gh", github.defaultMcpUrl), headers: { authorization: "Bearer mine" }, enabled: false };
+    store.mcpRegistryEntries.set([own]);
+    await actions.handleToggleMcpRegistryEntry(own.id);
+    expect(new Set(seen.map((s) => s.token))).toEqual(new Set(["Bearer mine"]));
+  });
+});
+
+test("clicking twice connects an app once", async () => {
+  await withServer({}, async (seen) => {
+    const { actions } = actionsWith();
+    await Promise.all([actions.handleConnectApp("context7"), actions.handleConnectApp("context7")]);
+    expect(seen.filter((s) => s.method === "initialize").length).toBe(1);
+  });
+});
+
+test("after all sign-ins were cleared, an app stays off until it is connected again", async () => {
+  await withDataDir(() =>
+    withServer({}, async () => {
+      const { store, actions } = actionsWith();
+      await actions.handleConnectApp("github");
+      await actions.clearMcpTokens();
+      const next = actionsWith();
+      await next.actions.handleLoadMcpRegistry();
+      expect([connectedNames(store), connectedNames(next.store)]).toEqual([[], []]);
+      await next.actions.handleConnectApp("github");
+      expect(connectedNames(next.store)).toEqual(["GitHub"]);
+    }),
+  );
+});
+
+test("a service with an account in mcp.json goes on after all sign-ins were cleared", async () => {
+  const github = CONNECTOR_CATALOG.find((c) => c.id === "github")!;
+  await withServer({}, async () => {
+    const { store, actions } = actionsWith();
+    const own = { ...service("gh", github.defaultMcpUrl), headers: { Authorization: "Bearer mine" }, enabled: false };
+    store.mcpRegistryEntries.set([own]);
+    await actions.handleToggleMcpRegistryEntry(own.id);
+    await actions.clearMcpTokens();
+    for (let i = 0; i < 100 && connectedNames(store).length === 0; i++) await new Promise((r) => setTimeout(r, 5));
+    expect([connectedNames(store), store.mcpRegistryEntries()[0].enabled]).toEqual([["gh"], true]);
   });
 });

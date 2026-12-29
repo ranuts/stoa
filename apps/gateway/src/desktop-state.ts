@@ -1,5 +1,5 @@
 import crypto from "node:crypto";
-import type { RemoteDesktopSnapshot } from "@stoa/core/protocol";
+import { continuesText, type RemoteDesktopSnapshot, type StreamedText, textSince } from "@stoa/core/protocol";
 import { getDesktopHostCapabilities } from "./platform/host-adapter.ts";
 
 /** Names this run: a phone repeats it in every command, so nothing recorded before a restart is accepted after it. */
@@ -10,10 +10,18 @@ let count = 0;
 let latestWire: RemoteDesktopSnapshot | null = null;
 let latestFull: RemoteDesktopSnapshot | null = null;
 
+let textRuns = 0;
+/** Names the text, so that a phone can say how much of it it has. */
+function withRun(text: StreamedText): StreamedText {
+  const before = latestFull?.streamingOverlay;
+  return { ...text, run: before?.run && continuesText(before, text) ? before.run : `${stateEpoch}-${++textRuns}` };
+}
+
 export function setDesktopState(snapshot: RemoteDesktopSnapshot): void {
   const enriched: RemoteDesktopSnapshot = {
     ...snapshot,
     hostCapabilities: snapshot.hostCapabilities ?? getDesktopHostCapabilities(),
+    streamingOverlay: snapshot.streamingOverlay ? withRun(snapshot.streamingOverlay) : null,
   };
   latestWire = enriched;
   count += 1;
@@ -24,5 +32,17 @@ export function setDesktopState(snapshot: RemoteDesktopSnapshot): void {
 export const mayControlScreen = () =>
   latestWire?.permissionMode === "ask" || latestWire?.permissionMode === "auto";
 export const latestState = () => latestFull;
+/** The state without what a phone says it has: `<sessionsRev> <run> <content length> <reasoning length>`. */
+export function stateFor(known: string): RemoteDesktopSnapshot | null {
+  if (!latestFull || !known) return latestFull;
+  const [sessionsRev, run = "", content = "", reasoning = ""] = known.split(" ");
+  const { sessions, ...rest } = latestFull;
+  const text = latestFull.streamingOverlay;
+  return {
+    ...rest,
+    ...(sessionsRev && sessionsRev === latestFull.sessionsRev ? {} : { sessions }),
+    streamingOverlay: text && textSince(text, { run, content: Number(content), reasoning: Number(reasoning) }),
+  };
+}
 export const latestWireState = () => latestWire;
 export const stateVersion = () => `${stateEpoch}-${count}`;

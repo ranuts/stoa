@@ -1,35 +1,27 @@
-import type { CliPermission } from "@stoa/core/protocol";
-import type { DetectedCliAgent } from "../cli-backend";
+import type { CliPermissionState } from "../cli-backend";
 import { tr, type I18nKey, type Locale } from "../i18n";
 
 const MODE_NAMES: Record<string, I18nKey> = {
   default: "perm.modeDefault",
-  manual: "perm.modeDefault",
+  manual: "perm.modeAsk",
   acceptEdits: "perm.modeAcceptEdits",
+  "accept-edits": "perm.modeAcceptEdits",
   auto: "perm.modeAuto",
   plan: "perm.modePlan",
+  "read-only": "perm.modeReadOnly",
   bypassPermissions: "perm.modeBypass",
+  "full-access": "perm.modeBypass",
 };
 
 /** How a program calls its own mode; empty when it has not told. */
-export function cliModeName(locale: Locale, mode: string | undefined): string {
-  if (!mode) return "";
+export function cliModeName(locale: Locale, mode: string): string {
   return MODE_NAMES[mode] ? tr(locale, MODE_NAMES[mode]) : mode;
 }
 
-export const shortCliName = (cli: DetectedCliAgent) => cli.label.replace(/ CLI\b.*$/, "");
-
-/** What the chosen setting means for the model in use. */
-export function permissionNote(
-  locale: Locale,
-  choice: CliPermission,
-  cli: DetectedCliAgent | null,
-  ownMode: string | undefined,
-): string {
-  const params = { name: cli ? shortCliName(cli) : "CLI", mode: cliModeName(locale, ownMode) };
-  if (choice === "readonly") return tr(locale, "composer.permReadonlyDesc");
-  if (choice === "own") return tr(locale, ownMode ? "perm.noteOwnMode" : "perm.noteOwn", params);
-  if (!cli) return tr(locale, choice === "auto" ? "composer.permAutoDesc" : "composer.permAskDesc");
-  if (choice === "auto") return tr(locale, "perm.noteAutoCli", params);
-  return tr(locale, cli.transport === "cli" ? "perm.noteAskNoAdapter" : "composer.permAskDesc", params);
+/** What a program is allowed now, in one line. */
+export function cliPermissionNote(locale: Locale, cli: CliPermissionState): string {
+  const mode = cliModeName(locale, cli.picked ?? cli.own);
+  const params = { name: cli.name, mode };
+  const now = tr(locale, cli.picked ? "perm.notePicked" : mode ? "perm.noteOwnMode" : "perm.noteOwn", params);
+  return cli.canAsk ? now : `${now} ${tr(locale, "perm.noteNoAdapter", params)}`;
 }

@@ -1,4 +1,3 @@
-import type { CliPermission } from "@stoa/core/protocol";
 import { batch, cleanup, computed, effect, keyboardFrame, lifecycle, mount, safeArea, signal, Text, View } from "nsh";
 import { Application, Window } from "nsh/desktop";
 import {
@@ -14,7 +13,7 @@ import {
   otaState,
   registerBeforeOtaRestart,
 } from "./src/ota-updater";
-import { restoreKvSlot, saveKvSlot } from "./src/inference/client";
+import { restoreKvSlot } from "./src/inference/client";
 import { shutdownAllAcpClients } from "./src/acp-client";
 import {
   CLOUD_PROVIDERS,
@@ -79,7 +78,7 @@ import {
   setRemoteDesktopPermission,
   setRemoteDesktopTurnOptions,
 } from "./src/remote-client";
-import { permissionNote } from "./src/components/permission-text";
+import { cliPermissionNote } from "./src/components/permission-text";
 import { tr } from "./src/i18n";
 import {
   pasteClipboardImage,
@@ -202,6 +201,8 @@ function App() {
   const cycleRemotePermission = () => {
     const cfg = store.remoteDesktop();
     if (!cfg) return;
+    const cli = store.remoteCliPermission();
+    if (cli) return showNotice(tr(store.locale(), "mobileHub.permissionAtComputer", { name: cli.name }));
     const next = store.remotePermissionMode() === "ask" ? "readonly" : "ask";
     void setRemoteDesktopPermission(cfg, next)
       .then(() => {
@@ -531,15 +532,10 @@ function App() {
     const runningSpec = store.allModels().find((m) => m.id === store.runningModelId()) ?? null;
     syncSystemBars({
       locale: store.locale(),
-      themePref: store.themePref(),
       shortcutLabel,
       runningModelName: runningSpec ? runningSpec.name : null,
       isGenerating: store.isGenerating(),
       enableThinking: store.enableThinking(),
-      autoRoute: store.autoRoute(),
-      localRag: store.localRag(),
-      ecoMode: store.ecoMode(),
-      gatewayRunning: store.gatewayRunning(),
       onNewThread: () => {
         openOrCreateEmptyThread(store);
         focusComposer();
@@ -549,26 +545,7 @@ function App() {
       onToggleSidebar: () => store.sidebarOpen.update((v) => !v),
       onOpenModels: () => openDrawer("models"),
       onOpenEngine: () => openDrawer("general"),
-      onSetTheme: (pref) => {
-        store.themePref.set(pref);
-        applyThemePreference(pref);
-      },
-      onSetLocale: (loc) => store.locale.set(loc),
       onToggleThinking: () => store.enableThinking.update((v) => !v),
-      onToggleAutoRoute: () => store.autoRoute.update((v) => !v),
-      onToggleLocalRag: () => store.localRag.update((v) => !v),
-      onToggleEcoMode: () => store.ecoMode.update((v) => !v),
-      onSaveKv: () => {
-        void saveKvSlot(store.baseUrl(), "stoa-slot.bin").then((ok) =>
-          showNotice(tr(store.locale(), ok ? "a11y.kvSaved" : "a11y.kvSaveFailed")),
-        );
-      },
-      onLoadKv: () => {
-        void restoreKvSlot(store.baseUrl(), "stoa-slot.bin").then((ok) =>
-          showNotice(tr(store.locale(), ok ? "a11y.kvRestored" : "a11y.kvRestoreFailed")),
-        );
-      },
-      onToggleGateway: () => void actions.handleToggleGateway(),
       onStopEngine: actions.handleStopEngine,
       onCheckUpdates: () => {
         void checkAndDownloadOta({
@@ -805,10 +782,30 @@ function App() {
     }
   }
 
-  function setPermissionMode(next: CliPermission) {
-    store.choosePermission(next);
+  const PERMISSION_DESC = {
+    ask: "composer.permAskDesc",
+    auto: "composer.permAutoDesc",
+    readonly: "composer.permReadonlyDesc",
+  } as const;
+
+  function setPermissionMode(next: "ask" | "readonly" | "auto") {
+    store.permissionMode.set(next);
+    // The phone's own command says so afterwards
+    store.isReadonlyFromPhone.set(false);
+    store.isReadonlyFromPhone.set(false);
     clearSessionApprovals();
-    showNotice(permissionNote(store.locale(), next, store.activeCli(), store.activeCliMode()));
+    showNotice(tr(store.locale(), PERMISSION_DESC[next]));
+  }
+
+  function pickCliMode(cli: string, mode: string | null) {
+    store.pickCliMode(cli, mode);
+    clearSessionApprovals();
+    const now = store.cliPermission();
+    if (!now) return;
+    const note = cliPermissionNote(store.locale(), now);
+    // Without an adapter the running program cannot be told
+    const isLater = !now.canAsk && Boolean(store.generatingSessionId());
+    showNotice(isLater ? `${note} ${tr(store.locale(), "perm.noteNextMessage")}` : note);
   }
 
   function activateCloudModel(providerId: CloudProviderId, model: string, explicitBaseUrl?: string) {
@@ -959,9 +956,9 @@ function App() {
       onClearWorkspaceDir={() => {
         clearWorkspace(store);
       }}
-      permissionMode={store.permissionChoice}
-      activeCli={store.activeCli}
-      activeCliMode={store.activeCliMode}
+      permissionMode={store.permissionMode}
+      cliPermission={store.cliPermission}
+      onPickCliMode={pickCliMode}
       onSetPermissionMode={setPermissionMode}
       attachedDocs={store.attachedDocs}
       onPickDocs={() => {
@@ -1580,6 +1577,7 @@ function App() {
           autoRoute={store.remoteAutoRoute}
           workspaceDir={store.remoteWorkspaceDir}
           permissionMode={store.remotePermissionMode}
+          cliPermission={store.remoteCliPermission}
           onOpenModelPicker={() => remoteModelSheetOpen.set(true)}
           onCyclePermission={cycleRemotePermission}
           autoExpandManual={mobileAutoExpandManualPair}

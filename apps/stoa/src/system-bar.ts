@@ -1,34 +1,20 @@
 import { Menu, Tray, Window, type MenuItem } from "nsh/desktop";
 import trayIcon from "../assets/tray-icon.svg";
 import type { Locale } from "./i18n";
-import type { ThemePreference } from "./theme";
 
 export interface SystemBarState {
   locale: Locale;
-  themePref: ThemePreference;
   shortcutLabel: string;
   runningModelName: string | null;
   isGenerating: boolean;
   enableThinking: boolean;
-  autoRoute: boolean;
-  localRag: boolean;
-  ecoMode: boolean;
-  gatewayRunning: boolean;
   onNewThread: () => void;
   onExportMarkdown: () => void;
   onOpenQuickAsk: () => void;
   onToggleSidebar: () => void;
   onOpenModels: () => void;
   onOpenEngine: () => void;
-  onSetTheme: (pref: ThemePreference) => void;
-  onSetLocale: (loc: Locale) => void;
   onToggleThinking: () => void;
-  onToggleAutoRoute: () => void;
-  onToggleLocalRag: () => void;
-  onToggleEcoMode: () => void;
-  onSaveKv: () => void;
-  onLoadKv: () => void;
-  onToggleGateway: () => void;
   onStopEngine: () => void;
   onCheckUpdates: () => void;
 }
@@ -53,7 +39,7 @@ export function syncSystemBars(s: SystemBarState): void {
         },
         { type: "separator" },
         {
-          label: zh ? "引擎与偏好设置…" : "Settings…",
+          label: zh ? "设置…" : "Settings…",
           shortcut: "mod+,",
           onSelect: s.onOpenEngine,
         },
@@ -113,46 +99,6 @@ export function syncSystemBars(s: SystemBarState): void {
           shortcut: "mod+shift+m",
           onSelect: s.onOpenModels,
         },
-        {
-          label: zh ? "引擎与调优面板" : "Engine & Tuning Drawer",
-          onSelect: s.onOpenEngine,
-        },
-        { type: "separator" },
-        {
-          label: zh ? "外观主题" : "Appearance",
-          submenu: [
-            {
-              label: zh ? "跟随系统" : "Auto (System)",
-              checked: s.themePref === "system",
-              onSelect: () => s.onSetTheme("system"),
-            },
-            {
-              label: zh ? "浅色" : "Light",
-              checked: s.themePref === "light",
-              onSelect: () => s.onSetTheme("light"),
-            },
-            {
-              label: zh ? "深色" : "Dark",
-              checked: s.themePref === "dark",
-              onSelect: () => s.onSetTheme("dark"),
-            },
-          ],
-        },
-        {
-          label: zh ? "语言 / Language" : "Language / 语言",
-          submenu: [
-            {
-              label: "English",
-              checked: s.locale === "en",
-              onSelect: () => s.onSetLocale("en"),
-            },
-            {
-              label: "简体中文",
-              checked: s.locale === "zh",
-              onSelect: () => s.onSetLocale("zh"),
-            },
-          ],
-        },
         { type: "separator" },
         { role: "toggleFullScreen" },
       ],
@@ -161,40 +107,10 @@ export function syncSystemBars(s: SystemBarState): void {
       label: zh ? "引擎" : "Engine",
       submenu: [
         {
-          label: zh ? "深度思考模式 (Thinking)" : "Thinking Mode",
+          label: zh ? "深度思考" : "Thinking",
           shortcut: "mod+t",
           checked: s.enableThinking,
           onSelect: s.onToggleThinking,
-        },
-        {
-          label: zh ? "智能路由 (Auto-Route)" : "Auto-Route",
-          checked: s.autoRoute,
-          onSelect: s.onToggleAutoRoute,
-        },
-        {
-          label: zh ? "本地文档 RAG" : "Local File RAG",
-          checked: s.localRag,
-          onSelect: s.onToggleLocalRag,
-        },
-        {
-          label: zh ? "电池静音模式 (Eco)" : "Eco Battery Mode",
-          checked: s.ecoMode,
-          onSelect: s.onToggleEcoMode,
-        },
-        { type: "separator" },
-        {
-          label: zh ? "保存 KV Slot 到 SSD" : "Save KV Slot to SSD",
-          onSelect: s.onSaveKv,
-        },
-        {
-          label: zh ? "从 SSD 恢复 KV Slot" : "Restore KV Slot from SSD",
-          onSelect: s.onLoadKv,
-        },
-        { type: "separator" },
-        {
-          label: zh ? "本地 AI 网关 (:11435)" : "Local AI Gateway (:11435)",
-          checked: s.gatewayRunning,
-          onSelect: s.onToggleGateway,
         },
         {
           label: zh ? "停止本地引擎释放内存" : "Stop Local Engine (Free RAM)",
@@ -242,16 +158,6 @@ export function syncSystemBars(s: SystemBarState): void {
       onSelect: () => Window.get("main")?.focus(),
     },
     { type: "separator" },
-    {
-      label: zh ? "电池静音模式 (Eco)" : "Eco Battery Mode",
-      checked: s.ecoMode,
-      onSelect: s.onToggleEcoMode,
-    },
-    {
-      label: zh ? "本地 AI 网关 (:11435)" : "Local AI Gateway (:11435)",
-      checked: s.gatewayRunning,
-      onSelect: s.onToggleGateway,
-    },
     {
       label: zh ? "停止本地引擎释放内存" : "Stop Local Engine (Free RAM)",
       disabled: !s.runningModelName,

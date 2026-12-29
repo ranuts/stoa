@@ -1,5 +1,5 @@
 import type { ImageAttachment } from "@stoa/core";
-import type { CommandAnswer, CommandRefusal } from "@stoa/core/protocol";
+import { createPromptMemory, type CommandAnswer, type CommandRefusal } from "@stoa/core/protocol";
 import { latestState } from "./desktop-state.ts";
 import type { PhoneCommand } from "./envelope.ts";
 import { tellHost } from "./host.ts";
@@ -20,6 +20,7 @@ const REFUSAL_ERRORS: Partial<Record<CommandRefusal, string>> = {
   images_too_large: "The images are too large.",
   image_type: "Only PNG, JPEG, WebP and GIF images can be sent.",
   model_gone: "This model is no longer on the desktop.",
+  permission_locked: "This was set at the computer and can only be changed there.",
 };
 
 /** All images or none: a prompt about a picture that is missing makes no sense. */
@@ -102,6 +103,7 @@ function toRemoteEvent(cmd: PhoneCommand): Record<string, unknown> | CommandRefu
   }
   // Auto mode skips confirmations, so it can only be turned on at the desktop itself.
   if (type === "set_permission") {
+    if (cmd.mode === "ask" && latestState()?.permissionLocked) return "permission_locked";
     return cmd.mode === "readonly" || cmd.mode === "ask" ? { __stoa_remote: type, mode: cmd.mode } : null;
   }
   if (type === "set_auto_route") {
@@ -117,28 +119,16 @@ function toRemoteEvent(cmd: PhoneCommand): Record<string, unknown> | CommandRefu
   return null;
 }
 
-const REPEAT_WINDOW_MS = 30 * 60_000;
-const MAX_REMEMBERED_PROMPTS = 200;
-/** When each prompt was passed on, by the id its phone gave it. */
-const passedPrompts = new Map<string, number>();
-
-/** A phone sends a prompt again, with the same id, when the answer to the first one got lost. */
-function isRepeat(requestId: string): boolean {
-  const oldest = Date.now() - REPEAT_WINDOW_MS;
-  for (const [id, at] of passedPrompts) {
-    if (at < oldest || passedPrompts.size > MAX_REMEMBERED_PROMPTS) passedPrompts.delete(id);
-  }
-  return passedPrompts.has(requestId);
-}
+const passedPrompts = createPromptMemory();
 
 /** Passes a phone command on to the desktop app. */
 export function forwardCommand(cmd: PhoneCommand): CommandAnswer {
   const requestId = cmd.type === "prompt" ? clippedId(cmd.requestId, 64) : "";
-  if (requestId && isRepeat(requestId)) return { ok: true };
+  if (requestId && passedPrompts.has(requestId)) return { ok: true };
   const event = toRemoteEvent(cmd);
   if (!event) return { ok: false, error: "Command not allowed" };
   if (typeof event === "string") return { ok: false, code: event, error: REFUSAL_ERRORS[event] };
-  tellHost(event);
-  if (requestId) passedPrompts.set(requestId, Date.now());
+  tellHost(requestId ? { ...event, requestId } : event);
+  if (requestId) passedPrompts.add(requestId);
   return { ok: true };
 }

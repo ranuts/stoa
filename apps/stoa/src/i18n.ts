@@ -132,8 +132,6 @@ export interface UiStrings {
   notCached: string;
   starting: string;
   start: string;
-  saveKv: string;
-  loadKv: string;
   connect: string;
   localServerUrl: string;
   cloudModel: string;
@@ -212,8 +210,6 @@ export function getStrings(locale: Locale): UiStrings {
     notCached: t("models.notCached"),
     starting: t("common.starting"),
     start: t("common.start"),
-    saveKv: t("advanced.saveKv"),
-    loadKv: t("advanced.loadKv"),
     connect: t("common.connect"),
     localServerUrl: t("connectors.localServerUrl"),
     cloudModel: t("connectors.cloudModel"),
