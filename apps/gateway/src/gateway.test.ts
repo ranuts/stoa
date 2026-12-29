@@ -62,7 +62,7 @@ beforeEach(() => {
 afterEach(() => stopGateway());
 
 async function startGateway(config: Partial<GatewayConfig> = {}, program = script, env: Record<string, string> = {}) {
-  const port = 30000 + Math.floor(Math.random() * 9000);
+  const port = 20000 + Math.floor(Math.random() * 9000);
   const proc = Bun.spawn([process.execPath, "-e", program], {
     stdin: "pipe",
     stdout: "pipe",

@@ -90,7 +90,7 @@ function recall(id: string, source: string): Remembered | undefined {
 }
 
 /** Mistral's models refuse every other shape of id, here or behind another provider's address. */
-const isMistral = (source: string) => /mi[sx]tral|codestral|devstral|magistral|pixtral/i.test(source);
+const isMistral = (source: string) => /mi(?:s|x|nis)tral|codestral|devstral|magistral|pixtral/i.test(source);
 const MISTRAL_ID = /^[a-zA-Z0-9]{9}$/;
 
 /** The messages with what `target` said along with its earlier tool calls. */

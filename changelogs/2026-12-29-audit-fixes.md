@@ -44,6 +44,8 @@
 - An engine installed with Homebrew starts.
 - The key of an earlier provider is no longer sent to an endpoint without a key after a restart. If a custom
   endpoint's key was stored only in the old shared entry, it has to be entered again.
+- An API key removed while a local model is in use stays removed after a restart.
+- An engine that Stoa downloaded is started even if it is slow to answer the first time.
 - A failed keychain read at launch keeps the cloud route and is tried again.
 - Screen Sharing and Gmail logins with non-ASCII characters can be read after a restart.
 - Signing in to or out of a CLI shows in the model menu without a restart.

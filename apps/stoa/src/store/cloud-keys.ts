@@ -69,6 +69,14 @@ export function switchCloudModel(
   void save(target.apiKey);
 }
 
+/** Gives the cloud model last chosen its provider's new key; false if it is another provider's. */
+export function replaceKeyInUse(store: AppStore, providerId: string, key: string): boolean {
+  const config = store.cloudConfig();
+  if (detectCloudProvider(config.baseUrl, store.cloudProviderUrls())?.id !== providerId) return false;
+  store.cloudConfig.set({ ...config, apiKey: key });
+  return true;
+}
+
 /** Reads the saved API keys at launch, and again later those the keychain did not give. */
 export function createCloudKeys(
   store: AppStore,

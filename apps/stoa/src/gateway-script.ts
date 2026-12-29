@@ -3200,7 +3200,7 @@ function recall(id, source) {
   remembered.set(id, entry);
   return entry;
 }
-var isMistral = (source) => /mi[sx]tral|codestral|devstral|magistral|pixtral/i.test(source);
+var isMistral = (source) => /mi(?:s|x|nis)tral|codestral|devstral|magistral|pixtral/i.test(source);
 var MISTRAL_ID = /^[a-zA-Z0-9]{9}$/;
 function withReplay(messages, target, hasTools) {
   const source = sourceOf(target);

@@ -3,6 +3,7 @@ import { batch, Clipboard, effect } from "nsh";
 import { FileDialog, revealPath } from "nsh/desktop";
 import { checkAndDownloadOta } from "../ota-updater";
 import { restoreKvSlot, saveKvSlot } from "../inference/client";
+import { replaceKeyInUse } from "../store/cloud-keys";
 import { CLOUD_PROVIDERS, detectCloudProvider, isCloudConfigReady, type CloudProviderId } from "../inference/cloud-presets";
 import type { createEngineActions } from "../controllers/engine-actions";
 import { leaveComputer, type RemoteBridgeController } from "../controllers/remote-bridge";
@@ -200,10 +201,10 @@ export function SettingsHost(props: SettingsHostProps) {
           );
           batch(() => {
             store.cloudProviderKeys.update((prev) => ({ ...prev, [providerId]: key }));
+            // Also while a local model is in use: a key removed only from the provider's own entry
+            // would come back from the shared one at the next start
+            if (replaceKeyInUse(store, providerId, key)) scheduleKeychainSave(key);
             if (store.routeTarget() === "cloud" && activeProv?.id === providerId) {
-              store.cloudConfig.set({ ...store.cloudConfig(), apiKey: key });
-              // The next start reads the key of the model in use from its own place
-              scheduleKeychainSave(key);
               if (desktop && !key.trim() && !activeProv.isCustom) {
                 store.routeTarget.set("local");
               }

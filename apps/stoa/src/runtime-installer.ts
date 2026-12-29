@@ -527,11 +527,14 @@ interface EngineHost {
   platform: StoaPlatform;
   /** Whether the program starts and tells its version. */
   answers: (binary: string) => Promise<boolean>;
+  /** Whether the engine that Stoa downloaded is there, even if it did not answer in time. */
+  hasOwnEngine: () => Promise<boolean>;
 }
 
 const thisEngineHost = (): EngineHost => ({
   platform: detectPlatform(),
   answers: async (bin) => (await isProbeable(bin)) && (await answersProbe(engineCommand(bin, ["--version"]))),
+  hasOwnEngine: () => isProbeable(llamaServerPaths(detectPlatform())[0]),
 });
 
 let knownLlamaServer: string | null = null;
@@ -553,7 +556,10 @@ export async function findLlamaServer(host = thisEngineHost()): Promise<string |
 /** The llama-server to start; only one that was found is remembered. */
 export async function llamaServerToStart(host = thisEngineHost()): Promise<string> {
   const found = knownLlamaServer ?? (await findLlamaServer(host));
-  return found ?? (host.platform === "windows" ? "llama-server.exe" : "llama-server");
+  if (found) return found;
+  // The first start of a new program can take longer than the probe waits, e.g. for a virus scan
+  if (await host.hasOwnEngine()) return llamaServerPaths(host.platform)[0];
+  return host.platform === "windows" ? "llama-server.exe" : "llama-server";
 }
 
 /** Has the next start look again, in case the program was removed or replaced. */

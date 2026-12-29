@@ -1,7 +1,7 @@
 import { expect, test } from "nsh/test";
 import { tr } from "../i18n";
 import type { SecretRead } from "../keychain";
-import { createCloudKeys, switchCloudModel } from "./cloud-keys";
+import { createCloudKeys, replaceKeyInUse, switchCloudModel } from "./cloud-keys";
 import { type AppStore, createAppStore } from "./useAppStore";
 
 const SHARED = "";
@@ -108,4 +108,21 @@ test("a cloud model whose key is really gone gives way to the local one", async 
   keychain.broken = [];
   await late.keys.readAgain();
   expect(inUse(late.store)).toEqual(["local", ""]);
+});
+
+test("a key removed while a local model is in use does not come back after a restart", async () => {
+  const keychain = fakeKeychain({ [SHARED]: "sk-deepseek", deepseek: "sk-deepseek" });
+  const { store } = await launch(DEEPSEEK_URL, keychain);
+  store.routeTarget.set("local");
+  expect(replaceKeyInUse(store, "openai", "")).toBe(false);
+  expect(store.cloudConfig().apiKey).toBe("sk-deepseek");
+
+  await keychain.save("", "deepseek");
+  if (replaceKeyInUse(store, "deepseek", "")) await keychain.save("");
+  expect(store.cloudConfig().apiKey).toBe("");
+
+  const next = await launch(DEEPSEEK_URL, keychain);
+  expect(next.store.cloudConfig().apiKey).toBe("");
+  expect(next.store.cloudProviderKeys().deepseek ?? "").toBe("");
+  expect(keychain.entries).toEqual({});
 });

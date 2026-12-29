@@ -21,6 +21,7 @@ function mac(installed: string[]) {
       host.tries++;
       return installed.includes(bin);
     },
+    hasOwnEngine: async () => false,
   };
   return host;
 }
@@ -48,6 +49,13 @@ test("a found engine is not looked for at every start, a missing one is", async 
   expect(later.tries).toBe(tries);
   forgetLlamaServer();
   expect(await llamaServerToStart(none)).toBe("llama-server");
+});
+
+test("the engine Stoa downloaded is started although it answers too slowly", async () => {
+  forgetLlamaServer();
+  const slow = { ...mac([]), hasOwnEngine: async () => true };
+  expect(await llamaServerToStart(slow)).toBe(`${getRuntimeBinDir()}/llama-server`);
+  forgetLlamaServer();
 });
 
 test("every engine path is started by a program the app may execute", () => {
