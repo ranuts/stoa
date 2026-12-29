@@ -252,6 +252,7 @@ export function MarkdownBlocks(props: MarkdownBlocksProps) {
   const isDark = () => colorScheme() === "dark";
   const foldedBlocks = signal<Record<number, boolean>>({});
   const copiedBlockKey = signal<string | null>(null);
+  const saveError = signal<{ key: string; text: string } | null>(null);
 
   let blockCopyTimer: ReturnType<typeof setTimeout> | null = null;
   effect(() => {
@@ -280,14 +281,16 @@ export function MarkdownBlocks(props: MarkdownBlocksProps) {
   const triggerCodeDownload = (key: string, lang: string, content: string) => {
     if (!isDesktop) return;
     const ext = lang && /^[a-z0-9_+-]+$/i.test(lang) ? lang.toLowerCase() : "txt";
+    saveError.set(null);
     void (async () => {
       try {
         const dest = await FileDialog.saveFile({ title: `snippet.${ext}` });
         if (!dest) return;
         await fs.writeFile(dest, content);
         setCopiedTransient(key);
-      } catch {
-        // cancelled
+      } catch (err) {
+        const error = err instanceof Error ? err.message : String(err);
+        saveError.set({ key, text: tr(props.locale?.() ?? "en", "workspace.saveFailed", { error }) });
       }
     })();
   };
@@ -397,8 +400,8 @@ export function MarkdownBlocks(props: MarkdownBlocksProps) {
             }
             if (b.type === "math") {
               return (
-                <View class="rounded-xl bg-secondary/70 border border-border px-4 py-3 items-center">
-                  <Text class="text-sm leading-6 text-foreground" style={monoFont()}>
+                <View class="rounded-xl bg-secondary/70 border border-border px-4 py-3">
+                  <Text class="w-full text-center text-sm leading-6 text-foreground" style={monoFont()}>
                     {b.content}
                   </Text>
                 </View>
@@ -566,6 +569,9 @@ export function MarkdownBlocks(props: MarkdownBlocksProps) {
                     </View>
                   </View>
                 </View>
+                <If when={saveError()?.key === `dl-${blockIdx()}`}>
+                  <Text class="px-3.5 pt-2 text-xs text-destructive">{saveError()?.text}</Text>
+                </If>
                 <Scroll horizontal fadingEdgeLength={EDGE_FADE}>
                   <View class="p-3.5">
                       <If

@@ -72,14 +72,16 @@ export function detectDefaultLocale(): Locale {
 
 /**
  * Type-safe message translator with `{{param}}` interpolation and automatic
- * fallback to `locales/en.json`.
+ * fallback to `locales/en.json`. A `count` of 1 takes the text under `<key>_one`, where there is one.
  */
 export function tr(
   locale: Locale,
   key: I18nKey,
   params?: Record<string, string | number>,
 ): string {
-  const raw = FLAT_CATALOGS[locale]?.[key] ?? FLAT_CATALOGS.en[key] ?? key;
+  const catalog = FLAT_CATALOGS[locale] ?? FLAT_CATALOGS.en;
+  const one = params && Number(params.count) === 1 ? catalog[`${key}_one`] : undefined;
+  const raw = one ?? catalog[key] ?? FLAT_CATALOGS.en[key] ?? key;
   if (!params) return raw;
   return raw.replace(/\{\{(\w+)\}\}|\{(\w+)\}/g, (match, k1: string | undefined, k2: string | undefined) => {
     const name = k1 ?? k2 ?? "";

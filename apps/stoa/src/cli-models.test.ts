@@ -92,6 +92,7 @@ test("without an adapter, automatic uses the mode set in Claude Code when it can
   expect(claudePipeModeArgs("auto", "default")).toEqual(["--permission-mode", "acceptEdits"]);
   expect(claudePipeModeArgs("auto", "")).toEqual(["--permission-mode", "acceptEdits"]);
   expect(claudePipeModeArgs("ask", "auto")).toEqual(["--permission-mode", "plan"]);
+  expect(claudePipeModeArgs("own", "default")).toEqual([]);
   expect(claudePipeModeArgs("readonly", "bypassPermissions")).toEqual(["--permission-mode", "plan"]);
 });
 

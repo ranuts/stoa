@@ -45,10 +45,13 @@ import {
   buildCompliantFailoverCandidates,
   isFailoverEligibleError,
   isUnreachableError,
+  isNonPerTokenProvider,
   isProviderCoolingDown,
   recordProviderFailure,
   recordProviderSuccess,
+  type FailoverCandidate,
 } from "../inference/provider-pool";
+import type { CliPermission } from "@stoa/core/protocol";
 import {
   applyLocalRagIfLong, promptCharBudget,
   buildAttachedDocsBlock,
@@ -137,6 +140,10 @@ export interface AgentTurnContext {
   toolsEnabled: boolean;
   /** Read at every tool call, because the user may change it while the reply runs. */
   permissionMode: () => "ask" | "readonly" | "auto";
+  /** The same for a CLI model, which may follow the program's own setting. */
+  /** Nobody may be there to answer: a scheduled task runs. */
+  isUnattended?: () => boolean;
+  cliPermission: () => CliPermission;
   workspaceDir: string;
   workspaceFiles: string[];
   memories: MemoryItem[];
@@ -174,10 +181,37 @@ export interface AgentTurnContext {
  * EMA-paced streaming → Context-Overflow auto-compaction → Agent Tool Loop.
  */
 export async function executeAssistantTurn(ctx: AgentTurnContext): Promise<string> {
+  const assistantId = ctx.nextId("msg");
+  try {
+    return await runAssistantTurn(ctx, assistantId);
+  } catch (err) {
+    // Stopped or failed while it was being prepared, for example during the web search
+    ctx.setStreamingOverlay(null);
+    const wasAborted = ctx.abortSignal.aborted;
+    const error = wasAborted ? undefined : err instanceof Error ? err.message : String(err);
+    const ending = { content: error ? `Error: ${error}` : "", interrupted: wasAborted || undefined };
+    ctx.updateSession(ctx.sessionId, (s) => ({
+      ...s,
+      messages: s.messages.map((m) =>
+        m.id === assistantId && !m.content && !m.error
+          ? {
+              ...m,
+              ...ending,
+              error,
+              versions: m.versions?.map((v, i) => (i === m.activeVersionIndex ? { ...v, ...ending } : v)),
+            }
+          : m,
+      ),
+    }));
+    return "";
+  }
+}
+
+async function runAssistantTurn(ctx: AgentTurnContext, assistantId: string): Promise<string> {
   const { sessionId, session, userText, images, nextId } = ctx;
   const turnStartedAt = Date.now();
   const assistantMsg: ChatMessage = {
-    id: nextId("msg"),
+    id: assistantId,
     role: "assistant",
     content: "",
     modelName: ctx.modelName,
@@ -547,6 +581,27 @@ export async function executeAssistantTurn(ctx: AgentTurnContext): Promise<strin
       : "local";
   const triedProviderIds = new Set<string>([activeProviderId]);
 
+  let hasRefusedCosts = false;
+  /** A subscription costs nothing more; going from it to a price per token is the user's decision. */
+  const pickFallback = async (list: FailoverCandidate[]): Promise<FailoverCandidate | undefined> => {
+    const next = list[0];
+    if (!next || !isNonPerTokenProvider(activeProviderId)) return next;
+    const free = list.find((c) => isNonPerTokenProvider(c.providerId));
+    if (free || hasRefusedCosts || ctx.isUnattended?.()) return free;
+    const useIt = tr(ctx.locale, "notices.paidFallbackUse", { to: next.label });
+    const answer = await ctx.requestAskUser(
+      tr(ctx.locale, "notices.paidFallbackAsk", {
+        from: providerLabel(activeProviderId),
+        to: next.label,
+        model: next.model,
+      }),
+      [useIt, tr(ctx.locale, "notices.paidFallbackStop")],
+    );
+    if (ctx.abortSignal.aborted) throw new Error("Request aborted");
+    hasRefusedCosts = answer !== useIt;
+    return hasRefusedCosts ? undefined : next;
+  };
+
   // If the primary cloud provider is currently in cooldown, start directly with a healthy backup
   if (
     effectiveRoute === "cloud" &&
@@ -561,8 +616,8 @@ export async function executeAssistantTurn(ctx: AgentTurnContext): Promise<strin
       providerModels: ctx.cloudProviderModels,
       excludeProviderIds: triedProviderIds,
     });
-    if (healthyFallbacks.length > 0) {
-      const next = healthyFallbacks[0];
+    const next = await pickFallback(healthyFallbacks);
+    if (next) {
       failoverFrom = activeProviderId;
       triedProviderIds.add(next.providerId);
       activeBaseUrl = next.baseUrl;
@@ -601,6 +656,9 @@ export async function executeAssistantTurn(ctx: AgentTurnContext): Promise<strin
     }));
   };
 
+  /** A CLI has used tools: asking anyone again could do its work twice. */
+  let hasCliActed = false;
+
   const invokeStream = async (
     hist: ChatMessage[],
     extra?: Array<Record<string, unknown>>,
@@ -626,7 +684,7 @@ export async function executeAssistantTurn(ctx: AgentTurnContext): Promise<strin
               // Never pollute external ACP/CLI agents with Stoa-internal tool instructions
               systemPrompt: cliUserSystem,
               workspaceDir: ctx.workspaceDir,
-              permissionMode: ctx.permissionMode,
+              permissionMode: ctx.cliPermission,
               reasoningEffort: effectiveEffort,
               resumeSessionId: invalidatedCliSessions.has(cliAgent)
                 ? undefined
@@ -638,7 +696,14 @@ export async function executeAssistantTurn(ctx: AgentTurnContext): Promise<strin
                   cliSessionIds: { ...s.cliSessionIds, [cliAgent]: sid },
                 }));
               },
+              onModelRefused: (wanted, used) => {
+                actualModelName = cliMod.providerModelName(activeProviderId, used) || (cliMod.CLI_AGENT_DEFINITIONS[cliAgent]?.label ?? cliAgent);
+                ctx.showNotice(
+                  tr(ctx.locale, "notices.cliModelRefused", { wanted, used: actualModelName }),
+                );
+              },
               onToolEvent: (ev) => {
+                hasCliActed = true;
                 const status: "running" | "done" | "error" =
                   ev.phase === "failed"
                     ? "error"
@@ -704,8 +769,9 @@ export async function executeAssistantTurn(ctx: AgentTurnContext): Promise<strin
                   toolName: req.toolName,
                   summary: req.summary,
                   detail: req.detail,
-                  riskLevel: "normal",
+                  riskLevel: req.riskLevel ?? "normal",
                 });
+                if (outcome.decision !== "deny") hasCliActed = true;
                 return outcome.decision;
               },
               onPermissionDenied: (tools) => {
@@ -780,7 +846,7 @@ export async function executeAssistantTurn(ctx: AgentTurnContext): Promise<strin
         const errMsg = err instanceof Error ? err.message : String(err);
         const canFailOver = !ctx.abortSignal.aborted && isFailoverEligibleError(errMsg);
         if (canFailOver) recordProviderFailure(activeProviderId, errMsg);
-        if (effectiveRoute === "cloud" && !emittedAnyDelta && canFailOver && ctx.cloudProviderKeys) {
+        if (effectiveRoute === "cloud" && !emittedAnyDelta && !hasCliActed && canFailOver && ctx.cloudProviderKeys) {
           const fallbacks = buildCompliantFailoverCandidates({
             primaryBaseUrl: activeBaseUrl,
             primaryModel: activeModelId ?? "",
@@ -789,8 +855,8 @@ export async function executeAssistantTurn(ctx: AgentTurnContext): Promise<strin
             providerModels: ctx.cloudProviderModels,
             excludeProviderIds: triedProviderIds,
           }).filter((cand) => !(extra && extra.length > 0 && cand.baseUrl.startsWith("cli://")));
-          if (fallbacks.length > 0) {
-            const next = fallbacks[0];
+          const next = await pickFallback(fallbacks);
+          if (next) {
             if (!failoverFrom) failoverFrom = activeProviderId;
             triedProviderIds.add(next.providerId);
             activeBaseUrl = next.baseUrl;
@@ -842,6 +908,7 @@ export async function executeAssistantTurn(ctx: AgentTurnContext): Promise<strin
     try {
       res = await invokeStream(messagesForApi);
     } catch (firstErr) {
+      if (hasCliActed) throw firstErr;
       const firstMsg = firstErr instanceof Error ? firstErr.message : String(firstErr);
       const isVisionRejected = /image|vision|multimodal|media/i.test(firstMsg);
       if (isVisionRejected && messagesForApi.some((m) => m.images && m.images.length > 0)) {

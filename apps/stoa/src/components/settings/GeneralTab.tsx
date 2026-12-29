@@ -7,7 +7,7 @@ import {
   SwitchRow,
   type SettingsModalProps,
 } from "./shared";
-import { detectPlatform } from "../../platform";
+import { detectPlatform, quickAskShortcutLabel } from "../../platform";
 import { AlertsCard } from "./AlertsCard";
 import { ShortcutsCard } from "./ShortcutsCard";
 
@@ -70,7 +70,7 @@ export function GeneralTab(props: SettingsModalProps) {
             />
             <SwitchRow
               label={L("settings.menuBarLabel")}
-              desc={L("settings.menuBarDesc")}
+              desc={L("settings.menuBarDesc", { shortcut: quickAskShortcutLabel() })}
               checked={props.backgroundMode()}
               onToggle={props.onToggleBackgroundMode}
             />

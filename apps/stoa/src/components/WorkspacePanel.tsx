@@ -1,12 +1,13 @@
 import * as fs from "fs/promises";
 import os from "os";
-import { Clipboard, Scroll, Text, View, cleanup, colorScheme, computed, effect, signal } from "nsh";
+import { batch, Clipboard, Scroll, Text, View, cleanup, colorScheme, computed, effect, signal } from "nsh";
 import { FileDialog, revealPath } from "nsh/desktop";
 import { tr, type I18nKey, type Locale } from "../i18n";
 import { resolveToolPath } from "../harness";
 import { detectPlatform, isDesktopPlatform, openInSystemApp } from "../platform";
 import { syntaxColor, tokenizeCode } from "../syntax";
 import { getMonoFontFamily } from "../theme";
+import { type DirEntry, type FilePart, filePart, listFolder } from "../workspace-files";
 import type { ArtifactItem, DeliverableFile, Session } from "../types";
 import { ArtifactPreview, buildArtifactPreviewHtml, isPreviewableArtifact } from "./ArtifactPreview";
 import { Icon } from "./Icon";
@@ -32,18 +33,14 @@ export interface WorkspacePanelProps {
   onClose: () => void;
 }
 
-interface DirEntry {
-  name: string;
-  fullPath: string;
-  isDir: boolean;
-}
-
 export function WorkspacePanel(props: WorkspacePanelProps) {
   const L = (k: I18nKey, p?: Record<string, string | number>) => tr(props.locale(), k, p);
   const currentDir = signal<string>(props.rootDir());
   const entries = signal<DirEntry[]>([]);
+  const moreEntries = signal<number>(0);
   const previewName = signal<string>("");
   const previewText = signal<string>("");
+  const previewNote = signal<string>("");
   const copiedArtifact = signal<boolean>(false);
   const artifactMode = signal<"code" | "preview">("preview");
   const selectedArtifactVer = signal<number | null>(null);
@@ -105,35 +102,20 @@ export function WorkspacePanel(props: WorkspacePanelProps) {
     const seq = ++loadDirSeq;
     if (!dir) {
       entries.set([]);
+      moreEntries.set(0);
       return;
     }
     try {
-      const names = await fs.readdir(dir);
+      const listed = await listFolder(dir);
       if (seq !== loadDirSeq) return;
-      const visible = names
-        .filter((n) => !n.startsWith(".") && n !== "node_modules" && n !== "dist" && n !== "target")
-        .slice(0, 60);
-      const list = await Promise.all(
-        visible.map(async (name): Promise<DirEntry> => {
-          const fullPath = `${dir.replace(/\/+$/, "")}/${name}`;
-          let isDir = false;
-          try {
-            const st = await fs.stat(fullPath);
-            isDir = Boolean(
-              (st as unknown as { isDirectory?: () => boolean; type?: string }).isDirectory?.() ||
-                (st as unknown as { type?: string }).type === "directory",
-            );
-          } catch {
-            // ignore
-          }
-          return { name, fullPath, isDir };
-        }),
-      );
-      if (seq !== loadDirSeq) return;
-      list.sort((a, b) => Number(b.isDir) - Number(a.isDir) || a.name.localeCompare(b.name));
-      entries.set(list);
+      batch(() => {
+        entries.set(listed.entries);
+        moreEntries.set(listed.more);
+      });
     } catch {
-      if (seq === loadDirSeq) entries.set([]);
+      if (seq !== loadDirSeq) return;
+      entries.set([]);
+      moreEntries.set(0);
     }
   };
 
@@ -145,14 +127,29 @@ export function WorkspacePanel(props: WorkspacePanelProps) {
     void loadDir(root);
   });
 
+  const showPart = (part: FilePart, text: string) => {
+    batch(() => {
+      previewText.set(text);
+      const notes: string[] = [];
+      if (part.from > 1 || part.to < part.total) {
+        notes.push(L("workspace.previewPart", { from: part.from, to: part.to, total: part.total }));
+      }
+      if (part.isLineCut) {
+        notes.push(L("workspace.previewLineCut", { line: part.from, count: part.lines[0].length }));
+      }
+      previewNote.set(notes.join(" · "));
+    });
+  };
+
   const openFilePreview = async (entry: DirEntry) => {
     const seq = ++previewSeq;
     previewName.set(entry.name);
+    previewNote.set("");
     try {
       const raw = await fs.readFile(entry.fullPath, "utf8");
       if (seq !== previewSeq) return;
-      const lines = raw.split(/\r?\n/).slice(0, 50).join("\n");
-      previewText.set(lines.slice(0, 2400));
+      const part = filePart(raw);
+      showPart(part, part.lines.join("\n"));
     } catch {
       if (seq === previewSeq) previewText.set(L("workspace.binaryPreview"));
     }
@@ -183,8 +180,10 @@ export function WorkspacePanel(props: WorkspacePanelProps) {
       if (!dest) return;
       await fs.writeFile(dest, activeArtifactContent());
       props.onNotice(L("workspace.savedNotice", { name: dest.split("/").pop() ?? dest }));
-    } catch {
-      // cancelled
+    } catch (err) {
+      props.onNotice(
+        L("workspace.saveFailed", { error: err instanceof Error ? err.message : String(err) }),
+      );
     }
   };
 
@@ -197,20 +196,16 @@ export function WorkspacePanel(props: WorkspacePanelProps) {
         ? `${resolved.split("/").pop() ?? resolved}:${targetLine}`
         : (resolved.split("/").pop() ?? resolved),
     );
+    previewNote.set("");
     try {
       const raw = await fs.readFile(resolved, "utf8");
       if (seq !== previewSeq) return;
-      const allLines = raw.split(/\r?\n/);
-      const startIdx = targetLine ? Math.max(0, targetLine - 8) : 0;
-      const slice = allLines
-        .slice(startIdx, startIdx + 55)
-        .map((l, i) => {
-          const ln = startIdx + i + 1;
-          const marker = targetLine && ln === targetLine ? "▶ " : "  ";
-          return `${marker}${ln}: ${l}`;
-        })
-        .join("\n");
-      previewText.set(slice.slice(0, 3200));
+      const part = filePart(raw, targetLine ? targetLine - 7 : 1);
+      const numbered = part.lines.map((l, i) => {
+        const ln = part.from + i;
+        return `${ln === targetLine ? "▶ " : "  "}${ln}: ${l}`;
+      });
+      showPart(part, numbered.join("\n"));
     } catch {
       if (seq === previewSeq) previewText.set(L("workspace.binaryPreview"));
     }
@@ -437,6 +432,11 @@ export function WorkspacePanel(props: WorkspacePanelProps) {
                   </View>
                 )}
               </Each>
+              <If when={moreEntries() > 0}>
+                <Text class="px-2 py-1.5 text-xs text-muted-foreground">
+                  {L("workspace.moreEntries", { count: moreEntries() })}
+                </Text>
+              </If>
             </Scroll>
 
             <If when={Boolean(previewName())}>
@@ -457,6 +457,11 @@ export function WorkspacePanel(props: WorkspacePanelProps) {
                     <Text class="text-xs text-muted-foreground">×</Text>
                   </View>
                 </View>
+                <If when={Boolean(previewNote())}>
+                  <Text class="px-3 py-1 text-xs text-muted-foreground border-b border-border">
+                    {previewNote()}
+                  </Text>
+                </If>
                 <Scroll class="flex-1" contentClass="p-2.5">
                   <View selectable>
                     <Text

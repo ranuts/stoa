@@ -1,9 +1,10 @@
 import { batch } from "nsh";
 import type { RemoteIncomingCommand } from "../gateway";
-import type { CloudProviderId } from "../inference/cloud-presets";
+import { CLOUD_PROVIDERS, type CloudProviderId } from "../inference/cloud-presets";
 import type { ModelSpec } from "../inference/models";
+import { phoneCommandProblem } from "../remote-client";
 import { withOpenThread, withOpenWork } from "../remote-sessions";
-import { makeSession, type AppStore } from "../store/useAppStore";
+import { makeSession, nextId, type AppStore } from "../store/useAppStore";
 import type { ImageAttachment } from "../types";
 
 export interface RemoteCommandContext {
@@ -13,10 +14,38 @@ export interface RemoteCommandContext {
   abortActiveTurn: () => void;
   steerQueued?: (sessionId: string) => void;
   removeQueued?: (id: string) => void;
-  ensureMessagesLoaded: (sessionId: string) => void;
+  /** Resolves with whether the thread could be read. */
+  ensureMessagesLoaded: (sessionId: string) => Promise<boolean>;
   setPermissionMode: (mode: "ask" | "readonly" | "auto") => void;
   startLocalModel: (spec: ModelSpec) => void;
   activateCloudModel: (providerId: CloudProviderId, modelName: string) => void;
+}
+
+/** Shows a phone's prompt in its thread with the reason why it did not run: the thread is what the phone sees. */
+async function refusePrompt(
+  ctx: RemoteCommandContext,
+  sessionId: string,
+  content: string,
+  images: ImageAttachment[] | undefined,
+  error: string,
+): Promise<void> {
+  if (!(await ctx.ensureMessagesLoaded(sessionId))) return;
+  ctx.store.sessions.update((list) =>
+    list.map((s) =>
+      s.id === sessionId
+        ? {
+            ...s,
+            title: s.messages.length === 0 ? content.trim().slice(0, 32) : s.title,
+            updatedAt: Date.now(),
+            messages: [
+              ...s.messages,
+              { id: nextId("msg"), role: "user", content, images },
+              { id: nextId("msg"), role: "assistant", content: "", error },
+            ],
+          }
+        : s,
+    ),
+  );
 }
 
 /**
@@ -37,6 +66,11 @@ export function dispatchRemoteCommand(cmd: RemoteIncomingCommand, ctx: RemoteCom
           store.remoteThreadIds.update((ids) => withOpenThread(ids, sessionId));
         }
       });
+      const problem = phoneCommandProblem(cmd.text, store.customSkills(), store.locale());
+      if (problem) {
+        void refusePrompt(ctx, sessionId ?? store.activeSession().id, cmd.text, cmd.images, problem);
+        return;
+      }
       ctx.sendPrompt(cmd.text, cmd.sessionId, cmd.images ?? []);
       return;
     }
@@ -68,7 +102,7 @@ export function dispatchRemoteCommand(cmd: RemoteIncomingCommand, ctx: RemoteCom
     }
     case "load_session": {
       store.remoteThreadIds.update((ids) => withOpenThread(ids, cmd.sessionId));
-      ctx.ensureMessagesLoaded(cmd.sessionId);
+      void ctx.ensureMessagesLoaded(cmd.sessionId);
       return;
     }
     case "load_work": {
@@ -77,7 +111,7 @@ export function dispatchRemoteCommand(cmd: RemoteIncomingCommand, ctx: RemoteCom
         store.remoteThreadIds.update((ids) => withOpenThread(ids, sessionId));
         store.remoteOpenWorks.update((open) => withOpenWork(open, { sessionId, messageId }));
       });
-      ctx.ensureMessagesLoaded(sessionId);
+      void ctx.ensureMessagesLoaded(sessionId);
       return;
     }
     case "set_permission": {
@@ -103,22 +137,22 @@ export function dispatchRemoteCommand(cmd: RemoteIncomingCommand, ctx: RemoteCom
       if (cmd.modelId.startsWith("local:")) {
         const targetId = cmd.modelId.slice("local:".length);
         const spec = store.allModels().find((m) => m.id === targetId);
+        if (!spec) return;
         batch(() => {
           store.autoRoute.set(false);
-          if (spec) store.routeTarget.set("local");
+          store.routeTarget.set("local");
         });
-        if (spec) ctx.startLocalModel(spec);
+        ctx.startLocalModel(spec);
       } else if (cmd.modelId.startsWith("cloud:")) {
-        store.autoRoute.set(false);
         const rest = cmd.modelId.slice("cloud:".length);
         const idx = rest.indexOf(":");
         if (idx > 0) {
           const provId = rest.slice(0, idx) as CloudProviderId;
           const modelName = rest.slice(idx + 1);
-          if (modelName) ctx.activateCloudModel(provId, modelName);
+          if (!modelName || !CLOUD_PROVIDERS.some((p) => p.id === provId)) return;
+          store.autoRoute.set(false);
+          ctx.activateCloudModel(provId, modelName);
         }
-      } else {
-        store.autoRoute.set(false);
       }
       return;
     }

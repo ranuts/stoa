@@ -1,3 +1,4 @@
+import type { CliPermission } from "@stoa/core/protocol";
 import { cleanup, effect, signal, Text, View, type ViewRef } from "nsh";
 import { Switch } from "nsh/base";
 import { isMobilePlatform } from "../../platform";
@@ -73,7 +74,9 @@ export interface SettingsModalProps {
   cloudVoice: () => boolean;
   onToggleCloudVoice: () => void;
   permissionMode: () => "ask" | "readonly" | "auto";
-  onSetPermissionMode: (mode: "ask" | "readonly" | "auto") => void;
+  onSetPermissionMode: (mode: CliPermission) => void;
+  cliFollowsOwn: () => boolean;
+  onSetCliFollowsOwn: (follows: boolean) => void;
   midStreamBehavior: () => MidStreamBehavior;
   onSetMidStreamBehavior: (mode: MidStreamBehavior) => void;
   processView: () => ProcessView;
@@ -266,6 +269,11 @@ export function ConfirmActionButton(p: {
   onConfirm: () => void;
 }) {
   const armed = signal(false);
+  const confirmLabel = () => p.confirmLabel ?? "Confirm?";
+  const spokenLabel = () => {
+    if (!armed()) return p.accessibilityLabel ?? p.label;
+    return p.accessibilityLabel ? `${p.accessibilityLabel}: ${confirmLabel()}` : confirmLabel();
+  };
   let armTimer: ReturnType<typeof setTimeout> | null = null;
   cleanup(() => {
     if (armTimer) clearTimeout(armTimer);
@@ -289,7 +297,7 @@ export function ConfirmActionButton(p: {
   return (
     <View
       role="button"
-      accessibilityLabel={p.accessibilityLabel ?? p.label}
+      accessibilityLabel={spokenLabel()}
       class={`${isMobilePlatform() ? "min-h-11 px-3 justify-center" : "px-2.5 py-1"} rounded-md transition-all duration-150 active:scale-95 focus-visible:ring-2 focus-visible:ring-ring ${
         armed() ? "bg-destructive" : "hover:bg-muted/80"
       }`}
@@ -300,7 +308,7 @@ export function ConfirmActionButton(p: {
           armed() ? "text-destructive-foreground" : "text-muted-foreground"
         }`}
       >
-        {armed() ? (p.confirmLabel ?? "Confirm?") : p.label}
+        {armed() ? confirmLabel() : p.label}
       </Text>
     </View>
   );

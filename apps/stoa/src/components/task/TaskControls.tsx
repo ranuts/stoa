@@ -1,16 +1,21 @@
+import type { CliPermission } from "@stoa/core/protocol";
 import { Text, View } from "nsh";
 import { tr, type I18nKey, type Locale } from "../../i18n";
 import { friendlyModelName } from "../../inference/model-names";
 import type { ReasoningEffort } from "../../types";
+import type { DetectedCliAgent } from "../../cli-backend";
+import { cliModeName, shortCliName } from "../permission-text";
 import { Icon } from "../Icon";
-
-type PermissionMode = "ask" | "readonly" | "auto";
 
 export interface TaskControlsProps {
   locale: () => Locale;
   autoRoute: () => boolean;
   modelLabel: () => string;
-  permissionMode: () => PermissionMode;
+  permissionMode: () => CliPermission;
+  /** The program that answers when a CLI model is selected. */
+  cli?: () => DetectedCliAgent | null;
+  /** The mode that program is configured with. */
+  ownMode?: () => string | undefined;
   webSearchEnabled: () => boolean;
   enableThinking: () => boolean;
   reasoningEffort?: () => ReasoningEffort;
@@ -40,15 +45,23 @@ export function TaskControls(props: TaskControlsProps) {
     }
     return L("task.thinkTag");
   };
+  const permissionTag = () => {
+    const choice = props.permissionMode();
+    if (choice === "own") {
+      const mode = cliModeName(props.locale(), props.ownMode?.());
+      const cli = props.cli?.();
+      return mode && cli
+        ? tr(props.locale(), "perm.ownTagMode", { name: shortCliName(cli), mode })
+        : L("perm.ownTag");
+    }
+    if (choice === "auto") return L("task.autoTag");
+    return choice === "readonly" ? L("task.readonlyTag") : "";
+  };
   const extras = () =>
     [
       props.webSearchEnabled() ? L("task.webTag") : "",
       thinkingSummary(),
-      props.permissionMode() === "auto"
-        ? L("task.autoTag")
-        : props.permissionMode() === "readonly"
-          ? L("task.readonlyTag")
-          : "",
+      permissionTag(),
     ].filter(Boolean);
 
   return (

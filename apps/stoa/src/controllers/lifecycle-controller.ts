@@ -1,8 +1,9 @@
+import * as fs from "fs/promises";
 import { batch, cleanup, effect, lifecycle, Storage, untracked, UrlScheme } from "nsh";
 import { cliDetectionDone, cliModelInfo, isOlderCliModel, providerModelName, quickProviderModels, readyCliProviderIds } from "../cli-backend";
 import { registerCliStatus } from "../store/cli-status";
 import { createCloudKeys } from "../store/cloud-keys";
-import { configureDeclinedParamStore, saveKvSlot } from "../inference/client";
+import { configureDeclinedParamStore, restoreKvSlot, saveKvSlot } from "../inference/client";
 import { CLOUD_PROVIDERS } from "../inference/cloud-presets";
 import { getEngineRssMb } from "../inference/engine";
 import { detectHardwareProfile } from "../inference/fit";
@@ -27,6 +28,7 @@ import {
   providerHealthVersion,
 } from "../inference/provider-pool";
 import {
+  confirmShownPrompts,
   connectRemoteDesktopWs,
   fetchRemoteDesktopStatus,
   formatDisplayRemoteHost,
@@ -41,16 +43,20 @@ import {
 } from "../remote-client";
 import { loadSearchApiKeySecure } from "../keychain";
 import { connectChromeMcp, isChromeMcpConnected } from "../mcp-stdio";
+import process from "process";
 import type { PendingApprovalState } from "../harness/approvals";
 import type { PendingAskUserState } from "../harness/approvals";
 import type { ModelSpec } from "../inference/models";
 import { detectPlatform } from "../platform";
 import { runScheduler } from "./scheduler";
+import { lastReply } from "../task-state";
 import { loadBundledSkills, loadUserDiskSkills } from "../skills-loader";
 import {
   hydrateSessionMessages,
   loadPersistedState,
   onStorageProblem,
+  onThreadDeleted,
+  onThreadsRestored,
   savePersistedState,
 } from "../storage";
 import {
@@ -312,7 +318,9 @@ export function registerAppLifecycle(hooks: AppLifecycleHooks): { saveNow: () =>
           ? "notices.saveFailed"
           : problem === "read-failed"
             ? "notices.threadReadFailed"
-            : "notices.indexRecovered",
+            : problem === "index-restored"
+              ? "notices.indexRestored"
+              : "notices.indexRecovered",
       ),
     );
   });
@@ -336,6 +344,9 @@ export function registerAppLifecycle(hooks: AppLifecycleHooks): { saveNow: () =>
     lastSaveAt = Date.now();
     await savePersistedState(untracked(() => snapshotAppStore(store, hooks.waitingEntries())));
   };
+
+  onThreadsRestored(() => void Promise.resolve().then(saveNow));
+  cleanup(() => onThreadsRestored(null));
 
   // 3b. Streamed text lives outside the thread until the turn ends, so nothing above notices it
   effect(() => {
@@ -580,7 +591,8 @@ export function registerAppLifecycle(hooks: AppLifecycleHooks): { saveNow: () =>
         estimatedLocalSavedUsd: usage.estimatedLocalSavedUsd,
       },
       workspaceDir: store.workspaceDir(),
-      permissionMode: store.permissionMode(),
+      // Phones know no "own": what the program does not decide itself it asks about
+      permissionMode: store.permissionChoice() === "own" ? "auto" : store.permissionMode(),
       webSearchEnabled: store.webSearchEnabled(),
       enableThinking: store.enableThinking(),
       engineRssMb: store.engineRssMb(),
@@ -635,7 +647,7 @@ export function registerAppLifecycle(hooks: AppLifecycleHooks): { saveNow: () =>
     cliModelInfo,
     providerHealthVersion,
     store.workspaceDir,
-    store.permissionMode,
+    store.permissionChoice,
     store.webSearchEnabled,
     store.enableThinking,
     store.engineRssMb,
@@ -797,6 +809,14 @@ export function registerAppLifecycle(hooks: AppLifecycleHooks): { saveNow: () =>
         }
         if (Array.isArray(st.sessions) && st.sessions.length > 0 && st.sessionsRev !== lastAppliedSessionsRev) {
           lastAppliedSessionsRev = st.sessionsRev;
+          confirmShownPrompts(
+            cfg.e2eeKey,
+            st.sessions.flatMap((s) =>
+              s.messages
+                .filter((m) => m.role === "user")
+                .map((m) => ({ id: m.id, sessionId: s.id, text: m.content })),
+            ),
+          );
           mirrorRemoteSessions(
             store,
             st.sessions.map((s) => ({
@@ -877,7 +897,7 @@ export function registerAppLifecycle(hooks: AppLifecycleHooks): { saveNow: () =>
       });
       const nameOf = (id: string) => titleOf(store.sessions().find((s) => s.id === id), store.t());
       if (finishedId && finishedId !== runningId) {
-        const last = store.sessions().find((s) => s.id === finishedId)?.messages.at(-1);
+        const last = lastReply(store.sessions().find((s) => s.id === finishedId));
         if (last?.role === "assistant" && !last.interrupted) {
           notifyUser(store, {
             kind: "done",
@@ -1044,7 +1064,12 @@ export function registerAppLifecycle(hooks: AppLifecycleHooks): { saveNow: () =>
   });
 
   // 12. Desktop Per-Session LRU KV Slot auto-caching (max 3 warm local threads)
-  const kvSlots = new SessionKvSlotManager(3);
+  const kvSlots = new SessionKvSlotManager(3, {
+    save: saveKvSlot,
+    restore: restoreKvSlot,
+    remove: (filename) => fs.unlink(`${process.dataDir}/kv-slots/${filename}`),
+  });
+  if (desktop) onThreadDeleted((id) => void kvSlots.forget(id));
   let lastKvSessionId: string | null = null;
   let lastKvSessionHadMessages = false;
   effect(() => {

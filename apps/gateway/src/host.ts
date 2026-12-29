@@ -4,18 +4,23 @@ import type { GatewayConfig, GatewayMessage } from "@stoa/core/protocol";
 
 const rl = readline.createInterface({ input: process.stdin, crlfDelay: Infinity });
 
-let shutdownCleanup: (() => void) | null = null;
-export function onShutdown(cleanup: () => void): void {
-  shutdownCleanup = cleanup;
+const shutdownCleanups = new Set<() => void>();
+/** Runs `cleanup` when this process is told to end; the returned function takes that back. */
+export function onShutdown(cleanup: () => void): () => void {
+  shutdownCleanups.add(cleanup);
+  return () => void shutdownCleanups.delete(cleanup);
 }
 
 // The desktop app closing stdin ends this process, so no gateway or caffeinate stays behind
 const cleanExit = () => {
-  try {
-    shutdownCleanup?.();
-  } finally {
-    process.exit(0);
+  for (const cleanup of shutdownCleanups) {
+    try {
+      cleanup();
+    } catch {
+      // The others still have to run
+    }
   }
+  process.exit(0);
 };
 rl.on("close", cleanExit);
 process.on("SIGTERM", cleanExit);

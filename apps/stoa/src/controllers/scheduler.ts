@@ -132,6 +132,12 @@ export function checkTasks(store: AppStore, sendPrompt: SendPrompt, now: number)
   sendPrompt(again.prompt, again.threadId);
 }
 
+/** Whether the newest request in the thread was sent by a scheduled task. */
+export function isScheduledRun(store: AppStore, threadId: string): boolean {
+  const asked = store.sessions().find((s) => s.id === threadId)?.messages.findLast((m) => m.role === "user")?.id;
+  return Boolean(asked) && store.scheduledTasks().some((t) => t.threadId === threadId && t.runMessageId === asked);
+}
+
 /** Starts each scheduled task when it is due, once the desktop is idle. */
 export function runScheduler(store: AppStore, sendPrompt: SendPrompt): void {
   effect(() => {

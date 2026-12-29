@@ -68,4 +68,47 @@ describe("Per-Session LRU KV Slot cache manager", () => {
     expect(mgr.hasSlot("s2")).toBe(false);
     expect(saved.length).toBe(4);
   });
+
+  /** An engine whose snapshots are names in a set; saving waits for `held`. */
+  function fakeEngine() {
+    const files = new Set<string>();
+    const engine = { files, held: Promise.resolve() };
+    const mgr = new SessionKvSlotManager(2, {
+      save: async (_base, file) => {
+        await engine.held;
+        files.add(file);
+        return true;
+      },
+      restore: async (_base, file) => files.has(file),
+      remove: async (file) => {
+        if (!files.delete(file)) throw new Error("ENOENT");
+      },
+    });
+    const leave = (from: string, to: string) =>
+      mgr.switchSession({ baseUrl: "", fromSessionId: from, fromHasMessages: true, toSessionId: to });
+    return { engine, mgr, leave };
+  }
+
+  test("the snapshot of an evicted conversation is deleted", async () => {
+    const { engine, leave } = fakeEngine();
+    await leave("s1", "s2");
+    await leave("s2", "s3");
+    await leave("s3", "s4");
+    expect([...engine.files]).toEqual(["stoa-sess-s2.bin", "stoa-sess-s3.bin"]);
+  });
+
+  test("a deleted conversation leaves no snapshot, not even one that was still being saved", async () => {
+    const { engine, mgr, leave } = fakeEngine();
+    await leave("s1", "s2");
+    await mgr.forget("s1");
+    expect([...engine.files]).toEqual([]);
+    let release = () => {};
+    engine.held = new Promise((r) => (release = r));
+    const saving = leave("s2", "s3");
+    const forgotten = mgr.forget("s2");
+    release();
+    await Promise.all([saving, forgotten]);
+    expect([...engine.files]).toEqual([]);
+    expect(mgr.hasSlot("s2")).toBe(false);
+  });
 });

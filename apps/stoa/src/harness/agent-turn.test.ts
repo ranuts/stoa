@@ -1,3 +1,4 @@
+import { recordProviderFailure, recordProviderSuccess } from "../inference/provider-pool";
 import * as fs from "fs/promises";
 import { afterEach, beforeEach, expect, test } from "nsh/test";
 import os from "os";
@@ -75,6 +76,7 @@ async function runTurn(
       strictJson: false,
       toolsEnabled: true,
       permissionMode: () => "auto",
+      cliPermission: () => "auto",
       workspaceDir: "",
       workspaceFiles: [],
       memories: [],
@@ -428,6 +430,39 @@ test("a reply stopped while a tool runs is marked as stopped, its text kept", as
   );
   expect(reply?.interrupted).toBe(true);
   expect(reply?.content).toContain("First I look it up.");
+});
+
+test("stopping while the reply is being prepared leaves a stopped reply and no error", async () => {
+  const stop = new AbortController();
+  stop.abort();
+  const { reply, notices } = await runTurn([{ text: "late" }], { abortSignal: stop.signal });
+  expect(reply?.role).toBe("assistant");
+  expect(reply?.interrupted).toBe(true);
+  expect(reply?.error).toBe(undefined);
+  expect(notices).toEqual([]);
+});
+
+test("leaving a subscription for a service that bills per use asks first", async () => {
+  const asked: string[] = [];
+  const run = async (pick: number) => {
+    recordProviderFailure("claude-cli", "429 rate limit");
+    return runTurn([{ text: "from the paid one" }], {
+      routeTarget: "cloud",
+      cloudConfig: { baseUrl: "cli://claude", model: "opus", apiKey: "cli-session" },
+      cloudProviderKeys: { deepseek: "k" },
+      requestAskUser: async (question, options) => {
+        asked.push(question);
+        return options[pick];
+      },
+    });
+  };
+  const refused = await run(1);
+  expect(asked.length).toBe(1);
+  expect(refused.sent.length).toBe(0);
+  const accepted = await run(0);
+  expect(asked.length).toBe(2);
+  expect(accepted.reply?.content).toContain("from the paid one");
+  recordProviderSuccess("claude-cli");
 });
 
 test("switching to read-only counts for the next tool of a running reply", async () => {

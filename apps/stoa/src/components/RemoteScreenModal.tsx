@@ -132,6 +132,8 @@ export function RemoteScreenModal(props: RemoteScreenModalProps) {
       if (resetModes) {
         liveMode.set(true);
         zoomed.set(false);
+        // Out of password mode the field would show it
+        if (passwordMode()) textDraft.set("");
         passwordMode.set(false);
       }
     });
@@ -301,14 +303,13 @@ export function RemoteScreenModal(props: RemoteScreenModalProps) {
     });
   });
 
-  const triggerInput = (payload: RemoteScreenInputPayload) => {
+  /** Resolves with whether the computer accepted it. */
+  const triggerInput = (payload: RemoteScreenInputPayload): Promise<boolean> => {
     const cfg = props.remoteConfig();
-    if (!cfg) return;
-    void sendRemoteScreenInput(cfg, payload)
-      .then((res) => {
-        if (!res.ok && res.error) {
-          props.onNotice(res.error);
-        } else if (!isRelayRoomUrl(cfg.url) && props.open()) {
+    if (!cfg) return Promise.resolve(false);
+    return sendRemoteScreenInput(cfg, payload)
+      .then(() => {
+        if (!isRelayRoomUrl(cfg.url) && props.open()) {
           // Auto-refresh 1 snapshot after tap/input on LAN
           if (lanRefreshTimer) clearTimeout(lanRefreshTimer);
           lanRefreshTimer = setTimeout(() => {
@@ -321,9 +322,11 @@ export function RemoteScreenModal(props: RemoteScreenModalProps) {
               .catch(() => undefined);
           }, 260);
         }
+        return true;
       })
       .catch((err) => {
         props.onNotice(err instanceof Error ? err.message : String(err));
+        return false;
       });
   };
 
@@ -379,16 +382,18 @@ export function RemoteScreenModal(props: RemoteScreenModalProps) {
     triggerInput({ action: "right_click", x: lx / size.w, y: ly / size.h });
   };
 
-  const sendTypedText = () => {
+  const sendTypedText = async () => {
     const text = textDraft();
     if (!text) return;
+    const deviceId = props.remoteConfig()?.id;
     const autoEnter = passwordMode();
     textDraft.set("");
-    triggerInput({ action: "type", text });
-    if (autoEnter) {
-      setTimeout(() => {
-        triggerInput({ action: "key", key: "Enter" });
-      }, 120);
+    const isAccepted = await triggerInput({ action: "type", text });
+    if (props.remoteConfig()?.id !== deviceId) return;
+    if (!isAccepted) {
+      if (props.open() && !textDraft() && passwordMode() === autoEnter) textDraft.set(text);
+    } else if (autoEnter) {
+      void triggerInput({ action: "key", key: "Enter" });
     }
   };
 

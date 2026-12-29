@@ -61,16 +61,18 @@ var stateVersion = () => \`\${stateEpoch}-\${count}\`;
 import process2 from "node:process";
 import readline from "node:readline";
 var rl = readline.createInterface({ input: process2.stdin, crlfDelay: Infinity });
-var shutdownCleanup = null;
+var shutdownCleanups = new Set;
 function onShutdown(cleanup) {
-  shutdownCleanup = cleanup;
+  shutdownCleanups.add(cleanup);
+  return () => void shutdownCleanups.delete(cleanup);
 }
 var cleanExit = () => {
-  try {
-    shutdownCleanup?.();
-  } finally {
-    process2.exit(0);
+  for (const cleanup of shutdownCleanups) {
+    try {
+      cleanup();
+    } catch {}
   }
+  process2.exit(0);
 };
 rl.on("close", cleanExit);
 process2.on("SIGTERM", cleanExit);
@@ -133,7 +135,18 @@ function detectLanIpv4() {
   candidates.sort((a, b) => b.score - a.score);
   return candidates[0]?.addr ?? "";
 }
+var CHECK_INTERVAL_MS = 30000;
 var lanIp = detectLanIpv4();
+var getLanIp = () => lanIp;
+function watchLanIp(onChange) {
+  setInterval(() => {
+    const now = detectLanIpv4();
+    if (now === lanIp)
+      return;
+    lanIp = now;
+    onChange();
+  }, CHECK_INTERVAL_MS).unref();
+}
 var hostName = os.hostname().trim().replace(/\\.local$/, "");
 
 // apps/gateway/src/peers.ts
@@ -193,44 +206,49 @@ function setRelayPeers(peers) {
 // apps/gateway/src/commands.ts
 var clippedText = (v, max) => String(v || "").trim().slice(0, max);
 var clippedId = (v, max) => typeof v === "string" ? v.slice(0, max) : "";
+var MAX_PROMPT_CHARS = 32000;
+var MAX_ANSWER_CHARS = 8000;
 var MAX_REMOTE_IMAGES = 4;
 var MAX_SINGLE_IMAGE_CHARS = 2 * 1024 * 1024;
 var MAX_TOTAL_IMAGE_CHARS = 6 * 1024 * 1024;
 var ALLOWED_IMAGE_MIMES = new Set(["image/png", "image/jpeg", "image/webp", "image/gif"]);
-function sanitizeRemoteImages(raw) {
+var REFUSAL_ERRORS = {
+  too_long: "The text is too long.",
+  too_many_images: \`At most \${MAX_REMOTE_IMAGES} images can be sent at once.\`,
+  images_too_large: "The images are too large.",
+  image_type: "Only PNG, JPEG, WebP and GIF images can be sent.",
+  model_gone: "This model is no longer on the desktop."
+};
+function readImages(raw) {
   if (raw === undefined || raw === null)
     return [];
   if (!Array.isArray(raw))
     return null;
-  if (raw.length === 0)
-    return [];
+  if (raw.length > MAX_REMOTE_IMAGES)
+    return "too_many_images";
   const out = [];
   let totalChars = 0;
-  for (let i = 0;i < Math.min(raw.length, MAX_REMOTE_IMAGES); i++) {
-    const item = raw[i];
+  for (const [i, item] of raw.entries()) {
     if (!item || typeof item !== "object")
-      continue;
+      return null;
     const rec = item;
     const mimeType = typeof rec.mimeType === "string" ? rec.mimeType.trim().toLowerCase() : "";
     if (!ALLOWED_IMAGE_MIMES.has(mimeType))
-      continue;
+      return "image_type";
     const dataUrl = typeof rec.dataUrl === "string" ? rec.dataUrl.trim() : "";
     const prefix = \`data:\${mimeType};base64,\`;
     if (!dataUrl.startsWith(prefix))
-      continue;
-    const payload = dataUrl.slice(prefix.length);
-    if (!payload || dataUrl.length > MAX_SINGLE_IMAGE_CHARS)
-      continue;
-    if (!/^[A-Za-z0-9+/=]+$/.test(payload))
-      continue;
-    if (totalChars + dataUrl.length > MAX_TOTAL_IMAGE_CHARS)
-      break;
+      return "image_type";
     totalChars += dataUrl.length;
+    if (dataUrl.length > MAX_SINGLE_IMAGE_CHARS || totalChars > MAX_TOTAL_IMAGE_CHARS)
+      return "images_too_large";
+    if (!/^[A-Za-z0-9+/=]+$/.test(dataUrl.slice(prefix.length)))
+      return "image_type";
     const id = clippedId(rec.id, 64) || \`rimg-\${Date.now().toString(36)}-\${i + 1}\`;
     const name = clippedText(rec.name, 120) || "image.jpg";
     out.push({ id, name, mimeType, dataUrl });
   }
-  return out.length > 0 ? out : null;
+  return out;
 }
 function toRemoteEvent(cmd) {
   const { type } = cmd;
@@ -238,10 +256,12 @@ function toRemoteEvent(cmd) {
   if (cmd.sessionId !== undefined && !sessionId)
     return null;
   if (type === "prompt") {
-    const text = clippedText(cmd.text, 32000);
-    const images = sanitizeRemoteImages(cmd.images);
-    if (images === null)
-      return null;
+    const text = String(cmd.text || "").trim();
+    if (text.length > MAX_PROMPT_CHARS)
+      return "too_long";
+    const images = readImages(cmd.images);
+    if (images === null || typeof images === "string")
+      return images;
     if (!text && images.length === 0)
       return null;
     return {
@@ -252,7 +272,9 @@ function toRemoteEvent(cmd) {
     };
   }
   if (type === "answer") {
-    const text = clippedText(cmd.text, 8000);
+    const text = String(cmd.text || "").trim();
+    if (text.length > MAX_ANSWER_CHARS)
+      return "too_long";
     const questionId = clippedId(cmd.questionId, 64);
     return text && questionId ? { __stoa_remote: type, questionId, text } : null;
   }
@@ -282,6 +304,9 @@ function toRemoteEvent(cmd) {
   }
   if (type === "select_model") {
     const modelId = clippedText(cmd.modelId, 160);
+    const models = latestState()?.availableModels;
+    if (models && !models.some((m) => m.id === modelId))
+      return "model_gone";
     return modelId ? { __stoa_remote: type, modelId } : null;
   }
   if (type === "set_permission") {
@@ -299,11 +324,29 @@ function toRemoteEvent(cmd) {
   }
   return null;
 }
+var REPEAT_WINDOW_MS = 30 * 60000;
+var MAX_REMEMBERED_PROMPTS = 200;
+var passedPrompts = new Map;
+function isRepeat(requestId) {
+  const oldest = Date.now() - REPEAT_WINDOW_MS;
+  for (const [id, at] of passedPrompts) {
+    if (at < oldest || passedPrompts.size > MAX_REMEMBERED_PROMPTS)
+      passedPrompts.delete(id);
+  }
+  return passedPrompts.has(requestId);
+}
 function forwardCommand(cmd) {
+  const requestId = cmd.type === "prompt" ? clippedId(cmd.requestId, 64) : "";
+  if (requestId && isRepeat(requestId))
+    return { ok: true };
   const event = toRemoteEvent(cmd);
   if (!event)
     return { ok: false, error: "Command not allowed" };
+  if (typeof event === "string")
+    return { ok: false, code: event, error: REFUSAL_ERRORS[event] };
   tellHost(event);
+  if (requestId)
+    passedPrompts.set(requestId, Date.now());
   return { ok: true };
 }
 // packages/core/src/protocol/e2ee.ts
@@ -463,7 +506,7 @@ async function openCommand(env) {
 }
 
 // apps/gateway/src/screen.ts
-import { execFile, spawn as spawnChild } from "node:child_process";
+import { execFile, execFileSync, spawn as spawnChild } from "node:child_process";
 import crypto5 from "node:crypto";
 import fs from "node:fs/promises";
 import os2 from "node:os";
@@ -1685,6 +1728,15 @@ async function isMacLocked() {
     return null;
   }
 }
+var UNLOCKED_FOR_MS = 1000;
+var unlockedAt = 0;
+async function isKnownUnlocked(mayBeRecent) {
+  if (mayBeRecent && Date.now() - unlockedAt < UNLOCKED_FOR_MS)
+    return true;
+  const isUnlocked = await isMacLocked() === false;
+  unlockedAt = isUnlocked ? Date.now() : 0;
+  return isUnlocked;
+}
 var isLoginFailure = (err) => err instanceof RfbError && err.code === "auth_failed";
 async function isMostlyBlackJpeg(jpgPath, jpgBytes) {
   if (jpgBytes >= 24000)
@@ -1944,12 +1996,35 @@ async function readClipboardSafe() {
   try {
     const out = await execFileAsync("/usr/bin/pbpaste", [], {
       timeout: 2000,
-      maxBuffer: 512 * 1024,
+      maxBuffer: 16 * 1024 * 1024,
       env: UTF8_CLIPBOARD_ENV
     });
     return typeof out.stdout === "string" ? out.stdout : null;
   } catch {
     return null;
+  }
+}
+var PASTE_TIME_MS = 150;
+var MAX_TYPED_CHARS = 2000;
+async function pasteText(text) {
+  const before = await readClipboardSafe();
+  const cancelCleanup = onShutdown(() => {
+    execFileSync("/usr/bin/pbcopy", [], { input: before ?? "", env: UTF8_CLIPBOARD_ENV, timeout: 1000 });
+  });
+  try {
+    await runPbcopy(text);
+    await execFileAsync("/usr/bin/osascript", [
+      "-e",
+      'tell application "System Events" to key code 9 using command down'
+    ], { timeout: 4000 });
+  } finally {
+    await new Promise((r) => setTimeout(r, PASTE_TIME_MS));
+    const now = await readClipboardSafe();
+    if (now === text || now === null)
+      await runPbcopy(before ?? "").catch(() => {
+        return;
+      });
+    cancelCleanup();
   }
 }
 function refusalOf(cmd) {
@@ -1966,6 +2041,9 @@ async function executeScreenInput(cmd) {
     return refusal;
   if (!getDesktopHostCapabilities().inputControl) {
     return { ok: false, error: "Remote control is currently supported on macOS desktop." };
+  }
+  if (cmd.action === "type" && String(cmd.text ?? "").length > MAX_TYPED_CHARS) {
+    return { ok: false, code: "too_long", error: "The text is too long." };
   }
   let answer = { ok: false, error: "Unsupported screen input action" };
   const run = screenInputQueue.catch(() => {
@@ -2011,7 +2089,7 @@ async function executeScreenInputSerial(cmd) {
           return { ok: true };
         }
         if (action === "type") {
-          const text = String(cmd.text ?? "").slice(0, 2000);
+          const text = String(cmd.text ?? "");
           if (text)
             await rfbClient.sendText(creds, text, isAllowed);
           return { ok: true };
@@ -2036,6 +2114,16 @@ async function executeScreenInputSerial(cmd) {
         }
       }
     }
+    if ((action === "type" || action === "key") && !await isKnownUnlocked(action === "key")) {
+      return {
+        ok: false,
+        code: "locked",
+        error: "The Mac is locked, or does not say whether it is. Save the Screen Sharing login in Stoa Settings → Phone & API to type on its lock screen."
+      };
+    }
+    const lateRefusal = refusalOf(cmd);
+    if (lateRefusal)
+      return lateRefusal;
     if (action === "click" || action === "double_click" || action === "right_click") {
       const display = lastCapturedDisplay && Date.now() - lastCapturedDisplay.at < 15000 ? lastCapturedDisplay : await getActiveMacDisplay();
       const rawX = Number(cmd.x ?? 0.5);
@@ -2100,24 +2188,9 @@ $.CGEventPost($.kCGHIDEventTap, ev);
       return { ok: true };
     }
     if (action === "type") {
-      const text = String(cmd.text ?? "").slice(0, 2000);
-      if (!text)
-        return { ok: true };
-      const prevClipboard = await readClipboardSafe();
-      await runPbcopy(text);
-      try {
-        await execFileAsync("/usr/bin/osascript", [
-          "-e",
-          'tell application "System Events" to key code 9 using command down'
-        ], { timeout: 4000 });
-      } finally {
-        if (prevClipboard) {
-          await new Promise((r) => setTimeout(r, 150));
-          await runPbcopy(prevClipboard).catch(() => {
-            return;
-          });
-        }
-      }
+      const text = String(cmd.text ?? "");
+      if (text)
+        await pasteText(text);
       return { ok: true };
     }
     if (action === "key") {
@@ -2202,6 +2275,8 @@ async function explainRelayFailure() {
     return "unreachable";
   }
 }
+var viewers = new Map;
+var viewerOf = (cmd) => typeof cmd.viewerId === "string" ? cmd.viewerId.slice(0, 64) : "";
 var isStreaming = false;
 var streamRun = 0;
 var frameTimer;
@@ -2236,6 +2311,7 @@ async function sendScreenFrame(force, coalesceIfBusy = false) {
   }
 }
 function stopScreenStream() {
+  viewers.clear();
   isStreaming = false;
   streamRun += 1;
   lastScreenHash = "";
@@ -2262,14 +2338,32 @@ function scheduleNextFrame(run) {
   const intervalMs = sinceInput < 3500 ? 350 : unchangedStreak >= 3 ? 2000 : 750;
   frameTimer = setTimeout(() => void sendScreenFrame(false).catch(() => {}).finally(() => scheduleNextFrame(run)), intervalMs);
 }
-function keepStreaming() {
+function awaitLastViewer() {
   clearTimeout(idleStopTimer);
-  idleStopTimer = setTimeout(pauseScreenStreamForIdle, SCREEN_IDLE_MS);
+  const now = Date.now();
+  for (const [viewer, until] of viewers) {
+    if (until <= now)
+      viewers.delete(viewer);
+  }
+  if (viewers.size === 0)
+    stopScreenStream();
+  else
+    idleStopTimer = setTimeout(pauseScreenStreamForIdle, Math.max(...viewers.values()) - now);
 }
-function startScreenStream() {
-  keepStreaming();
-  if (isStreaming)
+function keepStreaming(viewer) {
+  viewers.set(viewer, Date.now() + SCREEN_IDLE_MS);
+  awaitLastViewer();
+}
+function leaveScreenStream(viewer) {
+  viewers.delete(viewer);
+  awaitLastViewer();
+}
+function startScreenStream(viewer) {
+  keepStreaming(viewer);
+  if (isStreaming) {
+    sendScreenFrame(true, true).catch(() => {});
     return;
+  }
   isStreaming = true;
   const run = ++streamRun;
   lastScreenHash = "";
@@ -2309,11 +2403,11 @@ async function runCommand(cmd) {
   const { type, action } = cmd;
   if (type === "screen_control") {
     if (action === "stop")
-      stopScreenStream();
+      leaveScreenStream(viewerOf(cmd));
     else if (!isScreenShared())
       return SCREEN_OFF;
     else if (action === "start")
-      startScreenStream();
+      startScreenStream(viewerOf(cmd));
     else if (action === "snapshot")
       sendScreenFrame(true, true).catch(() => {});
     return { ok: true };
@@ -2321,8 +2415,8 @@ async function runCommand(cmd) {
   if (type === "screen_input") {
     lastScreenInputAt = Date.now();
     unchangedStreak = 0;
-    if (isStreaming)
-      keepStreaming();
+    if (viewers.has(viewerOf(cmd)))
+      keepStreaming(viewerOf(cmd));
     const result = await executeScreenInput(cmd);
     if (result.ok)
       setTimeout(() => void sendScreenFrame(true, true).catch(() => {}), 260);
@@ -3974,7 +4068,7 @@ async function handlePhoneRequest(req, res, url, ip) {
     const state = latest && !isKnown ? await seal(latest, "state") : null;
     send(200, {
       ok: true,
-      lanIp: lanIp || null,
+      lanIp: getLanIp() || null,
       version,
       capabilities: getDesktopHostCapabilities(),
       state
@@ -4283,8 +4377,10 @@ keepMacAwake();
 sweepStaleScreenFrames();
 if (isRelayConfigured)
   startRelay();
-if (lanIp || hostName)
-  tellHost({ __stoa_lan: lanIp, __stoa_host: hostName });
+var tellAddress = () => tellHost({ __stoa_lan: getLanIp(), __stoa_host: hostName });
+tellAddress();
+if (ALLOW_LAN)
+  watchLanIp(tellAddress);
 var server = http.createServer((req, res) => {
   handleRequest(req, res).catch((err) => {
     const body = { error: { message: errorText(err) } };

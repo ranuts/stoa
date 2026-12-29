@@ -66,13 +66,21 @@ export interface AcpModeInfo {
   description?: string;
 }
 
+/** `own`: as the program itself is configured, with nothing added by Stoa. */
+export type CliPermission = "readonly" | "ask" | "auto" | "own";
+
+export interface AcpConfigValue {
+  value: string;
+  name?: string;
+}
+
 export interface AcpConfigOption {
   id: string;
   name?: string;
   category?: string;
   type?: string;
   currentValue?: string;
-  options?: Array<{ value: string; name?: string }>;
+  options?: Array<AcpConfigValue | { group: string; name?: string; options: AcpConfigValue[] }>;
 }
 
 export interface AcpSessionNewResult {
@@ -195,12 +203,13 @@ export function selectAcpPermissionOption(
  * set in Stoa, so they hold whatever the agent is configured to do.
  */
 export function matchAcpModeId(
-  permissionMode: "readonly" | "ask" | "auto",
+  permissionMode: CliPermission,
   availableModes?: readonly AcpModeInfo[],
   ownMode?: string,
 ): string | null {
   if (!availableModes || availableModes.length === 0) return null;
-  if (permissionMode === "auto" && availableModes.some((m) => m.id === ownMode)) return ownMode ?? null;
+  const usesOwnMode = permissionMode === "auto" || permissionMode === "own";
+  if (usesOwnMode && availableModes.some((m) => m.id === ownMode)) return ownMode ?? null;
   const patterns: RegExp[] =
     permissionMode === "readonly"
       ? [/^plan$/i, /read[-_ ]?only/i, /plan/i]
@@ -214,30 +223,50 @@ export function matchAcpModeId(
   return null;
 }
 
-/**
- * Matches Stoa's `reasoningEffort` to an ACP session's `thought_level` / reasoning
- * `configOption` (if advertised by the ACP server).
- */
-export function matchAcpThoughtLevelOption(
-  effort: string | undefined,
+/** What an option can be set to, whether or not the agent sorted it into groups. */
+export function configValues(option: AcpConfigOption | undefined): AcpConfigValue[] {
+  return (option?.options ?? []).flatMap((o) => ("options" in o ? o.options : [o]));
+}
+
+export function findThoughtLevelOption(
   configOptions?: readonly AcpConfigOption[],
-): { configId: string; value: string } | null {
-  if (!effort || !configOptions || configOptions.length === 0) return null;
-  const opt = configOptions.find(
+): AcpConfigOption | undefined {
+  return configOptions?.find(
     (c) =>
       c.id === "thought_level" ||
       c.category === "thought_level" ||
       /thought|reasoning|effort/i.test(c.id),
   );
-  if (!opt || !Array.isArray(opt.options) || opt.options.length === 0) return null;
+}
+
+export function findModelOption(
+  configOptions?: readonly AcpConfigOption[],
+): AcpConfigOption | undefined {
+  return configOptions?.find((c) => c.id === "model" || c.category === "model");
+}
+
+/**
+ * Matches Stoa's `reasoningEffort` to an ACP session's `thought_level` / reasoning
+ * `configOption` (if advertised by the ACP server). Where thinking cannot be turned off, "none"
+ * gives back `ownLevel`, the level the user configured.
+ */
+export function matchAcpThoughtLevelOption(
+  effort: string | undefined,
+  configOptions?: readonly AcpConfigOption[],
+  ownLevel?: string,
+): { configId: string; value: string } | null {
+  if (!effort || !configOptions || configOptions.length === 0) return null;
+  const opt = findThoughtLevelOption(configOptions);
+  if (!opt) return null;
+  const values = configValues(opt);
   const candidates =
     effort === "xhigh"
       ? ["xhigh", "max", "high"]
       : effort === "none"
-        ? ["none", "off", "minimal", "low"]
+        ? ["none", "off", "minimal", ownLevel ?? "default"]
         : [effort];
   for (const c of candidates) {
-    const hit = opt.options.find(
+    const hit = values.find(
       (o) => o.value.toLowerCase() === c.toLowerCase() || (o.name && o.name.toLowerCase() === c.toLowerCase()),
     );
     if (hit) return { configId: opt.id, value: hit.value };

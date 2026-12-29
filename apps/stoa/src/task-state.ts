@@ -108,3 +108,8 @@ export function writeArgs(call: ToolCallRecord): { path: string; before: string;
     return { path: "", before: "", after: "" };
   }
 }
+
+/** The newest reply of a model. A phone's refused prompt leaves an answer without one, even below a running reply. */
+export function lastReply(thread: Session | undefined): ChatMessage | undefined {
+  return thread?.messages.findLast((m) => m.role === "assistant" && m.modelName !== undefined);
+}

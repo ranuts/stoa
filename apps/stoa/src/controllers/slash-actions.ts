@@ -1,7 +1,7 @@
 import type { SlashCommand } from "../commands";
 import type { SettingsTab } from "../components/EngineDrawer";
 import { tr } from "../i18n";
-import { workspaceScopeName } from "../harness/memory";
+import { scopeCovers, scopeLabel, workspaceScopeName } from "../harness/memory";
 import { compactSession } from "../harness/rag";
 import { nextId, openOrCreateEmptyThread, type AppStore } from "../store/useAppStore";
 import type { Session } from "../types";
@@ -84,9 +84,9 @@ export function dispatchSlashCommand(
     const scope = workspaceScopeName(ctx.workspaceDir);
     store.memories.update((list) => [
       { id: nextId("mem"), content: fact, enabled: true, createdAt: Date.now(), scope },
-      ...list.filter((m) => m.content !== fact),
+      ...list.filter((m) => m.content !== fact || !scopeCovers(m.scope, scope)),
     ]);
-    ctx.showNotice(tr(store.locale(), "notices.memorySaved", { scope }));
+    ctx.showNotice(tr(store.locale(), "notices.memorySaved", { scope: scopeLabel(scope) }));
     return;
   }
   if (cmd.id === "compare") {

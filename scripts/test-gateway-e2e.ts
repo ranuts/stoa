@@ -77,8 +77,8 @@ async function withClockOff<T>(ms: number, work: () => Promise<T>): Promise<T> {
 }
 
 /** The gateway on a Mac whose programs are stand-ins: every picture takes 400 ms and differs from the last. */
-const SCRIPT_WITH_FAKE_SCREEN = EMBEDDED_GATEWAY_SCRIPT.replace(
-  'import { execFile, spawn as spawnChild } from "node:child_process";',
+const scriptWithFakeScreen = (pictureNo: string) => EMBEDDED_GATEWAY_SCRIPT.replace(
+  'import { execFile, execFileSync, spawn as spawnChild } from "node:child_process";',
   `import { writeFileSync } from "node:fs";
   import { EventEmitter } from "node:events";
   Object.defineProperty(globalThis.process, "platform", { value: "darwin" });
@@ -86,10 +86,12 @@ const SCRIPT_WITH_FAKE_SCREEN = EMBEDDED_GATEWAY_SCRIPT.replace(
   let pictures = 0;
   const execFile = (program, args, _options, done) => {
     const isPicture = program.endsWith("screencapture");
-    if (isPicture) writeFileSync(args.at(-1), Buffer.alloc(30000, ++pictures));
+    if (isPicture) console.log("picture-taken");
+    if (isPicture) writeFileSync(args.at(-1), Buffer.alloc(30000, ${pictureNo}));
     setTimeout(() => done(null, { stdout: "{}", stderr: "" }), isPicture ? 400 : 0);
   };`,
 );
+const SCRIPT_WITH_FAKE_SCREEN = scriptWithFakeScreen("++pictures");
 assert(SCRIPT_WITH_FAKE_SCREEN !== EMBEDDED_GATEWAY_SCRIPT, "The stand-ins for the Mac's programs are not in place");
 
 type GatewayInput = GatewayConfig | GatewayMessage | { type: "state"; snapshot: object };
@@ -345,6 +347,36 @@ async function testRelay(): Promise<void> {
     await control("stop");
     await Bun.sleep(500);
     assert((await picturesIn(1500)) === 0, "The stream goes on after it was stopped");
+
+    // Two phones, and a screen on which nothing moves
+    gateway.proc.stdin.end();
+    await gateway.proc.exited;
+    received.length = 0;
+    gateway = start(scriptWithFakeScreen("pictures"), screenDir);
+    gateway.send({ type: "state", snapshot: { sessions: [], permissionMode: "ask" } });
+    gateway.send({ type: "screen_access", enabled: true });
+    await until(() => received.some((m) => m.kind === "state"), "No connection for the unchanging screen");
+    const stillRun = await runOf();
+    const watch = async (action: string, viewerId?: string) => {
+      const ack = await deliver(await command({ type: "screen_control", action, viewerId, _epoch: stillRun }));
+      assert(ack?.ok === true, `The screen command ${action} was refused`);
+    };
+    await watch("start", "phone-1");
+    assert((await picturesIn(3000)) === 1, "An unchanged screen was sent again");
+    await watch("start", "phone-2");
+    assert((await picturesIn(1500)) === 1, "A second viewer of an unchanged screen gets no picture");
+    await watch("stop", "phone-1");
+    // Older phones give no name
+    await watch("stop");
+    const checks = () => gateway.out().split("picture-taken").length;
+    const checksBefore = checks();
+    await Bun.sleep(3000);
+    assert(checks() > checksBefore, "One phone closing the view ended the stream of the other");
+    await watch("stop", "phone-2");
+    await Bun.sleep(500);
+    const checksAfter = checks();
+    await Bun.sleep(2500);
+    assert(checks() === checksAfter, "The stream goes on after its last viewer left");
     await rm(screenDir, { recursive: true, force: true });
 
     // Closed for good: no more attempts

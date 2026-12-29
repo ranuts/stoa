@@ -209,8 +209,13 @@ export function ScheduledPage(props: ScheduledPageProps) {
                   <View class="flex-row items-start justify-between gap-3">
                     <View class="flex-1 min-w-0">
                       <View class="flex-row items-center gap-2">
-                        <Text class="text-sm font-medium text-foreground">{tk().title}</Text>
-                        <View class="px-2 py-0.5 rounded-md bg-secondary border border-border">
+                        <Text
+                          class="shrink min-w-0 text-sm font-medium text-foreground"
+                          style={{ numberOfLines: 2 }}
+                        >
+                          {tk().title}
+                        </Text>
+                        <View class="shrink-0 px-2 py-0.5 rounded-md bg-secondary border border-border">
                           <Text class="text-xs text-muted-foreground">
                             {formatSchedule(tk(), props.locale())}
                           </Text>

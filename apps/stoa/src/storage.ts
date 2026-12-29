@@ -53,6 +53,7 @@ export interface PersistedSettings {
   chromeMcpAutoConnect?: boolean;
   searchApiProvider?: SearchApiProvider;
   permissionMode?: "ask" | "readonly" | "auto";
+  cliFollowsOwn?: boolean;
   midStreamBehavior?: MidStreamBehavior;
   notifyDone?: DoneAlert;
   notifyApproval?: boolean;
@@ -118,10 +119,12 @@ interface PersistedIndex {
   version: 2;
   activeSessionId: string;
   threads: ThreadMeta[];
+  /** Off the list, but their files are only deleted once that cannot be undone. */
+  deleted?: string[];
   settings: PersistedSettings;
 }
 
-export type StorageProblem = "save-failed" | "read-failed" | "index-recovered";
+export type StorageProblem = "save-failed" | "read-failed" | "index-recovered" | "index-restored";
 
 let storageProblemListener: ((problem: StorageProblem) => void) | null = null;
 // Set when existing data could not be read: saving would replace it with defaults.
@@ -130,6 +133,31 @@ let writesBlocked = false;
 /** Registers the UI callback told about storage failures that would otherwise be silent. */
 export function onStorageProblem(listener: ((problem: StorageProblem) => void) | null): void {
   storageProblemListener = listener;
+}
+
+const deletedThreads = new Set<string>();
+
+/** Marks threads whose files are still there, so that they do not count as lost after an early end of the app. */
+export function markThreadsDeleted(ids: string[], isDeleted: boolean): void {
+  let hasRestored = false;
+  for (const id of ids) {
+    if (isDeleted) deletedThreads.add(id);
+    else hasRestored = deletedThreads.delete(id) || hasRestored;
+  }
+  if (hasRestored) threadsRestoredListener?.();
+}
+
+let threadsRestoredListener: (() => void) | null = null;
+/** The index on disk still names a restored thread as deleted, so it has to be saved at once. */
+export function onThreadsRestored(listener: (() => void) | null): void {
+  threadsRestoredListener = listener;
+}
+
+let threadDeletedListener: ((id: string) => void) | null = null;
+
+/** Registers what else is to be deleted once a thread is gone for good. */
+export function onThreadDeleted(listener: ((id: string) => void) | null): void {
+  threadDeletedListener = listener;
 }
 
 function indexFilePath(dataDir = process.dataDir): string | null {
@@ -193,6 +221,7 @@ function normalizeSettings(raw?: Partial<PersistedSettings>): PersistedSettings 
     chromeMcpAutoConnect: raw?.chromeMcpAutoConnect ?? false,
     searchApiProvider: raw?.searchApiProvider ?? "none",
     permissionMode: raw?.permissionMode ?? "ask",
+    cliFollowsOwn: raw?.cliFollowsOwn !== false,
     midStreamBehavior: raw?.midStreamBehavior ?? "supplement",
     notifyDone: raw?.notifyDone ?? "background",
     notifyApproval: raw?.notifyApproval ?? true,
@@ -263,6 +292,20 @@ function safeAttachmentFile(id: string, dataUrl?: string): string {
   return `${base}${suffix}.b64`;
 }
 
+/** Names of attachment files already worked out, because hashing the picture again takes long. */
+const attachmentFiles = new WeakMap<ImageAttachment, { dataUrl: string; fileName: string }>();
+
+function attachmentFileOf(img: ImageAttachment): string {
+  const known = attachmentFiles.get(img);
+  if (known?.dataUrl === img.dataUrl) return known.fileName;
+  const fileName = safeAttachmentFile(img.id, img.dataUrl);
+  attachmentFiles.set(img, { dataUrl: img.dataUrl, fileName });
+  return fileName;
+}
+
+const belongsInFile = (img: ImageAttachment): boolean =>
+  img.dataUrl.startsWith("data:") && img.dataUrl.length > EXTERNALIZE_IMAGE_THRESHOLD;
+
 async function externalizeMessageImages(
   messages: ChatMessage[],
   dataDir = process.dataDir,
@@ -279,11 +322,8 @@ async function externalizeMessageImages(
     let changed = false;
     const nextImgs = [];
     for (const img of m.images) {
-      if (
-        img.dataUrl.startsWith("data:") &&
-        img.dataUrl.length > EXTERNALIZE_IMAGE_THRESHOLD
-      ) {
-        const fileName = safeAttachmentFile(img.id, img.dataUrl);
+      if (belongsInFile(img)) {
+        const fileName = attachmentFileOf(img);
         const fullPath = `${aDir}/${fileName}`;
         try {
           if (!dirEnsured) {
@@ -333,7 +373,10 @@ async function hydrateMessageImages(
         if (!fileName || fileName.includes("/") || fileName.includes("..")) return img;
         try {
           const restored = await fs.readFile(`${aDir}/${fileName}`, "utf8");
-          return restored ? { ...img, dataUrl: restored } : img;
+          if (!restored) return img;
+          const shown = { ...img, dataUrl: restored };
+          attachmentFiles.set(shown, { dataUrl: restored, fileName });
+          return shown;
         } catch {
           return img;
         }
@@ -359,41 +402,60 @@ function parseThreadLines(raw: string): { messages: ChatMessage[]; corrupted: bo
   return { messages, corrupted };
 }
 
+interface LoadedThread {
+  messages: ChatMessage[];
+  /** The file already holds what saving these messages would write. */
+  isIntact: boolean;
+}
+
 /** Reads one thread. A missing file is an empty thread; an unreadable one throws. */
 async function loadThreadMessages(
   dir: string,
   id: string,
   dataDir = process.dataDir,
-): Promise<ChatMessage[]> {
+): Promise<LoadedThread> {
   const file = `${dir}/${safeThreadFile(id)}`;
-  if (!(await fs.exists(file))) return [];
+  if (!(await fs.exists(file))) return { messages: [], isIntact: false };
   const raw = await fs.readFile(file, "utf8");
   const { messages, corrupted } = parseThreadLines(raw);
   // The next save drops unparsable lines, so keep the original next to it.
   if (corrupted) await fs.writeFile(`${file}.corrupt-${Date.now().toString(36)}`, raw);
-  return hydrateMessageImages(messages, dataDir);
+  const isIntact = !corrupted && !messages.some((m) => m.images?.some(belongsInFile));
+  return { messages: await hydrateMessageImages(messages, dataDir), isIntact };
 }
+
+/** What each thread file holds. The lines are missing for a thread that was only read so far. */
+const savedThreads = new Map<string, { messages: ChatMessage[]; lines?: string[] }>();
+// Counts what makes a read that is still under way say nothing about the files any more
+let filesChanged = 0;
 
 const EAGER_THREAD_LOAD_LIMIT = 12;
 
+/** Reads a thread that is about to be opened. */
 export async function hydrateSessionMessages(
   id: string,
   dataDir = process.dataDir,
 ): Promise<ChatMessage[]> {
   const tDir = threadsDirPath(dataDir);
   if (!tDir) return [];
-  return loadThreadMessages(tDir, id, dataDir);
+  const before = filesChanged;
+  const { messages, isIntact } = await loadThreadMessages(tDir, id, dataDir);
+  const isCurrent = before === filesChanged && !savedThreads.get(id)?.lines;
+  if (isIntact && isCurrent) savedThreads.set(id, { messages });
+  return messages;
 }
 
 /** Returns `sessions` with every lazily loaded thread read from disk. Rejects if one is unreadable. */
 export async function withLoadedMessages(sessions: Session[]): Promise<Session[]> {
+  const tDir = threadsDirPath();
   const out: Session[] = [];
   for (const s of sessions) {
-    out.push(
-      s.messagesLoaded === false
-        ? { ...s, messages: await hydrateSessionMessages(s.id), messagesLoaded: true }
-        : s,
-    );
+    if (s.messagesLoaded !== false) {
+      out.push(s);
+      continue;
+    }
+    const messages = tDir ? (await loadThreadMessages(tDir, s.id)).messages : [];
+    out.push({ ...s, messages, messagesLoaded: true });
   }
   return out;
 }
@@ -410,6 +472,12 @@ function buildSearchSnippet(messages: ChatMessage[]): string {
 
 const WEB_STATE_STORAGE_KEY = "stoa.web.state.v2";
 
+async function readThreadFile(file: string): Promise<{ messages: ChatMessage[]; updatedAt: number }> {
+  const { messages } = parseThreadLines(await fs.readFile(file, "utf8"));
+  const stat = await fs.stat(file);
+  return { messages, updatedAt: Number(stat.mtimeMs) || Date.now() };
+}
+
 /** Finds non-empty thread files the index no longer lists. */
 async function recoverOrphanThreads(tDir: string, knownFiles: Set<string>): Promise<Session[]> {
   const names = await fs.readdir(tDir).catch(() => [] as string[]);
@@ -417,15 +485,13 @@ async function recoverOrphanThreads(tDir: string, knownFiles: Set<string>): Prom
   for (const name of names) {
     if (!name.endsWith(".jsonl") || knownFiles.has(name)) continue;
     try {
-      const file = `${tDir}/${name}`;
-      const { messages } = parseThreadLines(await fs.readFile(file, "utf8"));
+      const { messages, updatedAt } = await readThreadFile(`${tDir}/${name}`);
       if (messages.length === 0) continue;
-      const stat = await fs.stat(file);
       const firstUser = messages.find((m) => m.role === "user" && m.content.trim());
       out.push({
         id: name.slice(0, -".jsonl".length),
         title: firstUser?.content.trim().slice(0, 32) ?? "",
-        updatedAt: Number(stat.mtimeMs) || Date.now(),
+        updatedAt,
         messages: [],
         messagesLoaded: false,
         searchSnippet: buildSearchSnippet(messages),
@@ -447,14 +513,64 @@ async function setAsideCorruptIndex(idxPath: string, raw: string): Promise<boole
   }
 }
 
+const indexBackupPath = (idxPath: string) => `${idxPath}.bak`;
+let lastBackupJson = "";
+
+/**
+ * What the backup of the index holds: everything that cannot be read from the thread files again.
+ * It leaves out what changes with every key or message, so it is seldom written and has no text of
+ * a conversation in it.
+ */
+function backupJsonOf(index: Partial<PersistedIndex>): string {
+  const { activeSessionId: _active, threads = [], ...rest } = index;
+  return JSON.stringify({
+    ...rest,
+    threads: threads.map(({ draft: _draft, searchSnippet: _snippet, updatedAt: _updated, ...kept }) => kept),
+  });
+}
+
+/** Only ever called with an index that was read or written without a problem. */
+async function saveIndexBackup(idxPath: string, index: Partial<PersistedIndex>): Promise<void> {
+  const json = backupJsonOf(index);
+  if (json === lastBackupJson) return;
+  try {
+    await atomicWriteText(indexBackupPath(idxPath), json);
+    lastBackupJson = json;
+  } catch {
+    // The next save tries again
+  }
+}
+
+/** The index as its backup knows it, without threads whose file is gone; null without a usable backup. */
+async function readIndexBackup(idxPath: string, tDir: string): Promise<Partial<PersistedIndex> | null> {
+  let index: Partial<PersistedIndex> | null;
+  try {
+    index = JSON.parse(await fs.readFile(indexBackupPath(idxPath), "utf8")) as Partial<PersistedIndex> | null;
+  } catch {
+    return null;
+  }
+  if (!index || !Array.isArray(index.threads)) return null;
+  const threads: ThreadMeta[] = [];
+  for (const meta of index.threads) {
+    const file = `${tDir}/${safeThreadFile(meta.id)}`;
+    if (!(await fs.exists(file).catch(() => false))) continue;
+    const read = await readThreadFile(file).catch(() => null);
+    threads.push(
+      read ? { ...meta, updatedAt: read.updatedAt, searchSnippet: buildSearchSnippet(read.messages) } : meta,
+    );
+  }
+  return { ...index, threads };
+}
+
 export async function loadPersistedState(
   dataDir = process.dataDir,
 ): Promise<PersistedState | null> {
   writesBlocked = false;
   lastSavedIndexJson = "";
-  lastSavedMessageHash.clear();
-  lastSavedMessagesRef.clear();
-  lastSavedMessagesMeta.clear();
+  lastBackupJson = "";
+  deletedThreads.clear();
+  savedThreads.clear();
+  filesChanged++;
   lastSavedAttachments.clear();
   const idxPath = indexFilePath(dataDir);
   const tDir = threadsDirPath(dataDir);
@@ -479,28 +595,45 @@ export async function loadPersistedState(
   try {
     let parsed: Partial<PersistedIndex> = {};
     let hasIndexFile = false;
+    let isDamaged = false;
     if (await fs.exists(idxPath)) {
-      hasIndexFile = true;
       const raw = await fs.readFile(idxPath, "utf8");
       try {
         const value = JSON.parse(raw) as Partial<PersistedIndex> | null;
         if (!value || typeof value !== "object") throw new Error("Invalid index");
         parsed = value;
+        hasIndexFile = true;
+        lastSavedIndexJson = raw;
       } catch {
-        hasIndexFile = false;
+        isDamaged = true;
         if (!(await setAsideCorruptIndex(idxPath, raw))) {
           writesBlocked = true;
           storageProblemListener?.("read-failed");
           return null;
         }
-        storageProblemListener?.("index-recovered");
       }
     }
+    if (hasIndexFile && Array.isArray(parsed.threads)) {
+      lastBackupJson = await fs.readFile(indexBackupPath(idxPath), "utf8").catch(() => "");
+      await saveIndexBackup(idxPath, parsed);
+    } else if (!hasIndexFile) {
+      const backup = await readIndexBackup(idxPath, tDir);
+      if (backup) {
+        parsed = backup;
+        hasIndexFile = true;
+      }
+      if (backup) storageProblemListener?.("index-restored");
+      else if (isDamaged) storageProblemListener?.("index-recovered");
+    }
     const threads = Array.isArray(parsed.threads) ? parsed.threads : [];
+    const listed = new Set(threads.map((t) => t.id));
+    const deleted = (Array.isArray(parsed.deleted) ? parsed.deleted : []).filter((id) => !listed.has(id));
     const recovered = await recoverOrphanThreads(
       tDir,
-      new Set(threads.map((t) => safeThreadFile(t.id))),
+      new Set([...listed, ...deleted].map(safeThreadFile)),
     );
+    markThreadsDeleted(deleted, true);
+    if (dataDir === process.dataDir) for (const id of deleted) void deletePersistedThread(id);
     if (threads.length === 0 && recovered.length === 0) {
       if (hasIndexFile && parsed.settings) {
         return {
@@ -527,7 +660,7 @@ export async function loadPersistedState(
         let messages: ChatMessage[] = [];
         if (shouldEagerLoad) {
           try {
-            messages = await loadThreadMessages(tDir, meta.id, dataDir);
+            messages = await hydrateSessionMessages(meta.id, dataDir);
           } catch {
             unreadable = true;
             return { ...meta, messages: [], messagesLoaded: false, loadError: true };
@@ -587,9 +720,6 @@ async function saveAttachments(dataDir: string, id: string, input: Attachments):
   lastSavedAttachments.set(id, { docs, images });
 }
 
-const lastSavedMessageHash = new Map<string, string>();
-const lastSavedMessagesRef = new Map<string, ChatMessage[]>();
-const lastSavedMessagesMeta = new Map<string, { count: number; lastId: string }>();
 let lastSavedIndexJson = "";
 let saveQueue: Promise<void> = Promise.resolve();
 let tmpWriteSeq = 0;
@@ -607,7 +737,7 @@ async function threadsShowing(tDir: string, toolCallIds: string[]): Promise<Map<
 }
 
 /**
- * Deletes everything kept for a removed session (messages, attachments, undo backups)
+ * Deletes everything kept for a removed session (messages, attachments, undo backups, engine cache)
  * so deleted conversations never linger on disk. Serialized on `saveQueue` to
  * prevent an in-flight save from recreating a deleted thread file.
  */
@@ -615,13 +745,15 @@ export function deletePersistedThread(id: string): Promise<void> {
   saveQueue = saveQueue
     .catch(() => undefined)
     .then(async () => {
-      lastSavedMessageHash.delete(id);
-      lastSavedMessagesRef.delete(id);
-      lastSavedMessagesMeta.delete(id);
+      savedThreads.delete(id);
+      filesChanged++;
       lastSavedAttachments.delete(id);
       const tDir = threadsDirPath();
       if (!tDir || !process.dataDir) return;
-      await fs.unlink(`${tDir}/${safeThreadFile(id)}`).catch(() => undefined);
+      threadDeletedListener?.(id);
+      const file = `${tDir}/${safeThreadFile(id)}`;
+      await fs.unlink(file).catch(() => undefined);
+      if (!(await fs.exists(file).catch(() => true))) deletedThreads.delete(id);
       await fs.unlink(composerFile(process.dataDir, id)).catch(() => undefined);
       await deleteThreadBackups(id, (toolCallIds) => threadsShowing(tDir, toolCallIds));
     });
@@ -643,6 +775,17 @@ async function atomicWriteText(targetPath: string, content: string): Promise<voi
     await fs.unlink(tmpPath).catch(() => undefined);
     throw err;
   }
+}
+
+// Messages are replaced, never changed in place, so the line of one stays right
+const savedLines = new WeakMap<ChatMessage, string>();
+
+function lineOf(message: ChatMessage): string {
+  const known = savedLines.get(message);
+  if (known !== undefined) return known;
+  const line = JSON.stringify(message);
+  savedLines.set(message, line);
+  return line;
 }
 
 export function savePersistedState(
@@ -706,6 +849,7 @@ export function savePersistedState(
                 ? s.searchSnippet
                 : buildSearchSnippet(s.messages) || s.searchSnippet,
           })),
+          ...(deletedThreads.size > 0 ? { deleted: [...deletedThreads] } : {}),
           settings: state.settings,
         };
         const indexJson = JSON.stringify(index, null, 2);
@@ -713,73 +857,22 @@ export function savePersistedState(
           await atomicWriteText(idxPath, indexJson);
           lastSavedIndexJson = indexJson;
         }
+        await saveIndexBackup(idxPath, index);
 
         // Clean up caches for removed sessions
-        for (const cachedId of lastSavedMessageHash.keys()) {
-          if (!activeIds.has(cachedId)) {
-            lastSavedMessageHash.delete(cachedId);
-            lastSavedMessagesRef.delete(cachedId);
-            lastSavedMessagesMeta.delete(cachedId);
-          }
+        for (const cachedId of savedThreads.keys()) {
+          if (!activeIds.has(cachedId)) savedThreads.delete(cachedId);
         }
 
-        for (const session of state.sessions) {
-          if (session.messagesLoaded === false) continue;
-          if (lastSavedMessagesRef.get(session.id) === session.messages) continue;
-          const prevRef = lastSavedMessagesRef.get(session.id);
-          const prevMeta = lastSavedMessagesMeta.get(session.id);
-          const threadPath = `${tDir}/${safeThreadFile(session.id)}`;
-
-          // Append-only fast path: when only new messages were appended after a previously saved prefix
-          const canAppendOnly =
-            Boolean(prevRef && prevMeta && prevMeta.count > 0 && session.messages.length > prevMeta.count) &&
-            prevRef!.every((m, idx) => session.messages[idx] === m) &&
-            session.messages[prevMeta!.count - 1]?.id === prevMeta!.lastId;
-
-          if (canAppendOnly) {
-            const appended = await externalizeMessageImages(
-              session.messages.slice(prevMeta!.count),
-              dataDir,
-            );
-            const appendChunk = `\n${appended.map((m) => JSON.stringify(m)).join("\n")}`;
-            try {
-              const existing = await fs.readFile(threadPath, "utf8");
-              await atomicWriteText(threadPath, `${existing}${appendChunk}`);
-              const lastMsg = session.messages[session.messages.length - 1];
-              lastSavedMessagesRef.set(session.id, session.messages);
-              lastSavedMessagesMeta.set(session.id, {
-                count: session.messages.length,
-                lastId: lastMsg?.id ?? "",
-              });
-              lastSavedMessageHash.set(
-                session.id,
-                `${session.updatedAt ?? 0}:${session.messages.length}:append:${lastMsg?.id ?? ""}`,
-              );
-              continue;
-            } catch {
-              // Fall through to full atomic rewrite if file missing or append failed
-            }
-          }
-
-          const prepared = await externalizeMessageImages(session.messages, dataDir);
-          const jsonl = prepared.map((m) => JSON.stringify(m)).join("\n");
-          let fnv = 0x811c9dc5;
-          for (let ci = 0; ci < jsonl.length; ci++) {
-            fnv ^= jsonl.charCodeAt(ci);
-            fnv = Math.imul(fnv, 0x01000193);
-          }
-          const hash = `${session.updatedAt ?? 0}:${session.messages.length}:${jsonl.length}:${(fnv >>> 0).toString(16)}`;
-          if (lastSavedMessageHash.get(session.id) === hash) {
-            lastSavedMessagesRef.set(session.id, session.messages);
-            continue;
-          }
-          await atomicWriteText(threadPath, jsonl);
-          lastSavedMessageHash.set(session.id, hash);
-          lastSavedMessagesRef.set(session.id, session.messages);
-          lastSavedMessagesMeta.set(session.id, {
-            count: session.messages.length,
-            lastId: session.messages[session.messages.length - 1]?.id ?? "",
-          });
+        for (const { id, messages, messagesLoaded } of state.sessions) {
+          if (messagesLoaded === false) continue;
+          const saved = savedThreads.get(id);
+          if (saved?.messages === messages) continue;
+          const lines = (await externalizeMessageImages(messages, dataDir)).map(lineOf);
+          const isSame =
+            saved?.lines?.length === lines.length && lines.every((line, i) => line === saved.lines?.[i]);
+          if (!isSame) await atomicWriteText(`${tDir}/${safeThreadFile(id)}`, lines.join("\n"));
+          savedThreads.set(id, { messages, lines });
         }
       } catch {
         storageProblemListener?.("save-failed");

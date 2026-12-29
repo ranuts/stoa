@@ -32,6 +32,14 @@ test("thinking shows next to the composer while it is on", async () => {
   expect(app.texts().some((text) => text.includes(en.task.thinkTag))).toBe(true);
 });
 
+test("the permission a CLI really runs with shows next to the composer", async () => {
+  const app = await openApp();
+  const shows = () => app.texts().some((text) => text.includes("Claude Code: auto"));
+  expect(shows()).toBe(false);
+  await app.press("use claude");
+  expect(shows()).toBe(true);
+});
+
 test("steps set to stay folded show one line while it works, until the user opens them", async () => {
   const app = await openApp();
   const steps = () => app.texts().filter((text) => text.includes("src")).length;

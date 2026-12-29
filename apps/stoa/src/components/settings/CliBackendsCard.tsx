@@ -1,8 +1,13 @@
-import { Clipboard, effect, signal, Text, View } from "nsh";
+import { Clipboard, effect, lifecycle, signal, Text, untracked, View } from "nsh";
 import { CLI_AGENT_DEFINITIONS, detectedCliAgents, type DetectedCliAgent } from "../../cli-backend";
 import { tr, type I18nKey, type Locale } from "../../i18n";
 import { refreshCliStatus } from "../../store/cli-status";
 import type { CloudConfig, RouteTarget } from "../../types";
+
+/** Often enough to notice a sign-in at once; every scan starts a dozen programs. */
+const SIGN_IN_MIN_AGE_MS = 5_000;
+
+const needsSignIn = (cli: DetectedCliAgent) => cli.installed && cli.authStatus === "needs_login";
 
 export interface CliBackendsCardProps {
   desktop: boolean;
@@ -15,9 +20,11 @@ export interface CliBackendsCardProps {
   onSetProviderModels: (providerId: string, models: string[]) => void;
   onActivateCloudModel: (providerId: string, baseUrl: string, model: string) => void;
   onNotice: (msg: string) => void;
+  refresh?: (opts?: { minAgeMs?: number }) => Promise<DetectedCliAgent[]>;
 }
 
 export function CliBackendsCard(props: CliBackendsCardProps) {
+  const refresh = props.refresh ?? refreshCliStatus;
   const scanningClis = signal<boolean>(false);
   const detectedClis = () => detectedCliAgents() ?? [];
   let cliAutoScanned = false;
@@ -29,7 +36,7 @@ export function CliBackendsCard(props: CliBackendsCardProps) {
     if (scanningClis()) return;
     scanningClis.set(true);
     try {
-      const found = await refreshCliStatus();
+      const found = await refresh();
       if (!silent) {
         const readyCount = found.filter((c) => c.authStatus === "ready").length;
         const installedCount = found.filter((c) => c.installed).length;
@@ -50,6 +57,19 @@ export function CliBackendsCard(props: CliBackendsCardProps) {
       void handleDetectClis(true);
     }
   });
+
+  // The user signs in elsewhere and comes back
+  effect(() => {
+    if (!props.desktop || lifecycle() !== "active") return;
+    if (!untracked(detectedClis).some(needsSignIn)) return;
+    void refresh({ minAgeMs: SIGN_IN_MIN_AGE_MS }).catch(() => undefined);
+  });
+
+  const handleCopySignIn = (cli: DetectedCliAgent) => {
+    void Clipboard.writeText(cli.loginCmd).then(() =>
+      props.onNotice(L("models.cliSignInCopied", { cmd: cli.loginCmd })),
+    );
+  };
 
   const handleConnectCliAgent = (cli: DetectedCliAgent) => {
     const def = CLI_AGENT_DEFINITIONS[cli.id];
@@ -90,7 +110,7 @@ export function CliBackendsCard(props: CliBackendsCardProps) {
                 props.routeTarget() === "cloud" &&
                 props.cloudConfig().baseUrl === cliBaseUrl();
               const isReady = () => cli().authStatus === "ready";
-              const needsLogin = () => cli().installed && cli().authStatus === "needs_login";
+              const needsLogin = () => needsSignIn(cli());
               const dotClass = () =>
                 isReady()
                   ? "bg-emerald-500"
@@ -109,12 +129,9 @@ export function CliBackendsCard(props: CliBackendsCardProps) {
                 if (!cli().installed) return cli().installCmd;
                 const parts: string[] = [];
                 if (cli().version) parts.push(cli().version);
-                if (cli().accountLabel) {
-                  parts.push(cli().accountLabel!);
-                } else if (needsLogin()) {
-                  parts.push(L("models.cliLoginPrompt", { cmd: cli().loginCmd }));
-                }
-                if (cli().discoveredModels.length > 0) {
+                if (needsLogin()) parts.push(L("models.cliLoginPrompt"));
+                else if (cli().accountLabel) parts.push(cli().accountLabel!);
+                if (!needsLogin() && cli().discoveredModels.length > 0) {
                   parts.push(L("models.cliModelCount", { count: cli().discoveredModels.length }));
                 }
                 return parts.join(" · ");
@@ -129,13 +146,13 @@ export function CliBackendsCard(props: CliBackendsCardProps) {
                     <View class="flex-1 min-w-0">
                       <View class="flex-row items-center gap-1.5">
                         <Text
-                          class="text-xs font-medium text-foreground"
+                          class="shrink min-w-0 text-xs font-medium text-foreground"
                           style={{ numberOfLines: 1 }}
                         >
                           {zh() ? cli().labelZh : cli().label}
                         </Text>
                         <View
-                          class={`px-1.5 py-0.5 rounded ${
+                          class={`shrink-0 px-1.5 py-0.5 rounded ${
                             isReady()
                               ? "bg-emerald-500/15"
                               : needsLogin()
@@ -156,14 +173,14 @@ export function CliBackendsCard(props: CliBackendsCardProps) {
                           </Text>
                         </View>
                         <If when={cli().transport === "acp"}>
-                          <View class="px-1.5 py-0.5 rounded bg-accent/15">
+                          <View class="shrink-0 px-1.5 py-0.5 rounded bg-accent/15">
                             <Text class="text-xs font-medium text-accent">ACP</Text>
                           </View>
                         </If>
                         <If when={cli().installed && cli().transport === "cli" && Boolean(cli().acpAdapterInstallCmd)}>
                           <View
                             role="button"
-                            class="px-1.5 py-0.5 rounded bg-muted hover:bg-border/60 active:scale-95"
+                            class="shrink-0 px-1.5 py-0.5 rounded bg-muted hover:bg-border/60 active:scale-95"
                             onPress={() => {
                               const cmd = cli().acpAdapterInstallCmd;
                               if (!cmd) return;
@@ -178,14 +195,14 @@ export function CliBackendsCard(props: CliBackendsCardProps) {
                       </View>
                       <Text
                         class="text-xs text-muted-foreground mt-0.5"
-                        style={{ numberOfLines: 1 }}
+                        style={{ numberOfLines: needsLogin() ? 3 : 1 }}
                       >
                         {subtitleText()}
                       </Text>
                     </View>
                   </View>
                   <View class="flex-row items-center gap-1.5 shrink-0">
-                    <If when={!isReady()}>
+                    <If when={!isReady() && !needsLogin()}>
                       <View
                         role="button"
                         class="px-2 py-1 rounded-md bg-background border border-border/80 hover:bg-muted/80 active:scale-95"
@@ -201,7 +218,18 @@ export function CliBackendsCard(props: CliBackendsCardProps) {
                         </Text>
                       </View>
                     </If>
-                    <If when={cli().installed}>
+                    <If when={needsLogin()}>
+                      <View
+                        role="button"
+                        class="px-2.5 py-1 rounded-md bg-primary hover:opacity-90 active:scale-95"
+                        onPress={() => handleCopySignIn(cli())}
+                      >
+                        <Text class="text-xs font-medium text-primary-foreground">
+                          {L("models.cliCopyLogin")}
+                        </Text>
+                      </View>
+                    </If>
+                    <If when={cli().installed && !needsLogin()}>
                       <View
                         role="button"
                         class={`px-2.5 py-1 rounded-md active:scale-95 ${

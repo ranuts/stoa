@@ -27,11 +27,21 @@ export function PrivacyTab(props: SettingsModalProps) {
             desc={L("settings.defaultPermDesc")}
             value={props.permissionMode}
             options={[
-              { id: "ask", label: L("composer.permAsk") },
-              { id: "readonly", label: L("composer.permReadonly") },
-              { id: "auto", label: L("composer.permAuto") },
+              { id: "ask", label: L("task.permShortAsk") },
+              { id: "auto", label: L("task.permShortAuto") },
+              { id: "readonly", label: L("task.permShortReadonly") },
             ]}
             onChange={props.onSetPermissionMode}
+          />
+          <SegmentedRow
+            label={L("perm.cliLabel")}
+            desc={L("perm.cliDesc")}
+            value={() => (props.cliFollowsOwn() ? "own" : "same")}
+            options={[
+              { id: "own", label: L("perm.cliOwn") },
+              { id: "same", label: L("perm.cliSame") },
+            ]}
+            onChange={(next) => props.onSetCliFollowsOwn(next === "own")}
           />
           <SwitchRow
             label={L("advanced.localTools")}

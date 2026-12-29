@@ -99,14 +99,21 @@ async function startGateway(config: Partial<GatewayConfig> = {}, program = scrip
     port,
   });
   const reader = proc.stdout.getReader();
-  for (let out = ""; !out.includes("__stoa_ready"); ) {
+  let out = "";
+  while (!out.includes("__stoa_ready")) {
     const { value, done } = await reader.read();
     if (done) throw new Error(`The gateway ended early: ${out}`);
     out += new TextDecoder().decode(value);
   }
   void (async () => {
-    while (!(await reader.read()).done);
+    for (let read = await reader.read(); !read.done; read = await reader.read()) out += new TextDecoder().decode(read.value);
   })();
+  /** What the gateway told the desktop app under this name. */
+  const told = (name: string) =>
+    out
+      .split("\n")
+      .filter((l) => l.includes(`"${name}"`) && l.endsWith("}"))
+      .map((l) => JSON.parse(l) as Json);
   const base = `http://127.0.0.1:${port}`;
   const post = (route: string, body: Json, headers: Record<string, string> = {}) =>
     fetch(`${base}${route}`, {
@@ -114,7 +121,19 @@ async function startGateway(config: Partial<GatewayConfig> = {}, program = scrip
       headers: { "x-api-key": TOKEN, ...headers },
       body: JSON.stringify(body),
     });
-  return { base, post, send };
+  return { base, post, send, told };
+}
+
+const PHONE = { Authorization: `Bearer ${PHONE_TOKEN}`, "X-Stoa-Client-Id": "phone-1" };
+/** Sends commands as a phone on the same Wi-Fi does. */
+async function phoneOf(base: string) {
+  const status = (await (await fetch(`${base}/stoa/v1/status`, { headers: PHONE })).json()) as { version: string };
+  const _epoch = status.version.slice(0, 13);
+  return async (cmd: Json) => {
+    const envelope = await encryptE2eeJson({ _epoch, ...cmd }, E2EE, "command");
+    const res = await fetch(`${base}/stoa/v1/command`, { method: "POST", headers: PHONE, body: JSON.stringify(envelope) });
+    return (await res.json()) as CommandAnswer;
+  };
 }
 
 const cloud = (baseUrl = CLOUD): Partial<GatewayConfig> => ({ cloudUpstream: baseUrl, cloudApiKey: "cloud-key" });
@@ -584,6 +603,101 @@ describe("a long prompt while Anthropic is the only cloud provider", () => {
   });
 });
 
+describe("prompts from a phone", () => {
+  async function pair() {
+    const gateway = await startGateway({ allowLan: true });
+    const prompts = async () => {
+      await Bun.sleep(50);
+      return gateway.told("__stoa_remote");
+    };
+    return { ...gateway, command: await phoneOf(gateway.base), prompts };
+  }
+  const png = (size = 8) => ({ id: "i", name: "a.png", mimeType: "image/png", dataUrl: `data:image/png;base64,${"A".repeat(size)}` });
+
+  test("one sent again under its id runs once; others run each time", async () => {
+    const { command, prompts } = await pair();
+    const prompt = { type: "prompt", text: "hi", requestId: "r1" };
+    for (let i = 0; i < 3; i++) expect((await command(prompt)).ok).toBe(true);
+    await command({ ...prompt, requestId: "r2" });
+    for (let i = 0; i < 2; i++) await command({ type: "prompt", text: "old phone" });
+    expect((await prompts()).map((p) => p.text)).toEqual(["hi", "hi", "old phone", "old phone"]);
+  });
+
+  test("a refused one is not remembered as one that ran", async () => {
+    const { command, prompts } = await pair();
+    expect((await command({ type: "prompt", text: "a".repeat(32_001), requestId: "r1" })).code).toBe("too_long");
+    expect((await command({ type: "prompt", text: "short", requestId: "r1" })).ok).toBe(true);
+    expect((await prompts()).map((p) => p.text)).toEqual(["short"]);
+  });
+
+  test("text over the limit is refused, not cut", async () => {
+    const { command, prompts } = await pair();
+    expect((await command({ type: "prompt", text: "a".repeat(32_000) })).ok).toBe(true);
+    expect((await command({ type: "answer", questionId: "q", text: "a".repeat(8000) })).ok).toBe(true);
+    expect((await command({ type: "answer", questionId: "q", text: "a".repeat(8001) })).code).toBe("too_long");
+    expect((await prompts()).map((p) => String(p.text).length)).toEqual([32_000, 8000]);
+  });
+
+  test("images are taken all together or not at all", async () => {
+    const { command, prompts } = await pair();
+    const send = (images: unknown[]) => command({ type: "prompt", text: "look", images });
+    expect((await send(Array(5).fill(png()))).code).toBe("too_many_images");
+    expect((await send([png(), { ...png(), mimeType: "image/heic" }])).code).toBe("image_type");
+    expect((await send([png(), { ...png(), dataUrl: "file:///etc/hosts" }])).code).toBe("image_type");
+    expect((await send([png(), png(2 * 1024 * 1024)])).code).toBe("images_too_large");
+    expect((await send([png(), null])).ok).toBe(false);
+    expect((await send(Array(4).fill(png()))).ok).toBe(true);
+    expect((await prompts()).map((p) => (p.images as unknown[]).length)).toEqual([4]);
+  });
+
+  test("a local model that is gone is refused", async () => {
+    const { command, prompts, send } = await pair();
+    const model = { id: "local:here", label: "Here", provider: "Local", kind: "local", active: false };
+    const cloud = { id: "cloud:openai:gpt", label: "GPT", provider: "OpenAI", kind: "cloud", active: false };
+    send({ type: "state", snapshot: { sessions: [], availableModels: [model, cloud] } } as unknown as GatewayMessage);
+    await Bun.sleep(50);
+    for (const modelId of ["local:gone", "cloud:openai:gone", "nonsense"]) {
+      expect((await command({ type: "select_model", modelId })).code).toBe("model_gone");
+    }
+    for (const modelId of ["local:here", "cloud:openai:gpt"]) {
+      expect((await command({ type: "select_model", modelId })).ok).toBe(true);
+    }
+    expect((await prompts()).map((p) => p.modelId)).toEqual(["local:here", "cloud:openai:gpt"]);
+  });
+});
+
+test("the desktop learns when its Wi-Fi address changes, and only then", async () => {
+  const dir = await mkdtemp(path.join(os.tmpdir(), "stoa-net-test-"));
+  const file = path.join(dir, "address");
+  await writeFile(file, "192.168.1.5");
+  try {
+    const { base, told } = await startGateway(
+      { allowLan: true },
+      `import testOs from "node:os";
+import { readFileSync as readAddress } from "node:fs";
+testOs.networkInterfaces = () => {
+  const address = readAddress(${JSON.stringify(file)}, "utf8");
+  return address ? { en0: [{ family: "IPv4", internal: false, address }] } : {};
+};
+const realInterval = globalThis.setInterval;
+globalThis.setInterval = (work, ms) => realInterval(work, ms / 1000);
+${script}`,
+    );
+    const addresses = () => told("__stoa_lan").map((e) => e.__stoa_lan);
+    await Bun.sleep(150);
+    expect(addresses()).toEqual(["192.168.1.5"]);
+    await writeFile(file, "10.0.0.7");
+    await Bun.sleep(150);
+    expect(addresses()).toEqual(["192.168.1.5", "10.0.0.7"]);
+    expect((await (await fetch(`${base}/stoa/v1/status`, { headers: PHONE })).json()) as Json).toMatchObject({ lanIp: "10.0.0.7" });
+    await writeFile(file, "");
+    await Bun.sleep(150);
+    expect(addresses().slice(2)).toEqual([""]);
+  } finally {
+    await rm(dir, { recursive: true, force: true });
+  }
+});
+
 describe("remote screen through Screen Sharing", () => {
   const LOGIN_FAILED = "macOS Screen Sharing login failed";
   let dir = "";
@@ -647,13 +761,25 @@ describe("remote screen through Screen Sharing", () => {
     { phoneScreenControl = true, rfbPassword = "outdated" }: Partial<GatewayConfig> = {},
   ) {
     await setSession(session);
+    await setClipboard("");
     const fakes = `import { appendFileSync, readFileSync, writeFileSync } from "node:fs";
 import { EventEmitter } from "node:events";
 Object.defineProperty(globalThis.process, "platform", { value: "darwin" });
-const spawnChild = () => new EventEmitter();
+const CLIPBOARD = ${JSON.stringify(path.join(dir, "clipboard"))};
+const spawnChild = (program) => {
+  const child = new EventEmitter();
+  if (program.endsWith("pbcopy")) {
+    child.stdin = { end: (text) => { writeFileSync(CLIPBOARD, text); setTimeout(() => child.emit("close", 0), 0); } };
+  }
+  return child;
+};
+const execFileSync = (_program, _args, { input }) => writeFileSync(CLIPBOARD, input);
 const execFile = (program, args, _options, done) => {
   const code = args.join(" ");
   let stdout = "{}";
+  if (program.endsWith("pbpaste")) stdout = readFileSync(CLIPBOARD, "utf8");
+  if (code.includes("key code 9 ")) appendFileSync(${JSON.stringify(path.join(dir, "pasted.log"))}, readFileSync(CLIPBOARD, "utf8") + "\\n");
+  if (code.includes("CGSessionCopyCurrentDictionary")) appendFileSync(${JSON.stringify(path.join(dir, "lock-checks.log"))}, "check\\n");
   if (program.endsWith("screencapture")) writeFileSync(args.at(-1), Buffer.alloc(30000, 9));
   else if (code.includes("CGSessionCopyCurrentDictionary")) stdout = readFileSync(${JSON.stringify(path.join(dir, "session.json"))}, "utf8");
   else if (code.includes("CGEventPost") || code.includes("key code")) appendFileSync(${JSON.stringify(path.join(dir, "input.log"))}, "input\\n");
@@ -661,7 +787,7 @@ const execFile = (program, args, _options, done) => {
 };`;
     const { port } = screenSharing.address() as net.AddressInfo;
     const program = script
-      .replace('import { execFile, spawn as spawnChild } from "node:child_process";', () => fakes)
+      .replace('import { execFile, execFileSync, spawn as spawnChild } from "node:child_process";', () => fakes)
       .replace("new LocalRfbClient(5900)", `new LocalRfbClient(${port})`);
     if (!program.includes("appendFileSync(") || program.includes("LocalRfbClient(5900)")) {
       throw new Error("The stand-ins for the Mac are not in place");
@@ -673,26 +799,58 @@ const execFile = (program, args, _options, done) => {
     const setMode = (mode: string) =>
       send({ type: "state", snapshot: { sessions: [], permissionMode: mode } } as unknown as GatewayMessage);
     setMode(permissionMode);
-    const phone = { Authorization: `Bearer ${PHONE_TOKEN}`, "X-Stoa-Client-Id": "phone-1" };
-    const status = (await (await fetch(`${base}/stoa/v1/status`, { headers: phone })).json()) as { version: string };
-    const _epoch = status.version.slice(0, 13);
-    const input = async (cmd: Json = { action: "click", x: 0.5, y: 0.5 }) => {
-      const envelope = await encryptE2eeJson({ type: "screen_input", _epoch, ...cmd }, E2EE, "command");
-      const res = await fetch(`${base}/stoa/v1/command`, {
-        method: "POST",
-        headers: phone,
-        body: JSON.stringify(envelope),
-      });
-      return (await res.json()) as CommandAnswer;
-    };
+    const command = await phoneOf(base);
+    const input = (cmd: Json = { action: "click", x: 0.5, y: 0.5 }) => command({ type: "screen_input", ...cmd });
     const frame = async () => {
-      const res = await fetch(`${base}/stoa/v1/screen/frame`, { headers: phone });
+      const res = await fetch(`${base}/stoa/v1/screen/frame`, { headers: PHONE });
       return decryptE2eeJson<{ dataUrl: string; error?: string }>((await res.json()) as Json, E2EE, "screen_frame");
     };
     return { input, frame, send, setMode };
   }
-  const inputsMade = async () =>
-    (await readFile(path.join(dir, "input.log"), "utf8").catch(() => "")).split("\n").filter(Boolean).length;
+  const linesOf = async (file: string) =>
+    (await readFile(path.join(dir, file), "utf8").catch(() => "")).split("\n").filter(Boolean);
+  const inputsMade = async () => (await linesOf("input.log")).length;
+  const clipboard = () => readFile(path.join(dir, "clipboard"), "utf8");
+  const setClipboard = (text: string) => writeFile(path.join(dir, "clipboard"), text);
+
+  test("without a saved login nothing is typed unless the Mac is known to be unlocked", async () => {
+    const mac = await startMac("locked", "ask", { rfbPassword: "" });
+    await setClipboard("earlier");
+    for (const session of ["locked", "unknown"] as const) {
+      await setSession(session);
+      expect((await mac.input({ action: "type", text: "password" })).code).toBe("locked");
+      expect((await mac.input({ action: "key", key: "Enter" })).code).toBe("locked");
+    }
+    expect(await inputsMade()).toBe(0);
+    expect(await clipboard()).toBe("earlier");
+  });
+
+  test("typed text is pasted and does not stay on the clipboard", async () => {
+    const mac = await startMac("unlocked", "ask", { rfbPassword: "" });
+    for (const before of ["earlier", ""]) {
+      await setClipboard(before);
+      expect((await mac.input({ action: "type", text: "password" })).ok).toBe(true);
+      expect(await clipboard()).toBe(before);
+    }
+    const typing = mac.input({ action: "type", text: "password" });
+    while ((await linesOf("pasted.log")).length < 3) await Bun.sleep(5);
+    await setClipboard("copied meanwhile");
+    await typing;
+    expect(await clipboard()).toBe("copied meanwhile");
+    expect(await linesOf("pasted.log")).toEqual(["password", "password", "password"]);
+    expect((await mac.input({ action: "type", text: "a".repeat(2001) })).code).toBe("too_long");
+    expect((await linesOf("pasted.log")).length).toBe(3);
+  });
+
+  test("keys in a row ask macOS once whether it is locked, and text asks every time", async () => {
+    const mac = await startMac("unlocked", "ask", { rfbPassword: "" });
+    for (let i = 0; i < 5; i++) expect((await mac.input({ action: "key", key: "a" })).ok).toBe(true);
+    expect((await linesOf("lock-checks.log")).length).toBe(1);
+    await setSession("locked");
+    expect((await mac.input({ action: "type", text: "password" })).code).toBe("locked");
+    // And what the text found out counts for the keys after it
+    expect((await mac.input({ action: "key", key: "Enter" })).code).toBe("locked");
+  });
 
   test("unlocked: the screen is shown and clicked without Screen Sharing, after one login", async () => {
     const mac = await startMac("unlocked");

@@ -1,3 +1,4 @@
+import { CLI_AGENT_DEFINITIONS, cliOwnModes, detectedCliAgents } from "./cli-backend";
 import { mount, signal, Text, View } from "nsh";
 import { RunningSteps } from "./components/task/RunningSteps";
 import { TaskWorkbench } from "./components/task/TaskWorkbench";
@@ -88,6 +89,26 @@ function App() {
           onPress={() => plan.set([{ title: "Read every file of the project. ".repeat(8), status: "in_progress" }])}
         >
           <Text>plan</Text>
+        </View>
+        <View
+          role="button"
+          onPress={() => {
+            detectedCliAgents.set([
+              {
+                ...CLI_AGENT_DEFINITIONS.claude,
+                installed: true,
+                authStatus: "ready",
+                discoveredModels: ["opus"],
+                binaryPath: "claude",
+                version: "1",
+              },
+            ]);
+            cliOwnModes.set({ claude: "auto" });
+            store.routeTarget.set("cloud");
+            store.cloudConfig.set({ baseUrl: "cli://claude", apiKey: "cli-session", model: "opus" });
+          }}
+        >
+          <Text>use claude</Text>
         </View>
         <View role="button" onPress={() => store.enableThinking.set(true)}>
           <Text>think</Text>

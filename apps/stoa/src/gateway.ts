@@ -35,7 +35,8 @@ let gatewayChild: ChildProcess | null = null;
 let activeGatewayToken: string | null = null;
 let activeCompanionToken: string | null = null;
 let activeE2eeKey: string | null = null;
-let activeGatewayLanIp: string | null = null;
+/** Changes when this computer joins another Wi-Fi, so the QR code and the address shown must follow it. */
+const activeGatewayLanIp = signal<string | null>(null);
 let activeGatewayHostName: string | null = null;
 let activeRelayOrigin: string | null = null;
 let activeRelaySecret: string | null = null;
@@ -70,7 +71,7 @@ const isRelayFailure = (v: string | undefined): v is RelayFailure =>
   v !== undefined && RELAY_FAILURES.includes(v);
 
 export function getGatewayLanIp(): string | null {
-  return activeGatewayLanIp;
+  return activeGatewayLanIp();
 }
 
 export function getGatewayPairPin(): string | null {
@@ -154,7 +155,7 @@ export function getMobilePairingLink(port = DEFAULT_GATEWAY_PORT): string | null
     const relayUrl = `${activeRelayOrigin}/room/${activeRelayRoomId}${keySuffix}`;
     return `stoa://pair?url=${encodeURIComponent(relayUrl)}&token=${encodeURIComponent(pairToken)}${nameParam}${e2eeParam}`;
   }
-  const host = activeGatewayLanIp || "127.0.0.1";
+  const host = activeGatewayLanIp() || "127.0.0.1";
   return `stoa://pair?url=${encodeURIComponent(`http://${host}:${port}`)}&token=${encodeURIComponent(pairToken)}${nameParam}${e2eeParam}`;
 }
 
@@ -203,7 +204,7 @@ export function stopLocalGateway(): void {
   activePairPin.set(null);
   gatewayRelayStatus.set(null);
   relayMessageLimit.set(RELAY_MESSAGE_CHARS);
-  activeGatewayLanIp = null;
+  activeGatewayLanIp.set(null);
   activeGatewayHostName = null;
   activeRelayOrigin = null;
   activeRelaySecret = null;
@@ -367,9 +368,11 @@ export async function startLocalGateway(opts: GatewayOptions): Promise<string> {
         gatewayError = ev.__stoa_error;
         return;
       }
-      if (ev.__stoa_lan || ev.__stoa_host) {
-        if (ev.__stoa_lan) activeGatewayLanIp = ev.__stoa_lan;
-        if (ev.__stoa_host) activeGatewayHostName = ev.__stoa_host;
+      if (ev.__stoa_lan !== undefined) {
+        if (gatewayChild !== child) return;
+        // The name first: only the address makes the QR code follow
+        activeGatewayHostName = ev.__stoa_host || null;
+        activeGatewayLanIp.set(ev.__stoa_lan || null);
         return;
       }
       if (ev.__stoa_pin) {
@@ -487,7 +490,7 @@ export async function startLocalGateway(opts: GatewayOptions): Promise<string> {
       activeE2eeKey = null;
       activePairPin.set(null);
       gatewayRelayStatus.set(null);
-      activeGatewayLanIp = null;
+      activeGatewayLanIp.set(null);
       activeGatewayHostName = null;
       activeRelayOrigin = null;
       activeRelaySecret = null;

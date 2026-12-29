@@ -37,9 +37,9 @@ export function describeToolCall(
     return { icon: desc.icon, verb: L(desc.verbKey), summary };
   }
   const external = isExternalTool(tc.name);
-  const cleanName = external
-    ? toolDisplayName(tc.name).replace(/_/g, " ")
-    : tc.name.replace(/_/g, " ");
+  const cleanName = isCommandTitle(tc.name)
+    ? tc.name
+    : (external ? toolDisplayName(tc.name) : tc.name).replace(/_/g, " ");
   const preferredKeys = ["file_path", "path", "command", "CommandLine", "query", "url", "summary"];
   let summary = "";
   for (const k of preferredKeys) {
@@ -58,6 +58,11 @@ export function describeToolCall(
     verb: cleanName,
     summary,
   };
+}
+
+/** A subscription program names a step after the command it runs, which is shown exactly as it is. */
+function isCommandTitle(name: string): boolean {
+  return !getToolDescriptor(name) && !isExternalTool(name) && !/^[a-z][a-z0-9_]*$/i.test(name);
 }
 
 function summarizeToolGroup(tools: ToolCallRecord[], locale: Locale, running: boolean): string {
@@ -146,7 +151,7 @@ export function ToolActivityTimeline(props: ToolActivityTimelineProps) {
               };
               const formattedArgs = () => {
                 const raw = (tc().args ?? "").trim();
-                if (!raw || raw === "{}") return "";
+                if (!raw || raw === "{}") return isCommandTitle(tc().name) ? tc().name : "";
                 try {
                   const obj = JSON.parse(raw) as Record<string, unknown>;
                   if (tc().name === "run_shell" && typeof obj.command === "string") {

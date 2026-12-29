@@ -9,12 +9,13 @@ import { listBuiltinConnectors } from "../connector-registry";
 import { hydrateSessionMessages } from "../storage";
 import { forkSessionAtMessage } from "./session-actions";
 import { tr } from "../i18n";
-import { extractExplicitMemory, extractImplicitMemories, mergeMemories, workspaceScopeName } from "../harness/memory";
+import { extractExplicitMemory, extractImplicitMemories, mergeMemories, scopeLabel, workspaceScopeName } from "../harness/memory";
 import { callRegistryMcpTool, registryToolsToOpenAI } from "../mcp-registry";
 import type { ModelSpec } from "../inference/models";
 import { sendRemoteAbort, sendRemotePrompt } from "../remote-client";
 import { compactForNewRun, wholeRequest, type AttachedDocument } from "../harness/rag";
-import { forgetRunRequest, noteRunRequest } from "./scheduler";
+import { lastReply } from "../task-state";
+import { forgetRunRequest, isScheduledRun, noteRunRequest } from "./scheduler";
 import { nextId, titleOf, type AppStore, type QueuedItem } from "../store/useAppStore";
 import type { ChatMessage, ImageAttachment, MessageVersion, Session, Supplement } from "../types";
 
@@ -171,7 +172,7 @@ export function createTurnController(hooks: TurnControllerHooks) {
     ]);
     if (merged.length <= store.memories().length) return;
     store.memories.set(merged);
-    showNotice(tr(store.locale(), "notices.memorySaved", { scope }));
+    showNotice(tr(store.locale(), "notices.memorySaved", { scope: scopeLabel(scope) }));
   };
 
   /** Pictures cannot join a running reply, commands are not for the model, and nothing may overtake. */
@@ -286,6 +287,8 @@ export function createTurnController(hooks: TurnControllerHooks) {
         strictJson: store.strictJson(),
         toolsEnabled: store.toolsEnabled(),
         permissionMode: () => store.permissionMode(),
+        cliPermission: () => store.cliPermission(),
+        isUnattended: () => isScheduledRun(store, sessionId),
         workspaceDir,
         workspaceFiles: workspaceDir === store.workspaceDir() ? store.workspaceFiles() : [],
         memories: store.memories(),
@@ -366,8 +369,8 @@ export function createTurnController(hooks: TurnControllerHooks) {
         updateSession(sessionId, (s) => ({ ...s, unread: true }));
       }
       const finished = store.sessions().find((s) => s.id === sessionId);
-      const latest = finished?.messages.slice(-1)[0];
-      if (!abort.signal.aborted && finished && latest?.role === "assistant" && (latest.content || latest.error)) {
+      const latest = lastReply(finished);
+      if (!abort.signal.aborted && finished && latest && (latest.content || latest.error)) {
         hooks.onNotifyIfBackground(
           tr(store.locale(), latest.error ? "notifications.failed" : "notifications.done", {
             title: titleOf(finished, store.t()),

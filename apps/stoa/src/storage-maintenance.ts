@@ -3,6 +3,7 @@ import process from "process";
 import { sha256Hex } from "./gateway-credentials";
 import { CLOUD_PROVIDERS } from "./inference/cloud-presets";
 import type { DiscoveredGguf } from "./inference/engine";
+import { SESSION_SLOT_PREFIX } from "./inference/kv-cache";
 import { loadCloudApiKeySecure, saveCloudApiKeySecure } from "./keychain";
 import { isDesktopPlatform } from "./platform";
 import type { Session } from "./types";
@@ -182,6 +183,7 @@ export async function inspectStorageUsage(
     threads,
     attachments,
     indexStat,
+    indexBackupStat,
   ] = await Promise.all([
     scanFlatDir(`${dataDir}/kv-slots`),
     scanFlatDir(`${dataDir}/voice`),
@@ -197,6 +199,7 @@ export async function inspectStorageUsage(
     scanFlatDir(`${dataDir}/threads`, (name) => name.endsWith(".jsonl")),
     scanFlatDir(`${dataDir}/attachments`),
     fs.stat(`${dataDir}/index.json`).catch(() => null),
+    fs.stat(`${dataDir}/index.json.bak`).catch(() => null),
   ]);
 
   const partFiles = allModelsDir.files.filter((f) => f.name.endsWith(".part"));
@@ -239,7 +242,7 @@ export async function inspectStorageUsage(
   const modelsCount = modelFiles.length;
   const tempCacheBytes = voice.bytes + spills.bytes + traces.bytes + tmpArtifacts.bytes;
   const tempCacheCount = voice.count + spills.count + traces.count + tmpArtifacts.count;
-  const threadsBytes = threads.bytes + attachments.bytes + composer.bytes + undo.bytes + (indexStat?.isFile() ? indexStat.size : 0);
+  const threadsBytes = threads.bytes + attachments.bytes + composer.bytes + undo.bytes + (indexStat?.size ?? 0) + (indexBackupStat?.size ?? 0);
   const reclaimableBytes = kvSlots.bytes + tempCacheBytes + partModels.bytes;
   const totalBytes = reclaimableBytes + runtimeDir.bytes + modelsBytes + threadsBytes;
 
@@ -598,9 +601,11 @@ export async function cleanupOrphanAttachments(
   return unlinkScannedFiles(orphans);
 }
 
+const KEPT_SESSION_SLOTS = 3;
+
 /**
- * Background startup maintenance: evicts stale KV cache snapshots (> 14 days),
- * leftover temp artifact HTML previews (> 7 days), and orphaned image attachments (> 24h)
+ * Background startup maintenance: evicts stale KV cache snapshots (> 14 days) and all but the
+ * newest `KEPT_SESSION_SLOTS` of those kept per conversation, leftover temp artifact HTML previews (> 7 days), and orphaned image attachments (> 24h)
  * so disk usage stays bounded.
  */
 export async function runStartupStorageMaintenance(
@@ -623,8 +628,17 @@ export async function runStartupStorageMaintenance(
     cleanupOrphanAttachments(dataDir, { graceMs: opts?.attachmentGraceMs, now }),
   ]);
 
+  const newestSessionSlots = new Set(
+    kvSlots.files
+      .filter((f) => f.name.startsWith(SESSION_SLOT_PREFIX))
+      .sort((a, b) => b.mtimeMs - a.mtimeMs)
+      .slice(0, KEPT_SESSION_SLOTS),
+  );
   const stale = [
-    ...kvSlots.files.filter((f) => f.mtimeMs < kvCutoff),
+    ...kvSlots.files.filter(
+      (f) =>
+        f.mtimeMs < kvCutoff || (f.name.startsWith(SESSION_SLOT_PREFIX) && !newestSessionSlots.has(f)),
+    ),
     ...tmpArtifacts.files.filter((f) => f.mtimeMs < artifactCutoff),
   ];
   const staleResult = await unlinkScannedFiles(stale);

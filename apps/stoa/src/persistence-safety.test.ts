@@ -165,6 +165,7 @@ describe("Thread persistence never loses data", () => {
 
   test("a damaged index is kept aside and threads are rebuilt from their files", async () => {
     await saveThreads(3);
+    await fs.unlink(`${dir}/index.json.bak`);
     await fs.writeFile(`${dir}/index.json`, "{ broken");
     const state = await loadPersistedState(dir);
     expect(state?.sessions.map((s) => s.title).sort()).toEqual(["hello 0", "hello 1", "hello 2"]);

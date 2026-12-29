@@ -1,3 +1,4 @@
+import type { CliPermission } from "@stoa/core/protocol";
 import * as fs from "fs/promises";
 import { batch, Clipboard, effect } from "nsh";
 import { FileDialog, revealPath } from "nsh/desktop";
@@ -51,7 +52,7 @@ export interface SettingsHostProps {
   store: AppStore;
   actions: EngineActions;
   remoteBridge: RemoteBridgeController;
-  setPermissionMode: (mode: "ask" | "readonly" | "auto") => void;
+  setPermissionMode: (mode: CliPermission) => void;
   activateCloudModel: (providerId: CloudProviderId, model: string, baseUrl?: string) => void;
   showNotice: (msg: string) => void;
   mobileDetailOpen?: () => boolean;
@@ -176,6 +177,8 @@ export function SettingsHost(props: SettingsHostProps) {
         onToggleCloudVoice={() => store.cloudVoice.update((v) => !v)}
         permissionMode={store.permissionMode}
         onSetPermissionMode={setPermissionMode}
+        cliFollowsOwn={store.cliFollowsOwn}
+        onSetCliFollowsOwn={(follows) => store.cliFollowsOwn.set(follows)}
         midStreamBehavior={store.midStreamBehavior}
         onSetMidStreamBehavior={(mode) => {
           store.midStreamBehavior.set(mode);

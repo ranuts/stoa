@@ -1,5 +1,6 @@
 import type { OpenWork } from "../remote-sessions";
 import { batch, computed, signal, untracked } from "nsh";
+import type { CliPermission } from "@stoa/core/protocol";
 import { DEFAULT_CUSTOM_SKILLS, type CustomSkill } from "../commands";
 import type { PendingApprovalState } from "../harness/approvals";
 import type { PendingAskUserState } from "../harness/approvals";
@@ -7,7 +8,7 @@ import type { PendingWebSetupState } from "../components/WebSetupModal";
 import type { SettingsTab } from "../components/EngineDrawer";
 import type { StreamingOverlay } from "../components/MessageList";
 import type { RightDockTab } from "../components/WorkspacePanel";
-import { detectedCliAgents, providerModelName } from "../cli-backend";
+import { cliOwnModes, cliRefusedModels, detectedCliAgents, providerModelName } from "../cli-backend";
 import { DEFAULT_CLOUD, detectCloudProvider } from "../inference/cloud-presets";
 import { cleanModelDisplayName } from "../desktop-bridge";
 import type { DiscoveredGguf, DownloadProgress, LocalModelPaths, SpecMode } from "../inference/engine";
@@ -189,6 +190,11 @@ export function createAppStore(mobile: boolean) {
   const searchApiProvider = signal<SearchApiProvider>("none");
   const searchApiKey = signal<string>("");
   const permissionMode = signal<"ask" | "readonly" | "auto">("ask");
+  /** "Ask" is where everyone starts, so it limits a CLI only when it was chosen for one. */
+  const cliFollowsOwn = signal(true);
+  const cliPermission = computed<CliPermission>(() =>
+    permissionMode() === "ask" && cliFollowsOwn() ? "own" : permissionMode(),
+  );
   const midStreamBehavior = signal<MidStreamBehavior>("supplement");
   const notifyDone = signal<DoneAlert>("background");
   const notifyApproval = signal(true);
@@ -264,6 +270,22 @@ export function createAppStore(mobile: boolean) {
   const notice = signal<string>("");
   /** Stands apart from the notices, so that a later one cannot take the way back away. */
   const undoOffer = signal<{ text: string; undo: () => void } | null>(null);
+  const isCliSelected = computed(() => routeTarget() === "cloud" && cloudConfig().baseUrl.startsWith("cli://"));
+  /** The program that answers when a CLI model is selected; null until it has been looked for. */
+  const activeCli = computed(() => {
+    if (!isCliSelected()) return null;
+    return (detectedCliAgents() ?? []).find((c) => c.baseUrl === cloudConfig().baseUrl) ?? null;
+  });
+  const activeCliMode = computed(() => cliOwnModes()[activeCli()?.id ?? ""]);
+  /** What the permission controls show for the model in use. */
+  const permissionChoice = computed<CliPermission>(() => (isCliSelected() ? cliPermission() : permissionMode()));
+  const choosePermission = (next: CliPermission) =>
+    batch(() => {
+      permissionMode.set(next === "own" ? "ask" : next);
+      if (next === "own") cliFollowsOwn.set(true);
+      // Chosen for a CLI model, on the phone too, "ask" has to hold for it
+      else if (next === "ask" && isCliSelected()) cliFollowsOwn.set(false);
+    });
   /** Subscriptions whose command-line tool is installed and signed in. */
   const readyClis = computed(() =>
     (detectedCliAgents() ?? []).filter(
@@ -326,7 +348,10 @@ export function createAppStore(mobile: boolean) {
   const currentModelDisplay = computed(() => {
     if (routeTarget() === "cloud") {
       const { baseUrl, model } = cloudConfig();
-      return providerModelName(detectCloudProvider(baseUrl, cloudProviderUrls())?.id, model);
+      const provider = detectCloudProvider(baseUrl, cloudProviderUrls());
+      const refused = provider && cliRefusedModels()[provider.id];
+      if (refused?.wanted !== model) return providerModelName(provider?.id, model);
+      return refused.used ? providerModelName(provider?.id, refused.used) : (provider?.label ?? model);
     }
     const running = allModels().find((m) => m.id === runningModelId());
     if (running) return running.name;
@@ -418,6 +443,8 @@ export function createAppStore(mobile: boolean) {
     searchApiProvider,
     searchApiKey,
     permissionMode,
+    cliFollowsOwn,
+    cliPermission,
     midStreamBehavior,
     notifyDone,
     notifyApproval,
@@ -478,6 +505,10 @@ export function createAppStore(mobile: boolean) {
     status,
     notice,
     undoOffer,
+    activeCli,
+    activeCliMode,
+    permissionChoice,
+    choosePermission,
     readyClis,
     draft,
     pendingImages,
@@ -683,6 +714,7 @@ export function hydrateAppStore(
   if (s.chromeMcpAutoConnect !== undefined) store.chromeMcpAutoConnect.set(s.chromeMcpAutoConnect);
   if (s.searchApiProvider) store.searchApiProvider.set(s.searchApiProvider);
   if (s.permissionMode) store.permissionMode.set(s.permissionMode);
+  store.cliFollowsOwn.set(s.cliFollowsOwn !== false);
   store.midStreamBehavior.set(s.midStreamBehavior ?? "supplement");
   store.notifyDone.set(s.notifyDone ?? "background");
   store.notifyApproval.set(s.notifyApproval ?? true);
@@ -822,6 +854,7 @@ export function trackPersistedStoreSignals(store: AppStore): void {
   store.chromeMcpAutoConnect();
   store.searchApiProvider();
   store.permissionMode();
+  store.cliFollowsOwn();
   store.midStreamBehavior();
   store.notifyDone();
   store.notifyApproval();
@@ -895,6 +928,7 @@ export function snapshotAppStore(
       chromeMcpAutoConnect: store.chromeMcpAutoConnect(),
       searchApiProvider: store.searchApiProvider(),
       permissionMode: store.permissionMode(),
+      cliFollowsOwn: store.cliFollowsOwn(),
       midStreamBehavior: store.midStreamBehavior(),
       notifyDone: store.notifyDone(),
       notifyApproval: store.notifyApproval(),

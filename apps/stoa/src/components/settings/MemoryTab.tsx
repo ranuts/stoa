@@ -1,6 +1,7 @@
 import { describeSkill } from "../../commands";
 import { signal, Text, View } from "nsh";
 import { Input, Switch } from "nsh/base";
+import { scopeLabel } from "../../harness/memory";
 import { tr, type I18nKey } from "../../i18n";
 import { PRESETS } from "../../inference/presets";
 import {
@@ -165,7 +166,7 @@ export function MemoryTab(props: SettingsModalProps) {
                       </Text>
                       <If when={Boolean(mem().scope && mem().scope !== "global")}>
                         <Text class="text-xs text-muted-foreground">
-                          {L("memory.onlyIn", { name: mem().scope ?? "" })}
+                          {L("memory.onlyIn", { name: scopeLabel(mem().scope ?? "") })}
                         </Text>
                       </If>
                     </View>

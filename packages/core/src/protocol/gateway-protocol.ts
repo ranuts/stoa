@@ -54,7 +54,17 @@ export type GatewayMessage =
   | { type: "revoke_peer"; clientId: string };
 
 /** Why the desktop refused a phone's command, where the phone has something to say about it. */
-export type CommandRefusal = "clock" | "screen_off" | "read_only";
+export type CommandRefusal =
+  | "clock"
+  | "screen_off"
+  | "read_only"
+  /** Not known to be unlocked, so typed text could end up anywhere. */
+  | "locked"
+  | "too_long"
+  | "too_many_images"
+  | "images_too_large"
+  | "image_type"
+  | "model_gone";
 
 /** The desktop's answer to a phone's command, the same through the relay and on Wi-Fi. */
 export interface CommandAnswer {

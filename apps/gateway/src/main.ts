@@ -2,7 +2,7 @@ import http from "node:http";
 import process from "node:process";
 import { setDesktopState } from "./desktop-state.ts";
 import { onHostMessage, tellHost } from "./host.ts";
-import { hostName, lanIp } from "./net.ts";
+import { getLanIp, hostName, watchLanIp } from "./net.ts";
 import { revokePeer } from "./peers.ts";
 import { isRelayConfigured, relayDesktopState, relayRevoke, startRelay, stopSharingScreen } from "./relay.ts";
 import { handleRequest } from "./routes.ts";
@@ -43,7 +43,9 @@ onHostMessage((msg) => {
 keepMacAwake();
 void sweepStaleScreenFrames();
 if (isRelayConfigured) startRelay();
-if (lanIp || hostName) tellHost({ __stoa_lan: lanIp, __stoa_host: hostName });
+const tellAddress = () => tellHost({ __stoa_lan: getLanIp(), __stoa_host: hostName });
+tellAddress();
+if (ALLOW_LAN) watchLanIp(tellAddress);
 
 const server = http.createServer((req, res) => {
   handleRequest(req, res).catch((err: unknown) => {

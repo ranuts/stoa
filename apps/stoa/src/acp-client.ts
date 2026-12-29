@@ -1,6 +1,9 @@
 import os from "os";
 import { type ChildProcess, spawn } from "process";
 import {
+  findModelOption,
+  configValues,
+  findThoughtLevelOption,
   isAcpRpcNotification,
   isAcpRpcRequest,
   isAcpRpcResponse,
@@ -18,6 +21,7 @@ import {
   type AcpPermissionRequestParams,
   type AcpPromptResult,
   type AcpSessionNewResult,
+  type CliPermission,
 } from "@stoa/core/protocol";
 import { assessToolRisk } from "./harness/hitl";
 import type { StreamChatResult } from "./inference/client";
@@ -37,6 +41,10 @@ export interface AcpTurnCallbacks {
   onToolEvent?: (ev: AcpNormalizedToolEvent) => void;
   onPlanUpdate?: (entries: Array<{ title: string; status: "pending" | "in_progress" | "done" }>) => void;
   onSessionId?: (sessionId: string) => void;
+  /** The mode the user configured in the program itself. */
+  onOwnMode?: (mode: string) => void;
+  /** `used` is null when the wanted model answers, else the one that does; empty when the agent does not say. */
+  onModel?: (wanted: string, used: string | null) => void;
   onPermissionRequest?: (req: {
     toolName: string;
     summary: string;
@@ -52,7 +60,7 @@ export interface AcpPromptTurnInput {
   buildPromptBlocks: (resumed: boolean, caps?: AcpAgentCapabilities) => Promise<AcpContentBlock[]> | AcpContentBlock[];
   modelId?: string;
   reasoningEffort?: ReasoningEffort;
-  permissionMode: () => "readonly" | "ask" | "auto";
+  permissionMode: () => CliPermission;
   resumeSessionId?: string;
   signal?: AbortSignal;
   callbacks: AcpTurnCallbacks;
@@ -71,6 +79,18 @@ const PROMPT_TIMEOUT_MS = PROMPT_IDLE_TIMEOUT_MS * 6;
 const CANCEL_GRACE_MS = 2500;
 const OWN_MODE_TTL_MS = 60_000;
 const OWN_MODE_TIMEOUT_MS = 10_000;
+/** Going without one of these only makes the agent ask more. */
+const FREE_MODE_RE = /^(auto|accept|bypass|yolo)/i;
+
+/** What the client uses of a process. */
+export type AgentProcess = Pick<ChildProcess, "on" | "write" | "end" | "kill">;
+
+function startAgent(spec: AcpServerLaunchSpec, programEnv: string[]): AgentProcess {
+  const options = { lines: true, stdin: "pipe", cwd: spec.cwd || os.homedir() || undefined } as const;
+  return detectPlatform() === "windows"
+    ? spawn(spec.binaryPath, spec.args, options)
+    : spawn("/usr/bin/env", [...programEnv, spec.binaryPath, ...spec.args], options);
+}
 
 function raceWithSignal<T>(promise: Promise<T>, signal?: AbortSignal): Promise<T> {
   if (!signal) return promise;
@@ -91,19 +111,41 @@ function raceWithSignal<T>(promise: Promise<T>, signal?: AbortSignal): Promise<T
   });
 }
 
+interface AskedToolCall {
+  name?: string;
+  title?: string;
+  kind?: string;
+  rawInput?: unknown;
+}
+
+/** The shell command an agent asks about, or null. Claude Code sends no tool name, only the command as the title. */
+function shellCommandOf(call: AskedToolCall | undefined): string | null {
+  const input = call?.rawInput;
+  const fields = input && typeof input === "object" ? (input as { command?: unknown; cmd?: unknown }) : {};
+  const command = fields.command ?? fields.cmd;
+  if (typeof command === "string") return command;
+  if (Array.isArray(command)) {
+    const words = command.map(String);
+    const isShellCode = /^(?:.*\/)?(?:ba|z|da|k|fi)?sh$/.test(words[0] ?? "") && /^-\w*c$/.test(words[1] ?? "");
+    return (isShellCode && words[2]) || words.join(" ");
+  }
+  const isShell = call?.kind === "execute" || /command|bash|shell|exec/i.test(call?.name ?? "");
+  return isShell ? (call?.title ?? "") : null;
+}
+
 /**
  * Persistent JSON-RPC 2.0 over stdio client for any Agent Client Protocol (ACP v1) server
  * (`agy acp`, `claude-agent-acp`, `codex-acp`, `gemini --experimental-acp`, `opencode acp`, etc.).
  */
 export class AcpClient {
-  private readonly child: ChildProcess;
+  private readonly child: AgentProcess;
   private readonly pending = new Map<number, PendingRpc>();
   private nextId = 1;
   private closed = false;
   private stderrBuf = "";
   private activeSessionId: string | null = null;
   private activeCallbacks: AcpTurnCallbacks | null = null;
-  private activePermissionMode: () => "readonly" | "ask" | "auto" = () => "ask";
+  private activePermissionMode: () => CliPermission = () => "ask";
   private activeTurnTouch: (() => void) | null = null;
   private activeTurnUsage: { promptTokens?: number; outputTokens?: number } = {};
   private idleCloseTimer: ReturnType<typeof setTimeout> | null = null;
@@ -112,6 +154,7 @@ export class AcpClient {
   private lastKnownModes: AcpModeInfo[] | undefined;
   /** The mode the user's own settings give a new session; the client serves one folder. */
   private ownMode: { id: string | undefined; at: number } | null = null;
+  private ownThoughtLevel: string | undefined;
   /** By session, the mode in effect: an agent may run another one than it was asked for. */
   private readonly sessionModes = new Map<string, string>();
   private pendingAsks = 0;
@@ -127,18 +170,11 @@ export class AcpClient {
     spec: AcpServerLaunchSpec,
     programEnv: string[],
     onDispose?: () => void,
+    child: AgentProcess = startAgent(spec, programEnv),
   ) {
     this.onDispose = onDispose;
     this.agentKey = spec.key;
-    const isWin = detectPlatform() === "windows";
-    const cwd = spec.cwd || os.homedir() || undefined;
-    this.child = isWin
-      ? spawn(spec.binaryPath, spec.args, { lines: true, stdin: "pipe", cwd })
-      : spawn(
-          "/usr/bin/env",
-          [...programEnv, spec.binaryPath, ...spec.args],
-          { lines: true, stdin: "pipe", cwd },
-        );
+    this.child = child;
 
     this.child.on("stdout", (line) => this.handleStdoutLine(line));
     this.child.on("stderr", (line) => {
@@ -250,7 +286,10 @@ export class AcpClient {
           updObj.sessionUpdate === "config_option_update" &&
           Array.isArray(updObj.configOptions)
         ) {
-          this.lastKnownConfigOptions = updObj.configOptions as AcpConfigOption[];
+          const options = updObj.configOptions as AcpConfigOption[];
+          this.lastKnownConfigOptions = options;
+          const session = this.knownSessions.get(sid);
+          if (session) session.configOptions = options;
         }
         const normalized = normalizeAcpSessionUpdate(updObj);
         if (!normalized) return;
@@ -289,9 +328,7 @@ export class AcpClient {
       const req = params as unknown as AcpPermissionRequestParams;
       const options = Array.isArray(req.options) ? req.options : [];
       const mode = this.activePermissionMode();
-      const rawToolObj = req.toolCall as
-        | { name?: string; title?: string; kind?: string; rawInput?: unknown }
-        | undefined;
+      const rawToolObj = req.toolCall as AskedToolCall | undefined;
       const toolName = String(
         rawToolObj?.name ?? rawToolObj?.title ?? rawToolObj?.kind ?? "Agent action",
       );
@@ -306,10 +343,13 @@ export class AcpClient {
               }
             })()
           : summary;
-      const risk = assessToolRisk(
-        /command|bash|shell|exec/i.test(toolName) ? "run_shell" : toolName,
-        detail,
-      );
+      const command = shellCommandOf(rawToolObj);
+      const toolRisk = assessToolRisk(toolName, detail);
+      // Another tool can have a field called `command` too, so its name counts as well
+      const risk =
+        command === null || toolRisk.level === "high"
+          ? toolRisk
+          : assessToolRisk("run_shell", JSON.stringify({ command }));
 
       let decision: "allow-once" | "allow-session" | "deny";
       if (mode === "readonly") {
@@ -424,7 +464,10 @@ export class AcpClient {
           mcpServers: [],
         })) as unknown as Partial<AcpSessionNewResult>;
         const modes = res.modes ?? (this.lastKnownModes ? { availableModes: this.lastKnownModes } : undefined);
-        const configOptions = res.configOptions ?? this.lastKnownConfigOptions;
+        // What another session is set to says nothing about this one
+        const configOptions =
+          res.configOptions ??
+          this.lastKnownConfigOptions?.map((o) => ({ ...o, currentValue: undefined }));
         if (modes?.availableModes) this.lastKnownModes = modes.availableModes;
         if (configOptions) this.lastKnownConfigOptions = configOptions;
         const loaded: AcpSessionNewResult = {
@@ -448,7 +491,7 @@ export class AcpClient {
     }
     if (created.modes?.availableModes) this.lastKnownModes = created.modes.availableModes;
     if (created.configOptions) this.lastKnownConfigOptions = created.configOptions;
-    this.ownMode = { id: created.modes?.currentModeId, at: Date.now() };
+    this.noteOwnSettings(created);
     this.knownSessions.set(created.sessionId, created);
     return { session: created, resumed: false };
   }
@@ -470,8 +513,54 @@ export class AcpClient {
     if (created?.sessionId && canClose) {
       void this.request("session/close", { sessionId: created.sessionId }).catch(() => undefined);
     }
+    this.noteOwnSettings(created);
+    return created?.modes?.currentModeId;
+  }
+
+  /** A new session starts with what the user configured. */
+  private noteOwnSettings(created: AcpSessionNewResult | null): void {
     this.ownMode = { id: created?.modes?.currentModeId, at: Date.now() };
-    return this.ownMode.id;
+    const level = findThoughtLevelOption(created?.configOptions)?.currentValue;
+    if (level) this.ownThoughtLevel = level;
+  }
+
+  private async setConfigOption(
+    session: AcpSessionNewResult,
+    configId: string,
+    value: string,
+  ): Promise<void> {
+    const { sessionId } = session;
+    const res = (await this.request("session/set_config_option", {
+      sessionId,
+      configId,
+      value,
+    })) as { configOptions?: AcpConfigOption[] };
+    const options = Array.isArray(res.configOptions)
+      ? res.configOptions
+      : session.configOptions?.map((o) => (o.id === configId ? { ...o, currentValue: value } : o));
+    if (options) session.configOptions = options;
+  }
+
+  /** Tells which model answers instead when the agent does not take the one that was picked. */
+  private async applyModel(session: AcpSessionNewResult, wanted: string): Promise<string | null> {
+    const { sessionId } = session;
+    const current = findModelOption(session.configOptions);
+    const option = current ?? findModelOption(this.lastKnownConfigOptions);
+    const wantedKey = wanted.toLowerCase();
+    const isWanted = (o: { value: string; name?: string }) =>
+      o.value.toLowerCase() === wantedKey || o.name?.toLowerCase() === wantedKey;
+    try {
+      if (option) {
+        const value = configValues(option).find(isWanted)?.value ?? wanted;
+        if (current?.currentValue !== value) await this.setConfigOption(session, option.id, value);
+      } else {
+        await this.request("session/set_model", { sessionId, modelId: wanted });
+      }
+      return null;
+    } catch {
+      if (wantedKey === "default") return null;
+      return current?.currentValue ?? session.models?.currentModelId ?? "";
+    }
   }
 
   /** Claude Code in its `auto` mode asks only about what it would not decide itself. */
@@ -483,13 +572,14 @@ export class AcpClient {
   private async applyPermissionMode(
     cwd: string,
     session: AcpSessionNewResult,
-    permission: "readonly" | "ask" | "auto",
+    permission: CliPermission,
     isWanted: () => boolean = () => true,
   ): Promise<void> {
     const { sessionId } = session;
     const availableModes = session.modes?.availableModes ?? this.lastKnownModes;
     if (!availableModes?.length) return;
-    const ownMode = permission === "auto" ? await this.readOwnMode(cwd) : undefined;
+    const usesOwnMode = permission === "auto" || permission === "own";
+    const ownMode = usesOwnMode ? await this.readOwnMode(cwd) : undefined;
     const modeId = matchAcpModeId(permission, availableModes, ownMode);
     if (!modeId || !isWanted()) return;
     const before = this.sessionModes.get(sessionId) ?? session.modes?.currentModeId;
@@ -500,7 +590,8 @@ export class AcpClient {
     } catch (err) {
       if (before) this.sessionModes.set(sessionId, before);
       else this.sessionModes.delete(sessionId);
-      if (permission !== "auto" && before !== modeId) throw err;
+      const isLimit = permission !== "auto" && !(permission === "own" && FREE_MODE_RE.test(modeId));
+      if (isLimit && before !== modeId) throw err;
     }
   }
 
@@ -527,27 +618,27 @@ export class AcpClient {
     }
 
     if (input.modelId && input.modelId.trim()) {
-      await raceWithSignal(
-        this.request("session/set_model", {
-          sessionId: session.sessionId,
-          modelId: input.modelId.trim(),
-        }).catch(() => undefined),
-        input.signal,
-      );
+      const wanted = input.modelId.trim();
+      const used = await raceWithSignal(this.applyModel(session, wanted), input.signal);
+      input.callbacks.onModel?.(wanted, used);
     }
 
     let appliedPermission = input.permissionMode();
     await raceWithSignal(this.applyPermissionMode(cwd, session, appliedPermission), input.signal);
 
     const configOptions = session.configOptions ?? this.lastKnownConfigOptions;
-    const thoughtOpt = matchAcpThoughtLevelOption(input.reasoningEffort, configOptions);
-    if (thoughtOpt) {
+    if (input.reasoningEffort === "none" && !this.ownThoughtLevel && findThoughtLevelOption(configOptions)) {
+      await raceWithSignal(this.readOwnMode(cwd), input.signal);
+    }
+    const thoughtOpt = matchAcpThoughtLevelOption(
+      input.reasoningEffort,
+      configOptions,
+      this.ownThoughtLevel,
+    );
+    const currentLevel = findThoughtLevelOption(session.configOptions)?.currentValue;
+    if (thoughtOpt && thoughtOpt.value !== currentLevel) {
       await raceWithSignal(
-        this.request("session/set_config_option", {
-          sessionId: session.sessionId,
-          configId: thoughtOpt.configId,
-          value: thoughtOpt.value,
-        }).catch(() => undefined),
+        this.setConfigOption(session, thoughtOpt.configId, thoughtOpt.value).catch(() => undefined),
         input.signal,
       );
     }
@@ -558,6 +649,7 @@ export class AcpClient {
     }
 
     input.callbacks.onSessionId?.(session.sessionId);
+    if (this.ownMode?.id) input.callbacks.onOwnMode?.(this.ownMode.id);
     this.activeSessionId = session.sessionId;
     this.activeCallbacks = input.callbacks;
     this.activePermissionMode = input.permissionMode;

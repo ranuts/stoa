@@ -133,7 +133,7 @@ export const I18N: Record<Lang, Dict> = {
       "Stoa 采用轻量壳 + 按需安装策略：如果你已安装 llama-server 或 Ollama/LM Studio 模型，Stoa 会自动复用；未安装时可在「设置 → 引擎与存储」一键下载对应平台的 llama-server 与 Whisper 语音组件。",
     faqQ3: "Android 和 iOS 移动端如何与桌面端联动？",
     faqA3:
-      "在桌面端开启 Local AI Gateway 后点击扫码配对，移动端即可通过同一局域网直连（零云端流量）或你自建的免费 Cloudflare Workers 5G 中继远程发任务、审批高危命令和查看桌面屏幕。",
+      "在桌面端的「设置 → 手机与接口」打开「允许手机连接这台电脑」，再用手机扫码配对，移动端即可通过同一局域网直连（零云端流量）或你自建的免费 Cloudflare Workers 5G 中继远程发任务、审批高危命令和查看桌面屏幕。",
     faqQ4: "AI Agent 或脚本如何自动获取最新版本和下载链接？",
     faqA4:
       "读取 /releases.json：其中写明当前版本、下载是否已公开，公开后还会列出各平台直链。/llms.txt 是同样内容的 Markdown 摘要。",
@@ -184,7 +184,7 @@ export const I18N: Record<Lang, Dict> = {
       "Stoa uses an on-demand runtime architecture. It automatically reuses any existing llama-server or Ollama/LM Studio GGUF weights on your machine, or installs llama-server and Whisper voice assets in one click inside Settings → Engine & Storage.",
     faqQ3: "How do Android and iOS connect to Stoa Desktop?",
     faqA3:
-      "Start the Local AI Gateway on Desktop and scan the QR code from Stoa Mobile. On the same Wi-Fi it connects directly over LAN with zero cloud traffic; over 5G it bridges through your own free-tier Cloudflare Workers Durable Objects relay.",
+      "On Desktop, turn on “Allow phone connection” in Settings → Phone & API, then scan the QR code with Stoa Mobile. On the same Wi-Fi it connects directly over LAN with zero cloud traffic; over 5G it bridges through your own free-tier Cloudflare Workers Durable Objects relay.",
     faqQ4: "How can AI agents or automation scripts discover the latest binaries?",
     faqA4:
       "Read /releases.json: it states the current version, whether downloads are public and, once they are, a direct link per platform. /llms.txt says the same as Markdown.",

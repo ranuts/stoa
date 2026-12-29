@@ -2,7 +2,7 @@ import { batch } from "nsh";
 import { tr } from "../i18n";
 import { isImageFilePath, loadImageFromPath } from "../images";
 import { mountFileFromPath, type AttachedDocument } from "../harness/rag";
-import { deletePersistedThread } from "../storage";
+import { deletePersistedThread, markThreadsDeleted } from "../storage";
 import { makeSession, nextId, type AppStore, threadsForDisk } from "../store/useAppStore";
 import type { ImageAttachment } from "../types";
 
@@ -73,6 +73,7 @@ export async function finishPendingDeletes(): Promise<void> {
   const { store } = pending;
   const alive = new Set(store.sessions().map((s) => s.id));
   const gone = pending.ids.filter((id) => !alive.has(id));
+  markThreadsDeleted([...alive], false);
   for (const value of [store.draft, store.pendingImages, store.attachedDocs]) value.forget(gone);
   await Promise.all(gone.map((id) => deletePersistedThread(id)));
 }
@@ -98,6 +99,7 @@ export function deleteSessionsWithUndo(store: AppStore, ids: string[]): () => vo
     store.sessions.set(fresh ? [fresh] : remaining);
     if (removeSet.has(activeBefore)) store.activeSessionId.set((fresh ?? remaining[0]).id);
   });
+  markThreadsDeleted(ids, true);
   const restore = (wanted: string[]) => {
     const now = store.sessions().filter((s) => s.id !== fresh?.id || s.messages.length > 0);
     const present = new Set(now.map((s) => s.id));
@@ -109,6 +111,7 @@ export function deleteSessionsWithUndo(store: AppStore, ids: string[]): () => vo
       restored.splice(above ? restored.findIndex((r) => r.id === above.id) + 1 : 0, 0, s);
     });
     store.sessions.set(restored);
+    markThreadsDeleted(wanted, false);
   };
   const entry = {
     store,

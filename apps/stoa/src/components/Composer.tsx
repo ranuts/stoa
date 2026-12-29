@@ -1,3 +1,4 @@
+import type { CliPermission } from "@stoa/core/protocol";
 import {
   cleanup,
   effect,
@@ -26,6 +27,7 @@ import type { CloudConfig, ImageAttachment, ReasoningEffort, RouteTarget } from 
 import { Z_LAYER } from "./ui/layers";
 import type { SpeechLang } from "../voice";
 import { ComposerPopovers } from "./ComposerPopovers";
+import type { DetectedCliAgent } from "../cli-backend";
 import { Icon } from "./Icon";
 import { VoiceRecordingBar } from "./VoiceRecordingBar";
 
@@ -80,8 +82,10 @@ export interface ComposerProps {
   workspaceFiles: () => string[];
   onChooseWorkspaceDir: () => void;
   onClearWorkspaceDir: () => void;
-  permissionMode: () => "ask" | "readonly" | "auto";
-  onSetPermissionMode: (mode: "ask" | "readonly" | "auto") => void;
+  permissionMode: () => CliPermission;
+  activeCli?: () => DetectedCliAgent | null;
+  activeCliMode?: () => string | undefined;
+  onSetPermissionMode: (mode: CliPermission) => void;
   attachedDocs: () => AttachedDocument[];
   onPickDocs: () => void;
   onRemoveDoc: (id: string) => void;

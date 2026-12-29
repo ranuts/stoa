@@ -5,6 +5,7 @@ import { streamChat } from "./inference/client";
 import { MarkdownBlocks } from "./components/MarkdownBlocks";
 import { tr, type I18nKey, type Locale, type UiStrings } from "./i18n";
 import { pasteClipboardImage, pickLocalImages } from "./images";
+import { quickAskShortcutLabel } from "./platform";
 import { parseStreamingBlocksCached } from "./stream-smooth";
 import type { CloudConfig, ImageAttachment, RouteTarget, TurnMetrics } from "./types";
 
@@ -243,7 +244,7 @@ export function QuickAskPanel(props: QuickAskProps) {
               </Text>
             </If>
             <If when={!running() && !answer() && !error()}>
-              <Text class="text-xs text-muted-foreground">{L("quickAsk.tip")}</Text>
+              <Text class="text-xs text-muted-foreground">{L("quickAsk.tip", { shortcut: quickAskShortcutLabel() })}</Text>
             </If>
           </View>
         </Scroll>

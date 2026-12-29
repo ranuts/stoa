@@ -161,6 +161,9 @@ describe("@stoa/core pure package", () => {
     expect(matchAcpModeId("auto", own, "gone")).toBe("accept-edits");
     expect(matchAcpModeId("ask", own, "auto")).toBe("default");
     expect(matchAcpModeId("readonly", own, "auto")).toBe("plan");
+    // "own" is the user's setting itself; unknown, it falls back to asking
+    expect(matchAcpModeId("own", own, "auto")).toBe("auto");
+    expect(matchAcpModeId("own", own, undefined)).toBe("default");
 
     const cfgOpts = [
       {
@@ -181,9 +184,11 @@ describe("@stoa/core pure package", () => {
       configId: "thought_level",
       value: "high",
     });
-    expect(matchAcpThoughtLevelOption("none", cfgOpts)).toEqual({
+    // Where thinking cannot be turned off, the user's own level comes back, never the lowest one
+    expect(matchAcpThoughtLevelOption("none", cfgOpts)).toBe(null);
+    expect(matchAcpThoughtLevelOption("none", cfgOpts, "medium")).toEqual({
       configId: "thought_level",
-      value: "low",
+      value: "medium",
     });
     expect(
       matchAcpThoughtLevelOption("none", [

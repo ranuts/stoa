@@ -16,6 +16,7 @@ import {
   runStartupStorageMaintenance,
   summarizeExternalModelCaches,
 } from "./storage-maintenance";
+import { removeTestDir } from "./test-fs";
 
 describe("Local storage inspection & cache cleanup", () => {
   test("formatBytes formats B, KB, MB, and GB cleanly", () => {
@@ -155,6 +156,27 @@ describe("Local storage inspection & cache cleanup", () => {
         }
       };
       await cleanupDir(base);
+    }
+  });
+
+  test("at launch only the newest snapshots of conversations stay, and those of models untouched", async () => {
+    const dir = `${process.dataDir || os.homedir()}/.stoa-slots-test-${Math.random().toString(36).slice(2)}`;
+    try {
+      await fs.mkdir(`${dir}/kv-slots`, { recursive: true });
+      for (const n of [1, 2, 3, 4, 5]) {
+        await fs.writeFile(`${dir}/kv-slots/stoa-sess-s${n}.bin`, "kv");
+        await new Promise((r) => setTimeout(r, 15));
+        if (n === 1) await fs.writeFile(`${dir}/kv-slots/stoa-qwen.bin`, "kv");
+      }
+      await runStartupStorageMaintenance(dir, `${dir}/tmp`);
+      expect((await fs.readdir(`${dir}/kv-slots`)).sort()).toEqual([
+        "stoa-qwen.bin",
+        "stoa-sess-s3.bin",
+        "stoa-sess-s4.bin",
+        "stoa-sess-s5.bin",
+      ]);
+    } finally {
+      await removeTestDir(dir);
     }
   });
 

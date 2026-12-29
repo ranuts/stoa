@@ -15,7 +15,7 @@ const PING_INTERVAL_MS = 30_000;
 const PONG_TIMEOUT_MS = 10_000;
 const MIN_BACKOFF_MS = 2000;
 const MAX_BACKOFF_MS = 30_000;
-/** A stream nobody touches ends by itself. */
+/** A phone that watches says so again within this time; one that vanished does not keep the stream going. */
 const SCREEN_IDLE_MS = 180_000;
 
 export const isRelayConfigured = Boolean(
@@ -53,6 +53,10 @@ async function explainRelayFailure(): Promise<string> {
   }
 }
 
+/** Until when each phone watches, by the name it gave. Older phones give none, and count as one. */
+const viewers = new Map<string, number>();
+const viewerOf = (cmd: PhoneCommand) => (typeof cmd.viewerId === "string" ? cmd.viewerId.slice(0, 64) : "");
+
 let isStreaming = false;
 /** Counts starts and stops, so that a picture taken for an earlier stream does not continue it. */
 let streamRun = 0;
@@ -87,6 +91,7 @@ async function sendScreenFrame(force: boolean, coalesceIfBusy = false): Promise<
 }
 
 function stopScreenStream(): void {
+  viewers.clear();
   isStreaming = false;
   streamRun += 1;
   lastScreenHash = "";
@@ -130,14 +135,34 @@ function scheduleNextFrame(run: number): void {
   );
 }
 
-function keepStreaming(): void {
+/** Ends the stream together with the last viewer. */
+function awaitLastViewer(): void {
   clearTimeout(idleStopTimer);
-  idleStopTimer = setTimeout(pauseScreenStreamForIdle, SCREEN_IDLE_MS);
+  const now = Date.now();
+  for (const [viewer, until] of viewers) {
+    if (until <= now) viewers.delete(viewer);
+  }
+  if (viewers.size === 0) stopScreenStream();
+  else idleStopTimer = setTimeout(pauseScreenStreamForIdle, Math.max(...viewers.values()) - now);
 }
 
-function startScreenStream(): void {
-  keepStreaming();
-  if (isStreaming) return;
+function keepStreaming(viewer: string): void {
+  viewers.set(viewer, Date.now() + SCREEN_IDLE_MS);
+  awaitLastViewer();
+}
+
+function leaveScreenStream(viewer: string): void {
+  viewers.delete(viewer);
+  awaitLastViewer();
+}
+
+function startScreenStream(viewer: string): void {
+  keepStreaming(viewer);
+  if (isStreaming) {
+    // An unchanged screen is not sent again, and this phone may not have it yet
+    void sendScreenFrame(true, true).catch(() => {});
+    return;
+  }
   isStreaming = true;
   const run = ++streamRun;
   lastScreenHash = "";
@@ -190,16 +215,16 @@ function notifyRelay(): void {
 async function runCommand(cmd: PhoneCommand): Promise<CommandAnswer> {
   const { type, action } = cmd;
   if (type === "screen_control") {
-    if (action === "stop") stopScreenStream();
+    if (action === "stop") leaveScreenStream(viewerOf(cmd));
     else if (!isScreenShared()) return SCREEN_OFF;
-    else if (action === "start") startScreenStream();
+    else if (action === "start") startScreenStream(viewerOf(cmd));
     else if (action === "snapshot") void sendScreenFrame(true, true).catch(() => {});
     return { ok: true };
   }
   if (type === "screen_input") {
     lastScreenInputAt = Date.now();
     unchangedStreak = 0;
-    if (isStreaming) keepStreaming();
+    if (viewers.has(viewerOf(cmd))) keepStreaming(viewerOf(cmd));
     const result = await executeScreenInput(cmd);
     if (result.ok) setTimeout(() => void sendScreenFrame(true, true).catch(() => {}), 260);
     return result;

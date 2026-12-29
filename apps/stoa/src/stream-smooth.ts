@@ -67,28 +67,38 @@ export function clearStreamingBlockCache(): void {
   lastSplitPrefix = "";
 }
 
+/**
+ * Where the last block above `text`'s open one ends (after a blank line outside a code fence),
+ * or -1. `from` is 0 or such a place that is already known.
+ */
+function lastBlockEnd(text: string, from: number): number {
+  let inFence = false;
+  let end = -1;
+  let i = from;
+  while (i < text.length) {
+    if (text.startsWith("```", i) && (i === 0 || text[i - 1] === "\n")) {
+      inFence = !inFence;
+      i += 3;
+      continue;
+    }
+    if (!inFence && text[i] === "\n" && text[i + 1] === "\n") {
+      end = i + 2;
+      i += 2;
+      continue;
+    }
+    i++;
+  }
+  return end;
+}
+
 export function parseStreamingBlocksCached(raw: string): ContentBlock[] {
   if (!raw) return [];
   const healed = remendStreamingMarkdown(raw);
 
   // Locate the last top-level `\n\n` boundary outside fenced code blocks, continuing from the
   // previous boundary when this is the same message grown longer
-  let inFence = false;
-  let splitIdx = lastSplitPrefix && healed.startsWith(lastSplitPrefix) ? lastSplitPrefix.length : -1;
-  let i = Math.max(0, splitIdx);
-  while (i < healed.length) {
-    if (healed.startsWith("```", i) && (i === 0 || healed[i - 1] === "\n")) {
-      inFence = !inFence;
-      i += 3;
-      continue;
-    }
-    if (!inFence && healed[i] === "\n" && healed[i + 1] === "\n") {
-      splitIdx = i + 2;
-      i += 2;
-      continue;
-    }
-    i++;
-  }
+  const known = lastSplitPrefix && healed.startsWith(lastSplitPrefix) ? lastSplitPrefix.length : 0;
+  const splitIdx = Math.max(known, lastBlockEnd(healed, known));
 
   if (splitIdx <= 0) {
     return parseContentBlocks(healed);
@@ -128,10 +138,28 @@ export interface StreamPacer {
   stop: () => void;
 }
 
+/** Follows how long the block being written has become. */
+function createOpenBlock(): { add: (delta: string) => void; chars: () => number } {
+  let open = "";
+  return {
+    add(delta) {
+      open += delta;
+      const end = open.includes("\n\n") ? lastBlockEnd(open, 0) : -1;
+      if (end > 0) open = open.slice(end);
+    },
+    chars: () => open.length,
+  };
+}
+
+/** Up to this length the open block is drawn again with every commit (about 5 ms for 4,000 characters). */
+const FULL_PACE_CHARS = 4000;
+const MAX_COMMIT_GAP_MS = 200;
+
 /**
  * Adaptive EMA-rate token pacer with a 120ms target buffer cushion and ~40ms
  * commit cadence: absorbs irregular local N-gram bursts so the UI never freezes
- * between bursts, scales smoothly on long tail blocks, and drains cleanly.
+ * between bursts, and drains cleanly. A long open block is drawn anew with every commit, so its
+ * commits come less often, each with more text.
  */
 export function createStreamPacer(
   onEmit: (contentDelta: string, reasoningDelta: string) => void,
@@ -150,6 +178,9 @@ export function createStreamPacer(
   let emaCps = 38;
   let lastPushAt = 0;
   let carryChars = 0;
+  let lastEmitAt = 0;
+  const openContent = createOpenBlock();
+  const openReasoning = createOpenBlock();
 
   const takeCount = (buf: string, count: number): [string, string] => {
     if (!buf || count <= 0) return ["", buf];
@@ -192,6 +223,11 @@ export function createStreamPacer(
     desiredCps = Math.max(desiredCps, totalPending / MAX_LAG_SEC);
 
     carryChars += (desiredCps * commitMs) / 1000;
+    const openChars = (reasoningBuf ? openReasoning : openContent).chars();
+    const gap = Math.min(MAX_COMMIT_GAP_MS, (commitMs * openChars) / FULL_PACE_CHARS);
+    // Timers fire a little early or late, so the tick nearest to the gap counts
+    if (gap > commitMs && now - lastEmitAt < gap - commitMs / 2) return;
+    lastEmitAt = now;
     const emitBudget = Math.max(1, Math.floor(carryChars));
     carryChars = Math.max(0, carryChars - emitBudget);
 
@@ -206,6 +242,8 @@ export function createStreamPacer(
     }
 
     if (cOut || rOut) {
+      openContent.add(cOut);
+      openReasoning.add(rOut);
       onEmit(cOut, rOut);
     }
     if (!contentBuf && !reasoningBuf) {
@@ -238,6 +276,8 @@ export function createStreamPacer(
         const r = reasoningBuf;
         contentBuf = "";
         reasoningBuf = "";
+        openContent.add(c);
+        openReasoning.add(r);
         onEmit(c, r);
       }
     },

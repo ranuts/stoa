@@ -304,7 +304,7 @@ export interface DailyUsageSummary {
 // Blended flagship cloud output rate ($15 / 1M output tokens) for what local replies would have cost
 const BLENDED_CLOUD_USD_PER_1K_OUT = 0.015;
 
-function isNonPerTokenProvider(providerId: string): boolean {
+export function isNonPerTokenProvider(providerId: string): boolean {
   if (providerId === "local") return true;
   const preset = CLOUD_PROVIDERS.find((p) => p.id === providerId);
   return preset ? preset.capabilities.billingModel !== "per-token" : false;

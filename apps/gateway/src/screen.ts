@@ -1,4 +1,4 @@
-import { execFile, spawn as spawnChild } from "node:child_process";
+import { execFile, execFileSync, spawn as spawnChild } from "node:child_process";
 import crypto from "node:crypto";
 import fs from "node:fs/promises";
 import os from "node:os";
@@ -9,7 +9,7 @@ import type { CommandAnswer } from "@stoa/core/protocol";
 import { isBlackBmpBytes } from "./black-frame.ts";
 import { mayControlScreen } from "./desktop-state.ts";
 import type { PhoneCommand } from "./envelope.ts";
-import { config } from "./host.ts";
+import { config, onShutdown } from "./host.ts";
 import { getDesktopHostCapabilities } from "./platform/host-adapter.ts";
 import { bgraToBmp, LocalRfbClient, RfbError } from "./rfb-client.ts";
 import { DATA_DIR, getRfbCredentials, hasRfbCredentials, isScreenShared } from "./settings.ts";
@@ -119,6 +119,16 @@ async function isMacLocked(): Promise<boolean | null> {
   } catch {
     return null;
   }
+}
+
+const UNLOCKED_FOR_MS = 1000;
+let unlockedAt = 0;
+/** Asking macOS takes up to a tenth of a second, too long for every key. */
+async function isKnownUnlocked(mayBeRecent: boolean): Promise<boolean> {
+  if (mayBeRecent && Date.now() - unlockedAt < UNLOCKED_FOR_MS) return true;
+  const isUnlocked = (await isMacLocked()) === false;
+  unlockedAt = isUnlocked ? Date.now() : 0;
+  return isUnlocked;
 }
 
 const isLoginFailure = (err: unknown): boolean => err instanceof RfbError && err.code === "auth_failed";
@@ -394,12 +404,36 @@ async function readClipboardSafe(): Promise<string | null> {
   try {
     const out = await execFileAsync("/usr/bin/pbpaste", [], {
       timeout: 2000,
-      maxBuffer: 512 * 1024,
+      maxBuffer: 16 * 1024 * 1024,
       env: UTF8_CLIPBOARD_ENV,
     });
     return typeof out.stdout === "string" ? out.stdout : null;
   } catch {
     return null;
+  }
+}
+
+const PASTE_TIME_MS = 150;
+const MAX_TYPED_CHARS = 2000;
+
+/** Pastes the text into the app in front. It may be a password, so it never stays on the clipboard. */
+async function pasteText(text: string): Promise<void> {
+  const before = await readClipboardSafe();
+  const cancelCleanup = onShutdown(() => {
+    execFileSync("/usr/bin/pbcopy", [], { input: before ?? "", env: UTF8_CLIPBOARD_ENV, timeout: 1000 });
+  });
+  try {
+    await runPbcopy(text);
+    // Key code 9 = virtual 'V', immune to non-Latin keyboard layouts
+    await execFileAsync("/usr/bin/osascript", [
+      "-e", 'tell application "System Events" to key code 9 using command down',
+    ], { timeout: 4000 });
+  } finally {
+    await new Promise((r) => setTimeout(r, PASTE_TIME_MS));
+    // Anything else was copied by the user in the meantime
+    const now = await readClipboardSafe();
+    if (now === text || now === null) await runPbcopy(before ?? "").catch(() => undefined);
+    cancelCleanup();
   }
 }
 
@@ -416,6 +450,9 @@ export async function executeScreenInput(cmd: PhoneCommand): Promise<CommandAnsw
   if (refusal) return refusal;
   if (!getDesktopHostCapabilities().inputControl) {
     return { ok: false, error: "Remote control is currently supported on macOS desktop." };
+  }
+  if (cmd.action === "type" && String(cmd.text ?? "").length > MAX_TYPED_CHARS) {
+    return { ok: false, code: "too_long", error: "The text is too long." };
   }
   let answer: CommandAnswer = { ok: false, error: "Unsupported screen input action" };
   const run = screenInputQueue
@@ -461,7 +498,7 @@ async function executeScreenInputSerial(cmd: PhoneCommand): Promise<CommandAnswe
           return { ok: true };
         }
         if (action === "type") {
-          const text = String(cmd.text ?? "").slice(0, 2000);
+          const text = String(cmd.text ?? "");
           if (text) await rfbClient.sendText(creds, text, isAllowed);
           return { ok: true };
         }
@@ -487,6 +524,16 @@ async function executeScreenInputSerial(cmd: PhoneCommand): Promise<CommandAnswe
         }
       }
     }
+    // What follows types into the user's own desktop. Behind the lock screen, a password would end up in a document
+    if ((action === "type" || action === "key") && !(await isKnownUnlocked(action === "key"))) {
+      return {
+        ok: false,
+        code: "locked",
+        error: "The Mac is locked, or does not say whether it is. Save the Screen Sharing login in Stoa Settings → Phone & API to type on its lock screen.",
+      };
+    }
+    const lateRefusal = refusalOf(cmd);
+    if (lateRefusal) return lateRefusal;
     if (action === "click" || action === "double_click" || action === "right_click") {
       // Click against the display the phone is actually viewing when captured recently
       const display =
@@ -556,22 +603,8 @@ $.CGEventPost($.kCGHIDEventTap, ev);
     }
 
     if (action === "type") {
-      const text = String(cmd.text ?? "").slice(0, 2000);
-      if (!text) return { ok: true };
-      // Save and restore text clipboard around pbcopy + Cmd+V; skip restoring empty string so image/file clipboards aren't wiped
-      const prevClipboard = await readClipboardSafe();
-      await runPbcopy(text);
-      try {
-        // Key code 9 = virtual 'V', immune to non-Latin keyboard layouts
-        await execFileAsync("/usr/bin/osascript", [
-          "-e", 'tell application "System Events" to key code 9 using command down',
-        ], { timeout: 4000 });
-      } finally {
-        if (prevClipboard) {
-          await new Promise((r) => setTimeout(r, 150));
-          await runPbcopy(prevClipboard).catch(() => undefined);
-        }
-      }
+      const text = String(cmd.text ?? "");
+      if (text) await pasteText(text);
       return { ok: true };
     }
 

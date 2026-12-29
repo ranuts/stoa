@@ -29,6 +29,8 @@ async function undoFile(file: ChangedFile): Promise<boolean> {
   return true;
 }
 
+const nameStart = (path: string) => Math.max(path.lastIndexOf("/"), path.lastIndexOf("\\")) + 1;
+
 export function ChangedFiles(props: {
   locale: () => Locale;
   reply: () => ChatMessage | null;
@@ -96,13 +98,25 @@ export function ChangedFiles(props: {
               <View class="px-4 h-10 flex-row items-center gap-2">
                 <View
                   role="button"
+                  accessibilityLabel={file().path}
                   class="flex-1 min-w-0 flex-row items-center gap-2 rounded-md focus-visible:ring-2 focus-visible:ring-ring"
                   onPress={() => openPath.set(isOpen(file().path) ? "" : file().path)}
                 >
                   <Icon name={isOpen(file().path) ? "chevron-down" : "chevron-right"} size={12} tone="muted" />
-                  <Text class="text-sm text-foreground shrink" style={{ numberOfLines: 1 }}>
-                    {file().path}
-                  </Text>
+                  <View class="flex-1 min-w-0 flex-row">
+                    <Text
+                      class="shrink min-w-0 text-sm text-muted-foreground"
+                      style={{ numberOfLines: 1, textOverflow: "ellipsis-start" }}
+                    >
+                      {file().path.slice(0, nameStart(file().path))}
+                    </Text>
+                    <Text
+                      class="shrink-0 max-w-full text-sm text-foreground"
+                      style={{ numberOfLines: 1, textOverflow: "ellipsis-middle" }}
+                    >
+                      {file().path.slice(nameStart(file().path))}
+                    </Text>
+                  </View>
                 </View>
                 <If when={isTooLarge(file())}>
                   <Text class="text-xs text-muted-foreground">{L("tools.tooLargeToUndo")}</Text>

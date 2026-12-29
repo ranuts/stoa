@@ -1,6 +1,8 @@
 import { Storage } from "nsh";
+import { type CustomSkill, resolveExactSlashCommand } from "./commands";
 import { decryptE2eeJson, type E2eeEnvelope, encryptE2eeJson } from "./e2ee";
 import type { CommandAnswer, CommandRefusal, DesktopHostCapabilities, RemoteDesktopSnapshot } from "./gateway-protocol";
+import { randomHex } from "./gateway-credentials";
 import { tr, type I18nKey, type Locale } from "./i18n";
 import {
   decodeKeychainJsonPayload,
@@ -81,6 +83,12 @@ const REFUSAL_TEXT: Record<CommandRefusal, I18nKey> = {
   clock: "remoteProblem.clock",
   screen_off: "remote.screenOff",
   read_only: "remote.screenReadOnly",
+  locked: "remote.screenLocked",
+  too_long: "remoteProblem.tooLong",
+  too_many_images: "remoteProblem.tooManyImages",
+  images_too_large: "remoteProblem.imagesTooLarge",
+  image_type: "remoteProblem.imageType",
+  model_gone: "remoteProblem.modelGone",
 };
 const refusalText = (code: string | undefined): string | undefined =>
   code && Object.hasOwn(REFUSAL_TEXT, code) ? tr(locale, REFUSAL_TEXT[code as CommandRefusal]) : undefined;
@@ -486,7 +494,7 @@ export function connectRemoteDesktopWs(
       // The relay did not read the message, so it cannot name it
       const limit = msg.limit ?? 0;
       for (const command of [...pendingCommands.values()]) {
-        if (command.size > limit) command.failed(tr(locale, "remoteProblem.tooLong"));
+        if (command.size > limit) command.failed(command.tooLarge);
       }
     } else if (msg.type === "e2ee" && msg.kind === "ack" && cfg.e2eeKey) {
       void decryptE2eeJson<CommandAck>(msg, cfg.e2eeKey, "ack", {
@@ -679,7 +687,7 @@ const COMMAND_ACK_TIMEOUT_MS = 10_000;
 /** Commands sent through the relay that wait for the desktop's answer, by envelope iv. */
 const pendingCommands = new Map<
   string,
-  { size: number; answered: (result: CommandAnswer) => void; failed: (reason: string) => void }
+  { size: number; tooLarge: string; answered: (result: CommandAnswer) => void; failed: (reason: string) => void }
 >();
 
 /** Sends one command to the paired desktop, always encrypted: through the relay socket, or by HTTP on LAN. */
@@ -743,6 +751,7 @@ async function deliverCommand(
     };
     pendingCommands.set(envelope.iv, {
       size: body.length,
+      tooLarge: tr(locale, payload.images ? "remoteProblem.imagesTooLarge" : "remoteProblem.tooLong"),
       answered: (res) => settle(() => resolve(res)),
       failed: (reason) => settle(() => reject(new Error(reason))),
     });
@@ -756,7 +765,9 @@ async function deliverCommand(
 
 async function toRemoteHttpError(res: Response): Promise<RemoteHttpError> {
   const body = (await res.json().catch(() => null)) as { error?: { code?: unknown } } | null;
-  const code = typeof body?.error?.code === "string" ? body.error.code : "";
+  // Only pictures get that large, and the desktop did not read far enough to say so
+  const fallback = res.status === 413 ? "images_too_large" : "";
+  const code = typeof body?.error?.code === "string" ? body.error.code : fallback;
   return new RemoteHttpError(res.status, refusalText(code), code);
 }
 
@@ -867,18 +878,89 @@ export async function fetchRemoteDesktopStatus(
   };
 }
 
+/**
+ * Why a phone's prompt must not run on the computer, or null. Commands act on the computer's window,
+ * models and microphone, except /compact and the skills, which are requests to the model.
+ */
+export function phoneCommandProblem(text: string, skills: CustomSkill[], locale: Locale): string | null {
+  const slash = resolveExactSlashCommand(text, skills);
+  if (!slash || slash.id === "compact") return null;
+  const { command } = slash;
+  if (!slash.skillPrompt) return tr(locale, "remote.commandOnComputer", { command });
+  // Alone, a skill only fills in the composer of the computer
+  return text.trim().length > command.length ? null : tr(locale, "remote.commandNeedsText", { command });
+}
+
+interface UnconfirmedPrompt {
+  e2eeKey?: string;
+  sessionId?: string;
+  text: string;
+  images: string[];
+  requestId: string;
+  /** Messages with the same words that were there before. */
+  earlierIds: Set<string>;
+}
+const MAX_UNCONFIRMED_PROMPTS = 5;
+/** Prompts that may have arrived although no answer came. Sent again unchanged, each keeps its id, so that it runs once. */
+let unconfirmedPrompts: UnconfirmedPrompt[] = [];
+
+interface ShownPrompt {
+  id: string;
+  sessionId: string;
+  text: string;
+}
+/** The prompts the computer last showed, by its key. */
+let shownPrompts: { e2eeKey?: string; prompts: ShownPrompt[] } = { prompts: [] };
+
+const hasWordsOf = (p: Pick<UnconfirmedPrompt, "sessionId" | "text">, shown: ShownPrompt) =>
+  (!p.sessionId || p.sessionId === shown.sessionId) && p.text.trim() === shown.text.trim();
+
+/** Takes what the computer shows as the answer that got lost: from here the same words are a new request. */
+export function confirmShownPrompts(e2eeKey: string | undefined, prompts: ShownPrompt[]): void {
+  shownPrompts = { e2eeKey, prompts };
+  unconfirmedPrompts = unconfirmedPrompts.filter(
+    (p) => p.e2eeKey !== e2eeKey || !prompts.some((s) => hasWordsOf(p, s) && !p.earlierIds.has(s.id)),
+  );
+}
+
 export async function sendRemotePrompt(
   cfg: RemoteDesktopConfig,
   text: string,
   sessionId?: string,
   images?: ImageAttachment[],
 ): Promise<void> {
+  // The computer checks this again with its own skills, which this phone does not know
+  const problem = phoneCommandProblem(text, [], locale);
+  if (problem) throw new Error(problem);
+  const { e2eeKey } = cfg;
+  const pictures = (images ?? []).map((i) => i.dataUrl);
+  const inThread = (p: UnconfirmedPrompt) => p.e2eeKey === e2eeKey && p.sessionId === sessionId;
+  const known = unconfirmedPrompts.find(
+    (p) =>
+      inThread(p) &&
+      p.text === text &&
+      p.images.length === pictures.length &&
+      p.images.every((url, i) => url === pictures[i]),
+  );
+  const shown = shownPrompts.e2eeKey === e2eeKey ? shownPrompts.prompts : [];
+  const prompt = known ?? {
+    e2eeKey,
+    sessionId,
+    text,
+    images: pictures,
+    requestId: randomHex(16),
+    earlierIds: new Set(shown.filter((s) => hasWordsOf({ sessionId, text }, s)).map((s) => s.id)),
+  };
+  unconfirmedPrompts = [prompt, ...unconfirmedPrompts.filter((p) => p !== prompt)].slice(0, MAX_UNCONFIRMED_PROMPTS);
   await sendRemoteCommand(cfg, {
     type: "prompt",
     text,
     sessionId,
+    requestId: prompt.requestId,
     ...(images && images.length > 0 ? { images } : {}),
   });
+  // The thread went on, so the same words are a new request from here
+  unconfirmedPrompts = unconfirmedPrompts.filter((p) => !inThread(p));
 }
 
 export async function sendRemoteApproval(
@@ -960,12 +1042,16 @@ export async function setRemoteDesktopTurnOptions(
   await sendRemoteCommand(cfg, { type: "set_turn_options", ...opts });
 }
 
+/** Names this phone among those that watch, so that one closing the view does not end it for the others. */
+const viewer = async () => ({ viewerId: await ensureMobileClientId() });
+
 /** Screen streaming exists on the relay only; on LAN the phone fetches frames itself. */
 export async function sendRemoteScreenControl(
   cfg: RemoteDesktopConfig,
   action: "start" | "stop" | "snapshot",
 ): Promise<void> {
-  if (isRelayRoomUrl(cfg.url)) await sendRemoteCommand(cfg, { type: "screen_control", action });
+  if (!isRelayRoomUrl(cfg.url)) return;
+  await sendRemoteCommand(cfg, { type: "screen_control", action, ...(await viewer()) });
 }
 
 export async function fetchRemoteScreenFrame(cfg: RemoteDesktopConfig): Promise<RemoteScreenFrame> {
@@ -988,5 +1074,5 @@ export async function sendRemoteScreenInput(
   cfg: RemoteDesktopConfig,
   payload: RemoteScreenInputPayload,
 ): Promise<{ ok: boolean; error?: string }> {
-  return sendRemoteCommand(cfg, { type: "screen_input", ...payload });
+  return sendRemoteCommand(cfg, { type: "screen_input", ...payload, ...(await viewer()) });
 }

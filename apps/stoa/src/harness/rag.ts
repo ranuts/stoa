@@ -483,14 +483,34 @@ const LATIN_CHARS_PER_TOKEN = 3.2;
  * tokenizer: tables of numbers are that dense.
  */
 export function tokensPerChar(prompt: string): number {
+  return densityOf(denseChars(prompt), prompt.length);
+}
+
+function denseChars(text: string): number {
   let dense = 0;
-  for (let i = 0; i < prompt.length; i++) {
-    const c = prompt.charCodeAt(i);
+  for (let i = 0; i < text.length; i++) {
+    const c = text.charCodeAt(i);
     const isAsciiLetter = (c >= 0x41 && c <= 0x5a) || (c >= 0x61 && c <= 0x7a);
     if (c >= 0x2e80 || (c > 0x20 && c < 0x7f && !isAsciiLetter)) dense++;
   }
-  const denseShare = prompt.length > 0 ? dense / prompt.length : 0;
+  return dense;
+}
+
+function densityOf(dense: number, length: number): number {
+  const denseShare = length > 0 ? dense / length : 0;
   return denseShare + (1 - denseShare) / LATIN_CHARS_PER_TOKEN;
+}
+
+// Messages are replaced, never changed in place, so what was counted of one stays right
+const denseCharsByMessage = new WeakMap<ChatMessage, number>();
+
+/** `denseChars` of what a message says, counted once. */
+function denseCharsOf(message: ChatMessage): number {
+  const known = denseCharsByMessage.get(message);
+  if (known !== undefined) return known;
+  const dense = denseChars(message.content);
+  denseCharsByMessage.set(message, dense);
+  return dense;
 }
 
 export const estimateTokens = (text: string): number => Math.ceil(text.length * tokensPerChar(text));
@@ -745,12 +765,15 @@ export function historyCharBudget(
   otherTokens: number,
   history: ChatMessage[],
 ): number {
-  const text = history.map((m) => (m.error ? "" : m.content)).join("\n");
+  const sent = history.filter((m) => !m.error);
+  const dense = sent.reduce((sum, m) => sum + denseCharsOf(m), 0);
+  // Joined by line breaks, one of them for each failed reply too
+  const chars = sent.reduce((sum, m) => sum + m.content.length, Math.max(0, history.length - 1));
   const tokens = Math.min(
     contextTokens * HISTORY_CONTEXT_SHARE,
     Math.max(contextTokens * 0.05, contextTokens * CONTEXT_FILL - otherTokens),
   );
-  return Math.floor(tokens / tokensPerChar(text));
+  return Math.floor(tokens / densityOf(dense, chars));
 }
 
 /** A request with what was added to it while it was being answered. */
@@ -763,9 +786,17 @@ function joinSupplements(messages: ChatMessage[]): ChatMessage[] {
   if (!messages.some((m) => m.supplements?.length)) return messages;
   return messages.map((m, i) => {
     const added = messages[i + 1]?.supplements;
-    return m.role === "user" && added?.length ? { ...m, content: wholeRequest(m.content, added) } : m;
+    if (m.role !== "user" || !added?.length) return m;
+    const known = joinedRequests.get(m);
+    if (known?.added === added) return known.joined;
+    const joined = { ...m, content: wholeRequest(m.content, added) };
+    joinedRequests.set(m, { added, joined });
+    return joined;
   });
 }
+
+// Kept so that what is counted of a joined request is not counted again
+const joinedRequests = new WeakMap<ChatMessage, { added: Supplement[]; joined: ChatMessage }>();
 
 const STEP_ARGS_CHARS = 240;
 const STEP_RESULT_CHARS = 700;
@@ -832,7 +863,16 @@ export function historyForModel(session: CompactableSession): ChatMessage[] {
   const messages = joinSupplements(session.messages);
   const at = compactedThroughId ? messages.findIndex((m) => m.id === compactedThroughId) : -1;
   if (at < 0 || at >= messages.length - 1) return messages;
-  return [digestOf(messages.slice(0, at + 1), COMPACTED_DIGEST_CHARS), ...messages.slice(at + 1)];
+  return [compactedDigest(messages.slice(0, at + 1)), ...messages.slice(at + 1)];
+}
+
+let lastDigest: { older: ChatMessage[]; digest: ChatMessage } | null = null;
+
+/** The digest is asked for with every change of the thread, while what it covers stays the same. */
+function compactedDigest(older: ChatMessage[]): ChatMessage {
+  const isSame = lastDigest?.older.length === older.length && older.every((m, i) => m === lastDigest?.older[i]);
+  if (!lastDigest || !isSame) lastDigest = { older, digest: digestOf(older, COMPACTED_DIGEST_CHARS) };
+  return lastDigest.digest;
 }
 
 const COMPACTED_DIGEST_CHARS = 12_000;
@@ -862,5 +902,8 @@ export function compactForNewRun(session: Session): Session {
 
 /** Tokens the thread takes in the model's context, for the usage display. */
 export function sessionContextTokens(session: CompactableSession): number {
-  return historyForModel(session).reduce((sum, m) => sum + (m.error ? 0 : estimateTokens(m.content)), 0);
+  return historyForModel(session).reduce(
+    (sum, m) => sum + (m.error ? 0 : Math.ceil(m.content.length * densityOf(denseCharsOf(m), m.content.length))),
+    0,
+  );
 }

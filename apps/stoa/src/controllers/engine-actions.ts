@@ -26,6 +26,7 @@ import { loadRfbCredentialsSecure } from "../keychain";
 import { type I18nKey, tr } from "../i18n";
 import { isThreadOnScreen, notifyUser } from "../notifications";
 import { formatDisplayRemoteHost, saveCustomRelayUrl } from "../remote-client";
+import { lastReply } from "../task-state";
 import { connectMcpServer, disconnectMcpServer, McpClosedError } from "../mcp";
 import {
   connectMcpRegistryEntry,
@@ -87,7 +88,7 @@ export function createEngineActions(hooks: EngineActionHooks, loadCredentials = 
       title,
       body,
       sessionId,
-      failed: Boolean(thread?.messages.at(-1)?.error),
+      failed: Boolean(lastReply(thread)?.error),
       onScreen: sessionId !== undefined && isThreadOnScreen(store, sessionId),
     });
   }

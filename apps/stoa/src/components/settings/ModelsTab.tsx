@@ -25,6 +25,8 @@ import {
 import { CliBackendsCard } from "./CliBackendsCard";
 import { FailoverChainCard } from "./FailoverChainCard";
 import { HfHubSearchCard } from "./HfHubSearchCard";
+import { keyCheckState, recordKeyCheck } from "./key-check";
+import { ProviderKeyField } from "./ProviderKeyField";
 import { FormRow, SettingsPageHeader, SwitchRow, type SettingsModalProps } from "./shared";
 
 const PRIMARY_MODELS = MODELS.slice(0, 3);
@@ -177,6 +179,9 @@ export function ModelsTab(props: SettingsModalProps) {
       const res = await fetchProviderModels(url, key, {
         cliModelProbe: probeCliModelsByBaseUrl,
       });
+      // The key or the address may have changed meanwhile
+      const isCurrent = (props.cloudProviderKeys()[prov.id] ?? "").trim() === key && effectiveBaseUrl(prov) === url;
+      if (key && isCurrent) recordKeyCheck({ providerId: prov.id, url, key }, res);
       if (res.ok && res.models.length > 0) {
         props.onSetProviderModels(prov.id, res.models);
         props.onNotice(L("models.fetchSuccess", { provider: label, count: res.models.length }));
@@ -210,9 +215,14 @@ export function ModelsTab(props: SettingsModalProps) {
       <View class="px-4 py-3 border-b border-border/60 flex-row items-center justify-between gap-3">
         <View class="flex-1 min-w-0">
           <View class="flex-row items-center gap-2">
-            <Text class="text-sm font-medium text-foreground">{m().name}</Text>
             <Text
-              class={`text-xs ${
+              class="shrink min-w-0 text-sm font-medium text-foreground"
+              style={{ numberOfLines: 1, textOverflow: "ellipsis-middle" }}
+            >
+              {m().name}
+            </Text>
+            <Text
+              class={`shrink-0 text-xs ${
                 fit().status === "fits"
                   ? "text-muted-foreground"
                   : fit().status === "tight"
@@ -369,10 +379,19 @@ export function ModelsTab(props: SettingsModalProps) {
 
       <If when={!cloudOnly && props.modelsSubTab() === "local"}>
         <View class="flex-col gap-3">
+          <View class="rounded-2xl bg-secondary">
+            <FormRow
+              label={L("models.useCloudInstead")}
+              desc={L("models.useCloudInsteadDesc")}
+              value={L("models.useCloudInsteadBtn")}
+              last
+              onPress={() => props.onSelectModelsSubTab("cloud")}
+            />
+          </View>
           <If when={Boolean(props.downloadProgress())}>
             <View class="rounded-2xl bg-secondary p-3 flex-col gap-2">
-              <View class="flex-row items-center justify-between">
-                <Text class="text-xs font-medium text-foreground">
+              <View class="flex-row items-center justify-between gap-2">
+                <Text class="shrink min-w-0 text-xs font-medium text-foreground">
                   {localModelName(props.downloadProgress()?.modelId ?? "")} · {props.downloadProgress()?.percent ?? 0}%
                 </Text>
                 <View
@@ -510,13 +529,24 @@ export function ModelsTab(props: SettingsModalProps) {
                       (m) => !isOlderCliModel(prov().id, m) || m === props.cloudConfig().model,
                     )
                     .slice(0, 12);
+                const hasOwnUrl = () => Boolean(props.cloudProviderUrls()[prov().id]?.trim());
                 const isConfigured = () =>
                   hasKey() ||
-                  (Boolean(prov().allowEmptyKey) &&
-                    Boolean(props.cloudProviderUrls()[prov().id]?.trim())) ||
-                  (Boolean(prov().isCustom) &&
-                    Boolean(props.cloudProviderUrls()[prov().id]?.trim()) &&
-                    availModels().length > 0);
+                  (Boolean(prov().allowEmptyKey) && hasOwnUrl()) ||
+                  (Boolean(prov().isCustom) && hasOwnUrl() && availModels().length > 0);
+                const keyState = () =>
+                  keyCheckState({ providerId: prov().id, url: effectiveBaseUrl(prov()), key: savedKey() });
+                const statusText = () => {
+                  if (!isConfigured()) return L("models.providerSetup");
+                  if (keyState() === "accepted") return L("models.keyAcceptedBadge");
+                  if (keyState() === "refused") return L("models.keyRefusedBadge");
+                  return L("models.keySavedBadge");
+                };
+                const statusDot = () => {
+                  if (!isConfigured()) return "bg-muted-foreground/50";
+                  if (keyState() === "accepted") return "bg-emerald-500";
+                  return keyState() === "refused" ? "bg-destructive" : "bg-accent";
+                };
                 const health = () => {
                   providerHealthVersion();
                   return getProviderHealth(prov().id);
@@ -552,12 +582,7 @@ export function ModelsTab(props: SettingsModalProps) {
                       }}
                     >
                       <View class="flex-row items-center gap-2.5 flex-1 min-w-0">
-                        <View
-                          class="w-2 h-2 rounded-full"
-                          style={{
-                            backgroundColor: isConfigured() ? "#28a948" : "#9a9aa4",
-                          }}
-                        />
+                        <View class={`w-2 h-2 rounded-full ${statusDot()}`} />
                         <View class="flex-1 min-w-0">
                           <Text class="text-sm font-medium text-foreground">
                             {displayName()}
@@ -590,12 +615,14 @@ export function ModelsTab(props: SettingsModalProps) {
                         >
                           <Text
                             class={`text-xs font-medium ${
-                              isConfigured() ? "text-accent" : "text-muted-foreground"
+                              keyState() === "refused" && isConfigured()
+                                ? "text-destructive"
+                                : isConfigured()
+                                  ? "text-accent"
+                                  : "text-muted-foreground"
                             }`}
                           >
-                            {isConfigured()
-                              ? L("models.providerReady", { count: availModels().length })
-                              : L("models.providerSetup")}
+                            {statusText()}
                           </Text>
                         </View>
                         <Icon
@@ -652,10 +679,13 @@ export function ModelsTab(props: SettingsModalProps) {
                                     <View class="flex-row items-center justify-between gap-2 px-2.5 py-1.5 rounded-lg bg-secondary/70">
                                       <View class="flex-row items-center gap-2 flex-1 min-w-0">
                                         <View class="w-1.5 h-1.5 rounded-full bg-emerald-500" />
-                                        <Text class="text-xs font-medium text-foreground">
+                                        <Text
+                                          class="shrink min-w-0 text-xs font-medium text-foreground"
+                                          style={{ numberOfLines: 1 }}
+                                        >
                                           {gw().name}
                                         </Text>
-                                        <Text class="text-xs text-muted-foreground">
+                                        <Text class="shrink-0 text-xs text-muted-foreground">
                                           :{gw().port} · {L("models.cliModelCount", { count: gw().models.length })}
                                         </Text>
                                       </View>
@@ -675,29 +705,17 @@ export function ModelsTab(props: SettingsModalProps) {
                             </If>
                           </View>
                         </If>
-                        <View class="flex-col gap-1">
-                          <Text class="text-xs font-medium text-muted-foreground">
-                            {L("models.apiKeyLabel")}
-                          </Text>
-                          <View class="flex-row items-center gap-2">
-                            <Input
-                              class="flex-1 px-3 py-1.5 rounded-lg bg-background border border-input text-xs text-foreground placeholder:text-muted-foreground"
-                              placeholder={prov().keyPlaceholder}
-                              masked
-                              value={savedKey()}
-                              onChange={(e) => props.onSaveProviderKey(prov().id, e.value)}
-                            />
-                            <View
-                              role="button"
-                              class="px-3 py-1.5 rounded-lg bg-background border border-border/80 hover:bg-muted/80 active:scale-95"
-                              onPress={() => void handleFetchModels(prov())}
-                            >
-                              <Text class="text-xs font-medium text-foreground">
-                                {isFetching() ? L("models.fetchingBtn") : L("models.fetchBtn")}
-                              </Text>
-                            </View>
-                          </View>
-                        </View>
+                        <ProviderKeyField
+                          locale={props.locale}
+                          provider={prov}
+                          providerName={displayName}
+                          baseUrl={() => effectiveBaseUrl(prov())}
+                          hasOwnUrl={hasOwnUrl}
+                          savedKey={savedKey}
+                          fetching={isFetching}
+                          onSaveKey={(key) => props.onSaveProviderKey(prov().id, key)}
+                          onFetchModels={() => void handleFetchModels(prov())}
+                        />
 
                         {/* Editable Base URL (supports proxies, relays, OpenRouter, One-API) */}
                         <View class="flex-col gap-1">
@@ -748,7 +766,7 @@ export function ModelsTab(props: SettingsModalProps) {
                                     <View
                                       role="button"
                                       tooltip={<Tooltip>{modelId()}</Tooltip>}
-                                      class={`px-2.5 py-1 rounded-lg border transition-colors ${
+                                      class={`max-w-full px-2.5 py-1 rounded-lg border transition-colors ${
                                         isCurrent()
                                           ? "bg-primary border-primary"
                                           : "bg-card border-border hover:bg-muted/80"
@@ -767,6 +785,7 @@ export function ModelsTab(props: SettingsModalProps) {
                                             ? "text-primary-foreground"
                                             : "text-foreground"
                                         }`}
+                                        style={{ numberOfLines: 1, textOverflow: "ellipsis-middle" }}
                                       >
                                         {providerModelName(prov().id, modelId())}
                                       </Text>

@@ -13,7 +13,7 @@ import {
   buildWriteFileDiffPreview,
   isReadOnlyShellCall,
 } from "./harness/hitl";
-import { compactConversationHistory, historyForModel, sessionContextTokens } from "./harness/rag";
+import { compactConversationHistory, estimateTokens, historyCharBudget, historyForModel, sessionContextTokens, tokensPerChar } from "./harness/rag";
 import { createAppStore, makeSession } from "./store/useAppStore";
 import { removeTestDir, setDataDir } from "./test-fs";
 import { executeLocalTool } from "./harness/tools/executor";
@@ -151,6 +151,29 @@ describe("Compacting a thread", () => {
     run();
     expect(store.sessions()[0]).toEqual(after);
     expect(notices).toEqual([en.notices.contextCompacted, en.notices.nothingToCompact]);
+  });
+
+  test("the token count follows every edit, supplement and compaction of a thread", () => {
+    const counted = (s: Session) =>
+      historyForModel(s).reduce((sum, m) => sum + (m.error ? 0 : estimateTokens(m.content)), 0);
+    const session = thread(12);
+    const replace = (s: Session, at: number, change: Partial<ChatMessage>): Session => ({
+      ...s,
+      messages: s.messages.map((m, i) => (i === at ? { ...m, ...change } : m)),
+    });
+    const supplement = (text: string) => ({ supplements: [{ id: "s", text }] as ChatMessage["supplements"] });
+    const steps = [
+      session,
+      replace(session, 4, { content: "数字 123 and words" }),
+      replace(session, 5, supplement("first")),
+      replace(session, 5, supplement("a much longer second one")),
+      replace(session, 3, { error: "failed" }),
+    ];
+    for (const s of steps.flatMap((s) => [s, { ...s, compactedThroughId: "m7" }, s])) {
+      expect(sessionContextTokens(s)).toBe(counted(s));
+      const text = s.messages.map((m) => (m.error ? "" : m.content)).join("\n");
+      expect(historyCharBudget(8000, 100, s.messages)).toBe(Math.floor(4000 / tokensPerChar(text)));
+    }
   });
 
   test("a marker that names no earlier message compacts nothing", () => {

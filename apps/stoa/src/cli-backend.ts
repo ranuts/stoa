@@ -1,8 +1,8 @@
 import * as fs from "fs/promises";
 import os from "os";
 import process, { spawn } from "process";
-import { computed, signal } from "nsh";
-import type { AcpContentBlock, AcpNormalizedToolEvent } from "@stoa/core/protocol";
+import { computed, signal, untracked } from "nsh";
+import type { AcpContentBlock, AcpNormalizedToolEvent, CliPermission } from "@stoa/core/protocol";
 import { getOrCreateAcpClient, probeAcpServer, type AcpServerLaunchSpec } from "./acp-client";
 import type { StreamChatResult } from "./inference/client";
 import { quickModels, type CloudProviderId, type CloudProviderPreset } from "./inference/cloud-presets";
@@ -50,6 +50,23 @@ export const readyCliProviderIds = computed<Record<string, boolean>>(() =>
     (detectedCliAgents() ?? []).map((c) => [c.providerId, c.installed && c.authStatus === "ready"]),
   ),
 );
+/** The permission mode each program is configured with, by agent, as far as it told. */
+export const cliOwnModes = signal<Partial<Record<CliAgentId, string>>>({});
+
+function noteOwnMode(agent: CliAgentId, mode: string): void {
+  if (mode) cliOwnModes.update((prev) => (prev[agent] === mode ? prev : { ...prev, [agent]: mode }));
+}
+
+/** By provider, a chosen model its program did not take, and the one that answers instead, if it says so. */
+export const cliRefusedModels = signal<Partial<Record<CloudProviderId, { wanted: string; used: string }>>>({});
+
+function noteModel(providerId: CloudProviderId, wanted: string, used: string | null): void {
+  cliRefusedModels.update((prev) => {
+    if (used !== null) return { ...prev, [providerId]: { wanted, used } };
+    return prev[providerId] ? { ...prev, [providerId]: undefined } : prev;
+  });
+}
+
 export const cliDetectionDone = computed<boolean>(() => detectedCliAgents() !== null);
 
 /** A model as the CLI itself names it. */
@@ -117,7 +134,7 @@ export interface CliSpawnBuildInput {
   systemPrompt?: string;
   prompt: string;
   workspaceDir?: string;
-  permissionMode?: "ask" | "readonly" | "auto";
+  permissionMode?: CliPermission;
   reasoningEffort?: ReasoningEffort;
   resumeSessionId?: string;
   persistSession?: boolean;
@@ -901,14 +918,12 @@ export function parseClaudeModelsOutput(raw: string): CliModelInfo[] {
   return [];
 }
 
-/** The permission mode Claude Code starts in by the user's settings; empty until it was asked. */
-let claudeOwnMode = "";
-
 /**
  * Without the flag Claude Code uses its own settings, the folder's included. `-p` cannot answer a
  * prompt, so a mode that asks before every change would only refuse them.
  */
 export function claudePipeModeArgs(permissionMode: string | undefined, ownMode: string): string[] {
+  if (permissionMode === "own") return [];
   if (permissionMode !== "auto") return ["--permission-mode", "plan"];
   return ["", "default", "manual"].includes(ownMode) ? ["--permission-mode", "acceptEdits"] : [];
 }
@@ -934,7 +949,7 @@ async function readClaudeModels(ctx: CliProbeContext, accountLabel = ""): Promis
     CLAUDE_MODELS_REQUEST,
   );
   const models = parseClaudeModelsOutput(res.stdout);
-  claudeOwnMode = parseClaudeOwnMode(res.stdout) || claudeOwnMode;
+  noteOwnMode("claude", parseClaudeOwnMode(res.stdout));
   if (models.length > 0) claudeModels = { key, at: Date.now(), models };
   // No answer this time says nothing against what the same program said before
   else if (claudeModels?.key === key) return claudeModels.models;
@@ -1018,7 +1033,7 @@ const claudeDriver: CliAgentDriver = {
     if (input.systemPrompt && input.systemPrompt.trim()) {
       args.push("--append-system-prompt", input.systemPrompt.trim());
     }
-    args.push(...claudePipeModeArgs(input.permissionMode, claudeOwnMode));
+    args.push(...claudePipeModeArgs(input.permissionMode, untracked(cliOwnModes).claude ?? ""));
     if (cleanWorkspace) {
       args.push("--add-dir", cleanWorkspace);
     }
@@ -1033,6 +1048,12 @@ const claudeDriver: CliAgentDriver = {
   },
   parseStreamLine: parseClaudeStreamLine,
 };
+
+/** Without the flag Codex uses the sandbox the user configured. */
+function codexSandboxArgs(permission: CliPermission | undefined): string[] {
+  if (permission === "own") return [];
+  return ["-s", permission === "auto" ? "workspace-write" : "read-only"];
+}
 
 const codexDriver: CliAgentDriver = {
   definition: {
@@ -1092,16 +1113,14 @@ const codexDriver: CliAgentDriver = {
           cleanResume,
           "--json",
           "--skip-git-repo-check",
-          "-s",
-          input.permissionMode === "auto" ? "workspace-write" : "read-only",
+          ...codexSandboxArgs(input.permissionMode),
         ]
       : [
           "exec",
           "--json",
           ...(input.persistSession ? [] : ["--ephemeral"]),
           "--skip-git-repo-check",
-          "-s",
-          input.permissionMode === "auto" ? "workspace-write" : "read-only",
+          ...codexSandboxArgs(input.permissionMode),
         ];
     if (cleanModel) {
       args.push("-m", cleanModel);
@@ -1296,7 +1315,7 @@ const agyDriver: CliAgentDriver = {
     }
     if (input.permissionMode === "auto") {
       args.push("--mode", "accept-edits");
-    } else {
+    } else if (input.permissionMode !== "own") {
       // Non-interactive subprocess cannot prompt for HITL approval, so keep readonly & ask non-mutating
       args.push("--mode", "plan");
     }
@@ -1590,10 +1609,11 @@ export interface StreamCliBackendParams {
   history: ChatMessage[];
   systemPrompt?: string;
   workspaceDir?: string;
-  permissionMode?: "ask" | "readonly" | "auto" | (() => "ask" | "readonly" | "auto");
+  permissionMode?: CliPermission | (() => CliPermission);
   reasoningEffort?: ReasoningEffort;
   resumeSessionId?: string;
   onSessionId?: (sessionId: string) => void;
+  onModelRefused?: (wanted: string, used: string) => void;
   signal?: AbortSignal;
   onDelta?: (delta: { content?: string; reasoning?: string }) => void;
   onToolEvent?: (ev: AcpNormalizedToolEvent) => void;
@@ -1602,6 +1622,7 @@ export interface StreamCliBackendParams {
     toolName: string;
     summary: string;
     detail: string;
+    riskLevel?: "normal" | "high";
     options: Array<{ id: string; label: string; kind?: string }>;
   }) => Promise<"allow-once" | "allow-session" | "deny">;
   onPermissionDenied?: (tools: string[]) => void;
@@ -1684,7 +1705,7 @@ export async function streamCliBackend(
     ? maskSecretsForCloud(params.systemPrompt).text
     : undefined;
 
-  const resolvePermissionMode = (): "ask" | "readonly" | "auto" =>
+  const resolvePermissionMode = (): CliPermission =>
     typeof params.permissionMode === "function"
       ? params.permissionMode()
       : (params.permissionMode ?? "ask");
@@ -1754,6 +1775,11 @@ export async function streamCliBackend(
             params.onPlanUpdate?.(entries);
           },
           onSessionId: params.onSessionId,
+          onOwnMode: (mode) => noteOwnMode(def.id, mode),
+          onModel: (wanted, used) => {
+            noteModel(def.providerId, wanted, used);
+            if (used !== null) params.onModelRefused?.(wanted, used);
+          },
           onPermissionRequest: params.onPermissionRequest
             ? (req) => {
                 acpHadSideEffect = true;
@@ -1830,6 +1856,8 @@ export async function streamCliBackend(
       let promptTokens: number | undefined;
       let outputTokens: number | undefined;
       let settled = false;
+      let hadEffect = false;
+      const failure = (message: string) => Object.assign(new Error(message), { hadEffect });
 
       const child = isWin
         ? spawn(spec.binaryPath, spec.args, { lines: true, stdin: "pipe", cwd })
@@ -1856,7 +1884,7 @@ export async function streamCliBackend(
         if (!settled) {
           settled = true;
           params.signal?.removeEventListener("abort", onAbort);
-          reject(new Error(`${def.label} timed out (${reason})`));
+          reject(failure(`${def.label} timed out (${reason})`));
         }
       };
 
@@ -1888,7 +1916,6 @@ export async function streamCliBackend(
         params.signal.addEventListener("abort", onAbort, { once: true });
       }
 
-      let emittedAnyDelta = false;
       let sawToolSinceLastText = false;
       let authoritativeFallback = "";
       let plainStdoutBuf = "";
@@ -1907,6 +1934,7 @@ export async function streamCliBackend(
           }
           if (parsed.toolEvents) {
             sawToolSinceLastText = true;
+            hadEffect = true;
             for (const ev of parsed.toolEvents) {
               params.onToolEvent?.(ev);
             }
@@ -1915,7 +1943,7 @@ export async function streamCliBackend(
             for (const t of parsed.permissionDenials) deniedTools.add(t);
           }
           if (parsed.reasoningDelta) {
-            emittedAnyDelta = true;
+            hadEffect = true;
             streamedReasoning += parsed.reasoningDelta;
             params.onDelta?.({ reasoning: parsed.reasoningDelta });
           }
@@ -1925,7 +1953,7 @@ export async function streamCliBackend(
                 ? "\n\n"
                 : "";
             sawToolSinceLastText = false;
-            emittedAnyDelta = true;
+            hadEffect = true;
             const piece = `${sep}${parsed.contentDelta}`;
             streamedContent += piece;
             params.onDelta?.({ content: piece });
@@ -1968,19 +1996,17 @@ export async function streamCliBackend(
 
         const exitCode = res.code ?? -1;
         if (streamError) {
-          const err = new Error(`${def.label}: ${streamError}`) as Error & { emittedAnyDelta?: boolean };
-          err.emittedAnyDelta = emittedAnyDelta;
-          reject(err);
+          reject(failure(`${def.label}: ${streamError}`));
           return;
         }
         const finalFallbackContent = (authoritativeFallback || finalFallbackChunks.join("\n\n")).trim();
         if (!streamedContent && finalFallbackContent) {
           streamedContent = finalFallbackContent;
-          emittedAnyDelta = true;
+          hadEffect = true;
           params.onDelta?.({ content: finalFallbackContent });
         } else if (exitCode === 0 && !sawStructuredEvent && !streamedContent && plainStdoutBuf.trim()) {
           streamedContent = plainStdoutBuf.trim();
-          emittedAnyDelta = true;
+          hadEffect = true;
           params.onDelta?.({ content: streamedContent });
         }
         if (deniedTools.size > 0) {
@@ -1998,9 +2024,7 @@ export async function streamCliBackend(
             /auth|login|unauthorized|not logged in|api key|credential/i.test(detail)
               ? ` (Run \`${def.loginCmd}\` in Terminal first)`
               : "";
-          const err = new Error(`${def.label} failed: ${detail}${loginHint}`) as Error & { emittedAnyDelta?: boolean };
-          err.emittedAnyDelta = emittedAnyDelta;
-          reject(err);
+          reject(failure(`${def.label} failed: ${detail}${loginHint}`));
           return;
         }
 
@@ -2047,8 +2071,9 @@ export async function streamCliBackend(
       try {
         return await runOnce(params.resumeSessionId);
       } catch (err) {
-        const hadDelta = Boolean((err as { emittedAnyDelta?: boolean } | null)?.emittedAnyDelta);
-        if (params.signal?.aborted || hadDelta) throw err;
+        // Once it said or did something, a second run would do it again
+        const hadEffect = Boolean((err as { hadEffect?: boolean } | null)?.hadEffect);
+        if (params.signal?.aborted || hadEffect) throw err;
         return await runOnce(undefined);
       }
     }

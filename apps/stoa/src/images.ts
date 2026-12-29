@@ -5,6 +5,12 @@ import type { ImageAttachment } from "./types";
 const BASE64_CHARS = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
 
 export function bytesToBase64(bytes: Uint8Array): string {
+  const native = (bytes as Uint8Array & { toBase64?: () => string }).toBase64;
+  return native ? native.call(bytes) : encodeBase64(bytes);
+}
+
+/** For runtimes without `Uint8Array.prototype.toBase64`. */
+export function encodeBase64(bytes: Uint8Array): string {
   let out = "";
   for (let i = 0; i < bytes.length; i += 3) {
     const a = bytes[i] ?? 0;
@@ -23,6 +29,9 @@ export function makeDataUrl(bytes: Uint8Array, mimeType: string): string {
   const cleanMime = mimeType || "image/png";
   return `data:${cleanMime};base64,${bytesToBase64(bytes)}`;
 }
+
+/** What the gateway accepts with one prompt of a phone. */
+export const MAX_REMOTE_IMAGES = 4;
 
 let imgSeq = 1;
 const nextImgId = () => `img-${Date.now().toString(36)}-${imgSeq++}`;

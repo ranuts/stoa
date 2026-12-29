@@ -1,3 +1,4 @@
+import type { CliPermission } from "@stoa/core/protocol";
 import { computed, effect, keyboardFrame, Scroll, signal, Text, View } from "nsh";
 import { Input } from "nsh/base";
 import {
@@ -12,9 +13,11 @@ import { tr, type I18nKey } from "../i18n";
 import { friendlyModelName } from "../inference/model-names";
 import type { ModelSpec } from "../inference/models";
 import { isProviderCoolingDown, providerHealthVersion } from "../inference/provider-pool";
+import { formatShortcut } from "../platform";
 import { getMonoFontFamily } from "../theme";
 import type { ReasoningEffort } from "../types";
 import type { ComposerProps } from "./Composer";
+import { permissionNote } from "./permission-text";
 import { Icon } from "./Icon";
 import { Popover } from "./ui/Popover";
 import { SegmentedControl } from "./ui/SegmentedControl";
@@ -145,16 +148,18 @@ export function ComposerPopovers(props: ComposerPopoversProps) {
     return q ? list : list.slice(0, 10);
   });
 
-  const permissionOptions: Array<{
-    id: "ask" | "readonly" | "auto";
-    titleKey: I18nKey;
-    shortKey: I18nKey;
-    descKey: I18nKey;
-  }> = [
-    { id: "ask", titleKey: "composer.permAskTitle", shortKey: "task.permShortAsk", descKey: "composer.permAskDesc" },
-    { id: "auto", titleKey: "composer.permAutoTitle", shortKey: "task.permShortAuto", descKey: "composer.permAutoDesc" },
-    { id: "readonly", titleKey: "composer.permReadonlyTitle", shortKey: "task.permShortReadonly", descKey: "composer.permReadonlyDesc" },
+  type PermissionOption = { id: CliPermission; titleKey: I18nKey; shortKey: I18nKey };
+  const permissionOptions: PermissionOption[] = [
+    { id: "ask", titleKey: "composer.permAskTitle", shortKey: "task.permShortAsk" },
+    { id: "auto", titleKey: "composer.permAutoTitle", shortKey: "task.permShortAuto" },
+    { id: "readonly", titleKey: "composer.permReadonlyTitle", shortKey: "task.permShortReadonly" },
   ];
+
+  const ownPermission: PermissionOption = { id: "own", titleKey: "perm.cliOwn", shortKey: "perm.ownShort" };
+  const permissionChoices = () =>
+    props.activeCli?.() || props.permissionMode?.() === "own" ? [ownPermission, ...permissionOptions] : permissionOptions;
+  const noteFor = (choice: CliPermission) =>
+    permissionNote(props.locale(), choice, props.activeCli?.() ?? null, props.activeCliMode?.());
 
   const effortOptions: Array<{ id: ReasoningEffort; labelKey: I18nKey }> = [
     { id: "none", labelKey: "task.effortOff" },
@@ -606,7 +611,7 @@ export function ComposerPopovers(props: ComposerPopoversProps) {
             <SegmentedControl
               value={props.permissionMode}
               options={() =>
-                permissionOptions.map((opt) => ({
+                permissionChoices().map((opt) => ({
                   id: opt.id,
                   label: L(opt.shortKey),
                   accessibilityLabel: L(opt.titleKey),
@@ -616,6 +621,9 @@ export function ComposerPopovers(props: ComposerPopoversProps) {
               size="sm"
               fill
             />
+            <Text class="px-1 text-xs text-muted-foreground">
+              {noteFor(props.permissionMode())}
+            </Text>
           </View>
 
           <View class="h-px bg-border/80" />
@@ -656,7 +664,7 @@ export function ComposerPopovers(props: ComposerPopoversProps) {
           <Text class="px-2.5 py-1 text-xs font-medium text-muted-foreground">
             {L("composer.permMenuTitle")}
           </Text>
-          <Each of={permissionOptions} key={(opt) => opt.id}>
+          <Each of={permissionChoices()} key={(opt) => opt.id}>
             {(opt) => {
               const active = () => props.permissionMode() === opt().id;
               return (
@@ -679,7 +687,7 @@ export function ComposerPopovers(props: ComposerPopoversProps) {
                       <Text class="text-xs font-semibold text-accent">✓</Text>
                     </If>
                   </View>
-                  <Text class="text-xs text-muted-foreground">{L(opt().descKey)}</Text>
+                  <Text class="text-xs text-muted-foreground">{noteFor(opt().id)}</Text>
                 </View>
               );
             }}
@@ -719,6 +727,27 @@ export function ComposerPopovers(props: ComposerPopoversProps) {
                 </Text>
               </View>
             </View>
+            <If
+              when={!props.isRemoteMode?.()}
+              else={
+                <View
+                  role="button"
+                  accessibilityLabel={`${L("task.thinkingEffort")}: ${props.enableThinking() ? L("common.on") : L("common.off")}`}
+                  class="px-3 py-2.5 rounded-xl active:bg-muted flex-row items-center justify-between gap-2"
+                  onPress={props.onToggleThinking}
+                >
+                  <View class="flex-row items-center gap-2.5">
+                    <Icon name="sparkles" size={16} tone={props.enableThinking() ? "accent" : "muted"} />
+                    <Text class="text-sm font-medium text-foreground">{L("task.thinkingEffort")}</Text>
+                  </View>
+                  <View class={`px-2 py-0.5 rounded-full ${props.enableThinking() ? "bg-accent/15" : "bg-secondary"}`}>
+                    <Text class={`text-xs font-medium ${props.enableThinking() ? "text-accent" : "text-muted-foreground"}`}>
+                      {props.enableThinking() ? L("common.on") : L("common.off")}
+                    </Text>
+                  </View>
+                </View>
+              }
+            >
             <View class="px-3 py-2 flex-col gap-1.5">
               <View class="flex-row items-center justify-between">
                 <View class="flex-row items-center gap-2">
@@ -743,6 +772,7 @@ export function ComposerPopovers(props: ComposerPopoversProps) {
                 fill
               />
             </View>
+            </If>
             <If when={!props.isRemoteMode?.()}>
             <View
               role="button"
@@ -773,7 +803,7 @@ export function ComposerPopovers(props: ComposerPopoversProps) {
                 <Text class="text-sm text-foreground flex-1" style={{ numberOfLines: 1 }}>
                   {props.workspaceDir()
                     ? props.workspaceDir().split(/[/\\]/).pop() ?? props.workspaceDir()
-                    : L("composer.openFolder")}
+                    : L("composer.openFolder", { shortcut: formatShortcut("⌘O") })}
                 </Text>
               </View>
               <If when={Boolean(props.workspaceDir())}>

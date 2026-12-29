@@ -1,3 +1,4 @@
+import type { CliPermission } from "@stoa/core/protocol";
 import { batch, cleanup, computed, effect, keyboardFrame, lifecycle, mount, safeArea, signal, Text, View } from "nsh";
 import { Application, Window } from "nsh/desktop";
 import {
@@ -78,9 +79,11 @@ import {
   setRemoteDesktopPermission,
   setRemoteDesktopTurnOptions,
 } from "./src/remote-client";
+import { permissionNote } from "./src/components/permission-text";
 import { tr } from "./src/i18n";
 import {
   pasteClipboardImage,
+  MAX_REMOTE_IMAGES,
   pickLocalImages,
 } from "./src/images";
 import {
@@ -97,6 +100,7 @@ import {
   pushAppNotification,
   unreadNotificationCount,
 } from "./src/notifications";
+import { noticeDuration } from "./src/notice-duration";
 import {
   compactSession,
   mountFileFromPath,
@@ -112,7 +116,7 @@ import {
 import { switchCloudModel } from "./src/store/cloud-keys";
 import { syncSystemBars } from "./src/system-bar";
 import { applyThemePreference } from "./src/theme";
-import type { ArtifactItem, ChatMessage, Session } from "./src/types";
+import type { ArtifactItem, ChatMessage, ImageAttachment, Session } from "./src/types";
 
 const mainWindowOpen = signal<boolean>(true);
 const composerFocusNonce = signal(0);
@@ -151,7 +155,7 @@ function App() {
     noticeTimer = setTimeout(() => {
       if (store.notice() === msg) store.notice.set("");
       noticeTimer = null;
-    }, 3500);
+    }, noticeDuration(trimmed));
   }
 
   const notificationsReady = signal(false);
@@ -439,7 +443,7 @@ function App() {
         abortActiveTurn,
         steerQueued: (sid) => turns.steerNow(sid),
         removeQueued: (id) => void turns.removeQueued(id),
-        ensureMessagesLoaded: (sid) => void turns.ensureMessagesLoaded(sid),
+        ensureMessagesLoaded: turns.ensureMessagesLoaded,
         setPermissionMode,
         startLocalModel: (spec) => void actions.handleStartModel(spec),
         activateCloudModel,
@@ -666,8 +670,9 @@ function App() {
     if (!desktop) return;
     const unregisterOtaHook = registerBeforeOtaRestart(async () => {
       shutdownAllAcpClients();
-      await finishPendingDeletes();
+      // The system may end the app any moment now, so what can be lost goes first
       await saveNow();
+      await finishPendingDeletes();
     });
     const dispose = registerDesktopBridge({
       onUnreadFiles: noticeUnreadFiles,
@@ -686,8 +691,9 @@ function App() {
       },
       onQuit: async () => {
         shutdownAllAcpClients();
-        await finishPendingDeletes();
+        // The system may end the app any moment now, so what can be lost goes first
         await saveNow();
+        await finishPendingDeletes();
       },
       onToggleQuickAsk: () => store.quickAskOpen.update((v) => !v),
       onOpenQuickAsk: () => store.quickAskOpen.set(true),
@@ -733,6 +739,13 @@ function App() {
   });
 
   const paired = () => mobile && store.remoteDesktop() !== null;
+  /** The computer takes only so many images with one message. */
+  function attachImages(added: ImageAttachment[], threadId: string) {
+    const all = [...store.pendingImages.of(threadId), ...added];
+    const kept = paired() ? all.slice(0, MAX_REMOTE_IMAGES) : all;
+    store.pendingImages.set(kept, threadId);
+    if (kept.length < all.length) showNotice(tr(store.locale(), "remoteProblem.tooManyImages"));
+  }
   const workSheet = createWorkSheet({
     store,
     isMirroring: () => paired() && store.localThreadsStash() !== null,
@@ -792,19 +805,10 @@ function App() {
     }
   }
 
-  function setPermissionMode(next: "ask" | "readonly" | "auto") {
-    store.permissionMode.set(next);
+  function setPermissionMode(next: CliPermission) {
+    store.choosePermission(next);
     clearSessionApprovals();
-    showNotice(
-      tr(
-        store.locale(),
-        next === "ask"
-          ? "notices.permAsk"
-          : next === "readonly"
-            ? "notices.permReadonly"
-            : "notices.permAuto",
-      ),
-    );
+    showNotice(permissionNote(store.locale(), next, store.activeCli(), store.activeCliMode()));
   }
 
   function activateCloudModel(providerId: CloudProviderId, model: string, explicitBaseUrl?: string) {
@@ -873,8 +877,7 @@ function App() {
           store.queued.update((list) => list.filter((q) => q.id !== id));
           const cachedImgs = takeCachedRemoteQueuedImages(item.sessionId, item.text);
           if (cachedImgs && cachedImgs.images.length > 0) {
-            const curImgs = store.pendingImages();
-            store.pendingImages.set([...cachedImgs.images, ...curImgs].slice(0, 4), item.sessionId);
+            attachImages(cachedImgs.images, item.sessionId);
           }
           if (!cachedImgs?.imageOnly) {
             const curDraft = store.draft().trim();
@@ -956,7 +959,9 @@ function App() {
       onClearWorkspaceDir={() => {
         clearWorkspace(store);
       }}
-      permissionMode={store.permissionMode}
+      permissionMode={store.permissionChoice}
+      activeCli={store.activeCli}
+      activeCliMode={store.activeCliMode}
       onSetPermissionMode={setPermissionMode}
       attachedDocs={store.attachedDocs}
       onPickDocs={() => {
@@ -978,13 +983,13 @@ function App() {
       onPickImages={() => {
         const threadId = store.activeSessionId();
         void pickLocalImages().then((picked) => {
-          if (picked.length > 0) store.pendingImages.update((list) => [...list, ...picked], threadId);
+          attachImages(picked, threadId);
         });
       }}
       onPasteImage={() => {
         const threadId = store.activeSessionId();
         void pasteClipboardImage().then((img) => {
-          if (img) store.pendingImages.update((list) => [...list, img], threadId);
+          if (img) attachImages([img], threadId);
           else showNotice(tr(store.locale(), "notices.noClipboardImage"));
         });
       }}

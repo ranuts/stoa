@@ -3,7 +3,7 @@ import type { CommandAnswer, E2eeEnvelope } from "@stoa/core/protocol";
 import { forwardCommand } from "./commands.ts";
 import { latestState, stateVersion } from "./desktop-state.ts";
 import { openCommand, seal } from "./envelope.ts";
-import { lanIp } from "./net.ts";
+import { getLanIp } from "./net.ts";
 import { isRevoked, sawLanPeer } from "./peers.ts";
 import { getDesktopHostCapabilities } from "./platform/host-adapter.ts";
 import { captureScreenFrame, executeScreenInput, SCREEN_OFF } from "./screen.ts";
@@ -50,7 +50,7 @@ export async function handlePhoneRequest(
     const state = latest && !isKnown ? await seal(latest, "state") : null;
     send(200, {
       ok: true,
-      lanIp: lanIp || null,
+      lanIp: getLanIp() || null,
       version,
       capabilities: getDesktopHostCapabilities(),
       state,

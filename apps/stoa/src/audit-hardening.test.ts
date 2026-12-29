@@ -8,7 +8,7 @@ import { buildAnthropicMessagesPayload } from "./inference/client";
 import { isCloudConfigReady } from "./inference/cloud-presets";
 import { approvalScopeKey, assessToolRisk } from "./harness/hitl";
 import { isSafeOAuthEndpoint } from "./mcp-oauth";
-import { mergeMemories, selectRelevantMemories } from "./harness/memory";
+import { mergeMemories, scopeLabel, selectRelevantMemories, workspaceScopeName } from "./harness/memory";
 import { recordProviderFailure, resetProviderPoolForTests } from "./inference/provider-pool";
 import { chunkDocument, rankChunksBm25 } from "./harness/rag";
 import { parsePairingLink } from "./remote-client";
@@ -136,6 +136,22 @@ describe("Security & runtime hardening regressions", () => {
     expect(msgs[2].role).toBe("user");
     expect((msgs[2].content as Array<{ type: string }>).length).toBe(2);
     expect((msgs[2].content as Array<{ type: string }>)[0].type).toBe("tool_result");
+  });
+
+  test("folders of the same name in different places do not share what is remembered", () => {
+    const memory = (id: string, scope: string) => ({ id, content: `note ${id}`, enabled: true, createdAt: 1, scope });
+    const inA = memory("a", workspaceScopeName("/home/me/a/web/"));
+    const inB = memory("b", workspaceScopeName("/home/me/b/web"));
+    const older = memory("old", "web");
+    const seenIn = (dir: string) => selectRelevantMemories([inA, inB, older], "note", dir).map((m) => m.id);
+    expect(seenIn("/home/me/a/web")).toEqual(["a", "old"]);
+    expect(seenIn("/home/me/b/web")).toEqual(["b", "old"]);
+    expect(seenIn("/home/me/b/api")).toEqual([]);
+    expect([inA.scope, "C:\\work\\web", "web", "global"].map(scopeLabel)).toEqual(["web", "web", "web", "global"]);
+    // Known here already under the old kind of scope, but not in the other folder
+    const again = { ...memory("new", inA.scope), content: older.content };
+    expect(mergeMemories([older], [again]).length).toBe(1);
+    expect(mergeMemories([inB], [{ ...again, content: inB.content }]).length).toBe(2);
   });
 
   test("parseStoaUrl preserves '=' inside query values and selectRelevantMemories isolates workspace scopes", () => {

@@ -43,18 +43,18 @@ export function FailoverChainCard(props: FailoverChainCardProps) {
     <If when={props.configuredProviderCount() >= 1}>
       <View class="rounded-2xl bg-secondary p-3.5 flex-col gap-2.5">
         <View class="flex-row items-center justify-between gap-2">
-          <Text class="text-xs font-medium text-foreground">
+          <Text class="flex-1 min-w-0 text-xs font-medium text-foreground">
             {props.configuredProviderCount() >= 2
               ? L("models.failoverPoolActive", { count: props.configuredProviderCount() })
               : L("models.failoverSingleHint")}
           </Text>
-          <Text class="text-xs text-muted-foreground">{L("models.failoverAutoTag")}</Text>
+          <Text class="shrink-0 text-xs text-muted-foreground">{L("models.failoverAutoTag")}</Text>
         </View>
         <View class="flex-col gap-1.5">
           <View class="px-2.5 py-1.5 rounded-lg bg-accent/10 border border-accent/25 flex-row items-center justify-between gap-2">
             <View class="flex-row items-center gap-2 flex-1 min-w-0">
               <Text class="text-xs font-semibold text-accent">{L("models.primaryBadge")}</Text>
-              <Text class="text-xs font-medium text-foreground" style={{ numberOfLines: 1 }}>
+              <Text class="shrink min-w-0 text-xs font-medium text-foreground" style={{ numberOfLines: 1 }}>
                 {primaryLabel()}
                 {props.cloudConfig().model ? ` · ${friendlyModelName(props.cloudConfig().model)}` : ""}
               </Text>

@@ -6,6 +6,7 @@ import {
   fetchRemoteScreenFrame,
   type RemoteConnection,
   type RemoteDesktopConfig,
+  confirmShownPrompts,
   sendRemotePrompt,
   sendRemoteScreenInput,
 } from "./remote-client";
@@ -201,8 +202,21 @@ test("a refusal says what to do: the clock, read-only mode, a message that is to
   answerCommands({ ok: false, code: "read_only", error: "raw" });
   expect(await failure(sendRemoteScreenInput(viaRelay, { action: "click" }))).toBe(en.remote.screenReadOnly);
 
+  for (const [code, text] of [
+    ["too_long", en.remoteProblem.tooLong],
+    ["too_many_images", en.remoteProblem.tooManyImages],
+    ["image_type", en.remoteProblem.imageType],
+    ["model_gone", en.remoteProblem.modelGone],
+    ["locked", en.remote.screenLocked],
+  ]) {
+    answerCommands({ ok: false, code, error: "raw" });
+    expect(await failure(sendRemotePrompt(viaRelay, "hi"))).toBe(text);
+  }
+
   FakeSocket.answers = (sock) => sock.say(JSON.stringify({ type: "too_large", limit: 256 * 1024 }));
   expect(await failure(sendRemotePrompt(viaRelay, "长".repeat(100_000)))).toBe(en.remoteProblem.tooLong);
+  const photo = { id: "i", name: "a.jpg", mimeType: "image/jpeg", dataUrl: "x".repeat(300_000) };
+  expect(await failure(sendRemotePrompt(viaRelay, "hi", "s", [photo]))).toBe(en.remoteProblem.imagesTooLarge);
 });
 
 test("on Wi-Fi a refusal says the same, and the picture of a hidden screen says where to allow it", async () => {
@@ -268,4 +282,57 @@ test("a refused second connection does not end the first, which was only slow", 
   first.say("pong");
   await wait(50);
   expect(changes).toEqual([true]);
+});
+
+test("a prompt sent again after a lost answer keeps its id, and any other prompt gets a new one", async () => {
+  const ids: string[] = [];
+  let isLost = true;
+  globalThis.fetch = (async (_url: unknown, init?: RequestInit) => {
+    const envelope = JSON.parse(String(init?.body)) as { iv: string; ct: string };
+    const cmd = await decryptE2eeJson<{ requestId: string }>(envelope, e2eeKey, "command");
+    ids.push(cmd?.requestId ?? "");
+    if (isLost) throw new Error("connection lost");
+    return Response.json({ ok: true }, { status: 202 });
+  }) as typeof fetch;
+  const photo = (data: string) => ({ id: data, name: "a.png", mimeType: "image/png", dataUrl: `data:image/png;base64,${data}` });
+  const send = (text: string, thread: string, data = "AAAA") =>
+    failure(sendRemotePrompt(onWifi, text, thread, [photo(data)]));
+  await send("again", "t1");
+  await send("again", "t1");
+  await send("again", "t2");
+  await send("other", "t1");
+  await send("again", "t1", "BBBB");
+  isLost = false;
+  expect(await send("again", "t1")).toBe("done");
+  expect(await send("again", "t1")).toBe("done");
+  const [first, retry, otherThread, otherText, otherImage, arrived, wantedTwice] = ids;
+  expect([retry, arrived]).toEqual([first, first]);
+  expect(first.length).toBe(32);
+  expect(new Set([first, otherThread, otherText, otherImage, wantedTwice]).size).toBe(5);
+});
+
+test("once the computer shows a prompt whose answer was lost, the same words are a new request", async () => {
+  const ids: string[] = [];
+  globalThis.fetch = (async (_url: unknown, init?: RequestInit) => {
+    const cmd = await decryptE2eeJson<{ requestId: string }>(JSON.parse(String(init?.body)), e2eeKey, "command");
+    ids.push(cmd?.requestId ?? "");
+    throw new Error("connection lost");
+  }) as typeof fetch;
+  const send = () => failure(sendRemotePrompt(onWifi, "go on", "seen"));
+  const earlier = { id: "m1", sessionId: "seen", text: "go on" };
+  confirmShownPrompts(e2eeKey, [earlier]);
+  await send();
+  confirmShownPrompts(e2eeKey, [earlier]);
+  await send();
+  confirmShownPrompts(e2eeKey, [earlier, { ...earlier, id: "m2" }]);
+  await send();
+  expect(ids[1]).toBe(ids[0]);
+  expect(ids[2] === ids[0]).toBe(false);
+});
+
+test("a command that works only on the computer is refused on the phone, before it is sent", async () => {
+  expect(await failure(sendRemotePrompt(onWifi, "/clear", "t1"))).toBe(
+    en.remote.commandOnComputer.replace("{{command}}", "/clear"),
+  );
+  expect(requests).toEqual([]);
 });

@@ -3,6 +3,8 @@ import { restoreKvSlot, saveKvSlot } from "./client";
 export interface KvSlotIo {
   save: (baseUrl: string, filename: string) => Promise<boolean>;
   restore: (baseUrl: string, filename: string) => Promise<boolean>;
+  /** Deletes a snapshot that is no longer of use; there may be none. */
+  remove?: (filename: string) => Promise<void>;
 }
 
 const DEFAULT_IO: KvSlotIo = {
@@ -10,12 +12,14 @@ const DEFAULT_IO: KvSlotIo = {
   restore: restoreKvSlot,
 };
 
+export const SESSION_SLOT_PREFIX = "stoa-sess-";
+
 /**
  * Generates a safe, deterministic llama-server KV slot filename for a session ID.
  */
 export function slotFilenameForSession(sessionId: string): string {
   const safe = sessionId.replace(/[^a-zA-Z0-9_-]/g, "").slice(0, 48) || "default";
-  return `stoa-sess-${safe}.bin`;
+  return `${SESSION_SLOT_PREFIX}${safe}.bin`;
 }
 
 /**
@@ -39,13 +43,25 @@ export class SessionKvSlotManager {
     return this.lruOrder.includes(sessionId);
   }
 
-  private touch(sessionId: string): void {
+  private drop(sessionId: string): Promise<void> {
+    const idx = this.lruOrder.indexOf(sessionId);
+    if (idx >= 0) this.lruOrder.splice(idx, 1);
+    return this.io.remove?.(slotFilenameForSession(sessionId)).catch(() => undefined) ?? Promise.resolve();
+  }
+
+  private async touch(sessionId: string): Promise<void> {
     const idx = this.lruOrder.indexOf(sessionId);
     if (idx >= 0) this.lruOrder.splice(idx, 1);
     this.lruOrder.push(sessionId);
-    while (this.lruOrder.length > this.maxSlots) {
-      this.lruOrder.shift();
-    }
+    while (this.lruOrder.length > this.maxSlots) await this.drop(this.lruOrder[0]);
+  }
+
+  /**
+   * Deletes what is kept of a session that is gone for good: at once, as the app may be about to
+   * quit, and again after a save that is still under way.
+   */
+  async forget(sessionId: string): Promise<void> {
+    await Promise.all([this.drop(sessionId), this.inFlight.then(() => this.drop(sessionId))]);
   }
 
   /**
@@ -70,7 +86,7 @@ export class SessionKvSlotManager {
           .save(opts.baseUrl, slotFilenameForSession(opts.fromSessionId))
           .catch(() => false);
         if (ok) {
-          this.touch(opts.fromSessionId);
+          await this.touch(opts.fromSessionId);
           saved = true;
         }
       }
@@ -79,7 +95,7 @@ export class SessionKvSlotManager {
           .restore(opts.baseUrl, slotFilenameForSession(opts.toSessionId))
           .catch(() => false);
         if (ok) {
-          this.touch(opts.toSessionId);
+          await this.touch(opts.toSessionId);
           restored = true;
         }
       }

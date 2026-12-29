@@ -31,5 +31,18 @@ function detectLanIpv4(): string {
   return candidates[0]?.addr ?? "";
 }
 
-export const lanIp = detectLanIpv4();
+const CHECK_INTERVAL_MS = 30_000;
+
+let lanIp = detectLanIpv4();
+export const getLanIp = () => lanIp;
+/** Joining another Wi-Fi changes the address while the gateway runs. */
+export function watchLanIp(onChange: () => void): void {
+  setInterval(() => {
+    const now = detectLanIpv4();
+    if (now === lanIp) return;
+    lanIp = now;
+    onChange();
+  }, CHECK_INTERVAL_MS).unref();
+}
+
 export const hostName = os.hostname().trim().replace(/\.local$/, "");

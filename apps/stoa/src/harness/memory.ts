@@ -1,10 +1,22 @@
 import type { MemoryItem } from "../types";
 
-/** Extracts a short workspace folder name for scoped memory tagging. */
+const lastSegment = (path: string): string => path.split(/[/\\]/).filter(Boolean).at(-1) ?? "";
+
+/** The scope of what is remembered in a workspace: its full path, as folders in different places share names. */
 export function workspaceScopeName(workspaceDir?: string): string {
-  if (!workspaceDir) return "global";
-  const parts = workspaceDir.replace(/\/+$/, "").split(/[/\\]/).filter(Boolean);
-  return parts[parts.length - 1] || "global";
+  if (!workspaceDir || !lastSegment(workspaceDir)) return "global";
+  return workspaceDir.replace(/[/\\]+$/, "");
+}
+
+/** How a scope is shown: the name of its folder. */
+export function scopeLabel(scope: string): string {
+  return lastSegment(scope) || scope;
+}
+
+/** Whether something remembered in `scope` applies in `activeScope`. Older entries only know the name of their folder. */
+export function scopeCovers(scope: string | undefined, activeScope: string): boolean {
+  if (!scope || scope === "global" || scope === activeScope) return true;
+  return !/[/\\]/.test(scope) && scope === lastSegment(activeScope);
 }
 
 function tokenizeForRecall(text: string): string[] {
@@ -47,18 +59,14 @@ export function selectRelevantMemories(
   const activeScope = workspaceScopeName(workspaceDir);
   const enabled = memories.filter((m) => {
     if (!m.enabled || m.content.trim().length === 0) return false;
-    const scope = m.scope || "global";
-    return scope === "global" || scope === activeScope;
+    return scopeCovers(m.scope, activeScope);
   });
   if (enabled.length <= maxItems) return enabled;
   const terms = tokenizeForRecall(query);
 
   const scored = enabled.map((item) => {
-    const scope = item.scope || "global";
-    let score = 0;
-    if (scope === activeScope && activeScope !== "global") score += 4;
-    else if (scope === "global") score += 2;
-    else score -= 1; // different workspace
+    const isGlobal = (item.scope || "global") === "global";
+    let score = isGlobal ? 2 : 4;
 
     const haystack = item.content.toLowerCase();
     for (const term of terms) {
@@ -147,8 +155,7 @@ export function mergeMemories(existing: MemoryItem[], incoming: MemoryItem[]): M
     const candTerms = new Set(tokenizeForRecall(normCand));
     const candScope = cand.scope ?? "global";
     const isDup = result.some((item) => {
-      const itemScope = item.scope ?? "global";
-      if (itemScope !== candScope && itemScope !== "global") return false;
+      if (!scopeCovers(item.scope, candScope)) return false;
       const normItem = item.content.trim().toLowerCase();
       if (normItem === normCand || normItem.includes(normCand) || normCand.includes(normItem)) {
         return true;

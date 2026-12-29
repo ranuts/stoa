@@ -229,27 +229,23 @@ export function ModalHost(props: ModalHostProps) {
           }}
         >
           <If when={Boolean(store.undoOffer())}>
-            <View class={NOTICE_CLASS}>
-              <NoticeText text={() => store.undoOffer()?.text ?? ""} />
-              <View
-                role="button"
-                class={`${desktop ? "py-1" : "min-h-11 -my-2 justify-center"} px-2 rounded-md hover:opacity-80 active:scale-95 focus-visible:ring-2 focus-visible:ring-ring`}
-                onPress={() => store.undoOffer()?.undo()}
-              >
-                <Text class="text-xs leading-4 font-semibold text-background underline">
-                  {tr(store.locale(), "notices.undo")}
-                </Text>
+            <View class="max-w-full">
+              <View class={NOTICE_CLASS}>
+                <NoticeText text={() => store.undoOffer()?.text ?? ""} />
+                <View
+                  role="button"
+                  class={`${desktop ? "py-1" : "min-h-11 -my-2 justify-center"} px-2 rounded-md hover:opacity-80 active:scale-95 focus-visible:ring-2 focus-visible:ring-ring`}
+                  onPress={() => store.undoOffer()?.undo()}
+                >
+                  <Text class="text-xs leading-4 font-semibold text-background underline">
+                    {tr(store.locale(), "notices.undo")}
+                  </Text>
+                </View>
               </View>
             </View>
           </If>
           <If when={Boolean(store.notice())}>
-            <View
-              role="button"
-              class={`${NOTICE_CLASS} active:scale-95 transition-all`}
-              onPress={() => store.notice.set("")}
-            >
-              <NoticeText text={store.notice} />
-            </View>
+            <NoticeCard text={store.notice} onPress={() => store.notice.set("")} />
           </If>
         </View>
       </If>
@@ -259,16 +255,23 @@ export function ModalHost(props: ModalHostProps) {
 
 const NOTICE_CLASS = "px-3.5 py-2 rounded-xl bg-foreground shadow-lg flex-row items-center gap-2 max-w-sm";
 
+export function NoticeCard(props: { text: () => string; onPress: () => void }) {
+  return (
+    <View class="max-w-full">
+      <View role="button" class={`${NOTICE_CLASS} active:scale-95 transition-all`} onPress={props.onPress}>
+        <NoticeText text={props.text} />
+      </View>
+    </View>
+  );
+}
+
 function NoticeText(props: { text: () => string }) {
   return (
     <>
       <View class="w-1.5 h-1.5 rounded-full bg-accent shrink-0" />
-      <Text
-        class="flex-1 min-w-0 text-xs leading-4 font-medium text-background"
-        style={{ numberOfLines: 2 }}
-      >
-        {props.text()}
-      </Text>
+      <Scroll class="shrink min-w-0 max-h-60">
+        <Text class="text-xs leading-4 font-medium text-background">{props.text()}</Text>
+      </Scroll>
     </>
   );
 }
