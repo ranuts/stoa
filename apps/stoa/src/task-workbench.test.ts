@@ -41,3 +41,22 @@ test("steps set to stay folded show one line while it works, until the user open
   await app.press("role:button[read file src/a.ts]");
   expect(steps()).toBe(open);
 });
+
+test("a running command of several long lines stays on one line inside the window", async () => {
+  const app = await openApp(860);
+  const command = app.texts().find((t) => t.startsWith("cd ~/project"));
+  const step = await app.layout(`text:${command}`);
+  if (!step) throw new Error("the command is not on screen");
+  expect(step.x + step.width <= 860).toBe(true);
+  expect(step.height < 30).toBe(true);
+});
+
+test("a long step of a plan wraps inside the window", async () => {
+  const app = await openApp(860);
+  await app.press("plan");
+  const title = app.texts().find((t) => t.startsWith("Read every file"));
+  const step = await app.layout(`text:${title}`);
+  if (!step) throw new Error("the step is not on screen");
+  expect(step.x + step.width <= 860).toBe(true);
+  expect(step.height > 30).toBe(true);
+});

@@ -12,6 +12,8 @@ const reply: ChatMessage = {
   toolCalls: [
     { id: "t1", name: "list_directory", args: JSON.stringify({ path: "src" }), result: "a.ts" },
     { id: "t2", name: "read_file", args: JSON.stringify({ path: "src/a.ts" }) },
+    // A program over ACP names a running command by the command itself
+    { id: "t3", name: `cd ~/project && ${"export A=1; ".repeat(30)}\nfor r in 1 2 3; do echo $r; done`, args: "{}" },
   ],
 };
 
@@ -25,6 +27,7 @@ function App() {
   const used = signal("");
   const view = signal<ProcessView>("auto");
   const toggled = signal<boolean | null>(null);
+  const plan = signal<ChatMessage["plan"]>(undefined);
   const nothing = () => {};
   return (
     <View class="flex-1 bg-background">
@@ -71,7 +74,7 @@ function App() {
       <View class="p-4">
         <RunningSteps
           locale={() => "en"}
-          reply={() => reply}
+          reply={() => ({ ...reply, plan: plan() })}
           reasoning={() => ""}
           processView={view}
           toggled={toggled}
@@ -79,6 +82,12 @@ function App() {
         />
         <View role="button" onPress={() => view.set("closed")}>
           <Text>fold steps</Text>
+        </View>
+        <View
+          role="button"
+          onPress={() => plan.set([{ title: "Read every file of the project. ".repeat(8), status: "in_progress" }])}
+        >
+          <Text>plan</Text>
         </View>
         <View role="button" onPress={() => store.enableThinking.set(true)}>
           <Text>think</Text>

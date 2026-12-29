@@ -4,6 +4,7 @@ Process notes, architecture decisions, and verification logs for `chaxus/stoa`.
 
 | Date | Entry | Summary |
 | --- | --- | --- |
+| 2026-12-29 | [fix-running-command-overflow](2026-12-29-fix-running-command-overflow.md) | Keep long and multi-line running commands on one line inside the window. |
 | 2026-12-29 | [follow-cli-permission-mode](2026-12-29-follow-cli-permission-mode.md) | Auto keeps the permission mode configured in Claude Code and other CLIs instead of switching them to accept-edits, which asked about high-risk shell commands |
 | 2026-12-29 | [live-claude-models-and-silent-failure-fixes](2026-12-29-live-claude-models-and-silent-failure-fixes.md) | List the models and versions the installed Claude Code reports instead of three fixed aliases; keep undo backups on cleanup, drop the previous computer's threads on switch, name unreadable attachments, and keep web app input |
 | 2026-12-29 | [remote-screen-password-mode-and-queue-image-edit](2026-12-29-remote-screen-password-mode-and-queue-image-edit.md) | Add masked password mode with auto-Enter in RemoteScreenModal, preserve attached images when editing queued mobile messages, and widen Gateway E2E reconnection wait window |

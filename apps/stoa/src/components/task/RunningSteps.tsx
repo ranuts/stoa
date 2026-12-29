@@ -51,9 +51,9 @@ export function RunningSteps(props: {
       return { id: tc.id, title: d.verb, detail: d.summary, state };
     });
   });
+  const isPlan = () => (props.reply().plan?.length ?? 0) > 0;
   const hidden = () => {
-    const isPlan = (props.reply().plan?.length ?? 0) > 0;
-    return isPlan || showAll() || props.processView() === "open" ? 0 : Math.max(0, steps().length - RECENT_STEPS);
+    return isPlan() || showAll() || props.processView() === "open" ? 0 : Math.max(0, steps().length - RECENT_STEPS);
   };
   const thought = () => extractReasoningSummary(props.reasoning(), true);
   const open = () => isProcessOpen(props.toggled(), props.processView(), true);
@@ -115,9 +115,11 @@ export function RunningSteps(props: {
               </If>
             </View>
             <Text
-              class={`text-sm shrink-0 ${
+              class={`text-sm shrink min-w-0 ${
                 step().state === "current" ? "text-foreground font-medium" : "text-muted-foreground"
               }`}
+              // A running command can be its own title, over many lines
+              style={isPlan() ? {} : { numberOfLines: 1 }}
             >
               {step().title}
             </Text>
