@@ -2,7 +2,12 @@ import { Storage } from "nsh";
 import { decryptE2eeJson, type E2eeEnvelope, encryptE2eeJson } from "./e2ee";
 import type { CommandAnswer, CommandRefusal, DesktopHostCapabilities, RemoteDesktopSnapshot } from "./gateway-protocol";
 import { tr, type I18nKey, type Locale } from "./i18n";
-import { loadCloudApiKeySecure, saveCloudApiKeySecure } from "./keychain";
+import {
+  decodeKeychainJsonPayload,
+  loadCloudApiKeySecure,
+  saveCloudApiKeySecure,
+  toAsciiSafeJson,
+} from "./keychain";
 import { PinPairError, pairWithPin } from "./pin-pairing";
 import { detectPlatform } from "./platform";
 import type { ImageAttachment } from "./types";
@@ -152,26 +157,6 @@ export function formatDisplayRemoteHost(raw: string): {
 function makeDeviceId(url: string): string {
   const host = formatDisplayRemoteHost(url).host || "desktop";
   return `dev-${host}-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 6)}`;
-}
-
-export function decodeKeychainJsonPayload(raw: string): string {
-  const trimmed = raw.trim();
-  if (trimmed.startsWith("{") || trimmed.startsWith("[")) return trimmed;
-  // macOS `security find-generic-password -w` outputs hex when a stored value contains non-ASCII bytes
-  if (trimmed.length >= 4 && trimmed.length % 2 === 0 && /^[0-9a-f]+$/i.test(trimmed)) {
-    const bytes = new Uint8Array(trimmed.length / 2);
-    for (let i = 0; i < bytes.length; i++) {
-      bytes[i] = parseInt(trimmed.slice(i * 2, i * 2 + 2), 16);
-    }
-    return new TextDecoder().decode(bytes);
-  }
-  return trimmed;
-}
-
-export function toAsciiSafeJson(val: unknown): string {
-  return JSON.stringify(val).replace(/[^\x20-\x7e]/g, (ch) =>
-    `\\u${ch.charCodeAt(0).toString(16).padStart(4, "0")}`,
-  );
 }
 
 export async function loadSavedRemoteDevices(): Promise<SavedRemoteDevicesState> {

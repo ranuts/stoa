@@ -2,9 +2,15 @@ import * as fs from "fs/promises";
 import os from "os";
 import process, { run } from "process";
 import { detectPlatform } from "../../platform";
-import { resolveSymlinkTarget, SENSITIVE_HOME_REL_PATHS } from "./sandbox";
+import { HOME_STARTUP_PATHS, resolveSymlinkTarget, SENSITIVE_HOME_REL_PATHS } from "./sandbox";
 
 export type OsSandboxMode = "readonly" | "workspace-write" | "unrestricted";
+
+/** What the user allowed a command that was shown to need it; everything else stays blocked. */
+export interface SandboxExceptions {
+  allowAppLaunch?: boolean;
+  allowCredentials?: boolean;
+}
 
 export interface SandboxedSpawnSpec {
   bin: string;
@@ -36,16 +42,37 @@ async function canonicalizePath(p?: string | null): Promise<string | undefined> 
   }
 }
 
+/** Temp folder of confined commands: the only one with sockets they may connect to. */
+const CONFINED_TMP = "stoa-sh";
+
+const regexOf = (path: string) =>
+  path.replace(/[.*+?^${}()|[\]\\]/g, "\\$&").replaceAll('"', ".");
+
+/** The folders from `root` down to, but without, each of `paths` that lies in it. */
+function parentsInside(root: string, paths: string[]): string[] {
+  if (!root) return [];
+  const parents = new Set<string>();
+  for (const p of paths) {
+    let dir = p.slice(0, p.lastIndexOf("/"));
+    while (dir === root || dir.startsWith(`${root}/`)) {
+      parents.add(dir);
+      dir = dir.slice(0, dir.lastIndexOf("/"));
+    }
+  }
+  return [...parents];
+}
+
 /**
  * Generates a macOS Seatbelt (`sandbox-exec -p`) profile restricting file
- * writes to the bound workspace + temp dirs (`workspace-write`) or denying all
- * writes (`readonly`). Network and reads remain available for normal CLI tools.
+ * writes to the bound workspace + temp dirs (`workspace-write`) or to temp dirs
+ * alone (`readonly`; a shell needs them for here-documents). Network and reads remain available for normal CLI tools.
  */
 export function buildSeatbeltProfile(
   mode: OsSandboxMode,
   workspaceDir?: string,
   extraWritableDirs: string[] = [],
   canonicalOverrides?: { homeDir?: string; dataDir?: string },
+  { allowAppLaunch = false, allowCredentials = false }: SandboxExceptions = {},
 ): string {
   if (mode === "unrestricted") return "(version 1)(allow default)";
 
@@ -53,8 +80,29 @@ export function buildSeatbeltProfile(
     "(version 1)",
     "(allow default)",
     "(deny file-write*)",
+    // Preferences are written by a service, and signals reach every program of the user
+    "(deny user-preference-write)",
+    "(deny signal)",
+    "(allow signal (target same-sandbox))",
     '(allow file-write* (literal "/dev/null") (literal "/dev/tty") (literal "/dev/dtracehelper"))',
   ];
+  // An app opened by a script runs outside this profile, with all of the user's rights
+  if (!allowAppLaunch) lines.push("(deny lsopen)", "(deny appleevent-send)");
+
+  // Behind a local socket is a program outside this profile: Docker, ssh-agent, tmux
+  if (!allowAppLaunch && !allowCredentials) {
+    lines.push(
+      "(deny network-outbound (remote unix-socket))",
+      '(allow network-outbound (literal "/private/var/run/mDNSResponder"))',
+      `(allow network-outbound (remote unix-socket (path-regex #"^/private/var/folders/[^/]+/[^/]+/T/${CONFINED_TMP}/")))`,
+    );
+  }
+  // Without this `security` prints saved passwords, although the keychain files are hidden
+  if (!allowCredentials) {
+    lines.push(
+      '(deny mach-lookup (global-name "com.apple.SecurityServer") (global-name "com.apple.securityd.xpc"))',
+    );
+  }
 
   // Block reads of sensitive credential containers and Stoa's own dataDir
   let homeDir = canonicalOverrides?.homeDir ?? "";
@@ -70,34 +118,94 @@ export function buildSeatbeltProfile(
     ...(homeDir ? SENSITIVE_HOME_REL_PATHS.map((rel) => `${homeDir}/${rel}`) : []),
     ...expandMacPrivateAlias(dataDir),
   ];
-  for (const dir of Array.from(new Set(deniedReadSubpaths))) {
+  const unreadable = allowCredentials ? expandMacPrivateAlias(dataDir) : deniedReadSubpaths;
+  for (const dir of Array.from(new Set(unreadable))) {
     lines.push(`(deny file-read* (subpath "${escapeSeatbeltString(dir)}"))`);
   }
 
+  for (const dir of ["/tmp", "/private/tmp", "/var/folders", "/private/var/folders"]) {
+    lines.push(`(allow file-write* (subpath "${dir}"))`);
+  }
   if (mode === "workspace-write") {
     const allowedSubpaths = [
-      "/tmp",
-      "/private/tmp",
-      "/var/folders",
-      "/private/var/folders",
       ...(workspaceDir?.trim() ? expandMacPrivateAlias(workspaceDir.trim()) : []),
       ...extraWritableDirs.flatMap(expandMacPrivateAlias),
     ];
     for (const dir of Array.from(new Set(allowedSubpaths))) {
       lines.push(`(allow file-write* (subpath "${escapeSeatbeltString(dir)}"))`);
     }
+    if (!allowCredentials) {
+      // What is planted there runs at the next `git` command, in a terminal or after an approved push
+      for (const dir of allowedSubpaths) {
+        lines.push(
+          `(deny file-write* (regex #"^${regexOf(dir)}/(.*/)?\\.git/(modules/.*/)?(hooks(/|$)|config(\\.lock|\\.worktree)?$|commondir$)"))`,
+          `(deny file-write* (literal "${escapeSeatbeltString(dir)}/.git"))`,
+          `(deny file-write-unlink (regex #"^${regexOf(dir)}/(.*/)?\\.git$"))`,
+        );
+      }
+    }
+    for (const rel of homeDir ? HOME_STARTUP_PATHS : []) {
+      lines.push(`(deny file-write* (subpath "${escapeSeatbeltString(`${homeDir}/${rel}`)}"))`);
+    }
     // Re-deny writes to sensitive credential dirs and Stoa dataDir AFTER workspace-write
     // (Seatbelt is last-match-wins, so binding $HOME as workspace must never allow writing ~/.ssh etc.)
     for (const dir of Array.from(new Set(deniedReadSubpaths))) {
       lines.push(`(deny file-write* (subpath "${escapeSeatbeltString(dir)}"))`);
+    }
+    // The rules above go by path, so moving a parent folder would leave its credentials unprotected
+    for (const dir of parentsInside(homeDir, deniedReadSubpaths)) {
+      lines.push(`(deny file-write-unlink (literal "${escapeSeatbeltString(dir)}"))`);
     }
   }
 
   return lines.join("\n");
 }
 
+const SEATBELT_BIN = "/usr/bin/sandbox-exec";
 const BWRAP_BIN = "/usr/bin/bwrap";
+/** Holds the session bus, through which a command could start programs outside the sandbox. */
+const USER_RUNTIME_DIR = "/run/user";
+let seatbeltUsable: Promise<boolean> | null = null;
 let bwrapUsable: Promise<boolean> | null = null;
+let runtimeDirHideable: Promise<boolean> | null = null;
+
+/** Tries it, because the app may run this program but not look at files in `/usr/bin`. */
+export async function seatbeltStarts(runProgram: typeof run = run): Promise<boolean> {
+  try {
+    const res = await runProgram(SEATBELT_BIN, ["-p", "(version 1)(allow default)", "/usr/bin/true"]);
+    return res.code === 0;
+  } catch {
+    return false;
+  }
+}
+
+function canUseSeatbelt(): Promise<boolean> {
+  seatbeltUsable ??= seatbeltStarts();
+  return seatbeltUsable;
+}
+
+/**
+ * Package managers keep their downloads in the home folder, where a confined command cannot write.
+ * They get a folder of their own instead of write access there, which would let a command change
+ * packages that other projects install later.
+ */
+const PACKAGE_CACHES = {
+  npm_config_cache: "npm",
+  BUN_INSTALL_CACHE_DIR: "bun",
+  YARN_CACHE_FOLDER: "yarn",
+  PIP_CACHE_DIR: "pip",
+  GOCACHE: "go-build",
+  GOMODCACHE: "go-mod",
+};
+// Checking out a remote branch would record what it tracks in the git config, which is protected, and fail
+const CONFINED_SHELL = [
+  "/bin/sh",
+  "-c",
+  `${Object.entries(PACKAGE_CACHES)
+    .map(([name, dir]) => `export ${name}="\${TMPDIR:-/tmp}/stoa-package-cache/${dir}"`)
+    .join("; ")}; export GIT_CONFIG_COUNT=1 GIT_CONFIG_KEY_0=branch.autoSetupMerge GIT_CONFIG_VALUE_0=false; case "$1" in *pnpm*) export npm_config_store_dir="\${TMPDIR:-/tmp}/stoa-package-cache/pnpm";; esac; if [ -n "$TMPDIR" ] && mkdir -p "\${TMPDIR%/}/${CONFINED_TMP}" 2>/dev/null; then export TMPDIR="\${TMPDIR%/}/${CONFINED_TMP}/"; fi; exec /bin/sh -c "$1"`,
+  "sh",
+];
 
 /** bubblewrap may be installed yet refused by the kernel, so it has to be tried once. */
 function canUseBwrap(): Promise<boolean> {
@@ -107,9 +215,17 @@ function canUseBwrap(): Promise<boolean> {
   return bwrapUsable;
 }
 
+/** Systems without the folder have no such bus, and bubblewrap would refuse to start. */
+function canHideRuntimeDir(): Promise<boolean> {
+  runtimeDirHideable ??= run(BWRAP_BIN, ["--ro-bind", "/", "/", "--tmpfs", USER_RUNTIME_DIR, "/bin/true"])
+    .then((res) => res.code === 0)
+    .catch(() => false);
+  return runtimeDirHideable;
+}
+
 /** Whether shell commands can be confined on this machine. */
 export async function isOsSandboxAvailable(platform = detectPlatform()): Promise<boolean> {
-  if (platform === "macos") return fs.exists("/usr/bin/sandbox-exec").catch(() => false);
+  if (platform === "macos") return canUseSeatbelt();
   if (platform === "linux") return canUseBwrap();
   return false;
 }
@@ -125,16 +241,16 @@ export function buildBwrapArgs(
   hidden: Array<{ path: string; isDirectory: boolean }>,
 ): string[] {
   const args = ["--die-with-parent", "--ro-bind", "/", "/", "--dev", "/dev"];
-  if (mode === "workspace-write") {
-    args.push("--bind", "/tmp", "/tmp");
-    if (workspaceDir?.trim()) args.push("--bind", workspaceDir.trim(), workspaceDir.trim());
+  args.push("--bind", "/tmp", "/tmp");
+  if (mode === "workspace-write" && workspaceDir?.trim()) {
+    args.push("--bind", workspaceDir.trim(), workspaceDir.trim());
   }
   for (const entry of hidden) {
     if (entry.isDirectory) args.push("--tmpfs", entry.path);
     else args.push("--ro-bind", "/dev/null", entry.path);
   }
   if (workspaceDir?.trim()) args.push("--chdir", workspaceDir.trim());
-  return [...args, "/bin/sh", "-c", fullCmd];
+  return [...args, ...CONFINED_SHELL, fullCmd];
 }
 
 async function existingCredentialPaths(
@@ -172,6 +288,7 @@ export async function wrapCommandWithOsSandbox(
   mode: OsSandboxMode,
   workspaceDir?: string,
   platform = detectPlatform(),
+  exceptions: SandboxExceptions = {},
 ): Promise<SandboxedSpawnSpec> {
   const unconfined: SandboxedSpawnSpec = {
     ...(platform === "windows"
@@ -183,8 +300,7 @@ export async function wrapCommandWithOsSandbox(
   if (mode === "unrestricted") return unconfined;
 
   if (platform === "macos") {
-    const hasSeatbelt = await fs.exists("/usr/bin/sandbox-exec").catch(() => false);
-    if (hasSeatbelt) {
+    if (await canUseSeatbelt()) {
       let rawHome = "";
       try {
         rawHome = os.homedir();
@@ -200,13 +316,16 @@ export async function wrapCommandWithOsSandbox(
         workspaceDir?.trim() && realWorkspace && realWorkspace !== workspaceDir.trim()
           ? [workspaceDir.trim()]
           : [];
-      const profile = buildSeatbeltProfile(mode, realWorkspace ?? workspaceDir, extraWritable, {
-        homeDir: realHome,
-        dataDir: realDataDir,
-      });
+      const profile = buildSeatbeltProfile(
+        mode,
+        realWorkspace ?? workspaceDir,
+        extraWritable,
+        { homeDir: realHome, dataDir: realDataDir },
+        exceptions,
+      );
       return {
-        bin: "/usr/bin/sandbox-exec",
-        args: ["-p", profile, "/bin/sh", "-c", fullCmd],
+        bin: SEATBELT_BIN,
+        args: ["-p", profile, ...CONFINED_SHELL, fullCmd],
         sandboxed: true,
         backend: "seatbelt",
       };
@@ -225,7 +344,13 @@ export async function wrapCommandWithOsSandbox(
       canonicalizePath(rawHome),
       canonicalizePath(process.dataDir),
     ]);
-    const hidden = await existingCredentialPaths(realHome ?? "", realDataDir ?? "");
+    const hidden = await existingCredentialPaths(
+      exceptions.allowCredentials ? "" : (realHome ?? ""),
+      realDataDir ?? "",
+    );
+    if (!exceptions.allowAppLaunch && (await canHideRuntimeDir())) {
+      hidden.push({ path: USER_RUNTIME_DIR, isDirectory: true });
+    }
     return {
       bin: BWRAP_BIN,
       args: buildBwrapArgs(fullCmd, mode, realWorkspace, hidden),

@@ -1,6 +1,6 @@
 import * as fs from "fs/promises";
 import os from "os";
-import process, { type ChildProcess, spawn } from "process";
+import process, { type ChildProcess, run, spawn } from "process";
 import { checkServerHealth } from "./client";
 import {
   BACKEND_DRIVERS,
@@ -15,7 +15,7 @@ import { splitGgufParts } from "./hf-search";
 import { downloadHfFile, hfFileUrl, modelDownloadIo } from "./model-file-download";
 import type { ModelSpec } from "./models";
 import { detectPlatform, isDesktopPlatform } from "../platform";
-import { getRuntimeBinDir, toSpawnCommand } from "../runtime-installer";
+import { engineCommand, forgetLlamaServer, llamaServerToStart } from "../runtime-installer";
 import type { EngineBackend, ServerStatus } from "../types";
 import type { SpecMode } from "@stoa/inference/auto-tuner";
 
@@ -498,42 +498,16 @@ export async function scanCachedModels(models: ModelSpec[]): Promise<Record<stri
   return found;
 }
 
-async function resolveLlamaServerBinary(): Promise<string> {
-  const platform = detectPlatform();
-  const runtimeBin = `${getRuntimeBinDir()}/${platform === "windows" ? "llama-server.exe" : "llama-server"}`;
-  try {
-    if (await fs.exists(runtimeBin)) return runtimeBin;
-  } catch {
-    // ignore
-  }
-  if (platform === "windows") {
-    for (const candidate of ["./bin/llama-server.exe", "bin\\llama-server.exe"]) {
-      try {
-        if (await fs.exists(candidate)) return candidate;
-      } catch {
-        // ignore
-      }
-    }
-    return "llama-server.exe";
-  }
-  const home = os.homedir();
-  const hostCandidates =
-    platform === "macos"
-      ? [
-          "/Applications/Stoa.app/Contents/Resources/bin/llama-server",
-          ...(home ? [`${home}/Applications/Stoa.app/Contents/Resources/bin/llama-server`] : []),
-          "/opt/homebrew/bin/llama-server",
-          "/usr/local/bin/llama-server",
-        ]
-      : ["./bin/llama-server", "/usr/local/bin/llama-server", "/usr/bin/llama-server"];
-  for (const bin of hostCandidates) {
-    try {
-      if (await fs.exists(bin)) return bin;
-    } catch {
-      // ignore
-    }
-  }
-  return "llama-server";
+/** Prints the first path that can be started. */
+const FIRST_EXECUTABLE_SCRIPT =
+  'for p in "$@"; do if [ -f "$p" ] && [ -x "$p" ]; then printf %s "$p"; exit; fi; done';
+
+/** Asks a shell, because the app itself may only look into the home and data folders. */
+export async function firstExecutable(paths: string[], execute = run): Promise<string | null> {
+  const res = await execute("/bin/sh", ["-c", FIRST_EXECUTABLE_SCRIPT, "sh", ...paths], {
+    timeoutMs: 2000,
+  }).catch(() => null);
+  return res?.stdout || null;
 }
 
 async function resolveFermionBinary(): Promise<string> {
@@ -544,14 +518,7 @@ async function resolveFermionBinary(): Promise<string> {
     "/usr/local/bin/fermion",
     "/usr/bin/fermion",
   ];
-  for (const bin of candidates) {
-    try {
-      if (await fs.exists(bin)) return bin;
-    } catch {
-      // ignore
-    }
-  }
-  return "fermion";
+  return (await firstExecutable(candidates)) ?? "fermion";
 }
 
 async function resolveMlxServerBinary(): Promise<string> {
@@ -570,14 +537,7 @@ async function resolveMlxServerBinary(): Promise<string> {
     "/opt/homebrew/bin/mlx_lm.server",
     "/usr/local/bin/mlx_lm.server",
   ];
-  for (const bin of candidates) {
-    try {
-      if (await fs.exists(bin)) return bin;
-    } catch {
-      // ignore
-    }
-  }
-  return "mlx_lm.server";
+  return (await firstExecutable(candidates)) ?? "mlx_lm.server";
 }
 
 /**
@@ -679,23 +639,12 @@ let launchGen = 0;
 /** The engine program itself could not be found or started. */
 export class EngineMissingError extends Error {}
 
-const GRANTED_UNIX_ENGINE_PATHS = new Set([
-  "/Applications/Stoa.app/Contents/Resources/bin/llama-server",
-  "/opt/homebrew/bin/llama-server",
-  "/usr/local/bin/llama-server",
-  "/usr/bin/llama-server",
-  "/opt/homebrew/bin/fermion",
-  "/usr/local/bin/fermion",
-  "/usr/bin/env",
-]);
-
-function spawnEngine(command: string, args: string[]): ChildProcess {
+function spawnEngine(binary: string, binaryArgs: string[]): ChildProcess {
   try {
-    if (detectPlatform() !== "windows" && command.startsWith("/") && !GRANTED_UNIX_ENGINE_PATHS.has(command)) {
-      return spawn("/usr/bin/env", [command, ...args], { lines: true });
-    }
-    return spawn(command, args, { lines: true });
+    const { cmd, args } = engineCommand(binary, binaryArgs);
+    return spawn(cmd, args, { lines: true });
   } catch (err) {
+    forgetLlamaServer();
     throw new EngineMissingError(err instanceof Error ? err.message : String(err));
   }
 }
@@ -853,12 +802,11 @@ export async function startManagedEngine(opts: EngineLaunchOptions): Promise<voi
     try {
       child = spawn(assetBin, args, { lines: true });
     } catch {
-      const bin = await resolveLlamaServerBinary();
+      const bin = await llamaServerToStart();
       if (myGen !== launchGen) {
         throw new Error("Engine launch superseded by a newer request");
       }
-      const command = toSpawnCommand(bin, args);
-      child = spawnEngine(command.cmd, command.args);
+      child = spawnEngine(bin, args);
     }
   }
 
@@ -909,6 +857,7 @@ export async function startManagedEngine(opts: EngineLaunchOptions): Promise<voi
       downloadedBytes: () => measureDownloadedBytes(repos),
     });
   } catch (err) {
+    if (exited) forgetLlamaServer();
     if (activeChild === child) {
       stopManagedEngine();
     } else {

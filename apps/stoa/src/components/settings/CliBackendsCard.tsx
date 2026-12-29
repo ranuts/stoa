@@ -1,10 +1,7 @@
 import { Clipboard, effect, signal, Text, View } from "nsh";
-import {
-  CLI_AGENT_DEFINITIONS,
-  detectInstalledCliAgents,
-  type DetectedCliAgent,
-} from "../../cli-backend";
+import { CLI_AGENT_DEFINITIONS, detectedCliAgents, type DetectedCliAgent } from "../../cli-backend";
 import { tr, type I18nKey, type Locale } from "../../i18n";
+import { refreshCliStatus } from "../../store/cli-status";
 import type { CloudConfig, RouteTarget } from "../../types";
 
 export interface CliBackendsCardProps {
@@ -22,7 +19,7 @@ export interface CliBackendsCardProps {
 
 export function CliBackendsCard(props: CliBackendsCardProps) {
   const scanningClis = signal<boolean>(false);
-  const detectedClis = signal<DetectedCliAgent[]>([]);
+  const detectedClis = () => detectedCliAgents() ?? [];
   let cliAutoScanned = false;
 
   const L = (k: I18nKey, p?: Record<string, string | number>) => tr(props.locale(), k, p);
@@ -32,14 +29,7 @@ export function CliBackendsCard(props: CliBackendsCardProps) {
     if (scanningClis()) return;
     scanningClis.set(true);
     try {
-      const found = await detectInstalledCliAgents();
-      detectedClis.set(found);
-      // Automatically sync locally discovered models ONLY for installed & logged-in CLIs
-      for (const cli of found) {
-        if (cli.installed && cli.authStatus === "ready" && cli.discoveredModels.length > 0) {
-          props.onSetProviderModels(cli.providerId, cli.discoveredModels);
-        }
-      }
+      const found = await refreshCliStatus();
       if (!silent) {
         const readyCount = found.filter((c) => c.authStatus === "ready").length;
         const installedCount = found.filter((c) => c.installed).length;

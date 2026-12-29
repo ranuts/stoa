@@ -1,7 +1,7 @@
 import * as fs from "fs/promises";
 import os from "os";
 import process, { spawn } from "process";
-import { signal } from "nsh";
+import { computed, signal } from "nsh";
 import type { AcpContentBlock, AcpNormalizedToolEvent } from "@stoa/core/protocol";
 import { getOrCreateAcpClient, probeAcpServer, type AcpServerLaunchSpec } from "./acp-client";
 import type { StreamChatResult } from "./inference/client";
@@ -42,9 +42,15 @@ export interface CliAgentDefinition {
 
 export type CliAuthStatus = "ready" | "needs_login" | "not_installed" | "unknown";
 
+/** What the last scan found; null before the first one ends. Written by `store/cli-status.ts` only. */
+export const detectedCliAgents = signal<DetectedCliAgent[] | null>(null);
 /** Reactive map of CLI providerIds (`claude-cli`/`codex-cli`/`gemini-cli`/`agy-cli`) that are installed & logged in. */
-export const readyCliProviderIds = signal<Record<string, boolean>>({});
-export const cliDetectionDone = signal<boolean>(false);
+export const readyCliProviderIds = computed<Record<string, boolean>>(() =>
+  Object.fromEntries(
+    (detectedCliAgents() ?? []).map((c) => [c.providerId, c.installed && c.authStatus === "ready"]),
+  ),
+);
+export const cliDetectionDone = computed<boolean>(() => detectedCliAgents() !== null);
 
 /** A model as the CLI itself names it. */
 export interface CliModelInfo {
@@ -183,7 +189,17 @@ export function windowsCliCommand(binaryName: string, found: string[]): string |
   return null;
 }
 
+/** `isKnown` is false when the lookup ran out of time, so the program may still be there. */
+interface CliLookup {
+  path: string | null;
+  isKnown: boolean;
+}
+
 async function resolveCliBinaryPath(binaryName: string): Promise<string | null> {
+  return (await lookUpCliBinary(binaryName)).path;
+}
+
+async function lookUpCliBinary(binaryName: string): Promise<CliLookup> {
   const isWin = detectPlatform() === "windows";
   if (!isWin) {
     const home = os.homedir();
@@ -196,13 +212,13 @@ async function resolveCliBinaryPath(binaryName: string): Promise<string | null> 
       ...(await nvmBinDirs()).map((dir) => `${dir}/${binaryName}`),
     ];
     for (const candidate of candidates) {
-      if (await fs.exists(candidate).catch(() => false)) return candidate;
+      if (await fs.exists(candidate).catch(() => false)) return { path: candidate, isKnown: true };
     }
   }
 
   // Fallback to PATH lookup via `where.exe` (Windows) or `/usr/bin/env which` (macOS/Linux)
   const mergedPath = await userProgramPath();
-  return new Promise<string | null>((resolve) => {
+  return new Promise<CliLookup>((resolve) => {
     const found: string[] = [];
     try {
       const child = isWin
@@ -215,14 +231,17 @@ async function resolveCliBinaryPath(binaryName: string): Promise<string | null> 
         if (line.trim()) found.push(line.trim());
       });
       child.on("exit", (res) => {
-        if (res.code !== 0) resolve(null);
-        else resolve(isWin ? windowsCliCommand(binaryName, found) : (found[0] ?? null));
+        const path = isWin ? windowsCliCommand(binaryName, found) : (found[0] ?? null);
+        resolve({ path: res.code === 0 ? path : null, isKnown: typeof res.code === "number" });
       });
     } catch {
-      resolve(null);
+      resolve({ path: null, isKnown: true });
     }
   });
 }
+
+/** The exit code `runCliProbe` gives for a program that did not finish, so its answer is not known. */
+const NO_ANSWER = -1;
 
 async function runCliProbe(
   binaryPath: string,
@@ -251,14 +270,14 @@ async function runCliProbe(
         if (stderr.length < 8_192) stderr += `${line}\n`;
       });
       child.on("exit", (res) => {
-        resolve({ code: res.code ?? -1, stdout: stdout.trim(), stderr: stderr.trim() });
+        resolve({ code: res.code ?? NO_ANSWER, stdout: stdout.trim(), stderr: stderr.trim() });
       });
       if (stdinText !== undefined) {
         child.write(stdinText);
         child.end();
       }
     } catch {
-      resolve({ code: -1, stdout: "", stderr: "" });
+      resolve({ code: NO_ANSWER, stdout: "", stderr: "" });
     }
   });
 }
@@ -340,6 +359,7 @@ export function parseCodexLoginStatusOutput(
       accountLabel: m?.[1]?.trim().slice(0, 48) || "ChatGPT",
     };
   }
+  if (code === NO_ANSWER) return { authStatus: "unknown" };
   return code === 0 ? { authStatus: "ready" } : { authStatus: "needs_login" };
 }
 
@@ -959,7 +979,8 @@ const claudeDriver: CliAgentDriver = {
     const ids = reported.length > 0 ? reported.map((m) => m.id) : this.definition.models;
     const known = reported.length > 0 ? reported : undefined;
     cliModelInfo.update((prev) =>
-      prev["claude-cli"] === known ? prev : { ...prev, "claude-cli": known },
+      // Without an answer the login known before stays, and so do its models
+      parsed.authStatus === "unknown" || prev["claude-cli"] === known ? prev : { ...prev, "claude-cli": known },
     );
     return {
       ...parsed,
@@ -1253,8 +1274,9 @@ const agyDriver: CliAgentDriver = {
         hasStateFile = false;
       }
     }
+    const isUnanswered = modelsRes.code === NO_ANSWER || usageRes.code === NO_ANSWER;
     return {
-      authStatus: hasStateFile ? "ready" : "needs_login",
+      authStatus: hasStateFile ? "ready" : isUnanswered ? "unknown" : "needs_login",
       discoveredModels: [...this.definition.models],
     };
   },
@@ -1379,13 +1401,21 @@ export async function probeCliModelsByBaseUrl(baseUrl: string): Promise<string[]
  * without ever reading or touching OAuth tokens or credential secrets.
  */
 async function resolveAcpBinaryPath(acp?: CliAcpConfig): Promise<string | null> {
-  if (!acp) return null;
-  for (const name of acp.binaries) {
-    const found = await resolveCliBinaryPath(name);
-    if (found) return found;
-  }
-  return null;
+  return (await lookUpAcpBinary(acp)).path;
 }
+
+async function lookUpAcpBinary(acp?: CliAcpConfig): Promise<CliLookup> {
+  let isKnown = true;
+  for (const name of acp?.binaries ?? []) {
+    const found = await lookUpCliBinary(name);
+    if (found.path) return found;
+    isKnown &&= found.isKnown;
+  }
+  return { path: null, isKnown };
+}
+
+/** `probeAcpServer` gives no reason for a failure, but only a timeout takes this long. */
+const ACP_PROBE_TIMEOUT_MS = 10_000;
 
 export async function detectInstalledCliAgents(): Promise<DetectedCliAgent[]> {
   const programEnv = await userProgramEnv();
@@ -1400,10 +1430,11 @@ export async function detectInstalledCliAgents(): Promise<DetectedCliAgent[]> {
   const results = await Promise.all(
     drivers.map(async (driver): Promise<DetectedCliAgent> => {
       const def = driver.definition;
-      const [bin, acpBin] = await Promise.all([
-        resolveCliBinaryPath(def.binaryName),
-        resolveAcpBinaryPath(def.acp),
+      const [cliLookup, acpLookup] = await Promise.all([
+        lookUpCliBinary(def.binaryName),
+        lookUpAcpBinary(def.acp),
       ]);
+      const [bin, acpBin] = [cliLookup.path, acpLookup.path];
       if (!bin && !acpBin) {
         return {
           id: def.id,
@@ -1413,7 +1444,7 @@ export async function detectInstalledCliAgents(): Promise<DetectedCliAgent[]> {
           label: def.label,
           labelZh: def.labelZh,
           installed: false,
-          authStatus: "not_installed",
+          authStatus: cliLookup.isKnown && acpLookup.isKnown ? "not_installed" : "unknown",
           acpAdapterInstallCmd: def.acp?.adapterInstallCmd,
           discoveredModels: [...def.models],
           binaryPath: "",
@@ -1423,6 +1454,7 @@ export async function detectInstalledCliAgents(): Promise<DetectedCliAgent[]> {
         };
       }
       const primaryBin = bin || acpBin!;
+      const startedAt = Date.now();
       const [cliVersion, probe] = await Promise.all([
         bin ? readCliVersion(bin, programEnv) : Promise.resolve(""),
         bin
@@ -1438,8 +1470,12 @@ export async function detectInstalledCliAgents(): Promise<DetectedCliAgent[]> {
               key: def.id,
               binaryPath: acpBin!,
               args: def.acp?.args ?? [],
-            }).then((acpRes) => ({
-              authStatus: (acpRes.ok ? "ready" : "needs_login") as CliAuthStatus,
+            }, ACP_PROBE_TIMEOUT_MS).then((acpRes) => ({
+              authStatus: (acpRes.ok
+                ? "ready"
+                : Date.now() - startedAt >= ACP_PROBE_TIMEOUT_MS
+                  ? "unknown"
+                  : "needs_login") as CliAuthStatus,
               accountLabel: undefined,
               discoveredModels:
                 acpRes.models.length > 0
@@ -1468,12 +1504,6 @@ export async function detectInstalledCliAgents(): Promise<DetectedCliAgent[]> {
       };
     }),
   );
-  const readyMap: Record<string, boolean> = {};
-  for (const r of results) {
-    readyMap[r.providerId] = r.installed && r.authStatus === "ready";
-  }
-  readyCliProviderIds.set(readyMap);
-  cliDetectionDone.set(true);
   return results;
 }
 

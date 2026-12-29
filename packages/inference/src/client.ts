@@ -892,7 +892,7 @@ function readReasoning(part: {
   return undefined;
 }
 
-type DeclinedParam =
+export type DeclinedParam =
   | "temperature"
   | "max_tokens"
   | "thinking"
@@ -971,7 +971,11 @@ function withoutDeclined(
     ...(declined.has("min_p") ? {} : { min_p }),
     ...(declined.has("repeat_penalty") ? {} : { repeat_penalty }),
     ...(declined.has("presence_penalty") ? {} : { presence_penalty }),
-    ...(declined.has("max_tokens") ? { max_completion_tokens: max_tokens } : { max_tokens }),
+    ...(!declined.has("max_tokens")
+      ? { max_tokens }
+      : max_tokens === undefined
+        ? {}
+        : { max_completion_tokens: max_tokens }),
   };
 }
 
@@ -1011,11 +1015,15 @@ function parseAnthropicMaxTokensCeiling(errorBody: string): number | null {
   return Number.isFinite(limit) && limit >= 256 ? limit : null;
 }
 
-/** Sends a request, again without each setting the model turns down, and remembers those for the next one. */
-async function sendAccepted(
+/**
+ * Sends a request, again without each setting the model turns down, and remembers those for the next one.
+ * The body of a failed response is already read: it is `errorBody`.
+ */
+export async function sendAccepted(
   source: string,
   payload: Record<string, unknown>,
   send: (body: string) => Promise<Response>,
+  mayDrop: (name: DeclinedParam, errorBody: string) => boolean = () => true,
 ): Promise<{ response: Response; errorBody: string }> {
   hydrateDeclinedParams();
   const declined = new Set(declinedParams.get(source));
@@ -1041,15 +1049,15 @@ async function sendAccepted(
     }
     const named =
       response.status === 400 ? declinedIn(errorBody, currentPayload, declined) : undefined;
-    if (!named) return { response, errorBody };
+    if (!named || !mayDrop(named, errorBody)) return { response, errorBody };
     declined.add(named);
   }
 }
 
-type ReasoningDetail = Record<string, unknown>;
+export type ReasoningDetail = Record<string, unknown>;
 
 /** OpenRouter streams one thinking block in pieces; sent back, the pieces must be one block again. */
-function addReasoningDetail(all: ReasoningDetail[], next: ReasoningDetail): ReasoningDetail[] {
+export function addReasoningDetail(all: ReasoningDetail[], next: ReasoningDetail): ReasoningDetail[] {
   const last = all.at(-1);
   const isPieceOfLast =
     last?.type === next.type && last?.index === next.index && next.type !== "reasoning.encrypted";

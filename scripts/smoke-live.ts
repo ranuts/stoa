@@ -28,9 +28,21 @@ interface SmokeCheckResult {
 const results: SmokeCheckResult[] = [];
 const SKIP_LLM_TURN = process.argv.includes("--no-llm");
 
-function mergedPath(): string {
+/** The newest Node version nvm installed, as `userProgramPath()` in apps/stoa/src/platform.ts. */
+async function newestNvmBin(home: string): Promise<string> {
+  const dir = `${home}/.nvm/versions/node`;
+  const versions = await fs.readdir(dir).catch((): string[] => []);
+  const newest = versions.sort((a, b) => b.localeCompare(a, "en", { numeric: true }))[0];
+  return newest ? `${dir}/${newest}/bin` : "";
+}
+
+/** The PATH of an app started from Finder. */
+const DESKTOP_PATH = "/usr/bin:/bin:/usr/sbin:/sbin";
+
+async function appPath(): Promise<string> {
   const home = os.homedir();
   return [
+    await newestNvmBin(home),
     `${home}/.local/bin`,
     `${home}/.npm-global/bin`,
     `${home}/.bun/bin`,
@@ -39,16 +51,28 @@ function mergedPath(): string {
     "/usr/local/bin",
     "/usr/bin",
     "/bin",
-    process.env.PATH ?? "",
+    process.platform === "darwin" ? DESKTOP_PATH : (process.env.PATH ?? ""),
   ]
     .filter(Boolean)
     .join(":");
 }
 
-const ENV_WITH_PATH = { ...process.env, PATH: mergedPath() };
+/**
+ * All a program gets from the app: what NSH passes on, plus what `userProgramEnv()` in
+ * apps/stoa/src/platform.ts sets. That file needs NSH, so this is written out again here.
+ */
+async function appEnvironment(): Promise<Record<string, string>> {
+  const passedOn = Object.entries(process.env).filter(
+    (entry): entry is [string, string] =>
+      entry[1] !== undefined && /^(HOME|TMPDIR|LANG|LC_.*)$/.test(entry[0]),
+  );
+  return { ...Object.fromEntries(passedOn), PATH: await appPath(), USER: os.userInfo().username };
+}
+
+const APP_ENV = await appEnvironment();
 
 async function whichBin(name: string): Promise<string | null> {
-  const proc = Bun.spawn(["/usr/bin/env", `PATH=${ENV_WITH_PATH.PATH}`, "which", name], {
+  const proc = Bun.spawn(["/usr/bin/env", `PATH=${APP_ENV.PATH}`, "which", name], {
     stdout: "pipe",
     stderr: "pipe",
   });
@@ -59,13 +83,13 @@ async function whichBin(name: string): Promise<string | null> {
 
 async function execCapture(
   cmd: string[],
-  opts?: { env?: Record<string, string | undefined>; stdin?: string; timeoutMs?: number },
+  opts?: { env?: NodeJS.ProcessEnv; stdin?: string; timeoutMs?: number },
 ): Promise<{ code: number; stdout: string; stderr: string }> {
   const proc = Bun.spawn(cmd, {
     stdin: opts?.stdin !== undefined ? "pipe" : "ignore",
     stdout: "pipe",
     stderr: "pipe",
-    env: (opts?.env ?? ENV_WITH_PATH) as Record<string, string>,
+    env: opts?.env ?? APP_ENV,
   });
   const timeoutMs = opts?.timeoutMs ?? 15_000;
   const timer = setTimeout(() => {
@@ -124,7 +148,7 @@ await runCheck("macOS JXA Foundation env.objectForKey", async () => {
     'JSON.stringify({ val: ObjC.unwrap(env.objectForKey("STOA_SMOKE_TOKEN")) });',
   ].join(" ");
   const res = await execCapture(["/usr/bin/osascript", "-l", "JavaScript", "-e", jxa], {
-    env: { ...ENV_WITH_PATH, STOA_SMOKE_TOKEN: "OK_JXA_42" },
+    env: { ...APP_ENV, STOA_SMOKE_TOKEN: "OK_JXA_42" },
     timeoutMs: 5000,
   });
   assert(res.code === 0, `osascript failed (${res.code}): ${res.stderr.trim()}`);
@@ -190,6 +214,10 @@ await runCheck("macOS screencapture -R bounds", async () => {
   }
 });
 
+function isClaudeSignedIn(status: string): boolean {
+  return /"loggedIn"\s*:\s*true/.test(status);
+}
+
 // 4. Real `claude` CLI flag & auth status contract
 await runCheck("Claude CLI flags & auth status", async () => {
   const bin = await whichBin("claude");
@@ -213,9 +241,20 @@ await runCheck("Claude CLI flags & auth status", async () => {
   const auth = await execCapture([bin, "auth", "status"], { timeoutMs: 5000 });
   const authText = `${auth.stdout}\n${auth.stderr}`.trim();
   assert(authText.length > 0, "claude auth status produced empty output");
+  const isSignedIn = isClaudeSignedIn(authText);
+  if (!isSignedIn) {
+    const full = await execCapture([bin, "auth", "status"], {
+      env: { ...process.env, PATH: APP_ENV.PATH },
+      timeoutMs: 5000,
+    });
+    assert(
+      !isClaudeSignedIn(full.stdout),
+      "claude is signed in with this terminal's environment, but not with the one the app gives it",
+    );
+  }
   const acpAdapter = (await whichBin("claude-agent-acp")) ?? (await whichBin("claude-code-acp"));
   return {
-    detail: `all 8 flags verified (${acpAdapter ? `ACP adapter: ${path.basename(acpAdapter)}` : "CLI fallback mode"})`,
+    detail: `all 8 flags verified, ${isSignedIn ? "signed in" : "signed out"} (${acpAdapter ? `ACP adapter: ${path.basename(acpAdapter)}` : "CLI fallback mode"})`,
   };
 });
 
@@ -242,7 +281,7 @@ await runCheck("Antigravity ACP v1 live handshake & turn", async () => {
     stdin: "pipe",
     stdout: "pipe",
     stderr: "pipe",
-    env: ENV_WITH_PATH as Record<string, string>,
+    env: APP_ENV,
   });
   const send = (obj: Record<string, unknown>) => {
     proc.stdin.write(`${JSON.stringify(obj)}\n`);

@@ -270,20 +270,18 @@ export async function loadCloudApiKeySecure(providerId?: string): Promise<string
   return read.status === "found" ? read.value : "";
 }
 
-export async function loadAllProviderApiKeys(
+/** Reads several secrets by provider id; `""` is the entry without one. */
+export async function readSecrets(
   providerIds: string[],
-): Promise<Record<string, string>> {
-  const out: Record<string, string> = {};
+  read = readSecret,
+): Promise<Record<string, SecretRead>> {
+  const out: Record<string, SecretRead> = {};
   // Limit concurrency so Windows doesn't spawn 15+ PowerShell processes simultaneously on startup
   const CONCURRENCY = 4;
   for (let i = 0; i < providerIds.length; i += CONCURRENCY) {
     const batchIds = providerIds.slice(i, i + CONCURRENCY);
-    const entries = await Promise.all(
-      batchIds.map(async (id) => [id, await loadCloudApiKeySecure(id)] as const),
-    );
-    for (const [id, key] of entries) {
-      if (key) out[id] = key;
-    }
+    const reads = await Promise.all(batchIds.map((id) => read(id)));
+    for (const [n, id] of batchIds.entries()) out[id] = reads[n];
   }
   return out;
 }
@@ -296,6 +294,26 @@ export async function loadSearchApiKeySecure(): Promise<string> {
   return loadCloudApiKeySecure("web-search");
 }
 
+export function decodeKeychainJsonPayload(raw: string): string {
+  const trimmed = raw.trim();
+  if (trimmed.startsWith("{") || trimmed.startsWith("[")) return trimmed;
+  // macOS `security find-generic-password -w` outputs hex when a stored value contains non-ASCII bytes
+  if (trimmed.length >= 4 && trimmed.length % 2 === 0 && /^[0-9a-f]+$/i.test(trimmed)) {
+    const bytes = new Uint8Array(trimmed.length / 2);
+    for (let i = 0; i < bytes.length; i++) {
+      bytes[i] = parseInt(trimmed.slice(i * 2, i * 2 + 2), 16);
+    }
+    return new TextDecoder().decode(bytes);
+  }
+  return trimmed;
+}
+
+export function toAsciiSafeJson(val: unknown): string {
+  return JSON.stringify(val).replace(/[^\x20-\x7e]/g, (ch) =>
+    `\\u${ch.charCodeAt(0).toString(16).padStart(4, "0")}`,
+  );
+}
+
 export interface RfbCredentialsStored {
   username: string;
   password: string;
@@ -304,21 +322,21 @@ export interface RfbCredentialsStored {
 export async function saveRfbCredentialsSecure(
   username: string,
   password: string,
+  save = saveCloudApiKeySecure,
 ): Promise<boolean> {
   const cleanUser = username.trim();
   const cleanPass = password;
-  if (!cleanPass) return saveCloudApiKeySecure("", "screen-sharing-rfb");
-  return saveCloudApiKeySecure(
-    JSON.stringify({ username: cleanUser, password: cleanPass }),
-    "screen-sharing-rfb",
-  );
+  if (!cleanPass) return save("", "screen-sharing-rfb");
+  return save(toAsciiSafeJson({ username: cleanUser, password: cleanPass }), "screen-sharing-rfb");
 }
 
-export async function loadRfbCredentialsSecure(): Promise<RfbCredentialsStored> {
-  const raw = await loadCloudApiKeySecure("screen-sharing-rfb");
+export async function loadRfbCredentialsSecure(
+  load = loadCloudApiKeySecure,
+): Promise<RfbCredentialsStored> {
+  const raw = await load("screen-sharing-rfb");
   if (!raw) return { username: "", password: "" };
   try {
-    const parsed = JSON.parse(raw) as Partial<RfbCredentialsStored>;
+    const parsed = JSON.parse(decodeKeychainJsonPayload(raw)) as Partial<RfbCredentialsStored>;
     return {
       username: typeof parsed.username === "string" ? parsed.username.trim() : "",
       password: typeof parsed.password === "string" ? parsed.password : "",

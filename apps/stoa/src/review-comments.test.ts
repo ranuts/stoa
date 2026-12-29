@@ -105,7 +105,7 @@ test("a line number is given only while the file is known to be as it was writte
     const content = old.map((l) => (l === "line 9" ? "changed" : l)).join("\n");
     const write = { id: "numbered", name: "write_text_file", args: JSON.stringify({ path, content }), result: "OK" };
     setDataDir(`${dir}/data`);
-    const backup = await captureWriteBackup(write.args);
+    const backup = await captureWriteBackup(write.name, write.args);
     await fs.writeFile(path, content);
     await saveWriteBackup("s", write.id, backup!);
     const file = { path, writes: [write] };

@@ -16,9 +16,11 @@ import { matchesWordStartSubsequence, rankSearchItems } from "./text-search";
 import { cleanTextForSpeech, detectSpeechLanguage, splitSpeechSentences } from "./voice";
 
 test("macOS Seatbelt sandbox profile restricts writes to workspace and detects denials", () => {
-  const ro = buildSeatbeltProfile("readonly");
+  const ro = buildSeatbeltProfile("readonly", "/Users/dev/project");
+  expect(ro).not.toContain("/Users/dev/project");
   expect(ro).toContain("(deny file-write*)");
-  expect(ro).not.toContain("/tmp");
+  // A shell needs the temp folder for here-documents
+  expect(ro).toContain('(allow file-write* (subpath "/tmp"))');
 
   const ws = buildSeatbeltProfile("workspace-write", "/Users/dev/project");
   expect(ws).toContain("(deny file-write*)");

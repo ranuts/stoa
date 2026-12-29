@@ -8,10 +8,9 @@ import {
   isAnthropicUpstream,
   isRetryableStatus,
   localTarget,
-  maskOutboundPayload,
   measureMessageChars,
   pipeBody,
-  toChatUrl,
+  postChat,
 } from "./upstream.ts";
 import { errorText, readJsonObject, sendJson } from "./util.ts";
 
@@ -76,8 +75,9 @@ export async function handleChatCompletions(req: IncomingMessage, res: ServerRes
     lowerModel.startsWith("deepseek-") ||
     lowerModel.startsWith("kimi-") ||
     lowerModel.startsWith("glm-");
+  const isRouteForced = req.headers["x-stoa-route"] === "cloud";
   const forceCloud =
-    req.headers["x-stoa-route"] === "cloud" ||
+    isRouteForced ||
     lowerModel === "stoa-cloud" ||
     lowerModel === "cloud" ||
     isVirtualCloudTier ||
@@ -102,7 +102,10 @@ export async function handleChatCompletions(req: IncomingMessage, res: ServerRes
     forcedCloudTargets !== null
       ? forcedCloudTargets.length > 0
         ? [...forcedCloudTargets, ...(router.autoRoute ? [localTarget("local")] : [])]
-        : []
+        : // Nobody asked for the cloud here: a long prompt only prefers it
+          autoWantsCloud && !isRouteForced
+          ? [localTarget("local")]
+          : []
       : [
           localTarget(rawModel),
           ...(router.autoRoute && !isVirtualFast && isCloudReady()
@@ -121,19 +124,10 @@ export async function handleChatCompletions(req: IncomingMessage, res: ServerRes
 
   let lastErr: unknown = null;
   for (const [i, t] of targets.entries()) {
-    const isLocal = t.route === "local";
-    const payload = !isLocal && t.model ? { ...parsed, model: t.model } : parsed;
+    const payload = t.route !== "local" && t.model ? { ...parsed, model: t.model } : parsed;
     const t0 = Date.now();
     try {
-      const upstream = await fetch(toChatUrl(t.baseUrl), {
-        method: "POST",
-        headers: {
-          "Content-Type": "application/json",
-          ...(t.apiKey ? { Authorization: `Bearer ${t.apiKey}` } : {}),
-        },
-        body: JSON.stringify(isLocal ? payload : maskOutboundPayload(payload)),
-        signal: ac.signal,
-      });
+      const upstream = await postChat(t, payload, ac.signal);
       if (i < targets.length - 1 && isRetryableStatus(upstream.status)) {
         await upstream.body?.cancel().catch(() => {});
         tellHost({

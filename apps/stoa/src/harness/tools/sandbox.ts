@@ -401,6 +401,14 @@ export const SENSITIVE_HOME_REL_PATHS = [
   ".npmrc",
   ".pypirc",
   ".git-credentials",
+  ".pgpass",
+  ".cargo/credentials",
+  ".cargo/credentials.toml",
+  ".codex/auth.json",
+  ".claude/.credentials.json",
+  ".claude.json",
+  ".zsh_history",
+  ".bash_history",
   "Library/Keychains",
   "Library/Application Support/Google/Chrome",
   "Library/Application Support/Arc",
@@ -412,6 +420,37 @@ export const SENSITIVE_HOME_REL_PATHS = [
   "Library/Mail",
   "Library/Messages",
 ] as const;
+
+/** Read when a shell or git starts or the user logs in, so a change there would run outside the sandbox later. */
+export const HOME_STARTUP_PATHS = [
+  ".zshrc",
+  ".zshenv",
+  ".zprofile",
+  ".zlogin",
+  ".bashrc",
+  ".bash_profile",
+  ".profile",
+  ".config/fish",
+  ".config/git",
+  ".gitconfig",
+  "Library/LaunchAgents",
+];
+
+/** Whether git, a shell or the login runs or obeys the file later, outside the sandbox. */
+export function runsLater(filePath: string): boolean {
+  const path = foldPath(normalizePosixPath(filePath));
+  if (/(?:^|\/)\.git(?:\/|$)/.test(path)) return true;
+  const home = foldPath(normalizePosixPath(os.homedir()));
+  return HOME_STARTUP_PATHS.some((rel) => {
+    const startup = `${home}/${foldPath(rel)}`;
+    return path === startup || path.startsWith(`${startup}/`);
+  });
+}
+
+/** A link with a harmless name to such a file: the user was asked about, or not asked because of, the name. */
+export function isHiddenRunsLater(givenPath: string, realPath: string): boolean {
+  return runsLater(realPath) && !runsLater(givenPath);
+}
 
 const SENSITIVE_DIR_SEGMENTS = new Set([
   ".ssh",
@@ -478,11 +517,22 @@ export function isSpillFile(resolvedPath: string, dataDir = process.dataDir): bo
   return target.startsWith(prefix) && /^[\w-]+\.txt$/i.test(norm.slice(dir.length));
 }
 
+/**
+ * A path the way a case-insensitive disk compares names: `.\u017fsh` opens `.ssh` on macOS, which
+ * lower case alone does not see. Characters that some disks ignore are dropped too.
+ */
+function foldPath(p: string): string {
+  return normalizePosixPath(p)
+    .replace(/[\u200b-\u200f\u202a-\u202e\u2060-\u206f\ufeff]/g, "")
+    .normalize("NFKC")
+    .toUpperCase()
+    .toLowerCase();
+}
+
 export function isSensitivePath(resolvedPath: string): boolean {
-  const norm = normalizePosixPath(resolvedPath);
-  const lower = norm.toLowerCase();
+  const lower = foldPath(resolvedPath);
   if (process.dataDir) {
-    const normDataDir = normalizePosixPath(process.dataDir).toLowerCase();
+    const normDataDir = foldPath(process.dataDir);
     if (normDataDir && (lower === normDataDir || lower.startsWith(`${normDataDir}/`))) {
       return true;
     }
@@ -496,6 +546,23 @@ export function isSensitivePath(resolvedPath: string): boolean {
     fileName.startsWith(".env.") ||
     SENSITIVE_EXTENSIONS.some((ext) => fileName.endsWith(ext))
   );
+}
+
+/** Whether a shell pattern such as `.env*` can stand for a file that usually holds credentials. */
+export function globMatchesSensitiveName(word: string): boolean {
+  const name = foldPath(word).split("/").pop() ?? "";
+  const literal = name.replace(/\[[^\]]*\]|[*?]/g, "");
+  // `*` and `*.json` match nearly everything, so they say nothing about credentials
+  if (literal === name || /^\*\.\w+$/.test(name)) return false;
+  if (!name.startsWith(".") && literal.length < 3) return false;
+  const source = name
+    .split(/(\[[^\]]*\]|[*?])/)
+    .map((part) =>
+      part === "*" ? ".*" : part === "?" || part.startsWith("[") ? "." : part.replace(/[.+^${}()|\\\]]/g, "\\$&"),
+    )
+    .join("");
+  const re = new RegExp(`^${source}$`);
+  return [...SENSITIVE_FILENAMES, ...SENSITIVE_DIR_SEGMENTS].some((known) => re.test(known));
 }
 
 /**

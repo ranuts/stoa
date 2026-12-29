@@ -108,7 +108,7 @@ test("an approval shows everything, or says how much it hides", async () => {
   expect(formatApprovalDetail("edit_file", JSON.stringify({ path: "a", old_str: long, new_str: long }))).toContain("+ x");
   const huge = "y".repeat(50_000);
   expect(formatApprovalDetail("run_shell", JSON.stringify({ command: huge }))).toContain("(+30002 more characters");
-  const created = await buildWriteFileDiffPreview(JSON.stringify({ path: "/nowhere/a.txt", content: huge }));
+  const created = await buildWriteFileDiffPreview("write_text_file", JSON.stringify({ path: "/nowhere/a.txt", content: huge }));
   expect(created).toContain("(+30000 more characters");
 });
 

@@ -1,6 +1,9 @@
 import type { IncomingMessage, ServerResponse } from "node:http";
+import { addReasoningDetail, type ReasoningDetail } from "@stoa/inference/client";
 import { tellHost } from "./host.ts";
 import { isCloudReady, router } from "./settings.ts";
+import { estimateInputTokens } from "./token-count.ts";
+import { issueToolId, type OpenAiMessage, rememberTurn, type ToolTurn, withReplay } from "./tool-replay.ts";
 import {
   abortWhenClientLeaves,
   cloudTargets,
@@ -11,8 +14,8 @@ import {
   localTarget,
   maskOutboundPayload,
   pipeBody,
+  postChat,
   type Target,
-  toChatUrl,
 } from "./upstream.ts";
 import { errorText, readJsonObject, sendJson } from "./util.ts";
 
@@ -50,14 +53,23 @@ interface OpenAiToolCall {
   index?: number;
   id?: string;
   function?: { name?: string; arguments?: string };
+  /** Gemini's thought signature. */
+  extra_content?: unknown;
+}
+
+interface OpenAiReplyPart {
+  content?: string;
+  tool_calls?: OpenAiToolCall[];
+  reasoning_content?: string;
+  reasoning_details?: ReasoningDetail[];
 }
 
 interface OpenAiReply {
   usage?: OpenAiUsage;
   error?: { message?: string };
   choices?: Array<{
-    message?: { content?: string; tool_calls?: OpenAiToolCall[] };
-    delta?: { content?: string; tool_calls?: OpenAiToolCall[] };
+    message?: OpenAiReplyPart;
+    delta?: OpenAiReplyPart;
     finish_reason?: string | null;
   }>;
 }
@@ -86,8 +98,8 @@ function toImagePart(blk: AnthropicBlock) {
 const blocksOf = (content: unknown): AnthropicBlock[] =>
   Array.isArray(content) ? content.filter((b) => b && typeof b === "object") : [];
 
-function toOpenAiMessages(messages: Partial<AnthropicRequest>["messages"]): object[] {
-  const out: object[] = [];
+function toOpenAiMessages(messages: Partial<AnthropicRequest>["messages"]): OpenAiMessage[] {
+  const out: OpenAiMessage[] = [];
   for (const m of Array.isArray(messages) ? messages : []) {
     if (typeof m?.content === "string") {
       out.push({ role: m.role, content: m.content });
@@ -95,7 +107,7 @@ function toOpenAiMessages(messages: Partial<AnthropicRequest>["messages"]): obje
     }
     const texts: string[] = [];
     const images: Array<ReturnType<typeof toImagePart>> = [];
-    const toolCalls: object[] = [];
+    const toolCalls: NonNullable<OpenAiMessage["tool_calls"]> = [];
     for (const blk of blocksOf(m?.content)) {
       if (blk.type === "text" && typeof blk.text === "string") texts.push(blk.text);
       else if (blk.type === "image") images.push(toImagePart(blk));
@@ -164,7 +176,7 @@ function toOpenAiRequest(parsed: Partial<AnthropicRequest>) {
       ...toOpenAiMessages(parsed.messages),
     ],
     max_tokens: maxTokens,
-    temperature: typeof parsed.temperature === "number" ? parsed.temperature : 0.7,
+    ...(typeof parsed.temperature === "number" ? { temperature: parsed.temperature } : {}),
     ...(typeof parsed.top_p === "number" ? { top_p: parsed.top_p } : {}),
     ...(stopSeqs && stopSeqs.length > 0 ? { stop: stopSeqs } : {}),
     stream: Boolean(parsed.stream),
@@ -185,6 +197,29 @@ function toOpenAiRequest(parsed: Partial<AnthropicRequest>) {
   };
 }
 
+const anthropicMessagesUrl = (base: string) =>
+  base.endsWith("/messages") ? base : `${base}${base.endsWith("/v1") ? "" : "/v1"}/messages`;
+
+function postToAnthropic(
+  url: string,
+  req: IncomingMessage,
+  body: Partial<AnthropicRequest>,
+  signal: AbortSignal,
+): Promise<Response> {
+  const betaHeader = req.headers["anthropic-beta"];
+  return fetch(url, {
+    method: "POST",
+    headers: {
+      "Content-Type": "application/json",
+      "x-api-key": router.cloudKey,
+      "anthropic-version": String(req.headers["anthropic-version"] || "2023-06-01"),
+      ...(typeof betaHeader === "string" && betaHeader.trim() ? { "anthropic-beta": betaHeader } : {}),
+    },
+    body: JSON.stringify(maskOutboundPayload(body)),
+    signal,
+  });
+}
+
 /** Sends the request as it is to Anthropic itself; false when another provider should try. */
 async function passThrough(
   req: IncomingMessage,
@@ -193,23 +228,9 @@ async function passThrough(
   signal: AbortSignal,
 ): Promise<boolean> {
   const base = router.cloudUpstream;
-  const url = base.endsWith("/messages") ? base : `${base}${base.endsWith("/v1") ? "" : "/v1"}/messages`;
   const t0 = Date.now();
-  const betaHeader = req.headers["anthropic-beta"];
   try {
-    const upstream = await fetch(url, {
-      method: "POST",
-      headers: {
-        "Content-Type": "application/json",
-        "x-api-key": router.cloudKey,
-        "anthropic-version": String(req.headers["anthropic-version"] || "2023-06-01"),
-        ...(typeof betaHeader === "string" && betaHeader.trim()
-          ? { "anthropic-beta": betaHeader }
-          : {}),
-      },
-      body: JSON.stringify(maskOutboundPayload(body)),
-      signal,
-    });
+    const upstream = await postToAnthropic(anthropicMessagesUrl(base), req, body, signal);
     const hasOpenAiFailover = failoverTargets().some((t) => !isAnthropicBaseUrl(t.baseUrl));
     if (isRetryableStatus(upstream.status) && hasOpenAiFailover) {
       await upstream.body?.cancel().catch(() => {});
@@ -259,21 +280,18 @@ async function passThrough(
   return true;
 }
 
-async function fetchFirstWorking(targets: Target[], request: object, signal: AbortSignal) {
+async function fetchFirstWorking(
+  targets: Target[],
+  request: ReturnType<typeof toOpenAiRequest>,
+  signal: AbortSignal,
+) {
   for (const [i, t] of targets.entries()) {
     const isLast = i === targets.length - 1;
-    const payload = { ...request, model: t.model };
+    const messages = withReplay(request.messages, t, request.tools !== undefined);
+    const payload = { ...request, messages, model: t.model };
     const t0 = Date.now();
     try {
-      const upstream = await fetch(toChatUrl(t.baseUrl), {
-        method: "POST",
-        headers: {
-          "Content-Type": "application/json",
-          ...(t.apiKey ? { Authorization: `Bearer ${t.apiKey}` } : {}),
-        },
-        body: JSON.stringify(t.route === "local" ? payload : maskOutboundPayload(payload)),
-        signal,
-      });
+      const upstream = await postChat(t, payload, signal);
       if (!isLast && isRetryableStatus(upstream.status)) {
         await upstream.body?.cancel().catch(() => {});
         tellHost({
@@ -298,7 +316,7 @@ async function fetchFirstWorking(targets: Target[], request: object, signal: Abo
           ...(upstream.ok ? {} : { error: `HTTP ${upstream.status}` }),
         },
       });
-      return { upstream, route: t.route };
+      return { upstream, target: t };
     } catch (err) {
       if (!signal.aborted) {
         tellHost({
@@ -317,18 +335,32 @@ async function fetchFirstWorking(targets: Target[], request: object, signal: Abo
   throw new Error("No provider is set up");
 }
 
-function toAnthropicMessage(id: string, model: string, data: OpenAiReply) {
+/** Names the tool calls of one reply, and keeps what its provider wants back with them. */
+interface ToolLedger {
+  issueId: (upstreamId: string | undefined) => string;
+  remember: (turn: ToolTurn) => void;
+}
+
+function toAnthropicMessage(id: string, model: string, data: OpenAiReply, ledger: ToolLedger) {
   const choice = data.choices?.[0];
   const content: object[] = choice?.message?.content ? [{ type: "text", text: choice.message.content }] : [];
+  const turn: ToolTurn = {
+    reasoning: choice?.message?.reasoning_content,
+    reasoningDetails: choice?.message?.reasoning_details ?? [],
+    calls: [],
+  };
   for (const tc of choice?.message?.tool_calls ?? []) {
+    const callId = ledger.issueId(tc.id);
+    turn.calls.push({ id: callId, upstreamId: tc.id, extra: tc.extra_content });
     let input: unknown = {};
     try {
       input = JSON.parse(tc.function?.arguments || "{}");
     } catch {
       // The model wrote broken JSON; the client sees a call without arguments
     }
-    content.push({ type: "tool_use", id: tc.id || "call_0", name: tc.function?.name || "", input });
+    content.push({ type: "tool_use", id: callId, name: tc.function?.name || "", input });
   }
+  ledger.remember(turn);
   const hasToolCalls = (choice?.message?.tool_calls?.length ?? 0) > 0;
   return {
     id,
@@ -346,8 +378,14 @@ function toAnthropicMessage(id: string, model: string, data: OpenAiReply) {
 
 type Emit = (event: string, data: object) => void;
 
-/** Rewrites an OpenAI stream as Anthropic events. Throws when the upstream reports an error inside the stream. */
-async function translateStream(body: ReadableStream<Uint8Array>, id: string, model: string, emit: Emit): Promise<void> {
+/** Rewrites an OpenAI stream as Anthropic events. Throws when the upstream reports an error inside the stream, or stops midway. */
+async function translateStream(
+  body: ReadableStream<Uint8Array>,
+  id: string,
+  model: string,
+  emit: Emit,
+  ledger: ToolLedger,
+): Promise<void> {
   const send = (type: string, data: object) => emit(type, { type, ...data });
   send("message_start", {
     message: { id, type: "message", role: "assistant", model, content: [], usage: toUsage(null) },
@@ -358,9 +396,34 @@ async function translateStream(body: ReadableStream<Uint8Array>, id: string, mod
   let nextIndex = 0;
   let textIndex = -1;
   const toolIndexes = new Map<number, number>();
+  const toolCalls = new Map<number, ToolTurn["calls"][number]>();
+  const keysById = new Map<string, number>();
+  const lastKeys = new Map<number, number>();
+  let callCount = 0;
+  let latestKey: number | undefined;
+  let reasoning: string | undefined;
+  let reasoningDetails: ReasoningDetail[] = [];
+  // Some providers send only one of finish_reason and [DONE], so either will do
+  let hasEnded = false;
+
+  /**
+   * Which call a piece belongs to. Some providers leave out `index` or give every call index 0, so a new id with a name
+   * starts a call too. A piece without an id, or with one already seen, continues its call.
+   */
+  const keyOf = (tc: OpenAiToolCall): number => {
+    const slot = typeof tc.index === "number" ? tc.index : -1;
+    const slotId = tc.id ? `${slot}:${tc.id}` : "";
+    const last = lastKeys.get(slot) ?? (slot === -1 && !tc.id ? latestKey : undefined);
+    const isNew = last === undefined || (slotId && Boolean(toolCalls.get(last)?.upstreamId) && tc.function?.name);
+    const key = keysById.get(slotId) ?? (isNew ? callCount++ : last);
+    if (slotId) keysById.set(slotId, key);
+    lastKeys.set(slot, key);
+    latestKey = key;
+    return key;
+  };
 
   const onToolCall = (tc: OpenAiToolCall) => {
-    const key = Number(tc.index ?? 0);
+    const key = keyOf(tc);
     let index = toolIndexes.get(key);
     if (index === undefined) {
       if (textIndex !== -1) {
@@ -369,16 +432,21 @@ async function translateStream(body: ReadableStream<Uint8Array>, id: string, mod
       }
       index = nextIndex++;
       toolIndexes.set(key, index);
+      const call: ToolTurn["calls"][number] = { id: ledger.issueId(tc.id) };
+      toolCalls.set(key, call);
       send("content_block_start", {
         index,
         content_block: {
           type: "tool_use",
-          id: tc.id || `call_${index}`,
+          id: call.id,
           name: tc.function?.name || "tool",
           input: {},
         },
       });
     }
+    const seen = toolCalls.get(key);
+    if (seen && tc.id) seen.upstreamId ||= tc.id;
+    if (seen && tc.extra_content) seen.extra = tc.extra_content;
     const args = tc.function?.arguments;
     if (args) send("content_block_delta", { index, delta: { type: "input_json_delta", partial_json: args } });
   };
@@ -386,6 +454,7 @@ async function translateStream(body: ReadableStream<Uint8Array>, id: string, mod
   const onLine = (rawLine: string) => {
     const line = rawLine.trim();
     const payload = line.startsWith("data:") ? line.slice(5).trim() : "";
+    if (payload === "[DONE]") hasEnded = true;
     if (!payload || payload === "[DONE]") return;
     let chunk: OpenAiReply | null;
     try {
@@ -396,6 +465,12 @@ async function translateStream(body: ReadableStream<Uint8Array>, id: string, mod
     if (chunk?.usage) usage = chunk.usage;
     if (chunk?.error) upstreamError = String(chunk.error.message || "Upstream error");
     const choice = chunk?.choices?.[0];
+    if (typeof choice?.delta?.reasoning_content === "string") {
+      reasoning = (reasoning ?? "") + choice.delta.reasoning_content;
+    }
+    if (Array.isArray(choice?.delta?.reasoning_details)) {
+      reasoningDetails = choice.delta.reasoning_details.reduce(addReasoningDetail, reasoningDetails);
+    }
     if (choice?.delta?.content) {
       if (textIndex === -1) {
         textIndex = nextIndex++;
@@ -404,7 +479,10 @@ async function translateStream(body: ReadableStream<Uint8Array>, id: string, mod
       send("content_block_delta", { index: textIndex, delta: { type: "text_delta", text: choice.delta.content } });
     }
     for (const tc of choice?.delta?.tool_calls ?? []) onToolCall(tc);
-    if (choice?.finish_reason) stopReason = toStopReason(choice.finish_reason);
+    if (choice?.finish_reason) {
+      stopReason = toStopReason(choice.finish_reason);
+      hasEnded = true;
+    }
   };
 
   const decoder = new TextDecoder();
@@ -418,6 +496,9 @@ async function translateStream(body: ReadableStream<Uint8Array>, id: string, mod
   onLine(buf + decoder.decode());
 
   if (upstreamError) throw new Error(upstreamError);
+  if (!hasEnded) throw new Error("The provider stopped sending before the reply was complete");
+  // Before the client learns that the reply is complete and sends the next request
+  ledger.remember({ reasoning, reasoningDetails, calls: [...toolCalls.values()] });
   if (textIndex !== -1) send("content_block_stop", { index: textIndex });
   for (const index of toolIndexes.values()) send("content_block_stop", { index });
   const finalStopReason =
@@ -426,18 +507,15 @@ async function translateStream(body: ReadableStream<Uint8Array>, id: string, mod
   send("message_stop", {});
 }
 
-/** Anthropic Messages API (/v1/messages) for Claude Code and Anthropic SDK clients. */
-export async function handleAnthropicMessages(req: IncomingMessage, res: ServerResponse): Promise<void> {
-  const parsed = await readJsonObject<AnthropicRequest>(req);
-  if (!parsed) {
-    sendJson(res, 400, {
-      type: "error",
-      error: { type: "invalid_request_error", message: "Invalid JSON body" },
-    });
-    return;
-  }
+const sendInvalidBody = (res: ServerResponse) =>
+  sendJson(res, 400, {
+    type: "error",
+    error: { type: "invalid_request_error", message: "Invalid JSON body" },
+  });
 
-  const lowerModel = String(parsed.model || "").trim().toLowerCase();
+/** Which side answers the request, and the model it asks for with the router's own names resolved. */
+function chooseRoute(req: IncomingMessage, requested: string | undefined) {
+  const lowerModel = String(requested || "").trim().toLowerCase();
   const isAlias = !lowerModel || lowerModel === "stoa-cloud" || lowerModel === "cloud" || lowerModel.startsWith("stoa/");
   const forceCloud =
     req.headers["x-stoa-route"] === "cloud" ||
@@ -445,9 +523,48 @@ export async function handleAnthropicMessages(req: IncomingMessage, res: ServerR
     lowerModel.startsWith("claude-");
   const useCloud = forceCloud && isCloudReady();
   const isAnthropic = isAnthropicUpstream();
-  if (useCloud && (isAlias || (isAnthropic ? lowerModel === "auto" : lowerModel.startsWith("claude-")))) {
-    parsed.model = router.cloudModel;
+  const usesRouterModel =
+    useCloud && (isAlias || (isAnthropic ? lowerModel === "auto" : lowerModel.startsWith("claude-")));
+  return { useCloud, isAnthropic, model: usesRouterModel ? router.cloudModel : requested };
+}
+
+/** /v1/messages/count_tokens. Only Anthropic can count; for every other model the answer is a local guess. */
+export async function handleCountTokens(req: IncomingMessage, res: ServerResponse): Promise<void> {
+  const parsed = await readJsonObject<AnthropicRequest>(req);
+  if (!parsed) {
+    sendInvalidBody(res);
+    return;
   }
+  const { useCloud, isAnthropic, model } = chooseRoute(req, parsed.model);
+  if (!useCloud || !isAnthropic) {
+    sendJson(res, 200, { input_tokens: estimateInputTokens(parsed) });
+    return;
+  }
+  const ac = abortWhenClientLeaves(res);
+  try {
+    const url = `${anthropicMessagesUrl(router.cloudUpstream)}/count_tokens`;
+    const upstream = await postToAnthropic(url, req, { ...parsed, model }, ac.signal);
+    res.writeHead(upstream.status, {
+      "Content-Type": upstream.headers.get("content-type") || "application/json",
+      "X-Stoa-Route": "cloud",
+    });
+    await pipeBody(upstream, res);
+  } catch (err) {
+    if (res.headersSent || ac.signal.aborted) res.end();
+    else sendJson(res, 502, apiError(errorText(err)));
+  }
+}
+
+/** Anthropic Messages API (/v1/messages) for Claude Code and Anthropic SDK clients. */
+export async function handleAnthropicMessages(req: IncomingMessage, res: ServerResponse): Promise<void> {
+  const parsed = await readJsonObject<AnthropicRequest>(req);
+  if (!parsed) {
+    sendInvalidBody(res);
+    return;
+  }
+
+  const { useCloud, isAnthropic, model: routedModel } = chooseRoute(req, parsed.model);
+  if (useCloud) parsed.model = routedModel;
 
   const ac = abortWhenClientLeaves(res);
   if (useCloud && isAnthropic && (await passThrough(req, res, parsed, ac.signal))) return;
@@ -466,7 +583,11 @@ export async function handleAnthropicMessages(req: IncomingMessage, res: ServerR
   }
   const emit: Emit = (event, data) => res.write(`event: ${event}\ndata: ${JSON.stringify(data)}\n\n`);
   try {
-    const { upstream, route } = await fetchFirstWorking(targets, request, ac.signal);
+    const { upstream, target } = await fetchFirstWorking(targets, request, ac.signal);
+    const ledger: ToolLedger = {
+      issueId: (upstreamId) => issueToolId(target, upstreamId, request.messages),
+      remember: (turn) => rememberTurn(target, turn),
+    };
     if (!upstream.ok) {
       const errTxt = await upstream.text().catch(() => "");
       sendJson(res, upstream.status, apiError(errTxt || `HTTP ${upstream.status}`));
@@ -475,16 +596,16 @@ export async function handleAnthropicMessages(req: IncomingMessage, res: ServerR
     const id = `msg_${Date.now().toString(36)}`;
     const model = String(parsed.model || targets[0].model);
     if (!request.stream || !upstream.body) {
-      const reply = toAnthropicMessage(id, model, (await upstream.json()) as OpenAiReply);
-      sendJson(res, 200, reply, { "X-Stoa-Route": route });
+      const reply = toAnthropicMessage(id, model, (await upstream.json()) as OpenAiReply, ledger);
+      sendJson(res, 200, reply, { "X-Stoa-Route": target.route });
       return;
     }
     res.writeHead(200, {
       "Content-Type": "text/event-stream; charset=utf-8",
       "Cache-Control": "no-cache",
-      "X-Stoa-Route": route,
+      "X-Stoa-Route": target.route,
     });
-    await translateStream(upstream.body, id, model, emit);
+    await translateStream(upstream.body, id, model, emit, ledger);
     res.end();
   } catch (err) {
     if (ac.signal.aborted || res.destroyed || res.writableEnded) return;

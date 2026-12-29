@@ -6,7 +6,7 @@ import { extractJsonArray } from "ranlexer/stream";
 import {
   detectPlatform,
   nvmBinDirs,
-  userProgramPath,
+  userProgramEnv,
   windowsLauncher,
   type StoaPlatform,
 } from "./platform";
@@ -122,7 +122,19 @@ export function mcpEnvironmentInput(env: Record<string, string>): string {
   return `${lines.join("")}\n`;
 }
 
-/** Starts an MCP server with the user's PATH and its input open. */
+/** The same basics as other programs the user installed; what the user set for this server wins. */
+export async function mcpEnvironment(
+  env: Record<string, string>,
+  programEnv = userProgramEnv,
+): Promise<Record<string, string>> {
+  const basics = (await programEnv()).map((line) => {
+    const at = line.indexOf("=");
+    return [line.slice(0, at), line.slice(at + 1)];
+  });
+  return { ...Object.fromEntries(basics), ...env };
+}
+
+/** Starts an MCP server with the user's PATH and name, and its input open. */
 export async function spawnMcpServer(
   command: string,
   args: string[],
@@ -132,7 +144,7 @@ export async function spawnMcpServer(
   if (platform === "windows" && Object.keys(env).length > 0) {
     throw new Error("Stoa cannot pass variables to a program on Windows yet. Set them in Windows instead.");
   }
-  const input = mcpEnvironmentInput({ PATH: await userProgramPath(), ...env });
+  const input = mcpEnvironmentInput(await mcpEnvironment(env));
   const line = mcpServerCommand(command, args, platform);
   const child = spawn(line.cmd, line.args, { lines: true, stdin: "pipe" });
   if (platform !== "windows") child.write(input);

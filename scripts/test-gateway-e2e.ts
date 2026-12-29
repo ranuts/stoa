@@ -147,6 +147,7 @@ const mockServer = Bun.serve({
       if (JSON.stringify(body).includes("STREAM_ERROR")) {
         return sse([{ choices: [{ delta: { content: "x" } }] }, { error: { message: "overloaded" } }]);
       }
+      if (JSON.stringify(body).includes("STREAM_CUT")) return sse([{ choices: [{ delta: { content: "x" } }] }]);
       return Response.json({
         id: "chatcmpl-mock",
         object: "chat.completion",
@@ -636,6 +637,21 @@ try {
   ).text();
   assert(failed.includes("event: error") && failed.includes("overloaded"), "Mid-stream error lost");
   assert(!failed.includes("message_stop"), "Failed stream reported as complete");
+  const cut = await (await messages({ stream: true, messages: [{ role: "user", content: "STREAM_CUT" }] })).text();
+  assert(cut.includes("event: error") && !cut.includes("message_stop"), "A stream that stopped midway was reported as complete");
+
+  const requestsBeforeCount = upstreamRequests;
+  const countAt = (route: string) =>
+    fetch(`${base}${route}`, {
+      method: "POST",
+      headers: { "x-api-key": token },
+      body: JSON.stringify({ model: "stoa-local", messages: [{ role: "user", content: "how long is this" }] }),
+    });
+  const counted = (await (await countAt("/v1/messages/count_tokens?beta=true")).json()) as { input_tokens?: number };
+  assert((counted.input_tokens ?? 0) > 0, `Tokens were not counted: ${JSON.stringify(counted)}`);
+  assert((await countAt("/v1/messages/batches")).status === 404, "An unknown path below /v1/messages was answered");
+  assert(upstreamRequests === requestsBeforeCount, "Counting tokens ran the model");
+
   await messages({
     messages: [
       {

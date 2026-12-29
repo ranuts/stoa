@@ -1,4 +1,4 @@
-const SECRET_PATTERNS: Array<{ name: string; re: RegExp }> = [
+const SECRET_PATTERNS: Array<{ name: string; re: RegExp; inCode?: boolean }> = [
   { name: "PRIVATE_KEY", re: /-----BEGIN [A-Z0-9 ]*PRIVATE KEY-----[\s\S]*?-----END [A-Z0-9 ]*PRIVATE KEY-----/g },
   { name: "OPENAI_KEY", re: /\bsk-(?:proj-|ant-api\d{2}-|or-v1-|live-|test-)?[A-Za-z0-9_-]{20,}\b/g },
   { name: "STRIPE_KEY", re: /\b(?:rk|pk)_(?:live|test)_[A-Za-z0-9]{20,}\b/g },
@@ -10,8 +10,40 @@ const SECRET_PATTERNS: Array<{ name: string; re: RegExp }> = [
   { name: "BEARER_TOKEN", re: /((?:Authorization:\s*)?Bearer\s+)[A-Za-z0-9._~+/=-]{20,}/gi },
   { name: "URI_CREDENTIAL", re: /(\b(?:postgres(?:ql)?|mysql|mongodb(?:\+srv)?|redis|amqp):\/\/[^:\s/]+:)[^@\s/]+(@)/gi },
   { name: "JWT", re: /\beyJ[A-Za-z0-9_-]{10,}\.eyJ[A-Za-z0-9_-]{10,}\.[A-Za-z0-9_-]{10,}\b/g },
-  { name: "ENV_SECRET", re: /\b([A-Za-z0-9_]*(?:API_KEY|SECRET_KEY|ACCESS_TOKEN|REFRESH_TOKEN|PRIVATE_KEY|SECRET_ACCESS_KEY|PASSWORD)\s*[:=]\s*)(["']?)[^\s"',}]{12,}\2/gi },
+  { name: "GITLAB_TOKEN", re: /\bglpat-[A-Za-z0-9_-]{20,}/g },
+  { name: "WEBHOOK_SECRET", re: /\bwhsec_[A-Za-z0-9+/=]{16,}/g },
+  // A line of an env file: the names are upper case and nothing stands around the `=`
+  { name: "ENV_SECRET", re: /\b((?:[A-Z0-9_]*(?:API_?KEY|SECRET(?:_?KEY)?|TOKEN|PRIVATE_KEY|ACCESS_KEY|PASSWORD|PASSWD)|(?:[A-Z0-9_]*_)?PASS|[A-Z0-9_]*_PWD)=(?!=))("[^"\n]{4,}"|'[^'\n]{4,}'|[^\s"'`,;)}]{4,})/g },
+  { name: "ENV_SECRET", inCode: true, re: /\b([A-Za-z0-9_]*(?:API_KEY|SECRET_KEY|ACCESS_TOKEN|REFRESH_TOKEN|PRIVATE_KEY|SECRET_ACCESS_KEY|PASSWORD)\s*[:=]\s*)(["']?)[^\s"',}]{12,}\2/gi },
 ];
+
+/**
+ * Whether what follows a name like `API_KEY` only refers to a secret or is code, such as
+ * `process.env.API_KEY`, `$API_KEY` or `z.string()`. Replacing it would change source code that a
+ * coding tool sends and then edits.
+ */
+function isReference(name: string, raw: string, next: string, inCode = false): boolean {
+  const value = raw.replace(/^["']|["']$/g, "");
+  if (/^(?:true|false|null|none|undefined|\[REDACTED_\w+\]?)$/i.test(value)) return true;
+  // `$name` with digits in it is more likely a password, unless it is written like a variable
+  if (/^\$(?:[A-Za-z_]+$|[A-Z_][A-Z0-9_]*$|[({])|^<[A-Za-z _-]*>?$/.test(value)) return true;
+  if (/TOKENS?\s*[:=]\s*$/i.test(name) && /^\d{1,9};?$/.test(value)) return true;
+  if (/^["']/.test(raw)) return false;
+  if (/^(?:process\.env|import\.meta|os\.environ|Deno\.env|Bun\.env)\b/.test(value)) return true;
+  if (!inCode) return false;
+  const chain = /^[A-Za-z_$][\w$]*(?:\??\.[A-Za-z_$][\w$]*)*/.exec(value)?.[0] ?? "";
+  // Random tokens with dots have digits in them; names in code rarely do
+  const rest = value.slice(chain.length);
+  return chain !== "" && (isCall(rest, next) || (chain.includes(".") && !/\d/.test(chain) && /^[;)]*$/.test(rest)));
+}
+
+/** `rest` follows a name: calls and members to the end, or one cut off where its arguments go on. */
+function isCall(rest: string, next: string): boolean {
+  if (!/^[([]/.test(rest)) return false;
+  const open = rest.replace(/^(?:\([^()]*\)|\[[^\]]*\]|\??\.[A-Za-z_$][\w$]*)*/, "");
+  if (/^[;)]*$/.test(open)) return true;
+  return /^[([]/.test(open) && (/[)\]];?$/.test(open) || /["',\s}]/.test(next));
+}
 
 /**
  * Redacts recognized credentials before outbound Cloud API requests.
@@ -21,8 +53,14 @@ export function maskSecretsForCloud(text: string): { text: string; maskedCount: 
   let out = text;
   let maskedCount = 0;
 
-  for (const { name, re } of SECRET_PATTERNS) {
+  for (const { name, re, inCode } of SECRET_PATTERNS) {
     out = out.replace(re, (...args) => {
+      if (name === "ENV_SECRET") {
+        const [all, prefix] = [String(args[0]), String(args[1])];
+        const end = Number(args[args.length - 2]) + all.length;
+        const next = String(args[args.length - 1]).charAt(end);
+        if (isReference(prefix, all.slice(prefix.length), next, inCode)) return all;
+      }
       maskedCount++;
       if (name === "BEARER_TOKEN" || name === "ENV_SECRET") {
         return `${String(args[1] ?? "")}[REDACTED_${name}]`;

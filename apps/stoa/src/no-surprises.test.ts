@@ -1,3 +1,5 @@
+import { checkTasks } from "./controllers/scheduler";
+import { nextRetryAt } from "./schedule";
 import { expect, test } from "nsh/test";
 import { cliWorkingDir, resumableCliSession } from "./cli-backend";
 import { createTurnController, type TurnControllerHooks } from "./controllers/turn-controller";
@@ -228,4 +230,22 @@ test("no network is told apart from an answer that reports a problem", () => {
   expect(isUnreachableError("Network request failed: failed to lookup address")).toBe(true);
   expect(isUnreachableError("Failed to fetch")).toBe(true);
   expect(isUnreachableError("HTTP 401: invalid key")).toBe(false);
+});
+
+test("a scheduled run whose local model does not start is tried again like any failed run", async () => {
+  const store = createAppStore(true);
+  store.routeTarget.set("local");
+  store.scheduledTasks.set([
+    { id: "t", title: "News", prompt: "Read the news", intervalMins: 1440, enabled: true },
+  ]);
+  const turns = controllerFor(store, { onStartModel: async () => "Not enough memory" });
+  const sends: Promise<unknown>[] = [];
+  const now = new Date(2027, 0, 4, 9, 0).getTime();
+  const tick = (mins: number) =>
+    checkTasks(store, (prompt, id) => sends.push(Promise.resolve(turns.sendPrompt(prompt, id))), now + mins * 60_000);
+  tick(0);
+  await Promise.all(sends);
+  expect(store.sessions()[0].messages.at(-1)?.error).toBeTruthy();
+  tick(1);
+  expect(nextRetryAt(store.scheduledTasks()[0])).toBe(now + 3 * 60_000);
 });

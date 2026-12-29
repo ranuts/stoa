@@ -6,7 +6,7 @@ import { hostName, lanIp } from "./net.ts";
 import { revokePeer } from "./peers.ts";
 import { isRelayConfigured, relayDesktopState, relayRevoke, startRelay, stopSharingScreen } from "./relay.ts";
 import { handleRequest } from "./routes.ts";
-import { keepMacAwake, resetRfbClient, sweepStaleScreenFrames } from "./screen.ts";
+import { allowRfbLogin, keepMacAwake, resetRfbClient, sweepStaleScreenFrames } from "./screen.ts";
 import { ALLOW_LAN, PORT, setRfbCredentials, setScreenShared, updateRouter } from "./settings.ts";
 import { errorText, HttpError, sendJson } from "./util.ts";
 
@@ -33,7 +33,7 @@ onHostMessage((msg) => {
     }
   } else if (msg.type === "rfb_credentials") {
     setRfbCredentials(msg.username, msg.password);
-    resetRfbClient();
+    allowRfbLogin();
   } else if (msg.type === "revoke_peer") {
     revokePeer(msg.clientId);
     relayRevoke(msg.clientId);

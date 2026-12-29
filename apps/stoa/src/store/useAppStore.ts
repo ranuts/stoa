@@ -7,7 +7,7 @@ import type { PendingWebSetupState } from "../components/WebSetupModal";
 import type { SettingsTab } from "../components/EngineDrawer";
 import type { StreamingOverlay } from "../components/MessageList";
 import type { RightDockTab } from "../components/WorkspacePanel";
-import { providerModelName, type DetectedCliAgent } from "../cli-backend";
+import { detectedCliAgents, providerModelName } from "../cli-backend";
 import { DEFAULT_CLOUD, detectCloudProvider } from "../inference/cloud-presets";
 import { cleanModelDisplayName } from "../desktop-bridge";
 import type { DiscoveredGguf, DownloadProgress, LocalModelPaths, SpecMode } from "../inference/engine";
@@ -265,7 +265,11 @@ export function createAppStore(mobile: boolean) {
   /** Stands apart from the notices, so that a later one cannot take the way back away. */
   const undoOffer = signal<{ text: string; undo: () => void } | null>(null);
   /** Subscriptions whose command-line tool is installed and signed in. */
-  const readyClis = signal<DetectedCliAgent[]>([]);
+  const readyClis = computed(() =>
+    (detectedCliAgents() ?? []).filter(
+      (c) => c.installed && c.authStatus === "ready" && c.discoveredModels.length > 0,
+    ),
+  );
 
   const draft = perThread(activeSessionId, "");
   const pendingImages = perThread<ImageAttachment[]>(activeSessionId, []);
@@ -601,15 +605,9 @@ const joined = <T,>(first: T[], then: T[]): T[] => (then.length > 0 ? [...first,
 export function hydrateAppStore(
   store: AppStore,
   persisted: PersistedState | null,
-  secureKey: string,
   onWorkspaceRestored: (dir: string) => void,
 ): void {
-  if (!persisted) {
-    if (secureKey) {
-      store.cloudConfig.set({ ...store.cloudConfig(), apiKey: secureKey });
-    }
-    return;
-  }
+  if (!persisted) return;
   batch(() => {
     if (persisted.sessions.length > 0) {
     // Prune duplicate empty threads (keep at most one), but none that has something typed or attached
@@ -650,7 +648,7 @@ export function hydrateAppStore(
   store.cloudConfig.set({
     baseUrl: s.cloud.baseUrl,
     model: s.cloud.model,
-    apiKey: secureKey,
+    apiKey: "",
   });
   store.mcpUrl.set(s.mcpUrl);
   store.activePresetId.set(s.activePresetId);

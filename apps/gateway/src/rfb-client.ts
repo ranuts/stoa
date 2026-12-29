@@ -14,8 +14,8 @@ export interface RfbFrame {
 }
 
 export class RfbError extends Error {
-  readonly code: "unavailable" | "auth_failed" | "protocol" | "timeout";
-  constructor(code: "unavailable" | "auth_failed" | "protocol" | "timeout", message: string) {
+  readonly code: "unavailable" | "auth_failed" | "protocol" | "timeout" | "refused";
+  constructor(code: "unavailable" | "auth_failed" | "protocol" | "timeout" | "refused", message: string) {
     super(message);
     this.name = "RfbError";
     this.code = code;
@@ -331,6 +331,8 @@ export class LocalRfbClient {
   private opQueue: Promise<void> = Promise.resolve();
   private readonly host = "127.0.0.1";
   private readonly port: number;
+  /** Turned down by the Mac. Not sent again: repeated failures can lock the account. */
+  private rejected: RfbCredentials | null = null;
 
   constructor(port = 5900) {
     this.port = port;
@@ -339,6 +341,12 @@ export class LocalRfbClient {
   private touchIdle(): void {
     if (this.idleTimer) clearTimeout(this.idleTimer);
     this.idleTimer = setTimeout(() => this.disconnect(), IDLE_DISCONNECT_MS);
+  }
+
+  /** Somebody saved the login again, perhaps after changing the Mac's own password. */
+  allowLogin(): void {
+    this.disconnect();
+    this.rejected = null;
   }
 
   disconnect(): void {
@@ -373,12 +381,21 @@ export class LocalRfbClient {
     return next.then(() => result);
   }
 
+  /** Connecting can take seconds, so `isAllowed` is asked again right before the input is written. */
+  private async readyForInput(creds: RfbCredentials, isAllowed: () => boolean): Promise<void> {
+    await this.ensureConnected(creds);
+    if (!isAllowed()) throw new RfbError("refused", "Input is no longer allowed");
+  }
+
   private async ensureConnected(creds: RfbCredentials): Promise<void> {
     if (this.socket && !this.socket.destroyed && this.reader) {
       this.touchIdle();
       return;
     }
     this.disconnect();
+    if (this.rejected?.username === creds.username && this.rejected.password === creds.password) {
+      throw new RfbError("auth_failed", "Screen Sharing turned down these credentials before");
+    }
     const sock = await new Promise<net.Socket>((resolve, reject) => {
       const s = net.createConnection({ host: this.host, port: this.port });
       const timer = setTimeout(() => {
@@ -430,7 +447,7 @@ export class LocalRfbClient {
       else if (types.includes(SEC_NONE)) chosen = SEC_NONE;
       else {
         throw new RfbError(
-          "auth_failed",
+          "protocol",
           `Unsupported Screen Sharing auth types (${types.join(", ")})`,
         );
       }
@@ -464,6 +481,7 @@ export class LocalRfbClient {
       const resBuf = await reader.readExact(4, 4000);
       const secResult = resBuf.readUInt32BE(0);
       if (secResult !== 0) {
+        this.rejected = { ...creds };
         let detail = "";
         try {
           const reasonLen = (await reader.readExact(4, 500)).readUInt32BE(0);
@@ -705,9 +723,10 @@ export class LocalRfbClient {
     nx: number,
     ny: number,
     dy = 0,
+    isAllowed: () => boolean = () => true,
   ): Promise<void> {
     return this.enqueue(async () => {
-      await this.ensureConnected(creds);
+      await this.readyForInput(creds, isAllowed);
       const px = Math.max(0, Math.min(1, nx)) * this.width;
       const py = Math.max(0, Math.min(1, ny)) * this.height;
       if (action === "scroll") {
@@ -734,9 +753,9 @@ export class LocalRfbClient {
     });
   }
 
-  sendText(creds: RfbCredentials, text: string): Promise<void> {
+  sendText(creds: RfbCredentials, text: string, isAllowed: () => boolean = () => true): Promise<void> {
     return this.enqueue(async () => {
-      await this.ensureConnected(creds);
+      await this.readyForInput(creds, isAllowed);
       for (const ch of text) {
         const sym = charToKeysym(ch);
         if (sym === null) continue;
@@ -747,9 +766,14 @@ export class LocalRfbClient {
     });
   }
 
-  sendKey(creds: RfbCredentials, key: string, modifiers: string[] = []): Promise<boolean> {
+  sendKey(
+    creds: RfbCredentials,
+    key: string,
+    modifiers: string[] = [],
+    isAllowed: () => boolean = () => true,
+  ): Promise<boolean> {
     return this.enqueue(async () => {
-      await this.ensureConnected(creds);
+      await this.readyForInput(creds, isAllowed);
       const sym = keyNameToKeysym(key);
       if (sym === null) return false;
       const modSyms: number[] = [];

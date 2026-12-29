@@ -94,3 +94,19 @@ test("without an adapter, automatic uses the mode set in Claude Code when it can
   expect(claudePipeModeArgs("ask", "auto")).toEqual(["--permission-mode", "plan"]);
   expect(claudePipeModeArgs("readonly", "bypassPermissions")).toEqual(["--permission-mode", "plan"]);
 });
+
+test("a login check that gets no answer keeps the models known before", async () => {
+  const claudeDriver = listCliAgentDrivers().find((d) => d.definition.id === "claude")!;
+  cliModelInfo.set({ "claude-cli": parseClaudeModelsOutput(REPORTED) });
+  const probe = (stdout: string) =>
+    claudeDriver.probeAuthAndModels({
+      binaryPath: "claude",
+      programEnv: [],
+      home: "",
+      runProbe: async () => ({ code: 0, stdout, stderr: "" }),
+    });
+  expect((await probe("")).authStatus).toBe("unknown");
+  expect(providerModelName("claude-cli", "opus")).toBe("Opus 9.1");
+  await probe('{"loggedIn":false}');
+  expect(providerModelName("claude-cli", "opus")).toBe("Claude Opus");
+});

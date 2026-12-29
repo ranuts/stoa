@@ -1,5 +1,5 @@
 import type { IncomingMessage, ServerResponse } from "node:http";
-import { handleAnthropicMessages } from "./anthropic-api.ts";
+import { handleAnthropicMessages, handleCountTokens } from "./anthropic-api.ts";
 import { handleChatCompletions, handleModels } from "./chat-api.ts";
 import { handleMcp } from "./mcp.ts";
 import { handlePhoneRequest } from "./phone-api.ts";
@@ -86,7 +86,8 @@ export async function handleRequest(req: IncomingMessage, res: ServerResponse): 
   }
   if (url === "/v1/models" && req.method === "GET") return handleModels(res);
   if (url.startsWith("/v1/chat/completions") && req.method === "POST") return handleChatCompletions(req, res);
-  if (url.startsWith("/v1/messages") && req.method === "POST") return handleAnthropicMessages(req, res);
+  if (url === "/v1/messages" && req.method === "POST") return handleAnthropicMessages(req, res);
+  if (url === "/v1/messages/count_tokens" && req.method === "POST") return handleCountTokens(req, res);
   if (url === "/mcp" && req.method === "POST") return handleMcp(req, res);
   sendJson(res, 404, { error: { message: `Unknown route: ${url}` } });
 }

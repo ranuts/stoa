@@ -32,6 +32,50 @@ describe("@stoa/core pure package", () => {
     expect(ant.text).toContain("[REDACTED_OPENAI_KEY]");
   });
 
+  test("maskSecretsForCloud hides the values of an env file, however short, and also in grep output", () => {
+    const secrets = [
+      "DB_PASS=hunter2",
+      "JWT_SECRET=abc.def.ghi",
+      "STRIPE_SECRET='whsec_0123456789abcdef0123'",
+      "TOKEN=glpat-0123456789abcdefghij",
+      "./.env:3:export ADMIN_PASSWORD=Summer(2024)",
+      'API_KEY="two words"',
+      "API_KEY=SG.abcdef12.ghijkl34",
+      "password: correcthorsebattery",
+      "DB_PASSWORD=$ecretPassw0rd123",
+      "ACCESS_TOKEN=123456789012345678",
+      'password: "$uperSecret12345"',
+      "password: Tr0ub4dor(3)xyz",
+      "password: <Str0ngPassw0rd!!>",
+      "password: Summerholiday(2024",
+    ];
+    for (const line of secrets) {
+      const value = line.slice(line.search(/=|: /) + 1).replace(/["' ]/g, "");
+      const masked = maskSecretsForCloud(line).text;
+      expect(masked).toContain("[REDACTED_");
+      expect(masked.replace(/["' ]/g, "")).not.toContain(value);
+    }
+  });
+
+  test("maskSecretsForCloud leaves code that only refers to a secret as it is", () => {
+    const code = [
+      "const API_KEY = process.env.OPENAI_API_KEY;",
+      "password: z.string().min(8),",
+      "apiKey: this.config.credentials,",
+      "API_KEY=$OPENAI_API_KEY make",
+      "PASSWORD=${DB_PASSWORD}",
+      "const ACCESS_TOKEN = await(loadToken())",
+      "password: hash(input.password, salt)",
+      'password: crypto.randomBytes(32).toString("hex"),',
+      "PASSWORD=<your password>",
+      "PWD=/Users/me/project",
+      "const MAX_TOKEN=4096",
+      'if (TOKEN==other) return',
+      "MAX_TOKENS=4096 COMPASS=north BYPASS=true",
+    ];
+    for (const line of code) expect(maskSecretsForCloud(line)).toEqual({ text: line, maskedCount: 0 });
+  });
+
   test("maskSecretsInPayload recursively masks nested fields while preserving data:image URIs", () => {
     const out = maskSecretsInPayload({
       image: "data:image/png;base64,sk-1234567890abcdef1234567890abcdef",

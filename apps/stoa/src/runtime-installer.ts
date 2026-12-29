@@ -1,7 +1,7 @@
 import * as fs from "fs/promises";
 import os from "os";
 import process, { run } from "process";
-import { detectPlatform, findJsRuntime, type StoaPlatform } from "./platform";
+import { detectPlatform, findJsRuntime, type StoaPlatform, toUnixExecCommand } from "./platform";
 
 export type CpuArch = "arm64" | "x64";
 export type GpuBackend = "metal" | "cuda" | "vulkan" | "cpu";
@@ -472,20 +472,93 @@ export async function findWhisperModel(
   return null;
 }
 
+async function answersProbe(command: { cmd: string; args: string[] }): Promise<boolean> {
+  try {
+    return (await run(command.cmd, command.args, { timeoutMs: 5000 })).code === 0;
+  } catch {
+    return false; // not installed
+  }
+}
+
 async function probeBinary(candidates: string[], probeArgs: string[]): Promise<string | null> {
   for (const c of candidates) {
-    try {
-      if (!(await isProbeable(c))) continue;
-      const command = toSpawnCommand(c, probeArgs);
-      const res = await run(command.cmd, command.args, { timeoutMs: 5000 });
-      if (res.code === 0) {
-        return c;
-      }
-    } catch {
-      // not installed
-    }
+    if ((await isProbeable(c)) && (await answersProbe(toSpawnCommand(c, probeArgs)))) return c;
   }
   return null;
+}
+
+/** The engine paths nsh.json lets the app start; any other path goes through `env`. */
+const GRANTED_ENGINE_PATHS = new Set([
+  "/Applications/Stoa.app/Contents/Resources/bin/llama-server",
+  "/opt/homebrew/bin/llama-server",
+  "/usr/local/bin/llama-server",
+  "/usr/bin/llama-server",
+  "/opt/homebrew/bin/fermion",
+  "/usr/local/bin/fermion",
+  "/usr/bin/env",
+]);
+
+/** How to start an inference server, wherever it is installed. */
+export function engineCommand(
+  binary: string,
+  args: string[],
+  platform: StoaPlatform = detectPlatform(),
+): { cmd: string; args: string[] } {
+  const command = toSpawnCommand(binary, args, getRuntimeBinDir(), platform);
+  return platform === "windows"
+    ? command
+    : toUnixExecCommand(command.cmd, command.args, GRANTED_ENGINE_PATHS);
+}
+
+function llamaServerPaths(platform: StoaPlatform): string[] {
+  if (platform === "windows") return [`${getRuntimeBinDir()}/llama-server.exe`, "llama-server.exe"];
+  return [
+    `${getRuntimeBinDir()}/llama-server`,
+    "/Applications/Stoa.app/Contents/Resources/bin/llama-server",
+    `${os.homedir()}/Applications/Stoa.app/Contents/Resources/bin/llama-server`,
+    "/opt/homebrew/bin/llama-server",
+    "/usr/local/bin/llama-server",
+    "/usr/bin/llama-server",
+    "llama-server",
+  ];
+}
+
+interface EngineHost {
+  platform: StoaPlatform;
+  /** Whether the program starts and tells its version. */
+  answers: (binary: string) => Promise<boolean>;
+}
+
+const thisEngineHost = (): EngineHost => ({
+  platform: detectPlatform(),
+  answers: async (bin) => (await isProbeable(bin)) && (await answersProbe(engineCommand(bin, ["--version"]))),
+});
+
+let knownLlamaServer: string | null = null;
+
+/**
+ * Looks for llama-server by starting it: the app may not look into folders such as
+ * `/opt/homebrew/bin`, so a file there seems to be missing although it runs.
+ */
+export async function findLlamaServer(host = thisEngineHost()): Promise<string | null> {
+  knownLlamaServer = null;
+  for (const bin of llamaServerPaths(host.platform)) {
+    if (!(await host.answers(bin))) continue;
+    knownLlamaServer = bin;
+    break;
+  }
+  return knownLlamaServer;
+}
+
+/** The llama-server to start; only one that was found is remembered. */
+export async function llamaServerToStart(host = thisEngineHost()): Promise<string> {
+  const found = knownLlamaServer ?? (await findLlamaServer(host));
+  return found ?? (host.platform === "windows" ? "llama-server.exe" : "llama-server");
+}
+
+/** Has the next start look again, in case the program was removed or replaced. */
+export function forgetLlamaServer(): void {
+  knownLlamaServer = null;
 }
 
 export async function inspectRuntimeDependencies(): Promise<RuntimeDepStatus[]> {
@@ -503,16 +576,7 @@ export async function inspectRuntimeDependencies(): Promise<RuntimeDepStatus[]> 
 
   const [bunHit, llamaHit, ffmpegHit, whisperHit] = await Promise.all([
     findJsRuntime(),
-    probeBinary(
-      [
-        `${binDir}/llama-server${exe}`,
-        "/Applications/Stoa.app/Contents/Resources/bin/llama-server",
-        "/opt/homebrew/bin/llama-server",
-        "/usr/local/bin/llama-server",
-        `llama-server${exe}`,
-      ],
-      ["--version"],
-    ),
+    findLlamaServer(),
     probeBinary(
       [
         `${binDir}/ffmpeg${exe}`,
@@ -819,6 +883,7 @@ export async function installRuntimeDependencies(
   for (const id of ids) {
     try {
       await installSingleDependency(id, env, host?.io ?? defaultIo, onEvent);
+      if (id === "llama-server") forgetLlamaServer();
       installed.push(id);
     } catch (err) {
       const error = err instanceof Error ? err.message : String(err);

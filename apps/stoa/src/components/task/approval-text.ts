@@ -24,6 +24,10 @@ const REASON_BY_CODE: Record<RiskReasonCode, I18nKey> = {
   destructive_shell: "task.riskShell",
   unconfined_command: "task.riskUnconfined",
   secret_file: "task.riskSecretFile",
+  sends_files: "task.riskSendsFiles",
+  uses_logins: "task.riskUsesLogins",
+  outside_sandbox: "task.riskOutsideSandbox",
+  runs_later: "task.riskRunsLater",
   destructive_external: "task.riskExternal",
   write_no_workspace: "task.riskNoFolder",
   write_outside_workspace: "task.riskOutside",
@@ -33,13 +37,17 @@ const REASON_BY_CODE: Record<RiskReasonCode, I18nKey> = {
   read_outside_workspace: "task.riskReadOutside",
 };
 
-/** Legacy fallback for pre-code English reason strings (e.g. older paired desktop snapshots). */
+/** For what comes without a code: phone approvals and older paired desktops. */
 const REASONS: Record<string, I18nKey> = {
   "Executes arbitrary JavaScript inside a logged-in Chrome tab": "task.riskChromeScript",
   "Executes unsandboxed macOS AppleScript outside Seatbelt": "task.riskAppleScript",
   "Destructive or privileged shell command": "task.riskShell",
   "Starts apps or services that the sandbox does not confine": "task.riskUnconfined",
   "The command names a file that usually holds credentials": "task.riskSecretFile",
+  "The command sends files to another machine": "task.riskSendsFiles",
+  "The command signs in to other machines with your keys or saved logins": "task.riskUsesLogins",
+  "The command runs outside the sandbox and can change any of your files": "task.riskOutsideSandbox",
+  "Git, the terminal or the next login obeys what is in this file": "task.riskRunsLater",
   "The tool deletes, sends or publishes something": "task.riskExternal",
   "Writes to local filesystem without a bound workspace": "task.riskNoFolder",
   "Writes outside bound workspace folder": "task.riskOutside",

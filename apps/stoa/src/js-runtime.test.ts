@@ -1,5 +1,6 @@
 import { expect, test } from "nsh/test";
 import { windowsCliCommand } from "./cli-backend";
+import { mcpEnvironment } from "./mcp-stdio";
 import {
   findJsRuntime,
   jsRuntimeCommand,
@@ -165,4 +166,14 @@ test("programs the user installed are told who the user is, so a CLI can read it
   expect(await userProgramEnv(async () => "jane")).toEqual([`PATH=${await userProgramPath()}`, "USER=jane"]);
   // Without a name the program still starts
   expect(await userProgramEnv(async () => "")).toEqual([`PATH=${await userProgramPath()}`]);
+});
+
+test("an MCP server is told who the user is, unless the user set that for it", async () => {
+  const programEnv = () => userProgramEnv(async () => "jane");
+  const PATH = await userProgramPath();
+  expect(await mcpEnvironment({ API_KEY: "a=b" }, programEnv)).toEqual({ PATH, USER: "jane", API_KEY: "a=b" });
+  expect(await mcpEnvironment({ USER: "service", PATH: "/usr/bin" }, programEnv)).toEqual({
+    PATH: "/usr/bin",
+    USER: "service",
+  });
 });

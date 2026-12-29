@@ -316,6 +316,11 @@ export const CURATED_TOOLS: OpenAIToolDef[] = [
             type: "integer",
             description: `Seconds the command may run before it is stopped (default 120, max ${MAX_SHELL_TIMEOUT_SEC}). Raise it for builds, installs and test suites.`,
           },
+          outsideSandbox: {
+            type: "boolean",
+            description:
+              "Commands can only write to the workspace and the temp folder. Set true, after a command was blocked or when it clearly has to change something else (`brew install`, `git init`, `git config`, deleting a folder that is a git repository), to run it without the sandbox. The user is asked every time.",
+          },
         },
         required: ["command"],
         additionalProperties: false,

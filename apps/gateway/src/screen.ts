@@ -23,6 +23,10 @@ export function resetRfbClient(): void {
   rfbClient.disconnect();
 }
 
+export function allowRfbLogin(): void {
+  rfbClient.allowLogin();
+}
+
 /** What the failed program printed says more than the exit status. */
 const commandError = (err: unknown): string =>
   (err instanceof Error && "stderr" in err && String(err.stderr)) || errorText(err);
@@ -97,6 +101,27 @@ async function isMacDisplayAsleep(): Promise<boolean> {
     return false;
   }
 }
+
+/** Whether the login window covers this user's desktop; null when macOS does not say. */
+async function isMacLocked(): Promise<boolean | null> {
+  try {
+    const { stdout } = await execFileAsync("/usr/bin/osascript", [
+      "-l", "JavaScript", "-e",
+      'ObjC.import("CoreGraphics"); JSON.stringify(ObjC.deepUnwrap(ObjC.castRefToObject($.CGSessionCopyCurrentDictionary())) || {});',
+    ], { timeout: 2000 });
+    const session = JSON.parse(stdout.trim()) as {
+      CGSSessionScreenIsLocked?: unknown;
+      kCGSSessionOnConsoleKey?: unknown;
+    };
+    if (session.CGSSessionScreenIsLocked) return true;
+    // Absent while unlocked, so another field has to show that this is an answer at all
+    return session.kCGSSessionOnConsoleKey === undefined ? null : !session.kCGSSessionOnConsoleKey;
+  } catch {
+    return null;
+  }
+}
+
+const isLoginFailure = (err: unknown): boolean => err instanceof RfbError && err.code === "auth_failed";
 
 async function isMostlyBlackJpeg(jpgPath: string, jpgBytes: number): Promise<boolean> {
   // Normal 1280px desktop screenshots are 40KB-250KB; solid-black captures are tiny (<24KB).
@@ -187,6 +212,13 @@ export const SCREEN_OFF: CommandAnswer = {
   error: "This desktop does not let phones see its screen.",
 };
 
+const LOGIN_FAILED_FRAME = {
+  dataUrl: "",
+  width: 0,
+  height: 0,
+  error: "macOS Screen Sharing login failed — check your Mac username and password in Stoa Settings → Phone & API.",
+};
+
 let captureInFlight = false;
 /** Null while another capture is running, and while phones may not see the screen. */
 export async function captureScreenFrame(previousHash = ""): Promise<ScreenFrame | null> {
@@ -207,6 +239,7 @@ async function capture(previousHash: string): Promise<ScreenFrame | null> {
   const tmpFile = path.join(screenDir, `frame-${++frameSeq}-${randHex}.jpg`);
   const bmpFile = path.join(screenDir, `frame-${frameSeq}-${randHex}.bmp`);
   let rfbUnavailableReason = "";
+  let hasLoginFailed = false;
   try {
     await fs.mkdir(screenDir, { recursive: true, mode: 0o700 });
     const needsSleepCheck = Date.now() - lastDisplayWakeAt >= 8000;
@@ -242,15 +275,8 @@ async function capture(previousHash: string): Promise<ScreenFrame | null> {
           ts: Date.now(),
         };
       } catch (err) {
-        if (err instanceof RfbError && err.code === "auth_failed") {
-          return {
-            dataUrl: "",
-            width: 0,
-            height: 0,
-            ts: Date.now(),
-            error: "macOS Screen Sharing login failed — check your Mac username and password in Stoa Settings → Phone & API.",
-          };
-        }
+        hasLoginFailed = isLoginFailure(err);
+        if (hasLoginFailed && (await isMacLocked())) return { ...LOGIN_FAILED_FRAME, ts: Date.now() };
         rfbUnavailableReason = err instanceof Error ? err.message : String(err);
       }
     }
@@ -274,6 +300,7 @@ async function capture(previousHash: string): Promise<ScreenFrame | null> {
       await new Promise((r) => setTimeout(r, 700));
       buf = await runCapture();
       if (await isMostlyBlackJpeg(tmpFile, buf.length)) {
+        if (hasLoginFailed) return { ...LOGIN_FAILED_FRAME, ts: Date.now() };
         return {
           dataUrl: "",
           width: w,
@@ -376,11 +403,17 @@ async function readClipboardSafe(): Promise<string | null> {
   }
 }
 
-export async function executeScreenInput(cmd: PhoneCommand): Promise<CommandAnswer> {
+function refusalOf(cmd: PhoneCommand): CommandAnswer | null {
   if (!isScreenShared()) return SCREEN_OFF;
   if (cmd.action !== "wake" && !mayControlScreen()) {
     return { ok: false, code: "read_only", error: "This desktop is in read-only mode." };
   }
+  return null;
+}
+
+export async function executeScreenInput(cmd: PhoneCommand): Promise<CommandAnswer> {
+  const refusal = refusalOf(cmd);
+  if (refusal) return refusal;
   if (!getDesktopHostCapabilities().inputControl) {
     return { ok: false, error: "Remote control is currently supported on macOS desktop." };
   }
@@ -396,6 +429,10 @@ export async function executeScreenInput(cmd: PhoneCommand): Promise<CommandAnsw
 }
 
 async function executeScreenInputSerial(cmd: PhoneCommand): Promise<CommandAnswer> {
+  // It may have waited behind other input while the desktop took the permission back
+  const refusal = refusalOf(cmd);
+  if (refusal) return refusal;
+  const isAllowed = () => refusalOf(cmd) === null;
   try {
     const action = String(cmd.action || "");
     if (action === "wake") {
@@ -414,31 +451,40 @@ async function executeScreenInputSerial(cmd: PhoneCommand): Promise<CommandAnswe
           if (!Number.isFinite(rawX) || !Number.isFinite(rawY)) {
             return { ok: false, error: "Invalid pointer coordinates" };
           }
-          await rfbClient.sendPointer(creds, action, rawX, rawY);
+          await rfbClient.sendPointer(creds, action, rawX, rawY, 0, isAllowed);
           return { ok: true };
         }
         if (action === "scroll") {
           const rawDy = Number(cmd.dy ?? 0);
           if (!Number.isFinite(rawDy)) return { ok: false, error: "Invalid scroll delta" };
-          await rfbClient.sendPointer(creds, "scroll", 0.5, 0.5, rawDy);
+          await rfbClient.sendPointer(creds, "scroll", 0.5, 0.5, rawDy, isAllowed);
           return { ok: true };
         }
         if (action === "type") {
           const text = String(cmd.text ?? "").slice(0, 2000);
-          if (text) await rfbClient.sendText(creds, text);
+          if (text) await rfbClient.sendText(creds, text, isAllowed);
           return { ok: true };
         }
         if (action === "key") {
           const key = String(cmd.key ?? "");
           const mods = Array.isArray(cmd.modifiers) ? cmd.modifiers.map(String) : [];
-          const sent = await rfbClient.sendKey(creds, key, mods);
+          const sent = await rfbClient.sendKey(creds, key, mods, isAllowed);
           return sent ? { ok: true } : { ok: false, error: `Unsupported key: ${key}` };
         }
       } catch (err) {
-        if (err instanceof RfbError && err.code === "auth_failed") {
-          return { ok: false, error: "macOS Screen Sharing login failed — check username and password." };
+        // JXA below types into the user's own desktop, never into the lock screen the phone may be looking at
+        const isLocked = await isMacLocked();
+        const refusal = refusalOf(cmd);
+        if (refusal) return refusal;
+        if (isLocked !== false) {
+          const reason = isLocked ? "Mac is locked" : "Cannot tell whether the Mac is locked";
+          return {
+            ok: false,
+            error: isLoginFailure(err)
+              ? "macOS Screen Sharing login failed — check username and password."
+              : `${reason} and Screen Sharing is unreachable (${errorText(err)}).`.slice(0, 180),
+          };
         }
-        // Fall through to JXA when Screen Sharing is not running on port 5900
       }
     }
     if (action === "click" || action === "double_click" || action === "right_click") {

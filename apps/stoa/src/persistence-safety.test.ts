@@ -62,7 +62,7 @@ describe("Thread persistence never loses data", () => {
     const store = createAppStore(false);
     const state = await loadPersistedState(dir);
     expect(state?.sessions.some((s) => s.messagesLoaded === false)).toBe(true);
-    hydrateAppStore(store, state, "", () => undefined);
+    hydrateAppStore(store, state, () => undefined);
     expect(store.sessions().length).toBe(30);
     await savePersistedState(snapshotAppStore(store), dir);
     expect((await hydrateSessionMessages(tid(29), dir))[0].content).toBe("hello 29");
@@ -72,7 +72,7 @@ describe("Thread persistence never loses data", () => {
     await saveThreads(2);
     const store = createAppStore(false);
     store.draft.set("typed early");
-    hydrateAppStore(store, await loadPersistedState(dir), "", () => undefined);
+    hydrateAppStore(store, await loadPersistedState(dir), () => undefined);
     expect(store.activeSessionId()).toBe(tid(0));
     expect(store.draft()).toBe("typed early");
   });
@@ -81,7 +81,7 @@ describe("Thread persistence never loses data", () => {
   const image = { id: "i1", name: "p.png", mimeType: "image/png", dataUrl: "data:image/png;base64,AA==" };
   const reopen = async () => {
     const store = createAppStore(false);
-    hydrateAppStore(store, await loadPersistedState(dir), "", () => undefined);
+    hydrateAppStore(store, await loadPersistedState(dir), () => undefined);
     return store;
   };
 
@@ -120,7 +120,7 @@ describe("Thread persistence never loses data", () => {
     await savePersistedState(snapshotAppStore(store), dir);
     const next = createAppStore(false);
     next.draft.set("typed early");
-    hydrateAppStore(next, await loadPersistedState(dir), "", () => undefined);
+    hydrateAppStore(next, await loadPersistedState(dir), () => undefined);
     expect(next.draft()).toBe("saved\ntyped early");
   });
 

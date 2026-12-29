@@ -3,13 +3,16 @@ import { signal, untracked } from "nsh";
 import path from "path";
 import process from "process";
 import { sha256Hex } from "../gateway-credentials";
+import { bytesToBase64 } from "../images";
 import type { RiskReasonCode } from "./tools/registry";
 import { hasDestructiveName, isExternalTool, isMutatingTool, toolDisplayName } from "./tools/schema";
 import {
+  globMatchesSensitiveName,
   isSensitivePath,
   normalizePosixPath,
   resolveSymlinkTarget,
   resolveToolPath,
+  runsLater,
 } from "./tools/sandbox";
 
 export type { RiskReasonCode };
@@ -71,9 +74,71 @@ function isHighRiskCommand(cmd: string): boolean {
 const OPTION_PREFIX =
   "(?:/[^\\s]*/)?(?:env|exec|timeout|nice|caffeinate|xargs)\\b(?:\\s+(?:-[IJLnPsu]\\s+\\S+|-(?![IJLnPsu]\\s)\\S*|\\d\\S*|[A-Za-z_]\\w*=\\S*))*\\s+";
 const UNCONFINED_COMMAND_RE = new RegExp(
-  `${cmdStart(";&|\\n\\r`({", OPTION_PREFIX)}(?:open|osascript|launchctl)(?=$|[\\s;&|<>)])`,
+  `${cmdStart(";&|\\n\\r`({", OPTION_PREFIX)}(?:(?:open|osascript|launchctl|docker|docker-compose|podman|nerdctl|tmux|screencapture)(?=$|[\\s;&|<>)])|curl\\s${ARGS}--(?:abstract-)?unix-socket\\b)`,
   "i",
 );
+
+// These sign in with keys and tokens that the sandbox hides, or read them
+const USES_LOGINS_RE = new RegExp(
+  `${CMD_START}(?:git(?:\\s+(?:-[Cc]\\s+\\S+|-\\S+))*\\s+(?:push|pull|fetch|clone|ls-remote)(?=$|[\\s;&|<>)])|gh\\s+(?!--)|(?:ssh|scp|sftp|security)\\s|rsync\\s${ARGS}\\s[\\w.@-]+::?\\S)`,
+);
+
+// Its settings and logins are in a folder that the sandbox hides
+const USES_DOCKER_RE = /\b(?:docker|podman|nerdctl)\b/;
+
+export interface ShellAccess {
+  sandboxMode?: "unrestricted";
+  sandboxExceptions: { allowAppLaunch: boolean; allowCredentials: boolean };
+}
+
+/**
+ * What a shell call openly needs beyond the sandbox. Each of these makes the call high risk, so
+ * the user has seen and approved it; what a script does out of sight stays blocked.
+ */
+export function shellAccess(rawArgs: string): ShellAccess {
+  try {
+    const { command, outsideSandbox } = JSON.parse(rawArgs) as { command?: unknown; outsideSandbox?: unknown };
+    const visible = withoutQuotedText(String(command ?? ""));
+    const allowAppLaunch = UNCONFINED_COMMAND_RE.test(visible);
+    return {
+      ...(outsideSandbox === true ? { sandboxMode: "unrestricted" as const } : {}),
+      sandboxExceptions: {
+        allowAppLaunch,
+        allowCredentials:
+          USES_LOGINS_RE.test(visible) ||
+          namesSensitiveFile(visible) ||
+          (allowAppLaunch && USES_DOCKER_RE.test(visible)),
+      },
+    };
+  } catch {
+    return { sandboxExceptions: { allowAppLaunch: false, allowCredentials: false } };
+  }
+}
+
+const LOCAL_ADDRESS_RE = /^(?:https?:\/\/)?(?:localhost|127\.0\.0\.1|\[::1\])(?::\d+)?(?:[/?#]\S*)?$/;
+const CURL_VALUE_OPTION_RE =
+  /\s(?:-[A-Za-z]*[HoXdFTuAmwbce]|--(?:header|output|request|data(?:-\w+)*|json|form|upload-file|user|user-agent|max-time|write-out|cookie|cookie-jar|post-file|body-file|method))(?:\s+|=)\S+/g;
+const CURL_REDIRECTS_RE = /\s(?:-\w*[xK]|--(?:config|connect-to|resolve|proxy|preproxy|socks\w*))(?=[\s=]|$)/;
+/** The only address in the command is this computer. A word of unknown meaning counts as another one. */
+function staysLocal(part: string): boolean {
+  if (/\b(?:nc|ncat|netcat)(?:\s+-\S+)*\s+(?:localhost|127\.0\.0\.1)\s+\d+\s*$/.test(part)) return true;
+  const args = /\b(?:curl|wget)(\s.*)$/.exec(part)?.[1];
+  if (!args || CURL_REDIRECTS_RE.test(args)) return false;
+  const words = args.replace(CURL_VALUE_OPTION_RE, " ").replace(/\d*[<>]+\s*\S+/g, " ").split(/\s+/);
+  const addresses = words.filter((w) => w && !w.startsWith("-"));
+  return addresses.length === 1 && LOCAL_ADDRESS_RE.test(addresses[0]);
+}
+
+const SENDS_FILES_RE = new RegExp(
+  `${CMD_START}(?:curl(?=\\s)${ARGS}(?:\\s-\\w*T\\b|--upload-file\\b|\\s(?:-\\w*d|--data(?:-\\w+)?|--json)[\\s=]*@|\\s--(?:data|url)-(?:urlencode|query)[\\s=]*\\S*@|\\s(?:-\\w*F|--form)[\\s=]*\\S*=[@<])|(?:curl|wget)\\s${ARGS}(?:\\$\\(|\`|\\$(?![\\w{]))|wget\\s${ARGS}--(?:post|body)-file\\b|(?:scp|sftp)\\s|rsync\\s${ARGS}\\s[\\w.@-]+::?\\S|(?:nc|ncat|netcat)\\s)`,
+);
+
+/** Whether the command sends files to another machine, where nothing masks what is in them. */
+function sendsFiles(visible: string): boolean {
+  return visible
+    .split(/[;&|\n]+/)
+    .some((part) => SENDS_FILES_RE.test(part) && !staysLocal(part));
+}
 
 /** Stands for a space inside one quoted path, so that the path stays one word. */
 const KEPT_SPACE = "\u0001";
@@ -133,7 +198,7 @@ function withoutQuotedText(cmd: string): string {
             });
       const isPath = !/[\s;&|()<>`]/.test(text) || /^[~$]|\//.test(text);
       const word = isPath ? text.replace(/[\s;&|()<>`]/g, KEPT_SPACE) : "";
-      return `${word || "_"}${substituted.map((s) => `;${s};`).join("")}`;
+      return `${word || (substituted.length > 0 ? "$" : "_")}${substituted.map((s) => `;${s};`).join("")}`;
     },
   );
 }
@@ -171,6 +236,7 @@ function namesSensitiveFile(visible: string): boolean {
       const file = candidate.replaceAll(KEPT_SPACE, " ");
       if (!file || file.startsWith("!") || TEMPLATE_FILE_RE.test(file)) continue;
       if (isSensitivePath(file.startsWith("/") ? file : `/${file}`)) return true;
+      if (globMatchesSensitiveName(file)) return true;
     }
   }
   return false;
@@ -357,6 +423,13 @@ export function assessToolRisk(
   try {
     const parsed = JSON.parse(rawArgs) as Record<string, unknown>;
     if (toolName === "run_shell") {
+      if (parsed.outsideSandbox === true) {
+        return {
+          level: "high",
+          code: "outside_sandbox",
+          reason: "The command runs outside the sandbox and can change any of your files",
+        };
+      }
       const cmd = String(parsed.command ?? "");
       if (isHighRiskCommand(cmd)) {
         return {
@@ -380,8 +453,29 @@ export function assessToolRisk(
           reason: "The command names a file that usually holds credentials",
         };
       }
+      if (sendsFiles(visible)) {
+        return {
+          level: "high",
+          code: "sends_files",
+          reason: "The command sends files to another machine",
+        };
+      }
+      if (USES_LOGINS_RE.test(visible)) {
+        return {
+          level: "high",
+          code: "uses_logins",
+          reason: "The command signs in to other machines with your keys or saved logins",
+        };
+      }
     }
     if (toolName === "write_text_file" || toolName === "edit_file") {
+      if (runsLater(resolveToolPath(String(parsed.path ?? ""), workspaceDir))) {
+        return {
+          level: "high",
+          code: "runs_later",
+          reason: "Git, the terminal or the next login obeys what is in this file",
+        };
+      }
       if (!workspaceDir) {
         return {
           level: "high",
@@ -544,6 +638,7 @@ export function buildLineDiff(
 }
 
 export async function buildWriteFileDiffPreview(
+  toolName: string,
   rawArgs: string,
   workspaceDir?: string,
 ): Promise<string | null> {
@@ -551,9 +646,14 @@ export async function buildWriteFileDiffPreview(
     const parsed = JSON.parse(rawArgs) as Record<string, unknown>;
     const rawPath = String(parsed.path ?? "").trim();
     if (!rawPath) return null;
-    if (typeof parsed.old_str === "string" && typeof parsed.new_str === "string") {
-      const diff = buildLineDiff(parsed.old_str, parsed.new_str);
-      return `Edit: ${rawPath}\n\n${diff}`;
+    // The tool decides what happens, not the arguments: a full write may carry an `old_str` as well
+    if (toolName === "edit_file") {
+      const oldStr = String(parsed.old_str ?? "");
+      const diff = buildLineDiff(oldStr, String(parsed.new_str ?? ""));
+      const scope = parsed.replace_all
+        ? await replaceAllScope(await resolveSymlinkTarget(resolveToolPath(rawPath, workspaceDir)), oldStr)
+        : "";
+      return `Edit: ${rawPath}${scope}\n\n${diff}`;
     }
     const newContent = String(parsed.content ?? "");
     const fullPath = resolveToolPath(rawPath, workspaceDir);
@@ -567,11 +667,21 @@ export async function buildWriteFileDiffPreview(
       const diff = buildLineDiff(oldContent, newContent);
       return `Modify: ${rawPath} (${lines} lines, ${newContent.length} bytes)\n\n${diff}`;
     } catch {
-      return `Create: ${rawPath} (${lines} lines, ${newContent.length} bytes)\n\n${capApprovalText(newContent)}`;
+      const size = `${lines} lines, ${newContent.length} bytes`;
+      const isNew = !(await fs.exists(realTarget).catch(() => false));
+      return `${isNew ? "Create" : "Replace"}: ${rawPath} (${size}${isNew ? "" : "; the current content is not readable as text"})\n\n${capApprovalText(newContent)}`;
     }
   } catch {
     return null;
   }
+}
+
+/** How often an edit with `replace_all` applies; a sensitive file is not read for it. */
+async function replaceAllScope(realPath: string, oldStr: string): Promise<string> {
+  const text = isSensitivePath(realPath) ? null : await fs.readFile(realPath, "utf8").catch(() => null);
+  return text === null || !oldStr
+    ? " (every occurrence)"
+    : ` (every occurrence: ${text.split(oldStr).length - 1})`;
 }
 
 /** The old text of a larger file is not kept, so writing to it cannot be undone. */
@@ -584,6 +694,8 @@ export interface WriteBackup {
   existed: boolean;
   tooLarge?: boolean;
   previousContent?: string;
+  /** Base64 of a file that is not UTF-8 text, so that undo gives back the same bytes. */
+  previousBytes?: string;
   /** The call replaced the whole file, so only the backup can tell a diff what was there before. */
   isRewrite: boolean;
 }
@@ -607,7 +719,7 @@ const backupVersion = signal(0);
 const backupsChanged = () => backupVersion.update((v) => v + 1);
 
 const withoutUnusedText = (b: SavedBackup): SavedBackup =>
-  b.isRewrite ? b : { ...b, previousContent: undefined };
+  ({ ...b, previousBytes: undefined, ...(b.isRewrite ? {} : { previousContent: undefined }) });
 
 /** Backups are files, so that undo outlives a restart. The first use lists them and removes old ones. */
 function openBackups(): BackupIndex | null {
@@ -672,6 +784,7 @@ function savedBackup(toolCallId: string): SavedBackup | null {
 
 /** Reads what a write is about to change; null when it could not be put back faithfully. */
 export async function captureWriteBackup(
+  toolName: string,
   rawArgs: string,
   workspaceDir?: string,
 ): Promise<WriteBackup | null> {
@@ -681,12 +794,13 @@ export async function captureWriteBackup(
     if (!rawPath) return null;
     const fullPath = await resolveSymlinkTarget(resolveToolPath(rawPath, workspaceDir));
     const existed = await fs.exists(fullPath);
-    const base = { fullPath, existed, isRewrite: typeof parsed.old_str !== "string" };
+    const base = { fullPath, existed, isRewrite: toolName !== "edit_file" };
     if (!existed) return base;
     if ((await fs.stat(fullPath)).size > MAX_BACKUP_BYTES) return { ...base, tooLarge: true };
-    const previousContent = await fs.readFile(fullPath, "utf8");
+    const previousContent = await fs.readFile(fullPath, "utf8").catch(() => null);
     // Text that does not survive a UTF-8 round trip cannot be restored faithfully.
-    return previousContent.includes("\uFFFD") ? null : { ...base, previousContent };
+    if (previousContent !== null && !previousContent.includes("\uFFFD")) return { ...base, previousContent };
+    return { ...base, previousBytes: bytesToBase64(await fs.readFile(fullPath)) };
   } catch {
     // Guessing "new file" here would let undo delete it.
     return null;
@@ -759,7 +873,7 @@ export function isTooLargeToUndo(toolCallId: string): boolean {
 /** The file was rewritten and what it held before was not kept, so a diff can only show the new text. */
 export function isEarlierTextMissing(toolCallId: string): boolean {
   const entry = savedBackup(toolCallId);
-  return Boolean(entry?.tooLarge && entry.isRewrite);
+  return Boolean(entry && entry.isRewrite && entry.existed && entry.previousContent === undefined);
 }
 
 /** What the file held before it was rewritten; null when it is new or that text was not kept. */
@@ -793,7 +907,12 @@ export async function undoFileWrite(toolCallId: string): Promise<UndoFileWriteRe
       };
     }
     if (backup.existed) {
-      await fs.writeFile(backup.fullPath, backup.previousContent ?? "");
+      await fs.writeFile(
+        backup.fullPath,
+        backup.previousBytes !== undefined
+          ? Uint8Array.from(atob(backup.previousBytes), (c) => c.charCodeAt(0))
+          : (backup.previousContent ?? ""),
+      );
     } else {
       await fs.unlink(backup.fullPath);
     }

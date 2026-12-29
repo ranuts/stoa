@@ -83,7 +83,6 @@ import {
   pasteClipboardImage,
   pickLocalImages,
 } from "./src/images";
-import { saveCloudApiKeySecure } from "./src/keychain";
 import {
   detectPlatform,
   isDesktopPlatform,
@@ -110,6 +109,7 @@ import {
   openOrCreateEmptyThread,
   titleOf,
 } from "./src/store/useAppStore";
+import { switchCloudModel } from "./src/store/cloud-keys";
 import { syncSystemBars } from "./src/system-bar";
 import { applyThemePreference } from "./src/theme";
 import type { ArtifactItem, ChatMessage, Session } from "./src/types";
@@ -819,15 +819,7 @@ function App() {
       showNotice(tr(store.locale(), "notices.enterProviderKeyFirst", { provider: prov.label }));
       return;
     }
-    batch(() => {
-      store.cloudConfig.set({
-        baseUrl: resolvedBaseUrl,
-        apiKey: key,
-        model,
-      });
-      store.routeTarget.set("cloud");
-    });
-    if (key) void saveCloudApiKeySecure(key);
+    switchCloudModel(store, { baseUrl: resolvedBaseUrl, apiKey: key, model });
     const label = store.locale() === "zh" && prov.labelZh ? prov.labelZh : prov.label;
     showNotice(`${label} · ${model}`);
   }

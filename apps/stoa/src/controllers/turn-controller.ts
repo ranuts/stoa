@@ -538,6 +538,8 @@ export function createTurnController(hooks: TurnControllerHooks) {
           returnToComposer(composerId, text, pendingImgs);
         } else {
           // Nobody may be watching, so the item itself has to say why nothing happened
+          const requestId = nextId("msg");
+          noteRunRequest(store, intendedSessionId, requestId);
           updateSession(intendedSessionId, (s) => ({
             ...s,
             title: s.messages.length === 0 ? titleFrom(requestLabel(text, pendingImgs)) : s.title,
@@ -545,7 +547,7 @@ export function createTurnController(hooks: TurnControllerHooks) {
             messages: [
               ...s.messages,
               {
-                id: nextId("msg"),
+                id: requestId,
                 role: "user",
                 content: text,
                 images: pendingImgs.length > 0 ? pendingImgs : undefined,

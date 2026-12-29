@@ -1115,6 +1115,7 @@ class LocalRfbClient {
   opQueue = Promise.resolve();
   host = "127.0.0.1";
   port;
+  rejected = null;
   constructor(port = 5900) {
     this.port = port;
   }
@@ -1122,6 +1123,10 @@ class LocalRfbClient {
     if (this.idleTimer)
       clearTimeout(this.idleTimer);
     this.idleTimer = setTimeout(() => this.disconnect(), IDLE_DISCONNECT_MS);
+  }
+  allowLogin() {
+    this.disconnect();
+    this.rejected = null;
   }
   disconnect() {
     if (this.idleTimer) {
@@ -1149,12 +1154,20 @@ class LocalRfbClient {
     this.opQueue = next;
     return next.then(() => result);
   }
+  async readyForInput(creds, isAllowed) {
+    await this.ensureConnected(creds);
+    if (!isAllowed())
+      throw new RfbError("refused", "Input is no longer allowed");
+  }
   async ensureConnected(creds) {
     if (this.socket && !this.socket.destroyed && this.reader) {
       this.touchIdle();
       return;
     }
     this.disconnect();
+    if (this.rejected?.username === creds.username && this.rejected.password === creds.password) {
+      throw new RfbError("auth_failed", "Screen Sharing turned down these credentials before");
+    }
     const sock = await new Promise((resolve, reject) => {
       const s = net.createConnection({ host: this.host, port: this.port });
       const timer = setTimeout(() => {
@@ -1201,7 +1214,7 @@ class LocalRfbClient {
       else if (types.includes(SEC_NONE))
         chosen = SEC_NONE;
       else {
-        throw new RfbError("auth_failed", \`Unsupported Screen Sharing auth types (\${types.join(", ")})\`);
+        throw new RfbError("protocol", \`Unsupported Screen Sharing auth types (\${types.join(", ")})\`);
       }
       sock.write(Buffer.from([chosen]));
       if (chosen === SEC_APPLE_DH) {
@@ -1230,6 +1243,7 @@ class LocalRfbClient {
       const resBuf = await reader.readExact(4, 4000);
       const secResult = resBuf.readUInt32BE(0);
       if (secResult !== 0) {
+        this.rejected = { ...creds };
         let detail = "";
         try {
           const reasonLen = (await reader.readExact(4, 500)).readUInt32BE(0);
@@ -1445,9 +1459,9 @@ class LocalRfbClient {
     buf.writeUInt32BE(keysym >>> 0, 4);
     this.socket?.write(buf);
   }
-  sendPointer(creds, action, nx, ny, dy = 0) {
+  sendPointer(creds, action, nx, ny, dy = 0, isAllowed = () => true) {
     return this.enqueue(async () => {
-      await this.ensureConnected(creds);
+      await this.readyForInput(creds, isAllowed);
       const px = Math.max(0, Math.min(1, nx)) * this.width;
       const py = Math.max(0, Math.min(1, ny)) * this.height;
       if (action === "scroll") {
@@ -1474,9 +1488,9 @@ class LocalRfbClient {
       this.touchIdle();
     });
   }
-  sendText(creds, text) {
+  sendText(creds, text, isAllowed = () => true) {
     return this.enqueue(async () => {
-      await this.ensureConnected(creds);
+      await this.readyForInput(creds, isAllowed);
       for (const ch of text) {
         const sym = charToKeysym(ch);
         if (sym === null)
@@ -1487,9 +1501,9 @@ class LocalRfbClient {
       this.touchIdle();
     });
   }
-  sendKey(creds, key, modifiers = []) {
+  sendKey(creds, key, modifiers = [], isAllowed = () => true) {
     return this.enqueue(async () => {
-      await this.ensureConnected(creds);
+      await this.readyForInput(creds, isAllowed);
       const sym = keyNameToKeysym(key);
       if (sym === null)
         return false;
@@ -1598,6 +1612,9 @@ var frameSeq = 0;
 function resetRfbClient() {
   rfbClient.disconnect();
 }
+function allowRfbLogin() {
+  rfbClient.allowLogin();
+}
 var commandError = (err) => err instanceof Error && "stderr" in err && String(err.stderr) || errorText(err);
 function keepMacAwake() {
   if (!config.keepAwake || process3.platform !== "darwin")
@@ -1652,6 +1669,23 @@ async function isMacDisplayAsleep() {
     return false;
   }
 }
+async function isMacLocked() {
+  try {
+    const { stdout } = await execFileAsync("/usr/bin/osascript", [
+      "-l",
+      "JavaScript",
+      "-e",
+      'ObjC.import("CoreGraphics"); JSON.stringify(ObjC.deepUnwrap(ObjC.castRefToObject($.CGSessionCopyCurrentDictionary())) || {});'
+    ], { timeout: 2000 });
+    const session = JSON.parse(stdout.trim());
+    if (session.CGSSessionScreenIsLocked)
+      return true;
+    return session.kCGSSessionOnConsoleKey === undefined ? null : !session.kCGSSessionOnConsoleKey;
+  } catch {
+    return null;
+  }
+}
+var isLoginFailure = (err) => err instanceof RfbError && err.code === "auth_failed";
 async function isMostlyBlackJpeg(jpgPath, jpgBytes) {
   if (jpgBytes >= 24000)
     return false;
@@ -1721,6 +1755,12 @@ var SCREEN_OFF = {
   code: "screen_off",
   error: "This desktop does not let phones see its screen."
 };
+var LOGIN_FAILED_FRAME = {
+  dataUrl: "",
+  width: 0,
+  height: 0,
+  error: "macOS Screen Sharing login failed — check your Mac username and password in Stoa Settings → Phone & API."
+};
 var captureInFlight = false;
 async function captureScreenFrame(previousHash = "") {
   if (!isScreenShared())
@@ -1740,6 +1780,7 @@ async function capture(previousHash) {
   const tmpFile = path.join(screenDir, \`frame-\${++frameSeq}-\${randHex}.jpg\`);
   const bmpFile = path.join(screenDir, \`frame-\${frameSeq}-\${randHex}.bmp\`);
   let rfbUnavailableReason = "";
+  let hasLoginFailed = false;
   try {
     await fs.mkdir(screenDir, { recursive: true, mode: 448 });
     const needsSleepCheck = Date.now() - lastDisplayWakeAt >= 8000;
@@ -1766,15 +1807,9 @@ async function capture(previousHash) {
           ts: Date.now()
         };
       } catch (err) {
-        if (err instanceof RfbError && err.code === "auth_failed") {
-          return {
-            dataUrl: "",
-            width: 0,
-            height: 0,
-            ts: Date.now(),
-            error: "macOS Screen Sharing login failed — check your Mac username and password in Stoa Settings → Phone & API."
-          };
-        }
+        hasLoginFailed = isLoginFailure(err);
+        if (hasLoginFailed && await isMacLocked())
+          return { ...LOGIN_FAILED_FRAME, ts: Date.now() };
         rfbUnavailableReason = err instanceof Error ? err.message : String(err);
       }
     }
@@ -1793,6 +1828,8 @@ async function capture(previousHash) {
       await new Promise((r) => setTimeout(r, 700));
       buf = await runCapture();
       if (await isMostlyBlackJpeg(tmpFile, buf.length)) {
+        if (hasLoginFailed)
+          return { ...LOGIN_FAILED_FRAME, ts: Date.now() };
         return {
           dataUrl: "",
           width: w,
@@ -1915,12 +1952,18 @@ async function readClipboardSafe() {
     return null;
   }
 }
-async function executeScreenInput(cmd) {
+function refusalOf(cmd) {
   if (!isScreenShared())
     return SCREEN_OFF;
   if (cmd.action !== "wake" && !mayControlScreen()) {
     return { ok: false, code: "read_only", error: "This desktop is in read-only mode." };
   }
+  return null;
+}
+async function executeScreenInput(cmd) {
+  const refusal = refusalOf(cmd);
+  if (refusal)
+    return refusal;
   if (!getDesktopHostCapabilities().inputControl) {
     return { ok: false, error: "Remote control is currently supported on macOS desktop." };
   }
@@ -1935,6 +1978,10 @@ async function executeScreenInput(cmd) {
   return answer;
 }
 async function executeScreenInputSerial(cmd) {
+  const refusal = refusalOf(cmd);
+  if (refusal)
+    return refusal;
+  const isAllowed = () => refusalOf(cmd) === null;
   try {
     const action = String(cmd.action || "");
     if (action === "wake") {
@@ -1953,31 +2000,39 @@ async function executeScreenInputSerial(cmd) {
           if (!Number.isFinite(rawX) || !Number.isFinite(rawY)) {
             return { ok: false, error: "Invalid pointer coordinates" };
           }
-          await rfbClient.sendPointer(creds, action, rawX, rawY);
+          await rfbClient.sendPointer(creds, action, rawX, rawY, 0, isAllowed);
           return { ok: true };
         }
         if (action === "scroll") {
           const rawDy = Number(cmd.dy ?? 0);
           if (!Number.isFinite(rawDy))
             return { ok: false, error: "Invalid scroll delta" };
-          await rfbClient.sendPointer(creds, "scroll", 0.5, 0.5, rawDy);
+          await rfbClient.sendPointer(creds, "scroll", 0.5, 0.5, rawDy, isAllowed);
           return { ok: true };
         }
         if (action === "type") {
           const text = String(cmd.text ?? "").slice(0, 2000);
           if (text)
-            await rfbClient.sendText(creds, text);
+            await rfbClient.sendText(creds, text, isAllowed);
           return { ok: true };
         }
         if (action === "key") {
           const key = String(cmd.key ?? "");
           const mods = Array.isArray(cmd.modifiers) ? cmd.modifiers.map(String) : [];
-          const sent = await rfbClient.sendKey(creds, key, mods);
+          const sent = await rfbClient.sendKey(creds, key, mods, isAllowed);
           return sent ? { ok: true } : { ok: false, error: \`Unsupported key: \${key}\` };
         }
       } catch (err) {
-        if (err instanceof RfbError && err.code === "auth_failed") {
-          return { ok: false, error: "macOS Screen Sharing login failed — check username and password." };
+        const isLocked = await isMacLocked();
+        const refusal = refusalOf(cmd);
+        if (refusal)
+          return refusal;
+        if (isLocked !== false) {
+          const reason = isLocked ? "Mac is locked" : "Cannot tell whether the Mac is locked";
+          return {
+            ok: false,
+            error: isLoginFailure(err) ? "macOS Screen Sharing login failed — check username and password." : \`\${reason} and Screen Sharing is unreachable (\${errorText(err)}).\`.slice(0, 180)
+          };
         }
       }
     }
@@ -2412,13 +2467,49 @@ var SECRET_PATTERNS = [
   { name: "BEARER_TOKEN", re: /((?:Authorization:\\s*)?Bearer\\s+)[A-Za-z0-9._~+/=-]{20,}/gi },
   { name: "URI_CREDENTIAL", re: /(\\b(?:postgres(?:ql)?|mysql|mongodb(?:\\+srv)?|redis|amqp):\\/\\/[^:\\s/]+:)[^@\\s/]+(@)/gi },
   { name: "JWT", re: /\\beyJ[A-Za-z0-9_-]{10,}\\.eyJ[A-Za-z0-9_-]{10,}\\.[A-Za-z0-9_-]{10,}\\b/g },
-  { name: "ENV_SECRET", re: /\\b([A-Za-z0-9_]*(?:API_KEY|SECRET_KEY|ACCESS_TOKEN|REFRESH_TOKEN|PRIVATE_KEY|SECRET_ACCESS_KEY|PASSWORD)\\s*[:=]\\s*)(["']?)[^\\s"',}]{12,}\\2/gi }
+  { name: "GITLAB_TOKEN", re: /\\bglpat-[A-Za-z0-9_-]{20,}/g },
+  { name: "WEBHOOK_SECRET", re: /\\bwhsec_[A-Za-z0-9+/=]{16,}/g },
+  { name: "ENV_SECRET", re: /\\b((?:[A-Z0-9_]*(?:API_?KEY|SECRET(?:_?KEY)?|TOKEN|PRIVATE_KEY|ACCESS_KEY|PASSWORD|PASSWD)|(?:[A-Z0-9_]*_)?PASS|[A-Z0-9_]*_PWD)=(?!=))("[^"\\n]{4,}"|'[^'\\n]{4,}'|[^\\s"'\`,;)}]{4,})/g },
+  { name: "ENV_SECRET", inCode: true, re: /\\b([A-Za-z0-9_]*(?:API_KEY|SECRET_KEY|ACCESS_TOKEN|REFRESH_TOKEN|PRIVATE_KEY|SECRET_ACCESS_KEY|PASSWORD)\\s*[:=]\\s*)(["']?)[^\\s"',}]{12,}\\2/gi }
 ];
+function isReference(name, raw, next, inCode = false) {
+  const value = raw.replace(/^["']|["']$/g, "");
+  if (/^(?:true|false|null|none|undefined|\\[REDACTED_\\w+\\]?)$/i.test(value))
+    return true;
+  if (/^\\$(?:[A-Za-z_]+$|[A-Z_][A-Z0-9_]*$|[({])|^<[A-Za-z _-]*>?$/.test(value))
+    return true;
+  if (/TOKENS?\\s*[:=]\\s*$/i.test(name) && /^\\d{1,9};?$/.test(value))
+    return true;
+  if (/^["']/.test(raw))
+    return false;
+  if (/^(?:process\\.env|import\\.meta|os\\.environ|Deno\\.env|Bun\\.env)\\b/.test(value))
+    return true;
+  if (!inCode)
+    return false;
+  const chain = /^[A-Za-z_$][\\w$]*(?:\\??\\.[A-Za-z_$][\\w$]*)*/.exec(value)?.[0] ?? "";
+  const rest = value.slice(chain.length);
+  return chain !== "" && (isCall(rest, next) || chain.includes(".") && !/\\d/.test(chain) && /^[;)]*$/.test(rest));
+}
+function isCall(rest, next) {
+  if (!/^[([]/.test(rest))
+    return false;
+  const open = rest.replace(/^(?:\\([^()]*\\)|\\[[^\\]]*\\]|\\??\\.[A-Za-z_$][\\w$]*)*/, "");
+  if (/^[;)]*$/.test(open))
+    return true;
+  return /^[([]/.test(open) && (/[)\\]];?$/.test(open) || /["',\\s}]/.test(next));
+}
 function maskSecretsForCloud(text) {
   let out = text;
   let maskedCount = 0;
-  for (const { name, re } of SECRET_PATTERNS) {
+  for (const { name, re, inCode } of SECRET_PATTERNS) {
     out = out.replace(re, (...args) => {
+      if (name === "ENV_SECRET") {
+        const [all, prefix] = [String(args[0]), String(args[1])];
+        const end = Number(args[args.length - 2]) + all.length;
+        const next = String(args[args.length - 1]).charAt(end);
+        if (isReference(prefix, all.slice(prefix.length), next, inCode))
+          return all;
+      }
       maskedCount++;
       if (name === "BEARER_TOKEN" || name === "ENV_SECRET") {
         return \`\${String(args[1] ?? "")}[REDACTED_\${name}]\`;
@@ -2818,6 +2909,158 @@ function buildChatUrl(baseUrl) {
 }
 var TRANSIENT_HTTP_STATUSES = new Set([429, 502, 503, 504]);
 var declinedParams = new Map;
+var declinedStore = null;
+var declinedHydrated = false;
+function hydrateDeclinedParams() {
+  if (declinedHydrated)
+    return;
+  declinedHydrated = true;
+  const loaded = declinedStore?.load();
+  if (!loaded)
+    return;
+  for (const [src, list] of Object.entries(loaded)) {
+    if (Array.isArray(list) && list.length > 0) {
+      declinedParams.set(src, new Set(list));
+    }
+  }
+}
+function persistDeclinedParams() {
+  if (!declinedStore)
+    return;
+  const out = {};
+  for (const [src, set] of declinedParams) {
+    if (set.size > 0)
+      out[src] = Array.from(set);
+  }
+  try {
+    declinedStore.save(out);
+  } catch {}
+}
+function withoutDeclined({
+  temperature,
+  max_tokens,
+  thinking,
+  output_config,
+  reasoning_effort,
+  min_p,
+  repeat_penalty,
+  presence_penalty,
+  ...rest
+}, declined) {
+  return {
+    ...rest,
+    ...declined.has("temperature") ? {} : { temperature },
+    ...declined.has("thinking") ? {} : { thinking },
+    ...declined.has("output_config") ? {} : { output_config },
+    ...declined.has("reasoning_effort") ? {} : { reasoning_effort },
+    ...declined.has("min_p") ? {} : { min_p },
+    ...declined.has("repeat_penalty") ? {} : { repeat_penalty },
+    ...declined.has("presence_penalty") ? {} : { presence_penalty },
+    ...!declined.has("max_tokens") ? { max_tokens } : max_tokens === undefined ? {} : { max_completion_tokens: max_tokens }
+  };
+}
+function declinedIn(errorBody, payload, known) {
+  if (payload.max_tokens !== undefined && !known.has("max_tokens") && errorBody.includes("max_completion_tokens")) {
+    return "max_tokens";
+  }
+  return [
+    "temperature",
+    "thinking",
+    "output_config",
+    "reasoning_effort",
+    "min_p",
+    "repeat_penalty",
+    "presence_penalty"
+  ].find((name) => payload[name] !== undefined && !known.has(name) && new RegExp(\`\\\\b\${name}\\\\b\`).test(errorBody));
+}
+function parseAnthropicMaxTokensCeiling(errorBody) {
+  const m = /max_tokens\\s*:\\s*\\d+\\s*>\\s*(\\d+)/i.exec(errorBody);
+  if (!m?.[1])
+    return null;
+  const limit = Number.parseInt(m[1], 10);
+  return Number.isFinite(limit) && limit >= 256 ? limit : null;
+}
+async function sendAccepted(source, payload, send, mayDrop = () => true) {
+  hydrateDeclinedParams();
+  const declined = new Set(declinedParams.get(source));
+  let currentPayload = payload;
+  let clampedMaxTokens = false;
+  while (true) {
+    const response = await send(JSON.stringify(withoutDeclined(currentPayload, declined)));
+    if (response.ok) {
+      if (declined.size > 0) {
+        declinedParams.set(source, declined);
+        persistDeclinedParams();
+      }
+      return { response, errorBody: "" };
+    }
+    const errorBody = await response.text().catch(() => "");
+    if (response.status === 400 && !clampedMaxTokens && typeof currentPayload.max_tokens === "number") {
+      const ceiling = parseAnthropicMaxTokensCeiling(errorBody);
+      if (ceiling !== null && currentPayload.max_tokens > ceiling) {
+        clampedMaxTokens = true;
+        currentPayload = { ...currentPayload, max_tokens: ceiling };
+        continue;
+      }
+    }
+    const named = response.status === 400 ? declinedIn(errorBody, currentPayload, declined) : undefined;
+    if (!named || !mayDrop(named, errorBody))
+      return { response, errorBody };
+    declined.add(named);
+  }
+}
+function addReasoningDetail(all, next) {
+  const last = all.at(-1);
+  const isPieceOfLast = last?.type === next.type && last?.index === next.index && next.type !== "reasoning.encrypted";
+  if (!last || !isPieceOfLast)
+    return [...all, next];
+  const joined = { ...last };
+  for (const [key, value] of Object.entries(next)) {
+    if (value === null || value === undefined)
+      continue;
+    const isPiece = key === "text" || key === "summary";
+    joined[key] = isPiece ? \`\${String(last[key] ?? "")}\${String(value)}\` : value;
+  }
+  return [...all.slice(0, -1), joined];
+}
+
+// apps/gateway/src/token-count.ts
+var LATIN_CHARS_PER_TOKEN = 3.2;
+var ATTACHMENT_TOKENS = 1600;
+function estimateTokens(text) {
+  let dense = 0;
+  for (let i = 0;i < text.length; i++) {
+    const c = text.charCodeAt(i);
+    const isAsciiLetter = c >= 65 && c <= 90 || c >= 97 && c <= 122;
+    if (c >= 11904 || c > 32 && c < 127 && !isAsciiLetter)
+      dense++;
+  }
+  return Math.ceil(dense + (text.length - dense) / LATIN_CHARS_PER_TOKEN);
+}
+function contentTokens(content) {
+  if (typeof content === "string")
+    return estimateTokens(content);
+  if (Array.isArray(content))
+    return content.reduce((sum, part) => sum + contentTokens(part), 0);
+  if (!content || typeof content !== "object")
+    return 0;
+  const block = content;
+  if (block.type === "text")
+    return contentTokens(block.text);
+  if (block.type === "tool_result")
+    return contentTokens(block.content);
+  if (block.type === "image" || block.type === "document")
+    return ATTACHMENT_TOKENS;
+  return estimateTokens(JSON.stringify(block));
+}
+function estimateInputTokens(request) {
+  const messages = Array.isArray(request.messages) ? request.messages : [];
+  const tools = Array.isArray(request.tools) ? request.tools : [];
+  return contentTokens(request.system) + contentTokens(messages.map((m) => m?.content)) + contentTokens(tools);
+}
+
+// apps/gateway/src/tool-replay.ts
+import crypto6 from "node:crypto";
 
 // apps/gateway/src/upstream.ts
 var localTarget = (model) => ({
@@ -2857,7 +3100,27 @@ function measureMessageChars(content) {
   }
   return 0;
 }
-var toChatUrl = (base) => buildChatUrl(base);
+var sourceOf = (t) => \`\${t.baseUrl}|\${t.model}\`;
+var UNSUPPORTED = /unsupported|not supported|(?:does|do) not support|deprecated|unrecognized|not permitted|only the default|only [\\d.]+ is (?:allowed|supported)|use\\W+max_completion_tokens/i;
+var BAD_VALUE = /\\brange\\b|between|(?:less|greater|lower|higher) than|above max|below min|too (?:large|high|low|small)/i;
+var mayDrop = (name, errorBody) => (name === "max_tokens" || name === "temperature" && !errorBody.includes("top_p")) && UNSUPPORTED.test(errorBody) && !BAD_VALUE.test(errorBody);
+async function postChat(t, payload, signal) {
+  const { response, errorBody } = await sendAccepted(sourceOf(t), t.route === "local" ? payload : maskOutboundPayload(payload), (body) => fetch(buildChatUrl(t.baseUrl), {
+    method: "POST",
+    headers: {
+      "Content-Type": "application/json",
+      ...t.apiKey ? { Authorization: \`Bearer \${t.apiKey}\` } : {}
+    },
+    body,
+    signal
+  }), mayDrop);
+  if (response.ok)
+    return response;
+  return new Response(errorBody || null, {
+    status: response.status,
+    headers: { "Content-Type": response.headers.get("content-type") || "application/json" }
+  });
+}
 function abortWhenClientLeaves(res) {
   const ac = new AbortController;
   res.on("close", () => {
@@ -2891,6 +3154,87 @@ async function pipeBody(upstream, res) {
 }
 function maskOutboundPayload(val) {
   return maskSecretsInPayload(val);
+}
+
+// apps/gateway/src/tool-replay.ts
+var MAX_ENTRIES = 4096;
+var MAX_CHARS = 32 * 1024 * 1024;
+var remembered = new Map;
+var totalChars = 0;
+function forget(id) {
+  totalChars -= remembered.get(id)?.chars ?? 0;
+  remembered.delete(id);
+}
+function store(id, entry) {
+  forget(id);
+  const { reasoning, ...rest } = entry;
+  const chars = (reasoning?.length ?? 0) + JSON.stringify([id, rest]).length;
+  remembered.set(id, { ...entry, chars });
+  totalChars += chars;
+  for (const oldest of remembered.keys()) {
+    if (remembered.size <= MAX_ENTRIES && totalChars <= MAX_CHARS)
+      break;
+    forget(oldest);
+  }
+}
+var REUSABLE_ID = /^[a-zA-Z0-9_-]{9,}$/;
+function issueToolId(target, upstreamId, history) {
+  const isTaken = (id) => remembered.has(id) || history.some((m) => m.tool_calls?.some((call) => call.id === id));
+  const id = upstreamId && REUSABLE_ID.test(upstreamId) && !isTaken(upstreamId) ? upstreamId : \`call_\${crypto6.randomUUID().replaceAll("-", "")}\`;
+  store(id, { source: sourceOf(target), upstreamId, reasoningDetails: [] });
+  return id;
+}
+function rememberTurn(target, turn) {
+  const isLocal = target.route === "local";
+  const reasoning = isLocal ? undefined : turn.reasoning;
+  const reasoningDetails = isLocal ? [] : turn.reasoningDetails;
+  for (const { id, upstreamId, extra } of turn.calls) {
+    store(id, { source: sourceOf(target), upstreamId, extra, reasoning, reasoningDetails });
+  }
+}
+function recall(id, source) {
+  const entry = remembered.get(id);
+  if (entry?.source !== source)
+    return;
+  remembered.delete(id);
+  remembered.set(id, entry);
+  return entry;
+}
+var isMistral = (source) => /mi[sx]tral|codestral|devstral|magistral|pixtral/i.test(source);
+var MISTRAL_ID = /^[a-zA-Z0-9]{9}$/;
+function withReplay(messages, target, hasTools) {
+  const source = sourceOf(target);
+  const needsMistralIds = isMistral(source);
+  const wireId = (id, entry) => {
+    const known = entry?.upstreamId || id;
+    if (!needsMistralIds || MISTRAL_ID.test(known))
+      return known;
+    return crypto6.createHash("sha256").update(known).digest("hex").slice(0, 9);
+  };
+  const needsReasoning = target.route !== "local" && hasTools && Boolean(resolveProviderCapabilities(target.baseUrl).requiresReasoningReplay);
+  return messages.map((m) => {
+    if (m.role === "tool") {
+      const id = m.tool_call_id ?? "";
+      return { ...m, tool_call_id: wireId(id, recall(id, source)) };
+    }
+    if (m.role !== "assistant")
+      return m;
+    const calls = (m.tool_calls ?? []).map((call) => ({ call, entry: recall(call.id, source) }));
+    const turn = calls.find((c) => c.entry)?.entry;
+    const reasoning = turn?.reasoning ?? (needsReasoning ? "" : undefined);
+    return {
+      ...m,
+      ...calls.length > 0 ? {
+        tool_calls: calls.map(({ call, entry }) => ({
+          ...call,
+          id: wireId(call.id, entry),
+          ...entry?.extra ? { extra_content: entry.extra } : {}
+        }))
+      } : {},
+      ...reasoning === undefined ? {} : { reasoning_content: reasoning },
+      ...turn && turn.reasoningDetails.length > 0 ? { reasoning_details: turn.reasoningDetails } : {}
+    };
+  });
 }
 
 // apps/gateway/src/anthropic-api.ts
@@ -2978,7 +3322,7 @@ function toOpenAiRequest(parsed) {
       ...toOpenAiMessages(parsed.messages)
     ],
     max_tokens: maxTokens,
-    temperature: typeof parsed.temperature === "number" ? parsed.temperature : 0.7,
+    ...typeof parsed.temperature === "number" ? { temperature: parsed.temperature } : {},
     ...typeof parsed.top_p === "number" ? { top_p: parsed.top_p } : {},
     ...stopSeqs && stopSeqs.length > 0 ? { stop: stopSeqs } : {},
     stream: Boolean(parsed.stream),
@@ -2996,23 +3340,26 @@ function toOpenAiRequest(parsed) {
     } : {}
   };
 }
+var anthropicMessagesUrl = (base) => base.endsWith("/messages") ? base : \`\${base}\${base.endsWith("/v1") ? "" : "/v1"}/messages\`;
+function postToAnthropic(url, req, body, signal) {
+  const betaHeader = req.headers["anthropic-beta"];
+  return fetch(url, {
+    method: "POST",
+    headers: {
+      "Content-Type": "application/json",
+      "x-api-key": router.cloudKey,
+      "anthropic-version": String(req.headers["anthropic-version"] || "2023-06-01"),
+      ...typeof betaHeader === "string" && betaHeader.trim() ? { "anthropic-beta": betaHeader } : {}
+    },
+    body: JSON.stringify(maskOutboundPayload(body)),
+    signal
+  });
+}
 async function passThrough(req, res, body, signal) {
   const base = router.cloudUpstream;
-  const url = base.endsWith("/messages") ? base : \`\${base}\${base.endsWith("/v1") ? "" : "/v1"}/messages\`;
   const t0 = Date.now();
-  const betaHeader = req.headers["anthropic-beta"];
   try {
-    const upstream = await fetch(url, {
-      method: "POST",
-      headers: {
-        "Content-Type": "application/json",
-        "x-api-key": router.cloudKey,
-        "anthropic-version": String(req.headers["anthropic-version"] || "2023-06-01"),
-        ...typeof betaHeader === "string" && betaHeader.trim() ? { "anthropic-beta": betaHeader } : {}
-      },
-      body: JSON.stringify(maskOutboundPayload(body)),
-      signal
-    });
+    const upstream = await postToAnthropic(anthropicMessagesUrl(base), req, body, signal);
     const hasOpenAiFailover = failoverTargets().some((t) => !isAnthropicBaseUrl(t.baseUrl));
     if (isRetryableStatus(upstream.status) && hasOpenAiFailover) {
       await upstream.body?.cancel().catch(() => {});
@@ -3067,18 +3414,11 @@ async function passThrough(req, res, body, signal) {
 async function fetchFirstWorking(targets, request, signal) {
   for (const [i, t] of targets.entries()) {
     const isLast = i === targets.length - 1;
-    const payload = { ...request, model: t.model };
+    const messages = withReplay(request.messages, t, request.tools !== undefined);
+    const payload = { ...request, messages, model: t.model };
     const t0 = Date.now();
     try {
-      const upstream = await fetch(toChatUrl(t.baseUrl), {
-        method: "POST",
-        headers: {
-          "Content-Type": "application/json",
-          ...t.apiKey ? { Authorization: \`Bearer \${t.apiKey}\` } : {}
-        },
-        body: JSON.stringify(t.route === "local" ? payload : maskOutboundPayload(payload)),
-        signal
-      });
+      const upstream = await postChat(t, payload, signal);
       if (!isLast && isRetryableStatus(upstream.status)) {
         await upstream.body?.cancel().catch(() => {});
         tellHost({
@@ -3103,7 +3443,7 @@ async function fetchFirstWorking(targets, request, signal) {
           ...upstream.ok ? {} : { error: \`HTTP \${upstream.status}\` }
         }
       });
-      return { upstream, route: t.route };
+      return { upstream, target: t };
     } catch (err) {
       if (!signal.aborted) {
         tellHost({
@@ -3122,16 +3462,24 @@ async function fetchFirstWorking(targets, request, signal) {
   }
   throw new Error("No provider is set up");
 }
-function toAnthropicMessage(id, model, data) {
+function toAnthropicMessage(id, model, data, ledger) {
   const choice = data.choices?.[0];
   const content = choice?.message?.content ? [{ type: "text", text: choice.message.content }] : [];
+  const turn = {
+    reasoning: choice?.message?.reasoning_content,
+    reasoningDetails: choice?.message?.reasoning_details ?? [],
+    calls: []
+  };
   for (const tc of choice?.message?.tool_calls ?? []) {
+    const callId = ledger.issueId(tc.id);
+    turn.calls.push({ id: callId, upstreamId: tc.id, extra: tc.extra_content });
     let input = {};
     try {
       input = JSON.parse(tc.function?.arguments || "{}");
     } catch {}
-    content.push({ type: "tool_use", id: tc.id || "call_0", name: tc.function?.name || "", input });
+    content.push({ type: "tool_use", id: callId, name: tc.function?.name || "", input });
   }
+  ledger.remember(turn);
   const hasToolCalls = (choice?.message?.tool_calls?.length ?? 0) > 0;
   return {
     id,
@@ -3143,7 +3491,7 @@ function toAnthropicMessage(id, model, data) {
     usage: toUsage(data.usage)
   };
 }
-async function translateStream(body, id, model, emit) {
+async function translateStream(body, id, model, emit, ledger) {
   const send = (type, data) => emit(type, { type, ...data });
   send("message_start", {
     message: { id, type: "message", role: "assistant", model, content: [], usage: toUsage(null) }
@@ -3154,8 +3502,28 @@ async function translateStream(body, id, model, emit) {
   let nextIndex = 0;
   let textIndex = -1;
   const toolIndexes = new Map;
+  const toolCalls = new Map;
+  const keysById = new Map;
+  const lastKeys = new Map;
+  let callCount = 0;
+  let latestKey;
+  let reasoning;
+  let reasoningDetails = [];
+  let hasEnded = false;
+  const keyOf = (tc) => {
+    const slot = typeof tc.index === "number" ? tc.index : -1;
+    const slotId = tc.id ? \`\${slot}:\${tc.id}\` : "";
+    const last = lastKeys.get(slot) ?? (slot === -1 && !tc.id ? latestKey : undefined);
+    const isNew = last === undefined || slotId && Boolean(toolCalls.get(last)?.upstreamId) && tc.function?.name;
+    const key = keysById.get(slotId) ?? (isNew ? callCount++ : last);
+    if (slotId)
+      keysById.set(slotId, key);
+    lastKeys.set(slot, key);
+    latestKey = key;
+    return key;
+  };
   const onToolCall = (tc) => {
-    const key = Number(tc.index ?? 0);
+    const key = keyOf(tc);
     let index = toolIndexes.get(key);
     if (index === undefined) {
       if (textIndex !== -1) {
@@ -3164,16 +3532,23 @@ async function translateStream(body, id, model, emit) {
       }
       index = nextIndex++;
       toolIndexes.set(key, index);
+      const call = { id: ledger.issueId(tc.id) };
+      toolCalls.set(key, call);
       send("content_block_start", {
         index,
         content_block: {
           type: "tool_use",
-          id: tc.id || \`call_\${index}\`,
+          id: call.id,
           name: tc.function?.name || "tool",
           input: {}
         }
       });
     }
+    const seen = toolCalls.get(key);
+    if (seen && tc.id)
+      seen.upstreamId ||= tc.id;
+    if (seen && tc.extra_content)
+      seen.extra = tc.extra_content;
     const args = tc.function?.arguments;
     if (args)
       send("content_block_delta", { index, delta: { type: "input_json_delta", partial_json: args } });
@@ -3181,6 +3556,8 @@ async function translateStream(body, id, model, emit) {
   const onLine = (rawLine) => {
     const line = rawLine.trim();
     const payload = line.startsWith("data:") ? line.slice(5).trim() : "";
+    if (payload === "[DONE]")
+      hasEnded = true;
     if (!payload || payload === "[DONE]")
       return;
     let chunk;
@@ -3194,6 +3571,12 @@ async function translateStream(body, id, model, emit) {
     if (chunk?.error)
       upstreamError = String(chunk.error.message || "Upstream error");
     const choice = chunk?.choices?.[0];
+    if (typeof choice?.delta?.reasoning_content === "string") {
+      reasoning = (reasoning ?? "") + choice.delta.reasoning_content;
+    }
+    if (Array.isArray(choice?.delta?.reasoning_details)) {
+      reasoningDetails = choice.delta.reasoning_details.reduce(addReasoningDetail, reasoningDetails);
+    }
     if (choice?.delta?.content) {
       if (textIndex === -1) {
         textIndex = nextIndex++;
@@ -3203,8 +3586,10 @@ async function translateStream(body, id, model, emit) {
     }
     for (const tc of choice?.delta?.tool_calls ?? [])
       onToolCall(tc);
-    if (choice?.finish_reason)
+    if (choice?.finish_reason) {
       stopReason = toStopReason(choice.finish_reason);
+      hasEnded = true;
+    }
   };
   const decoder = new TextDecoder;
   let buf = "";
@@ -3217,6 +3602,9 @@ async function translateStream(body, id, model, emit) {
   onLine(buf + decoder.decode());
   if (upstreamError)
     throw new Error(upstreamError);
+  if (!hasEnded)
+    throw new Error("The provider stopped sending before the reply was complete");
+  ledger.remember({ reasoning, reasoningDetails, calls: [...toolCalls.values()] });
   if (textIndex !== -1)
     send("content_block_stop", { index: textIndex });
   for (const index of toolIndexes.values())
@@ -3225,23 +3613,55 @@ async function translateStream(body, id, model, emit) {
   send("message_delta", { delta: { stop_reason: finalStopReason }, usage: toUsage(usage) });
   send("message_stop", {});
 }
-async function handleAnthropicMessages(req, res) {
-  const parsed = await readJsonObject(req);
-  if (!parsed) {
-    sendJson(res, 400, {
-      type: "error",
-      error: { type: "invalid_request_error", message: "Invalid JSON body" }
-    });
-    return;
-  }
-  const lowerModel = String(parsed.model || "").trim().toLowerCase();
+var sendInvalidBody = (res) => sendJson(res, 400, {
+  type: "error",
+  error: { type: "invalid_request_error", message: "Invalid JSON body" }
+});
+function chooseRoute(req, requested) {
+  const lowerModel = String(requested || "").trim().toLowerCase();
   const isAlias = !lowerModel || lowerModel === "stoa-cloud" || lowerModel === "cloud" || lowerModel.startsWith("stoa/");
   const forceCloud = req.headers["x-stoa-route"] === "cloud" || ["stoa-cloud", "cloud", "stoa/auto", "stoa/code", "stoa/reasoning"].includes(lowerModel) || lowerModel.startsWith("claude-");
   const useCloud = forceCloud && isCloudReady();
   const isAnthropic = isAnthropicUpstream();
-  if (useCloud && (isAlias || (isAnthropic ? lowerModel === "auto" : lowerModel.startsWith("claude-")))) {
-    parsed.model = router.cloudModel;
+  const usesRouterModel = useCloud && (isAlias || (isAnthropic ? lowerModel === "auto" : lowerModel.startsWith("claude-")));
+  return { useCloud, isAnthropic, model: usesRouterModel ? router.cloudModel : requested };
+}
+async function handleCountTokens(req, res) {
+  const parsed = await readJsonObject(req);
+  if (!parsed) {
+    sendInvalidBody(res);
+    return;
   }
+  const { useCloud, isAnthropic, model } = chooseRoute(req, parsed.model);
+  if (!useCloud || !isAnthropic) {
+    sendJson(res, 200, { input_tokens: estimateInputTokens(parsed) });
+    return;
+  }
+  const ac = abortWhenClientLeaves(res);
+  try {
+    const url = \`\${anthropicMessagesUrl(router.cloudUpstream)}/count_tokens\`;
+    const upstream = await postToAnthropic(url, req, { ...parsed, model }, ac.signal);
+    res.writeHead(upstream.status, {
+      "Content-Type": upstream.headers.get("content-type") || "application/json",
+      "X-Stoa-Route": "cloud"
+    });
+    await pipeBody(upstream, res);
+  } catch (err) {
+    if (res.headersSent || ac.signal.aborted)
+      res.end();
+    else
+      sendJson(res, 502, apiError(errorText(err)));
+  }
+}
+async function handleAnthropicMessages(req, res) {
+  const parsed = await readJsonObject(req);
+  if (!parsed) {
+    sendInvalidBody(res);
+    return;
+  }
+  const { useCloud, isAnthropic, model: routedModel } = chooseRoute(req, parsed.model);
+  if (useCloud)
+    parsed.model = routedModel;
   const ac = abortWhenClientLeaves(res);
   if (useCloud && isAnthropic && await passThrough(req, res, parsed, ac.signal))
     return;
@@ -3256,7 +3676,11 @@ data: \${JSON.stringify(data)}
 
 \`);
   try {
-    const { upstream, route } = await fetchFirstWorking(targets, request, ac.signal);
+    const { upstream, target } = await fetchFirstWorking(targets, request, ac.signal);
+    const ledger = {
+      issueId: (upstreamId) => issueToolId(target, upstreamId, request.messages),
+      remember: (turn) => rememberTurn(target, turn)
+    };
     if (!upstream.ok) {
       const errTxt = await upstream.text().catch(() => "");
       sendJson(res, upstream.status, apiError(errTxt || \`HTTP \${upstream.status}\`));
@@ -3265,16 +3689,16 @@ data: \${JSON.stringify(data)}
     const id = \`msg_\${Date.now().toString(36)}\`;
     const model = String(parsed.model || targets[0].model);
     if (!request.stream || !upstream.body) {
-      const reply = toAnthropicMessage(id, model, await upstream.json());
-      sendJson(res, 200, reply, { "X-Stoa-Route": route });
+      const reply = toAnthropicMessage(id, model, await upstream.json(), ledger);
+      sendJson(res, 200, reply, { "X-Stoa-Route": target.route });
       return;
     }
     res.writeHead(200, {
       "Content-Type": "text/event-stream; charset=utf-8",
       "Cache-Control": "no-cache",
-      "X-Stoa-Route": route
+      "X-Stoa-Route": target.route
     });
-    await translateStream(upstream.body, id, model, emit);
+    await translateStream(upstream.body, id, model, emit, ledger);
     res.end();
   } catch (err) {
     if (ac.signal.aborted || res.destroyed || res.writableEnded)
@@ -3326,12 +3750,13 @@ async function handleChatCompletions(req, res) {
   const promptChars = Array.isArray(parsed.messages) ? parsed.messages.reduce((acc, m) => acc + measureMessageChars(m?.content), 0) : 0;
   const autoWantsCloud = (isVirtualAuto || router.autoRoute && !isVirtualFast && !rawModel) && promptChars > 6000;
   const isCloudPrefix = lowerModel.startsWith("claude-") || lowerModel.startsWith("gpt-") || lowerModel.startsWith("o1") || lowerModel.startsWith("o3") || lowerModel.startsWith("o4") || lowerModel.startsWith("gemini-") || lowerModel.startsWith("deepseek-") || lowerModel.startsWith("kimi-") || lowerModel.startsWith("glm-");
-  const forceCloud = req.headers["x-stoa-route"] === "cloud" || lowerModel === "stoa-cloud" || lowerModel === "cloud" || isVirtualCloudTier || autoWantsCloud || isCloudPrefix;
+  const isRouteForced = req.headers["x-stoa-route"] === "cloud";
+  const forceCloud = isRouteForced || lowerModel === "stoa-cloud" || lowerModel === "cloud" || isVirtualCloudTier || autoWantsCloud || isCloudPrefix;
   const isAliasModel = !rawModel || lowerModel.startsWith("stoa/") || lowerModel === "stoa-cloud" || lowerModel === "cloud" || lowerModel === "auto" || lowerModel.startsWith("claude-") && !isAnthropicUpstream();
   const ac = abortWhenClientLeaves(res);
   const openAiCloudTargets = (model) => cloudTargets(model).filter((t) => !isAnthropicBaseUrl(t.baseUrl));
   const forcedCloudTargets = forceCloud && isCloudReady() ? openAiCloudTargets(isAliasModel ? router.cloudModel : rawModel) : null;
-  const targets = forcedCloudTargets !== null ? forcedCloudTargets.length > 0 ? [...forcedCloudTargets, ...router.autoRoute ? [localTarget("local")] : []] : [] : [
+  const targets = forcedCloudTargets !== null ? forcedCloudTargets.length > 0 ? [...forcedCloudTargets, ...router.autoRoute ? [localTarget("local")] : []] : autoWantsCloud && !isRouteForced ? [localTarget("local")] : [] : [
     localTarget(rawModel),
     ...router.autoRoute && !isVirtualFast && isCloudReady() ? openAiCloudTargets(router.cloudModel) : []
   ];
@@ -3345,19 +3770,10 @@ async function handleChatCompletions(req, res) {
   }
   let lastErr = null;
   for (const [i, t] of targets.entries()) {
-    const isLocal = t.route === "local";
-    const payload = !isLocal && t.model ? { ...parsed, model: t.model } : parsed;
+    const payload = t.route !== "local" && t.model ? { ...parsed, model: t.model } : parsed;
     const t0 = Date.now();
     try {
-      const upstream = await fetch(toChatUrl(t.baseUrl), {
-        method: "POST",
-        headers: {
-          "Content-Type": "application/json",
-          ...t.apiKey ? { Authorization: \`Bearer \${t.apiKey}\` } : {}
-        },
-        body: JSON.stringify(isLocal ? payload : maskOutboundPayload(payload)),
-        signal: ac.signal
-      });
+      const upstream = await postChat(t, payload, ac.signal);
       if (i < targets.length - 1 && isRetryableStatus(upstream.status)) {
         await upstream.body?.cancel().catch(() => {});
         tellHost({
@@ -3414,7 +3830,7 @@ async function handleChatCompletions(req, res) {
 }
 
 // apps/gateway/src/mcp.ts
-import crypto6 from "node:crypto";
+import crypto7 from "node:crypto";
 import fs2 from "node:fs/promises";
 import path2 from "node:path";
 var TOOLS = [
@@ -3465,7 +3881,7 @@ function addMemory(args) {
   if (!content)
     return { text: "Error: content is required", isError: true };
   const createdAt = Date.now();
-  const id = \`mem-\${createdAt.toString(36)}-\${crypto6.randomBytes(3).toString("hex")}\`;
+  const id = \`mem-\${createdAt.toString(36)}-\${crypto7.randomBytes(3).toString("hex")}\`;
   const scope = String(args.scope || "global").slice(0, 128);
   pendingMemories.unshift({ id, content, enabled: true, scope, createdAt });
   if (pendingMemories.length > MAX_PENDING_MEMORIES) {
@@ -3589,7 +4005,7 @@ async function handleCommand(req, send) {
 }
 
 // apps/gateway/src/pin.ts
-import crypto7 from "node:crypto";
+import crypto8 from "node:crypto";
 var pairPin = config.pairPin;
 var attemptsByIp = new Map;
 var openByIp = new Map;
@@ -3605,7 +4021,7 @@ var MAX_SESSIONS = 60;
 var MAX_SESSIONS_PER_IP = 3;
 var sessions = new Map;
 function renewPairPin() {
-  pairPin = String(crypto7.randomInt(1e5, 1e6));
+  pairPin = String(crypto8.randomInt(1e5, 1e6));
   attempts = 0;
   sessions.clear();
   tellHost({ __stoa_pin: pairPin });
@@ -3620,8 +4036,8 @@ async function openSession(phonePub, ip) {
   const pair = await subtle.generateKey(curve, false, ["deriveBits"]);
   const pub = new Uint8Array(await subtle.exportKey("raw", pair.publicKey));
   const shared = Buffer.from(await subtle.deriveBits({ name: "ECDH", public: peer }, pair.privateKey, 256));
-  const salt = new Uint8Array(crypto7.createHash("sha256").update(PIN_AAD).update(phonePub).update(pub).digest());
-  const id = crypto7.randomUUID();
+  const salt = new Uint8Array(crypto8.createHash("sha256").update(PIN_AAD).update(phonePub).update(pub).digest());
+  const id = crypto8.randomUUID();
   const now = Date.now();
   for (const [key, s] of sessions) {
     if (now - s.at > SESSION_MS)
@@ -3826,8 +4242,10 @@ async function handleRequest(req, res) {
     return handleModels(res);
   if (url.startsWith("/v1/chat/completions") && req.method === "POST")
     return handleChatCompletions(req, res);
-  if (url.startsWith("/v1/messages") && req.method === "POST")
+  if (url === "/v1/messages" && req.method === "POST")
     return handleAnthropicMessages(req, res);
+  if (url === "/v1/messages/count_tokens" && req.method === "POST")
+    return handleCountTokens(req, res);
   if (url === "/mcp" && req.method === "POST")
     return handleMcp(req, res);
   sendJson(res, 404, { error: { message: \`Unknown route: \${url}\` } });
@@ -3855,7 +4273,7 @@ onHostMessage((msg) => {
     }
   } else if (msg.type === "rfb_credentials") {
     setRfbCredentials(msg.username, msg.password);
-    resetRfbClient();
+    allowRfbLogin();
   } else if (msg.type === "revoke_peer") {
     revokePeer(msg.clientId);
     relayRevoke(msg.clientId);

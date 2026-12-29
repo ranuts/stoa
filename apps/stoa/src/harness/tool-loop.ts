@@ -20,6 +20,7 @@ import {
   assessToolRisk,
   buildWriteFileDiffPreview,
   captureWriteBackup,
+  shellAccess,
   saveWriteBackup,
 } from "./hitl";
 import { callMcpTool, type McpServerConnection } from "../mcp";
@@ -83,6 +84,7 @@ export async function executeSingleToolCall(
   ctx: SingleToolExecutionContext,
   tc: { id: string; name: string; args: string },
   check: { repeated: boolean; advisory?: string },
+  runLocalTool = executeLocalTool,
 ): Promise<string> {
   const { sessionId, assistantMsgId, executedTools, publishedArtifacts, nextId } = ctx;
   // Providers reuse ids such as `call_0` across turns, and undo looks a write up by this one
@@ -268,7 +270,7 @@ export async function executeSingleToolCall(
         if (needsApproval) {
           const diffDetail =
             tc.name === "write_text_file" || tc.name === "edit_file"
-              ? await buildWriteFileDiffPreview(tc.args, ctx.workspaceDir || undefined)
+              ? await buildWriteFileDiffPreview(tc.name, tc.args, ctx.workspaceDir || undefined)
               : null;
           const outcome = await ctx.requestToolApproval({
             toolName: tc.name,
@@ -308,7 +310,7 @@ export async function executeSingleToolCall(
     } else {
       const backup =
         tc.name === "write_text_file" || tc.name === "edit_file"
-          ? await captureWriteBackup(tc.args, ctx.workspaceDir || undefined)
+          ? await captureWriteBackup(tc.name, tc.args, ctx.workspaceDir || undefined)
           : null;
       let liveIndex = -1;
       if (tc.name === "run_shell") {
@@ -341,7 +343,7 @@ export async function executeSingleToolCall(
               ? await stoppable(callMcpTool(ctx.mcpConn!.url, tc.name, tc.args))
               : isChrome
                 ? await stoppable(callChromeMcpTool(tc.name, tc.args))
-                : await executeLocalTool(
+                : await runLocalTool(
                     tc.name,
                     tc.args,
                     ctx.workspaceDir || undefined,
@@ -369,6 +371,8 @@ export async function executeSingleToolCall(
                     {
                       signal: ctx.abortSignal,
                       allowSensitiveRead: approvedSensitiveRead,
+                      // Such a command is high risk, so it only gets here once the user approved it
+                      ...(tc.name === "run_shell" ? shellAccess(tc.args) : {}),
                       cloudSearch: ctx.cloudSearch,
                     },
                   );

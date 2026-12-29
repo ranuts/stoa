@@ -1,5 +1,10 @@
 import type { OpenAIToolDef } from "./harness";
-import { loadCloudApiKeySecure, saveCloudApiKeySecure } from "./keychain";
+import {
+  decodeKeychainJsonPayload,
+  loadCloudApiKeySecure,
+  saveCloudApiKeySecure,
+  toAsciiSafeJson,
+} from "./keychain";
 import { isSafeOAuthEndpoint } from "./mcp-oauth";
 import { runOAuthLoopbackFlow } from "./oauth-loopback";
 
@@ -17,7 +22,7 @@ export async function loadGoogleGmailSession(): Promise<GmailSession | null> {
   try {
     const raw = await loadCloudApiKeySecure(KEYCHAIN_ACCOUNT);
     if (!raw) return null;
-    const parsed = JSON.parse(raw) as Partial<GmailSession>;
+    const parsed = JSON.parse(decodeKeychainJsonPayload(raw)) as Partial<GmailSession>;
     if (!parsed.accessToken) return null;
     return {
       accessToken: parsed.accessToken,
@@ -31,7 +36,7 @@ export async function loadGoogleGmailSession(): Promise<GmailSession | null> {
 }
 
 export async function saveGoogleGmailSession(session: GmailSession): Promise<void> {
-  await saveCloudApiKeySecure(JSON.stringify(session), KEYCHAIN_ACCOUNT);
+  await saveCloudApiKeySecure(toAsciiSafeJson(session), KEYCHAIN_ACCOUNT);
 }
 
 export async function disconnectGoogleGmail(): Promise<void> {

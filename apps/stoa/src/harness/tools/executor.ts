@@ -12,6 +12,7 @@ import {
   MAX_SHELL_TIMEOUT_SEC,
   resolveSymlinkTarget,
   resolveToolPath,
+  isHiddenRunsLater,
   safeCalculate,
   shellTimeoutSec,
   withToolTimeout,
@@ -19,6 +20,7 @@ import {
 import {
   isSandboxPermissionDenied,
   shellCommandIn, wrapCommandWithOsSandbox,
+  type SandboxExceptions,
   type OsSandboxMode,
 } from "./os-sandbox";
 
@@ -258,6 +260,8 @@ export async function executeLocalTool(
     signal?: AbortSignal;
     /** Set by tool-loop only after explicit user HITL approval for a direct sensitive path read. */
     allowSensitiveRead?: boolean;
+    /** What the user approved for this command and the sandbox otherwise blocks. */
+    sandboxExceptions?: SandboxExceptions;
     /** Optional Cloud Search API config (Tavily / Brave) used by `web_search` alongside Chrome MCP. */
     cloudSearch?: CloudSearchConfig;
   },
@@ -642,6 +646,9 @@ export async function executeLocalTool(
         if (isSensitivePath(realPath)) {
           return "Error: writing to sensitive file path is blocked";
         }
+        if (isHiddenRunsLater(filePath, realPath)) {
+          return "Error: the path is a link to a git or startup file; use the real path";
+        }
         if (workspaceDir && !(await isRealPathInsideWorkspace(realPath, workspaceDir))) {
           return "Error: writing outside bound workspace is blocked";
         }
@@ -656,6 +663,9 @@ export async function executeLocalTool(
         const realPath = await resolveSymlinkTarget(filePath);
         if (isSensitivePath(realPath)) {
           return "Error: editing sensitive file path is blocked";
+        }
+        if (isHiddenRunsLater(filePath, realPath)) {
+          return "Error: the path is a link to a git or startup file; use the real path";
         }
         if (workspaceDir && !(await isRealPathInsideWorkspace(realPath, workspaceDir))) {
           return "Error: editing outside bound workspace is blocked";
@@ -683,7 +693,13 @@ export async function executeLocalTool(
         const fullCmd = workspaceDir ? shellCommandIn(workspaceDir, command) : command;
         const sandboxMode: OsSandboxMode =
           options?.sandboxMode ?? (workspaceDir ? "workspace-write" : "readonly");
-        const spec = await wrapCommandWithOsSandbox(fullCmd, sandboxMode, workspaceDir);
+        const spec = await wrapCommandWithOsSandbox(
+          fullCmd,
+          sandboxMode,
+          workspaceDir,
+          undefined,
+          options?.sandboxExceptions,
+        );
         const timeoutSec = shellTimeoutSec(args.timeoutSec);
         const MAX_SHELL_BUF = 512 * 1024;
         let activeProc: ReturnType<typeof spawn> | null = null;
@@ -714,7 +730,8 @@ export async function executeLocalTool(
                   onProgress(buf.slice(-1600));
                 }
               };
-              const child = spawn(spec.bin, spec.args, { lines: true });
+              // The app's own folder is hidden from the command, and a shell complains when it starts there
+              const child = spawn(spec.bin, spec.args, { lines: true, cwd: os.homedir() });
               activeProc = child;
               const timer = setTimeout(() => {
                 hasEnded = true;
@@ -736,7 +753,7 @@ export async function executeLocalTool(
                 const body = `${buf.trim()}\n[exit ${res.code ?? -1}]`.trim();
                 if (spec.sandboxed && (res.code ?? 0) !== 0 && isSandboxPermissionDenied(body)) {
                   resolve(
-                    `${body}\n[Sandbox (${spec.backend}:${sandboxMode}) blocked a write outside the workspace.]`,
+                    `${body}\n[Sandbox (${spec.backend}:${sandboxMode}) blocked something this command needs. If the task requires it, call run_shell again with outsideSandbox: true; the user is asked first.]`,
                   );
                 } else {
                   resolve(body);

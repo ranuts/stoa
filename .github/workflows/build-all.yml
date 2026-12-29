@@ -42,11 +42,12 @@ jobs:
             exit 1
           fi
           bun scripts/publish-ota.ts --installer
-      - name: Type-check the gateway
+      - name: Type-check and test the gateway
         working-directory: apps/gateway
         run: |
           bun install --frozen-lockfile
           bun run typecheck
+          bun test
       - name: Type-check, test, and build bytecode
         run: |
           bun scripts/verify-quality.ts

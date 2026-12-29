@@ -1,14 +1,9 @@
 import { batch, cleanup, effect, lifecycle, Storage, untracked, UrlScheme } from "nsh";
-import {
-  cliDetectionDone,
-  cliModelInfo,
-  isOlderCliModel,
-  providerModelName,
-  quickProviderModels,
-  readyCliProviderIds,
-} from "../cli-backend";
-import { configureDeclinedParamStore, restoreKvSlot, saveKvSlot } from "../inference/client";
-import { CLOUD_PROVIDERS, detectCloudProvider, isCloudConfigReady } from "../inference/cloud-presets";
+import { cliDetectionDone, cliModelInfo, isOlderCliModel, providerModelName, quickProviderModels, readyCliProviderIds } from "../cli-backend";
+import { registerCliStatus } from "../store/cli-status";
+import { createCloudKeys } from "../store/cloud-keys";
+import { configureDeclinedParamStore, saveKvSlot } from "../inference/client";
+import { CLOUD_PROVIDERS } from "../inference/cloud-presets";
 import { getEngineRssMb } from "../inference/engine";
 import { detectHardwareProfile } from "../inference/fit";
 import {
@@ -44,11 +39,7 @@ import {
   sendRemoteApproval,
   setRemoteLocale,
 } from "../remote-client";
-import {
-  loadAllProviderApiKeys,
-  loadCloudApiKeySecure,
-  loadSearchApiKeySecure,
-} from "../keychain";
+import { loadSearchApiKeySecure } from "../keychain";
 import { connectChromeMcp, isChromeMcpConnected } from "../mcp-stdio";
 import type { PendingApprovalState } from "../harness/approvals";
 import type { PendingAskUserState } from "../harness/approvals";
@@ -113,19 +104,19 @@ export function registerAppLifecycle(hooks: AppLifecycleHooks): { saveNow: () =>
   const { desktop, store, showNotice } = hooks;
   let lastSaveAt = 0;
   let lastSaveFailureNoticeAt = 0;
+  const cloudKeys = createCloudKeys(store, showNotice);
 
   // 1. Hydrate persisted state + hardware + Keychain + MCP Registry + Auto-Start
   effect(() => {
     let disposed = false;
     cleanup(() => {
       disposed = true;
+      cloudKeys.dispose();
     });
     void (async () => {
       const [
         persisted,
         hw,
-        secureKey,
-        providerKeys,
         searchKey,
         gmailSess,
         savedRemotes,
@@ -134,13 +125,12 @@ export function registerAppLifecycle(hooks: AppLifecycleHooks): { saveNow: () =>
       ] = await Promise.all([
         loadPersistedState(),
         desktop ? detectHardwareProfile() : Promise.resolve(store.hardware()),
-        loadCloudApiKeySecure(),
-        loadAllProviderApiKeys(CLOUD_PROVIDERS.map((p) => p.id)),
         desktop ? loadSearchApiKeySecure() : Promise.resolve(""),
         desktop ? loadGoogleGmailSession() : Promise.resolve(null),
         !desktop ? loadSavedRemoteDevices() : Promise.resolve({ devices: [], activeId: null }),
         desktop ? loadSavedCustomRelayUrl() : Promise.resolve(""),
         Storage.getItem("stoa_declined_params_v1").catch(() => null),
+        cloudKeys.read(),
       ]);
       if (disposed) return;
       let declinedSnapshot: Record<string, string[]> | null = null;
@@ -165,7 +155,6 @@ export function registerAppLifecycle(hooks: AppLifecycleHooks): { saveNow: () =>
       });
       batch(() => {
         store.hardware.set(hw);
-        store.cloudProviderKeys.set(providerKeys);
         store.searchApiKey.set(searchKey);
         store.gmailSession.set(gmailSess);
         if (savedRemotes.devices.length > 0) {
@@ -173,22 +162,10 @@ export function registerAppLifecycle(hooks: AppLifecycleHooks): { saveNow: () =>
           store.activeRemoteDeviceId.set(savedRemotes.activeId);
         }
         if (savedRelayUrl) store.customRelayUrl.set(savedRelayUrl);
-        hydrateAppStore(store, persisted, secureKey, (dir) => {
+        hydrateAppStore(store, persisted, (dir) => {
           void hooks.refreshWorkspaceFiles(dir);
         });
-        if (store.routeTarget() === "cloud") {
-          const activeProv = detectCloudProvider(
-            store.cloudConfig().baseUrl,
-            store.cloudProviderUrls(),
-          );
-          const provKey = activeProv ? (providerKeys[activeProv.id] ?? "").trim() : "";
-          const mergedKey = store.cloudConfig().apiKey.trim() || provKey;
-          if (mergedKey) {
-            store.cloudConfig.set({ ...store.cloudConfig(), apiKey: mergedKey });
-          } else if (!isCloudConfigReady(store.cloudConfig(), store.cloudProviderUrls())) {
-            store.routeTarget.set("local");
-          }
-        }
+        cloudKeys.applyAtLaunch();
         store.hydrated.set(true);
       });
       if (desktop) {
@@ -196,25 +173,6 @@ export function registerAppLifecycle(hooks: AppLifecycleHooks): { saveNow: () =>
         void cleanupOldSpillFiles();
         void import("../storage-maintenance")
           .then((m) => m.runStartupStorageMaintenance())
-          .catch(() => undefined);
-        void import("../cli-backend")
-          .then((m) => m.detectInstalledCliAgents())
-          .then((found) => {
-            if (disposed) return;
-            const ready = found.filter(
-              (c) => c.installed && c.authStatus === "ready" && c.discoveredModels.length > 0,
-            );
-            batch(() => {
-              store.readyClis.set(ready);
-              if (ready.length > 0) {
-                store.cloudProviderModels.update((prev) => {
-                  const next = { ...prev };
-                  for (const cli of ready) next[cli.providerId] = cli.discoveredModels;
-                  return next;
-                });
-              }
-            });
-          })
           .catch(() => undefined);
       }
       if (desktop) {
@@ -280,6 +238,12 @@ export function registerAppLifecycle(hooks: AppLifecycleHooks): { saveNow: () =>
       }
     })();
   });
+
+  // 1b. What may have changed while the user was in another app
+  effect(() => {
+    if (store.hydrated() && lifecycle() === "active") cloudKeys.retryIfDue();
+  });
+  if (desktop) registerCliStatus(store);
 
   // 2. Lazy-load JSONL messages when switching to an older unloaded session
   let requestedThreadId = "";
