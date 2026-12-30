@@ -351,7 +351,7 @@ export function Composer(props: ComposerProps) {
       }}
       autoFocus={props.desktop}
       multiline
-      submitBehavior="submit"
+      submitBehavior={phone ? "newline" : "submit"}
       class={
         phone
           ? "flex-1 min-w-0 min-h-9 max-h-40 py-1.5 bg-transparent text-base text-foreground placeholder:text-muted-foreground"

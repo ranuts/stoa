@@ -93,7 +93,8 @@ function sentWork(m: ChatMessage): MessageWork {
   const known = works.get(m);
   if (known) return known;
   const work = messageWork(m, MAX_WORK_CHARS);
-  if (!m.toolCalls?.some((c) => isBackupLoading(c.id))) works.set(m, work);
+  // Only the diff of a rewritten file is made with its backup
+  if (!m.toolCalls?.some((c) => c.name === "write_text_file" && isBackupLoading(c.id))) works.set(m, work);
   return work;
 }
 

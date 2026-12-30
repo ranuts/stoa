@@ -9,14 +9,22 @@ const revokedClientIds = new Set<string>();
 let lastEmitAt = 0;
 /** Phones that can put parts of a reply together; older apps would show the last part alone. */
 const partReaders = new Set<string>();
+/** Those of them that can do the same with threads. */
+const sessionPartReaders = new Set<string>();
 /** Who listens at the relay is unknown from the moment a phone joins until the relay lists them. */
 let isRelayListCurrent = false;
 
-export const addPartReader = (clientId: string) => void partReaders.add(clientId);
+export function addPartReader(clientId: string, readsSessions: boolean): void {
+  partReaders.add(clientId);
+  if (readsSessions) sessionPartReaders.add(clientId);
+  else sessionPartReaders.delete(clientId);
+}
 export const relayPhoneJoins = () => {
   isRelayListCurrent = false;
 };
-export const canSendParts = () => isRelayListCurrent && [...relayPeers.keys()].every((id) => partReaders.has(id));
+const isEveryPhoneIn = (readers: Set<string>) => isRelayListCurrent && [...relayPeers.keys()].every((id) => readers.has(id));
+export const canSendParts = () => isEveryPhoneIn(partReaders);
+export const canSendSessionParts = () => isEveryPhoneIn(sessionPartReaders);
 
 /** Whether the relay said that no phone is connected to it, and none joined since. */
 export const hasNoRelayPhone = () => isRelayListCurrent && relayPeers.size === 0;

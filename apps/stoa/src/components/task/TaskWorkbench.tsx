@@ -152,7 +152,7 @@ export function TaskWorkbench(props: TaskWorkbenchProps) {
   });
 
   const send = () => {
-    const plan = schedule();
+    const plan = store.openQuestion() ? null : schedule();
     if (!plan) {
       props.onSend();
       return;
@@ -227,6 +227,7 @@ export function TaskWorkbench(props: TaskWorkbenchProps) {
   const composerOptions: TaskComposerOptions = {
     get placeholder() {
       if (isBlank()) return L("task.newPlaceholder");
+      if (store.openQuestion()) return L("task.answerHere");
       return state() === "done" ? L("task.followupDone") : L("task.followupRunning");
     },
     hideWorkspace: () => !isBlank(),

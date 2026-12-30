@@ -22,8 +22,9 @@ export function messageWork(m: ChatMessage, maxChars = Infinity): MessageWork {
   const written = new Map(changedFiles(m).map((f) => [f.path, f.writes.filter((w) => w.result !== undefined)]));
   const files = (m.deliverables ?? []).map(({ path }) => {
     const writes = written.get(path) ?? [];
-    const lines = countLines([{ path, writes }]);
-    const whole = writes.map((w) => writeDiff(w, Infinity)).filter(Boolean).join("\n");
+    const diffs = new Map(writes.map((w) => [w, writeDiff(w, Infinity)]));
+    const lines = countLines([{ path, writes }], (w) => diffs.get(w) ?? "");
+    const whole = [...diffs.values()].filter(Boolean).join("\n");
     const diff = clipLines(whole, left);
     left -= diff.length;
     return {

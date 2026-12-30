@@ -72,6 +72,7 @@ export function leaveComputer(store: AppStore): void {
   store.workActions.set({});
   store.terminalSessions.set({ state: "idle", list: [] });
   store.awaitedReports.set([]);
+  store.unconfirmedReports.set([]);
   store.remoteRttMs.set(null);
   store.runningIds.set([]);
   store.queued.set([]);

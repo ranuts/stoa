@@ -17,7 +17,13 @@ afterEach(() => {
 /** Git as far as the threads can tell: folders in /git are projects, and `changes` is what a copy holds. */
 function fakeCopies() {
   const there = new Set<string>();
-  const next: { changes: string[]; ignored: string[]; merge: (copy: WorkCopy) => MergeResult } = {
+  const next: {
+    changes: string[];
+    ignored: string[];
+    keep: () => string | null;
+    merge: (copy: WorkCopy) => MergeResult;
+  } = {
+    keep: () => null,
     changes: [],
     ignored: [],
     merge: (copy) => ({ state: "merged", files: next.changes, copy: { ...copy, changed: 0 } }),
@@ -34,6 +40,7 @@ function fakeCopies() {
     removeCopiesOf: async () => undefined,
     isCopyThere: async (copy) => there.has(copy.root),
     mergeWorkCopy: async (copy) => next.merge(copy),
+    keepCommits: async () => next.keep(),
     removeWorkCopy: async (copy) => void there.delete(copy.root),
   };
   return { git, there, next };
@@ -165,6 +172,61 @@ test("a copy in which nothing changed goes by itself", async () => {
   await d.until(() => d.copies.there.size === 0 && d.thread(1).workCopy === undefined);
   await d.reply(1);
   await d.settled();
+});
+
+/** Two threads in one project; the second one has answered in its copy. */
+async function answeredInCopy(set: (next: ReturnType<typeof fakeCopies>["next"]) => void) {
+  const d = desk("/git/app", "/git/app");
+  set(d.copies.next);
+  d.send(0);
+  await d.until(() => d.asked.length === 1);
+  d.send(1);
+  await d.reply(2);
+  await d.until(() => d.store.runningIds().length === 1);
+  await d.reply(1);
+  await d.settled();
+  return d;
+}
+
+test("the user is told which branch has the commits of a copy that goes by itself", async () => {
+  const d = await answeredInCopy((next) => (next.keep = () => "stoa/fix-1"));
+  await d.until(() => d.copies.there.size === 0);
+  expect(d.asked[1]).toContain("Do not commit in this copy");
+  expect(d.notices.at(-1)).toBe(en.workCopy.commitsKept.replace("{{branch}}", "stoa/fix-1"));
+});
+
+test("a copy whose commits could not be kept stays", async () => {
+  const d = await answeredInCopy((next) => {
+    next.keep = () => {
+      throw new Error("disk full");
+    };
+  });
+  await new Promise((r) => setTimeout(r, 50));
+  expect([d.copies.there.size, d.thread(1).workCopy !== undefined]).toEqual([1, true]);
+  await d.turns.mergeCopy(d.ids[1]);
+  expect(d.notices.at(-1)).toContain("disk full");
+  expect([d.copies.there.size, d.thread(1).workCopy !== undefined]).toEqual([1, true]);
+});
+
+test("merging tells which branch has the commits, and discarding does not look for any", async () => {
+  let kept = 0;
+  const d = await answeredInCopy((next) => {
+    next.changes = ["a.ts"];
+    next.keep = () => `stoa/fix-${++kept}`;
+  });
+  await d.until(() => d.thread(1).workCopy?.changed === 1);
+  expect(kept).toBe(0);
+  await d.turns.mergeCopy(d.ids[1]);
+  expect(d.notices.at(-1)).toContain("Merged into the original folder. Files: 1. Commits made in the separate copy are on the new branch stoa/fix-1");
+  expect([d.copies.there.size, kept]).toEqual([0, 1]);
+
+  const other = await answeredInCopy((next) => {
+    next.changes = ["a.ts"];
+    next.keep = () => `stoa/fix-${++kept}`;
+  });
+  await other.until(() => other.thread(1).workCopy?.changed === 1);
+  await other.turns.discardCopy(other.ids[1]);
+  expect([other.copies.there.size, kept]).toEqual([0, 1]);
 });
 
 test("files that git ignores keep the copy, also after the rest was merged", async () => {
@@ -491,4 +553,82 @@ test("an earlier try made in the project is not discarded with the copy of a lat
 test("a file written again under its whole path is not called missing", () => {
   const messages = [wrote("src/a.ts", { filesElsewhere: "discarded" }), wrote("/git/app/src/a.ts")];
   expect(missingChangesNote({ messages, workspaceDir: "/git/app" })).toBe("");
+});
+
+test("what is typed while the open thread asks answers it, unless a request has to be decided first", async () => {
+  const d = desk("/git/app", "/git/app");
+  const answers: string[] = [];
+  const type = (text: string) => {
+    d.store.draft.set(text);
+    return d.turns.sendPrompt();
+  };
+  const ask = (at: number) => d.store.questions.set([{
+    id: `q${at}`,
+    sessionId: d.ids[at],
+    question: "Which folder?",
+    options: [],
+    resolve: (answer) => {
+      answers.push(answer);
+      d.store.questions.set([]);
+    },
+  }]);
+  ask(0);
+  await type("the second one");
+  expect(answers).toEqual(["the second one"]);
+  expect(d.store.draft()).toBe("");
+  expect(d.asked.length).toBe(0);
+
+  // The question of another thread is not on screen
+  ask(1);
+  void type("a new request");
+  await d.until(() => d.asked.length === 1);
+  expect(answers.length).toBe(1);
+
+  ask(0);
+  d.store.approvals.set([{
+    id: "a",
+    sessionId: d.ids[0],
+    req: { toolName: "run_shell", summary: "Run", detail: "$ ls", riskLevel: "normal" },
+    resolve: () => undefined,
+  }]);
+  await type("for later");
+  expect(answers.length).toBe(1);
+  expect(d.store.queued().map((q) => q.text)).toEqual(["for later"]);
+  d.turns.removeQueued(d.store.queued()[0].id);
+  await d.reply(1);
+  await d.settled();
+});
+
+test("a picture does not keep the text from answering, and stays for the next message", async () => {
+  const d = desk("/git/app");
+  const answers: string[] = [];
+  d.store.questions.set([{
+    id: "q",
+    sessionId: d.ids[0],
+    question: "Which one?",
+    options: [],
+    resolve: (answer) => void answers.push(answer),
+  }]);
+  d.store.pendingImages.set([{ id: "i", name: "a.png", mimeType: "image/png", dataUrl: "data:image/png;base64,AA==" }]);
+  d.store.draft.set("the left one");
+  await d.turns.sendPrompt();
+  expect(answers).toEqual(["the left one"]);
+  expect([d.store.draft(), d.store.pendingImages().length]).toEqual(["", 1]);
+  expect(d.notices).toEqual([en.notices.answerWithoutFiles]);
+});
+
+test("while the app closes, a waiting request stays where it is, and goes on when the app does", async () => {
+  const d = desk("/git/app");
+  d.send(0, "first");
+  await d.until(() => d.asked.length === 1);
+  d.send(0, "second");
+  await d.until(() => d.store.queued().length === 1);
+  d.turns.setClosing(true);
+  await d.reply(1);
+  await new Promise((r) => setTimeout(r, 100));
+  expect([d.asked.length, d.store.queued().length]).toEqual([1, 1]);
+  d.turns.setClosing(false);
+  await d.reply(2);
+  await d.settled();
+  expect(d.store.queued()).toEqual([]);
 });

@@ -100,6 +100,26 @@ function createPromptMemory(now = Date.now) {
 }
 // packages/core/src/protocol/relay.ts
 var VALID_KINDS = new Set(["state", "screen_frame", "command", "ack"]);
+// packages/core/src/protocol/session-parts.ts
+function changed(now, before, partOf) {
+  const known = new Map(before.map((item) => [item.id, item]));
+  return now.map((item) => {
+    const old = known.get(item.id);
+    if (!old)
+      return item;
+    return JSON.stringify(old) === JSON.stringify(item) ? item.id : partOf(item, old);
+  });
+}
+function sessionPartsSince(base, before, now) {
+  const messagePart = (m, old) => m.toolCalls && old.toolCalls ? { ...m, toolCalls: changed(m.toolCalls, old.toolCalls, (step) => step) } : m;
+  return {
+    base,
+    sessions: changed(now, before, (s, old) => ({
+      ...s,
+      messages: changed(s.messages, old.messages, messagePart)
+    }))
+  };
+}
 // packages/core/src/protocol/streamed-text.ts
 var continuesText = (before, now) => before?.msgId === now.msgId && now.content.startsWith(before.content) && now.reasoning.startsWith(before.reasoning);
 var heldOf = (text) => text?.run ? { run: text.run, content: text.content.length, reasoning: text.reasoning.length } : null;
@@ -151,6 +171,13 @@ var stateEpoch = crypto2.randomUUID().slice(0, 13);
 var count = 0;
 var latestWire = null;
 var latestFull = null;
+var KEPT_VERSIONS = 3;
+var versions = [];
+function withSessionParts(snap, heldRev) {
+  const { sessions, ...rest } = snap;
+  const held = versions.find((v) => v.rev === heldRev);
+  return held && sessions ? { ...rest, sessionParts: sessionPartsSince(heldRev, held.sessions, sessions) } : snap;
+}
 var textRuns = 0;
 function withRun(text) {
   const before = latestFull?.streamingOverlay;
@@ -162,25 +189,28 @@ function setDesktopState(snapshot) {
     hostCapabilities: snapshot.hostCapabilities ?? getDesktopHostCapabilities(),
     streamingOverlay: snapshot.streamingOverlay ? withRun(snapshot.streamingOverlay) : null
   };
+  const { sessionsRev: rev, sessions } = snapshot;
+  if (sessions)
+    versions = [{ rev, sessions }, ...versions.filter((v) => v.rev !== rev)].slice(0, KEPT_VERSIONS);
   latestWire = enriched;
   count += 1;
   latestFull = { ...enriched, sessions: enriched.sessions ?? latestFull?.sessions ?? [] };
 }
 var mayControlScreen = () => latestWire?.permissionMode === "ask" || latestWire?.permissionMode === "auto";
 var latestState = () => latestFull;
-function stateFor(known) {
+function stateFor(known, readsSessionParts) {
   if (!latestFull)
     return null;
   const sentAt = Date.now();
   if (!known)
     return { ...latestFull, sentAt };
   const [sessionsRev, run = "", content = "", reasoning = ""] = known.split(" ");
-  const { sessions, ...rest } = latestFull;
+  const { sessions: _, ...withoutSessions } = latestFull;
+  const state = sessionsRev && sessionsRev === latestFull.sessionsRev ? withoutSessions : withSessionParts(latestFull, readsSessionParts ? sessionsRev : "");
   const text = latestFull.streamingOverlay;
   return {
-    ...rest,
+    ...state,
     sentAt,
-    ...sessionsRev && sessionsRev === latestFull.sessionsRev ? {} : { sessions },
     streamingOverlay: text && textSince(text, { run, content: Number(content), reasoning: Number(reasoning) })
   };
 }
@@ -286,12 +316,21 @@ var relayPeers = new Map;
 var revokedClientIds = new Set;
 var lastEmitAt = 0;
 var partReaders = new Set;
+var sessionPartReaders = new Set;
 var isRelayListCurrent = false;
-var addPartReader = (clientId) => void partReaders.add(clientId);
+function addPartReader(clientId, readsSessions) {
+  partReaders.add(clientId);
+  if (readsSessions)
+    sessionPartReaders.add(clientId);
+  else
+    sessionPartReaders.delete(clientId);
+}
 var relayPhoneJoins = () => {
   isRelayListCurrent = false;
 };
-var canSendParts = () => isRelayListCurrent && [...relayPeers.keys()].every((id) => partReaders.has(id));
+var isEveryPhoneIn = (readers) => isRelayListCurrent && [...relayPeers.keys()].every((id) => readers.has(id));
+var canSendParts = () => isEveryPhoneIn(partReaders);
+var canSendSessionParts = () => isEveryPhoneIn(sessionPartReaders);
 var hasNoRelayPhone = () => isRelayListCurrent && relayPeers.size === 0;
 function emitPeers(force = false) {
   const now = Date.now();
@@ -424,7 +463,7 @@ function toRemoteEvent(cmd) {
     if (text.length > MAX_ANSWER_CHARS)
       return "too_long";
     const questionId = clippedId(cmd.questionId, 64);
-    return text && questionId ? { __stoa_remote: type, questionId, text } : null;
+    return text && questionId ? { __stoa_remote: type, questionId, text, ...sessionId ? { sessionId } : {} } : null;
   }
   if (type === "abort")
     return { __stoa_remote: type, sessionId };
@@ -438,7 +477,9 @@ function toRemoteEvent(cmd) {
     return sessionId ? { __stoa_remote: type, sessionId } : null;
   if (type === "load_work") {
     const messageId = clippedId(cmd.messageId, 128);
-    return sessionId && messageId ? { __stoa_remote: type, sessionId, messageId } : null;
+    if (!sessionId || !messageId)
+      return null;
+    return { __stoa_remote: type, sessionId, messageId, ...cmd.actionsOnly === true ? { actionsOnly: true } : {} };
   }
   if (type === "approval") {
     const { decision } = cmd;
@@ -2465,6 +2506,8 @@ var WHOLE_TEXT_EVERY_MS = 1e4;
 var sentText = null;
 var sentModels = "";
 var wholeSentAt = 0;
+var sentSessionsRev = "";
+var isKeptStateOld = false;
 function withoutSent(snap, isDelta) {
   const text = snap.streamingOverlay;
   const models = JSON.stringify(snap.availableModels);
@@ -2496,9 +2539,14 @@ function sendState(full) {
   const snap = full ? latestState() : latestWireState();
   if (!openSocket() || !snap)
     return;
-  const isDelta = !full && !snap.sessions;
   stateSends = stateSends.then(async () => {
-    const enc = await seal({ ...withoutSent(snap, isDelta), sentAt: Date.now() }, "state", isDelta);
+    const next = !full && canSendSessionParts() ? withSessionParts(snap, sentSessionsRev) : snap;
+    const isDelta = !full && !next.sessions;
+    if (snap.sessions) {
+      sentSessionsRev = snap.sessionsRev;
+      isKeptStateOld = isDelta;
+    }
+    const enc = await seal({ ...withoutSent(next, isDelta), sentAt: Date.now() }, "state", isDelta);
     openSocket()?.send(JSON.stringify(enc));
   }).catch(() => {});
 }
@@ -2528,7 +2576,9 @@ function notifyRelay() {
 async function runCommand(cmd) {
   const { type, action } = cmd;
   if (type === "reads_parts") {
-    addPartReader(viewerOf(cmd));
+    addPartReader(viewerOf(cmd), cmd.sessions === true);
+    if (cmd.resend === true)
+      sendState(true);
     return { ok: true };
   }
   if (type === "screen_control") {
@@ -2567,13 +2617,17 @@ function receive2(sock, raw) {
   if (msg?.type === "request_state") {
     relayPhoneJoins();
     sendState(true);
-  } else if (msg?.type === "too_large")
+  } else if (msg?.type === "too_large") {
+    sentSessionsRev = "";
+    wholeSentAt = 0;
     tellHost({ __stoa_too_large: msg.limit });
-  else if (msg?.type === "no_viewers")
+  } else if (msg?.type === "no_viewers")
     stopScreenStream();
   else if (msg?.type === "peers") {
     if (Array.isArray(msg.peers))
       setRelayPeers(msg.peers);
+    if (isKeptStateOld && hasNoRelayPhone())
+      sendState(true);
   } else if (msg?.type === "e2ee") {
     const { iv } = msg;
     openCommand(msg).then(({ cmd, refusal }) => refusal ?? runCommand(cmd)).then((answer) => seal({ id: iv, ...answer }, "ack")).then((enc) => {
@@ -4200,7 +4254,7 @@ async function handlePhoneRequest(req, res, url, ip) {
   if (url === "/stoa/v1/status" && req.method === "GET") {
     const version = stateVersion();
     const isKnown = req.headers["x-stoa-state"] === version;
-    const latest = isKnown ? null : stateFor(header(req, "x-stoa-has", 200));
+    const latest = isKnown ? null : stateFor(header(req, "x-stoa-has", 200), header(req, "x-stoa-reads", 40) === "session-parts");
     const state = latest ? await seal(latest, "state") : null;
     send(200, {
       ok: true,

@@ -108,6 +108,9 @@ export function PairComputerForm(props: PairComputerFormProps) {
           <Input
             class={INPUT_CLASS}
             placeholder="stoa://pair?url=..."
+            keyboardType="url"
+            autoCapitalize="none"
+            autoCorrect={false}
             value={linkInput()}
             onChange={(e) => {
               linkInput.set(e.value);
@@ -132,12 +135,16 @@ export function PairComputerForm(props: PairComputerFormProps) {
             <Input
               class={INPUT_CLASS}
               placeholder={L("mobileNav.pinIpPlaceholder")}
+              keyboardType="numbers-and-punctuation"
+              autoCapitalize="none"
+              autoCorrect={false}
               value={hostInput()}
               onChange={(e) => hostInput.set(e.value)}
             />
             <Input
               class={INPUT_CLASS}
               placeholder={L("mobileNav.pinCodePlaceholder")}
+              keyboardType="number-pad"
               value={pinInput()}
               onChange={(e) => pinInput.set(e.value.replace(/\D/g, "").slice(0, 6))}
               onSubmit={submitPin}

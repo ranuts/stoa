@@ -56,6 +56,8 @@
   },
   "sidebar": {
     "groupAttention": "待处理",
+    "moreOnComputer": "还有 {{count}} 个更早的对话，只能在电脑上看",
+    "moreOnComputer_one": "还有 {{count}} 个更早的对话，只能在电脑上看",
     "groupPinned": "置顶",
     "groupToday": "今天",
     "groupYesterday": "昨天",
@@ -488,6 +490,7 @@
     "cliMissing": "电脑上没有安装 {{name}}。请在电脑的终端里运行 {{install}} 安装，再用 {{login}} 登录。"
   },
   "notices": {
+    "answerWithoutFiles": "只把文字作为回答发出去了，附件留给你的下一条消息。",
     "pairingNotSaved": "新的配对凭证已生效，但未能保存到钥匙串；重启后旧凭证会重新可用。",
     "mcpRemoved": "已删除这个服务",
     "mcpDisabled": "已停用 {{name}}",
@@ -893,6 +896,7 @@
     "send": "发送",
     "online": "在线",
     "offline": "离线",
+    "connecting": "正在连接…",
     "cannotReach": "连不上电脑",
     "invalidPairLink": "这不是 Stoa 的配对链接，请在电脑上重新复制。",
     "pairedNotice": "已连接电脑：{{name}}",
@@ -1071,6 +1075,7 @@
     "cliModelsHeader": "订阅",
     "cloudModelsHeader": "云端",
     "desktopOfflineBar": "连不上 {{name}}",
+    "connectingBar": "正在连接 {{name}}…",
     "openRemoteScreenBtn": "查看电脑屏幕",
     "connectComputer": "连接电脑",
     "permissionAtComputer": "{{name}} 用的是它自己的模式，请在电脑上改。"
@@ -1182,6 +1187,7 @@
     "riskReadNoFolder": "还没有选文件夹。",
     "riskReadOutside": "它不在所选文件夹里。",
     "answerPlaceholder": "也可以自己写",
+    "answerHere": "回答上面的问题…",
     "answerSkip": "你来定",
     "notStarted": "还没开始，应用就关闭了。",
     "localOffline": "本地模型没有启动。再试一次会先启动它。",
@@ -1278,6 +1284,7 @@
     "refusedBecause": "电脑没有执行这个操作：{{error}}",
     "notConnected": "还没有连上电脑，等连接恢复后再试。",
     "notConfirmed": "电脑没有回应。请先看看电脑有没有收到，再决定要不要重发。",
+    "notConfirmedYet": "连接断了，电脑还没有确认，现在不能确定有没有收到。如果收到了，结果会显示在这里。",
     "lanUnreachable": "连不上电脑。请确认两边在同一个 Wi-Fi 里，并且电脑上已打开 Stoa。",
     "screenUnreadable": "看不了电脑的画面：密钥对不上。请重新扫描电脑上的二维码。",
     "desktopOffline": "电脑不在线，请确认它没有休眠，并且已打开 Stoa。",
@@ -1359,6 +1366,9 @@
     "forkedWithout": "已另开一个对话，在原文件夹里工作。原来那个对话还没合并的改动不在这里。",
     "discardAsk": "丢弃这 {{count}} 个文件的改动？之后无法恢复。",
     "merged": "已合并到原来的文件夹，共 {{count}} 个文件",
+    "mergedAnd": "{{done}}。{{commits}}",
+    "commitsKept": "在单独的副本里做的提交已放到新分支 {{branch}}，不在原来文件夹的分支上。",
+    "commitsNotKept": "副本里的提交没能放到分支上，所以副本先保留：{{error}}",
     "discarded": "已丢弃单独的副本",
     "conflict": "还没有合并：有 {{count}} 个文件在原来的文件夹里也改过",
     "unresolved": "还没有解决：{{files}}",

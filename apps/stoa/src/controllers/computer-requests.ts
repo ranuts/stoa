@@ -1,7 +1,7 @@
 import type { ShowNotice } from "../notice-duration";
-import { cleanup, effect, signal, untracked } from "nsh";
+import { batch, cleanup, effect, signal, untracked } from "nsh";
 import { tr } from "../i18n";
-import type { askComputer } from "../remote-client";
+import { type askComputer, UnconfirmedError } from "../remote-client";
 import type { AppStore } from "../store/useAppStore";
 
 /** Hooks of a project may run its tests before a commit. */
@@ -23,30 +23,53 @@ export function createComputerRequests(opts: {
   const { store } = opts;
   const openingId = signal<string | null>(null);
 
-  const forget = (about: string) => store.awaitedReports.update((all) => all.filter((a) => a !== about));
+  const forget = (about: string) =>
+    batch(() => {
+      store.awaitedReports.update((all) => all.filter((a) => a !== about));
+      store.unconfirmedReports.update((all) => all.filter((a) => a !== about));
+    });
 
   /** `about` is the thread or reply, to which the computer's report belongs. */
   function ask(about: string, command: Command): void {
     const cfg = store.remoteDesktop();
     if (!cfg) return;
-    store.awaitedReports.update((all) => [...all.filter((a) => a !== about), about]);
+    // To a computer that was out of reach already, nothing can have got through
+    const wasConnected = untracked(store.remoteConnected);
+    batch(() => {
+      forget(about);
+      store.awaitedReports.update((all) => [...all, about]);
+    });
     void opts.send(cfg, command).catch((err) => {
+      if (store.remoteDesktop()?.url !== cfg.url) return;
+      if (err instanceof UnconfirmedError && wasConnected) {
+        // The report was faster
+        if (!store.awaitedReports().includes(about)) return;
+        // What came of it is told with the next state, if it arrived
+        batch(() => {
+          forget(about);
+          store.unconfirmedReports.update((all) => [...all, about]);
+        });
+        opts.showNotice(tr(store.locale(), "remoteProblem.notConfirmedYet"));
+        return;
+      }
       forget(about);
       opts.showNotice(err instanceof Error ? err.message : String(err), true);
     });
   }
 
-  effect(() => {
-    if (store.awaitedReports().length === 0) return;
-    const timer = setTimeout(() => store.awaitedReports.set([]), REPORT_TIMEOUT_MS);
-    cleanup(() => clearTimeout(timer));
-  });
+  for (const reports of [store.awaitedReports, store.unconfirmedReports]) {
+    effect(() => {
+      if (reports().length === 0) return;
+      const timer = setTimeout(() => reports.set([]), REPORT_TIMEOUT_MS);
+      cleanup(() => clearTimeout(timer));
+    });
+  }
   effect(() => {
     const id = openingId();
     if (id === null) return;
     const isThere = store.sessions().some((s) => s.id === id);
     // Told why not, it is no longer awaited
-    if (!isThere && store.awaitedReports().includes(id)) return;
+    if (!isThere && [...store.awaitedReports(), ...store.unconfirmedReports()].includes(id)) return;
     untracked(() => {
       openingId.set(null);
       if (isThere) opts.onOpened(id);

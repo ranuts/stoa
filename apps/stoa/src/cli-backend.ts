@@ -3,7 +3,17 @@ import os from "os";
 import process, { spawn } from "process";
 import { computed, signal, untracked } from "nsh";
 import type { AcpContentBlock, AcpModeInfo, AcpNormalizedToolEvent } from "@stoa/core/protocol";
-import { CliFolderError, CliModeError, claimAcpClient, getOrCreateAcpClient, probeAcpServer, type AcpServerLaunchSpec } from "./acp-client";
+import {
+  CliFolderError,
+  CliModeError,
+  ShutdownError,
+  claimAcpClient,
+  getOrCreateAcpClient,
+  probeAcpServer,
+  shutdownSignal,
+  startProgram,
+  type AcpServerLaunchSpec,
+} from "./acp-client";
 import type { StreamChatResult } from "./inference/client";
 import { quickModels, type CloudProviderId, type CloudProviderPreset } from "./inference/cloud-presets";
 import { friendlyModelName } from "./inference/model-names";
@@ -1274,14 +1284,14 @@ export async function probeCliModelsByBaseUrl(baseUrl: string): Promise<string[]
  * for version, login readiness, account label, and dynamically discovered models —
  * without ever reading or touching OAuth tokens or credential secrets.
  */
-async function resolveAcpBinaryPath(acp?: CliAcpConfig): Promise<string | null> {
-  return (await lookUpAcpBinary(acp)).path;
+async function resolveAcpBinaryPath(acp?: CliAcpConfig, find = lookUpCliBinary): Promise<string | null> {
+  return (await lookUpAcpBinary(acp, find)).path;
 }
 
-async function lookUpAcpBinary(acp?: CliAcpConfig): Promise<CliLookup> {
+async function lookUpAcpBinary(acp?: CliAcpConfig, find = lookUpCliBinary): Promise<CliLookup> {
   let isKnown = true;
   for (const name of acp?.binaries ?? []) {
-    const found = await lookUpCliBinary(name);
+    const found = await find(name);
     if (found.path) return found;
     isKnown &&= found.isKnown;
   }
@@ -1560,22 +1570,42 @@ async function materializeLatestImages(
   return { dir: turnDir, paths: written };
 }
 
+/** How programs are found and started; tests have none. */
+const thisHost = { find: lookUpCliBinary, start: startProgram };
+
 /**
  * Executes a turn through any registered local CLI driver (`claude`, `codex`, `agy`, ...)
  * as a child process with native session resume and temporary image attachments.
+ * Ends when the user stops it, and with `ShutdownError` when the app does.
  */
-export async function streamCliBackend(
-  params: StreamCliBackendParams,
-): Promise<StreamChatResult> {
+export async function streamCliBackend(params: StreamCliBackendParams, host = thisHost): Promise<StreamChatResult> {
+  const stop = new AbortController();
+  const signals = [shutdownSignal(), ...(params.signal ? [params.signal] : [])];
+  const onStop = () => stop.abort();
+  for (const signal of signals) {
+    if (signal.aborted) onStop();
+    signal.addEventListener("abort", onStop, { once: true });
+  }
+  try {
+    return await runCliTurn({ ...params, signal: stop.signal }, host);
+  } catch (err) {
+    throw signals[0].aborted && !params.signal?.aborted ? new ShutdownError() : err;
+  } finally {
+    for (const signal of signals) signal.removeEventListener("abort", onStop);
+  }
+}
+
+async function runCliTurn(params: StreamCliBackendParams, host: typeof thisHost): Promise<StreamChatResult> {
   const driver = cliDrivers.get(params.agent);
   if (!driver) {
     throw new Error(`Unknown CLI agent driver: ${params.agent}`);
   }
   const def = driver.definition;
   const [binaryPath, acpBinaryPath] = await Promise.all([
-    resolveCliBinaryPath(def.binaryName),
-    resolveAcpBinaryPath(def.acp),
+    host.find(def.binaryName).then((found) => found.path),
+    resolveAcpBinaryPath(def.acp, host.find),
   ]);
+  if (params.signal?.aborted) throw new Error("Request aborted");
   if (!binaryPath && !acpBinaryPath) {
     throw new Error(
       `${def.label} not found on this machine. Install via \`${def.installCmd}\` and sign in with \`${def.loginCmd}\`.`,
@@ -1606,7 +1636,7 @@ export async function streamCliBackend(
     let acpTempImagePaths: string[] = [];
     let acpClient: Awaited<ReturnType<typeof claimAcpClient>> | null = null;
     try {
-      acpClient = await claimAcpClient(launch, params.resumeSessionId);
+      acpClient = await claimAcpClient(launch, params.resumeSessionId, host.start);
       return await acpClient.runPromptTurn({
         launch,
         buildPromptBlocks: async (resumed, caps) => {
@@ -1722,7 +1752,6 @@ export async function streamCliBackend(
     });
 
     const startedAt = Date.now();
-    const isWin = detectPlatform() === "windows";
     const IDLE_TIMEOUT_MS = 5 * 60_000;
     const cwd = cliWorkingDir(params.workspaceDir, os.homedir());
 
@@ -1743,13 +1772,7 @@ export async function streamCliBackend(
       let hadEffect = false;
       const failure = (message: string) => Object.assign(new Error(message), { hadEffect });
 
-      const child = isWin
-        ? spawn(spec.binaryPath, spec.args, { lines: true, stdin: "pipe", cwd })
-        : spawn(
-            "/usr/bin/env",
-            [...programEnv, spec.binaryPath, ...spec.args],
-            { lines: true, stdin: "pipe", cwd },
-          );
+      const child = host.start({ binaryPath: spec.binaryPath, args: spec.args, cwd }, programEnv);
 
       let idleTimer: ReturnType<typeof setTimeout> | null = null;
 

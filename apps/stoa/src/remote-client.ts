@@ -11,7 +11,7 @@ import {
   toAsciiSafeJson,
 } from "./keychain";
 import { PinPairError, pairWithPin } from "./pin-pairing";
-import { heldOf, joinText, type RemoteIncomingCommand, type StreamedText } from "@stoa/core/protocol";
+import { heldOf, joinSessionParts, joinText, type RemoteIncomingCommand, type StreamedText } from "@stoa/core/protocol";
 import { detectPlatform } from "./platform";
 import type { ImageAttachment } from "./types";
 
@@ -73,6 +73,9 @@ export class RemoteHttpError extends Error {
     this.code = code;
   }
 }
+
+/** Nobody answered, so the command may have arrived all the same. */
+export class UnconfirmedError extends Error {}
 
 let locale: Locale = "en";
 /** The language of the messages in the errors thrown here. */
@@ -326,10 +329,14 @@ const RETURN_PONG_TIMEOUT_MS = 2500;
 const MIN_BACKOFF_MS = 1500;
 const MAX_BACKOFF_MS = 20_000;
 
+/** Until the whole state comes, after a part could not be used. */
+const ASK_ALL_AGAIN_MS = 5000;
+
 /** One socket to the relay. */
 interface RelayLink {
   ws: WebSocket;
   isOpen: boolean;
+  hasState: boolean;
   pingedAt: number;
   pingTimer?: ReturnType<typeof setInterval>;
   answerTimer?: ReturnType<typeof setTimeout>;
@@ -344,7 +351,8 @@ export interface RemoteConnection {
 export function connectRemoteDesktopWs(
   cfg: RemoteDesktopConfig,
   handlers: {
-    onStatus: (online: boolean, state: RemoteDesktopSnapshot | null) => void;
+    /** `isKept`: the relay kept it for phones that join, so it may be old; a fresh one follows. */
+    onStatus: (online: boolean, state: RemoteDesktopSnapshot | null, isKept: boolean) => void;
     onConnectionChange?: (connected: boolean) => void;
     /** How long the relay took to answer the last ping. */
     onRoundTrip?: (ms: number) => void;
@@ -361,14 +369,24 @@ export function connectRemoteDesktopWs(
   let backoffMs = MIN_BACKOFF_MS;
   let statusQueue: Promise<void> = Promise.resolve();
   const held: HeldRemoteState = {};
-  /** The run of the desktop that was told that this app can put parts of a reply together. */
+  /** The run of the desktop that was told that this app can put parts of a reply and of threads together. */
   let toldRun = "";
   const tellPartsWork = async () => {
     const run = desktopRuns.get(cfg.e2eeKey ?? "") ?? "";
     if (!run || run === toldRun) return;
     toldRun = run;
     // An older desktop refuses, and goes on sending everything
-    await sendRemoteCommand(cfg, { type: "reads_parts", ...(await viewer()) }).catch(() => undefined);
+    await sendRemoteCommand(cfg, { type: "reads_parts", sessions: true, ...(await viewer()) }).catch(() => undefined);
+  };
+  let askAgainTimer: ReturnType<typeof setTimeout> | undefined;
+  const askForAll = async () => {
+    if (closed || !held.isBehind || askAgainTimer !== undefined) return;
+    askAgainTimer = setTimeout(() => {
+      askAgainTimer = undefined;
+      void askForAll();
+    }, ASK_ALL_AGAIN_MS);
+    const wish = { type: "reads_parts", sessions: true, resend: true, ...(await viewer()) };
+    await sendRemoteCommand(cfg, wish).catch(() => undefined);
   };
 
   /** Ends a socket without waiting for its close event, which a dead network delays for minutes. */
@@ -416,7 +434,7 @@ export function connectRemoteDesktopWs(
       });
   };
 
-  const failPendingCommands = (reason: string) => {
+  const failPendingCommands = (reason: Error) => {
     for (const [id, pending] of pendingCommands) {
       pendingCommands.delete(id);
       pending.failed(reason);
@@ -427,7 +445,7 @@ export function connectRemoteDesktopWs(
     endAll();
     toldRun = "";
     // Fail in-flight commands immediately instead of hanging for the 10s ack timeout
-    failPendingCommands(tr(locale, "remoteProblem.connectionLost"));
+    failPendingCommands(new UnconfirmedError(tr(locale, "remoteProblem.connectionLost")));
     handlers.onConnectionChange?.(false);
     if (!wasOpen) void explainFailure();
     const wait = backoffMs + Math.floor(Math.random() * 400);
@@ -438,7 +456,7 @@ export function connectRemoteDesktopWs(
   const giveUp = (reason: "revoked" | "unauthorized") => {
     closed = true;
     endAll();
-    failPendingCommands(tr(locale, "remoteProblem.pairingEnded"));
+    failPendingCommands(new Error(tr(locale, "remoteProblem.pairingEnded")));
     handlers.onRevoked?.(reason);
   };
 
@@ -496,23 +514,26 @@ export function connectRemoteDesktopWs(
     }
     if (msg.type === "status") {
       const online = Boolean(msg.ok);
+      const isKept = !from.hasState;
+      from.hasState = true;
       // One after another, so a small update cannot overtake the larger one before it
       statusQueue = statusQueue
         .then(async () => {
-          const state = await openRemoteState(cfg, msg.state, held);
+          const state = await openRemoteState(cfg, msg.state, held, isKept);
           if (closed) return;
           if (state) void tellPartsWork();
+          void askForAll();
           handlers.onProblem?.(online ? null : "desktop_offline");
-          handlers.onStatus(online, state);
+          handlers.onStatus(online, state, isKept);
         })
         .catch(() => undefined);
     } else if (msg.type === "undelivered" && msg.id) {
-      pendingCommands.get(msg.id)?.failed(tr(locale, "remoteProblem.desktopOffline"));
+      pendingCommands.get(msg.id)?.failed(new Error(tr(locale, "remoteProblem.desktopOffline")));
     } else if (msg.type === "too_large") {
       // The relay did not read the message, so it cannot name it
       const limit = msg.limit ?? 0;
       for (const command of [...pendingCommands.values()]) {
-        if (command.size > limit) command.failed(command.tooLarge);
+        if (command.size > limit) command.failed(new Error(command.tooLarge));
       }
     } else if (msg.type === "e2ee" && msg.kind === "ack" && cfg.e2eeKey) {
       void decryptE2eeJson<CommandAck>(msg, cfg.e2eeKey, "ack", {
@@ -539,7 +560,7 @@ export function connectRemoteDesktopWs(
     } catch {
       return null;
     }
-    const own: RelayLink = { ws, isOpen: false, pingedAt: 0 };
+    const own: RelayLink = { ws, isOpen: false, hasState: false, pingedAt: 0 };
     const isLive = () => own === link || own === spare;
     expectAnswer(own, FIRST_ANSWER_TIMEOUT_MS, () => lose(own.isOpen));
     ws.addEventListener("open", () => {
@@ -625,8 +646,9 @@ export function connectRemoteDesktopWs(
     },
     close: () => {
       closed = true;
+      clearTimeout(askAgainTimer);
       endAll();
-      failPendingCommands(tr(locale, "remoteProblem.connectionLost"));
+      failPendingCommands(new UnconfirmedError(tr(locale, "remoteProblem.connectionLost")));
     },
   };
 }
@@ -634,12 +656,16 @@ export function connectRemoteDesktopWs(
 /** What this phone already has of the desktop's state, so that it need not be sent again. */
 export interface HeldRemoteState {
   sessionsRev?: string;
+  sessions?: RemoteDesktopSnapshot["sessions"];
   text?: StreamedText | null;
+  sentAt?: number;
+  /** A part of the threads did not fit on what is here, so all of them are needed. */
+  isBehind?: boolean;
 }
 
-const describeHeld = ({ sessionsRev = "", text }: HeldRemoteState): string => {
+const describeHeld = ({ sessionsRev = "", text, isBehind }: HeldRemoteState): string => {
   const held = heldOf(text);
-  return [sessionsRev, ...(held ? [held.run, held.content, held.reasoning] : [])].join(" ");
+  return [isBehind ? "" : sessionsRev, ...(held ? [held.run, held.content, held.reasoning] : [])].join(" ");
 };
 
 /** State the desktop did not encrypt for this phone is dropped, never shown. */
@@ -647,6 +673,7 @@ async function openRemoteState(
   cfg: RemoteDesktopConfig,
   envelope: E2eeEnvelope | null | undefined,
   held: HeldRemoteState,
+  isKept = false,
 ): Promise<RemoteDesktopSnapshot | null> {
   if (!envelope || !cfg.e2eeKey) return null;
   const state = await decryptE2eeJson<RemoteDesktopSnapshot & { _epoch?: string }>(
@@ -657,7 +684,17 @@ async function openRemoteState(
   );
   if (!state) return null;
   rememberRun(cfg, state);
-  if (Array.isArray(state.sessions)) held.sessionsRev = state.sessionsRev;
+  // After a short break, what the relay kept can be older than what is shown
+  if (isKept && (state.sentAt ?? Infinity) < (held.sentAt ?? 0)) return null;
+  held.sentAt = state.sentAt;
+  const { sessionParts: parts } = state;
+  const joined = parts && parts.base === held.sessionsRev ? joinSessionParts(held.sessions ?? [], parts) : null;
+  const sessions = joined ?? state.sessions;
+  if (Array.isArray(sessions)) {
+    held.sessions = sessions;
+    held.sessionsRev = state.sessionsRev;
+    held.isBehind = false;
+  } else if (parts) held.isBehind = true;
   const sent = state.streamingOverlay;
   const text = sent && joinText(held.text ?? null, sent);
   // With a part missing, what is shown stays until the whole text comes
@@ -665,6 +702,7 @@ async function openRemoteState(
   const shown = held.text;
   return {
     ...state,
+    sessions,
     streamingOverlay:
       sent && shown?.msgId === sent.msgId
         ? { msgId: shown.msgId, content: shown.content, reasoning: shown.reasoning }
@@ -730,7 +768,7 @@ const COMMAND_ACK_TIMEOUT_MS = 10_000;
 /** Commands sent through the relay that wait for the desktop's answer, by envelope iv. */
 const pendingCommands = new Map<
   string,
-  { size: number; tooLarge: string; answered: (result: CommandAnswer) => void; failed: (reason: string) => void }
+  { size: number; tooLarge: string; answered: (result: CommandAnswer) => void; failed: (reason: Error) => void }
 >();
 
 /** Sends one command to the paired desktop, always encrypted: through the relay socket, or by HTTP on LAN. */
@@ -778,7 +816,12 @@ async function deliverCommand(
       }
     }
     if (!res.ok && res.status !== 400) throw await toRemoteHttpError(res);
-    return (await res.json()) as CommandAnswer;
+    try {
+      return (await res.json()) as CommandAnswer;
+    } catch (err) {
+      // The computer got the command, only its answer broke off
+      throw new UnconfirmedError(tr(locale, "remoteProblem.notConfirmed"), { cause: err });
+    }
   }
   if (!activeMobileWs || activeMobileWs.readyState !== 1 || activeMobileWsUrl !== cfg.url) {
     throw new Error(tr(locale, "remoteProblem.notConnected"));
@@ -788,7 +831,7 @@ async function deliverCommand(
   return new Promise<CommandAnswer>((resolve, reject) => {
     const timer = setTimeout(() => {
       pendingCommands.delete(envelope.iv);
-      reject(new Error(tr(locale, "remoteProblem.notConfirmed")));
+      reject(new UnconfirmedError(tr(locale, "remoteProblem.notConfirmed")));
     }, ackTimeoutMs);
     const settle = (finish: () => void) => {
       clearTimeout(timer);
@@ -799,7 +842,7 @@ async function deliverCommand(
       size: body.length,
       tooLarge: tr(locale, payload.images ? "remoteProblem.imagesTooLarge" : "remoteProblem.tooLong"),
       answered: (res) => settle(() => resolve(res)),
-      failed: (reason) => settle(() => reject(new Error(reason))),
+      failed: (reason) => settle(() => reject(reason)),
     });
     try {
       ws.send(body);
@@ -858,9 +901,10 @@ async function requestRemote(
   try {
     return await fetch(`${base}${path}`, request);
   } catch (err) {
-    // Nobody answered in time, so a command may have arrived all the same
-    const isUnsure = init?.method === "POST" && deadline.aborted;
-    throw new Error(tr(locale, isUnsure ? "remoteProblem.notConfirmed" : "remoteProblem.lanUnreachable"), { cause: err });
+    const isCommand = init?.method === "POST";
+    const text = tr(locale, isCommand && deadline.aborted ? "remoteProblem.notConfirmed" : "remoteProblem.lanUnreachable");
+    // The connection may also have broken after the command was through
+    throw isCommand ? new UnconfirmedError(text, { cause: err }) : new Error(text, { cause: err });
   }
 }
 
@@ -926,7 +970,7 @@ export async function fetchRemoteDesktopStatus(
     "/stoa/v1/status",
     {
       method: "GET",
-      headers: { ...(knownVersion ? { "X-Stoa-State": knownVersion } : {}), "X-Stoa-Has": describeHeld(held) },
+      headers: { ...(knownVersion ? { "X-Stoa-State": knownVersion } : {}), "X-Stoa-Has": describeHeld(held), "X-Stoa-Reads": "session-parts" },
     },
     4000,
   );
@@ -934,7 +978,8 @@ export async function fetchRemoteDesktopStatus(
   return {
     ok: res.ok,
     lanIp: res.lanIp,
-    version: res.version,
+    // With a version the computer would answer that nothing changed
+    version: held.isBehind ? "" : res.version,
     capabilities: res.capabilities,
     state,
     rttMs: Math.max(1, Date.now() - t0),
@@ -1042,8 +1087,10 @@ export async function sendRemoteAnswer(
   cfg: RemoteDesktopConfig,
   questionId: string,
   text: string,
+  /** The thread it was typed as a message in. */
+  sessionId?: string,
 ): Promise<void> {
-  await sendRemoteCommand(cfg, { type: "answer", questionId, text });
+  await sendRemoteCommand(cfg, { type: "answer", questionId, text, ...(sessionId ? { sessionId } : {}) });
 }
 
 export async function sendRemoteAbort(cfg: RemoteDesktopConfig, sessionId: string): Promise<void> {
@@ -1076,8 +1123,10 @@ export async function requestRemoteWork(
   cfg: RemoteDesktopConfig,
   sessionId: string,
   messageId: string,
+  /** Only what can be done with it now. An older computer sends all of it. */
+  actionsOnly = false,
 ): Promise<void> {
-  await sendRemoteCommand(cfg, { type: "load_work", sessionId, messageId });
+  await sendRemoteCommand(cfg, { type: "load_work", sessionId, messageId, ...(actionsOnly ? { actionsOnly } : {}) });
 }
 
 /** Has the computer do something to its own threads. What came of it is in one of its next states. */

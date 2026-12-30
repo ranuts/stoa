@@ -44,7 +44,11 @@ export function registerDesktopBridge(handlers: DesktopBridgeHandlers): () => vo
 
   try {
     // The system waits 200 ms at most for the returned promise
-    unsubQuit = Application.on("quit", () => handlers.onQuit());
+    unsubQuit = Application.on("quit", () => {
+      // What waited for a reply that ends now must not start
+      shutdownAllAcpClients(true);
+      return handlers.onQuit();
+    });
   } catch {
     // ignore in headless test runner
   }

@@ -14,7 +14,8 @@ export interface PendingAskUserState {
   sessionId: string;
   question: string;
   options: string[];
-  resolve: (answer: string) => void;
+  /** `isMessage`: typed in the message field, so it is not lost when the question is gone. */
+  resolve: (answer: string, isMessage?: boolean) => void;
 }
 
 /**

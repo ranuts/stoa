@@ -9,6 +9,8 @@ import { openOrCreateEmptyThread, type AppStore } from "../store/useAppStore";
 export interface GlobalShortcutContext {
   store: AppStore;
   openDrawer: (tab: SettingsTab) => void;
+  /** Resolves with whether it is on now, or null when the paired computer could not be told. */
+  toggleWebSearch: () => Promise<boolean | null>;
   chooseWorkspaceDir: () => void;
   focusComposer: () => void;
   selectSession: (id: string) => void;
@@ -114,6 +116,8 @@ export function registerGlobalKeymap(ctx: GlobalShortcutContext): () => void {
   safeBind(
     "mod+l",
     () => {
+      store.drawerOpen.set(false);
+      store.searchOpen.set(false);
       store.mainView.set("chat");
       ctx.focusComposer();
     },
@@ -180,10 +184,9 @@ export function registerGlobalKeymap(ctx: GlobalShortcutContext): () => void {
   safeBind(
     "mod+shift+w",
     () => {
-      store.webSearchEnabled.update((v) => !v);
-      ctx.showNotice(
-        tr(store.locale(), store.webSearchEnabled() ? "shortcuts.webSearchOn" : "shortcuts.webSearchOff"),
-      );
+      void ctx.toggleWebSearch().then((isOn) => {
+        if (isOn !== null) ctx.showNotice(tr(store.locale(), isOn ? "shortcuts.webSearchOn" : "shortcuts.webSearchOff"));
+      });
     },
     { when: "always", overFocused: true },
   );

@@ -21,6 +21,8 @@ export interface CommandPaletteProps {
   onOpenModels: () => void;
   onToggleWeb: () => void;
   onOpenSettings: () => void;
+  /** Conversations the computer has beyond those searched here. */
+  hiddenThreads?: () => number;
   hasTerminal: () => boolean;
   onOpenTerminal: () => void;
   onClose: () => void;
@@ -371,6 +373,11 @@ export function CommandPalette(props: CommandPaletteProps) {
             </If>
             <If when={searching()}>
               <Text class="px-3 py-1.5 text-xs text-muted-foreground">{L("palette.searching")}</Text>
+            </If>
+            <If when={Boolean(query().trim()) && !searching() && (props.hiddenThreads?.() ?? 0) > 0}>
+              <Text class="px-3 py-1.5 text-xs leading-5 text-muted-foreground">
+                {L("sidebar.moreOnComputer", { count: props.hiddenThreads?.() ?? 0 })}
+              </Text>
             </If>
             <If when={found().length > hits().length}>
               <Text class="px-3 py-1.5 text-xs text-muted-foreground">

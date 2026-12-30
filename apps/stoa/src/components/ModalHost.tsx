@@ -29,6 +29,7 @@ export interface ModalHostProps {
   onSelectSession: (id: string, messageId?: string) => void;
   onHandOver: (text: string) => void;
   hasTerminal: () => boolean;
+  onToggleWeb: () => void;
   onOpenTerminal: () => void;
   focusComposer: () => void;
   updateSession: (id: string, fn: (s: Session) => Session) => void;
@@ -93,12 +94,8 @@ export function ModalHost(props: ModalHostProps) {
             focusComposer();
           }}
           onOpenModels={() => openDrawer("models")}
-          onToggleWeb={() => {
-            store.webSearchEnabled.update((v) => !v);
-            showNotice(
-              tr(store.locale(), store.webSearchEnabled() ? "notices.webOn" : "notices.webOff"),
-            );
-          }}
+          onToggleWeb={props.onToggleWeb}
+          hiddenThreads={store.remoteHiddenThreads}
           onOpenSettings={() => openDrawer("general")}
           hasTerminal={props.hasTerminal}
           onOpenTerminal={props.onOpenTerminal}

@@ -85,10 +85,20 @@ export function TaskSidebar(props: TaskSidebarProps) {
     cleanup(keymap.bind("escape", () => props.onMark(null), { when: "always", overFocused: true }));
   });
 
-  const row = (s: () => Session, mark: () => "waiting" | "running" | "queued" | "failed" | "unread" | null) => (
+  const MARK_LABEL = {
+    waiting: "home.waiting",
+    running: "home.running",
+    queued: "home.queued",
+    failed: "home.failed",
+    unread: "home.unread",
+  } as const;
+  const spoken = (s: Session, mark: keyof typeof MARK_LABEL | null) =>
+    mark ? `${props.titleOf(s)}, ${L(MARK_LABEL[mark])}` : props.titleOf(s);
+
+  const row = (s: () => Session, mark: () => keyof typeof MARK_LABEL | null) => (
     <View
       role={props.marked() === null ? "button" : "checkbox"}
-      accessibilityLabel={props.titleOf(s())}
+      accessibilityLabel={spoken(s(), mark())}
       accessibilityState={
         props.marked() === null ? { selected: props.selectedId() === s().id } : { checked: isMarked(s().id) }
       }

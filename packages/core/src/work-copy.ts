@@ -1,3 +1,4 @@
+import { branchNameFor } from "./commit";
 import type { WorkCopy } from "./types";
 
 /** Beyond this many new files the folder probably lacks an ignore list, and copying it would take minutes. */
@@ -304,7 +305,27 @@ export function createWorkCopies(host: WorkCopyHost) {
     return { state: "conflict", files: conflicts, copy: { ...copy, base: theirs, conflicts, unmarked } };
   }
 
-  /** Deletes a copy with everything in it. */
+  /**
+   * Puts the commits that only the copy has on a new branch of the project, whose files stay as they are.
+   * Returns its name, or null when there are none. Commits the copy began with lead to its `base`.
+   */
+  async function keepCommits(copy: WorkCopy): Promise<string | null> {
+    const head = await tryGit(copy.root, ["rev-parse", "--verify", "--quiet", "HEAD^{commit}"]);
+    // A branch that has no commit yet
+    if (head.code === 1) return null;
+    if (head.code !== 0) throw new WorkCopyError(head.stderr.trim().split("\n").at(-1) || "git rev-parse failed");
+    const last = head.stdout.trim();
+    const held = [copy.base, "--branches", "--remotes", "--tags"];
+    if (!(await git(copy.root, ["rev-list", "--max-count=1", last, "--not", ...held])).trim()) return null;
+    const name = branchNameFor(await git(copy.root, ["log", "-1", "--no-show-signature", "--format=%s", last]));
+    if ((await tryGit(copy.repo, ["branch", "--no-track", name, last])).code === 0) return name;
+    // Next to a branch called "stoa" there can be none called "stoa/…"
+    const flat = name.replace("/", "-");
+    await git(copy.repo, ["branch", "--no-track", flat, last]);
+    return flat;
+  }
+
+  /** Deletes a copy with everything in it, also its commits: see `keepCommits`. */
   async function removeWorkCopy(copy: WorkCopy, threadId: string): Promise<void> {
     if (!copy.root.startsWith(`${copiesDir}/`)) return;
     await tryGit(copy.repo, ["worktree", "remove", "--force", copy.root]).catch(() => undefined);
@@ -332,6 +353,7 @@ export function createWorkCopies(host: WorkCopyHost) {
     ignoredInCopy,
     isCopyThere,
     mergeWorkCopy,
+    keepCommits,
     removeWorkCopy,
     removeCopiesOf,
   };

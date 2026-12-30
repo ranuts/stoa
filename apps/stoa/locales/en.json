@@ -56,6 +56,8 @@
   },
   "sidebar": {
     "groupAttention": "Needs attention",
+    "moreOnComputer": "{{count}} older conversations are only on the computer",
+    "moreOnComputer_one": "1 older conversation is only on the computer",
     "groupPinned": "Pinned",
     "groupToday": "Today",
     "groupYesterday": "Yesterday",
@@ -488,6 +490,7 @@
     "cliMissing": "{{name}} is not installed on the computer. In a terminal there, install it with {{install}}, then sign in with {{login}}."
   },
   "notices": {
+    "answerWithoutFiles": "Only the text was sent as the answer. What is attached stays for your next message.",
     "pairingNotSaved": "New pairing codes are active, but could not be saved to the keychain. The old ones will work again after a restart.",
     "mcpRemoved": "Removed the service",
     "mcpDisabled": "Turned off {{name}}",
@@ -893,6 +896,7 @@
     "send": "Send",
     "online": "Online",
     "offline": "Offline",
+    "connecting": "Connecting…",
     "cannotReach": "Can’t reach the computer",
     "invalidPairLink": "This is not a Stoa pairing link. Copy it again on the computer.",
     "pairedNotice": "Connected to the computer: {{name}}",
@@ -1071,6 +1075,7 @@
     "cliModelsHeader": "Subscriptions",
     "cloudModelsHeader": "Cloud",
     "desktopOfflineBar": "Can’t reach {{name}}",
+    "connectingBar": "Connecting to {{name}}…",
     "openRemoteScreenBtn": "View the screen",
     "connectComputer": "Connect a computer",
     "permissionAtComputer": "{{name}} goes by its own mode. Change it on the computer."
@@ -1182,6 +1187,7 @@
     "riskReadNoFolder": "No folder is chosen yet.",
     "riskReadOutside": "It is outside the chosen folder.",
     "answerPlaceholder": "Or answer in your own words",
+    "answerHere": "Answer the question…",
     "answerSkip": "You decide",
     "notStarted": "The app closed before this started.",
     "localOffline": "The local model is not running. Trying again starts it first.",
@@ -1278,6 +1284,7 @@
     "refusedBecause": "The computer refused this: {{error}}",
     "notConnected": "Not connected to the computer. Try again once the connection is back.",
     "notConfirmed": "The computer did not confirm. Check there whether it arrived before you send it again.",
+    "notConfirmedYet": "The connection broke before the computer confirmed this, so it is not certain yet. If it arrived, you will see here what came of it.",
     "lanUnreachable": "Cannot reach the computer. Make sure both are on the same Wi-Fi and Stoa is open there.",
     "screenUnreadable": "The picture of the screen cannot be read with this pairing. Scan the QR code on the computer again.",
     "desktopOffline": "The computer is offline. Make sure it is awake and Stoa is open.",
@@ -1359,6 +1366,9 @@
     "forkedWithout": "This is a new conversation in the original folder. Changes that were not merged stay in the earlier one.",
     "discardAsk": "Discard these changes? Files: {{count}}. This cannot be undone.",
     "merged": "Merged into the original folder. Files: {{count}}",
+    "mergedAnd": "{{done}}. {{commits}}",
+    "commitsKept": "Commits made in the separate copy are on the new branch {{branch}}, not on the branch of the original folder.",
+    "commitsNotKept": "The copy stays, because the commits made in it could not be put on a branch: {{error}}",
     "discarded": "The separate copy was discarded",
     "conflict": "Nothing was merged yet: files that were also changed in the original folder: {{count}}",
     "unresolved": "Still to be resolved: {{files}}",

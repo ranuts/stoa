@@ -2,7 +2,7 @@ import type { WorkActions } from "@stoa/core/protocol";
 import type { CommitRequest } from "../commit-request";
 import { isFileUndone, undoFile } from "../components/task/ChangedFiles";
 import { commits as gitCommits, type Commits } from "../harness/commit";
-import { hasUndoableBackup } from "../harness/hitl";
+import { hasUndoableBackup, loadBackups } from "../harness/hitl";
 import { tr } from "../i18n";
 import type { AppStore } from "../store/useAppStore";
 import { changedFiles } from "../task-state";
@@ -41,6 +41,9 @@ export function createReplyActions(opts: {
   const undoable = (reply: ChatMessage) =>
     reply.filesElsewhere ? [] : changedFiles(reply).filter((f) => f.writes.some((w) => hasUndoableBackup(w.id)));
 
+  const loadBackupsOf = (reply: ChatMessage) =>
+    loadBackups(changedFiles(reply).flatMap((f) => f.writes.map((w) => w.id)));
+
   const offerFor = (reply: ChatMessage, folder: string) =>
     folder && !reply.filesElsewhere ? commits.offer(folder, changedFiles(reply).map((f) => f.path)) : Promise.resolve(null);
 
@@ -49,7 +52,7 @@ export function createReplyActions(opts: {
     const found = await find(sessionId, messageId);
     if (!found) return;
     const { reply, folder } = found;
-    const offer = await offerFor(reply, folder).catch(() => null);
+    const [offer] = await Promise.all([offerFor(reply, folder).catch(() => null), loadBackupsOf(reply)]);
     const undone = changedFiles(reply).filter(isFileUndone).map((f) => f.path);
     const actions: WorkActions = {
       undoable: undoable(reply).map((f) => f.path),
@@ -63,6 +66,7 @@ export function createReplyActions(opts: {
   /** Puts one file, or all of them, back as they were, and returns what to tell the user. */
   async function undo(sessionId: string, messageId: string, path?: string): Promise<Told> {
     const found = await find(sessionId, messageId);
+    if (found) await loadBackupsOf(found.reply);
     const files = (found ? undoable(found.reply) : []).filter((f) => path === undefined || f.path === path);
     let ok = 0;
     for (const file of files) if (await undoFile(file)) ok++;

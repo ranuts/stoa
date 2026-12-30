@@ -18,6 +18,9 @@ export interface SidebarProps {
   activity: () => TaskActivity;
   remoteDeviceName?: () => string | null;
   remoteConnected?: () => boolean;
+  remoteConnecting?: () => boolean;
+  /** Conversations the computer has beyond those it sends. */
+  hiddenThreads?: () => number;
   onOpenComputer?: () => void;
   unreadNotifications?: () => number;
   onOpenNotifications?: () => void;
@@ -124,16 +127,13 @@ export function Sidebar(props: SidebarProps) {
     return state === "waiting" || state === "running" ? state : null;
   };
 
-  const formatSessionMeta = (s: Session): string => {
-    const parts: string[] = [];
-    if (runState(s.id) !== null) {
-      parts.push(
-        runState(s.id) === "waiting"
-          ? L("mobileHub.sidebarNeedsApproval")
-          : L("mobileHub.sidebarGenerating"),
-      );
-    }
-    return parts.join(" · ");
+  /** What its dot stands for, in words. */
+  const stateLabel = (s: Session): string => {
+    const state = runState(s.id);
+    if (state === "waiting") return L("mobileHub.sidebarNeedsApproval");
+    if (state === "running") return L("mobileHub.sidebarGenerating");
+    if (hasFailed(s)) return L("home.failed");
+    return s.unread ? L("home.unread") : "";
   };
 
   const openThreadMenu = (s: Session) => {
@@ -304,18 +304,16 @@ export function Sidebar(props: SidebarProps) {
                             >
                               {titleOf(s(), props.t())}
                             </Text>
-                            <If when={Boolean(formatSessionMeta(s()))}>
+                            <If when={Boolean(stateLabel(s()))}>
                               <Text
                                 class={`text-xs mt-0.5 ${
-                                  runState(s().id) !== null
-                                    ? runState(s().id) === "waiting"
-                                      ? "text-amber-500"
-                                      : "text-accent"
-                                    : "text-muted-foreground/70"
+                                  runState(s().id) === "waiting"
+                                    ? "text-amber-700 dark:text-amber-400"
+                                    : "text-muted-foreground"
                                 }`}
                                 style={{ numberOfLines: 1 }}
                               >
-                                {formatSessionMeta(s())}
+                                {stateLabel(s())}
                               </Text>
                             </If>
                           </View>
@@ -381,6 +379,11 @@ export function Sidebar(props: SidebarProps) {
             </View>
           )}
         </Each>
+        <If when={(props.hiddenThreads?.() ?? 0) > 0}>
+          <Text class="px-2.5 pb-3 text-xs leading-5 text-muted-foreground">
+            {L("sidebar.moreOnComputer", { count: props.hiddenThreads?.() ?? 0 })}
+          </Text>
+        </If>
         </Scroll>
         <View
           class="absolute top-0 left-0 right-0 h-3 z-10"
@@ -436,7 +439,13 @@ export function Sidebar(props: SidebarProps) {
               </Text>
               <If when={Boolean(props.remoteDeviceName?.())}>
                 <Text class="text-xs text-muted-foreground">
-                  {L(props.remoteConnected?.() ? "remote.online" : "remote.offline")}
+                  {L(
+                    props.remoteConnected?.()
+                      ? "remote.online"
+                      : props.remoteConnecting?.()
+                        ? "remote.connecting"
+                        : "remote.offline",
+                  )}
                 </Text>
               </If>
             </View>

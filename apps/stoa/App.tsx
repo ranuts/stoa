@@ -34,6 +34,7 @@ import { ScheduledPage } from "./src/components/ScheduledPage";
 import { SettingsHost } from "./src/components/SettingsHost";
 import { Sidebar } from "./src/components/Sidebar";
 import { SourcesDrawer } from "./src/components/SourcesDrawer";
+import { ConnectionNote } from "./src/components/ConnectionNote";
 import { TopBar } from "./src/components/TopBar";
 import { WelcomeStage } from "./src/components/WelcomeStage";
 import { ApprovalCard } from "./src/components/task/ApprovalCard";
@@ -81,6 +82,7 @@ import { registerDesktopBridge } from "./src/desktop-bridge";
 import {
   askComputer,
   formatDisplayRemoteHost,
+  requestRemoteSession,
   requestRemoteWork,
   selectRemoteDesktopModel,
   sendRemoteRemoveQueued,
@@ -349,6 +351,12 @@ function App() {
 
   function openDrawer(tab: SettingsTab) {
     if (mobile && isMobileNative) {
+      // The computer has the models a paired phone uses
+      if (tab === "models" && paired()) {
+        if (store.remoteConnected()) remoteModelSheetOpen.set(true);
+        else openConnectPage();
+        return;
+      }
       if (tab === "network") {
         batch(() => {
           store.drawerOpen.set(false);
@@ -706,6 +714,7 @@ function App() {
   // Native NSH keymap bindings (work reliably even when a native <Input> has focus)
   effect(() => {
     const dispose = registerGlobalKeymap({
+      toggleWebSearch: () => toggleWebSearch(),
       isCovered: () => notificationsOpen() || remoteBridge.remoteScreenOpen(),
       store,
       openDrawer: toggleDrawer,
@@ -739,11 +748,12 @@ function App() {
   effect(() => {
     if (!desktop) return;
     const unregisterOtaHook = registerBeforeOtaRestart(async () => {
+      turns.setClosing(true);
       shutdownAllAcpClients();
       // The system may end the app any moment now, so what can be lost goes first
       await saveNow();
       await finishPendingDeletes();
-    });
+    }, () => turns.setClosing(false));
     const dispose = registerDesktopBridge({
       onUnreadFiles: noticeUnreadFiles,
       onReopen: () => {
@@ -760,6 +770,7 @@ function App() {
         }
       },
       onQuit: async () => {
+        turns.setClosing(true);
         shutdownAllAcpClients();
         // The system may end the app any moment now, so what can be lost goes first
         await saveNow();
@@ -959,6 +970,35 @@ function App() {
       .map((q) => ({ id: q.id, text: q.text, willRead: q.supplement && isRunning }));
   });
 
+  /** Returns whether it is on now, or null when the computer could not be told. */
+  const toggleWebSearch = async (): Promise<boolean | null> => {
+    const cfg = mobile ? store.remoteDesktop() : null;
+    if (!cfg) {
+      store.webSearchEnabled.update((v) => !v);
+      return store.webSearchEnabled();
+    }
+    const next = !store.remoteWebSearchEnabled();
+    store.remoteWebSearchEnabled.set(next);
+    try {
+      await setRemoteDesktopTurnOptions(cfg, { webSearchEnabled: next });
+      return next;
+    } catch (err) {
+      store.remoteWebSearchEnabled.set(!next);
+      reportRemoteError(err);
+      return null;
+    }
+  };
+
+  const isConnecting = () => paired() && !store.remoteConnected() && !store.remoteLastError();
+  const offlineReason = () => (paired() && !store.remoteConnected() ? store.remoteLastError() : "");
+  const retryThread = () => {
+    const cfg = mobile ? store.remoteDesktop() : null;
+    const { id } = store.activeSession();
+    if (!cfg) updateSession(id, (s) => ({ ...s, loadError: undefined }));
+    else if (!store.remoteConnected()) remoteBridge.retryRemoteConnection();
+    else void requestRemoteSession(cfg, id).catch(reportRemoteError);
+  };
+
   const renderComposer = (popoverPlacement: "up" | "down" = "up", task?: TaskComposerOptions) => (
     <Composer
       t={store.t}
@@ -1111,23 +1151,8 @@ function App() {
       onRemoveImage={(id) =>
         store.pendingImages.update((list) => list.filter((i) => i.id !== id))
       }
-      webSearchEnabled={() =>
-        mobile && store.remoteConnected() ? store.remoteWebSearchEnabled() : store.webSearchEnabled()
-      }
-      onToggleWebSearch={() => {
-        if (mobile && store.remoteConnected()) {
-          const cfg = store.remoteDesktop();
-          if (!cfg) return;
-          const next = !store.remoteWebSearchEnabled();
-          store.remoteWebSearchEnabled.set(next);
-          void setRemoteDesktopTurnOptions(cfg, { webSearchEnabled: next }).catch((err) => {
-            store.remoteWebSearchEnabled.set(!next);
-            reportRemoteError(err);
-          });
-          return;
-        }
-        store.webSearchEnabled.update((v) => !v);
-      }}
+      webSearchEnabled={() => (paired() ? store.remoteWebSearchEnabled() : store.webSearchEnabled())}
+      onToggleWebSearch={() => void toggleWebSearch()}
       enableThinking={() =>
         mobile && store.remoteConnected() ? store.remoteEnableThinking() : store.enableThinking()
       }
@@ -1225,7 +1250,11 @@ function App() {
         );
       }}
       isRemoteMode={paired}
-      placeholder={task ? () => task.placeholder : undefined}
+      placeholder={
+        task
+          ? () => task.placeholder
+          : () => tr(store.locale(), store.openQuestion() ? "task.answerHere" : "composer.placeholderMobile")
+      }
       hideWorkspace={task?.hideWorkspace}
       taskControls={task?.controls}
       onSend={() => {
@@ -1561,6 +1590,8 @@ function App() {
           readOnly={() => paired() && store.localThreadsStash() !== null}
           remoteDeviceName={() => store.remoteDesktop()?.name ?? null}
           remoteConnected={store.remoteConnected}
+          remoteConnecting={isConnecting}
+          hiddenThreads={store.remoteHiddenThreads}
           onOpenComputer={mobile ? () => { store.sidebarOpen.set(false); openDrawer("network"); } : undefined}
           unreadNotifications={unreadNotificationCount}
           onOpenNotifications={mobile ? () => { store.sidebarOpen.set(false); notificationsOpen.set(true); } : undefined}
@@ -1632,6 +1663,7 @@ function App() {
           }
           remoteDeviceName={() => store.remoteDesktop()?.name ?? null}
           remoteConnected={store.remoteConnected}
+          remoteConnecting={isConnecting}
           modelLabel={store.currentModelDisplay}
           isModelReady={() =>
             (store.routeTarget() === "local" && store.status().state === "online") ||
@@ -1670,6 +1702,8 @@ function App() {
                 sessionId={store.activeSessionId}
                 messagesLoaded={() => store.activeSession().messagesLoaded !== false}
                 loadFailed={() => Boolean(store.activeSession().loadError)}
+                offlineReason={offlineReason}
+                onRetryLoad={retryThread}
                 olderOnComputer={() => store.remoteCuts()[store.activeSessionId()]?.omitted ?? 0}
                 messages={() => store.activeSession().messages}
                 streamingOverlay={store.streamingOverlay}
@@ -1751,6 +1785,14 @@ function App() {
               }
             >
               <View class="px-3 pb-3 pt-1.5">
+                <If when={offlineReason() !== ""}>
+                  <ConnectionNote
+                    locale={store.locale}
+                    text={offlineReason}
+                    onRetry={remoteBridge.retryRemoteConnection}
+                    inRow
+                  />
+                </If>
                 {renderPhoneAsk()}
                 {renderPhoneFolder()}
                 {renderComposer("up")}
@@ -1888,6 +1930,11 @@ function App() {
 
       <ModalHost
         desktop={desktop}
+        onToggleWeb={() =>
+          void toggleWebSearch().then((isOn) => {
+            if (isOn !== null) showNotice(tr(store.locale(), isOn ? "notices.webOn" : "notices.webOff"));
+          })
+        }
         store={store}
         remoteBridge={remoteBridge}
         notificationsOpen={notificationsOpen}

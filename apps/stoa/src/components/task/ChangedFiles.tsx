@@ -29,8 +29,33 @@ export function writeDiff(w: ToolCallRecord, maxLines: number): string {
     .join("\n");
 }
 
-/** How many lines the files gained and lost. */
-export function countLines(files: ChangedFile[]): { added: number; removed: number } {
+interface LineCount {
+  added: number;
+  removed: number;
+}
+
+/**
+ * Every backup that changes asks for the counts again, and a diff takes a while to make. A write is
+ * counted only once its earlier text is known, and a record is replaced, never changed.
+ */
+const lineCounts = new WeakMap<ToolCallRecord, LineCount>();
+
+function lineCountOf(w: ToolCallRecord, diffOfWrite: (w: ToolCallRecord) => string): LineCount {
+  const known = lineCounts.get(w);
+  if (known) return known;
+  const lines = diffOfWrite(w).split("\n");
+  const count = {
+    added: lines.filter((l) => l.startsWith("+ ")).length,
+    removed: lines.filter((l) => l.startsWith("- ")).length,
+  };
+  lineCounts.set(w, count);
+  return count;
+}
+
+const wholeDiff = (w: ToolCallRecord) => writeDiff(w, Infinity);
+
+/** How many lines the files gained and lost. `diffOfWrite` gives the whole diffs where they are made already. */
+export function countLines(files: ChangedFile[], diffOfWrite = wholeDiff): LineCount {
   let added = 0;
   let removed = 0;
   // Claude Code does not tell what a file held before it wrote it whole
@@ -38,10 +63,9 @@ export function countLines(files: ChangedFile[]): { added: number; removed: numb
     w.name === "Write" || (w.name === "write_text_file" && !isEarlierTextKnown(w.id));
   if (files.some((f) => f.writes.some(isUnknown))) return { added, removed };
   for (const w of files.flatMap((f) => f.writes)) {
-    for (const line of writeDiff(w, Infinity).split("\n")) {
-      if (line.startsWith("+ ")) added++;
-      else if (line.startsWith("- ")) removed++;
-    }
+    const count = lineCountOf(w, diffOfWrite);
+    added += count.added;
+    removed += count.removed;
   }
   return { added, removed };
 }

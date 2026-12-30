@@ -313,3 +313,84 @@ test("what someone changes while a merge fails stays, and what cannot come back 
     expect(await sh(dir, `git show ${kept}:f`)).toBe("f\nmine");
     await removeWorkCopy(copy, "t16");
   }));
+
+/** What a project shows of itself: nothing here may change when commits are kept. */
+const stateOf = (dir: string) => sh(dir, "git symbolic-ref HEAD; git rev-parse HEAD; git status --porcelain; git diff --cached; cat app/a.txt b.txt");
+const branchesOf = (dir: string) => sh(dir, "git for-each-ref --format='%(refname:short)' refs/heads");
+
+test("a commit of what the project had not committed is kept on a branch when the copy goes", () =>
+  withProject(async (dir) => {
+    await sh(dir, "echo staged > c.txt && git add c.txt && echo unstaged > b.txt");
+    const before = await stateOf(dir);
+    const main = await branchesOf(dir);
+    const copy = await copyOf(dir, "k1");
+    expect(await copies.keepCommits(copy)).toBe(null);
+    await sh(copy.root, "git add -A && git commit -qm 'Fix the login'");
+    const hash = await sh(copy.root, "git rev-parse HEAD");
+    expect(await changesInCopy(copy)).toEqual([]);
+
+    const branch = await copies.keepCommits(copy);
+    expect(branch).toMatch(/^stoa\/fix-the-login-[0-9a-f]{6}$/);
+    expect(await copies.keepCommits(copy)).toBe(null);
+    await removeWorkCopy(copy, "k1");
+    expect(await sh(dir, `git rev-parse ${branch}; git log --format=%s ${branch}; git show ${branch}:c.txt`)).toBe(`${hash}\nFix the login\nfirst\nstaged`);
+    expect(await stateOf(dir)).toBe(before);
+    expect((await branchesOf(dir)).split("\n").sort()).toEqual([main, branch ?? ""].sort());
+  }));
+
+test("several commits of new work are kept after a merge, and none that the project has had", () =>
+  withProject(async (dir) => {
+    const copy = await copyOf(dir, "k2");
+    // The commit the copy began with is on no branch any more
+    await sh(dir, "git commit -q --amend -m again");
+    expect(await copies.keepCommits(copy)).toBe(null);
+    await sh(copy.root, "echo 1 > n.txt && git add -A && git commit -qm one && echo 2 > n.txt && git commit -qam two && echo 3 > n.txt");
+    const result = await mergeWorkCopy(copy, "k2");
+    if (result.state !== "merged") throw new Error(result.state);
+    const branch = await copies.keepCommits(result.copy);
+    await removeWorkCopy(copy, "k2");
+    expect(await sh(dir, `git log --format=%s ${branch}; cat n.txt; git status --porcelain`)).toBe("two\none\nfirst\n3\n?? n.txt");
+  }));
+
+test("commits on a branch or a tag the agent made are not put on another one", () =>
+  withProject(async (dir) => {
+    const copy = await copyOf(dir, "k3");
+    await sh(copy.root, "git switch -qc feature && echo 1 > n.txt && git add -A && git commit -qm one");
+    const branches = await branchesOf(dir);
+    expect(await copies.keepCommits(copy)).toBe(null);
+    await sh(copy.root, "git switch -q --detach && echo 2 > n.txt && git commit -qam two && git tag v2");
+    expect(await copies.keepCommits(copy)).toBe(null);
+    await removeWorkCopy(copy, "k3");
+    expect(await branchesOf(dir)).toBe(branches);
+    expect(await sh(dir, "git log --format=%s feature; git log -1 --format=%s v2")).toBe("one\nfirst\ntwo");
+  }));
+
+test("a project with a branch called stoa keeps that, and one without commits gets its first ones", () =>
+  withProject(async (dir) => {
+    await sh(dir, "git branch stoa");
+    const copy = await copyOf(dir, "k4");
+    await sh(copy.root, "git commit -q --allow-empty -m '修复登录'");
+    const branch = await copies.keepCommits(copy);
+    expect(branch).toMatch(/^stoa-[0-9a-f]{6}$/);
+    expect(await sh(dir, `git log -1 --format=%s stoa; git log -1 --format=%s ${branch}`)).toBe("first\n修复登录");
+    await removeWorkCopy(copy, "k4");
+
+    await sh(dir, "mkdir empty && cd empty && git init -q && echo hi > x.txt");
+    const first = await copyOf(`${dir}/empty`, "k5");
+    expect(await copies.keepCommits(first)).toBe(null);
+    await sh(first.root, "echo more > x.txt && git -c user.name=t -c user.email=t@t commit -qam start");
+    expect(await sh(`${dir}/empty`, `git show ${await copies.keepCommits(first)}:x.txt`)).toBe("more");
+    await removeWorkCopy(first, "k5");
+  }));
+
+test("commits that cannot be kept are reported", () =>
+  withProject(async (dir) => {
+    const copy = await copyOf(dir, "k6");
+    await sh(copy.root, "git commit -q --allow-empty -m one");
+    const full = createWorkCopies({
+      ...host,
+      git: (args, env) => (args.includes("branch") ? Promise.resolve({ code: 128, stdout: "", stderr: "disk full" }) : host.git(args, env)),
+    });
+    await expect(full.keepCommits(copy)).rejects.toThrow("disk full");
+    await removeWorkCopy(copy, "k6");
+  }));

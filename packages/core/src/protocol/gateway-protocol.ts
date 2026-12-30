@@ -1,4 +1,5 @@
 import type { ArtifactItem, CommitDone, DeliverableFile, ImageAttachment, MessageWork } from "../types";
+import type { SessionParts } from "./session-parts";
 import type { StreamedText } from "./streamed-text";
 
 /**
@@ -242,6 +243,10 @@ export interface RemoteDesktopSnapshot {
   } | null;
   pendingQuestion?: { id: string; sessionId?: string; question: string; options: string[] } | null;
   queued?: Array<{ id: string; sessionId: string; text: string; supplement: boolean }>;
+  /** In place of `sessions`, for phones that said that they can put it together. */
+  sessionParts?: SessionParts;
+  /** How many threads of the computer are not among those sent. */
+  hiddenThreads?: number;
   sessions?: Array<{
     id: string;
     title: string;
@@ -299,12 +304,14 @@ export type RemoteIncomingCommand =
       decision: "allow-once" | "allow-session" | "deny";
       feedback?: string;
     }
-  | { type: "answer"; questionId: string; text: string }
+  /** With `sessionId` it was typed as a message, and is one for that thread when the question is gone. */
+  | { type: "answer"; questionId: string; text: string; sessionId?: string }
   | { type: "abort"; sessionId?: string }
   | { type: "steer_queued"; sessionId: string }
   | { type: "remove_queued"; id: string }
   | { type: "load_session"; sessionId: string }
-  | { type: "load_work"; sessionId: string; messageId: string }
+  /** `actionsOnly`: what can be done with the changes, without the changes. */
+  | { type: "load_work"; sessionId: string; messageId: string; actionsOnly?: boolean }
   | { type: "list_terminal_sessions" }
   | { type: "open_terminal_session"; sessionId: string }
   /** Without a path everything the reply changed. */

@@ -80,16 +80,24 @@ export function createWorkCopyActions(hooks: WorkCopyHooks) {
   const rootOf = async (folder: string): Promise<string> =>
     (await git.projectOf(folder).catch(() => null))?.root ?? folder;
 
+  /** Counts what a copy holds. With nothing to merge it may go any time, so its commits go on a branch. */
+  async function lookInto(copy: WorkCopy): Promise<{ changed: number; ignored: string[] }> {
+    const [{ length: changed }, ignored] = await Promise.all([git.changesInCopy(copy), git.ignoredInCopy(copy)]);
+    const branch = changed === 0 ? await git.keepCommits(copy) : null;
+    if (branch) showNotice(L("workCopy.commitsKept", { branch }));
+    return { changed, ignored };
+  }
+
   /** Counts what the copies hold when the app starts: it may have closed in the middle of a reply. */
   async function countAll(): Promise<void> {
     for (const { id, workCopy } of store.sessions()) {
       const isInUse = () => hooks.isAnswering(id) || busy.has(id);
       if (!workCopy || isInUse()) continue;
-      const files = await Promise.all([git.changesInCopy(workCopy), git.ignoredInCopy(workCopy)]).catch(() => null);
+      const held = await lookInto(workCopy).catch(() => null);
       if (isInUse()) continue;
       updateOwn(id, (s) =>
         s.workCopy === workCopy
-          ? { ...s, workCopy: { ...s.workCopy, changed: files?.[0].length, ignored: files?.[1] ?? s.workCopy.ignored } }
+          ? { ...s, workCopy: { ...s.workCopy, changed: held?.changed, ignored: held?.ignored ?? s.workCopy.ignored } }
           : s,
       );
     }
@@ -106,7 +114,7 @@ export function createWorkCopyActions(hooks: WorkCopyHooks) {
     const copy = ownThread(id)?.workCopy;
     if (!copy) return;
     try {
-      const [{ length: changed }, ignored] = await Promise.all([git.changesInCopy(copy), git.ignoredInCopy(copy)]);
+      const { changed, ignored } = await lookInto(copy);
       if (changed > 0 || ignored.length > 0) {
         updateOwn(id, (s) => (s.workCopy ? { ...s, workCopy: { ...s.workCopy, changed, ignored } } : s));
         return;
@@ -163,10 +171,20 @@ export function createWorkCopyActions(hooks: WorkCopyHooks) {
       // The copy may stay for what git ignores, and be discarded later: this work is in the project
       updateOwn(id, (s) => ({ ...s, messages: withFolder(s.messages, copy.root, copy.repo) }));
       const ignored = await git.ignoredInCopy(copy);
-      if (ignored.length > 0) updateOwn(id, (s) => ({ ...s, workCopy: { ...merged, ignored } }));
+      let isKept = true;
+      let aboutCommits = "";
+      try {
+        const branch = await git.keepCommits(merged);
+        if (branch) aboutCommits = L("workCopy.commitsKept", { branch });
+      } catch (err) {
+        isKept = false;
+        aboutCommits = L("workCopy.commitsNotKept", { error: reasonOf(err) });
+      }
+      if (ignored.length > 0 || !isKept) updateOwn(id, (s) => ({ ...s, workCopy: { ...merged, ignored, changed: isKept ? 0 : undefined } }));
       else await finish(id, copy);
       if (store.workspaceDir() === copy.project) await hooks.refreshWorkspaceFiles?.(copy.project);
-      say(L("workCopy.merged", { count: result.files.length }));
+      const done = L("workCopy.merged", { count: result.files.length });
+      say(aboutCommits ? L("workCopy.mergedAnd", { done, commits: aboutCommits }) : done, !isKept);
     });
 
   const discard = (id: string, say: Say = showNotice): Promise<void> =>

@@ -84,7 +84,7 @@ function toRemoteEvent(cmd: PhoneCommand): Record<string, unknown> | CommandRefu
     const text = String(cmd.text || "").trim();
     if (text.length > MAX_ANSWER_CHARS) return "too_long";
     const questionId = clippedId(cmd.questionId, 64);
-    return text && questionId ? { __stoa_remote: type, questionId, text } : null;
+    return text && questionId ? { __stoa_remote: type, questionId, text, ...(sessionId ? { sessionId } : {}) } : null;
   }
   if (type === "abort") return { __stoa_remote: type, sessionId };
   if (type === "steer_queued") return sessionId ? { __stoa_remote: type, sessionId } : null;
@@ -95,7 +95,8 @@ function toRemoteEvent(cmd: PhoneCommand): Record<string, unknown> | CommandRefu
   if (type === "load_session") return sessionId ? { __stoa_remote: type, sessionId } : null;
   if (type === "load_work") {
     const messageId = clippedId(cmd.messageId, 128);
-    return sessionId && messageId ? { __stoa_remote: type, sessionId, messageId } : null;
+    if (!sessionId || !messageId) return null;
+    return { __stoa_remote: type, sessionId, messageId, ...(cmd.actionsOnly === true ? { actionsOnly: true } : {}) };
   }
   if (type === "approval") {
     const { decision } = cmd;

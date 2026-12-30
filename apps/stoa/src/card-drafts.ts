@@ -16,3 +16,6 @@ export function createCardDrafts<T>() {
     },
   };
 }
+
+/** Answers to questions, by question: opening another conversation unmounts the card. */
+export const answerDrafts = createCardDrafts<string>();

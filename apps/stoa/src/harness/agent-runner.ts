@@ -1,5 +1,5 @@
 import { CLOUD_CONTEXT_TOKENS } from "./context-window";
-import { CliFolderError, CliModeError } from "../acp-client";
+import { CliFolderError, CliModeError, ShutdownError } from "../acp-client";
 import { keepUndone } from "../task-state";
 import type { CliAgentId } from "../cli-backend";
 import { isReadOnlyShellCall } from "./hitl";
@@ -875,7 +875,7 @@ async function runAssistantTurn(ctx: AgentTurnContext, assistantId: string): Pro
         if (askedCli && !ctx.abortSignal.aborted) forgetCliSession(askedCli);
         const errMsg = err instanceof Error ? err.message : String(err);
         // Another program would work with other permissions than the picked ones, or not in this folder either
-        const isFinal = err instanceof CliModeError || err instanceof CliFolderError;
+        const isFinal = [CliModeError, CliFolderError, ShutdownError].some((kind) => err instanceof kind);
         const canFailOver = !ctx.abortSignal.aborted && !isFinal && isFailoverEligibleError(errMsg);
         if (canFailOver) recordProviderFailure(activeProviderId, errMsg);
         if (effectiveRoute === "cloud" && !emittedAnyDelta && !hasCliActed && canFailOver && ctx.cloudProviderKeys) {
@@ -1204,7 +1204,7 @@ async function runAssistantTurn(ctx: AgentTurnContext, assistantId: string): Pro
       : err instanceof CliFolderError
         ? tr(ctx.locale, "notices.folderOutsideHome", { folder: ctx.workspaceDir ?? "" })
         : (explained?.text ?? raw);
-    const wasAborted = ctx.abortSignal.aborted;
+    const wasAborted = ctx.abortSignal.aborted || err instanceof ShutdownError;
     const safeStreamed = stripLeakedToolCalls(streamedContent);
     const shownContent = wasAborted ? safeStreamed : safeStreamed || `Error: ${msg}`;
     ctx.updateSession(sessionId, (s) => ({

@@ -33,12 +33,12 @@ export function createNewestResult(opts: {
   const isReachable = computed(() => isMirroring() && store.remoteConnected() && lifecycle() === "active");
   /** The same reply can get other files: some are undone, or an earlier version is shown. */
   const files = computed(() => (reply()?.deliverables ?? []).map((d) => `${d.path}:${Boolean(d.undone)}`).join("\n"));
-  const ask = () => {
+  const ask = (actionsOnly = false) => {
     const messageId = id();
     const cfg = store.remoteDesktop();
     if (!messageId || !cfg) return;
     // Without an answer the card stays as short as it is, and opening the changes asks again
-    void opts.requestWork(cfg, store.activeSessionId(), messageId).catch(() => undefined);
+    void opts.requestWork(cfg, store.activeSessionId(), messageId, actionsOnly).catch(() => undefined);
   };
   /** The reply that was asked about long enough ago. */
   const givenUp = signal<string | null>(null);
@@ -47,7 +47,7 @@ export function createNewestResult(opts: {
     const messageId = id();
     files();
     if (!messageId || !store.remoteDesktop() || !isReachable()) return;
-    untracked(ask);
+    untracked(() => ask());
     const timer = setTimeout(() => givenUp.set(messageId), ASKING_MS);
     cleanup(() => clearTimeout(timer));
   });
@@ -55,7 +55,7 @@ export function createNewestResult(opts: {
   const isOffered = computed(() => Boolean(actions()?.offer));
   effect(() => {
     if (!isOffered() || !isReachable()) return;
-    const timer = setInterval(ask, RECHECK_MS);
+    const timer = setInterval(() => ask(true), RECHECK_MS);
     cleanup(() => clearInterval(timer));
   });
 

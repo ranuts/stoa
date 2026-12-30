@@ -46,7 +46,7 @@ export async function handlePhoneRequest(
   if (url === "/stoa/v1/status" && req.method === "GET") {
     const version = stateVersion();
     const isKnown = req.headers["x-stoa-state"] === version;
-    const latest = isKnown ? null : stateFor(header(req, "x-stoa-has", 200));
+    const latest = isKnown ? null : stateFor(header(req, "x-stoa-has", 200), header(req, "x-stoa-reads", 40) === "session-parts");
     const state = latest ? await seal(latest, "state") : null;
     send(200, {
       ok: true,

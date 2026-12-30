@@ -1,5 +1,5 @@
 import crypto from "node:crypto";
-import { continuesText, type RemoteDesktopSnapshot, type StreamedText, textSince } from "@stoa/core/protocol";
+import { continuesText, type RemoteDesktopSnapshot, sessionPartsSince, type StreamedText, textSince } from "@stoa/core/protocol";
 import { getDesktopHostCapabilities } from "./platform/host-adapter.ts";
 
 /** Names this run: a phone repeats it in every command, so nothing recorded before a restart is accepted after it. */
@@ -9,6 +9,17 @@ let count = 0;
 /** As the desktop sent it: without `sessions` when only the rest changed. */
 let latestWire: RemoteDesktopSnapshot | null = null;
 let latestFull: RemoteDesktopSnapshot | null = null;
+
+/** Phones on the same Wi-Fi ask one after another, so one of them may be a little behind. */
+const KEPT_VERSIONS = 3;
+let versions: Array<{ rev: string; sessions: NonNullable<RemoteDesktopSnapshot["sessions"]> }> = [];
+
+/** The state with only what changed of its threads, if it is still known what this version of them was. */
+export function withSessionParts(snap: RemoteDesktopSnapshot, heldRev: string): RemoteDesktopSnapshot {
+  const { sessions, ...rest } = snap;
+  const held = versions.find((v) => v.rev === heldRev);
+  return held && sessions ? { ...rest, sessionParts: sessionPartsSince(heldRev, held.sessions, sessions) } : snap;
+}
 
 let textRuns = 0;
 /** Names the text, so that a phone can say how much of it it has. */
@@ -23,6 +34,8 @@ export function setDesktopState(snapshot: RemoteDesktopSnapshot): void {
     hostCapabilities: snapshot.hostCapabilities ?? getDesktopHostCapabilities(),
     streamingOverlay: snapshot.streamingOverlay ? withRun(snapshot.streamingOverlay) : null,
   };
+  const { sessionsRev: rev, sessions } = snapshot;
+  if (sessions) versions = [{ rev, sessions }, ...versions.filter((v) => v.rev !== rev)].slice(0, KEPT_VERSIONS);
   latestWire = enriched;
   count += 1;
   latestFull = { ...enriched, sessions: enriched.sessions ?? latestFull?.sessions ?? [] };
@@ -33,18 +46,21 @@ export const mayControlScreen = () =>
   latestWire?.permissionMode === "ask" || latestWire?.permissionMode === "auto";
 export const latestState = () => latestFull;
 /** The state without what a phone says it has: `<sessionsRev> <run> <content length> <reasoning length>`. */
-export function stateFor(known: string): RemoteDesktopSnapshot | null {
+export function stateFor(known: string, readsSessionParts: boolean): RemoteDesktopSnapshot | null {
   if (!latestFull) return null;
   // It may be kept for long; the phone compares this with its own clock
   const sentAt = Date.now();
   if (!known) return { ...latestFull, sentAt };
   const [sessionsRev, run = "", content = "", reasoning = ""] = known.split(" ");
-  const { sessions, ...rest } = latestFull;
+  const { sessions: _, ...withoutSessions } = latestFull;
+  const state =
+    sessionsRev && sessionsRev === latestFull.sessionsRev
+      ? withoutSessions
+      : withSessionParts(latestFull, readsSessionParts ? sessionsRev : "");
   const text = latestFull.streamingOverlay;
   return {
-    ...rest,
+    ...state,
     sentAt,
-    ...(sessionsRev && sessionsRev === latestFull.sessionsRev ? {} : { sessions }),
     streamingOverlay: text && textSince(text, { run, content: Number(content), reasoning: Number(reasoning) }),
   };
 }

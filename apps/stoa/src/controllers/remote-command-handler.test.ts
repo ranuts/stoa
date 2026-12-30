@@ -64,6 +64,11 @@ test("dispatchRemoteCommand handles prompt, approval, answer, abort, turn option
   expect(store.remoteThreadIds().includes("remote-s1")).toBe(true);
   expect(prompts).toEqual([{ text: "Hello from phone", sid: "remote-s1", images: [] }]);
 
+  // 1a. An answer typed as a message is a message when the question is gone, one from the card is not
+  dispatchRemoteCommand({ type: "answer", questionId: "gone", text: "the left one", sessionId: "remote-s1" }, ctx);
+  dispatchRemoteCommand({ type: "answer", questionId: "gone", text: "from the card" }, ctx);
+  expect(prompts.splice(1)).toEqual([{ text: "the left one", sid: "remote-s1", images: [] }]);
+
   // 1b. Image-only and text+image prompts forward attachments intact
   const sampleImg: ImageAttachment = {
     id: "img-1",
@@ -295,6 +300,19 @@ test("a phone's undo, commit, merge and discard run, and it is told what came of
     "list",
     'open "terminal-claude-1"',
   ]);
+});
+
+test("a phone that only asks what can be done with a reply again opens neither its thread nor its changes", async () => {
+  const looks: string[] = [];
+  const { store, ctx: base } = desktop([]);
+  const look = async (sessionId: string, messageId: string) => void looks.push(`${sessionId} ${messageId}`);
+  const ctx = { ...base, replyActions: { ...base.replyActions, look } };
+  const reply = { sessionId: "s1", messageId: "m1" };
+  dispatchRemoteCommand({ type: "load_work", ...reply, actionsOnly: true }, ctx);
+  expect([looks, store.remoteThreadIds(), store.remoteOpenWorks()]).toEqual([["s1 m1"], [], []]);
+  expect(store.remoteAskedActions()).toEqual([reply]);
+  dispatchRemoteCommand({ type: "load_work", ...reply }, ctx);
+  expect([store.remoteThreadIds(), store.remoteOpenWorks()]).toEqual([["s1"], [reply]]);
 });
 
 test("a computer that may only look does not change files for a phone", async () => {

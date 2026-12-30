@@ -1,4 +1,5 @@
 import { expect, open, test } from "nsh/test";
+import en from "../locales/en.json";
 
 test("a thread deleted with the shortcut can be brought back from the notice", async () => {
   const app = await open("../App.tsx", { platform: "macos" });
@@ -31,3 +32,14 @@ test("⌘/ lists the shortcuts and Esc closes the list", async () => {
   await app.wait(50);
   expect(app.texts()).not.toContain("⌃Tab");
 });
+
+for (const [keys, what] of [["mod+n", "a new conversation"], ["mod+l", "the message field"]]) {
+  test(`the shortcut for ${what} leaves the settings, which would hide it`, async () => {
+    const app = await open("../App.tsx", { platform: "macos" });
+    await app.press("label:Settings");
+    expect(app.texts()).toContain(en.settings.backToChat);
+    await app.keyboard.press(keys);
+    await app.wait(300);
+    expect(app.texts()).not.toContain(en.settings.backToChat);
+  });
+}

@@ -90,8 +90,9 @@ interface OpenedSession {
 /** What the client uses of a process. */
 export type AgentProcess = Pick<ChildProcess, "on" | "write" | "end" | "kill">;
 
-function startAgent(spec: AcpServerLaunchSpec, programEnv: string[]): AgentProcess {
-  const options = { lines: true, stdin: "pipe", cwd: spec.cwd || os.homedir() || undefined } as const;
+/** Starts a program that is written to and answers in lines. */
+export function startProgram(spec: Omit<AcpServerLaunchSpec, "key">, programEnv: string[]): AgentProcess {
+  const options = { lines: true, stdin: "pipe", cwd: spec.cwd } as const;
   return detectPlatform() === "windows"
     ? spawn(spec.binaryPath, spec.args, options)
     : spawn("/usr/bin/env", [...programEnv, spec.binaryPath, ...spec.args], options);
@@ -144,6 +145,13 @@ export class CliModeError extends Error {}
 /** A CLI cannot be started in the project folder of the thread. */
 export class CliFolderError extends Error {}
 
+/** The app ended the reply itself, so nothing else may answer in its place. */
+export class ShutdownError extends Error {
+  constructor() {
+    super("Stoa was closed before the answer was done");
+  }
+}
+
 /**
  * Persistent JSON-RPC 2.0 over stdio client for any Agent Client Protocol (ACP v1) server
  * (`agy acp`, `claude-agent-acp`, `codex-acp`, `opencode acp`, etc.).
@@ -184,7 +192,7 @@ export class AcpClient {
     spec: AcpServerLaunchSpec,
     programEnv: string[],
     onDispose?: () => void,
-    child: AgentProcess = startAgent(spec, programEnv),
+    child: AgentProcess = startProgram({ ...spec, cwd: spec.cwd || os.homedir() || undefined }, programEnv),
   ) {
     this.onDispose = onDispose;
     this.child = child;
@@ -898,6 +906,10 @@ export class AcpClient {
 
 const activeClients = new Map<string, AcpClient>();
 const creatingClients = new Map<string, Promise<AcpClient>>();
+let running = new AbortController();
+
+/** Aborts when everything that runs now has to end. */
+export const shutdownSignal = (): AbortSignal => running.signal;
 
 function poolKeyOf(spec: AcpServerLaunchSpec): string {
   return `${spec.key}::${spec.binaryPath}::${spec.cwd ?? ""}`;
@@ -907,19 +919,27 @@ function poolKeyOf(spec: AcpServerLaunchSpec): string {
  * The client for one turn. A client answers one question at a time, so conversations that are answered
  * together each get their own, if possible the one that already knows the conversation.
  */
-export async function claimAcpClient(spec: AcpServerLaunchSpec, sessionId = ""): Promise<AcpClient> {
+export async function claimAcpClient(
+  spec: AcpServerLaunchSpec,
+  sessionId = "",
+  start?: typeof startProgram,
+): Promise<AcpClient> {
   const base = poolKeyOf(spec);
   for (const [key, client] of activeClients) {
     const isSameFolder = key === base || key.startsWith(`${base}::`);
     if (isSameFolder && client.isAlive && client.knownSessions.has(sessionId) && client.claim()) return client;
   }
   for (let n = 1; ; n++) {
-    const client = await getOrCreateAcpClient(spec, n);
+    const client = await getOrCreateAcpClient(spec, n, start);
     if (client.claim()) return client;
   }
 }
 
-export async function getOrCreateAcpClient(spec: AcpServerLaunchSpec, n = 1): Promise<AcpClient> {
+export async function getOrCreateAcpClient(
+  spec: AcpServerLaunchSpec,
+  n = 1,
+  start?: typeof startProgram,
+): Promise<AcpClient> {
   const key = n > 1 ? `${poolKeyOf(spec)}::${n}` : poolKeyOf(spec);
   const existing = activeClients.get(key);
   if (existing && existing.isAlive) {
@@ -928,13 +948,15 @@ export async function getOrCreateAcpClient(spec: AcpServerLaunchSpec, n = 1): Pr
   const pending = creatingClients.get(key);
   if (pending) return pending;
 
+  const shutdown = shutdownSignal();
   const createPromise = userProgramEnv()
     .then((programEnv) => {
+      if (shutdown.aborted) throw new ShutdownError();
       const again = activeClients.get(key);
       if (again && again.isAlive) return again;
       const client = new AcpClient(spec, programEnv, () => {
         if (activeClients.get(key) === client) activeClients.delete(key);
-      });
+      }, start?.(spec, programEnv));
       activeClients.set(key, client);
       return client;
     })
@@ -963,7 +985,11 @@ export async function withAcpClient<T>(spec: AcpServerLaunchSpec, use: (client: 
   }
 }
 
-export function shutdownAllAcpClients(): void {
+/** Ends every CLI at work, also those without an adapter. With `forGood` none starts any more, as when the app quits. */
+export function shutdownAllAcpClients(forGood = false): void {
+  const ending = running;
+  if (!forGood && !ending.signal.aborted) running = new AbortController();
+  ending.abort();
   for (const client of Array.from(activeClients.values())) {
     client.close();
   }

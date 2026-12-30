@@ -1036,7 +1036,8 @@ test("a phone on the same Wi-Fi gets only what it does not have yet", async () =
   expect([other.sessions?.length, other.streamingOverlay?.content]).toEqual([1, "Another"]);
 });
 
-test("through the relay, parts of a reply go out only while every phone can read them", async () => {
+/** The relay as the gateway sees it, with what it was sent. */
+function startFakeRelay() {
   let desktop: Bun.ServerWebSocket<undefined> | undefined;
   const received: E2eeEnvelope[] = [];
   const relay = Bun.serve({
@@ -1054,15 +1055,20 @@ test("through the relay, parts of a reply go out only while every phone can read
       },
     },
   });
+  const say = (msg: object) => desktop?.send(JSON.stringify(msg));
+  const peers = async (...ids: string[]) => {
+    say({ type: "peers", peers: ids.map((id) => ({ id, name: id, platform: "ios", via: "relay" })) });
+    // The state takes another way to the gateway
+    await Bun.sleep(30);
+  };
+  return { relay, received, say, peers };
+}
+
+test("through the relay, parts of a reply go out only while every phone can read them", async () => {
+  const { relay, received, say, peers } = startFakeRelay();
   try {
     const origin = `http://127.0.0.1:${relay.port}`;
     const { send } = await startGateway({ relayOrigin: origin, relayRoomId: "room", desktopSecret: "desk", unwatchedStateMs: 150 });
-    const say = (msg: object) => desktop?.send(JSON.stringify(msg));
-    const peers = async (...ids: string[]) => {
-      say({ type: "peers", peers: ids.map((id) => ({ id, name: id, platform: "ios", via: "relay" })) });
-      // The state takes another way to the gateway
-      await Bun.sleep(30);
-    };
     const lastState = async () => {
       await Bun.sleep(60);
       return (await decryptE2eeJson(received.at(-1) ?? {}, E2EE, "state")) as unknown as RemoteDesktopSnapshot & {
@@ -1101,6 +1107,107 @@ test("through the relay, parts of a reply go out only while every phone can read
     expect((await lastState()).streamingOverlay?.content).toBe("a b c");
     await peers("new");
     expect((await write("a b c d")).streamingOverlay?.content).toBe(" d");
+  } finally {
+    void relay.stop(true);
+  }
+});
+
+test("changed threads go out alone only while every phone can put them together", async () => {
+  const { relay, received, say, peers } = startFakeRelay();
+  try {
+    const origin = `http://127.0.0.1:${relay.port}`;
+    const options = { relayOrigin: origin, relayRoomId: "room", desktopSecret: "desk", allowLan: true };
+    const { base, send } = await startGateway(options);
+    const steps = (n: number) => Array.from({ length: n }, (_, i) => ({ id: `c${i}`, name: "read", args: "x".repeat(2000) }));
+    const threads = (text: string, n: number) => [
+      {
+        id: "a",
+        title: "A",
+        messages: [
+          { id: "m0", role: "user", content: "long ".repeat(20_000) },
+          { id: "m1", role: "assistant", content: text, toolCalls: steps(n) },
+        ],
+      },
+      { id: "b", title: "B", messages: [{ id: "m0", role: "user", content: "other" }] },
+    ];
+    type Sent = RemoteDesktopSnapshot & { _epoch: string };
+    const last = async () => {
+      await Bun.sleep(80);
+      const envelope = received.findLast((m) => m.kind === "state") ?? { ct: "" };
+      const state = (await decryptE2eeJson(envelope, E2EE, "state")) as unknown as Sent;
+      return { state, size: envelope.ct.length, isDelta: "delta" in envelope };
+    };
+    let rev = 0;
+    const change = (n: number) => {
+      rev += 1;
+      const snapshot = { sessionsRev: `v${rev}`, sessions: threads(`text ${n}`, n), streamingOverlay: null };
+      send({ type: "state", snapshot } as unknown as GatewayMessage);
+      return last();
+    };
+    await Bun.sleep(100);
+    const { _epoch } = (await change(1)).state;
+    const tell = async (viewerId: string, more: object) => {
+      say(await encryptE2eeJson({ _epoch, type: "reads_parts", viewerId, ...more }, E2EE, "command"));
+      await Bun.sleep(60);
+    };
+
+    // A phone that is already out there reads parts of a reply, but not of threads
+    await peers("old");
+    await tell("old", {});
+    expect((await change(2)).state.sessions?.length).toBe(2);
+    await peers("new");
+    await tell("new", { sessions: true });
+    const part = await change(3);
+    expect([part.state.sessions, part.isDelta, part.state.sessionsRev]).toEqual([undefined, true, "v3"]);
+    expect(part.state.sessionParts).toEqual({
+      base: "v2",
+      sessions: [
+        {
+          id: "a",
+          title: "A",
+          messages: ["m0", { id: "m1", role: "assistant", content: "text 3", toolCalls: ["c0", "c1", steps(3)[2]] }],
+        },
+        "b",
+      ],
+    });
+    expect(part.size).toBeLessThan(6000);
+    await peers("new", "old");
+    expect((await change(4)).state.sessions?.length).toBe(2);
+    await peers("new");
+    expect((await change(5)).state.sessionParts?.base).toBe("v4");
+
+    // Asked for by a phone that missed something, or that joins
+    await tell("new", { sessions: true, resend: true });
+    const whole = await last();
+    expect([whole.state.sessions?.length, whole.isDelta]).toEqual([2, false]);
+    expect((await change(6)).state.sessionParts?.base).toBe("v5");
+    say({ type: "request_state" });
+    expect((await last()).state.sessions?.length).toBe(2);
+    expect((await change(7)).state.sessions?.length).toBe(2);
+    await peers("new");
+    expect((await change(8)).state.sessionParts?.base).toBe("v7");
+    // What the relay refused is with no phone
+    say({ type: "too_large", limit: 1000 });
+    await Bun.sleep(30);
+    expect((await change(9)).state.sessions?.length).toBe(2);
+    expect((await change(10)).state.sessionParts?.base).toBe("v9");
+    // The relay keeps the last whole state for whoever comes next
+    await peers();
+    const kept = await last();
+    expect([kept.state.sessionsRev, kept.state.sessions?.length, kept.isDelta]).toEqual(["v10", 2, false]);
+
+    const read = async (has: string, more: Record<string, string> = {}) => {
+      const headers = { ...PHONE, "X-Stoa-Has": has, ...more };
+      const { state } = (await (await fetch(`${base}/stoa/v1/status`, { headers })).json()) as { state: E2eeEnvelope };
+      return (await decryptE2eeJson(state, E2EE, "state")) as unknown as Sent;
+    };
+    const reads = { "X-Stoa-Reads": "session-parts" };
+    expect((await read("v9", reads)).sessionParts?.base).toBe("v9");
+    expect((await read("v9")).sessions?.length).toBe(2);
+    expect((await read("v2", reads)).sessions?.length).toBe(2);
+    expect((await read("", reads)).sessions?.length).toBe(2);
+    const same = await read("v10", reads);
+    expect([same.sessions, same.sessionParts]).toEqual([undefined, undefined]);
   } finally {
     void relay.stop(true);
   }

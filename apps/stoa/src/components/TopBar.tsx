@@ -14,6 +14,8 @@ export interface TopBarProps {
   hasNews?: () => boolean;
   remoteDeviceName?: () => string | null;
   remoteConnected?: () => boolean;
+  /** Not connected yet, and nothing has gone wrong so far. */
+  remoteConnecting?: () => boolean;
   modelLabel?: () => string;
   isModelReady?: () => boolean;
   remoteModelLabel?: () => string;
@@ -128,7 +130,7 @@ export function TopBar(props: TopBarProps) {
                 />
                 <Text class="text-xs text-muted-foreground shrink" style={{ numberOfLines: 1 }}>
                   {!props.remoteConnected?.()
-                    ? tr(props.locale?.() ?? "en", "mobileHub.desktopOfflineBar", {
+                    ? tr(props.locale?.() ?? "en", props.remoteConnecting?.() ? "mobileHub.connectingBar" : "mobileHub.desktopOfflineBar", {
                         name: props.remoteDeviceName?.() ?? "",
                       })
                     : props.isWaiting?.()

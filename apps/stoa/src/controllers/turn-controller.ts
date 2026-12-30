@@ -2,6 +2,7 @@ import type { ShowNotice } from "../notice-duration";
 import { batch, untracked } from "nsh";
 import { executeAssistantTurn } from "../harness/agent-runner";
 import { checkServerHealth, restoreKvSlot } from "../inference/client";
+import { answerDrafts } from "../card-drafts";
 import { resolveExactSlashCommand, type SlashCommand } from "../commands";
 import type { SettingsTab } from "../components/EngineDrawer";
 import type { WebSetupDecision } from "../components/WebSetupModal";
@@ -157,6 +158,7 @@ export function createTurnController(hooks: TurnControllerHooks) {
   const queuedEntries: QueuedPrompt[] = [];
   /** On a phone: what was sent during the launch goes to the computer first, and nothing may overtake it. */
   let isAwaitingComputer = false;
+  let isClosing = false;
 
   /** What was asked for during the launch and is no message. */
   const afterLaunch: Array<() => void> = [];
@@ -513,7 +515,7 @@ export function createTurnController(hooks: TurnControllerHooks) {
       }
       const finished = ownThread(sessionId);
       const latest = lastReply(finished);
-      if (!abort.signal.aborted && finished && latest && (latest.content || latest.error)) {
+      if (!abort.signal.aborted && !isClosing && finished && latest && (latest.content || latest.error)) {
         hooks.onNotifyIfBackground(
           tr(store.locale(), latest.error ? "notifications.failed" : "notifications.done", {
             title: titleOf(finished, store.t()),
@@ -625,6 +627,19 @@ export function createTurnController(hooks: TurnControllerHooks) {
     };
     const hasPendingImages = pendingImgs.length > 0;
     if (!text && !hasPendingImages) return;
+    // Queued behind the reply that asks, an answer would never be read
+    const question = fromComposer && isForOpenThread && text ? store.openQuestion() : null;
+    if (question && (isPaired() || !resolveExactSlashCommand(text, store.customSkills()))) {
+      store.draft.set("", composerId);
+      // A phone shows the card again when sending the answer fails
+      answerDrafts.set(question.id, text);
+      question.resolve(text, true);
+      const docs = store.attachedDocs.of(composerId);
+      if (hasPendingImages || (docs.length > 0 && docs !== runs.get(composerId)?.docs)) {
+        showNotice(tr(store.locale(), "notices.answerWithoutFiles"));
+      }
+      return;
+    }
     if (fromComposer) forgetRunRequest(targetSessionId ?? composerId);
 
     if (store.isLaunching() || isAwaitingComputer) {
@@ -804,7 +819,7 @@ export function createTurnController(hooks: TurnControllerHooks) {
 
   /** Starts what waits and can start now. Within a thread nothing overtakes. */
   function drainQueue() {
-    if (store.isLaunching() || isAwaitingComputer) return;
+    if (isClosing || store.isLaunching() || isAwaitingComputer) return;
     const seen = new Set<string>();
     for (const entry of [...queuedEntries]) {
       const { sessionId, waitsForFolder } = entry;
@@ -1053,6 +1068,11 @@ export function createTurnController(hooks: TurnControllerHooks) {
     steerNow,
     discardSessions,
     ensureMessagesLoaded,
+    /** While the app closes, what waits stays where it is and is asked after the next start. */
+    setClosing(closing: boolean): void {
+      isClosing = closing;
+      if (!closing) drainQueue();
+    },
     /** Deals with what was asked for while the app was starting. */
     async startWaiting(): Promise<void> {
       void copies.countAll();

@@ -141,7 +141,9 @@ export function dispatchRemoteCommand(cmd: RemoteIncomingCommand, ctx: RemoteCom
       return;
     }
     case "answer": {
-      store.questions().find((q) => q.id === cmd.questionId)?.resolve(cmd.text);
+      const question = store.questions().find((q) => q.id === cmd.questionId);
+      if (question) question.resolve(cmd.text);
+      else if (cmd.sessionId) dispatchRemoteCommand({ type: "prompt", text: cmd.text, sessionId: cmd.sessionId }, ctx);
       return;
     }
     case "abort": {
@@ -164,10 +166,14 @@ export function dispatchRemoteCommand(cmd: RemoteIncomingCommand, ctx: RemoteCom
     }
     case "load_work": {
       const { sessionId, messageId } = cmd;
-      batch(() => {
-        store.remoteThreadIds.update((ids) => withOpenThread(ids, sessionId));
-        store.remoteOpenWorks.update((open) => withOpenWork(open, { sessionId, messageId }));
-      });
+      if (cmd.actionsOnly) {
+        store.remoteAskedActions.update((asked) => withOpenWork(asked, { sessionId, messageId }));
+      } else {
+        batch(() => {
+          store.remoteThreadIds.update((ids) => withOpenThread(ids, sessionId));
+          store.remoteOpenWorks.update((open) => withOpenWork(open, { sessionId, messageId }));
+        });
+      }
       void ctx.replyActions.look(sessionId, messageId);
       return;
     }

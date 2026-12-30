@@ -70,6 +70,9 @@ export function makeSession(title = ""): Session {
  * matching ChatGPT / Claude Desktop behavior.
  */
 export function openOrCreateEmptyThread(store: AppStore): Session {
+  // It would otherwise open unseen behind them
+  store.drawerOpen.set(false);
+  store.searchOpen.set(false);
   const existingEmpty = store
     .sessions()
     .find(
@@ -339,6 +342,8 @@ export function createAppStore(mobile: boolean) {
   const remoteThreadIds = signal<string[]>([]);
   /** On the computer: replies whose changes and pages phones opened. */
   const remoteOpenWorks = signal<OpenWork[]>([]);
+  /** On the computer: replies of which phones want to know again what can be done with them. */
+  const remoteAskedActions = signal<OpenWork[]>([]);
   /** Threads whose request was accepted but has no message yet, e.g. while their model starts. */
   const startingIds = signal<readonly string[]>([]);
   /** Conversations held with command-line programs outside Stoa: this computer's, or the paired one's. */
@@ -351,12 +356,16 @@ export function createAppStore(mobile: boolean) {
   const workActions = signal<Record<string, WorkActions>>({});
   /** On a phone: the threads and replies it had the computer do something with, until it is told what came of it. */
   const awaitedReports = signal<string[]>([]);
+  /** Those of which nobody knows whether they arrived. They may be asked again, and a report on them is still shown. */
+  const unconfirmedReports = signal<string[]>([]);
   /** On a phone: where the computer's threads work, and where a new one is to. */
   const remotePlaces = signal<Record<string, RemotePlace>>({});
   /** Folders of the computer to choose from; null while it is a version that cannot be asked for one. */
   const remoteFolders = signal<string[] | null>(null);
   /** On a phone: what is missing of the computer's threads, by thread. */
   const remoteCuts = signal<Record<string, RemoteCut>>({});
+  /** On a phone: how many threads of the computer are not listed here. */
+  const remoteHiddenThreads = signal(0);
   /** A phone command failed, so what the phone shows may not be what the desktop has. */
   const remoteStateStale = signal(false);
   /** What waits for the user, the oldest first. A thread can have several of each. */
@@ -372,6 +381,11 @@ export function createAppStore(mobile: boolean) {
   });
   const pendingApproval = computed(() => approvals().find((a) => a.sessionId === askingId()) ?? null);
   const pendingAskUser = computed(() => questions().find((q) => q.sessionId === askingId()) ?? null);
+  /** The question the open thread shows; a request that waits there too is shown first. */
+  const openQuestion = computed(() => {
+    const asked = pendingApproval() ? null : pendingAskUser();
+    return asked?.sessionId === activeSessionId() ? asked : null;
+  });
   const pendingWebSetup = computed(() => webSetups()[0] ?? null);
   /** True when a fullscreen drawer/sheet/modal is covering the conversation page. */
   const overlayActive = signal<boolean>(false);
@@ -604,11 +618,14 @@ export function createAppStore(mobile: boolean) {
     queued,
     remoteThreadIds,
     remoteOpenWorks,
+    remoteAskedActions,
+    remoteHiddenThreads,
     remoteCuts,
     terminalSessions,
     phoneReports,
     remotePlaces,
     awaitedReports,
+    unconfirmedReports,
     workActions,
     remoteFolders,
     isTerminalListWanted,
@@ -623,6 +640,7 @@ export function createAppStore(mobile: boolean) {
     pendingWebSetup,
     overlayActive,
     asksInPage,
+    openQuestion,
     taskActivity,
     shortcutsOpen,
     activeSession,
@@ -727,6 +745,7 @@ export function showOwnWork(store: AppStore, work: Partial<OwnWork> = untracked(
 /** Drops the mirrored desktop threads and brings this device's own back. */
 export function restoreLocalSessions(store: AppStore): void {
   showOwnWork(store);
+  store.remoteHiddenThreads.set(0);
   const own = store.localThreadsStash();
   if (!own) return;
   batch(() => {

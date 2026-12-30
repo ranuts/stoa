@@ -819,13 +819,17 @@ interface BackupIndex {
   dir: string;
   /** Backup files by tool call. */
   files: Map<string, string>;
-  /** Those asked for so far; the old text stays in memory only where a diff needs it. */
-  entries: Map<string, SavedBackup | "loading">;
+  /** Those asked for so far, or their reading; the old text stays in memory only where a diff needs it. */
+  entries: Map<string, SavedBackup | Promise<void>>;
+  /** Until it ends, a backup that is not among the files may still turn up. */
+  listing: Promise<void> | null;
 }
 
 let backupIndex: BackupIndex | null = null;
 const backupVersion = signal(0);
 const backupsChanged = () => backupVersion.update((v) => v + 1);
+/** Another number whenever backups become known or change. */
+export const backupsRevision = (): number => backupVersion();
 let loadedTimer: ReturnType<typeof setTimeout> | null = null;
 /** A reply can have written many files; what depends on their backups looks again once, not for each. */
 const backupLoaded = () => {
@@ -843,9 +847,9 @@ function openBackups(): BackupIndex | null {
   if (!process.dataDir) return null;
   const dir = `${process.dataDir}/undo`;
   if (backupIndex?.dir === dir) return backupIndex;
-  const index: BackupIndex = { dir, files: new Map(), entries: new Map() };
+  const index: BackupIndex = { dir, files: new Map(), entries: new Map(), listing: null };
   backupIndex = index;
-  void (async () => {
+  index.listing = (async () => {
     const cutoff = Date.now() - BACKUP_MAX_AGE_MS;
     for (const name of await fs.readdir(dir).catch(() => [] as string[])) {
       const file = `${dir}/${name}`;
@@ -853,6 +857,7 @@ function openBackups(): BackupIndex | null {
       if (stat && stat.mtimeMs < cutoff) await fs.unlink(file).catch(() => undefined);
       else index.files.set(name.split(".")[1] ?? "", file);
     }
+    index.listing = null;
     backupsChanged();
   })();
   return index;
@@ -866,15 +871,15 @@ const MAX_CACHED_TEXT_CHARS = 64 * 1024 * 1024;
  * Only the old texts go when there are too many. An entry that went would be read again by the
  * screen that shows it, which would push out the next one, without end.
  */
-function putCachedBackup(index: BackupIndex, toolCallId: string, value: SavedBackup | "loading"): void {
+function putCachedBackup(index: BackupIndex, toolCallId: string, value: SavedBackup | Promise<void>): void {
   index.entries.delete(toolCallId);
   index.entries.set(toolCallId, value);
-  if (value === "loading" || !value.previousContent) return;
-  const sizeOf = (e: SavedBackup | "loading") => (e === "loading" ? 0 : (e.previousContent?.length ?? 0));
+  if (value instanceof Promise || !value.previousContent) return;
+  const sizeOf = (e: SavedBackup | Promise<void>) => (e instanceof Promise ? 0 : (e.previousContent?.length ?? 0));
   let total = [...index.entries.values()].reduce((sum, e) => sum + sizeOf(e), 0);
   for (const [id, entry] of index.entries) {
     if (total <= MAX_CACHED_TEXT_CHARS) return;
-    if (entry === "loading" || id === toolCallId) continue;
+    if (entry instanceof Promise || id === toolCallId) continue;
     total -= sizeOf(entry);
     index.entries.set(id, { ...entry, previousContent: undefined });
   }
@@ -885,22 +890,39 @@ function savedBackup(toolCallId: string): SavedBackup | null {
   backupVersion();
   const index = openBackups();
   const entry = index?.entries.get(toolCallId);
-  if (entry) return entry === "loading" ? null : entry;
+  if (entry) return entry instanceof Promise ? null : entry;
   const file = index?.files.get(toolCallId);
   if (!index || !file) return null;
-  putCachedBackup(index, toolCallId, "loading");
-  void fs
+  // Saved, undone, moved or deleted in the meantime, it is no longer what was read
+  const isCurrent = () => index.entries.get(toolCallId) === reading;
+  const reading: Promise<void> = fs
     .readFile(file, "utf8")
     .then((raw) => {
-      putCachedBackup(index, toolCallId, withoutUnusedText(JSON.parse(raw) as SavedBackup));
-      backupLoaded();
+      const backup = withoutUnusedText(JSON.parse(raw) as SavedBackup);
+      if (isCurrent()) putCachedBackup(index, toolCallId, backup);
     })
     .catch(() => {
+      if (!isCurrent()) return;
       // An unreadable backup is no backup
-      index.files.delete(toolCallId);
       index.entries.delete(toolCallId);
-    });
+      if (index.files.get(toolCallId) === file) index.files.delete(toolCallId);
+    })
+    .then(backupLoaded);
+  putCachedBackup(index, toolCallId, reading);
   return null;
+}
+
+/** Waits until all that is known of these calls' backups is read. An unreadable one counts as missing. */
+export async function loadBackups(toolCallIds: string[]): Promise<void> {
+  const index = openBackups();
+  if (!index) return;
+  await index.listing;
+  await Promise.all(
+    toolCallIds.map((id) => {
+      savedBackup(id);
+      return index.entries.get(id);
+    }),
+  );
 }
 
 /** Reads what a write is about to change; null when it could not be put back faithfully. */
@@ -960,6 +982,7 @@ export async function deleteThreadBackups(
 ): Promise<void> {
   const index = openBackups();
   if (!index) return;
+  await index.listing;
   const names = (await fs.readdir(index.dir).catch(() => [] as string[])).filter((name) =>
     name.startsWith(threadPrefix(sessionId)),
   );
@@ -986,6 +1009,7 @@ export async function deleteThreadBackups(
 export async function moveThreadBackups(sessionId: string, from: string, to: string): Promise<void> {
   const index = openBackups();
   if (!index) return;
+  await index.listing;
   const names = await fs.readdir(index.dir).catch(() => [] as string[]);
   for (const name of names.filter((n) => n.startsWith(threadPrefix(sessionId)))) {
     const file = `${index.dir}/${name}`;
@@ -1001,6 +1025,7 @@ export async function moveThreadBackups(sessionId: string, from: string, to: str
 export async function dropBackupsIn(sessionId: string, folder: string): Promise<void> {
   const index = openBackups();
   if (!index) return;
+  await index.listing;
   const names = await fs.readdir(index.dir).catch(() => [] as string[]);
   for (const name of names.filter((n) => n.startsWith(threadPrefix(sessionId)))) {
     const file = `${index.dir}/${name}`;
@@ -1037,10 +1062,11 @@ export function isEarlierTextKnown(toolCallId: string): boolean {
   return Boolean(entry && (!entry.existed || entry.previousContent !== undefined));
 }
 
-/** Read from the disk right now: what is made of it has to be made again. */
+/** Looked for or read right now: what is made of it has to be made again. */
 export function isBackupLoading(toolCallId: string): boolean {
-  savedBackup(toolCallId);
-  return openBackups()?.entries.get(toolCallId) === "loading";
+  if (savedBackup(toolCallId)) return false;
+  const index = openBackups();
+  return Boolean(index && (index.listing || index.entries.has(toolCallId)));
 }
 
 /** What the file held before it was rewritten; null when it is new or that text was not kept. */
@@ -1064,11 +1090,12 @@ export function onWriteUndone(listener: ((toolCallId: string) => void) | null): 
 
 /** Restores the pre-write file state (or removes a newly created file). */
 export async function undoFileWrite(toolCallId: string): Promise<UndoFileWriteResult> {
+  await loadBackups([toolCallId]);
   const index = openBackups();
   const file = index?.files.get(toolCallId);
   const noBackup: UndoFileWriteResult = { ok: false, code: "no_backup", message: "No backup available to undo" };
   const known = index?.entries.get(toolCallId);
-  const isUndone = known && known !== "loading" && known.undone;
+  const isUndone = known && !(known instanceof Promise) && known.undone;
   if (!index || !file) return noBackup;
   try {
     const raw = await fs.readFile(file, "utf8").catch(() => null);

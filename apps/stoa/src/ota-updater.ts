@@ -63,10 +63,12 @@ export function getRunningBuildLabel(): string {
 const RESTART_CONFIRM_MS = 10_000;
 let restartAskedAt = 0;
 let beforeRestartHook: (() => Promise<void>) | null = null;
+let restartFailedHook: (() => void) | null = null;
 
 /** Registers a cleanup/flush hook invoked before `restartToPackage()` terminates the process. */
-export function registerBeforeOtaRestart(hook: (() => Promise<void>) | null): () => void {
+export function registerBeforeOtaRestart(hook: (() => Promise<void>) | null, onFailed: (() => void) | null = null): () => void {
   beforeRestartHook = hook;
+  restartFailedHook = onFailed;
   return () => {
     if (beforeRestartHook === hook) beforeRestartHook = null;
   };
@@ -97,6 +99,7 @@ export async function applyDownloadedOta(
     }
     await restartToPackage();
   } catch (err) {
+    restartFailedHook?.();
     const msg = err instanceof Error ? err.message : String(err);
     onNotice(tr(locale, "ota.restartFailed", { error: msg.slice(0, 100) }), true);
   }

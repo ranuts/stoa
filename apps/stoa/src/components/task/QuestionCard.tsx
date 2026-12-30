@@ -2,11 +2,8 @@ import { effect, Scroll, signal, Text, View } from "nsh";
 import { Input } from "nsh/base";
 import { tr, type I18nKey, type Locale } from "../../i18n";
 import { isDesktopPlatform } from "../../platform";
-import { createCardDrafts } from "../../card-drafts";
+import { answerDrafts as drafts } from "../../card-drafts";
 import type { PendingAskUserState } from "../../harness/approvals";
-
-/** What was typed but not sent, by question: opening another conversation unmounts the card. */
-const drafts = createCardDrafts<string>();
 
 /** A question the item cannot go on without, answered where the item is shown. */
 export function QuestionCard(props: {

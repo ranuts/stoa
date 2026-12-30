@@ -8,10 +8,10 @@ import {
   textSince,
 } from "@stoa/core/protocol";
 import { forwardCommand } from "./commands.ts";
-import { latestState, latestWireState } from "./desktop-state.ts";
+import { latestState, latestWireState, withSessionParts } from "./desktop-state.ts";
 import { openCommand, seal, type PhoneCommand } from "./envelope.ts";
 import { config, onShutdown, tellHost } from "./host.ts";
-import { addPartReader, canSendParts, hasNoRelayPhone, relayPhoneJoins, setRelayPeers } from "./peers.ts";
+import { addPartReader, canSendParts, canSendSessionParts, hasNoRelayPhone, relayPhoneJoins, setRelayPeers } from "./peers.ts";
 import { captureScreenFrame, executeScreenInput, SCREEN_OFF } from "./screen.ts";
 import { COMPANION_TOKEN, E2EE_KEY, isScreenShared, trimSlash } from "./settings.ts";
 import { errorText } from "./util.ts";
@@ -185,6 +185,10 @@ const WHOLE_TEXT_EVERY_MS = 10_000;
 let sentText: HeldText | null = null;
 let sentModels = "";
 let wholeSentAt = 0;
+/** The version of the threads that every phone has. */
+let sentSessionsRev = "";
+/** The state that the relay keeps for phones that join has older threads than the phones here. */
+let isKeptStateOld = false;
 
 /** Leaves out what every phone already has. */
 function withoutSent(snap: RemoteDesktopSnapshot, isDelta: boolean): RemoteDesktopSnapshot {
@@ -221,11 +225,16 @@ function sendState(full: boolean): void {
   unwatchedTimer = undefined;
   const snap = full ? latestState() : latestWireState();
   if (!openSocket() || !snap) return;
-  const isDelta = !full && !snap.sessions;
   // One after another, so a small update cannot overtake the larger one before it
   stateSends = stateSends
     .then(async () => {
-      const enc = await seal({ ...withoutSent(snap, isDelta), sentAt: Date.now() }, "state", isDelta);
+      const next = !full && canSendSessionParts() ? withSessionParts(snap, sentSessionsRev) : snap;
+      const isDelta = !full && !next.sessions;
+      if (snap.sessions) {
+        sentSessionsRev = snap.sessionsRev;
+        isKeptStateOld = isDelta;
+      }
+      const enc = await seal({ ...withoutSent(next, isDelta), sentAt: Date.now() }, "state", isDelta);
       openSocket()?.send(JSON.stringify(enc));
     })
     .catch(() => {
@@ -265,7 +274,8 @@ function notifyRelay(): void {
 async function runCommand(cmd: PhoneCommand): Promise<CommandAnswer> {
   const { type, action } = cmd;
   if (type === "reads_parts") {
-    addPartReader(viewerOf(cmd));
+    addPartReader(viewerOf(cmd), cmd.sessions === true);
+    if (cmd.resend === true) sendState(true);
     return { ok: true };
   }
   if (type === "screen_control") {
@@ -309,10 +319,16 @@ function receive(sock: WebSocket, raw: string): void {
     relayPhoneJoins();
     sendState(true);
   }
-  else if (msg?.type === "too_large") tellHost({ __stoa_too_large: msg.limit });
+  else if (msg?.type === "too_large") {
+    // No phone got it, so nothing can build on it
+    sentSessionsRev = "";
+    wholeSentAt = 0;
+    tellHost({ __stoa_too_large: msg.limit });
+  }
   else if (msg?.type === "no_viewers") stopScreenStream();
   else if (msg?.type === "peers") {
     if (Array.isArray(msg.peers)) setRelayPeers(msg.peers);
+    if (isKeptStateOld && hasNoRelayPhone()) sendState(true);
   }
   else if (msg?.type === "e2ee") {
     const { iv } = msg;

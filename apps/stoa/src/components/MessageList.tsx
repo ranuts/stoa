@@ -10,6 +10,7 @@ import type { ProcessView } from "../storage";
 import { parseStreamingBlocksCached } from "../stream-smooth";
 import { getMonoFontFamily } from "../theme";
 import type { ArtifactItem, ChatMessage, TurnMetrics } from "../types";
+import { ConnectionNote } from "./ConnectionNote";
 import { Icon } from "./Icon";
 import { openActionMenu, type ActionMenuItem } from "./ui/ActionMenu";
 import { MarkdownBlocks } from "./MarkdownBlocks";
@@ -32,6 +33,9 @@ export interface MessageListProps {
   sessionId?: () => string;
   messagesLoaded?: () => boolean;
   loadFailed?: () => boolean;
+  /** Why the computer that has the thread cannot be asked for it, or an empty text. */
+  offlineReason?: () => string;
+  onRetryLoad?: () => void;
   /** Older messages that this phone did not get from the computer. */
   olderOnComputer?: () => number;
   messages: () => ChatMessage[];
@@ -350,11 +354,13 @@ export function MessageList(props: MessageListProps) {
         else={
           <View class="flex-1 items-center justify-center px-6">
             <If
-              when={!props.loadFailed?.()}
+              when={!props.loadFailed?.() && !props.offlineReason?.()}
               else={
-                <Text class="text-sm text-muted-foreground text-center">
-                  {tr(props.locale?.() ?? "en", "notices.threadReadFailed")}
-                </Text>
+                <ConnectionNote
+                  locale={() => props.locale?.() ?? "en"}
+                  text={() => props.offlineReason?.() || tr(props.locale?.() ?? "en", "notices.threadReadFailed")}
+                  onRetry={() => props.onRetryLoad?.()}
+                />
               }
             >
               <View class="w-full max-w-2xl flex-col gap-3 opacity-60">
