@@ -1410,6 +1410,11 @@
     "maybeOpen": "If the conversation is still open in the terminal, exit it there first, so that the two do not work at once.",
     "wentOn": "What was said in the terminal since then could not be matched and is not shown here; the assistant knows it."
   },
+  "result": {
+    "more": "And {{count}} more",
+    "notCommitted": "Not committed yet, on {{branch}}",
+    "commitTitle": "Commit the changes"
+  },
   "commit": {
     "start": "Commit…",
     "message": "Commit message",

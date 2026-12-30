@@ -74,6 +74,7 @@ import {
   type QueuedPrompt,
 } from "./src/controllers/turn-controller";
 import { createVoiceController } from "./src/controllers/voice-controller";
+import { createNewestResult } from "./src/controllers/newest-result";
 import { createWorkSheet } from "./src/controllers/work-sheet";
 import { detectedCliAgents, isInsideHome, type DetectedCliAgent } from "./src/cli-backend";
 import { registerDesktopBridge } from "./src/desktop-bridge";
@@ -827,6 +828,11 @@ function App() {
     if (kept.length < all.length) showNotice(tr(store.locale(), "remoteProblem.tooManyImages"));
   }
   const workSheet = createWorkSheet({
+    store,
+    isMirroring: () => paired() && store.localThreadsStash() !== null,
+    requestWork: requestRemoteWork,
+  });
+  const newestResult = createNewestResult({
     store,
     isMirroring: () => paired() && store.localThreadsStash() !== null,
     requestWork: requestRemoteWork,
@@ -1687,6 +1693,8 @@ function App() {
                   if (!workSheet.openFile(path)) showNotice(tr(store.locale(), "workSheet.onlyChanged"), true);
                 }}
                 onOpenDeliverables={workSheet.openChanges}
+                newestResult={isMobilePlatform() ? newestResult : undefined}
+                onCommitResult={workSheet.openCommit}
                 forkOriginCount={() => store.activeSession().forkOriginCount}
                 activeSourcesMsgId={() => activeSourcesPanel()?.msgId ?? null}
                 onToggleSources={toggleSources}

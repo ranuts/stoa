@@ -1410,6 +1410,11 @@
     "maybeOpen": "如果终端里还开着这个对话，请先退出，免得两边同时改。",
     "wentOn": "终端里后来说的内容没能对上，这里没有显示；助手记得。"
   },
+  "result": {
+    "more": "还有 {{count}} 个文件",
+    "notCommitted": "还没提交，在 {{branch}} 分支",
+    "commitTitle": "提交改动"
+  },
   "commit": {
     "start": "提交…",
     "message": "提交说明",

@@ -6,6 +6,8 @@ import type { ArtifactItem, MessageWork } from "../types";
 
 export type WorkSheetView =
   | { kind: "changes"; path?: string }
+  /** Only the form for a commit. */
+  | { kind: "commit" }
   | { kind: "artifact"; artifact: ArtifactItem };
 
 /** The changed file a link means. A link may be relative where the change is not, or the reverse. */
@@ -48,6 +50,23 @@ export function createWorkSheet(opts: {
   /** The computer stops sending a reply's content once others are opened. */
   const received = signal<{ messageId: string; work: MessageWork } | null>(null);
 
+  /** A commit message that was changed. It outlives the page, since a hook may refuse the commit. */
+  const commitDraft = signal<string | null>(null);
+  const draftFor = signal<string | null>(null);
+  const committed = computed(() => {
+    const now = store.workActions()[draftFor() ?? ""];
+    return now ? `${draftFor()}:${now.done?.hash ?? ""}` : null;
+  });
+  // The page is closed when the commit goes through
+  let earlier: string | null = null;
+  effect(() => {
+    const now = committed();
+    if (now === null || now === earlier) return;
+    const isSameReply = earlier?.split(":")[0] === now.split(":")[0];
+    earlier = now;
+    if (isSameReply) untracked(() => commitDraft.set(null));
+  });
+
   /** What the computer is undoing, by reply: one file, or all of them. It goes on while the page is closed. */
   const undoing = signal<Record<string, { path?: string }>>({});
   effect(() => {
@@ -72,6 +91,8 @@ export function createWorkSheet(opts: {
   });
   const isMissing = computed(() => Boolean(opened()?.messageId) && work() === null);
   const status = (): WorkSheetStatus => {
+    // The form needs no diffs, and those may take longer or be too long to send
+    if (opened()?.view.kind === "commit" && store.workActions()[opened()?.messageId ?? ""]) return "ready";
     if (!isMissing()) return "ready";
     // The reply itself may be missing here too: the computer sends it along with its work
     if (hasFailed() || !isMirroring()) return "failed";
@@ -110,9 +131,11 @@ export function createWorkSheet(opts: {
     void opts.requestWork(cfg, store.activeSessionId(), messageId).catch(() => undefined);
   };
   const open = (messageId: string | null, view: WorkSheetView) => {
+    if (messageId !== draftFor()) commitDraft.set(null);
+    draftFor.set(messageId);
     hasFailed.set(false);
     opened.set({ sessionId: store.activeSessionId(), messageId, view });
-    if (messageId && view.kind === "changes" && work() !== null) refresh(messageId);
+    if (messageId && view.kind !== "artifact" && work() !== null) refresh(messageId);
   };
 
   return {
@@ -139,6 +162,8 @@ export function createWorkSheet(opts: {
     work,
     status,
     openChanges: (messageId: string, path?: string) => open(messageId, { kind: "changes", path }),
+    openCommit: (messageId: string) => open(messageId, { kind: "commit" }),
+    commitDraft,
     /** Without a reply's id the artifact's own content is shown. */
     openArtifact: (artifact: ArtifactItem, messageId?: string) =>
       open(messageId ?? null, { kind: "artifact", artifact }),

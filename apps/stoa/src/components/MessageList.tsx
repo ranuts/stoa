@@ -13,6 +13,8 @@ import type { ArtifactItem, ChatMessage, TurnMetrics } from "../types";
 import { Icon } from "./Icon";
 import { openActionMenu, type ActionMenuItem } from "./ui/ActionMenu";
 import { MarkdownBlocks } from "./MarkdownBlocks";
+import type { NewestResult } from "../controllers/newest-result";
+import { ResultCard } from "./task/ResultCard";
 import { ResultHeader } from "./task/ResultHeader";
 import { ReplyOutcome } from "./ReplyOutcome";
 import { RunningSteps } from "./task/RunningSteps";
@@ -54,7 +56,10 @@ export interface MessageListProps {
   /** The reply's id comes with what it published; a code block has none. */
   onOpenArtifact?: (artifact: ArtifactItem, messageId?: string) => void;
   onOpenWorkspaceFile?: (path: string, line?: number) => void;
-  onOpenDeliverables?: (messageId: string) => void;
+  onOpenDeliverables?: (messageId: string, path?: string) => void;
+  /** Given on a phone, where the newest reply shows more of what it changed. */
+  newestResult?: NewestResult;
+  onCommitResult?: (messageId: string) => void;
   forkOriginCount?: () => number | undefined;
   activeSourcesMsgId?: () => string | null;
   onToggleSources?: (msgId: string, sources: NonNullable<ChatMessage["sources"]>) => void;
@@ -439,6 +444,7 @@ export function MessageList(props: MessageListProps) {
           });
           const changedNames = () =>
             (msg().deliverables ?? []).map((d) => d.path.split(/[/\\]/).pop() || d.path);
+          const showsResult = () => !isUser() && !isStreamingThis() && changedNames().length > 0;
           const isEditing = computed(() => editingMsgId() === msg().id);
           // Push newly sent turn cleanly into view with ample reading canvas below,
           // matching ChatGPT / Claude / DeepSeek conversation spacing.
@@ -643,7 +649,21 @@ export function MessageList(props: MessageListProps) {
                       />
 
                       {/* After the text: that is where a phone stands when a reply ends */}
-                      <If when={!isUser() && !isStreamingThis() && changedNames().length > 0}>
+                      <If when={showsResult() && isLastMessage() ? props.newestResult : undefined}>
+                        {(result) => (
+                          <View class="mt-4">
+                            <ResultCard
+                              locale={currentLocale}
+                              reply={msg}
+                              result={untracked(result)}
+                              wasRunning={wasRunning}
+                              onOpen={(path) => props.onOpenDeliverables?.(msg().id, path)}
+                              onCommit={() => props.onCommitResult?.(msg().id)}
+                            />
+                          </View>
+                        )}
+                      </If>
+                      <If when={showsResult() && !(isLastMessage() && props.newestResult)}>
                         <View class="mt-4 rounded-2xl bg-secondary border border-border/60">
                           <ResultHeader
                             locale={currentLocale}

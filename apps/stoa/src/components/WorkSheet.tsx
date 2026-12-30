@@ -41,8 +41,11 @@ export function WorkSheet(props: {
     return asked?.content ? asked : null;
   });
   const fileCount = () => sheet.work()?.files.length ?? 0;
+  const isCommit = () => sheet.view()?.kind === "commit";
   const title = () =>
-    artifactView()?.title ?? (fileCount() === 1 ? L("task.fileChanged") : L("task.filesChanged", { count: fileCount() }));
+    (isCommit() ? L("result.commitTitle") : artifactView()?.title) ?? (fileCount() === 1 ? L("task.fileChanged") : L("task.filesChanged", { count: fileCount() }));
+
+  const heading = () => (sheet.status() === "ready" || artifactView() || isCommit() ? title() : L("workSheet.changes"));
 
   return (
     <If when={sheet.view()}>
@@ -60,7 +63,7 @@ export function WorkSheet(props: {
           }`}
           role="dialog"
           focusable={false}
-          accessibilityLabel={title()}
+          accessibilityLabel={heading()}
           style={{ paddingBottom: Math.max(keyboardFrame().height, safeArea().bottom) }}
           onPress={() => {}}
         >
@@ -74,7 +77,7 @@ export function WorkSheet(props: {
             <View class="w-9 h-1 rounded-full bg-muted-foreground/30 self-center" />
             <View class="h-11 flex-row items-center justify-between gap-3">
               <Text class="flex-1 text-base font-medium text-foreground" style={{ numberOfLines: 1 }}>
-                {sheet.status() === "ready" || artifactView() ? title() : L("workSheet.changes")}
+                {heading()}
               </Text>
               <View
                 role="button"
@@ -88,6 +91,7 @@ export function WorkSheet(props: {
           </View>
           <If when={sheet.status() === "ready"} else={<Waiting L={L} sheet={sheet} />}>
             <If when={artifactView()} else={
+              <If when={isCommit()} else={
                 <Changes
                   locale={props.locale}
                   L={L}
@@ -97,6 +101,9 @@ export function WorkSheet(props: {
                   onCommit={props.onCommit}
                   onSendComments={props.onSendComments}
                 />
+              }>
+                <Commit locale={props.locale} sheet={sheet} suggested={props.suggested} onCommit={props.onCommit} />
+              </If>
               }>
               <If when={artifact()} else={<Note text={L(made() ? "workSheet.tooLong" : "workSheet.failed")} />}>
                 {(art) => <Artifact L={L} artifact={art} onNotice={props.onNotice} />}
@@ -271,6 +278,7 @@ function Changes(props: {
             locale={props.locale}
             actions={actions}
             suggested={props.suggested}
+            draft={sheet.commitDraft}
             busy={sheet.isBusy}
             large
             onCommit={(wanted) => props.onCommit?.(wanted)}
@@ -302,6 +310,34 @@ function Changes(props: {
       </View>
     </If>
     </View>
+  );
+}
+
+/** Asked for from the card of a reply, where the files are in sight already. */
+function Commit(props: {
+  locale: () => Locale;
+  sheet: WorkSheetController;
+  suggested?: () => string;
+  onCommit?: (wanted: CommitRequest) => void;
+}) {
+  const { sheet } = props;
+  const actions = () => (sheet.isLocked() ? null : sheet.actions());
+  const hasPanel = () => sheet.isBusy() || Boolean(actions()?.offer || actions()?.done);
+  return (
+    <If when={hasPanel()} else={<Note text={tr(props.locale(), sheet.isLocked() ? "workSheet.onlyLooking" : "commit.nothing")} />}>
+    <Scroll class="shrink" contentClass="px-4 pb-4 flex-col" keyboardShouldPersistTaps="handled">
+      <CommitPanel
+        locale={props.locale}
+        actions={actions}
+        suggested={props.suggested ?? (() => "")}
+        draft={sheet.commitDraft}
+        busy={sheet.isBusy}
+        large
+        onClose={sheet.close}
+        onCommit={(wanted) => props.onCommit?.(wanted)}
+      />
+    </Scroll>
+    </If>
   );
 }
 

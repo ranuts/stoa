@@ -1,5 +1,5 @@
 import type { WorkActions } from "@stoa/core/protocol";
-import { effect, type JSX, openUrl, signal, Text, untracked, View } from "nsh";
+import { effect, type JSX, openUrl, signal, type Signal, Text, untracked, View } from "nsh";
 import { Input } from "nsh/base";
 import type { CommitRequest } from "../../commit-request";
 import { tr, type I18nKey, type Locale } from "../../i18n";
@@ -12,28 +12,37 @@ export function CommitPanel(props: {
   busy: () => boolean;
   /** Room for fingers. */
   large?: boolean;
+  /** Where a changed message is kept, when it has to outlive the panel. */
+  draft?: Signal<string | null>;
+  /** The form is all there is: it is open, and this closes it. */
+  onClose?: () => void;
   onCommit: (wanted: CommitRequest) => void;
   /** Another action, shown at the end of its row while nothing is being written. */
   aside?: () => JSX.Element;
 }) {
   const L = (k: I18nKey, p?: Record<string, string | number>) => tr(props.locale(), k, p);
-  const isOpen = signal(false);
+  const isOpen = signal(Boolean(props.onClose));
+  const close = () => (props.onClose ? props.onClose() : isOpen.set(false));
   /** Null until the user changes what is suggested. */
-  const written = signal<string | null>(null);
+  const written = props.draft ?? signal<string | null>(null);
   const message = () => written() ?? props.suggested();
   const offer = () => props.actions()?.offer ?? null;
   const done = () => props.actions()?.done ?? null;
 
   // Kept until it is committed: a hook may refuse it
+  let earlier = untracked(done)?.hash;
   effect(() => {
-    if (done()?.hash) untracked(() => written.set(null));
+    const hash = done()?.hash;
+    if (hash === earlier) return;
+    earlier = hash;
+    if (hash) untracked(() => written.set(null));
   });
 
   const commit = (branch: string, opensPr: boolean) => {
     const text = message().trim() || L("commit.defaultMessage");
     if (props.busy()) return;
-    isOpen.set(false);
     props.onCommit({ message: text, branch, opensPr });
+    close();
   };
   const button = (label: string, onPress: () => void, isMain = false) => (
     <View
@@ -100,7 +109,7 @@ export function CommitPanel(props: {
                 {o().canOpenPr && o().isMain ? ` ${L("commit.ownBranch")}` : ""}
               </Text>
               <View class="flex-row flex-wrap justify-end gap-2">
-                {button(L("common.cancel"), () => isOpen.set(false))}
+                {button(L("common.cancel"), close)}
                 <If when={o().canOpenPr}>{button(L("commit.withPr"), () => commit(o().branch, true))}</If>
                 {button(L("commit.only"), () => commit(o().branch, false), true)}
               </View>
