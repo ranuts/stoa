@@ -13,7 +13,6 @@ import {
 } from "nsh";
 import { Input } from "nsh/base";
 import { tr, type I18nKey } from "../i18n";
-import { hapticSelection } from "../mobile-haptics";
 import {
   getRunningBuildLabel,
   otaProgressPct,
@@ -328,7 +327,6 @@ export function EngineDrawer(props: SettingsModalProps) {
                               idx() < MOBILE_PRIMARY_NAV.length - 1 ? "border-b border-border/50" : ""
                             }`}
                             onPress={() => {
-                              hapticSelection();
                               props.onSelectTab(item().id);
                               setMobileDetailOpen(true);
                             }}
@@ -367,7 +365,6 @@ export function EngineDrawer(props: SettingsModalProps) {
                               idx() < MOBILE_PREFS_NAV.length - 1 ? "border-b border-border/50" : ""
                             }`}
                             onPress={() => {
-                              hapticSelection();
                               props.onSelectTab(item().id);
                               setMobileDetailOpen(true);
                             }}
@@ -402,7 +399,6 @@ export function EngineDrawer(props: SettingsModalProps) {
                       role="button"
                       class="px-4 min-h-14 py-2.5 flex-row items-center justify-between gap-3 active:bg-muted/70 border-b border-border/50"
                       onPress={() => {
-                        hapticSelection();
                         props.onSelectTab("advanced");
                         setMobileDetailOpen(true);
                       }}
@@ -418,10 +414,7 @@ export function EngineDrawer(props: SettingsModalProps) {
                     <View
                       role="button"
                       class="px-4 min-h-14 py-2.5 flex-row items-center justify-between gap-3 active:bg-muted/70"
-                      onPress={() => {
-                        hapticSelection();
-                        props.onCheckUpdates();
-                      }}
+                      onPress={() => props.onCheckUpdates()}
                     >
                       <View class="flex-row items-center gap-3 flex-1 min-w-0">
                         <View class="w-6 items-center">

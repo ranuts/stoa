@@ -1,12 +1,12 @@
 import { Clipboard, signal, Text, View } from "nsh";
 import { Input } from "nsh/base";
 import { tr, type I18nKey, type Locale } from "../i18n";
-import { hapticImpact, hapticSelection } from "../mobile-haptics";
 import { Icon } from "./Icon";
 
 export interface PairComputerFormProps {
   locale: () => Locale;
-  onPairLink: (rawLink: string) => void;
+  /** Whether the link was a pairing link. */
+  onPairLink: (rawLink: string) => boolean;
   onPairByPin?: (hostOrIp: string, pin: string) => Promise<boolean>;
   onNotice: (msg: string) => void;
   /** Called once a way to connect was used. */
@@ -24,14 +24,16 @@ export function PairComputerForm(props: PairComputerFormProps) {
   const L = (k: I18nKey) => tr(props.locale(), k);
   const otherWays = signal(props.otherWaysOpen ?? false);
   const linkInput = signal("");
+  const isLinkWrong = signal(false);
   const hostInput = signal("");
   const pinInput = signal("");
   const pinBusy = signal(false);
 
   const pairLink = (raw: string) => {
-    hapticImpact("medium");
-    props.onPairLink(raw);
-    props.onDone?.();
+    const isPaired = props.onPairLink(raw);
+    isLinkWrong.set(!isPaired);
+    linkInput.set(isPaired ? "" : raw);
+    if (isPaired) props.onDone?.();
   };
 
   const pasteLink = () => {
@@ -44,9 +46,7 @@ export function PairComputerForm(props: PairComputerFormProps) {
 
   const submitLink = () => {
     const text = linkInput().trim();
-    if (!text) return;
-    linkInput.set("");
-    pairLink(text);
+    if (text) pairLink(text);
   };
 
   const submitPin = () => {
@@ -61,13 +61,13 @@ export function PairComputerForm(props: PairComputerFormProps) {
       props.onNotice(L("mobileNav.pinRelayNotice"));
       return;
     }
-    hapticImpact("medium");
     pinBusy.set(true);
     void props
       .onPairByPin(host, pinInput())
       .then((ok) => {
+        if (!ok) return;
         pinInput.set("");
-        if (ok) props.onDone?.();
+        props.onDone?.();
       })
       .finally(() => pinBusy.set(false));
   };
@@ -93,10 +93,7 @@ export function PairComputerForm(props: PairComputerFormProps) {
         role="button"
         accessibilityState={{ expanded: otherWays() }}
         class="min-h-11 flex-row items-center justify-between gap-2 border-t border-border/50 pt-2 active:opacity-70"
-        onPress={() => {
-          hapticSelection();
-          otherWays.update((v) => !v);
-        }}
+        onPress={() => otherWays.update((v) => !v)}
       >
         <Text class="text-sm text-muted-foreground">{L("pairing.otherWays")}</Text>
         <Icon name={otherWays() ? "chevron-down" : "chevron-right"} size={14} tone="muted" />
@@ -112,9 +109,15 @@ export function PairComputerForm(props: PairComputerFormProps) {
             class={INPUT_CLASS}
             placeholder="stoa://pair?url=..."
             value={linkInput()}
-            onChange={(e) => linkInput.set(e.value)}
+            onChange={(e) => {
+              linkInput.set(e.value);
+              isLinkWrong.set(false);
+            }}
             onSubmit={submitLink}
           />
+          <If when={isLinkWrong()}>
+            <Text role="alert" class="px-1 text-xs leading-5 text-destructive">{L("remote.invalidPairLink")}</Text>
+          </If>
           <If when={linkInput().trim() !== ""}>
             <View role="button" class={SECONDARY_CLASS} onPress={submitLink}>
               <Text class="text-sm font-medium text-foreground">{L("settings.mobilePairBtn")}</Text>

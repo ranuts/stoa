@@ -11,3 +11,11 @@ for (const state of ["failed", "stop instead", "answer"]) {
     expect(app.texts()).toContain("log version:a:0");
   });
 }
+
+test("a program that is not signed in comes with the command that signs in", async () => {
+  const app = await open("./turn-view.fixture.tsx", { platform: "macos", width: 700, height: 600 });
+  expect(app.texts()).not.toContain(en.models.cliCopyLogin);
+  await app.press("sign out");
+  await app.press(en.models.cliCopyLogin);
+  expect(app.texts().join("\n")).toContain("log Copied: claude login");
+});

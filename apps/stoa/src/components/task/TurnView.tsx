@@ -2,8 +2,10 @@ import { wholeRequest } from "../../harness/rag";
 import { cleanup, Clipboard, computed, effect, Image, signal, Text, View } from "nsh";
 import { Input, Tooltip } from "nsh/base";
 import { stripLeakedToolCalls } from "../../harness/agent-runner";
+import { commandInError } from "../../harness/error-help";
 import { tr, type I18nKey, type Locale, type UiStrings } from "../../i18n";
 import { friendlyModelName } from "../../inference/model-names";
+import { saysHowItEnded } from "./ResultHeader";
 import type { ProcessView } from "../../storage";
 import { parseStreamingBlocksCached } from "../../stream-smooth";
 import type { TaskTurn } from "../../task-state";
@@ -145,7 +147,15 @@ export function TurnView(props: TurnViewProps) {
   };
 
   const startEdit = () => editDraft.set(wholeRequest(user()?.content ?? "", reply()?.supplements));
-  const editChoice = () => (user() ? [{ label: L("queue.edit"), onPress: startEdit }] : []);
+  const editChoice = () => (user() ? [{ label: L("task.editRequest"), onPress: startEdit }] : []);
+  /** Redoing an earlier reply happens in a copy, so that what followed it is kept. */
+  const retryLabel = () => L(props.isLast() ? "task.retry" : "task.redoInNew");
+  const fixCommand = computed(() => commandInError(error() ?? ""));
+  const copyFixCommand = () => {
+    const cmd = fixCommand()?.command;
+    if (!cmd) return;
+    void Clipboard.writeText(cmd).then(() => props.actions.onNotice(L("task.commandCopied", { cmd })));
+  };
   const retry = () => props.actions.onRegenerate(reply()?.id ?? "");
   const canGoOn = () => props.isLast() && Boolean(content() || reply()?.toolCalls?.length);
 
@@ -242,7 +252,7 @@ export function TurnView(props: TurnViewProps) {
               class="h-7 px-3 rounded-lg bg-primary items-center justify-center focus-visible:ring-2 focus-visible:ring-ring"
               onPress={saveEdit}
             >
-              <Text class="text-xs font-medium text-primary-foreground">{L("common.send")}</Text>
+              <Text class="text-xs font-medium text-primary-foreground">{props.t().saveAndBranch}</Text>
             </View>
           </View>
         </View>
@@ -336,7 +346,9 @@ export function TurnView(props: TurnViewProps) {
       <If when={Boolean(error())}>
         <View class="mt-1 px-4 py-3 rounded-2xl bg-destructive/5 border border-destructive/30 flex-col gap-2">
           <View class="flex-col gap-0.5" selectable>
-            <Text class="text-sm font-medium text-foreground">{L("task.failed")}</Text>
+            <If when={!saysHowItEnded(reply())}>
+              <Text class="text-sm font-medium text-foreground">{L("task.failed")}</Text>
+            </If>
             <Text class="text-xs leading-5 text-muted-foreground">{error() ?? ""}</Text>
           </View>
           <If when={!props.busy()}>
@@ -346,8 +358,15 @@ export function TurnView(props: TurnViewProps) {
                 class="h-8 px-3 rounded-lg bg-primary hover:opacity-90 items-center justify-center active:scale-95 focus-visible:ring-2 focus-visible:ring-ring"
                 onPress={retry}
               >
-                <Text class="text-xs font-medium text-primary-foreground">{L("task.retry")}</Text>
+                <Text class="text-xs font-medium text-primary-foreground">{retryLabel()}</Text>
               </View>
+              <If when={fixCommand() !== null}>
+                <QuietButton
+                  label={L(fixCommand()?.kind === "install" ? "models.cliCopyInstall" : "models.cliCopyLogin")}
+                  showLabel
+                  onPress={copyFixCommand}
+                />
+              </If>
               <If when={reply()?.errorFix === "settings"}>
                 <QuietButton label={L("palette.actionModels")} showLabel onPress={props.actions.onOpenModels} />
               </If>
@@ -361,10 +380,10 @@ export function TurnView(props: TurnViewProps) {
       <If when={settled() && !error() && (Boolean(reply()?.interrupted) || !content())}>
         <Hint
           text={L("task.stopped")}
-          action={L(canGoOn() ? "process.continueReply" : "task.retry")}
+          action={canGoOn() ? L("process.continueReply") : retryLabel()}
           disabled={props.busy()}
           onPress={() => (canGoOn() ? props.actions.onContinue() : retry())}
-          more={() => [...(canGoOn() ? [{ label: L("task.retry"), onPress: retry }] : []), ...editChoice()]}
+          more={() => [...(canGoOn() ? [{ label: retryLabel(), onPress: retry }] : []), ...editChoice()]}
         />
       </If>
       <If when={settled() && Boolean(reply()?.truncated)}>
@@ -402,8 +421,8 @@ export function TurnView(props: TurnViewProps) {
           <If when={!props.busy()}>
             <QuietButton
               icon="rotate-ccw"
-              label={L("task.redo")}
-              onPress={() => props.actions.onRegenerate(reply()?.id ?? "")}
+              label={L(props.isLast() ? "task.redo" : "task.redoInNew")}
+              onPress={retry}
             />
           </If>
           <If when={props.speakingMsgId() === reply()?.id}>

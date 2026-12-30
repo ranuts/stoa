@@ -57,6 +57,7 @@ import { inspectRuntimeDependencies, installRuntimeDependencies } from "../runti
 import { exportSessionToMarkdown, forkSessionAtMessage } from "../session-utils";
 import { withLoadedMessages } from "../storage";
 import { nextId, parsePort, type AppStore } from "../store/useAppStore";
+import { inFolder } from "./session-actions";
 import type { Session } from "../types";
 
 const PAIRING_RETRY_MIN_MS = 60_000;
@@ -143,7 +144,7 @@ export function createEngineActions(hooks: EngineActionHooks, loadCredentials = 
       batch(() => {
         store.workspaceDir.set(picked);
         store.sessions.update((list) =>
-          list.map((s) => (s.id === activeId ? { ...s, workspaceDir: picked } : s)),
+          list.map((s) => (s.id === activeId ? inFolder(s, picked) : s)),
         );
         store.workspacePanelOpen.set(true);
       });
@@ -730,12 +731,13 @@ export function createEngineActions(hooks: EngineActionHooks, loadCredentials = 
     store.attachedDocs.set(store.attachedDocs(), forked.id);
     store.sessions.set([forked, ...store.sessions()]);
     store.activeSessionId.set(forked.id);
+    const isWorkLeft = forked.messages.some((m) => m.filesElsewhere === "original");
     if (editedContent !== undefined) {
-      showNotice(tr(store.locale(), "notices.branchedEdited"));
+      showNotice(tr(store.locale(), isWorkLeft ? "workCopy.forkedWithout" : "notices.branchedEdited"));
       onSendPrompt(editedContent);
     } else {
       store.draft.set(res.draftText);
-      showNotice(tr(store.locale(), "notices.branchedTurn"));
+      showNotice(tr(store.locale(), isWorkLeft ? "workCopy.forkedWithout" : "notices.branchedTurn"));
     }
   }
 

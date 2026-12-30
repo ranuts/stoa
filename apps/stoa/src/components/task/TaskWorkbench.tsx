@@ -400,8 +400,24 @@ export function TaskWorkbench(props: TaskWorkbenchProps) {
                     else={
                       <View class="flex-1 px-8 pt-2">
                         <View class="w-full max-w-2xl mx-auto flex-col gap-3">
-                          <If when={Boolean(session().loadError)}>
+                          <If
+                            when={Boolean(session().loadError)}
+                            else={
+                              <View class="flex-col gap-3 opacity-60">
+                                <View class="h-4 w-48 rounded-md bg-muted self-end" />
+                                <View class="h-4 w-full rounded-md bg-muted" />
+                                <View class="h-4 w-3/4 rounded-md bg-muted" />
+                              </View>
+                            }
+                          >
                             <Text class="text-sm text-muted-foreground">{L("task.noLoad")}</Text>
+                            <View
+                              role="button"
+                              class="h-8 px-3 self-start rounded-lg bg-secondary border border-border items-center justify-center hover:bg-muted active:scale-95 focus-visible:ring-2 focus-visible:ring-ring"
+                              onPress={() => props.onUpdateSession(session().id, (s) => ({ ...s, loadError: undefined }))}
+                            >
+                              <Text class="text-sm font-medium text-foreground">{L("task.retry")}</Text>
+                            </View>
                           </If>
                         </View>
                       </View>

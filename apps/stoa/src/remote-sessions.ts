@@ -140,6 +140,7 @@ function toWire(m: ChatMessage): WireMessage {
     error: m.error,
     interrupted: m.interrupted,
     truncated: m.truncated,
+    filesElsewhere: m.filesElsewhere,
   };
 }
 

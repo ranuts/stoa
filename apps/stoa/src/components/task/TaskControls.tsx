@@ -34,7 +34,7 @@ const EFFORT_LABEL_KEY: Record<Exclude<ReasoningEffort, "none">, I18nKey> = {
  */
 export function TaskControls(props: TaskControlsProps) {
   const L = (k: I18nKey) => tr(props.locale(), k);
-  const where = () => (props.autoRoute() ? L("task.runsAuto") : friendlyModelName(props.modelLabel()));
+  const where = () => (props.autoRoute() ? L("task.runsAuto") : friendlyModelName(props.modelLabel()) || L("task.pickModel"));
   const thinkingSummary = () => {
     if (!props.enableThinking()) return "";
     const eff = props.reasoningEffort?.();

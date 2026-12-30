@@ -1,4 +1,5 @@
 import { isContextOverflowError, OUT_OF_CREDIT } from "@stoa/core";
+import { CLI_AGENT_DEFINITIONS } from "../cli-backend";
 import { type I18nKey, type Locale, tr } from "../i18n";
 
 export interface ExplainedError {
@@ -35,6 +36,23 @@ const SERVICE_RULES: Rule[] = [
   { when: /timed? ?out/i, key: "errors.timeout" },
 ];
 
+const programName = (label: string) => label.replace(/ CLI\b.*$/, "");
+
+function signInText(command: string): { name: string; command: string } {
+  const program = Object.values(CLI_AGENT_DEFINITIONS).find((d) => d.loginCmd === command);
+  return { name: programName(program?.label ?? command.split(" ")[0]), command };
+}
+
+/** The command that puts a missing or signed-out program right, found in what `explainError` said. */
+export function commandInError(text: string): { kind: "install" | "login"; command: string } | null {
+  const said = text.split("\n")[0];
+  const programs = Object.values(CLI_AGENT_DEFINITIONS);
+  const missing = programs.find((d) => said.includes(d.installCmd));
+  if (missing) return { kind: "install", command: missing.installCmd };
+  const signedOut = programs.find((d) => said.includes(d.loginCmd));
+  return signedOut ? { kind: "login", command: signedOut.loginCmd } : null;
+}
+
 /** Says what went wrong and what to do about it, with the program's own words behind it. Null when it is not known. */
 export function explainError(raw: string, opts: { locale: Locale; cloud: boolean; model: string; cliLogin?: string }): ExplainedError | null {
   const say = (key: I18nKey, params?: Record<string, string>, fix?: "settings"): ExplainedError => ({
@@ -42,7 +60,7 @@ export function explainError(raw: string, opts: { locale: Locale; cloud: boolean
     fix,
   });
   const missing = raw.match(/^(.+?) not found on this machine\. Install via `(.+?)` and sign in with `(.+?)`/);
-  if (missing) return say("errors.cliMissing", { name: missing[1], install: missing[2], login: missing[3] });
+  if (missing) return say("errors.cliMissing", { name: programName(missing[1]), install: missing[2], login: missing[3] }, "settings");
   const byRule = (rules: Rule[]) => {
     const rule = opts.cloud ? rules.find((r) => r.when.test(raw)) : undefined;
     return rule ? say(rule.key, { model: opts.model }, rule.fix) : null;
@@ -50,8 +68,8 @@ export function explainError(raw: string, opts: { locale: Locale; cloud: boolean
   const limit = byRule(LIMIT_RULES);
   if (limit) return limit;
   const login = raw.match(/\(Run `(.+?)` in Terminal first\)/);
-  if (login) return say("errors.cliLogin", { command: login[1] });
-  if (opts.cliLogin && NOT_SIGNED_IN.test(raw)) return say("errors.cliLogin", { command: opts.cliLogin });
+  if (login) return say("errors.cliLogin", signInText(login[1]), "settings");
+  if (opts.cliLogin && NOT_SIGNED_IN.test(raw)) return say("errors.cliLogin", signInText(opts.cliLogin), "settings");
   if (isContextOverflowError(raw)) return say("errors.tooLong");
   return NOT_AS_USUAL.test(raw) ? null : byRule(SERVICE_RULES);
 }

@@ -1,10 +1,13 @@
 import { afterEach, expect, open, test } from "nsh/test";
 import en from "../locales/en.json";
 import { MAX_RUNS, createTurnController } from "./controllers/turn-controller";
+import { inFolder } from "./controllers/session-actions";
+import { missingChangesNote } from "./harness/rag";
+import { changedFiles, keepUndone, withUndoneStep } from "./task-state";
 import { runTask } from "./controllers/scheduler";
 import type { MergeResult, WorkCopies } from "./harness/work-copy";
 import { createAppStore, makeSession } from "./store/useAppStore";
-import type { WorkCopy } from "./types";
+import type { ChatMessage, WorkCopy } from "./types";
 
 const originalFetch = globalThis.fetch;
 afterEach(() => {
@@ -291,4 +294,201 @@ test("the page shows who waits, runs and queues, and what can be done with the c
   await app.press(en.task.look);
   expect(app.texts().some((text) => text.includes("rm -rf build"))).toBe(true);
   expect(has(en.workCopy.merge)).toBe(false);
+});
+
+const wrote = (path: string, extra: Partial<ChatMessage> = {}): ChatMessage => ({
+  id: `m-${path}`,
+  role: "assistant",
+  content: "Done",
+  toolCalls: [
+    { id: `w-${path}`, name: "write_text_file", args: JSON.stringify({ path, content: "x" }), result: '{"ok":true}' },
+  ],
+  ...extra,
+});
+const ask: ChatMessage = { id: "u", role: "user", content: "Do it" };
+const copyFor = (id: string): WorkCopy => ({ root: `/copies/${id}`, project: "/git/app", repo: "/git/app", prefix: "", base: "0" });
+
+test("discarding is asked about one copy, and pressing it in the next conversation asks again", async () => {
+  const app = await open("./parallel-threads.fixture.tsx", { platform: "macos", width: 1100, height: 800 });
+  const has = (text: string) => app.texts().includes(text);
+  await app.press("uncounted");
+  expect(has(en.workCopy.barOnlyIgnored)).toBe(false);
+  expect(has(en.workCopy.merge)).toBe(true);
+  await app.press(en.workCopy.discard);
+  expect(has(en.workCopy.discardUncounted)).toBe(true);
+  await app.press("other copy");
+  expect(has(en.workCopy.discardUncounted)).toBe(false);
+  await app.press(en.workCopy.discard);
+  expect(has("did discard")).toBe(false);
+});
+
+test("what a copy holds is counted at launch and unknown while a reply works in it", async () => {
+  const d = desk("/git/app", "/git/other");
+  d.store.sessions.update((list) => list.map((s, i) => (i === 0 ? { ...s, workCopy: copyFor(s.id) } : s)));
+  d.copies.there.add(`/copies/${d.ids[0]}`);
+  d.copies.next.changes = ["a.ts", "b.ts"];
+  await d.turns.startWaiting();
+  await d.until(() => d.thread(0).workCopy?.changed === 2);
+  d.send(0);
+  await d.until(() => d.asked.length === 1);
+  expect(d.thread(0).workCopy?.changed).toBe(undefined);
+  await d.reply(1);
+  await d.until(() => d.thread(0).workCopy?.changed === 2);
+  await d.settled();
+});
+
+test("discarded changes are no longer shown as made, and the model is told", async () => {
+  const d = desk("/git/app");
+  const root = `/copies/${d.ids[0]}`;
+  d.store.sessions.update((list) =>
+    list.map((s) => ({ ...s, workCopy: copyFor(s.id), messages: [ask, wrote("/git/app/merged.ts"), { ...ask, id: "u2" }, wrote(`${root}/a.ts`)] })),
+  );
+  await d.turns.discardCopy(d.ids[0]);
+  const { messages } = d.thread(0);
+  expect(messages.map((m) => m.filesElsewhere)).toEqual([undefined, undefined, undefined, "discarded"]);
+  expect(missingChangesNote(d.thread(0))).toContain("/git/app/a.ts");
+  expect(missingChangesNote(d.thread(0))).not.toContain("merged.ts");
+});
+
+test("redoing an earlier reply says that the copy's changes stay in the first conversation", async () => {
+  const d = desk("/git/app");
+  const root = `/copies/${d.ids[0]}`;
+  d.store.sessions.update((list) =>
+    list.map((s) => ({
+      ...s,
+      workCopy: copyFor(s.id),
+      messages: [ask, wrote(`${root}/a.ts`), { ...ask, id: "u2" }, wrote(`${root}/b.ts`), { ...ask, id: "u3" }, wrote(`${root}/c.ts`)],
+    })),
+  );
+  void d.turns.handleRegenerate(`m-${root}/b.ts`);
+  await d.until(() => d.asked.length === 1);
+  expect(d.notices).toContain(en.workCopy.forkedWithout);
+  expect(d.asked[0]).toContain("made in another conversation");
+  expect(d.store.activeSession().messages[1].filesElsewhere).toBe("original");
+  expect(d.thread(0).messages[1].filesElsewhere).toBe(undefined);
+  await d.reply(1);
+  await d.settled();
+});
+
+test("retrying a failed reply keeps what it did, one version back", async () => {
+  const d = desk("/git/app");
+  d.store.sessions.update((list) => list.map((s) => ({ ...s, messages: [ask, wrote("/git/app/a.ts", { content: "", error: "Overloaded" })] })));
+  void d.turns.handleRegenerate("m-/git/app/a.ts");
+  await d.reply(1, "Second try");
+  await d.settled();
+  const reply = () => d.thread(0).messages[1];
+  expect([reply().content, reply().versions?.length]).toEqual(["Second try", 2]);
+  d.turns.handleSwitchVersion(reply().id, 0);
+  expect([reply().toolCalls?.length, reply().error]).toEqual([1, "Overloaded"]);
+});
+
+test("a request can be stopped before its reply begins, and goes back to the composer", async () => {
+  const d = desk("/git/app", "/git/app");
+  d.send(0);
+  await d.until(() => d.asked.length === 1);
+  const make = d.copies.git.createWorkCopy;
+  let go = () => {};
+  const waits = new Promise<void>((resolve) => (go = resolve));
+  d.copies.git.createWorkCopy = async (...args) => (await waits, make(...args));
+  d.send(1, "second");
+  await d.until(() => d.store.startingIds().includes(d.ids[1]));
+  d.turns.abortTurn(d.ids[1]);
+  go();
+  await d.until(() => d.store.startingIds().length === 0);
+  expect([d.asked.length, d.store.draft.of(d.ids[1]), d.thread(1).messages.length]).toEqual([1, "second", 0]);
+  expect(d.copies.there.size).toBe(0);
+  await d.reply(1);
+  await d.settled();
+});
+
+test("another folder means the program starts a new conversation there", () => {
+  const s = { ...makeSession("T"), workspaceDir: "/git/app/web", cliSessionIds: { claude: "c" }, cliSyncedIds: { claude: "m" } };
+  expect(inFolder(s, "/git/app").cliSessionIds).toBe(undefined);
+  expect(inFolder(s, "/git/app/web").cliSessionIds).toEqual({ claude: "c" });
+});
+
+test("only work that the copy alone has counts as discarded, also when its paths are within the folder", async () => {
+  const d = desk("/git/app");
+  d.store.sessions.update((list) =>
+    list.map((s) => ({
+      ...s,
+      workCopy: { ...copyFor(s.id), since: 100 },
+      messages: [ask, wrote("src/before.ts", { startedAt: 50 }), { ...ask, id: "u2" }, wrote("src/after.ts", { startedAt: 150 })],
+    })),
+  );
+  await d.turns.discardCopy(d.ids[0]);
+  expect(d.thread(0).messages.map((m) => m.filesElsewhere)).toEqual([undefined, undefined, undefined, "discarded"]);
+  const again = { messages: [...d.thread(0).messages, wrote("src/after.ts", { id: "again" })] };
+  expect(missingChangesNote(again)).toBe("");
+});
+
+test("merged work stays merged when the rest of the copy is discarded later", async () => {
+  const d = desk("/git/app");
+  d.copies.there.add(`/copies/${d.ids[0]}`);
+  d.copies.next.ignored = [".env"];
+  d.store.sessions.update((list) =>
+    list.map((s) => ({ ...s, workCopy: { ...copyFor(s.id), since: 100 }, messages: [ask, wrote("src/a.ts", { startedAt: 150 })] })),
+  );
+  await d.turns.mergeCopy(d.ids[0]);
+  await d.turns.discardCopy(d.ids[0]);
+  expect(d.thread(0).workCopy).toBe(undefined);
+  expect(d.thread(0).messages[1].filesElsewhere).toBe(undefined);
+});
+
+test("a request stopped while its folder is looked up does not run later", async () => {
+  const d = desk("/plain/app", "/plain/app");
+  d.send(0);
+  await d.until(() => d.asked.length === 1);
+  let go = () => {};
+  const waits = new Promise<void>((resolve) => (go = resolve));
+  const projectOf = d.copies.git.projectOf;
+  d.copies.git.projectOf = async (dir) => (await waits, projectOf(dir));
+  d.send(1, "second");
+  await d.until(() => d.store.startingIds().includes(d.ids[1]));
+  d.turns.abortTurn(d.ids[1]);
+  go();
+  await d.until(() => d.store.startingIds().length === 0);
+  expect([d.store.queued().length, d.store.draft.of(d.ids[1])]).toEqual([0, "second"]);
+  await d.reply(1);
+  await d.settled();
+  expect(d.asked.length).toBe(1);
+});
+
+test("a reply remembers which of its files were undone", () => {
+  const m = wrote("a.ts", { deliverables: [{ path: "a.ts", action: "created", toolCallId: "w-a.ts", timestamp: 1 }] });
+  const undone = withUndoneStep(m, "w-a.ts");
+  expect([changedFiles(undone)[0].writes[0].undone, undone.deliverables?.[0].undone]).toEqual([true, true]);
+  expect(withUndoneStep(m, "another")).toBe(m);
+});
+
+test("undoing reaches the tries that are not on screen, and lasts while the reply goes on", () => {
+  const first = wrote("a.ts");
+  const second = wrote("b.ts");
+  const m = { ...second, versions: [{ content: "", toolCalls: first.toolCalls }, { content: "", toolCalls: second.toolCalls }] };
+  const undone = withUndoneStep(m, "w-a.ts");
+  expect(undone.toolCalls?.[0].undone).toBe(undefined);
+  expect(undone.versions?.map((v) => v.toolCalls?.[0].undone)).toEqual([true, undefined]);
+  const shown = withUndoneStep(first, "w-a.ts").toolCalls;
+  const next = [...(first.toolCalls ?? []), ...(second.toolCalls ?? [])];
+  expect(keepUndone(next, shown, (call) => call.id).map((call) => call.undone)).toEqual([true, undefined]);
+});
+
+test("an earlier try made in the project is not discarded with the copy of a later one", async () => {
+  const d = desk("/git/app");
+  const early = { content: "", startedAt: 50, toolCalls: wrote("src/v1.ts").toolCalls };
+  const late = { content: "", startedAt: 150, toolCalls: wrote("src/v2.ts").toolCalls };
+  d.store.sessions.update((list) =>
+    list.map((s) => ({
+      ...s,
+      workCopy: { ...copyFor(s.id), since: 100 },
+      messages: [ask, wrote("src/v2.ts", { startedAt: 150, versions: [early, late], activeVersionIndex: 1 })],
+    })),
+  );
+  await d.turns.discardCopy(d.ids[0]);
+  expect(d.thread(0).messages[1].versions?.map((v) => v.filesElsewhere)).toEqual([undefined, "discarded"]);
+});
+
+test("a file written again under its whole path is not called missing", () => {
+  const messages = [wrote("src/a.ts", { filesElsewhere: "discarded" }), wrote("/git/app/src/a.ts")];
+  expect(missingChangesNote({ messages, workspaceDir: "/git/app" })).toBe("");
 });

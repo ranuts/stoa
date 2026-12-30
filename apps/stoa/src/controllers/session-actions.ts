@@ -1,5 +1,6 @@
 import { batch } from "nsh";
 import { workCopies } from "../harness/work-copy";
+import { leaveCopy } from "../work-copy-paths";
 import { tr } from "../i18n";
 import { isImageFilePath, loadImageFromPath } from "../images";
 import { mountFileFromPath, type AttachedDocument } from "../harness/rag";
@@ -19,10 +20,12 @@ export function forkSessionAtMessage(
   const cur = store.activeSession();
   const idx = cur.messages.findIndex((m) => m.id === msgId);
   if (idx < 0) return;
-  const sliced = cur.messages.slice(0, idx + 1).map((m) => ({
-    ...m,
-    id: nextId("msg"),
-  }));
+  const copy = cur.workCopy;
+  const sliced = cur.messages.slice(0, idx + 1).map((m) => {
+    const message = { ...m, id: nextId("msg") };
+    return copy ? leaveCopy(message, copy, "original") : message;
+  });
+  const isWorkLeft = sliced.some((m) => m.filesElsewhere === "original");
   const suffix = tr(store.locale(), "chatExtra.branchSuffix");
   const branchTitle =
     !cur.title || cur.title.endsWith(suffix) ? cur.title : `${cur.title}${suffix}`;
@@ -37,8 +40,12 @@ export function forkSessionAtMessage(
   store.sessions.set([forked, ...store.sessions()]);
   store.activeSessionId.set(forked.id);
   store.mainView.set("chat");
-  showNotice(tr(store.locale(), "chatExtra.forkedNotice"));
+  showNotice(tr(store.locale(), isWorkLeft ? "workCopy.forkedWithout" : "chatExtra.forkedNotice"));
 }
+
+/** A program knows its earlier conversation only in the folder it had it in. */
+export const inFolder = (s: Session, workspaceDir: string | undefined): Session =>
+  s.workspaceDir === workspaceDir ? s : { ...s, workspaceDir, cliSessionIds: undefined, cliSyncedIds: undefined };
 
 /** Unbinds the workspace folder from the window and from the active thread. */
 export function clearWorkspace(store: AppStore): void {
@@ -46,7 +53,7 @@ export function clearWorkspace(store: AppStore): void {
   store.workspaceDir.set("");
   store.workspaceFiles.set([]);
   store.sessions.update((list) =>
-    list.map((s) => (s.id === activeId ? { ...s, workspaceDir: undefined } : s)),
+    list.map((s) => (s.id === activeId ? inFolder(s, undefined) : s)),
   );
 }
 

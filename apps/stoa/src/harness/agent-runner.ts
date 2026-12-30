@@ -1,5 +1,6 @@
 import { CLOUD_CONTEXT_TOKENS } from "./context-window";
 import { CliFolderError, CliModeError } from "../acp-client";
+import { keepUndone } from "../task-state";
 import type { CliAgentId } from "../cli-backend";
 import { isReadOnlyShellCall } from "./hitl";
 import { recommendSamplingProfile } from "../inference/auto-tuner";
@@ -66,6 +67,7 @@ import {
   historyForModel,
   offloadHistoryImages,
   type AttachedDocument,
+  missingChangesNote,
   unfinishedStepsNote,
 } from "./rag";
 import { recommendRoute, type LocalModelCandidate, type RouteKind } from "../inference/router";
@@ -224,7 +226,7 @@ async function runAssistantTurn(ctx: AgentTurnContext, assistantId: string): Pro
   /** The earlier replies with this one after them, so a failed redo never costs a good answer. */
   const withVersion = (version: MessageVersion): Partial<ChatMessage> =>
     previousVersions.length > 0
-      ? { versions: [...previousVersions, version], activeVersionIndex: previousVersions.length }
+      ? { versions: [...previousVersions, { startedAt: assistantMsg.startedAt, ...version }], activeVersionIndex: previousVersions.length }
       : {};
   ctx.updateSession(sessionId, (s) => ({
     ...s,
@@ -242,7 +244,7 @@ async function runAssistantTurn(ctx: AgentTurnContext, assistantId: string): Pro
     const snap = [...deliverables];
     ctx.updateSession(sessionId, (s) => ({
       ...s,
-      messages: s.messages.map((m) => (m.id === assistantMsg.id ? { ...m, deliverables: snap } : m)),
+      messages: s.messages.map((m) => (m.id === assistantMsg.id ? { ...m, deliverables: keepUndone(snap, m.deliverables, (d) => d.toolCallId) } : m)),
     }));
   };
   const recordDeliverable = (toolName: string, rawArgs: string, toolCallId: string) => {
@@ -265,7 +267,7 @@ async function runAssistantTurn(ctx: AgentTurnContext, assistantId: string): Pro
     const snap = [...executedTools];
     ctx.updateSession(sessionId, (s) => ({
       ...s,
-      messages: s.messages.map((m) => (m.id === assistantMsg.id ? { ...m, toolCalls: snap } : m)),
+      messages: s.messages.map((m) => (m.id === assistantMsg.id ? { ...m, toolCalls: keepUndone(snap, m.toolCalls, (call) => call.id) } : m)),
     }));
   };
 
@@ -347,7 +349,8 @@ async function runAssistantTurn(ctx: AgentTurnContext, assistantId: string): Pro
   }
 
   const stepsNote = unfinishedStepsNote(session, Math.min(8000, contextTokens / 4));
-  if (stepsNote) promptToSend = `${stepsNote}\n\n${promptToSend}`;
+  const missingNote = missingChangesNote(session);
+  promptToSend = [stepsNote, missingNote, promptToSend].filter(Boolean).join("\n\n");
 
   let groundedSources: WebSource[] = [];
   if (ctx.webSearchEnabled) {
@@ -1112,8 +1115,8 @@ async function runAssistantTurn(ctx: AgentTurnContext, assistantId: string): Pro
       updatedAt: Date.now(),
       messages: s.messages.map((m) => {
         if (m.id !== assistantMsg.id) return m;
-        const finalTools = executedTools.length > 0 ? executedTools : m.toolCalls;
-        const finalDeliverables = deliverables.length > 0 ? [...deliverables] : m.deliverables;
+        const finalTools = executedTools.length > 0 ? keepUndone(executedTools, m.toolCalls, (call) => call.id) : m.toolCalls;
+        const finalDeliverables = deliverables.length > 0 ? keepUndone([...deliverables], m.deliverables, (d) => d.toolCallId) : m.deliverables;
         const finalArtifacts = publishedArtifacts.length > 0 ? [...publishedArtifacts] : m.artifacts;
         const finalPlan = latestPlan ?? m.plan;
         const ending = {

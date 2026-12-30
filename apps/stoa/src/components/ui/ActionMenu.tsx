@@ -1,6 +1,5 @@
 import { createMotion, safeArea, Scroll, signal, Text, View, windowSize, type JSX } from "nsh";
 import { tr, type Locale } from "../../i18n";
-import { hapticSelection } from "../../mobile-haptics";
 import { isDesktopPlatform } from "../../platform";
 import { Icon, type IconName } from "../Icon";
 import { isSwipeDownDismiss, Z_LAYER } from "./layers";
@@ -11,6 +10,8 @@ export type ActionMenuItem =
       type?: "item";
       id?: string;
       label: string;
+      /** A second line, on phones. */
+      note?: string;
       icon?: IconName;
       checked?: boolean;
       destructive?: boolean;
@@ -39,7 +40,6 @@ const activeMenu = signal<ActionMenuRequest | null>(null);
 
 export function openActionMenu(req: ActionMenuRequest): void {
   if (req.items.length === 0) return;
-  hapticSelection();
   activeMenu.set(req);
 }
 
@@ -114,7 +114,6 @@ export function ActionMenuHost(props: { locale: () => Locale }) {
               onPress={() => {}}
               onPanEnd={(e) => {
                 if (!isSwipeDownDismiss(e)) return;
-                hapticSelection();
                 closeActionMenu();
               }}
             >
@@ -146,7 +145,8 @@ export function ActionMenuHost(props: { locale: () => Locale }) {
                             return (
                               <View
                                 role="button"
-                                accessibilityLabel={row().label}
+                                accessibilityLabel={[row().label, row().note].filter(Boolean).join(", ")}
+                                accessibilityState={{ selected: row().checked, disabled: row().disabled }}
                                 class={`min-h-11 px-3.5 py-2.5 rounded-xl flex-row items-center justify-between gap-2 transition-colors ${
                                   row().disabled
                                     ? "opacity-45 bg-secondary/50"
@@ -164,14 +164,19 @@ export function ActionMenuHost(props: { locale: () => Locale }) {
                                       tone={row().destructive ? "destructive" : "muted"}
                                     />
                                   </If>
-                                  <Text
-                                    class={`text-sm font-medium ${
-                                      row().destructive ? "text-destructive" : "text-foreground"
-                                    }`}
-                                    style={{ numberOfLines: 1 }}
-                                  >
-                                    {row().label}
-                                  </Text>
+                                  <View class="flex-1 min-w-0 flex-col gap-0.5">
+                                    <Text
+                                      class={`text-sm font-medium ${
+                                        row().destructive ? "text-destructive" : "text-foreground"
+                                      }`}
+                                      style={{ numberOfLines: 2 }}
+                                    >
+                                      {row().label}
+                                    </Text>
+                                    <If when={Boolean(row().note)}>
+                                      <Text class="text-xs text-muted-foreground">{row().note ?? ""}</Text>
+                                    </If>
+                                  </View>
                                 </View>
                                 <If when={Boolean(row().checked)}>
                                   <Text class="text-xs font-semibold text-accent">✓</Text>

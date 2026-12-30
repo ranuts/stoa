@@ -1,5 +1,5 @@
 import { expect, test } from "nsh/test";
-import { addTask, checkTasks, closeRun, editTask, noteRunRequest, SCHEDULED_PROMPT_TIMEOUT_MS } from "./controllers/scheduler";
+import { addTask, cancelRunRequest, checkTasks, closeRun, editTask, noteRunRequest, SCHEDULED_PROMPT_TIMEOUT_MS } from "./controllers/scheduler";
 import type { ApprovalOutcome } from "./harness";
 import { nextRetryAt, type TaskRecord } from "./schedule";
 import { createAppStore } from "./store/useAppStore";
@@ -250,4 +250,21 @@ test("a new task waits for its time, and a changed one takes its folder along", 
   editTask(d.store, task.id, { title: "Check", prompt: "Look", intervalMins: 15, workspaceDir: "/b" }, T0 + 100 * MIN);
   expect(d.store.sessions().find((s) => s.id === d.runs[0])?.workspaceDir).toBe("/b");
   expect(d.startsUntil(101, 116)).toEqual([115]);
+});
+
+test("a retry stopped before its reply began does not start again by itself", () => {
+  const d = desk();
+  d.next.reply = failure;
+  d.tick(0);
+  d.tick(1);
+  let starts = 0;
+  const stopped = (_prompt: string, threadId: string) => {
+    starts++;
+    expect(cancelRunRequest(d.store, threadId)).toBe(true);
+    closeRun(d.store, threadId);
+  };
+  for (let m = 2; m <= 600; m++) checkTasks(d.store, stopped, T0 + m * MIN);
+  expect(starts).toBe(1);
+  checkTasks(d.store, stopped, T0 + 1440 * MIN);
+  expect(starts).toBe(2);
 });

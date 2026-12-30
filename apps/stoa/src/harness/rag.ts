@@ -3,7 +3,8 @@ import { spawn } from "process";
 import { Picker } from "nsh";
 import { FileDialog, isAvailable as isDesktop } from "nsh/desktop";
 import { detectPlatform } from "../platform";
-import { compactToolOutput, savedOutputNote } from "./tools/sandbox";
+import { changedFiles } from "../task-state";
+import { compactToolOutput, resolveToolPath, savedOutputNote } from "./tools/sandbox";
 import type { ChatMessage, Session, Supplement } from "../types";
 
 export interface TextChunk {
@@ -863,6 +864,33 @@ function unfinishedReplies({ messages, compactedThroughId }: CompactableSession)
     replies.unshift(m);
   }
   return replies;
+}
+
+const MAX_MISSING_FILES = 30;
+
+/** Tells the model which of the changes in the history it will not find in the folder. */
+export function missingChangesNote({ messages, workspaceDir }: Pick<Session, "messages" | "workspaceDir">): string {
+  const listOf = (why: ChatMessage["filesElsewhere"]) => {
+    const paths = new Map<string, string>();
+    for (const m of messages) {
+      for (const { path } of changedFiles(m)) {
+        const file = resolveToolPath(path, workspaceDir);
+        if (m.filesElsewhere === why) paths.set(file, path);
+        // Written again since
+        else if (!m.filesElsewhere) paths.delete(file);
+      }
+    }
+    return [...paths.values()].slice(-MAX_MISSING_FILES).join(", ");
+  };
+  const discarded = listOf("discarded");
+  const original = listOf("original");
+  if (!discarded && !original) return "";
+  return [
+    "<missing-changes>",
+    ...(discarded ? [`The user discarded these changes from earlier replies; they are not in the folder: ${discarded}`] : []),
+    ...(original ? [`These changes were made in another conversation and may not be in this folder: ${original}`] : []),
+    "</missing-changes>",
+  ].join("\n");
 }
 
 /**

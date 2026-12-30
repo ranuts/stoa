@@ -1,3 +1,4 @@
+import { leaveCopy } from "./work-copy-paths";
 import { wholeRequest } from "./harness/rag";
 import type { Session } from "./types";
 
@@ -35,12 +36,14 @@ export function forkSessionAtMessage(
   session: Session,
   messageId: string,
   newId: string,
-  suffix = " (branch)",
+  suffix = " (copy)",
 ): { forked: Session; draftText: string } | null {
   const idx = session.messages.findIndex((m) => m.id === messageId);
   if (idx < 0) return null;
   const target = session.messages[idx];
-  const prefix = session.messages.slice(0, idx);
+  const copy = session.workCopy;
+  const before = session.messages.slice(0, idx);
+  const prefix = copy ? before.map((m) => leaveCopy(m, copy, "original")) : before;
   return {
     forked: {
       id: newId,

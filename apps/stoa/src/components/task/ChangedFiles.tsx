@@ -1,5 +1,5 @@
 import { computed, signal, Text, View } from "nsh";
-import { contentBeforeWrite, buildLineDiff, hasUndoableBackup, isEarlierTextMissing, isTooLargeToUndo, undoFileWrite } from "../../harness/hitl";
+import { contentBeforeWrite, buildLineDiff, hasUndoableBackup, isEarlierTextMissing, isTooLargeToUndo, isWriteUndone, undoFileWrite } from "../../harness/hitl";
 import { tr, type I18nKey, type Locale } from "../../i18n";
 import { changedFiles, fileEdits, type ChangedFile } from "../../task-state";
 import type { ChatMessage, ToolCallRecord } from "../../types";
@@ -45,9 +45,10 @@ function diffOf(file: ChangedFile): string {
 }
 
 /** Undoes one file's writes from the newest back, stopping at the first that cannot be undone. */
-async function undoFile(file: ChangedFile): Promise<boolean> {
+export async function undoFile(file: ChangedFile): Promise<boolean> {
   for (const w of [...file.writes].reverse()) {
-    if (hasUndoableBackup(w.id) && !(await undoFileWrite(w.id)).ok) return false;
+    const { ok, code } = await undoFileWrite(w.id);
+    if (!ok && code !== "undone") return false;
   }
   return true;
 }
@@ -70,9 +71,10 @@ export function ChangedFiles(props: {
   const lines = computed(() => countLines(files()));
   const showsFiles = signal(false);
   const openPath = signal<string | null>(null);
-  const kept = signal(false);
   const busy = signal(false);
-  const canUndo = (f: ChangedFile) => f.writes.some((w) => hasUndoableBackup(w.id));
+  /** Files that are somewhere else now cannot be put back from here. */
+  const canUndo = (f: ChangedFile) => !props.reply()?.filesElsewhere && f.writes.some((w) => hasUndoableBackup(w.id));
+  const undoneCount = () => files().filter((f) => f.writes.every((w) => w.undone || isWriteUndone(w.id))).length;
   const isTooLarge = (f: ChangedFile) => f.writes.some((w) => isTooLargeToUndo(w.id));
   const undoable = () => files().filter(canUndo);
   const shownPath = (path: string) => (props.folder?.() ? pathInWorkspace(path, props.folder?.() ?? "") : path);
@@ -104,12 +106,13 @@ export function ChangedFiles(props: {
           reply={props.reply}
           fileNames={() => files().map((f) => f.path.slice(nameStart(f.path)))}
           lines={lines}
+          undoneCount={undoneCount}
           expanded={showsFiles}
           isNew={props.isNew}
           onPress={() => showsFiles.update((v) => !v)}
         />
         <If when={showsFiles()}>
-        <If when={undoable().length > 0 && !kept()}>
+        <If when={undoable().length > 0}>
           <View class="px-3 pb-2.5 flex-row items-center justify-end gap-1">
             <View
               role="button"
@@ -119,13 +122,6 @@ export function ChangedFiles(props: {
               <Text class="text-xs text-foreground">
                 {files().length === 1 ? L("common.undo") : L("task.undoAll")}
               </Text>
-            </View>
-            <View
-              role="button"
-              class="h-7 px-2.5 rounded-lg hover:bg-muted items-center justify-center active:scale-95 focus-visible:ring-2 focus-visible:ring-ring"
-              onPress={() => kept.set(true)}
-            >
-              <Text class="text-xs text-foreground">{L("task.keep")}</Text>
             </View>
           </View>
         </If>
@@ -158,7 +154,7 @@ export function ChangedFiles(props: {
                 <If when={isTooLarge(file())}>
                   <Text class="text-xs text-muted-foreground">{L("tools.tooLargeToUndo")}</Text>
                 </If>
-                <If when={files().length > 1 && canUndo(file()) && !kept()}>
+                <If when={files().length > 1 && canUndo(file())}>
                   <View
                     role="button"
                     class="h-7 px-2 rounded-md hover:bg-muted items-center justify-center focus-visible:ring-2 focus-visible:ring-ring"

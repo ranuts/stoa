@@ -184,6 +184,7 @@ export function CommandPalette(props: CommandPaletteProps) {
   });
 
   const desktop = isDesktopPlatform();
+  const tall = desktop ? "" : "min-h-11 ";
   const rowRefs = new Map<string, ViewRef>();
   const keepRef = (key: string) => (ref: ViewRef | null) => {
     if (ref) rowRefs.set(key, ref);
@@ -246,7 +247,8 @@ export function CommandPalette(props: CommandPaletteProps) {
           />
           <View
             role="button"
-            class="px-2 py-0.5 rounded-md bg-muted hover:bg-muted/80"
+            accessibilityLabel={desktop ? undefined : L("common.close")}
+            class={desktop ? "px-2 py-0.5 rounded-md bg-muted hover:bg-muted/80" : "w-11 h-11 -my-3 -mr-3 items-center justify-center"}
             onPress={() => {
               if (query().trim()) {
                 query.set("");
@@ -256,7 +258,7 @@ export function CommandPalette(props: CommandPaletteProps) {
               }
             }}
           >
-            <Text class="text-xs text-muted-foreground">Esc</Text>
+            <Text class={`${desktop ? "text-xs" : "text-lg"} text-muted-foreground`}>{desktop ? "Esc" : "×"}</Text>
           </View>
         </View>
 
@@ -272,7 +274,7 @@ export function CommandPalette(props: CommandPaletteProps) {
                   <View
                     ref={keepRef(`action:${act().id}`)}
                     role="button"
-                    class={`px-3 py-2 rounded-xl active:scale-95 flex-row items-center justify-between gap-2.5 transition-all duration-150 ${
+                    class={`${tall}px-3 py-2 rounded-xl active:scale-95 flex-row items-center justify-between gap-2.5 transition-all duration-150 ${
                       isSelected(`action:${act().id}`) ? "bg-muted ring-1 ring-ring/50" : "hover:bg-muted/80"
                     }`}
                     onPress={act().run}
@@ -281,7 +283,9 @@ export function CommandPalette(props: CommandPaletteProps) {
                       <Icon name={act().icon} size={14} tone="muted" />
                       <Text class="text-sm text-foreground">{act().label}</Text>
                     </View>
-                    <Text class="text-xs text-muted-foreground">{act().shortcut}</Text>
+                    <If when={desktop}>
+                      <Text class="text-xs text-muted-foreground">{act().shortcut}</Text>
+                    </If>
                   </View>
                 )}
               </Each>
@@ -314,7 +318,7 @@ export function CommandPalette(props: CommandPaletteProps) {
                     <View
                       ref={keepRef(`hit:${hit().session.id}`)}
                       role="button"
-                      class={`px-3 py-2 mb-0.5 rounded-xl flex-col gap-0.5 active:scale-95 transition-all duration-150 ${
+                      class={`${tall}px-3 py-2 mb-0.5 rounded-xl flex-col justify-center gap-0.5 active:scale-95 transition-all duration-150 ${
                         isSelected(`hit:${hit().session.id}`)
                           ? "bg-muted ring-1 ring-ring/50"
                           : isCurrent()
@@ -362,7 +366,7 @@ export function CommandPalette(props: CommandPaletteProps) {
             <View
               ref={keepRef(HAND_OVER)}
               role="button"
-              class={`mt-2 px-3 py-2 rounded-xl flex-row items-center gap-2.5 active:scale-95 transition-all duration-150 ${
+              class={`${tall}mt-2 px-3 py-2 rounded-xl flex-row items-center gap-2.5 active:scale-95 transition-all duration-150 ${
                 isSelected(HAND_OVER) ? "bg-muted ring-1 ring-ring/50" : "hover:bg-muted/70"
               }`}
               onPress={handOver}

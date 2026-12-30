@@ -1,7 +1,6 @@
 import { Clipboard, computed, safeArea, Scroll, signal, Text, View, type JSX } from "nsh";
 import type { WorkSheetController } from "../controllers/work-sheet";
 import { tr, type I18nKey, type Locale } from "../i18n";
-import { hapticSelection } from "../mobile-haptics";
 import { getMonoFontFamily } from "../theme";
 import type { ArtifactItem } from "../types";
 import { ArtifactPreview, isPreviewableArtifact } from "./ArtifactPreview";
@@ -58,7 +57,6 @@ export function WorkSheet(props: {
             class="px-4 pt-2.5 pb-1 flex-col gap-1"
             onPanEnd={(e) => {
               if (!isSwipeDownDismiss(e)) return;
-              hapticSelection();
               sheet.close();
             }}
           >
@@ -174,6 +172,7 @@ function Changes(props: { locale: () => Locale; L: Translate; sheet: WorkSheetCo
           );
         }}
       </Each>
+      <Text class="pt-2 text-xs leading-5 text-muted-foreground text-center">{L("workSheet.undoAtComputer")}</Text>
     </Scroll>
   );
 }
@@ -200,7 +199,7 @@ function Artifact(props: { L: Translate; artifact: () => ArtifactItem; onNotice:
     <View
       role="tab"
       accessibilityState={{ selected: showsCode() === isCode }}
-      class={`h-9 px-4 rounded-md items-center justify-center ${showsCode() === isCode ? "bg-card" : ""}`}
+      class={`h-11 px-4 rounded-md items-center justify-center ${showsCode() === isCode ? "bg-card" : ""}`}
       onPress={() => showsCode.set(isCode)}
     >
       <Text class={`text-sm ${showsCode() === isCode ? "font-medium text-foreground" : "text-muted-foreground"}`}>
@@ -219,7 +218,7 @@ function Artifact(props: { L: Translate; artifact: () => ArtifactItem; onNotice:
         </If>
         <View
           role="button"
-          class="h-10 px-3 rounded-lg flex-row items-center gap-1.5 hover:bg-muted active:bg-muted"
+          class="h-11 px-3 rounded-lg flex-row items-center gap-1.5 hover:bg-muted active:bg-muted"
           onPress={copy}
         >
           <Icon name="copy" size={14} tone="muted" />

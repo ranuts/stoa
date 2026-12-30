@@ -1,6 +1,7 @@
 import { cleanup, effect, signal, Text, View } from "nsh";
 import { detectCloudProvider } from "../../inference/cloud-presets";
 import { tr, type I18nKey, type Locale } from "../../i18n";
+import { isMobilePlatform } from "../../platform";
 import { friendlyModelName } from "../../inference/model-names";
 import {
   getProviderHealth,
@@ -90,7 +91,7 @@ export function FailoverChainCard(props: FailoverChainCardProps) {
                     <If when={cooldownSec() > 0}>
                       <View
                         role="button"
-                        class="px-1.5 py-0.5 rounded bg-amber-500/15 active:opacity-80 shrink-0"
+                        class={`${isMobilePlatform() ? "min-h-11 px-3 justify-center" : "px-1.5 py-0.5"} rounded bg-amber-500/15 active:opacity-80 shrink-0`}
                         onPress={() => resetProviderCooldown(cand().providerId)}
                       >
                         <Text class="text-xs font-medium text-amber-600 dark:text-amber-400">
@@ -109,7 +110,7 @@ export function FailoverChainCard(props: FailoverChainCardProps) {
                       <View
                         role="button"
                         accessibilityLabel={L("a11y.moveFailoverUp")}
-                        class="px-1.5 py-0.5 rounded bg-background border border-border/80 hover:bg-muted/80"
+                        class={`${isMobilePlatform() ? "w-11 h-11 items-center justify-center" : "px-1.5 py-0.5"} rounded bg-background border border-border/80 hover:bg-muted/80`}
                         onPress={() => props.onMoveFailoverProvider(cand().providerId, -1)}
                       >
                         <Text class="text-xs text-muted-foreground">↑</Text>
@@ -119,7 +120,7 @@ export function FailoverChainCard(props: FailoverChainCardProps) {
                       <View
                         role="button"
                         accessibilityLabel={L("a11y.moveFailoverDown")}
-                        class="px-1.5 py-0.5 rounded bg-background border border-border/80 hover:bg-muted/80"
+                        class={`${isMobilePlatform() ? "w-11 h-11 items-center justify-center" : "px-1.5 py-0.5"} rounded bg-background border border-border/80 hover:bg-muted/80`}
                         onPress={() => props.onMoveFailoverProvider(cand().providerId, 1)}
                       >
                         <Text class="text-xs text-muted-foreground">↓</Text>

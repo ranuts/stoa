@@ -471,38 +471,6 @@ export function Composer(props: ComposerProps) {
 
   const sendCluster = () => (
     <View class="flex-row items-center gap-1.5">
-      {/* Compact Context Occupancy pill (hidden when >=75% banner is already shown) */}
-      <If
-        when={
-          (props.contextPercent?.() ?? 0) >= 10 &&
-          (props.contextPercent?.() ?? 0) < 75 &&
-          Boolean(props.onCompactContext)
-        }
-      >
-        <View
-          role="button"
-          accessibilityLabel={L("a11y.compactContext")}
-          tooltip={
-            <Tooltip>
-              {L("composer.contextTooltip", { percent: props.contextPercent?.() ?? 0 })}
-            </Tooltip>
-          }
-          class="h-8 px-2.5 rounded-full hover:bg-muted/70 flex-row items-center gap-1"
-          onPress={props.onCompactContext}
-        >
-          <View
-            class="w-1.5 h-1.5 rounded-full"
-            style={{
-              backgroundColor:
-                (props.contextPercent?.() ?? 0) >= 75 ? "#d97706" : "#8a8a94",
-            }}
-          />
-          <Text class="text-xs leading-4 text-muted-foreground">
-            {props.contextPercent?.() ?? 0}%
-          </Text>
-        </View>
-      </If>
-
       {/* Desktop Voice Dictation icon button (matches + and Send icon language) */}
       <If when={props.desktop && Boolean(props.onToggleVoice)}>
         <If
@@ -606,15 +574,15 @@ export function Composer(props: ComposerProps) {
       {/* Context >= 75% Gentle One-Click Compact Banner */}
       <If when={(props.contextPercent?.() ?? 0) >= 75 && Boolean(props.onCompactContext)}>
         <View class="rounded-xl bg-secondary border border-border/80 px-3 py-1.5 flex-row items-center justify-between gap-2">
-          <View class="flex-row items-center gap-2">
-            <View class="w-1.5 h-1.5 rounded-full" style={{ backgroundColor: "#d97706" }} />
-            <Text class="text-xs text-muted-foreground">
+          <View class="flex-1 min-w-0 flex-row items-center gap-2">
+            <View class="w-1.5 h-1.5 shrink-0 rounded-full" style={{ backgroundColor: "#d97706" }} />
+            <Text class="flex-1 min-w-0 text-xs text-muted-foreground">
               {L("tools.contextHighHint", { pct: props.contextPercent?.() ?? 75 })}
             </Text>
           </View>
           <View
             role="button"
-            class="px-2.5 py-0.5 rounded-lg bg-card border border-border hover:bg-muted active:scale-95 transition-all"
+            class={`${props.desktop ? "py-0.5" : "min-h-11 justify-center"} shrink-0 px-2.5 rounded-lg bg-card border border-border hover:bg-muted active:scale-95 transition-all`}
             onPress={props.onCompactContext}
           >
             <Text class="text-xs font-medium text-foreground">{L("tools.compactNow")}</Text>
@@ -682,9 +650,6 @@ export function Composer(props: ComposerProps) {
                   <Icon name="paperclip" size={12} tone="muted" />
                   <Text class="shrink min-w-0 max-w-80 text-xs text-foreground" style={{ numberOfLines: 1 }}>
                     {doc().name}
-                  </Text>
-                  <Text class="shrink-0 text-xs text-muted-foreground">
-                    {Math.ceil(doc().chars / 1000)}k
                   </Text>
                   <View
                     role="button"

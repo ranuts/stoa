@@ -145,7 +145,6 @@ export function TaskPage(props: TaskPageProps) {
               <If when={row().kind === "turn" && startsBranch()}>
                 <View class="mb-8 flex-row items-center gap-2.5">
                   <View class="flex-1 h-px bg-border/80" />
-                  <Icon name="git-branch" size={11} tone="muted" />
                   <Text class="text-xs text-muted-foreground">{L("chatExtra.inheritedHistory")}</Text>
                   <View class="flex-1 h-px bg-border/80" />
                 </View>

@@ -262,6 +262,8 @@ export function createAppStore(mobile: boolean) {
   const remoteModelName = signal<string>("");
   const remoteWorkspaceDir = signal<string>("");
   const remotePermissionMode = signal<"readonly" | "ask" | "auto">("ask");
+  /** "Look only" was set at the computer, so a phone cannot lift it. */
+  const remotePermissionLocked = signal(false);
   const remoteCliPermission = signal<{ name: string; mode: string } | null>(null);
   const remoteWebSearchEnabled = signal<boolean>(false);
   const remoteEnableThinking = signal<boolean>(true);
@@ -535,6 +537,7 @@ export function createAppStore(mobile: boolean) {
     remoteModelName,
     remoteWorkspaceDir,
     remotePermissionMode,
+    remotePermissionLocked,
     remoteCliPermission,
     remoteWebSearchEnabled,
     remoteEnableThinking,

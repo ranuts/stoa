@@ -22,7 +22,7 @@ import type { ModelSpec } from "../inference/models";
 import { sendRemoteAbort, sendRemotePrompt, type RemoteDesktopConfig } from "../remote-client";
 import { compactForNewRun, wholeRequest, type AttachedDocument } from "../harness/rag";
 import { lastReply } from "../task-state";
-import { closeRun, forgetRunRequest, isRunStarting, isScheduledRun, noteRunRequest } from "./scheduler";
+import { cancelRunRequest, closeRun, forgetRunRequest, isRunStarting, isScheduledRun, noteRunRequest } from "./scheduler";
 import { createWorkCopyActions } from "./work-copy-actions";
 import type { WorkCopies } from "../harness/work-copy";
 import { nextId, showOwnWork, titleOf, type AppStore, type Overlays, type OwnWork, type QueuedItem } from "../store/useAppStore";
@@ -364,6 +364,7 @@ export function createTurnController(hooks: TurnControllerHooks) {
     const session = ownThread(sessionId);
     if (!session) return;
 
+    copies.forgetCount(sessionId);
     setRunning(sessionId, true);
     store.startingIds.update((ids) => ids.filter((id) => id !== sessionId));
     abort.signal.addEventListener("abort", () => hooks.cancelPendingPrompts(sessionId), { once: true });
@@ -709,12 +710,19 @@ export function createTurnController(hooks: TurnControllerHooks) {
     }
 
     const run = beginRun(sessionId, entry);
+    /** It was stopped before the reply began. What nobody typed does not go to the composer. */
+    const callOff = async () => {
+      if (!cancelRunRequest(store, sessionId)) returnToComposer(sessionId, text, images);
+      run.entry = null;
+      await copies.settle(sessionId);
+    };
     try {
       if (!(await ensureMessagesLoaded(sessionId))) {
         returnToComposer(sessionId, text, images);
         return;
       }
       const folder = await takeFolder(run, workspaceDir);
+      if (run.abort.signal.aborted && ownThread(sessionId)) return await callOff();
       if (folder === null && ownThread(sessionId)) {
         run.entry = null;
         queuedEntries.unshift({ ...entry, waitsForFolder: run.wanted });
@@ -722,10 +730,12 @@ export function createTurnController(hooks: TurnControllerHooks) {
         showNotice(tr(store.locale(), "notices.waitsForFolder", { folder: folderName(workspaceDir) }));
         return;
       }
+      const modelProblem = await raceWithAbort(ensureLocalModel(), run.abort.signal, null);
+      if (run.abort.signal.aborted && ownThread(sessionId)) return await callOff();
       rememberExplicit(text, workspaceDir);
-      const modelProblem = await ensureLocalModel();
       if (modelProblem) {
         run.entry = null;
+        await copies.settle(sessionId);
         if (fromComposer) {
           returnToComposer(sessionId, text, images);
         } else {
@@ -893,14 +903,17 @@ export function createTurnController(hooks: TurnControllerHooks) {
     }
     const prevUser = cur.messages[idx - 1];
     const oldAssistant = cur.messages[idx];
+    // What it did is done, however it ended, and this is where that can be seen and undone
+    const hasSteps = (oldAssistant.toolCalls?.length ?? 0) > 0 || (oldAssistant.deliverables?.length ?? 0) > 0;
     const priorVersions: MessageVersion[] =
       oldAssistant.versions && oldAssistant.versions.length > 0
         ? oldAssistant.versions.filter(
-            (_, i) => !oldAssistant.error || i !== oldAssistant.activeVersionIndex,
+            (_, i) => !oldAssistant.error || hasSteps || i !== oldAssistant.activeVersionIndex,
           )
-        : oldAssistant.content && !oldAssistant.error
+        : (oldAssistant.content && !oldAssistant.error) || hasSteps
           ? [
               {
+                startedAt: oldAssistant.startedAt,
                 supplements: oldAssistant.supplements,
                 content: oldAssistant.content,
                 reasoning: oldAssistant.reasoning,
@@ -913,6 +926,9 @@ export function createTurnController(hooks: TurnControllerHooks) {
                 modelName: oldAssistant.modelName,
                 interrupted: oldAssistant.interrupted,
                 truncated: oldAssistant.truncated,
+                error: oldAssistant.error,
+                errorFix: oldAssistant.errorFix,
+                filesElsewhere: oldAssistant.filesElsewhere,
               },
             ]
           : [];
@@ -920,18 +936,24 @@ export function createTurnController(hooks: TurnControllerHooks) {
     try {
       const project = workspaceForSession(cur.id);
       const folder = await takeFolder(run, project);
+      if (run.abort.signal.aborted) return await copies.settle(cur.id);
       if (folder === null) {
         showNotice(tr(store.locale(), "notices.retryWhileFolderBusy", { folder: folderName(project) }));
         return;
       }
-      const modelProblem = await ensureLocalModel();
+      const modelProblem = await raceWithAbort(ensureLocalModel(), run.abort.signal, null);
       if (modelProblem) {
+        await copies.settle(cur.id);
         updateOwn(cur.id, (s) => ({
           ...s,
           messages: s.messages.map((m) =>
             m.id === oldAssistant.id && (m.error || !m.content) ? { ...m, error: modelProblem } : m,
           ),
         }));
+        return;
+      }
+      if (run.abort.signal.aborted) {
+        await copies.settle(cur.id);
         return;
       }
       updateOwn(cur.id, (s) => ({ ...s, messages: s.messages.slice(0, idx) }));
@@ -965,6 +987,7 @@ export function createTurnController(hooks: TurnControllerHooks) {
           versions: m.versions.map((version, i) =>
             i === shown ? { ...version, error, errorFix, interrupted, truncated } : version,
           ),
+          startedAt: v.startedAt,
           supplements: v.supplements,
           content: v.content,
           reasoning: v.reasoning,
@@ -979,6 +1002,7 @@ export function createTurnController(hooks: TurnControllerHooks) {
           truncated: v.truncated,
           error: errorOfVersion(v),
           errorFix: v.errorFix,
+          filesElsewhere: v.filesElsewhere,
           activeVersionIndex: versionIndex,
         };
       }),
@@ -993,7 +1017,7 @@ export function createTurnController(hooks: TurnControllerHooks) {
       );
       return;
     }
-    if (store.ownWork().runningIds.includes(sessionId)) runs.get(sessionId)?.abort.abort();
+    runs.get(sessionId)?.abort.abort();
   }
 
   const copies = createWorkCopyActions({
@@ -1023,6 +1047,7 @@ export function createTurnController(hooks: TurnControllerHooks) {
     ensureMessagesLoaded,
     /** Deals with what was asked for while the app was starting. */
     async startWaiting(): Promise<void> {
+      void copies.countAll();
       for (const run of afterLaunch.splice(0)) run();
       if (!isPaired()) {
         drainQueue();

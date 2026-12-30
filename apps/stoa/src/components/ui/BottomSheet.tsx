@@ -1,5 +1,4 @@
 import { createMotion, safeArea, View, type JSX } from "nsh";
-import { hapticSelection } from "../../mobile-haptics";
 import { isSwipeDownDismiss, Z_LAYER } from "./layers";
 
 export interface BottomSheetProps {
@@ -65,7 +64,6 @@ function SheetContent(props: BottomSheetProps) {
             class="flex-col gap-1.5 pb-0.5"
             onPanEnd={(e) => {
               if (!isSwipeDownDismiss(e)) return;
-              hapticSelection();
               props.onClose();
             }}
           >

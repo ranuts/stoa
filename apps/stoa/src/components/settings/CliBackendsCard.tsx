@@ -71,6 +71,12 @@ export function CliBackendsCard(props: CliBackendsCardProps) {
     );
   };
 
+  const handleCopyInstall = (cli: DetectedCliAgent) => {
+    void Clipboard.writeText(cli.installCmd).then(() =>
+      props.onNotice(L("models.cliInstallCopied", { cmd: cli.installCmd })),
+    );
+  };
+
   const handleConnectCliAgent = (cli: DetectedCliAgent) => {
     const def = CLI_AGENT_DEFINITIONS[cli.id];
     const providerId = def?.providerId ?? cli.providerId;
@@ -172,11 +178,6 @@ export function CliBackendsCard(props: CliBackendsCardProps) {
                             {statusBadgeText()}
                           </Text>
                         </View>
-                        <If when={cli().transport === "acp"}>
-                          <View class="shrink-0 px-1.5 py-0.5 rounded bg-accent/15">
-                            <Text class="text-xs font-medium text-accent">ACP</Text>
-                          </View>
-                        </If>
                         <If when={cli().installed && cli().transport === "cli" && Boolean(cli().acpAdapterInstallCmd)}>
                           <View
                             role="button"
@@ -185,11 +186,11 @@ export function CliBackendsCard(props: CliBackendsCardProps) {
                               const cmd = cli().acpAdapterInstallCmd;
                               if (!cmd) return;
                               void Clipboard.writeText(cmd).then(() =>
-                                props.onNotice(L("connectors.copiedGatewayUrl", { url: cmd })),
+                                props.onNotice(L("models.cliAskCopied", { cmd })),
                               );
                             }}
                           >
-                            <Text class="text-xs text-muted-foreground">+ ACP</Text>
+                            <Text class="text-xs text-foreground">{L("models.cliAskBtn")}</Text>
                           </View>
                         </If>
                       </View>
@@ -206,12 +207,7 @@ export function CliBackendsCard(props: CliBackendsCardProps) {
                       <View
                         role="button"
                         class="px-2 py-1 rounded-md bg-background border border-border/80 hover:bg-muted/80 active:scale-95"
-                        onPress={() => {
-                          const cmd = cli().installed ? cli().loginCmd : cli().installCmd;
-                          void Clipboard.writeText(cmd).then(() =>
-                            props.onNotice(L("connectors.copiedGatewayUrl", { url: cmd })),
-                          );
-                        }}
+                        onPress={() => (cli().installed ? handleCopySignIn(cli()) : handleCopyInstall(cli()))}
                       >
                         <Text class="text-xs text-foreground">
                           {cli().installed ? L("models.cliCopyLogin") : L("models.cliCopyInstall")}

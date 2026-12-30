@@ -4,7 +4,6 @@ import { Input, Tooltip } from "nsh/base";
 import { stripLeakedToolCalls } from "../harness/agent-runner";
 import { tr, type Locale, type UiStrings } from "../i18n";
 import { parseContentBlocks, type ContentBlock } from "../markdown";
-import { hapticSelection } from "../mobile-haptics";
 import { friendlyModelName } from "../inference/model-names";
 import { isMobilePlatform } from "../platform";
 import type { ProcessView } from "../storage";
@@ -15,6 +14,7 @@ import { Icon } from "./Icon";
 import { openActionMenu, type ActionMenuItem } from "./ui/ActionMenu";
 import { MarkdownBlocks } from "./MarkdownBlocks";
 import { ResultHeader } from "./task/ResultHeader";
+import { ReplyOutcome } from "./ReplyOutcome";
 import { RunningSteps } from "./task/RunningSteps";
 import { TurnProcessView } from "./TurnProcessView";
 
@@ -239,6 +239,10 @@ export function MessageList(props: MessageListProps) {
     editingDraft.set(wholeRequest(msg.content, reply?.supplements));
   };
 
+  /** Redoing an earlier reply happens in a copy, so that what followed it is kept. */
+  const redoLabel = (msgId: string) =>
+    props.messages().at(-1)?.id === msgId ? props.t().regenerate : tr(currentLocale(), "task.redoInNew");
+
   const actionsOf = (msg: ChatMessage, text: string): ActionMenuItem[] => {
     const isReply = msg.role !== "user";
     const canChange = !props.readOnly?.();
@@ -255,6 +259,7 @@ export function MessageList(props: MessageListProps) {
             },
             {
               id: "select",
+              icon: "menu" as const,
               label: L("chatExtra.selectText"),
               onSelect: () => selectingMsgId.set(msg.id),
             },
@@ -275,7 +280,7 @@ export function MessageList(props: MessageListProps) {
             {
               id: "regenerate",
               icon: "rotate-ccw" as const,
-              label: props.t().regenerate,
+              label: redoLabel(msg.id),
               onSelect: () => props.onRegenerate(msg.id),
             },
           ]
@@ -285,7 +290,7 @@ export function MessageList(props: MessageListProps) {
             {
               id: "edit",
               icon: "pen-line" as const,
-              label: L("chatExtra.editMessage"),
+              label: L("task.editRequest"),
               onSelect: () => startEditing(msg),
             },
           ]
@@ -306,7 +311,6 @@ export function MessageList(props: MessageListProps) {
   const openActions = (msg: ChatMessage, text: string) => {
     const items = actionsOf(msg, text);
     if (items.length === 0) return;
-    hapticSelection();
     openActionMenu({
       subtitle: friendlyModelName(msg.modelName ?? "") || undefined,
       items,
@@ -324,7 +328,9 @@ export function MessageList(props: MessageListProps) {
         <View class="absolute top-2.5 left-0 right-0 items-center z-20" style={{ pointerEvents: "box-none" }}>
           <View
             role="button"
-            class="px-3 py-1 rounded-full bg-card border border-border/80 shadow-sm hover:bg-muted active:scale-95 transition-all"
+            class={`px-3 rounded-full bg-card border border-border/80 shadow-sm hover:bg-muted active:scale-95 transition-all ${
+              isPhone ? "min-h-11 justify-center" : "py-1"
+            }`}
             onPress={loadEarlierPage}
           >
             <Text class="text-xs font-medium text-muted-foreground">
@@ -440,6 +446,21 @@ export function MessageList(props: MessageListProps) {
           );
 
           const error = computed(() => (isUser() || isStreamingThis() ? undefined : msg().error));
+          const isUnfinished = computed(() => {
+            if (isUser() || isStreamingThis()) return false;
+            if (error() || msg().interrupted) return true;
+            return !liveContent() && !liveReasoning() && !props.readOnly?.() && !props.isGenerating();
+          });
+          const request = computed(() => {
+            const before = props.messages()[globalIdx() - 1];
+            return before?.role === "user" ? before : undefined;
+          });
+          const editRequest = () => {
+            const asked = request();
+            if (!asked) return;
+            startEditing(asked);
+            listRef?.scrollToIndex({ index: Math.max(0, msgIdx() - 1), animated: false });
+          };
           const actionText = () => (isUser() ? msg().content : liveContent() || (error() ?? ""));
           const isSettled = computed(() => isUser() || (!isStreamingThis() && Boolean(actionText())));
           const showsButtons = () => !isPhone && (isUser() ? !props.readOnly?.() : isSettled());
@@ -471,7 +492,6 @@ export function MessageList(props: MessageListProps) {
                 <View class="flex-row items-center gap-2.5 my-4 px-1">
                   <View class="flex-1 h-px bg-border/80" />
                   <View class="flex-row items-center gap-1.5">
-                    <Icon name="git-branch" size={11} tone="muted" />
                     <Text class="text-xs text-muted-foreground">
                       {tr(currentLocale(), "chatExtra.inheritedHistory")}
                     </Text>
@@ -612,29 +632,6 @@ export function MessageList(props: MessageListProps) {
                         </View>
                       </If>
 
-                      {/* Interrupted empty reply recovery button */}
-                      <If
-                        when={
-                          !isUser() &&
-                          !props.readOnly?.() &&
-                          !props.isGenerating() &&
-                          !error() &&
-                          !liveContent() &&
-                          !liveReasoning()
-                        }
-                      >
-                        <View
-                          role="button"
-                          class="self-start px-3 py-1.5 rounded-xl bg-secondary border border-border hover:bg-muted/80 active:scale-95 flex-row items-center gap-1.5 transition-all duration-150"
-                          onPress={() => props.onRegenerate(msg().id)}
-                        >
-                          <Icon name="rotate-ccw" size={13} tone="muted" />
-                          <Text class="text-xs text-muted-foreground">
-                            {props.t().regenerate}
-                          </Text>
-                        </View>
-                      </If>
-
                       <MarkdownBlocks
                         t={props.t}
                         locale={currentLocale}
@@ -651,6 +648,7 @@ export function MessageList(props: MessageListProps) {
                             locale={currentLocale}
                             reply={msg}
                             fileNames={changedNames}
+                            undoneCount={() => (msg().deliverables ?? []).filter((d) => d.undone).length}
                             large={isPhone}
                             isNew={wasRunning}
                             onPress={() => props.onOpenDeliverables?.(msg().id)}
@@ -694,48 +692,20 @@ export function MessageList(props: MessageListProps) {
                         </View>
                       </If>
 
-                      <If when={Boolean(error())}>
-                        <View class="mt-1 px-4 py-3 rounded-2xl bg-destructive/5 border border-destructive/30 flex-col gap-2">
-                          <View class="flex-col gap-0.5">
-                            <Text class="text-sm font-medium text-foreground">
-                              {tr(currentLocale(), "task.failed")}
-                            </Text>
-                            <Text class="text-xs leading-5 text-muted-foreground">{error() ?? ""}</Text>
-                          </View>
-                          <If when={!props.readOnly?.() && !props.isGenerating()}>
-                            <View class="flex-row flex-wrap items-center gap-2">
-                              <View
-                                role="button"
-                                class="h-11 px-4 rounded-xl bg-primary items-center justify-center active:scale-95"
-                                onPress={() => props.onRegenerate(msg().id)}
-                              >
-                                <Text class="text-sm font-medium text-primary-foreground">
-                                  {tr(currentLocale(), "task.retry")}
-                                </Text>
-                              </View>
-                              <If when={msg().errorFix === "settings" && Boolean(props.onOpenModels)}>
-                                <View
-                                  role="button"
-                                  class="h-11 px-4 rounded-xl bg-secondary items-center justify-center active:scale-95"
-                                  onPress={() => props.onOpenModels?.()}
-                                >
-                                  <Text class="text-sm text-foreground">
-                                    {tr(currentLocale(), "palette.actionModels")}
-                                  </Text>
-                                </View>
-                              </If>
-                            </View>
-                          </If>
-                        </View>
-                      </If>
-
-                      {/* Subtle Stopped marker for user-aborted partial replies */}
-                      <If when={!isUser() && !isStreamingThis() && Boolean(msg().interrupted) && Boolean(liveContent())}>
-                        <View class="mt-1.5 self-start px-2 py-0.5 rounded-md bg-secondary/80">
-                          <Text class="text-xs text-muted-foreground">
-                            {tr(currentLocale(), "process.stopped")}
-                          </Text>
-                        </View>
+                      <If when={isUnfinished()}>
+                        <ReplyOutcome
+                          locale={currentLocale}
+                          reply={msg}
+                          error={error}
+                          hasText={() => Boolean(liveContent())}
+                          isLast={isLastMessage}
+                          busy={props.isGenerating}
+                          readOnly={() => Boolean(props.readOnly?.())}
+                          onRetry={() => props.onRegenerate(msg().id)}
+                          onContinue={() => props.onQuickPrompt(tr(currentLocale(), "chatExtra.continuePrompt"))}
+                          onEdit={request() ? editRequest : undefined}
+                          onOpenModels={props.onOpenModels}
+                        />
                       </If>
 
                       {/* 1-click Continue banner if reply hit max_tokens */}
@@ -747,7 +717,7 @@ export function MessageList(props: MessageListProps) {
                           <If when={!props.isGenerating()}>
                             <View
                               role="button"
-                              class="shrink-0 px-2 py-0.5 rounded-md bg-primary active:scale-95"
+                              class={`shrink-0 bg-primary active:scale-95 ${isPhone ? "min-h-11 px-4 rounded-xl justify-center" : "px-2 py-0.5 rounded-md"}`}
                               onPress={() =>
                                 props.onQuickPrompt(tr(currentLocale(), "chatExtra.continuePrompt"))
                               }
@@ -771,14 +741,14 @@ export function MessageList(props: MessageListProps) {
                           Boolean(props.onEnableWebAndRetry)
                         }
                       >
-                        <View class="mt-2 self-start px-2.5 py-1.5 rounded-xl bg-secondary/80 border border-border/70 flex-row items-center gap-2">
+                        <View class="mt-2 self-start max-w-full px-2.5 py-1.5 rounded-xl bg-secondary/80 border border-border/70 flex-row items-center gap-2">
                           <Icon name="search" size={12} tone="muted" />
-                          <Text class="text-xs text-muted-foreground">
+                          <Text class="shrink min-w-0 text-xs text-muted-foreground">
                             {tr(currentLocale(), "process.enableWebRetryHint")}
                           </Text>
                           <View
                             role="button"
-                            class="px-2.5 py-1 rounded-lg bg-primary active:scale-95"
+                            class={`shrink-0 bg-primary active:scale-95 ${isPhone ? "min-h-11 px-4 rounded-xl justify-center" : "px-2.5 py-1 rounded-lg"}`}
                             onPress={() => props.onEnableWebAndRetry?.(msg().id)}
                           >
                             <Text class="text-xs font-medium text-primary-foreground">
@@ -813,14 +783,14 @@ export function MessageList(props: MessageListProps) {
                     <View class="flex-row justify-end gap-2">
                       <View
                         role="button"
-                        class="px-3 py-1.5 rounded-xl bg-secondary border border-border"
+                        class={`px-3 rounded-xl bg-secondary border border-border ${isPhone ? "min-h-11 justify-center" : "py-1.5"}`}
                         onPress={() => editingMsgId.set(null)}
                       >
                         <Text class="text-xs text-foreground">{props.t().cancel}</Text>
                       </View>
                       <View
                         role="button"
-                        class="px-3 py-1.5 rounded-xl bg-primary"
+                        class={`px-3 rounded-xl bg-primary ${isPhone ? "min-h-11 justify-center" : "py-1.5"}`}
                         onPress={() => {
                           const next = editingDraft().trim();
                           editingMsgId.set(null);
@@ -889,8 +859,8 @@ export function MessageList(props: MessageListProps) {
                         else={
                           <View
                             role="button"
-                            accessibilityLabel={props.t().regenerate}
-                            tooltip={<Tooltip>{props.t().regenerate}</Tooltip>}
+                            accessibilityLabel={redoLabel(msg().id)}
+                            tooltip={<Tooltip>{redoLabel(msg().id)}</Tooltip>}
                             class={`${iconButton()} rounded-md items-center justify-center opacity-70 hover:opacity-100 hover:bg-muted/70 active:scale-95 transition-all duration-150 focus-visible:ring-2 focus-visible:ring-ring`}
                             onPress={() => props.onRegenerate(msg().id)}
                           >
@@ -900,8 +870,8 @@ export function MessageList(props: MessageListProps) {
                       >
                         <View
                           role="button"
-                          accessibilityLabel={props.t().editBranch}
-                          tooltip={<Tooltip>{props.t().editBranch}</Tooltip>}
+                          accessibilityLabel={tr(currentLocale(), "task.editRequest")}
+                          tooltip={<Tooltip>{tr(currentLocale(), "task.editRequest")}</Tooltip>}
                           class={`${iconButton()} rounded-md items-center justify-center opacity-70 hover:opacity-100 hover:bg-muted/70 active:scale-95 transition-all duration-150 focus-visible:ring-2 focus-visible:ring-ring`}
                           onPress={() => startEditing(msg())}
                         >
@@ -942,7 +912,9 @@ export function MessageList(props: MessageListProps) {
                       <If when={hasSources()}>
                         <View
                           role="button"
-                          class={`px-2 py-0.5 rounded-full flex-row items-center gap-1.5 active:scale-95 transition-all duration-150 ${
+                          class={`rounded-full flex-row items-center gap-1.5 active:scale-95 transition-all duration-150 ${
+                            isPhone ? "min-h-11 px-3" : "px-2 py-0.5"
+                          } ${
                             props.activeSourcesMsgId?.() === msg().id
                               ? "bg-muted border border-border/80"
                               : "bg-secondary hover:bg-muted/80"
@@ -970,11 +942,11 @@ export function MessageList(props: MessageListProps) {
 
                       {/* Inline Version Switcher (< 1 / 2 >) when regenerated */}
                       <If when={hasVersions()}>
-                        <View class="flex-row items-center gap-1 ml-1 px-1.5 py-0.5 rounded-md bg-secondary border border-border">
+                        <View class={`flex-row items-center gap-1 ml-1 rounded-md bg-secondary border border-border ${isPhone ? "" : "px-1.5 py-0.5"}`}>
                           <View
                             role="button"
                             accessibilityLabel={tr(props.locale?.() ?? "en", "a11y.previousVersion")}
-                            class="px-1 hover:opacity-80"
+                            class={isPhone ? "w-11 h-11 items-center justify-center" : "px-1 hover:opacity-80"}
                             onPress={() => {
                               const total = msg().versions?.length ?? 1;
                               const cur = msg().activeVersionIndex ?? total - 1;
@@ -993,7 +965,7 @@ export function MessageList(props: MessageListProps) {
                           <View
                             role="button"
                             accessibilityLabel={tr(props.locale?.() ?? "en", "a11y.nextVersion")}
-                            class="px-1 hover:opacity-80"
+                            class={isPhone ? "w-11 h-11 items-center justify-center" : "px-1 hover:opacity-80"}
                             onPress={() => {
                               const total = msg().versions?.length ?? 1;
                               const cur = msg().activeVersionIndex ?? total - 1;
@@ -1058,7 +1030,7 @@ export function MessageList(props: MessageListProps) {
           <View
             role="button"
             accessibilityLabel={tr(props.locale?.() ?? "en", "a11y.scrollToLatestMessage")}
-            class="w-10 h-10 rounded-full bg-card border border-border shadow-md items-center justify-center hover:bg-muted active:scale-95 transition-transform"
+            class={`${isPhone ? "w-11 h-11" : "w-10 h-10"} rounded-full bg-card border border-border shadow-md items-center justify-center hover:bg-muted active:scale-95 transition-transform`}
             onPress={() => {
               listRef?.scrollToEnd({ animated: true });
               showJumpBottom.set(false);

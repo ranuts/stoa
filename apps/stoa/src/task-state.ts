@@ -1,4 +1,4 @@
-import type { ChatMessage, FileEdit, Session, ToolCallRecord } from "./types";
+import type { ChatMessage, FileEdit, MessageVersion, Session, ToolCallRecord } from "./types";
 
 /** What an item is doing, from the user's point of view. */
 export type TaskState = "waiting" | "running" | "queued" | "done";
@@ -89,9 +89,11 @@ const CLI_WRITES: ReadonlySet<string> = new Set(["Edit", "MultiEdit", "Write", "
 const isOwnWrite = (call: ToolCallRecord) => call.name === "write_text_file" || call.name === "edit_file";
 
 /** The files a reply wrote, each with every write made to it. */
-export function changedFiles(reply: ChatMessage | null): ChangedFile[] {
+export function changedFiles(reply: Pick<ChatMessage, "toolCalls"> | null): ChangedFile[] {
   const byPath = new Map<string, ToolCallRecord[]>();
   for (const call of reply?.toolCalls ?? []) {
+    // First, because looking for a failure reads the whole result
+    if (!isWriteStep(call)) continue;
     if (call.status === "error" || FAILED_WRITE.test(call.result ?? "")) continue;
     // Stopped halfway, a step may not have written anything
     if (call.status === "running") continue;
@@ -132,4 +134,30 @@ export function fileEdits(call: ToolCallRecord): FileEdit[] {
 /** The newest reply of a model. A phone's refused prompt leaves an answer without one, even below a running reply. */
 export function lastReply(thread: Session | undefined): ChatMessage | undefined {
   return thread?.messages.findLast((m) => m.role === "assistant" && m.modelName !== undefined);
+}
+
+/** Notes in a try of a reply that a step was undone, and which of its files are back as they were. */
+function markUndone<T extends MessageVersion>(v: T, toolCallId: string): T {
+  if (!v.toolCalls?.some((call) => call.id === toolCallId)) return v;
+  const toolCalls = v.toolCalls.map((call) => (call.id === toolCallId ? { ...call, undone: true } : call));
+  const files = changedFiles({ toolCalls });
+  const deliverables = v.deliverables?.map((d) => {
+    const file = files.find((f) => f.writes.some((w) => w.id === d.toolCallId));
+    return file?.writes.every((w) => w.undone) ? { ...d, undone: true } : d;
+  });
+  return { ...v, toolCalls, deliverables };
+}
+
+/** Notes an undone step in a reply and its other tries. The same message when it has no such step. */
+export function withUndoneStep(m: ChatMessage, toolCallId: string): ChatMessage {
+  const shown = markUndone(m, toolCallId);
+  const versions = m.versions?.map((v) => markUndone(v, toolCallId));
+  if (!versions?.some((v, i) => v !== m.versions?.[i])) return shown;
+  return { ...shown, versions };
+}
+
+/** The steps or files a running reply hands over, with what was undone in the meantime. */
+export function keepUndone<T extends { undone?: boolean }>(next: T[], shown: T[] | undefined, idOf: (item: T) => string): T[] {
+  const undone = new Set(shown?.filter((item) => item.undone).map(idOf));
+  return undone.size === 0 ? next : next.map((item) => (undone.has(idOf(item)) ? { ...item, undone: true } : item));
 }

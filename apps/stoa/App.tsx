@@ -1,4 +1,4 @@
-import { batch, cleanup, computed, effect, keyboardFrame, lifecycle, mount, safeArea, signal, Text, untracked, View } from "nsh";
+import { batch, cleanup, computed, effect, keyboardFrame, lifecycle, mount, safeArea, signal, Text, View } from "nsh";
 import os from "os";
 import { Application, FileDialog, Window } from "nsh/desktop";
 import {
@@ -40,7 +40,6 @@ import { ApprovalCard } from "./src/components/task/ApprovalCard";
 import { QuestionCard } from "./src/components/task/QuestionCard";
 import { HomeIntro } from "./src/components/task/HomeIntro";
 import { Enter } from "./src/components/ui/Enter";
-import { lastReply } from "./src/task-state";
 import { TaskWorkbench, type TaskComposerOptions } from "./src/components/task/TaskWorkbench";
 import { WorkSheet } from "./src/components/WorkSheet";
 import { WorkspacePanel } from "./src/components/WorkspacePanel";
@@ -72,7 +71,6 @@ import { createVoiceController } from "./src/controllers/voice-controller";
 import { createWorkSheet } from "./src/controllers/work-sheet";
 import { detectedCliAgents, isInsideHome, type DetectedCliAgent } from "./src/cli-backend";
 import { registerDesktopBridge } from "./src/desktop-bridge";
-import { hapticImpact, hapticNotification, hapticSelection } from "./src/mobile-haptics";
 import {
   formatDisplayRemoteHost,
   requestRemoteWork,
@@ -84,6 +82,8 @@ import {
   setRemoteDesktopTurnOptions,
 } from "./src/remote-client";
 import { cliPermissionNote } from "./src/components/permission-text";
+import { onWriteUndone } from "./src/harness/hitl";
+import { withUndoneStep } from "./src/task-state";
 import { tr } from "./src/i18n";
 import { isScanningClis, registerFirstModel } from "./src/store/cli-status";
 import {
@@ -202,13 +202,9 @@ function App() {
     handleToggleSpeak,
   } = createVoiceController({ desktop, store, focusComposer, showNotice });
 
-  // Auto mode can only be turned on at the desktop itself
-  const cycleRemotePermission = () => {
+  const setRemotePermission = (next: "readonly" | "ask") => {
     const cfg = store.remoteDesktop();
     if (!cfg) return;
-    const cli = store.remoteCliPermission();
-    if (cli) return showNotice(tr(store.locale(), "mobileHub.permissionAtComputer", { name: cli.name }));
-    const next = store.remotePermissionMode() === "ask" ? "readonly" : "ask";
     void setRemoteDesktopPermission(cfg, next)
       .then(() => {
         store.remotePermissionMode.set(next);
@@ -216,7 +212,7 @@ function App() {
           tr(store.locale(), "mobileHub.permissionSwitched", {
             mode: tr(
               store.locale(),
-              next === "readonly" ? "mobileHub.permReadonly" : "mobileHub.permAsk",
+              next === "readonly" ? "composer.permReadonlyTitle" : "composer.permAskTitle",
             ),
           }),
         );
@@ -417,6 +413,12 @@ function App() {
   function deleteSessions(ids: string[]) {
     const title = titleOf(store.sessions().find((s) => s.id === ids[0]), store.t());
     const lostFiles = store.sessions().reduce((n, s) => n + (ids.includes(s.id) ? (s.workCopy?.changed ?? 0) : 0), 0);
+    const isUncounted = store.sessions().some((s) => ids.includes(s.id) && s.workCopy && s.workCopy.changed === undefined);
+    const lost = isUncounted
+      ? tr(store.locale(), "workCopy.deletedUncounted")
+      : lostFiles > 0
+        ? tr(store.locale(), "workCopy.deletedWith", { count: lostFiles })
+        : "";
     const bringBack = deleteSessionsWithUndo(store, ids);
     // Aborting comes second: what the answer had so far is kept first
     const queueAgain = turns.discardSessions(ids);
@@ -428,7 +430,7 @@ function App() {
         ? tr(store.locale(), "notices.deletedThread", { title })
         : tr(store.locale(), "notices.deletedThreads", { count });
     const offer = {
-      text: lostFiles > 0 ? `${deleted} ${tr(store.locale(), "workCopy.deletedWith", { count: lostFiles })}` : deleted,
+      text: [deleted, lost].filter(Boolean).join(" "),
       undo: () => {
         store.undoOffer.set(null);
         bringBack();
@@ -724,9 +726,20 @@ function App() {
       .reverse(),
   );
 
+  onWriteUndone((toolCallId) => {
+    store.sessions.update((list) =>
+      list.map((s) => {
+        const messages = s.messages.map((m) => withUndoneStep(m, toolCallId));
+        return messages.some((m, i) => m !== s.messages[i]) ? { ...s, messages } : s;
+      }),
+    );
+  });
+  cleanup(() => onWriteUndone(null));
+
   const activeDeliverables = computed(() => {
     const seen = new Map<string, import("./src/types").DeliverableFile>();
     for (const m of store.activeSession().messages) {
+      if (m.filesElsewhere) continue;
       for (const d of m.deliverables ?? []) {
         seen.set(d.path, d);
       }
@@ -1099,7 +1112,7 @@ function App() {
         const next = order[(idx + 1) % order.length];
         store.maxTokens.set(next);
       }}
-      isGenerating={store.isOpenRunning}
+      isGenerating={() => store.isOpenRunning() || store.startingIds().includes(store.activeSessionId())}
       canSend={store.canSend}
       focusNonce={composerFocusNonce}
       contextPercent={contextPercent}
@@ -1138,35 +1151,12 @@ function App() {
       hideWorkspace={task?.hideWorkspace}
       taskControls={task?.controls}
       onSend={() => {
-        hapticImpact("light");
         if (task) task.onSend();
         else void sendPrompt();
       }}
       onStop={() => abortTurn(store.activeSession().id)}
     />
   );
-
-  if (mobile) {
-    // Felt only when the user has to do something or what they watch is done
-    let watched = "";
-    effect(() => {
-      const id = store.activeSessionId();
-      const isRunning = store.isOpenRunning();
-      if (watched === id && !isRunning && untracked(lifecycle) === "active") {
-        const reply = untracked(() => lastReply(store.activeSession()));
-        // Whoever stopped it knows
-        if (!reply?.interrupted) hapticNotification(reply?.error ? "error" : "success");
-      }
-      watched = isRunning ? id : "";
-    });
-    const felt = new Set<string>();
-    effect(() => {
-      const id = store.approvals()[0]?.id ?? store.questions()[0]?.id;
-      if (id === undefined || felt.has(id)) return;
-      felt.add(id);
-      hapticNotification("warning");
-    });
-  }
 
   const renderPhoneAsk = () => (
     <If when={waitingThread() !== null}>
@@ -1403,7 +1393,6 @@ function App() {
                   e.translation.x < -56 &&
                   Math.abs(e.translation.x) > Math.abs(e.translation.y) * 1.4
                 ) {
-                  hapticSelection();
                   store.sidebarOpen.set(false);
                 }
               }
@@ -1469,7 +1458,6 @@ function App() {
                   e.translation.x > 64 &&
                   Math.abs(e.translation.x) > Math.abs(e.translation.y) * 1.4
                 ) {
-                  hapticSelection();
                   store.sidebarOpen.set(true);
                 }
               }
@@ -1676,21 +1664,14 @@ function App() {
           autoRoute={store.remoteAutoRoute}
           workspaceDir={store.remoteWorkspaceDir}
           permissionMode={store.remotePermissionMode}
+          permissionLocked={store.remotePermissionLocked}
           cliPermission={store.remoteCliPermission}
           onOpenModelPicker={() => remoteModelSheetOpen.set(true)}
-          onCyclePermission={cycleRemotePermission}
+          onSetPermission={setRemotePermission}
           autoExpandManual={mobileAutoExpandManualPair}
           onConsumeAutoExpandManual={() => mobileAutoExpandManualPair.set(false)}
-          onPairDesktop={(raw) => {
-            if (remoteBridge.pairDesktopFromLink(raw)) {
-              hapticNotification("success");
-            }
-          }}
-          onPairByPin={async (host, pin) => {
-            const ok = await remoteBridge.pairDesktopFromPin(host, pin);
-            if (ok) hapticNotification("success");
-            return ok;
-          }}
+          onPairDesktop={(raw) => remoteBridge.pairDesktopFromLink(raw)}
+          onPairByPin={(host, pin) => remoteBridge.pairDesktopFromPin(host, pin)}
           onRetryConnection={remoteBridge.retryRemoteConnection}
           onSelectDevice={remoteBridge.selectRemoteDevice}
           onRenameDevice={remoteBridge.renameRemoteDevice}
@@ -1779,9 +1760,7 @@ mount(() =>
     <Window
       id="main"
       open={mainWindowOpen()}
-      onClosePress={() => {
-        mainWindowOpen.set(false);
-      }}
+      onClosePress={() => mainWindowOpen.set(false)}
       title="Stoa — AI Workbench"
       titleBar={{ style: "hidden", height: 40 }}
       backdrop="sidebar"

@@ -1,7 +1,6 @@
 import { computed, effect, Scroll, signal, Text, View } from "nsh";
 import type { RemoteAvailableModel } from "../gateway";
 import { tr, type I18nKey, type Locale } from "../i18n";
-import { hapticSelection } from "../mobile-haptics";
 import { BottomSheet } from "./ui/BottomSheet";
 import { Z_LAYER } from "./ui/layers";
 
@@ -51,7 +50,6 @@ export function RemoteModelSheet(props: RemoteModelSheetProps) {
       role="button"
       class="min-h-12 px-3 py-2 rounded-xl flex-row items-center gap-3 active:bg-muted transition-colors"
       onPress={() => {
-        hapticSelection();
         row.onPress();
         props.onClose();
       }}
@@ -117,10 +115,7 @@ export function RemoteModelSheet(props: RemoteModelSheetProps) {
                     <View
                       role="button"
                       class="min-h-12 px-3 py-2 rounded-xl flex-row items-center active:bg-muted transition-colors"
-                      onPress={() => {
-                        hapticSelection();
-                        showOlder.update((v) => !v);
-                      }}
+                      onPress={() => showOlder.update((v) => !v)}
                     >
                       <Text class="text-sm text-muted-foreground">
                         {showOlder()

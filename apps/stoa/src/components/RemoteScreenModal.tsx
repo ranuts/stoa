@@ -14,7 +14,6 @@ import { Input } from "nsh/base";
 import type { PressEvent } from "nsh";
 import type { DesktopHostCapabilities } from "../gateway-protocol";
 import { tr, type I18nKey, type Locale } from "../i18n";
-import { hapticImpact, hapticSelection } from "../mobile-haptics";
 import { Icon } from "./Icon";
 import { Z_LAYER } from "./ui/layers";
 import {
@@ -355,7 +354,6 @@ export function RemoteScreenModal(props: RemoteScreenModalProps) {
         Math.abs(ly - lastTapPos.y) < 28);
     lastTapAt = now;
     lastTapPos = { x: lx, y: ly };
-    hapticImpact("light");
     showTapFeedback(lx, ly, false);
     if (isDouble) {
       if (pendingClickTimer) {
@@ -377,7 +375,6 @@ export function RemoteScreenModal(props: RemoteScreenModalProps) {
     if (size.w <= 0 || size.h <= 0) return;
     const lx = Math.max(0, Math.min(size.w, e.position.x));
     const ly = Math.max(0, Math.min(size.h, e.position.y));
-    hapticImpact("medium");
     showTapFeedback(lx, ly, true);
     triggerInput({ action: "right_click", x: lx / size.w, y: ly / size.h });
   };
@@ -412,7 +409,6 @@ export function RemoteScreenModal(props: RemoteScreenModalProps) {
   };
 
   const handleWakeAndRetry = () => {
-    hapticSelection();
     resetScreenState(false);
     triggerInput({ action: "wake" });
     if (wakeRetryTimer) clearTimeout(wakeRetryTimer);
@@ -510,10 +506,7 @@ export function RemoteScreenModal(props: RemoteScreenModalProps) {
               class={`h-11 px-3 rounded-lg items-center justify-center active:scale-95 ${
                 zoomed() ? "bg-sky-500/80" : "bg-zinc-800"
               }`}
-              onPress={() => {
-                hapticSelection();
-                zoomed.update((v) => !v);
-              }}
+              onPress={() => zoomed.update((v) => !v)}
             >
               <Text class="text-xs font-medium text-zinc-100">
                 {zoomed() ? "2×" : "1×"}
@@ -522,10 +515,7 @@ export function RemoteScreenModal(props: RemoteScreenModalProps) {
             <View
               role="button"
               class="h-11 px-3 rounded-lg bg-zinc-800 items-center justify-center active:scale-95"
-              onPress={() => {
-                hapticSelection();
-                requestManualSnapshot();
-              }}
+              onPress={() => requestManualSnapshot()}
             >
               <Text class="text-xs text-zinc-200">{L("remote.sync")}</Text>
             </View>
@@ -534,10 +524,7 @@ export function RemoteScreenModal(props: RemoteScreenModalProps) {
               class={`h-11 px-3 rounded-lg items-center justify-center active:scale-95 ${
                 liveMode() ? "bg-emerald-600/90" : "bg-zinc-800"
               }`}
-              onPress={() => {
-                hapticSelection();
-                liveMode.update((v) => !v);
-              }}
+              onPress={() => liveMode.update((v) => !v)}
             >
               <Text class="text-xs font-medium text-zinc-100">
                 {L("remote.liveBtn")}
@@ -546,10 +533,7 @@ export function RemoteScreenModal(props: RemoteScreenModalProps) {
             <View
               role="button"
               class="h-11 px-3.5 rounded-lg bg-zinc-700 items-center justify-center active:scale-95"
-              onPress={() => {
-                hapticSelection();
-                props.onClose();
-              }}
+              onPress={() => props.onClose()}
             >
               <Text class="text-xs font-medium text-white">{L("remote.done")}</Text>
             </View>
@@ -607,7 +591,6 @@ export function RemoteScreenModal(props: RemoteScreenModalProps) {
                   onLongPress={handleScreenLongPress}
                   onPinchEnd={(e) => {
                     if (e.scale > 1.15 && !zoomed()) {
-                      hapticSelection();
                       zoomed.set(true);
                     }
                   }}
@@ -674,7 +657,6 @@ export function RemoteScreenModal(props: RemoteScreenModalProps) {
                     onLongPress={handleScreenLongPress}
                     onPinchEnd={(e) => {
                       if (e.scale < 0.88 && zoomed()) {
-                        hapticSelection();
                         zoomed.set(false);
                       }
                     }}
@@ -741,7 +723,6 @@ export function RemoteScreenModal(props: RemoteScreenModalProps) {
                 role="button"
                 class="h-11 px-3 rounded-lg bg-zinc-800 border border-zinc-700/80 items-center justify-center active:scale-95"
                 onPress={() => {
-                  hapticImpact("light");
                   triggerInput({ action: "scroll", dy: 5 });
                 }}
               >
@@ -751,7 +732,6 @@ export function RemoteScreenModal(props: RemoteScreenModalProps) {
                 role="button"
                 class="h-11 px-3 rounded-lg bg-zinc-800 border border-zinc-700/80 items-center justify-center active:scale-95"
                 onPress={() => {
-                  hapticImpact("light");
                   triggerInput({ action: "scroll", dy: -5 });
                 }}
               >
@@ -763,7 +743,6 @@ export function RemoteScreenModal(props: RemoteScreenModalProps) {
                     role="button"
                     class="h-11 px-3 rounded-lg bg-zinc-800 border border-zinc-700/80 items-center justify-center active:scale-95"
                     onPress={() => {
-                      hapticImpact("light");
                       triggerInput({
                         action: "key",
                         key: item().key,
@@ -787,10 +766,7 @@ export function RemoteScreenModal(props: RemoteScreenModalProps) {
                   ? "bg-amber-500/20 border-amber-500/60"
                   : "bg-zinc-800 border-zinc-700/80"
               }`}
-              onPress={() => {
-                hapticSelection();
-                passwordMode.update((v) => !v);
-              }}
+              onPress={() => passwordMode.update((v) => !v)}
             >
               <Icon name="lock" size={15} tone={passwordMode() ? "foreground" : "muted"} />
             </View>

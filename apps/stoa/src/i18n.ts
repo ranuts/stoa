@@ -110,7 +110,6 @@ export interface UiStrings {
   copy: string;
   copied: string;
   regenerate: string;
-  editBranch: string;
   hide: string;
   show: string;
   generatingLabel: string;
@@ -184,7 +183,6 @@ export function getStrings(locale: Locale): UiStrings {
     copy: t("common.copy"),
     copied: t("common.copied"),
     regenerate: t("common.regenerate"),
-    editBranch: t("common.editBranch"),
     hide: t("common.hide"),
     show: t("common.show"),
     generatingLabel: t("common.generatingLabel"),

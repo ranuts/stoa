@@ -26,7 +26,7 @@
 - The list of conversations is calmer: one line each with its time. A long press opens the actions of any of them.
 - The attachment menu starts with the attachments, and its rows are high enough for a finger.
 - The page of models lists the services by name alone and marks only the ones that are set up.
-- The phone vibrates lightly when the reply on the screen is done, and when a conversation needs an answer.
+- The app no longer makes the phone vibrate, neither on a press nor when something is done.
 
 ## Fixes
 

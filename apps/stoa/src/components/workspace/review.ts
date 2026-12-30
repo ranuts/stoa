@@ -79,6 +79,7 @@ export function writesKey(session: Session | null): string {
 export function sessionWrites(session: Session | null): Map<string, ChangedFile> {
   const byPath = new Map<string, ChangedFile>();
   for (const m of session?.messages ?? []) {
+    if (m.filesElsewhere) continue;
     for (const f of changedFiles(m)) {
       const done = f.writes.filter((w) => w.result !== undefined);
       if (done.length === 0) continue;

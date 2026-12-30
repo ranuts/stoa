@@ -72,8 +72,8 @@ test("a save that fails says why, and one that is cancelled says nothing", async
 test("a phone that controls a computer turns thinking on and off, as only that is sent", async () => {
   const app = await openPanel();
   await app.press("open sheet");
-  await app.press("label:Thinking effort: ON");
-  expect(app.shows("label:Thinking effort: OFF")).toBe(true);
+  await app.press("label:Thinking: On");
+  expect(app.shows("label:Thinking: Off")).toBe(true);
   expect(app.texts()).not.toContain("High");
 });
 

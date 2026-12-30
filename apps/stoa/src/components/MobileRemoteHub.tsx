@@ -1,7 +1,6 @@
 import { computed, effect, keyboardFrame, safeArea, Scroll, signal, Text, View } from "nsh";
 import { Input } from "nsh/base";
 import { tr, type I18nKey, type Locale } from "../i18n";
-import { hapticImpact, hapticSelection } from "../mobile-haptics";
 import { friendlyModelName } from "../inference/model-names";
 import { formatDisplayRemoteHost, type RemoteDesktopConfig } from "../remote-client";
 import { cliModeName } from "./permission-text";
@@ -9,6 +8,7 @@ import { PageHeader } from "./PageHeader";
 import { Icon } from "./Icon";
 import { PairComputerForm } from "./PairComputerForm";
 import { ConfirmActionButton } from "./settings/shared";
+import { openActionMenu, type ActionMenuItem } from "./ui/ActionMenu";
 
 export interface MobileRemoteHubProps {
   locale: () => Locale;
@@ -22,10 +22,14 @@ export interface MobileRemoteHubProps {
   autoRoute?: () => boolean;
   workspaceDir?: () => string;
   permissionMode?: () => "readonly" | "ask" | "auto";
+  /** "Look only" was set at the computer, so it cannot be lifted here. */
+  permissionLocked?: () => boolean;
   cliPermission?: () => { name: string; mode: string } | null;
   onOpenModelPicker?: () => void;
-  onCyclePermission?: () => void;
-  onPairDesktop: (rawLink: string) => void;
+  /** "auto" can only be turned on at the computer itself. */
+  onSetPermission?: (mode: "readonly" | "ask") => void;
+  /** Whether the link was a pairing link. */
+  onPairDesktop: (rawLink: string) => boolean;
   onPairByPin?: (hostOrIp: string, pin: string) => Promise<boolean>;
   onRetryConnection?: () => void;
   onSelectDevice: (id: string) => void;
@@ -49,7 +53,6 @@ export function MobileRemoteHub(props: MobileRemoteHubProps) {
   const nameDraft = signal("");
 
   const startRename = (id: string, currentName: string) => {
-    hapticSelection();
     editingDeviceId.set(id);
     nameDraft.set(currentName);
   };
@@ -105,32 +108,62 @@ export function MobileRemoteHub(props: MobileRemoteHubProps) {
     return props.devices().filter((d) => d.id !== activeId);
   });
 
-  const workspaceBase = () => {
-    const raw = (props.workspaceDir?.() ?? "").trim().replace(/[\\/]+$/, "");
-    if (!raw) return "";
-    const parts = raw.split(/[\\/]/);
-    return parts[parts.length - 1] || raw;
-  };
-
   const permLabel = () => {
     const cli = props.cliPermission?.();
     if (cli) return cli.mode ? `${cli.name} · ${cliModeName(props.locale(), cli.mode)}` : cli.name;
     const m = props.permissionMode?.() ?? "ask";
-    if (m === "readonly") return L("mobileHub.permReadonly");
-    if (m === "auto") return L("mobileHub.permAuto");
-    return L("mobileHub.permAsk");
+    if (m === "readonly") return L("composer.permReadonlyTitle");
+    if (m === "auto") return L("composer.permAutoTitle");
+    return L("composer.permAskTitle");
   };
 
-  const renderRow = (label: string, value: () => string, onPress: () => void, last = false) => (
+  const pickPermission = () => {
+    const cli = props.cliPermission?.();
+    if (cli) return props.onNotice(L("mobileHub.permissionAtComputer", { name: cli.name }));
+    const current = props.permissionMode?.() ?? "ask";
+    const mode = (id: "ask" | "readonly", label: I18nKey, note: I18nKey, disabled = false): ActionMenuItem => ({
+      id,
+      label: L(label),
+      note: L(note),
+      checked: current === id,
+      disabled,
+      onSelect: () => {
+        if (current !== id) props.onSetPermission?.(id);
+      },
+    });
+    const isLocked = props.permissionLocked?.() ?? false;
+    openActionMenu({
+      title: L("mobileHub.cardPermission"),
+      items: [
+        mode("ask", "composer.permAskTitle", isLocked ? "remoteProblem.permissionLocked" : "composer.permAskDesc", isLocked),
+        {
+          id: "auto",
+          label: L("composer.permAutoTitle"),
+          note: L("mobileHub.permAutoAtComputer"),
+          checked: current === "auto",
+          disabled: true,
+          onSelect: () => {},
+        },
+        mode("readonly", "composer.permReadonlyTitle", "composer.permReadonlyDesc"),
+      ],
+    });
+  };
+
+  const status = () => {
+    if (props.connected()) {
+      const info = activeInfo();
+      return [L("remote.online"), info ? (info.isRelay ? L("remote.viaRelay") : "Wi-Fi") : ""]
+        .filter(Boolean)
+        .join(" · ");
+    }
+    return L(props.lastError?.() ? "remote.cannotReach" : "mobileNav.pinConnectingBtn");
+  };
+
+  const renderRow = (label: string, value: () => string, onPress: () => void) => (
     <View
       role="button"
-      class={`px-4 min-h-12 flex-row items-center gap-3 active:bg-muted transition-colors ${
-        last ? "" : "border-b border-border/50"
-      }`}
-      onPress={() => {
-        hapticSelection();
-        onPress();
-      }}
+      class="px-4 min-h-12 flex-row items-center gap-3 active:bg-muted transition-colors border-b border-border/50"
+      onPress={() => onPress()}
     >
       <Text class="text-sm text-muted-foreground shrink-0">{label}</Text>
       <Text class="flex-1 min-w-0 text-sm text-foreground text-right" style={{ numberOfLines: 1 }}>
@@ -146,10 +179,7 @@ export function MobileRemoteHub(props: MobileRemoteHubProps) {
         <View
           role="button"
           class="self-end h-11 px-4 rounded-full bg-secondary items-center justify-center active:scale-95"
-          onPress={() => {
-            hapticSelection();
-            showAddForm.set(false);
-          }}
+          onPress={() => showAddForm.set(false)}
         >
           <Text class="text-sm font-medium text-muted-foreground">{L("common.cancel")}</Text>
         </View>
@@ -188,10 +218,7 @@ export function MobileRemoteHub(props: MobileRemoteHubProps) {
           <View
             role="button"
             class="w-full min-h-12 rounded-2xl bg-amber-500/10 px-4 py-3 flex-row items-center gap-3 active:opacity-85"
-            onPress={() => {
-              hapticSelection();
-              props.onShowWaiting();
-            }}
+            onPress={() => props.onShowWaiting()}
           >
             <Text class="flex-1 min-w-0 text-sm text-foreground" style={{ numberOfLines: 1 }}>
               {L("task.waitingElsewhere", { title: props.waitingTitle() ?? "" })}
@@ -232,10 +259,7 @@ export function MobileRemoteHub(props: MobileRemoteHubProps) {
                       }`}
                     />
                     <Text class="text-xs text-muted-foreground" style={{ numberOfLines: 1 }}>
-                      {props.connected() ? L("remote.online") : L("remote.offline")}
-                      {activeInfo()
-                        ? ` · ${activeInfo()!.isRelay ? L("remote.viaRelay") : "Wi-Fi"}`
-                        : ""}
+                      {status()}
                     </Text>
                   </View>
                 </View>
@@ -270,20 +294,17 @@ export function MobileRemoteHub(props: MobileRemoteHubProps) {
               when={props.connected()}
               else={
                 <View class="w-full rounded-2xl bg-secondary/70 px-4 py-3.5 flex-col gap-3">
-                  <Text class="text-xs text-muted-foreground leading-5">
-                    {props.lastError?.() || L("mobileNav.reconnectingHint")}
-                  </Text>
+                  <If when={Boolean(props.lastError?.())}>
+                    <Text class="text-xs text-muted-foreground leading-5">{props.lastError?.() ?? ""}</Text>
+                  </If>
                   <View class="flex-row items-center gap-2">
                     <If when={Boolean(props.onRetryConnection)}>
                       <View
                         role="button"
-                        class="flex-1 h-11 rounded-full bg-accent items-center justify-center active:opacity-85"
-                        onPress={() => {
-                          hapticImpact("light");
-                          props.onRetryConnection?.();
-                        }}
+                        class="flex-1 h-11 rounded-full bg-primary items-center justify-center active:opacity-85"
+                        onPress={() => props.onRetryConnection?.()}
                       >
-                        <Text class="text-sm font-semibold text-white">
+                        <Text class="text-sm font-semibold text-primary-foreground">
                           {L("mobileNav.retryNowBtn")}
                         </Text>
                       </View>
@@ -291,12 +312,9 @@ export function MobileRemoteHub(props: MobileRemoteHubProps) {
                     <View
                       role="button"
                       class="flex-1 h-11 rounded-full bg-card border border-border items-center justify-center active:bg-muted"
-                      onPress={() => {
-                        hapticSelection();
-                        showAddForm.update((v) => !v);
-                      }}
+                      onPress={() => showAddForm.update((v) => !v)}
                     >
-                      <Text class="text-xs font-medium text-foreground">
+                      <Text class="text-sm font-medium text-foreground">
                         {L("mobileNav.repairBtn")}
                       </Text>
                     </View>
@@ -316,23 +334,19 @@ export function MobileRemoteHub(props: MobileRemoteHubProps) {
                         : modelName() || "—",
                     () => props.onOpenModelPicker?.(),
                   )}
-                  {renderRow(L("mobileHub.cardPermission"), permLabel, () => props.onCyclePermission?.())}
-                  {renderRow(
-                    L("mobileHub.cardWorkspace"),
-                    () => workspaceBase() || L("mobileHub.noWorkspace"),
-                    () =>
-                      props.onNotice((props.workspaceDir?.() ?? "").trim() || L("mobileHub.noWorkspace")),
-                    true,
-                  )}
+                  {renderRow(L("mobileHub.cardPermission"), permLabel, pickPermission)}
+                  <View class="px-4 min-h-12 py-2 flex-row items-center gap-3">
+                    <Text class="text-sm text-muted-foreground shrink-0">{L("mobileHub.cardWorkspace")}</Text>
+                    <Text class="flex-1 min-w-0 text-sm text-foreground text-right" style={{ numberOfLines: 3 }}>
+                      {(props.workspaceDir?.() ?? "").trim() || L("mobileHub.noWorkspace")}
+                    </Text>
+                  </View>
                 </View>
 
                 <View
                   role="button"
                   class="w-full h-12 rounded-full bg-primary flex-row items-center justify-center gap-2 active:opacity-85 transition-all"
-                  onPress={() => {
-                    hapticImpact("medium");
-                    props.onOpenRemoteScreen();
-                  }}
+                  onPress={() => props.onOpenRemoteScreen()}
                 >
                   <Icon name="terminal" size={16} tone="primary-foreground" />
                   <Text class="text-sm font-semibold text-primary-foreground">
@@ -364,10 +378,7 @@ export function MobileRemoteHub(props: MobileRemoteHubProps) {
                           <View
                             role="button"
                             class="flex-1 min-w-0 min-h-11 flex-row items-center gap-2.5"
-                            onPress={() => {
-                              hapticSelection();
-                              props.onSelectDevice(dev().id);
-                            }}
+                            onPress={() => props.onSelectDevice(dev().id)}
                           >
                             <View class="w-2 h-2 rounded-full bg-muted-foreground/40 shrink-0" />
                             <View class="flex-1 min-w-0">
@@ -415,10 +426,7 @@ export function MobileRemoteHub(props: MobileRemoteHubProps) {
               <View
                 role="button"
                 class="w-full h-11 rounded-full bg-card border border-border/70 items-center justify-center active:bg-muted transition-all"
-                onPress={() => {
-                  hapticSelection();
-                  showAddForm.set(true);
-                }}
+                onPress={() => showAddForm.set(true)}
               >
                 <Text class="text-sm font-medium text-foreground">
                   {L("remote.addAnotherDesktop")}

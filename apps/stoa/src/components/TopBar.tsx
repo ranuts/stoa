@@ -1,6 +1,5 @@
 import { safeArea, Text, View } from "nsh";
 import { tr, type Locale, type UiStrings } from "../i18n";
-import { hapticSelection } from "../mobile-haptics";
 import { friendlyModelName } from "../inference/model-names";
 import { Icon } from "./Icon";
 
@@ -39,10 +38,7 @@ export function TopBar(props: TopBarProps) {
             role="button"
             accessibilityLabel={tr(props.locale?.() ?? "en", "a11y.toggleSidebar")}
             class="relative w-11 h-11 rounded-full active:bg-muted items-center justify-center transition-colors"
-            onPress={() => {
-              hapticSelection();
-              props.onToggleSidebar();
-            }}
+            onPress={() => props.onToggleSidebar()}
           >
             <Icon name="menu" size={22} tone="foreground" />
             <If when={Boolean(props.hasNews?.())}>
@@ -61,7 +57,6 @@ export function TopBar(props: TopBarProps) {
               accessibilityLabel={`${props.sessionTitle()}, ${tr(props.locale?.() ?? "en", "a11y.switchModelOrDesktop")}`}
               class="h-11 px-3 rounded-xl active:bg-muted/70 items-center justify-center max-w-full transition-colors"
               onPress={() => {
-                hapticSelection();
                 if (props.isModelReady?.() || !props.onOpenNetwork) props.onOpenModels();
                 else props.onOpenNetwork();
               }}
@@ -83,9 +78,8 @@ export function TopBar(props: TopBarProps) {
           <View
             role="button"
             accessibilityLabel={tr(props.locale?.() ?? "en", "a11y.switchModelOrDesktop")}
-            class="h-10 px-3 rounded-full bg-card border border-border/80 active:bg-muted active:scale-95 flex-row items-center gap-1.5 max-w-full overflow-hidden transition-all"
+            class="h-11 px-3 rounded-full bg-card border border-border/80 active:bg-muted active:scale-95 flex-row items-center gap-1.5 max-w-full overflow-hidden transition-all"
             onPress={() => {
-              hapticSelection();
               if (props.isModelReady?.()) {
                 props.onOpenModels();
               } else if (props.onOpenNetwork) {
@@ -119,7 +113,6 @@ export function TopBar(props: TopBarProps) {
               accessibilityLabel={tr(props.locale?.() ?? "en", "a11y.chooseDesktopModel")}
               class="h-11 px-3 rounded-xl active:bg-muted/70 items-center justify-center max-w-full transition-colors"
               onPress={() => {
-                hapticSelection();
                 if (props.remoteConnected?.()) props.onOpenRemoteModels?.();
                 else props.onOpenNetwork?.();
               }}
@@ -153,10 +146,7 @@ export function TopBar(props: TopBarProps) {
             role="button"
             accessibilityLabel={props.t().newThread}
             class="w-11 h-11 rounded-full active:bg-muted items-center justify-center transition-colors"
-            onPress={() => {
-              hapticSelection();
-              props.onNewThread?.();
-            }}
+            onPress={() => props.onNewThread?.()}
           >
             <Icon name="pen-line" size={19} tone="foreground" />
           </View>

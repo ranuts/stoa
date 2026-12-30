@@ -20,10 +20,10 @@ test("on a phone a long press on a request offers to edit it, not to regenerate 
   const visible = app.texts();
   expect(visible).toContain(en.common.copy);
   expect(visible).toContain(en.chatExtra.selectText);
-  expect(visible).toContain(en.chatExtra.editMessage);
+  expect(visible).toContain(en.task.editRequest);
   expect(visible).toContain(en.common.cancel);
   expect(visible).not.toContain(en.common.regenerate);
-  await app.press(en.chatExtra.editMessage);
+  await app.press(en.task.editRequest);
   expect(app.texts()).toContain(en.common.saveAndBranch);
 });
 
@@ -85,8 +85,38 @@ test("a failed reply of another device shows no button that does nothing here", 
   await app.press("read only");
   await app.press("fail");
   expect(app.texts()).toContain("No answer");
+  expect(app.texts()).toContain(en.chatExtra.retryAtComputer);
   expect(app.texts()).not.toContain(en.task.retry);
   expect(app.texts()).not.toContain(en.palette.actionModels);
+});
+
+test("on a phone a stopped reply can go on, be tried again, or have its request changed", async () => {
+  const app = await openPhone();
+  await app.press("stop midway");
+  await app.press(en.process.continueReply);
+  await app.press(en.task.retry);
+  expect(app.texts()).toContain("log continue,regenerate:a1");
+  await app.press(en.task.editRequest);
+  await app.press(en.common.saveAndBranch);
+  expect(app.texts()).toContain("log continue,regenerate:a1,edit:u1:What is missing?");
+});
+
+test("a stopped reply of a paired computer can go on from the phone, the rest is done there", async () => {
+  const app = await openPhone();
+  await app.press("read only");
+  await app.press("stop midway");
+  expect(app.texts()).toContain(en.process.continueReply);
+  expect(app.texts()).toContain(en.chatExtra.retryAtComputer);
+  expect(app.texts()).not.toContain(en.task.retry);
+});
+
+test("a failed reply that changed files says once that it did not finish", async () => {
+  const app = await openPhone();
+  await app.press("changed a file");
+  await app.press("fail midway");
+  expect(app.texts()).toContain(en.task.failedWithFiles_one);
+  expect(app.texts()).toContain("No answer");
+  expect(app.texts()).not.toContain(en.task.failed);
 });
 
 test("on a phone the answer before a redo that was stopped at once can be brought back", async () => {
@@ -102,4 +132,14 @@ test("on a phone a reply that was cut short says so and can go on", async () => 
   expect(app.texts()).toContain(en.process.truncatedHint);
   await app.press(en.process.continueReply);
   expect(app.texts()).toContain("log continue");
+});
+
+test("a stopped reply still says so after its files were undone", async () => {
+  const app = await openPhone();
+  await app.press("changed a file");
+  await app.press("stop midway");
+  expect(app.texts()).not.toContain(en.task.stopped);
+  await app.press("undid the file");
+  expect(app.texts()).toContain("Undone. Files back as they were: 1");
+  expect(app.texts()).toContain(en.task.stopped);
 });

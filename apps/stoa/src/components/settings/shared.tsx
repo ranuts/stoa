@@ -141,7 +141,7 @@ export interface SettingsModalProps {
   remoteConnected?: () => boolean;
   customRelayUrl?: () => string;
   onSaveCustomRelayUrl?: (url: string) => void;
-  onPairDesktop?: (rawLink: string) => void;
+  onPairDesktop?: (rawLink: string) => boolean;
   onSelectRemoteDevice?: (id: string) => void;
   onUnpairDesktop?: (id?: string) => void;
   onOpenRemoteScreen?: () => void;
@@ -378,7 +378,7 @@ export function FormRow(p: {
       </View>
       <View
         role="button"
-        class={`px-3 py-1 rounded-lg border active:scale-95 transition-all duration-150 focus-visible:ring-2 focus-visible:ring-ring ${
+        class={`px-3 ${isMobilePlatform() ? "min-h-11 justify-center" : "py-1"} rounded-lg border active:scale-95 transition-all duration-150 focus-visible:ring-2 focus-visible:ring-ring ${
           p.active
             ? "bg-accent/10 border-accent/30 hover:bg-accent/15"
             : "bg-background border-border/80 hover:bg-muted"

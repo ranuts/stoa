@@ -324,7 +324,7 @@ export function Sidebar(props: SidebarProps) {
                       }
                     >
                         <View
-                          class="px-2 h-8 mb-0.5 rounded-lg bg-background border border-accent flex-row items-center gap-1"
+                          class="pl-2 h-11 mb-0.5 rounded-lg bg-background border border-accent flex-row items-center gap-1"
                           onKeyDown={(e) => {
                             if (e.key === "Escape") renamingId.set(null);
                           }}
@@ -348,7 +348,8 @@ export function Sidebar(props: SidebarProps) {
                           />
                           <View
                             role="button"
-                            class="px-1.5 py-0.5"
+                            accessibilityLabel={L("settings.relaySave")}
+                            class="w-11 h-11 items-center justify-center"
                             onPress={() => {
                               const next = renameDraft().trim();
                               renamingId.set(null);

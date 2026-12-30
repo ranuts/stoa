@@ -33,7 +33,7 @@ function App() {
     thread("Rename the settings page", { workCopy: copy }),
     thread("Fix the failing test"),
     thread("Clean the build folder"),
-    thread("Write the release notes"),
+    thread("Write the release notes", { workCopy: { ...copy, root: "/copies/w" } }),
   ];
   store.sessions.set([open, running, asking, waiting]);
   store.activeSessionId.set(open.id);
@@ -105,6 +105,18 @@ function App() {
         </Text>
         <Text class="text-xs" onPress={() => setCopy({ changed: 0, ignored: [".env", "node_modules/"] })}>
           ignored
+        </Text>
+        <Text class="text-xs" onPress={() => setCopy({ changed: undefined, ignored: [".env"] })}>
+          uncounted
+        </Text>
+        <Text
+          class="text-xs"
+          onPress={() => {
+            store.queued.set([]);
+            store.activeSessionId.set(waiting.id);
+          }}
+        >
+          other copy
         </Text>
         <Text class="text-xs" onPress={() => applyThemePreference("dark")}>
           dark

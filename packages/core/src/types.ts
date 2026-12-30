@@ -54,6 +54,8 @@ export interface DeliverableFile {
   action: "created" | "edited";
   toolCallId: string;
   timestamp: number;
+  /** Everything the reply wrote into it was taken back. */
+  undone?: boolean;
 }
 
 export interface CloudConfig {
@@ -84,6 +86,8 @@ export interface ToolCallRecord {
   status?: "running" | "done" | "error";
   /** What a step of a subscription program changed, as the program reported it. */
   edits?: FileEdit[];
+  /** The user took back what this step wrote. */
+  undone?: boolean;
 }
 
 export interface WebSource {
@@ -164,6 +168,8 @@ export interface Supplement {
 }
 
 export interface MessageVersion {
+  /** When this try was begun. Missing in those of older releases. */
+  startedAt?: number;
   supplements?: Supplement[];
   content: string;
   reasoning?: string;
@@ -184,6 +190,7 @@ export interface MessageVersion {
   /** Missing in failed versions of older releases, whose content then starts with "Error: ". */
   error?: string;
   errorFix?: "settings";
+  filesElsewhere?: ChatMessage["filesElsewhere"];
 }
 
 export interface ChatMessage {
@@ -217,6 +224,8 @@ export interface ChatMessage {
   error?: string;
   /** Where the person can put the error right. */
   errorFix?: "settings";
+  /** Why the files this reply changed are not in the conversation's folder. */
+  filesElsewhere?: "discarded" | "original";
 }
 
 export interface PresetProfile {
@@ -258,7 +267,9 @@ export interface WorkCopy {
   unmarked?: string[];
   /** What git ignores and only the copy has: merging leaves it there. */
   ignored?: string[];
-  /** How many files differ from the project, as of the end of the last reply. */
+  /** When the work began that only the copy has: at its making, or at the last merge. */
+  since?: number;
+  /** How many files differ from the project, as of the end of the last reply; missing while that is not known. */
   changed?: number;
 }
 

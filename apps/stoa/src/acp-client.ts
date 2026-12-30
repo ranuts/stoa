@@ -68,13 +68,12 @@ export interface AcpPromptTurnInput {
 interface PendingRpc {
   resolve: (result: Record<string, unknown>) => void;
   reject: (err: Error) => void;
-  timer: ReturnType<typeof setTimeout>;
+  timer: ReturnType<typeof setTimeout> | undefined;
 }
 
 const POOL_IDLE_TTL_MS = 10 * 60_000;
 const RPC_DEFAULT_TIMEOUT_MS = 30_000;
 const PROMPT_IDLE_TIMEOUT_MS = 5 * 60_000;
-const PROMPT_TIMEOUT_MS = PROMPT_IDLE_TIMEOUT_MS * 6;
 const CANCEL_GRACE_MS = 2500;
 const OWN_MODE_TTL_MS = 60_000;
 /** A session opened ahead has the settings of that moment, so an old one is not used. */
@@ -232,15 +231,19 @@ export class AcpClient {
   private request<T extends Record<string, unknown>>(
     method: string,
     params: Record<string, unknown>,
-    timeoutMs = RPC_DEFAULT_TIMEOUT_MS,
+    /** Null for a request that may take as long as it needs. */
+    timeoutMs: number | null = RPC_DEFAULT_TIMEOUT_MS,
   ): Promise<T> {
     if (this.closed) return Promise.reject(new Error("ACP connection closed"));
     const id = this.nextId++;
     return new Promise<T>((resolve, reject) => {
-      const timer = setTimeout(() => {
-        this.pending.delete(id);
-        reject(new Error(`ACP ${method} timed out after ${Math.round(timeoutMs / 1000)}s`));
-      }, timeoutMs);
+      const timer =
+        timeoutMs === null
+          ? undefined
+          : setTimeout(() => {
+              this.pending.delete(id);
+              reject(new Error(`ACP ${method} timed out after ${Math.round(timeoutMs / 1000)}s`));
+            }, timeoutMs);
       this.pending.set(id, {
         resolve: (res) => resolve(res as T),
         reject,
@@ -742,11 +745,11 @@ export class AcpClient {
     }
 
     try {
-      const promptedAt = Date.now();
       const promptPromise = this.request<Record<string, unknown>>(
         "session/prompt",
         { sessionId: session.sessionId, prompt: promptBlocks },
-        PROMPT_TIMEOUT_MS,
+        // The watchdog below notices a stuck agent, and waiting for the user is not being stuck
+        null,
       );
       const result = await new Promise<AcpPromptResult>((resolve, reject) => {
         let settled = false;
@@ -800,11 +803,7 @@ export class AcpClient {
         resetWatchdog();
         promptPromise.then(
           (res) => finishOk(res as unknown as AcpPromptResult),
-          (err) => {
-            // Out of time: a late answer to an open question must not let the agent go on unseen
-            if (Date.now() - promptedAt >= PROMPT_TIMEOUT_MS) this.close();
-            finishErr(err instanceof Error ? err : new Error(String(err)));
-          },
+          (err) => finishErr(err instanceof Error ? err : new Error(String(err))),
         );
       });
 
@@ -876,7 +875,8 @@ function poolKeyOf(spec: AcpServerLaunchSpec): string {
 export async function claimAcpClient(spec: AcpServerLaunchSpec, sessionId = ""): Promise<AcpClient> {
   const base = poolKeyOf(spec);
   for (const [key, client] of activeClients) {
-    if (key.startsWith(base) && client.isAlive && client.knownSessions.has(sessionId) && client.claim()) return client;
+    const isSameFolder = key === base || key.startsWith(`${base}::`);
+    if (isSameFolder && client.isAlive && client.knownSessions.has(sessionId) && client.claim()) return client;
   }
   for (let n = 1; ; n++) {
     const client = await getOrCreateAcpClient(spec, n);

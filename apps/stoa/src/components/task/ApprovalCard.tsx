@@ -1,5 +1,6 @@
-import { cleanup, effect, keymap, Scroll, signal, Text, View } from "nsh";
+import { cleanup, effect, keymap, Scroll, signal, Text, untracked, View } from "nsh";
 import { Input } from "nsh/base";
+import { createCardDrafts } from "../../card-drafts";
 import type { ApprovalOutcome } from "../../harness";
 import { tr, type I18nKey, type Locale } from "../../i18n";
 import { detectPlatform, isDesktopPlatform } from "../../platform";
@@ -8,6 +9,17 @@ import type { PendingApprovalState } from "../../harness/approvals";
 import { approvalImpact, approvalQuestion } from "./approval-text";
 import { DiffLines } from "./DiffLines";
 
+interface Draft {
+  feedback: string;
+  wantsOther: boolean;
+  remember: boolean;
+}
+
+const EMPTY_DRAFT: Draft = { feedback: "", wantsOther: false, remember: false };
+
+/** Answers begun but not given, by request: opening another conversation unmounts the card. */
+const drafts = createCardDrafts<Draft>();
+
 export function ApprovalCard(props: {
   locale: () => Locale;
   pending: () => PendingApprovalState | null;
@@ -15,9 +27,16 @@ export function ApprovalCard(props: {
   covered: () => boolean;
 }) {
   const L = (k: I18nKey, p?: Record<string, string | number>) => tr(props.locale(), k, p);
-  const feedback = signal("");
-  const wantsOther = signal(false);
-  const remember = signal(false);
+  const draft = signal<Draft>(EMPTY_DRAFT);
+  const change = (part: Partial<Draft>) => {
+    const next = { ...untracked(draft), ...part };
+    draft.set(next);
+    const id = props.pending()?.id;
+    if (id) drafts.set(id, next);
+  };
+  const feedback = () => draft().feedback;
+  const wantsOther = () => draft().wantsOther;
+  const remember = () => draft().remember;
   const req = () => props.pending()?.req;
   const isHighRisk = () => req()?.riskLevel === "high";
   const canRemember = () => Boolean(req()?.scopeKey) && !isHighRisk();
@@ -31,7 +50,9 @@ export function ApprovalCard(props: {
   }`;
 
   const finish = (decision: ApprovalOutcome["decision"]) => {
-    props.pending()?.resolve({ decision, feedback: (wantsOther() && feedback().trim()) || undefined });
+    const asked = props.pending();
+    if (!asked) return;
+    asked.resolve({ decision, feedback: (wantsOther() && feedback().trim()) || undefined });
   };
   const allow = () => finish(remember() && canRemember() ? "allow-session" : "allow-once");
 
@@ -40,10 +61,7 @@ export function ApprovalCard(props: {
     props.pending() !== null && !props.covered() && (!isHighRisk() || wantsOther());
 
   effect(() => {
-    props.pending()?.id;
-    feedback.set("");
-    wantsOther.set(false);
-    remember.set(false);
+    draft.set(drafts.of(props.pending()?.id) ?? EMPTY_DRAFT);
   });
   effect(() => {
     if (!hasShortcut()) return;
@@ -57,7 +75,7 @@ export function ApprovalCard(props: {
   });
 
   const otherWay = () => (
-    <View role="button" class={quietButton} onPress={() => wantsOther.update((v) => !v)}>
+    <View role="button" class={quietButton} onPress={() => change({ wantsOther: !wantsOther() })}>
       <Text class="text-sm text-foreground">{wantsOther() ? L("common.cancel") : L("task.otherWay")}</Text>
     </View>
   );
@@ -98,7 +116,7 @@ export function ApprovalCard(props: {
             class="w-full px-3 py-2 rounded-lg bg-background border border-input text-sm text-foreground placeholder:text-muted-foreground"
             placeholder={L("task.otherWayPlaceholder")}
             value={feedback()}
-            onChange={(e) => feedback.set(e.value)}
+            onChange={(e) => change({ feedback: e.value })}
             onSubmit={() => finish("deny")}
           />
         </If>
@@ -107,8 +125,8 @@ export function ApprovalCard(props: {
             role="checkbox"
             accessibilityLabel={L("task.rememberScope", { scope: req()?.scopeLabel ?? "" })}
             accessibilityState={{ checked: remember() }}
-            class="self-start flex-row items-center gap-2 rounded-md focus-visible:ring-2 focus-visible:ring-ring"
-            onPress={() => remember.update((v) => !v)}
+            class={`${desktop ? "" : "min-h-11 "}self-start max-w-full flex-row items-center gap-2 rounded-md focus-visible:ring-2 focus-visible:ring-ring`}
+            onPress={() => change({ remember: !remember() })}
           >
             <View
               class={`w-4 h-4 rounded border items-center justify-center ${
@@ -119,7 +137,7 @@ export function ApprovalCard(props: {
                 <Text class="text-xs font-bold text-primary-foreground">✓</Text>
               </If>
             </View>
-            <Text class="text-xs text-muted-foreground">
+            <Text class="shrink min-w-0 text-xs text-muted-foreground">
               {L("task.rememberScope", { scope: req()?.scopeLabel ?? "" })}
             </Text>
           </View>

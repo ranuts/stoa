@@ -826,6 +826,14 @@ interface BackupIndex {
 let backupIndex: BackupIndex | null = null;
 const backupVersion = signal(0);
 const backupsChanged = () => backupVersion.update((v) => v + 1);
+let loadedTimer: ReturnType<typeof setTimeout> | null = null;
+/** A reply can have written many files; what depends on their backups looks again once, not for each. */
+const backupLoaded = () => {
+  loadedTimer ??= setTimeout(() => {
+    loadedTimer = null;
+    backupsChanged();
+  }, 30);
+};
 
 const withoutUnusedText = (b: SavedBackup): SavedBackup =>
   ({ ...b, previousBytes: undefined, ...(b.isRewrite ? {} : { previousContent: undefined }) });
@@ -852,16 +860,24 @@ function openBackups(): BackupIndex | null {
 
 const threadPrefix = (sessionId: string) => `${sessionId.replace(/[^A-Za-z0-9_-]/g, "_")}.`;
 
-const MAX_CACHED_BACKUPS = 24;
+const MAX_CACHED_TEXT_CHARS = 64 * 1024 * 1024;
 
+/**
+ * Only the old texts go when there are too many. An entry that went would be read again by the
+ * screen that shows it, which would push out the next one, without end.
+ */
 function putCachedBackup(index: BackupIndex, toolCallId: string, value: SavedBackup | "loading"): void {
-  if (index.entries.has(toolCallId)) {
-    index.entries.delete(toolCallId);
-  } else if (index.entries.size >= MAX_CACHED_BACKUPS) {
-    const oldest = index.entries.keys().next().value;
-    if (oldest !== undefined) index.entries.delete(oldest);
-  }
+  index.entries.delete(toolCallId);
   index.entries.set(toolCallId, value);
+  if (value === "loading" || !value.previousContent) return;
+  const sizeOf = (e: SavedBackup | "loading") => (e === "loading" ? 0 : (e.previousContent?.length ?? 0));
+  let total = [...index.entries.values()].reduce((sum, e) => sum + sizeOf(e), 0);
+  for (const [id, entry] of index.entries) {
+    if (total <= MAX_CACHED_TEXT_CHARS) return;
+    if (entry === "loading" || id === toolCallId) continue;
+    total -= sizeOf(entry);
+    index.entries.set(id, { ...entry, previousContent: undefined });
+  }
 }
 
 /** A backup of an earlier run is read when first asked for, and counts as missing until then. */
@@ -869,11 +885,7 @@ function savedBackup(toolCallId: string): SavedBackup | null {
   backupVersion();
   const index = openBackups();
   const entry = index?.entries.get(toolCallId);
-  if (entry) {
-    // Refresh LRU recency
-    if (index) putCachedBackup(index, toolCallId, entry);
-    return entry === "loading" ? null : entry;
-  }
+  if (entry) return entry === "loading" ? null : entry;
   const file = index?.files.get(toolCallId);
   if (!index || !file) return null;
   putCachedBackup(index, toolCallId, "loading");
@@ -881,7 +893,7 @@ function savedBackup(toolCallId: string): SavedBackup | null {
     .readFile(file, "utf8")
     .then((raw) => {
       putCachedBackup(index, toolCallId, withoutUnusedText(JSON.parse(raw) as SavedBackup));
-      backupsChanged();
+      backupLoaded();
     })
     .catch(() => {
       // An unreadable backup is no backup
@@ -931,7 +943,7 @@ export async function saveWriteBackup(
     await fs.mkdir(index.dir, { recursive: true });
     await fs.writeFile(file, JSON.stringify(saved));
     index.files.set(toolCallId, file);
-    index.entries.set(toolCallId, withoutUnusedText(saved));
+    putCachedBackup(index, toolCallId, withoutUnusedText(saved));
     backupsChanged();
   } catch {
     // The write itself worked, so the tool must not fail
@@ -985,6 +997,25 @@ export async function moveThreadBackups(sessionId: string, from: string, to: str
   backupsChanged();
 }
 
+/** Forgets the backups of files in a folder that is gone. */
+export async function dropBackupsIn(sessionId: string, folder: string): Promise<void> {
+  const index = openBackups();
+  if (!index) return;
+  const names = await fs.readdir(index.dir).catch(() => [] as string[]);
+  for (const name of names.filter((n) => n.startsWith(threadPrefix(sessionId)))) {
+    const file = `${index.dir}/${name}`;
+    const backup = await fs.readFile(file, "utf8").then((raw) => JSON.parse(raw) as SavedBackup).catch(() => null);
+    if (!backup?.fullPath.startsWith(`${folder}/`)) continue;
+    await fs.unlink(file).catch(() => undefined);
+    const toolCallId = name.split(".")[1] ?? "";
+    index.files.delete(toolCallId);
+    index.entries.delete(toolCallId);
+  }
+  backupsChanged();
+}
+
+export const isWriteUndone = (toolCallId: string): boolean => Boolean(savedBackup(toolCallId)?.undone);
+
 export function hasUndoableBackup(toolCallId: string): boolean {
   const entry = savedBackup(toolCallId);
   return Boolean(entry && !entry.undone && !entry.tooLarge);
@@ -1007,21 +1038,32 @@ export function contentBeforeWrite(toolCallId: string): string | null {
 
 export interface UndoFileWriteResult {
   ok: boolean;
-  code: "no_backup" | "changed" | "restored" | "removed" | "failed";
+  code: "no_backup" | "undone" | "changed" | "restored" | "removed" | "failed";
   fileName?: string;
   error?: string;
   message: string;
+}
+
+let undoListener: ((toolCallId: string) => void) | null = null;
+/** Backups go after some days, but what was undone stays undone, so the conversations keep it. */
+export function onWriteUndone(listener: ((toolCallId: string) => void) | null): void {
+  undoListener = listener;
 }
 
 /** Restores the pre-write file state (or removes a newly created file). */
 export async function undoFileWrite(toolCallId: string): Promise<UndoFileWriteResult> {
   const index = openBackups();
   const file = index?.files.get(toolCallId);
-  if (!index || !file || !untracked(() => hasUndoableBackup(toolCallId))) {
-    return { ok: false, code: "no_backup", message: "No backup available to undo" };
-  }
+  const noBackup: UndoFileWriteResult = { ok: false, code: "no_backup", message: "No backup available to undo" };
+  const known = index?.entries.get(toolCallId);
+  const isUndone = known && known !== "loading" && known.undone;
+  if (!index || !file) return noBackup;
   try {
-    const backup = JSON.parse(await fs.readFile(file, "utf8")) as SavedBackup;
+    const raw = await fs.readFile(file, "utf8").catch(() => null);
+    if (raw === null) return noBackup;
+    const backup = JSON.parse(raw) as SavedBackup;
+    if (backup.tooLarge) return noBackup;
+    if (backup.undone || isUndone) return { ok: false, code: "undone", message: "This edit was already undone" };
     const current = await fs.readFile(backup.fullPath, "utf8").catch(() => null);
     if (current === null || (await sha256Hex(current)) !== backup.writtenHash) {
       return {
@@ -1041,8 +1083,9 @@ export async function undoFileWrite(toolCallId: string): Promise<UndoFileWriteRe
       await fs.unlink(backup.fullPath);
     }
     const undone: SavedBackup = { ...backup, undone: true };
-    index.entries.set(toolCallId, withoutUnusedText(undone));
+    putCachedBackup(index, toolCallId, withoutUnusedText(undone));
     backupsChanged();
+    undoListener?.(toolCallId);
     // The diff still needs the old text. If this fails, the hash refuses a second undo after a restart
     await fs.writeFile(file, JSON.stringify(undone)).catch(() => undefined);
     const name = path.basename(backup.fullPath);

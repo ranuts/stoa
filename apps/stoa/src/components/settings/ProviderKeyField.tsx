@@ -1,6 +1,7 @@
 import { Text, View } from "nsh";
 import { Input } from "nsh/base";
 import { tr, type I18nKey, type Locale } from "../../i18n";
+import { isMobilePlatform } from "../../platform";
 import type { CloudProviderPreset } from "../../inference/cloud-presets";
 import { checkProviderKey, keyCheckState, type KeyCheckState } from "./key-check";
 
@@ -47,7 +48,7 @@ export function ProviderKeyField(props: ProviderKeyFieldProps) {
       <Text class="text-xs font-medium text-muted-foreground">{L("models.apiKeyLabel")}</Text>
       <View class="flex-row items-center gap-2">
         <Input
-          class="flex-1 px-3 py-1.5 rounded-lg bg-background border border-input text-xs text-foreground placeholder:text-muted-foreground"
+          class={`flex-1 px-3 ${isMobilePlatform() ? "h-11" : "py-1.5"} rounded-lg bg-background border border-input text-xs text-foreground placeholder:text-muted-foreground`}
           placeholder={props.provider().keyPlaceholder}
           accessibilityLabel={`${props.providerName()} API key`}
           masked
@@ -62,7 +63,7 @@ export function ProviderKeyField(props: ProviderKeyFieldProps) {
         />
         <View
           role="button"
-          class="px-3 py-1.5 rounded-lg bg-background border border-border/80 hover:bg-muted/80 active:scale-95"
+          class={`px-3 ${isMobilePlatform() ? "min-h-11 justify-center" : "py-1.5"} rounded-lg bg-background border border-border/80 hover:bg-muted/80 active:scale-95`}
           onPress={props.onFetchModels}
         >
           <Text class="text-xs font-medium text-foreground">

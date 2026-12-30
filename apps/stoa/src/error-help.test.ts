@@ -33,7 +33,7 @@ test("a program that is missing or not signed in names the command", () => {
 test("a subscription that is not signed in has no key to check", () => {
   for (const raw of ["Authentication required", "Invalid API key · Please run /login", "Failed to authenticate. API Error: 401"]) {
     const told = explainError(raw, { locale: "en", cloud: true, model: "M", cliLogin: "claude login" });
-    expect({ raw, told: told?.text.split("\n")[0] }).toEqual({ raw, told: en.errors.cliLogin.replace("{{command}}", "claude login") });
+    expect({ raw, told: told?.text.split("\n")[0] }).toEqual({ raw, told: en.errors.cliLogin.replace("{{name}}", "Claude Code").replace("{{command}}", "claude login") });
   }
 });
 

@@ -721,6 +721,7 @@ export function ModelsTab(props: SettingsModalProps) {
                             <If when={Boolean(props.cloudProviderUrls()[prov().id]?.trim())}>
                               <View
                                 role="button"
+                                class={props.desktop ? "" : "min-h-11 min-w-11 items-end justify-center"}
                                 onPress={() => props.onSaveProviderUrl(prov().id, "")}
                               >
                                 <Text class="text-xs text-accent">{L("common.reset")}</Text>
@@ -728,7 +729,7 @@ export function ModelsTab(props: SettingsModalProps) {
                             </If>
                           </View>
                           <Input
-                            class="w-full px-3 py-1.5 rounded-lg bg-background border border-input text-xs text-foreground placeholder:text-muted-foreground"
+                            class={`w-full px-3 ${props.desktop ? "py-1.5" : "h-11"} rounded-lg bg-background border border-input text-xs text-foreground placeholder:text-muted-foreground`}
                             placeholder={prov().baseUrl}
                             value={props.cloudProviderUrls()[prov().id] ?? prov().baseUrl}
                             onChange={(e) => props.onSaveProviderUrl(prov().id, e.value)}
@@ -761,7 +762,7 @@ export function ModelsTab(props: SettingsModalProps) {
                                     <View
                                       role="button"
                                       tooltip={<Tooltip>{modelId()}</Tooltip>}
-                                      class={`max-w-full px-2.5 py-1 rounded-lg border transition-colors ${
+                                      class={`max-w-full px-2.5 ${props.desktop ? "py-1" : "min-h-11 justify-center"} rounded-lg border transition-colors ${
                                         isCurrent()
                                           ? "bg-primary border-primary"
                                           : "bg-card border-border hover:bg-muted/80"
@@ -791,7 +792,7 @@ export function ModelsTab(props: SettingsModalProps) {
                               <If when={availModels().length > shortModels().length}>
                                 <View
                                   role="button"
-                                  class="px-2.5 py-1 rounded-lg bg-background border border-border/80 hover:bg-muted/80"
+                                  class={`px-2.5 ${props.desktop ? "py-1" : "min-h-11 justify-center"} rounded-lg bg-background border border-border/80 hover:bg-muted/80`}
                                   onPress={() =>
                                     showAllProviderModels.update((prev) => ({
                                       ...prev,
@@ -811,7 +812,7 @@ export function ModelsTab(props: SettingsModalProps) {
 
                           <View class="flex-row items-center gap-2 pt-0.5">
                             <Input
-                              class="flex-1 px-2.5 py-1 rounded-lg bg-background border border-input text-xs text-foreground placeholder:text-muted-foreground"
+                              class={`flex-1 px-2.5 ${props.desktop ? "py-1" : "h-11"} rounded-lg bg-background border border-input text-xs text-foreground placeholder:text-muted-foreground`}
                               placeholder={L("models.manualModelPlaceholder")}
                               value={customModelDraft()}
                               onChange={(e) => customModelDraft.set(e.value)}
@@ -819,7 +820,7 @@ export function ModelsTab(props: SettingsModalProps) {
                             />
                             <View
                               role="button"
-                              class="px-2.5 py-1 rounded-lg bg-background border border-border/80 hover:bg-muted/80"
+                              class={`px-2.5 ${props.desktop ? "py-1" : "min-h-11 justify-center"} rounded-lg bg-background border border-border/80 hover:bg-muted/80`}
                               onPress={() => handleAddManualModel(prov())}
                             >
                               <Text class="text-xs font-medium text-foreground">

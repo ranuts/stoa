@@ -208,6 +208,7 @@ export interface RemoteDesktopSnapshot {
       error?: string;
       interrupted?: boolean;
       truncated?: boolean;
+      filesElsewhere?: "discarded" | "original";
       /** Too long to send whole: part of the text or of the steps is missing. */
       shortened?: boolean;
     }>;

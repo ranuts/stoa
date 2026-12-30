@@ -1,6 +1,5 @@
 import { cleanup, computed, effect, safeArea, Scroll, signal, Text, View } from "nsh";
 import { tr, type I18nKey, type Locale } from "../i18n";
-import { hapticSelection } from "../mobile-haptics";
 import {
   appNotifications,
   clearAllNotifications,
@@ -122,7 +121,6 @@ export function NotificationCenterModal(props: NotificationCenterModalProps) {
               !props.desktop
                 ? (e) => {
                     if (!isSwipeDownDismiss(e)) return;
-                    hapticSelection();
                     props.onClose();
                   }
                 : undefined
@@ -289,7 +287,7 @@ export function NotificationCenterModal(props: NotificationCenterModalProps) {
                             <View
                               role="button"
                               accessibilityLabel={L("notifications.remove")}
-                              class={`${props.desktop ? "w-5 h-5" : "w-8 h-8"} rounded-md items-center justify-center hover:bg-muted active:scale-90 focus-visible:ring-2 focus-visible:ring-ring`}
+                              class={`${props.desktop ? "w-5 h-5" : "w-11 h-11 -my-1.5 -mr-1.5"} rounded-md items-center justify-center hover:bg-muted active:scale-90 focus-visible:ring-2 focus-visible:ring-ring`}
                               onPress={() => dismissNotification(item().id)}
                             >
                               <Text class="text-xs text-muted-foreground/70">×</Text>

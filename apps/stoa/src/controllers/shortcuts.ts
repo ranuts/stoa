@@ -68,6 +68,8 @@ export function dismissTopOverlayOrAbort(ctx: GlobalShortcutContext): void {
     if (isRunningItemShown) store.pendingAskUser()?.resolve("User dismissed the prompt.");
   } else if (store.isOpenRunning() && (!isDesktopPlatform() || isRunningItemShown)) {
     ctx.abortGeneration();
+  } else if (store.mainView() === "chat" && store.startingIds().includes(store.activeSessionId())) {
+    ctx.abortGeneration();
   }
 }
 

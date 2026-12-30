@@ -1,5 +1,4 @@
 import { Text, View } from "nsh";
-import { hapticSelection } from "../mobile-haptics";
 import { Icon } from "./Icon";
 
 /** Title row of a page that covers the conversation on phones. */
@@ -14,10 +13,7 @@ export function PageHeader(props: {
         role="button"
         accessibilityLabel={props.backLabel()}
         class="w-11 h-11 rounded-full items-center justify-center active:bg-muted transition-colors"
-        onPress={() => {
-          hapticSelection();
-          props.onBack();
-        }}
+        onPress={() => props.onBack()}
       >
         <Icon name="chevron-left" size={20} tone="foreground" />
       </View>

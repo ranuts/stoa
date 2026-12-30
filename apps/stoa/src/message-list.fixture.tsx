@@ -28,9 +28,11 @@ function App() {
   const changes: Array<[label: string, apply: () => void]> = [
     ["fail", () => changeReply({ content: "Error: No answer", error: "No answer", errorFix: "settings" })],
     ["fail midway", () => changeReply({ content: "Half", error: "No answer" })],
+    ["stop midway", () => changeReply({ content: "Half", interrupted: true })],
     ["cut short", () => changeReply({ truncated: true })],
     ["redo stopped", () => changeReply({ content: "", interrupted: true, versions: [{ content: "Good" }, { content: "" }], activeVersionIndex: 1 })],
     ["changed a file", () => changeReply({ deliverables: [{ path: "src/login.ts", action: "edited", toolCallId: "t", timestamp: 1 }] })],
+    ["undid the file", () => changeReply({ deliverables: [{ path: "src/login.ts", action: "edited", toolCallId: "t", timestamp: 1, undone: true }] })],
     ["read only", () => readOnly.set(true)],
   ];
   return (
@@ -52,7 +54,7 @@ function App() {
         onOpenArtifact={(art) => note(`preview:${art.title}`)}
         onCopied={note}
       />
-      <View class="flex-row gap-2">
+      <View class="flex-row flex-wrap gap-2">
         {changes.map(([label, apply]) => (
           <View role="button" onPress={apply}>
             <Text class="text-xs text-muted-foreground">{label}</Text>

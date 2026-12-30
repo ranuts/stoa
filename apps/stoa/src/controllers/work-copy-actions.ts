@@ -1,8 +1,9 @@
 import { folderInCopy, workCopies as gitCopies, type WorkCopies } from "../harness/work-copy";
-import { moveThreadBackups } from "../harness/hitl";
+import { dropBackupsIn, moveThreadBackups } from "../harness/hitl";
 import { tr } from "../i18n";
 import type { AppStore } from "../store/useAppStore";
 import type { Session, WorkCopy } from "../types";
+import { leaveCopy, withFolder } from "../work-copy-paths";
 
 export interface WorkCopyHooks {
   store: AppStore;
@@ -17,14 +18,6 @@ export interface WorkCopyHooks {
   /** A folder or a thread that something may wait for is free again. */
   onFree: () => void;
   workCopies?: WorkCopies;
-}
-
-/** Replaces a folder in every text of a value, such as the steps of a reply. */
-export function withFolder<T>(value: T, from: string, to: string): T {
-  if (typeof value === "string") return value.replaceAll(from, to) as T;
-  if (Array.isArray(value)) return value.map((item) => withFolder(item, from, to)) as T;
-  if (!value || typeof value !== "object") return value;
-  return Object.fromEntries(Object.entries(value).map(([key, item]) => [key, withFolder(item, from, to)])) as T;
 }
 
 /** The copies in which threads change files while another one works in the same folder. */
@@ -69,7 +62,7 @@ export function createWorkCopyActions(hooks: WorkCopyHooks) {
         await git.removeWorkCopy(copy, id);
         return null;
       }
-      setCopy(id, copy);
+      setCopy(id, { ...copy, since: Date.now() });
       updateOwn(id, (s) => ({ ...s, workspaceDir: folder }));
       showNotice(L("workCopy.made"));
       return folderInCopy(copy);
@@ -82,6 +75,27 @@ export function createWorkCopyActions(hooks: WorkCopyHooks) {
   /** The project whose files change with those of the folder: git's, or just the folder. */
   const rootOf = async (folder: string): Promise<string> =>
     (await git.projectOf(folder).catch(() => null))?.root ?? folder;
+
+  /** Counts what the copies hold when the app starts: it may have closed in the middle of a reply. */
+  async function countAll(): Promise<void> {
+    for (const { id, workCopy } of store.sessions()) {
+      const isInUse = () => hooks.isAnswering(id) || busy.has(id);
+      if (!workCopy || isInUse()) continue;
+      const files = await Promise.all([git.changesInCopy(workCopy), git.ignoredInCopy(workCopy)]).catch(() => null);
+      if (isInUse()) continue;
+      updateOwn(id, (s) =>
+        s.workCopy === workCopy
+          ? { ...s, workCopy: { ...s.workCopy, changed: files?.[0].length, ignored: files?.[1] ?? s.workCopy.ignored } }
+          : s,
+      );
+    }
+  }
+
+  /** While a reply works, nobody knows how many files there are. */
+  function forgetCount(id: string): void {
+    if (ownThread(id)?.workCopy?.changed === undefined) return;
+    updateOwn(id, (s) => (s.workCopy ? { ...s, workCopy: { ...s.workCopy, changed: undefined } } : s));
+  }
 
   /** After a reply: a copy in which nothing was made goes, and of any other the thread shows what there is. */
   async function settle(id: string): Promise<void> {
@@ -136,10 +150,13 @@ export function createWorkCopyActions(hooks: WorkCopyHooks) {
         return;
       }
       // Merged is merged, whatever fails from here on
-      updateOwn(id, (s) => ({ ...s, workCopy: result.copy }));
+      const merged = { ...result.copy, since: Date.now() };
+      updateOwn(id, (s) => ({ ...s, workCopy: merged }));
       await moveThreadBackups(id, copy.root, copy.repo);
+      // The copy may stay for what git ignores, and be discarded later: this work is in the project
+      updateOwn(id, (s) => ({ ...s, messages: withFolder(s.messages, copy.root, copy.repo) }));
       const ignored = await git.ignoredInCopy(copy);
-      if (ignored.length > 0) updateOwn(id, (s) => ({ ...s, workCopy: { ...result.copy, ignored } }));
+      if (ignored.length > 0) updateOwn(id, (s) => ({ ...s, workCopy: { ...merged, ignored } }));
       else await finish(id, copy);
       if (store.workspaceDir() === copy.project) await hooks.refreshWorkspaceFiles?.(copy.project);
       showNotice(L("workCopy.merged", { count: result.files.length }));
@@ -148,7 +165,9 @@ export function createWorkCopyActions(hooks: WorkCopyHooks) {
   const discard = (id: string): Promise<void> =>
     whileFree(id, false, async (copy) => {
       if (!(await hooks.ensureMessagesLoaded(id))) return;
+      updateOwn(id, (s) => ({ ...s, messages: s.messages.map((m) => leaveCopy(m, copy, "discarded")) }));
       await finish(id, copy);
+      await dropBackupsIn(id, copy.root);
       showNotice(L("workCopy.discarded"));
     });
 
@@ -157,6 +176,8 @@ export function createWorkCopyActions(hooks: WorkCopyHooks) {
     copyOf,
     make,
     settle,
+    countAll,
+    forgetCount,
     merge,
     discard,
     isBusy: (id: string): boolean => busy.has(id),

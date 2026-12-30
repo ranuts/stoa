@@ -12,6 +12,7 @@ import {
   type TaskRecord,
 } from "../schedule";
 import { makeSession, nextId, type AppStore } from "../store/useAppStore";
+import { inFolder } from "./session-actions";
 import { hasFailed, taskStateOf } from "../task-state";
 import type { Session } from "../types";
 
@@ -78,7 +79,7 @@ export function editTask(store: AppStore, id: string, draft: TaskDraft, now = Da
     updateTask(store, id, () => next);
     if (next.workspaceDir === task.workspaceDir) return;
     store.sessions.update((list) =>
-      list.map((s) => (s.id === task.threadId ? { ...s, workspaceDir: next.workspaceDir } : s)),
+      list.map((s) => (s.id === task.threadId ? inFolder(s, next.workspaceDir) : s)),
     );
   });
   return next;
@@ -131,6 +132,15 @@ export const isRunStarting = (threadId: string): boolean => startingRuns.has(thr
 
 /** What the user types there first is not that run: it never got as far as the thread. */
 export const forgetRunRequest = (threadId: string): boolean => startingRuns.delete(threadId);
+
+/** The user stopped a run before it was in the thread. The failed one before it is not tried again either. */
+export function cancelRunRequest(store: AppStore, threadId: string): boolean {
+  if (!startingRuns.delete(threadId)) return false;
+  store.scheduledTasks.update((list) =>
+    list.map((t) => (t.threadId === threadId ? { ...t, runMessageId: undefined, retry: undefined } : t)),
+  );
+  return true;
+}
 
 /** Runs a task now, in its own thread, and returns the thread's id. */
 export function runTask(store: AppStore, task: TaskRecord, sendPrompt: SendPrompt, now = Date.now()): string {

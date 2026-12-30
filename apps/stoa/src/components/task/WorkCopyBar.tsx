@@ -18,12 +18,14 @@ export interface WorkCopyBarProps {
 export function WorkCopyBar(props: WorkCopyBarProps) {
   const L = (k: I18nKey, p?: Record<string, string | number>) => tr(props.locale(), k, p);
   /** Discarding cannot be undone, so it takes a second press. */
-  const isAsking = signal(false);
+  const askedAbout = signal<string | null>(null);
+  // The bar stays while conversations change, and the question is about one of their copies
+  const isAsking = () => askedAbout() !== null && askedAbout() === props.copy()?.root;
   const conflicts = () => props.copy()?.conflicts ?? [];
   const unmarked = () => props.copy()?.unmarked ?? [];
   const ignored = () => props.copy()?.ignored ?? [];
   /** Everything else was merged. */
-  const hasOnlyIgnored = () => !props.copy()?.changed && conflicts().length === 0 && ignored().length > 0;
+  const hasOnlyIgnored = () => props.copy()?.changed === 0 && conflicts().length === 0 && ignored().length > 0;
   const details = () =>
     [
       unmarked().length > 0
@@ -51,7 +53,9 @@ export function WorkCopyBar(props: WorkCopyBarProps) {
             {isAsking()
               ? hasOnlyIgnored()
                 ? L("workCopy.discardIgnoredAsk")
-                : L("workCopy.discardAsk", { count: props.copy()?.changed ?? 0 })
+                : props.copy()?.changed === undefined
+                  ? L("workCopy.discardUncounted")
+                  : L("workCopy.discardAsk", { count: props.copy()?.changed ?? 0 })
               : conflicts().length > 0
                 ? L("workCopy.barConflict", { count: conflicts().length })
                 : props.copy()?.changed
@@ -73,7 +77,7 @@ export function WorkCopyBar(props: WorkCopyBarProps) {
             when={isAsking()}
             else={
               <View class="flex-row items-center gap-1 shrink-0">
-                {button(L("workCopy.discard"), () => isAsking.set(true), plain, "text-muted-foreground")}
+                {button(L("workCopy.discard"), () => askedAbout.set(props.copy()?.root ?? null), plain, "text-muted-foreground")}
                 <If when={conflicts().length > unmarked().length}>
                   {button(L("workCopy.resolve"), props.onResolve, plain, "text-foreground")}
                 </If>
@@ -84,11 +88,11 @@ export function WorkCopyBar(props: WorkCopyBarProps) {
             }
           >
             <View class="flex-row items-center gap-1 shrink-0">
-              {button(L("common.cancel"), () => isAsking.set(false), plain, "text-muted-foreground")}
+              {button(L("common.cancel"), () => askedAbout.set(null), plain, "text-muted-foreground")}
               {button(
                 L("workCopy.discard"),
                 () => {
-                  isAsking.set(false);
+                  askedAbout.set(null);
                   props.onDiscard();
                 },
                 "bg-destructive hover:opacity-90",

@@ -176,9 +176,7 @@ export function TurnProcessView(props: TurnProcessViewProps) {
     } else if (m && m.wallMs > 0) {
       const dur = formatDurationCompact(m.turnMs ?? m.wallMs, loc);
       parts.push(
-        hasReasoning()
-          ? tr(loc, "process.thoughtFor", { duration: dur })
-          : tr(loc, "process.workedFor", { duration: dur }),
+        tr(loc, "process.workedFor", { duration: dur }),
       );
     } else {
       parts.push(tr(loc, "process.worked"));

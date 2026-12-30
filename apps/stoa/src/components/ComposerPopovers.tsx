@@ -155,6 +155,9 @@ export function ComposerPopovers(props: ComposerPopoversProps) {
     return q ? list : list.slice(0, 10);
   });
 
+  /** A finger needs a taller row than a mouse. */
+  const tall = props.desktop ? "" : "min-h-11 ";
+
   const permissionOptions = [
     { id: "ask", titleKey: "composer.permAskTitle", shortKey: "task.permShortAsk", descKey: "composer.permAskDesc" },
     { id: "auto", titleKey: "composer.permAutoTitle", shortKey: "task.permShortAuto", descKey: "composer.permAutoDesc" },
@@ -166,6 +169,10 @@ export function ComposerPopovers(props: ComposerPopoversProps) {
     },
   ] as const;
   const selectedCli = () => props.cliPermission?.() ?? null;
+  const permissionShort = () => {
+    const option = permissionOptions.find((o) => o.id === props.permissionMode());
+    return option ? L(option.shortKey) : "";
+  };
   const permissionNote = () => {
     const cli = selectedCli();
     if (cli) return cliPermissionNote(props.locale(), cli);
@@ -199,7 +206,7 @@ export function ComposerPopovers(props: ComposerPopoversProps) {
     <If when={props.desktop && Boolean(props.onToggleAutoRoute)}>
       <View
         role="button"
-        class={`px-2.5 py-2 rounded-xl border flex-row items-center justify-between gap-2 transition-colors ${
+        class={`${tall}px-2.5 py-2 rounded-xl border flex-row items-center justify-between gap-2 transition-colors ${
           props.autoRoute?.()
             ? "bg-accent/10 border-accent/40"
             : "bg-background border-border/60 hover:bg-muted/70"
@@ -247,7 +254,7 @@ export function ComposerPopovers(props: ComposerPopoversProps) {
                 {(item, i) => (
                   <View
                     role="button"
-                    class={`px-3 py-1.5 rounded-lg flex-row items-center justify-between gap-2 transition-colors ${
+                    class={`${tall}px-3 py-1.5 rounded-lg flex-row items-center justify-between gap-2 transition-colors ${
                       (props.mentionSelectedIdx?.() ?? 0) === i()
                         ? "bg-muted"
                         : "hover:bg-muted/80 active:bg-muted"
@@ -282,7 +289,7 @@ export function ComposerPopovers(props: ComposerPopoversProps) {
                 {(cmd, i) => (
                   <View
                     role="button"
-                    class={`px-3 py-2 rounded-lg flex-row items-center justify-between gap-3 transition-colors ${
+                    class={`${tall}px-3 py-2 rounded-lg flex-row items-center justify-between gap-3 transition-colors ${
                       (props.slashSelectedIdx?.() ?? 0) === i()
                         ? "bg-muted"
                         : "hover:bg-muted/80 active:bg-muted"
@@ -321,7 +328,7 @@ export function ComposerPopovers(props: ComposerPopoversProps) {
           <View class="px-1 pt-0.5 pb-1.5 flex-col gap-1.5">
             <Input
               autoFocus
-              class="w-full h-8 px-2.5 rounded-xl bg-background border border-input text-xs text-foreground placeholder:text-muted-foreground"
+              class={`w-full ${props.desktop ? "h-8" : "h-11"} px-2.5 rounded-xl bg-background border border-input text-xs text-foreground placeholder:text-muted-foreground`}
               placeholder={L("composer.filterModelsPlaceholder")}
               value={modelFilter()}
               onChange={(e) => modelFilter.set(e.value)}
@@ -365,7 +372,7 @@ export function ComposerPopovers(props: ComposerPopoversProps) {
                             ? L("composer.downloaded")
                             : L("composer.needDownload", { size: m().sizeLabel })
                       })`}
-                      class={`px-2.5 py-2 rounded-xl flex-row items-center justify-between gap-2 transition-colors ${
+                      class={`${tall}px-2.5 py-2 rounded-xl flex-row items-center justify-between gap-2 transition-colors ${
                         isRun() ? "bg-muted" : "hover:bg-muted/70"
                       }`}
                       onPress={() => {
@@ -431,7 +438,7 @@ export function ComposerPopovers(props: ComposerPopoversProps) {
                 else={
                   <View
                     role="button"
-                    class="px-2.5 py-2 rounded-xl hover:bg-muted/70 flex-row items-center justify-between gap-2 transition-colors"
+                    class={`${tall}px-2.5 py-2 rounded-xl hover:bg-muted/70 flex-row items-center justify-between gap-2 transition-colors`}
                     onPress={() => {
                       props.onClosePopover();
                       props.onOpenCloudSetup();
@@ -455,7 +462,7 @@ export function ComposerPopovers(props: ComposerPopoversProps) {
                     return (
                       <View
                         role="button"
-                        class={`px-2.5 py-1.5 rounded-xl flex-row items-center justify-between gap-2 transition-colors ${
+                        class={`${tall}px-2.5 py-1.5 rounded-xl flex-row items-center justify-between gap-2 transition-colors ${
                           isSelected() ? "bg-muted" : "hover:bg-muted/70"
                         }`}
                         onPress={() => {
@@ -492,7 +499,7 @@ export function ComposerPopovers(props: ComposerPopoversProps) {
                 </Each>
                 <View
                   role="button"
-                  class="px-2.5 py-1.5 rounded-xl hover:bg-muted/70 flex-row items-center justify-between"
+                  class={`${tall}px-2.5 py-1.5 rounded-xl hover:bg-muted/70 flex-row items-center justify-between`}
                   onPress={() => {
                     props.onClosePopover();
                     props.onOpenCloudSetup();
@@ -510,7 +517,7 @@ export function ComposerPopovers(props: ComposerPopoversProps) {
               <View class="h-px bg-border my-1" />
               <View
                 role="button"
-                class="px-2.5 py-1.5 rounded-xl hover:bg-muted/70 flex-row items-center justify-between"
+                class={`${tall}px-2.5 py-1.5 rounded-xl hover:bg-muted/70 flex-row items-center justify-between`}
                 onPress={() => {
                   props.onClosePopover();
                   props.onOpenModels();
@@ -541,7 +548,7 @@ export function ComposerPopovers(props: ComposerPopoversProps) {
 
             <View
               role="button"
-              class="px-2.5 py-2 rounded-xl bg-background border border-border/60 hover:bg-muted/70 flex-row items-center justify-between gap-2 transition-colors"
+              class={`${tall}px-2.5 py-2 rounded-xl bg-background border border-border/60 hover:bg-muted/70 flex-row items-center justify-between gap-2 transition-colors`}
               onPress={() => props.onOpenPopover("model")}
             >
               <View class="flex-row items-center gap-2 flex-1 min-w-0">
@@ -567,12 +574,12 @@ export function ComposerPopovers(props: ComposerPopoversProps) {
             else={
               <View
                 role="button"
-                class="px-2.5 py-2 rounded-xl hover:bg-muted/70 flex-row items-center justify-between gap-2 transition-colors"
+                class={`${tall}px-2.5 py-2 rounded-xl hover:bg-muted/70 flex-row items-center justify-between gap-2 transition-colors`}
                 onPress={props.onToggleThinking}
               >
                 <View class="flex-row items-center gap-2">
                   <Icon name="sparkles" size={14} tone={props.enableThinking() ? "accent" : "muted"} />
-                  <Text class="text-xs font-medium text-foreground">{L("task.thinkingEffort")}</Text>
+                  <Text class="text-xs font-medium text-foreground">{L("common.thinking")}</Text>
                 </View>
                 <View
                   class={`px-2 py-0.5 rounded-full ${
@@ -654,7 +661,7 @@ export function ComposerPopovers(props: ComposerPopoversProps) {
           {/* Web Search Toggle */}
           <View
             role="button"
-            class="px-2.5 py-2 rounded-xl hover:bg-muted/70 flex-row items-center justify-between gap-2 transition-colors"
+            class={`${tall}px-2.5 py-2 rounded-xl hover:bg-muted/70 flex-row items-center justify-between gap-2 transition-colors`}
             onPress={props.onToggleWebSearch}
           >
             <View class="flex-row items-center gap-2">
@@ -694,7 +701,7 @@ export function ComposerPopovers(props: ComposerPopoversProps) {
                 <View
                   role="button"
                   accessibilityLabel={L(opt().titleKey)}
-                  class={`px-2.5 py-2 rounded-xl flex-col gap-0.5 transition-colors ${
+                  class={`${tall}px-2.5 py-2 rounded-xl flex-col gap-0.5 transition-colors ${
                     active() ? "bg-muted" : "hover:bg-muted/70"
                   }`}
                   onPress={() => {
@@ -735,7 +742,7 @@ export function ComposerPopovers(props: ComposerPopoversProps) {
           <If when={props.desktop}>
             <View
               role="button"
-              class="px-3 py-2 rounded-xl hover:bg-muted/80 flex-row items-center justify-between gap-2 transition-colors"
+              class={`${tall}px-3 py-2 rounded-xl hover:bg-muted/80 flex-row items-center justify-between gap-2 transition-colors`}
               onPress={() => {
                 props.onClosePopover();
                 props.onChooseWorkspaceDir();
@@ -788,12 +795,15 @@ export function ComposerPopovers(props: ComposerPopoversProps) {
             <Icon name="copy" size={14} tone="muted" />
             <Text class="text-sm text-foreground">{L("composer.pasteScreenshot")}</Text>
           </View>
+          <If when={!props.desktop && Boolean(props.isRemoteMode?.())}>
+            <Text class="px-3 py-2 text-xs text-muted-foreground">{L("composer.filesAtComputer")}</Text>
+          </If>
           {/* Mobile-native Mode Toggles (Web Search, Deep Thinking, Permission) inside `+` sheet */}
           <If when={!props.desktop}>
             <View class="h-px bg-border my-1" />
             <View
               role="button"
-              class="px-3 py-2.5 rounded-xl active:bg-muted flex-row items-center justify-between gap-2"
+              class={`${tall}px-3 py-2.5 rounded-xl active:bg-muted flex-row items-center justify-between gap-2`}
               onPress={() => {
                 props.onToggleWebSearch();
               }}
@@ -813,13 +823,13 @@ export function ComposerPopovers(props: ComposerPopoversProps) {
               else={
                 <View
                   role="button"
-                  accessibilityLabel={`${L("task.thinkingEffort")}: ${props.enableThinking() ? L("common.on") : L("common.off")}`}
-                  class="px-3 py-2.5 rounded-xl active:bg-muted flex-row items-center justify-between gap-2"
+                  accessibilityLabel={`${L("common.thinking")}: ${props.enableThinking() ? L("common.on") : L("common.off")}`}
+                  class={`${tall}px-3 py-2.5 rounded-xl active:bg-muted flex-row items-center justify-between gap-2`}
                   onPress={props.onToggleThinking}
                 >
                   <View class="flex-row items-center gap-2.5">
                     <Icon name="sparkles" size={16} tone={props.enableThinking() ? "accent" : "muted"} />
-                    <Text class="text-sm font-medium text-foreground">{L("task.thinkingEffort")}</Text>
+                    <Text class="text-sm font-medium text-foreground">{L("common.thinking")}</Text>
                   </View>
                   <View class={`px-2 py-0.5 rounded-full ${props.enableThinking() ? "bg-accent/15" : "bg-secondary"}`}>
                     <Text class={`text-xs font-medium ${props.enableThinking() ? "text-accent" : "text-muted-foreground"}`}>
@@ -857,14 +867,17 @@ export function ComposerPopovers(props: ComposerPopoversProps) {
             <If when={!props.isRemoteMode?.()}>
             <View
               role="button"
-              class="px-3 py-2.5 rounded-xl active:bg-muted flex-row items-center justify-between gap-2"
+              class={`${tall}px-3 py-2.5 rounded-xl active:bg-muted flex-row items-center justify-between gap-2`}
               onPress={() => props.onOpenPopover("perm")}
             >
               <View class="flex-row items-center gap-2.5">
                 <Icon name="shield" size={16} tone="muted" />
                 <Text class="text-sm font-medium text-foreground">{L("composer.permMenuTitle")}</Text>
               </View>
-              <Icon name="chevron-right" size={14} tone="muted" />
+              <View class="flex-row items-center gap-1">
+                <Text class="text-xs text-muted-foreground">{permissionShort()}</Text>
+                <Icon name="chevron-right" size={14} tone="muted" />
+              </View>
             </View>
             </If>
           </If>
@@ -873,7 +886,7 @@ export function ComposerPopovers(props: ComposerPopoversProps) {
           <View
             role="button"
             accessibilityState={{ expanded: showsRare() }}
-            class="px-3 py-1.5 rounded-xl hover:bg-muted/80 flex-row items-center justify-between transition-colors"
+            class={`${tall}px-3 py-1.5 rounded-xl hover:bg-muted/80 flex-row items-center justify-between transition-colors`}
             onPress={() => showsRare.update((v) => !v)}
           >
             <Text class="text-sm text-muted-foreground">{L("settings.rare")}</Text>
@@ -882,7 +895,7 @@ export function ComposerPopovers(props: ComposerPopoversProps) {
           <If when={showsRare()}>
           <View
             role="button"
-            class="px-3 py-1.5 rounded-xl hover:bg-muted/80 flex-row items-center justify-between transition-colors"
+            class={`${tall}px-3 py-1.5 rounded-xl hover:bg-muted/80 flex-row items-center justify-between transition-colors`}
             onPress={props.onCycleTemperature}
           >
             <Text class="text-sm text-muted-foreground">{L("composer.temperature")}</Text>
@@ -892,7 +905,7 @@ export function ComposerPopovers(props: ComposerPopoversProps) {
           </View>
           <View
             role="button"
-            class="px-3 py-1.5 rounded-xl hover:bg-muted/80 flex-row items-center justify-between transition-colors"
+            class={`${tall}px-3 py-1.5 rounded-xl hover:bg-muted/80 flex-row items-center justify-between transition-colors`}
             onPress={props.onCycleMaxTokens}
           >
             <Text class="text-sm text-muted-foreground">{L("composer.maxTokens")}</Text>

@@ -26,9 +26,9 @@ export function SegmentedControl<T extends string>(props: SegmentedControlProps<
   const itemClass = () => {
     const base = props.fill ? "flex-1" : "";
     if (props.size === "sm") {
-      return `${base} ${mobile ? "py-2" : "py-1.5"} px-2 rounded-lg items-center justify-center transition-all duration-150 active:scale-95 focus-visible:ring-2 focus-visible:ring-ring`;
+      return `${base} ${mobile ? "min-h-11" : "py-1.5"} px-2 rounded-lg items-center justify-center transition-all duration-150 active:scale-95 focus-visible:ring-2 focus-visible:ring-ring`;
     }
-    return `${base} ${mobile ? "h-9 px-3" : "px-2.5 py-1"} rounded-md items-center justify-center transition-all duration-150 active:scale-95 focus-visible:ring-2 focus-visible:ring-ring`;
+    return `${base} ${mobile ? "min-h-11 px-3" : "px-2.5 py-1"} rounded-md items-center justify-center transition-all duration-150 active:scale-95 focus-visible:ring-2 focus-visible:ring-ring`;
   };
 
   return (

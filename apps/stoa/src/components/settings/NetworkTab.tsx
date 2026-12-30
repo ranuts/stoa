@@ -808,7 +808,7 @@ export function NetworkTab(props: SettingsModalProps) {
                 <View class="flex-col gap-2">
                   <PairComputerForm
                     locale={props.locale}
-                    onPairLink={(raw) => props.onPairDesktop?.(raw)}
+                    onPairLink={(raw) => props.onPairDesktop?.(raw) ?? false}
                     onNotice={props.onNotice}
                     onDone={() => addingComputer.set(false)}
                   />

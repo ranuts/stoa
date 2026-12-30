@@ -48,6 +48,7 @@ import process from "process";
 import type { PendingApprovalState } from "../harness/approvals";
 import type { PendingAskUserState } from "../harness/approvals";
 import type { ModelSpec } from "../inference/models";
+import type { Session } from "../types";
 import { detectPlatform } from "../platform";
 import { isReadonlyLocked, mayPhoneChoose } from "./phone-limits";
 import { runScheduler } from "./scheduler";
@@ -119,7 +120,22 @@ export interface AppLifecycleHooks {
 
 const SAVE_DEBOUNCE_MS = 350;
 const CHECKPOINT_INTERVAL_MS = 3000;
+/** A thread file is written whole, so a large one is written less often while it is being answered. */
+const LARGE_CHECKPOINT_INTERVAL_MS = 10_000;
+const LARGE_THREAD_CHARS = 2_000_000;
 const SAVE_FAILURE_NOTICE_MS = 60_000;
+
+function charsOf(session: Session): number {
+  return session.messages.reduce(
+    (sum, m) =>
+      sum +
+      m.content.length +
+      (m.reasoning?.length ?? 0) +
+      (m.images ?? []).reduce((n, image) => n + image.dataUrl.length, 0) +
+      (m.toolCalls ?? []).reduce((n, call) => n + call.args.length + (call.result?.length ?? 0), 0),
+    0,
+  );
+}
 
 /**
  * Registers all background/lifecycle effects extracted from App.tsx:
@@ -130,6 +146,13 @@ export function registerAppLifecycle(hooks: AppLifecycleHooks): { saveNow: () =>
   const { desktop, store, showNotice } = hooks;
   let lastSaveAt = 0;
   let lastSaveFailureNoticeAt = 0;
+  /** The pause between two saves during a reply. */
+  const checkpointPause = (): number =>
+    untracked(() => {
+      const running = store.ownWork().runningIds;
+      const isLarge = store.sessions().some((s) => running.includes(s.id) && charsOf(s) > LARGE_THREAD_CHARS);
+      return isLarge ? LARGE_CHECKPOINT_INTERVAL_MS : CHECKPOINT_INTERVAL_MS;
+    });
   const cloudKeys = createCloudKeys(store, showNotice);
   store.isLaunching.set(true);
   const finishLaunch = () => {
@@ -365,7 +388,7 @@ export function registerAppLifecycle(hooks: AppLifecycleHooks): { saveNow: () =>
     // Subscribe to persisted signals cheaply without constructing full snapshots on every keystroke
     trackPersistedStoreSignals(store);
     const delay = store.isGenerating()
-      ? Math.max(SAVE_DEBOUNCE_MS, lastSaveAt + CHECKPOINT_INTERVAL_MS - Date.now())
+      ? Math.max(SAVE_DEBOUNCE_MS, lastSaveAt + checkpointPause() - Date.now())
       : SAVE_DEBOUNCE_MS;
     const timer = setTimeout(() => void saveNow(), delay);
     cleanup(() => clearTimeout(timer));
@@ -411,7 +434,10 @@ export function registerAppLifecycle(hooks: AppLifecycleHooks): { saveNow: () =>
   const isAnswering = computed(() => store.isGenerating() || store.ownWork().runningIds.length > 0);
   effect(() => {
     if (!isAnswering()) return;
-    const id = setInterval(() => void saveNow(), CHECKPOINT_INTERVAL_MS);
+    const id = setInterval(() => {
+      // A change to the thread may just have saved it
+      if (Date.now() - lastSaveAt >= checkpointPause() - 500) void saveNow();
+    }, CHECKPOINT_INTERVAL_MS);
     cleanup(() => clearInterval(id));
   });
 
@@ -904,6 +930,7 @@ export function registerAppLifecycle(hooks: AppLifecycleHooks): { saveNow: () =>
         ) {
           store.remotePermissionMode.set(st.permissionMode);
         }
+        store.remotePermissionLocked.set(st.permissionLocked === true);
         store.remoteCliPermission.set(st.cliPermission ?? null);
         if (typeof st.webSearchEnabled === "boolean") {
           store.remoteWebSearchEnabled.set(st.webSearchEnabled);
@@ -953,6 +980,7 @@ export function registerAppLifecycle(hooks: AppLifecycleHooks): { saveNow: () =>
                 work: m.work,
                 error: m.error,
                 interrupted: m.interrupted,
+                filesElsewhere: m.filesElsewhere,
                 truncated: m.truncated,
               })),
               messagesLoaded: s.loaded !== false,

@@ -1,9 +1,10 @@
 import * as fs from "fs/promises";
+import { effect } from "nsh";
 import { afterEach, beforeEach, expect, open, test } from "nsh/test";
 import os from "os";
 import process from "process";
 import en from "../locales/en.json";
-import { writeDiff } from "./components/task/ChangedFiles";
+import { undoFile, writeDiff } from "./components/task/ChangedFiles";
 import {
   hasUndoableBackup,
   isEarlierTextMissing,
@@ -14,6 +15,7 @@ import {
 import { deletePersistedThread } from "./storage";
 import { removeTestDir, setDataDir } from "./test-fs";
 import { executeSingleToolCall, type SingleToolExecutionContext } from "./harness/tool-loop";
+import { changedFiles } from "./task-state";
 import type { ToolCallRecord } from "./types";
 
 const previousDataDir = process.dataDir;
@@ -154,4 +156,57 @@ test("a rewritten file that was too large does not pass for a new one", async ()
   const notes = () => app.texts().filter((text) => text === en.changes.earlierTextMissing).length;
   for (let i = 0; i < 100 && notes() < 2; i++) await new Promise((r) => setTimeout(r, 10));
   expect(notes()).toBe(2);
+});
+
+test("after a restart many files on screen are each read once, and undoing takes back all of them", async () => {
+  const writes: ToolCallRecord[] = [];
+  for (let i = 0; i < 40; i++) {
+    await fs.writeFile(`${root}/ws/f${i}.txt`, `old ${i}`);
+    writes.push(await call("write_text_file", { path: `f${i}.txt`, content: `new ${i}` }));
+  }
+  await restart();
+  let looks = 0;
+  let undoable = 0;
+  effect(() => {
+    looks++;
+    undoable = writes.filter((w) => hasUndoableBackup(w.id)).length;
+  });
+  expect(await eventually(() => undoable === 40)).toBe(true);
+  await new Promise((r) => setTimeout(r, 150));
+  expect(looks).toBeLessThan(10);
+  for (const file of changedFiles({ toolCalls: writes })) expect(await undoFile(file)).toBe(true);
+  for (let i = 0; i < 40; i++) expect(await read(`f${i}.txt`)).toBe(`old ${i}`);
+});
+
+test("a file written many times goes back to its first state, also right after a restart", async () => {
+  await fs.writeFile(`${root}/ws/a.txt`, "first");
+  const writes: ToolCallRecord[] = [];
+  for (let i = 0; i < 30; i++) writes.push(await call("write_text_file", { path: "a.txt", content: `v${i}` }));
+  await restart();
+  await eventually(() => hasUndoableBackup(writes[0].id));
+  const [file] = changedFiles({ toolCalls: writes });
+  expect(await undoFile(file)).toBe(true);
+  expect(await read("a.txt")).toBe("first");
+});
+
+test("a write that cannot be undone is not reported as undone", async () => {
+  const [file] = changedFiles({ toolCalls: [{ id: "x", name: "Write", args: '{"file_path":"/a","content":"b"}', result: "ok" }] });
+  expect(await undoFile(file)).toBe(false);
+});
+
+test("the card of a reply says when its files are back as they were", async () => {
+  const app = await open("./undo-card.fixture.tsx", { platform: "macos", width: 900, height: 700 });
+  const shows = (text: string) => eventually(() => app.texts().includes(text));
+  expect(await shows("ready")).toBe(true);
+  await app.press("discarded");
+  expect(await shows("Discarded. Files not kept: 2")).toBe(true);
+  await app.press(en.task.seeChanges);
+  expect(app.texts().includes(en.task.undoAll)).toBe(false);
+  await app.press("kept");
+  expect(await shows(en.task.undoAll)).toBe(true);
+  await app.press(en.task.undoAll);
+  expect(await shows("Undone. Files back as they were: 2")).toBe(true);
+  expect(app.texts().includes(en.task.undoAll)).toBe(false);
+  await app.press("read");
+  expect(await shows("old old")).toBe(true);
 });

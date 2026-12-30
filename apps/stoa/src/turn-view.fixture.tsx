@@ -1,6 +1,6 @@
 import { mount, signal, Text, View } from "nsh";
 import { TurnView } from "./components/task/TurnView";
-import { getStrings } from "./i18n";
+import { getStrings, tr } from "./i18n";
 import type { ChatMessage } from "./types";
 
 const nothing = () => {};
@@ -41,7 +41,7 @@ function App() {
           onOpenArtifact: nothing,
           onOpenFile: nothing,
           onToggleSources: nothing,
-          onNotice: nothing,
+          onNotice: (text) => log.set(text),
         }}
       />
       <View
@@ -52,6 +52,14 @@ function App() {
       </View>
       <View role="button" onPress={() => reply.update((r) => ({ ...r, content: "Good", error: undefined }))}>
         <Text class="text-foreground">answer</Text>
+      </View>
+      <View
+        role="button"
+        onPress={() =>
+          reply.update((r) => ({ ...r, error: tr("en", "errors.cliLogin", { name: "Claude Code", command: "claude login" }) }))
+        }
+      >
+        <Text class="text-foreground">sign out</Text>
       </View>
       <Text class="text-foreground">{`log ${log()}`}</Text>
     </View>

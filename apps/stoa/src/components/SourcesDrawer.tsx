@@ -1,7 +1,6 @@
 import { safeArea, Scroll, Text, View } from "nsh";
 import { Link } from "nsh/base";
 import { tr, type Locale } from "../i18n";
-import { hapticSelection } from "../mobile-haptics";
 import { isDesktopPlatform } from "../platform";
 import { Icon } from "./Icon";
 import { isSwipeDownDismiss, Z_LAYER } from "./ui/layers";
@@ -82,7 +81,6 @@ export function SourcesDrawer(props: SourcesDrawerProps) {
               class="flex-col gap-1"
               onPanEnd={(e) => {
                 if (!isSwipeDownDismiss(e)) return;
-                hapticSelection();
                 props.onClose();
               }}
             >
