@@ -205,10 +205,6 @@ export const GMAIL_OPENAI_TOOLS: OpenAIToolDef[] = [
   },
 ];
 
-export function isGmailTool(name: string): boolean {
-  return name.startsWith("gmail__");
-}
-
 interface GmailPayloadPart {
   mimeType?: string;
   body?: { data?: string };

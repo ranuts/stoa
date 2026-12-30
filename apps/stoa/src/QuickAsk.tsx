@@ -1,13 +1,39 @@
 import { Clipboard, Image, Scroll, signal, Text, View } from "nsh";
 import { Input } from "nsh/base";
 import { Window } from "nsh/desktop";
+import { explainError } from "./harness/error-help";
+import { isUnreachableError } from "./inference/provider-pool";
 import { streamChat } from "./inference/client";
 import { MarkdownBlocks } from "./components/MarkdownBlocks";
 import { tr, type I18nKey, type Locale, type UiStrings } from "./i18n";
 import { pasteClipboardImage, pickLocalImages } from "./images";
 import { quickAskShortcutLabel } from "./platform";
 import { parseStreamingBlocksCached } from "./stream-smooth";
-import type { CloudConfig, ImageAttachment, RouteTarget, TurnMetrics } from "./types";
+import type { ChatMessage, CloudConfig, ImageAttachment, RouteTarget, TurnMetrics } from "./types";
+
+const SYSTEM_PROMPT = "Answer concisely and directly. No filler.";
+
+/** Asks a program on this computer. It may look, but not change anything: nobody could answer it here. */
+async function askCli(
+  cloud: CloudConfig,
+  history: ChatMessage[],
+  signal: AbortSignal,
+  onDelta: (delta: { content?: string }) => void,
+) {
+  const { lookOnlyMode, parseCliBaseUrl, streamCliBackend } = await import("./cli-backend");
+  const agent = parseCliBaseUrl(cloud.baseUrl);
+  if (!agent) throw new Error(`Unknown program: ${cloud.baseUrl}`);
+  return streamCliBackend({
+    agent,
+    modelId: cloud.model,
+    history,
+    systemPrompt: SYSTEM_PROMPT,
+    mode: () => lookOnlyMode(agent),
+    signal,
+    onDelta,
+    onPermissionRequest: async () => "deny",
+  });
+}
 
 export interface QuickAskProps {
   t: () => UiStrings;
@@ -72,37 +98,51 @@ export function QuickAskPanel(props: QuickAskProps) {
     try {
       const route = props.route();
       const cloud = props.cloud();
-      const result = await streamChat({
+      const history: ChatMessage[] = [
+        {
+          id: "qa-user",
+          role: "user",
+          content: text || "Describe this image concisely.",
+          images: imgs.length > 0 ? imgs : undefined,
+        },
+      ];
+      const onDelta = ({ content }: { content?: string }) => {
+        if (content && controller === ac) answer.update((prev) => prev + content);
+      };
+      const isCli = route === "cloud" && cloud.baseUrl.toLowerCase().startsWith("cli://");
+      const result = isCli ? await askCli(cloud, history, ac.signal, onDelta) : await streamChat({
         route,
         baseUrl: route === "cloud" ? cloud.baseUrl : props.baseUrl(),
         apiKey: route === "cloud" ? cloud.apiKey : undefined,
         modelId: route === "cloud" ? cloud.model : undefined,
-        systemPrompt: "Answer concisely and directly. No filler.",
-        history: [
-          {
-            id: "qa-user",
-            role: "user",
-            content: text || "Describe this image concisely.",
-            images: imgs.length > 0 ? imgs : undefined,
-          },
-        ],
+        systemPrompt: SYSTEM_PROMPT,
+        history,
         enableThinking: false,
         cachePrompt: true,
         maxTokens: 1024,
         temperature: 0.3,
         signal: ac.signal,
-        onDelta: ({ content }) => {
-          if (content) answer.update((prev) => prev + content);
-        },
+        onDelta,
       });
-      metrics.set(result.metrics);
+      if (controller === ac) metrics.set(result.metrics);
     } catch (err) {
-      if (!(err instanceof Error && err.name === "AbortError")) {
-        error.set(err instanceof Error ? err.message : String(err));
+      if (!ac.signal.aborted) {
+        const raw = err instanceof Error ? err.message : String(err);
+        const cliLogin = (await import("./cli-backend")).cliLoginCommand(props.cloud().baseUrl);
+        const isCloud = props.route() === "cloud";
+        const model = props.modelName();
+        error.set(
+          isUnreachableError(raw)
+            ? L(isCloud ? "task.cloudUnreachable" : "quickAsk.localOffline", { model })
+            : (explainError(raw, { locale: props.locale?.() ?? "en", cloud: isCloud, model, cliLogin: isCloud ? cliLogin : undefined })?.text ?? raw),
+        );
       }
     } finally {
-      if (controller === ac) controller = null;
-      running.set(false);
+      // After a stop another question may be running already
+      if (controller === ac) {
+        controller = null;
+        running.set(false);
+      }
     }
   }
 
@@ -253,7 +293,9 @@ export function QuickAskPanel(props: QuickAskProps) {
           <Text class="text-xs text-muted-foreground">
             {metrics()
               ? `${L("metrics.tokPerSec", { rate: (metrics()!.predTps ?? 0).toFixed(1) })} · ${L("metrics.wall", { sec: (metrics()!.wallMs / 1000).toFixed(2) })}`
-              : L("quickAsk.footerDefault")}
+              : props.route() === "cloud"
+                ? L("quickAsk.footerCloud", { model: props.modelName() })
+                : L("quickAsk.footerLocal")}
           </Text>
           <View class="flex-row items-center gap-3">
             <If when={Boolean(answer())}>

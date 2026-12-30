@@ -442,9 +442,6 @@ export function approvalScopeKey(
   if (risk.level === "high") {
     return { key: null, label: "" };
   }
-  if (toolName === "run_applescript" || toolName === "open_app_or_url") {
-    return { key: null, label: "" };
-  }
   if (isExternalTool(toolName)) {
     // The same tool can reach anything its arguments name, so the grant covers these arguments only
     const args = rawArgs.trim();
@@ -518,6 +515,13 @@ export function assessToolRisk(
       reason: "Executes unsandboxed macOS AppleScript outside Seatbelt",
     };
   }
+  if (toolName === "open_app_or_url") {
+    return {
+      level: "high",
+      code: "unconfined_command",
+      reason: "Starts apps or services that the sandbox does not confine",
+    };
+  }
   if (isExternalTool(toolName) && isMutatingTool(toolName) && hasDestructiveName(toolName)) {
     return {
       level: "high",
@@ -578,7 +582,7 @@ export function assessToolRisk(
         return {
           level: "high",
           code: "runs_later",
-          reason: "Git, the terminal or the next login obeys what is in this file",
+          reason: "Git, the terminal, an AI program or the next login obeys what is in this file",
         };
       }
       if (!workspaceDir) {

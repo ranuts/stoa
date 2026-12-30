@@ -40,12 +40,17 @@
     "nsh": ">=0.11.0"
   },
   "scripts": {
+    "prepare": "git config core.hooksPath .githooks || true",
+    "verify:all": "bun scripts/verify-all.ts",
     "verify": "bun scripts/verify-quality.ts",
+    "typecheck:scripts": "bunx tsc -p scripts/tsconfig.json",
     "typecheck:packages": "bunx tsc -p packages/core/tsconfig.json && bunx tsc -p packages/inference/tsconfig.json",
     "typecheck:apps": "(cd apps/gateway && bun run typecheck) && (cd apps/relay && bun run typecheck) && (cd apps/site && bun run typecheck)",
     "check": "cd apps/stoa && nsh check",
     "test": "cd apps/stoa && nsh test",
     "test:packages": "bun test packages/",
+    "test:gateway": "cd apps/gateway && bun test",
+    "test:site": "cd apps/site && bun run test",
     "test:relay": "cd apps/relay && bun test",
     "test:e2e": "bun scripts/test-gateway-e2e.ts",
     "smoke:live": "bun scripts/smoke-live.ts",

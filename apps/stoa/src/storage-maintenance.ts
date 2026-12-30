@@ -7,7 +7,7 @@ import type { DiscoveredGguf } from "./inference/engine";
 import { SESSION_SLOT_PREFIX } from "./inference/kv-cache";
 import { loadCloudApiKeySecure, saveCloudApiKeySecure } from "./keychain";
 import { isDesktopPlatform } from "./platform";
-import { betweenSaves } from "./storage";
+import { betweenSaves, isSavedByNewerVersion } from "./storage";
 import type { Session } from "./types";
 
 export interface LocalModelFileEntry {
@@ -579,7 +579,7 @@ export async function cleanupOrphanAttachments(
 
   // Without knowing what is in use nothing may go
   const referenced = await referencedAttachments(dataDir).catch(() => null);
-  if (!referenced) return { freedBytes: 0, removedFiles: 0 };
+  if (!referenced || (await isSavedByNewerVersion(dataDir).catch(() => true))) return { freedBytes: 0, removedFiles: 0 };
 
   const now = opts?.now ?? Date.now();
   const graceMs = opts?.graceMs ?? 24 * 60 * 60_000;

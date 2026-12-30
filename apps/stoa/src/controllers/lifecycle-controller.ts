@@ -74,7 +74,7 @@ import {
   type WaitingPrompt,
   releaseIdleThreads,
 } from "../store/useAppStore";
-import { fitSnapshot, OPEN_WORK_MS, toRemoteSessions, withOpenThread } from "../remote-sessions";
+import { fitSnapshot, OPEN_WORK_MS, createSessionsGate, toRemoteSessions, withOpenThread } from "../remote-sessions";
 import { cleanupOldSpillFiles } from "../harness/tools/sandbox";
 import { remoteProblemText } from "./remote-bridge";
 import { parseStoaUrl } from "../url-handler";
@@ -85,6 +85,7 @@ const STORAGE_NOTICES: Record<StorageProblem, I18nKey> = {
   "save-failed": "notices.saveFailed",
   "thread-too-large": "notices.threadTooLarge",
   "read-failed": "notices.threadReadFailed",
+  "newer-version": "notices.savedByNewer",
   "index-restored": "notices.indexRestored",
   "index-recovered": "notices.indexRecovered",
 };
@@ -495,6 +496,9 @@ export function registerAppLifecycle(hooks: AppLifecycleHooks): { saveNow: () =>
   effect(() => setCloudVoiceEnabled(store.cloudVoice()));
 
   const REMOTE_PUSH_INTERVAL_MS = 180;
+  /** Every step of a running reply changes its thread, and the phone gets all open threads with it. */
+  const REMOTE_SESSIONS_INTERVAL_MS = 2500;
+  const sessionsGate = createSessionsGate(REMOTE_SESSIONS_INTERVAL_MS);
   let lastRemotePushAt = 0;
   let remotePushTimer: ReturnType<typeof setTimeout> | null = null;
   let cachedRemoteOpenKey = "";
@@ -504,6 +508,21 @@ export function registerAppLifecycle(hooks: AppLifecycleHooks): { saveNow: () =>
   const sessionsRun = Math.random().toString(36).slice(2, 10);
   let sessionsRev = 0;
   let lastSentSessionsRev = -1;
+  let remotePushAt = 0;
+  /** An earlier wish wins over a later one that is already planned. */
+  const pushRemoteSoon = (wait: number) => {
+    const at = Date.now() + Math.max(0, wait);
+    if (remotePushTimer) {
+      if (remotePushAt <= at) return;
+      clearTimeout(remotePushTimer);
+    }
+    remotePushAt = at;
+    remotePushTimer = setTimeout(() => {
+      remotePushTimer = null;
+      lastRemotePushAt = Date.now();
+      pushRemoteDesktopState(buildRemoteSnapshot());
+    }, Math.max(0, wait));
+  };
   const buildRemoteSnapshot = (): RemoteDesktopSnapshot => {
     const pending = store.pendingApproval();
     const question = store.pendingAskUser();
@@ -607,10 +626,15 @@ export function registerAppLifecycle(hooks: AppLifecycleHooks): { saveNow: () =>
     }
 
     const usage = getDailyUsageSummary(nowMs);
-    const includeSessions = sessionsRev !== lastSentSessionsRev;
-    lastSentSessionsRev = sessionsRev;
+    // What the person waits for is shown at once: another thread, a question, the end of the reply
+    const sessionsFor = JSON.stringify([openKey, pending?.id, question?.id]);
+    const isNew = sessionsRev !== lastSentSessionsRev;
+    const wait = isNew ? sessionsGate(sessionsFor, store.isGenerating() && lastSentSessionsRev >= 0, nowMs) : 0;
+    const includeSessions = isNew && wait === 0;
+    if (includeSessions) lastSentSessionsRev = sessionsRev;
+    else if (isNew) pushRemoteSoon(wait);
     const snapshot: RemoteDesktopSnapshot = {
-      sessionsRev: `${sessionsRun}-${sessionsRev}`,
+      sessionsRev: `${sessionsRun}-${lastSentSessionsRev}`,
       modelName: store.currentModelDisplay(),
       autoRoute: store.autoRoute(),
       routeTarget: curTarget,
@@ -709,13 +733,7 @@ export function registerAppLifecycle(hooks: AppLifecycleHooks): { saveNow: () =>
       return;
     }
     for (const read of remoteSnapshotSources) read();
-    if (remotePushTimer) return;
-    const wait = Math.max(0, REMOTE_PUSH_INTERVAL_MS - (Date.now() - lastRemotePushAt));
-    remotePushTimer = setTimeout(() => {
-      remotePushTimer = null;
-      lastRemotePushAt = Date.now();
-      pushRemoteDesktopState(buildRemoteSnapshot());
-    }, wait);
+    pushRemoteSoon(REMOTE_PUSH_INTERVAL_MS - (Date.now() - lastRemotePushAt));
   });
 
   effect(() => {

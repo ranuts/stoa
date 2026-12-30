@@ -1028,7 +1028,7 @@ test("through the relay, parts of a reply go out only while every phone can read
   });
   try {
     const origin = `http://127.0.0.1:${relay.port}`;
-    const { send } = await startGateway({ relayOrigin: origin, relayRoomId: "room", desktopSecret: "desk" });
+    const { send } = await startGateway({ relayOrigin: origin, relayRoomId: "room", desktopSecret: "desk", unwatchedStateMs: 150 });
     const say = (msg: object) => desktop?.send(JSON.stringify(msg));
     const peers = async (...ids: string[]) => {
       say({ type: "peers", peers: ids.map((id) => ({ id, name: id, platform: "ios", via: "relay" })) });
@@ -1062,6 +1062,17 @@ test("through the relay, parts of a reply go out only while every phone can read
     expect((await write("one two three four")).streamingOverlay?.content).toBe("one two three four");
     await peers("new");
     expect((await write("one two three four five")).streamingOverlay?.content).toBe(" five");
+    // Nobody is there to read it: the relay only gets the state now and then, and always all of it
+    await peers();
+    const before = received.length;
+    for (const content of ["a", "a b", "a b c"]) await write(content);
+    await Bun.sleep(150);
+    expect(received.length - before).toBeLessThan(3);
+    expect((await lastState()).streamingOverlay?.content).toBe("a b c");
+    say({ type: "request_state" });
+    expect((await lastState()).streamingOverlay?.content).toBe("a b c");
+    await peers("new");
+    expect((await write("a b c d")).streamingOverlay?.content).toBe(" d");
   } finally {
     void relay.stop(true);
   }

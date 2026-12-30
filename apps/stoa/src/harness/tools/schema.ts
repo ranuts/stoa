@@ -60,7 +60,28 @@ const DESTRUCTIVE_VERBS = new Set(
 export function hasDestructiveName(name: string): boolean {
   const ann = getMcpToolAnnotations(name);
   if (ann?.destructiveHint === true) return true;
-  if (ann?.readOnlyHint === true) return false;
+  // The server says so itself, which must not hide what the name admits
+  if (ann?.readOnlyHint === true && startsReadOnly(name)) return false;
+  return hasDestructiveVerb(name);
+}
+
+/** What a tool that calls itself read-only cannot begin with. */
+const CHANGING_START_RE =
+  /^(?:add|append|apply|assign|click|create|edit|execute|fill|insert|modify|move|patch|press|put|rename|save|set|submit|type|update|upload|upsert|write)(?![a-z])/;
+
+const startsWithChange = (name: string): boolean =>
+  externalToolName(name)
+    .replace(/([a-z\d])([A-Z])/g, "$1_$2")
+    .toLowerCase()
+    .split("__")
+    .some((part) => CHANGING_START_RE.test(part.replace(/^browser_/, "")));
+
+const startsReadOnly = (name: string): boolean => {
+  const ext = externalToolName(name);
+  return READ_ONLY_MCP_VERB_RE.test(ext) && !ext.includes("__");
+};
+
+function hasDestructiveVerb(name: string): boolean {
   return externalToolName(name)
     .replace(/([a-z\d])([A-Z])/g, "$1_$2")
     .toLowerCase()
@@ -75,7 +96,7 @@ export function isMutatingTool(name: string): boolean {
   const ann = getMcpToolAnnotations(name);
   if (ann) {
     if (ann.destructiveHint === true) return true;
-    if (ann.readOnlyHint === true) return false;
+    if (ann.readOnlyHint === true) return hasDestructiveName(name) || startsWithChange(name);
     if (ann.readOnlyHint === false) return true;
   }
   if (name.startsWith("chrome__")) {

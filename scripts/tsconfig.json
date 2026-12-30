@@ -1,0 +1,6 @@
+{
+  "extends": "../apps/gateway/tsconfig.json",
+  "compilerOptions": { "typeRoots": ["../apps/gateway/node_modules/@types"], "resolveJsonModule": true },
+  "include": ["*.ts"],
+  "exclude": ["bench-local.ts", "eval-harness.ts", "inspect-traces.ts"]
+}

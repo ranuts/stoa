@@ -25,15 +25,10 @@ Every feature, optimization, security hardening, or non-trivial bugfix commit **
 Before committing or claiming work is complete, always run and confirm passing output for:
 
 ```bash
-bun scripts/verify-quality.ts
-bun run typecheck:packages
-bun run typecheck:apps
-bun run test:packages
-bun run test:relay
-bun run eval:harness
-bun run check
-bun run test
+bun run verify:all
 ```
+
+It type-checks everything and runs every test suite, several at a time, and prints the output of what fails (`scripts/verify-all.ts` has the list; add new suites there). It needs nsh 0.11 or newer. The pre-push hook in `.githooks/` runs it before each push; `bun install` turns the hook on. The hook checks the working tree, so push with everything committed.
 
 For release or structural changes, also verify `bun run build`.
 
@@ -45,6 +40,7 @@ For release or structural changes, also verify `bun run build`.
 - Zero TypeScript type escapes (`@ts-ignore`, `@ts-expect-error`, `as any`) across `apps/stoa`, `apps/gateway`, `apps/relay`, and `packages/*`
 - Zero legacy `.js` / `.mjs` / `.cjs` files (100% Bun + TypeScript)
 - Zero Tailwind CSS arbitrary-value JIT syntax (`[...]`) — standard Tailwind design tokens only
+- `apps/stoa/src/gateway-script.ts` matching the sources in `apps/gateway/`
 - Zero `nsh` / `process` / `apps/` imports inside pure packages (`packages/core`, `packages/inference`)
 
 ## 3. Git & Commit Conventions

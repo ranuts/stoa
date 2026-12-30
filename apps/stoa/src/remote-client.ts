@@ -91,7 +91,10 @@ const REFUSAL_TEXT: Record<CommandRefusal, I18nKey> = {
   image_type: "remoteProblem.imageType",
   model_gone: "remoteProblem.modelGone",
   permission_locked: "remoteProblem.permissionLocked",
+  unsupported: "remoteProblem.unsupported",
 };
+/** What desktops up to 0.1.5 say to a command they do not know. */
+const OLD_DESKTOP_REFUSAL = "Command not allowed";
 const refusalText = (code: string | undefined): string | undefined =>
   code && Object.hasOwn(REFUSAL_TEXT, code) ? tr(locale, REFUSAL_TEXT[code as CommandRefusal]) : undefined;
 
@@ -742,7 +745,7 @@ async function sendRemoteCommand(
   if (!result.ok) {
     throw new RemoteHttpError(
       400,
-      refusalText(result.code) ?? result.error ?? "The desktop refused this command.",
+      refusalText(result.code) ?? refusalText(result.error === OLD_DESKTOP_REFUSAL ? "unsupported" : "") ?? result.error ?? "The desktop refused this command.",
       result.code,
     );
   }

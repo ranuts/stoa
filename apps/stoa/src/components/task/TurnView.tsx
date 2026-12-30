@@ -24,7 +24,8 @@ export interface TurnActions {
   onSwitchVersion: (msgId: string, index: number) => void;
   onToggleSpeak: (msgId: string, text: string) => void;
   onContinue: () => void;
-  onEnableWebAndRetry: (prompt: string) => void;
+  onEnableWebAndRetry: (msgId: string) => void;
+  onOpenModels: () => void;
   onOpenArtifact: (artifact: ArtifactItem) => void;
   onOpenFile: (path: string, line?: number) => void;
   onToggleSources: (msgId: string, sources: NonNullable<ChatMessage["sources"]>) => void;
@@ -38,6 +39,8 @@ export interface TurnViewProps {
   /** The item's heading already shows this request. */
   requestInHeading: () => boolean;
   running: () => boolean;
+  /** Going on is only possible from the newest reply. */
+  isLast: () => boolean;
   /** Something else is generating, so nothing here can start a new reply. */
   busy: () => boolean;
   overlay: () => StreamingOverlay | null;
@@ -68,7 +71,13 @@ function QuietButton(props: { icon?: IconName; label: string; showLabel?: boolea
   );
 }
 
-function Hint(props: { text: string; action: string; disabled?: boolean; onPress: () => void }) {
+function Hint(props: {
+  text: string;
+  action: string;
+  disabled?: boolean;
+  onPress: () => void;
+  more?: () => Array<{ label: string; onPress: () => void }>;
+}) {
   return (
     <View class="mt-4 self-start pl-3.5 pr-1.5 py-1.5 rounded-xl bg-secondary flex-row items-center gap-3">
       <Text class="py-1 text-xs text-muted-foreground">{props.text}</Text>
@@ -80,6 +89,9 @@ function Hint(props: { text: string; action: string; disabled?: boolean; onPress
         >
           <Text class="text-xs font-medium text-primary-foreground">{props.action}</Text>
         </View>
+        <Each of={props.more?.() ?? []} key={(m) => m.label}>
+          {(m) => <QuietButton label={m().label} showLabel onPress={() => m().onPress()} />}
+        </Each>
       </If>
     </View>
   );
@@ -125,6 +137,11 @@ export function TurnView(props: TurnViewProps) {
     if (next && id) props.actions.onEditAndBranch(id, next);
   };
 
+  const startEdit = () => editDraft.set(wholeRequest(user()?.content ?? "", reply()?.supplements));
+  const editChoice = () => (user() ? [{ label: L("queue.edit"), onPress: startEdit }] : []);
+  const retry = () => props.actions.onRegenerate(reply()?.id ?? "");
+  const canGoOn = () => props.isLast() && Boolean(content() || reply()?.toolCalls?.length);
+
   const openMore = (at?: { x: number; y: number }) => {
     const r = reply();
     if (!r) return;
@@ -156,7 +173,7 @@ export function TurnView(props: TurnViewProps) {
               icon: "pen-line" as IconName,
               label: L("task.editRequest"),
               disabled: props.busy(),
-              onSelect: () => editDraft.set(wholeRequest(u.content, r.supplements)),
+              onSelect: startEdit,
             },
           ]
         : []),
@@ -284,18 +301,26 @@ export function TurnView(props: TurnViewProps) {
       </If>
 
       <If when={Boolean(error())}>
-        <View class="mt-1 px-4 py-3 rounded-2xl bg-destructive/5 border border-destructive/30 flex-row items-center gap-3">
-          <View class="flex-1 min-w-0 flex-col gap-0.5" selectable>
+        <View class="mt-1 px-4 py-3 rounded-2xl bg-destructive/5 border border-destructive/30 flex-col gap-2">
+          <View class="flex-col gap-0.5" selectable>
             <Text class="text-sm font-medium text-foreground">{L("task.failed")}</Text>
             <Text class="text-xs leading-5 text-muted-foreground">{error() ?? ""}</Text>
           </View>
           <If when={!props.busy()}>
-            <View
-              role="button"
-              class="h-8 px-3 rounded-lg bg-primary hover:opacity-90 items-center justify-center active:scale-95 focus-visible:ring-2 focus-visible:ring-ring"
-              onPress={() => props.actions.onRegenerate(reply()?.id ?? "")}
-            >
-              <Text class="text-xs font-medium text-primary-foreground">{L("task.retry")}</Text>
+            <View class="flex-row flex-wrap items-center gap-2">
+              <View
+                role="button"
+                class="h-8 px-3 rounded-lg bg-primary hover:opacity-90 items-center justify-center active:scale-95 focus-visible:ring-2 focus-visible:ring-ring"
+                onPress={retry}
+              >
+                <Text class="text-xs font-medium text-primary-foreground">{L("task.retry")}</Text>
+              </View>
+              <If when={reply()?.errorFix === "settings"}>
+                <QuietButton label={L("palette.actionModels")} showLabel onPress={props.actions.onOpenModels} />
+              </If>
+              <Each of={editChoice()} key={(m) => m.label}>
+                {(m) => <QuietButton label={m().label} showLabel onPress={() => m().onPress()} />}
+              </Each>
             </View>
           </If>
         </View>
@@ -303,9 +328,10 @@ export function TurnView(props: TurnViewProps) {
       <If when={settled() && !error() && (Boolean(reply()?.interrupted) || !content())}>
         <Hint
           text={L("task.stopped")}
-          action={L("task.retry")}
+          action={L(canGoOn() ? "process.continueReply" : "task.retry")}
           disabled={props.busy()}
-          onPress={() => props.actions.onRegenerate(reply()?.id ?? "")}
+          onPress={() => (canGoOn() ? props.actions.onContinue() : retry())}
+          more={() => [...(canGoOn() ? [{ label: L("task.retry"), onPress: retry }] : []), ...editChoice()]}
         />
       </If>
       <If when={settled() && Boolean(reply()?.truncated)}>
@@ -321,7 +347,7 @@ export function TurnView(props: TurnViewProps) {
           text={L("process.enableWebRetryHint")}
           action={L("process.enableWebAndRetry")}
           disabled={props.busy()}
-          onPress={() => props.actions.onEnableWebAndRetry(reply()?.suggestWebSearchRetry ?? "")}
+          onPress={() => props.actions.onEnableWebAndRetry(reply()?.id ?? "")}
         />
       </If>
 

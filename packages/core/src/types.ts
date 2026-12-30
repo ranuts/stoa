@@ -198,6 +198,8 @@ export interface ChatMessage {
   interrupted?: boolean;
   truncated?: boolean;
   error?: string;
+  /** Where the person can put the error right. */
+  errorFix?: "settings";
 }
 
 export interface PresetProfile {

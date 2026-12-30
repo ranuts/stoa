@@ -255,6 +255,43 @@ describe("Thread persistence never loses data", () => {
     expect(store.sessions().length).toBe(2);
   });
 
+  test("settings of a later version survive a save by this one", async () => {
+    await saveThreads(1);
+    const index = JSON.parse(await fs.readFile(`${dir}/index.json`, "utf8"));
+    await fs.writeFile(`${dir}/index.json`, JSON.stringify({ ...index, settings: { ...index.settings, later: 7 } }));
+    const state = await loadPersistedState(dir);
+    if (!state) throw new Error("nothing loaded");
+    await savePersistedState({ ...state, activeSessionId: "" }, dir);
+    const saved = JSON.parse(await fs.readFile(`${dir}/index.json`, "utf8"));
+    expect(saved.activeSessionId).toBe("");
+    expect(saved.settings.later).toBe(7);
+  });
+
+  test("what a newer format holds is shown but never written over", async () => {
+    await saveThreads(2);
+    const index = JSON.parse(await fs.readFile(`${dir}/index.json`, "utf8"));
+    const newer = JSON.stringify({ ...index, version: 3 });
+    await fs.writeFile(`${dir}/index.json`, newer);
+    const state = await loadPersistedState(dir);
+    expect(state?.sessions.length).toBe(2);
+    expect(problems).toEqual(["newer-version"]);
+    if (!state) throw new Error("nothing loaded");
+    await savePersistedState({ ...state, sessions: [] }, dir);
+    expect(await fs.readFile(`${dir}/index.json`, "utf8")).toBe(newer);
+    // Nor when only the backup is left
+    await fs.writeFile(`${dir}/index.json`, "{ broken");
+    await fs.writeFile(`${dir}/index.json.bak`, newer);
+    await loadPersistedState(dir);
+    await savePersistedState({ ...state, sessions: [] }, dir);
+    expect(await fs.readFile(`${dir}/index.json`, "utf8")).toBe("{ broken");
+    expect(await fs.readFile(`${dir}/index.json.bak`, "utf8")).toBe(newer);
+    // Saving works again once the data is of this version
+    await fs.writeFile(`${dir}/index.json`, JSON.stringify(index));
+    await loadPersistedState(dir);
+    await savePersistedState({ ...state, activeSessionId: "" }, dir);
+    expect(await fs.readFile(`${dir}/index.json`, "utf8")).toContain('"activeSessionId": ""');
+  });
+
   test("a damaged index is kept aside and threads are rebuilt from their files", async () => {
     await saveThreads(3);
     await fs.unlink(`${dir}/index.json.bak`);

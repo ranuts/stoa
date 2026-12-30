@@ -156,6 +156,12 @@ export function createAppStore(mobile: boolean) {
   const mainView = signal<"chat" | "scheduled">("chat");
   const rightDockTab = signal<RightDockTab>("files");
   const activeArtifact = signal<ArtifactItem | null>(null);
+  /** The message a search led to, until it is in view. */
+  const jumpToMessage = signal<{ sessionId: string; messageId: string } | null>(null);
+  const jumpTargetIn = (sessionId: string): string | null => {
+    const target = jumpToMessage();
+    return target?.sessionId === sessionId ? target.messageId : null;
+  };
   const jumpToFile = signal<{ path: string; line?: number } | null>(null);
   const memories = signal<MemoryItem[]>([]);
   const scheduledTasks = signal<TaskRecord[]>([]);
@@ -399,6 +405,8 @@ export function createAppStore(mobile: boolean) {
     rightDockTab,
     activeArtifact,
     jumpToFile,
+    jumpToMessage,
+    jumpTargetIn,
     memories,
     scheduledTasks,
     sidebarOpen,

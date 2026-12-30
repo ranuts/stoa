@@ -206,12 +206,7 @@ if (!/^\d+\.\d+\.\d+/.test(nshVersion) || Bun.semver.order(nshVersion, minNsh) <
   abort(`Refusing to sign: needs nsh ${minNsh} or newer, found ${nshVersion || "none"}.`);
 }
 
-run(["bun", "scripts/verify-quality.ts"]);
-run(["bun", "run", "test:packages"]);
-run(["bun", "run", "test:relay"]);
-run(["bun", "run", "test:e2e"]);
-run(["nsh", "check"], appDir);
-run(["nsh", "test"], appDir);
+run(["bun", "run", "verify:all"]);
 // The checks take minutes: make sure nothing changed under them.
 requirePublishedMain();
 

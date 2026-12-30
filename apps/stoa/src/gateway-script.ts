@@ -288,6 +288,7 @@ var relayPhoneJoins = () => {
   isRelayListCurrent = false;
 };
 var canSendParts = () => isRelayListCurrent && [...relayPeers.keys()].every((id) => partReaders.has(id));
+var hasNoRelayPhone = () => isRelayListCurrent && relayPeers.size === 0;
 function emitPeers(force = false) {
   const now = Date.now();
   if (!force && now - lastEmitAt < 4000)
@@ -352,6 +353,7 @@ var REFUSAL_ERRORS = {
   images_too_large: "The images are too large.",
   image_type: "Only PNG, JPEG, WebP and GIF images can be sent.",
   model_gone: "This model is no longer on the desktop.",
+  unsupported: "This version of Stoa on the computer cannot do that. Update it there.",
   permission_locked: "This was set at the computer and can only be changed there."
 };
 function readImages(raw) {
@@ -459,7 +461,7 @@ function toRemoteEvent(cmd) {
       ...typeof cmd.enableThinking === "boolean" ? { enableThinking: cmd.enableThinking } : {}
     };
   }
-  return null;
+  return "unsupported";
 }
 var passedPrompts = createPromptMemory();
 function forwardCommand(cmd) {
@@ -2442,8 +2444,19 @@ function withoutSent(snap, isDelta) {
   sentModels = models;
   return out;
 }
+var UNWATCHED_STATE_EVERY_MS = config.unwatchedStateMs ?? 30000;
+var unwatchedTimer;
 var stateSends = Promise.resolve();
 function sendState(full) {
+  if (!full && hasNoRelayPhone()) {
+    unwatchedTimer ??= setTimeout(() => {
+      unwatchedTimer = undefined;
+      sendState(true);
+    }, UNWATCHED_STATE_EVERY_MS);
+    return;
+  }
+  clearTimeout(unwatchedTimer);
+  unwatchedTimer = undefined;
   const snap = full ? latestState() : latestWireState();
   if (!openSocket() || !snap)
     return;
@@ -2611,6 +2624,7 @@ function tryConnect() {
 function startRelay() {
   onShutdown(() => {
     stopScreenStream();
+    clearTimeout(unwatchedTimer);
     ws?.close(1000, "shutdown");
   });
   reportRelay("connecting");

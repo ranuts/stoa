@@ -52,6 +52,7 @@ jobs:
         run: |
           bun scripts/verify-quality.ts
           bun run typecheck:packages
+          bun run typecheck:scripts
           bun run test:packages
           bun run eval:harness
           bun run bench:local -- --self-test

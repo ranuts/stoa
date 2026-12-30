@@ -43,6 +43,7 @@ function App() {
           onToggleSpeak: nothing,
           onContinue: nothing,
           onEnableWebAndRetry: nothing,
+          onOpenModels: nothing,
           onOpenArtifact: nothing,
           onOpenFile: nothing,
           onToggleSources: nothing,

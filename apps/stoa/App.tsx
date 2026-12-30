@@ -391,8 +391,9 @@ function App() {
     else openDrawer("network");
   }
 
-  function selectSession(id: string) {
+  function selectSession(id: string, messageId?: string) {
     batch(() => {
+      store.jumpToMessage.set(messageId ? { sessionId: id, messageId } : null);
       computerPageOpen.set(false);
       if (mobile) store.sidebarOpen.set(false);
       activeSourcesPanel.set(null);
@@ -405,23 +406,30 @@ function App() {
     }
   }
 
+  /** The deletions the offer on screen brings back, all together. */
+  let deletedNow: { offer: { text: string; undo: () => void }; count: number } | null = null;
+
   function deleteSessions(ids: string[]) {
     const title = titleOf(store.sessions().find((s) => s.id === ids[0]), store.t());
     const bringBack = deleteSessionsWithUndo(store, ids);
     // Aborting comes second: what the answer had so far is kept first
     const queueAgain = turns.discardSessions(ids);
     for (const id of ids) clearSessionApprovals(id);
+    const earlier = deletedNow && store.undoOffer() === deletedNow.offer ? deletedNow : null;
+    const count = ids.length + (earlier?.count ?? 0);
     const offer = {
       text:
-        ids.length === 1
+        count === 1
           ? tr(store.locale(), "notices.deletedThread", { title })
-          : tr(store.locale(), "notices.deletedThreads", { count: ids.length }),
+          : tr(store.locale(), "notices.deletedThreads", { count }),
       undo: () => {
         store.undoOffer.set(null);
         bringBack();
         queueAgain();
+        earlier?.offer.undo();
       },
     };
+    deletedNow = { offer, count };
     store.undoOffer.set(offer);
     setTimeout(() => {
       if (store.undoOffer() === offer) store.undoOffer.set(null);
@@ -1208,9 +1216,9 @@ function App() {
     store.draft.set(store.draft() ? `${quote}${store.draft()}` : quote);
     focusComposer();
   };
-  const enableWebAndRetry = (prompt: string) => {
+  const enableWebAndRetry = (msgId: string) => {
     store.webSearchEnabled.set(true);
-    void sendPrompt(prompt, undefined, []);
+    void handleRegenerate(msgId);
   };
   const toggleSources = (msgId: string, sources: NonNullable<ChatMessage["sources"]>) => {
     if (activeSourcesPanel()?.msgId === msgId) {
@@ -1276,6 +1284,7 @@ function App() {
             onToggleSpeak: handleToggleSpeak,
             onContinue: () => void sendPrompt(tr(store.locale(), "chatExtra.continuePrompt"), undefined, []),
             onEnableWebAndRetry: enableWebAndRetry,
+            onOpenModels: () => openDrawer("models"),
             onOpenArtifact: openArtifact,
             onOpenFile: openWorkspaceFile,
             onToggleSources: toggleSources,
@@ -1455,6 +1464,8 @@ function App() {
                 streamingOverlay={store.streamingOverlay}
                 isGenerating={() => (paired() ? isActiveThreadRunning() : store.isGenerating())}
                 readOnly={() => paired() && store.localThreadsStash() !== null}
+                jumpTo={() => store.jumpTargetIn(store.activeSessionId())}
+                onJumped={() => store.jumpToMessage.set(null)}
                 progressDots={store.progressDots}
                 processView={store.processView}
                 onEditAndBranch={actions.handleEditAndBranch}

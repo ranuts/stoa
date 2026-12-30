@@ -21,7 +21,27 @@ export function isPreviewableArtifact(art: ArtifactItem | null): boolean {
 
 const ARTIFACT_ERROR_SHIM = `<script>window.addEventListener("error",function(e){var d=document.createElement("div");d.style.cssText="position:fixed;bottom:8px;left:8px;right:8px;padding:8px 12px;border-radius:8px;background:#fef2f2;color:#b91c1c;border:1px solid #fecaca;font:12px/1.4 -apple-system,monospace;z-index:99999";d.textContent="Runtime error: "+(e.message||e.error);document.body&&document.body.appendChild(d);});</script>`;
 
+/** A page may draw with these libraries. It cannot send anything elsewhere, as what it shows may be private. */
+const LIBRARY_HOSTS = ["https://cdn.jsdelivr.net", "https://cdnjs.cloudflare.com", "https://unpkg.com", "https://cdn.tailwindcss.com"].join(" ");
+const ARTIFACT_CSP = [
+  "default-src 'none'",
+  `script-src 'unsafe-inline' 'unsafe-eval' ${LIBRARY_HOSTS}`,
+  `style-src 'unsafe-inline' ${LIBRARY_HOSTS} https://fonts.googleapis.com`,
+  `font-src data: ${LIBRARY_HOSTS} https://fonts.gstatic.com`,
+  "img-src data: blob:",
+  "media-src data: blob:",
+  "worker-src blob:",
+  "base-uri 'none'",
+  "form-action 'none'",
+].join("; ");
+
+/** The rules come before anything of the artifact, or what stands above them would not be bound by them. */
 export function buildArtifactPreviewHtml(art: ArtifactItem, dark: boolean): string {
+  const page = artifactPage(art, dark).replace(/^\s*<!doctype[^>]*>/i, "");
+  return `<!doctype html><meta charset="utf-8"><meta http-equiv="Content-Security-Policy" content="${ARTIFACT_CSP}">${page}`;
+}
+
+function artifactPage(art: ArtifactItem, dark: boolean): string {
   const lang = (art.lang || "").toLowerCase();
   const bg = dark ? "#0e0e11" : "#fbfbfa";
   const fg = dark ? "#f0f0f2" : "#141416";

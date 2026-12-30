@@ -18,6 +18,9 @@ export const relayPhoneJoins = () => {
 };
 export const canSendParts = () => isRelayListCurrent && [...relayPeers.keys()].every((id) => partReaders.has(id));
 
+/** Whether the relay said that no phone is connected to it, and none joined since. */
+export const hasNoRelayPhone = () => isRelayListCurrent && relayPeers.size === 0;
+
 export function emitPeers(force = false): void {
   const now = Date.now();
   if (!force && now - lastEmitAt < 4000) return;

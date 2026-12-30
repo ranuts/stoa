@@ -114,7 +114,7 @@ async function execCapture(
 
 async function runCheck(
   name: string,
-  fn: () => Promise<{ skip?: string; detail: string }>,
+  fn: () => Promise<{ skip?: string; detail?: string }>,
 ): Promise<void> {
   const t0 = Date.now();
   try {
@@ -123,7 +123,7 @@ async function runCheck(
       name,
       status: res.skip ? "skip" : "pass",
       ms: Date.now() - t0,
-      detail: res.skip ?? res.detail,
+      detail: res.skip ?? res.detail ?? "",
     });
   } catch (err) {
     results.push({

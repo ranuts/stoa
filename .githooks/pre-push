@@ -1,0 +1,7 @@
+#!/bin/sh
+# Runs every check before a push. Turned on by `bun install` (the "prepare" script in package.json).
+# Deleting a remote branch pushes no code
+grep -qv '^(delete) ' || exit 0
+# Git points these at this repository, which would mislead the tests that make their own
+unset $(git rev-parse --local-env-vars)
+exec bun run verify:all

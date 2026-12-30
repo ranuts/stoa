@@ -388,6 +388,8 @@ export function TaskWorkbench(props: TaskWorkbenchProps) {
                           speakingMsgId={props.speakingMsgId}
                           processView={store.processView}
                           renaming={() => renamingId() === session().id}
+                          jumpTo={() => store.jumpTargetIn(session().id)}
+                          onJumped={() => store.jumpToMessage.set(null)}
                           onRename={(title) => {
                             if (renamingId() !== session().id) return;
                             renamingId.set(null);

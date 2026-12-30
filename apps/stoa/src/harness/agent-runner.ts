@@ -24,6 +24,7 @@ import {
   type StdioMcpConnection,
 } from "../mcp-stdio";
 import { executeSingleToolCall } from "./tool-loop";
+import { knownWebOf } from "./web-access";
 import { executeToolCallBatch } from "./turn-batch";
 import {
   buildDynamicTurnReminder,
@@ -51,10 +52,13 @@ import {
   recordProviderSuccess,
   type FailoverCandidate,
 } from "../inference/provider-pool";
+import { explainError } from "./error-help";
 import {
   applyLocalRagIfLong, promptCharBudget,
   buildAttachedDocsBlock,
   compactConversationHistory,
+  compactThreadHistory,
+  dropOldPictures,
   estimateTokens,
   wholeRequest,
   historyCharBudget,
@@ -479,6 +483,10 @@ async function runAssistantTurn(ctx: AgentTurnContext, assistantId: string): Pro
 
   const now = new Date();
   const responseLang = detectPreferredResponseLang(userText, ctx.locale);
+  // What comes before the conversation goes by the whole thread: were it to change with a question,
+  // the provider and the local engine would have to read everything again
+  const requests = session.messages.filter((m) => m.role === "user").map((m) => m.content);
+  const threadLang = detectPreferredResponseLang(requests[0] ?? userText, ctx.locale);
   const activeMemories = selectRelevantMemories(ctx.memories, userText, ctx.workspaceDir, 8);
   const recalledMemories = activeMemories.map((m) => m.content);
   if (recalledMemories.length > 0 || ragExcerpts.length > 0) {
@@ -501,6 +509,7 @@ async function runAssistantTurn(ctx: AgentTurnContext, assistantId: string): Pro
     workspaceDir: ctx.workspaceDir || undefined,
     workspaceFiles: ctx.workspaceFiles,
     lang: responseLang,
+    threadLang,
   });
   const finalUserPrompt = `${promptToSend}\n\n${dynamicReminder}`;
   // Fits even when every character is a token
@@ -512,7 +521,7 @@ async function runAssistantTurn(ctx: AgentTurnContext, assistantId: string): Pro
     canWebSearch: hasAnySearchProvider(ctx.searchApiConfig),
     hasWorkspace: Boolean(ctx.workspaceDir),
     permissionMode: ctx.permissionMode(),
-    userText,
+    userText: [...requests, userText].join("\n"),
     routeTarget: effectiveRoute,
     mcpTools: ctx.extraMcpTools ?? [],
     chromeMcpTools: ctx.chromeMcpConn ? chromeMcpToolsToOpenAI(ctx.chromeMcpConn.tools) : [],
@@ -525,7 +534,7 @@ async function runAssistantTurn(ctx: AgentTurnContext, assistantId: string): Pro
   const effectiveSystem = buildStaticSystemPrompt(
     ctx.customSystemPrompt.trim() || ctx.systemPrompt,
     now,
-    responseLang,
+    threadLang,
   );
 
   const fullHistory = historyForModel(session);
@@ -536,12 +545,13 @@ async function runAssistantTurn(ctx: AgentTurnContext, assistantId: string): Pro
     estimateTokens(JSON.stringify(openAiTools)) +
     Math.min(effectiveMaxTokens, contextTokens / 4);
   const past = fullHistory.slice(0, -1);
-  const history = compactConversationHistory(
+  const history = compactThreadHistory(
+    sessionId,
     [...past, { ...fullHistory[fullHistory.length - 1], content: "" }],
     historyCharBudget(contextTokens, otherTokens, past),
   );
   let messagesForApi: ChatMessage[] = [
-    ...history.slice(0, -1),
+    ...dropOldPictures(history.slice(0, -1)),
     { ...history[history.length - 1], content: finalUserPrompt, images },
   ];
 
@@ -1004,6 +1014,7 @@ async function runAssistantTurn(ctx: AgentTurnContext, assistantId: string): Pro
               chromeMcpConn: ctx.chromeMcpConn,
               callExtraMcpTool: ctx.callExtraMcpTool,
               cloudSearch: ctx.searchApiConfig,
+              knownWeb: () => knownWebOf(session, userText, groundedSources, executedTools),
               contextTokens,
               executedTools,
               publishedArtifacts,
@@ -1168,13 +1179,19 @@ async function runAssistantTurn(ctx: AgentTurnContext, assistantId: string): Pro
     if (!ctx.disableTrace) void appendTurnTrace(successTrace);
   } catch (err) {
     const raw = err instanceof Error ? err.message : String(err);
+    const explained = explainError(raw, {
+      locale: ctx.locale,
+      cloud: goesToCloud,
+      cliLogin: goesToCloud ? (await import("../cli-backend")).cliLoginCommand(activeBaseUrl) : undefined,
+      model: actualModelName || ctx.cloudConfig.model,
+    });
     const msg = isUnreachableError(raw)
       ? tr(ctx.locale, goesToCloud ? "task.cloudUnreachable" : "task.localOffline", {
           model: goesToCloud ? ctx.cloudConfig.model : "",
         })
       : err instanceof CliFolderError
         ? tr(ctx.locale, "notices.folderOutsideHome", { folder: ctx.workspaceDir ?? "" })
-        : raw;
+        : (explained?.text ?? raw);
     const wasAborted = ctx.abortSignal.aborted;
     const safeStreamed = stripLeakedToolCalls(streamedContent);
     const shownContent = wasAborted ? safeStreamed : safeStreamed || `Error: ${msg}`;
@@ -1198,6 +1215,7 @@ async function runAssistantTurn(ctx: AgentTurnContext, assistantId: string): Pro
               reasoning: streamedReasoning || undefined,
               interrupted: wasAborted || undefined,
               error: wasAborted ? undefined : msg,
+              errorFix: wasAborted ? undefined : explained?.fix,
             }
           : m,
       ),

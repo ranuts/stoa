@@ -217,8 +217,6 @@
     "phoneScreenDesc": "Connected phones can see the whole screen, click and type.",
     "rfbTitle": "Lock-screen view & unlock (macOS Screen Sharing)",
     "rfbDesc": "Optional — see the lock screen and type your password from your phone.",
-    "rfbConfiguredDesc": "Configured in macOS Keychain (connects to 127.0.0.1:5900 only).",
-    "rfbGuide": "1. Turn on Screen Sharing in macOS System Settings → General → Sharing. 2. Enter your Mac login username and password below (stored only in macOS Keychain).",
     "rfbOpenSharing": "Open Sharing Settings",
     "rfbUserPlaceholder": "Mac username (leave blank for VNC-only password)",
     "rfbPassPlaceholder": "Mac login password or VNC password",
@@ -362,6 +360,7 @@
     "proTuningTitle": "Rarely used engine options"
   },
   "palette": {
+    "moreFound": "{{count}} more. Type more words to narrow it down.",
     "placeholder": "Search conversations, or type a new request…",
     "quickActions": "Quick actions",
     "actionNew": "New conversation",
@@ -419,6 +418,9 @@
     "webSetupConnect": "Connect Chrome"
   },
   "quickAsk": {
+    "footerLocal": "Answers on this computer",
+    "footerCloud": "Sent to {{model}}",
+    "localOffline": "The local model is not running. Start it in Stoa, then ask again.",
     "title": "Stoa Quick Ask",
     "placeholder": "Ask anything or paste a screenshot… (Return to run, Esc to close)",
     "paste": "Paste image",
@@ -426,7 +428,6 @@
     "send": "Ask ↑",
     "screenshotPrompt": "Describe this screenshot and extract key text concisely.",
     "tip": "Press {{shortcut}} in any app to open Quick Ask. You can paste a screenshot too.",
-    "footerDefault": "Local answer",
     "thinking": "Thinking…"
   },
   "workspace": {
@@ -451,6 +452,19 @@
     "moreEntries_one": "1 more is not shown",
     "moreEntries": "{{count}} more are not shown",
     "saveFailed": "Could not save the file: {{error}}"
+  },
+  "errors": {
+    "noCredit": "The account for {{model}} has no credit left. Top it up with the provider, or choose another model.",
+    "keyRefused": "The service for {{model}} did not accept the key. Check it in Settings.",
+    "notAllowed": "This account may not use {{model}}. Check the key in Settings, or choose another model.",
+    "usageLimit": "The usage limit for {{model}} is reached. Wait until it resets, or choose another model.",
+    "tooMany": "Too many requests to {{model}} in a short time. Wait a minute and try again.",
+    "modelGone": "The service does not know the model {{model}}. Choose another one.",
+    "serviceDown": "The service for {{model}} has a problem right now. Try again in a few minutes.",
+    "timeout": "{{model}} took too long to answer. Try again.",
+    "tooLong": "The conversation is too long for this model. Start a new conversation, or choose a model that reads more.",
+    "cliLogin": "Not signed in. Open Terminal, run {{command}}, then try again.",
+    "cliMissing": "{{name}} is not installed on this computer. In Terminal, install it with {{install}}, then sign in with {{login}}."
   },
   "notices": {
     "pairingNotSaved": "New pairing codes are active, but could not be saved to the keychain. The old ones will work again after a restart.",
@@ -478,6 +492,7 @@
     "threadTooLarge": "The latest changes to {{title}} could not be saved, because it has become too large. Continue in a new conversation.",
     "threadReadFailed": "Could not read saved conversations. The files were left untouched.",
     "indexRecovered": "The conversation index was damaged. It was rebuilt from the files and the old index was kept.",
+    "savedByNewer": "These conversations were saved by a newer version of Stoa. Nothing is saved until you update Stoa.",
     "indexRestored": "The conversation index was damaged. It was restored from its backup.",
     "steeringNow": "Interrupting current reply to send now…",
     "autoStarting": "Starting {{model}}…",
@@ -776,6 +791,8 @@
     "envBadLine": "Line {{line}} of the variables is not right. Write NAME=value, using letters, digits and underscores for the name."
   },
   "voice": {
+    "recordingKept": "The recording is kept: press the microphone to try again.",
+    "recordingAt": "The recording is here: {{path}}",
     "noAudio": "No audio recorded",
     "added": "Voice transcript added",
     "needRecorder": "Voice recording needs ffmpeg (on macOS: brew install ffmpeg whisper-cpp)",
@@ -848,7 +865,6 @@
     "switchedLan": "Now works on the same Wi-Fi only",
     "savedRelay": "Saved. It is used once phones may connect.",
     "clearedRelay": "Cleared. Phones must be on the same Wi-Fi.",
-    "imagesStayHere": "Images can’t be sent to your computer yet. Remove them to send the text.",
     "viaRelay": "Forwarding server",
     "screenOff": "This computer does not show its screen to phones. Turn on “Let phones see and control this screen” there, in Settings → Phone & API.",
     "screenReadOnly": "The computer is in read-only mode, so a phone can only watch, not click or type.",
@@ -1050,14 +1066,9 @@
     "emptyList": "Your conversations show up here.",
     "more": "More",
     "runsAuto": "Automatic",
-    "menuAuto": "Automatic: pick a local model by difficulty",
     "menuPick": "Choose a model…",
     "menuPerm": "Before it changes anything",
-    "menuPermAsk": "Ask me every time",
-    "menuPermAuto": "Ask only about risky steps",
-    "menuPermReadonly": "Look only, change nothing",
     "menuWeb": "Look things up on the web",
-    "menuThink": "Think longer before answering",
     "whereLabel": "Where and how it runs",
     "webTag": "Web",
     "autoTag": "Asks less",
@@ -1088,6 +1099,7 @@
     "askWrite": "Change this file?",
     "askRead": "Read this?",
     "askOpen": "Open this?",
+    "askFetch": "Open this web page?",
     "askClipboard": "Read the clipboard?",
     "askScript": "Run this script?",
     "askTool": "Use {{tool}}?",
@@ -1110,6 +1122,9 @@
     "noLoad": "This conversation could not be read from disk.",
     "openFile": "Open",
     "riskChromeScript": "It runs a script inside a Chrome tab where you are signed in.",
+    "riskChromeSite": "It acts in your own Chrome, where you may be signed in.",
+    "riskNewSite": "The address could carry something the model has read to this site.",
+    "riskSecretInAddress": "The address contains what looks like a password or key.",
     "riskAppleScript": "The script can control other apps on this Mac without limits.",
     "riskShell": "The command deletes things or needs elevated rights.",
     "riskNoFolder": "No folder is chosen, so the file goes anywhere on this computer.",
@@ -1129,7 +1144,7 @@
     "riskSendsFiles": "The command sends files to another machine.",
     "riskUsesLogins": "The command signs in to other machines with your keys or saved logins.",
     "riskOutsideSandbox": "The command runs outside the sandbox and can change any of your files.",
-    "riskRunsLater": "Git, the terminal or the next login obeys what is in this file.",
+    "riskRunsLater": "Git, the terminal, an AI program or the next login obeys what is in this file.",
     "riskSecretFile": "The command names a file that usually holds passwords or keys.",
     "riskExternal": "It deletes, sends or publishes something through a connected service.",
     "selectMany": "Select several",
@@ -1196,7 +1211,8 @@
     "imagesTooLarge": "These images are too large to send to the computer. Remove some or use smaller ones.",
     "imageType": "The computer takes only PNG, JPEG, WebP and GIF images. Remove the others and try again.",
     "modelGone": "This model is no longer on the computer. Choose another one.",
-    "permissionLocked": "“Look only” was set at the computer. Change it there."
+    "permissionLocked": "“Look only” was set at the computer. Change it there.",
+    "unsupported": "Stoa on the computer is too old for this. Update it there."
   },
   "queue": {
     "title": "Waiting to be sent: {{count}}",

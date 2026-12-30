@@ -51,28 +51,34 @@ export function clearWorkspace(store: AppStore): void {
 
 export const DELETE_UNDO_MS = 8000;
 
-/** Threads taken off the list whose files are still there. */
-let awaitingDelete: {
+interface PendingDelete {
   store: AppStore;
   ids: string[];
-  timer: ReturnType<typeof setTimeout>;
   restore: (ids: string[]) => void;
-} | null = null;
+}
+
+/** Threads taken off the list whose files are still there. They stay until nothing was deleted for a while. */
+let awaitingDelete: PendingDelete[] = [];
+let deleteTimer: ReturnType<typeof setTimeout> | undefined;
 
 /** Brings a thread back that is being deleted, because something is about to write to it. */
 export function keepDeletedSession(id: string): void {
-  if (awaitingDelete?.ids.includes(id)) awaitingDelete.restore([id]);
+  // The latest deletion knows the thread as it was last
+  awaitingDelete.findLast((d) => d.ids.includes(id))?.restore([id]);
+  awaitingDelete.forEach((d) => (d.ids = d.ids.filter((other) => other !== id)));
 }
 
 /** Deletes the files of threads that can no longer be brought back. Also run when the app quits. */
 export async function finishPendingDeletes(): Promise<void> {
   const pending = awaitingDelete;
-  if (!pending) return;
-  awaitingDelete = null;
-  clearTimeout(pending.timer);
-  const { store } = pending;
+  awaitingDelete = [];
+  clearTimeout(deleteTimer);
+  await Promise.all(pending.map(deleteFiles));
+}
+
+async function deleteFiles({ store, ids }: PendingDelete): Promise<void> {
   const alive = new Set(store.sessions().map((s) => s.id));
-  const gone = pending.ids.filter((id) => !alive.has(id));
+  const gone = ids.filter((id) => !alive.has(id));
   markThreadsDeleted([...alive], false);
   for (const value of [store.draft, store.pendingImages, store.attachedDocs]) value.forget(gone);
   await Promise.all(gone.map((id) => deletePersistedThread(id)));
@@ -83,7 +89,6 @@ export async function finishPendingDeletes(): Promise<void> {
  * `DELETE_UNDO_MS`; the returned function brings the threads back until then.
  */
 export function deleteSessionsWithUndo(store: AppStore, ids: string[]): () => void {
-  void finishPendingDeletes();
   const running = store.generatingSessionId();
   if (running && ids.includes(running)) {
     // The answer ends here, and what has arrived so far is still only in the overlay
@@ -113,20 +118,16 @@ export function deleteSessionsWithUndo(store: AppStore, ids: string[]): () => vo
     store.sessions.set(restored);
     markThreadsDeleted(wanted, false);
   };
-  const entry = {
-    store,
-    ids,
-    timer: setTimeout(() => void finishPendingDeletes(), DELETE_UNDO_MS),
-    restore,
-  };
-  awaitingDelete = entry;
+  const entry: PendingDelete = { store, ids, restore };
+  awaitingDelete = [...awaitingDelete, entry];
+  clearTimeout(deleteTimer);
+  deleteTimer = setTimeout(() => void finishPendingDeletes(), DELETE_UNDO_MS);
   return () => {
-    if (awaitingDelete !== entry) return;
-    awaitingDelete = null;
-    clearTimeout(entry.timer);
+    if (!awaitingDelete.includes(entry)) return;
+    awaitingDelete = awaitingDelete.filter((d) => d !== entry);
     batch(() => {
-      restore(ids);
-      if (removeSet.has(activeBefore)) store.activeSessionId.set(activeBefore);
+      restore(entry.ids);
+      if (entry.ids.includes(activeBefore)) store.activeSessionId.set(activeBefore);
     });
   };
 }

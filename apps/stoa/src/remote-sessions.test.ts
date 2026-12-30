@@ -2,6 +2,7 @@ import { expect, test } from "nsh/test";
 import { encryptE2eeJson, generateE2eeKey } from "./e2ee";
 import type { RemoteDesktopSnapshot } from "./gateway";
 import {
+  createSessionsGate,
   fitSnapshot,
   type OpenWork,
   toRemoteSessions as fitSessions,
@@ -352,4 +353,15 @@ test("attached images on user messages survive desktop-to-phone snapshot sync wi
   };
   const [sent] = toRemoteSessions([s], ["a"]);
   expect(sent.messages[0]?.images).toEqual([img]);
+});
+
+test("while a reply runs the threads are sent now and then, but at once when something else is shown", () => {
+  const gate = createSessionsGate(2500);
+  expect(gate("a", true, 10_000)).toBe(0);
+  expect(gate("a", true, 10_500)).toBe(2000);
+  // A question to the person, or another thread
+  expect(gate("a?", true, 10_600)).toBe(0);
+  expect(gate("a?", true, 13_100)).toBe(0);
+  // The reply ended
+  expect(gate("a?", false, 13_200)).toBe(0);
 });

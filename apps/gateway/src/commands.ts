@@ -20,6 +20,7 @@ const REFUSAL_ERRORS: Partial<Record<CommandRefusal, string>> = {
   images_too_large: "The images are too large.",
   image_type: "Only PNG, JPEG, WebP and GIF images can be sent.",
   model_gone: "This model is no longer on the desktop.",
+  unsupported: "This version of Stoa on the computer cannot do that. Update it there.",
   permission_locked: "This was set at the computer and can only be changed there.",
 };
 
@@ -116,7 +117,7 @@ function toRemoteEvent(cmd: PhoneCommand): Record<string, unknown> | CommandRefu
       ...(typeof cmd.enableThinking === "boolean" ? { enableThinking: cmd.enableThinking } : {}),
     };
   }
-  return null;
+  return "unsupported";
 }
 
 const passedPrompts = createPromptMemory();

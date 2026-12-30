@@ -2,7 +2,7 @@ import { batch, cleanup, computed, effect, keyboardFrame, keymap, safeArea, Scro
 import { Input } from "nsh/base";
 import { tr, type I18nKey, type Locale, type UiStrings } from "../i18n";
 import { detectPlatform, isDesktopPlatform } from "../platform";
-import { matchExcerpt, searchThreadFiles } from "../storage";
+import { matchMessage, type MessageMatch, searchThreadFiles } from "../storage";
 import type { Session } from "../types";
 import { Icon, type IconName } from "./Icon";
 import { Z_LAYER } from "./ui/layers";
@@ -12,7 +12,8 @@ export interface CommandPaletteProps {
   locale: () => Locale;
   sessions: () => Session[];
   activeSessionId: () => string;
-  onSelectSession: (id: string) => void;
+  /** `messageId` is the message that was found, unless only the title was. */
+  onSelectSession: (id: string, messageId?: string) => void;
   /** Starts a new item from what was typed. */
   onHandOver?: (text: string) => void;
   onNewThread: () => void;
@@ -22,12 +23,14 @@ export interface CommandPaletteProps {
   onClose: () => void;
 }
 
+const SHOWN_HITS = 12;
+
 interface SearchHit {
   session: Session;
-  snippet?: string;
+  match?: MessageMatch;
 }
 
-function findHits(sessions: Session[], query: string, fromFiles: Record<string, string>): SearchHit[] {
+function findHits(sessions: Session[], query: string, fromFiles: Record<string, MessageMatch>): SearchHit[] {
   const q = query.trim().toLowerCase();
   if (!q) {
     const used = sessions.filter((s) => s.messagesLoaded === false || s.messages.length > 0);
@@ -36,21 +39,26 @@ function findHits(sessions: Session[], query: string, fromFiles: Record<string, 
   const hits: SearchHit[] = [];
   for (const s of sessions) {
     const titleHit = s.title.toLowerCase().includes(q);
-    const snippet = matchExcerpt(s.messages, q) ?? fromFiles[s.id];
-    if (titleHit || snippet) {
-      hits.push({ session: s, snippet });
+    const match = matchMessage(s.messages, q) ?? fromFiles[s.id];
+    if (titleHit || match) {
+      hits.push({ session: s, match });
     }
   }
-  return hits.slice(0, 12);
+  return hits;
 }
 
 export function CommandPalette(props: CommandPaletteProps) {
   const query = signal("");
   const selectedIdx = signal(0);
   const L = (k: I18nKey, p?: Record<string, string | number>) => tr(props.locale(), k, p);
-  const fileHits = signal<Record<string, string>>({});
+  const fileHits = signal<Record<string, MessageMatch>>({});
   const searching = signal(false);
-  const hits = computed(() => findHits(props.sessions(), query(), fileHits()));
+  const found = computed(() => findHits(props.sessions(), query(), fileHits()));
+  const hits = () => found().slice(0, SHOWN_HITS);
+  const open = (hit: SearchHit) => {
+    props.onSelectSession(hit.session.id, hit.match?.messageId);
+    props.onClose();
+  };
 
   // Older threads are only on disk
   effect(() => {
@@ -66,8 +74,8 @@ export function CommandPalette(props: CommandPaletteProps) {
     if (!q) return;
     const timer = setTimeout(() => {
       const sessions = untracked(props.sessions);
-      void searchThreadFiles(sessions, q, () => stale, (id, excerpt) => {
-        fileHits.update((prev) => ({ ...prev, [id]: excerpt }));
+      void searchThreadFiles(sessions, q, () => stale, (id, match) => {
+        fileHits.update((prev) => ({ ...prev, [id]: match }));
       }).finally(() => {
         if (!stale) searching.set(false);
       });
@@ -156,10 +164,7 @@ export function CommandPalette(props: CommandPaletteProps) {
       return;
     }
     const targetHit = hits()[idx - offset] ?? hits()[0];
-    if (targetHit) {
-      props.onSelectSession(targetHit.session.id);
-      props.onClose();
-    }
+    if (targetHit) open(targetHit);
   };
 
   const desktop = isDesktopPlatform();
@@ -270,7 +275,7 @@ export function CommandPalette(props: CommandPaletteProps) {
           <View>
             <Text class="px-2.5 py-1 text-xs font-medium text-muted-foreground">
               {query().trim()
-                ? L("palette.matchingThreads", { count: hits().length })
+                ? L("palette.matchingThreads", { count: found().length })
                 : L("palette.recentThreads")}
             </Text>
             <If
@@ -299,10 +304,7 @@ export function CommandPalette(props: CommandPaletteProps) {
                             ? "bg-muted/60"
                             : "hover:bg-muted/70"
                       }`}
-                      onPress={() => {
-                        props.onSelectSession(hit().session.id);
-                        props.onClose();
-                      }}
+                      onPress={() => open(hit())}
                     >
                       <Text
                         class="text-sm font-medium text-foreground"
@@ -310,18 +312,23 @@ export function CommandPalette(props: CommandPaletteProps) {
                       >
                         {hit().session.title}
                       </Text>
-                      <If when={Boolean(hit().snippet)}>
+                      <If when={Boolean(hit().match)}>
                         <Text
                           class="text-xs text-muted-foreground leading-4"
                           style={{ numberOfLines: 2 }}
                         >
-                          {hit().snippet ?? ""}
+                          {hit().match?.excerpt ?? ""}
                         </Text>
                       </If>
                     </View>
                   );
                 }}
               </Each>
+            </If>
+            <If when={found().length > hits().length}>
+              <Text class="px-3 py-1.5 text-xs text-muted-foreground">
+                {L("palette.moreFound", { count: found().length - hits().length })}
+              </Text>
             </If>
           </View>
           <If when={Boolean(handOverText())}>

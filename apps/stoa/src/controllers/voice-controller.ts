@@ -59,6 +59,8 @@ export function createVoiceController(hooks: VoiceControllerHooks) {
     });
   });
 
+  /** A recording that could not be turned into text yet, and where the text belongs. */
+  let keptRecording: { wav: string; threadId: string } | null = null;
   let voiceStartInFlight = false;
   let voiceStartCancelled = false;
 
@@ -93,13 +95,20 @@ export function createVoiceController(hooks: VoiceControllerHooks) {
 
     voiceTranscribing.set(true);
     const threadId = store.activeSessionId();
-    let wav: string | null = null;
     try {
-      wav = await h.stop();
-      if (!wav) {
-        showNotice(tr(store.locale(), "voice.noAudio"));
-        return;
-      }
+      const wav = await h.stop();
+      if (wav) await transcribe(wav, threadId, backend, false);
+      else showNotice(tr(store.locale(), "voice.noAudio"));
+    } catch (err) {
+      const error = err instanceof Error ? err.message : String(err);
+      showNotice(tr(store.locale(), "voice.failed", { error }));
+    } finally {
+      voiceTranscribing.set(false);
+    }
+  }
+
+  async function transcribe(wav: string, threadId: string, backend: typeof activeSttBackend, isRetry: boolean) {
+    try {
       const text = await transcribeAudioFile(wav, {
         language: voiceLang(),
         backend: backend ?? undefined,
@@ -111,21 +120,22 @@ export function createVoiceController(hooks: VoiceControllerHooks) {
       }
     } catch (err) {
       const msg = err instanceof Error ? err.message : String(err);
-      showNotice(
+      if (!isRetry) keptRecording = { wav, threadId };
+      const kept = isRetry
+        ? tr(store.locale(), "voice.recordingAt", { path: wav })
+        : tr(store.locale(), "voice.recordingKept");
+      const problem =
         msg.includes("sox")
           ? tr(store.locale(), "voice.needRecorder")
           : msg.includes("whisper-cpp")
             ? tr(store.locale(), "voice.needWhisper")
             : msg.includes("ggml-")
               ? tr(store.locale(), "voice.needModel")
-              : tr(store.locale(), "voice.failed", { error: msg }),
-      );
-    } finally {
-      if (wav) {
-        void fs.unlink(wav).catch(() => undefined);
-      }
-      voiceTranscribing.set(false);
+              : tr(store.locale(), "voice.failed", { error: msg });
+      showNotice(`${problem}\n${kept}`);
+      return;
     }
+    void fs.unlink(wav).catch(() => undefined);
   }
 
   async function handleToggleVoiceDictation() {
@@ -148,6 +158,16 @@ export function createVoiceController(hooks: VoiceControllerHooks) {
         apiKey: store.cloudConfig().apiKey,
       });
       if (voiceStartCancelled) return;
+
+      const kept = keptRecording;
+      // In another conversation the microphone means something new
+      if (kept?.threadId === store.activeSessionId()) {
+        keptRecording = null;
+        voiceTranscribing.set(true);
+        await transcribe(kept.wav, kept.threadId, backend, true);
+        voiceTranscribing.set(false);
+        return;
+      }
 
       if (backend.kind === "whisper-local" || backend.kind === "cloud-whisper") {
         try {

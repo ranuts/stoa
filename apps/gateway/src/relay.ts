@@ -11,7 +11,7 @@ import { forwardCommand } from "./commands.ts";
 import { latestState, latestWireState } from "./desktop-state.ts";
 import { openCommand, seal, type PhoneCommand } from "./envelope.ts";
 import { config, onShutdown, tellHost } from "./host.ts";
-import { addPartReader, canSendParts, relayPhoneJoins, setRelayPeers } from "./peers.ts";
+import { addPartReader, canSendParts, hasNoRelayPhone, relayPhoneJoins, setRelayPeers } from "./peers.ts";
 import { captureScreenFrame, executeScreenInput, SCREEN_OFF } from "./screen.ts";
 import { COMPANION_TOKEN, E2EE_KEY, isScreenShared, trimSlash } from "./settings.ts";
 import { errorText } from "./util.ts";
@@ -204,8 +204,21 @@ function withoutSent(snap: RemoteDesktopSnapshot, isDelta: boolean): RemoteDeskt
   return out;
 }
 
+/** The relay shows a phone its last state until a fresh one arrives, so that one is kept from getting old. */
+const UNWATCHED_STATE_EVERY_MS = config.unwatchedStateMs ?? 30_000;
+let unwatchedTimer: NodeJS.Timeout | undefined;
+
 let stateSends: Promise<void> = Promise.resolve();
 function sendState(full: boolean): void {
+  if (!full && hasNoRelayPhone()) {
+    unwatchedTimer ??= setTimeout(() => {
+      unwatchedTimer = undefined;
+      sendState(true);
+    }, UNWATCHED_STATE_EVERY_MS);
+    return;
+  }
+  clearTimeout(unwatchedTimer);
+  unwatchedTimer = undefined;
   const snap = full ? latestState() : latestWireState();
   if (!openSocket() || !snap) return;
   const isDelta = !full && !snap.sessions;
@@ -394,6 +407,7 @@ function tryConnect(): void {
 export function startRelay(): void {
   onShutdown(() => {
     stopScreenStream();
+    clearTimeout(unwatchedTimer);
     ws?.close(1000, "shutdown");
   });
   reportRelay("connecting");

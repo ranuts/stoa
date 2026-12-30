@@ -1,5 +1,5 @@
 import { wholeRequest } from "../harness/rag";
-import { cleanup, Clipboard, computed, effect, Image, List, screenReaderEnabled, Text, View, signal, windowSize, type ListRef } from "nsh";
+import { cleanup, Clipboard, computed, effect, Image, List, screenReaderEnabled, Text, View, signal, windowSize, type ListRef, untracked } from "nsh";
 import { Input, Tooltip } from "nsh/base";
 import { stripLeakedToolCalls } from "../harness/agent-runner";
 import { tr, type Locale, type UiStrings } from "../i18n";
@@ -42,7 +42,7 @@ export interface MessageListProps {
   onRegenerate: (msgId: string) => void;
   onSwitchVersion?: (msgId: string, versionIndex: number) => void;
   onQuickPrompt: (prompt: string) => void;
-  onEnableWebAndRetry?: (prompt: string) => void;
+  onEnableWebAndRetry?: (msgId: string) => void;
   /** The reply's id comes with what it published; a code block has none. */
   onOpenArtifact?: (artifact: ArtifactItem, messageId?: string) => void;
   onOpenWorkspaceFile?: (path: string, line?: number) => void;
@@ -53,6 +53,9 @@ export interface MessageListProps {
   onCopied: (label: string) => void;
   /** The thread lives on another device: it can be read and continued, not edited. */
   readOnly?: () => boolean;
+  /** A message to bring into view, once its conversation is read. */
+  jumpTo?: () => string | null;
+  onJumped?: () => void;
 }
 
 /** Height of the fade where messages run under the bars around the list. */
@@ -152,6 +155,19 @@ export function MessageList(props: MessageListProps) {
     const all = props.messages();
     const skip = hiddenCount();
     return skip > 0 ? all.slice(skip) : all;
+  });
+  effect(() => {
+    const wanted = props.jumpTo?.();
+    if (!wanted || props.messagesLoaded?.() === false) return;
+    const at = props.messages().findIndex((m) => m.id === wanted);
+    if (at < 0) return;
+    visibleLimit.update((n) => Math.max(n, props.messages().length - at));
+    // The rows above only exist once this change is laid out
+    setTimeout(() => {
+      const index = untracked(visibleMessages).findIndex((m) => m.id === wanted);
+      if (index >= 0) listRef?.scrollToIndex({ index, animated: false });
+      props.onJumped?.();
+    }, 40);
   });
   let lastAutoPageAt = 0;
   const loadEarlierPage = () => {
@@ -701,10 +717,7 @@ export function MessageList(props: MessageListProps) {
                           <View
                             role="button"
                             class="px-2.5 py-1 rounded-lg bg-primary active:scale-95"
-                            onPress={() => {
-                              const retryPrompt = msg().suggestWebSearchRetry;
-                              if (retryPrompt) props.onEnableWebAndRetry?.(retryPrompt);
-                            }}
+                            onPress={() => props.onEnableWebAndRetry?.(msg().id)}
                           >
                             <Text class="text-xs font-medium text-primary-foreground">
                               {tr(currentLocale(), "process.enableWebAndRetry")}

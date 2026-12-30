@@ -322,3 +322,16 @@ export function fitSnapshot(snapshot: RemoteDesktopSnapshot, messageChars: numbe
     })),
   };
 }
+
+/** How long the threads can wait before they are sent (0: send them now). Only a running reply makes them wait. */
+export function createSessionsGate(intervalMs: number) {
+  let sentAt = 0;
+  let sentFor = "";
+  return (shownFor: string, isRunning: boolean, now: number): number => {
+    const wait = isRunning && shownFor === sentFor ? sentAt + intervalMs - now : 0;
+    if (wait > 0) return wait;
+    sentAt = now;
+    sentFor = shownFor;
+    return 0;
+  };
+}

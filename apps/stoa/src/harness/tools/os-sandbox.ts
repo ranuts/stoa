@@ -2,7 +2,13 @@ import * as fs from "fs/promises";
 import os from "os";
 import process, { run } from "process";
 import { detectPlatform } from "../../platform";
-import { HOME_STARTUP_PATHS, resolveSymlinkTarget, SENSITIVE_HOME_REL_PATHS } from "./sandbox";
+import {
+  AI_STARTUP_DIRS,
+  AI_STARTUP_FILES,
+  HOME_STARTUP_PATHS,
+  resolveSymlinkTarget,
+  SENSITIVE_HOME_REL_PATHS,
+} from "./sandbox";
 
 export type OsSandboxMode = "readonly" | "workspace-write" | "unrestricted";
 
@@ -146,6 +152,8 @@ export function buildSeatbeltProfile(
           `(deny file-write* (regex #"^${regexOf(dir)}/(.*/)?\\.git/(modules/.*/)?(hooks(/|$)|config(\\.lock|\\.worktree)?$|commondir$)"))`,
           `(deny file-write* (literal "${escapeSeatbeltString(dir)}/.git"))`,
           `(deny file-write-unlink (regex #"^${regexOf(dir)}/(.*/)?\\.git$"))`,
+          `(deny file-write* (regex #"^${regexOf(dir)}/(.*/)?${AI_STARTUP_FILES}$"))`,
+          `(deny file-write-create file-write-unlink (regex #"^${regexOf(dir)}/(.*/)?(${AI_STARTUP_DIRS.map(regexOf).join("|")})$"))`,
         );
       }
     }
@@ -235,8 +243,23 @@ export async function isOsSandboxAvailable(platform = detectPlatform()): Promise
   return false;
 }
 
+/** Of the workspace itself: bubblewrap goes by path, so it cannot protect other or missing ones. */
+const LATER_RUN_FILES = [
+  ".git/hooks",
+  ".git/config",
+  ".mcp.json",
+  ".claude/settings.json",
+  ".claude/settings.local.json",
+  ".claude/hooks",
+  ".codex/config.toml",
+  ".gemini/settings.json",
+  ".cursor/mcp.json",
+  ".cursor/hooks.json",
+  ".vscode/tasks.json",
+];
+
 /**
- * Builds bubblewrap arguments with the same rules as the Seatbelt profile: the
+ * Builds bubblewrap arguments close to the rules of the Seatbelt profile: the
  * filesystem is read-only except the workspace and `/tmp`, credentials are hidden.
  */
 export function buildBwrapArgs(
@@ -249,7 +272,11 @@ export function buildBwrapArgs(
   const args = ["--die-with-parent", "--ro-bind", "/", "/", "--dev", "/dev"];
   args.push("--bind", "/tmp", "/tmp");
   if (mode === "workspace-write" && workspaceDir?.trim()) {
-    args.push("--bind", workspaceDir.trim(), workspaceDir.trim());
+    const root = workspaceDir.trim();
+    args.push("--bind", root, root);
+    // A mount of its own cannot be renamed to make room for another `.git`
+    args.push("--bind-try", `${root}/.git`, `${root}/.git`);
+    for (const file of LATER_RUN_FILES) args.push("--ro-bind-try", `${root}/${file}`, `${root}/${file}`);
   }
   for (const entry of hidden) {
     if (entry.isDirectory) args.push("--tmpfs", entry.path);

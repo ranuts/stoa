@@ -4,7 +4,7 @@ import { buildFermionArgs, resolveEffectiveBackend } from "./backends";
 import { buildEngineArgs } from "./engine";
 import { buildHardwareProfile } from "./fit";
 import { MODELS } from "./models";
-import { createRepetitionGuard } from "./stream-guard";
+import { createRepetitionGuard } from "@stoa/inference/stream-guard";
 
 describe("Unified local inference backends, auto-tuner & repetition guard", () => {
   test("resolveEffectiveBackend routes fermion-native models automatically and falls back safely on Windows", () => {

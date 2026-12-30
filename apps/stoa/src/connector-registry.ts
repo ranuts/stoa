@@ -50,10 +50,6 @@ const builtinConnectors = new Map<string, BuiltinConnectorProvider>([
   [gmailBuiltinProvider.id, gmailBuiltinProvider],
 ]);
 
-export function registerBuiltinConnector(provider: BuiltinConnectorProvider): void {
-  builtinConnectors.set(provider.id, provider);
-}
-
 export function getBuiltinConnector(id: string): BuiltinConnectorProvider | undefined {
   return builtinConnectors.get(id);
 }

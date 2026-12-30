@@ -91,6 +91,16 @@ export function cliOnlyLooks(id: CliAgentId, picked: string | undefined): boolea
   return LOOK_ONLY_MODES.has(state?.picked ?? state?.own ?? "");
 }
 
+/** The command that signs in to the program behind a `cli://` address. */
+export function cliLoginCommand(baseUrl: string): string | undefined {
+  const agent = parseCliBaseUrl(baseUrl);
+  return agent ? CLI_AGENT_DEFINITIONS[agent].loginCmd : undefined;
+}
+
+/** The mode in which the program changes nothing. */
+export const lookOnlyMode = (id: CliAgentId): string | undefined =>
+  CLI_AGENT_DEFINITIONS[id].modes.find((m) => LOOK_ONLY_MODES.has(m));
+
 function noteOwnMode(agent: CliAgentId, mode: string): void {
   if (mode) cliOwnModes.update((prev) => (prev[agent] === mode ? prev : { ...prev, [agent]: mode }));
 }
@@ -1193,15 +1203,6 @@ const cliDrivers = new Map<string, CliAgentDriver>([
   [codexDriver.definition.id, codexDriver],
   [agyDriver.definition.id, agyDriver],
 ]);
-
-export function registerCliAgentDriver(driver: CliAgentDriver): void {
-  cliDrivers.set(driver.definition.id, driver);
-  CLI_AGENT_DEFINITIONS[driver.definition.id] = driver.definition;
-}
-
-export function getCliAgentDriver(id: string): CliAgentDriver | undefined {
-  return cliDrivers.get(id);
-}
 
 export function listCliAgentDrivers(): CliAgentDriver[] {
   return Array.from(cliDrivers.values());

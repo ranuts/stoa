@@ -75,15 +75,27 @@ describe("Deleting and finding threads", () => {
     expect(saved?.messages.map((m) => m.content)).toEqual(["hello 0"]);
   });
 
-  test("a later deletion makes the earlier one final", () => {
+  test("a thread deleted twice comes back as it was last", () => {
+    const store = createAppStore(false);
+    const list = [thread(1), thread(2)];
+    store.sessions.set(list);
+    deleteSessionsWithUndo(store, [list[0].id]);
+    keepDeletedSession(list[0].id);
+    store.sessions.update((all) => all.map((s) => (s.id === list[0].id ? { ...s, title: "later" } : s)));
+    deleteSessionsWithUndo(store, [list[0].id]);
+    keepDeletedSession(list[0].id);
+    expect(store.sessions().find((s) => s.id === list[0].id)?.title).toBe("later");
+  });
+
+  test("deleting again keeps the earlier deletion undoable", () => {
     const list = [0, 1, 2].map((n) => thread(n));
     const store = storeWith(list);
     const undoFirst = deleteSessionsWithUndo(store, [list[0].id]);
     const undoSecond = deleteSessionsWithUndo(store, [list[1].id]);
-    undoFirst();
-    expect(store.sessions().map((s) => s.id)).toEqual([list[2].id]);
     undoSecond();
     expect(store.sessions().map((s) => s.id)).toEqual([list[1].id, list[2].id]);
+    undoFirst();
+    expect(store.sessions().map((s) => s.id)).toEqual(list.map((s) => s.id));
   });
 
   test("text in the middle of an old thread is found although the thread is not loaded", async () => {
@@ -98,11 +110,12 @@ describe("Deleting and finding threads", () => {
     const state = await loadPersistedState(dir);
     const last = state!.sessions.find((s) => s.id === list[15].id)!;
     expect(last.messagesLoaded).toBe(false);
-    const found: Array<[string, string]> = [];
-    await searchThreadFiles(state!.sessions, '"蓝色方案"', () => false, (id, text) => found.push([id, text]), dir);
+    const found: Array<[string, string, string]> = [];
+    await searchThreadFiles(state!.sessions, '"蓝色方案"', () => false, (id, m) => found.push([id, m.excerpt, m.messageId]), dir);
     expect(found.length).toBe(1);
     expect(found[0][0]).toBe(list[15].id);
     expect(found[0][1]).toContain("蓝色方案");
+    expect(found[0][2]).toBe("x3");
   });
 
   test("messages added after the first save are on disk, and so are their images", async () => {

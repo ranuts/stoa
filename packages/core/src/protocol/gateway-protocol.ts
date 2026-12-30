@@ -36,6 +36,8 @@ export interface GatewayConfig {
   /** Optional macOS Screen Sharing (127.0.0.1:5900 RFB) credentials for lock-screen capture & unlock. */
   rfbUsername?: string;
   rfbPassword?: string;
+  /** For tests: how often the relay gets the state while no phone is connected to it. */
+  unwatchedStateMs?: number;
 }
 
 export interface RouterConfig {
@@ -66,7 +68,9 @@ export type CommandRefusal =
   | "images_too_large"
   | "image_type"
   | "model_gone"
-  | "permission_locked";
+  | "permission_locked"
+  /** A newer phone app asks for something this desktop does not know. */
+  | "unsupported";
 
 /** The desktop's answer to a phone's command, the same through the relay and on Wi-Fi. */
 export interface CommandAnswer {

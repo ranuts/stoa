@@ -209,11 +209,15 @@ test("a refusal says what to do: the clock, read-only mode, a message that is to
     ["image_type", en.remoteProblem.imageType],
     ["model_gone", en.remoteProblem.modelGone],
     ["permission_locked", en.remoteProblem.permissionLocked],
+    ["unsupported", en.remoteProblem.unsupported],
     ["locked", en.remote.screenLocked],
   ]) {
     answerCommands({ ok: false, code, error: "raw" });
     expect(await failure(sendRemotePrompt(viaRelay, "hi"))).toBe(text);
   }
+
+  answerCommands({ ok: false, error: "Command not allowed" });
+  expect(await failure(sendRemotePrompt(viaRelay, "hi"))).toBe(en.remoteProblem.unsupported);
 
   FakeSocket.answers = (sock) => sock.say(JSON.stringify({ type: "too_large", limit: 256 * 1024 }));
   expect(await failure(sendRemotePrompt(viaRelay, "长".repeat(100_000)))).toBe(en.remoteProblem.tooLong);

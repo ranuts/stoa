@@ -34,6 +34,8 @@ export function buildDynamicTurnReminder(opts: {
   workspaceDir?: string;
   workspaceFiles?: string[];
   lang?: "zh" | "en";
+  /** The language the system prompt asks for, which stays the same in a thread. */
+  threadLang?: "zh" | "en";
 }): string {
   const now = opts.now ?? new Date();
   const pad2 = (n: number) => String(n).padStart(2, "0");
@@ -43,6 +45,13 @@ export function buildDynamicTurnReminder(opts: {
       ? `当前本地时间：${pad2(now.getHours())}:${pad2(now.getMinutes())}`
       : `Local time: ${pad2(now.getHours())}:${pad2(now.getMinutes())}`,
   ];
+  if (opts.threadLang && opts.lang && opts.threadLang !== opts.lang) {
+    parts.push(
+      isZh
+        ? "用户这条消息用的是中文：请用简体中文回答，以本条为准。"
+        : "This message is in English: answer it in English. This overrides any earlier rule about the language.",
+    );
+  }
   if (opts.memories.length > 0) {
     parts.push(
       isZh

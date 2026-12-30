@@ -28,6 +28,9 @@ export type RiskReasonCode =
   | "outside_sandbox"
   | "runs_later"
   | "destructive_external"
+  | "secret_in_address"
+  | "new_site"
+  | "chrome_site"
   | "write_no_workspace"
   | "write_outside_workspace"
   | "no_os_sandbox"
@@ -221,10 +224,6 @@ const BUILTIN_DESCRIPTORS = new Map<string, ToolDescriptor>([
 ]);
 
 const mcpAnnotationsMap = new Map<string, McpToolAnnotations>();
-
-export function registerToolDescriptor(desc: ToolDescriptor): void {
-  BUILTIN_DESCRIPTORS.set(desc.name, desc);
-}
 
 export function getToolDescriptor(name: string): ToolDescriptor | undefined {
   return BUILTIN_DESCRIPTORS.get(name);

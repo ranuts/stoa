@@ -405,6 +405,17 @@ export const SENSITIVE_HOME_REL_PATHS = [
   ".cargo/credentials",
   ".cargo/credentials.toml",
   ".codex/auth.json",
+  ".gemini/oauth_creds.json",
+  ".config/op",
+  ".config/rclone",
+  ".vault-token",
+  ".terraform.d/credentials.tfrc.json",
+  ".config/google-chrome",
+  ".config/chromium",
+  ".config/BraveSoftware",
+  ".config/microsoft-edge",
+  ".mozilla",
+  ".local/share/keyrings",
   ".claude/.credentials.json",
   ".claude.json",
   ".zsh_history",
@@ -415,6 +426,9 @@ export const SENSITIVE_HOME_REL_PATHS = [
   "Library/Application Support/BraveSoftware",
   "Library/Application Support/Microsoft Edge",
   "Library/Application Support/Firefox",
+  "Library/Application Support/Chromium",
+  "Library/Application Support/Vivaldi",
+  "Library/Application Support/com.operasoftware.Opera",
   "Library/Safari",
   "Library/Cookies",
   "Library/Mail",
@@ -451,10 +465,20 @@ export const HOME_STARTUP_PATHS = [
   "Library/LaunchAgents",
 ];
 
-/** Whether git, a shell or the login runs or obeys the file later, outside the sandbox. */
+/**
+ * What Claude Code, Codex, Gemini, Cursor and VS Code run by themselves in a project: hooks, tool servers and
+ * tasks. A pattern both for JavaScript and for the macOS sandbox, matched after a `/`.
+ */
+export const AI_STARTUP_FILES =
+  "(\\.mcp\\.json|\\.claude/(settings[^/]*\\.json|hooks(/.*)?)|\\.codex/(config\\.toml|hooks\\.json)|\\.gemini/settings\\.json|\\.cursor/(mcp|hooks)\\.json|\\.vscode/tasks\\.json)";
+const AI_STARTUP_RE = new RegExp(`/${AI_STARTUP_FILES}$`);
+/** Their folders: one prepared under another name could be moved there. */
+export const AI_STARTUP_DIRS = [".claude", ".codex", ".gemini", ".cursor"];
+
+/** Whether git, a shell, an AI program or the login runs or obeys the file later, outside the sandbox. */
 export function runsLater(filePath: string): boolean {
   const path = foldPath(normalizePosixPath(filePath));
-  if (/(?:^|\/)\.git(?:\/|$)/.test(path)) return true;
+  if (/(?:^|\/)\.git(?:\/|$)/.test(path) || AI_STARTUP_RE.test(path)) return true;
   const home = foldPath(normalizePosixPath(os.homedir()));
   return HOME_STARTUP_PATHS.some((rel) => {
     const startup = `${home}/${foldPath(rel)}`;

@@ -130,8 +130,20 @@ interface ThreadMeta {
   attached?: string[];
 }
 
+/** Raise it only when an earlier version would lose or misread what is saved: that version then stops saving. */
+const INDEX_VERSION = 2;
+
+const isNewerIndex = (index: { version?: unknown }): boolean => Number(index.version) > INDEX_VERSION;
+
+/** Whether a later version saved the data, which may then refer to files in ways unknown here. */
+export async function isSavedByNewerVersion(dataDir: string): Promise<boolean> {
+  const idxPath = `${dataDir}/index.json`;
+  if (!(await fs.exists(idxPath))) return false;
+  return isNewerIndex(JSON.parse(await fs.readFile(idxPath, "utf8")) as { version?: unknown });
+}
+
 interface PersistedIndex {
-  version: 2;
+  version: number;
   activeSessionId: string;
   threads: ThreadMeta[];
   /** Off the list, but their files are only deleted once that cannot be undone. */
@@ -143,14 +155,17 @@ export type StorageProblem =
   | "save-failed"
   | "thread-too-large"
   | "read-failed"
+  | "newer-version"
   | "index-recovered"
   | "index-restored";
 /** `titles` names the threads that a problem is about, if it is only about some. */
 type StorageProblemListener = (problem: StorageProblem, titles?: string) => void;
 
 let storageProblemListener: StorageProblemListener | null = null;
-// Set when existing data could not be read: saving would replace it with defaults.
+// Set when existing data could not be read, or not fully understood: saving would lose it.
 let writesBlocked = false;
+/** Settings of a later version, kept so that going back to it finds them again. */
+let unknownSettings: Record<string, unknown> = {};
 
 /** Registers the UI callback told about storage failures that would otherwise be silent. */
 export function onStorageProblem(listener: StorageProblemListener | null): void {
@@ -318,6 +333,14 @@ function normalizeSettings(saved?: Partial<PersistedSettings>): PersistedSetting
     temperature: typeof raw?.temperature === "number" ? raw.temperature : undefined,
     maxTokens: typeof raw?.maxTokens === "number" ? raw.maxTokens : undefined,
   };
+}
+
+/** Settings of earlier versions that `normalizeSettings` has already turned into others. */
+const RETIRED_SETTINGS = new Set(["cliFollowsOwn"]);
+
+function settingsUnknownHere(saved: object | undefined): Record<string, unknown> {
+  const known = normalizeSettings();
+  return Object.fromEntries(Object.entries(saved ?? {}).filter(([key]) => !(key in known) && !RETIRED_SETTINGS.has(key)));
 }
 
 function parseThreadLines(raw: string): { messages: ChatMessage[]; corrupted: boolean } {
@@ -504,6 +527,7 @@ export async function loadPersistedState(
   dataDir = process.dataDir,
 ): Promise<PersistedState | null> {
   writesBlocked = false;
+  unknownSettings = {};
   lastSavedIndexJson = "";
   lastBackupJson = "";
   lastDraftsJson = "";
@@ -552,7 +576,7 @@ export async function loadPersistedState(
         }
       }
     }
-    if (hasIndexFile && Array.isArray(parsed.threads)) {
+    if (hasIndexFile && Array.isArray(parsed.threads) && !isNewerIndex(parsed)) {
       lastBackupJson = await fs.readFile(indexBackupPath(idxPath), "utf8").catch(() => "");
       await saveIndexBackup(idxPath, parsed);
     } else if (!hasIndexFile) {
@@ -563,6 +587,11 @@ export async function loadPersistedState(
       }
       if (backup) storageProblemListener?.("index-restored");
       else if (isDamaged) storageProblemListener?.("index-recovered");
+    }
+    unknownSettings = settingsUnknownHere(parsed.settings);
+    if (isNewerIndex(parsed)) {
+      writesBlocked = true;
+      storageProblemListener?.("newer-version");
     }
     const threads = Array.isArray(parsed.threads) ? parsed.threads : [];
     const listed = new Set(threads.map((t) => t.id));
@@ -722,6 +751,7 @@ export function deletePersistedThread(id: string): Promise<void> {
   saveQueue = saveQueue
     .catch(() => undefined)
     .then(async () => {
+      if (writesBlocked) return;
       savedThreads.delete(id);
       filesChanged++;
       lastSavedAttachments.delete(id);
@@ -810,7 +840,7 @@ export function savePersistedState(
         // Before the index, which had them in earlier versions
         await saveDrafts(dataDir, state.composer);
         const index: PersistedIndex = {
-          version: 2,
+          version: INDEX_VERSION,
           activeSessionId: state.activeSessionId,
           threads: state.sessions.map((s) => ({
             id: s.id,
@@ -826,7 +856,7 @@ export function savePersistedState(
             attached: attachedNames(state.composer[s.id]),
           })),
           ...(deletedThreads.size > 0 ? { deleted: [...deletedThreads] } : {}),
-          settings: state.settings,
+          settings: { ...unknownSettings, ...state.settings },
         };
         const indexJson = JSON.stringify(index, null, 2);
         if (indexJson !== lastSavedIndexJson) {
@@ -866,15 +896,22 @@ export function savePersistedState(
 }
 
 /** The part of a message around the first match, or undefined. `query` is lower case. */
-export function matchExcerpt(messages: ChatMessage[], query: string): string | undefined {
-  const texts = messages.flatMap((m) => [...(m.supplements ?? []).map((s) => s.text), m.content]);
-  for (const text of texts) {
+export interface MessageMatch {
+  messageId: string;
+  excerpt: string;
+}
+
+export function matchMessage(messages: ChatMessage[], query: string): MessageMatch | undefined {
+  const texts = messages.flatMap((m) =>
+    [...(m.supplements ?? []).map((s) => s.text), m.content].map((text) => ({ messageId: m.id, text })),
+  );
+  for (const { messageId, text } of texts) {
     const idx = text.toLowerCase().indexOf(query);
     if (idx === -1) continue;
     const start = Math.max(0, idx - 36);
     const end = Math.min(text.length, idx + query.length + 72);
     const raw = text.slice(start, end).replace(/\s+/g, " ").trim();
-    return `${start > 0 ? "…" : ""}${raw}${end < text.length ? "…" : ""}`;
+    return { messageId, excerpt: `${start > 0 ? "…" : ""}${raw}${end < text.length ? "…" : ""}` };
   }
   return undefined;
 }
@@ -887,7 +924,7 @@ export async function searchThreadFiles(
   sessions: Session[],
   query: string,
   isStale: () => boolean,
-  onMatch: (id: string, excerpt: string) => void,
+  onMatch: (id: string, match: MessageMatch) => void,
   dataDir = process.dataDir,
 ): Promise<void> {
   const tDir = threadsDirPath(dataDir);
@@ -900,7 +937,7 @@ export async function searchThreadFiles(
     const raw = await fs.readFile(`${tDir}/${safeThreadFile(s.id)}`, "utf8").catch(() => "");
     if (isStale()) return;
     if (!raw.toLowerCase().includes(escaped)) continue;
-    const excerpt = matchExcerpt(parseThreadLines(raw).messages, q);
-    if (excerpt) onMatch(s.id, excerpt);
+    const match = matchMessage(parseThreadLines(raw).messages, q);
+    if (match) onMatch(s.id, match);
   }
 }

@@ -26,7 +26,7 @@ export interface ModalHostProps {
   notificationsOpen: () => boolean;
   setNotificationsOpen: (open: boolean) => void;
   openDrawer: (tab: SettingsTab) => void;
-  onSelectSession: (id: string) => void;
+  onSelectSession: (id: string, messageId?: string) => void;
   onHandOver: (text: string) => void;
   focusComposer: () => void;
   updateSession: (id: string, fn: (s: Session) => Session) => void;

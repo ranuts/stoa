@@ -756,6 +756,54 @@ export function compactConversationHistory(
   return [digestOf(history.slice(0, from), maxTotalChars / 4), ...recent];
 }
 
+interface ThreadCut {
+  /** How many messages the digest stands for, and which. */
+  count: number;
+  covers: string;
+  digest: ChatMessage;
+}
+
+const threadCuts = new Map<string, ThreadCut>();
+const MAX_THREAD_CUTS = 50;
+
+const namesOf = (messages: ChatMessage[]) => messages.map((m) => `${m.id}:${sentChars(m)}`).join(" ");
+
+/**
+ * Like `compactConversationHistory`, but goes on from the digest a thread already has while that fits.
+ * A cut that moves with every question changes the start of the request, and the provider's cache is lost.
+ */
+export function compactThreadHistory(threadId: string, history: ChatMessage[], maxTotalChars: number): ChatMessage[] {
+  if (history.reduce((sum, m) => sum + sentChars(m), 0) <= maxTotalChars) return history;
+  const cut = threadCuts.get(threadId);
+  if (cut && cut.count < history.length && cut.covers === namesOf(history.slice(0, cut.count))) {
+    const kept = [cut.digest, ...history.slice(cut.count)];
+    if (kept.reduce((sum, m) => sum + sentChars(m), 0) <= maxTotalChars) return kept;
+  }
+  const out = compactConversationHistory(history, maxTotalChars);
+  const count = history.length - out.length + 1;
+  threadCuts.delete(threadId);
+  // A shortened message depends on the room there is, so it is not the same next time
+  if (out !== history && out[1] === history[count]) {
+    threadCuts.set(threadId, { count, covers: namesOf(history.slice(0, count)), digest: out[0] });
+    const oldest = threadCuts.keys().next().value;
+    if (threadCuts.size > MAX_THREAD_CUTS && oldest !== undefined) threadCuts.delete(oldest);
+  }
+  return out;
+}
+
+const KEPT_PICTURE_MESSAGES = 2;
+const PICTURE_BATCH = 4;
+
+/**
+ * Leaves out the pictures of old messages, which every request would send again. Several at a time:
+ * leaving one out changes the request from there on, and the provider's cache is lost.
+ */
+export function dropOldPictures(history: ChatMessage[]): ChatMessage[] {
+  const count = history.filter((m) => m.images?.length).length;
+  const dropped = Math.floor(Math.max(0, count - KEPT_PICTURE_MESSAGES) / PICTURE_BATCH) * PICTURE_BATCH;
+  return dropped > 0 ? offloadHistoryImages(history, count - dropped).messages : history;
+}
+
 const HISTORY_CONTEXT_SHARE = 0.5;
 const CONTEXT_FILL = 0.9;
 

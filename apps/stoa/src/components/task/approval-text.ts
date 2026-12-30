@@ -15,6 +15,7 @@ const QUESTIONS: Record<string, I18nKey> = {
   read_clipboard: "task.askClipboard",
   read_chrome_tab: "task.askChromeTab",
   open_app_or_url: "task.askOpen",
+  fetch_url: "task.askFetch",
 };
 
 /** Typed risk code -> i18n key map (primary lookup; no English prose coupling). */
@@ -29,6 +30,9 @@ const REASON_BY_CODE: Record<RiskReasonCode, I18nKey> = {
   outside_sandbox: "task.riskOutsideSandbox",
   runs_later: "task.riskRunsLater",
   destructive_external: "task.riskExternal",
+  secret_in_address: "task.riskSecretInAddress",
+  new_site: "task.riskNewSite",
+  chrome_site: "task.riskChromeSite",
   write_no_workspace: "task.riskNoFolder",
   write_outside_workspace: "task.riskOutside",
   no_os_sandbox: "task.riskNoSandbox",
@@ -48,6 +52,10 @@ const REASONS: Record<string, I18nKey> = {
   "The command signs in to other machines with your keys or saved logins": "task.riskUsesLogins",
   "The command runs outside the sandbox and can change any of your files": "task.riskOutsideSandbox",
   "Git, the terminal or the next login obeys what is in this file": "task.riskRunsLater",
+  "Git, the terminal, an AI program or the next login obeys what is in this file": "task.riskRunsLater",
+  "The address contains what looks like a password or key": "task.riskSecretInAddress",
+  "The address may carry something the model has read to this site": "task.riskNewSite",
+  "It acts in your own Chrome, where you may be signed in": "task.riskChromeSite",
   "The tool deletes, sends or publishes something": "task.riskExternal",
   "Writes to local filesystem without a bound workspace": "task.riskNoFolder",
   "Writes outside bound workspace folder": "task.riskOutside",

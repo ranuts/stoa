@@ -175,10 +175,12 @@ async function somePublicKey(): Promise<string> {
 
 /** The gateway against a stand-in relay that first refuses, then accepts, then restarts. */
 async function testRelay(): Promise<void> {
-  type Message = Record<string, unknown> & { type: string };
+  type Message = Record<string, unknown> & { type: string; iv?: string; ct?: string; delta?: boolean };
+  type Socket = import("bun").ServerWebSocket<undefined> | null;
   let refusal: string | null = "relay_secret";
   let protocols = "";
-  let socket: import("bun").ServerWebSocket<undefined> | null = null;
+  // Set in a callback, which the compiler does not see
+  let socket = null as Socket;
   const received: Message[] = [];
   const relay = Bun.serve({
     hostname: "127.0.0.1",
@@ -256,7 +258,7 @@ async function testRelay(): Promise<void> {
     gateway.proc.stdin.end();
     await gateway.proc.exited;
     received.length = 0;
-    socket = null;
+    socket = null as Socket;
     gateway = start();
     gateway.send({ type: "state", snapshot: { sessions: [] } });
     await until(() => received.some((m) => m.kind === "state"), "No connection after the restart");

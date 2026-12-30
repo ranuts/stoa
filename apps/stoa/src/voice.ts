@@ -70,10 +70,6 @@ const WHISPER_IDLE_MS = 5 * 60_000;
 const BINARY_PROBE_TTL_MS = 60_000;
 const binaryProbeCache = new Map<string, { value: string | null; expiresAt: number }>();
 
-export function invalidateVoiceProbeCache(): void {
-  binaryProbeCache.clear();
-}
-
 async function findFirstExisting(
   candidates: string[],
   probeArgs: string[] = ["--version"],

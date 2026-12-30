@@ -60,9 +60,17 @@ export function createModalQueues(
     sessionId: string;
     resolve: (o: ApprovalOutcome) => void;
   }> = [];
+  const isGranted = (sessionId: string, req: ApprovalRequest): boolean =>
+    Boolean(req.scopeKey && req.riskLevel !== "high" && sessionApprovedTools.get(sessionId)?.has(req.scopeKey));
   const pumpApprovalQueue = () => {
     if (store.pendingApproval() || approvalQueue.length === 0) return;
     const next = approvalQueue.shift()!;
+    // Two calls of one step can need the same grant
+    if (isGranted(next.sessionId, next.req)) {
+      next.resolve({ decision: "allow-session" });
+      pumpApprovalQueue();
+      return;
+    }
     store.pendingApproval.set({
       id: `approval-${crypto.randomUUID()}`,
       req: next.req,
@@ -85,11 +93,7 @@ export function createModalQueues(
 
   function requestToolApproval(req: ApprovalRequest): Promise<ApprovalOutcome> {
     const sessionId = requestingSessionId();
-    if (
-      req.scopeKey &&
-      req.riskLevel !== "high" &&
-      sessionApprovedTools.get(sessionId)?.has(req.scopeKey)
-    ) {
+    if (isGranted(sessionId, req)) {
       return Promise.resolve({ decision: "allow-session" });
     }
     return new Promise<ApprovalOutcome>((resolve) => {

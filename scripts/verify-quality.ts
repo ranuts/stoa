@@ -9,6 +9,7 @@
 //  6. Zero stray .js / .mjs / .cjs files in repository source & scripts
 import fs from "node:fs";
 import path from "node:path";
+import { GENERATED_FILE, generateGatewayScript } from "../apps/gateway/build";
 
 const root = process.cwd();
 let failures = 0;
@@ -303,6 +304,13 @@ if (pureViolations.length > 0) {
   fail(`Pure workspace package boundary violation (nsh/node/process/apps/crypto.createHash) in: ${pureViolations.join(", ")}`);
 } else {
   pass("Pure workspace packages clean (@stoa/core & @stoa/inference have zero nsh/node/process/apps coupling)");
+}
+
+// 13. The generated gateway script matches its sources
+if (fs.readFileSync(GENERATED_FILE, "utf8") === (await generateGatewayScript())) {
+  pass("Gateway script is up to date");
+} else {
+  fail("apps/stoa/src/gateway-script.ts is stale: run `bun apps/gateway/build.ts`");
 }
 
 if (failures > 0) {

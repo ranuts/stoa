@@ -39,6 +39,9 @@ export interface TaskPageProps {
   speakingMsgId: () => string | null;
   renaming: () => boolean;
   processView: () => ProcessView;
+  /** A message to bring into view, once its conversation is read. */
+  jumpTo: () => string | null;
+  onJumped: () => void;
   onRename: (title: string | null) => void;
   actions: TurnActions;
 }
@@ -89,6 +92,21 @@ export function TaskPage(props: TaskPageProps) {
     seenTurns = count;
     seenAsk = ask;
     if (isNew) setTimeout(() => list?.scrollToEnd({ animated: true }), 40);
+  });
+
+  effect(() => {
+    const wanted = props.jumpTo();
+    if (!wanted) return;
+    const at = turns().findIndex((t) => t.user?.id === wanted || t.reply?.id === wanted);
+    if (at < 0) return;
+    const turnId = turns()[at].id;
+    earlierShown.update((n) => Math.max(n, turns().length - 1 - at));
+    // The rows above only exist once this change is laid out
+    setTimeout(() => {
+      const index = untracked(rows).findIndex((r) => r.id === turnId);
+      if (index >= 0) list?.scrollToIndex({ index, animated: false });
+      props.onJumped();
+    }, 40);
   });
 
   const meta = () => {
@@ -197,6 +215,7 @@ export function TaskPage(props: TaskPageProps) {
                       turn().id === turns()[0]?.id && turn().user?.content.trim() === heading()
                     }
                     running={() => isLast() && (props.state() === "running" || props.state() === "waiting")}
+                    isLast={isLast}
                     busy={props.busy}
                     overlay={props.overlay}
                     speakingMsgId={props.speakingMsgId}

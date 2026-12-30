@@ -71,6 +71,8 @@ function App() {
         speakingMsgId={() => null}
         processView={() => "auto"}
         renaming={renaming}
+        jumpTo={() => null}
+        onJumped={nothing}
         onRename={(title) => {
           if (!renaming()) return;
           renaming.set(false);
@@ -85,6 +87,7 @@ function App() {
           onToggleSpeak: nothing,
           onContinue: nothing,
           onEnableWebAndRetry: nothing,
+          onOpenModels: nothing,
           onOpenArtifact: nothing,
           onOpenFile: nothing,
           onToggleSources: nothing,

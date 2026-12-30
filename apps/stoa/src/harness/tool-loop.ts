@@ -14,6 +14,7 @@ import {
 import { tokensPerChar } from "./rag";
 import { compactToolOutput } from "./tools/sandbox";
 import { isExternalTool, toolDisplayName } from "./tools/schema";
+import { chromeNeedsApproval, fetchNeedsApproval, type KnownWeb } from "./web-access";
 import { isOsSandboxAvailable } from "./tools/os-sandbox";
 import {
   approvalScopeKey,
@@ -45,6 +46,19 @@ export function toolOutputLimit(
   return Math.max(MAX_TOOL_OUTPUT_CHARS, Math.floor((contextTokens * share) / tokensPerChar(output)));
 }
 
+function urlArg(rawArgs: string): string {
+  try {
+    return String((JSON.parse(rawArgs) as { url?: unknown }).url ?? "");
+  } catch {
+    return "";
+  }
+}
+
+async function listChromePages(ctx: SingleToolExecutionContext): Promise<string> {
+  const listed = await ctx.callExtraMcpTool?.("chrome__list_pages", "{}");
+  return listed ?? (ctx.chromeMcpConn ? await callChromeMcpTool("chrome__list_pages", "{}") : "");
+}
+
 /** A result that says the tool did not do its work. */
 const FAILED_OUTPUT_RE = /^(?:Error|MCP (?:tool|server) )|\[exit (?!0\])-?\d+\](?:\n\[Sandbox [^\n]*)?$/;
 
@@ -56,6 +70,8 @@ export interface SingleToolExecutionContext {
   chromeMcpConn: StdioMcpConnection | null;
   callExtraMcpTool?: (toolName: string, rawArgs: string) => Promise<string | null>;
   cloudSearch?: CloudSearchConfig;
+  /** Without it every site counts as new. */
+  knownWeb?: () => KnownWeb;
   /** Context size of the model that reads the results. */
   contextTokens: number;
   executedTools: ToolCallRecord[];
@@ -225,6 +241,13 @@ export async function executeSingleToolCall(
           denialFeedback = outcome.feedback;
         }
       }
+    } else if (tc.name === "fetch_url") {
+      const web = fetchNeedsApproval(urlArg(tc.args), ctx.knownWeb?.() ?? { userText: "", foundText: "" });
+      if (web) {
+        const outcome = await ctx.requestToolApproval({ toolName: tc.name, summary: "Open web page", ...web });
+        approved = outcome.decision !== "deny";
+        denialFeedback = outcome.feedback;
+      }
     } else if (isSensitiveReadTool(tc.name)) {
       if (ctx.permissionMode === "readonly") {
         approved = false;
@@ -264,7 +287,11 @@ export async function executeSingleToolCall(
             ? { key: null, label: "" }
             : approvalScopeKey(tc.name, tc.args, workspace);
         // Auto mode skips routine confirmations only; destructive calls still need one.
-        const needsApproval = ctx.permissionMode === "ask" || risk.level === "high";
+        const site =
+          ctx.permissionMode === "auto" && risk.level !== "high" && tc.name.startsWith("chrome__")
+            ? await chromeNeedsApproval(tc.name, tc.args, () => listChromePages(ctx))
+            : null;
+        const needsApproval = ctx.permissionMode === "ask" || risk.level === "high" || site !== null;
         if (needsApproval) {
           const diffDetail =
             tc.name === "write_text_file" || tc.name === "edit_file"
@@ -290,6 +317,7 @@ export async function executeSingleToolCall(
             riskReason: risk.reason,
             scopeKey: scope.key,
             scopeLabel: scope.label,
+            ...site,
           });
           approved = outcome.decision !== "deny";
           denialFeedback = outcome.feedback;
